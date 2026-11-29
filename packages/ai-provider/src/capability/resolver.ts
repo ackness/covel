@@ -29,6 +29,7 @@ import {
 } from "./known-models.js";
 import type { ModelDatabase } from "./model-db.js";
 import {
+  matchesModelVersionPrefix,
   modelLookupCandidateDetails,
   modelNamespace,
   type ModelMatchKind,
@@ -159,18 +160,29 @@ function lookupKnownModel(
   let bestMatch: KnownModelMatch | null = null;
   let bestLength = 0;
   for (const candidate of candidates) {
+    const candidateHasNamespace = candidate.id.includes("/");
     for (const [key, entry] of KNOWN_MODELS) {
-      const modelPart = key.split("/").at(-1) ?? key;
-      if (candidate.id.startsWith(modelPart) && modelPart.length > bestLength) {
+      const target = candidateHasNamespace
+        ? key
+        : (key.split("/").at(-1) ?? key);
+      if (
+        matchesModelVersionPrefix(candidate.id, target) &&
+        target.length > bestLength
+      ) {
         bestMatch = { id: key, entry, kind: "prefix" };
-        bestLength = modelPart.length;
+        bestLength = target.length;
       }
     }
   }
 
   for (const candidate of candidates) {
+    const candidateHasNamespace = candidate.id.includes("/");
     for (const [alias, target] of MODEL_ALIASES) {
-      if (candidate.id.startsWith(alias) && alias.length > bestLength) {
+      if (candidateHasNamespace !== alias.includes("/")) continue;
+      if (
+        matchesModelVersionPrefix(candidate.id, alias) &&
+        alias.length > bestLength
+      ) {
         const entry = KNOWN_MODELS.get(target);
         if (entry) {
           bestMatch = { id: target, entry, kind: "prefix" };

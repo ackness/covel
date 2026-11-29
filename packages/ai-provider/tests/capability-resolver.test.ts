@@ -178,4 +178,57 @@ describe("model identity resolution", () => {
     });
     expect(result.matchedModelId).toBeUndefined();
   });
+
+  it("requires a version delimiter for prefix matches and ignores namespace substrings", () => {
+    setModelDatabase(
+      createModelDatabase({
+        updatedAt: "2026-11-29T00:00:00.000Z",
+        source: "test",
+        count: 2,
+        models: {
+          "aiml/flux/dev": {
+            input: ["text"],
+            output: ["image"],
+            features: [],
+            contextWindow: 0,
+            maxOutputTokens: 0,
+            mode: "image_generation",
+          },
+          "openai/gpt-example": {
+            input: ["text"],
+            output: ["text"],
+            features: ["streaming"],
+            contextWindow: 128_000,
+            maxOutputTokens: 16_000,
+            mode: "chat",
+          },
+        },
+      }),
+    );
+
+    expect(
+      resolveCapabilityDetails("devin/swe-2-flash", "default", "openai-chat-v1"),
+    ).toMatchObject({
+      source: "protocol-default",
+      capability: { output: ["text"] },
+    });
+    expect(
+      resolveCapabilityDetails("device-1", "default", "openai-chat-v1"),
+    ).toMatchObject({
+      source: "protocol-default",
+      capability: { output: ["text"] },
+    });
+    expect(
+      resolveCapabilityDetails(
+        "gpt-example-2026-11-01",
+        "openai",
+        "openai-chat-v1",
+      ),
+    ).toMatchObject({
+      source: "model-database",
+      matchedModelId: "openai/gpt-example",
+      matchKind: "prefix",
+      capability: { output: ["text"] },
+    });
+  });
 });

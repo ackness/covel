@@ -17,6 +17,7 @@ import type {
   ModelPricing,
 } from "../types.js";
 import {
+  matchesModelVersionPrefix,
   modelLookupCandidateDetails,
   type ModelMatchKind,
 } from "./model-identity.js";
@@ -165,14 +166,17 @@ export function createModelDatabase(
     let bestMatch: ModelDbMatch | null = null;
     let bestLength = 0;
     for (const candidate of candidates) {
+      const candidateHasNamespace = candidate.id.includes("/");
       for (const [key, entry] of Object.entries(data.models)) {
-        const modelPart = key.split("/").at(-1) ?? key;
+        const target = candidateHasNamespace
+          ? key
+          : (key.split("/").at(-1) ?? key);
         if (
-          candidate.id.startsWith(modelPart) &&
-          modelPart.length > bestLength
+          matchesModelVersionPrefix(candidate.id, target) &&
+          target.length > bestLength
         ) {
           bestMatch = { id: key, entry, kind: "prefix" };
-          bestLength = modelPart.length;
+          bestLength = target.length;
         }
       }
     }
