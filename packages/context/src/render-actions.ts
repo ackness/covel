@@ -10,16 +10,15 @@
 
 import {
   BASE_ACTION_KINDS,
-  currentCharacterOf,
   isBaseActionKind,
   modelFacingJson,
   resolveI18nText,
-  seatCharacterIds,
   type BaseActionKind,
   type I18nText,
   type Seat,
   type TurnAction,
 } from "@covel/shared";
+import { isSinglePlayerInput } from "@covel/shared/actions";
 import { loadPrompt, type PromptLoader } from "./prompts-loader.js";
 
 /** The fields of a character the rendering reads. */
@@ -77,45 +76,6 @@ function fill(template: string, values: Readonly<Record<string, string>>) {
   return template.replace(
     /\{\{\s*(actor|label|text)\s*\}\}/g,
     (_, key: string) => values[key] ?? "",
-  );
-}
-
-/**
- * The base kinds an interaction answer may have and still render as its text
- * alone: the defaults of choices (`say`) and forms (`act`). An answer
- * declared as a plugin kind is labelled, so the model knows what it was.
- */
-const PLAIN_ANSWER_KINDS: ReadonlySet<string> = new Set<BaseActionKind>([
-  "say",
-  "act",
-]);
-
-/**
- * True for a single player's ordinary input: every action comes from one
- * player seat that binds at most one character, is taken as that character
- * (or as none), and is a plain `say`, a slash command or a `say` / `act`
- * interaction answer. Its rendering is the texts alone, as before structured
- * input.
- */
-function isSinglePlayerInput(
-  actions: readonly TurnAction[],
-  seats: readonly Seat[],
-  characters: readonly RenderActionCharacter[],
-): boolean {
-  const seatId = actions[0]?.seatId;
-  if (seatId === undefined) return true;
-  if (actions.some((action) => action.seatId !== seatId)) return false;
-  const seat = seats.find((candidate) => candidate.id === seatId);
-  if (!seat || seat.role !== "player") return false;
-  if (seatCharacterIds(seat, characters, seats).length > 1) return false;
-  const current = currentCharacterOf(seat, characters, seats)?.id;
-  return actions.every(
-    (action) =>
-      (action.actorId === undefined || action.actorId === current) &&
-      (action.interaction !== undefined
-        ? PLAIN_ANSWER_KINDS.has(action.kind)
-        : action.kind === "command" ||
-          (action.kind === "say" && action.fields === undefined)),
   );
 }
 

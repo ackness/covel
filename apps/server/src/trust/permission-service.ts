@@ -11,7 +11,6 @@ import {
   packageHasServerCode,
   pluginRuntimeManifests,
   unknownExecutionAssessment,
-  type PluginExecutionAssessment,
   type PluginRegistry,
   type PluginRegistryEntry,
 } from "@covel/plugin-loader";
@@ -19,9 +18,6 @@ import {
   compareText,
   describeServerSetting,
   readEnvString,
-  type I18nText,
-  type PluginCapabilities,
-  type ServerSettingSource,
 } from "@covel/shared";
 import {
   CAPABILITY_CATALOG,
@@ -35,11 +31,12 @@ import {
   resolveEffectiveCapability,
   resolvePermissionsPolicy,
   type CapabilityCeiling,
-  type CapabilityDefinition,
   type CapabilityKey,
   type CapabilityPolicyMode,
   type EffectiveCapabilityState,
+  type PermissionPluginSummary,
   type PermissionsPolicyOverrides,
+  type PermissionsSnapshot,
   type PluginGrantDecisions,
   type PluginGrantRecord,
   type PluginGrantStatus,
@@ -49,7 +46,6 @@ import { errorBody } from "../api-error.js";
 import {
   hostProfileOf,
   isOperatorRequest,
-  type HostForm,
   type HostProfile,
 } from "../host-profile.js";
 import type { ServerSettings } from "../lib/server-settings.js";
@@ -73,39 +69,7 @@ export class PermissionServiceError extends Error {
   }
 }
 
-export interface PermissionsSnapshot {
-  readonly deploymentForm: HostForm;
-  readonly capabilities: Readonly<Record<CapabilityKey, CapabilityCeiling>>;
-  readonly policy: {
-    readonly overrides: PermissionsPolicyOverrides;
-    readonly effective: Readonly<
-      Record<CapabilityKey, EffectiveCapabilityState>
-    >;
-    readonly source: ServerSettingSource;
-    readonly settable: boolean;
-  };
-  readonly catalog: Readonly<Record<CapabilityKey, CapabilityDefinition>>;
-}
-
-export interface PermissionPluginSummary {
-  readonly pluginId: string;
-  readonly name: I18nText;
-  readonly version: string;
-  readonly source: "builtin" | "community";
-  readonly executionMode: PluginExecutionAssessment["mode"];
-  readonly tier: 0 | 3;
-  readonly contentDigest: string | null;
-  readonly integrity:
-    "builtin" | "verified" | "modified" | "no-receipt" | "unreadable";
-  readonly trustedSource: boolean;
-  readonly sourceAutoApproved: boolean;
-  readonly capabilities: PluginCapabilities | null;
-  readonly grantStatus: PluginGrantStatus | "builtin";
-  readonly grant: PluginGrantRecord | null;
-  readonly effectiveCapabilities: Readonly<
-    Record<CapabilityKey, EffectiveCapabilityState>
-  >;
-}
+export type { PermissionPluginSummary, PermissionsSnapshot };
 
 type PermissionGrantBackend = Pick<
   DataStore,

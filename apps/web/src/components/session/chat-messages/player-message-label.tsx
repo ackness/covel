@@ -2,50 +2,18 @@ import { useContext } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import {
-  currentCharacterOf,
   isBaseActionKind,
-  seatCharacterIds,
   type ActionKindDescriptor,
   type Seat,
   type TurnAction,
 } from "@covel/shared";
+import { isSinglePlayerInput } from "@covel/shared/actions";
 import { resolveDisplayText } from "@/lib/i18n-text.js";
 import {
   sessionCharacters,
   type SessionCharacter,
 } from "@/lib/session-characters.js";
 import { SessionStateContext } from "@/stores/session-store/context.js";
-
-/** An answer to a choice or a form shows as the player's own text. */
-const PLAIN_ANSWER_KINDS: ReadonlySet<string> = new Set(["say", "act"]);
-
-/**
- * True for a single player's ordinary input, the case the server renders as
- * the text alone: a player seat that binds at most one character, the actions
- * taken as that character, and each a plain `say`, a slash command or a
- * `say` / `act` answer. The bubble then needs no "who and how".
- */
-function isPlainInput(
-  actions: readonly TurnAction[],
-  seats: readonly Seat[],
-  characters: readonly SessionCharacter[],
-): boolean {
-  const seatId = actions[0]?.seatId;
-  if (seatId === undefined) return true;
-  if (actions.some((action) => action.seatId !== seatId)) return false;
-  const seat = seats.find((candidate) => candidate.id === seatId);
-  if (!seat || seat.role !== "player") return false;
-  if (seatCharacterIds(seat, characters, seats).length > 1) return false;
-  const current = currentCharacterOf(seat, characters, seats)?.id;
-  return actions.every(
-    (action) =>
-      (action.actorId === undefined || action.actorId === current) &&
-      (action.interaction !== undefined
-        ? PLAIN_ANSWER_KINDS.has(action.kind)
-        : action.kind === "command" ||
-          (action.kind === "say" && action.fields === undefined)),
-  );
-}
 
 export interface PlayerLabelContext {
   readonly seats: readonly Seat[];
@@ -76,7 +44,8 @@ export function playerMessageLabel(
   context: PlayerLabelContext,
 ): string | null {
   if (!actions || actions.length === 0) return null;
-  if (isPlainInput(actions, context.seats, context.characters)) return null;
+  if (isSinglePlayerInput(actions, context.seats, context.characters))
+    return null;
   const labels: string[] = [];
   for (const action of actions) {
     const kind = kindLabel(action.kind, context);

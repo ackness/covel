@@ -38,3 +38,8 @@ export {
   resolvePermissionsPolicy,
   type PermissionsPolicyOverrides,
 } from "./policy.js";
+export type {
+  HostForm,
+  PermissionPluginSummary,
+  PermissionsSnapshot,
+} from "./snapshot.js";
