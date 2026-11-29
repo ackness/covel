@@ -539,6 +539,11 @@ export {
 } from "./proposal-overlay.js";
 
 export { compareText } from "./compare-text.js";
+export {
+  isObjectiveAlias,
+  normalizeObjectiveText,
+  objectiveTextSimilarity,
+} from "./objective-matching.js";
 export { estimateTokens } from "./token-estimation.js";
 export { rankTexts, searchExcerpt, searchTerms } from "./text-search.js";
 export type { RankedText, RankTextsOptions } from "./text-search.js";

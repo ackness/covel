@@ -201,6 +201,7 @@ const FRAMEWORK_CHINESE_LINES = {
   "packages/context/src/budget.ts": 1,
   // Patterns that match Chinese text.
   "packages/create/src/validation-helpers.ts": 7,
+  "packages/plugin-handlers-utils/src/objective-matching.ts": 6,
   "packages/runtime/src/agent-loop/story-output.ts": 1,
   "packages/tools/src/builtin/tool-search.ts": 2,
   // Example input for tests.
