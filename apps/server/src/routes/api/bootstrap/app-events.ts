@@ -1,4 +1,8 @@
-import type { PluginAppEventHandler, PluginAppEventName } from "@covel/runtime";
+import {
+  withCallSignal,
+  type PluginAppEventHandler,
+  type PluginAppEventName,
+} from "@covel/runtime";
 import type { PluginRegistry } from "@covel/plugin-loader";
 import { compareText } from "@covel/shared";
 import {
@@ -10,7 +14,6 @@ import type { PermissionService } from "../../../trust/permission-service.js";
 import type { SecretVault } from "../../../trust/secret-vault.js";
 import type { TrustedSourceService } from "../../../trust/trusted-source-service.js";
 import { checkInstancePluginAllowed } from "./instance-plugins.js";
-import { withCallSignal } from "./entry-http.js";
 import {
   buildPluginInstanceSurface,
   packageHttpPermissions,

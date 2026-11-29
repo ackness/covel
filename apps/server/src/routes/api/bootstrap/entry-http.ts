@@ -118,18 +118,3 @@ export function createEntryHttp(
     },
   };
 }
-
-/** `http` bound to a call's signal, for a service handler's `context.utils`. */
-export function withCallSignal(
-  http: PluginHttp,
-  signal: AbortSignal,
-): PluginHttp {
-  return {
-    validateBaseUrl: (url) => http.validateBaseUrl(url),
-    fetchWithRetry: (input, init) =>
-      http.fetchWithRetry(input, {
-        ...init,
-        signal: init?.signal ? AbortSignal.any([init.signal, signal]) : signal,
-      }),
-  };
-}

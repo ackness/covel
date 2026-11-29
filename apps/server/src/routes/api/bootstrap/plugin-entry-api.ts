@@ -4,57 +4,47 @@ import {
   type PluginRegistry,
   type PluginRegistryEntry,
 } from "@covel/plugin-loader";
-import type {
-  PluginAPI,
-  PluginToolkit,
-  PluginEntryScope,
-} from "@covel/runtime";
+import type { PluginAPI, PluginEntryScope } from "@covel/runtime";
 import {
   pluginMessagesFor,
-  rpcActionNameSchema,
   type HttpPermissionDecl,
   type RpcTrustLevel,
 } from "@covel/shared";
 import {
+  createPluginToolkit,
   normalizeFormRefusal,
+  withPluginCallHttp,
   draftHoldingHooks,
   draftHoldingKey,
   runSandboxWorker,
+  validatePluginActionRegistration,
+  validatePluginAppEventRegistration,
+  validatePluginFormValidatorRegistration,
+  validatePluginRpcRegistration,
+  validatePluginScheduledTaskRegistration,
+  validatePluginWireModule,
   validatePluginHookRegistration,
+  validatePluginRegistrationOptions,
 } from "@covel/runtime";
 import {
-  APP_EVENT_NAMES,
   channelBridgeV1,
   configFlowIdSchema,
   providerSourceIdSchema,
-  scheduledTaskIdSchema,
 } from "@covel/shared/platform";
 import { isCapabilityKey, type CapabilityKey } from "@covel/shared/permissions";
 import type { DataStore } from "@covel/store";
 import type { PermissionService } from "../../../trust/permission-service.js";
 import type { SecretVault } from "../../../trust/secret-vault.js";
 import { isPluginCapabilityEffectivelyAllowed } from "./instance-plugins.js";
-import {
-  shortId,
-  shortIdBatch,
-  tool,
-  withModelView,
-  ToolError,
-  withPendingProposals,
-} from "@covel/tools";
 import { z } from "zod";
 import type { BootstrapPluginEntriesParams } from "./plugin-entry.js";
-import { createEntryHttp, withCallSignal } from "./entry-http.js";
+import { createEntryHttp } from "./entry-http.js";
 import { registerNamespaced } from "./plugin-wires.js";
-import { PluginRegistrationError } from "./plugin-registration-error.js";
+import {
+  invalidRegistration,
+  PluginRegistrationError,
+} from "./plugin-registration-error.js";
 import { runnablePluginIds } from "../session/plugins.js";
-
-const rpcOptionsSchema = z
-  .object({
-    description: z.string().optional(),
-    trustLevel: z.enum(["builtin", "community"]).optional(),
-  })
-  .strict();
 
 const appActionOptionsSchema = z
   .object({
@@ -100,24 +90,6 @@ function parseIdWithSchema(
     );
   }
   return parsed.data;
-}
-
-function assertActionAndHandler(
-  operation: string,
-  action: unknown,
-  handler: unknown,
-): void {
-  if (
-    typeof action !== "string" ||
-    !action.trim() ||
-    typeof handler !== "function"
-  ) {
-    throw new PluginRegistrationError(
-      operation,
-      "expected a non-empty action name and a handler function",
-    );
-  }
-  parseIdWithSchema(rpcActionNameSchema, action, operation);
 }
 
 export interface PluginInstanceRuntimeSurface {
@@ -310,23 +282,6 @@ export function buildPluginInstanceSurface(
   };
 }
 
-function validateOptions(
-  schema: z.ZodType,
-  operation: string,
-  options: unknown,
-): void {
-  const result = schema.safeParse(options === undefined ? {} : options);
-  if (!result.success)
-    throw new PluginRegistrationError(
-      operation,
-      result.error.issues
-        .map(
-          (issue) => `${issue.path.join(".") || "options"}: ${issue.message}`,
-        )
-        .join("; "),
-    );
-}
-
 export function buildEntryApi(
   params: BootstrapPluginEntriesParams,
   pluginId: string,
@@ -394,32 +349,6 @@ export function buildEntryApi(
       });
     });
   }
-  // A service or extension provider's code sends its own requests, so it
-  // reaches what its own package declares, whoever calls it.
-  const ownUtils = <
-    C extends { utils?: unknown; http?: unknown; signal: AbortSignal },
-  >(
-    context: C,
-  ): C => {
-    if (!context.utils && !context.http) return context;
-    const scopedHttp = withCallSignal(http, context.signal);
-    return {
-      ...context,
-      ...(context.utils ? { utils: scopedHttp } : {}),
-      ...(context.http ? { http: scopedHttp } : {}),
-    };
-  };
-
-  // Registration has no session authority. Reads are injected per tool call.
-  const toolkit: PluginToolkit = {
-    tool,
-    z,
-    shortId,
-    shortIdBatch,
-    withModelView,
-    ToolError,
-    withPendingProposals,
-  };
 
   return {
     pluginId,
@@ -429,14 +358,14 @@ export function buildEntryApi(
       provideExtension(point, id, {
         ...definition,
         handler: (input, context) =>
-          definition.handler(input, ownUtils(context)),
+          definition.handler(input, withPluginCallHttp(context, http)),
       });
     },
     signal: batch.signal,
     onDispose(cleanup) {
       batch.onDispose(cleanup);
     },
-    toolkit,
+    toolkit: createPluginToolkit(),
     http,
     registerService(definition) {
       if (!params.services)
@@ -447,13 +376,15 @@ export function buildEntryApi(
           // union's handler cannot be called with either context directly.
           const handler = definition.handler as (
             input: unknown,
-            context: Parameters<typeof ownUtils>[0],
+            context: Parameters<typeof withPluginCallHttp>[0],
           ) => unknown;
           batch.track(
             params.services!.register(pluginId, {
               ...definition,
               handler: (input, context) =>
-                batch.invoke(() => handler(input, ownUtils(context))),
+                batch.invoke(() =>
+                  handler(input, withPluginCallHttp(context, http)),
+                ),
             } as typeof definition),
           );
         } catch (error) {
@@ -540,8 +471,12 @@ export function buildEntryApi(
     },
     registerRpc(action, handler, options) {
       batch.stage(() => {
-        validateOptions(rpcOptionsSchema, "registerRpc", options);
-        assertActionAndHandler("registerRpc", action, handler);
+        validatePluginRpcRegistration(
+          action,
+          handler,
+          options,
+          invalidRegistration,
+        );
         if (rpcRegistry.getPluginAction(pluginId, action)) {
           throw new PluginRegistrationError(
             "registerRpc",
@@ -567,8 +502,17 @@ export function buildEntryApi(
             "Plugin app-action registry is unavailable",
           );
         }
-        validateOptions(appActionOptionsSchema, "registerAppAction", options);
-        assertActionAndHandler("registerAppAction", action, handler);
+        validatePluginRegistrationOptions(
+          appActionOptionsSchema,
+          options,
+          (message) => invalidRegistration("registerAppAction", message),
+        );
+        validatePluginActionRegistration(
+          "registerAppAction",
+          action,
+          handler,
+          invalidRegistration,
+        );
         if (
           options?.inputSchema !== undefined &&
           !isZodLikeSchema(options.inputSchema)
@@ -700,16 +644,7 @@ export function buildEntryApi(
             "AppEvent dispatcher is unavailable",
           );
         }
-        if (
-          typeof event !== "string" ||
-          !(APP_EVENT_NAMES as readonly string[]).includes(event) ||
-          typeof handler !== "function"
-        ) {
-          throw new PluginRegistrationError(
-            "onAppEvent",
-            "expected a valid AppEvent name and handler function",
-          );
-        }
+        validatePluginAppEventRegistration(event, handler, invalidRegistration);
         try {
           batch.track(
             params.appEvents.register(pluginId, event, (payload, context) =>
@@ -732,20 +667,10 @@ export function buildEntryApi(
             "AppScheduler is unavailable",
           );
         }
-        if (
-          typeof taskId !== "string" ||
-          !taskId.trim() ||
-          typeof handler !== "function"
-        ) {
-          throw new PluginRegistrationError(
-            "registerScheduledTask",
-            "expected a taskId and handler function",
-          );
-        }
-        parseIdWithSchema(
-          scheduledTaskIdSchema,
+        validatePluginScheduledTaskRegistration(
           taskId,
-          "registerScheduledTask",
+          handler,
+          invalidRegistration,
         );
         try {
           batch.track(
@@ -762,15 +687,11 @@ export function buildEntryApi(
       });
     },
     registerFormValidator(name, validator) {
-      if (
-        typeof name !== "string" ||
-        !name.trim() ||
-        typeof validator !== "function"
-      )
-        throw new PluginRegistrationError(
-          "registerFormValidator",
-          "expected a name and validator function",
-        );
+      validatePluginFormValidatorRegistration(
+        name,
+        validator,
+        invalidRegistration,
+      );
       batch.stage(() => {
         batch.track(
           rpcRegistry.registerFormValidator(pluginId, name, async (request) => {
@@ -813,12 +734,7 @@ export function buildEntryApi(
     },
     registerWires(wires) {
       batch.stage(() => {
-        if (!wires || typeof wires !== "object" || Array.isArray(wires)) {
-          throw new PluginRegistrationError(
-            "registerWires",
-            "expected { image?, speech?, transcription?, music?, text? }",
-          );
-        }
+        validatePluginWireModule(wires, invalidRegistration);
         registerNamespaced(
           pluginId,
           wires,

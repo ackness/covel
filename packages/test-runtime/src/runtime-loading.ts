@@ -2,26 +2,30 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { FRAMEWORK_PLUGIN_ID, type RuntimeManifest } from "@covel/shared";
 import {
-  FRAMEWORK_PLUGIN_ID,
-  rpcActionNameSchema,
-  type RuntimeManifest,
-} from "@covel/shared";
-import {
-  APP_EVENT_NAMES,
   configFlowIdSchema,
   providerSourceIdSchema,
-  scheduledTaskIdSchema,
 } from "@covel/shared/platform";
 import type { DataStore } from "@covel/store";
 import { fetchWithRetry, validateBaseUrlForPlugin } from "@covel/ai-provider";
 import {
   PluginEntryScope,
   createHookPipeline,
+  createPluginToolkit,
+  withPluginCallHttp,
   draftHoldingHooks,
   draftHoldingKey,
   enforceHttpPermissions,
+  validatePluginActionRegistration,
+  validatePluginAppEventRegistration,
+  validatePluginFormValidatorRegistration,
+  validatePluginRpcRegistration,
+  validatePluginScheduledTaskRegistration,
+  validatePluginWireModule,
   validatePluginHookRegistration,
+  pluginMediaWireGroups,
+  validatedPluginWires,
   type HookPipeline,
   PluginExtensionHost,
   createExtensionRegistration,
@@ -44,17 +48,7 @@ import {
   type PluginRegistry,
   provideHostModules,
 } from "@covel/plugin-loader";
-import {
-  ToolRegistry,
-  shortId,
-  shortIdBatch,
-  tool,
-  withModelView,
-  ToolError,
-  withPendingProposals,
-  z,
-  type ToolModule,
-} from "@covel/tools";
+import { ToolRegistry, type ToolModule } from "@covel/tools";
 
 export interface UnsupportedDebugCapability {
   readonly pluginId: string;
@@ -360,37 +354,6 @@ export async function loadRuntimeBundle(args: {
   };
 }
 
-const rpcOptionsSchema = z
-  .object({
-    description: z.string().optional(),
-    trustLevel: z.enum(["builtin", "community"]).optional(),
-  })
-  .strict();
-
-function hasWireShape(value: unknown, method: string): value is { id: string } {
-  return (
-    Boolean(value) &&
-    typeof value === "object" &&
-    typeof (value as Record<string, unknown>).id === "string" &&
-    (value as Record<string, unknown>).id !== "" &&
-    typeof (value as Record<string, unknown>)[method] === "function"
-  );
-}
-
-function withCallSignal(
-  http: PluginAPI["http"],
-  signal: AbortSignal,
-): PluginAPI["http"] {
-  return {
-    validateBaseUrl: (url) => http.validateBaseUrl(url),
-    fetchWithRetry: (input, init) =>
-      http.fetchWithRetry(input, {
-        ...init,
-        signal: init?.signal ? AbortSignal.any([init.signal, signal]) : signal,
-      }),
-  };
-}
-
 /**
  * Run the plugin's `entry` module and collect the tools it registers.
  *
@@ -468,21 +431,6 @@ export async function loadEntryTools(
     { fetchWithRetry, validateBaseUrl: validateBaseUrlForPlugin },
     { httpPermissions, runtimeId: discovery.id },
   );
-  // A service or extension provider's code sends its own requests, so it
-  // reaches what its own package declares, whoever calls it.
-  const ownUtils = <
-    C extends { utils?: unknown; http?: unknown; signal: AbortSignal },
-  >(
-    context: C,
-  ): C => {
-    if (!context.utils && !context.http) return context;
-    const scopedHttp = withCallSignal(http, context.signal);
-    return {
-      ...context,
-      ...(context.utils ? { utils: scopedHttp } : {}),
-      ...(context.http ? { http: scopedHttp } : {}),
-    };
-  };
   const covel: PluginAPI = {
     pluginId: discovery.id,
     provideExtension(point, id, definition) {
@@ -493,7 +441,7 @@ export async function loadEntryTools(
           ? {
               ...definition,
               handler: (input, context) =>
-                definition.handler(input, ownUtils(context)),
+                definition.handler(input, withPluginCallHttp(context, http)),
             }
           : definition,
       );
@@ -502,15 +450,7 @@ export async function loadEntryTools(
     onDispose(callback) {
       scope.onDispose(callback);
     },
-    toolkit: {
-      tool,
-      z,
-      shortId,
-      shortIdBatch,
-      withModelView,
-      ToolError,
-      withPendingProposals,
-    },
+    toolkit: createPluginToolkit(),
     http,
     registerTool(toolModule: ToolModule) {
       scope.stage(() => {
@@ -530,7 +470,7 @@ export async function loadEntryTools(
         // handler cannot be called with either context directly.
         const handler = definition.handler as (
           input: unknown,
-          context: Parameters<typeof ownUtils>[0],
+          context: Parameters<typeof withPluginCallHttp>[0],
         ) => unknown;
         scope.track(
           services.register(discovery.id, {
@@ -538,7 +478,9 @@ export async function loadEntryTools(
             ...(typeof handler === "function"
               ? {
                   handler: (input, context) =>
-                    scope.invoke(() => handler(input, ownUtils(context))),
+                    scope.invoke(() =>
+                      handler(input, withPluginCallHttp(context, http)),
+                    ),
                 }
               : {}),
           } as typeof definition),
@@ -587,36 +529,7 @@ export async function loadEntryTools(
     },
     registerRpc(action, handler, options) {
       scope.stage(() => {
-        const parsedOptions = rpcOptionsSchema.safeParse(
-          options === undefined ? {} : options,
-        );
-        if (!parsedOptions.success) {
-          throw new Error(
-            `registerRpc: ${parsedOptions.error.issues
-              .map(
-                (issue) =>
-                  `${issue.path.join(".") || "options"}: ${issue.message}`,
-              )
-              .join("; ")}`,
-          );
-        }
-        if (
-          typeof action !== "string" ||
-          !action.trim() ||
-          typeof handler !== "function"
-        ) {
-          throw new Error(
-            "registerRpc: expected a non-empty action name and a handler function",
-          );
-        }
-        const parsedName = rpcActionNameSchema.safeParse(action);
-        if (!parsedName.success) {
-          throw new Error(
-            `registerRpc: ${parsedName.error.issues
-              .map((issue) => issue.message)
-              .join("; ")}`,
-          );
-        }
+        validatePluginRpcRegistration(action, handler, options);
         if (discovery.id === FRAMEWORK_PLUGIN_ID) {
           throw new Error(
             `[plugin-rpc] "${FRAMEWORK_PLUGIN_ID}" is reserved for framework actions`,
@@ -637,23 +550,7 @@ export async function loadEntryTools(
     },
     registerAppAction(action, handler) {
       scope.stage(() => {
-        if (
-          typeof action !== "string" ||
-          !action.trim() ||
-          typeof handler !== "function"
-        ) {
-          throw new Error(
-            "registerAppAction: expected a non-empty action name and a handler function",
-          );
-        }
-        const parsedName = rpcActionNameSchema.safeParse(action);
-        if (!parsedName.success) {
-          throw new Error(
-            `registerAppAction: ${parsedName.error.issues
-              .map((issue) => issue.message)
-              .join("; ")}`,
-          );
-        }
+        validatePluginActionRegistration("registerAppAction", action, handler);
         if (registeredAppActions.has(action)) {
           throw new Error(
             `registerAppAction: action "${action}" is already registered in this plugin`,
@@ -703,15 +600,7 @@ export async function loadEntryTools(
     },
     onAppEvent(event, handler) {
       scope.stage(() => {
-        if (
-          typeof event !== "string" ||
-          !(APP_EVENT_NAMES as readonly string[]).includes(event) ||
-          typeof handler !== "function"
-        ) {
-          throw new Error(
-            "onAppEvent: expected a valid AppEvent name and handler function",
-          );
-        }
+        validatePluginAppEventRegistration(event, handler);
         registeredAppEvents.add(event);
         unsupportedCapabilities.push({
           pluginId: discovery.id,
@@ -722,23 +611,7 @@ export async function loadEntryTools(
     },
     registerScheduledTask(taskId, handler) {
       scope.stage(() => {
-        if (
-          typeof taskId !== "string" ||
-          !taskId.trim() ||
-          typeof handler !== "function"
-        ) {
-          throw new Error(
-            "registerScheduledTask: expected a taskId and handler function",
-          );
-        }
-        const parsedId = scheduledTaskIdSchema.safeParse(taskId);
-        if (!parsedId.success) {
-          throw new Error(
-            `registerScheduledTask: ${parsedId.error.issues
-              .map((issue) => issue.message)
-              .join("; ")}`,
-          );
-        }
+        validatePluginScheduledTaskRegistration(taskId, handler);
         if (registeredScheduledTasks.has(taskId)) {
           throw new Error(
             `registerScheduledTask: task "${taskId}" is already registered in this plugin`,
@@ -754,15 +627,7 @@ export async function loadEntryTools(
     },
     registerFormValidator(name, validator) {
       scope.stage(() => {
-        if (
-          typeof name !== "string" ||
-          !name.trim() ||
-          typeof validator !== "function"
-        ) {
-          throw new Error(
-            "registerFormValidator: expected a name and validator function",
-          );
-        }
+        validatePluginFormValidatorRegistration(name, validator);
         if (registeredFormValidators.has(name)) {
           throw new Error(`Duplicate form validator: ${discovery.id}::${name}`);
         }
@@ -776,11 +641,7 @@ export async function loadEntryTools(
     },
     registerWires(wires) {
       scope.stage(() => {
-        if (!wires || typeof wires !== "object" || Array.isArray(wires)) {
-          throw new Error(
-            "registerWires: expected { image?, speech?, transcription?, music?, text? }",
-          );
-        }
+        validatePluginWireModule(wires);
         const claimWire = (kind: string, wireId: string) => {
           const namespacedId = `${discovery.id}/${wireId}`;
           const key = `${kind}:${namespacedId}`;
@@ -791,49 +652,14 @@ export async function loadEntryTools(
           }
           registeredWires.add(key);
         };
-        if (wires.text !== undefined && !Array.isArray(wires.text)) {
-          throw new Error("registerWires: text wires must be an array");
+        for (const wire of validatedPluginWires(wires.text, "text")) {
+          claimWire("text", wire.id);
         }
-        for (const wire of wires.text ?? []) {
-          const candidate: unknown = wire;
-          if (
-            !hasWireShape(candidate, "generateText") ||
-            typeof Reflect.get(candidate, "streamText") !== "function"
-          ) {
-            throw new Error(
-              "registerWires: expected { id: string, generateText: function, streamText: function }",
-            );
-          }
-          claimWire("text", candidate.id);
-        }
-        const groups: ReadonlyArray<{
-          readonly kind: string;
-          readonly wires: unknown;
-          readonly method: string;
-        }> = [
-          { kind: "image", wires: wires.image, method: "generate" },
-          { kind: "speech", wires: wires.speech, method: "synthesize" },
-          {
-            kind: "transcription",
-            wires: wires.transcription,
-            method: "transcribe",
-          },
-          { kind: "music", wires: wires.music, method: "compose" },
-        ];
-        for (const group of groups) {
-          if (group.wires !== undefined && !Array.isArray(group.wires)) {
-            throw new Error(
-              `registerWires: ${group.method} wires must be an array`,
-            );
-          }
-          for (const wire of (group.wires as readonly unknown[] | undefined) ??
-            []) {
-            if (!hasWireShape(wire, group.method)) {
-              throw new Error(
-                `registerWires: expected { id: string, ${group.method}: function }`,
-              );
-            }
-            claimWire(group.kind, wire.id);
+        for (const { kind, wires: members, method } of pluginMediaWireGroups(
+          wires,
+        )) {
+          for (const wire of validatedPluginWires(members, method)) {
+            claimWire(kind, wire.id);
           }
         }
         unsupportedCapabilities.push({

@@ -193,6 +193,22 @@ export type {
   PluginToolkit,
 } from "./plugin-api.js";
 export {
+  createPluginToolkit,
+  withCallSignal,
+  withPluginCallHttp,
+} from "./plugin-entry-utils.js";
+export {
+  pluginMediaWireGroups,
+  validatedPluginWires,
+  validatePluginActionRegistration,
+  validatePluginAppEventRegistration,
+  validatePluginFormValidatorRegistration,
+  validatePluginRegistrationOptions,
+  validatePluginRpcRegistration,
+  validatePluginScheduledTaskRegistration,
+  validatePluginWireModule,
+} from "./plugin-entry-validation.js";
+export {
   runSandboxWorker,
   SandboxWorkerError,
   type SandboxWorkerErrorCode,

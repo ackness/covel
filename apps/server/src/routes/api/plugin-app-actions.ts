@@ -23,7 +23,7 @@ import type { SecretVault } from "../../trust/secret-vault.js";
 import type { TrustedSourceService } from "../../trust/trusted-source-service.js";
 import type { AppActionRegistry } from "./bootstrap/app-actions.js";
 import type { AppScheduler } from "./bootstrap/app-scheduler.js";
-import { withCallSignal } from "./bootstrap/entry-http.js";
+import { withCallSignal } from "@covel/runtime";
 import type { InstancePluginRegistry } from "./bootstrap/instance-plugins.js";
 import {
   buildPluginInstanceSurface,

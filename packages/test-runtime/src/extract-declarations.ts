@@ -18,20 +18,13 @@ import {
   type ServiceContribution,
 } from "@covel/shared";
 import {
+  createPluginToolkit,
   draftHoldingKey,
   isDraftHoldingEvent,
   PluginEntryScope,
   type PluginAPI,
 } from "@covel/runtime";
-import {
-  tool,
-  z,
-  shortId,
-  shortIdBatch,
-  withModelView,
-  ToolError,
-  withPendingProposals,
-} from "@covel/tools";
+import { z } from "@covel/tools";
 
 export type { ExtractedDeclarations } from "@covel/plugin-loader";
 
@@ -119,15 +112,7 @@ export async function extractDeclarations(
   const api: PluginAPI = {
     pluginId: path.basename(root),
     signal: scope.signal,
-    toolkit: {
-      tool,
-      z,
-      shortId,
-      shortIdBatch,
-      withPendingProposals,
-      withModelView,
-      ToolError,
-    },
+    toolkit: createPluginToolkit(),
     http: {
       fetchWithRetry: () => unavailable("http.fetchWithRetry"),
       validateBaseUrl: () => unavailable("http.validateBaseUrl"),
