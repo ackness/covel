@@ -33,7 +33,11 @@ import {
 import { SuspensionsPanel } from "./suspensions-panel.js";
 import { ExecutionRecoveryNotice } from "./execution-recovery-notice.js";
 import { MemoryIndexNotice } from "./memory-index-notice.js";
-import { SetupProgressNotice, setupProgress } from "./setup-progress-notice.js";
+import {
+  SetupProgressNotice,
+  setupProgress,
+  useSetupProgressRetry,
+} from "./setup-progress-notice.js";
 import { WorldDataNoticeCards } from "./world-data-notices.js";
 import { SessionPluginNoticeCards } from "./session-plugin-notices.js";
 import { WorldStateNotice } from "./world-state-notice.js";
@@ -84,6 +88,7 @@ import { SessionBackdrop } from "./session-backdrop.js";
 import { SessionMusic } from "./session-music.js";
 import {
   SessionModelUsesContext,
+  UnassignedTextModelContext,
   sessionModelUses,
 } from "./provider-failure-notice.js";
 import { SceneHud } from "./scene-hud.js";
@@ -166,10 +171,11 @@ export function GameView({
     [executing, executionSteps, messages, state.executionRecovery?.status],
   );
   const navigate = useNavigate();
-  const { resolvedSlots, refresh: refreshSlots } = useSlotConfig(
-    presets,
-    llmConfig,
-  );
+  const {
+    resolvedSlots,
+    hasUnassignedTextModel,
+    refresh: refreshSlots,
+  } = useSlotConfig(presets, llmConfig);
 
   const pluginThemes = usePluginThemes(
     session.id,
@@ -472,6 +478,39 @@ export function GameView({
     if (confirmed) onResetSession();
   };
 
+  const currentSetupProgress = useMemo(
+    () =>
+      setupProgress({
+        session,
+        plugins,
+        locale: i18n.language,
+        messages,
+        submittedBlockIds,
+        executing,
+        recovery: state.executionRecovery,
+        steps: executionSteps,
+      }),
+    [
+      session,
+      plugins,
+      i18n.language,
+      messages,
+      submittedBlockIds,
+      executing,
+      state.executionRecovery,
+      executionSteps,
+    ],
+  );
+  const rearmSetupRuntime = useCallback(
+    (runtimeId: string) => resolveSetupRuntime(session.id, runtimeId, "retry"),
+    [resolveSetupRuntime, session.id],
+  );
+  const setupRetry = useSetupProgressRetry({
+    progress: currentSetupProgress,
+    onRearm: rearmSetupRuntime,
+    onRun: onBeginAdventure,
+  });
+
   // ── Layout ─────────────────────────────────────────────────────
 
   const renderMessages = (content?: "story" | "pending") => (
@@ -502,6 +541,8 @@ export function GameView({
       onSubmitInteraction={onSubmitInteraction}
       onRetryRuntime={onRetryRuntime}
       onBeginAdventure={onBeginAdventure}
+      setupProgress={setupRetry}
+      onOpenSettings={settings.openWithKey}
       messagesEndRef={messagesEndRef}
     />
   );
@@ -777,20 +818,7 @@ export function GameView({
             refreshKey={settings.open}
           />
           <SetupProgressNotice
-            progress={setupProgress({
-              session,
-              plugins,
-              locale: i18n.language,
-              messages,
-              submittedBlockIds,
-              executing,
-              recovery: state.executionRecovery,
-              steps: executionSteps,
-            })}
-            onRearm={(runtimeId) =>
-              resolveSetupRuntime(session.id, runtimeId, "retry")
-            }
-            onRun={onBeginAdventure}
+            controller={setupRetry}
             onOpenSettings={settings.openWithKey}
           />
           {consentEntry && (
@@ -936,6 +964,8 @@ export function GameView({
               onSubmitInteraction={onSubmitInteraction}
               onRetryRuntime={onRetryRuntime}
               onBeginAdventure={onBeginAdventure}
+              setupProgress={setupRetry}
+              onOpenSettings={settings.openWithKey}
               onViewModeChange={handleViewModeChange}
               immersive={immersive}
               onToggleImmersive={() => setImmersive((v) => !v)}
@@ -1007,9 +1037,11 @@ export function GameView({
   );
   return (
     <SessionModelUsesContext.Provider value={modelUses}>
-      <StoryRevealProvider sessionId={session.id} messages={messages}>
-        {content}
-      </StoryRevealProvider>
+      <UnassignedTextModelContext.Provider value={hasUnassignedTextModel}>
+        <StoryRevealProvider sessionId={session.id} messages={messages}>
+          {content}
+        </StoryRevealProvider>
+      </UnassignedTextModelContext.Provider>
     </SessionModelUsesContext.Provider>
   );
 }

@@ -60,6 +60,7 @@ import { StagePluginPanels } from "./StagePluginPanels.js";
 import { StageChoices } from "./StageChoices.js";
 import type { ComposerModes } from "../game-view/use-composer-modes.js";
 import { StageExecutionStatus } from "./StageExecutionStatus.js";
+import type { SetupProgressController } from "../setup-progress-notice.js";
 import {
   SessionWidthHandle,
   useSessionWidth,
@@ -108,6 +109,8 @@ export interface StageViewProps {
     sourceTurnId?: string,
   ) => void;
   readonly onBeginAdventure: () => void;
+  readonly setupProgress?: SetupProgressController;
+  readonly onOpenSettings?: (key: "llm.providers" | "llm.slots") => void;
   readonly onViewModeChange: (mode: "parsed") => void;
   /** Whether studio rails are collapsed for full-screen immersion. */
   readonly immersive: boolean;
@@ -449,6 +452,7 @@ export function StageView(props: StageViewProps): ReactElement {
             <ChatMessages
               {...props}
               viewMode="parsed"
+              setupProgress={undefined}
               showExecutionTimeline={false}
               executionError={null}
             />

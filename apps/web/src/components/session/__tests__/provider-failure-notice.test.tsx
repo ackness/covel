@@ -15,9 +15,12 @@ import { NoticeHost } from "@/components/ui/notice-host.js";
 import {
   SetupProgressNotice,
   setupProgress,
+  useSetupProgressRetry,
+  type SetupProgress,
 } from "../setup-progress-notice.js";
 import {
   SessionModelUsesContext,
+  UnassignedTextModelContext,
   formatModelUses,
   sessionModelUses,
 } from "../provider-failure-notice.js";
@@ -85,6 +88,26 @@ function history(errorKind = "auth", error = "opaque provider response") {
       },
     },
   ]);
+}
+
+function SetupNotice({
+  progress,
+  onOpenSettings,
+}: {
+  progress: SetupProgress | null;
+  onOpenSettings: (key: string) => void;
+}) {
+  const controller = useSetupProgressRetry({
+    progress,
+    onRearm: vi.fn(),
+    onRun: vi.fn(),
+  });
+  return (
+    <SetupProgressNotice
+      controller={controller}
+      onOpenSettings={onOpenSettings}
+    />
+  );
 }
 
 describe("provider failure scope", () => {
@@ -183,12 +206,7 @@ describe("provider failure scope", () => {
         <SessionModelUsesContext.Provider
           value={sessionModelUses([plugin], [slot("story")])}
         >
-          <SetupProgressNotice
-            progress={progress}
-            onRearm={vi.fn()}
-            onRun={vi.fn()}
-            onOpenSettings={vi.fn()}
-          />
+          <SetupNotice progress={progress} onOpenSettings={vi.fn()} />
         </SessionModelUsesContext.Provider>
       </>,
     );
@@ -344,5 +362,31 @@ describe("provider failure scope", () => {
     expect(
       sessionModelUses([plugin], [{ ...slot("story"), isAvailable: false }]),
     ).toEqual([]);
+  });
+
+  it("suggests AI roles when another configured model is ready but unassigned", () => {
+    vi.useFakeTimers();
+    const onOpenSettings = vi.fn();
+    render(
+      <SessionModelUsesContext.Provider
+        value={[{ slotId: "story", provider: "openai", hasCredentials: false }]}
+      >
+        <UnassignedTextModelContext.Provider value={true}>
+          <SetupNotice
+            progress={{
+              kind: "failed",
+              blocked: [],
+              error: "HTTP 404 model not found",
+            }}
+            onOpenSettings={onOpenSettings}
+          />
+          <NoticeHost />
+        </UnassignedTextModelContext.Provider>
+      </SessionModelUsesContext.Provider>,
+    );
+    act(() => vi.advanceTimersByTime(1500));
+    expect(screen.getByText(/may still need an assignment/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Open AI roles" }));
+    expect(onOpenSettings).toHaveBeenCalledWith("llm.slots");
   });
 });

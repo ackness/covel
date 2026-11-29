@@ -97,8 +97,26 @@ describe("useSlotConfig", () => {
         ).toBe(ready),
       );
       expect(result.current.resolvedSlots[0]?.hasCredentials).toBe(ready);
+      expect(result.current.hasUnassignedTextModel).toBe(false);
     },
   );
+
+  it("detects a text model with credentials until it is assigned to a role", () => {
+    modelSettings.customPresets = [
+      {
+        ...preset("model-b", "openai", "gpt-new"),
+        protocol: "openai-chat-v1",
+        baseUrl: "http://127.0.0.1:8080/v1",
+      },
+    ];
+    const { result, rerender } = renderHook(() => useSlotConfig([]));
+    expect(result.current.hasUnassignedTextModel).toBe(true);
+
+    modelSettings.slotConfig = { story: { modelRef: "model-b" } };
+    modelSettings.values.set("llm.slotConfig", modelSettings.slotConfig);
+    rerender();
+    expect(result.current.hasUnassignedTextModel).toBe(false);
+  });
 
   it("does not advertise server defaults for an unresolved explicit local model", () => {
     modelSettings.slotConfig = { story: { modelRef: "missing" } };

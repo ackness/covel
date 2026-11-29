@@ -129,15 +129,20 @@ for (const explicitSetup of [false, true]) {
           expect(action.ok()).toBe(true);
           await action.text();
           await waitForTurnIdle(page);
-          await expect(page.getByTestId("notice-setup-progress")).toContainText(
-            "A setup step is still waiting",
-          );
-          await expect(page.getByTestId("notice-setup-progress")).toContainText(
-            "Ability Checks",
-          );
-          await expect(
-            page.getByRole("button", { name: "Continue setup", exact: true }),
-          ).toBeVisible();
+          for (const testId of [
+            "notice-setup-progress",
+            "setup-progress-inline",
+          ]) {
+            const setup = page.getByTestId(testId);
+            await expect(setup).toContainText("A setup step is still waiting");
+            await expect(setup).toContainText("Ability Checks");
+            await expect(
+              setup.getByRole("button", {
+                name: "Continue setup",
+                exact: true,
+              }),
+            ).toBeVisible();
+          }
           expect(await readSession()).toMatchObject({
             phase: "setup",
             completedPlayerTurns: 0,

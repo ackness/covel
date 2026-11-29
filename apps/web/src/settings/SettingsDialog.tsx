@@ -296,7 +296,7 @@ export function SettingsDialog({
                   {t("settings.loadFailedReadOnly")}
                 </p>
               )}
-              {renderPane(selectedNode, t)}
+              {renderPane(selectedNode, t, setSelected)}
             </div>
           </section>
         </div>
@@ -332,6 +332,7 @@ function isSelectable(node: NavNode): boolean {
 function renderPane(
   node: NavNode | null,
   t: TranslateFn,
+  onSelectNode: (nodeId: string) => void,
 ) {
   if (!node) {
     return (
@@ -341,7 +342,10 @@ function renderPane(
     );
   }
   if (node.id === "llm.slots") return <LlmSlotsPane />;
-  if (node.id === "llm.providers") return <LlmPresetsPane />;
+  if (node.id === "llm.providers")
+    return (
+      <LlmPresetsPane onOpenAiRoles={() => onSelectNode("llm.slots")} />
+    );
   if (node.id === "llm.advanced")
     return (
       <>

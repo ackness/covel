@@ -25,6 +25,7 @@ import {
 import { emitToast } from "@/lib/toast-channel.js";
 import { Button } from "@/components/ui/button.js";
 import { useSession } from "@/stores/session-store.js";
+import { useSlotConfig } from "@/hooks/use-slot-config.js";
 import {
   buildProviderCatalog,
   bindFirstProviderModel,
@@ -43,10 +44,18 @@ import { useSettingsRevision } from "../use-settings-revision.js";
 import { SettingsPaneHeader } from "../pane-layout.js";
 
 /** Provider catalogue with connection settings and one-to-many model editing. */
-export function LlmPresetsPane() {
+export function LlmPresetsPane({
+  onOpenAiRoles,
+}: {
+  onOpenAiRoles?: () => void;
+} = {}) {
   const { notice, show, clear } = usePaneNotice();
   const { t } = useTranslation();
   const { state } = useSession();
+  const { resolvedSlots, hasUnassignedTextModel } = useSlotConfig(
+    state.presets,
+    state.llmConfig,
+  );
   const fileRef = useRef<HTMLInputElement>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -178,6 +187,42 @@ export function LlmPresetsPane() {
       : undefined;
   };
 
+  const notifyAddedModels = (
+    previousSlots: ReturnType<typeof getSlotConfig>,
+    nextSlots: ReturnType<typeof getSlotConfig>,
+    isTextProtocol: boolean,
+  ) => {
+    const boundSlots = Object.keys(nextSlots).filter(
+      (slotId) => !previousSlots[slotId],
+    );
+    if (boundSlots.length > 0) {
+      show({
+        tone: "success",
+        message: t("settings.providerRolesAssigned", {
+          roles: boundSlots
+            .map((slotId) => t(`session.modelUse.${slotId}`))
+            .join(", "),
+        }),
+      });
+    } else if (isTextProtocol) {
+      show(
+        {
+          tone: "success",
+          message: t("settings.providerModelAddedUnassigned"),
+          ...(onOpenAiRoles
+            ? {
+                action: {
+                  label: t("session.recoveryAiRoles"),
+                  onClick: onOpenAiRoles,
+                },
+              }
+            : {}),
+        },
+        8000,
+      );
+    }
+  };
+
   const handleAddProvider = async () => {
     const providerId = normalizeProviderId(providerDraft.providerId);
     if (!providerId || parseModelIds(providerDraft.modelIds).length === 0) {
@@ -200,30 +245,17 @@ export function LlmPresetsPane() {
       providerDraft.reasoningDefaults,
     );
     if (!prepared) return;
+    const isTextProtocol = protocolOutputModalities(protocol).includes("text");
     const currentSlots = getSlotConfig();
     const nextSlots = bindFirstProviderModel(
       currentSlots,
       profiles,
-      protocolOutputModalities(protocol).includes("text")
-        ? prepared.firstModelRef
-        : undefined,
+      isTextProtocol ? prepared.firstModelRef : undefined,
       state.presets,
       state.llmConfig?.slots ?? {},
     );
     if (!(await commit(prepared.profiles, nextSlots))) return;
-    const boundSlots = Object.keys(nextSlots).filter(
-      (slotId) => !currentSlots[slotId],
-    );
-    if (boundSlots.length > 0) {
-      show({
-        tone: "success",
-        message: t("settings.providerRolesAssigned", {
-          roles: boundSlots
-            .map((slotId) => t(`session.modelUse.${slotId}`))
-            .join(", "),
-        }),
-      });
-    }
+    notifyAddedModels(currentSlots, nextSlots, isTextProtocol);
     setSelectedProviderId(providerId);
     setMobileDetailsOpen(true);
     setProviderDraft(EMPTY_PROVIDER_DRAFT);
@@ -238,7 +270,22 @@ export function LlmPresetsPane() {
       modelReasoningDraft,
       modelProtocolDraft || undefined,
     );
-    if (!prepared || !(await commit(prepared.profiles))) return;
+    if (!prepared) return;
+    const effectiveProtocol = modelProtocolDraft || selectedProvider.protocol;
+    const isTextProtocol =
+      protocolOutputModalities(effectiveProtocol).includes("text");
+    const currentSlots = getSlotConfig();
+    const nextSlots = bindFirstProviderModel(
+      currentSlots,
+      profiles,
+      isTextProtocol ? prepared.firstModelRef : undefined,
+      state.presets,
+      state.llmConfig?.slots ?? {},
+    );
+    const slotsChanged = nextSlots !== currentSlots;
+    if (!(await commit(prepared.profiles, slotsChanged ? nextSlots : undefined)))
+      return;
+    notifyAddedModels(currentSlots, nextSlots, isTextProtocol);
     setModelReasoningDraft({});
     setModelProtocolDraft("");
     setModelIdsDraft("");
@@ -356,6 +403,12 @@ export function LlmPresetsPane() {
     }
   };
 
+  const showUnassignedBanner =
+    hasUnassignedTextModel &&
+    resolvedSlots.some(
+      (slot) => slot.tag === "text" && slot.hasCredentials === false,
+    );
+
   return (
     <div aria-busy={saving} className="@container min-w-0">
       <SettingsPaneHeader
@@ -372,6 +425,26 @@ export function LlmPresetsPane() {
           </Button>
         }
       />
+
+      {showUnassignedBanner && (
+        <div
+          data-testid="unassigned-model-banner"
+          className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-foreground"
+        >
+          <span>{t("session.modelLineUnassigned")}</span>
+          {onOpenAiRoles && (
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              className="shrink-0"
+              onClick={onOpenAiRoles}
+            >
+              {t("session.recoveryAiRoles")}
+            </Button>
+          )}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 gap-4 @2xl:grid-cols-[11rem_minmax(0,1fr)] @2xl:gap-6">
         <ProviderList

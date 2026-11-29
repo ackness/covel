@@ -538,6 +538,7 @@
       "turnedOffNeeds": "Также выключено: {{plugins}} — им нужен «{{plugin}}»."
     },
     "recoveryModelSettings": "Настройки модели",
+    "recoveryAiRoles": "Открыть роли ИИ",
     "setupRunning": "Подготовка к игре",
     "setupExecutionSummary": "Подготовка начала · {{count}} задач",
     "setupExecutionSummary_one": "Подготовка начала · {{count}} задача",
@@ -551,7 +552,8 @@
       "rate_limited": "{{provider}} ограничивает частоту запросов. Проверьте использование и квоту.",
       "sharedKey": "{{slots}} — эти роли ИИ ({{count}}) в игре используют {{provider}}. Исправление ключа поможет всем.",
       "sharedAccount": "{{slots}} — эти роли ИИ ({{count}}) в игре используют {{provider}} и тоже могут быть затронуты. Проверьте аккаунт и лимиты провайдера.",
-      "missing_key": "Для {{provider}} не указан API-ключ. Добавьте ключ в настройках моделей."
+      "missing_key": "Для {{provider}} не указан API-ключ. Добавьте ключ в настройках моделей.",
+      "unassignedModel": "Возможно, добавленную модель ещё нужно назначить в ролях ИИ."
     },
     "modelUse": {
       "story": "Сюжет",
@@ -650,7 +652,8 @@
     "roleHostHint": "Вы ведёте игру: сами решаете, как развивается история и как реагируют персонажи.",
     "roleSpectatorHint": "Только наблюдение: ИИ сам ведёт историю.",
     "modelLineUsing": "Используется: {{model}} ·",
-    "modelLineNoKey": "У выбранного ИИ пока нет ключа, игра не запустится.",
+    "modelLineUnassigned": "Другая модель уже настроена, но ещё не назначена в ролях ИИ.",
+    "modelLineNoKey": "Для некоторых выбранных ролей ИИ не указан API-ключ. Их задачи могут завершиться ошибкой.",
     "modelLineNone": "ИИ пока не настроен.",
     "modelLineChange": "Изменить",
     "modelLineSetUp": "Настроить",
@@ -1554,6 +1557,7 @@
     "desktopRefreshFailed": "Не удалось обновить сведения о приложении. Повторите попытку.",
     "providerImportSucceeded": "Провайдеры и модели импортированы.",
     "providerRolesAssigned": "Назначены роли ИИ: {{roles}}",
+    "providerModelAddedUnassigned": "Модель добавлена. Назначьте её в «Ролях ИИ», чтобы использовать в игре.",
     "numberExample": "Например, {{value}}",
     "pricePerImageValue": "{{price}}/изобр.",
     "pricePerMillionValue": "{{price}}/млн токенов",

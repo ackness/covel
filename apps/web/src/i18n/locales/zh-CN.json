@@ -454,6 +454,7 @@
       "turnedOffNeeds": "同时关闭了 {{plugins}}：它们需要“{{plugin}}”。"
     },
     "recoveryModelSettings": "模型设置",
+    "recoveryAiRoles": "前往 AI 分工",
     "setupRunning": "正在准备开局",
     "setupExecutionSummary": "开局准备 · {{count}} 个任务",
     "providerFailure": {
@@ -463,7 +464,8 @@
       "rate_limited": "{{provider}} 正在限制请求，请检查用量和额度。",
       "sharedKey": "{{slots}}，共 {{count}} 个分工都在用 {{provider}}，修好密钥对它们都生效。",
       "sharedAccount": "{{slots}}，共 {{count}} 个分工都在用 {{provider}}，也可能受影响。请检查这个服务商的账户和限额。",
-      "missing_key": "没有填写 {{provider}} 的 API 密钥，请在模型设置中填写。"
+      "missing_key": "没有填写 {{provider}} 的 API 密钥，请在模型设置中填写。",
+      "unassignedModel": "如果你刚添加了模型，请在「AI 分工」中把它分配给受影响的任务。"
     },
     "modelUse": {
       "story": "剧情",
@@ -562,7 +564,8 @@
     "roleHostHint": "你来主持：替 AI 决定剧情走向和角色的反应。",
     "roleSpectatorHint": "只看不参与，AI 自己推进故事。",
     "modelLineUsing": "使用：{{model}} ·",
-    "modelLineNoKey": "已选的 AI 还缺少密钥，现在开始会失败。",
+    "modelLineUnassigned": "你已为其他模型配置凭据，请在「AI 分工」中为本局任务选用这些模型。",
+    "modelLineNoKey": "本局选用的部分 AI 分工缺少 API 密钥，对应任务可能失败。",
     "modelLineNone": "还没有设置 AI。",
     "modelLineChange": "修改",
     "modelLineSetUp": "去设置",
@@ -1458,6 +1461,7 @@
     "desktopRefreshFailed": "无法刷新桌面信息，请重试。",
     "providerImportSucceeded": "已导入服务商和模型。",
     "providerRolesAssigned": "已分配 AI 分工：{{roles}}",
+    "providerModelAddedUnassigned": "模型已添加，如需在游戏中使用，请前往「AI 分工」分配。",
     "numberExample": "例如 {{value}}",
     "pricePerImageValue": "{{price}}/张",
     "pricePerMillionValue": "{{price}}/百万 token",

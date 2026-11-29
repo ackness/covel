@@ -6,6 +6,7 @@ import { ExecutionTimeline } from "../execution-timeline.js";
 import { resolveI18nSentinel } from "../execution-runtime-status.js";
 import type { StageViewProps } from "./StageView.js";
 import { ActionableErrorNotice } from "@/components/shared/actionable-error-notice.js";
+import { SetupProgressInlineCard } from "../setup-progress-notice.js";
 
 type Props = Pick<
   StageViewProps,
@@ -16,6 +17,8 @@ type Props = Pick<
   | "executionError"
   | "plugins"
   | "onRetryRuntime"
+  | "setupProgress"
+  | "onOpenSettings"
 >;
 
 /** Stage and chat share the same source-turn task projection and retry target. */
@@ -27,6 +30,8 @@ export function StageExecutionStatus({
   executionError,
   plugins,
   onRetryRuntime,
+  setupProgress,
+  onOpenSettings,
 }: Props) {
   const { t } = useTranslation();
   const { latestTurn } = useMemo(
@@ -40,7 +45,11 @@ export function StageExecutionStatus({
   const showTasks =
     !!turn?.steps.length &&
     (executing || turn.steps.some((step) => step.status === "failed"));
-  if (!executing && !showTasks && !executionError) return null;
+  const showSetupProgress = Boolean(
+    setupProgress?.progress && setupProgress.settled && onOpenSettings,
+  );
+  if (!executing && !showTasks && !executionError && !showSetupProgress)
+    return null;
   const resolvedError = resolveI18nSentinel(executionError ?? undefined, t);
   const canRetry = !executing && !!turn?.turnId && !!onRetryRuntime;
   return (
@@ -77,6 +86,14 @@ export function StageExecutionStatus({
                 : undefined
             }
           />
+        )}
+        {showSetupProgress && setupProgress && onOpenSettings && (
+          <div className={showTasks || executing ? "mt-2" : undefined}>
+            <SetupProgressInlineCard
+              controller={setupProgress}
+              onOpenSettings={onOpenSettings}
+            />
+          </div>
         )}
         {executionError && (
           <div className="flex items-start gap-2" data-testid="stage-error">

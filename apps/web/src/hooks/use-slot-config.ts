@@ -80,6 +80,18 @@ export function formatSlotLabel(
   return slot.slotId;
 }
 
+function hasLocalProviderKey(provider: string): boolean {
+  return Boolean(getSettings().get<string>(`keys.${provider}`)?.trim());
+}
+
+function hasCustomPresetCredentials(preset: PresetSummary): boolean {
+  return (
+    hasLocalProviderKey(preset.provider) ||
+    isLoopbackBaseUrl(preset.baseUrl) ||
+    preset.serverCredentialsAvailable === true
+  );
+}
+
 /**
  * Hook that reactively reads slot config + custom presets from SettingsStore,
  * merged with server presets and llm.toml slot definitions. `refresh()` is
@@ -258,18 +270,12 @@ export function useSlotConfig(
       ...slot,
       hasCredentials: (() => {
         const provider = slot.preset?.provider ?? slot.serverProvider;
-        const localKey = provider
-          ? getSettings().get<string>(`keys.${provider}`)
-          : undefined;
-        if (localKey?.trim()) return true;
         if (slot.preset?.scope === "custom") {
           // The registry checked this exact endpoint/protocol as request-scoped.
           // A server slot's preset override is not a trusted provider default.
-          return (
-            isLoopbackBaseUrl(slot.preset.baseUrl) ||
-            slot.preset.serverCredentialsAvailable === true
-          );
+          return hasCustomPresetCredentials(slot.preset);
         }
+        if (provider && hasLocalProviderKey(provider)) return true;
         const server = llmConfig?.slots[slot.slotId];
         // A service on this machine (Ollama, a local gateway) takes no key.
         if (isLoopbackBaseUrl(slot.preset?.baseUrl ?? server?.baseUrl))
@@ -298,5 +304,28 @@ export function useSlotConfig(
     credentialRevision,
   ]);
 
-  return { slotConfig, resolvedSlots, allPresets, refresh };
+  const hasUnassignedTextModel = useMemo(
+    () =>
+      localPresets.some(
+        (preset) =>
+          isRoleModelCompatible(preset, "text") &&
+          hasCustomPresetCredentials(preset) &&
+          !resolvedSlots.some(
+            (slot) =>
+              slot.tag === "text" &&
+              slot.isAvailable !== false &&
+              slot.preset?.scope === "custom" &&
+              slot.preset.id === preset.id,
+          ),
+      ),
+    [localPresets, resolvedSlots, credentialRevision],
+  );
+
+  return {
+    slotConfig,
+    resolvedSlots,
+    allPresets,
+    hasUnassignedTextModel,
+    refresh,
+  };
 }

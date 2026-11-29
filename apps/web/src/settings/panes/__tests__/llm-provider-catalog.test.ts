@@ -239,6 +239,29 @@ describe("provider catalogue", () => {
     ).toEqual({});
   });
 
+  it("auto-binds the first text model even when a non-text model already exists", () => {
+    expect(
+      bindFirstProviderModel(
+        {},
+        [
+          {
+            id: "evaluator",
+            name: "Evaluator",
+            baseUrl: "https://eval.example/v1",
+            protocol: "openai-decisions-v1",
+            models: [{ ref: "eval", modelId: "decision-model" }],
+          },
+        ],
+        "model_text",
+        [],
+        { story: { builtinDefault: true, serverKeyConfigured: false } },
+      ),
+    ).toEqual({
+      story: { modelRef: "model_text" },
+      plugin: { modelRef: "model_text" },
+    });
+  });
+
   it("preserves explicit server assignments for each core slot", () => {
     const serverPreset = {
       id: "server-story",

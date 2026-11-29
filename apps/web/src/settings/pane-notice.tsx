@@ -1,8 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Button } from "@/components/ui/button.js";
 
 export interface PaneNoticeState {
   message: string;
   tone: "success" | "error";
+  action?: {
+    label: string;
+    onClick: () => void;
+  };
 }
 
 /** Each new result owns its full display time; an older timer cannot hide it. */
@@ -31,9 +36,20 @@ export function PaneNotice({ notice }: { notice: PaneNoticeState | null }) {
   return (
     <div
       role={notice.tone === "error" ? "alert" : "status"}
-      className={`rounded border px-3 py-2 text-xs ${notice.tone === "error" ? "border-destructive/20 bg-destructive/10 text-destructive" : "border-primary/20 bg-primary/10 text-primary"}`}
+      className={`flex flex-wrap items-center justify-between gap-2 rounded border px-3 py-2 text-xs ${notice.tone === "error" ? "border-destructive/20 bg-destructive/10 text-destructive" : "border-primary/20 bg-primary/10 text-primary"}`}
     >
-      {notice.message}
+      <span>{notice.message}</span>
+      {notice.action && (
+        <Button
+          type="button"
+          variant="outline"
+          size="xs"
+          className="shrink-0"
+          onClick={notice.action.onClick}
+        >
+          {notice.action.label}
+        </Button>
+      )}
     </div>
   );
 }

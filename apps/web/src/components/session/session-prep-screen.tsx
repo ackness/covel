@@ -94,10 +94,11 @@ export function SessionPrepScreen({
   const worldPluginSettings = worldPluginSettingsSchema.safeParse(
     world.metadata?.pluginSettings,
   );
-  const { resolvedSlots, refresh: refreshSlots } = useSlotConfig(
-    presets,
-    llmConfig,
-  );
+  const {
+    resolvedSlots,
+    hasUnassignedTextModel,
+    refresh: refreshSlots,
+  } = useSlotConfig(presets, llmConfig);
 
   const prepareWorldForServer = useMemo(() => {
     let prepared = false;
@@ -451,11 +452,19 @@ export function SessionPrepScreen({
   );
 
   const usableTextSlot = resolvedSlots.find(isUsableTextSlot);
-  const modelLine: ModelLine = usableTextSlot
-    ? { kind: "ready", model: formatSlotLabel(usableTextSlot) ?? "" }
-    : resolvedSlots.some((slot) => slot.tag === "text")
-      ? { kind: "no-key" }
-      : { kind: "none" };
+  const modelLine: ModelLine =
+    usableTextSlot && missingModelUses.length === 0
+      ? { kind: "ready", model: formatSlotLabel(usableTextSlot) ?? "" }
+      : hasUnassignedTextModel
+        ? { kind: "unassigned" }
+        : resolvedSlots.some(
+              (slot) =>
+                slot.tag === "text" &&
+                slot.hasCredentials === false &&
+                slot.isAvailable !== false,
+            )
+          ? { kind: "no-key" }
+          : { kind: "none" };
   const canStart =
     !isStarting &&
     !pluginPlanUnavailable &&
@@ -474,9 +483,14 @@ export function SessionPrepScreen({
         open={credentialConfirmOpen}
         onOpenChange={setCredentialConfirmOpen}
         uses={missingModelUses}
+        hasReadyAlternative={hasUnassignedTextModel}
         onConfigure={() => {
           setCredentialConfirmOpen(false);
           openSettingsAt("llm.providers");
+        }}
+        onOpenAiRoles={() => {
+          setCredentialConfirmOpen(false);
+          openSettingsAt("llm.slots");
         }}
         onStart={() => void handleStart(true)}
       />
@@ -510,12 +524,12 @@ export function SessionPrepScreen({
               className="absolute left-0 top-0 h-1 w-28"
               style={{ background: "var(--world-accent)" }}
             />
-            <div className="relative z-10 flex min-h-59 md:min-h-63 flex-col justify-between p-5 md:p-7 text-white">
+            <div className="relative z-10 flex min-h-59 md:min-h-63 flex-col justify-between gap-6 p-6 md:p-8 text-white">
               <div className="flex items-center justify-between gap-4">
                 <Button
                   variant="ghost"
                   size="sm"
-                  className="h-10 border border-white/18 bg-black/28 px-3 text-white/85 hover:bg-white/12 hover:text-white"
+                  className="h-9 gap-2 border border-white/18 bg-black/28 px-4 has-[>svg]:px-4 text-white/85 hover:bg-white/12 hover:text-white"
                   onClick={onBack}
                 >
                   <ArrowLeft className="w-4 h-4" />
@@ -554,7 +568,9 @@ export function SessionPrepScreen({
             model={modelLine}
             onChangeModel={() =>
               openSettingsAt(
-                modelLine.kind === "ready" ? "llm.slots" : "llm.providers",
+                modelLine.kind === "ready" || modelLine.kind === "unassigned"
+                  ? "llm.slots"
+                  : "llm.providers",
               )
             }
             customOpen={customOpen}
