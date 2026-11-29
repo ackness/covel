@@ -40,7 +40,6 @@ export type { ToolCallResult } from "./client.js";
 export { validateOutput } from "./output-validator.js";
 
 // ── Character schema validation ──────────────────────────────────
-export { validateFieldsAgainstSchema } from "./schema-validator.js";
 export type {
   SchemaValidationResult,
   SchemaValidationIssue,
@@ -73,7 +72,6 @@ export {
   SEARCH_TOOLS_JSON_SCHEMA,
   buildSearchToolsDescription,
   rankToolSearchDocs,
-  tokenizeForToolSearch,
   parameterSchemaSearchText,
 } from "./builtin/tool-search.js";
 export type { ToolSearchDoc } from "./builtin/tool-search.js";
@@ -95,7 +93,6 @@ export type { MemoryToolDeps } from "./builtin/memory-tools.js";
 export {
   createEmitEventTool,
   buildSessionEmitEventTool,
-  canDescribeEventPayload,
 } from "./builtin/emit-event.js";
 export type { EventDirectoryLike } from "./builtin/emit-event.js";
 export { createEventDirectory } from "./event-directory.js";

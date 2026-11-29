@@ -80,12 +80,8 @@ export {
   WireAlreadyRegisteredError,
   type AiProviderErrorCode,
 } from "./errors.js";
+export { readResponseJson } from "./adapters/http/response.js";
 export {
-  MALFORMED_TOOL_ARGUMENTS,
-  readResponseJson,
-} from "./adapters/http/response.js";
-export {
-  isRelayableBaseUrl,
   type ProviderRelay,
   type ProviderRelayRequest,
 } from "./adapters/http/model-relay.js";
@@ -101,14 +97,12 @@ export { BUNDLED_MODEL_DB_PATH } from "./bundled-resources.js";
 // Config
 export { loadLlmConfig, parseLlmConfig } from "./config/llm-loader.js";
 export {
-  BUILTIN_LLM_PROVIDER,
   builtinLlmProvider,
   builtinLlmToml,
   type BuiltinLlmSettings,
 } from "./config/builtin-llm.js";
 export {
   providerProtocolSchema,
-  llmConfigSchema,
   type LlmConfig,
   type SlotDefinition,
 } from "./config/llm-schema.js";
@@ -139,7 +133,6 @@ export {
   getOutboundProxyStatus,
   normalizeOutboundProxyConfig,
   outboundFetch,
-  parseSystemProxyRoutes,
 } from "./outbound-network.js";
 export type {
   ConfigureOutboundProxyInput,
@@ -154,11 +147,9 @@ export { createSlotRegistry, type SlotRegistry } from "./slot-registry.js";
 
 // Protocol registry (protocol-scoped adapter / cache / capability lookup)
 export {
-  extractReasoningRequestFields,
   getProtocolDefinition,
   listProtocolModels,
   listProviderProtocols,
-  BASE_CAPABILITY_DEFAULTS,
   type ProtocolDefinition,
 } from "./protocol-registry.js";
 
@@ -191,10 +182,8 @@ export type {
 export {
   registerSpeechWire,
   getSpeechWire,
-  DEFAULT_SPEECH_WIRE,
   registerTranscriptionWire,
   getTranscriptionWire,
-  DEFAULT_TRANSCRIPTION_WIRE,
 } from "./speech/wire-registry.js";
 export type { SpeechWire, TranscriptionWire } from "./speech/types.js";
 
@@ -230,16 +219,13 @@ export {
 export {
   checkStrictToolSchema,
   strictToolCapabilitySchema,
-  strictToolProfileSchema,
   type StrictToolCapability,
   type StrictToolProfile,
   type StrictSchemaIssue,
 } from "./capability/strict-tools.js";
 export {
   projectCapabilityForBuiltinAdapter,
-  modelLookupCandidateDetails,
   modelLookupCandidates,
-  modelNamespace,
   resolveCapabilityDetails,
   resolveCapability,
   setModelDatabase,

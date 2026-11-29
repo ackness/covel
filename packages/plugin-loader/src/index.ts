@@ -15,8 +15,6 @@ export {
   parsePluginMd,
   parseRuntimeMd,
   compileInlineRuntime,
-  normalizePackageManifest,
-  RuntimeDisabledError,
 } from "./parse-plugin-md.js";
 
 // ── Discovery & Loading ──────────────────────────────────────────
@@ -48,7 +46,6 @@ export {
 export {
   HOST_MODULE_PARENT_URL,
   HOST_MODULES,
-  isHostModule,
   provideHostModules,
 } from "./host-modules.js";
 export type { PluginDefinition } from "./load.js";
@@ -63,17 +60,12 @@ export {
 } from "./locale-messages.js";
 export {
   lockPluginLabels,
-  pluginLabelUnits,
   pluginLocales,
   pluginTranslationStatus,
   writePluginTranslations,
 } from "./locale-tooling.js";
 export type { LabelUnit, PluginTranslationStatus } from "./locale-tooling.js";
 export { setTranslationsDirectory } from "./locale-files.js";
-export {
-  describePluginLanguages,
-  pluginLanguages,
-} from "./plugin-languages.js";
 export {
   pluginDeclarations,
   pluginRuntimeManifests,
@@ -83,10 +75,7 @@ export {
 } from "./declarations.js";
 export { multiRuntimeRootDiagnostics } from "./root-manifest-diagnostics.js";
 export {
-  isDerivedTag,
   missingDefaultHandler,
-  packageProvides,
-  packageTags,
   surplusStoryRuntimes,
   withDerivedPackageFields,
   type PackageFileExists,
@@ -165,11 +154,6 @@ export {
 
 export {
   planPluginAssetRoot,
-  scanPluginAssetRoot,
-  listPluginAssetFiles,
-  MAX_PLUGIN_ASSET_FILES,
-  MAX_PLUGIN_ASSET_BYTES,
-  MAX_PLUGIN_ASSET_FILE_BYTES,
   type PluginAssetRoot,
   type PluginAssetFile,
 } from "./ui-assets.js";
@@ -189,15 +173,9 @@ export type {
 export {
   readPackageInventory,
   packageFileSignature,
-  packageContentDigest,
-  PACKAGE_INVENTORY_LIMITS,
   PackageInventoryError,
 } from "./package-inventory.js";
 export type { PackageFile } from "./package-inventory.js";
 
-export {
-  compilePluginTheme,
-  PluginThemeError,
-  isPluginThemeBitmap,
-} from "./plugin-themes.js";
+export { compilePluginTheme, isPluginThemeBitmap } from "./plugin-themes.js";
 export { diskPluginThemeFiles, type PluginThemeFiles } from "./theme-files.js";

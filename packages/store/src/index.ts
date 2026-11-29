@@ -9,10 +9,7 @@ export {
   STORAGE_MIGRATIONS,
 } from "./migrations.js";
 export { describeStorageCapabilities } from "./storage-capabilities.js";
-export {
-  createMediaStore,
-  createMediaStoreFromEnv,
-} from "./media-store/factory.js";
+export { createMediaStoreFromEnv } from "./media-store/factory.js";
 export { supportsVector } from "./vector-store.js";
 export { rebindSnapshotPayloadSession } from "./records/snapshot-session-scope.js";
 export { readSuspensionWriteDigest } from "./common/suspension-write-digest.js";
@@ -25,13 +22,9 @@ export {
 } from "./errors.js";
 export {
   BROWSER_CHECKPOINT_SCHEMA_VERSION,
-  PERSISTENCE_PROFILES,
-  ActionIdConflictError,
   BrowserSyncValidationError,
   RevisionConflictError,
   applySessionCommit,
-  assertPersistenceProfile,
-  isPersistenceProfile,
   validateBrowserCheckpoint,
   validateSessionCommit,
 } from "./browser-sync/browser-sync.js";
