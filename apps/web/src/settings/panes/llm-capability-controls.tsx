@@ -235,122 +235,45 @@ export function CapabilityEditor({
   };
   return (
     <div className="space-y-3 pt-1 border-t border-dashed border-border mt-2">
-      <div
-        role="group"
-        aria-label={t("settings.inputModalities")}
-        className="space-y-1"
-      >
-        <Label className="text-[10px] uppercase tracking-widest text-muted-foreground">
-          {t("settings.inputModalities")}
-        </Label>
-        <div className="flex flex-wrap gap-1">
-          {ALL_INPUT_MODALITY_IDS.map((id) => {
-            const active = currentInput.includes(id);
-            return (
-              <button
-                key={id}
-                type="button"
-                aria-pressed={active}
-                disabled={
-                  busy || (available ? !available.input.includes(id) : false)
-                }
-                onClick={() =>
-                  toggle(currentInput as InputModality[], id, "input")
-                }
-                className={`px-2 py-0.5 text-[10px] rounded border transition-colors ${
-                  active
-                    ? "bg-primary/15 text-primary border-primary/30"
-                    : "bg-muted/30 text-muted-foreground border-transparent hover:border-border"
-                }`}
-              >
-                {active && (
-                  <Check aria-hidden="true" className="mr-1 inline h-3 w-3" />
-                )}
-                {t(MODALITY_LABEL_KEYS[`in:${id}`] ?? `in:${id}`, {
-                  defaultValue: id,
-                })}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-      <div
-        role="group"
-        aria-label={t("settings.outputModalities")}
-        className="space-y-1"
-      >
-        <Label className="text-[10px] uppercase tracking-widest text-muted-foreground">
-          {t("settings.outputModalities")}
-        </Label>
-        <div className="flex flex-wrap gap-1">
-          {ALL_OUTPUT_MODALITY_IDS.map((id) => {
-            const active = currentOutput.includes(id);
-            return (
-              <button
-                key={id}
-                type="button"
-                aria-pressed={active}
-                disabled={
-                  busy || (available ? !available.output.includes(id) : false)
-                }
-                onClick={() =>
-                  toggle(currentOutput as OutputModality[], id, "output")
-                }
-                className={`px-2 py-0.5 text-[10px] rounded border transition-colors ${
-                  active
-                    ? "bg-primary/15 text-primary border-primary/30"
-                    : "bg-muted/30 text-muted-foreground border-transparent hover:border-border"
-                }`}
-              >
-                {active && (
-                  <Check aria-hidden="true" className="mr-1 inline h-3 w-3" />
-                )}
-                {t(MODALITY_LABEL_KEYS[`out:${id}`] ?? `out:${id}`, {
-                  defaultValue: id,
-                })}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-      <div
-        role="group"
-        aria-label={t("settings.featureTags")}
-        className="space-y-1"
-      >
-        <Label className="text-[10px] uppercase tracking-widest text-muted-foreground">
-          {t("settings.featureTags")}
-        </Label>
-        <div className="flex flex-wrap gap-1">
-          {ALL_FEATURE_IDS.map((id) => {
-            const active = currentFeatures.includes(id);
-            return (
-              <button
-                key={id}
-                type="button"
-                aria-pressed={active}
-                disabled={
-                  busy ||
-                  (available ? !available.features?.includes(id) : false)
-                }
-                onClick={() =>
-                  toggle(currentFeatures as ModelFeature[], id, "features")
-                }
-                className={`px-2 py-0.5 text-[10px] rounded border transition-colors ${
-                  active
-                    ? "bg-primary/15 text-primary border-primary/30"
-                    : "bg-muted/30 text-muted-foreground border-transparent hover:border-border"
-                }`}
-              >
-                {active && (
-                  <Check aria-hidden="true" className="mr-1 inline h-3 w-3" />
-                )}
-                {t(FEATURE_LABEL_KEYS[id] ?? id, { defaultValue: id })}
-              </button>
-            );
-          })}
-        </div>
-      </div>
+      <CapabilityToggleGroup
+        label={t("settings.inputModalities")}
+        ids={ALL_INPUT_MODALITY_IDS}
+        current={currentInput as InputModality[]}
+        availableIds={available?.input}
+        busy={busy}
+        labelFor={(id) =>
+          t(MODALITY_LABEL_KEYS[`in:${id}`] ?? `in:${id}`, {
+            defaultValue: id,
+          })
+        }
+        onToggle={(id) => toggle(currentInput as InputModality[], id, "input")}
+      />
+      <CapabilityToggleGroup
+        label={t("settings.outputModalities")}
+        ids={ALL_OUTPUT_MODALITY_IDS}
+        current={currentOutput as OutputModality[]}
+        availableIds={available?.output}
+        busy={busy}
+        labelFor={(id) =>
+          t(MODALITY_LABEL_KEYS[`out:${id}`] ?? `out:${id}`, {
+            defaultValue: id,
+          })
+        }
+        onToggle={(id) =>
+          toggle(currentOutput as OutputModality[], id, "output")
+        }
+      />
+      <CapabilityToggleGroup
+        label={t("settings.featureTags")}
+        ids={ALL_FEATURE_IDS}
+        current={currentFeatures as ModelFeature[]}
+        availableIds={available ? (available.features ?? []) : undefined}
+        busy={busy}
+        labelFor={(id) => t(FEATURE_LABEL_KEYS[id] ?? id, { defaultValue: id })}
+        onToggle={(id) =>
+          toggle(currentFeatures as ModelFeature[], id, "features")
+        }
+      />
       <ModelTokenLimits
         capability={effective}
         override={override}
@@ -392,6 +315,58 @@ export function CapabilityEditor({
             />
           </div>
         </div>
+      </div>
+    </div>
+  );
+}
+
+function CapabilityToggleGroup<T extends string>({
+  label,
+  ids,
+  current,
+  availableIds,
+  busy,
+  labelFor,
+  onToggle,
+}: {
+  label: string;
+  ids: readonly T[];
+  current: readonly T[];
+  availableIds?: readonly T[];
+  busy: boolean;
+  labelFor: (id: T) => string;
+  onToggle: (id: T) => void;
+}) {
+  return (
+    <div role="group" aria-label={label} className="space-y-1">
+      <Label className="text-[10px] uppercase tracking-widest text-muted-foreground">
+        {label}
+      </Label>
+      <div className="flex flex-wrap gap-1">
+        {ids.map((id) => {
+          const active = current.includes(id);
+          return (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={active}
+              disabled={
+                busy || (availableIds ? !availableIds.includes(id) : false)
+              }
+              onClick={() => onToggle(id)}
+              className={`px-2 py-0.5 text-[10px] rounded border transition-colors ${
+                active
+                  ? "bg-primary/15 text-primary border-primary/30"
+                  : "bg-muted/30 text-muted-foreground border-transparent hover:border-border"
+              }`}
+            >
+              {active && (
+                <Check aria-hidden="true" className="mr-1 inline h-3 w-3" />
+              )}
+              {labelFor(id)}
+            </button>
+          );
+        })}
       </div>
     </div>
   );

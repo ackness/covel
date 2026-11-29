@@ -334,6 +334,27 @@ function openAiChatTextBody(
   return body;
 }
 
+async function parseAndAssertOpenAiChatResponse(response: Response) {
+  const payload = await parseJson(response);
+  // A failed answer may still be billed; the error keeps its usage.
+  const usage = readOpenAiChatUsage(payload);
+  const finishReason = readOpenAiChatFinishReason(payload);
+  const diagnostics = readResponseDiagnostics(
+    payload,
+    "chat",
+    "openai-chat",
+    usage,
+  );
+  assertCompletedGeneration(
+    response,
+    payload,
+    "openai-chat",
+    finishReason,
+    usage,
+  );
+  return { payload, usage, finishReason, diagnostics };
+}
+
 /**
  * OpenAI Chat Completions v1 adapter.
  * Works with any API using the OpenAI wire format (DeepSeek, DashScope, etc.).
@@ -345,22 +366,8 @@ export function createOpenAiChatAdapter(): ModelProviderAdapter {
       const body = openAiChatTextBody(config, params, context);
 
       const response = await postJson(config, "/chat/completions", body);
-      const payload = await parseJson(response);
-      // A failed answer may still be billed; the error keeps its usage.
-      const reportedUsage = readOpenAiChatUsage(payload);
-      const diagnostics = readResponseDiagnostics(
-        payload,
-        "chat",
-        "openai-chat",
-        reportedUsage,
-      );
-      assertCompletedGeneration(
-        response,
-        payload,
-        "openai-chat",
-        readOpenAiChatFinishReason(payload),
-        reportedUsage,
-      );
+      const { payload, usage, finishReason, diagnostics } =
+        await parseAndAssertOpenAiChatResponse(response);
 
       const toolCalls = readOpenAiChatToolCalls(
         payload,
@@ -377,8 +384,8 @@ export function createOpenAiChatAdapter(): ModelProviderAdapter {
       return {
         ...(diagnostics ? { diagnostics } : {}),
         text: reply.text,
-        finishReason: readOpenAiChatFinishReason(payload),
-        usage: readOpenAiChatUsage(payload),
+        finishReason,
+        usage,
         ...(toolCalls ? { toolCalls } : {}),
         ...(reasoningContent ? { reasoningContent } : {}),
         ...(providerContinuation ? { providerContinuation } : {}),
@@ -411,29 +418,15 @@ export function createOpenAiChatAdapter(): ModelProviderAdapter {
           params.model,
         ),
       });
-      const payload = await parseJson(response);
-      // A failed answer may still be billed; the error keeps its usage.
-      const reportedUsage = readOpenAiChatUsage(payload);
-      const diagnostics = readResponseDiagnostics(
-        payload,
-        "chat",
-        "openai-chat",
-        reportedUsage,
-      );
-      assertCompletedGeneration(
-        response,
-        payload,
-        "openai-chat",
-        readOpenAiChatFinishReason(payload),
-        reportedUsage,
-      );
+      const { payload, usage, finishReason, diagnostics } =
+        await parseAndAssertOpenAiChatResponse(response);
 
       const reply = splitThinkTags(readOpenAiChatText(payload));
       const object = parseStructuredObject(
         reply.text,
         params.schema,
         "openai-chat",
-        reportedUsage,
+        usage,
       );
 
       return {
@@ -443,8 +436,8 @@ export function createOpenAiChatAdapter(): ModelProviderAdapter {
           readOpenAiChatReasoningContent(payload)?.text,
           reply.reasoning,
         ),
-        finishReason: readOpenAiChatFinishReason(payload),
-        usage: readOpenAiChatUsage(payload),
+        finishReason,
+        usage,
       };
     },
 
