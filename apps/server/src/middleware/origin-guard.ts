@@ -1,34 +1,9 @@
 import type { Context, MiddlewareHandler } from "hono";
-import { getConnInfo } from "@hono/node-server/conninfo";
 import { readRuntimeEnv } from "@covel/shared";
 import { errorBody } from "../api-error.js";
+import { parseTrustedProxyIps, requestRemoteAddr } from "./client-ip.js";
 
 const WRITE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
-
-function normalizeIp(value: string | undefined): string | undefined {
-  if (!value) return undefined;
-  const trimmed = value.trim();
-  if (!trimmed) return undefined;
-  if (trimmed.startsWith("::ffff:")) return trimmed.slice("::ffff:".length);
-  return trimmed;
-}
-
-function parseTrustedProxyIps(raw: string | undefined): ReadonlySet<string> {
-  const ips = new Set<string>();
-  for (const part of (raw ?? "").split(",")) {
-    const normalized = normalizeIp(part);
-    if (normalized) ips.add(normalized);
-  }
-  return ips;
-}
-
-function requestRemoteAddr(c: Context): string | undefined {
-  try {
-    return normalizeIp(getConnInfo(c).remote.address);
-  } catch {
-    return undefined;
-  }
-}
 
 function parseOriginHeader(value: string): string | undefined {
   try {

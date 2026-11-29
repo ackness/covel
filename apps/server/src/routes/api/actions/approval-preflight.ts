@@ -1,5 +1,5 @@
 import {
-  evaluateDeclarativeRouteAdmission,
+  admitCommunityRoutePlugin,
   refreshDeclarativeEligibility,
 } from "../../../trust/plugin-admission.js";
 import { approvalVerdictResponse } from "../approval-verdict.js";
@@ -131,21 +131,14 @@ async function preflightApprovals(
   const refreshed = new Set<string>();
   for (const manifest of manifests) {
     if (!selected(manifest)) continue;
-    const trust = getPluginTrustInfo(
+    const admission = await admitCommunityRoutePlugin(
+      c,
       manifest.pluginId,
       registry.get(manifest.pluginId)?.source,
     );
-    if (trust.autoLoad) continue;
-    const declAdmission = await evaluateDeclarativeRouteAdmission(
-      c,
-      c.get("trustedSources"),
-      c.get("permissionService"),
-      manifest.pluginId,
-    );
-    if (declAdmission.admitted) continue;
-    if (declAdmission.denied) return declAdmission.denied;
-    const denied = requireAccess(c, "plugin.community");
-    if (denied) return denied;
+    if (!admission.ok) return admission.response;
+    if (!admission.trust.requiresApproval || admission.declarative) continue;
+    const { trust } = admission;
     if (!refreshed.has(manifest.pluginId)) {
       await c.get("trustedSources")?.ensureFresh(manifest.pluginId);
       refreshed.add(manifest.pluginId);

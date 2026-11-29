@@ -1,11 +1,15 @@
 import type { Context } from "hono";
 import {
+  getPluginTrustInfo,
   packageFileSignature,
   type PluginExecutionProof,
+  type PluginSource,
+  type PluginTrustInfo,
 } from "@covel/plugin-loader";
 import {
   hostProfileOf,
   isOperatorRequest,
+  requireAccess,
   type HostProfile,
 } from "../host-profile.js";
 import type { PermissionService } from "./permission-service.js";
@@ -84,7 +88,7 @@ export async function refreshDeclarativeEligibility(
  * - Returns `{ admitted: false }` without `denied` when `plugin.declarative`
  *   is `"ask"` (requiring approval) or the package is not declarative.
  */
-export async function evaluateDeclarativeRouteAdmission(
+async function evaluateDeclarativeRouteAdmission(
   c: Context,
   trust: TrustedSourceService | undefined,
   permissionService: PermissionService | undefined,
@@ -119,6 +123,49 @@ export async function evaluateDeclarativeRouteAdmission(
         )
       : true,
   };
+}
+
+export type CommunityRouteAdmission =
+  | { readonly ok: false; readonly response: Response }
+  | {
+      readonly ok: true;
+      readonly trust: PluginTrustInfo;
+      readonly declarative: boolean;
+    };
+
+/**
+ * Shared route-level admission chain for community plugins:
+ * discovery trust -> declarative `plugin.declarative` check -> `plugin.community` access.
+ * Builtin plugins pass directly with `declarative: false`.
+ */
+export async function admitCommunityRoutePlugin(
+  c: Context,
+  pluginId: string,
+  source: PluginSource | undefined,
+  options?: { readonly refresh?: boolean },
+): Promise<CommunityRouteAdmission> {
+  const trust = getPluginTrustInfo(pluginId, source);
+  if (!trust.requiresApproval) {
+    return { ok: true, trust, declarative: false };
+  }
+  const declAdmission = await evaluateDeclarativeRouteAdmission(
+    c,
+    c.get("trustedSources"),
+    c.get("permissionService"),
+    pluginId,
+    options,
+  );
+  if (declAdmission.admitted) {
+    return { ok: true, trust, declarative: true };
+  }
+  if (declAdmission.denied) {
+    return { ok: false, response: declAdmission.denied };
+  }
+  const operatorDenied = requireAccess(c, "plugin.community");
+  if (operatorDenied) {
+    return { ok: false, response: operatorDenied };
+  }
+  return { ok: true, trust, declarative: false };
 }
 
 /** Reload candidates have not been published in the registry yet. */

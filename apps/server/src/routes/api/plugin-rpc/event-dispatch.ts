@@ -1,4 +1,4 @@
-import { evaluateDeclarativeRouteAdmission } from "../../../trust/plugin-admission.js";
+import { admitCommunityRoutePlugin } from "../../../trust/plugin-admission.js";
 import {
   approvalVerdictResponse,
   hasServerCodeGrant,
@@ -22,7 +22,6 @@ import {
   runtimeQueueErrorResponse,
 } from "./runtime-turn.js";
 import { announceQueuedRuntimeJobs } from "./settled-request.js";
-import { requireAccess } from "../../../host-profile.js";
 
 /**
  * Event-level plugin RPC: a plugin's own UI emits one of the domain events
@@ -97,24 +96,13 @@ export async function dispatchPluginEvent(
   // discovery source, and a community plugin needs the server-code grant
   // before a per-event grant.
   const entry = pluginRegistry.get(body.pluginId);
-  const trustInfo = getPluginTrustInfo(body.pluginId, entry?.source);
-  const declAdmission =
-    trustInfo.source === "community"
-      ? await evaluateDeclarativeRouteAdmission(
-          c,
-          c.get("trustedSources"),
-          c.get("permissionService"),
-          body.pluginId,
-        )
-      : { admitted: false as const };
-  if (!declAdmission.admitted && declAdmission.denied) {
-    return declAdmission.denied;
-  }
-  const declarative = declAdmission.admitted;
-  if (trustInfo.source === "community" && !declarative) {
-    const operatorDenied = requireAccess(c, "plugin.community");
-    if (operatorDenied) return operatorDenied;
-  }
+  const emitterAdmission = await admitCommunityRoutePlugin(
+    c,
+    body.pluginId,
+    entry?.source,
+  );
+  if (!emitterAdmission.ok) return emitterAdmission.response;
+  const { trust: trustInfo, declarative } = emitterAdmission;
   const gate = c.get("rpcApprovalGate");
   const approvalScope = sessionApprovalScope(session, body.pluginId);
   await c.get("trustedSources")?.ensureFresh(body.pluginId);
@@ -143,13 +131,7 @@ export async function dispatchPluginEvent(
   } as const;
   if (
     trustInfo.source === "community" &&
-    !gate.hasGrant(
-      sessionId,
-      body.pluginId,
-      emitterAction,
-      approvalScope,
-      data,
-    )
+    !gate.hasGrant(sessionId, body.pluginId, emitterAction, approvalScope, data)
   ) {
     const verdict = gate.evaluate(emitterEvalInput);
     const verdictResponse = approvalVerdictResponse(
@@ -174,18 +156,14 @@ export async function dispatchPluginEvent(
     Parameters<typeof gate.evaluate>[0]
   >();
   for (const runtime of subscribers) {
-    const source = getPluginTrustInfo(
+    const subAdmission = await admitCommunityRoutePlugin(
+      c,
       runtime.pluginId,
       pluginRegistry.get(runtime.pluginId)?.source,
-    ).source;
-    if (source !== "community") continue;
-    const subDecl = await evaluateDeclarativeRouteAdmission(
-      c,
-      c.get("trustedSources"),
-      c.get("permissionService"),
-      runtime.pluginId,
     );
-    if (subDecl.admitted) {
+    if (!subAdmission.ok) return subAdmission.response;
+    if (!subAdmission.trust.requiresApproval) continue;
+    if (subAdmission.declarative) {
       checkedSubscriberApprovals.set(runtime.pluginId, {
         scope: sessionApprovalScope(session, runtime.pluginId),
         declarative: true,
@@ -193,9 +171,7 @@ export async function dispatchPluginEvent(
       checkedSubscriberRuntimes.add(runtime.name);
       continue;
     }
-    if (subDecl.denied) return subDecl.denied;
-    const operatorDenied = requireAccess(c, "plugin.community");
-    if (operatorDenied) return operatorDenied;
+    const source = subAdmission.trust.source;
     const scope = sessionApprovalScope(session, runtime.pluginId);
     await c.get("trustedSources")?.ensureFresh(runtime.pluginId);
     const needsServerCode = !hasServerCodeGrant(

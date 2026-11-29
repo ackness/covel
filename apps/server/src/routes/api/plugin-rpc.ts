@@ -1,6 +1,6 @@
 import {
+  admitCommunityRoutePlugin,
   declarativeAdmissionDecision,
-  evaluateDeclarativeRouteAdmission,
 } from "../../trust/plugin-admission.js";
 import {
   approvalVerdictResponse,
@@ -103,7 +103,7 @@ import {
 import { errorBody, readJsonBody } from "../../api-error.js";
 import { dispatchPluginAction } from "./plugin-rpc/action-dispatch.js";
 import { dispatchPluginEvent } from "./plugin-rpc/event-dispatch.js";
-import { allowsAccess, requireAccess } from "../../host-profile.js";
+import { allowsAccess } from "../../host-profile.js";
 import { preflightSubagentApprovals } from "./actions/approval-preflight.js";
 
 export const pluginRpcRoutes = new Hono();
@@ -245,24 +245,13 @@ pluginRpcRoutes.post("/:id/plugin-rpc", rateLimiter({ max: 30 }), async (c) => {
     // discovery pipeline, which clamps non-first-dir plugins to 'community'
     // so they can't escalate. A missing source remains community-trusted.
     const entry = pluginRegistry.get(body.pluginId);
-    const trustInfo = getPluginTrustInfo(body.pluginId, entry?.source);
-    const declAdmission =
-      trustInfo.source === "community"
-        ? await evaluateDeclarativeRouteAdmission(
-            c,
-            c.get("trustedSources"),
-            c.get("permissionService"),
-            body.pluginId,
-          )
-        : { admitted: false as const };
-    if (!declAdmission.admitted && declAdmission.denied) {
-      return declAdmission.denied;
-    }
-    const declarative = declAdmission.admitted;
-    if (trustInfo.source === "community" && !declarative) {
-      const operatorDenied = requireAccess(c, "plugin.community");
-      if (operatorDenied) return operatorDenied;
-    }
+    const admission = await admitCommunityRoutePlugin(
+      c,
+      body.pluginId,
+      entry?.source,
+    );
+    if (!admission.ok) return admission.response;
+    const { trust: trustInfo, declarative } = admission;
     const gate = c.get("rpcApprovalGate");
     const approvalScope = sessionApprovalScope(session, body.pluginId);
     // Two-phase approval: executing a community runtime imports the

@@ -819,6 +819,51 @@ export async function createBootstrapPluginEntries(
       const syncReloadScopeMetadata = () => {
         syncPackageScopeMetadata(pluginId, next.entry.packageManifest?.plugin);
       };
+      const replacePluginAllSurfaces = (publish: () => void): void => {
+        params.tools.replacePlugin(pluginId, () =>
+          params.hookPipeline.replacePlugin(pluginId, () =>
+            params.rpcRegistry.replacePlugin(pluginId, () =>
+              replacePluginInstanceSurfaces(params, pluginId, () =>
+                replacePluginWires(pluginId, () => {
+                  if (params.services)
+                    params.services.replacePlugin(pluginId, publish);
+                  else publish();
+                }),
+              ),
+            ),
+          ),
+        );
+      };
+      const drainPreviousScope = (
+        previousScope: PluginEntryScope | undefined,
+      ): void => {
+        if (!previousScope) return;
+        const completion = previousScope.drain();
+        draining.add(completion);
+        void completion.then(
+          () => {
+            scopes.delete(previousScope);
+            draining.delete(completion);
+          },
+          (error) => {
+            draining.delete(completion);
+            console.warn("[plugin-entry] draining cleanup failed", {
+              pluginId,
+              error,
+            });
+          },
+        );
+      };
+      const notifyReloadObserver = async (): Promise<void> => {
+        try {
+          await params.onReload?.(pluginId);
+        } catch (error) {
+          console.warn("[plugin-entry] reload observer failed", {
+            pluginId,
+            error,
+          });
+        }
+      };
       const generation = crypto.randomUUID();
       // Deferred approval must import the same fresh graph as an approved reload.
       entryGenerations.set(next.entryDefinition, generation);
@@ -836,21 +881,9 @@ export async function createBootstrapPluginEntries(
         );
         await serialize(async () => {
           if (closed) throw new Error("plugin entries are closed");
-          params.tools.replacePlugin(pluginId, () =>
-            params.hookPipeline.replacePlugin(pluginId, () =>
-              params.rpcRegistry.replacePlugin(pluginId, () =>
-                replacePluginInstanceSurfaces(params, pluginId, () =>
-                  replacePluginWires(pluginId, () => {
-                    const publish = () =>
-                      params.pluginRegistry?.register(next.entry);
-                    if (params.services)
-                      params.services.replacePlugin(pluginId, publish);
-                    else publish();
-                  }),
-                ),
-              ),
-            ),
-          );
+          replacePluginAllSurfaces(() => {
+            params.pluginRegistry?.register(next.entry);
+          });
           discoveryMap.set(pluginId, next.discovery);
           manifestCache.set(pluginId, next.definition.manifests);
           entryDefinitions.set(pluginId, next.entryDefinition);
@@ -862,23 +895,7 @@ export async function createBootstrapPluginEntries(
           failedAt.delete(pluginId);
           artifactRevision += 1;
         });
-        if (previousScope) {
-          const completion = previousScope.drain();
-          draining.add(completion);
-          void completion.then(
-            () => {
-              scopes.delete(previousScope);
-              draining.delete(completion);
-            },
-            (error) => {
-              draining.delete(completion);
-              console.warn("[plugin-entry] draining cleanup failed", {
-                pluginId,
-                error,
-              });
-            },
-          );
-        }
+        drainPreviousScope(previousScope);
         // No code imports occur here. A newly declarative package can publish
         // its static contributions immediately using the new proof.
         if (
@@ -890,14 +907,7 @@ export async function createBootstrapPluginEntries(
           await invokeEntryForPlugin(pluginId, [requestedSessionId]);
           invokedPluginIds.add(pluginId);
         }
-        try {
-          await params.onReload?.(pluginId);
-        } catch (error) {
-          console.warn("[plugin-entry] reload observer failed", {
-            pluginId,
-            error,
-          });
-        }
+        await notifyReloadObserver();
         return { pluginId, generation };
       }
       // The modules that entry, handlers and guards import relatively reload
@@ -939,23 +949,10 @@ export async function createBootstrapPluginEntries(
           if (!stillApproved)
             throw new Error("Plugin reload approval was revoked");
           try {
-            params.tools.replacePlugin(pluginId, () =>
-              params.hookPipeline.replacePlugin(pluginId, () =>
-                params.rpcRegistry.replacePlugin(pluginId, () =>
-                  replacePluginInstanceSurfaces(params, pluginId, () =>
-                    replacePluginWires(pluginId, () => {
-                      const publish = () => {
-                        batch.commit();
-                        params.pluginRegistry?.register(next.entry);
-                      };
-                      if (params.services)
-                        params.services.replacePlugin(pluginId, publish);
-                      else publish();
-                    }),
-                  ),
-                ),
-              ),
-            );
+            replacePluginAllSurfaces(() => {
+              batch.commit();
+              params.pluginRegistry?.register(next.entry);
+            });
             discoveryMap.set(pluginId, next.discovery);
             params.failedDiscoveryMap?.delete(pluginId);
             manifestCache.set(pluginId, next.definition.manifests);
@@ -982,31 +979,8 @@ export async function createBootstrapPluginEntries(
         await disposeFailedEntry(batch, error);
         throw error;
       }
-      if (previousScope) {
-        const completion = previousScope.drain();
-        draining.add(completion);
-        void completion.then(
-          () => {
-            scopes.delete(previousScope);
-            draining.delete(completion);
-          },
-          (error) => {
-            draining.delete(completion);
-            console.warn("[plugin-entry] draining cleanup failed", {
-              pluginId,
-              error,
-            });
-          },
-        );
-      }
-      try {
-        await params.onReload?.(pluginId);
-      } catch (error) {
-        console.warn("[plugin-entry] reload observer failed", {
-          pluginId,
-          error,
-        });
-      }
+      drainPreviousScope(previousScope);
+      await notifyReloadObserver();
       armPluginScheduler(pluginId, "arm reloaded");
       return { pluginId, generation };
     });

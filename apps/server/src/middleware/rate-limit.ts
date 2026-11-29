@@ -6,9 +6,13 @@
  */
 
 import type { Context, MiddlewareHandler } from "hono";
-import { getConnInfo } from "@hono/node-server/conninfo";
 import { readRuntimeEnv } from "@covel/shared";
 import { errorBody } from "../api-error.js";
+import {
+  normalizeIp,
+  parseTrustedProxyIps,
+  requestRemoteAddr,
+} from "./client-ip.js";
 
 interface RateLimitOptions {
   /** Maximum requests per window. */
@@ -29,23 +33,6 @@ const DEFAULT_MAX_ENTRIES = 10_000;
 
 /** One client's budget across every value of a path parameter, in budgets of one path. */
 const TEMPLATE_BUDGET_FACTOR = 8;
-
-function normalizeIp(value: string | undefined): string | undefined {
-  if (!value) return undefined;
-  const trimmed = value.trim();
-  if (!trimmed) return undefined;
-  if (trimmed.startsWith("::ffff:")) return trimmed.slice("::ffff:".length);
-  return trimmed;
-}
-
-function parseTrustedProxyIps(raw: string | undefined): ReadonlySet<string> {
-  const ips = new Set<string>();
-  for (const part of (raw ?? "").split(",")) {
-    const normalized = normalizeIp(part);
-    if (normalized) ips.add(normalized);
-  }
-  return ips;
-}
 
 function resolveForwardedClientIp(
   headerValue: string | undefined,
@@ -68,19 +55,6 @@ function resolveForwardedClientIp(
     }
   }
   return hops[0];
-}
-
-function requestRemoteAddr(c: Context): string | undefined {
-  // @hono/node-server does NOT attach the client address to the raw Request;
-  // it is only exposed via getConnInfo (reads the underlying socket). Reading
-  // `c.req.raw.connInfo` returned undefined for every request, collapsing the
-  // limiter to a single global bucket. getConnInfo throws when there is no
-  // socket (e.g. app.request() in tests) — fall back to undefined there.
-  try {
-    return normalizeIp(getConnInfo(c).remote.address);
-  } catch {
-    return undefined;
-  }
 }
 
 export function resolveClientIp(c: Context): string {
