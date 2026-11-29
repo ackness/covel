@@ -69,7 +69,7 @@ export function creationRules(schema, configured, locale) {
 }
 
 /** The largest modifier an attribute gives; a check adds it to a d20. */
-export const MODIFIER_LIMIT = 10;
+const MODIFIER_LIMIT = 10;
 
 /**
  * The modifier that an attribute value gives a check:
@@ -93,7 +93,7 @@ export function checkModifier(value, declared) {
   );
 }
 
-export function validateRules(rules) {
+function validateRules(rules) {
   if (
     !rules ||
     !Number.isSafeInteger(rules.budget) ||

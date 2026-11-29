@@ -44,7 +44,7 @@ export type AbsentImport =
   | { readonly status: "not-allowed"; readonly pluginId: string };
 
 /** Model-facing text: tool and contract only, never a plugin ID. */
-export function absentImportMessage(
+function absentImportMessage(
   name: string,
   contract: string,
   reason: AbsentImport["status"],

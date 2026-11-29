@@ -6,7 +6,7 @@ import {
 } from "./lorebook-schema.js";
 import { StImportError } from "./report.js";
 
-export const cardFields = {
+const cardFields = {
   name: inputText.optional(),
   nickname: inputText.optional(),
   description: inputText.optional(),
@@ -26,7 +26,7 @@ export const cardFields = {
     .optional(),
   extensions: z.record(z.string(), z.unknown()).optional(),
 };
-export const cardSchema = z.looseObject(cardFields);
+const cardSchema = z.looseObject(cardFields);
 const envelopeSchema = z.looseObject({
   spec: inputText.optional(),
   spec_version: inputText.optional(),

@@ -4,7 +4,7 @@ import {
   ToolError,
 } from "@covel/plugin-handlers-utils";
 
-export const INVALID_SELECTION =
+const INVALID_SELECTION =
   "Choose present actors by exact name or alias, one per line; at most 32 names.";
 
 export function nameLines(value) {

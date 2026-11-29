@@ -2,14 +2,14 @@ import type { TFunction } from "i18next";
 import { getDataService } from "@/services/data-service.js";
 import { emitToast } from "@/lib/toast-channel.js";
 
-export interface ChatExportMessage {
+interface ChatExportMessage {
   readonly id: string;
   readonly role: string;
   readonly content: string;
 }
 
 /** Merge persisted history with uncommitted in-memory rows by authoritative id. */
-export function mergeChatExportMessages(
+function mergeChatExportMessages(
   persisted: readonly ChatExportMessage[],
   inMemory: readonly ChatExportMessage[],
 ): readonly ChatExportMessage[] {

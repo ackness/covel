@@ -86,7 +86,7 @@ export const contractIdSchema = z
  * level (no leading `/`, no `..` segments); the loader adds a defence-in-depth
  * containment check on the resolved absolute path.
  */
-export const pluginRelativeJsonSchemaPath = z
+const pluginRelativeJsonSchemaPath = z
   .string()
   .min(1)
   .regex(/^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))[a-z0-9_./-]+\.json$/i, {
@@ -533,7 +533,7 @@ export const toolsConfigSchema = z
   .strict();
 
 /** A service an agent imports as a tool: a contract, and optionally the tool name. */
-export const serviceImportSchema = z.union([
+const serviceImportSchema = z.union([
   contractIdSchema,
   z
     .object({
@@ -552,7 +552,7 @@ export const serviceImportSchema = z.union([
 ]);
 
 /** A dataset an agent uses through generated tools: its name, or some of its tools. */
-export const datasetToolReferenceSchema = z.union([
+const datasetToolReferenceSchema = z.union([
   pluginDataNamespaceSchema,
   z
     .object({
@@ -585,7 +585,7 @@ export const agentToolsConfigSchema = toolsConfigSchema
   .strict();
 
 /** The compiled tool declaration, with each import's tool name resolved. */
-export const runtimeToolsConfigSchema = toolsConfigSchema
+const runtimeToolsConfigSchema = toolsConfigSchema
   .extend({
     services: z
       .array(

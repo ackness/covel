@@ -70,7 +70,7 @@ export const ok = (value: Record<string, JsonValue> = {}): HandlerResult => ({
 });
 export const tell: FunctionHandler = async () =>
   ok({ narrativeOutput: "The story continues." });
-export function proposal<T extends Proposal["type"]>(
+function proposal<T extends Proposal["type"]>(
   type: T,
   payload: ProposalFor<T>["payload"],
 ): ProposalFor<T> {
@@ -105,7 +105,7 @@ export const writes = (...pending: Proposal[]) =>
   withPendingProposals(ok(), pending);
 export const refuseProducer = (p: Proposal) =>
   p.source.runtimeId === producer.name ? "producer refused" : undefined;
-export const stageCharacter = tool({
+const stageCharacter = tool({
   name: "stage-character",
   description: "Stage a character description",
   parameters: z.object({

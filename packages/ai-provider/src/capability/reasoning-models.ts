@@ -83,7 +83,7 @@ export type ReasoningParameterStyle = "adaptive" | "effort";
  * - `enable-thinking`: `enable_thinking`, plus a budget or `reasoning_effort`
  *   by `parameterStyle`.
  */
-export const REASONING_FORMATS = [
+const REASONING_FORMATS = [
   "effort",
   "thinking-type",
   "enable-thinking",
@@ -91,10 +91,10 @@ export const REASONING_FORMATS = [
 export type ReasoningFormat = (typeof REASONING_FORMATS)[number];
 
 /** A forced `tool_choice`: any declared tool, or one named tool. */
-export const TOOL_CHOICE_KINDS = ["auto", "required", "named"] as const;
+const TOOL_CHOICE_KINDS = ["auto", "required", "named"] as const;
 export type ToolChoiceKind = (typeof TOOL_CHOICE_KINDS)[number];
 
-export const SAMPLING_PARAMETERS = [
+const SAMPLING_PARAMETERS = [
   "temperature",
   "topP",
   "frequencyPenalty",

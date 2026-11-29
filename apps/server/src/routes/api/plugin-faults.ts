@@ -25,7 +25,7 @@ export function pluginFaultHost(
   return hosts.get(store);
 }
 
-export function faultExemptions(
+function faultExemptions(
   runtimes: readonly RuntimeManifest[],
 ): ReadonlySet<string> {
   return new Set(

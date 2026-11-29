@@ -118,7 +118,7 @@ export async function correctRuntimeLifecycle(
 }
 
 /** Select exact invocation owners, never every task sharing a runtime ID. */
-export async function settleSavedJobs(
+async function settleSavedJobs(
   deps: SavedLifecycleDeps,
   suspension: SuspensionRecord,
   outcome: ExecutionJobOutcome,

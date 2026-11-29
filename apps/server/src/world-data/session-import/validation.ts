@@ -358,7 +358,7 @@ export function checkProjectedLorebookRecord(
 }
 
 /** Destination-only guard, also used on the exact final imported value. */
-export function datasetWriteDiagnostic(options: {
+function datasetWriteDiagnostic(options: {
   readonly datasetPolicy?: DatasetPolicyResolver;
   readonly pluginId: string;
   readonly namespace: string;

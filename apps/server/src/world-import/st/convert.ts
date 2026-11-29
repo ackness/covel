@@ -24,7 +24,7 @@ import { ImportReporter, safeFieldName, StImportError } from "./report.js";
 export const MAX_ST_FILE_BYTES = 8 * 1024 * 1024;
 const hash = (name: string) =>
   createHash("sha256").update(name).digest("hex").slice(0, 8);
-export function slug(name: string): string {
+function slug(name: string): string {
   return name
     .normalize("NFC")
     .toLowerCase()

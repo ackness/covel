@@ -64,9 +64,7 @@ export interface LoopStateAtSuspension extends SuspendedLoopState {
 }
 
 /** Own the admitted state; omit only empty optional collections. */
-export function suspendedLoopState(
-  loop: LoopStateAtSuspension,
-): SuspendedLoopState {
+function suspendedLoopState(loop: LoopStateAtSuspension): SuspendedLoopState {
   const corrections = Object.fromEntries(
     Object.entries(loop.corrections).filter(([, count]) => count > 0),
   );

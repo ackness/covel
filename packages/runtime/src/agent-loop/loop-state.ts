@@ -22,9 +22,7 @@ export type LoopPhase =
   | "suspended";
 
 /** Where each phase may go next. */
-export const LEGAL_TRANSITIONS: Readonly<
-  Record<LoopPhase, readonly LoopPhase[]>
-> = {
+const LEGAL_TRANSITIONS: Readonly<Record<LoopPhase, readonly LoopPhase[]>> = {
   // Fresh and resumed loops start a step, or stop at once when the step limit
   // or the deadline is already reached.
   preparing: ["awaiting-pre-step", "finalizing", "stopped"],

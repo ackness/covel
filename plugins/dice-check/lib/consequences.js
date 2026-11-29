@@ -15,10 +15,10 @@ import { attributeIds } from "./check-plan.js";
  * check through `resolveCost`, so the narrative is told the cost that is paid.
  */
 
-export const CONSEQUENCES_NAMESPACE = "consequences";
-export const CLOCKS_NAMESPACE = "clocks";
+const CONSEQUENCES_NAMESPACE = "consequences";
+const CLOCKS_NAMESPACE = "clocks";
 export const PROGRESS_NAMESPACE = "clock-progress";
-export const FAILED_OUTCOMES = Object.freeze(["failure", "critical-failure"]);
+const FAILED_OUTCOMES = Object.freeze(["failure", "critical-failure"]);
 
 /** @param {unknown} value */
 function text(value) {

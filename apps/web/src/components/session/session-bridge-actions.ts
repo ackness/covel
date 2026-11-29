@@ -34,7 +34,7 @@ const unavailable = (): SessionBridgeOutcome => ({
 });
 
 /** Only public settlement facts, never a nested RPC output or error string. */
-export function runtimeBridgeOutcome(
+function runtimeBridgeOutcome(
   response: PluginRpcResponse | null,
   pluginId: string,
   runtimeId: string,

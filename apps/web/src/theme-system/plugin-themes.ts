@@ -24,7 +24,7 @@ import { CUSTOM_THEMES_KEY } from "./storage.js";
 import type { PluginThemeSource } from "./types.js";
 
 const identity = resolvedPluginThemeSchema.shape;
-export const sessionThemeChoiceSchema = z.strictObject({
+const sessionThemeChoiceSchema = z.strictObject({
   pluginId: identity.pluginId.max(128),
   themeId: identity.id,
   contentHash: identity.contentHash,

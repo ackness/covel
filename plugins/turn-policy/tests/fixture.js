@@ -6,7 +6,7 @@ export const characters = [
   { id: "vice", name: "Vice President Shiraishi" },
   { id: "away", name: "Absent" },
 ];
-export const present = characters
+const present = characters
   .slice(0, 4)
   .map(({ id, name }) => ({ characterId: id, name }));
 export function input(overrides = {}) {

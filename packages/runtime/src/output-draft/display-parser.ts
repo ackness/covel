@@ -39,7 +39,7 @@ interface UnitState {
 }
 
 /** Split a JSON pointer into its reference tokens. */
-export function parseJsonPointer(pointer: string): readonly string[] {
+function parseJsonPointer(pointer: string): readonly string[] {
   if (!pointer.startsWith("/"))
     throw new Error(`invalid JSON pointer: ${pointer}`);
   return pointer

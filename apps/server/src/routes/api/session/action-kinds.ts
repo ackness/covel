@@ -62,7 +62,7 @@ export function resolveSessionActionKinds(
 }
 
 /** The kinds `seat` may submit: none without a human controller. */
-export function allowedActionKinds(
+function allowedActionKinds(
   seat: Seat,
   kinds: readonly ActionKindDescriptor[],
 ): string[] {

@@ -277,15 +277,6 @@ function buildAuthoritativeFactsSection(facts, lang) {
 }
 
 /**
- * Parse the LLM response into a map of block updates.
- * Handles: raw JSON, markdown-wrapped JSON, partial responses.
- * Only labels present in {@link validLabels} are accepted.
- */
-function parseBlockUpdates(raw, validLabels) {
-  return parseMemoryUpdate(raw, validLabels).blocks;
-}
-
-/**
  * The shape of a memory update, for the provider's JSON mode: every block is
  * optional text and the facts are a short list. It makes the reply JSON;
  * `parseMemoryUpdate` still decides what a reply means.
@@ -403,10 +394,8 @@ export {
   buildUserPrompt,
   applyUpdatesToBlockSnapshot,
   enforceAuthoritativePlayerProfile,
-  buildAuthoritativeFactsSection,
   buildShortenPrompt,
   cutAtSentence,
-  parseBlockUpdates,
   parseMemoryUpdate,
   memoryUpdateSchema,
   NEW_FACTS_KEY,

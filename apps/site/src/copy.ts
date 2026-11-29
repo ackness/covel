@@ -444,7 +444,7 @@ export const COPY: Record<Lang, Copy> = { en, zh };
 
 const STORAGE_KEY = "covel-site:lang";
 
-export function isLang(value: unknown): value is Lang {
+function isLang(value: unknown): value is Lang {
   return (LANGS as readonly unknown[]).includes(value);
 }
 

@@ -43,7 +43,7 @@ import type { ToolExecutionContext } from "@covel/tools";
 type JsonSchema = Readonly<Record<string, unknown>>;
 
 /** Longest key, in UTF-16 units, a dataset tool writes or looks up. */
-export const MAX_DATASET_KEY_LENGTH = 256;
+const MAX_DATASET_KEY_LENGTH = 256;
 /** Records one `list` call returns by default, and at most. */
 const LIST_DEFAULT_LIMIT = 20;
 const LIST_MAX_LIMIT = 50;

@@ -9,9 +9,7 @@ import {
   makeWorldDataImportLedger,
 } from "../test-fixtures.js";
 
-export function registerRecordScopeSuite<
-  T extends { id: string; sessionId: string },
->(
+function registerRecordScopeSuite<T extends { id: string; sessionId: string }>(
   recordType: string,
   getStore: () => DataStore,
   makeRecord: (id: string, sessionId: string) => T,

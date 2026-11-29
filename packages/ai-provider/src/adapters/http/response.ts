@@ -337,7 +337,7 @@ function providerErrorMessage(
  * `usage` is what the provider already reported for the rejected reply; it
  * travels in `details.usage` so traces still count the spent tokens.
  */
-export function createStructuredOutputError(
+function createStructuredOutputError(
   provider: string,
   usage?: UsageSummary,
 ): AiProviderError {

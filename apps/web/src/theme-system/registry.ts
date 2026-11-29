@@ -167,11 +167,6 @@ export function getRegisteredThemes(): ThemeDefinition[] {
   return sortThemes([...themeRegistry.values()].map(localizeBuiltinTheme));
 }
 
-export function getThemeDefinition(id: string): ThemeDefinition | null {
-  const theme = themeRegistry.get(id);
-  return theme ? localizeBuiltinTheme(theme) : null;
-}
-
 /**
  * Layout of the theme with this id. Reads stored custom themes directly when
  * the registry has not caught up yet: a component re-rendering on the same

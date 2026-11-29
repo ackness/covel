@@ -50,7 +50,7 @@ export async function runPluginAppAction(
   return res;
 }
 
-export function collectInstanceNamespaces(spec: UISlotSpec | null): {
+function collectInstanceNamespaces(spec: UISlotSpec | null): {
   primaryNamespace?: string;
   bindings: Record<string, string>;
 } {
@@ -75,7 +75,7 @@ export function collectInstanceNamespaces(spec: UISlotSpec | null): {
   };
 }
 
-export function useInstancePluginPanelBinding(params: {
+function useInstancePluginPanelBinding(params: {
   readonly pluginId: string;
   readonly spec: UISlotSpec | null;
   readonly enabled?: boolean;
@@ -238,7 +238,7 @@ export function InstancePluginPanel({
     () =>
       ({
         ...spec,
-        alwaysRender: spec.alwaysRender ?? (spec.emptyState === undefined),
+        alwaysRender: spec.alwaysRender ?? spec.emptyState === undefined,
       }) as Record<string, unknown>,
     [spec],
   );

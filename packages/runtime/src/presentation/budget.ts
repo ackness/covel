@@ -11,7 +11,6 @@ import {
   PresentationUnavailable,
 } from "./projection.js";
 
-export { PRESENTATION_BUDGET_NAMESPACE } from "@covel/shared";
 const OWNER = "__kernel:presentation";
 const counters = z.strictObject({
   calls: z.number().int().nonnegative(),

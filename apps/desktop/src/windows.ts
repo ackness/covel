@@ -22,7 +22,6 @@ import { t } from "./main-i18n.js";
 import {
   appUrlOnPort,
   isAllowedSessionPermission,
-  isSameStartupSplashDocument,
   isSameTrustedOrigin,
   isUntrustedAppUrl,
   loopbackHttpOrigin,
@@ -49,13 +48,6 @@ export function isTrustedFrameUrl(
   candidateUrl: string | null | undefined,
 ): boolean {
   return isSameTrustedOrigin(getMainWindowUrl(), candidateUrl);
-}
-
-/** Recovery-only trust for the main-process-authored data: splash document. */
-export function isTrustedStartupFrameUrl(
-  candidateUrl: string | null | undefined,
-): boolean {
-  return isSameStartupSplashDocument(getMainWindowUrl(), candidateUrl);
 }
 
 /**

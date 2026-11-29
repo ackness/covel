@@ -16,7 +16,7 @@ import type { SessionLock } from "../../../lib/session-lock.js";
 import type { ApiBootstrapConfig } from "./config.js";
 import { createSearchablePluginDataResolver } from "./searchable-plugin-data.js";
 
-export interface CreateBootstrapMemorySystemParams {
+interface CreateBootstrapMemorySystemParams {
   readonly store: DataStore;
   readonly embed?: EmbedFn;
   readonly searchablePluginData?: SearchablePluginDataResolver;
@@ -29,7 +29,7 @@ export interface BootstrapMemorySystem {
   readonly memorySystem: MemorySystem;
   readonly tools: readonly ToolModule[];
 }
-export function createBootstrapMemorySystem(
+function createBootstrapMemorySystem(
   params: CreateBootstrapMemorySystemParams,
 ): BootstrapMemorySystem {
   const memorySystem = createMemorySystem(params);
