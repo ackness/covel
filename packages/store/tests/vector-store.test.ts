@@ -88,7 +88,7 @@ try {
 
 if (pgVectorAvailable) {
   const { createPgStore } = await import("../src/postgres/pg-store.js");
-  const { createIsolatedPgDatabase } = await import("./pg-test-db.js");
+  const { createIsolatedPgDatabase } = await import("../src/testing.js");
   // Own database so this file never races the other PG test files on schema DDL.
   const isolated = await createIsolatedPgDatabase(
     DATABASE_URL,

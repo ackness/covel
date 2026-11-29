@@ -1,7 +1,10 @@
+import {
+  serveBrowserFixture,
+  setBrowserFixtureEnv,
+} from "./browser-fixture.js";
 import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
-import { serve } from "@hono/node-server";
 import { createMemoryMediaStore, createMemoryStore } from "@covel/store/memory";
 import type { LLMAdapter, StageCastModel } from "@covel/shared";
 import type { MiddlewareHandler } from "hono";
@@ -58,14 +61,7 @@ runtime:
 Tell the public scene story.
 `,
   );
-  const original = {
-    NODE_ENV: process.env.NODE_ENV,
-    COVEL_USER_PLUGINS_DIR: process.env.COVEL_USER_PLUGINS_DIR,
-    COVEL_DESKTOP_REST_TOKEN: process.env.COVEL_DESKTOP_REST_TOKEN,
-  };
-  process.env.NODE_ENV = "test";
-  process.env.COVEL_USER_PLUGINS_DIR = user;
-  delete process.env.COVEL_DESKTOP_REST_TOKEN;
+  const restoreEnv = setBrowserFixtureEnv(user);
   const store = createMemoryStore();
   const mediaStore = createMemoryMediaStore();
   let calls = 0;
@@ -237,10 +233,7 @@ Tell the public scene story.
       await closeTestApi(boot);
       await store.close();
       await rm(root, { recursive: true, force: true });
-      for (const [key, value] of Object.entries(original)) {
-        if (value === undefined) delete process.env[key];
-        else process.env[key] = value;
-      }
+      restoreEnv();
     },
   };
 }
@@ -249,36 +242,5 @@ Tell the public scene story.
 export async function startStageRenderHost(
   options: StageRenderFixtureOptions = {},
 ) {
-  const fixture = await createStageRenderFixture(options);
-  const server = serve({
-    fetch: (request) => fixture.app.fetch(request),
-    port: 0,
-    hostname: "127.0.0.1",
-  });
-  try {
-    if (!server.listening)
-      await new Promise<void>((resolve, reject) => {
-        server.once("listening", resolve);
-        server.once("error", reject);
-      });
-    const address = server.address();
-    if (!address || typeof address === "string")
-      throw new Error("Missing test host address");
-    return {
-      ...fixture,
-      get app() {
-        return fixture.app;
-      },
-      baseUrl: `http://127.0.0.1:${address.port}`,
-      async close() {
-        await fixture.close();
-        await new Promise<void>((resolve, reject) =>
-          server.close((error) => (error ? reject(error) : resolve())),
-        );
-      },
-    };
-  } catch (error) {
-    await fixture.close();
-    throw error;
-  }
+  return serveBrowserFixture(await createStageRenderFixture(options));
 }

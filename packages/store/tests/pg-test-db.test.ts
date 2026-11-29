@@ -6,7 +6,7 @@ const postgres = vi.fn(() => ({ unsafe, end }));
 
 vi.mock("postgres", () => ({ default: postgres }));
 
-import { createIsolatedPgDatabase } from "./pg-test-db.js";
+import { createIsolatedPgDatabase } from "../src/testing.js";
 
 describe("createIsolatedPgDatabase", () => {
   beforeEach(() => {

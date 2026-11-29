@@ -31,7 +31,7 @@ if (pgAvailable) {
   const { DROP_ALL_SQL } = await import("../src/postgres/pg-schema-ddl.js");
   const { SCHEMA_META_TABLE } =
     await import("../src/postgres/pg-schema-boot.js");
-  const { createIsolatedPgDatabase } = await import("./pg-test-db.js");
+  const { createIsolatedPgDatabase } = await import("../src/testing.js");
   const isolated = await createIsolatedPgDatabase(
     DATABASE_URL,
     "covel_test_schema_version",
