@@ -297,6 +297,9 @@ v0.0.42 调整了插件扩展契约，旧的开发数据不会自动升级。桌
 | `COVEL_PG_LOCK_POOL_MAX` | `16` | PostgreSQL 会话锁专用连接池的大小 |
 | `COVEL_PG_INGEST_LOCK_POOL_MAX` | `4` | 语义记忆摄取专用的 PostgreSQL 锁连接池的大小 |
 | `COVEL_LOG_QUIET_PATHS` | `/api/health` | 请求日志里不记录的路径，逗号分隔 |
+| `COVEL_DISABLED_CAPABILITIES` | — | 逗号分隔的 `CapabilityKey` 名称，用于只在启动时向下禁用宿主能力天花板 |
+| `COVEL_PERMISSIONS_POLICY` | — | 逗号分隔的 `CapabilityKey=allow|ask|deny` 列表，用于在启动时固定实例级能力策略 |
+| `COVEL_CREDENTIALS_KEY` | — | 可选主密钥，用于给 `<config>/secrets/` 下的文件型插件机密做落盘认证加密 |
 | `COVEL_APP_VERSION` | 对应应用的 `package.json` | 覆盖桌面 preload 和服务端 health 里的框架版本 |
 
 **桌面与路径**
@@ -321,15 +324,15 @@ v0.0.42 调整了插件扩展契约，旧的开发数据不会自动升级。桌
 
 **模型**
 
-| 变量                                 | 默认值                  | 用途                                                                                                                        |
-| ------------------------------------ | ----------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| 变量                                 | 默认值               | 用途                                                                                                                        |
+| ------------------------------------ | -------------------- | --------------------------------------------------------------------------------------------------------------------------- |
 | `DEFAULT_BASE_URL` / `DEFAULT_MODEL` | — / `deepseek-flash` | 没有 `llm.toml` 时，内置的 `story` 用途改用这个 OpenAI 兼容端点和模型（服务商 `default`）；`e2e:replay --record` 也向它录制 |
-| `DEFAULT_API_KEY`                    | —                       | `default` 服务商的密钥：上面的内置用途和 `tests/llm-replay/` 的会话都用它                                                   |
-| `COVEL_LLM_RETRY_DISABLED`           | `false`                 | 设为 `1` 时关闭服务商 HTTP 重试                                                                                             |
-| `COVEL_LLM_MAX_CONCURRENT`           | `4`                     | 整个进程同时进行的文本模型调用上限                                                                                          |
-| `COVEL_MODEL_DB_PATH`                | —                       | 覆盖模型数据库 JSON 的路径                                                                                                  |
-| `COVEL_PROMPTS_DIR`                  | —                       | 覆盖提示词模板根目录                                                                                                        |
-| `COVEL_IMG_KEY`                      | —                       | 离线立绘、场景生成脚本用的密钥，优先于服务商自己的密钥                                                                      |
+| `DEFAULT_API_KEY`                    | —                    | `default` 服务商的密钥：上面的内置用途和 `tests/llm-replay/` 的会话都用它                                                   |
+| `COVEL_LLM_RETRY_DISABLED`           | `false`              | 设为 `1` 时关闭服务商 HTTP 重试                                                                                             |
+| `COVEL_LLM_MAX_CONCURRENT`           | `4`                  | 整个进程同时进行的文本模型调用上限                                                                                          |
+| `COVEL_MODEL_DB_PATH`                | —                    | 覆盖模型数据库 JSON 的路径                                                                                                  |
+| `COVEL_PROMPTS_DIR`                  | —                    | 覆盖提示词模板根目录                                                                                                        |
+| `COVEL_IMG_KEY`                      | —                    | 离线立绘、场景生成脚本用的密钥，优先于服务商自己的密钥                                                                      |
 
 **功能开关**
 
@@ -439,7 +442,7 @@ v0.0.42 调整了插件扩展契约，旧的开发数据不会自动升级。桌
 
 **`TRUSTED_PROXY_IPS`**
 
-- 限流中间件（`middleware/rate-limit.ts`）用它判断是否信任 `X-Forwarded-For`。
+- 限流中间件（`middleware/rate-limit.ts`）用它判断是否信任 `X-Forwarded-For`；解析时自右向左跳过受信任代理跳数（自动归一化 `::ffff:` IPv4 映射地址），防止客户端伪造头部前缀绕过按 IP 限流或中继配额。
 - 出站请求的 SSRF 防护默认对所有公网 `https` 主机开放，所以没有“允许的模型主机”这样的变量。
 
 **`COVEL_PG_LOCK_POOL_MAX`**
@@ -460,6 +463,23 @@ v0.0.42 调整了插件扩展契约，旧的开发数据不会自动升级。桌
 - `DEPLOYMENT_TIER=commercial` 时这个接口固定返回 503，所以在这个档位上设为 `true` 会让服务端拒绝启动。
 - 详见 [`api.md`](./api.md) 的媒体管理章节。
 
+**`COVEL_DISABLED_CAPABILITIES`**
+
+- 逗号分隔的能力目录名称（`packages/shared/src/permissions/catalog.ts` 中的 `CAPABILITY_KEYS`），用于在服务端启动时把对应能力的天花板向下收紧为 `disabled`。
+- 只能向下收紧，不能重新开启在当前部署形态默认已经为 `disabled` 的能力；填写未知能力名会阻止服务端启动。
+- 详见 [安全边界 · 能力天花板](../internals/security.md#能力天花板l1)。
+
+**`COVEL_PERMISSIONS_POLICY`**
+
+- 逗号分隔的 `CapabilityKey=allow|ask|deny` 映射列表，用于在启动时固定 `permissions.policy` 实例级能力策略（优先级：`env > stored > default`）。
+- 解析成功后，`/api/config/server-settings` 与 `/api/permissions/snapshot` 会将其报告为 `source: "env"`、`settable: false`，写入策略会返回 `409 server_setting_fixed`；对禁止实例自动放行的高风险能力配置 `allow` 或尝试修改 `reserved` 预留能力会被视为无效并忽略该变量覆盖。
+- 详见 [安全边界 · 实例策略与持久化授权](../internals/security.md#实例策略与持久化授权)。
+
+**`COVEL_CREDENTIALS_KEY`**
+
+- 可选对称加密口令（使用每文件随机盐的 `scrypt` 派生 256 位密钥并采用 AES-256-GCM 认证加密，严格校验 12 字节 IV 与 16 字节认证标签），用于保护 `<config>/secrets/` 下由 `ctx.secrets` 托管的插件机密文件。
+- 配置该变量后，读取磁盘上未加密的 `encrypted: false` 机密文件会被严格拒绝（防止降级为明文读取）；如从无密钥的早期开发目录切换为加密模式，需重新写入对应插件凭据。未设置时文件仍以 `0600` 权限与原子重命名方式保存于本地配置目录，不进入数据库与 `/api/config/raw/*` 接口。
+
 ### 桌面代理
 
 **`COVEL_DESKTOP_SYSTEM_PROXY_IPC`、`COVEL_SYSTEM_PROXY_URL`**
@@ -467,6 +487,7 @@ v0.0.42 调整了插件扩展契约，旧的开发数据不会自动升级。桌
 - 桌面版选择 `system` 代理时，后端为每个目标 URL 通过 IPC 询问 Chromium 的系统代理，并按系统返回的代理顺序依次尝试连接。
 - Electron 注入内部标记 `COVEL_DESKTOP_SYSTEM_PROXY_IPC=1`，所以普通的 Node IPC 或 cluster 进程不会误用这套协议。
 - `COVEL_SYSTEM_PROXY_URL` 为不支持动态 IPC 的宿主提供静态系统代理地址；Electron 按请求 URL 通过 IPC 解析代理。
+- 没有 Electron 解析器但设置了 `COVEL_SYSTEM_PROXY_URL` 时，未保存代理选择的后端默认使用 `system` 模式并走这个静态代理，否则默认直连。`pnpm dev` 在未设置该变量时会把当前终端的 `HTTPS_PROXY`、`ALL_PROXY` 或 `HTTP_PROXY` 传给它。
 - 代理用于框架自己的服务商请求、模型数据库更新、GitHub 插件解析和下载。它不作用于第三方插件的 `fetchWithRetry`。
 
 ### 模型调用

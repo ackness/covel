@@ -99,9 +99,36 @@ export function registerWire<T extends { id: string }>(
     if (live.get(key) === entry) live.delete(key);
   };
 }
-export function getWire<T>(kind: string, id: string): T | null {
+export function describeCrossPluginWireOwner(
+  kind: string,
+  id: string,
+  approvedInstanceOwner: string,
+): string | null {
+  const entry = live.get(`${kind}:${id}`);
+  if (!entry?.owner || entry.owner.pluginId === approvedInstanceOwner) {
+    return null;
+  }
+  return entry.owner.pluginId;
+}
+
+export function getWire<T>(
+  kind: string,
+  id: string,
+  approvedInstanceOwner?: string,
+): T | null {
+  const key = `${kind}:${id}`;
+  if (approvedInstanceOwner !== undefined) {
+    const entry = live.get(key);
+    if (!entry) return null;
+    // Built-in wires (no owner, e.g. openai-images / openai-speech) are
+    // framework code and may carry provider.source@1 credentials; plugin-owned
+    // wires may only receive credentials from their own package.
+    return !entry.owner || entry.owner.pluginId === approvedInstanceOwner
+      ? (entry.wire as T)
+      : null;
+  }
   const snapshot = snapshots.getStore();
-  const entry = (snapshot?.entries ?? live).get(`${kind}:${id}`);
+  const entry = (snapshot?.entries ?? live).get(key);
   return entry && usable(entry, snapshot) ? (entry.wire as T) : null;
 }
 export function listWires<T>(kind: string): T[] {

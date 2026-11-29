@@ -35,6 +35,7 @@ import type {
   PluginSummary,
   SessionRecord,
   SessionPlugin,
+  UISlotEntry,
 } from "@/services/api.js";
 
 // ── Types ────────────────────────────────────────────────────────
@@ -73,6 +74,8 @@ export interface ChatMessagesProps {
   setupProgress?: SetupProgressController;
   onOpenSettings?: (key: "llm.providers" | "llm.slots") => void;
   messagesEndRef: React.RefObject<HTMLDivElement | null>;
+  messageActions?: readonly UISlotEntry[];
+  messageBelow?: readonly UISlotEntry[];
 }
 
 // ── Component ────────────────────────────────────────────────────
@@ -119,6 +122,8 @@ const ChatMessagesContent = memo(function ChatMessagesContent({
   setupProgress,
   onOpenSettings,
   messagesEndRef,
+  messageActions,
+  messageBelow,
 }: ChatMessagesProps & {
   outputDrafts: SessionState["outputDrafts"];
   olderMessagesCursor: SessionState["olderMessagesCursor"];
@@ -226,6 +231,8 @@ const ChatMessagesContent = memo(function ChatMessagesContent({
           generatingImage={generatingImage}
           onGenerateImage={onGenerateImage}
           t={t}
+          messageActions={messageActions}
+          messageBelow={messageBelow}
         />
       );
     },
@@ -244,6 +251,8 @@ const ChatMessagesContent = memo(function ChatMessagesContent({
       generatingImage,
       onGenerateImage,
       t,
+      messageActions,
+      messageBelow,
     ],
   );
 
@@ -449,7 +458,7 @@ const ChatMessagesContent = memo(function ChatMessagesContent({
             variant="secondary"
             onClick={jumpToBottom}
             aria-label={t("session.jumpToLatest", "Jump to latest")}
-            className="absolute bottom-4 left-1/2 -translate-x-1/2 z-10 h-8 gap-1.5 rounded-full px-3 shadow-md"
+            className="absolute right-4 bottom-3 z-10 h-8 gap-1.5 rounded-full border border-border/70 bg-background/90 px-3 shadow-md backdrop-blur-md hover:border-(--accent-primary)/50"
           >
             <ArrowDown className="h-3.5 w-3.5" />
             {t("session.jumpToLatest", "Jump to latest")}

@@ -10,6 +10,10 @@ import {
   getBuiltinProviderConnection,
   providerApiKeysFromEnv,
 } from "@covel/shared";
+import {
+  parseQualifiedProviderSourceId,
+  qualifiedProviderSourceId,
+} from "@covel/shared/platform";
 import { reloadAiStack, type AiStack } from "../ai-setup.js";
 import {
   applySlotOverlay,
@@ -22,10 +26,21 @@ import {
 } from "@covel/ai-provider";
 import type { PluginRegistry } from "@covel/plugin-loader";
 import type { DataStore } from "@covel/store";
+import type { PermissionService } from "../trust/permission-service.js";
+import type { TrustedSourceService } from "../trust/trusted-source-service.js";
+import {
+  ProviderSourceHostError,
+  type ProviderSourceHost,
+} from "./api/bootstrap/provider-sources.js";
 import { buildPluginFlowResponse } from "./misc-api/plugin-flow.js";
 import { envOverriddenProviders } from "../lib/env-key-overrides.js";
 import { buildUiSpecsResponse } from "./misc-api/ui-specs.js";
-import { checkSessionOwner } from "./api/session/session-guard.js";
+import {
+  checkSessionOwner,
+  SESSION_INCARNATION_CHANGED_CODE,
+  SESSION_INCARNATION_KEY,
+  sessionIncarnationIdentity,
+} from "./api/session/session-guard.js";
 import {
   accessGuard,
   allowsAccess,
@@ -43,6 +58,7 @@ import {
 } from "../middleware/per-request-llm.js";
 
 const MODEL_LIST_TIMEOUT_MS = 15_000;
+const MODEL_PING_TIMEOUT_MS = 60_000;
 const MODEL_LIST_LIMIT = 2000;
 
 export function createMiscApiRoutes(
@@ -50,6 +66,11 @@ export function createMiscApiRoutes(
   registry: PluginRegistry,
   store: DataStore,
   apiKeys: Readonly<Record<string, string>> = providerApiKeysFromEnv(),
+  options?: {
+    readonly permissionService?: PermissionService;
+    readonly trustedSources?: TrustedSourceService;
+    readonly providerSources?: ProviderSourceHost;
+  },
 ): Hono {
   const app = new Hono();
   const visibleBaseUrl = (
@@ -64,6 +85,54 @@ export function createMiscApiRoutes(
       ? baseUrl
       : undefined;
   };
+  const inspectSourceForRequest = (
+    c: Parameters<typeof hostProfileOf>[0],
+    source: string | undefined,
+    account: string | undefined,
+  ) => {
+    if (!source) return undefined;
+    if (hostProfileOf(c).capabilities["plugin.providerSource"] === "disabled") {
+      return {
+        sourceId: source,
+        ...(account ? { accountId: account } : {}),
+        ready: false,
+        reason: "capability_denied",
+      };
+    }
+    return (
+      ai.getProviderSourceResolver?.()?.inspectSync(source, account) ?? {
+        sourceId: source,
+        ...(account ? { accountId: account } : {}),
+        ready: false,
+        reason: "uninitialized",
+      }
+    );
+  };
+  const projectCredentialSource = (
+    inspected: ReturnType<typeof inspectSourceForRequest>,
+  ) =>
+    inspected
+      ? {
+          sourceId: inspected.sourceId,
+          ...(inspected.accountId ? { accountId: inspected.accountId } : {}),
+          ready: inspected.ready,
+          ...(inspected.reason ? { reason: inspected.reason } : {}),
+        }
+      : undefined;
+
+  const diagnosticSourceFields = (
+    canReadDiagnostics: boolean,
+    source: string | undefined,
+    account: string | undefined,
+    credentialSource: ReturnType<typeof projectCredentialSource>,
+  ) =>
+    canReadDiagnostics
+      ? {
+          ...(source ? { source } : {}),
+          ...(account ? { account } : {}),
+          ...(credentialSource ? { credentialSource } : {}),
+        }
+      : {};
 
   // GET /api/presets — list configured model presets
   //
@@ -85,25 +154,34 @@ export function createMiscApiRoutes(
     }
 
     const presets = ai.presetRegistry.listPresets().map((p) => {
+      const inspected = inspectSourceForRequest(c, p.source, p.account);
+      const credentialSource = projectCredentialSource(inspected);
       // Fall back to the provider's registered default baseUrl/protocol
-      // when the preset itself doesn't override them. `resolve` never
-      // throws for a known provider; unknown providers return null here.
+      // when the preset itself doesn't override them.
       let providerBaseUrl: string | undefined;
       let providerProtocol: string | undefined;
       try {
-        const resolution = ai.providerRegistry.resolve({
-          provider: p.provider,
-        });
-        providerBaseUrl = resolution.config.baseUrl;
-        providerProtocol = resolution.protocol;
+        if (!p.source) {
+          const resolution = ai.providerRegistry.resolve({
+            provider: p.provider,
+          });
+          providerBaseUrl = resolution.config.baseUrl;
+          providerProtocol = resolution.protocol;
+        }
       } catch {
-        // Unknown provider — leave both undefined; the UI will show "-"
+        // Unknown provider.
       }
 
       return {
         id: p.id,
         name: p.name,
         provider: p.provider,
+        ...diagnosticSourceFields(
+          canReadDiagnostics,
+          p.source,
+          p.account,
+          credentialSource,
+        ),
         model: p.model,
         enabled: p.enabled,
         isDefault: p.isDefault ?? false,
@@ -111,9 +189,9 @@ export function createMiscApiRoutes(
         baseUrl: visibleBaseUrl(
           canReadDiagnostics,
           p.provider,
-          p.baseUrl ?? providerBaseUrl,
+          inspected?.baseUrl ?? p.baseUrl ?? providerBaseUrl,
         ),
-        protocol: p.protocol ?? providerProtocol,
+        protocol: inspected?.protocol ?? p.protocol ?? providerProtocol,
         slotBindings: slotBindingsByPreset.get(p.id) ?? [],
         ...(p.capability ? { capability: p.capability } : {}),
         parameterOverrides: modelParameters(p.providerRequestMetadata),
@@ -152,20 +230,46 @@ export function createMiscApiRoutes(
       }
       const denied = checkSessionOwner(c, initialSession);
       if (denied) return denied;
-      return c.json(
-        await buildUiSpecsResponse({
-          sessionId,
-          session: initialSession,
-          registry,
-          store,
-        }),
-      );
+      const expectedIncarnation =
+        typeof initialSession.metadata?.[SESSION_INCARNATION_KEY] ===
+          "string" && initialSession.metadata[SESSION_INCARNATION_KEY]
+          ? sessionIncarnationIdentity(initialSession)
+          : undefined;
+      const payload = await buildUiSpecsResponse({
+        sessionId,
+        session: initialSession,
+        registry,
+        store,
+        permissionService: options?.permissionService,
+        trustedSources: options?.trustedSources,
+      });
+      const liveSession = await store.getSession(sessionId);
+      let incarnationMatches = liveSession !== null;
+      if (incarnationMatches && expectedIncarnation) {
+        try {
+          incarnationMatches =
+            sessionIncarnationIdentity(liveSession!) === expectedIncarnation;
+        } catch {
+          incarnationMatches = false;
+        }
+      }
+      if (!incarnationMatches) {
+        return c.json(
+          errorBody("Session was replaced while the request was reading", {
+            code: SESSION_INCARNATION_CHANGED_CODE,
+          }),
+          409,
+        );
+      }
+      return c.json(payload);
     }
     return c.json(
       await buildUiSpecsResponse({
         sessionId,
         registry,
         store,
+        permissionService: options?.permissionService,
+        trustedSources: options?.trustedSources,
       }),
     );
   });
@@ -181,7 +285,15 @@ export function createMiscApiRoutes(
         .listPresets()
         .find((p) => p.id === slot.presetId);
       if (!preset) continue;
-      const resolved = ai.providerRegistry.resolve(preset);
+      const inspected = inspectSourceForRequest(
+        c,
+        preset.source,
+        preset.account,
+      );
+      const credentialSource = projectCredentialSource(inspected);
+      const resolved = preset.source
+        ? undefined
+        : ai.providerRegistry.resolve(preset);
       const fallbackPresetId = preset.fallbackPresetIds?.[0];
       const fallbackSlotId =
         typeof fallbackPresetId === "string"
@@ -193,17 +305,28 @@ export function createMiscApiRoutes(
         baseUrl: visibleBaseUrl(
           canReadDiagnostics,
           preset.provider,
-          resolved.config.baseUrl,
+          inspected?.baseUrl ?? resolved?.config.baseUrl ?? preset.baseUrl,
         ),
         provider: preset.provider,
-        model: preset.model,
-        protocol: resolved.protocol,
-        builtinDefault: ai.configSource?.kind === "builtin",
-        serverKeyConfigured: hasServerRuntimeJobCredentials(
-          ai.gateway,
-          slotId,
-          apiKeys,
+        ...diagnosticSourceFields(
+          canReadDiagnostics,
+          preset.source,
+          preset.account,
+          credentialSource,
         ),
+        model: preset.model,
+        protocol:
+          inspected?.protocol ??
+          resolved?.protocol ??
+          preset.protocol ??
+          "openai-responses-v1",
+        builtinDefault: ai.configSource?.kind === "builtin",
+        serverKeyConfigured: preset.source
+          ? Boolean(
+              hostProfileOf(c).capabilities["plugin.providerSource"] !==
+                "disabled" && inspected?.ready,
+            )
+          : hasServerRuntimeJobCredentials(ai.gateway, slotId, apiKeys),
         tag: slot.tag,
         ...(fallbackSlotId ? { fallback: fallbackSlotId } : {}),
         ...(preset.capability ? { capability: preset.capability } : {}),
@@ -271,25 +394,101 @@ export function createMiscApiRoutes(
     if (json instanceof Response) return json;
     const parsedBody = z
       .strictObject({
-        provider: z.string().trim().min(1).max(100),
+        provider: z.string().trim().min(1).max(100).optional(),
+        source: z.string().trim().min(1).max(128).optional(),
+        account: z.string().trim().min(1).max(128).optional(),
         baseUrl: z.string().trim().url().max(500).optional(),
         protocol: providerProtocolSchema.optional(),
+      })
+      .refine((data) => Boolean(data.provider || data.source), {
+        message: "provider or source is required",
       })
       .safeParse(json.body);
     if (!parsedBody.success) {
       return c.json(errorBody("Invalid model list request body"), 400);
     }
-    const { provider, baseUrl, protocol } = parsedBody.data;
+    const { provider, source, account, baseUrl, protocol } = parsedBody.data;
+    if (source) {
+      if (!parseQualifiedProviderSourceId(source)) {
+        return c.json(
+          {
+            ok: false,
+            models: [],
+            ...errorBody(`Invalid provider source "${source}"`, {
+              code: "invalid_provider_source",
+            }),
+          },
+          400,
+        );
+      }
+      if (
+        hostProfileOf(c).capabilities["plugin.providerSource"] === "disabled"
+      ) {
+        return c.json(
+          {
+            ok: false,
+            models: [],
+            ...errorBody("Provider sources are disabled in this host profile", {
+              code: "capability_denied",
+            }),
+          },
+          403,
+        );
+      }
+      if (!options?.providerSources) {
+        return c.json(
+          {
+            ok: false,
+            models: [],
+            ...errorBody("Provider source host is unavailable", {
+              code: "provider_source_unavailable",
+            }),
+          },
+          503,
+        );
+      }
+      try {
+        const models = await options.providerSources.listModels({
+          sourceId: source,
+          ...(account ? { accountId: account } : {}),
+          signal: c.req.raw.signal,
+          hostProfile: hostProfileOf(c),
+        });
+        return c.json({
+          ok: true,
+          models: models.slice(0, MODEL_LIST_LIMIT),
+        });
+      } catch (error) {
+        if (error instanceof ProviderSourceHostError) {
+          return c.json(
+            {
+              ok: false,
+              models: [],
+              ...errorBody(error.message, { code: error.code }),
+            },
+            error.status,
+          );
+        }
+        const failure = classifyProviderFailure(error, source);
+        return c.json({
+          ok: false,
+          models: [],
+          error: failure.message,
+          errorKind: failure.kind,
+        });
+      }
+    }
+    const targetProvider = provider!;
     try {
       const resolution = ai.providerRegistry.withApiKeys(
         ai.providerRegistry.resolve({
-          provider,
+          provider: targetProvider,
           ...(baseUrl ? { baseUrl } : {}),
           ...(protocol ? { protocol } : {}),
           requestScoped: true,
         }),
         parseProviderKeys(c.req.header("X-Provider-Keys")) ?? {},
-        provider,
+        targetProvider,
         apiKeys,
       );
       // The browser relays a model list from the player's own machine.
@@ -297,21 +496,28 @@ export function createMiscApiRoutes(
       const models = await listProtocolModels(
         resolution.protocol,
         relay ? { ...resolution.config, relay } : resolution.config,
-        provider,
+        targetProvider,
         AbortSignal.timeout(MODEL_LIST_TIMEOUT_MS),
       );
+      const canReadDiagnostics = allowsAccess(c, "server.diagnostics");
       return c.json({
         ok: true,
         models: models.slice(0, MODEL_LIST_LIMIT),
-        baseUrl: resolution.config.baseUrl,
+        baseUrl:
+          baseUrl ??
+          visibleBaseUrl(
+            canReadDiagnostics,
+            targetProvider,
+            resolution.config.baseUrl,
+          ),
         protocol: resolution.protocol,
       });
     } catch (error) {
       console.warn(
-        `[misc-api] POST /api/ai/models failed for provider "${provider}":`,
+        `[misc-api] POST /api/ai/models failed for provider "${targetProvider}":`,
         error,
       );
-      const failure = classifyProviderFailure(error, provider);
+      const failure = classifyProviderFailure(error, targetProvider);
       return c.json({
         ok: false,
         models: [],
@@ -334,6 +540,7 @@ export function createMiscApiRoutes(
   app.post("/api/ai/ping", async (c) => {
     const denied = requireAccess(c, "model.probe");
     if (denied) return denied;
+    const canReadDiagnostics = allowsAccess(c, "server.diagnostics");
     const json = await readJsonBody(c);
     if (json instanceof Response) return json;
     const parsedBody = z
@@ -376,228 +583,333 @@ export function createMiscApiRoutes(
     // Register client-declared custom presets via the shared overlay helper
     // (request-isolated scoped ids, ref-counted, base-registry-safe).
     const cleanupTransient = applySlotOverlay(ai, slotConfig);
-
-    const serverPresets = ai.presetRegistry
-      .listPresets()
-      .filter((p) => p.enabled);
-    const findBinding = (binding: import("@covel/shared").LlmModelBinding) => {
-      const id = resolveModelBinding(binding, slotConfig, (key) =>
-        ai.presetRegistry.hasPreset(key),
-      );
-      return ai.presetRegistry.resolvePreset(id) ?? undefined;
-    };
-    type ResolvedVia = "direct" | "slot" | "tag-fallback" | "any";
-    let resolvedVia: ResolvedVia = "direct";
-    let preset: (typeof serverPresets)[number] | undefined;
-    const explicitBinding = body.modelRef
-      ? { modelRef: body.modelRef }
-      : body.presetId
-        ? { presetId: body.presetId }
-        : requestedSlot
-          ? slotConfig.slotBindings?.[requestedSlot]
-          : undefined;
-    try {
-      if (explicitBinding) {
-        preset = findBinding(explicitBinding);
-        if (requestedSlot) resolvedVia = "slot";
-      } else if (requestedSlot) {
-        const id = ai.slotRegistry.resolveSlot(requestedSlot);
-        preset = serverPresets.find((p) => p.id === id);
-        if (preset) resolvedVia = "slot";
-      }
-      if (!preset && !explicitBinding) {
-        const textSlots = ai.slotRegistry.listSlotsByTag("text");
-        preset = serverPresets.find((p) => p.id === textSlots[0]?.presetId);
-        if (preset) resolvedVia = "tag-fallback";
-      }
-      if (!preset && !explicitBinding) {
-        preset = serverPresets[0];
-        if (preset) resolvedVia = "any";
-      }
-    } catch {
-      // A missing explicit reference must never probe a different model.
-    }
-    if (!preset) {
-      cleanupTransient();
-      return c.json({
-        ok: false,
-        latencyMs: 0,
-        error: explicitBinding
-          ? "Selected model is not available."
-          : "No LLM provider configured. Add a slot to llm.toml or via Settings.",
-      });
-    }
-
-    // Resolve the effective baseUrl/protocol once so error + success paths
-    // both report the exact target. Unknown providers can still ping via
-    // the preset's own baseUrl, so treat resolution failure as non-fatal.
-    let effectiveBaseUrl = preset.baseUrl;
-    let effectiveProtocol: string | undefined = preset.protocol;
-    try {
-      const resolution = ai.providerRegistry.resolve({
-        provider: preset.provider,
-        baseUrl: preset.baseUrl,
-        protocol: preset.protocol,
-      });
-      effectiveBaseUrl = resolution.config.baseUrl ?? preset.baseUrl;
-      effectiveProtocol = resolution.protocol;
-    } catch {
-      // Provider not registered — fall back to preset fields as-is.
-    }
-
-    const testedTarget = {
-      // Overlay presets carry internal scoped ids — echo the public form.
-      presetId: publicPresetId(preset.id),
-      provider: preset.provider,
-      model: preset.model,
-      baseUrl: effectiveBaseUrl,
-      protocol: effectiveProtocol,
-      resolvedVia,
-    };
-
-    const startedAt = Date.now();
-    let ttfbMs: number | null = null;
-    let firstText = "";
-    let finalUsage: { inputTokens: number; outputTokens: number } | null = null;
     const abort = new AbortController();
     let aborted = false;
     let timedOut = false;
-
-    // Safety timeout — a ping that can't even start streaming within 30s is
-    // effectively broken. Without this the endpoint would hang indefinitely
-    // on misconfigured providers (wrong baseUrl, unreachable host, ...).
-    const timeout = setTimeout(() => {
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    const requestSignal = c.req.raw.signal;
+    const onRequestAbort = () => {
       if (!aborted) {
-        timedOut = true;
         aborted = true;
-        abort.abort();
+        abort.abort(requestSignal.reason);
       }
-    }, 30_000);
-
-    const relay = getRequestLlmOptions()?.relay;
-    const gatewayOptions: import("@covel/ai-provider").GatewayOptions = {
-      apiKeys: requestApiKeys,
-      signal: abort.signal,
-      ...(relay ? { relay } : {}),
-      allowFallback: false,
-      // One request: a retried probe would report a later answer and the
-      // time of the waits as the model's own.
-      transportRetry: false,
-      envApiKeys: apiKeys,
-      slotOverrides: requestedSlot
-        ? {
-            ...slotConfig,
-            // Pin the resolved target while retaining the original slot's
-            // parameter/capability keys and its local/server namespace.
-            slotBindings: {
-              [requestedSlot]: explicitBinding ?? { presetId: preset.id },
-            },
-          }
-        : { ...slotConfig, slotBindings: undefined },
-      capabilityOverridePolicy:
-        hostProfileOf(c).credentials.capabilityOverrides,
     };
+    if (requestSignal.aborted) {
+      aborted = true;
+      abort.abort(requestSignal.reason);
+    } else {
+      requestSignal.addEventListener("abort", onRequestAbort, { once: true });
+    }
+
     try {
-      if (preset.supportedModes.includes("evaluate")) {
-        const result = await ai.gateway.evaluate(
-          {
-            presetId: requestedSlot ?? preset.id,
-            state: "Connection test",
-            questions: {
-              connected: {
-                type: "boolean",
-                instructions: "Is this a connection test?",
-              },
-            },
-          },
-          gatewayOptions,
+      const serverPresets = ai.presetRegistry
+        .listPresets()
+        .filter((p) => p.enabled);
+      const findBinding = (
+        binding: import("@covel/shared").LlmModelBinding,
+      ) => {
+        const id = resolveModelBinding(binding, slotConfig, (key) =>
+          ai.presetRegistry.hasPreset(key),
         );
-        return c.json({
-          ok: true,
-          latencyMs: Date.now() - startedAt,
-          usage: result.usage,
-          testedTarget,
-        });
-      }
-      // An embedding model has no text stream: it answers one vector call.
-      if (
-        preset.supportedModes.includes("embed") &&
-        !preset.supportedModes.includes("stream")
-      ) {
-        const result = await ai.gateway.embed(
-          { presetId: requestedSlot ?? preset.id, values: ["hi"] },
-          gatewayOptions,
-        );
-        return c.json({
-          ok: true,
-          latencyMs: Date.now() - startedAt,
-          usage: result.usage,
-          testedTarget,
-        });
-      }
-      for await (const event of ai.gateway.streamText(
-        {
-          presetId: requestedSlot ?? preset.id,
-          messages: [{ role: "user", content: "hi" }],
-        },
-        gatewayOptions,
-      )) {
-        if (event.type === "text-delta" && event.textDelta.length > 0) {
-          if (ttfbMs === null) ttfbMs = Date.now() - startedAt;
-          firstText += event.textDelta;
-          // Stop once we have proof-of-life; keeps probe cheap (~1 token).
-          if (firstText.length >= 8 && !aborted) {
-            aborted = true;
-            abort.abort();
-          }
-        } else if (
-          event.type === "reasoning-delta" &&
-          event.reasoningDelta.length > 0
-        ) {
-          if (ttfbMs === null) ttfbMs = Date.now() - startedAt;
-        } else if (event.type === "done") {
-          finalUsage = event.usage;
+        return ai.presetRegistry.resolvePreset(id) ?? undefined;
+      };
+      type ResolvedVia = "direct" | "slot" | "tag-fallback" | "any";
+      let resolvedVia: ResolvedVia = "direct";
+      let preset: (typeof serverPresets)[number] | undefined;
+      const explicitBinding = body.modelRef
+        ? { modelRef: body.modelRef }
+        : body.presetId
+          ? { presetId: body.presetId }
+          : requestedSlot
+            ? slotConfig.slotBindings?.[requestedSlot]
+            : undefined;
+      try {
+        if (explicitBinding) {
+          preset = findBinding(explicitBinding);
+          if (requestedSlot) resolvedVia = "slot";
+        } else if (requestedSlot) {
+          const id = ai.slotRegistry.resolveSlot(requestedSlot);
+          preset = serverPresets.find((p) => p.id === id);
+          if (preset) resolvedVia = "slot";
         }
+        if (!preset && !explicitBinding) {
+          const textSlots = ai.slotRegistry.listSlotsByTag("text");
+          preset = serverPresets.find((p) => p.id === textSlots[0]?.presetId);
+          if (preset) resolvedVia = "tag-fallback";
+        }
+        if (!preset && !explicitBinding) {
+          preset = serverPresets[0];
+          if (preset) resolvedVia = "any";
+        }
+      } catch {
+        // A missing explicit reference must never probe a different model.
       }
-    } catch (err) {
-      if (!aborted) {
-        const failure = classifyProviderFailure(err, preset.provider);
+      if (!preset) {
         return c.json({
           ok: false,
-          latencyMs: Date.now() - startedAt,
-          ...(ttfbMs !== null ? { ttfbMs } : {}),
-          error: failure.message,
-          errorKind: failure.kind,
+          latencyMs: 0,
+          error: explicitBinding
+            ? "Selected model is not available."
+            : "No LLM provider configured. Add a slot to llm.toml or via Settings.",
+        });
+      }
+
+      // Resolve the effective baseUrl/protocol once so error + success paths
+      // both report the exact target. Unknown providers can still ping via
+      // the preset's own baseUrl, so treat resolution failure as non-fatal.
+      const inspectedSource = inspectSourceForRequest(
+        c,
+        preset.source,
+        preset.account,
+      );
+      let effectiveBaseUrl = inspectedSource?.baseUrl ?? preset.baseUrl;
+      let effectiveProtocol: string | undefined =
+        inspectedSource?.protocol ?? preset.protocol;
+      try {
+        if (!preset.source) {
+          const resolution = ai.providerRegistry.resolve({
+            provider: preset.provider,
+            baseUrl: preset.baseUrl,
+            protocol: preset.protocol,
+          });
+          effectiveBaseUrl = resolution.config.baseUrl ?? effectiveBaseUrl;
+          effectiveProtocol = resolution.protocol ?? effectiveProtocol;
+        }
+      } catch {
+        // Provider not registered — fall back to preset/source fields as-is.
+      }
+
+      const publicId = publicPresetId(preset.id);
+      const isClientOverlayPreset = publicId !== preset.id;
+      const reportedBaseUrl =
+        isClientOverlayPreset && preset.baseUrl
+          ? preset.baseUrl
+          : visibleBaseUrl(
+              canReadDiagnostics,
+              preset.provider,
+              effectiveBaseUrl,
+            );
+      const testedTarget = {
+        // Overlay presets carry internal scoped ids — echo the public form.
+        presetId: publicId,
+        provider: preset.provider,
+        ...(canReadDiagnostics && preset.source
+          ? { source: preset.source }
+          : {}),
+        ...(canReadDiagnostics && preset.account
+          ? { account: preset.account }
+          : {}),
+        model: preset.model,
+        baseUrl: reportedBaseUrl,
+        protocol: effectiveProtocol,
+        resolvedVia,
+      };
+
+      const startedAt = Date.now();
+      let ttfbMs: number | null = null;
+      let firstText = "";
+      let finalUsage: { inputTokens: number; outputTokens: number } | null =
+        null;
+
+      // Bound the provider call, including the wait for its first content.
+      timeout = setTimeout(() => {
+        if (!aborted) {
+          timedOut = true;
+          aborted = true;
+          abort.abort();
+        }
+      }, MODEL_PING_TIMEOUT_MS);
+
+      const relay = getRequestLlmOptions()?.relay;
+      const gatewayOptions: import("@covel/ai-provider").GatewayOptions = {
+        apiKeys: requestApiKeys,
+        signal: abort.signal,
+        ...(relay ? { relay } : {}),
+        allowFallback: false,
+        // One request: a retried probe would report a later answer and the
+        // time of the waits as the model's own.
+        transportRetry: false,
+        envApiKeys: apiKeys,
+        slotOverrides: requestedSlot
+          ? {
+              ...slotConfig,
+              // Pin the resolved target while retaining the original slot's
+              // parameter/capability keys and its local/server namespace.
+              slotBindings: {
+                [requestedSlot]: explicitBinding ?? { presetId: preset.id },
+              },
+            }
+          : { ...slotConfig, slotBindings: undefined },
+        capabilityOverridePolicy:
+          hostProfileOf(c).credentials.capabilityOverrides,
+      };
+      try {
+        if (preset.supportedModes.includes("evaluate")) {
+          const result = await ai.gateway.evaluate(
+            {
+              presetId: requestedSlot ?? preset.id,
+              state: "Connection test",
+              questions: {
+                connected: {
+                  type: "boolean",
+                  instructions: "Is this a connection test?",
+                },
+              },
+            },
+            gatewayOptions,
+          );
+          return c.json({
+            ok: true,
+            latencyMs: Date.now() - startedAt,
+            usage: result.usage,
+            testedTarget,
+          });
+        }
+        // An embedding model has no text stream: it answers one vector call.
+        if (
+          preset.supportedModes.includes("embed") &&
+          !preset.supportedModes.includes("stream")
+        ) {
+          const result = await ai.gateway.embed(
+            { presetId: requestedSlot ?? preset.id, values: ["hi"] },
+            gatewayOptions,
+          );
+          return c.json({
+            ok: true,
+            latencyMs: Date.now() - startedAt,
+            usage: result.usage,
+            testedTarget,
+          });
+        }
+        for await (const event of ai.gateway.streamText(
+          {
+            presetId: requestedSlot ?? preset.id,
+            messages: [{ role: "user", content: "hi" }],
+          },
+          gatewayOptions,
+        )) {
+          if (event.type === "text-delta" && event.textDelta.length > 0) {
+            if (ttfbMs === null) ttfbMs = Date.now() - startedAt;
+            firstText += event.textDelta;
+            // Stop once we have proof-of-life; keeps probe cheap (~1 token).
+            if (firstText.length >= 8 && !aborted) {
+              aborted = true;
+              abort.abort();
+            }
+          } else if (
+            event.type === "reasoning-delta" &&
+            event.reasoningDelta.length > 0
+          ) {
+            if (ttfbMs === null) ttfbMs = Date.now() - startedAt;
+          } else if (event.type === "done") {
+            finalUsage = event.usage;
+          }
+        }
+      } catch (err) {
+        if (!aborted) {
+          const failure = classifyProviderFailure(err, preset.provider);
+          return c.json({
+            ok: false,
+            latencyMs: Date.now() - startedAt,
+            ...(ttfbMs !== null ? { ttfbMs } : {}),
+            error: failure.message,
+            errorKind: failure.kind,
+            testedTarget,
+          });
+        }
+        // Deliberate abort from the caller, the deadline, or the early stop.
+      }
+      const latencyMs = Date.now() - startedAt;
+      if (ttfbMs === null) {
+        return c.json({
+          ok: false,
+          latencyMs,
+          error: timedOut
+            ? `Provider did not return any content within ${MODEL_PING_TIMEOUT_MS / 1000}s`
+            : "Provider returned no content",
+          errorKind: timedOut ? "timeout" : "unknown",
           testedTarget,
         });
       }
-      // Deliberate abort — either a post-TTFB early-stop or our 30s timeout.
-    } finally {
-      clearTimeout(timeout);
-      cleanupTransient();
-    }
-    const latencyMs = Date.now() - startedAt;
-    if (ttfbMs === null) {
+
       return c.json({
-        ok: false,
+        ok: true,
         latencyMs,
-        error: timedOut
-          ? "Provider did not return any content within 30s"
-          : "Provider returned no content",
-        errorKind: timedOut ? "timeout" : "unknown",
+        ttfbMs,
+        text: `${preset.name} (${preset.provider}/${preset.model})`,
+        ...(finalUsage ? { usage: finalUsage } : {}),
         testedTarget,
       });
+    } finally {
+      if (timeout !== undefined) clearTimeout(timeout);
+      requestSignal.removeEventListener("abort", onRequestAbort);
+      cleanupTransient();
     }
-
-    return c.json({
-      ok: true,
-      latencyMs,
-      ttfbMs,
-      text: `${preset.name} (${preset.provider}/${preset.model})`,
-      ...(finalUsage ? { usage: finalUsage } : {}),
-      testedTarget,
-    });
   });
+
+  app.get("/api/provider-sources", accessGuard("host.config"), async (c) => {
+    if (!options?.providerSources) {
+      return c.json({ sources: [] });
+    }
+    const sources = await options.providerSources.listSummaries(
+      hostProfileOf(c),
+    );
+    return c.json({ sources });
+  });
+
+  app.get(
+    "/api/provider-sources/:pluginId/:sourceId/usage",
+    accessGuard("host.config"),
+    async (c) => {
+      const pluginId = c.req.param("pluginId");
+      const sourceId = c.req.param("sourceId");
+      const qualified = qualifiedProviderSourceId(pluginId, sourceId);
+      if (!parseQualifiedProviderSourceId(qualified)) {
+        return c.json(
+          errorBody(`Invalid provider source "${qualified}"`, {
+            code: "invalid_provider_source",
+          }),
+          400,
+        );
+      }
+      if (
+        hostProfileOf(c).capabilities["plugin.providerSource"] === "disabled"
+      ) {
+        return c.json(
+          errorBody("Provider sources are disabled in this host profile", {
+            code: "capability_denied",
+          }),
+          403,
+        );
+      }
+      if (!options?.providerSources) {
+        return c.json(
+          errorBody("Provider source host is unavailable", {
+            code: "provider_source_unavailable",
+          }),
+          503,
+        );
+      }
+      const account = c.req.query("account")?.trim() || undefined;
+      try {
+        const usage = await options.providerSources.getUsage({
+          sourceId: qualified,
+          ...(account ? { accountId: account } : {}),
+          signal: c.req.raw.signal,
+          hostProfile: hostProfileOf(c),
+        });
+        return c.json({ usage });
+      } catch (error) {
+        if (error instanceof ProviderSourceHostError) {
+          return c.json(
+            errorBody(error.message, { code: error.code }),
+            error.status,
+          );
+        }
+        throw error;
+      }
+    },
+  );
 
   return app;
 }

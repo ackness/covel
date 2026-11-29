@@ -166,6 +166,11 @@ export interface TurnExecutorDeps extends AgentLoopDeps {
    * test harnesses; handlers must null-check before use.
    */
   readonly utils?: PluginRuntimeUtils;
+  /**
+   * Optional live host-policy gate for `net.httpDeclared`, checked by function
+   * and presentation runtimes before every declared outbound HTTP request.
+   */
+  readonly canUseDeclaredHttp?: (pluginId: string) => boolean;
   /** Called when a runtime starts execution. */
   readonly onRuntimeStart?: (info: {
     runtimeId: string;
@@ -245,6 +250,11 @@ export interface TurnExecutorDeps extends AgentLoopDeps {
    * entry point creates it; a run without one gets its own.
    */
   readonly operationScope?: import("../operations/operation-stage.js").OperationExecutionScope;
+  /** Optional host collector for prompt segment governance diagnostics (truncation / protected refusal). */
+  readonly onPromptDiagnostics?: (
+    sessionId: string,
+    diagnostics: readonly import("@covel/shared/platform").PromptSegmentGovernanceDiagnostic[],
+  ) => void;
 }
 
 export interface TurnExecutorOptions {

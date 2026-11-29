@@ -21,6 +21,7 @@ import {
   createBrowserWorkspaceCache,
   createBrowserWorkspaceRoutes,
 } from "../browser-workspace.js";
+import { branchRoutes } from "../branches.js";
 import { characterRoutes } from "../characters.js";
 import { eventRoutes } from "../events.js";
 import { frameworkRoutes } from "../framework.js";
@@ -76,14 +77,27 @@ export function mountApiRoutes(args: {
   readonly uiSlots: UiSlotHost;
   /** Read per request: the trust stage fills it before any request arrives. */
   readonly trust: TrustedSourcesRef;
+  readonly secretVault?: import("../../../trust/secret-vault.js").SecretVault;
 }): BootstrapApiApp {
   const { config, storage, eventBus, catalog, host, activation, model } = args;
-  const { jobs, uiSlots, trust, memorySystem } = args;
+  const { jobs, uiSlots, trust, memorySystem, secretVault } = args;
   const { store, sessionLock, memoryIngestLock } = storage;
   const { registry } = catalog;
   const { tools, rpc, services, extensions } = host;
   const { pluginEntries } = activation;
   const { runtimeEnv, compactionFailures, budgetSource } = model;
+
+  const cleanupUninstalledPlugin = async (pluginId: string): Promise<void> => {
+    host.appScheduler.replacePlugin(pluginId, () => {});
+    host.configFlows.replacePlugin(pluginId, () => {});
+    host.providerSources.invalidatePlugin(pluginId);
+    rpc.rpcApprovalGate.revokePlugin(pluginId);
+    await Promise.all([
+      secretVault?.deletePlugin(pluginId) ?? Promise.resolve(0),
+      store.deletePluginInstanceData(pluginId),
+      trust.permissions?.deletePluginGrant(pluginId) ?? Promise.resolve(),
+    ]);
+  };
 
   const app = new Hono();
   const applicationWork = config.applicationWork ?? createApplicationWork();
@@ -101,6 +115,8 @@ export function mountApiRoutes(args: {
     c.set("pluginRegistry", registry);
     c.set("pluginServices", services);
     c.set("pluginExtensions", extensions);
+    c.set("appEvents", host.appEvents);
+    c.set("promptDiagnostics", host.promptDiagnostics);
     c.set("uiSlots", uiSlots);
     c.set("llmAdapter", config.llmAdapter);
     if (config.pluginGateway) {
@@ -117,11 +133,13 @@ export function mountApiRoutes(args: {
     c.set("hookPipeline", host.hookPipeline);
     c.set("pluginFaults", host.pluginFaults);
     c.set("eventDirectory", catalog.eventDirectory);
+    c.set("cleanupUninstalledPlugin", cleanupUninstalledPlugin);
     c.set("memorySystem", memorySystem);
     c.set("rpcExecutor", rpc.rpcExecutor);
     c.set("rpcRegistry", rpc.rpcRegistry);
     c.set("rpcApprovalGate", rpc.rpcApprovalGate);
     c.set("trustedSources", trust.current);
+    c.set("permissionService", trust.permissions);
     c.set("sessionLock", sessionLock);
     c.set("memoryIngestLock", memoryIngestLock);
     c.set("runtimeJobWorker", jobs.runtimeJobWorker);
@@ -133,6 +151,7 @@ export function mountApiRoutes(args: {
       compactionFailures.reset(id),
     );
     c.set("clearBrowserWorkspace", browserWorkspaceCache.clearSession);
+    c.set("clearPluginEntrySession", pluginEntries.clearSession);
     c.set("activatePluginServerCode", activation.activatePluginServerCode);
     c.set("preloadPluginRuntimes", activation.preloadPluginRuntimes);
     c.set("hasPendingPluginEntry", pluginEntries.hasPendingEntry);
@@ -183,6 +202,7 @@ export function mountApiRoutes(args: {
   app.route("/api/sessions", mediaImageFlowRoutes);
   app.route("/api/sessions", resumeRoutes); // suspend/resume (resume + suspensions list/delete)
   app.route("/api/sessions", snapshotRoutes); // state snapshots + fork
+  app.route("/api/sessions", branchRoutes); // implicit turn-tree branching
   app.route("/api/sessions", lorebookRoutes); // session-level lorebook viewer
   app.route("/api/sessions", runtimeOutputRoutes); // translation-layer observability
   app.route("/api/sessions", runtimeJobRoutes); // scheduler-detached runtime jobs

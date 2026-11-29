@@ -70,7 +70,12 @@ import {
   decorateSessionList,
   withEmbeddingMetadata,
 } from "./session/embedding.js";
-import { allowsAccess, requireAccess } from "../../host-profile.js";
+import {
+  allowsAccess,
+  hostProfileOf,
+  isOperatorRequest,
+  requireAccess,
+} from "../../host-profile.js";
 import {
   mintSessionOwnerToken,
   mintSessionApprovalScope,
@@ -84,6 +89,7 @@ import {
   SESSION_OWNER_TOKEN_HASH_KEY,
 } from "./session/session-guard.js";
 import {
+  globalDefaultSessionPluginIds,
   resolveSessionPluginPlan,
   confirmedPluginIds,
   storedPluginSelection,
@@ -332,12 +338,17 @@ sessionRoutes.post("/", async (c) => {
     get: (id: string) => entries.get(id),
     getAll: () => entries,
   };
+  const permissionOptions = {
+    permissionService: c.get("permissionService"),
+    allowCommunityCode: allowsAccess(c, "plugin.community"),
+  };
   const authorized = new Set(
     authorizedSessionPluginIds(
       catalogue,
       undefined,
       undefined,
       c.get("trustedSources"),
+      permissionOptions,
     ),
   );
   const inventory = rawWorldId
@@ -357,6 +368,12 @@ sessionRoutes.post("/", async (c) => {
     ]),
   ];
   const requiredDataContracts = [...(inventory?.requiredDataContracts ?? [])];
+  const profile = hostProfileOf(c);
+  const globalDefaults = globalDefaultSessionPluginIds(catalogue, {
+    permissionService: c.get("permissionService"),
+    profile,
+    isOperator: isOperatorRequest(c, profile),
+  });
   const selection = resolveSessionPluginPlan(
     parsedCreate.requestedPlugins,
     catalogue,
@@ -365,6 +382,7 @@ sessionRoutes.post("/", async (c) => {
       requiredContracts,
       requiredDataContracts,
       authorized: [...authorized],
+      globalDefaults,
     },
   );
   // A plugin whose dependency is missing is turned off, not a reason to
@@ -405,6 +423,7 @@ sessionRoutes.post("/", async (c) => {
     entries,
     selected: [
       ...plugins,
+      ...globalDefaults,
       ...parsedCreate.requestedPlugins,
       ...selection.rejected.flatMap((item) => [
         item.pluginId,
@@ -469,6 +488,9 @@ sessionRoutes.post("/", async (c) => {
     completedPlayerTurns: 0,
     setupRuntimes: {},
     seats: defaultSessionSeats(parsedCreate.seatRole),
+    activeNodeId: null,
+    branchEpoch: 0,
+    branchWriteWatermark: 0,
     // Persist selection; execution and lifecycle hooks use only live grants.
     activePlugins: plugins,
     createdAt: now,
@@ -572,6 +594,7 @@ sessionRoutes.post("/", async (c) => {
         undefined,
         undefined,
         c.get("trustedSources"),
+        permissionOptions,
       ),
     );
     let staleReason: string | undefined;
@@ -787,6 +810,12 @@ sessionRoutes.post("/", async (c) => {
       )
     : worldDataImportNotices(preparedWorldData.diagnostics);
 
+  void c.get("appEvents")?.emit("SessionCreated", {
+    sessionId: id,
+    worldId: rawWorldId ?? "",
+    locale: contentLocale.locale,
+  });
+
   // `ownerToken` is returned exactly once — it is never readable again
   // (only its hash is stored). Clients on hosted tiers must persist it.
   return c.json(
@@ -939,6 +968,7 @@ sessionRoutes.patch("/:id", async (c) => {
       "ended",
     );
     c.get("pluginFaults")?.forgetSession(id);
+    c.get("clearPluginEntrySession")?.(id);
   }
 
   let responseSession: SessionRecord | Response = updated.merged;

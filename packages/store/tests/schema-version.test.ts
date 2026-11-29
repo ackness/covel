@@ -68,9 +68,9 @@ runSchemaVersionTests("SqliteStore", () => {
  * DDL adds to an existing table) recorded for {@link DATA_SCHEMA_VERSION}.
  */
 const PINNED_SHAPES = {
-  version: 8,
-  sqlite: "4821bac0a9824b3ca970342b944a6b6d661449fb56944c828de5ae33bf37d0fa",
-  pg: "d4679eb1187d1409a2babe655a0f3dc4bfcfddf83d6f42e2b5f9ff47b063c4f4",
+  version: 9,
+  sqlite: "452632f3abc893c9c92e537eca27e136f65fd5cfbd2c035cfd2580c6d7d53b20",
+  pg: "c0a02c6c66cd0cc18d793d9cf66e8e477e72b4609074ee67d1921ddf14ad793e",
 };
 
 function shapeDigest(tables: readonly unknown[], dialect: "sqlite" | "pg") {
@@ -88,8 +88,8 @@ const refusedVersions = [
 ];
 
 describe("data schema version", () => {
-  it("refuses data schema 7", () => {
-    expect(refusedVersions).toContain(7);
+  it("refuses the previous data schema", () => {
+    expect(refusedVersions).toContain(DATA_SCHEMA_VERSION - 1);
   });
 
   it.each(refusedVersions)(

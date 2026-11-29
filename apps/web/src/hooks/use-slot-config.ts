@@ -85,10 +85,55 @@ function hasLocalProviderKey(provider: string): boolean {
 }
 
 function hasCustomPresetCredentials(preset: PresetSummary): boolean {
+  if (preset.source) {
+    return preset.credentialSource
+      ? preset.credentialSource.ready
+      : preset.serverCredentialsAvailable === true;
+  }
   return (
     hasLocalProviderKey(preset.provider) ||
     isLoopbackBaseUrl(preset.baseUrl) ||
     preset.serverCredentialsAvailable === true
+  );
+}
+
+function hasSlotCredentials(
+  slot: ResolvedSlot,
+  server: NonNullable<LlmConfigResponse["slots"]>[string] | undefined,
+): boolean {
+  const provider = slot.preset?.provider ?? slot.serverProvider;
+  if (slot.preset?.source) {
+    if (slot.preset.credentialSource) {
+      return slot.preset.credentialSource.ready;
+    }
+    if (slot.preset.scope === "custom") {
+      return slot.preset.serverCredentialsAvailable === true;
+    }
+    return server?.credentialSource ? server.credentialSource.ready : false;
+  }
+  if (
+    server?.credentialSource &&
+    (!slot.presetId || slot.preset?.baseUrl === server.baseUrl)
+  ) {
+    return server.credentialSource.ready;
+  }
+  if (provider && hasLocalProviderKey(provider)) return true;
+  if (slot.preset?.scope === "custom") {
+    // The registry checked this exact endpoint/protocol as request-scoped.
+    // A server slot's preset override is not a trusted provider default.
+    return (
+      isLoopbackBaseUrl(slot.preset.baseUrl) ||
+      slot.preset.serverCredentialsAvailable === true
+    );
+  }
+  // A service on this machine (Ollama, a local gateway) takes no key.
+  if (isLoopbackBaseUrl(slot.preset?.baseUrl ?? server?.baseUrl)) {
+    return true;
+  }
+  return (
+    !!server?.serverKeyConfigured &&
+    server.provider === provider &&
+    (!slot.presetId || slot.preset?.baseUrl === server.baseUrl)
   );
 }
 
@@ -137,6 +182,8 @@ export function useSlotConfig(
       id: p.id,
       name: p.name,
       provider: p.provider,
+      ...(p.source ? { source: p.source } : {}),
+      ...(p.account ? { account: p.account } : {}),
       model: p.model,
       baseUrl: p.baseUrl,
       reasoningEffort: p.reasoningEffort,
@@ -268,24 +315,7 @@ export function useSlotConfig(
 
     return out.map((slot) => ({
       ...slot,
-      hasCredentials: (() => {
-        const provider = slot.preset?.provider ?? slot.serverProvider;
-        if (slot.preset?.scope === "custom") {
-          // The registry checked this exact endpoint/protocol as request-scoped.
-          // A server slot's preset override is not a trusted provider default.
-          return hasCustomPresetCredentials(slot.preset);
-        }
-        if (provider && hasLocalProviderKey(provider)) return true;
-        const server = llmConfig?.slots[slot.slotId];
-        // A service on this machine (Ollama, a local gateway) takes no key.
-        if (isLoopbackBaseUrl(slot.preset?.baseUrl ?? server?.baseUrl))
-          return true;
-        return (
-          !!server?.serverKeyConfigured &&
-          server.provider === provider &&
-          (!slot.presetId || slot.preset?.baseUrl === server.baseUrl)
-        );
-      })(),
+      hasCredentials: hasSlotCredentials(slot, llmConfig?.slots[slot.slotId]),
       reasoningEffort:
         parameterOverrides?.[slot.slotId]?.reasoningEffort ??
         slot.preset?.reasoningEffort ??

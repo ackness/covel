@@ -377,6 +377,8 @@
     "recoveryRefresh": "Check status",
     "recoveryStop": "Stop task",
     "recoveryStopFailed": "Could not stop the task. Check its status and try again.",
+    "restoreFailedTitle": "Unable to open this saved game",
+    "backToWorlds": "Back to worlds",
     "setupFailedTitle": "Setup did not finish",
     "setupFailedDetail": "A setup step failed; retry to finish the remaining steps.",
     "setupRetry": "Retry setup",
@@ -880,7 +882,11 @@
     "themeLibraryTitle": "Theme Library",
     "themeLibraryDesc": "Import custom theme packages, keep them in local storage, and reuse them from the appearance picker.",
     "themeImportButton": "Import theme",
+    "themeCssExampleToggle": "Show theme CSS format example",
     "themeImportHint": "Theme CSS should target html[data-theme=\"your-theme\"] and override semantic tokens.",
+    "themeSearchPlaceholder": "Search themes by name or ID…",
+    "themeFilterAll": "All ({{count}})",
+    "themeFilterEmpty": "No themes match the current filter.",
     "themeImported": "Imported {{name}}",
     "themeDeleted": "Theme removed",
     "themeDeleteFailed": "Failed to remove theme",
@@ -1088,6 +1094,16 @@
       "navLabel": "Install & manage",
       "title": "Plugin and world packages",
       "description": "Install plugins and worlds from GitHub or ZIP. Plugin changes and staged updates take effect after backend restart.",
+      "credits": "Credits & links",
+      "tabsLabel": "Package sections",
+      "tabGithub": "GitHub",
+      "tabInstalled": "Installed",
+      "tabLocal": "Local tools",
+      "installedEmptyTitle": "No third-party plugins or worlds installed yet",
+      "installedEmptyHint": "Browse an official GitHub repository to install packages, or import local ZIP files under Local tools.",
+      "searchInstalled": "Search installed packages by name, ID, or repository…",
+      "localZipTitle": "Local ZIP install",
+      "localZipHint": "Drop or choose a local .zip archive to install offline packages or local builds.",
       "pluginLabel": "Plugin package",
       "pluginHint": ".zip with PLUGIN.md at the root (or in its only top-level folder)",
       "worldLabel": "World package",
@@ -1115,12 +1131,13 @@
     },
     "desktopDataLocations": "Data Locations",
     "desktopProxy": "Network Proxy",
-    "desktopProxyHint": "Choose whether model requests, model database updates, and GitHub plugin downloads use a proxy.",
-    "desktopProxyDirect": "No proxy",
-    "desktopProxySystem": "Use system proxy",
+    "desktopProxyHint": "Choose whether model requests, model database updates, GitHub plugin downloads, and plugins granted auth-proxy access (net.authProxy) use a proxy. \"Use system proxy\" is recommended on desktop and connects directly when no OS proxy is set.",
+    "desktopProxyDirect": "No proxy (direct)",
+    "desktopProxySystem": "Use system proxy (Recommended)",
     "desktopProxyHttp": "HTTP(S) proxy",
     "desktopProxySocks": "SOCKS5 proxy",
-    "desktopProxySystemDirect": "No system proxy was detected; requests will connect directly.",
+    "desktopProxySystemDirect": "This backend cannot read system proxy rules. Requests will connect directly.",
+    "desktopProxyDevUnavailable": "Could not load proxy settings. The development backend does not expose desktop proxy configuration by default. Test this feature in the installed app.",
     "desktopProxyLoading": "Loading saved proxy settings…",
     "desktopProxyLoadFailed": "Could not load proxy settings",
     "desktopProxyRetry": "Retry",
@@ -1214,6 +1231,9 @@
     "providerConnections": "Provider connections",
     "providerConnectionTab": "Connection & key",
     "providerModelsTab": "Models",
+    "searchModelsPlaceholder": "Search models by name, ID, or protocol…",
+    "modelSourceAll": "All ({{count}})",
+    "noMatchingModels": "No models match the current filter.",
     "providerCredentialTitle": "API key",
     "providerModelOptions": "Model settings",
     "providerSearchEmpty": "No matching providers or models.",
@@ -1235,7 +1255,7 @@
     "fetchModelsFailed": "Could not read the model list.",
     "failureHint": {
       "unreachable": "Cannot connect: check that the service is running and the address and port are right.",
-      "timeout": "The service did not answer in time.",
+      "timeout": "Timed out connecting or waiting for a reply. Check the network or proxy.",
       "auth": "The API key is invalid or does not have permission to use this model.",
       "quota": "The account has no balance or quota left.",
       "rate_limited": "Too many requests; try again later.",
@@ -1304,6 +1324,7 @@
     "rawConfigReloadFailed": "Saved, but the reload failed: {{error}}",
     "slotNotesSummary": "How llm.toml and the choices here work together",
     "slotFilterPlaceholder": "Filter roles…",
+    "slotFilterUnboundOnly": "Unbound only ({{count}})",
     "slotFilterEmpty": "No role matches.",
     "llmTomlDefault": "llm.toml default · {{model}}",
     "followsWorldDefault": "Using the default of the world “{{world}}”.",
@@ -1454,7 +1475,27 @@
       "hasCode": "contains code",
       "installSelected": "Install {{count}} selected",
       "blocked": "Resolve the errors above or deselect the affected packages before installing.",
-      "mixedWorldRisk": "Worlds contain third-party prompts, settings and media. Review their content before playing. Installing does not authorize plugins automatically except where your instance’s trusted-source policy covers their code and run approval."
+      "mixedWorldRisk": "Worlds contain third-party prompts, settings and media. Review their content before playing. Installing does not authorize plugins automatically except where your instance’s trusted-source policy covers their code and run approval.",
+      "quickRepositories": "Official catalogs:",
+      "officialPluginsRepo": "Official plugins",
+      "officialWorldsRepo": "Official worlds",
+      "packageCount": "{{count}} packages",
+      "catalogHint": "Search or filter below, then tick only the plugins or worlds you want to install.",
+      "selectedSummary": "{{selected}} / {{total}} selected",
+      "selectVisible": "Select shown",
+      "clearSelection": "Clear",
+      "searchPlaceholder": "Search by name, ID, description, tag, or author…",
+      "filterAll": "All ({{count}})",
+      "filterAllFolders": "All folders ({{count}})",
+      "filterSelectedOnly": "Selected ({{count}})",
+      "selectedChipsLabel": "Selected:",
+      "removeFromSelection": "Remove {{id}} from selection",
+      "noMatchingPackages": "No plugins or worlds match the current search or filters.",
+      "resetFilters": "Reset filters",
+      "alreadyInstalled": "Installed",
+      "detailsTogglePlugin": "Capabilities & source details ({{count}} declared)",
+      "detailsToggleWorld": "Source & commit details",
+      "selectToInstallHint": "Select at least one package to continue."
     },
     "worldGithub": {
       "risk": "Worlds contain third-party prompts, settings and media. Review their content and plugin requirements before playing. World installation does not install or authorize plugins, or run repository scripts.",
@@ -1503,6 +1544,19 @@
     "desktopProxyMode": "Proxy mode",
     "desktopProxyUrl": "Proxy address",
     "providerIdLabel": "Provider ID",
+    "providerSource": "Credential source",
+    "providerSourceManual": "Manual (API key / endpoint)",
+    "providerSourceAccount": "Account",
+    "providerSourceDefaultAccount": "Default active account",
+    "providerSourceReady": "Ready",
+    "providerSourceNotReady": "Sign-in required",
+    "providerSourceNeedsPermission": "Permission required",
+    "providerSourceSignIn": "Authenticate / Manage",
+    "providerSourceManagedCredentials": "Credentials and endpoint origin are managed by plugin source {{source}}.",
+    "providerPresetPlugin": "Plugin providers",
+    "providerSourcePermissionHint": "Plugin {{plugin}} does not yet have instance-scope and provider-source permissions. Approve its requested capabilities in Permissions & Security first.",
+    "providerSourceSignInHint": "This provider source requires authentication before its credentials can be used.",
+    "providerSourceOpenPermissions": "Open Permissions & Security",
     "description": "Adjust appearance, models, packages, and local data.",
     "desktopRefreshFailed": "Could not refresh desktop information. Try again.",
     "providerImportSucceeded": "Providers and models imported.",
@@ -1622,7 +1676,18 @@
       "yes": "Yes",
       "no": "No",
       "none": "None",
+      "noExtra": "No additional host capabilities declared.",
       "serverCode": "Server code",
+      "instanceScope": "Instance scope",
+      "providerSources": "Provider sources",
+      "flows": "Config / auth flows",
+      "appActions": "App actions",
+      "secrets": "Private secret vault",
+      "authProxy": "Auth proxy network",
+      "loopbackCallback": "Loopback callback",
+      "scheduler": "Scheduler",
+      "sandboxWorker": "Sandbox worker",
+      "appEvents": "App events",
       "http": "HTTP origins",
       "hooks": "Hooks",
       "tools": "Tools",
@@ -1632,6 +1697,224 @@
       "extensions": "Extensions",
       "forms": "Forms",
       "datasets": "Datasets"
+    },
+    "permissionsNavLabel": "Permissions & security",
+    "panePermissionsDescription": "Deployment capability ceilings, instance defaults, per-plugin persistent grants, diagnostics, and active session approvals.",
+    "permissions": {
+      "policyTitle": "Instance capability policy",
+      "policyDescription": "Default capability rules applied across plugins below the host ceiling.",
+      "refresh": "Refresh",
+      "loadFailed": "Failed to load permissions state.",
+      "policySaved": "Instance capability policy updated.",
+      "policyResetDone": "Instance capability policy reset to defaults.",
+      "resetPolicy": "Reset policy to defaults",
+      "grantSaved": "Persistent plugin grants updated.",
+      "grantRevoked": "Persistent plugin grants cleared.",
+      "sessionGrantsRevoked": "Active session grants revoked.",
+      "deploymentSummaryTitle": "Host ceiling (L1)",
+      "desktopShellBadge": "Electron desktop",
+      "deploymentSummaryDesc": "Host capability ceilings are resolved at server startup and cannot be widened by instance policies or per-plugin grants.",
+      "ceilingCountEnabled": "Enabled: {{count}}",
+      "ceilingCountOperator": "Operator-only: {{count}}",
+      "ceilingCountDisabled": "Disabled: {{count}}",
+      "deploymentForm": {
+        "personal": "Personal",
+        "browser_private": "Browser-private",
+        "hosted": "Hosted"
+      },
+      "risk": {
+        "critical": "Critical risk",
+        "high": "High risk",
+        "medium": "Medium risk",
+        "low": "Low risk"
+      },
+      "ceiling": {
+        "enabled": "Enabled",
+        "operator_only": "Operator-only",
+        "disabled": "Disabled"
+      },
+      "mode": {
+        "allow": "Allow",
+        "ask": "Ask",
+        "deny": "Deny"
+      },
+      "capabilityItems": {
+        "plugin_declarative": {
+          "label": "Declarative plugins",
+          "description": "Content-only packages with static prompts, UI schemas, and declared datasets."
+        },
+        "compute_sandboxWorker": {
+          "label": "Sandboxed compute workers",
+          "description": "Bounded worker execution without file, network, secret, or DOM access."
+        },
+        "plugin_communityCode": {
+          "label": "Community server code",
+          "description": "Executes third-party JavaScript inside the server host process."
+        },
+        "plugin_instanceScope": {
+          "label": "Instance-scoped plugins",
+          "description": "Allows community plugins to stay active at the instance level across sessions."
+        },
+        "plugin_providerSource": {
+          "label": "Provider sources",
+          "description": "Contributes account authentication and model source credentials to the gateway."
+        },
+        "channel_bridge": {
+          "label": "External channel bridges",
+          "description": "Connects external chat or messaging channels into sessions."
+        },
+        "plugin_globalAutoEnable": {
+          "label": "Global auto-enable defaults",
+          "description": "Allows helper plugins to join new sessions by default."
+        },
+        "secrets_own": {
+          "label": "Managed plugin secrets",
+          "description": "Reads and writes isolated opaque credentials stored in host secret storage."
+        },
+        "net_httpDeclared": {
+          "label": "Declared outbound HTTP",
+          "description": "Permits direct SSRF-guarded requests to origins declared in the plugin manifest."
+        },
+        "net_authProxy": {
+          "label": "Bounded authentication proxy",
+          "description": "Routes instance auth requests through the configured proxy only to declared origins."
+        },
+        "net_loopbackCallback": {
+          "label": "Loopback OAuth callbacks",
+          "description": "Temporarily listens on localhost to complete browser-based authentication flows."
+        },
+        "network_localModels": {
+          "label": "Local network models",
+          "description": "Allows the server to connect directly to loopback or LAN model endpoints."
+        },
+        "session_bridgeWrite": {
+          "label": "Sandboxed panel session writes",
+          "description": "Lets sandboxed UI panels invoke session bridge actions when approved."
+        },
+        "runtime_highRiskTools": {
+          "label": "High-risk runtime tools",
+          "description": "Allows model tool calls marked as requiring explicit confirmation."
+        },
+        "app_scheduler": {
+          "label": "Background scheduler",
+          "description": "Lets instance plugins run bounded periodic background jobs."
+        },
+        "host_installPackages": {
+          "label": "Package installation",
+          "description": "Installs, updates, reloads, and removes plugins or world packages."
+        },
+        "exec_localBridge": {
+          "label": "Local subprocess bridge",
+          "description": "Reserved capability for allowlisted local subprocess bridges such as stdio tools."
+        }
+      },
+      "reservedBadge": "Reserved",
+      "pluginsTitle": "Per-plugin grants (L3)",
+      "pluginsDescription": "Persistent grants bind to each community package's content digest and capability snapshot. Explicit denials override trusted-source auto-approval and survive updates until cleared.",
+      "pluginsOperatorRequired": "Enter an operator token in Policy & sources to inspect per-plugin capability audits and persistent grants on this host.",
+      "showBuiltinCount": "Show bundled ({{count}})",
+      "noCommunityPlugins": "No third-party community plugins are currently installed.",
+      "source": {
+        "builtin": "Bundled",
+        "community": "Community"
+      },
+      "tier": {
+        "0": "Tier 0 · Declarative",
+        "3": "Tier 3 · Unsandboxed JS"
+      },
+      "integrity": {
+        "builtin": "Bundled",
+        "verified": "Receipt verified",
+        "modified": "Modified on disk",
+        "no_receipt": "No receipt",
+        "unreadable": "Unreadable"
+      },
+      "integrityDesc": {
+        "modified": "Package files differ from the installation receipt on disk.",
+        "unreadable": "Package files or manifest could not be read cleanly from disk."
+      },
+      "grantStatus": {
+        "none": "No grant",
+        "valid": "Grant valid",
+        "stale_digest": "Digest changed",
+        "capability_escalated": "Capabilities expanded",
+        "unreadable": "Package unreadable",
+        "builtin": "Bundled"
+      },
+      "grantStatusDesc": {
+        "stale_digest": "Package contents changed since grants were recorded; persisted allow grants are inactive until re-reviewed.",
+        "capability_escalated": "Package requested capabilities beyond the granted snapshot; persisted allow grants are inactive until re-reviewed.",
+        "unreadable": "Package digest or declarations are unreadable; persisted allow grants are inactive."
+      },
+      "viewCapabilities": "View declared capabilities",
+      "dangerZoneTitle": "Danger zone · Unsandboxed host code",
+      "dangerZoneWarning": "Community server-side JavaScript runs inside the host Node process with the process's own permissions.",
+      "dangerZoneConfirm": "I understand this plugin executes unsandboxed code inside the host process.",
+      "grantServerCode": "Grant server code",
+      "denyServerCode": "Deny server code",
+      "allowDeclarative": "Allow declarative",
+      "denyDeclarative": "Deny declarative",
+      "revokePluginGrant": "Revoke persistent grants",
+      "diagnosticsTitle": "Plugin diagnostics",
+      "diagnosticsDescription": "Aggregated load errors, registration mismatches, manifest classification notes, grant invalidations, and recent blocked or failed calls.",
+      "diagnosticsEmpty": "No plugin permission or load issues detected.",
+      "diagLoadError": "Load error",
+      "diagLoadErrorFallback": "Plugin failed to load cleanly on the host.",
+      "diagRegistrationError": "Registration mismatch",
+      "diagExecutionNotice": "Manifest classification",
+      "diagGrantInvalidated": "Grant invalidated",
+      "diagIntegrity": "Package integrity",
+      "diagBlocked": "Blocked by policy",
+      "diagBlockedCode": "Server-side code execution is denied for this plugin.",
+      "diagSessionRejection": "Session selection",
+      "diagServiceCall": "Service call",
+      "sessionGrantsTitle": "Active session grants (L4)",
+      "sessionPendingCount": "Pending prompts: {{count}}",
+      "revokeAllSessionGrants": "Revoke all session grants",
+      "noSessionGrants": "No cached grants are currently active in this session.",
+      "revokePlugin": "Revoke",
+      "desktopSecurityTitle": "Desktop shell security boundaries (read-only)",
+      "desktopSecurityDesc": "Enforced natively by the Electron main process:",
+      "desktopRuleExternalNav": "External links open in the OS browser; the main window stays pinned to the local host.",
+      "desktopRuleSubframeIpc": "Sandboxed plugin subframes cannot invoke privileged desktop IPC channels.",
+      "desktopRuleClipboard": "Clipboard permissions stay restricted to explicit user actions.",
+      "desktopRuleFileMode": "Local keys and managed secrets remain in 0600 files under the desktop config directory.",
+      "tabsLabel": "Permissions sections",
+      "tabPlugins": "Plugin grants",
+      "tabPolicy": "Policy & sources",
+      "tabDiagnostics": "Diagnostics",
+      "riskAll": "All risks",
+      "policySearchPlaceholder": "Filter capabilities...",
+      "customOverrideBadge": "Custom",
+      "searchPluginsPlaceholder": "Filter plugins...",
+      "noMatchingPlugins": "No installed plugins match your filter.",
+      "statusPendingCapabilities": "Pending approval ({{count}})",
+      "statusRestricted": "Restricted",
+      "statusReady": "Authorized",
+      "statusNeedsApproval": "Pending",
+      "effectiveTrustedAuto": "Trusted source",
+      "approveAllRequested": "Approve all requested ({{count}})",
+      "approveRemainingCapabilities": "Approve remaining ({{count}})",
+      "pendingCapabilitiesCallout": "{{count}} additional declared capability(ies) still need per-plugin approval before this plugin can fully activate.",
+      "pluginCapabilitiesMatrixTitle": "Declared capability grants",
+      "grantFollowPolicy": "Follow policy ({{mode}})",
+      "diagnosticsSearchPlaceholder": "Search by plugin, category, or message...",
+      "diagnosticsCategoryFilter": "Filter by category",
+      "diagnosticsAllCategories": "All categories",
+      "diagnosticsGroupBy": "Group diagnostics",
+      "diagnosticsGroupPlugin": "By plugin",
+      "diagnosticsGroupCategory": "By category",
+      "diagnosticsGroupFlat": "Flat",
+      "diagnosticsSeverityAll": "All",
+      "diagnosticsSeverityError": "Errors",
+      "diagnosticsSeverityWarning": "Warnings",
+      "diagnosticsSeverityInfo": "Notes",
+      "diagnosticsExpandAll": "Expand all",
+      "diagnosticsCollapseAll": "Collapse all",
+      "diagnosticsResetFilters": "Clear filters",
+      "diagnosticsNoMatches": "No diagnostic entries match the current search or filters.",
+      "diagnosticsCountWarn": "{{count}} warn",
+      "diagnosticsGroupCount": "{{count}}"
     },
     "liveOutput": {
       "text": "As it is written",
@@ -1646,6 +1929,8 @@
     "paneAdvancedDescription": "Options for authors and troubleshooting. Most players never need to change these."
   },
   "appearance": {
+    "showAllStyles": "Show all {{count}} styles",
+    "showFewerStyles": "Show fewer styles",
     "styleTitle": "Style",
     "styleDesc": "Each style includes an interface layout and a visual design. Select one to apply it immediately, then fine-tune it below.",
     "paletteLabel": "Colours",
@@ -2420,6 +2705,7 @@
     "save": "Save",
     "cancel": "Cancel",
     "close": "Close",
+    "clear": "Clear",
     "delete": "Delete",
     "edit": "Edit",
     "refresh": "Refresh",
@@ -2849,5 +3135,42 @@
         "failed": "A command failed"
       }
     }
+  },
+  "platform": {
+    "openExternalFailed": "Could not open external URL",
+    "webviewNotAllowed": "Webviews are not permitted in this slot.",
+    "flowLoading": "Starting configuration flow...",
+    "flowDialogDescription": "Plugin configuration flow",
+    "fieldRequired": "{{field}} is required",
+    "fieldInvalidNumber": "{{field}} must be a valid number",
+    "flowSubmit": "Continue",
+    "openInBrowser": "Open authorization page",
+    "waitingCallback": "Waiting for authorization callback...",
+    "pasteCallbackUrl": "Or paste the redirected callback URL",
+    "copyLink": "Copy link",
+    "linkCopied": "Link copied",
+    "codeCopied": "Code copied",
+    "copyFailed": "Could not copy to clipboard",
+    "openVerificationPage": "Open verification page",
+    "pollingAuthorization": "Waiting for authorization confirmation...",
+    "importTooLarge": "Content exceeds {{maxBytes}} bytes",
+    "importSubmit": "Import",
+    "windowRestore": "Restore",
+    "windowMinimize": "Minimize",
+    "commandWorldsDesc": "Browse and launch worlds",
+    "commandSettingsDesc": "Open application settings",
+    "commandPaletteTitle": "Command palette",
+    "commandPalettePlaceholder": "Type a command or destination...",
+    "commandPaletteEmpty": "No matching commands",
+    "confirmAction": "Confirm",
+    "outboundNetworkTitle": "Could not reach remote service",
+    "outboundNetworkDirectSystemHint": "Network proxy mode is currently set to Direct. If you use a system proxy or VPN, switch to \"Use system proxy\" and retry.",
+    "outboundNetworkDirectHint": "Network proxy mode is currently set to Direct. Check your network connection or configure an HTTP / SOCKS5 proxy in Desktop settings.",
+    "outboundNetworkSystemHint": "System proxy mode is enabled. Verify that your OS proxy or VPN is running and reachable, or check Network Proxy settings.",
+    "outboundNetworkManualHint": "A manual {{mode}} proxy is configured. Verify that the proxy service is running and the address is correct, or switch to \"Use system proxy\".",
+    "outboundNetworkGenericHint": "The network connection failed or timed out. Check your network and proxy settings and try again.",
+    "outboundNetworkSwitchSystemRetry": "Use system proxy & retry",
+    "outboundNetworkSwitching": "Switching proxy…",
+    "outboundNetworkOpenProxySettings": "Network proxy settings"
   }
 }

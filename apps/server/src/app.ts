@@ -373,6 +373,8 @@ async function initializeServer(): Promise<void> {
       perRequestMiddleware: [perRequestLlm],
       sessionLock,
       memoryIngestLock,
+      onProviderSourceResolverReady: (resolver) =>
+        ai.setProviderSourceResolver?.(resolver),
     }));
 
     await verifyTrustedSourcesAtBoot(api.trustedSources);

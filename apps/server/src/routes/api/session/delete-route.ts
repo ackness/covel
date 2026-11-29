@@ -69,6 +69,7 @@ export async function deleteSessionWithLifecycle(
     c.get("clearCompactionFailures")?.(id);
     c.get("pluginFaults")?.forgetSession(id);
     c.get("clearBrowserWorkspace")?.(id);
+    c.get("clearPluginEntrySession")?.(id);
   };
   // Runs once the row is gone. Media claims go only now, so a DELETE that
   // fails leaves a session that can still read its own media.
@@ -87,6 +88,7 @@ export async function deleteSessionWithLifecycle(
       );
     }
     await clearProcessLocalState();
+    void c.get("appEvents")?.emit("SessionDeleted", { sessionId: id });
   };
 
   const prepared = await withSettledSessionLock(c, id, async () => {

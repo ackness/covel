@@ -103,37 +103,82 @@ export function rememberServerPresetProviders(
 function referencedProviderIds(
   extraBindings: readonly SlotConfigEntry[],
   extraProviders: readonly string[],
-): Set<string> | null {
-  const { slotProviders, presetProviders } = serverProviderDirectory;
-  if (!slotProviders || !presetProviders) return null;
+  options: { readonly explicitOnly?: boolean; readonly slots?: readonly string[] } = {},
+): { readonly include: Set<string> | null; readonly exclude: Set<string> } {
   const profiles = getProviderProfiles();
+  const manualProfileIds = new Set<string>();
+  const sourceProfileIds = new Set<string>();
+  for (const profile of profiles) {
+    // Only exclude the source-backed connection's own profile id, never its
+    // vendor family `profile.provider` — a player may simultaneously use a
+    // server-side or built-in preset under that vendor family with their own key.
+    if (profile.source) {
+      sourceProfileIds.add(profile.id);
+    } else {
+      manualProfileIds.add(profile.id);
+    }
+  }
+  const exclude = new Set(
+    [...sourceProfileIds].filter((id) => !manualProfileIds.has(id)),
+  );
+
   const customPresets = new Map(
     flattenProviderProfiles(profiles).map((preset) => [preset.id, preset]),
   );
   const families = new Map(
     profiles.flatMap((profile) =>
-      profile.provider ? [[profile.id, profile.provider] as const] : [],
+      profile.provider && !profile.source
+        ? [[profile.id, profile.provider] as const]
+        : [],
     ),
   );
+  const { slotProviders, presetProviders } = serverProviderDirectory;
   const providers = new Set<string>(extraProviders);
   const addBinding = (binding: SlotConfigEntry): boolean => {
     if (binding.modelRef !== undefined) {
       const preset = customPresets.get(binding.modelRef);
       if (!preset) return false;
+      // Credentials for provider-source connections live on the server plugin host.
+      if (preset.source) return true;
       providers.add(preset.provider);
       const family = families.get(preset.provider);
       if (family) providers.add(family);
       return true;
     }
     if (binding.presetId !== undefined) {
-      const provider = presetProviders[binding.presetId];
+      const provider = presetProviders?.[binding.presetId];
       if (!provider) return false;
       providers.add(provider);
       return true;
     }
     return false;
   };
-  for (const binding of extraBindings) if (!addBinding(binding)) return null;
+
+  if (options.explicitOnly) {
+    for (const binding of extraBindings) {
+      // Unknown bindings fail closed (send no unrelated keys rather than
+      // dumping every saved provider key).
+      addBinding(binding);
+    }
+    if (options.slots && options.slots.length > 0) {
+      const slotConfig = getSlotConfig();
+      for (const slotId of options.slots) {
+        const binding = slotConfig[slotId];
+        if (binding) {
+          addBinding(binding);
+          continue;
+        }
+        const serverProvider = slotProviders?.[slotId];
+        if (serverProvider) providers.add(serverProvider);
+      }
+    }
+    return { include: providers, exclude };
+  }
+
+  if (!slotProviders || !presetProviders) return { include: null, exclude };
+  for (const binding of extraBindings) {
+    if (!addBinding(binding)) return { include: null, exclude };
+  }
   const slotConfig = getSlotConfig();
   for (const slotId of new Set([
     ...Object.keys(slotProviders),
@@ -144,7 +189,7 @@ function referencedProviderIds(
     const serverProvider = slotProviders[slotId];
     if (serverProvider) providers.add(serverProvider);
   }
-  return providers;
+  return { include: providers, exclude };
 }
 
 export interface ProviderKeysHeaderOptions {
@@ -152,6 +197,14 @@ export interface ProviderKeysHeaderOptions {
   bindings?: readonly SlotConfigEntry[];
   /** Providers a request names directly (a model list probe). */
   providers?: readonly string[];
+  /** Specific slot IDs targeted by a probe (e.g. `/api/ai/ping`). */
+  slots?: readonly string[];
+  /**
+   * When true, send only keys resolved from the explicitly named `bindings`,
+   * `providers`, or `slots` — never unrelated slots and never a fallback dump
+   * of all stored keys.
+   */
+  explicitOnly?: boolean;
 }
 
 export function buildProviderKeysHeader(
@@ -161,13 +214,15 @@ export function buildProviderKeysHeader(
   const referenced = referencedProviderIds(
     options.bindings ?? [],
     options.providers ?? [],
+    { explicitOnly: options.explicitOnly, slots: options.slots },
   );
   // Request keys are connection-scoped and never embedded in model profiles.
   const keys = Object.fromEntries(
     Object.entries(providerKeysSnapshot()).filter(
       ([name]) =>
         providerKeyToId(name) === name &&
-        (referenced === null || referenced.has(name)),
+        !referenced.exclude.has(name) &&
+        (referenced.include === null || referenced.include.has(name)),
     ),
   );
   if (Object.keys(keys).length > 0) {
@@ -274,8 +329,20 @@ export function buildSlotConfigHeaderInternal(
   const customPresetDefs = customPresets
     .filter((p) => referencedCustomIds.has(p.id))
     .map(
-      ({ id, name, provider, baseUrl, model, protocol, reasoningEffort }) => ({
+      ({
+        id,
+        name,
+        provider,
+        source,
+        account,
+        baseUrl,
+        model,
+        protocol,
+        reasoningEffort,
+      }) => ({
         ...(reasoningEffort ? { reasoningEffort } : {}),
+        ...(source ? { source } : {}),
+        ...(account ? { account } : {}),
         id,
         name,
         provider,

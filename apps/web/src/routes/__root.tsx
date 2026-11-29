@@ -5,7 +5,13 @@ import {
   useLocation,
   useNavigate,
 } from "@tanstack/react-router";
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type MouseEvent,
+} from "react";
 import { useTranslation } from "react-i18next";
 import {
   Bug,
@@ -31,6 +37,12 @@ import {
 import { NoticeHost, useNoticeAnchor } from "@/components/ui/notice-host";
 import { NoticeBell } from "@/components/notice-bell";
 import { ConfirmHost } from "@/components/ui/confirm-host";
+import { AppPageHost } from "@/components/platform/app-page-host.js";
+import { CommandPalette } from "@/components/platform/command-palette.js";
+import { ConfigFlowDialog } from "@/components/platform/config-flow-dialog.js";
+import { FloatingWindowHost } from "@/components/platform/floating-window-host.js";
+import { TopbarStatusBadges } from "@/components/platform/topbar-status-badges.js";
+import { usePlatformUiSpecs } from "@/components/platform/use-session-platform-specs.js";
 import { AppErrorBoundary } from "@/components/error-boundary";
 import { useSharedServerNotice } from "@/components/shared-server-notice";
 import { useWindowControlsColors } from "@/hooks/use-window-controls-colors.js";
@@ -51,6 +63,7 @@ const noDragStyle: CSSProperties = {
 function RootLayout() {
   const { t } = useTranslation();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const platformSpecs = usePlatformUiSpecs();
   // Runs after the notice host below has subscribed. Most of these notices
   // arise during boot, before anything could show a message.
   useEffect(
@@ -125,9 +138,29 @@ function RootLayout() {
   })();
 
   const goWorld = () => {
-    if (sessionState.session) backToWorldSelect();
+    if (
+      sessionState.session ||
+      sessionState.world ||
+      sessionState.executionRecovery
+    ) {
+      backToWorldSelect();
+    }
     navigate({ to: "/session", search: {} });
     emitWorldListRequest();
+  };
+  const handleBrandClick = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    ) {
+      return;
+    }
+    event.preventDefault();
+    goWorld();
   };
   const goSession = () => navigate({ to: "/session", search: sessionSearch });
   const goSettings = () => {
@@ -182,6 +215,8 @@ function RootLayout() {
   const brand = (
     <Link
       to="/session"
+      search={{}}
+      onClick={handleBrandClick}
       className="ui-brand-title ui-title flex shrink-0 items-center gap-2 tracking-tight text-lg"
       style={isElectron ? noDragStyle : undefined}
     >
@@ -200,6 +235,13 @@ function RootLayout() {
     <>
       <NoticeHost />
       <ConfirmHost />
+      <ConfigFlowDialog />
+      <AppPageHost entries={platformSpecs.appPage} />
+      <FloatingWindowHost scope="instance" entries={platformSpecs.window} />
+      <CommandPalette
+        appCommands={platformSpecs.appCommands}
+        onNavigateWorlds={goWorld}
+      />
       <div className="ui-app-shell h-dvh w-full bg-transparent text-foreground font-sans selection:bg-primary selection:text-primary-foreground flex overflow-hidden">
         {/* Icon rail — the `nav: "rail"` layout. Desktop widths only; phones
             keep the top bar and its menu dialog. */}
@@ -210,6 +252,8 @@ function RootLayout() {
           >
             <Link
               to="/session"
+              search={{}}
+              onClick={handleBrandClick}
               aria-label="Covel"
               className="mb-3 block"
               style={isElectron ? noDragStyle : undefined}
@@ -296,6 +340,7 @@ function RootLayout() {
                 className="ui-window-controls-clear flex items-center gap-1 md:gap-1.5 ml-auto"
                 style={isElectron ? noDragStyle : undefined}
               >
+                <TopbarStatusBadges entries={platformSpecs.topbarStatus} />
                 <NoticeBell {...(activeSid ? { sessionId: activeSid } : {})} />
                 {/* The desktop nav is `lg:` only, so on a phone this dialog
                     is the ONLY way to reach worlds / games / settings. */}

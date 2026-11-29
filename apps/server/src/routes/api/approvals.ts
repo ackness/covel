@@ -78,7 +78,10 @@ sessionApprovalRoutes.get("/:id/approvals", async (c) => {
         sessionApprovalScope(session, pending.pluginId),
       ),
     );
-  return c.json(listBody(current));
+  const grants = gate.listSessionGrants(sessionId, (pluginId) =>
+    sessionApprovalScope(session, pluginId),
+  );
+  return c.json({ ...listBody(current), grants });
 });
 
 // Revoke cached grants for a session, optionally scoped to one plugin via
@@ -151,6 +154,7 @@ approvalRoutes.post("/:approvalId/decision", async (c) => {
     !(await refreshDeclarativeEligibility(
       c.get("trustedSources"),
       pendingForAuth.pluginId,
+      c.get("permissionService"),
     ))
   ) {
     const operatorDenied = requireAccess(c, "plugin.community");
@@ -218,6 +222,7 @@ approvalRoutes.post("/:approvalId/decision", async (c) => {
       const declarative = await refreshDeclarativeEligibility(
         c.get("trustedSources"),
         livePending.pluginId,
+        c.get("permissionService"),
       );
       if (
         declarative &&

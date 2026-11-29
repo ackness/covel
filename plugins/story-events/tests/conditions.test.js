@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { evaluateCondition } from "../lib/conditions.js";
+import {
+  collectConditionRefs,
+  evaluateCondition,
+  hasJudgeLeaf,
+  inspectCondition,
+} from "../lib/conditions.js";
 
 const state = {
   dimensions: {
@@ -174,5 +179,239 @@ describe("turn leaves", () => {
       met: false,
       issues: ["the session turn is unavailable"],
     });
+  });
+});
+
+describe("cross-plugin deterministic leaves", () => {
+  const richState = {
+    ...state,
+    turn: 8,
+    affinity: new Map([["iron meg", { score: 45, tier: "friendly" }]]),
+    items: new Map([
+      [
+        "qi's note",
+        { name: "Qi's Note", quantity: 1, equipped: false, tags: ["clue"] },
+      ],
+      ["silver", { name: "Silver", quantity: 12, equipped: false, tags: [] }],
+    ]),
+    playerFields: { fogRot: 32, origin: "undertow" },
+    optionIds: new Set(["show-note", "stay-silent"]),
+    selectedOptions: { "show-note": { firstTurn: 5, lastTurn: 5 } },
+  };
+
+  it("evaluates affinity, item, attribute, and selected leaves deterministically", () => {
+    expect(
+      evaluateCondition(
+        {
+          all: [
+            { affinity: "Iron Meg", path: "tier", in: ["friendly", "close"] },
+            { affinity: "Iron Meg", gte: 40 },
+            { item: "Qi's Note", exists: true },
+            { item: "Silver", path: "quantity", gte: 10 },
+            { item: "Missing Key", exists: false },
+            { attribute: "fogRot", gte: 25 },
+            { attribute: "origin", equals: "undertow" },
+            { selected: "show-note", turnsSinceGte: 3 },
+            { not: { selected: "stay-silent" } },
+          ],
+        },
+        richState,
+      ),
+    ).toEqual({ met: true, issues: [] });
+  });
+
+  it("treats missing cross-plugin services as undecided without flipping under not", () => {
+    const bare = { dimensions: {}, time: null };
+    expect(
+      evaluateCondition(
+        { not: { affinity: "Iron Meg", equals: "hostile" } },
+        bare,
+      ),
+    ).toEqual({ met: false, issues: ["affinity is unavailable"] });
+    expect(
+      evaluateCondition({ not: { item: "Qi's Note", exists: true } }, bare),
+    ).toEqual({ met: false, issues: ["inventory is unavailable"] });
+    expect(
+      evaluateCondition({ not: { attribute: "fogRot", gte: 50 } }, bare),
+    ).toEqual({ met: false, issues: ["player character is unavailable"] });
+  });
+});
+
+describe("four-valued semantic short-circuiting", () => {
+  it("short-circuits judge leaves when deterministic branches already decide the tree", () => {
+    const judgeLeaf = {
+      judge: "The protagonist suspects the broker is lying",
+      id: "suspect-broker",
+    };
+    expect(hasJudgeLeaf(judgeLeaf)).toBe(true);
+    expect(hasJudgeLeaf("The broker drops their guard")).toBe(true);
+    expect(hasJudgeLeaf({ dimension: "location", equals: "lighthouse" })).toBe(
+      false,
+    );
+
+    // `all` with a false deterministic branch prunes the judge leaf.
+    expect(
+      inspectCondition(
+        {
+          all: [{ dimension: "location", equals: "harbor" }, judgeLeaf],
+        },
+        state,
+        { scopeId: "evt" },
+      ),
+    ).toEqual({ status: "false", pending: [], issues: [] });
+
+    // `all` with an undecided branch also prunes the judge leaf.
+    expect(
+      inspectCondition(
+        {
+          all: [{ dimension: "missing", equals: 1 }, judgeLeaf],
+        },
+        state,
+        { scopeId: "evt" },
+      ),
+    ).toEqual({
+      status: "undecided",
+      pending: [],
+      issues: ["unknown dimension: missing"],
+    });
+
+    // `any` with a true deterministic branch prunes the judge leaf.
+    expect(
+      inspectCondition(
+        {
+          any: [{ dimension: "location", equals: "lighthouse" }, judgeLeaf],
+        },
+        state,
+        { scopeId: "evt" },
+      ),
+    ).toEqual({ status: "true", pending: [], issues: [] });
+
+    // Only when deterministic gates hold does the semantic leaf stay pending.
+    const pending = inspectCondition(
+      {
+        all: [{ dimension: "location", equals: "lighthouse" }, judgeLeaf],
+      },
+      state,
+      { scopeId: "evt" },
+    );
+    expect(pending.status).toBe("pending");
+    expect(pending.pending).toHaveLength(1);
+    expect(pending.pending[0].key).toBe("evt#suspect-broker");
+
+    // Sticky cached verdict resolves to true immediately without re-judging.
+    const cached = inspectCondition(
+      {
+        all: [{ dimension: "location", equals: "lighthouse" }, judgeLeaf],
+      },
+      {
+        ...state,
+        judgments: {
+          "evt#suspect-broker": { met: true, sticky: true },
+        },
+      },
+      { scopeId: "evt" },
+    );
+    expect(cached).toEqual({ status: "true", pending: [], issues: [] });
+
+    // String shorthand works and respects `semanticEnabled: false`.
+    expect(
+      inspectCondition("The broker drops their guard", state, {
+        scopeId: "short",
+        semanticEnabled: false,
+      }),
+    ).toEqual({ status: "undecided", pending: [], issues: [] });
+  });
+
+  it("rejects malformed deterministic leaves as undecided instead of routing them to the judge, and unifies locale-map detection", () => {
+    for (const malformed of [
+      { time: "hour" },
+      { item: "Key" },
+      { affinity: "Iron Meg" },
+      { attribute: "fogRot" },
+      { foo: "bar" },
+      { "en-US": "Valid text", id: "reserved-key" },
+    ]) {
+      expect(hasJudgeLeaf(malformed)).toBe(false);
+      expect(collectConditionRefs(malformed).usesJudge).toBe(false);
+      const res = inspectCondition(malformed, state, { scopeId: "bad" });
+      expect(res.status).toBe("undecided");
+      expect(res.pending).toEqual([]);
+    }
+
+    const localeShorthand = {
+      "en-US": "The hero confronts the captain.",
+      "zh-CN": "主角当面质问船长。",
+    };
+    expect(hasJudgeLeaf(localeShorthand)).toBe(true);
+    expect(collectConditionRefs(localeShorthand).usesJudge).toBe(true);
+    const inspected = inspectCondition(localeShorthand, {
+      ...state,
+      locale: "en-US",
+    });
+    expect(inspected.status).toBe("pending");
+    expect(inspected.pending[0]?.question).toBe(
+      "The hero confronts the captain.",
+    );
+  });
+
+  it("treats missing inventory items as quantity 0 for numeric operators without an explicit path", () => {
+    const bagState = {
+      ...state,
+      items: new Map([["silver", { name: "Silver", quantity: 5 }]]),
+    };
+    expect(evaluateCondition({ item: "Gold", lte: 2 }, bagState).met).toBe(
+      true,
+    );
+    expect(evaluateCondition({ item: "Gold", equals: 0 }, bagState).met).toBe(
+      true,
+    );
+    expect(evaluateCondition({ item: "Gold", gte: 1 }, bagState).met).toBe(
+      false,
+    );
+    expect(evaluateCondition({ item: "Gold", gt: 0 }, bagState).met).toBe(
+      false,
+    );
+  });
+
+  it("isolates pre-turn met:false judge caches from audit-phase re-evaluation on the same turn", () => {
+    const leaf = {
+      judge: "The door unlocks.",
+      id: "door",
+      sticky: false,
+    };
+    const turnState = {
+      ...state,
+      turnId: "t-1",
+      sourceTurnId: "t-1",
+      judgments: {
+        "ev#door": {
+          met: false,
+          phase: "pre-turn",
+          turnId: "t-1",
+          sourceTurnId: "t-1",
+        },
+      },
+    };
+    // Pre-turn retry reuses the pre-turn cache.
+    expect(
+      inspectCondition(leaf, turnState, { scopeId: "ev", phase: "pre-turn" })
+        .status,
+    ).toBe("false");
+    // Audit phase must re-evaluate with full post-turn narration.
+    expect(
+      inspectCondition(leaf, turnState, { scopeId: "ev", phase: "audit" })
+        .status,
+    ).toBe("pending");
+    // Same-turn met:true still carries across phases.
+    const trueState = {
+      ...turnState,
+      judgments: {
+        "ev#door": { ...turnState.judgments["ev#door"], met: true },
+      },
+    };
+    expect(
+      inspectCondition(leaf, trueState, { scopeId: "ev", phase: "audit" })
+        .status,
+    ).toBe("true");
   });
 });

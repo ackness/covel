@@ -48,7 +48,7 @@ function NonMemoNarrativeMessageBody({
     <div
       className={`text-sm wrap-break-word w-full ${
         isUser
-          ? "ui-message-player prose prose-sm max-w-[90%] md:max-w-[85%] border border-border p-4 [&>*:first-child]:mt-0 [&>*:last-child]:mb-0"
+          ? "ui-message-player prose prose-sm [&>*:first-child]:mt-0 [&>*:last-child]:mb-0"
           : isHiddenAssistantKind
             ? "ui-message-assistant max-w-none border-l-2 border-border/40 pl-3 py-1 font-mono text-[12px] text-muted-foreground/80 whitespace-pre-wrap"
             : "ui-message-assistant ui-narrative prose prose-sm max-w-none border-0 p-0"
@@ -149,10 +149,16 @@ export function RawJsonBlock({ content }: { content: string }) {
   }, []);
 
   const handleCopy = () => {
-    navigator.clipboard.writeText(content);
-    setCopied(true);
-    clearTimeout(copyTimerRef.current);
-    copyTimerRef.current = setTimeout(() => setCopied(false), 1500);
+    const clipboard = navigator.clipboard;
+    if (!clipboard?.writeText) return;
+    void clipboard
+      .writeText(content)
+      .then(() => {
+        setCopied(true);
+        clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = setTimeout(() => setCopied(false), 1500);
+      })
+      .catch(() => {});
   };
 
   return (

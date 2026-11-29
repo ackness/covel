@@ -41,6 +41,9 @@ import {
 import { createSqliteVectorCapability } from "./sqlite-vector.js";
 import { createSqliteWorlds } from "./sqlite-worlds.js";
 import { createSqliteServerSettings } from "./sqlite-server-settings.js";
+import { createSqlitePluginGrants } from "./sqlite-plugin-grants.js";
+import { createSqliteInstanceData } from "./sqlite-instance-data.js";
+import { createSqliteTurnNodeRecords } from "./sqlite-turn-node-records.js";
 
 // ── Factory ─────────────────────────────────────────────────────
 
@@ -90,7 +93,10 @@ export function createSqliteStore(
     ...createSqliteDataCrud(db),
     ...createSqliteWorlds(db),
     ...createSqliteServerSettings(db),
+    ...createSqlitePluginGrants(db),
+    ...createSqliteInstanceData(db),
     ...createSqliteSnapshotRecords(db),
+    ...createSqliteTurnNodeRecords(db),
     ...createSqliteLifecycleRecords(db),
     ...createSqliteExportRecords(db),
   };

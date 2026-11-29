@@ -15,7 +15,7 @@ Player actions can also explicitly invoke event runtimes. Start-turn, cooldown a
 The host derives the required `executionMode` from actual files and declarations: `declarative`, `code` or `unknown`. Authors cannot set a mode flag. Static validation, archive previews, discovery and execution checks share the assessment. Incomplete reads, links and changing inventories yield `unknown`, which receives no exemption; the diagnostic names the package file that stopped the inspection. In a source checkout, bundled plugins are pnpm workspace members whose `node_modules` holds links, so they show `unknown`; desktop packages do not ship that directory. In-app validation and structured diagnostics retain execution classification, package-relative files, fields and reasons. `pnpm validate:plugin` prints only static validation results, omitting execution classification and inspection diagnostics. Passing validation does not establish declarative admission proof.
 
 - Agents, own datasets, settings, data receivers, static prompt segments, JSON UI, templates, views, composer modes and optional read/write service imports are allowed. Publishing an output contract does not register an executable service.
-- `entry` (including derived `server/index.js`), `function`, guards, nonempty HTTP permissions or executable hooks/tools/wires/services/actions/forms/extensions/worldProjections declarations make a package `code`. Raw declarations in disabled, invalid and localized runtimes still count.
+- `entry` (including derived `server/index.js`), `function`, guards, nonempty HTTP permissions, `scope: instance` / `scope: both`, `permissions` (`secrets`, `loopbackCallback`, `authProxy`, `scheduler`, `sandboxWorker`, `appEvents`), or executable hooks/tools/wires/services/actions/appActions/flows/appEvents/schedules/providerSources/forms/extensions/worldProjections declarations make a package `code`. Raw declarations in disabled, invalid and localized runtimes still count.
 - A `.js` file counts as a browser asset only when the exact path appears in a valid declared webview asset plan. A directory named `ui` is insufficient. Hidden/ignored files, tests/build scripts and unlisted JS/TS/JSX, native modules and Wasm remain code. Server references take precedence: naming the same file as an entry or guard removes the exception. Ship a clean distribution and keep tests outside it.
 - Declarative runtimes write only their own datasets and validated character records. Built-in `sync-characters` still passes proposal validation and commit. Other plugins' data can change only through their independently admitted write services. Tool allowlists, read-only sub-agents, resume/retry restrictions and commit boundaries remain enforced.
 
@@ -35,7 +35,7 @@ Proof binds content to the current registered definition and is refreshed for en
 
 ## Trusted sources
 
-No source is trusted by default, including the official repository. Add a GitHub owner or `owner/repo` in **Settings → Plugins → Install & manage → Trusted sources**. The suggestion button only fills the official repository; press Add to save it. Entries are trimmed, lowercased, deduplicated and sorted: at most 100 entries, 100 characters each, and 39 characters per owner. Only GitHub names are accepted, not URLs.
+No source is trusted by default, including the official repository. Add a GitHub owner or `owner/repo` in **Settings → Plugins → Install & manage → Local tools → Trusted sources**. The suggestion button only fills the official repository; press Add to save it. Entries are trimmed, lowercased, deduplicated and sorted: at most 100 entries, 100 characters each, and 39 characters per owner. Only GitHub names are accepted, not URLs.
 
 `owner` matches all repositories of that owner; `owner/repo` matches only that repository. Matching is case-insensitive and compares complete names: `owner-evil` and `repo-evil` do not match. Non-GitHub HTTPS addresses, `.git` suffixes, trailing slashes, extra paths, queries and fragments do not match. Each plugin in a collection is judged by its own receipt's `source.repository`, including members pinned to another repository.
 
@@ -51,6 +51,7 @@ GitHub plugin previews always contain `capabilities` and `trustedSource`. Confir
 - `tools`: contributed tool names and runtime `tools.builtin`.
 - `actions`, `services` (contract IDs; a [write service](./plugin-extensions.md#write-services) is recorded as `<contract> (write)`), `wires`, `extensions` (`<point>/<id>`), and `forms`.
 - `datasets`: namespaces and allowed write operations from `contributes.datasets`, separate from installation collections.
+- Instance and platform capabilities: when declared, `instanceScope`, `secrets`, `authProxy`, `scheduler`, `sandboxWorker`, `loopbackCallback`, `appEvents`, `appActions`, `flows`, and `providerSources` are also recorded.
 
 All lists are sorted and deduplicated. Current capabilities must be subsets of the snapshot, including HTTP methods and dataset operations. Changing a hook's phase counts as growth, and so does turning a service into a write service (`access: write`): it can change its provider's data within a caller's turn, so the player confirms again. Being model-facing (`modelFacing`) is not in the snapshot. Updating a trusted-source plugin carries the previous snapshot forward unchanged; no previous snapshot means none is written. Updates therefore cannot silently widen consent. Untrusted sources receive no new snapshot, and worlds receive none.
 
@@ -78,14 +79,7 @@ Trusted sources preserve `builtin | community`, add no API or privilege, and do 
 
 ## User flow
 
-Open **Settings → Plugins → Install & manage**:
-
-1. Browse the community catalogue, or paste a public GitHub repository link, or a `/tree/<ref>/<path>` link.
-2. The link is resolved. The plugins and world packs in that directory are listed together. When the directory has a `covel-collection.yaml`, only the members named in the [collection](../ship/collections.md) manifest are listed, including packages pinned in other repositories.
-3. Tick what you want to install, check the ID, version, source, commit, and code risk, and confirm once. Plugins are installed before worlds. A failure rolls back this batch’s writes, except that a world already used to create a session, or a package that cannot be deleted, is retained and reported. See [batch rollback results](#multi-package-preview-and-batch-install).
-4. After installing a plugin, restart the backend once. Then enable the plugin in a session, and follow approval prompts for code packages; declarative packages need no code/runtime approval. A world is usable right away.
-
-The import entry in the desktop app's menu opens the same package management page. The server runs a static check on a ZIP and shows the result.
+See the [player guide](../start/packages.md) for installing, updating, and uninstalling packages, and [multi-package preview and batch install](#multi-package-preview-and-batch-install) for rollback rules.
 
 ### Integrity checks in the preview
 
@@ -246,7 +240,7 @@ A plugin's root manifest can declare a `covel` version range (for example `">=0.
 
 ### What the preview contains
 
-The preview includes the ID, package version (the `version` of `PLUGIN.md`), description, author name (`author`, `null` when the manifest does not declare one), a hint about whether code is present, the source, the signed token, and `expiresAt`.
+The preview includes the ID, optional localized `displayName` and `tags`, package version (the `version` of `PLUGIN.md`), description, author name (`author`, `null` when the manifest does not declare one), a hint about whether code is present, the source, the signed token, and `expiresAt`.
 
 - The source is `{ repository, commit, path, digest, tracking }`; `capabilities` always lists requested capabilities, and `trustedSource` marks whether the source was trusted at preview time.
 - `tracking` is `{ kind: "default-branch" }`, `{ kind: "branch", ref }`, or `{ kind: "pinned", ref }`. A repository root link tracks the default branch. A tree link first tries to resolve to an explicit branch. Anything else, such as a tag or a commit, stays locked.
@@ -363,6 +357,15 @@ Not provided at the moment:
 - Raising permissions based on catalogue tags.
 - Updating or uninstalling a collection as a whole. A collection takes effect only at installation time. Installed members are updated and uninstalled independently.
 
+## Permissions and the four-layer policy
+
+Every capability passes through a strict four-layer evaluation where lower layers can never widen upper bounds:
+
+- **L1 (Deployment ceiling)**: Defined per host profile under [Security boundaries · Capability ceilings](../internals/security.md#capability-ceilings-l1) (`enabled`, `operator-only`, or `disabled`). Hosted and `browser-private` deployments hard-disable `plugin.instanceScope`, `plugin.providerSource`, `secrets.own`, `net.loopbackCallback`, `net.authProxy`, `app.scheduler`, `channel.bridge`, `compute.sandboxWorker`, and `exec.localBridge`.
+- **L2 (Instance policy defaults)**: Configured in **Settings → Permissions** or via `PUT /api/permissions/policy` (`allow`, `ask`, `deny` per capability key). High-risk capabilities (`plugin.communityCode`, `plugin.instanceScope`, `plugin.providerSource`, `channel.bridge`, `secrets.own`, `net.authProxy`, `net.loopbackCallback`) disallow `"allow"` as an automatic instance default.
+- **L3 (Persistent per-plugin grants)**: Saved `allow` / `deny` / `unset` decisions per plugin for instance capabilities such as `covel.secrets` (host `SecretVault` package-private encrypted storage), `providerSources`, Config Flow callbacks, and instance schedulers; see [API · Permissions Governance](./api.md#permissions-governance).
+- **L4 (Session and per-action approvals)**: Session-scoped grants (`covel:plugin-server-code`, `runtime:*`) and explicit single-operation RPC approvals.
+
 ## Session selection and execution authorization
 
 Selecting a plugin and allowing its code to run are two different things.
@@ -389,7 +392,7 @@ Authorization is not kept across a backend restart. In particular, an old author
 
 ## In-app validation
 
-Players without a source checkout or pnpm can open **Settings → Plugins → Install & manage** and click **Validate** on an installed package, or select plugin or world and drop a ZIP. ZIP validation does not install the package. The API also accepts directory paths within allowed roots; the UI has no directory picker yet.
+Players without a source checkout or pnpm can open **Settings → Plugins → Install & manage** then click **Validate** on a package in **Installed**. To check a ZIP, open **Local tools**, choose plugin or world, and drop the file. ZIP validation does not install the package. The API also accepts directory paths within allowed roots; the UI has no directory picker yet.
 
 ZIP validation uses the [installation rules for plugin IDs](#what-the-installer-does-and-does-not-do), preserving identities derived from the package directory or `package.json.name` instead of using the temporary directory name. When no valid ID can be resolved, the report omits `id` and returns an `identity-invalid` error with `ok: false`. The static validator reports manifest parsing errors separately.
 

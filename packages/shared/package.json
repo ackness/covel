@@ -1,6 +1,6 @@
 {
   "name": "@covel/shared",
-  "version": "0.0.54",
+  "version": "0.0.55",
   "private": true,
   "type": "module",
   "exports": {
@@ -47,6 +47,18 @@
     "./plugin-runtime": {
       "types": "./src/plugin-runtime/index.ts",
       "import": "./src/plugin-runtime/index.ts"
+    },
+    "./permissions": {
+      "types": "./src/permissions/index.ts",
+      "import": "./src/permissions/index.ts"
+    },
+    "./platform": {
+      "types": "./src/platform/index.ts",
+      "import": "./src/platform/index.ts"
+    },
+    "./branch": {
+      "types": "./src/branch/index.ts",
+      "import": "./src/branch/index.ts"
     }
   },
   "scripts": {

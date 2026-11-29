@@ -1,16 +1,19 @@
 import { PaneNotice, usePaneNotice } from "../pane-notice.js";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowLeft, FileInput, FileOutput, Plus, Server } from "lucide-react";
 import {
+  fetchProviderSources,
   getSlotConfig,
   getProviderProfiles,
   setProviderProfiles,
   upsertProviderModel,
   type ProviderModelProfile,
   type ProviderModelEntry,
+  type ProviderSourceSummary,
   type ReasoningEffort,
 } from "@/services/api.js";
+import { usePlatformUiState } from "@/lib/platform-ui-events.js";
 import {
   DEFAULT_PROVIDER_PROTOCOL,
   getBuiltinProviderConnection,
@@ -42,13 +45,18 @@ import { ProviderDetails } from "./llm-provider-details.js";
 import { ModelDialog, ProviderDialog } from "./llm-provider-dialogs.js";
 import { useSettingsRevision } from "../use-settings-revision.js";
 import { SettingsPaneHeader } from "../pane-layout.js";
+import { PERMISSIONS_NODE_ID } from "../navigation.js";
 
 /** Provider catalogue with connection settings and one-to-many model editing. */
 export function LlmPresetsPane({
+  onNavigate,
   onOpenAiRoles,
 }: {
-  onOpenAiRoles?: () => void;
+  readonly onNavigate?: (nodeId: string) => void;
+  readonly onOpenAiRoles?: () => void;
 } = {}) {
+  const openAiRoles =
+    onOpenAiRoles ?? (onNavigate ? () => onNavigate("llm.slots") : undefined);
   const { notice, show, clear } = usePaneNotice();
   const { t } = useTranslation();
   const { state } = useSession();
@@ -69,11 +77,36 @@ export function LlmPresetsPane({
   const [profiles, setProfilesLocal] = useState<ProviderModelProfile[]>(() =>
     normalizeProviderProfiles(getProviderProfiles()),
   );
+  const [providerSources, setProviderSources] = useState<
+    ProviderSourceSummary[]
+  >([]);
+  const { instanceDataVersion } = usePlatformUiState();
   const [selectedProviderId, setSelectedProviderId] = useState("");
   const [mobileDetailsOpen, setMobileDetailsOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [providerDialogOpen, setProviderDialogOpen] = useState(false);
   const [modelDialogOpen, setModelDialogOpen] = useState(false);
+  const refreshProviderSources = useCallback(() => {
+    let cancelled = false;
+    void fetchProviderSources()
+      .then((res) => {
+        if (!cancelled) setProviderSources(res.sources ?? []);
+      })
+      .catch(() => {
+        if (!cancelled) setProviderSources([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  useEffect(
+    () => refreshProviderSources(),
+    [instanceDataVersion, refreshProviderSources],
+  );
+  useEffect(() => {
+    if (!providerDialogOpen) return;
+    return refreshProviderSources();
+  }, [providerDialogOpen, refreshProviderSources]);
   const [providerDraft, setProviderDraft] =
     useState<ProviderDraft>(EMPTY_PROVIDER_DRAFT);
   const [modelProtocolDraft, setModelProtocolDraft] = useState("");
@@ -158,7 +191,10 @@ export function LlmPresetsPane({
   };
 
   const prepareModels = (
-    provider: Pick<ProviderCatalogEntry, "id" | "baseUrl" | "protocol">,
+    provider: Pick<
+      ProviderCatalogEntry,
+      "id" | "baseUrl" | "protocol" | "source" | "account"
+    >,
     rawIds: string,
     reasoningDefaults: Record<string, ReasoningEffort | undefined> = {},
     modelProtocol?: string,
@@ -173,6 +209,8 @@ export function LlmPresetsPane({
     for (const modelId of modelIds) {
       const result = upsertProviderModel(nextProfiles, {
         providerId,
+        ...(provider.source ? { source: provider.source } : {}),
+        ...(provider.account ? { account: provider.account } : {}),
         baseUrl: provider.baseUrl,
         protocol: provider.protocol,
         modelProtocol,
@@ -209,11 +247,11 @@ export function LlmPresetsPane({
         {
           tone: "success",
           message: t("settings.providerModelAddedUnassigned"),
-          ...(onOpenAiRoles
+          ...(openAiRoles
             ? {
                 action: {
                   label: t("session.recoveryAiRoles"),
-                  onClick: onOpenAiRoles,
+                  onClick: openAiRoles,
                 },
               }
             : {}),
@@ -238,6 +276,8 @@ export function LlmPresetsPane({
     const prepared = prepareModels(
       {
         id: providerId,
+        ...(providerDraft.source ? { source: providerDraft.source } : {}),
+        ...(providerDraft.account ? { account: providerDraft.account } : {}),
         baseUrl,
         protocol,
       },
@@ -327,6 +367,10 @@ export function LlmPresetsPane({
     while (names.has(name)) name = `${stem} ${suffix++}`;
     const result = upsertProviderModel(profiles, {
       providerId: selectedProvider.id,
+      ...(selectedProvider.source ? { source: selectedProvider.source } : {}),
+      ...(selectedProvider.account
+        ? { account: selectedProvider.account }
+        : {}),
       baseUrl: selectedProvider.baseUrl,
       protocol: selectedProvider.protocol,
       modelId: model.modelId,
@@ -432,13 +476,13 @@ export function LlmPresetsPane({
           className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-foreground"
         >
           <span>{t("session.modelLineUnassigned")}</span>
-          {onOpenAiRoles && (
+          {openAiRoles && (
             <Button
               type="button"
               variant="outline"
               size="xs"
               className="shrink-0"
-              onClick={onOpenAiRoles}
+              onClick={openAiRoles}
             >
               {t("session.recoveryAiRoles")}
             </Button>
@@ -485,6 +529,12 @@ export function LlmPresetsPane({
                         slot.provider === selectedProvider.id &&
                         slot.builtinDefault,
                     )
+              }
+              providerSources={providerSources}
+              onOpenPermissions={
+                onNavigate
+                  ? () => onNavigate(PERMISSIONS_NODE_ID)
+                  : undefined
               }
               busy={saving || !writable}
               onAddModel={() => setModelDialogOpen(true)}
@@ -558,6 +608,15 @@ export function LlmPresetsPane({
         busy={saving || !writable}
         error={saveError}
         draft={providerDraft}
+        providerSources={providerSources}
+        onOpenPermissions={
+          onNavigate
+            ? () => {
+                setProviderDialogOpen(false);
+                onNavigate(PERMISSIONS_NODE_ID);
+              }
+            : undefined
+        }
         onOpenChange={(open) => {
           if (pending.current === 0) setProviderDialogOpen(open);
         }}
@@ -571,6 +630,8 @@ export function LlmPresetsPane({
           error={saveError}
           providerId={selectedProvider.id}
           provider={selectedProvider.provider}
+          source={selectedProvider.source}
+          account={selectedProvider.account}
           baseUrl={selectedProvider.baseUrl}
           protocol={selectedProvider.protocol}
           modelProtocol={modelProtocolDraft}

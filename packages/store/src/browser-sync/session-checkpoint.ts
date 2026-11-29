@@ -187,11 +187,20 @@ export async function exportSessionCheckpoint(
   }
   const retainedRuntimeTraces = new Set(runtimeTraces.values());
 
+  // Embedding model registry IDs are local integer keys in each store backend;
+  // carrying them across checkpoints breaks MemoryStore target resolution and
+  // causes cross-backend FK/dimension mismatches. Target backends re-lock on demand.
+  const {
+    embeddingModelId: _exportEmbeddingModelId,
+    embeddingLockedAt: _exportEmbeddingLockedAt,
+    ...portableSession
+  } = session;
+
   const checkpoint = {
     schemaVersion: BROWSER_CHECKPOINT_SCHEMA_VERSION,
     sessionId,
     profile: options.profile ?? "browser-private",
-    session,
+    session: portableSession,
     world,
     messages,
     turnMessages,
@@ -212,7 +221,9 @@ export async function exportSessionCheckpoint(
     characters,
     characterSchema,
     pluginData: pluginData.filter(
-      (row) => row.namespace !== PRESENTATION_BUDGET_NAMESPACE,
+      (row) =>
+        row.namespace !== PRESENTATION_BUDGET_NAMESPACE &&
+        row.namespace !== RUNTIME_JOB_CONTROL_NAMESPACE,
     ),
     lorebookEntries,
     sessionSummaries,
@@ -236,25 +247,34 @@ export async function exportSessionCheckpoint(
   );
 }
 
+const RUNTIME_JOB_CONTROL_NAMESPACE = "_runtime_job_control";
+
 async function writeCheckpoint(
   store: StoreTransaction,
   checkpoint: BrowserCheckpoint,
   options: ReplaceSessionCheckpointOptions,
 ): Promise<void> {
-  const session = options.session ?? checkpoint.session;
-  if (session.id !== checkpoint.sessionId) {
+  const rawSession = options.session ?? checkpoint.session;
+  if (rawSession.id !== checkpoint.sessionId) {
     throw new Error("Replacement session id must match the checkpoint");
   }
+  const {
+    embeddingModelId: _restoreEmbeddingModelId,
+    embeddingLockedAt: _restoreEmbeddingLockedAt,
+    ...session
+  } = rawSession;
 
-  // Browser uploads do not own the dispatch ledger. Keep the live ledger
-  // when hydrating the same incarnation, without putting it on the wire.
+  // Browser uploads do not own the dispatch ledger or job sequence counters.
+  // Keep them when hydrating the same incarnation, without putting them on the wire.
   const previous = await store.getSession(checkpoint.sessionId);
   const nonce = previous?.metadata?.sessionIncarnationNonce;
-  const spend =
+  const preservedControl =
     typeof nonce === "string" &&
     nonce === session.metadata?.sessionIncarnationNonce
       ? (await store.listPluginDataSessionScope(checkpoint.sessionId)).filter(
-          (row) => row.namespace === PRESENTATION_BUDGET_NAMESPACE,
+          (row) =>
+            row.namespace === PRESENTATION_BUDGET_NAMESPACE ||
+            row.namespace === RUNTIME_JOB_CONTROL_NAMESPACE,
         )
       : [];
 
@@ -262,7 +282,7 @@ async function writeCheckpoint(
   if (options.writeWorld && checkpoint.world)
     await store.upsertWorld(checkpoint.world);
   await store.createSession(session);
-  if (spend.length) await store.setPluginDataBatch(spend);
+  if (preservedControl.length) await store.setPluginDataBatch(preservedControl);
 
   for (const record of checkpoint.turnResults)
     await store.saveTurnResult(record);

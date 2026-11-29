@@ -297,6 +297,9 @@ The variables below are also in `registry.ts`. For variables whose use is alread
 | `COVEL_PG_LOCK_POOL_MAX` | `16` | Size of the connection pool used only for PostgreSQL session locks |
 | `COVEL_PG_INGEST_LOCK_POOL_MAX` | `4` | Size of the PostgreSQL lock connection pool used only for semantic memory ingestion |
 | `COVEL_LOG_QUIET_PATHS` | `/api/health` | Paths that are not logged in request logs, separated by commas |
+| `COVEL_DISABLED_CAPABILITIES` | — | Comma-separated `CapabilityKey` names forced to `disabled` on the host capability ceiling at startup (downward-only) |
+| `COVEL_PERMISSIONS_POLICY` | — | Comma-separated `CapabilityKey=allow|ask|deny` entries fixing the L2 instance capability policy at startup |
+| `COVEL_CREDENTIALS_KEY` | — | Optional secret key/passphrase enabling authenticated at-rest encryption for `<config>/secrets/` plugin secrets |
 | `COVEL_APP_VERSION` | The app's `package.json` | Overrides the framework version shown in the desktop preload and the server health check |
 
 **Desktop and paths**
@@ -321,15 +324,15 @@ The variables below are also in `registry.ts`. For variables whose use is alread
 
 **Models**
 
-| Variable                             | Default                 | Purpose                                                                                                                                                                      |
-| ------------------------------------ | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Variable                             | Default              | Purpose                                                                                                                                                                      |
+| ------------------------------------ | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `DEFAULT_BASE_URL` / `DEFAULT_MODEL` | — / `deepseek-flash` | When there is no `llm.toml`, the built-in `story` role uses this OpenAI-compatible endpoint and model instead (provider `default`). `e2e:replay --record` also records to it |
-| `DEFAULT_API_KEY`                    | —                       | Key for the `default` provider. The built-in role above and the sessions in `tests/llm-replay/` both use it                                                                  |
-| `COVEL_LLM_RETRY_DISABLED`           | `false`                 | Set to `1` to turn off provider HTTP retries                                                                                                                                 |
-| `COVEL_LLM_MAX_CONCURRENT`           | `4`                     | Limit on text model calls running at the same time across the whole process                                                                                                  |
-| `COVEL_MODEL_DB_PATH`                | —                       | Overrides the path of the model database JSON                                                                                                                                |
-| `COVEL_PROMPTS_DIR`                  | —                       | Overrides the root folder of prompt templates                                                                                                                                |
-| `COVEL_IMG_KEY`                      | —                       | Key for the offline portrait and scene generation scripts. It takes priority over the provider's own key                                                                     |
+| `DEFAULT_API_KEY`                    | —                    | Key for the `default` provider. The built-in role above and the sessions in `tests/llm-replay/` both use it                                                                  |
+| `COVEL_LLM_RETRY_DISABLED`           | `false`              | Set to `1` to turn off provider HTTP retries                                                                                                                                 |
+| `COVEL_LLM_MAX_CONCURRENT`           | `4`                  | Limit on text model calls running at the same time across the whole process                                                                                                  |
+| `COVEL_MODEL_DB_PATH`                | —                    | Overrides the path of the model database JSON                                                                                                                                |
+| `COVEL_PROMPTS_DIR`                  | —                    | Overrides the root folder of prompt templates                                                                                                                                |
+| `COVEL_IMG_KEY`                      | —                    | Key for the offline portrait and scene generation scripts. It takes priority over the provider's own key                                                                     |
 
 **Feature switches**
 
@@ -439,7 +442,7 @@ This section explains, one by one, the variables whose behavior is more detailed
 
 **`TRUSTED_PROXY_IPS`**
 
-- The rate-limit middleware (`middleware/rate-limit.ts`) uses it to decide whether to trust `X-Forwarded-For`.
+- The rate-limit middleware (`middleware/rate-limit.ts`) uses it to decide whether to trust `X-Forwarded-For`, walking hops right-to-left while skipping trusted proxy addresses (with `::ffff:` IPv4-mapped normalization) so spoofed leading entries cannot bypass IP rate limits or relay quotas.
 - SSRF protection for outbound requests is open by default to all public `https` hosts. So there is no variable such as "allowed model hosts".
 
 **`COVEL_PG_LOCK_POOL_MAX`**
@@ -460,6 +463,23 @@ This section explains, one by one, the variables whose behavior is more detailed
 - With `DEPLOYMENT_TIER=commercial` this endpoint always returns 503, so setting it to `true` on that tier makes the server refuse to start.
 - For details, see the media management section of [`api.md`](./api.md).
 
+**`COVEL_DISABLED_CAPABILITIES`**
+
+- Comma-separated capability keys from `CAPABILITY_KEYS` (`packages/shared/src/permissions/catalog.ts`) forced to `disabled` on the L1 host capability ceiling at startup.
+- Tightening is strictly downward-only and cannot re-enable any capability that the deployment form already locks to `disabled`. Unknown capability keys stop the server from starting.
+- See [Security · Capability ceilings](../internals/security.md#capability-ceilings-l1).
+
+**`COVEL_PERMISSIONS_POLICY`**
+
+- Comma-separated `CapabilityKey=allow|ask|deny` list that fixes the `permissions.policy` L2 instance capability policy at startup (`env > stored > default`).
+- When valid and present, `/api/config/server-settings` and `/api/permissions/snapshot` report `source: "env"` and `settable: false`, and policy updates return `409 server_setting_fixed`; setting `allow` on a capability that forbids instance-level auto-allow or modifying a `reserved` capability invalidates the override so the environment value is ignored.
+- See [Security · Instance policy and persistent grants](../internals/security.md#instance-policy-and-persistent-grants).
+
+**`COVEL_CREDENTIALS_KEY`**
+
+- Optional secret passphrase (per-file random-salt `scrypt` 256-bit key derivation with AES-256-GCM authenticated encryption, strictly validating a 12-byte IV and 16-byte auth tag) for protecting file-backed plugin secrets managed via `ctx.secrets` under `<config>/secrets/`.
+- When configured, reading unencrypted `encrypted: false` secret files is strictly rejected to prevent plaintext downgrade attacks; re-save plugin credentials if switching an older unencrypted development directory to encrypted mode. When unset, secret files are still written atomically with `0600` permissions in the local config directory and remain excluded from the database and `/api/config/raw/*`.
+
 ### Desktop proxy
 
 **`COVEL_DESKTOP_SYSTEM_PROXY_IPC`, `COVEL_SYSTEM_PROXY_URL`**
@@ -467,6 +487,7 @@ This section explains, one by one, the variables whose behavior is more detailed
 - When the desktop app selects the `system` proxy, the backend asks Chromium's system proxy through IPC for each target URL. It then tries the connection in the proxy order that the system returns.
 - Electron injects the internal flag `COVEL_DESKTOP_SYSTEM_PROXY_IPC=1`. So ordinary Node IPC or cluster processes do not use this protocol by mistake.
 - `COVEL_SYSTEM_PROXY_URL` supplies a static system proxy address for hosts without dynamic IPC; Electron resolves the proxy for each request URL over IPC.
+- Without the Electron resolver, a backend with no saved proxy choice defaults to `system` mode through `COVEL_SYSTEM_PROXY_URL` when it is set, and to direct otherwise. When the variable is unset, `pnpm dev` passes it the shell's `HTTPS_PROXY`, `ALL_PROXY`, or `HTTP_PROXY`.
 - The proxy is used for the framework's own provider requests, model database updates, and GitHub plugin resolution and download. It does not apply to `fetchWithRetry` of third-party plugins.
 
 ### Model calls
