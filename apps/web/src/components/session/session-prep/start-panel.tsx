@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button.js";
 
 export type ModelLine =
   | { readonly kind: "ready"; readonly model: string }
+  | { readonly kind: "unassigned" }
   | { readonly kind: "no-key" }
   | { readonly kind: "none" };
 
@@ -97,9 +98,11 @@ export function StartPanel(props: StartPanelProps) {
       >
         {props.model.kind === "ready"
           ? t("session.modelLineUsing", { model: props.model.model })
-          : props.model.kind === "no-key"
-            ? t("session.modelLineNoKey")
-            : t("session.modelLineNone")}{" "}
+          : props.model.kind === "unassigned"
+            ? t("session.modelLineUnassigned")
+            : props.model.kind === "no-key"
+              ? t("session.modelLineNoKey")
+              : t("session.modelLineNone")}{" "}
         <Button
           type="button"
           variant="link"
@@ -108,7 +111,9 @@ export function StartPanel(props: StartPanelProps) {
         >
           {props.model.kind === "ready"
             ? t("session.modelLineChange")
-            : t("session.modelLineSetUp")}
+            : props.model.kind === "unassigned"
+              ? t("session.recoveryAiRoles")
+              : t("session.modelLineSetUp")}
         </Button>
       </p>
 

@@ -1,6 +1,8 @@
+import { useContext } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button.js";
 import { classifyActionableError } from "@/lib/actionable-error.js";
+import { UnassignedTextModelContext } from "./provider-failure-notice.js";
 
 /** Fix settings first when retrying the same request cannot address its cause. */
 export function FailureRecoveryActions({
@@ -19,6 +21,7 @@ export function FailureRecoveryActions({
   onOpenSettings: (key: "llm.providers" | "llm.slots") => void;
 }) {
   const { t } = useTranslation();
+  const hasUnassignedTextModel = useContext(UnassignedTextModelContext);
   const kind = classifyActionableError(error, errorKind);
   const settingsFix = [
     "auth",
@@ -34,10 +37,18 @@ export function FailureRecoveryActions({
           size="sm"
           disabled={disabled}
           onClick={() =>
-            onOpenSettings(kind === "auth" ? "llm.providers" : "llm.slots")
+            onOpenSettings(
+              kind === "auth" && !hasUnassignedTextModel
+                ? "llm.providers"
+                : "llm.slots",
+            )
           }
         >
-          {t("session.recoveryModelSettings")}
+          {t(
+            hasUnassignedTextModel
+              ? "session.recoveryAiRoles"
+              : "session.recoveryModelSettings",
+          )}
         </Button>
       )}
       {onRetry && (

@@ -74,16 +74,25 @@ export const SessionModelUsesContext = createContext<
   readonly SessionModelUse[]
 >([]);
 
+export const UnassignedTextModelContext = createContext(false);
+
 /** One explanation for setup, recovery, and individual failed task notices. */
 export function ProviderFailureNotice({
   errorKind,
   failureTarget,
+  onOpenAiRoles,
   ...props
 }: ComponentProps<typeof ActionableErrorNotice> &
-  Pick<ExecutionStep, "errorKind" | "failureTarget">) {
+  Pick<ExecutionStep, "errorKind" | "failureTarget"> & {
+    onOpenAiRoles?: () => void;
+  }) {
   const { t, i18n } = useTranslation();
   const uses = useContext(SessionModelUsesContext);
+  const hasUnassignedTextModel = useContext(UnassignedTextModelContext);
   const kind = classifyActionableError(props.error, errorKind);
+  const showUnassignedHint =
+    hasUnassignedTextModel &&
+    ["auth", "forbidden", "not-found", "rate-limited"].includes(kind);
   const accountFailure =
     !errorKind ||
     ["missing_key", "auth", "quota", "rate_limited"].includes(errorKind);
@@ -134,6 +143,23 @@ export function ProviderFailureNotice({
               count: affected.length,
               slots,
             },
+          )}
+        </p>
+      )}
+      {showUnassignedHint && (
+        <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
+          {t("session.providerFailure.unassignedModel")}
+          {onOpenAiRoles && (
+            <>
+              {" "}
+              <button
+                type="button"
+                onClick={onOpenAiRoles}
+                className="font-medium text-foreground underline underline-offset-2 hover:text-primary"
+              >
+                {t("session.recoveryAiRoles")}
+              </button>
+            </>
           )}
         </p>
       )}

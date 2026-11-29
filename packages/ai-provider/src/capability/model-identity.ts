@@ -55,6 +55,22 @@ export function modelLookupCandidates(
   );
 }
 
+/** True when `candidateId` extends `prefix` after a version/tag delimiter. */
+export function matchesModelVersionPrefix(
+  candidateId: string,
+  prefix: string,
+): boolean {
+  if (!prefix || candidateId.length <= prefix.length) return false;
+  if (!candidateId.startsWith(prefix)) return false;
+  const boundary = candidateId[prefix.length];
+  return (
+    boundary === "-" ||
+    boundary === "@" ||
+    boundary === ":" ||
+    boundary === "_"
+  );
+}
+
 /** The namespace carried by the model ID after an optional transport prefix. */
 export function modelNamespace(
   modelId: string,

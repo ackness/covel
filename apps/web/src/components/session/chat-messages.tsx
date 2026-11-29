@@ -26,6 +26,10 @@ import {
 } from "@/stores/session-store/output-drafts.js";
 import { isPreGameSession } from "@/stores/session-store/selectors.js";
 import { isPendingInteractionMessage } from "./game-view/interaction-blocks.js";
+import {
+  SetupProgressInlineCard,
+  type SetupProgressController,
+} from "./setup-progress-notice.js";
 import type {
   WorldRecord,
   PluginSummary,
@@ -67,6 +71,8 @@ export interface ChatMessagesProps {
     sourceTurnId?: string,
   ) => void;
   onBeginAdventure: () => void;
+  setupProgress?: SetupProgressController;
+  onOpenSettings?: (key: "llm.providers" | "llm.slots") => void;
   messagesEndRef: React.RefObject<HTMLDivElement | null>;
   messageActions?: readonly UISlotEntry[];
   messageBelow?: readonly UISlotEntry[];
@@ -113,6 +119,8 @@ const ChatMessagesContent = memo(function ChatMessagesContent({
   onSubmitInteraction,
   onRetryRuntime,
   onBeginAdventure,
+  setupProgress,
+  onOpenSettings,
   messagesEndRef,
   messageActions,
   messageBelow,
@@ -360,6 +368,7 @@ const ChatMessagesContent = memo(function ChatMessagesContent({
             {!content &&
               messages.length === 0 &&
               !executing &&
+              !(setupProgress?.progress && setupProgress.settled) &&
               (isPreGame ? (
                 <SessionCanvasHero
                   dimensions={dimensions}
@@ -381,6 +390,13 @@ const ChatMessagesContent = memo(function ChatMessagesContent({
 
             {/* Render messages with per-turn execution timelines inline */}
             {publicRows}
+
+            {content !== "pending" && setupProgress && onOpenSettings && (
+              <SetupProgressInlineCard
+                controller={setupProgress}
+                onOpenSettings={onOpenSettings}
+              />
+            )}
 
             {content !== "pending" &&
               executionError &&

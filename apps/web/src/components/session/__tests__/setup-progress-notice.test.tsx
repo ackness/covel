@@ -11,15 +11,25 @@ import i18n from "@/i18n";
 import type { SessionRecord } from "@/services/api.js";
 import type { StreamMessage } from "@/stores/session-store.js";
 import {
+  SetupProgressInlineCard,
   SetupProgressNotice,
   setupProgress,
+  useSetupProgressRetry,
 } from "../setup-progress-notice.js";
 import { NoticeHost } from "@/components/ui/notice-host.js";
 
-function SetupNotice(props: ComponentProps<typeof SetupProgressNotice>) {
+function SetupNotice({
+  onOpenSettings,
+  ...retry
+}: Parameters<typeof useSetupProgressRetry>[0] &
+  Pick<ComponentProps<typeof SetupProgressNotice>, "onOpenSettings">) {
+  const controller = useSetupProgressRetry(retry);
   return (
     <>
-      <SetupProgressNotice {...props} />
+      <SetupProgressNotice
+        controller={controller}
+        onOpenSettings={onOpenSettings}
+      />
       <NoticeHost />
     </>
   );
@@ -371,5 +381,47 @@ describe("SetupProgressNotice", () => {
     fireEvent.click(button);
     expect(onRun).toHaveBeenCalledOnce();
     expect(screen.queryByRole("button", { name: "Model settings" })).toBeNull();
+  });
+
+  it("shares the same retry API between the inline dialogue card and the notice", async () => {
+    const onRearm = vi.fn(async () => {});
+    const onRun = vi.fn();
+    const onOpenSettings = vi.fn();
+    function SharedSetupRecovery() {
+      const controller = useSetupProgressRetry({
+        progress: {
+          kind: "failed",
+          blocked: ["character/player-init"],
+          error: "HTTP 404 model not found",
+        },
+        onRearm,
+        onRun,
+      });
+      return (
+        <>
+          <SetupProgressInlineCard
+            controller={controller}
+            onOpenSettings={onOpenSettings}
+          />
+          <SetupProgressNotice
+            controller={controller}
+            onOpenSettings={onOpenSettings}
+          />
+          <NoticeHost />
+        </>
+      );
+    }
+    render(<SharedSetupRecovery />);
+    act(() => vi.advanceTimersByTime(1500));
+    const inline = screen.getByTestId("setup-progress-inline");
+    const retryButtons = screen.getAllByRole("button", { name: "Retry setup" });
+    expect(retryButtons).toHaveLength(2);
+    expect(inline.textContent).toContain("Setup did not finish");
+    await act(async () => {
+      fireEvent.click(retryButtons[0]!);
+      fireEvent.click(retryButtons[1]!);
+    });
+    expect(onRearm).toHaveBeenCalledExactlyOnceWith("character/player-init");
+    expect(onRun).toHaveBeenCalledOnce();
   });
 });

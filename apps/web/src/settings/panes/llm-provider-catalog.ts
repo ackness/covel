@@ -12,6 +12,7 @@ import {
   getBuiltinProviderConnection,
   isProviderProtocolId,
   isReasoningEffort,
+  protocolOutputModalities,
   type ReasoningEffort,
 } from "@covel/shared";
 import { parseQualifiedProviderSourceId } from "@covel/shared/platform";
@@ -56,10 +57,14 @@ export function bindFirstProviderModel(
     Record<string, Pick<LlmSlotInfo, "builtinDefault" | "serverKeyConfigured">>
   >,
 ): Record<string, SlotConfigEntry> {
-  const alreadyHasModel = existingProfiles.some(
-    (profile) => profile.models.length > 0,
+  const alreadyHasTextModel = existingProfiles.some((profile) =>
+    profile.models.some((model) =>
+      protocolOutputModalities(model.protocol ?? profile.protocol).includes(
+        "text",
+      ),
+    ),
   );
-  if (!modelRef || alreadyHasModel) return slotConfig;
+  if (!modelRef || alreadyHasTextModel) return slotConfig;
 
   const assignedServerSlots = new Set(Object.keys(serverSlots));
   for (const preset of serverPresets) {

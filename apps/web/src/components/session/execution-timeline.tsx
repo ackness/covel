@@ -34,12 +34,14 @@ function RuntimeFailureNotice({
   onRetry,
   retryFromLabel,
   onConfigureModel,
+  onOpenAiRoles,
 }: {
   rt: RuntimeStatus;
   canRetry?: boolean;
   onRetry?: (runtimeId: string) => void;
   retryFromLabel: string;
   onConfigureModel: () => void;
+  onOpenAiRoles: () => void;
 }) {
   const { t } = useTranslation();
   const resolvedDetail =
@@ -87,6 +89,7 @@ function RuntimeFailureNotice({
                 failureTarget={rt.failureTarget}
                 kind={isIncomplete ? "incomplete" : undefined}
                 layout="panel"
+                onOpenAiRoles={onOpenAiRoles}
               />
             )}
           </div>
@@ -426,6 +429,10 @@ export function ExecutionTimeline({
                           ? "llm.providers"
                           : "llm.slots",
                       );
+                      setModelSettingsOpen(true);
+                    }}
+                    onOpenAiRoles={() => {
+                      setModelSettingsKey("llm.slots");
                       setModelSettingsOpen(true);
                     }}
                     onRetry={

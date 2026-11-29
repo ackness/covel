@@ -66,6 +66,7 @@ Go back to the world selection page, and click "Enter" on any world card. The ge
 
 - No warning appears: the models are ready, and you can start your [first game](./first-session.md).
 - A warning says a role is not available: go back to "AI roles" and choose a model for it. Or, in "Customize the start" on the getting-ready screen, turn on developer mode and change that step to use a role that is already set up.
+- If another model has credentials and still needs an assignment, click "Open AI roles" to choose it for this game's tasks. The missing-key confirmation also offers this shortcut.
 
 When you click “Start Game”, any text roles used by this session without credentials appear in a confirmation, grouped by provider. Choose “Add API key” to open provider settings, enter the key, close settings, and click start again. Or choose “Start anyway” and configure it later. Each start checks again; skipping is not remembered. Local services that need no key do not show this confirmation.
 

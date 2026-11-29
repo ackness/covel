@@ -18,13 +18,17 @@ export function MissingCredentialsDialog({
   open,
   onOpenChange,
   uses,
+  hasReadyAlternative,
   onConfigure,
+  onOpenAiRoles,
   onStart,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   uses: readonly SessionModelUse[];
+  hasReadyAlternative?: boolean;
   onConfigure: () => void;
+  onOpenAiRoles?: () => void;
   onStart: () => void;
 }) {
   const { t, i18n } = useTranslation();
@@ -54,8 +58,23 @@ export function MissingCredentialsDialog({
             </li>
           ))}
         </ul>
+        {hasReadyAlternative && (
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            {t("session.providerFailure.unassignedModel")}
+          </p>
+        )}
         <div className="flex shrink-0 flex-col gap-2 sm:flex-row sm:justify-end">
-          <Button onClick={onConfigure}>
+          {hasReadyAlternative && onOpenAiRoles && (
+            <Button onClick={onOpenAiRoles}>
+              {t("session.recoveryAiRoles")}
+            </Button>
+          )}
+          <Button
+            variant={
+              hasReadyAlternative && onOpenAiRoles ? "outline" : "default"
+            }
+            onClick={onConfigure}
+          >
             {t("session.missingCredentials.configure")}
           </Button>
           <Button variant="outline" onClick={onStart}>

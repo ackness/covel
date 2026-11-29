@@ -13,6 +13,7 @@ import { worldPluginPlanFixture } from "./session-prep-fixtures.js";
 
 const prep = vi.hoisted(() => ({
   slots: [] as unknown[],
+  hasUnassignedTextModel: false,
 }));
 
 vi.mock("@/services/api.js", () => ({
@@ -28,7 +29,11 @@ vi.mock("@/services/data-service.js", () => ({
   }),
 }));
 vi.mock("@/hooks/use-slot-config.js", () => ({
-  useSlotConfig: () => ({ resolvedSlots: prep.slots, refresh: vi.fn() }),
+  useSlotConfig: () => ({
+    resolvedSlots: prep.slots,
+    hasUnassignedTextModel: prep.hasUnassignedTextModel,
+    refresh: vi.fn(),
+  }),
   formatSlotLabel: (slot: { slotId: string }) => `label:${slot.slotId}`,
 }));
 vi.mock("../session-prep/use-plugin-selection.js", () => ({
@@ -108,6 +113,7 @@ function Screen() {
 beforeEach(async () => {
   vi.clearAllMocks();
   prep.slots = [];
+  prep.hasUnassignedTextModel = false;
   invalidateAllWorldRecords();
   primeWorldRecord({ ...world, lore: "Lore" });
   await i18n.changeLanguage("en-US");
@@ -166,6 +172,19 @@ describe("session prep start screen", () => {
     fireEvent.click(screen.getByRole("button", { name: "Set up" }));
     await waitFor(() =>
       expect(screen.getByRole("dialog").textContent).toBe("llm.providers"),
+    );
+  });
+
+  it("points straight to AI roles when another configured model is ready", async () => {
+    prep.slots = [{ ...usable, hasCredentials: false }];
+    prep.hasUnassignedTextModel = true;
+    render(<Screen />);
+    expect(screen.getByTestId("model-line").textContent).toContain(
+      "still needs an AI role assignment",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Open AI roles" }));
+    await waitFor(() =>
+      expect(screen.getByRole("dialog").textContent).toBe("llm.slots"),
     );
   });
 

@@ -1,10 +1,19 @@
-import { useContext, useEffect, useState } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { AlertCircle, Info } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { resolveI18nText, type PluginSummary } from "@covel/shared";
 import { useNotice } from "@/lib/notice-center.js";
 import {
   ProviderFailureNotice,
   SessionModelUsesContext,
+  UnassignedTextModelContext,
 } from "./provider-failure-notice.js";
 import type { SessionRecord, SetupRuntimeState } from "@/services/api.js";
 import type { StreamMessage } from "@/stores/session-store.js";
@@ -117,51 +126,207 @@ export function setupProgress(input: {
 /** The session record trails the end of a run by one request; wait it out. */
 const SETTLE_MS = 1200;
 
+export interface SetupProgressController {
+  readonly progress: SetupProgress | null;
+  readonly settled: boolean;
+  readonly busy: boolean;
+  readonly rearmFailed: boolean;
+  readonly run: () => Promise<void>;
+}
+
 /**
- * A game stuck in its preparation with nothing on screen to act on, as a card
- * with the way to continue. While preparation runs, the session header's
- * status chip says so.
+ * Shared retry state and API for setup recovery across the notice center and
+ * inline dialogue/stage cards.
  */
-export function SetupProgressNotice({
+export function useSetupProgressRetry({
   progress,
   onRearm,
   onRun,
-  onOpenSettings,
 }: {
   progress: SetupProgress | null;
   /** Re-arm one blocked setup step. */
   onRearm: (runtimeId: string) => Promise<void>;
   /** Run setup again without a player message. */
   onRun: () => void;
-  onOpenSettings: (key: "llm.providers" | "llm.slots") => void;
-}): null {
-  const { t } = useTranslation();
+}): SetupProgressController {
   const [settled, setSettled] = useState(false);
   const [busy, setBusy] = useState(false);
   const [rearmFailed, setRearmFailed] = useState(false);
-  // The card body renders in the notice host, outside the game view.
-  const modelUses = useContext(SessionModelUsesContext);
+  const retryInProgress = useRef(false);
   const visible = progress !== null;
   useEffect(() => {
     setSettled(false);
     setBusy(false);
+    setRearmFailed(false);
+    retryInProgress.current = false;
     if (!visible) return;
     const timer = window.setTimeout(() => setSettled(true), SETTLE_MS);
     return () => window.clearTimeout(timer);
   }, [visible]);
-  const failed = progress?.kind === "failed";
-  const run = async () => {
-    if (!progress) return;
+  const run = useCallback(async () => {
+    if (!progress || retryInProgress.current) return;
+    retryInProgress.current = true;
     setBusy(true);
     setRearmFailed(false);
     try {
       for (const runtimeId of progress.blocked) await onRearm(runtimeId);
       onRun();
     } catch {
+      retryInProgress.current = false;
       setRearmFailed(true);
       setBusy(false);
     }
-  };
+  }, [progress, onRearm, onRun]);
+  return useMemo(
+    () => ({ progress, settled, busy, rearmFailed, run }),
+    [progress, settled, busy, rearmFailed, run],
+  );
+}
+
+function setupProgressFallbackBody(
+  t: ReturnType<typeof useTranslation>["t"],
+  progress: SetupProgress,
+): string {
+  const failed = progress.kind === "failed";
+  return [
+    t(failed ? "session.setupFailedDetail" : "session.setupUnfinishedDetail"),
+    ...(!failed && progress.waitingOn
+      ? [
+          t("session.setupWaitingOn", {
+            plugins: progress.waitingOn.join(", "),
+          }),
+        ]
+      : []),
+  ].join("\n");
+}
+
+function SetupProgressCardBody({
+  progress,
+  busy,
+  rearmFailed,
+  onRun,
+  onOpenSettings,
+  includeFallbackBody,
+}: {
+  progress: SetupProgress;
+  busy: boolean;
+  rearmFailed: boolean;
+  onRun: () => void;
+  onOpenSettings: (key: "llm.providers" | "llm.slots") => void;
+  includeFallbackBody?: boolean;
+}) {
+  const { t } = useTranslation();
+  const failed = progress.kind === "failed";
+  return (
+    <>
+      {progress.error ? (
+        <ProviderFailureNotice
+          error={progress.error}
+          errorKind={progress.errorKind}
+          failureTarget={progress.failureTarget}
+          layout="panel"
+        />
+      ) : (
+        includeFallbackBody && (
+          <p className="whitespace-pre-line text-xs leading-relaxed text-muted-foreground">
+            {setupProgressFallbackBody(t, progress)}
+          </p>
+        )
+      )}
+      {rearmFailed && (
+        <p className="text-xs text-destructive">
+          {t("session.setupRetryFailed")}
+        </p>
+      )}
+      <div className="mt-1 flex flex-wrap items-center gap-2">
+        <FailureRecoveryActions
+          error={failed ? progress.error : undefined}
+          errorKind={failed ? progress.errorKind : undefined}
+          retryLabel={t(
+            failed ? "session.setupRetry" : "session.setupContinue",
+          )}
+          disabled={busy}
+          onRetry={onRun}
+          onOpenSettings={onOpenSettings}
+        />
+      </div>
+    </>
+  );
+}
+
+/**
+ * Inline card inside the dialogue/stage so setup failures and retries stay in
+ * the player's reading focus, sharing the same retry API as SetupProgressNotice.
+ */
+export function SetupProgressInlineCard({
+  controller,
+  onOpenSettings,
+}: {
+  controller: SetupProgressController;
+  onOpenSettings: (key: "llm.providers" | "llm.slots") => void;
+}) {
+  const { t } = useTranslation();
+  const { progress, settled, busy, rearmFailed, run } = controller;
+  if (!progress || !settled) return null;
+  const failed = progress.kind === "failed";
+  return (
+    <div
+      role={failed ? "alert" : "status"}
+      data-testid="setup-progress-inline"
+      className={`flex items-start gap-2.5 rounded-(--radius-card) border p-3.5 text-sm ${
+        failed
+          ? "border-destructive/40 bg-destructive/5"
+          : "border-border bg-card/80"
+      }`}
+    >
+      {failed ? (
+        <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
+      ) : (
+        <Info className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+      )}
+      <div className="min-w-0 flex-1 space-y-1.5">
+        <p
+          className={`text-xs font-medium ${
+            failed ? "text-destructive" : "text-foreground"
+          }`}
+        >
+          {t(
+            failed
+              ? "session.setupFailedTitle"
+              : "session.setupUnfinishedTitle",
+          )}
+        </p>
+        <SetupProgressCardBody
+          progress={progress}
+          busy={busy}
+          rearmFailed={rearmFailed}
+          onRun={() => void run()}
+          onOpenSettings={onOpenSettings}
+          includeFallbackBody
+        />
+      </div>
+    </div>
+  );
+}
+
+/**
+ * A game stuck in its preparation with nothing on screen to act on, as a card
+ * with the way to continue. While preparation runs, the session header's
+ * status chip says so.
+ */
+export function SetupProgressNotice({
+  controller,
+  onOpenSettings,
+}: {
+  controller: SetupProgressController;
+  onOpenSettings: (key: "llm.providers" | "llm.slots") => void;
+}): null {
+  const { t } = useTranslation();
+  const { progress, settled, busy, rearmFailed, run } = controller;
+  // The card body renders in the notice host, outside the game view.
+  const modelUses = useContext(SessionModelUsesContext);
+  const hasUnassignedTextModel = useContext(UnassignedTextModelContext);
+  const failed = progress?.kind === "failed";
   useNotice(
     !progress || !settled
       ? null
@@ -177,48 +342,21 @@ export function SetupProgressNotice({
           ...(progress.error
             ? {}
             : {
-                body: [
-                  t(
-                    failed
-                      ? "session.setupFailedDetail"
-                      : "session.setupUnfinishedDetail",
-                  ),
-                  ...(!failed && progress.waitingOn
-                    ? [
-                        t("session.setupWaitingOn", {
-                          plugins: progress.waitingOn.join(", "),
-                        }),
-                      ]
-                    : []),
-                ].join("\n"),
+                body: setupProgressFallbackBody(t, progress),
               }),
           render: () => (
             <SessionModelUsesContext.Provider value={modelUses}>
-              {progress.error && (
-                <ProviderFailureNotice
-                  error={progress.error}
-                  errorKind={progress.errorKind}
-                  failureTarget={progress.failureTarget}
-                  layout="panel"
-                />
-              )}
-              {rearmFailed && (
-                <p className="text-xs text-destructive">
-                  {t("session.setupRetryFailed")}
-                </p>
-              )}
-              <div className="mt-1 flex flex-wrap items-center gap-2">
-                <FailureRecoveryActions
-                  error={failed ? progress.error : undefined}
-                  errorKind={failed ? progress.errorKind : undefined}
-                  retryLabel={t(
-                    failed ? "session.setupRetry" : "session.setupContinue",
-                  )}
-                  disabled={busy}
-                  onRetry={() => void run()}
+              <UnassignedTextModelContext.Provider
+                value={hasUnassignedTextModel}
+              >
+                <SetupProgressCardBody
+                  progress={progress}
+                  busy={busy}
+                  rearmFailed={rearmFailed}
+                  onRun={() => void run()}
                   onOpenSettings={onOpenSettings}
                 />
-              </div>
+              </UnassignedTextModelContext.Provider>
             </SessionModelUsesContext.Provider>
           ),
         },

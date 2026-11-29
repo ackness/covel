@@ -496,6 +496,7 @@
       "turnedOffNeeds": "Also turned off {{plugins}}: they need \"{{plugin}}\"."
     },
     "recoveryModelSettings": "Model settings",
+    "recoveryAiRoles": "Open AI roles",
     "setupRunning": "Getting ready",
     "setupExecutionSummary": "Opening setup · {{count}} tasks",
     "setupExecutionSummary_one": "Opening setup · {{count}} task",
@@ -507,7 +508,8 @@
       "rate_limited": "{{provider}} is rate-limiting requests. Check usage and quota.",
       "sharedKey": "{{slots}} — {{count}} AI roles in this game share {{provider}}. Fixing its key applies to all of them.",
       "sharedAccount": "{{slots}} — {{count}} AI roles in this game share {{provider}} and may also be affected. Check this provider’s account and limits.",
-      "missing_key": "No API key for {{provider}}. Add a key in model settings."
+      "missing_key": "No API key for {{provider}}. Add a key in model settings.",
+      "unassignedModel": "A model you added may still need an assignment in AI roles."
     },
     "modelUse": {
       "story": "Story",
@@ -606,7 +608,8 @@
     "roleHostHint": "You run the game: you decide how the story and its characters respond.",
     "roleSpectatorHint": "Watch only. The AI moves the story along by itself.",
     "modelLineUsing": "Using: {{model}} ·",
-    "modelLineNoKey": "The chosen AI has no key yet, so the game would fail to start.",
+    "modelLineUnassigned": "A model you configured still needs an AI role assignment.",
+    "modelLineNoKey": "Some selected AI roles have no key yet. Their tasks may fail.",
     "modelLineNone": "No AI is set up yet.",
     "modelLineChange": "Change",
     "modelLineSetUp": "Set up",
@@ -1558,6 +1561,7 @@
     "desktopRefreshFailed": "Could not refresh desktop information. Try again.",
     "providerImportSucceeded": "Providers and models imported.",
     "providerRolesAssigned": "AI roles assigned: {{roles}}",
+    "providerModelAddedUnassigned": "Model added. Assign it in AI roles to use it for gameplay.",
     "numberExample": "e.g. {{value}}",
     "pricePerImageValue": "{{price}}/img",
     "pricePerMillionValue": "{{price}}/M",

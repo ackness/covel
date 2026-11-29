@@ -10,6 +10,7 @@ import { useNotice, type NoticeTone } from "@/lib/notice-center.js";
 import {
   ProviderFailureNotice,
   SessionModelUsesContext,
+  UnassignedTextModelContext,
 } from "./provider-failure-notice.js";
 import { FailureRecoveryActions } from "./failure-recovery-actions.js";
 import { executionRecoveryNoticeVisible } from "./execution-presentation.js";
@@ -75,6 +76,7 @@ export function ExecutionRecoveryNotice({
   const [stopError, setStopError] = useState(false);
   // The card body renders in the notice host, outside the game view.
   const modelUses = useContext(SessionModelUsesContext);
+  const hasUnassignedTextModel = useContext(UnassignedTextModelContext);
   useEffect(() => {
     setBusy(false);
   }, [recovery?.status?.turnId, recovery?.status?.state, recovery?.hydrating]);
@@ -152,63 +154,67 @@ export function ExecutionRecoveryNotice({
           ...(error ? {} : { body: t(detail) }),
           render: () => (
             <SessionModelUsesContext.Provider value={modelUses}>
-              {error && (
-                <ProviderFailureNotice
-                  error={error}
-                  errorKind={failedStep?.errorKind}
-                  failureTarget={failedStep?.failureTarget}
-                  layout="panel"
-                />
-              )}
-              {stopError && (
-                <p className="text-xs text-destructive">
-                  {t("session.recoveryStopFailed")}
-                </p>
-              )}
-              <div className="mt-1 flex flex-wrap gap-2">
-                <FailureRecoveryActions
-                  error={error}
-                  errorKind={failedStep?.errorKind}
-                  retryLabel={retryLabel}
-                  disabled={busy || recovery?.checking}
-                  onOpenSettings={onOpenSettings}
-                  onRetry={
-                    canRetry
-                      ? () => {
-                          setBusy(true);
-                          onRetry();
-                        }
-                      : undefined
-                  }
-                />
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={onRefresh}
-                  className="inline-flex items-center gap-1.5 rounded-(--radius-control) border border-border px-3 py-1.5 text-xs hover:bg-muted disabled:opacity-50"
-                >
-                  <RefreshCw className="h-3 w-3" />
-                  {t("session.recoveryRefresh")}
-                </button>
-                {running && !unknown && (
+              <UnassignedTextModelContext.Provider
+                value={hasUnassignedTextModel}
+              >
+                {error && (
+                  <ProviderFailureNotice
+                    error={error}
+                    errorKind={failedStep?.errorKind}
+                    failureTarget={failedStep?.failureTarget}
+                    layout="panel"
+                  />
+                )}
+                {stopError && (
+                  <p className="text-xs text-destructive">
+                    {t("session.recoveryStopFailed")}
+                  </p>
+                )}
+                <div className="mt-1 flex flex-wrap gap-2">
+                  <FailureRecoveryActions
+                    error={error}
+                    errorKind={failedStep?.errorKind}
+                    retryLabel={retryLabel}
+                    disabled={busy || recovery?.checking}
+                    onOpenSettings={onOpenSettings}
+                    onRetry={
+                      canRetry
+                        ? () => {
+                            setBusy(true);
+                            onRetry();
+                          }
+                        : undefined
+                    }
+                  />
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() => {
-                      setBusy(true);
-                      setStopError(false);
-                      void onStop()
-                        .then(onRefresh)
-                        .catch(() => setStopError(true))
-                        .finally(() => setBusy(false));
-                    }}
+                    onClick={onRefresh}
                     className="inline-flex items-center gap-1.5 rounded-(--radius-control) border border-border px-3 py-1.5 text-xs hover:bg-muted disabled:opacity-50"
                   >
-                    <Square className="h-3 w-3" />
-                    {t("session.recoveryStop")}
+                    <RefreshCw className="h-3 w-3" />
+                    {t("session.recoveryRefresh")}
                   </button>
-                )}
-              </div>
+                  {running && !unknown && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        setBusy(true);
+                        setStopError(false);
+                        void onStop()
+                          .then(onRefresh)
+                          .catch(() => setStopError(true))
+                          .finally(() => setBusy(false));
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-(--radius-control) border border-border px-3 py-1.5 text-xs hover:bg-muted disabled:opacity-50"
+                    >
+                      <Square className="h-3 w-3" />
+                      {t("session.recoveryStop")}
+                    </button>
+                  )}
+                </div>
+              </UnassignedTextModelContext.Provider>
             </SessionModelUsesContext.Provider>
           ),
         }

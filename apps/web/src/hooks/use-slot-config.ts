@@ -80,6 +80,23 @@ export function formatSlotLabel(
   return slot.slotId;
 }
 
+function hasLocalProviderKey(provider: string): boolean {
+  return Boolean(getSettings().get<string>(`keys.${provider}`)?.trim());
+}
+
+function hasCustomPresetCredentials(preset: PresetSummary): boolean {
+  if (preset.source) {
+    return preset.credentialSource
+      ? preset.credentialSource.ready
+      : preset.serverCredentialsAvailable === true;
+  }
+  return (
+    hasLocalProviderKey(preset.provider) ||
+    isLoopbackBaseUrl(preset.baseUrl) ||
+    preset.serverCredentialsAvailable === true
+  );
+}
+
 function hasSlotCredentials(
   slot: ResolvedSlot,
   server: NonNullable<LlmConfigResponse["slots"]>[string] | undefined,
@@ -100,10 +117,7 @@ function hasSlotCredentials(
   ) {
     return server.credentialSource.ready;
   }
-  const localKey = provider
-    ? getSettings().get<string>(`keys.${provider}`)
-    : undefined;
-  if (localKey?.trim()) return true;
+  if (provider && hasLocalProviderKey(provider)) return true;
   if (slot.preset?.scope === "custom") {
     // The registry checked this exact endpoint/protocol as request-scoped.
     // A server slot's preset override is not a trusted provider default.
@@ -320,5 +334,28 @@ export function useSlotConfig(
     credentialRevision,
   ]);
 
-  return { slotConfig, resolvedSlots, allPresets, refresh };
+  const hasUnassignedTextModel = useMemo(
+    () =>
+      localPresets.some(
+        (preset) =>
+          isRoleModelCompatible(preset, "text") &&
+          hasCustomPresetCredentials(preset) &&
+          !resolvedSlots.some(
+            (slot) =>
+              slot.tag === "text" &&
+              slot.isAvailable !== false &&
+              slot.preset?.scope === "custom" &&
+              slot.preset.id === preset.id,
+          ),
+      ),
+    [localPresets, resolvedSlots, credentialRevision],
+  );
+
+  return {
+    slotConfig,
+    resolvedSlots,
+    allPresets,
+    hasUnassignedTextModel,
+    refresh,
+  };
 }

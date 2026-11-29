@@ -661,3 +661,89 @@ it("F-037 queues connection edits and keeps the next field focused", async () =>
     ]),
   );
 });
+
+it("auto-binds when adding the first text model to an existing provider and guides to AI roles on later additions", async () => {
+  const onOpenAiRoles = vi.fn();
+  mocks.slots = {
+    story: {
+      provider: "deepseek",
+      model: "deepseek-flash",
+      protocol: "openai-chat-v1",
+      tag: "text",
+      builtinDefault: true,
+      serverKeyConfigured: false,
+    },
+  };
+  await mocks.store.set("llm.providers", [
+    {
+      id: "relay",
+      name: "Relay",
+      baseUrl: "https://relay.example/v1",
+      protocol: "openai-chat-v1",
+      models: [],
+    },
+  ]);
+  render(<LlmPresetsPane onOpenAiRoles={onOpenAiRoles} />);
+  fireEvent.click(screen.getByRole("button", { name: /relay/i }));
+  openModels();
+  fireEvent.click(screen.getByRole("button", { name: /Add models?/i }));
+  const dialog = within(screen.getByRole("dialog"));
+  fireEvent.change(dialog.getByRole("textbox", { name: /Model IDs/ }), {
+    target: { value: "first-text-model" },
+  });
+  fireEvent.click(dialog.getByRole("button", { name: /Add 1 model/i }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  const firstRef = mocks.store.get<ProviderModelProfile[]>("llm.providers")?.[0]
+    ?.models[0]?.ref;
+  expect(firstRef).toEqual(expect.any(String));
+  expect(persistedEntries["llm.slotConfig"]).toEqual({
+    story: { modelRef: firstRef },
+    plugin: { modelRef: firstRef },
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: /Add models?/i }));
+  const secondDialog = within(screen.getByRole("dialog"));
+  fireEvent.change(secondDialog.getByRole("textbox", { name: /Model IDs/ }), {
+    target: { value: "second-text-model" },
+  });
+  fireEvent.click(secondDialog.getByRole("button", { name: /Add 1 model/i }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  const status = screen.getByRole("status");
+  expect(status.textContent).toContain(
+    "Model added. Assign it in AI roles to use it for gameplay.",
+  );
+  fireEvent.click(within(status).getByRole("button", { name: "Open AI roles" }));
+  expect(onOpenAiRoles).toHaveBeenCalledTimes(1);
+});
+
+it("shows a persistent AI roles banner when a configured text model is unassigned while a text role lacks credentials", async () => {
+  const onOpenAiRoles = vi.fn();
+  mocks.slots = {
+    story: {
+      provider: "deepseek",
+      model: "deepseek-flash",
+      protocol: "openai-chat-v1",
+      tag: "text",
+      builtinDefault: true,
+      serverKeyConfigured: false,
+    },
+  };
+  await mocks.store.set("llm.providers", [
+    {
+      id: "example",
+      name: "Example",
+      baseUrl: "https://example.invalid/v1",
+      protocol: "openai-chat-v1",
+      models: [{ ref: "ready-model", modelId: "ready-text-model" }],
+    },
+  ]);
+  render(<LlmPresetsPane onOpenAiRoles={onOpenAiRoles} />);
+  const banner = await screen.findByTestId("unassigned-model-banner");
+  expect(banner.textContent).toContain(
+    "A model you configured still needs an AI role assignment.",
+  );
+  fireEvent.click(within(banner).getByRole("button", { name: "Open AI roles" }));
+  expect(onOpenAiRoles).toHaveBeenCalledTimes(1);
+});
