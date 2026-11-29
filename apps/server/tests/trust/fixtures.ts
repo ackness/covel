@@ -21,7 +21,7 @@ import {
   type ExtractedEntry,
 } from "../../src/routes/api/install/shared.js";
 export const id = "trusted-probe";
-export const repository = "https://github.com/example/plugins";
+const repository = "https://github.com/example/plugins";
 export const md = (value: object) =>
   `---\n${JSON.stringify(value)}\n---\nPrompt`;
 export async function packageFixture(

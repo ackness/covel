@@ -58,7 +58,7 @@ export const COMPLETION_CONFLICT_ERROR =
  * `completion: "done"` (or `true` with `"pending"`) is a contradiction the
  * agent must correct, never a completion.
  */
-export function agentCompletionSignal(
+function agentCompletionSignal(
   output: Readonly<Record<string, unknown>>,
 ): { readonly completion?: "done" | "pending" } | { readonly conflict: true } {
   const { preGameDone, completion } = output;

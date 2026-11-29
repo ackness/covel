@@ -61,7 +61,7 @@ let cachedService: DataService | null = null;
 let cachedMode: StorageMode | null = null;
 let cachedWorkspace: SessionWorkspace | null = null;
 
-export function invalidateLocalDataService(): void {
+function invalidateLocalDataService(): void {
   if (cachedMode !== "local") return;
   if (cachedService instanceof LocalDataService) {
     cachedService.close();

@@ -81,11 +81,11 @@ import type { ToolExecutor } from "./tool-executor.js";
 import { runAgentToolLoop } from "./turn-agent-tool-loop.js";
 
 /** A scheduled runtime runs sub-agents at depth 1; a sub-agent runs none. */
-export const SUBAGENT_MAX_DEPTH = 1;
+const SUBAGENT_MAX_DEPTH = 1;
 /** Sub-agents one execution may have in flight; another call is refused. */
 export const SUBAGENT_POOL_PER_EXECUTION = 8;
 /** Largest `data` object, serialized as JSON. */
-export const SUBAGENT_DATA_MAX_BYTES = 32 * 1024;
+const SUBAGENT_DATA_MAX_BYTES = 32 * 1024;
 
 /** The runtime that asks for a sub-agent. */
 export interface SubagentCaller {

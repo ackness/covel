@@ -41,17 +41,17 @@ import {
   type ProviderSourceUsageSummary,
 } from "@covel/shared/platform";
 import type { PluginRegistry, PluginRegistryEntry } from "@covel/plugin-loader";
-import type {
-  PluginProviderSource,
-  PluginProviderSourceContext,
-  PluginProviderSourceResolved,
+import {
+  withCallSignal,
+  type PluginProviderSource,
+  type PluginProviderSourceContext,
+  type PluginProviderSourceResolved,
 } from "@covel/runtime";
 import type { DataStore } from "@covel/store";
 import type { HostProfile } from "../../../host-profile.js";
 import type { PermissionService } from "../../../trust/permission-service.js";
 import type { SecretVault } from "../../../trust/secret-vault.js";
 import type { TrustedSourceService } from "../../../trust/trusted-source-service.js";
-import { withCallSignal } from "./entry-http.js";
 import {
   checkInstancePluginAllowed,
   isInstancePluginAllowed,

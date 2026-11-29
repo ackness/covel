@@ -19,7 +19,7 @@ export function setApprovalPluginNames(
 }
 
 /** The plugin's display name in the interface language, else its ID. */
-export function approvalPluginName(pluginId: string): string {
+function approvalPluginName(pluginId: string): string {
   return resolveDisplayText(pluginNames.get(pluginId)) || pluginId;
 }
 

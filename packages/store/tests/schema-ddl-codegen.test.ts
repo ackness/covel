@@ -214,7 +214,7 @@ describe.skipIf(!pgAvailable)(
   () => {
     it("real PG generated DDL yields exactly the Drizzle column shape", async () => {
       const { default: postgres } = await import("postgres");
-      const { createIsolatedPgDatabase } = await import("./pg-test-db.js");
+      const { createIsolatedPgDatabase } = await import("../src/testing.js");
       const isolated = await createIsolatedPgDatabase(
         DATABASE_URL!,
         "covel_test_ddlcodegen",

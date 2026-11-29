@@ -5,9 +5,9 @@ import type { GameViewMode } from "./game-view-header.js";
 import type { PluginViewEntry, PluginViews } from "./use-plugin-views.js";
 
 type World = Pick<WorldRecord, "metadata"> | null;
-export const hostDefault = (world: World) =>
+const hostDefault = (world: World) =>
   world?.metadata?.defaultViewMode === "stage" ? "stage" : "parsed";
-export function worldViewMode(world: World): GameViewMode {
+function worldViewMode(world: World): GameViewMode {
   const mode = world?.metadata?.defaultViewMode;
   return typeof mode === "string" && parsePluginViewMode(mode)
     ? (mode as PluginViewMode)

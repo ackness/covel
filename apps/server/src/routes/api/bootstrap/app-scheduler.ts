@@ -1,4 +1,7 @@
-import type { PluginScheduledTaskHandler } from "@covel/runtime";
+import {
+  withCallSignal,
+  type PluginScheduledTaskHandler,
+} from "@covel/runtime";
 import type { PluginRegistry } from "@covel/plugin-loader";
 import { compareText } from "@covel/shared";
 import {
@@ -10,7 +13,6 @@ import type { DataStore } from "@covel/store";
 import type { PermissionService } from "../../../trust/permission-service.js";
 import type { SecretVault } from "../../../trust/secret-vault.js";
 import type { TrustedSourceService } from "../../../trust/trusted-source-service.js";
-import { withCallSignal } from "./entry-http.js";
 import {
   checkInstancePluginAllowed,
   isPluginCapabilityEffectivelyAllowed,

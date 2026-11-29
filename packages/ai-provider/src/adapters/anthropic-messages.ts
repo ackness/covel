@@ -410,6 +410,36 @@ function anthropicTextBody(
   };
 }
 
+function postAnthropicMessages(
+  config: ProviderConfig,
+  body: Record<string, unknown>,
+): Promise<Response> {
+  const headers = anthropicHeaders(config.apiKey);
+  const configNoKey = { ...config, apiKey: undefined };
+  return postJson(configNoKey, "/messages", body, undefined, headers);
+}
+
+async function parseAndAssertAnthropicResponse(response: Response) {
+  const payload = await parseJson(response);
+  // A failed answer may still be billed; the error keeps its usage.
+  const usage = readAnthropicUsage(payload);
+  const finishReason = String(payload.stop_reason ?? "stop");
+  const diagnostics = readResponseDiagnostics(
+    payload,
+    "anthropic",
+    "anthropic",
+    usage,
+  );
+  assertCompletedGeneration(
+    response,
+    payload,
+    "anthropic",
+    finishReason,
+    usage,
+  );
+  return { payload, usage, finishReason, diagnostics };
+}
+
 /**
  * Anthropic Messages v1 adapter.
  * Handles the Anthropic-specific streaming format and message structure.
@@ -422,38 +452,19 @@ export function createAnthropicMessagesAdapter(): ModelProviderAdapter {
         context,
         "anthropic-messages-v1",
       );
-      const headers = anthropicHeaders(config.apiKey);
-      const configNoKey = { ...config, apiKey: undefined };
-      const response = await postJson(
-        configNoKey,
-        "/messages",
+      const response = await postAnthropicMessages(
+        config,
         anthropicTextBody(config, params, context),
-        undefined,
-        headers,
       );
-      const payload = await parseJson(response);
-      // A failed answer may still be billed; the error keeps its usage.
-      const reportedUsage = readAnthropicUsage(payload);
-      const diagnostics = readResponseDiagnostics(
-        payload,
-        "anthropic",
-        "anthropic",
-        reportedUsage,
-      );
-      assertCompletedGeneration(
-        response,
-        payload,
-        "anthropic",
-        String(payload.stop_reason ?? "stop"),
-        reportedUsage,
-      );
+      const { payload, usage, finishReason, diagnostics } =
+        await parseAndAssertAnthropicResponse(response);
 
       const toolCalls = readAnthropicToolCalls(payload);
       return {
         ...(diagnostics ? { diagnostics } : {}),
         text: readAnthropicText(payload),
-        finishReason: String(payload.stop_reason ?? "stop"),
-        usage: readAnthropicUsage(payload),
+        finishReason,
+        usage,
         reasoningContent: readAnthropicReasoning(payload),
         providerContinuation: captureContinuation(
           "anthropic-messages-v1",
@@ -480,55 +491,33 @@ export function createAnthropicMessagesAdapter(): ModelProviderAdapter {
           params.instructionLocale,
         ),
       );
-      const headers = anthropicHeaders(config.apiKey);
-      const configNoKey = { ...config, apiKey: undefined };
-      const response = await postJson(
-        configNoKey,
-        "/messages",
-        {
-          model: params.model,
-          max_tokens: resolveMaxTokens(context),
-          system: systemField,
-          messages,
-          ...sanitizeAnthropicMetadata(params.providerRequestMetadata),
-          ...extractAnthropicParameterOverrides(
-            params.providerRequestMetadata,
-            context,
-            params.model,
-          ),
-        },
-        undefined,
-        headers,
-      );
-      const payload = await parseJson(response);
-      // A failed answer may still be billed; the error keeps its usage.
-      const reportedUsage = readAnthropicUsage(payload);
-      const diagnostics = readResponseDiagnostics(
-        payload,
-        "anthropic",
-        "anthropic",
-        reportedUsage,
-      );
-      assertCompletedGeneration(
-        response,
-        payload,
-        "anthropic",
-        String(payload.stop_reason ?? "stop"),
-        reportedUsage,
-      );
+      const response = await postAnthropicMessages(config, {
+        model: params.model,
+        max_tokens: resolveMaxTokens(context),
+        system: systemField,
+        messages,
+        ...sanitizeAnthropicMetadata(params.providerRequestMetadata),
+        ...extractAnthropicParameterOverrides(
+          params.providerRequestMetadata,
+          context,
+          params.model,
+        ),
+      });
+      const { payload, usage, finishReason, diagnostics } =
+        await parseAndAssertAnthropicResponse(response);
 
       const object = parseStructuredObject(
         readAnthropicText(payload),
         params.schema,
         "anthropic",
-        reportedUsage,
+        usage,
       );
 
       return {
         ...(diagnostics ? { diagnostics } : {}),
         object,
-        finishReason: String(payload.stop_reason ?? "stop"),
-        usage: readAnthropicUsage(payload),
+        finishReason,
+        usage,
         reasoningContent: readAnthropicReasoning(payload),
         providerContinuation: captureContinuation(
           "anthropic-messages-v1",
@@ -545,15 +534,10 @@ export function createAnthropicMessagesAdapter(): ModelProviderAdapter {
         context,
         "anthropic-messages-v1",
       );
-      const headers = anthropicHeaders(config.apiKey);
-      const configNoKey = { ...config, apiKey: undefined };
-      const response = await postJson(
-        configNoKey,
-        "/messages",
-        { ...anthropicTextBody(config, params, context), stream: true },
-        undefined,
-        headers,
-      );
+      const response = await postAnthropicMessages(config, {
+        ...anthropicTextBody(config, params, context),
+        stream: true,
+      });
 
       if (!response.ok) {
         const payload = await parseJson(response);

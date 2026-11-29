@@ -21,7 +21,7 @@ export const MOOD_KEY = "mood";
 export const SCENE_KEY = "scene";
 
 /** A cue with this mood stops the music. */
-export const SILENCE = "silence";
+const SILENCE = "silence";
 
 /**
  * The moods of a world's music: the names the track list declares, then any

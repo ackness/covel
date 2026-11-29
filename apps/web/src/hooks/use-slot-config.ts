@@ -50,7 +50,7 @@ export function formatSlotBindingLabel(slot: ResolvedSlot): string {
 }
 
 /** Configuration name and effective saved reasoning, without changing the API ID. */
-export function formatSlotModelLabel(slot: ResolvedSlot): string | undefined {
+function formatSlotModelLabel(slot: ResolvedSlot): string | undefined {
   const model = effectiveSlotModel(slot);
   return model
     ? formatModelConfigLabel({

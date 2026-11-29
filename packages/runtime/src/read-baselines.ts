@@ -18,7 +18,7 @@ import type { KernelStore } from "./session/session-kernel-store.js";
 
 const DIAGNOSTIC =
   "Read-baseline evidence is invalid or exceeds the supported size. Read fewer records before replacing data.";
-export const READ_CONFLICT =
+const READ_CONFLICT =
   "Data used to calculate this replacement changed. Retry explicitly from current reads.";
 export const READ_TARGET_CHANGED =
   "A commit hook cannot redirect a guarded write target.";
@@ -545,10 +545,4 @@ export async function checkPendingReadBaselines(
     prefix.push({ ...proposal, payload: checked.payload } as Proposal);
   }
   return undefined;
-}
-
-export function operationReadScopesOf(
-  result: object,
-): ExecutionReadBaselines["operations"] {
-  return operationEvidence.get(result) ?? {};
 }

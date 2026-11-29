@@ -144,7 +144,7 @@ export function MaxOutputTokensCard({
   );
 }
 
-export function ValueCell({
+function ValueCell({
   label,
   value,
   active = false,

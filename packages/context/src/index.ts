@@ -19,10 +19,7 @@ export {
 } from "./context-builder.js";
 
 export {
-  evaluatePromptWhen,
-  governPromptSegments,
   selectPromptSegments,
-  truncateContentToBudget,
   type PromptGovernanceOptions,
   type PromptGovernanceResult,
 } from "./extension-segments.js";
@@ -30,9 +27,6 @@ export {
 // ── Story context (`story-context@1`) ───────────────────────────
 export {
   KERNEL_INPUT_PLUGIN_ID,
-  isStoryContextSlot,
-  renderStoryContextBlock,
-  renderStoryContextNote,
   selectStoryContext,
   storyContextBudget,
 } from "./story-context.js";

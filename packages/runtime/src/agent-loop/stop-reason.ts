@@ -55,20 +55,6 @@ export async function tagging<T>(
   }
 }
 
-/** Synchronous form of {@link tagging}. */
-export function taggingSync<T>(
-  runId: string,
-  reason: StopReason,
-  fn: () => T,
-): T {
-  try {
-    return fn();
-  } catch (error) {
-    if (!stopOf(error, runId)) tagStop(error, { reason }, runId);
-    throw error;
-  }
-}
-
 /** What the loop's outer catch needs to know about its own budget. */
 export interface LoopBudgetView {
   readonly deadline: number;

@@ -41,7 +41,7 @@ function matchesUntrustedAppPath(pathname: string): boolean {
  * origin (`/plugin-assets/...` or `/plugin-frame.html`). Checks both raw and
  * percent-decoded/normalized forms and fails closed on malformed encoding.
  */
-export function isUntrustedAppPath(pathname: string): boolean {
+function isUntrustedAppPath(pathname: string): boolean {
   if (matchesUntrustedAppPath(pathname)) return true;
   let decoded: string;
   try {

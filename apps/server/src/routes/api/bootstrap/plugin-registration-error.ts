@@ -10,3 +10,8 @@ export class PluginRegistrationError extends Error {
     this.name = "PluginRegistrationError";
   }
 }
+
+export const invalidRegistration = (
+  operation: string,
+  message: string,
+): Error => new PluginRegistrationError(operation, message);

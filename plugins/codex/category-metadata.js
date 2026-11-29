@@ -50,7 +50,7 @@ export const CODEX_CATEGORY_METADATA = {
 };
 
 /** Default metadata for unknown categories. Keeps UI from breaking. */
-export const DEFAULT_CODEX_CATEGORY_META = Object.freeze({
+const DEFAULT_CODEX_CATEGORY_META = Object.freeze({
   icon: "BookOpen",
   color: "gray",
 });

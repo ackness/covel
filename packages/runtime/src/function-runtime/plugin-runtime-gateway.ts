@@ -30,6 +30,8 @@ import {
   instructionLocaleFor,
   resolveLlmTokenLimits,
   type LLMDiagnostics,
+  type LLMRequestDefaults,
+  type LLMResponseFormat,
   type LLMUsageSummary,
 } from "@covel/shared";
 import type { GatewayOptions } from "@covel/ai-provider";
@@ -246,64 +248,95 @@ export function createPluginRuntimeGateway(
     ...gatewayRequestOptions(config),
     ...(config?.traceId ? { traceId: config.traceId } : {}),
   });
+  const mediaCallOptions = (input: { readonly signal?: AbortSignal }) => ({
+    ...commonOptions(),
+    ...(input.signal ? { signal: input.signal } : {}),
+  });
   const callOptions = (input: {
     readonly maxOutputTokens?: number;
     readonly signal?: AbortSignal;
   }) => ({
-    ...commonOptions(),
+    ...mediaCallOptions(input),
     ...(functionRequestBudget.getStore()
       ? { requestBudget: functionRequestBudget.getStore() }
       : {}),
     ...(input.maxOutputTokens !== undefined
       ? { parameterOverrides: { maxOutputTokens: input.maxOutputTokens } }
       : {}),
-    ...(input.signal ? { signal: input.signal } : {}),
+  });
+  const normalizeMessages = (input: {
+    readonly messages?: readonly {
+      readonly role: "system" | "user" | "assistant";
+      readonly content: string;
+    }[];
+    readonly system?: string;
+    readonly prompt?: string;
+  }) =>
+    input.messages
+      ? input.messages.map((m) => ({ role: m.role, content: m.content }))
+      : toMessages({ system: input.system, prompt: input.prompt });
+  const buildTextRequest = (input: {
+    readonly presetId?: string;
+    readonly messages?: readonly {
+      readonly role: "system" | "user" | "assistant";
+      readonly content: string;
+    }[];
+    readonly system?: string;
+    readonly prompt?: string;
+    readonly instructionLocale?: "en" | "zh";
+    readonly defaults?: LLMRequestDefaults;
+    readonly responseFormat?: LLMResponseFormat;
+    readonly providerOptions?: Readonly<
+      Record<string, Readonly<Record<string, unknown>>>
+    >;
+    readonly providerRequestMetadata?: Readonly<Record<string, unknown>>;
+    readonly promptCacheKey?: string;
+  }) => ({
+    ...(input.presetId ? { presetId: input.presetId } : {}),
+    messages: normalizeMessages(input),
+    instructionLocale: input.instructionLocale,
+    ...(input.defaults ? { defaults: input.defaults } : {}),
+    ...(input.responseFormat ? { responseFormat: input.responseFormat } : {}),
+    ...(input.providerOptions
+      ? { providerOptions: input.providerOptions }
+      : {}),
+    ...(input.providerRequestMetadata
+      ? { providerRequestMetadata: { ...input.providerRequestMetadata } }
+      : {}),
+    ...(input.promptCacheKey ? { promptCacheKey: input.promptCacheKey } : {}),
+  });
+  const formatGenerationMeta = (result: {
+    readonly diagnostics?: LLMDiagnostics;
+    readonly finishReason: string;
+    readonly reasoningContent?: string;
+    readonly usage: LLMUsageSummary;
+    readonly model?: string;
+    readonly provider?: string;
+  }) => ({
+    ...(result.diagnostics ? { diagnostics: result.diagnostics } : {}),
+    finishReason: result.finishReason,
+    ...(result.reasoningContent
+      ? { reasoningContent: result.reasoningContent }
+      : {}),
+    usage: result.usage,
+    ...(result.model ? { model: result.model } : {}),
+    ...(result.provider ? { provider: result.provider } : {}),
   });
 
   const facade: PluginRuntimeGateway = {
     async generateText(input) {
-      const messages = input.messages
-        ? input.messages.map((m) => ({ role: m.role, content: m.content }))
-        : toMessages({
-            system: input.system,
-            prompt: input.prompt,
-          });
       const result = await gateway.generateText(
-        {
-          ...(input.presetId ? { presetId: input.presetId } : {}),
-          messages,
-          instructionLocale: input.instructionLocale,
-          ...(input.defaults ? { defaults: input.defaults } : {}),
-          ...(input.responseFormat
-            ? { responseFormat: input.responseFormat }
-            : {}),
-          ...(input.providerOptions
-            ? { providerOptions: input.providerOptions }
-            : {}),
-          ...(input.providerRequestMetadata
-            ? { providerRequestMetadata: { ...input.providerRequestMetadata } }
-            : {}),
-          ...(input.promptCacheKey
-            ? { promptCacheKey: input.promptCacheKey }
-            : {}),
-        },
+        buildTextRequest(input),
         callOptions(input),
       );
       return {
         text: result.text,
-        ...(result.diagnostics ? { diagnostics: result.diagnostics } : {}),
-        finishReason: result.finishReason,
-        ...(result.reasoningContent
-          ? { reasoningContent: result.reasoningContent }
-          : {}),
-        usage: result.usage,
-        ...(result.model ? { model: result.model } : {}),
-        ...(result.provider ? { provider: result.provider } : {}),
+        ...formatGenerationMeta(result),
       };
     },
 
     async generateObject<T>(input: {
-      readonly defaults?: import("@covel/shared").LLMRequestDefaults;
+      readonly defaults?: LLMRequestDefaults;
       readonly presetId?: string;
       readonly instructionLocale?: "en" | "zh";
       readonly schema: Readonly<Record<string, unknown>>;
@@ -327,14 +360,11 @@ export function createPluginRuntimeGateway(
       readonly usage: LLMUsageSummary;
     }> {
       const zodSchema = (config?.toZodSchema ?? fromJSONSchema)(input.schema);
-      const messages = input.messages
-        ? input.messages.map((m) => ({ role: m.role, content: m.content }))
-        : toMessages({ system: input.system, prompt: input.prompt });
       const result = await gateway.generateObject<T>(
         {
           ...(input.presetId ? { presetId: input.presetId } : {}),
           schema: zodSchema as ZodType<T>,
-          messages,
+          messages: normalizeMessages(input),
           instructionLocale: input.instructionLocale,
           ...(input.defaults ? { defaults: input.defaults } : {}),
           ...(input.providerOptions
@@ -348,14 +378,7 @@ export function createPluginRuntimeGateway(
       );
       return {
         object: result.object,
-        ...(result.diagnostics ? { diagnostics: result.diagnostics } : {}),
-        finishReason: result.finishReason,
-        ...(result.reasoningContent
-          ? { reasoningContent: result.reasoningContent }
-          : {}),
-        usage: result.usage,
-        ...(result.model ? { model: result.model } : {}),
-        ...(result.provider ? { provider: result.provider } : {}),
+        ...formatGenerationMeta(result),
       };
     },
 
@@ -389,32 +412,8 @@ export function createPluginRuntimeGateway(
 
   if (gateway.streamText) {
     const streamTextFn = gateway.streamText.bind(gateway);
-    facade.streamText = (input) => {
-      const messages = input.messages
-        ? input.messages.map((m) => ({ role: m.role, content: m.content }))
-        : toMessages({ system: input.system, prompt: input.prompt });
-      return streamTextFn(
-        {
-          ...(input.presetId ? { presetId: input.presetId } : {}),
-          messages,
-          instructionLocale: input.instructionLocale,
-          ...(input.defaults ? { defaults: input.defaults } : {}),
-          ...(input.responseFormat
-            ? { responseFormat: input.responseFormat }
-            : {}),
-          ...(input.providerOptions
-            ? { providerOptions: input.providerOptions }
-            : {}),
-          ...(input.providerRequestMetadata
-            ? { providerRequestMetadata: { ...input.providerRequestMetadata } }
-            : {}),
-          ...(input.promptCacheKey
-            ? { promptCacheKey: input.promptCacheKey }
-            : {}),
-        },
-        callOptions(input),
-      );
-    };
+    facade.streamText = (input) =>
+      streamTextFn(buildTextRequest(input), callOptions(input));
   }
 
   if (gateway.evaluate) {
@@ -448,10 +447,7 @@ export function createPluginRuntimeGateway(
           n: input.n,
           background: input.background,
         },
-        {
-          ...commonOptions(),
-          ...(input.signal ? { signal: input.signal } : {}),
-        },
+        mediaCallOptions(input),
       );
       return {
         target: result.target,
@@ -472,10 +468,7 @@ export function createPluginRuntimeGateway(
           voice: input.voice,
           format: input.format,
         },
-        {
-          ...commonOptions(),
-          ...(input.signal ? { signal: input.signal } : {}),
-        },
+        mediaCallOptions(input),
       );
       return {
         audio: result.audio,
@@ -497,10 +490,7 @@ export function createPluginRuntimeGateway(
           durationSeconds: input.durationSeconds,
           format: input.format,
         },
-        {
-          ...commonOptions(),
-          ...(input.signal ? { signal: input.signal } : {}),
-        },
+        mediaCallOptions(input),
       );
       return {
         audio: result.audio,
@@ -518,10 +508,7 @@ export function createPluginRuntimeGateway(
           presetId: input.presetId,
           audio: input.audio,
         },
-        {
-          ...commonOptions(),
-          ...(input.signal ? { signal: input.signal } : {}),
-        },
+        mediaCallOptions(input),
       );
       return {
         text: result.text,

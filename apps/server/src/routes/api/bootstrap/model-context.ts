@@ -22,7 +22,7 @@ import {
  * explicit runtime/API selection wins; a runtime that names no role uses the
  * request's `default` binding when there is one, else the default slot.
  */
-export function resolveRuntimeModel(
+function resolveRuntimeModel(
   manifest: RuntimeManifest,
   apiOverride?: string,
 ): string | undefined {

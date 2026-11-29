@@ -1,10 +1,8 @@
 import { requestJobServices } from "./plugin-rpc/settled-request.js";
 import { Hono } from "hono";
-import { getPluginTrustInfo } from "@covel/plugin-loader";
 
 import { errorBody, listBody } from "../../api-error.js";
-import { requireAccess } from "../../host-profile.js";
-import { evaluateDeclarativeRouteAdmission } from "../../trust/plugin-admission.js";
+import { admitCommunityRoutePlugin } from "../../trust/plugin-admission.js";
 import { hasServerCodeGrant } from "./approval-verdict.js";
 import {
   createRuntimeJob,
@@ -182,37 +180,31 @@ runtimeJobRoutes.post("/:id/runtime-jobs/:jobId/retry", async (c) => {
       if (pluginRegistry) {
         const entry = pluginRegistry.get(source.pluginId);
         if (!entry) return undefined;
-        const trust = getPluginTrustInfo(source.pluginId, entry.source);
-        if (trust.requiresApproval) {
-          const declAdmission = await evaluateDeclarativeRouteAdmission(
-            c,
-            c.get("trustedSources"),
-            c.get("permissionService"),
-            source.pluginId,
-          );
-          if (!declAdmission.admitted) {
-            if (declAdmission.denied) return declAdmission.denied;
-            const operatorDenied = requireAccess(c, "plugin.community");
-            if (operatorDenied) return operatorDenied;
-            const gate = c.get("rpcApprovalGate");
-            if (
-              !gate ||
-              !hasServerCodeGrant(gate, live, source.pluginId) ||
-              !gate.hasGrant(
-                sessionId,
-                source.pluginId,
-                `runtime:${source.runtimeId}`,
-                liveApprovalScope,
-              )
-            ) {
-              return c.json(
-                errorBody(
-                  `Runtime "${source.runtimeId}" requires current approval before retry`,
-                  { code: "approval_required" },
-                ),
-                409,
-              );
-            }
+        const admission = await admitCommunityRoutePlugin(
+          c,
+          source.pluginId,
+          entry.source,
+        );
+        if (!admission.ok) return admission.response;
+        if (admission.trust.requiresApproval && !admission.declarative) {
+          const gate = c.get("rpcApprovalGate");
+          if (
+            !gate ||
+            !hasServerCodeGrant(gate, live, source.pluginId) ||
+            !gate.hasGrant(
+              sessionId,
+              source.pluginId,
+              `runtime:${source.runtimeId}`,
+              liveApprovalScope,
+            )
+          ) {
+            return c.json(
+              errorBody(
+                `Runtime "${source.runtimeId}" requires current approval before retry`,
+                { code: "approval_required" },
+              ),
+              409,
+            );
           }
         }
       } else if (

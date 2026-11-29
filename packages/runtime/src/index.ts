@@ -1,5 +1,5 @@
 export { enforcePluginRegistrationContract } from "./plugin-registration-contract.js";
-export { PluginServiceRegistry, serviceFailureOf } from "./plugin-services.js";
+export { PluginServiceRegistry } from "./plugin-services.js";
 export { SERVICE_IMPORT_TIMEOUT_MS } from "./agent-loop/service-import-tools.js";
 export {
   PluginExtensionHost,
@@ -11,11 +11,7 @@ export type {
   PluginExtensionExecutionScope,
 } from "./plugin-extensions.js";
 export { createExtensionRegistration } from "./plugin-extension-registration.js";
-export {
-  createWorldModelView,
-  overlayWorldModelView,
-  collectUpstreamWorldProposals,
-} from "./function-runtime/world-model-view.js";
+export { createWorldModelView } from "./function-runtime/world-model-view.js";
 // ── Trigger Router ───────────────────────────────────────────────
 export { shouldTrigger } from "./trigger/trigger.js";
 export { deliveredEventOf } from "./trigger/turn-event-chain.js";
@@ -34,8 +30,6 @@ export type {
 // ── Effects hazard (same-layer read/write policy) ────────────────
 export {
   deriveEffects,
-  resourcesIntersect,
-  effectsHazard,
   applyHazardPolicy,
   resolveEffectsPolicy,
 } from "./schedule/effects.js";
@@ -46,7 +40,6 @@ export type {
 } from "./schedule/effects.js";
 
 // ── Parallel Executor ────────────────────────────────────────────
-export { executeParallel } from "./schedule/parallel-executor.js";
 export type { RuntimeExecuteFn } from "./schedule/parallel-executor.js";
 
 export {
@@ -69,10 +62,7 @@ export type {
   TurnExecutorOptions,
   ResumeSuspendedRuntimeOptions,
 } from "./turn-executor/turn-executor.js";
-export {
-  PLAYER_ABORT_REASON,
-  TurnAbortedError,
-} from "./turn-executor/turn-control.js";
+export { PLAYER_ABORT_REASON } from "./turn-executor/turn-control.js";
 export type { TurnControl } from "./turn-executor/turn-control.js";
 export type {
   OutputDraftEvent,
@@ -83,12 +73,10 @@ export type {
   PluginDataReadProbe,
 } from "./function-runtime/upstream-plugin-data.js";
 export { pendingDimensionSettlements } from "./turn-executor/dimension-barrier.js";
-export { createRuntimeMediaContext } from "./function-runtime/runtime-media-context.js";
 export { enforceHttpPermissions } from "./function-runtime/http-permissions.js";
 export type { MediaStoreLike } from "./function-runtime/runtime-media-context.js";
 
 // ── MediaRef canonicalization (shared boundary scanner) ─────────
-export { canonicalizeMediaRefs } from "./media/canonicalize-media-refs.js";
 export type {
   MediaOwnershipStore,
   MediaCanonicalization,
@@ -99,23 +87,14 @@ export type {
 
 // ── Job status (kernel-owned, append-only progress channel) ─────
 export {
-  createProgressReporter,
-  finalizeJobStatuses,
-} from "./job-status/job-status.js";
-export {
   ABANDONED_SETUP_ATTEMPT_ERROR,
   applySuspensionAbandonTx,
-  isPendingSuspension,
   planSuspensionAbandon,
   settleAbandonedSetupAttempt,
   settleAbandonedSuspensionJobs,
   settleFailedResumeJobs,
   suspensionOutdatedReason,
 } from "./resume/suspension-settlement.js";
-export {
-  SuspensionDataChangedError,
-  suspensionWriteTargets,
-} from "./resume/suspension-baseline.js";
 export type {
   SuspensionAbandonPlan,
   SuspensionOutdatedReason,
@@ -193,6 +172,22 @@ export type {
   PluginToolkit,
 } from "./plugin-api.js";
 export {
+  createPluginToolkit,
+  withCallSignal,
+  withPluginCallHttp,
+} from "./plugin-entry-utils.js";
+export {
+  pluginMediaWireGroups,
+  validatedPluginWires,
+  validatePluginActionRegistration,
+  validatePluginAppEventRegistration,
+  validatePluginFormValidatorRegistration,
+  validatePluginRegistrationOptions,
+  validatePluginRpcRegistration,
+  validatePluginScheduledTaskRegistration,
+  validatePluginWireModule,
+} from "./plugin-entry-validation.js";
+export {
   runSandboxWorker,
   SandboxWorkerError,
   type SandboxWorkerErrorCode,
@@ -221,7 +216,6 @@ export {
   findCommittedInteraction,
   FormRejectedError,
   FormValidatorFailedError,
-  InteractionAlreadySubmittedError,
   InteractionSubmissionError,
 } from "./interaction/interaction-submission.js";
 export type { PreparedInteractionSubmission } from "./interaction/interaction-submission.js";
@@ -273,7 +267,6 @@ export {
 } from "./commit/finalize-execution.js";
 export { updateSetupRuntimeStates } from "./commit/session-clock.js";
 export { normalizeHandlerResult } from "./commit/normalize-handler-result.js";
-export { materializeHandlerSuccess } from "./commit/materialize-handler-output.js";
 export type {
   CommitIsolation,
   FinalizeExecutionArgs,
@@ -282,7 +275,6 @@ export type {
   IsolatedRuntime,
 } from "./commit/finalize-execution.js";
 export {
-  createOperationExecutionScope,
   createRootOperationStage,
   type LoadPluginDatasets,
   type OperationCaller,
@@ -292,10 +284,6 @@ export {
   type RootOperationStage,
   type StagedOperation,
 } from "./operations/operation-stage.js";
-export {
-  buildOperationRecord,
-  operationRecordsOf,
-} from "./operations/operation-records.js";
 
 // ── Snapshot Builder ────────────────────────────────────────────
 export { buildSessionSnapshot } from "./snapshot/snapshot-builder.js";
@@ -303,10 +291,7 @@ export type { SnapshotStore } from "./snapshot/snapshot-builder.js";
 
 // ── Snapshot Payload Builder ────────────────────────────
 export { buildSnapshotPayload } from "./snapshot/snapshot-payload-builder.js";
-export {
-  DEFAULT_AUTO_SNAPSHOT_INTERVAL_TURNS,
-  saveAutoSnapshot,
-} from "./snapshot/auto-snapshot.js";
+export { saveAutoSnapshot } from "./snapshot/auto-snapshot.js";
 export type { SaveAutoSnapshotOptions } from "./snapshot/auto-snapshot.js";
 
 // ── Types ────────────────────────────────────────────────────────
@@ -342,10 +327,7 @@ export type {
 export type { HookEnforce, HookDeclaration } from "@covel/shared";
 
 // ── Turn Emitter (per-turn trace fan-out) ───────────────────────
-export {
-  createTurnEmitter,
-  createNoopTurnEmitter,
-} from "./trace/turn-emitter.js";
+export { createTurnEmitter } from "./trace/turn-emitter.js";
 export type {
   TurnEmitter,
   TurnEmitterStore,
@@ -354,8 +336,6 @@ export type {
 
 // ── Function-runtime handler helpers ────────────────────────────
 export {
-  createPluginDataWriter,
-  createPluginLogger,
   createFunctionStoreView,
   createRpcHandlerStoreView,
 } from "./function-runtime/plugin-handler-helpers.js";
@@ -392,7 +372,6 @@ export {
 } from "./faults/classify.js";
 export {
   createPluginFaultLatch,
-  PLUGIN_FAULT_THRESHOLD,
   type PluginFaultLatch,
   type PluginFaultState,
   type FaultTransition,

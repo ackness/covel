@@ -28,10 +28,9 @@ import {
   resolveSessionParam,
   sessionIncarnationIdentity,
 } from "./session/session-guard.js";
-import { getPluginTrustInfo } from "@covel/plugin-loader";
 import { withLockedSessionMutation } from "./session/locked-mutation.js";
-import { allowsAccess, requireAccess } from "../../host-profile.js";
-import { evaluateDeclarativeRouteAdmission } from "../../trust/plugin-admission.js";
+import { allowsAccess } from "../../host-profile.js";
+import { admitCommunityRoutePlugin } from "../../trust/plugin-admission.js";
 import { earliestUnfinishedJobSourceStart } from "./plugin-rpc/runtime-job-worker.js";
 
 type Env = {
@@ -354,18 +353,12 @@ export function createBrowserWorkspaceRoutes(
               for (const pluginId of checkpoint.session.activePlugins) {
                 const entry = pluginRegistry.get(pluginId);
                 if (!entry) continue;
-                const trust = getPluginTrustInfo(pluginId, entry.source);
-                if (!trust.requiresApproval) continue;
-                const declAdmission = await evaluateDeclarativeRouteAdmission(
+                const admission = await admitCommunityRoutePlugin(
                   c,
-                  c.get("trustedSources"),
-                  c.get("permissionService"),
                   pluginId,
+                  entry.source,
                 );
-                if (declAdmission.admitted) continue;
-                if (declAdmission.denied) return declAdmission.denied;
-                const operatorDenied = requireAccess(c, "plugin.community");
-                if (operatorDenied) return operatorDenied;
+                if (!admission.ok) return admission.response;
               }
             }
 

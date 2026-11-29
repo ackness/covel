@@ -35,7 +35,7 @@ const isKind = (value: unknown): value is StorySegmentKind =>
  * A segment text as committed: trimmed, with blank lines folded to one
  * newline, so that each segment is exactly one paragraph of the joined text.
  */
-export function normalizeSegmentText(text: string): string {
+function normalizeSegmentText(text: string): string {
   return text.replace(/\n{2,}/g, "\n").trim();
 }
 

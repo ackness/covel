@@ -86,10 +86,10 @@ export interface NoticeSnapshot {
   readonly history: readonly NoticeHistoryItem[];
 }
 
-export const MAX_VISIBLE_TOASTS = 3;
+const MAX_VISIBLE_TOASTS = 3;
 export const HISTORY_LIMIT = 50;
-export const DETAIL_LIMIT = 4000;
-export const MAX_ACTIONS = 2;
+const DETAIL_LIMIT = 4000;
+const MAX_ACTIONS = 2;
 const TOAST_MS: Record<NoticeTone, number> = {
   info: 3000,
   success: 3000,
@@ -355,7 +355,7 @@ export function restoreNotice(key: string): void {
  * Re-render hosts without changing any entry. A card whose `render` closes
  * over the producer's state calls this after the producer renders.
  */
-export function refreshNotices(): void {
+function refreshNotices(): void {
   publish({});
 }
 

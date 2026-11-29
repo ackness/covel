@@ -21,16 +21,16 @@ import {
 } from "@/stores/session-store/output-drafts.js";
 import { isPendingInteractionMessage } from "./game-view/interaction-blocks.js";
 
-export const SESSION_BRIDGE_VERSION = 4;
-export const SESSION_BRIDGE_MAX_MESSAGES = 200;
+const SESSION_BRIDGE_VERSION = 4;
+const SESSION_BRIDGE_MAX_MESSAGES = 200;
 export const SESSION_BRIDGE_MAX_MESSAGE_BYTES = 32 * 1024;
 export const SESSION_BRIDGE_MAX_TEXT_BYTES = 256 * 1024;
-export const SESSION_BRIDGE_MAX_CHARACTERS = 100;
+const SESSION_BRIDGE_MAX_CHARACTERS = 100;
 export const SESSION_BRIDGE_MAX_CHARACTER_BYTES = 8 * 1024;
-export const SESSION_BRIDGE_MAX_PENDING = 8;
+const SESSION_BRIDGE_MAX_PENDING = 8;
 export const SESSION_BRIDGE_MAX_DRAFTS = 4;
-export const SESSION_BRIDGE_MAX_BLOCK_BYTES = 16 * 1024;
-export const SESSION_BRIDGE_MAX_DEPTH = 8;
+const SESSION_BRIDGE_MAX_BLOCK_BYTES = 16 * 1024;
+const SESSION_BRIDGE_MAX_DEPTH = 8;
 
 const hiddenKeys = new Set([
   "hidden",
@@ -62,7 +62,7 @@ export function stripHiddenKeys(value: unknown, depth = 0): unknown {
 }
 
 const encoder = new TextEncoder();
-export function boundedSessionText(text: string, bytes: number): string {
+function boundedSessionText(text: string, bytes: number): string {
   if (encoder.encode(text).length <= bytes) return text;
   // Count code points so a UTF-8 bound never cuts a surrogate pair.
   let size = 0;

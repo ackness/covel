@@ -26,7 +26,7 @@ import {
   type ConfigFlowDefinitionEntry,
   type ConfigFlowEngine,
 } from "./bootstrap/config-flows.js";
-import { withCallSignal } from "./bootstrap/entry-http.js";
+import { withCallSignal } from "@covel/runtime";
 import {
   isInstancePluginAllowed,
   isPluginCapabilityEffectivelyAllowed,

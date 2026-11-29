@@ -28,4 +28,3 @@ export type {
   HookHandler,
   HookRegistration,
 } from "./types.js";
-export type { HookEnforce, HookDeclaration } from "@covel/shared";

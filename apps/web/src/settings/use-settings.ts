@@ -9,6 +9,54 @@ import {
 import { emitToast } from "@/lib/toast-channel.js";
 import { getSettings } from "./store.js";
 
+function readSettingValue<T>(store: SettingsStoreApi, key: SettingKey): T {
+  return store.get<T>(key);
+}
+
+function readSettingHas(store: SettingsStoreApi, key: SettingKey): boolean {
+  return store.has(key);
+}
+
+function readServerSetting(
+  store: SettingsStoreApi,
+  key: SettingKey,
+): ServerSettingState | undefined {
+  return store.serverSetting(key);
+}
+
+function useSettingSnapshot<T>(
+  key: SettingKey,
+  read: (store: SettingsStoreApi, key: SettingKey) => T,
+): T {
+  const store = getSettings();
+  const subscribe = useCallback(
+    (notify: () => void) => store.subscribe(key, () => notify()),
+    [store, key],
+  );
+  const getSnapshot = useCallback(() => read(store, key), [store, key, read]);
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+async function runSettingMutation(mutate: () => Promise<void>): Promise<void> {
+  try {
+    await mutate();
+  } catch (err) {
+    // The store-level listener owns CAS conflicts so imperative
+    // fire-and-forget writes and widget writes share one notification.
+    if (err instanceof SettingsRevisionConflictError) return;
+    emitToast(
+      "error",
+      i18n.t("settings.saveFailed", {
+        defaultValue: "Could not save setting",
+      }) as string,
+      err instanceof Error ? err.message : String(err),
+    );
+    // Deliberately not rethrown: every call site is `void setValue(...)`,
+    // so rethrowing would only produce an unhandled rejection. The toast
+    // is the handling.
+  }
+}
+
 /**
  * Read one setting reactively. Writes go through `set` (async; the return
  * value auto-updates once the store persists).
@@ -22,32 +70,9 @@ export function useSetting<T>(
   key: SettingKey,
 ): [T, (value: T) => Promise<void>] {
   const store = getSettings();
-  const subscribe = useCallback(
-    (notify: () => void) => store.subscribe(key, () => notify()),
-    [store, key],
-  );
-  const getSnapshot = useCallback(() => store.get<T>(key), [store, key]);
-  const value = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  const value = useSettingSnapshot<T>(key, readSettingValue);
   const setValue = useCallback(
-    async (next: T) => {
-      try {
-        await store.set<T>(key, next);
-      } catch (err) {
-        // The store-level listener owns CAS conflicts so imperative
-        // fire-and-forget writes and widget writes share one notification.
-        if (err instanceof SettingsRevisionConflictError) return;
-        emitToast(
-          "error",
-          i18n.t("settings.saveFailed", {
-            defaultValue: "Could not save setting",
-          }) as string,
-          err instanceof Error ? err.message : String(err),
-        );
-        // Deliberately not rethrown: every call site is `void setValue(...)`,
-        // so rethrowing would only produce an unhandled rejection. The toast
-        // is the handling.
-      }
-    },
+    (next: T) => runSettingMutation(() => store.set<T>(key, next)),
     [store, key],
   );
   return [value, setValue];
@@ -61,26 +86,11 @@ export function useSettingOverride(
   key: SettingKey,
 ): [boolean, () => Promise<void>] {
   const store = getSettings();
-  const subscribe = useCallback(
-    (notify: () => void) => store.subscribe(key, () => notify()),
+  const overridden = useSettingSnapshot(key, readSettingHas);
+  const restoreDefault = useCallback(
+    () => runSettingMutation(() => store.clear(key)),
     [store, key],
   );
-  const getSnapshot = useCallback(() => store.has(key), [store, key]);
-  const overridden = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  const restoreDefault = useCallback(async () => {
-    try {
-      await store.clear(key);
-    } catch (err) {
-      if (err instanceof SettingsRevisionConflictError) return;
-      emitToast(
-        "error",
-        i18n.t("settings.saveFailed", {
-          defaultValue: "Could not save setting",
-        }) as string,
-        err instanceof Error ? err.message : String(err),
-      );
-    }
-  }, [store, key]);
   return [overridden, restoreDefault];
 }
 
@@ -92,13 +102,7 @@ export function useSettingOverride(
 export function useServerSettingState(
   key: SettingKey,
 ): ServerSettingState | undefined {
-  const store = getSettings();
-  const subscribe = useCallback(
-    (notify: () => void) => store.subscribe(key, () => notify()),
-    [store, key],
-  );
-  const getSnapshot = useCallback(() => store.serverSetting(key), [store, key]);
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  return useSettingSnapshot(key, readServerSetting);
 }
 
 /** Access the store imperatively (e.g. for import/export, bulk ops). */

@@ -13,7 +13,7 @@ const MENU_VIEWPORT_GUTTER = 12;
 const MENU_MAX_WIDTH = `calc(100vw - ${MENU_VIEWPORT_GUTTER * 2}px)`;
 
 /** A square icon-only header button. */
-export const HEADER_ICON_BUTTON = "h-10 w-10 md:h-8 md:w-8";
+const HEADER_ICON_BUTTON = "h-10 w-10 md:h-8 md:w-8";
 /**
  * A header button with words beside its icon: square while the words are
  * hidden on phones, then as wide as its content.

@@ -110,9 +110,3 @@ export function modelsDevVariant(
     [...variants].sort((a, b) => b.providers.length - a.providers.length)[0]
   );
 }
-
-/** When and from where the bundled snapshot was taken. */
-export function modelsDevSnapshot(): Omit<ModelsDevFile, "models"> {
-  const { models: _models, ...meta } = data;
-  return meta;
-}

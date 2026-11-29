@@ -1,4 +1,4 @@
-import { evaluateDeclarativeRouteAdmission } from "../../../trust/plugin-admission.js";
+import { admitCommunityRoutePlugin } from "../../../trust/plugin-admission.js";
 import { pluginFaultHost } from "../plugin-faults.js";
 import { readLockedSession } from "./locked-mutation.js";
 import {
@@ -10,9 +10,8 @@ import {
   provideRequestJobCredentials,
   withSettledSessionLock,
 } from "../plugin-rpc/settled-request.js";
-import type { Hono } from "hono";
+import type { Context, Hono } from "hono";
 import { COMMUNITY_SERVER_CODE_ACTION } from "@covel/approval";
-import { getPluginTrustInfo } from "@covel/plugin-loader";
 import { errorBody, okBody } from "../../../api-error.js";
 import {
   buildSessionPluginView,
@@ -40,7 +39,50 @@ import {
   SESSION_DELETION_PENDING_KEY,
 } from "./session-guard.js";
 import type { SessionRouteEnv } from "./route-env.js";
-import { allowsAccess, requireAccess } from "../../../host-profile.js";
+import { allowsAccess } from "../../../host-profile.js";
+
+function planSessionPluginChange(
+  c: Context<SessionRouteEnv>,
+  session: NonNullable<Parameters<typeof authorizedSessionPluginIds>[2]>,
+  pluginRegistry: Parameters<typeof resolveSessionPluginPlan>[1],
+  selection: {
+    readonly requested: readonly string[];
+    readonly excluded: readonly string[];
+    readonly requiredContracts: readonly string[];
+    readonly requiredDataContracts: readonly string[];
+  },
+  allowCommunityCode = allowsAccess(c, "plugin.community"),
+) {
+  const { requested, excluded, requiredContracts, requiredDataContracts } =
+    selection;
+  return resolveSessionPluginPlan(
+    [
+      ...new Set([
+        ...requested,
+        ...session.activePlugins.filter((id) => !excluded.includes(id)),
+      ]),
+    ],
+    pluginRegistry,
+    {
+      excluded,
+      requiredContracts,
+      requiredDataContracts,
+      automaticPluginIds: [...session.activePlugins, ...requested].filter(
+        (id) => !excluded.includes(id),
+      ),
+      authorized: authorizedSessionPluginIds(
+        pluginRegistry,
+        c.get("rpcApprovalGate"),
+        session,
+        c.get("trustedSources"),
+        {
+          permissionService: c.get("permissionService"),
+          allowCommunityCode,
+        },
+      ),
+    },
+  );
+}
 
 type DimensionSession = {
   readonly activePlugins: readonly string[];
@@ -278,24 +320,13 @@ export function registerSessionPluginRoutes(
       );
     }
 
-    const trust = getPluginTrustInfo(pluginId, pluginEntry.source);
-    const declarativeAdmission =
-      trust.source === "community"
-        ? await evaluateDeclarativeRouteAdmission(
-            c,
-            c.get("trustedSources"),
-            c.get("permissionService"),
-            pluginId,
-          )
-        : { admitted: false as const };
-    if (!declarativeAdmission.admitted && declarativeAdmission.denied) {
-      return declarativeAdmission.denied;
-    }
-    const declarative = declarativeAdmission.admitted;
-    if (trust.source === "community" && !declarative) {
-      const operatorDenied = requireAccess(c, "plugin.community");
-      if (operatorDenied) return operatorDenied;
-    }
+    const admission = await admitCommunityRoutePlugin(
+      c,
+      pluginId,
+      pluginEntry.source,
+    );
+    if (!admission.ok) return admission.response;
+    const { trust, declarative } = admission;
     await c.get("trustedSources")?.ensureFresh(pluginId);
     const approvalScope = sessionApprovalScope(guard.session, pluginId);
     const verdict = declarative
@@ -341,20 +372,13 @@ export function registerSessionPluginRoutes(
       }
 
       await c.get("trustedSources")?.verifyAll();
-      if (trust.source === "community") {
-        const lockedDeclarative = await evaluateDeclarativeRouteAdmission(
-          c,
-          c.get("trustedSources"),
-          c.get("permissionService"),
-          pluginId,
-          { refresh: false },
-        );
-        if (!lockedDeclarative.admitted) {
-          if (lockedDeclarative.denied) return lockedDeclarative.denied;
-          const operatorDenied = requireAccess(c, "plugin.community");
-          if (operatorDenied) return operatorDenied;
-        }
-      }
+      const lockedAdmission = await admitCommunityRoutePlugin(
+        c,
+        pluginId,
+        pluginEntry.source,
+        { refresh: false },
+      );
+      if (!lockedAdmission.ok) return lockedAdmission.response;
       const allowCommunityCode = allowsAccess(c, "plugin.community");
       const selection = readSessionPluginSelection(session);
       const requested = [
@@ -363,32 +387,17 @@ export function registerSessionPluginRoutes(
       ];
       const excluded = selection.excluded.filter((id) => id !== pluginId);
       const { requiredContracts, requiredDataContracts } = selection;
-      const plan = resolveSessionPluginPlan(
-        [
-          ...new Set([
-            ...requested,
-            ...session.activePlugins.filter((id) => !excluded.includes(id)),
-          ]),
-        ],
+      const plan = planSessionPluginChange(
+        c,
+        session,
         pluginRegistry,
         {
+          requested,
           excluded,
           requiredContracts,
           requiredDataContracts,
-          automaticPluginIds: [...session.activePlugins, ...requested].filter(
-            (id) => !excluded.includes(id),
-          ),
-          authorized: authorizedSessionPluginIds(
-            pluginRegistry,
-            c.get("rpcApprovalGate"),
-            session,
-            c.get("trustedSources"),
-            {
-              permissionService: c.get("permissionService"),
-              allowCommunityCode,
-            },
-          ),
         },
+        allowCommunityCode,
       );
       const rejected = plan.rejected.find((item) => item.pluginId === pluginId);
       if (rejected)
@@ -540,33 +549,12 @@ export function registerSessionPluginRoutes(
       const requested = selection.requested.filter((id) => id !== pluginId);
       const excluded = [...new Set([...selection.excluded, pluginId])];
       const { requiredContracts, requiredDataContracts } = selection;
-      const plan = resolveSessionPluginPlan(
-        [
-          ...new Set([
-            ...requested,
-            ...session.activePlugins.filter((id) => !excluded.includes(id)),
-          ]),
-        ],
-        pluginRegistry,
-        {
-          excluded,
-          requiredContracts,
-          requiredDataContracts,
-          automaticPluginIds: [...session.activePlugins, ...requested].filter(
-            (id) => !excluded.includes(id),
-          ),
-          authorized: authorizedSessionPluginIds(
-            pluginRegistry,
-            c.get("rpcApprovalGate"),
-            session,
-            c.get("trustedSources"),
-            {
-              permissionService: c.get("permissionService"),
-              allowCommunityCode: allowsAccess(c, "plugin.community"),
-            },
-          ),
-        },
-      );
+      const plan = planSessionPluginChange(c, session, pluginRegistry, {
+        requested,
+        excluded,
+        requiredContracts,
+        requiredDataContracts,
+      });
       const active = plan.active;
       const droppedProvider = droppedDimensionProvider(
         session,

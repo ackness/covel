@@ -1,6 +1,5 @@
 import { z } from "zod";
 
-export const PLUGIN_API_VERSION = 2;
 export const SUPPORTED_PLUGIN_API_VERSIONS = [1, 2] as const;
 
 export function isSupportedPluginApiVersion(version: number): boolean {

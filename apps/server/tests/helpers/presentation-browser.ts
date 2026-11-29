@@ -1,14 +1,17 @@
+import {
+  createBrowserFixtureSession,
+  serveBrowserFixture,
+  setBrowserFixtureEnv,
+} from "./browser-fixture.js";
 import { submittedOutput } from "./output-submission.js";
 import { createHookPipeline } from "@covel/runtime";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { listRuntimeJobs } from "../../src/routes/api/plugin-rpc/jobs.js";
-import { serve } from "@hono/node-server";
 import { createMemoryStore, createMemoryMediaStore } from "@covel/store/memory";
 import { AiProviderError } from "@covel/ai-provider";
 import { bootstrapApi } from "../../src/routes/api/bootstrap.js";
-import { buildUiSpecsResponse } from "../../src/routes/misc-api/ui-specs.js";
 import { closeTestApi } from "./close-api.js";
 
 /** The browser fixture's API, also exercised without sockets by its boot regression. */
@@ -41,14 +44,7 @@ runtime:
 Tell a public scene story.
 `,
   );
-  const original = {
-    node: process.env.NODE_ENV,
-    user: process.env.COVEL_USER_PLUGINS_DIR,
-    token: process.env.COVEL_DESKTOP_REST_TOKEN,
-  };
-  process.env.NODE_ENV = "test";
-  process.env.COVEL_USER_PLUGINS_DIR = user;
-  delete process.env.COVEL_DESKTOP_REST_TOKEN;
+  const restoreEnv = setBrowserFixtureEnv(user);
   const store = createMemoryStore();
   const mediaStore = createMemoryMediaStore();
   let calls = 0;
@@ -236,50 +232,18 @@ contributes:
       },
     },
   });
-  // bootstrapApi supplies game routes; the application normally mounts these
-  // additional boot routes. The scripted adapter has no configured presets.
-  boot.app.get("/api/presets", (c) => c.json({ items: [] }));
-  boot.app.get("/api/llm-config", (c) =>
-    c.json({ configured: false, slots: {}, providers: [] }),
+  const sessionId = await createBrowserFixtureSession(
+    boot,
+    { id: "presentation-world", name: "Presentation world" },
+    [
+      "story-probe",
+      "scene-stage",
+      "soundtrack",
+      "presentation-probe",
+      ...(options.failOperation ? ["purchase-probe"] : []),
+    ],
+    options.autoAdvanceLimit ?? 0,
   );
-  boot.app.get("/api/ui-specs", async (c) =>
-    c.json(
-      await buildUiSpecsResponse({
-        registry: boot.registry,
-        store: boot.store,
-        sessionId: c.req.query("sessionId"),
-      }),
-    ),
-  );
-  const world = await boot.app.request("/api/worlds", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      id: "presentation-world",
-      name: "Presentation world",
-      locale: "en-US",
-    }),
-  });
-  if (!world.ok) throw new Error(await world.text());
-  const response = await boot.app.request("/api/sessions", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      worldId: "presentation-world",
-      plugins: [
-        "story-probe",
-        "scene-stage",
-        "soundtrack",
-        "presentation-probe",
-        ...(options.failOperation ? ["purchase-probe"] : []),
-      ],
-      autoAdvanceLimit: options.autoAdvanceLimit ?? 0,
-      locale: "en-US",
-    }),
-  });
-  if (!response.ok) throw new Error(await response.text());
-  const session = (await response.json()) as { id: string };
-  await store.updateSession(session.id, { phase: "playing" });
   const at = new Date().toISOString();
   const seed = async (
     pluginId: string,
@@ -289,7 +253,7 @@ contributes:
   ) =>
     store.setPluginData({
       id: crypto.randomUUID(),
-      sessionId: session.id,
+      sessionId,
       pluginId,
       namespace,
       key,
@@ -299,7 +263,7 @@ contributes:
     });
   await store.upsertCharacter({
     id: "mira",
-    sessionId: session.id,
+    sessionId,
     name: "Mira",
     type: "npc",
     fields: {},
@@ -314,8 +278,8 @@ contributes:
     ),
     "image/png",
   );
-  await mediaStore.recordOwnership(backdrop.id, session.id, "scene-stage");
-  await mediaStore.addRef(backdrop.id, session.id, "scene-stage");
+  await mediaStore.recordOwnership(backdrop.id, sessionId, "scene-stage");
+  await mediaStore.addRef(backdrop.id, sessionId, "scene-stage");
   const wave = Buffer.alloc(44 + 1600);
   wave.write("RIFF", 0);
   wave.writeUInt32LE(wave.length - 8, 4);
@@ -330,8 +294,8 @@ contributes:
   wave.write("data", 36);
   wave.writeUInt32LE(1600, 40);
   const music = await mediaStore.put(wave, "audio/wav");
-  await mediaStore.recordOwnership(music.id, session.id, "soundtrack");
-  await mediaStore.addRef(music.id, session.id, "soundtrack");
+  await mediaStore.recordOwnership(music.id, sessionId, "soundtrack");
+  await mediaStore.addRef(music.id, sessionId, "soundtrack");
   await seed("scene-stage", "scenes", "scene-registry", {
     schemaVersion: 1,
     registryId: "fixture",
@@ -355,13 +319,13 @@ contributes:
 
   return {
     app: boot.app,
-    sessionId: session.id,
+    sessionId,
     store,
     calls: () => calls,
     mediaCalls,
     backdrop,
     music,
-    jobs: () => listRuntimeJobs(store, { sessionId: session.id }),
+    jobs: () => listRuntimeJobs(store, { sessionId }),
     release() {
       gate.resolve();
     },
@@ -370,14 +334,7 @@ contributes:
       await closeTestApi(boot);
       await store.close();
       await rm(root, { recursive: true, force: true });
-      for (const [key, value] of Object.entries({
-        NODE_ENV: original.node,
-        COVEL_USER_PLUGINS_DIR: original.user,
-        COVEL_DESKTOP_REST_TOKEN: original.token,
-      })) {
-        if (value === undefined) delete process.env[key];
-        else process.env[key] = value;
-      }
+      restoreEnv();
     },
   };
 }
@@ -387,33 +344,7 @@ export async function startPresentationBrowserHost(
   outcome: "updated" | "exhausted" | "failed" = "updated",
   options: Parameters<typeof createPresentationBrowserFixture>[1] = {},
 ) {
-  const fixture = await createPresentationBrowserFixture(outcome, options);
-  const server = serve({
-    fetch: fixture.app.fetch,
-    port: 0,
-    hostname: "127.0.0.1",
-  });
-  try {
-    if (!server.listening)
-      await new Promise<void>((resolve, reject) => {
-        server.once("listening", resolve);
-        server.once("error", reject);
-      });
-    const address = server.address();
-    if (!address || typeof address === "string")
-      throw new Error("Missing test host address");
-    return {
-      ...fixture,
-      baseUrl: `http://127.0.0.1:${address.port}`,
-      async close() {
-        await fixture.close();
-        await new Promise<void>((resolve, reject) =>
-          server.close((error) => (error ? reject(error) : resolve())),
-        );
-      },
-    };
-  } catch (error) {
-    await fixture.close();
-    throw error;
-  }
+  return serveBrowserFixture(
+    await createPresentationBrowserFixture(outcome, options),
+  );
 }

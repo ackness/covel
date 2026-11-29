@@ -1,15 +1,10 @@
 import type { ProviderFailureKind } from "@covel/shared";
 import type {
-  ProviderSourceCredentialStatus,
   ProviderSourceMode,
   ProviderSourceRequestShape,
 } from "@covel/shared/platform";
 
-export type {
-  ProviderSourceCredentialStatus,
-  ProviderSourceMode,
-  ProviderSourceRequestShape,
-};
+export type { ProviderSourceMode, ProviderSourceRequestShape };
 
 export interface ProviderSourceErrorClassification {
   readonly kind: ProviderFailureKind;

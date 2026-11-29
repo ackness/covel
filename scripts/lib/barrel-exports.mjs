@@ -97,7 +97,7 @@ export function currentBarrel(root) {
   return [...exportedNames(path.join(root, sharedBarrel.entry))].sort();
 }
 
-export function readBaseline(root) {
+function readBaseline(root) {
   const file = path.join(root, sharedBarrel.baseline);
   return existsSync(file)
     ? readFileSync(file, "utf8").split("\n").filter(Boolean)

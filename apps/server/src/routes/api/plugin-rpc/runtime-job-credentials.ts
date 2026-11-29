@@ -31,9 +31,9 @@ interface CredentialEntry {
 }
 
 /** Upper bound on in-memory credential retention for queued jobs. */
-export const MAX_CREDENTIAL_TTL_MS = 30 * 60_000;
+const MAX_CREDENTIAL_TTL_MS = 30 * 60_000;
 /** Default ceiling on concurrently retained in-memory credential handoffs. */
-export const DEFAULT_MAX_CREDENTIAL_ENTRIES = 1_024;
+const DEFAULT_MAX_CREDENTIAL_ENTRIES = 1_024;
 
 /** A bounded in-process handoff; no session-wide credentials or storage writes. */
 export function createRuntimeJobCredentials(

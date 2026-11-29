@@ -262,9 +262,7 @@ export function reasoningControlsFor(
  * Whether a request body turns thinking on or off. `undefined`: it says
  * nothing, so the model's default applies.
  */
-export function requestedThinking(
-  body: Record<string, unknown>,
-): boolean | undefined {
+function requestedThinking(body: Record<string, unknown>): boolean | undefined {
   const thinking = asRecord(body.thinking).type;
   if (thinking === "enabled" || thinking === "adaptive") return true;
   if (thinking === "disabled") return false;

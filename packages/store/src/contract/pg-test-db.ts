@@ -1,5 +1,5 @@
 /**
- * Per-file isolated Postgres database for contract tests.
+ * Per-file isolated PostgreSQL database for contract and integration tests.
  *
  * Multiple PG-backed test files (pg-store, media-store, …) run concurrently in separate
  * vitest workers, and each does a `freshSchema` DROP+CREATE. Sharing one database makes
@@ -48,10 +48,14 @@ async function dropDatabaseWithRetry(
   ) => Sql,
   baseUrl: string,
   dbName: string,
+  connectTimeout: number,
 ): Promise<void> {
   let lastError: unknown;
   for (let attempt = 0; attempt < CLEANUP_ATTEMPTS; attempt += 1) {
-    const cleanupAdmin = postgres(baseUrl, { max: 1, connect_timeout: 5 });
+    const cleanupAdmin = postgres(baseUrl, {
+      max: 1,
+      connect_timeout: connectTimeout,
+    });
     try {
       await cleanupAdmin.unsafe(
         `DROP DATABASE IF EXISTS "${dbName}" WITH (FORCE)`,
@@ -72,9 +76,14 @@ async function dropDatabaseWithRetry(
 export async function createIsolatedPgDatabase(
   baseUrl: string,
   dbNamePrefix: string,
+  options: {
+    connectTimeout?: number;
+    creationError?: (dbName: string) => string;
+  } = {},
 ): Promise<IsolatedPgDatabase> {
+  const connectTimeout = options.connectTimeout ?? 5;
   const { default: postgres } = await import("postgres");
-  const admin = postgres(baseUrl, { max: 1, connect_timeout: 5 });
+  const admin = postgres(baseUrl, { max: 1, connect_timeout: connectTimeout });
   const dbName = uniqueDatabaseName(dbNamePrefix);
   try {
     // The identifier is generated entirely from a test-controlled prefix plus a
@@ -83,7 +92,8 @@ export async function createIsolatedPgDatabase(
     await admin.unsafe(`CREATE DATABASE "${dbName}"`);
   } catch (err) {
     throw new Error(
-      `[pg-test-db] could not create isolated database "${dbName}"; refusing to run destructive schema tests against the shared database`,
+      options.creationError?.(dbName) ??
+        `[pg-test-db] could not create isolated database "${dbName}"; refusing to run destructive schema tests against the shared database`,
       { cause: err },
     );
   } finally {
@@ -93,6 +103,7 @@ export async function createIsolatedPgDatabase(
   url.pathname = `/${dbName}`;
   return {
     url: url.toString(),
-    cleanup: () => dropDatabaseWithRetry(postgres, baseUrl, dbName),
+    cleanup: () =>
+      dropDatabaseWithRetry(postgres, baseUrl, dbName, connectTimeout),
   };
 }

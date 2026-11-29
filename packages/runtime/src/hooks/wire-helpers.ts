@@ -541,7 +541,7 @@ export interface PreStepPayload {
 }
 
 /** What a PreStep handler may return in `replace`. */
-export interface PreStepReplace {
+interface PreStepReplace {
   /** Offer only these tools this step; a subset of `toolNames`. */
   readonly tools?: readonly string[];
   readonly toolChoice?: StepToolChoice;

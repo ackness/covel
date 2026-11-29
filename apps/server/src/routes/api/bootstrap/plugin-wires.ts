@@ -11,20 +11,14 @@ import {
   type WireOwner,
   type WireModuleShape,
 } from "@covel/ai-provider";
+import { pluginMediaWireGroups, validatedPluginWires } from "@covel/runtime";
 import { withWireEndpoint } from "./entry-http.js";
-import { PluginRegistrationError } from "./plugin-registration-error.js";
+import {
+  invalidRegistration,
+  PluginRegistrationError,
+} from "./plugin-registration-error.js";
 
 export type { WireModuleShape } from "@covel/ai-provider";
-
-function hasWireShape(value: unknown, method: string): value is { id: string } {
-  return (
-    Boolean(value) &&
-    typeof value === "object" &&
-    typeof (value as Record<string, unknown>).id === "string" &&
-    (value as Record<string, unknown>).id !== "" &&
-    typeof (value as Record<string, unknown>)[method] === "function"
-  );
-}
 
 /**
  * A wire's arguments without the local model relay. The first argument is the
@@ -63,20 +57,13 @@ export function registerNamespaced(
   // The first argument of every wire method is the slot's resolved config.
   const call = <T>(args: readonly unknown[], fn: () => T | Promise<T>) =>
     invoke(() => withWireEndpoint(pluginId, args[0], fn));
-  const groups: ReadonlyArray<{
-    readonly wires: readonly { id: string }[] | undefined;
-    readonly method: string;
-    readonly register: (wire: never, owner: WireOwner) => () => void;
-  }> = [
-    { wires: mod.image, method: "generate", register: registerImageWire },
-    { wires: mod.speech, method: "synthesize", register: registerSpeechWire },
-    {
-      wires: mod.transcription,
-      method: "transcribe",
-      register: registerTranscriptionWire,
-    },
-    { wires: mod.music, method: "compose", register: registerMusicWire },
-  ];
+  const groups = pluginMediaWireGroups(mod);
+  const mediaRegistrars = {
+    image: registerImageWire,
+    speech: registerSpeechWire,
+    transcription: registerTranscriptionWire,
+    music: registerMusicWire,
+  };
 
   const register = (id: string, registration: () => () => void): void => {
     try {
@@ -92,23 +79,11 @@ export function registerNamespaced(
     }
   };
 
-  if (mod.text !== undefined && !Array.isArray(mod.text)) {
-    throw new PluginRegistrationError(
-      "registerWires",
-      "text wires must be an array",
-    );
-  }
-  for (const wire of mod.text ?? []) {
-    const candidate: unknown = wire;
-    if (
-      !hasWireShape(candidate, "generateText") ||
-      typeof Reflect.get(candidate, "streamText") !== "function"
-    ) {
-      throw new PluginRegistrationError(
-        "registerWires",
-        "expected { id: string, generateText: function, streamText: function }",
-      );
-    }
+  for (const wire of validatedPluginWires(
+    mod.text,
+    "text",
+    invalidRegistration,
+  )) {
     const id = `${pluginId}/${wire.id}`;
     register(id, () =>
       registerTextWire(namespacedTextWire(id, wire, pluginId, call), owner),
@@ -116,19 +91,11 @@ export function registerNamespaced(
   }
 
   for (const group of groups) {
-    if (group.wires !== undefined && !Array.isArray(group.wires)) {
-      throw new PluginRegistrationError(
-        "registerWires",
-        `${group.method} wires must be an array`,
-      );
-    }
-    for (const wire of group.wires ?? []) {
-      if (!hasWireShape(wire, group.method)) {
-        throw new PluginRegistrationError(
-          "registerWires",
-          `expected { id: string, ${group.method}: function }`,
-        );
-      }
+    for (const wire of validatedPluginWires(
+      group.wires,
+      group.method,
+      invalidRegistration,
+    )) {
       const method = Reflect.get(wire, group.method) as (
         ...args: unknown[]
       ) => unknown;
@@ -140,7 +107,9 @@ export function registerNamespaced(
           return call(args, () => Reflect.apply(method, wire, args) as unknown);
         },
       };
-      register(namespaced.id, () => group.register(namespaced as never, owner));
+      register(namespaced.id, () =>
+        mediaRegistrars[group.kind](namespaced as never, owner),
+      );
     }
   }
 }

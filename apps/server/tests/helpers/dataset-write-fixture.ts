@@ -14,7 +14,7 @@ import {
   syncWorldDataForSession,
 } from "../../src/world-data/session-import.js";
 
-export const DATASET_NOW = "2026-10-31T00:00:00.000Z";
+const DATASET_NOW = "2026-10-31T00:00:00.000Z";
 export const RECORD_SCHEMA = {
   type: "object",
   required: ["id", "text"],

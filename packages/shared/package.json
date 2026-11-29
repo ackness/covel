@@ -59,6 +59,10 @@
     "./branch": {
       "types": "./src/branch/index.ts",
       "import": "./src/branch/index.ts"
+    },
+    "./actions": {
+      "types": "./src/actions/index.ts",
+      "import": "./src/actions/index.ts"
     }
   },
   "scripts": {

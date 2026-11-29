@@ -21,7 +21,7 @@ import { randomUUID } from "node:crypto";
 import type { ProviderRelay, ProviderRelayRequest } from "@covel/ai-provider";
 
 /** A channel ID: long, random, URL-safe. */
-export const MODEL_RELAY_CHANNEL_PATTERN = /^[A-Za-z0-9_-]{32,128}$/;
+const MODEL_RELAY_CHANNEL_PATTERN = /^[A-Za-z0-9_-]{32,128}$/;
 
 export function parseModelRelayChannel(
   value: string | undefined,

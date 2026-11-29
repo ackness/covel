@@ -51,6 +51,7 @@ import {
   tightenCapabilityCeiling,
   type CapabilityCeiling,
   type CapabilityKey,
+  type HostForm,
 } from "@covel/shared/permissions";
 import type { ProviderHostPolicy } from "@covel/ai-provider";
 import type { StoreBackend } from "@covel/store";
@@ -58,7 +59,7 @@ import { errorBody } from "./api-error.js";
 
 type RuntimeEnv = ReturnType<typeof readRuntimeEnv>;
 
-export type HostForm = "personal" | "browser-private" | "hosted";
+export type { HostForm };
 
 /**
  * What a request can ask of the host. Every API route names the actions it

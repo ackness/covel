@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 /** The Node version `mise.toml` pins, or undefined without a pin. */
-export function pinnedNodeVersion(repoRoot) {
+function pinnedNodeVersion(repoRoot) {
   const miseToml = path.join(repoRoot, "mise.toml");
   if (!existsSync(miseToml)) return undefined;
   return /^\s*node\s*=\s*"([^"]+)"/m.exec(readFileSync(miseToml, "utf8"))?.[1];

@@ -36,7 +36,7 @@ const PLUGIN_UI_ACTION_FAILED = "Plugin UI action failed";
 const MAX_IN_FLIGHT = 8;
 
 /** Maximum UTF-8 JSON bytes allowed for a non-session webview action result. */
-export const PANEL_BRIDGE_MAX_RESULT_BYTES = 32 * 1024;
+const PANEL_BRIDGE_MAX_RESULT_BYTES = 32 * 1024;
 const PANEL_BRIDGE_MAX_STRING_BYTES = 4 * 1024;
 const PANEL_BRIDGE_MAX_DEPTH = 8;
 const PANEL_BRIDGE_MAX_NODES = 2048;
@@ -87,7 +87,7 @@ const panelBridgeStatusSchema = z.enum([
  * Rejects raw PluginRpcResponse internals, arbitrary error strings, stack
  * traces and unrecognized fields.
  */
-export const panelBridgeOutcomeSchema = z.strictObject({
+const panelBridgeOutcomeSchema = z.strictObject({
   ok: z.boolean().optional(),
   status: panelBridgeStatusSchema,
   code: sessionBridgeOutcomeSchema.shape.code,
@@ -186,7 +186,7 @@ export function sanitizePanelBridgeData(value: unknown): unknown {
  * Validate and bound a non-session webview handler outcome before it crosses
  * the MessagePort.
  */
-export function serializePanelBridgeOutcome(value: unknown): unknown {
+function serializePanelBridgeOutcome(value: unknown): unknown {
   if (value === undefined || value === null || typeof value === "boolean") {
     return value;
   }

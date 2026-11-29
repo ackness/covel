@@ -37,7 +37,7 @@ export function sourceLabelFor(ctx, source) {
  * @param {import('@covel/plugin-handlers-utils').PluginMessageContext | undefined} ctx
  * @param {"day"|"night"} variant
  */
-export function variantLabelFor(ctx, variant) {
+function variantLabelFor(ctx, variant) {
   return variant === "night" ? labelText(ctx, "Night") : labelText(ctx, "Day");
 }
 
@@ -50,7 +50,7 @@ export function variantLabelFor(ctx, variant) {
  * @param {unknown} night
  * @returns {unknown}
  */
-export function resolveMedia(variant, day, night) {
+function resolveMedia(variant, day, night) {
   if (variant === "night") return night ?? day ?? null;
   return day ?? null;
 }

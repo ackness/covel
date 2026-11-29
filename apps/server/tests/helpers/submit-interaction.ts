@@ -1,11 +1,11 @@
 /** One event of an action stream. */
-export interface ActionStreamEvent {
+interface ActionStreamEvent {
   readonly type: string;
   readonly turnId: string;
   readonly payload: Record<string, unknown>;
 }
 
-export function readActionStream(text: string): ActionStreamEvent[] {
+function readActionStream(text: string): ActionStreamEvent[] {
   return text
     .split("\n")
     .filter((line) => line.startsWith("data:"))

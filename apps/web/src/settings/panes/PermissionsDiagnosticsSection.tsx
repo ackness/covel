@@ -16,7 +16,7 @@ import type { PermissionPluginSummary } from "@/services/api/permissions.js";
 import { isGrantWarningStatus, toI18nSlug } from "./PermissionsPluginList.js";
 
 export type DiagnosticSeverity = "error" | "warning" | "info";
-export type DiagnosticGroupMode = "plugin" | "category" | "flat";
+type DiagnosticGroupMode = "plugin" | "category" | "flat";
 
 export interface DiagnosticNoticeItem {
   readonly id: string;

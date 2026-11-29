@@ -68,7 +68,7 @@ function setState(updater: (prev: PlatformUiState) => PlatformUiState): void {
   emit();
 }
 
-export function windowKey(pluginId: string, windowId: string): string {
+function windowKey(pluginId: string, windowId: string): string {
   return `${pluginId}:${windowId}`;
 }
 
