@@ -553,14 +553,17 @@ export function createBrowserWorkspaceRoutes(
     const parsed = await readJsonBody<{
       actionId?: unknown;
       baseRevision?: unknown;
+      forkSnapshotId?: unknown;
     }>(c);
     if (parsed instanceof Response) return parsed;
-    const { actionId, baseRevision } = parsed.body;
+    const { actionId, baseRevision, forkSnapshotId } = parsed.body;
     if (
       typeof actionId !== "string" ||
       actionId.length === 0 ||
       !Number.isSafeInteger(baseRevision) ||
-      (baseRevision as number) < 0
+      (baseRevision as number) < 0 ||
+      (forkSnapshotId !== undefined &&
+        (typeof forkSnapshotId !== "string" || !forkSnapshotId))
     ) {
       return c.json(
         errorBody("Expected non-empty actionId and non-negative baseRevision"),
@@ -579,13 +582,25 @@ export function createBrowserWorkspaceRoutes(
       mutate: async (live) => {
         const incarnation = sessionIncarnationIdentity(live);
         const existingHead = cache.get(sessionId, incarnation);
-        // A new browser save starts from the server's own initialization: its
-        // first export becomes revision 1. Anything else needs an upload first.
-        const firstExport =
+        // A new browser save starts from server initialization or a fresh fork.
+        const initialExport =
           !existingHead &&
           baseRevision === 0 &&
-          actionId === initialBrowserCheckpointActionId(sessionId) &&
-          live.completedPlayerTurns === 0;
+          actionId === initialBrowserCheckpointActionId(sessionId);
+        const fork =
+          initialExport && typeof forkSnapshotId === "string"
+            ? await c.get("store").getSnapshot(forkSnapshotId)
+            : null;
+        const firstExport =
+          initialExport &&
+          (forkSnapshotId === undefined
+            ? live.completedPlayerTurns === 0
+            : fork?.kind === "fork" &&
+              fork.parentId !== undefined &&
+              fork.sessionId === sessionId &&
+              fork.createdAt === live.createdAt &&
+              fork.payload.session.completedPlayerTurns ===
+                live.completedPlayerTurns);
         if (!existingHead && !firstExport) {
           return c.json(
             errorBody(

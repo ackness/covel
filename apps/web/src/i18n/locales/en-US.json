@@ -584,6 +584,37 @@
     "menu": "Menu",
     "menuThisGame": "This game",
     "menuGameSettings": "This game's settings…",
+    "menuSnapshots": "Snapshots and forks…",
+    "snapshots": {
+      "title": "Snapshots and forks",
+      "description": "Save your current progress or start a separate game from an earlier snapshot.",
+      "save": "Save snapshot",
+      "saved": "Snapshot saved",
+      "fork": "Fork and open",
+      "forkAria": "Fork and open {{kind}} from {{timestamp}}",
+      "forked": "New save created",
+      "missingMedia": "Media files unavailable in the new save ({{total}}).",
+      "empty": "No snapshots yet.",
+      "older": "Show older snapshots",
+      "loading": "Loading snapshots…",
+      "retry": "Try again",
+      "executing": "Wait for this turn to finish.",
+      "operatorRequired": "This server requires an operator token to create a new save.",
+      "kind": {
+        "auto": "Automatic snapshot",
+        "manual": "Manual snapshot",
+        "fork": "Fork snapshot"
+      },
+      "pending": {
+        "save": "Saving snapshot…",
+        "fork": "Creating new save…"
+      },
+      "error": {
+        "load": "Could not load snapshots.",
+        "save": "Could not save a snapshot.",
+        "fork": "Could not create a new save from this snapshot."
+      }
+    },
     "menuRestart": "Start over",
     "menuExport": "Export save",
     "menuPreferences": "Preferences",

@@ -2,6 +2,14 @@
 
 This page explains where the desktop app keeps its data, how to back it up, and what to check before an upgrade.
 
+## Snapshots and forks
+
+In a game, open **Menu → Snapshots and forks…**. Select **Save snapshot** to capture your current progress. The list also shows any automatic snapshots still available.
+
+Select **Fork and open** next to a snapshot. Covel opens a separate save that you can continue from that point. To return to your original game, open **Menu → This game's settings…** and choose the original from **Other saves**.
+
+The menu is available on desktop and web. In browser-private mode, the new save stays in the current browser. A hosted server may require an operator token to fork.
+
 ## Where files are
 
 The first time the desktop app starts, it creates `~/.covel/`. The small configuration files are in this folder, and the data that takes up space is by default in the `data/` folder under it.

@@ -713,10 +713,12 @@ curl -X DELETE http://localhost:3001/api/sessions/<sessionId>
 
 新建本地存档时，客户端先 `POST /api/sessions` 在服务端创建会话（解析插件、导入世界数据、运行生命周期钩子），再请求 `browser-commit`，body 为 `{ actionId: "local:create:<sessionId>", baseRevision: 0 }`。服务端还没有这个会话的 head、且会话还没有完成任何玩家回合时，把当前状态导出为 revision `1`，客户端把它存成存档的第 1 版。浏览器不自己生成初始存档；之后任何一版上传都按整体替换处理，没有特殊的初始化分支。用同一个 actionId 重试会拿到同一个 commit。第一份导出失败时，客户端尽力删除刚创建的服务端会话。
 
+从快照分叉时，客户端向新会话请求同样的首次导出，并带上 `/fork` 返回的 `forkSnapshotId`。服务端核对快照属于新会话、由这次分叉创建，并且玩家回合计数与新会话相同。这样即使源快照已包含玩家回合，新存档也能从 revision `1` 开始。
+
 | 方法 | 路径                                   | 描述                                                                                   |
 | ---- | -------------------------------------- | -------------------------------------------------------------------------------------- |
 | PUT  | `/api/sessions/:id/browser-checkpoint` | body `{ checkpoint }`；事务性地替换临时 MemoryStore 工作区                             |
-| POST | `/api/sessions/:id/browser-commit`     | body `{ actionId, baseRevision }`；导出下一版完整 checkpoint；新存档的第一份导出见上文 |
+| POST | `/api/sessions/:id/browser-commit`     | body `{ actionId, baseRevision, forkSnapshotId? }`，导出下一版完整 checkpoint |
 
 - `browser-checkpoint` 拒绝过期的 revision，也拒绝 revision 相同但 head 不同的分叉。
 - 整体替换时，会话元数据以浏览器存档为准（包括玩家的插件选择 `pluginSelection`）；服务端只保留自己的凭据和能力代次，例如 owner token 哈希与会话 incarnation。
@@ -735,7 +737,7 @@ curl -X DELETE http://localhost:3001/api/sessions/<sessionId>
 | 409    | `browser_private_profile_required` | 服务端的存储不是 MemoryStore                                                                                                                |
 | 409    | `unsupported_browser_mutation`     | 有 durable detached job 时，上传删除或改写了执行域，或改变了会话身份                                                                        |
 | 409    | `world_deleting`                   | 原世界或目标世界正在删除                                                                                                                    |
-| 409    | `browser_checkpoint_required`      | `browser-commit` 之前没有上传过 checkpoint，而且不是新存档的第一份导出（需要无 head、`baseRevision: 0`、初始 actionId、没有完成的玩家回合） |
+| 409    | `browser_checkpoint_required`      | 还没有上传过 checkpoint，且本次请求不符合新存档或分叉存档的首次导出条件 |
 | 409    | —                                  | revision 冲突、会话实例变了或会话正在删除                                                                                                   |
 | 413    | —                                  | `browser-checkpoint` 的请求体超过 64 MiB                                                                                                    |
 
@@ -1459,7 +1461,7 @@ GitHub 插件安装和更新预览始终返回 `capabilities` 与 `trustedSource
 ### Snapshot / Fork
 
 > [!NOTE]
-> 服务端已经支持手动快照、快照列表和 fork。内置 Web 界面还没有对应的操作界面，它用 `GET /api/sessions/:id/view` 做恢复和重连。
+> 内置 Web 界面的 **菜单 → 快照与分叉…** 支持保存快照、查看快照列表和从快照另开存档。恢复和重连使用 `GET /api/sessions/:id/view`。
 
 | 方法 | 路径                                      | 描述                                                     |
 | ---- | ----------------------------------------- | -------------------------------------------------------- |
@@ -4799,7 +4801,7 @@ agent 恢复沿用已用步数、纠正计数及其准入上限，不把答案�
 - `kind` 有三种：`auto`（自动）、`manual`（手动）、`fork`（分叉时写入子会话）。
 
 > [!NOTE]
-> 这些服务端能力都已实现并有测试覆盖。内置 Web UI 用 `GET /api/sessions/:id/view` 做恢复和重连，目前没有手动快照列表或分叉的界面。
+> 玩家可通过 [菜单 → 快照与分叉…](../start/data-and-upgrade.md#快照与分叉) 操作。内置 Web 界面使用 `GET /api/sessions/:id/view` 恢复和重连。
 
 #### `POST /api/sessions/:id/snapshots`
 

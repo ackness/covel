@@ -66,6 +66,7 @@ import type { SessionRecord } from "@/services/api.js";
 import { useSettingsDialog } from "@/hooks/use-settings-dialog.js";
 import { useDocumentSessionState } from "@/hooks/use-document-session-state.js";
 import { SessionSettingsDrawer } from "./session-settings-drawer.js";
+import { SessionSnapshotsDialog } from "./session-snapshots-dialog.js";
 import { useRightPanelState } from "./right-panel-state.js";
 import { RightPanel } from "./right-panel.js";
 import {
@@ -360,6 +361,7 @@ export function GameView({
   });
   const [suspensionsOpen, setSuspensionsOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [snapshotSessionId, setSnapshotSessionId] = useState<string>();
   const [mobileRightOpen, setMobileRightOpen] = useState(false);
   const sessionPlatformSpecs = useSessionPlatformSpecs(
     session.id,
@@ -671,6 +673,18 @@ export function GameView({
         }}
       />
 
+      {snapshotSessionId === session.id && (
+        <SessionSnapshotsDialog
+          key={session.id}
+          sessionId={session.id}
+          executing={executing}
+          onClose={() => setSnapshotSessionId(undefined)}
+          onOpenFork={(id) => {
+            void navigate({ to: "/session", search: { sid: id } });
+          }}
+        />
+      )}
+
       <Dialog open={mobileRightOpen} onOpenChange={setMobileRightOpen}>
         <DialogContent className="bottom-3 left-3 right-3 top-auto h-[min(88dvh,48rem)] w-auto max-w-none translate-x-0 translate-y-0 gap-0 overflow-hidden p-0">
           <DialogTitle className="sr-only">
@@ -760,6 +774,7 @@ export function GameView({
                       />
                     }
                     onOpenGameSettings={() => setDrawerOpen(true)}
+                    onOpenSnapshots={() => setSnapshotSessionId(session.id)}
                     onOpenSettings={() => settings.setOpen(true)}
                     onRestart={() => void handleRestart()}
                     onExport={() => void exportChat(t, session.id, messages)}

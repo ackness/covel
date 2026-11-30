@@ -28,6 +28,13 @@ import {
 } from "./request.js";
 import { requestPluginToggle } from "./plugin-toggle.js";
 import { ignoreError } from "../../lib/ignore-error.js";
+export {
+  createSessionSnapshot,
+  forkSessionFromSnapshot,
+  listSessionSnapshots,
+  type SessionForkResult,
+  type SessionSnapshotItem,
+} from "./session-snapshots.js";
 import { verifyCreatedSessionCredential } from "./session-credential-cleanup.js";
 import {
   clearSessionToken,
@@ -448,12 +455,14 @@ export async function fetchBrowserCommit(
   sessionId: string,
   actionId: string,
   baseRevision: number,
+  forkSnapshotId?: string,
 ): Promise<SessionCommit> {
   return request(
     `/api/sessions/${encodeURIComponent(sessionId)}/browser-commit`,
     {
       method: "POST",
-      body: JSON.stringify({ actionId, baseRevision }),
+      body: JSON.stringify({ actionId, baseRevision, forkSnapshotId }),
+      silentErrors: forkSnapshotId !== undefined,
     },
   );
 }
