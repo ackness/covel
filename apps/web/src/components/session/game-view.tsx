@@ -14,6 +14,7 @@ import {
   usePluginViewConsent,
 } from "./plugin-view-consent.js";
 import { Button } from "@/components/ui/button.js";
+import { useNoticeAnchor } from "@/components/ui/notice-host.js";
 import { emitToast } from "@/lib/toast-channel.js";
 import {
   clearActiveSessionPaletteCommands,
@@ -380,6 +381,8 @@ export function GameView({
 
   const isMobile = useMediaQuery("(max-width: 767.98px)");
   const isTablet = useMediaQuery("(max-width: 1023.98px)");
+  const rightPanelElement = useRef<HTMLDivElement>(null);
+  useNoticeAnchor(rightPanelElement, "right", !isMobile);
 
   const {
     rightPanelRef,
@@ -1030,6 +1033,7 @@ export function GameView({
             />
             <ResizablePanel
               id="right-panel"
+              elementRef={rightPanelElement}
               panelRef={rightPanelRef}
               defaultSize={isTablet || immersive ? "0%" : "26%"}
               minSize="320px"
