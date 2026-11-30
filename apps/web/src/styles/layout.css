@@ -85,16 +85,13 @@
       --session-column-max-width: var(--session-reading-width, 38rem);
       --composer-max-width: var(--session-reading-width, 38rem);
       --story-max-width: var(--session-reading-width, 38rem);
+      --ui-gutter: max(1.5rem, var(--session-resize-hit-width, 1.125rem));
       align-self: flex-end;
       width: min(var(--session-reading-width, 38rem), calc(100% - 3rem));
       margin: 0.25rem 1.5rem 1.5rem 0;
       border: 1px solid var(--rule-color);
       border-radius: var(--radius-card);
       overflow: hidden;
-    }
-
-    html[data-backdrop="scene"] .ui-story-surface {
-      --ui-gutter: max(1.5rem, var(--session-resize-hit-width, 1.125rem));
     }
   }
 

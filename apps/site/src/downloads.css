@@ -12,7 +12,7 @@
   align-items: center;
   gap: 0.5rem;
   margin-top: 1.75rem;
-  font-size: 0.8rem;
+  font-size: 0.875rem;
   color: var(--accent);
   text-underline-offset: 4px;
 }
@@ -25,6 +25,10 @@
   align-items: flex-start;
   margin-top: 0.75rem;
   line-height: 1.5;
+}
+.download-trial-link svg {
+  flex-shrink: 0;
+  margin-top: 0.2rem;
 }
 .download-catalog {
   border: 1px solid var(--line);
@@ -60,7 +64,7 @@
 }
 .download-platform-heading p {
   margin-top: 0.15rem;
-  font-size: 0.7rem;
+  font-size: 0.75rem;
   color: var(--muted);
 }
 .download-system {
@@ -68,7 +72,7 @@
   align-items: center;
   gap: 0.4rem;
   margin-left: auto;
-  font-size: 0.65rem;
+  font-size: 0.75rem;
   color: var(--muted);
 }
 .download-system > span {
@@ -95,38 +99,40 @@
   min-height: 1.75rem;
 }
 .download-file-heading h4 {
-  font-size: 0.85rem;
+  font-size: 0.9375rem;
   font-weight: 550;
 }
 .download-recommended {
-  font-size: 0.6rem;
+  font-size: 0.75rem;
+  font-weight: 500;
   color: var(--accent);
 }
 .download-file-description > p {
   margin-top: 0.35rem;
   max-width: 28rem;
   color: var(--muted);
-  font-size: 0.72rem;
-  line-height: 1.75;
+  font-size: 0.8125rem;
+  line-height: 1.65;
 }
 .download-file-actions {
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: 0.35rem;
-  min-height: 2.5rem;
+  min-height: 2.75rem;
 }
 .download-file-link {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 0.4rem;
-  min-height: 2.5rem;
-  padding: 0.5rem 0.75rem;
+  min-height: 2.75rem;
+  padding: 0.5rem 0.875rem;
   border-radius: 0.6rem;
   border: 1px solid var(--line);
   color: var(--ink);
-  font-size: 0.7rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
   transition:
     background 160ms,
     border-color 160ms;
@@ -146,8 +152,8 @@
 .download-copy {
   display: grid;
   place-items: center;
-  width: 2.5rem;
-  height: 2.5rem;
+  width: 2.75rem;
+  height: 2.75rem;
   border-radius: 0.6rem;
   color: var(--muted);
   cursor: pointer;
@@ -163,15 +169,15 @@
   color: var(--muted);
   border: 1px dashed var(--line);
   border-radius: 0.45rem;
-  padding: 0.4rem 0.6rem;
-  max-width: 9rem;
-  font-size: 0.65rem;
+  padding: 0.4rem 0.65rem;
+  max-width: 11rem;
+  font-size: 0.75rem;
   line-height: 1.5;
 }
 .download-help {
   border-top: 1px solid var(--line);
   padding-top: 0.9rem;
-  font-size: 0.7rem;
+  font-size: 0.8125rem;
   color: var(--muted);
   line-height: 1.7;
 }
@@ -197,7 +203,7 @@
 }
 .download-unavailable {
   margin: 0.25rem 0 1rem;
-  font-size: 0.75rem;
+  font-size: 0.8125rem;
   color: var(--muted);
   line-height: 1.7;
 }
@@ -205,7 +211,7 @@
   min-height: 1.25rem;
   margin-top: 0.75rem;
   color: var(--muted);
-  font-size: 0.7rem;
+  font-size: 0.75rem;
   text-align: right;
 }
 @media (min-width: 1024px) {
@@ -238,8 +244,5 @@
   }
   .download-pending {
     max-width: none;
-  }
-  .download-system {
-    font-size: 0.6rem;
   }
 }

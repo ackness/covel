@@ -21,6 +21,8 @@ import { seedAppSettings } from "./helpers/player.js";
 
 const PROVIDER = "fake";
 const PRESET = "fake-world-author";
+const HARBOR_SETTING =
+  "灯潮港建在三道防波堤之间，守灯会掌管潮灯，走私行会控制暗码头。";
 
 const WORLD_YAML = `id: lantern-tide
 name: 灯潮港
@@ -35,7 +37,7 @@ const WORLD_DIMENSIONS_YAML = `dimensions:
   setting:
     name: 港城概况
     schema: { type: string }
-    initialValue: 灯潮港建在三道防波堤之间，守灯会掌管潮灯，走私行会控制暗码头。
+    initialValue: ${HARBOR_SETTING}
   opening:
     name: 开场抉择
     schema: { type: string }
@@ -161,7 +163,7 @@ const SETTLED = { timeout: 15_000 };
 async function startGeneration(page: Page, holdHealthUntilStart = false) {
   await seedAppSettings(page);
   await page.goto("/session");
-  const createButton = page.locator("button", { hasText: "AI 创建世界" });
+  const createButton = page.getByRole("button", { name: /^AI 创建世界/ });
   // A full run once timed out here with the page still loading after the
   // previous spec's stalled generation; allow a final state's time.
   await expect(createButton).toBeVisible(SETTLED);
@@ -182,6 +184,23 @@ async function startGeneration(page: Page, holdHealthUntilStart = false) {
   releaseHealth();
   return dialog;
 }
+
+test("an example fills the world creation prompt", async ({ page }) => {
+  await seedAppSettings(page);
+  await page.goto("/session");
+  await page.getByRole("button", { name: /^AI 创建世界/ }).click();
+  const dialog = page.getByRole("dialog", {
+    name: "把一个想法，做成真正可玩的世界。",
+  });
+  const example = dialog.getByRole("button", {
+    name: /^一个蒸汽朋克风格的空中城市/,
+  });
+  await example.click();
+  await expect(dialog.getByRole("textbox", { name: "核心创意" })).toHaveValue(
+    "一个蒸汽朋克风格的空中城市，居民依靠飞艇在云层间的岛屿间贸易",
+  );
+  await expect(example).toBeHidden();
+});
 
 test.describe("AI world generation with a fake provider", () => {
   // The route admits one generation at a time.
@@ -240,9 +259,10 @@ test.describe("AI world generation with a fake provider", () => {
     finishLore();
     // A world that meets the brief closes the dialog by itself.
     await expect(dialog).toBeHidden(SETTLED);
-    await expect(
-      page.locator("article").filter({ hasText: "灯潮港" }),
-    ).toBeVisible();
+    const worldCard = page.locator("article").filter({
+      has: page.getByRole("heading", { name: "灯潮港", exact: true }),
+    });
+    await expect(worldCard).toBeVisible();
     expect(provider.requests.map(partOf)).toEqual([
       "WORLD_YAML",
       "WORLD_MD",
@@ -250,6 +270,19 @@ test.describe("AI world generation with a fake provider", () => {
       "lorebook",
       "rules",
     ]);
+    await page.reload();
+    await worldCard
+      .getByRole("button", { name: "查看详情", exact: true })
+      .click();
+    await expect(page.getByText(HARBOR_SETTING, { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "返回列表", exact: true }).click();
+    await worldCard.getByRole("button", { name: "进入", exact: true }).click();
+    await expect(
+      page.getByTestId("start-panel").getByRole("button", {
+        name: "开始游戏",
+        exact: true,
+      }),
+    ).toBeEnabled();
   });
 
   test("finishes a part that takes longer to write than the idle timeout", async ({

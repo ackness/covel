@@ -277,7 +277,7 @@ export function WorldSelectScreen({
             <Languages className="size-5" />
           </div>
           <div className="min-w-0 flex-1 space-y-2 text-left">
-            <p className="ui-eyebrow text-[10px] text-primary">
+            <p className="ui-eyebrow text-[11px] text-primary">
               {t("world.localeMismatchEyebrow", "Language notice")}
             </p>
             <DialogTitle className="text-xl leading-tight">
@@ -305,7 +305,7 @@ export function WorldSelectScreen({
         {pendingWorld && (
           <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 rounded-(--radius-card) border border-(--rule-color) bg-muted/30 px-4 py-3">
             <div className="min-w-0">
-              <p className="ui-meta text-[9px] text-muted-foreground">
+              <p className="ui-meta text-[11px] text-muted-foreground">
                 {t("world.localeMismatchInterface", "Current interface")}
               </p>
               <p className="mt-1 truncate text-sm font-medium">
@@ -314,7 +314,7 @@ export function WorldSelectScreen({
             </div>
             <ArrowRight className="size-4 text-muted-foreground/60" />
             <div className="min-w-0 text-right">
-              <p className="ui-meta text-[9px] text-muted-foreground">
+              <p className="ui-meta text-[11px] text-muted-foreground">
                 {t("world.localeMismatchWorld", "World content")}
               </p>
               <p className="mt-1 truncate text-sm font-medium text-primary">

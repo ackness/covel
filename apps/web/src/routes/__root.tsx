@@ -309,7 +309,7 @@ function RootLayout() {
           )}
           <header
             ref={headerRef}
-            className={`ui-app-header ui-panel-header relative shrink-0 z-50 border-b border-border/80 backdrop-blur-md transition-all h-12 ${railNav ? "lg:hidden" : ""}`}
+            className={`ui-app-header ui-panel-header relative shrink-0 z-50 border-b border-border/80 backdrop-blur-md transition-all ${railNav ? "lg:hidden" : ""}`}
             style={isElectron ? dragStyle : undefined}
           >
             <div

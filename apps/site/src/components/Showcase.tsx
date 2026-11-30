@@ -18,7 +18,7 @@ function Rack({
   const focused = new Set(MOMENT_PLUGINS[visual][beat]);
   return (
     <div className="border-t border-line p-3 sm:px-5 sm:py-4">
-      <div className="flex items-baseline justify-between gap-3 text-[11px] sm:text-xs">
+      <div className="flex items-baseline justify-between gap-3 text-xs">
         <p className="font-mono tracking-[0.16em] text-muted uppercase">
           {copy.rack.label}{" "}
           <span className="text-(--mode) tabular-nums transition-colors duration-700">
@@ -42,7 +42,7 @@ function Rack({
               data-current={focused.has(id)}
               data-plugin={id}
               style={{ transitionDelay: `${index * 30}ms` }}
-              className={`flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] transition-all duration-500 sm:px-2.5 sm:py-1 sm:text-xs ${
+              className={`flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs transition-all duration-500 sm:px-2.5 sm:py-1 ${
                 lit
                   ? "border-(--mode)/50 bg-(--mode)/12 text-ink"
                   : "border-line text-muted"

@@ -145,7 +145,7 @@ export function WorldCard({
         <div className="space-y-3.5">
           <div className="max-w-124 space-y-2.5">
             <h2
-              className="ui-title text-3xl leading-[1.02] tracking-tight wrap-anywhere text-white transition-colors md:text-[2.35rem]"
+              className="ui-title text-3xl leading-[1.15] tracking-tight wrap-anywhere text-white transition-colors md:text-[2.35rem]"
               style={isEntering ? { color: "var(--world-accent)" } : undefined}
             >
               {shown.name}
@@ -194,7 +194,7 @@ export function WorldCard({
                   className="ui-btn ui-btn-quiet h-10 gap-1.5 border-white/16 bg-black/20 px-3 text-white/82 hover:text-(--accent-danger) md:h-8 md:px-2.5"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
-                  <span className="text-[11px]">
+                  <span className="text-xs">
                     {t("world.delete", "Delete world")}
                   </span>
                 </button>
@@ -204,8 +204,7 @@ export function WorldCard({
               type="button"
               onClick={() => onEnter(world.id)}
               disabled={dimmed}
-              className="ui-btn ui-btn-quiet h-10 border-white/16 bg-black/20 px-3.5 text-white transition-all hover:bg-white/12 md:h-8 md:px-2.5"
-              style={{ color: "var(--world-accent)" }}
+              className="ui-btn ui-btn-quiet h-10 border-white/22 bg-black/32 px-3.5 text-white transition-all hover:bg-white/15 md:h-8 md:px-2.5"
             >
               {t("session.enter", "Enter")}
               <ArrowRight className="w-3 h-3" />

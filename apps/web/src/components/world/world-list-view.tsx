@@ -165,7 +165,7 @@ export function WorldListView(props: WorldListViewProps) {
     <div className="ui-world-select h-full w-full overflow-y-auto overscroll-contain">
       <div className="max-w-6xl mx-auto px-4 sm:px-6 md:px-10 py-5 md:py-8">
         {/* Editorial header */}
-        <header className="ui-drag-region grid grid-cols-1 md:grid-cols-12 gap-5 md:gap-8 items-end mb-7 md:mb-9">
+        <header className="ui-drag-region grid grid-cols-1 md:grid-cols-12 gap-5 md:gap-8 md:items-center mb-7 md:mb-9">
           <div className="md:col-span-7">
             <p className="ui-eyebrow text-muted-foreground mb-2.5">
               {t(
@@ -176,10 +176,10 @@ export function WorldListView(props: WorldListViewProps) {
                 },
               )}
             </p>
-            <h1 className="ui-world-heading font-display font-bold tracking-tight leading-[0.95] text-[clamp(2.25rem,5.4vw,4.25rem)]">
+            <h1 className="ui-world-heading ui-title tracking-tight leading-[1.12] text-[clamp(2.25rem,5.4vw,4.25rem)]">
               {t("session.selectWorld", "Choose a world")}
             </h1>
-            <p className="mt-4 text-sm md:text-base text-muted-foreground font-light leading-relaxed max-w-xl">
+            <p className="mt-4 text-sm md:text-base text-muted-foreground leading-relaxed max-w-xl">
               {t(
                 "session.worldSelectDesc",
                 "Each world is a self-contained setting — its own tone, characters, and ruleset. Pick one to begin.",
@@ -295,7 +295,7 @@ export function WorldListView(props: WorldListViewProps) {
         {worlds.length === 0 && (
           <div className="text-center py-16 md:py-24 border-y border-dashed border-(--rule-color)">
             <FolderOpen className="w-10 h-10 mx-auto text-muted-foreground/60" />
-            <h2 className="font-display font-bold text-xl mt-5">
+            <h2 className="ui-title text-xl mt-5">
               {t("session.worldsEmptyTitle", "No worlds yet")}
             </h2>
             <p className="text-sm text-muted-foreground mt-2 max-w-md mx-auto font-light">

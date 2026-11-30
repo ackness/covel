@@ -30,9 +30,15 @@ html[data-theme="abyss"] {
   --radius-xl: 0.5rem;
 
   --font-sans:
-    "Inter", ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji";
-  --font-display: "Fraunces", "Newsreader", ui-serif, Georgia, serif;
-  --font-serif: "Fraunces", "Newsreader", ui-serif, Georgia, serif;
+    "Inter", "PingFang SC", "Microsoft YaHei", "Noto Sans SC",
+    "Noto Sans CJK SC", ui-sans-serif, system-ui, sans-serif,
+    "Apple Color Emoji", "Segoe UI Emoji";
+  --font-display:
+    "Fraunces", "Newsreader", "Songti SC", "Noto Serif SC", "Noto Serif CJK SC",
+    "Source Han Serif SC", "SimSun", ui-serif, Georgia, serif;
+  --font-serif:
+    "Fraunces", "Newsreader", "Songti SC", "Noto Serif SC", "Noto Serif CJK SC",
+    "Source Han Serif SC", "SimSun", ui-serif, Georgia, serif;
   --font-mono:
     "Geist Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 
@@ -79,7 +85,7 @@ html[data-theme="abyss"] {
   --panel-section-padding-x: 1.125rem;
   --panel-section-padding-y: 0.875rem;
   --composer-max-width: 48rem;
-  --session-column-max-width: 50rem;
+  --session-column-max-width: 48rem;
 
   --eyebrow-font-family: var(--font-mono);
   --eyebrow-font-size: 0.6875rem;
@@ -96,7 +102,7 @@ html[data-theme="abyss"] {
   --story-font-family: var(--font-serif);
   --story-font-size: 1.0625rem;
   --story-line-height: 1.8;
-  --story-font-weight: 350;
+  --story-font-weight: 400;
   --story-letter-spacing: 0.005em;
   --story-max-width: 48rem;
 
@@ -107,28 +113,22 @@ html[data-theme="abyss"] {
   font-feature-settings: "ss01", "cv11", "kern", "liga";
 }
 
-@layer components {
-  html[data-theme="abyss"] .ui-message-row {
-    align-items: flex-start;
-  }
+html[data-theme="abyss"] .ui-message-row {
+  align-items: flex-start;
+}
 
-  html[data-theme="abyss"] .ui-player-message-row {
-    justify-content: flex-start;
-  }
+html[data-theme="abyss"] .ui-message-player {
+  background: transparent;
+  color: var(--color-foreground);
+  border-width: 0 0 0 2px;
+  border-color: var(--accent-primary);
+  border-radius: 0;
+  max-width: var(--story-max-width);
+  padding: 0.25rem 0 0.25rem 0.875rem;
+}
 
-  html[data-theme="abyss"] .ui-message-player {
-    background: transparent;
-    color: var(--color-foreground);
-    border-width: 0 0 0 2px;
-    border-color: var(--accent-primary);
-    border-radius: 0;
-    max-width: var(--story-max-width);
-    padding: 0.25rem 0 0.25rem 0.875rem;
-  }
-
-  /* Abyss: bands have a glow on the marker bar */
-  html[data-theme="abyss"] .ui-band::before {
-    box-shadow: 0 0 18px 0 var(--accent-primary);
-    opacity: 0.85;
-  }
+/* Abyss: bands have a glow on the marker bar */
+html[data-theme="abyss"] .ui-band::before {
+  box-shadow: 0 0 18px 0 var(--accent-primary);
+  opacity: 0.85;
 }

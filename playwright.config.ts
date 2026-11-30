@@ -97,8 +97,10 @@ export default defineConfig({
     ? undefined
     : [
         {
-          command: "pnpm --filter @covel/server dev",
+          command:
+            "pnpm --filter @covel/server exec tsx --import=../../scripts/ensure-plugin-sdk.mjs src/index.ts",
           env: {
+            NODE_ENV: "development",
             STORE_BACKEND: "memory",
             SERVER_PORT: "3101",
             CORS_ORIGIN: `${e2eWebOrigin},${e2eBuildOrigin}`,

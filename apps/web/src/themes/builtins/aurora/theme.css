@@ -113,12 +113,18 @@ html[data-theme="aurora"] {
   --radius-dialog: 1.125rem;
   --radius-chip: 999px;
 
-  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
-  --title-font-family: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-sans:
+    "Inter", "PingFang SC", "Microsoft YaHei", "Noto Sans SC",
+    "Noto Sans CJK SC", ui-sans-serif, system-ui, sans-serif,
+    "Apple Color Emoji", "Segoe UI Emoji";
+  --font-display:
+    "Inter", "PingFang SC", "Microsoft YaHei", "Noto Sans SC",
+    "Noto Sans CJK SC", ui-sans-serif, system-ui, sans-serif;
+  --title-font-family: var(--font-display);
   --title-font-weight: 600;
   --title-letter-spacing: -0.02em;
 
-  --story-font-family: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --story-font-family: var(--font-sans);
   --story-font-size: 1rem;
   --story-line-height: 1.8;
   --story-letter-spacing: 0.004em;

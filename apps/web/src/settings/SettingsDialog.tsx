@@ -280,7 +280,7 @@ export function SettingsDialog({
               <label htmlFor="settings-search" className="sr-only">
                 {t("settings.searchPlaceholder")}
               </label>
-              <div className="flex min-w-0 items-center gap-(--ui-gap-inline) rounded-md border border-border bg-background px-2.5 focus-within:ring-1 focus-within:ring-primary">
+              <div className="flex min-w-0 items-center gap-(--ui-gap-inline) rounded-(--radius-control) border border-border bg-background px-2.5 focus-within:ring-1 focus-within:ring-primary">
                 <Search
                   aria-hidden="true"
                   className="size-4 shrink-0 text-muted-foreground"
@@ -290,7 +290,7 @@ export function SettingsDialog({
                   value={query}
                   onChange={(event) => setQuery(event.target.value)}
                   placeholder={t("settings.searchPlaceholder")}
-                  className="min-h-(--ui-control-touch) w-full min-w-0 bg-transparent text-base outline-none placeholder:text-muted-foreground sm:min-h-(--ui-control-standard) sm:text-sm md:text-xs"
+                  className="min-h-(--ui-control-touch) w-full min-w-0 bg-transparent text-base outline-none placeholder:text-muted-foreground sm:min-h-(--ui-control-standard) sm:text-sm"
                 />
               </div>
               <label htmlFor="settings-section" className="sr-only">
@@ -301,7 +301,7 @@ export function SettingsDialog({
                 value={selectedNode?.id ?? ""}
                 disabled={selectableNodes.length === 0}
                 onChange={(event) => setSelected(event.target.value)}
-                className="min-h-(--ui-control-touch) w-full min-w-0 rounded-md border border-border bg-background px-2.5 text-base outline-none focus:ring-1 focus:ring-primary sm:min-h-(--ui-control-standard) sm:text-sm md:hidden"
+                className="min-h-(--ui-control-touch) w-full min-w-0 rounded-(--radius-control) border border-border bg-background px-2.5 text-base outline-none focus:ring-1 focus:ring-primary sm:min-h-(--ui-control-standard) sm:text-sm md:hidden"
               >
                 {selectableNodes.length === 0 && (
                   <option value="">{t("settings.noResults", { query })}</option>

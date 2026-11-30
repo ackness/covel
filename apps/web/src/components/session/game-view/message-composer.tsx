@@ -148,7 +148,7 @@ export function MessageComposer({
                           <span className="block truncate text-xs">
                             {resolveDisplayText(command.description)}
                           </span>
-                          <span className="ui-meta mt-0.5 block truncate text-[9px] text-muted-foreground/70">
+                          <span className="ui-meta mt-0.5 block truncate text-[11px] text-muted-foreground/70">
                             {slashCommandUsage(command)} ·{" "}
                             {resolveDisplayText(command.sourceLabel) ||
                               command.pluginId}
@@ -259,7 +259,7 @@ export function MessageComposer({
                 onClick={onAbort}
                 aria-label={t("session.abortTurn", "Stop the current turn")}
                 title={t("session.abortTurn", "Stop the current turn")}
-                className="shrink-0 inline-flex items-center justify-center w-11 self-stretch border-l border-(--rule-color) text-muted-foreground hover:text-destructive hover:bg-[color-mix(in_oklab,var(--color-foreground)_6%,transparent)] transition-colors"
+                className="ui-composer-abort"
               >
                 <Square className="w-3 h-3 animate-pulse" />
               </button>
@@ -292,7 +292,7 @@ export function MessageComposer({
           {commandFeedback ? (
             <p
               role={commandFeedback.tone === "error" ? "alert" : "status"}
-              className={`ui-meta px-1 mt-1.5 text-[10px] ${
+              className={`ui-meta px-1 mt-1.5 text-xs ${
                 commandFeedback.tone === "error"
                   ? "text-destructive"
                   : "text-(--accent-primary)"
@@ -303,7 +303,7 @@ export function MessageComposer({
           ) : waitsForTurn ? (
             <p
               role="status"
-              className="ui-meta text-[10px] text-muted-foreground/80 px-1 mt-1.5"
+              className="ui-meta text-xs text-muted-foreground/80 px-1 mt-1.5"
             >
               {t("session.composerModeAfterTurn", "Available after this turn")}
             </p>
@@ -327,7 +327,7 @@ export function MessageComposer({
               )}
             </p>
           ) : composerBlocked ? (
-            <p className="ui-meta text-[10px] text-muted-foreground/80 px-1 mt-1.5">
+            <p className="ui-meta text-xs text-muted-foreground/80 px-1 mt-1.5">
               {t("session.composerBlockedHint")}
             </p>
           ) : (
