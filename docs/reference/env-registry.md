@@ -357,7 +357,6 @@ v0.0.42 调整了插件扩展契约，旧的开发数据不会自动升级。桌
 | `E2E_BASE_URL` / `E2E_MODEL_SLOT`                     | `http://127.0.0.1:5181` / `e2e` | Playwright 改测外部环境时的地址；插件验证脚本用的模型分工  |
 | `COVEL_RANDOM_SEED`                                   | —                               | 只用于测试服务端：插件的 `ctx.random` 每次运行给出相同的数 |
 | `CI`                                                  | `false`                         | CI 模式，影响 lint 和 Playwright 的行为                    |
-| `LIVE_LLM_ENABLED`                                    | `false`                         | 开启调用真实服务商的测试                                   |
 | `COVEL_PG_PREFLIGHT_HOST` / `COVEL_PG_PREFLIGHT_PORT` | `127.0.0.1` / `5432`            | `dev:pg` 启动前 TCP 检查的目标                             |
 | `COVEL_PG_PREFLIGHT_SKIP`                             | `false`                         | 设为 `1` 跳过 `dev:pg` 的 TCP 检查                         |
 

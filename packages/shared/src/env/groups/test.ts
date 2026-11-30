@@ -35,14 +35,6 @@ export const TEST_ENV_VARS = [
     description: "CI mode for lint and Playwright behavior.",
   },
   {
-    name: "LIVE_LLM_ENABLED",
-    group: "test",
-    type: "boolean",
-    status: "active",
-    defaultValue: "false",
-    description: "Enables live LLM provider tests.",
-  },
-  {
     name: "COVEL_PG_PREFLIGHT_HOST",
     group: "test",
     type: "string",

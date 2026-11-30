@@ -1,6 +1,6 @@
 // Playwright's default count-based partition puts the slower development
 // project on the final shard. Keep each file (and its serial suites/hooks)
-// together, and spread both projects over the same four runners.
+// together and spread both projects across the shards.
 import { readFileSync } from "node:fs";
 
 const durations = JSON.parse(

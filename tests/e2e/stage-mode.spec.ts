@@ -8,17 +8,6 @@ import {
   startGame,
 } from "./helpers/player.js";
 
-/**
- * Stage view mode smoke — no LLM turn.
- *
- * The interactive e2e infra is real-LLM-gated (see game-session.spec), so per
- * the stage-mode plan this covers the viewMode plumbing without running a turn:
- *   1. haruka's world `defaultViewMode: stage` lands the game view in stage mode
- *   2. the header toggle switches between parsed and stage
- * Full stage-render visual regression (backdrop / sprites / committed reader over real
- * scene art) needs a committed turn and is verified manually.
- */
-
 test.describe.configure({ mode: "serial" });
 
 test.describe("Stage view mode", () => {
