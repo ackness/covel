@@ -24,13 +24,13 @@ export function PendingDraftsBar({
     <div
       data-testid="pending-drafts"
       data-count={pendingDrafts.length}
-      className="px-3 md:px-4 py-2.5 border-t border-(--rule-color) shrink-0 relative"
+      className="ui-workspace-content py-2.5 border-t border-(--rule-color) shrink-0 relative"
       style={{
         background:
           "color-mix(in oklab, var(--accent-primary) 4%, transparent)",
       }}
     >
-      <div className="max-w-4xl mx-auto space-y-2">
+      <div className="ui-composer-frame mx-auto space-y-2">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 min-w-0">
             <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-primary text-primary-foreground text-[11px] font-medium tabular-nums leading-none">

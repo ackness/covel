@@ -495,7 +495,7 @@ export function SessionPrepScreen({
         onStart={() => void handleStart(true)}
       />
       <div className="h-full w-full overflow-y-auto overscroll-contain">
-        <div className="mx-auto max-w-6xl px-4 pb-24 pt-5 md:px-8 md:py-8">
+        <div className="mx-auto max-w-6xl px-4 sm:px-6 pb-24 pt-5 md:px-10 md:py-8">
           <header
             className="relative mb-6 overflow-hidden rounded-(--radius-card) border border-border bg-card"
             style={{ "--world-accent": visual.accent } as CSSProperties}
@@ -547,7 +547,7 @@ export function SessionPrepScreen({
                   <p className="ui-eyebrow mb-3 text-white/58">
                     {t("session.preparation", "Getting ready")}
                   </p>
-                  <h1 className="ui-title text-3xl sm:text-4xl md:text-6xl leading-[.98] text-white">
+                  <h1 className="ui-title text-3xl sm:text-4xl md:text-6xl leading-[1.12] text-white">
                     {displayText.name ?? ""}
                   </h1>
                   <p className="mt-4 max-w-xl text-sm md:text-base leading-relaxed text-white/72">

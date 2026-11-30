@@ -33,7 +33,7 @@ function CardTitle({ className, ...props }: React.ComponentProps<"h3">) {
   return (
     <h3
       className={cn(
-        "font-display font-semibold leading-none tracking-tight ui-title",
+        "ui-title font-semibold leading-snug tracking-tight",
         className,
       )}
       {...props}

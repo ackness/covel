@@ -30,10 +30,15 @@ html[data-theme="paper"] {
   --radius-xl: 0.5rem;
 
   --font-sans:
-    "Geist", ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji",
-    "Segoe UI Emoji";
-  --font-display: "Fraunces", "Newsreader", ui-serif, Georgia, serif;
-  --font-serif: "Fraunces", "Newsreader", ui-serif, Georgia, serif;
+    "Geist", "PingFang SC", "Microsoft YaHei", "Noto Sans SC",
+    "Noto Sans CJK SC", ui-sans-serif, system-ui, sans-serif,
+    "Apple Color Emoji", "Segoe UI Emoji";
+  --font-display:
+    "Fraunces", "Newsreader", "Songti SC", "Noto Serif SC", "Noto Serif CJK SC",
+    "Source Han Serif SC", "SimSun", ui-serif, Georgia, serif;
+  --font-serif:
+    "Fraunces", "Newsreader", "Songti SC", "Noto Serif SC", "Noto Serif CJK SC",
+    "Source Han Serif SC", "SimSun", ui-serif, Georgia, serif;
   --font-mono:
     "Geist Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 
@@ -116,33 +121,27 @@ html[data-theme="paper"] {
 }
 
 /* Paper-specific tweaks for select atoms */
-@layer components {
-  html[data-theme="paper"] .ui-message-row {
-    align-items: flex-start;
-  }
+html[data-theme="paper"] .ui-message-row {
+  align-items: flex-start;
+}
 
-  html[data-theme="paper"] .ui-player-message-row {
-    justify-content: flex-start;
-  }
+html[data-theme="paper"] .ui-message-player {
+  background: transparent;
+  color: var(--color-foreground);
+  border-width: 0 0 0 3px;
+  border-color: var(--accent-primary);
+  border-radius: 0;
+  max-width: var(--story-max-width);
+  padding: 0.25rem 0 0.25rem 0.875rem;
+}
 
-  html[data-theme="paper"] .ui-message-player {
-    background: transparent;
-    color: var(--color-foreground);
-    border-width: 0 0 0 3px;
-    border-color: var(--accent-primary);
-    border-radius: 0;
-    max-width: var(--story-max-width);
-    padding: 0.25rem 0 0.25rem 0.875rem;
-  }
+html[data-theme="paper"]:not(:lang(zh)) .ui-section-title {
+  font-style: italic;
+}
 
-  html[data-theme="paper"] .ui-section-title {
-    font-style: italic;
-  }
-
-  /* Dashed dividers feel right with the editorial paper tone */
-  html[data-theme="paper"] .ui-rule {
-    border-top-style: dashed;
-  }
+/* Dashed dividers feel right with the editorial paper tone */
+html[data-theme="paper"] .ui-rule {
+  border-top-style: dashed;
 }
 
 /* ── Dark scheme ─────────────────────────────────────────────── */

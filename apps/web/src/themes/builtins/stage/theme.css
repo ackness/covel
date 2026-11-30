@@ -300,6 +300,15 @@ html[data-theme="stage"] .ui-composer-submit {
   color: var(--color-primary-foreground);
 }
 
+html[data-theme="stage"] .ui-composer-abort {
+  align-self: center;
+  width: 2.125rem;
+  height: 2.125rem;
+  margin-inline-end: 0.25rem;
+  border-left: 0;
+  border-radius: 0.375rem;
+}
+
 html[data-theme="stage"] .ui-composer-submit:disabled {
   background: rgb(255 255 255 / 0.1);
   color: var(--color-muted-foreground);

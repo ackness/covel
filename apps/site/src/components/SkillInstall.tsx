@@ -37,7 +37,7 @@ export function SkillInstall({ copy }: { copy: Copy }) {
           )}
         </button>
       </div>
-      <code className="mt-2 block font-mono text-xs leading-7 whitespace-pre-wrap break-words text-ink select-all">
+      <code className="mt-2 block font-mono text-xs leading-7 whitespace-pre-wrap wrap-break-word text-ink select-all">
         {SKILL_INSTALL_COMMAND}
       </code>
       <p className="mt-3 text-xs leading-relaxed text-muted">

@@ -27,7 +27,7 @@
 }
 .workbench-kicker {
   color: var(--muted);
-  font-size: 0.65rem;
+  font-size: 0.75rem;
   font-family: var(--font-mono);
   font-weight: 500;
   letter-spacing: 0.12em;
@@ -138,12 +138,12 @@
   border: 1px solid var(--line);
   border-radius: 2rem;
   color: var(--accent);
-  font-size: 0.65rem;
+  font-size: 0.75rem;
   font-family: var(--font-mono);
 }
 .workbench-meta {
   color: var(--muted);
-  font-size: 0.7rem;
+  font-size: 0.75rem;
   line-height: 1.7;
 }
 .workbench-action-row {
@@ -307,7 +307,7 @@
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
-  font-size: 0.65rem;
+  font-size: 0.75rem;
   color: var(--muted);
 }
 .workbench-progress progress {
@@ -398,7 +398,7 @@
   flex-wrap: wrap;
   gap: 1rem;
   margin-top: 0.55rem;
-  font-size: 0.65rem;
+  font-size: 0.75rem;
   color: var(--muted);
 }
 .workbench-graph-legend > span {
@@ -441,7 +441,7 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 0.25rem;
-  font-size: 0.7rem;
+  font-size: 0.75rem;
   line-height: 1.7;
 }
 .workbench-graph-connections strong {
@@ -450,7 +450,7 @@
 }
 .workbench-graph-connections li > p:last-child {
   margin-top: 0.25rem;
-  font-size: 0.7rem;
+  font-size: 0.75rem;
   line-height: 1.8;
   color: var(--muted);
 }
@@ -517,7 +517,7 @@
   display: block;
   margin-bottom: 0.45rem;
   color: var(--muted);
-  font-size: 0.7rem;
+  font-size: 0.75rem;
 }
 .workbench-search {
   position: relative;
@@ -584,7 +584,7 @@
   font-weight: 550;
 }
 .workbench-entry summary > span > span {
-  font-size: 0.65rem;
+  font-size: 0.75rem;
   color: var(--muted);
 }
 .workbench-entry > p {
@@ -612,7 +612,7 @@
   color: var(--muted);
 }
 .workbench-footer p {
-  font-size: 0.65rem;
+  font-size: 0.75rem;
   line-height: 1.7;
 }
 .workbench-reset {
@@ -622,7 +622,7 @@
   justify-content: center;
   gap: 0.4rem;
   min-height: 2.75rem;
-  font-size: 0.7rem;
+  font-size: 0.75rem;
   color: var(--muted);
 }
 .workbench-reset:hover {
@@ -669,7 +669,7 @@
     gap: 0.4rem;
     min-height: 4.5rem;
     padding-inline: 0.1rem;
-    font-size: 0.7rem;
+    font-size: 0.75rem;
   }
   .workbench-topline,
   .workbench-footer {
@@ -689,13 +689,10 @@
     padding-inline: 1.1rem;
   }
   .workbench-tabs button {
-    font-size: 0.6rem;
+    font-size: 0.6875rem;
   }
   .workbench-filters {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .workbench-graph-node {
-    font-size: 0.7rem;
   }
   .workbench-graph-avatar {
     display: none;

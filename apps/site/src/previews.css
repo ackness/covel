@@ -400,7 +400,6 @@
 @media (max-width: 639px) {
   .preview-toolbar {
     padding: 10px 12px;
-    font-size: 10px;
   }
   .preview-stage {
     min-height: 510px;
@@ -818,7 +817,7 @@
   gap: 0.5rem;
   margin-bottom: 0.75rem;
   color: var(--muted);
-  font-size: 0.65rem;
+  font-size: 0.75rem;
 }
 .preview-journey-heading a {
   display: inline-flex;
@@ -854,7 +853,7 @@
 }
 .preview-moment-number {
   font-family: var(--font-mono);
-  font-size: 0.6rem;
+  font-size: 0.6875rem;
 }
 .preview-moments button[aria-pressed="true"] {
   color: var(--ink);
@@ -876,7 +875,7 @@
 .preview-moment-caption > span {
   display: block;
   margin-top: 0.35rem;
-  font-size: 0.65rem;
+  font-size: 0.75rem;
   color: var(--mode);
 }
 [data-testid="plugin-rack"] [data-current="true"] {
@@ -898,7 +897,7 @@
   display: flex;
   align-items: center;
   gap: 0.4rem;
-  font-size: 0.65rem;
+  font-size: 0.75rem;
   color: var(--muted);
 }
 .preview-stage-state strong {
@@ -910,7 +909,7 @@
 .preview-stage-state small {
   display: block;
   margin-top: 0.3rem;
-  font-size: 0.6rem;
+  font-size: 0.6875rem;
   color: var(--muted);
 }
 .preview-stage-reply {
@@ -980,7 +979,7 @@
 }
 .preview-evidence > p:last-child {
   color: var(--muted);
-  font-size: 0.65rem;
+  font-size: 0.75rem;
   line-height: 1.7;
   margin-top: 0.4rem;
 }
@@ -996,14 +995,14 @@
   margin-top: 0.4rem;
 }
 .preview-survival-task > p:not(.preview-label) {
-  font-size: 0.65rem;
+  font-size: 0.75rem;
   line-height: 1.7;
   margin-top: 0.4rem;
   color: var(--muted);
 }
 .preview-systems {
   color: var(--muted);
-  font-size: 0.65rem;
+  font-size: 0.75rem;
   line-height: 1.7;
   margin-top: 0.6rem;
 }
@@ -1011,7 +1010,7 @@
   display: grid;
   gap: 0.3rem;
   margin-top: 0.5rem;
-  font-size: 0.65rem;
+  font-size: 0.75rem;
 }
 .preview-messages li {
   display: flex;
@@ -1038,7 +1037,6 @@
     align-items: flex-start;
     gap: 0.3rem;
     padding: 0.5rem;
-    font-size: 0.65rem;
   }
   .preview-moment-caption {
     min-height: 6.8rem;
@@ -1050,7 +1048,7 @@
     max-width: 10rem;
   }
   .preview-stage-state strong {
-    font-size: 0.7rem;
+    font-size: 0.75rem;
   }
   .preview-investigation {
     grid-template-columns: minmax(0, 1fr);

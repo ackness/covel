@@ -74,7 +74,7 @@ html[data-theme="book"] {
   --panel-section-padding-x: 1.375rem;
   --panel-section-padding-y: 1rem;
   --composer-max-width: 42.5rem;
-  --session-column-max-width: 45.5rem;
+  --session-column-max-width: 42.5rem;
 
   --type-display: var(--font-display);
   --type-body: var(--font-sans);
@@ -332,7 +332,7 @@ html[data-theme="book"] .ui-choice-index {
   color: var(--accent-primary);
   font-family: var(--font-serif);
   font-size: 1.1875rem;
-  font-weight: 900;
+  font-weight: 700;
 }
 
 html[data-theme="book"] .ui-choice-index::before {
@@ -386,6 +386,14 @@ html[data-theme="book"] .ui-composer-submit {
   border-radius: 999px;
   background: var(--color-foreground);
   color: var(--surface-page);
+}
+
+html[data-theme="book"] .ui-composer-abort {
+  align-self: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  border: 1px solid var(--rule-color);
+  border-radius: 999px;
 }
 
 html[data-theme="book"] .ui-composer-submit:disabled {

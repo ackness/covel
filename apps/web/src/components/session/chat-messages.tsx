@@ -344,9 +344,9 @@ const ChatMessagesContent = memo(function ChatMessagesContent({
         <div
           ref={setScrollViewport}
           data-testid="chat-scroll-viewport"
-          className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+          className="ui-workspace-content min-h-0 flex-1 overflow-y-auto overscroll-contain"
         >
-          <div className="ui-session-column ui-workspace-content mx-auto flex w-full flex-col gap-(--ui-gap-section) py-(--ui-gap-section)">
+          <div className="ui-session-column mx-auto flex w-full flex-col gap-(--ui-gap-section) py-(--ui-gap-section)">
             {/* Zero-height top sentinel inside the scroll container to trigger cursor
                 pagination without distorting scrollHeight compensation. */}
             <div ref={topSentinelRef} aria-hidden="true" />

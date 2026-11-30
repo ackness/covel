@@ -30,10 +30,15 @@ html[data-theme="modern"] {
   --radius-xl: 0.375rem;
 
   --font-sans:
-    "Inter", ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji",
-    "Segoe UI Emoji";
-  --font-display: "Inter", ui-sans-serif, system-ui, sans-serif;
-  --font-serif: "Newsreader", ui-serif, Georgia, serif;
+    "Inter", "PingFang SC", "Microsoft YaHei", "Noto Sans SC",
+    "Noto Sans CJK SC", ui-sans-serif, system-ui, sans-serif,
+    "Apple Color Emoji", "Segoe UI Emoji";
+  --font-display:
+    "Inter", "PingFang SC", "Microsoft YaHei", "Noto Sans SC",
+    "Noto Sans CJK SC", ui-sans-serif, system-ui, sans-serif;
+  --font-serif:
+    "Newsreader", "Songti SC", "Noto Serif SC", "Noto Serif CJK SC",
+    "Source Han Serif SC", "SimSun", ui-serif, Georgia, serif;
   --font-mono:
     "Geist Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 
@@ -107,25 +112,23 @@ html[data-theme="modern"] {
 }
 
 /* Modern emphasizes the print-number marker meta */
-@layer components {
-  html[data-theme="modern"] .ui-section-head {
-    border-top: 1px solid var(--rule-strong-color);
-    padding-top: 0.5rem;
-  }
+html[data-theme="modern"] .ui-section-head {
+  border-top: 1px solid var(--rule-strong-color);
+  padding-top: 0.5rem;
+}
 
-  html[data-theme="modern"] .ui-message-row {
-    align-items: flex-start;
-  }
+html[data-theme="modern"] .ui-message-row {
+  align-items: flex-start;
+}
 
-  html[data-theme="modern"] .ui-message-player {
-    background: transparent;
-    color: var(--color-foreground);
-    border-width: 0 0 0 2px;
-    border-color: var(--accent-secondary);
-    border-radius: 0;
-    max-width: var(--story-max-width);
-    padding: 0.25rem 0 0.25rem 0.875rem;
-  }
+html[data-theme="modern"] .ui-message-player {
+  background: transparent;
+  color: var(--color-foreground);
+  border-width: 0 0 0 2px;
+  border-color: var(--accent-secondary);
+  border-radius: 0;
+  max-width: var(--story-max-width);
+  padding: 0.25rem 0 0.25rem 0.875rem;
 }
 
 /* ── Dark scheme ─────────────────────────────────────────────── */

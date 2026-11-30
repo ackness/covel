@@ -154,7 +154,7 @@ export function WorldDetailView({
               )}
             </div>
             <div className="max-w-3xl space-y-4">
-              <h1 className="ui-title text-3xl leading-none text-white sm:text-5xl">
+              <h1 className="ui-title text-3xl leading-[1.15] text-white sm:text-5xl">
                 {shown.name}
               </h1>
               {world.tags && world.tags.length > 0 && (
