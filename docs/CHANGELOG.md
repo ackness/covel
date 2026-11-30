@@ -8,9 +8,13 @@ Entries for the next release are in [`changelog.d/`](./changelog.d/README.md), o
 
 ## [0.0.56] - 2026-11-30
 
-This release delivers a major Settings, package-installer, and Plugin Platform v2 usability pass, polishes web app typography, built-in theme alignment, and showcase site readability, fixes desktop authentication and outbound proxy handling for plugin provider sources, improves opening-setup recovery and model capability matching, prevents stuck browser-private checkpoint hydration, and lands the shared storage and API foundation for in-session turn branching. Settings → Install & manage and Permissions & security are reorganized with tabbed views, search, filters, one-click official catalog loaders, and full per-plugin L3 capability grant management; plugin provider sources now appear directly inside the Add Provider dialog, and plugin OAuth/device-code flows let players copy sign-in links and surface structured network/proxy recovery actions. Built-in web themes add Chinese font fallbacks and consistent editorial alignment and control spacing, while the showcase site improves download and workbench readability. Fresh desktop configurations now default `proxy_mode` to `"system"`, while `pnpm dev` forwards shell proxy variables to the local backend and model connection probes wait up to one minute. **Upgrading from v0.0.55 or earlier requires backing up and recreating SQLite/PostgreSQL databases and browser-private saves, because the turn-branching foundation raises the database schema version to 9 and the browser checkpoint version to 3 with no automatic migration.** Read the [breaking changes](#breaking-changes-in-v0056) and [upgrade notes](#upgrade-notes-for-v0056) before installing. macOS Apple Silicon and Windows x64 binaries are unsigned; the macOS build is not notarized.
+Settings now has searchable tabs for installed packages and plugin permissions, plus one-click access to the official catalogs. Add Provider lists plugin sources directly, and plugin sign-in flows let you copy the authorization link. New desktop configurations use the system proxy by default. This release also improves opening-setup recovery, model capability matching, and browser-private save restoration.
 
-Verified while preparing this release on `main` at `b7861c5e1` (plus these release-prep updates): GitHub Actions full CI (`run 46359282462`) and CodeQL (`run 46359282449`) passed every required gate on `b7861c5e1`, including Static checks, Tests and build, Web unit tests, Server unit tests (2/2), Runtime coverage floor, PostgreSQL integration, Browser smoke, Browser extensions, all eight one-worker Full browser suite shards, and Site build. Locally on Linux x64 (Node `26.12.1`, pnpm `12.14.0`): `pnpm check`, `pnpm release:preflight` (0 warnings after assembly), `pnpm test:docs`, `@covel/docs` VitePress build, and `@covel/site` build. Not verified in this release-prep PR: the macOS arm64 and Windows x64 desktop installers (built and checked by the `Build Desktop` release workflow), local real-model gameplay against the final candidate, and published checksum/attestation verification after tagging.
+Tabletop character creation now shows the remaining point-buy budget as attributes change. Built-in layouts show session panel tabs vertically by default, tall portraits keep faces in view, and the notification list stays within the window without covering the open session panel.
+
+**If you are upgrading from v0.0.55 or earlier, back up and recreate your SQLite or PostgreSQL database and browser-private saves.** The turn-branching foundation raises the database schema to version 9 and browser checkpoints to version 3. Read the [breaking changes](#breaking-changes-in-v0056) and [upgrade notes](#upgrade-notes-for-v0056) before installing.
+
+The macOS Apple Silicon build ships without Developer ID signing or notarization. The Windows x64 build ships without a publisher certificate signature.
 
 ### Breaking changes in v0.0.56
 
@@ -19,6 +23,7 @@ Verified while preparing this release on `main` at `b7861c5e1` (plus these relea
 ### Added
 
 - **Turn branching now has shared storage records, branch-tree contracts, runtime materialization helpers, and initial session branch API routes.** The initial routes expose branch topology, node labels, subtree deletion, and a checkout integration point for the remaining transactional branch execution work.
+- **Interactive form budgets and number controls.** Registered `FormBudget` in the shared plugin UI catalog and extended `create-form` with optional `description`, `budget` (`total`, `mode`, `label`, `fields` with `base` and `weight`), and per-field `description` and numeric `control` (`input`, `stepper`, `slider`). `tabletop-rules` uses these primitives to show live remaining points, clear base-value rules, attribute descriptions, and budget-aware `−`/`+` steppers during character allocation. Reference: [UI components](reference/ui-components.md) and [tools](reference/tools.md#create-form).
 
 ### Changed
 
@@ -30,6 +35,7 @@ Verified while preparing this release on `main` at `b7861c5e1` (plus these relea
 - **Reorganized long Settings lists for scanning.** Settings → Install & manage is split into GitHub, Installed (with search and plugin/world filters), and Local tools tabs with compact package rows; provider model lists, the theme library, and AI roles gain search and source/unbound filters once they grow; validation reports, SillyTavern import, and update previews use more compact layouts and bounded reports.
 - **Web app typography, theme alignment, and control spacing are more consistent.** Built-in themes now include Chinese font fallbacks, editorial themes keep player messages aligned across Tailwind layers, session columns match composer widths, and UI primitives follow theme radii and readable label sizes.
 - **The showcase site has larger download text and controls.** Preview and plugin workbench labels are easier to read, and the mobile quick navigation shares the header's side margins.
+- **Context-panel tabs default to a vertical rail.** Built-in `book`, `stage`, and `panel` layout presets now default `panelTabs` to `"rail"` (matching `classic`) so sessions with many plugin panels show tabs vertically without horizontal overflow, while preserving `PanelStatus` above tab content on non-classic presets. Custom themes can still set `panelTabs: "bar"`. Reference: [theme packages](reference/theme-packages.md).
 
 ### Fixed
 
@@ -45,6 +51,9 @@ Verified while preparing this release on `main` at `b7861c5e1` (plus these relea
 - **Eliminated duplicate manifest classification diagnostics and bundled plugin noise.** `assessPluginExecution` deduplicates `(file, field)` notices, and the diagnostics summary omits routine code-classification notes for bundled plugins.
 - **Surfaced actionable network/proxy errors in plugin config flows, app actions, and GitHub installs.** Outbound transport and TLS failures (`OutboundFetchError`, timeouts, system proxy errors) now return structured `502`/`504` `outbound_network_error` responses instead of opaque `500 Internal server error` pages, and dialogs offer retry, direct proxy settings navigation, and one-click switching to system proxy on desktop.
 - **Distinguish unavailable desktop proxy settings from direct routing.** A failed configuration read no longer claims that the system has no proxy; the desktop development shell explains when to test against the packaged app.
+- **Tall character portraits show more facial detail in avatars.** Avatar thumbnails zoom into the head and shoulders of tall portraits, and clicking an avatar shows the full image. Portrait gallery thumbnails also keep the top of the image in frame.
+- **Notifications leave the right-side panel clickable.** In desktop sessions, notices appear to the left of the open panel.
+- **The notification bell opens its panel within the visible window.** In the Panel style it opens above the bell on the left rail. Long notification history scrolls inside the panel. See the [notice center](en/reference/ui-panels.md#notice-center).
 
 ### Upgrade notes for v0.0.56
 
