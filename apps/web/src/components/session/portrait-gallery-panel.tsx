@@ -114,6 +114,7 @@ export function PortraitGalleryPanel({
                       aspectRatio="3/4"
                       rounded="none"
                       fit="cover"
+                      className="object-top"
                     />
                   ) : (
                     <div className="flex aspect-3/4 items-center justify-center text-muted-foreground/50">
