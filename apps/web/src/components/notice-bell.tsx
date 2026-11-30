@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Bell, Copy } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -16,6 +16,9 @@ import {
 import { cn } from "@/lib/utils";
 
 type Group = "session" | "all";
+
+const VIEWPORT_GUTTER_PX = 8;
+const BELL_GAP_PX = 6;
 
 function timeLabel(at: number, locale: string): string {
   try {
@@ -37,6 +40,50 @@ export function NoticeBell({ sessionId }: { readonly sessionId?: string }) {
   const [open, setOpen] = useState(false);
   const [group, setGroup] = useState<Group>(sessionId ? "session" : "all");
   const { containerRef, triggerRef } = useDismissibleMenu(open, setOpen, true);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const container = containerRef.current;
+    const dialog = dialogRef.current;
+    if (!open || !container || !dialog) return;
+
+    const viewport = window.visualViewport;
+    const updatePosition = () => {
+      const anchor = container.getBoundingClientRect();
+      const left = (viewport?.offsetLeft ?? 0) + VIEWPORT_GUTTER_PX;
+      const top = (viewport?.offsetTop ?? 0) + VIEWPORT_GUTTER_PX;
+      const right =
+        left + (viewport?.width ?? window.innerWidth) - 2 * VIEWPORT_GUTTER_PX;
+      const bottom =
+        top + (viewport?.height ?? window.innerHeight) - 2 * VIEWPORT_GUTTER_PX;
+
+      const above = Math.min(anchor.top - BELL_GAP_PX, bottom);
+      const below = Math.max(anchor.bottom + BELL_GAP_PX, top);
+      const spaceAbove = above - top;
+      const spaceBelow = bottom - below;
+      const opensAbove = spaceAbove > spaceBelow;
+      dialog.style.setProperty(
+        "--notice-bell-space",
+        `${Math.max(0, spaceAbove, spaceBelow)}px`,
+      );
+      dialog.style.top = opensAbove ? "auto" : `${below - anchor.top}px`;
+      dialog.style.bottom = opensAbove ? `${anchor.bottom - above}px` : "auto";
+
+      dialog.style.maxWidth = `${Math.max(0, right - left)}px`;
+      const width = dialog.getBoundingClientRect().width;
+      dialog.style.left = `${Math.max(left, Math.min(anchor.right, right) - width) - anchor.left}px`;
+    };
+
+    updatePosition();
+    window.addEventListener("resize", updatePosition);
+    viewport?.addEventListener("resize", updatePosition);
+    viewport?.addEventListener("scroll", updatePosition);
+    return () => {
+      window.removeEventListener("resize", updatePosition);
+      viewport?.removeEventListener("resize", updatePosition);
+      viewport?.removeEventListener("scroll", updatePosition);
+    };
+  }, [open, containerRef]);
+
   const cards = useNotices((state) => state.cards);
   const history = useNotices((state) => state.history);
   const unseen = cards.some((card) => card.changed);
@@ -111,9 +158,10 @@ export function NoticeBell({ sessionId }: { readonly sessionId?: string }) {
       </Button>
       {open && (
         <div
+          ref={dialogRef}
           role="dialog"
           aria-label={t("notice.bell.title")}
-          className="ui-dialog-shell absolute right-0 top-full z-60 mt-1.5 flex max-h-[min(32rem,70dvh)] w-[min(24rem,calc(100vw-1.5rem))] flex-col gap-2 overflow-y-auto p-3 text-sm"
+          className="ui-dialog-shell absolute z-60 flex max-h-[min(32rem,70dvh,var(--notice-bell-space))] w-96 flex-col gap-2 overflow-y-auto p-3 text-sm"
         >
           {cards.length > 0 && (
             <section aria-label={t("notice.bell.open")}>
