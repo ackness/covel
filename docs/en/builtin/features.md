@@ -93,6 +93,10 @@ Under "Saves & data" in "Settings". "Export settings" saves the settings on this
 
 When importing, choose the file first. In the preview, tick the items you want to apply, then click "Apply". The selected items overwrite the current values, and the other settings stay the same.
 
+## Snapshots and forks
+
+Open **Menu → Snapshots and forks…** in the session toolbar. You can capture your current progress or start a separate game from an existing snapshot. In the immersive Stage view, exit immersive mode to reveal the toolbar. See [how to save and fork](../start/data-and-upgrade.md#snapshots-and-forks).
+
 ## Session orchestration settings
 
 Open “Menu” → “This game's settings…” in the game toolbar, then expand “Advanced”. A sole policy provider resolves automatically: its name and settings link appear without a provider selector or Save button. Multiple providers show the “Speaking rules” selector, offering “Automatic selection” or an exact authorized service. A saved paused or unavailable selection stays visible and never switches automatically; clear the selection to resolve automatically again. “Characters speaking at once (0–16)” and “Helper calls (0–64)” bound delegation per execution, defaulting to 4 and 16; zero disables the corresponding capability. Changes start next execution and survive reloads and forks.

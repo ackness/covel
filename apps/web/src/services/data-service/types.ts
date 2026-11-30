@@ -1,7 +1,9 @@
 import type { CursorPage, PageCursor, WorldPatchRequest } from "@covel/shared";
 import type {
   MessageRecord,
+  SessionForkResult,
   SessionRecord,
+  SessionSnapshotItem,
   WorldRecord,
   WorldSummary,
 } from "../api.js";
@@ -71,6 +73,15 @@ export interface DataService {
     updates: SessionPatch,
   ): Promise<SessionRecord>;
   deleteSession(sessionId: string): Promise<void>;
+  listSessionSnapshots(
+    sessionId: string,
+    cursor?: PageCursor,
+  ): Promise<CursorPage<SessionSnapshotItem>>;
+  createSessionSnapshot(sessionId: string): Promise<SessionSnapshotItem>;
+  forkSessionFromSnapshot(
+    sessionId: string,
+    snapshotId: string,
+  ): Promise<SessionForkResult>;
 
   // Messages
   listMessages(sessionId: string): Promise<MessageRecord[]>;

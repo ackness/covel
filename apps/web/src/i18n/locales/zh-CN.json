@@ -542,6 +542,37 @@
     "menu": "菜单",
     "menuThisGame": "本局",
     "menuGameSettings": "本局设置…",
+    "menuSnapshots": "快照与分叉…",
+    "snapshots": {
+      "title": "快照与分叉",
+      "description": "保存当前进度，或从较早的快照另开一局。",
+      "save": "保存快照",
+      "saved": "快照已保存",
+      "fork": "分叉并打开",
+      "forkAria": "从 {{timestamp}} 的{{kind}}分叉并打开",
+      "forked": "新存档已创建",
+      "missingMedia": "新存档中有 {{total}} 个媒体文件不可用。",
+      "empty": "还没有快照。",
+      "older": "显示更早的快照",
+      "loading": "正在加载快照…",
+      "retry": "重试",
+      "executing": "请等当前回合结束。",
+      "operatorRequired": "此服务器要求使用运维令牌才能创建新存档。",
+      "kind": {
+        "auto": "自动快照",
+        "manual": "手动快照",
+        "fork": "分叉快照"
+      },
+      "pending": {
+        "save": "正在保存快照…",
+        "fork": "正在创建新存档…"
+      },
+      "error": {
+        "load": "无法加载快照。",
+        "save": "无法保存快照。",
+        "fork": "无法从这份快照创建新存档。"
+      }
+    },
     "menuRestart": "重新开局",
     "menuExport": "导出存档",
     "menuPreferences": "偏好",

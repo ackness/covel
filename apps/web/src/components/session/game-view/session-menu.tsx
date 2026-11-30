@@ -5,6 +5,7 @@ import {
   Code,
   Database,
   Download,
+  GitFork,
   ListTree,
   Menu,
   RotateCcw,
@@ -32,6 +33,7 @@ interface SessionMenuProps {
   /** This game's theme choice; draws nothing when no plugin offers themes. */
   readonly themeSection: ReactNode;
   readonly onOpenGameSettings: () => void;
+  readonly onOpenSnapshots: () => void;
   readonly onOpenSettings: () => void;
   readonly onRestart: () => void;
   readonly onExport: () => void;
@@ -51,6 +53,7 @@ export function SessionMenu({
   onViewModeChange,
   themeSection,
   onOpenGameSettings,
+  onOpenSnapshots,
   onOpenSettings,
   onRestart,
   onExport,
@@ -68,6 +71,11 @@ export function SessionMenu({
         icon={SlidersHorizontal}
         label={t("session.menuGameSettings")}
         onSelect={onOpenGameSettings}
+      />
+      <MenuItem
+        icon={GitFork}
+        label={t("session.menuSnapshots")}
+        onSelect={onOpenSnapshots}
       />
       <MenuItem
         icon={RotateCcw}

@@ -24,6 +24,7 @@ function setup(developerMode: boolean, themeSection: ReactNode = null) {
   const calls = {
     onViewModeChange: vi.fn(),
     onOpenGameSettings: vi.fn(),
+    onOpenSnapshots: vi.fn(),
     onOpenSettings: vi.fn(),
     onRestart: vi.fn(),
     onExport: vi.fn(),
@@ -54,6 +55,7 @@ it("lists this game, preferences and no developer section by default", async () 
   const { menu } = setup(false, <p>theme section</p>);
   for (const name of [
     "This game's settings…",
+    "Snapshots and forks…",
     "Start over",
     "Export save",
     "Settings…",

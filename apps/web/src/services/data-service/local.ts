@@ -7,6 +7,7 @@ import {
   decodePageCursor,
   encodePageCursor,
   type CursorPage,
+  type PageCursor,
 } from "@covel/shared";
 import type {
   BrowserCheckpoint,
@@ -21,6 +22,7 @@ import type { SessionStatus } from "../api.js";
 import type {
   MessageRecord,
   SessionRecord,
+  SessionSnapshotItem,
   WorldRecord,
   WorldSummary,
 } from "../api.js";
@@ -54,6 +56,7 @@ import type {
 
 /** Default keyset page size when a caller omits `limit` (mirrors the API default). */
 const DEFAULT_MESSAGES_PAGE_LIMIT = 80;
+const SNAPSHOT_PAGE_LIMIT = 50;
 const CATALOG_REQUEST_TIMEOUT_MS = 5000;
 const EPHEMERAL_SERVER_JOB_NAMESPACES = new Set([
   "_runtime_jobs",
@@ -504,6 +507,86 @@ export class LocalDataService implements DataService {
   async getSession(sessionId: string): Promise<SessionRecord | null> {
     const s = (await (await this.ready()).getSession(sessionId))?.session;
     return s ? toFrontendSession(s) : null;
+  }
+
+  async listSessionSnapshots(
+    sessionId: string,
+    cursor?: PageCursor,
+  ): Promise<CursorPage<SessionSnapshotItem>> {
+    const checkpoint = await (await this.ready()).getLatestCheckpoint(sessionId);
+    if (!checkpoint) throw new Error(`Session not found: ${sessionId}`);
+    const before = cursor ? decodePageCursor(cursor) : undefined;
+    const page = checkpoint.snapshots
+      .filter(
+        ({ createdAt, id }) =>
+          !before ||
+          createdAt < before.createdAt ||
+          (createdAt === before.createdAt && id < before.id),
+      )
+      .sort(
+        (left, right) =>
+          left.createdAt.localeCompare(right.createdAt) ||
+          left.id.localeCompare(right.id),
+      )
+      .slice(-SNAPSHOT_PAGE_LIMIT - 1);
+    const items = page
+      .slice(-SNAPSHOT_PAGE_LIMIT)
+      .map(({ id, kind, createdAt }) => ({ id, kind, createdAt }));
+    const oldest = items[0];
+    return {
+      items,
+      nextCursor:
+        oldest && page.length > items.length
+          ? encodePageCursor({ id: oldest.id, createdAt: oldest.createdAt })
+          : null,
+    };
+  }
+
+  async createSessionSnapshot(sessionId: string): Promise<SessionSnapshotItem> {
+    return this.withSessionWorkspaceLock(sessionId, async () => {
+      await this.syncToServerNow(sessionId);
+      const actionId = `local:snapshot:${crypto.randomUUID()}`;
+      await this.stageServerCommitNow(sessionId, actionId);
+      const snapshot = await api.createSessionSnapshot(sessionId);
+      await this.commitFromServerNow(sessionId, actionId);
+      return snapshot;
+    });
+  }
+
+  async forkSessionFromSnapshot(sessionId: string, snapshotId: string) {
+    return this.withSessionWorkspaceLock(sessionId, async () => {
+      await this.syncToServerNow(sessionId);
+      const vault = await this.ready();
+      const parent = await vault.getLatestCheckpoint(sessionId);
+      if (!parent?.snapshots.some((snapshot) => snapshot.id === snapshotId))
+        throw new Error("Snapshot not found");
+      const world = parent.session.worldId
+        ? await vault.getWorld(parent.session.worldId)
+        : parent.world;
+      const fork = await api.forkSessionFromSnapshot(sessionId, snapshotId);
+      try {
+        await vault.withSessionLock(fork.sessionId, async () => {
+          const commit = await api.fetchBrowserCommit(
+            fork.sessionId,
+            initialBrowserCheckpointActionId(fork.sessionId),
+            0,
+            fork.forkSnapshotId,
+          );
+          if (commit.checkpoint.sessionId !== fork.sessionId)
+            throw new Error("Fork returned a different session");
+          await vault.applySessionCommit(
+            { ...commit, checkpoint: { ...commit.checkpoint, world } },
+            { digestOf: commit.checkpoint },
+          );
+        });
+      } catch (error) {
+        await api.deleteSession(fork.sessionId, { silentErrors: true }).catch(
+          ignoreError("delete server fork after failed browser save"),
+        );
+        throw error;
+      }
+      return fork;
+    });
   }
 
   async createSession(

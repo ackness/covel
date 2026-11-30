@@ -713,10 +713,12 @@ These two endpoints are the internal sync protocol of the web `LocalDataService`
 
 To create a new local save, the client first creates the session on the server with `POST /api/sessions` (resolving plugins, importing world data and running lifecycle hooks), then requests `browser-commit` with body `{ actionId: "local:create:<sessionId>", baseRevision: 0 }`. When the server has no head for that session yet and the session has no completed player turn, it exports its current state as revision `1`, and the client stores it as the save's first revision. The browser does not build an initial save of its own; every later upload is a full replacement, with no special initialization branch. Retrying with the same actionId returns the same commit. If the first export fails, the client makes a best-effort deletion of the server session it just created.
 
+When forking from a snapshot, the client requests that same first export from the new session and includes the `forkSnapshotId` returned by `/fork`. The server checks that the snapshot was created by the fork, belongs to the new session, and has the same completed player turn count as the new session. The new save starts at revision `1` even if the source snapshot already contains player turns.
+
 | Method | Path                                   | Description                                                                            |
 | ------ | -------------------------------------- | -------------------------------------------------------------------------------------- |
 | PUT    | `/api/sessions/:id/browser-checkpoint` | Body `{ checkpoint }`. Replaces the temporary MemoryStore workspace in one transaction |
-| POST   | `/api/sessions/:id/browser-commit`     | Body `{ actionId, baseRevision }`. Exports the next full checkpoint                    |
+| POST   | `/api/sessions/:id/browser-commit`     | Body `{ actionId, baseRevision, forkSnapshotId? }`. Exports the next full checkpoint |
 
 - `browser-checkpoint` rejects an outdated revision. It also rejects a fork where the revision is the same but the head is different.
 - A full replacement takes session metadata from the browser save, including the player's plugin selection (`pluginSelection`). The server keeps only its own credentials and capability generations, such as the owner token hash and the session incarnation.
@@ -735,7 +737,7 @@ To create a new local save, the client first creates the session on the server w
 | 409         | `browser_private_profile_required` | The server's storage is not MemoryStore                                                                                                                                        |
 | 409         | `unsupported_browser_mutation`     | When a durable detached job exists, the upload deletes or rewrites the execution domain, or changes the session identity                                                       |
 | 409         | `world_deleting`                   | The original world or the target world is being deleted                                                                                                                        |
-| 409         | `browser_checkpoint_required`      | `browser-commit` before any checkpoint upload that is not a new save's first export (that needs no head, `baseRevision: 0`, the initial actionId and no completed player turn) |
+| 409         | `browser_checkpoint_required`      | No checkpoint has been uploaded and the request does not meet the first-export conditions for a new or forked save |
 | 409         | —                                  | A revision conflict, the session instance changed, or the session is being deleted                                                                                             |
 | 413         | —                                  | The `browser-checkpoint` request body is over 64 MiB                                                                                                                           |
 
@@ -1459,7 +1461,7 @@ The built-in interface does not use this group of endpoints for now. The "World"
 ### Snapshot / Fork
 
 > [!NOTE]
-> The server already supports manual snapshots, snapshot lists, and fork. The built-in web interface has no screen for these operations yet. It uses `GET /api/sessions/:id/view` for restore and reconnect.
+> In the built-in web interface, **Menu → Snapshots and forks…** lets players save a snapshot, list snapshots and open a separate save from a snapshot. Restore and reconnect use `GET /api/sessions/:id/view`.
 
 | Method | Path                                      | Description                                                            |
 | ------ | ----------------------------------------- | ---------------------------------------------------------------------- |
@@ -4801,7 +4803,7 @@ A snapshot saves the full session state at the end of a turn as one `payload`. I
 - There are three `kind` values: `auto` (automatic), `manual` (made by hand), and `fork` (written to the child session when a fork is made).
 
 > [!NOTE]
-> These server features are all implemented and covered by tests. The built-in Web UI uses `GET /api/sessions/:id/view` to restore and reconnect. There is no UI yet for a manual snapshot list or for forking.
+> Players can use [Menu → Snapshots and forks…](../start/data-and-upgrade.md#snapshots-and-forks). The built-in web interface uses `GET /api/sessions/:id/view` to restore and reconnect.
 
 #### `POST /api/sessions/:id/snapshots`
 

@@ -1,3 +1,4 @@
+import type { PageCursor } from "@covel/shared";
 import type { WorldRecord } from "../api.js";
 import * as api from "../api.js";
 import { isNotFound } from "../api/request.js";
@@ -173,6 +174,16 @@ export class RemoteDataService implements DataService {
   async listSessions(worldId?: string) {
     return api.listSessions(worldId);
   }
+  listSessionSnapshots(sessionId: string, cursor?: PageCursor) {
+    return api.listSessionSnapshots(sessionId, cursor);
+  }
+  createSessionSnapshot(sessionId: string) {
+    return api.createSessionSnapshot(sessionId);
+  }
+  forkSessionFromSnapshot(sessionId: string, snapshotId: string) {
+    return api.forkSessionFromSnapshot(sessionId, snapshotId);
+  }
+
   async getSession(sessionId: string) {
     try {
       // A session that is gone is an answer here (`null`), not an error to show.

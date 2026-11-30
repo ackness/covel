@@ -7,6 +7,7 @@ import {
   type SessionCommit,
 } from "@covel/store";
 import { createMemoryStore } from "@covel/store/memory";
+import { buildSnapshotPayload } from "@covel/runtime";
 import { createInProcessSessionLock } from "../../src/lib/session-lock.js";
 import { createBrowserWorkspaceRoutes } from "../../src/routes/api/browser-workspace.js";
 
@@ -55,11 +56,12 @@ async function upload(checkpoint: unknown): Promise<Response> {
 async function commit(
   actionId: string,
   baseRevision: number,
+  forkSnapshotId?: string,
 ): Promise<Response> {
   return app.request(`/api/sessions/${SESSION_ID}/browser-commit`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ actionId, baseRevision }),
+    body: JSON.stringify({ actionId, baseRevision, forkSnapshotId }),
   });
 }
 
@@ -146,6 +148,39 @@ describe("browser-private workspace exchange", () => {
     expect(await refused(`local:create:${SESSION_ID}`, 0)).toMatchObject({
       code: "browser_checkpoint_required",
     });
+  });
+
+  it("exports a fresh fork of a played session as revision 1", async () => {
+    const session = (await store.getSession(SESSION_ID))!;
+    await store.updateSession(SESSION_ID, { completedPlayerTurns: 3 });
+    const payload = await buildSnapshotPayload(store, SESSION_ID, "turn-3");
+    const snapshot = {
+      id: "fork-snapshot",
+      sessionId: SESSION_ID,
+      turnId: "turn-3",
+      payload,
+      createdAt: session.createdAt,
+    };
+    await store.saveSnapshot({ ...snapshot, kind: "manual" });
+
+    const requestFirst = () =>
+      commit(`local:create:${SESSION_ID}`, 0, snapshot.id);
+    expect((await requestFirst()).status).toBe(409);
+
+    await store.saveSnapshot({ ...snapshot, kind: "fork", parentId: "source" });
+    await store.updateSession(SESSION_ID, { completedPlayerTurns: 4 });
+    expect((await requestFirst()).status).toBe(409);
+    await store.updateSession(SESSION_ID, { completedPlayerTurns: 3 });
+
+    const response = await requestFirst();
+    expect(response.status).toBe(200);
+    const initial = (await response.json()) as SessionCommit;
+    expect(initial).toMatchObject({
+      baseRevision: 0,
+      revision: 1,
+      checkpoint: { session: { completedPlayerTurns: 3 } },
+    });
+    expect(await (await requestFirst()).json()).toEqual(initial);
   });
 
   it("restores a revision-1 save whole, even with the initial action", async () => {
