@@ -171,6 +171,38 @@
       color 120ms ease;
   }
 
+  .ui-composer-abort {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    align-self: stretch;
+    inline-size: var(--ui-control-touch);
+    border: 0;
+    border-inline-start: 1px solid var(--rule-color);
+    border-radius: var(--radius-control);
+    background: transparent;
+    color: var(--color-muted-foreground);
+    cursor: pointer;
+    transition:
+      background-color 120ms ease,
+      color 120ms ease;
+  }
+
+  .ui-composer-abort:hover {
+    background-color: color-mix(
+      in oklab,
+      var(--color-foreground) 6%,
+      transparent
+    );
+    color: var(--color-destructive);
+  }
+
+  .ui-composer-abort:focus-visible {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: -2px;
+  }
+
   .ui-composer-submit:enabled:hover {
     background-color: color-mix(
       in oklab,
@@ -199,6 +231,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .ui-composer-input,
+  .ui-composer-abort,
   .ui-composer-submit {
     transition: none;
   }

@@ -357,7 +357,6 @@ For details of these switches, see [Runtime Contract](#runtime-contract).
 | `E2E_BASE_URL` / `E2E_MODEL_SLOT`                     | `http://127.0.0.1:5181` / `e2e` | Address used when Playwright tests an external environment. The model role used by the plugin verification script |
 | `COVEL_RANDOM_SEED`                                   | —                               | For server tests only: `ctx.random` in plugins gives the same numbers on every run                                |
 | `CI`                                                  | `false`                         | CI mode. Affects how lint and Playwright behave                                                                   |
-| `LIVE_LLM_ENABLED`                                    | `false`                         | Turns on tests that call real providers                                                                           |
 | `COVEL_PG_PREFLIGHT_HOST` / `COVEL_PG_PREFLIGHT_PORT` | `127.0.0.1` / `5432`            | Target of the TCP check before `dev:pg` starts                                                                    |
 | `COVEL_PG_PREFLIGHT_SKIP`                             | `false`                         | Set to `1` to skip the TCP check of `dev:pg`                                                                      |
 

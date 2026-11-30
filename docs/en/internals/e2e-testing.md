@@ -16,8 +16,8 @@ This runs all the Chromium specs under `tests/e2e/`. The default suite does not 
 To run just one file or one test, pass the arguments straight to Playwright:
 
 ```bash
-pnpm exec playwright test tests/e2e/game-session.spec.ts
-pnpm exec playwright test tests/e2e/game-session.spec.ts --grep "restore"
+pnpm exec playwright test tests/e2e/frontend-navigation.spec.ts
+pnpm exec playwright test tests/e2e/frontend-navigation.spec.ts --grep "debugger navigation"
 pnpm exec playwright test --project=chromium tests/e2e/i18n.spec.ts
 ```
 
@@ -25,7 +25,7 @@ To debug step by step:
 
 ```bash
 pnpm e2e:ui
-pnpm exec playwright test --debug tests/e2e/game-session.spec.ts
+pnpm exec playwright test --debug tests/e2e/frontend-navigation.spec.ts
 ```
 
 `pnpm e2e:ui` opens the Playwright interface, and `--debug` runs a single spec step by step.
@@ -42,7 +42,8 @@ When `E2E_BASE_URL` is not set, Playwright starts its own isolated set of test s
 
 - Both frontends proxy `/api/*` to port 3101.
 - The tests do not reuse the 5173/3001 processes from `pnpm dev`, so old Vite caches and the local SQLite data cannot affect the results.
-- Every run rebuilds, so frontend changes take effect directly, with no manual build.
+- Each startup checks the production build inputs. It reuses the cache for matching content and rebuilds after frontend changes.
+- The server starts once, using the test process's environment and temporary directories.
 - The test server uses its own temporary `COVEL_HOME`, user world directory and plugin directory, and these are cleaned up when the process ends. It does not read or change your `~/.covel`.
 
 ### Two Projects
@@ -92,21 +93,15 @@ After `E2E_BASE_URL` is set:
 
 ### Running with a Real Model
 
-The AI world generation interface flow is covered by `world-generation-progress.spec.ts`, which uses a fake model service and finishes in seconds (see [Model output without a real model](#model-output-without-a-real-model)).
+`world-generation-progress.spec.ts` uses a fake model service to verify world creation, persistence and preparation (see [Model output without a real model](#model-output-without-a-real-model)).
 
-To verify AI world generation and a three-turn game flow with a real model, you must turn it on explicitly. This makes model requests and costs money:
-
-```bash
-cp llm.toml.example llm.toml
-cp .env.llm.example .env.llm
-LIVE_LLM_ENABLED=1 pnpm e2e
-```
+To check setup, character creation and plugin scheduling across turns with a real model, run the [real-model verification script](../ship/real-model.md). To assess world generation quality, open **AI Create World** in an isolated test environment, generate a world from a brief and check its data and game setup. Both flows call the configured model.
 
 ## Writing a Spec: Shared Helpers
 
 `tests/e2e/helpers/player.ts` provides the common actions and assertions for session specs. New specs use them directly, and do not copy their own versions.
 
-A new spec runs on the built page by default. Write `import("/src/...")` only when the spec really needs to call application internal modules in the page. Such a spec is automatically assigned to `chromium-dev`, and it runs on the dev server, which is much slower.
+A new spec runs on the built page by default. A spec that calls application modules in the page through `import("/src/...")` runs its entire file in `chromium-dev`. Put cases that use only the UI or HTTP in separate files so they can use the built page.
 
 | Helper                       | Purpose                                                                                                 |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------- |
@@ -204,7 +199,6 @@ For the arguments and the details of recording, see [Recording and replay](../sh
 | ----------------------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
 | `E2E_BASE_URL`          | For `chromium`, `http://127.0.0.1:5183`; for `chromium-dev`, `http://127.0.0.1:5181` | The address Playwright navigates pages to. When set, it means you use an external environment you manage yourself               |
 | `E2E_MODEL_SLOT`        | Not set (follows the configured model routing)                                       | The slot that `pnpm e2e:verify` makes story runtimes use. Same as `--slot`                                                      |
-| `LIVE_LLM_ENABLED`      | `false`                                                                              | Explicitly turns on Playwright/Vitest flows that access a real model service                                                    |
 | `COVEL_STORY_BASE_URL`  | Not read by any code                                                                 | Does not override a slot; the proxy address is written directly into `llm.toml`                                                 |
 | `COVEL_PLUGIN_BASE_URL` | Not read by any code                                                                 | Does not override a slot; the proxy address is written directly into `llm.toml`                                                 |
 | `CI`                    | `false`                                                                              | Full-suite CI uses two retries and one worker; extensions always use zero retries and one worker. Both forbid `test.only` in CI |
@@ -245,7 +239,7 @@ Each of the eight `e2e` shards owns its runner, checkout, install, build and tem
 
 `node scripts/check-e2e-shards.mjs` centrally validates the full collection, the eight-shard ID union and all extension files on the static-check runner. Browser runners collect tests during actual execution instead of starting another `--list` process first; execution logs still record test counts and names.
 
-The public Playwright `preprocess`, `skipSharding` and `exclude` APIs in `scripts/e2e-sharding.mjs` assign complete files, preserving serial suites and file hooks. `tests/e2e/shard-durations.json` records median file durations from four sampled successful full runs, scaled by the current test count. New files use estimated cost per test, with development tests weighted three times higher. Longest files go to the lightest runner, spreading slow development tests across all shards. Every shard uses the same deterministic order without extra skips, grep or retries. Compare complete `--list` test IDs to prove an exact, disjoint union.
+The public Playwright `preprocess`, `skipSharding` and `exclude` APIs in `scripts/e2e-sharding.mjs` assign complete files, preserving serial suites and file hooks. `tests/e2e/shard-durations.json` records test durations per file from a successful full run on two logical CPUs with one worker and zero retries. Weights scale with the current test count. A new development test has three times the default weight of a production test. The longest files go to the lightest runner. Use `--list` to verify that each test ID appears in exactly one shard.
 
 The production test bundle is cached by `@covel/web#build:e2e` in `dist/web-e2e`. Each startup still validates source, Vite configuration, root environment files and `VITE_*` inputs; directory existence never establishes freshness. Repeated previews reuse identical content on the same runner. Smoke and extensions have separate runners; extensions and their subsequent stress run share the build cache. Turbo transit tasks hash dependencies without rebuilding the SDK while Vite serves development modules, preventing reads of partially written files. Installation and server startup still prepare the SDK. Preview API ports affect only the startup proxy, allowing 3101/3102 to reuse the bundle. Builds and temporary user homes remain isolated across runners.
 
@@ -279,7 +273,7 @@ CI=true flock /tmp/covel-e2e.lock taskset -c "$cpus" pnpm e2e:extensions
 CI=true PLAYWRIGHT_HTML_OUTPUT_DIR=tests/e2e/report/extensions-stress flock /tmp/covel-e2e.lock taskset -c "$cpus" pnpm e2e:extensions tests/e2e/sandbox-surfaces.acceptance.ts --grep 'a delayed runtime approval|plugin pages keep the host input' --repeat-each=3 --workers=1 --retries=0 --output=tests/e2e/artifacts/extensions-stress
 ```
 
-Compare the unsharded collection with the union of all eight `--shard=<n>/8 --list` test IDs: both projects must appear exactly once, with no omissions. Check that extension collection includes every acceptance file. Do not freeze historical test totals; record paid-model opt-ins and existing conditional skips separately.
+Compare the unsharded collection with the union of all eight `--shard=<n>/8 --list` test IDs. Each test must appear in exactly one shard. Check that extension collection includes every acceptance file. Report the current numbers of collected, executed and skipped tests.
 
 ## Player-Flow Acceptance Before a Release
 
@@ -305,7 +299,7 @@ When a change affects play or the plugin lifecycle, also go through the player f
 Record the results at the end: the model actually used, the build version, the result of each flow, and the boundaries that were not covered.
 
 > [!IMPORTANT]
-> A real-model case skipped in the default E2E run does not count as real-model verification. An API that returns success is not a substitute for going through the whole flow on the page. After release, download the artifacts and check the version, the resources and the startup result.
+> Real-model player acceptance requires completing the flow on the page. After release, download the artifacts and check the version, resources and startup result.
 
 For the full release steps, see the [release checklist](./desktop-packaging.md#release-checklist).
 

@@ -75,7 +75,7 @@ html[data-theme="panel"] {
   --panel-section-padding-x: 1rem;
   --panel-section-padding-y: 0.875rem;
   --composer-max-width: 47.5rem;
-  --session-column-max-width: 50.5rem;
+  --session-column-max-width: 47.5rem;
 
   --type-display: var(--font-display);
   --type-body: var(--font-sans);
@@ -336,6 +336,15 @@ html[data-theme="panel"] .ui-composer-submit {
   border-radius: 0.625rem;
   background: var(--color-primary);
   color: var(--color-primary-foreground);
+}
+
+html[data-theme="panel"] .ui-composer-abort {
+  align-self: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  margin-inline-end: 0.25rem;
+  border-left: 0;
+  border-radius: 0.625rem;
 }
 
 html[data-theme="panel"] .ui-composer-submit:disabled {

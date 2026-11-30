@@ -55,7 +55,7 @@ export function Creation({ copy }: { copy: Copy }) {
                   {text.app.steps.map((step) => (
                     <li
                       key={step}
-                      className="inline-flex items-center gap-1 text-[11px] text-muted"
+                      className="inline-flex items-center gap-1 text-xs text-muted"
                     >
                       <Check size={12} className="text-accent" aria-hidden />
                       {step}
@@ -70,7 +70,7 @@ export function Creation({ copy }: { copy: Copy }) {
                   {text.app.parts.map((part) => (
                     <li
                       key={part}
-                      className="rounded-md border border-line bg-raised px-2 py-1 text-[11px] text-muted"
+                      className="rounded-md border border-line bg-raised px-2 py-1 text-xs text-muted"
                     >
                       {part}
                     </li>

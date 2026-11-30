@@ -41,13 +41,13 @@ export function Worlds({ copy }: { copy: Copy }) {
                 />
                 <span
                   aria-hidden
-                  className="absolute top-4 left-4 flex size-8 items-center justify-center rounded-full border border-line bg-raised font-mono text-[10px] text-muted"
+                  className="absolute top-4 left-4 flex size-8 items-center justify-center rounded-full border border-line bg-raised font-mono text-[11px] text-muted"
                 >
                   {String(index + 1).padStart(2, "0")}
                 </span>
               </div>
               <div className="p-6 sm:p-7">
-                <p className="text-[11px] font-medium tracking-wide text-accent">
+                <p className="text-xs font-medium tracking-wide text-accent">
                   {world.genre}
                 </p>
                 <h3 className="mt-3 font-display text-2xl font-semibold text-balance">

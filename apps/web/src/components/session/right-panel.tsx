@@ -358,7 +358,7 @@ function SessionRightPanel({
                       />
                       <span className="flex h-full w-full flex-col items-center justify-center gap-0.5 overflow-hidden px-1">
                         <ItemIcon className="w-4 h-4 shrink-0" />
-                        <span className="block w-full max-w-full truncate text-center text-[9px] leading-none whitespace-nowrap">
+                        <span className="block w-full max-w-full truncate text-center text-[11px] leading-tight whitespace-nowrap">
                           {item.shortLabel ?? compactTabLabel(item.label)}
                         </span>
                       </span>

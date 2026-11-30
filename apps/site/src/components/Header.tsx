@@ -149,7 +149,7 @@ export function Header({
       {!menuOpen && (
         <nav
           aria-label={copy.nav.quick}
-          className="flex gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden border-t border-line px-4 py-2 lg:hidden"
+          className={`${container} flex gap-1 overflow-x-auto border-t border-line py-2 scrollbar-none lg:hidden`}
         >
           {links.map((link) => (
             <a

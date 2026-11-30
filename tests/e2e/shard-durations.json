@@ -1,238 +1,254 @@
 {
   "chromium-dev/browser-initialization.spec.ts": {
-    "seconds": 12.15,
-    "tests": 1
+    "seconds": 17.4,
+    "tests": 2
   },
   "chromium-dev/browser-media-cache.spec.ts": {
-    "seconds": 8.9,
+    "seconds": 6.7,
     "tests": 1
   },
   "chromium-dev/browser-state-cache.spec.ts": {
-    "seconds": 11.5,
+    "seconds": 8.9,
     "tests": 1
   },
   "chromium-dev/browser-workspace-concurrency.spec.ts": {
-    "seconds": 42.3,
+    "seconds": 32.7,
     "tests": 5
   },
   "chromium-dev/browser-world-concurrency.spec.ts": {
-    "seconds": 16.95,
+    "seconds": 13.2,
     "tests": 2
   },
   "chromium-dev/catalog-accessibility.spec.ts": {
-    "seconds": 3.0,
+    "seconds": 2.1,
     "tests": 1
   },
   "chromium-dev/frontend-lifecycle.spec.ts": {
-    "seconds": 51.85,
-    "tests": 5
+    "seconds": 20,
+    "tests": 2
   },
   "chromium-dev/plugin-assets-isolation.spec.ts": {
-    "seconds": 7.45,
+    "seconds": 5.7,
     "tests": 7
   },
   "chromium-dev/remote-ui-cache.spec.ts": {
-    "seconds": 19.85,
+    "seconds": 15.2,
     "tests": 2
   },
   "chromium-dev/session-credentials.spec.ts": {
-    "seconds": 19.6,
+    "seconds": 14.7,
     "tests": 2
   },
   "chromium-dev/session-prep-lore.spec.ts": {
-    "seconds": 26.3,
+    "seconds": 19.6,
     "tests": 2
   },
   "chromium-dev/world-data-receivers.spec.ts": {
-    "seconds": 21.6,
+    "seconds": 15.5,
     "tests": 2
   },
   "chromium-dev/world-dimension-authoring.spec.ts": {
-    "seconds": 40.25,
+    "seconds": 29.5,
     "tests": 1
   },
   "chromium-dev/world-plugin-selection.spec.ts": {
-    "seconds": 17.25,
+    "seconds": 12,
     "tests": 1
   },
   "chromium-dev/world-session-credentials.spec.ts": {
-    "seconds": 18.05,
+    "seconds": 14.4,
     "tests": 2
   },
-  "chromium/ai-world-gen.spec.ts": {
-    "seconds": 2.4,
-    "tests": 1
-  },
   "chromium/appearance.spec.ts": {
-    "seconds": 47.25,
+    "seconds": 33.3,
     "tests": 15
   },
   "chromium/aurora-motion.spec.ts": {
-    "seconds": 15.4,
+    "seconds": 11,
     "tests": 5
   },
   "chromium/auto-advance.spec.ts": {
-    "seconds": 14.85,
+    "seconds": 11.4,
     "tests": 2
   },
   "chromium/browser-private-local-world.spec.ts": {
-    "seconds": 5.1,
+    "seconds": 2.5,
     "tests": 1
   },
   "chromium/bundled-views.spec.ts": {
-    "seconds": 53.4,
+    "seconds": 36.1,
     "tests": 5
   },
   "chromium/composer-modes.spec.ts": {
-    "seconds": 3.45,
+    "seconds": 3,
     "tests": 1
   },
   "chromium/configuration-propagation.spec.ts": {
-    "seconds": 8.85,
+    "seconds": 6.9,
     "tests": 1
   },
+  "chromium/design-showcase.spec.ts": {
+    "seconds": 2.5,
+    "tests": 2
+  },
   "chromium/ensemble-orchestration.spec.ts": {
-    "seconds": 39.55,
+    "seconds": 31.5,
     "tests": 4
   },
   "chromium/execution-recovery.spec.ts": {
-    "seconds": 19.65,
+    "seconds": 11.4,
     "tests": 5
   },
   "chromium/execution-retry-batch.spec.ts": {
-    "seconds": 8.55,
+    "seconds": 6.4,
     "tests": 1
   },
+  "chromium/frontend-navigation.spec.ts": {
+    "seconds": 8.8,
+    "tests": 3
+  },
   "chromium/full-flow.spec.ts": {
-    "seconds": 9.29,
-    "tests": 9
+    "seconds": 2.7,
+    "tests": 3
   },
   "chromium/gameplay-experience.spec.ts": {
-    "seconds": 14.85,
+    "seconds": 7.9,
     "tests": 2
   },
   "chromium/i18n.spec.ts": {
-    "seconds": 4.05,
+    "seconds": 4.1,
     "tests": 3
   },
   "chromium/lazy-chunk-retry.spec.ts": {
-    "seconds": 3.85,
+    "seconds": 2.4,
     "tests": 1
   },
   "chromium/llm-capability.spec.ts": {
-    "seconds": 18.9,
+    "seconds": 12.5,
     "tests": 4
   },
   "chromium/llm-model-binding.spec.ts": {
-    "seconds": 8.85,
+    "seconds": 6.1,
     "tests": 2
   },
   "chromium/llm-model-configurations.spec.ts": {
-    "seconds": 6.2,
+    "seconds": 4.6,
     "tests": 1
   },
   "chromium/narrative-only-setup.spec.ts": {
-    "seconds": 12.5,
+    "seconds": 8.7,
     "tests": 2
   },
   "chromium/onboarding.spec.ts": {
-    "seconds": 15.4,
+    "seconds": 11,
     "tests": 4
   },
   "chromium/operation-failure-notice.spec.ts": {
-    "seconds": 4.85,
+    "seconds": 3.3,
     "tests": 1
   },
   "chromium/orchestration-settings.spec.ts": {
-    "seconds": 8.4,
+    "seconds": 5.7,
     "tests": 1
   },
   "chromium/page-policy.spec.ts": {
-    "seconds": 8.12,
+    "seconds": 6.1,
     "tests": 4
   },
   "chromium/plugin-diagnostics.spec.ts": {
-    "seconds": 9.35,
+    "seconds": 7.7,
     "tests": 2
   },
   "chromium/plugin-install.spec.ts": {
-    "seconds": 7.3,
+    "seconds": 5.2,
     "tests": 2
   },
   "chromium/plugin-theme-packs.spec.ts": {
-    "seconds": 60.3,
+    "seconds": 38.8,
     "tests": 9
   },
   "chromium/plugin-update.spec.ts": {
-    "seconds": 6.85,
+    "seconds": 4.7,
     "tests": 2
   },
   "chromium/plugin-webview-actions.spec.ts": {
-    "seconds": 3.8,
-    "tests": 1
+    "seconds": 3.7,
+    "tests": 2
   },
   "chromium/plugin-webview-isolation.spec.ts": {
-    "seconds": 5.47,
+    "seconds": 3.4,
     "tests": 22
   },
   "chromium/presentation-runtime.spec.ts": {
-    "seconds": 20.8,
-    "tests": 4
+    "seconds": 16.7,
+    "tests": 5
   },
   "chromium/provider-lifecycle.spec.ts": {
-    "seconds": 26.55,
-    "tests": 7
+    "seconds": 24.4,
+    "tests": 10
   },
   "chromium/reasoning-display.spec.ts": {
-    "seconds": 9.35,
+    "seconds": 5.7,
     "tests": 2
   },
   "chromium/session-summary.spec.ts": {
-    "seconds": 7.5,
+    "seconds": 3.9,
     "tests": 2
   },
   "chromium/settings-import.spec.ts": {
-    "seconds": 8.25,
+    "seconds": 5.4,
     "tests": 2
   },
   "chromium/settings-panels.spec.ts": {
-    "seconds": 10.3,
+    "seconds": 7.8,
     "tests": 3
   },
+  "chromium/stage-header-controls.spec.ts": {
+    "seconds": 5.1,
+    "tests": 2
+  },
   "chromium/stage-mode.spec.ts": {
-    "seconds": 17.9,
+    "seconds": 10.8,
     "tests": 3
   },
   "chromium/stage-render-followups.spec.ts": {
-    "seconds": 7.8,
+    "seconds": 8.7,
+    "tests": 4
+  },
+  "chromium/story-drafts.spec.ts": {
+    "seconds": 8.7,
     "tests": 2
   },
   "chromium/tabletop-check.spec.ts": {
-    "seconds": 11.45,
+    "seconds": 7,
     "tests": 2
   },
   "chromium/theme-save.spec.ts": {
-    "seconds": 10.55,
+    "seconds": 7.5,
     "tests": 1
   },
   "chromium/typed-form.spec.ts": {
-    "seconds": 7.05,
+    "seconds": 4.4,
     "tests": 2
   },
-  "chromium/world-generation-progress.spec.ts": {
-    "seconds": 17.05,
+  "chromium/world-catalog-layout.spec.ts": {
+    "seconds": 3.2,
     "tests": 4
   },
+  "chromium/world-generation-progress.spec.ts": {
+    "seconds": 15.8,
+    "tests": 5
+  },
   "chromium/world-install.spec.ts": {
-    "seconds": 6.65,
+    "seconds": 4.9,
     "tests": 2
   },
   "chromium/world-time-labels.spec.ts": {
-    "seconds": 14.75,
+    "seconds": 10.7,
     "tests": 4
   },
   "chromium/world-update.spec.ts": {
-    "seconds": 6.05,
+    "seconds": 3.6,
     "tests": 2
   }
 }

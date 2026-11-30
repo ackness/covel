@@ -128,7 +128,7 @@ export function CapabilityTags({
         {inputTags.map((x) => (
           <span
             key={x.key}
-            className={`inline-flex items-center px-1.5 py-0.5 text-[10px] font-medium rounded ${x.color}`}
+            className={`inline-flex items-center px-1.5 py-0.5 text-[11px] font-medium rounded-(--radius-sm) ${x.color}`}
           >
             {x.label}
           </span>
@@ -136,7 +136,7 @@ export function CapabilityTags({
         {outputTags.map((x) => (
           <span
             key={x.key}
-            className={`inline-flex items-center px-1.5 py-0.5 text-[10px] font-medium rounded ${x.color}`}
+            className={`inline-flex items-center px-1.5 py-0.5 text-[11px] font-medium rounded-(--radius-sm) ${x.color}`}
           >
             {x.label}
           </span>
@@ -144,14 +144,14 @@ export function CapabilityTags({
         {featureTags.map((x) => (
           <span
             key={x.key}
-            className="inline-flex items-center px-1.5 py-0.5 text-[10px] font-medium rounded bg-muted text-muted-foreground"
+            className="inline-flex items-center px-1.5 py-0.5 text-[11px] font-medium rounded-(--radius-sm) bg-muted text-muted-foreground"
           >
             {x.label}
           </span>
         ))}
       </div>
       {(hasLimits || hasPricing) && (
-        <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-muted-foreground font-mono">
+        <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground font-mono">
           {cap.contextWindow ? (
             <span title={t("settings.contextWindow", "Context Window")}>
               {t("settings.contextWindowShort", "ctx")}:{" "}
@@ -280,12 +280,12 @@ export function CapabilityEditor({
         onUpdate={onUpdate}
       />
       <div className="space-y-1">
-        <Label className="text-[10px] uppercase tracking-widest text-muted-foreground">
+        <Label className="text-[11px] uppercase tracking-widest text-muted-foreground">
           {t("settings.pricing")}
         </Label>
         <div className="grid grid-cols-2 gap-2">
-          <div className="flex items-center gap-1">
-            <span className="text-[10px] text-muted-foreground w-8 shrink-0">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span className="shrink-0 whitespace-nowrap text-[11px] text-muted-foreground">
               {t("settings.pricingInput")}:
             </span>
             <PriceInput
@@ -299,8 +299,8 @@ export function CapabilityEditor({
               }
             />
           </div>
-          <div className="flex items-center gap-1">
-            <span className="text-[10px] text-muted-foreground w-8 shrink-0">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span className="shrink-0 whitespace-nowrap text-[11px] text-muted-foreground">
               {t("settings.pricingOutput")}:
             </span>
             <PriceInput
@@ -339,7 +339,7 @@ function CapabilityToggleGroup<T extends string>({
 }) {
   return (
     <div role="group" aria-label={label} className="space-y-1">
-      <Label className="text-[10px] uppercase tracking-widest text-muted-foreground">
+      <Label className="text-[11px] uppercase tracking-widest text-muted-foreground">
         {label}
       </Label>
       <div className="flex flex-wrap gap-1">
@@ -354,7 +354,7 @@ function CapabilityToggleGroup<T extends string>({
                 busy || (availableIds ? !availableIds.includes(id) : false)
               }
               onClick={() => onToggle(id)}
-              className={`px-2 py-0.5 text-[10px] rounded border transition-colors ${
+              className={`px-2 py-0.5 text-[11px] rounded-(--radius-sm) border transition-colors ${
                 active
                   ? "bg-primary/15 text-primary border-primary/30"
                   : "bg-muted/30 text-muted-foreground border-transparent hover:border-border"

@@ -16,8 +16,8 @@ pnpm e2e
 只想跑一个文件或一个测试时，把参数直接传给 Playwright：
 
 ```bash
-pnpm exec playwright test tests/e2e/game-session.spec.ts
-pnpm exec playwright test tests/e2e/game-session.spec.ts --grep "restore"
+pnpm exec playwright test tests/e2e/frontend-navigation.spec.ts
+pnpm exec playwright test tests/e2e/frontend-navigation.spec.ts --grep "debugger navigation"
 pnpm exec playwright test --project=chromium tests/e2e/i18n.spec.ts
 ```
 
@@ -25,7 +25,7 @@ pnpm exec playwright test --project=chromium tests/e2e/i18n.spec.ts
 
 ```bash
 pnpm e2e:ui
-pnpm exec playwright test --debug tests/e2e/game-session.spec.ts
+pnpm exec playwright test --debug tests/e2e/frontend-navigation.spec.ts
 ```
 
 `pnpm e2e:ui` 打开 Playwright 的界面，`--debug` 逐步跑单个 spec。
@@ -42,7 +42,8 @@ pnpm exec playwright test --debug tests/e2e/game-session.spec.ts
 
 - 两份前端都把 `/api/*` 代理到 3101。
 - 测试不会复用 `pnpm dev` 的 5173/3001 进程，所以旧的 Vite 缓存和本地 SQLite 数据不会影响结果。
-- 每次运行都会重新构建，前端改动直接生效，不需要手动构建。
+- 每次启动都会核对生产构建的输入。内容相同时复用缓存，前端改动后自动重建。
+- 服务端启动一次，使用测试进程提供的环境和临时目录。
 - 测试服务使用独立的临时 `COVEL_HOME`、用户世界目录和插件目录，进程结束后清理。它不会读取或改写你的 `~/.covel`。
 
 ### 两个 project
@@ -92,21 +93,15 @@ E2E_BASE_URL=http://localhost:5173 pnpm e2e
 
 ### 用真实模型跑
 
-AI 世界生成的界面流程由 `world-generation-progress.spec.ts` 用一个假的模型服务覆盖，几秒跑完（见[不访问真实模型的模型输出](#不访问真实模型的模型输出)）。
+`world-generation-progress.spec.ts` 用假模型服务验证世界创作、保存和准备开局（见[不访问真实模型的模型输出](#不访问真实模型的模型输出)）。
 
-要用真实模型验证 AI 世界生成和三回合游戏流程，需要显式打开。这会产生模型请求和费用：
-
-```bash
-cp llm.toml.example llm.toml
-cp .env.llm.example .env.llm
-LIVE_LLM_ENABLED=1 pnpm e2e
-```
+用真实模型检查开局、角色创建和多回合插件调度时，运行[真实模型验证脚本](../ship/real-model.md)。验收世界创作质量时，在隔离的测试环境中打开「AI 创建世界」，按一份简报构筑世界，检查资料和开局。这两种流程都会调用已配置的模型。
 
 ## 编写 spec：共享辅助函数
 
 `tests/e2e/helpers/player.ts` 提供会话类 spec 的公共动作和断言。新 spec 直接用它们，不要各自复制一份。
 
-新 spec 默认在打包后的页面上跑。只有确实要在页面里调用应用内部模块时才写 `import("/src/...")`：这样的 spec 会自动归到 `chromium-dev`，在开发服务器上跑，慢得多。
+新 spec 默认在打包后的页面上跑。在页面里调用应用内部模块的 spec 使用 `import("/src/...")`，整个文件会归到 `chromium-dev`。把只通过界面或 HTTP 操作的用例放在独立文件，让它们使用打包后的页面。
 
 | 辅助函数                     | 用途                                                          |
 | ---------------------------- | ------------------------------------------------------------- |
@@ -204,7 +199,6 @@ pnpm e2e:replay                           # 改之后
 | ----------------------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
 | `E2E_BASE_URL`          | `chromium` 用 `http://127.0.0.1:5183`，`chromium-dev` 用 `http://127.0.0.1:5181` | Playwright 页面导航地址；设了值表示使用你自己管理的外部环境                                |
 | `E2E_MODEL_SLOT`        | 不设（按配置的模型路由）                                                         | `pnpm e2e:verify` 让故事类 runtime 改用的 slot，等同于 `--slot`                            |
-| `LIVE_LLM_ENABLED`      | `false`                                                                          | 显式启用会访问真实模型服务的 Playwright/Vitest 流程                                        |
 | `COVEL_STORY_BASE_URL`  | 没有任何代码读取                                                                 | 不会覆盖 slot；代理地址直接写进 `llm.toml`                                                 |
 | `COVEL_PLUGIN_BASE_URL` | 没有任何代码读取                                                                 | 不会覆盖 slot；代理地址直接写进 `llm.toml`                                                 |
 | `CI`                    | `false`                                                                          | CI 完整套件重试 2 次、1 个 worker；扩展验收始终零重试、1 个 worker，两者均禁止 `test.only` |
@@ -245,7 +239,7 @@ pnpm docker:pg:down
 
 `node scripts/check-e2e-shards.mjs` 在静态检查 runner 集中校验完整清单、八片 ID 并集和所有扩展文件。浏览器 runner 随实际执行收集测试，不再在执行前额外启动一次 `--list`；测试数和名称仍保留在运行日志中。
 
-分片由 `scripts/e2e-sharding.mjs` 使用 Playwright 的公开 `preprocess` / `skipSharding` / `exclude` API 分配。文件保持完整，serial suite 和文件级 hook 不拆开；以 `tests/e2e/shard-durations.json` 保存本次采样的四次成功完整运行的每文件耗时中位数，按当前测试数缩放；新文件按测试数估算，开发 project 默认三倍权重。最长文件优先分到当前负载最小的 runner，避免慢的开发用例集中到最后一片。所有分片使用同一确定性顺序，不设置额外 skip、grep 或重试；用 `--list` 的完整 ID 并集确认无重复、无遗漏。
+分片由 `scripts/e2e-sharding.mjs` 使用 Playwright 的公开 `preprocess` / `skipSharding` / `exclude` API 分配。分配以完整文件为单位，保留 serial suite 和文件级 hook。`tests/e2e/shard-durations.json` 记录一次双逻辑 CPU、单 worker、零重试的成功全量运行中各文件的用例耗时。权重按当前测试数缩放，新开发文件的默认单条权重是生产用例的三倍。最长文件优先分到当前负载最小的 runner。用 `--list` 核对所有分片的测试 ID，确保每条用例都恰好出现一次。
 
 生产测试包由 `@covel/web#build:e2e` 通过 Turbo 缓存到 `dist/web-e2e`。每次启动仍校验源码、Vite 配置、根环境文件和 `VITE_*` 输入，不能按目录存在跳过；同一 runner 上重复预览会复用相同内容；smoke 与扩展使用独立 runner，扩展与其后压力验证共享构建缓存。依赖用 Turbo transit 任务参与 hash，但不在 Vite 开发服务运行时重新构建 SDK，避免读取写入中的模块；SDK 仍由安装和服务端启动准备。预览 API 端口只影响启动时代理，不进入 bundle 内容，3101/3102 可以复用；runner 之间仍隔离构建和临时用户目录。
 
@@ -279,7 +273,7 @@ CI=true flock /tmp/covel-e2e.lock taskset -c "$cpus" pnpm e2e:extensions
 CI=true PLAYWRIGHT_HTML_OUTPUT_DIR=tests/e2e/report/extensions-stress flock /tmp/covel-e2e.lock taskset -c "$cpus" pnpm e2e:extensions tests/e2e/sandbox-surfaces.acceptance.ts --grep 'a delayed runtime approval|plugin pages keep the host input' --repeat-each=3 --workers=1 --retries=0 --output=tests/e2e/artifacts/extensions-stress
 ```
 
-收集时先比较不分片列表与八个 `--shard=<n>/8 --list` 的测试 ID 并集，确认两个 project 无重复、无遗漏，再检查扩展列表包含全部验收文件。不要固定历史测试总数；真实模型 opt-in 与已有条件性跳过要分别记录。
+收集时先比较不分片列表与八个 `--shard=<n>/8 --list` 的测试 ID 并集，确认两个 project 无重复、无遗漏，再检查扩展列表包含全部验收文件。报告当前收集、执行和跳过的数量。
 
 ## 发版前的玩家流程验收
 
@@ -305,7 +299,7 @@ CI=true PLAYWRIGHT_HTML_OUTPUT_DIR=tests/e2e/report/extensions-stress flock /tmp
 最后记录下来：实际用的模型、构建版本、每个流程的结果，以及没有覆盖到的边界。
 
 > [!IMPORTANT]
-> 默认 E2E 里被跳过的真实模型用例，不能算作真实模型验证。接口返回成功，也不能代替在页面上走完整个流程。发布之后，再下载产物核对版本、资源和启动结果。
+> 真实模型的玩家验收需要在页面上走完流程。发布之后，再下载产物核对版本、资源和启动结果。
 
 完整的发版步骤见[发版清单](./desktop-packaging.md#release-checklist)。
 
