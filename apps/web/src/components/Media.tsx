@@ -16,7 +16,14 @@
  * snapshots, etc.).
  */
 
-import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+  type SyntheticEvent,
+} from "react";
 import { clsx } from "clsx";
 import { useTranslation } from "react-i18next";
 import { ImageOff } from "lucide-react";
@@ -45,6 +52,11 @@ export interface MediaProps {
   readonly maxHeight?: string;
   /** Override mime sniff (rare; e.g. force <audio> for octet-stream). */
   readonly as?: "image" | "audio" | "video" | "auto";
+  /** Called with natural image dimensions once an image finishes loading. */
+  readonly onImageLoad?: (dimensions: {
+    readonly width: number;
+    readonly height: number;
+  }) => void;
 }
 
 type RenderKind = "image" | "audio" | "video" | "file";
@@ -94,6 +106,7 @@ export function Media(props: MediaProps): ReactElement {
     className,
     maxHeight,
     as = "auto",
+    onImageLoad,
   } = props;
   const { t } = useTranslation();
 
@@ -199,6 +212,14 @@ export function Media(props: MediaProps): ReactElement {
   }
 
   if (kind === "image") {
+    const handleImageLoad = onImageLoad
+      ? (event: SyntheticEvent<HTMLImageElement>) => {
+          const { naturalWidth, naturalHeight } = event.currentTarget;
+          if (naturalWidth > 0 && naturalHeight > 0) {
+            onImageLoad({ width: naturalWidth, height: naturalHeight });
+          }
+        }
+      : undefined;
     // Preview/enlarge mode: scale to the image's natural ratio, bounded by the
     // container width and `maxHeight`, centred — instead of forcing aspectRatio.
     if (maxHeight) {
@@ -206,6 +227,7 @@ export function Media(props: MediaProps): ReactElement {
         <img
           src={state.url}
           alt={alt}
+          onLoad={handleImageLoad}
           className={clsx(
             "block mx-auto max-w-full object-contain",
             radius,
@@ -220,6 +242,7 @@ export function Media(props: MediaProps): ReactElement {
         src={state.url}
         alt={alt}
         loading="lazy"
+        onLoad={handleImageLoad}
         className={clsx(
           "w-full block",
           radius,

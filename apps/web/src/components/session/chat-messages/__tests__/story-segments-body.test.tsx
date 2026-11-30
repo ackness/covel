@@ -226,7 +226,12 @@ describe("story segment templates in the chat view", () => {
         /PRIVATE-BRIEF|HIDDEN-DESCRIPTION|char-beth/,
       );
       expect(visuals.mediaProps).toContainEqual(
-        expect.objectContaining({ src: avatar, sessionId: "s" }),
+        expect.objectContaining({
+          src: avatar,
+          sessionId: "s",
+          fit: "cover",
+          className: "object-top",
+        }),
       );
       expect(within(body).queryByRole("button", { name: "Send" })).toBeNull();
     },
