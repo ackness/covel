@@ -164,3 +164,36 @@ it("keeps notices under the lowest registered top chrome", async () => {
   );
   await waitFor(() => expect(offset()).toBe("56px"));
 });
+
+it("clears the notice inset when the right panel collapses", async () => {
+  let width = 320;
+  function RightPanelAnchor() {
+    const ref = useRef<HTMLDivElement>(null);
+    useNoticeAnchor(ref, "right");
+    return (
+      <div
+        ref={(element) => {
+          ref.current = element;
+          if (element)
+            element.getBoundingClientRect = () =>
+              ({ left: window.innerWidth - width, width }) as DOMRect;
+        }}
+      />
+    );
+  }
+
+  const inset = () =>
+    document.documentElement.style.getPropertyValue(
+      "--covel-notice-right-inset",
+    );
+  render(
+    <>
+      <NoticeHost />
+      <RightPanelAnchor />
+    </>,
+  );
+  await waitFor(() => expect(inset()).toBe("320px"));
+  width = 0;
+  window.dispatchEvent(new Event("resize"));
+  await waitFor(() => expect(inset()).toBe(""));
+});

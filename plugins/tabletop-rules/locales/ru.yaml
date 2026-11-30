@@ -28,6 +28,8 @@ messages:
   Roll the check: Бросить кубики
   Starting ability points applied.: Стартовые очки характеристик применены.
   "Starting ability points: spread {budget} points": "Стартовые очки характеристик: распределите {budget}"
+  "Each attribute starts at {base} (minimum) with {budget} extra points to spend. Raising an attribute uses remaining points; lowering it refunds them. Spend all {budget} points to continue.": "Каждая характеристика начинается с {base} (минимум), дополнительно доступно {budget} очков. Повышение тратит оставшиеся очки, понижение возвращает их; распределите все {budget}."
+  "Each attribute starts at its base value (minimum) with {budget} extra points to spend. Raising an attribute uses remaining points; lowering it refunds them. Spend all {budget} points to continue.": "Каждая характеристика начинается со своего базового значения (минимум), дополнительно доступно {budget} очков. Повышение тратит оставшиеся очки, понижение возвращает их; распределите все {budget}."
   Confirm points: Подтвердить очки
   Starting ability points chosen.: Стартовые очки характеристик выбраны.
   "{label}: enter a whole number from {min} to {max}": "{label}: введите целое число от {min} до {max}"

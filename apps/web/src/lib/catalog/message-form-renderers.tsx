@@ -2,8 +2,158 @@ import type { ComponentRenderer } from "@json-render/react";
 import { useId } from "react";
 import { useStateStore } from "@json-render/react";
 import { useTranslation } from "react-i18next";
+import { Minus, Plus } from "lucide-react";
 import { clsx } from "clsx";
 import { useI18nResolver } from "./helpers.js";
+
+export interface FormBudgetFieldSpec {
+  readonly name: string;
+  readonly base?: number;
+  readonly weight?: number;
+}
+
+export interface FormBudgetSpec {
+  readonly total: number;
+  readonly mode?: "exact" | "max";
+  readonly label?: string;
+  readonly fields: readonly FormBudgetFieldSpec[];
+  readonly statePrefix?: string;
+}
+
+function parseBudgetSpec(raw: unknown): FormBudgetSpec | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const record = raw as Record<string, unknown>;
+  if (
+    typeof record.total !== "number" ||
+    !Number.isFinite(record.total) ||
+    record.total < 0 ||
+    !Array.isArray(record.fields) ||
+    record.fields.length === 0
+  ) {
+    return null;
+  }
+  const fields: FormBudgetFieldSpec[] = [];
+  for (const item of record.fields) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return null;
+    const entry = item as Record<string, unknown>;
+    if (typeof entry.name !== "string" || !entry.name) return null;
+    const base =
+      typeof entry.base === "number" && Number.isFinite(entry.base)
+        ? entry.base
+        : 0;
+    const weight =
+      typeof entry.weight === "number" &&
+      Number.isFinite(entry.weight) &&
+      entry.weight > 0
+        ? entry.weight
+        : 1;
+    fields.push({ name: entry.name, base, weight });
+  }
+  return {
+    total: record.total,
+    mode: record.mode === "max" ? "max" : "exact",
+    label: typeof record.label === "string" ? record.label : undefined,
+    fields,
+    statePrefix:
+      typeof record.statePrefix === "string" ? record.statePrefix : "/form/",
+  };
+}
+
+function computeBudgetUsage(
+  budget: FormBudgetSpec,
+  get: (path: string) => unknown,
+): { spent: number; remaining: number } {
+  const prefix = budget.statePrefix ?? "/form/";
+  let spent = 0;
+  for (const field of budget.fields) {
+    const path = field.name.startsWith("/") ? field.name : `${prefix}${field.name}`;
+    const raw = get(path);
+    const base = field.base ?? 0;
+    const weight = field.weight ?? 1;
+    const numeric =
+      typeof raw === "number" && Number.isFinite(raw) ? raw : base;
+    spent += (numeric - base) * weight;
+  }
+  const roundedSpent = Math.round(spent * 1e6) / 1e6;
+  const remaining = Math.round((budget.total - roundedSpent) * 1e6) / 1e6;
+  return { spent: roundedSpent, remaining };
+}
+
+/** FormBudget — live remaining-points / resource-pool readout bound to form state. */
+export const FormBudget: ComponentRenderer = ({ element }) => {
+  const { t } = useTranslation();
+  const resolve = useI18nResolver();
+  const { get } = useStateStore();
+  const budget = parseBudgetSpec(element.props);
+  if (!budget) return null;
+
+  const { spent, remaining } = computeBudgetUsage(budget, get);
+  const label = resolve(budget.label) || t("form.remainingPoints");
+  const isOver = remaining < 0;
+  const isComplete = remaining === 0;
+  const ratio =
+    budget.total > 0
+      ? Math.min(100, Math.max(0, (spent / budget.total) * 100))
+      : 100;
+
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      data-testid="form-budget"
+      className={clsx(
+        "rounded-(--radius-control) border px-3.5 py-2.5 space-y-2 transition-colors",
+        isOver
+          ? "border-destructive/60 bg-destructive/10"
+          : isComplete
+            ? "border-(--accent-success)/50 bg-(--accent-success)/10"
+            : "border-border bg-muted/40",
+      )}
+    >
+      <div className="flex items-center justify-between gap-3 text-xs">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="font-medium text-foreground">{label}</span>
+          {isComplete && (
+            <span className="text-[11px] font-medium text-(--accent-success)">
+              {t("form.budgetComplete")}
+            </span>
+          )}
+          {isOver && (
+            <span className="text-[11px] font-medium text-destructive">
+              {t("form.budgetOver", { count: Math.abs(remaining) })}
+            </span>
+          )}
+        </div>
+        <span
+          data-testid="form-budget-remaining"
+          className={clsx(
+            "font-mono text-sm font-semibold tabular-nums shrink-0",
+            isOver
+              ? "text-destructive"
+              : isComplete
+                ? "text-(--accent-success)"
+                : "text-foreground",
+          )}
+        >
+          {remaining} / {budget.total}
+        </span>
+      </div>
+      <div className="h-1.5 w-full overflow-hidden rounded-full bg-border/60">
+        <div
+          className={clsx(
+            "h-full transition-all duration-150",
+            isOver
+              ? "bg-destructive"
+              : isComplete
+                ? "bg-(--accent-success)"
+                : "bg-(--accent-primary)",
+          )}
+          style={{ width: `${ratio}%` }}
+        />
+      </div>
+    </div>
+  );
+};
 
 // ── Message Components (for chat area rendering) ─────────────────
 
@@ -97,6 +247,7 @@ export const FormField: ComponentRenderer = ({ element, bindings }) => {
   const fieldId = useId();
   const fieldType = (element.props?.fieldType as string) ?? "text";
   const label = resolve(element.props?.label);
+  const description = resolve(element.props?.description);
   const placeholder = resolve(element.props?.placeholder);
   const required = element.props?.required as boolean;
   const options = element.props?.options as
@@ -107,14 +258,79 @@ export const FormField: ComponentRenderer = ({ element, bindings }) => {
       ? rawValue
       : "";
   const disabled = element.props?.disabled as boolean;
+  const min =
+    typeof element.props?.min === "number" && Number.isFinite(element.props.min)
+      ? element.props.min
+      : undefined;
+  const max =
+    typeof element.props?.max === "number" && Number.isFinite(element.props.max)
+      ? element.props.max
+      : undefined;
+  const step =
+    typeof element.props?.step === "number" &&
+    Number.isFinite(element.props.step) &&
+    element.props.step > 0
+      ? element.props.step
+      : undefined;
+  const explicitControl = element.props?.control as
+    | "input"
+    | "stepper"
+    | "slider"
+    | undefined;
+  const fieldName =
+    typeof element.props?.fieldName === "string"
+      ? element.props.fieldName
+      : undefined;
+  const budget = parseBudgetSpec(element.props?.budget);
   // The server's refusal for this field, shown under it.
   const error =
     typeof element.props?.error === "string" && element.props.error
       ? element.props.error
       : undefined;
   const errorId = `${fieldId}-error`;
-  const { set } = useStateStore();
+  const { get, set } = useStateStore();
   const bindPath = bindings?.value;
+
+  const effectiveStep = step ?? 1;
+  const numericValue =
+    typeof rawValue === "number" && Number.isFinite(rawValue)
+      ? rawValue
+      : min ?? 0;
+  const numberControl: "input" | "stepper" | "slider" =
+    explicitControl ??
+    (fieldType === "number" &&
+    !disabled &&
+    min !== undefined &&
+    max !== undefined &&
+    Number.isInteger(min) &&
+    Number.isInteger(max) &&
+    Number.isInteger(effectiveStep)
+      ? "stepper"
+      : "input");
+
+  const budgetFieldEntry =
+    budget && fieldName
+      ? budget.fields.find((entry) => entry.name === fieldName)
+      : undefined;
+  const budgetRemaining =
+    budget && budgetFieldEntry ? computeBudgetUsage(budget, get).remaining : undefined;
+  const fieldWeight = budgetFieldEntry?.weight ?? 1;
+
+  const canDecrement =
+    !disabled && (min === undefined || numericValue - effectiveStep >= min);
+  const canIncrement =
+    !disabled &&
+    (max === undefined || numericValue + effectiveStep <= max) &&
+    (budgetRemaining === undefined ||
+      budgetRemaining + 1e-9 >= effectiveStep * fieldWeight);
+
+  const adjustNumber = (delta: number) => {
+    if (!bindPath || disabled) return;
+    let next = Math.round((numericValue + delta) * 1e6) / 1e6;
+    if (min !== undefined && next < min) next = min;
+    if (max !== undefined && next > max) next = max;
+    set(bindPath, next);
+  };
 
   const fieldCls = clsx(
     "ui-input-shell w-full bg-background border px-3 py-2 text-sm outline-none focus:ring-1 focus:ring-ring disabled:opacity-50 text-foreground placeholder:text-muted-foreground",
@@ -127,17 +343,29 @@ export const FormField: ComponentRenderer = ({ element, bindings }) => {
 
   return (
     <div className="space-y-1.5">
-      <label
-        htmlFor={fieldId}
-        className="ui-eyebrow text-xs text-muted-foreground"
-      >
-        {label}
-        {required && (
-          <span aria-hidden="true" className="text-destructive ml-0.5">
-            *
+      <span className="flex items-baseline justify-between gap-2">
+        <label
+          htmlFor={fieldId}
+          className="ui-eyebrow text-xs text-muted-foreground"
+        >
+          {label}
+          {required && (
+            <span aria-hidden="true" className="text-destructive ml-0.5">
+              *
+            </span>
+          )}
+        </label>
+        {fieldType === "number" && min !== undefined && max !== undefined && (
+          <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+            {min}–{max}
           </span>
         )}
-      </label>
+      </span>
+      {description && (
+        <p className="text-xs leading-snug text-muted-foreground">
+          {description}
+        </p>
+      )}
       {fieldType === "select" && options ? (
         <select
           id={fieldId}
@@ -177,13 +405,91 @@ export const FormField: ComponentRenderer = ({ element, bindings }) => {
           onChange={(e) => bindPath && set(bindPath, e.target.checked)}
           {...errorProps}
         />
+      ) : fieldType === "number" && numberControl === "stepper" && !disabled ? (
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            aria-label={t("form.decrease", { label })}
+            disabled={!canDecrement}
+            onClick={() => adjustNumber(-effectiveStep)}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-(--radius-control) border border-border bg-background text-foreground transition-colors hover:bg-muted disabled:opacity-40 disabled:cursor-not-allowed touch-manipulation"
+          >
+            <Minus className="h-4 w-4" aria-hidden="true" />
+          </button>
+          <input
+            id={fieldId}
+            type="number"
+            min={min}
+            max={max}
+            step={step}
+            required={required}
+            value={value}
+            onChange={(e) =>
+              bindPath &&
+              set(
+                bindPath,
+                e.target.value !== "" ? e.target.valueAsNumber : e.target.value,
+              )
+            }
+            placeholder={placeholder}
+            disabled={disabled}
+            className={clsx(fieldCls, "text-center font-mono tabular-nums")}
+            {...errorProps}
+          />
+          <button
+            type="button"
+            aria-label={t("form.increase", { label })}
+            disabled={!canIncrement}
+            onClick={() => adjustNumber(effectiveStep)}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-(--radius-control) border border-border bg-background text-foreground transition-colors hover:bg-muted disabled:opacity-40 disabled:cursor-not-allowed touch-manipulation"
+          >
+            <Plus className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+      ) : fieldType === "number" && numberControl === "slider" && !disabled ? (
+        <div className="flex items-center gap-3">
+          <input
+            type="range"
+            aria-label={label}
+            min={min}
+            max={max}
+            step={effectiveStep}
+            value={numericValue}
+            onChange={(e) =>
+              bindPath && set(bindPath, e.target.valueAsNumber)
+            }
+            className="flex-1 accent-(--accent-primary)"
+          />
+          <input
+            id={fieldId}
+            type="number"
+            min={min}
+            max={max}
+            step={step}
+            required={required}
+            value={value}
+            onChange={(e) =>
+              bindPath &&
+              set(
+                bindPath,
+                e.target.value !== "" ? e.target.valueAsNumber : e.target.value,
+              )
+            }
+            disabled={disabled}
+            className={clsx(
+              fieldCls,
+              "w-20 shrink-0 text-center font-mono tabular-nums",
+            )}
+            {...errorProps}
+          />
+        </div>
       ) : (
         <input
           id={fieldId}
           type={fieldType === "number" ? "number" : "text"}
-          min={element.props?.min as number | undefined}
-          max={element.props?.max as number | undefined}
-          step={element.props?.step as number | undefined}
+          min={min}
+          max={max}
+          step={step}
           required={required}
           value={value}
           onChange={(e) =>

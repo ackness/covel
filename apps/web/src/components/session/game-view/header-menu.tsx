@@ -8,6 +8,7 @@ import {
 } from "react";
 import { MoreHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
+import { useNoticeAnchor } from "@/components/ui/notice-host.js";
 
 const MENU_VIEWPORT_GUTTER = 12;
 const MENU_MAX_WIDTH = `calc(100vw - ${MENU_VIEWPORT_GUTTER * 2}px)`;
@@ -30,6 +31,7 @@ export function HeaderMenu({
   text,
   inGroup = false,
   triggerClassName,
+  avoidNotices = false,
 }: {
   readonly icon?: ComponentType<{ className?: string }>;
   readonly label: string;
@@ -47,6 +49,7 @@ export function HeaderMenu({
   readonly inGroup?: boolean;
   /** Size and shape of the trigger; replaces the default size. */
   readonly triggerClassName?: string;
+  readonly avoidNotices?: boolean;
   /** Marks the trigger when an option inside is switched on. */
   readonly active: boolean;
   readonly children: ReactNode;
@@ -54,6 +57,7 @@ export function HeaderMenu({
   const [open, setOpen] = useState(false);
   const [position, setPosition] = useState({ left: 0, maxHeight: 0 });
   const menuRef = useRef<HTMLDivElement>(null);
+  useNoticeAnchor(menuRef, "top", open && avoidNotices);
   const { containerRef, triggerRef } = useDismissibleMenu(open, setOpen, true);
   useLayoutEffect(() => {
     const wrapper = containerRef.current;

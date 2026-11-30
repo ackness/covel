@@ -2674,7 +2674,12 @@
     "submittedHint": "Выбрано",
     "selectPrefix": "Выберите {{label}}",
     "requiredMissing": "Заполните обязательные поля",
-    "missingInteraction": "Не удалось отправить форму. Откройте игру снова и повторите попытку."
+    "missingInteraction": "Не удалось отправить форму. Откройте игру снова и повторите попытку.",
+    "remainingPoints": "Осталось очков",
+    "budgetComplete": "Все распределены",
+    "budgetOver": "Превышение на {{count}}",
+    "decrease": "Уменьшить {{label}}",
+    "increase": "Увеличить {{label}}"
   },
   "interaction": {
     "playerSelected": "Вы выбрали:",

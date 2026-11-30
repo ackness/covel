@@ -361,3 +361,51 @@ it("applies allocation to the acting character instead of the first player", asy
     { id: "second", fields: { tideReading: 4, combat: 2 } },
   ]);
 });
+
+it("includes budget metadata, stepper controls, and clear rules description in the allocation form", async () => {
+  const { ctx, calls } = makeCtx({
+    phase: "setup",
+    characters: [{ id: "player", type: "player", fields: {} }],
+    worldSchema: {
+      attributes: [
+        {
+          id: "might",
+          name: "Might",
+          description: "Strength and lifting",
+          type: "number",
+          category: "abilities",
+          min: 0,
+          max: 5,
+          defaultValue: 1,
+        },
+        {
+          id: "wits",
+          name: "Wits",
+          type: "number",
+          category: "abilities",
+          min: 0,
+          max: 5,
+          defaultValue: 1,
+        },
+      ],
+    },
+  });
+  await handler(ctx);
+  expect(calls.forms).toHaveLength(1);
+  const form = calls.forms[0];
+  expect(form.description).toContain("starts at 1");
+  expect(form.description).toContain("4 extra points");
+  expect(form.budget).toEqual({
+    total: 4,
+    mode: "exact",
+    fields: [
+      { name: "might", base: 1 },
+      { name: "wits", base: 1 },
+    ],
+  });
+  expect(form.fields[0]).toMatchObject({
+    name: "might",
+    description: "Strength and lifting",
+    control: "stepper",
+  });
+});

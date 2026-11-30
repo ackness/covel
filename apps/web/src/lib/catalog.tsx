@@ -62,6 +62,7 @@ import {
 } from "./catalog/interactive-renderers.js";
 import {
   Alert,
+  FormBudget,
   FormField,
   PlayerMessage,
   Prose,
@@ -155,6 +156,7 @@ const covelComponents = {
   // Form
   Form,
   FormHeader,
+  FormBudget,
   FormField,
   SubmitButton,
   // Message (chat area)

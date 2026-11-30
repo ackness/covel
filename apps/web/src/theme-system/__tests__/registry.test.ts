@@ -144,7 +144,7 @@ describe("theme registry", () => {
     expect(getThemeLayout(store, "ember")).toMatchObject({
       preset: "book",
       nav: "rail",
-      panelTabs: "bar",
+      panelTabs: "rail",
     });
 
     await store.set("ui.appearance", "ember");

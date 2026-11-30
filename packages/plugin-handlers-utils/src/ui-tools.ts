@@ -100,6 +100,11 @@ export const formFieldSchema = z
     type: z.enum(["text", "textarea", "select", "checkbox", "number"]),
     name: z.string().min(1),
     label: z.string().min(1),
+    description: z
+      .string()
+      .min(1)
+      .optional()
+      .describe("Optional helper text shown alongside the field"),
     placeholder: z.string().optional(),
     options: z
       .array(formFieldOptionSchema)
@@ -114,6 +119,12 @@ export const formFieldSchema = z
     min: z.number().finite().optional(),
     max: z.number().finite().optional(),
     step: z.number().finite().positive().optional(),
+    control: z
+      .enum(["input", "stepper", "slider"])
+      .optional()
+      .describe(
+        "Optional display control hint for number fields: plain input, +/- stepper, or range slider",
+      ),
   })
   .superRefine((field, ctx) => {
     if (
@@ -160,6 +171,19 @@ const submitBehaviorSchema = z.object({
   echoFilledNarrative: z.boolean().optional(),
 });
 
+const formBudgetFieldSchema = z.object({
+  name: z.string().min(1),
+  base: z.number().finite().optional(),
+  weight: z.number().finite().positive().optional(),
+});
+
+const formBudgetSchema = z.object({
+  total: z.number().int().min(0),
+  mode: z.enum(["exact", "max"]).optional(),
+  label: z.string().min(1).optional(),
+  fields: z.array(formBudgetFieldSchema).min(1),
+});
+
 export const createFormTool = tool({
   name: "create-form",
   description:
@@ -167,6 +191,18 @@ export const createFormTool = tool({
   parameters: z.object({
     formId: z.string().min(1).describe("Unique form id"),
     title: z.string().min(1).describe("Form title"),
+    description: z
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        "Optional explanation shown above the fields, in the player's language",
+      ),
+    budget: formBudgetSchema
+      .optional()
+      .describe(
+        "Optional point-pool display metadata: total extra points and each numeric field's base value so the client can show remaining points live",
+      ),
     fields: z.array(formFieldSchema).min(1).describe("Form fields"),
     submitLabel: z.string().min(1).describe("Text of the submit button"),
     narrativeTemplate: z
@@ -221,6 +257,8 @@ export const createFormTool = tool({
           type: "form" as const,
           interactionId: params.formId,
           title: params.title,
+          ...(params.description ? { description: params.description } : {}),
+          ...(params.budget ? { budget: params.budget } : {}),
           fields: params.fields,
           validation: params.validation,
           submitLabel: params.submitLabel,

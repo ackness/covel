@@ -167,9 +167,9 @@ interface ThemeLayoutSpec {
 | 预设      | `nav`  | `panelTabs` | `backdrop` | `worldList` | `turnNotes` |
 | --------- | ------ | ----------- | ---------- | ----------- | ----------- |
 | `classic` | `top`  | `rail`      | `ambient`  | `covers`    | `fold`      |
-| `book`    | `top`  | `bar`       | `banner`   | `list`      | `margin`    |
-| `stage`   | `top`  | `bar`       | `scene`    | `showcase`  | `inline`    |
-| `panel`   | `rail` | `bar`       | `none`     | `cards`     | `inline`    |
+| `book`    | `top`  | `rail`      | `banner`   | `list`      | `margin`    |
+| `stage`   | `top`  | `rail`      | `scene`    | `showcase`  | `inline`    |
+| `panel`   | `rail` | `rail`      | `none`     | `cards`     | `inline`    |
 
 规则：
 

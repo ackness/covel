@@ -52,7 +52,7 @@ describe("theme layout", () => {
     const root = document.documentElement;
     expect(root.getAttribute("data-layout")).toBe("stage");
     expect(root.getAttribute("data-nav")).toBe("top");
-    expect(root.getAttribute("data-panel-tabs")).toBe("bar");
+    expect(root.getAttribute("data-panel-tabs")).toBe("rail");
     expect(root.getAttribute("data-backdrop")).toBe("scene");
     expect(root.getAttribute("data-world-list")).toBe("showcase");
     expect(root.getAttribute("data-turn-notes")).toBe("inline");

@@ -1,6 +1,6 @@
 /**
- * NoticeHost: the one place cards and toasts appear, top-right under the app
- * bar and the session header. Cards stack first and stay until their
+ * NoticeHost: cards and toasts appear below the top chrome and beside the
+ * open right panel. Cards stack first and stay until their
  * condition ends; toasts below them fade out.
  */
 
@@ -18,30 +18,30 @@ import { NoticeView } from "./notice-parts.js";
 const DEFAULT_TOP = "4rem";
 const GAP_PX = 8;
 
-// Host chrome along the top of the page (app bar, session header, plugin
-// page bar). Notices sit under the lowest one, so they never cover it.
-const anchors = new Set<Element>();
+const anchors = new Map<Element, "top" | "right">();
 const anchorListeners = new Set<() => void>();
 function anchorsChanged(): void {
   for (const listener of [...anchorListeners]) listener();
 }
 
-/** Mark an element as top chrome that notices must stay below. */
-export function useNoticeAnchor(ref: RefObject<Element | null>): void {
+export function useNoticeAnchor(
+  ref: RefObject<Element | null>,
+  edge: "top" | "right" = "top",
+  enabled = true,
+): void {
   useEffect(() => {
     const element = ref.current;
-    if (!element) return;
-    anchors.add(element);
+    if (!enabled || !element) return;
+    anchors.set(element, edge);
     anchorsChanged();
     return () => {
       anchors.delete(element);
       anchorsChanged();
     };
-  }, [ref]);
+  }, [ref, edge, enabled]);
 }
 
-/** Keep `--covel-notice-top` at the bottom edge of the lowest anchor. */
-function useNoticeTop(): void {
+function useNoticePosition(): void {
   useEffect(() => {
     let frame = 0;
     const resizeObserver =
@@ -52,9 +52,13 @@ function useNoticeTop(): void {
     const measure = () => {
       frame = 0;
       let bottom = 0;
-      for (const element of anchors) {
+      let rightInset = 0;
+      for (const [element, edge] of anchors) {
         const rect = element.getBoundingClientRect();
-        if (rect.height > 0) bottom = Math.max(bottom, rect.bottom);
+        if (edge === "top" && rect.height > 0)
+          bottom = Math.max(bottom, rect.bottom);
+        if (edge === "right" && rect.width > 0)
+          rightInset = Math.max(rightInset, window.innerWidth - rect.left);
         if (resizeObserver && !observed.has(element)) {
           resizeObserver.observe(element);
           observed.add(element);
@@ -73,6 +77,12 @@ function useNoticeTop(): void {
           `${Math.round(bottom + GAP_PX)}px`,
         );
       else root.removeProperty("--covel-notice-top");
+      if (rightInset > 0)
+        root.setProperty(
+          "--covel-notice-right-inset",
+          `${Math.ceil(rightInset)}px`,
+        );
+      else root.removeProperty("--covel-notice-right-inset");
     };
     function schedule() {
       if (frame) return;
@@ -87,6 +97,9 @@ function useNoticeTop(): void {
       resizeObserver?.disconnect();
       window.removeEventListener("resize", schedule);
       document.documentElement.style.removeProperty("--covel-notice-top");
+      document.documentElement.style.removeProperty(
+        "--covel-notice-right-inset",
+      );
     };
   }, []);
 }
@@ -116,7 +129,7 @@ export function NoticeHost() {
   const cards = useNotices((state) =>
     state.cards.filter((card) => !card.collapsed),
   );
-  useNoticeTop();
+  useNoticePosition();
 
   const timersRef = useRef<Map<number, ReturnType<typeof setTimeout>>>(
     new Map(),
@@ -190,8 +203,9 @@ export function NoticeHost() {
   if (toasts.length === 0 && cards.length === 0) return null;
 
   const top = `var(--covel-notice-top, ${DEFAULT_TOP})`;
+  const right = "calc(1rem + var(--covel-notice-right-inset, 0px))";
   const column =
-    "pointer-events-none fixed right-4 flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-2 max-sm:left-4 max-sm:w-auto";
+    "pointer-events-none fixed flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-2 max-sm:left-4 max-sm:w-auto";
   // Every child of <body> is its own stacking context at z-index 1 (see
   // index.css), the app root included. Cards stay until resolved, so they
   // render inside the app, under the session header (z 40) with its menus
@@ -206,7 +220,7 @@ export function NoticeHost() {
           data-notice-cards=""
           data-covel-host-controls=""
           aria-live="polite"
-          style={{ top }}
+          style={{ top, right }}
           className={`${column} z-30 max-h-[calc(100dvh-8rem)] overflow-y-auto`}
         >
           {cards.map(({ notice }) => (
@@ -235,6 +249,7 @@ export function NoticeHost() {
             data-covel-host-controls=""
             aria-live="polite"
             style={{
+              right,
               top: stackHeight
                 ? `calc(${top} + ${Math.round(stackHeight + GAP_PX)}px)`
                 : top,

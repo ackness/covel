@@ -170,6 +170,7 @@ function blockToSpec(
 export interface FormFieldDefinition {
   name: string;
   label?: string;
+  description?: string;
   type: string;
   required?: boolean;
   placeholder?: string;
@@ -178,6 +179,57 @@ export interface FormFieldDefinition {
   min?: number;
   max?: number;
   step?: number;
+  control?: "input" | "stepper" | "slider";
+}
+
+export interface FormBudgetDefinition {
+  total: number;
+  mode?: "exact" | "max";
+  label?: string;
+  fields: Array<{ name: string; base?: number; weight?: number }>;
+}
+
+function readFormBudget(raw: unknown): FormBudgetDefinition | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const record = raw as Record<string, unknown>;
+  if (
+    typeof record.total !== "number" ||
+    !Number.isFinite(record.total) ||
+    record.total < 0 ||
+    !Array.isArray(record.fields) ||
+    record.fields.length === 0
+  ) {
+    return undefined;
+  }
+  const fields: Array<{ name: string; base?: number; weight?: number }> = [];
+  for (const item of record.fields) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      return undefined;
+    }
+    const entry = item as Record<string, unknown>;
+    if (typeof entry.name !== "string" || !entry.name) return undefined;
+    fields.push({
+      name: entry.name,
+      ...(typeof entry.base === "number" && Number.isFinite(entry.base)
+        ? { base: entry.base }
+        : {}),
+      ...(typeof entry.weight === "number" &&
+      Number.isFinite(entry.weight) &&
+      entry.weight > 0
+        ? { weight: entry.weight }
+        : {}),
+    });
+  }
+  return {
+    total: record.total,
+    ...(record.mode === "max" || record.mode === "exact"
+      ? { mode: record.mode }
+      : {}),
+    ...(typeof record.label === "string" && record.label.trim()
+      ? { label: record.label }
+      : {}),
+    fields,
+  };
 }
 
 /**
@@ -188,7 +240,11 @@ export interface FormFieldDefinition {
 export function formFieldsToSpec(
   fields: readonly FormFieldDefinition[],
   errors: ReadonlyMap<string, readonly string[]> = new Map(),
+  budget?: FormBudgetDefinition,
 ): NestedSpec[] {
+  const budgetedNames = budget
+    ? new Set(budget.fields.map((entry) => entry.name))
+    : undefined;
   return fields.map((field) => {
     const options = field.options?.map((opt) =>
       typeof opt === "string" ? { value: opt, label: opt } : opt,
@@ -198,6 +254,7 @@ export function formFieldsToSpec(
       props: {
         fieldType: field.type,
         label: field.label ?? field.name,
+        ...(field.description ? { description: field.description } : {}),
         placeholder: field.placeholder,
         required: field.required,
         options,
@@ -205,6 +262,10 @@ export function formFieldsToSpec(
         min: field.min,
         max: field.max,
         step: field.step,
+        ...(field.control ? { control: field.control } : {}),
+        ...(budget && budgetedNames?.has(field.name)
+          ? { fieldName: field.name, budget }
+          : {}),
         error: errors.get(field.name)?.join(" "),
         value: { $bindState: `/form/${field.name}` },
       },
@@ -220,6 +281,11 @@ function formToSpec(
   issues: readonly FormIssue[] = [],
 ): NestedSpec {
   const title = (data.title as string) ?? tr("form.defaultTitle");
+  const description =
+    typeof data.description === "string" && data.description.trim()
+      ? data.description.trim()
+      : undefined;
+  const budget = readFormBudget(data.budget);
   const fields = (data.fields ?? []) as FormFieldDefinition[];
   const submitLabel = (data.submitLabel as string) ?? tr("form.submit");
   const narrativeTemplate = data.narrativeTemplate as string | undefined;
@@ -253,13 +319,32 @@ function formToSpec(
     ]);
   }
 
+  if (description) {
+    children.push({
+      type: "Text",
+      props: { content: description, variant: "muted", size: "sm" },
+    });
+  }
+
+  if (budget) {
+    children.push({
+      type: "FormBudget",
+      props: {
+        total: budget.total,
+        mode: budget.mode,
+        label: budget.label,
+        fields: budget.fields,
+      },
+    });
+  }
+
   // Narrative template — a muted intro preview with blanks for the fields the
   // player hasn't filled. The `Text` component renders plain text, so the raw
   // template's markdown and newlines would leak through verbatim: weaker models
   // double-escape newlines in the tool-call JSON (literal `\n`), and bolding a
   // blank placeholder (`**___**`) is meaningless here. Normalise to clean inline
   // prose before rendering.
-  if (narrativeTemplate) {
+  if (narrativeTemplate && !description) {
     const preview = narrativeTemplate
       .replace(/\{\{[^}]+\}\}/g, "___")
       .replace(/\*\*(.+?)\*\*/g, "$1") // drop markdown bold markers
@@ -274,7 +359,7 @@ function formToSpec(
   }
 
   // Form fields
-  children.push(...formFieldsToSpec(fields, fieldErrors));
+  children.push(...formFieldsToSpec(fields, fieldErrors, budget));
 
   // Submit button
   children.push({

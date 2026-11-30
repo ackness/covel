@@ -87,7 +87,11 @@ export function PluginViewHost({
         )}
         {readsSession && onRevoke && (
           <div className="ml-auto">
-            <HeaderMenu label={t("session.viewPermissions")} active={false}>
+            <HeaderMenu
+              label={t("session.viewPermissions")}
+              active={false}
+              avoidNotices
+            >
               <MenuItem
                 icon={ShieldOff}
                 label={t("session.revokeViewConsent")}

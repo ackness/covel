@@ -2600,7 +2600,12 @@
     "submittedHint": "Selected",
     "selectPrefix": "Select {{label}}",
     "requiredMissing": "Please fill in required fields",
-    "missingInteraction": "This form cannot be submitted. Reopen the game and try again."
+    "missingInteraction": "This form cannot be submitted. Reopen the game and try again.",
+    "remainingPoints": "Remaining points",
+    "budgetComplete": "All allocated",
+    "budgetOver": "Over by {{count}}",
+    "decrease": "Decrease {{label}}",
+    "increase": "Increase {{label}}"
   },
   "interaction": {
     "playerSelected": "You chose:",
