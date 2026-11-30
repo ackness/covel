@@ -186,7 +186,9 @@ function SessionRightPanel({
     [upsertInteractionDraft],
   );
   // `bar` puts labelled tabs across the top; `rail` keeps the icon strip.
-  const barTabs = useThemeLayout().panelTabs === "bar";
+  const themeLayout = useThemeLayout();
+  const barTabs = themeLayout.panelTabs === "bar";
+  const showPanelStatus = barTabs || themeLayout.preset !== "classic";
   const tabItems = useMemo<RightPanelTabItem[]>(
     () => [
       {
@@ -369,10 +371,11 @@ function SessionRightPanel({
             </TabsList>
           </div>
         )}
-        {/* The labelled-tab layouts keep the player's status in view above
-            whichever tab is open. */}
-        {barTabs && <PanelStatus sessionId={sessionId} />}
-        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain">
+        {/* Keep the player's status in view above whichever tab is open on
+            non-classic layouts, whether tabs sit in a top bar or side rail. */}
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          {showPanelStatus && <PanelStatus sessionId={sessionId} />}
+          <div className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain">
           <TabsContent value="world" className="p-4 m-0 max-w-full">
             {!barTabs && (
               <div className="mb-4 flex min-w-0 items-center gap-2 border-b border-(--rule-color) pb-3">
@@ -563,6 +566,7 @@ function SessionRightPanel({
               </TabsContent>
             );
           })}
+          </div>
         </div>
       </Tabs>
       {storageStatus &&
