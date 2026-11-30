@@ -269,3 +269,96 @@ it.each(["turn", "handler"])(
     expect(points.closest("fieldset")?.disabled).toBe(false);
   },
 );
+
+it("renders FormBudget, description, and budget-aware number steppers", () => {
+  const budgetBlock = {
+    type: "interactive_form",
+    interactionId: "point-buy",
+    title: "Starting ability points: spread 2 points",
+    description: "Each attribute starts at 1 with 2 extra points to spend.",
+    budget: {
+      total: 2,
+      mode: "exact" as const,
+      fields: [
+        { name: "might", base: 1 },
+        { name: "wits", base: 1 },
+      ],
+    },
+    submitLabel: "Confirm points",
+    fields: [
+      {
+        type: "number",
+        name: "might",
+        label: "Might",
+        description: "Melee and lifting.",
+        min: 1,
+        max: 4,
+        step: 1,
+        control: "stepper" as const,
+        defaultValue: 1,
+        required: true,
+      },
+      {
+        type: "number",
+        name: "wits",
+        label: "Wits",
+        min: 1,
+        max: 4,
+        step: 1,
+        control: "stepper" as const,
+        defaultValue: 1,
+        required: true,
+      },
+    ],
+  };
+  const budgetMsg = {
+    id: "budget-form",
+    role: "assistant",
+    content: "",
+    block: budgetBlock,
+  } as unknown as StreamMessage;
+  const spec = nestedToFlat(messageToSpec(budgetMsg)!);
+  render(
+    <JSONUIProvider
+      registry={covelRegistry}
+      initialState={buildInitialFormState(budgetBlock, false)}
+      handlers={{}}
+    >
+      <Renderer spec={spec} registry={covelRegistry} />
+    </JSONUIProvider>,
+  );
+
+  expect(
+    screen.getByText(
+      "Each attribute starts at 1 with 2 extra points to spend.",
+    ),
+  ).toBeTruthy();
+  expect(screen.getByText("Melee and lifting.")).toBeTruthy();
+  expect(screen.getByTestId("form-budget-remaining").textContent).toBe("2 / 2");
+
+  const decMight = screen.getByRole("button", {
+    name: i18n.t("form.decrease", { label: "Might" }),
+  }) as HTMLButtonElement;
+  const incMight = screen.getByRole("button", {
+    name: i18n.t("form.increase", { label: "Might" }),
+  }) as HTMLButtonElement;
+  const incWits = screen.getByRole("button", {
+    name: i18n.t("form.increase", { label: "Wits" }),
+  }) as HTMLButtonElement;
+
+  expect(decMight.disabled).toBe(true);
+  expect(incMight.disabled).toBe(false);
+
+  fireEvent.click(incMight);
+  expect(screen.getByTestId("form-budget-remaining").textContent).toBe("1 / 2");
+  expect(decMight.disabled).toBe(false);
+
+  fireEvent.click(incWits);
+  expect(screen.getByTestId("form-budget-remaining").textContent).toBe("0 / 2");
+  expect(incMight.disabled).toBe(true);
+  expect(incWits.disabled).toBe(true);
+
+  fireEvent.click(decMight);
+  expect(screen.getByTestId("form-budget-remaining").textContent).toBe("1 / 2");
+  expect(incMight.disabled).toBe(false);
+});

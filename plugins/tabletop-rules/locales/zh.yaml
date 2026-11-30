@@ -28,6 +28,8 @@ messages:
   Roll the check: 掷骰判定
   Starting ability points applied.: 初始属性点已生效。
   "Starting ability points: spread {budget} points": 初始属性点：请分配 {budget} 点
+  "Each attribute starts at {base} (minimum) with {budget} extra points to spend. Raising an attribute uses remaining points; lowering it refunds them. Spend all {budget} points to continue.": 每项属性默认基础值为 {base}（不可低于下限），另有 {budget} 点可自由分配。调高属性会消耗剩余点数，调低会返还；请将 {budget} 点全部分配完毕。
+  "Each attribute starts at its base value (minimum) with {budget} extra points to spend. Raising an attribute uses remaining points; lowering it refunds them. Spend all {budget} points to continue.": 每项属性均从各自基础值起步（不可低于下限），另有 {budget} 点可自由分配。调高属性会消耗剩余点数，调低会返还；请将 {budget} 点全部分配完毕。
   Confirm points: 确认分配
   Starting ability points chosen.: 已选好初始属性点。
   "{label}: enter a whole number from {min} to {max}": "{label}：请填写 {min} 到 {max} 之间的整数"

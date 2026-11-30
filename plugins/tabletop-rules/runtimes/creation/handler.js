@@ -1,4 +1,8 @@
-import { actingCharacterOf, translate } from "@covel/plugin-handlers-utils";
+import {
+  actingCharacterOf,
+  resolveI18nText,
+  translate,
+} from "@covel/plugin-handlers-utils";
 import { creationRules, validateAllocation } from "../../lib/rules.js";
 
 export default async function (ctx) {
@@ -149,20 +153,56 @@ export default async function (ctx) {
  * set aside: each one still inside its range stays filled in.
  */
 async function allocationForm(ctx, formId, rules, earlier) {
+  const schemaAttributes = new Map(
+    (ctx.world?.characterSchema?.attributes ?? []).map((attribute) => [
+      attribute.id,
+      attribute,
+    ]),
+  );
+  const firstBase = rules.attributes[0]?.base;
+  const uniformBase =
+    Number.isSafeInteger(firstBase) &&
+    rules.attributes.every((attribute) => attribute.base === firstBase);
+  const description = uniformBase
+    ? translate(
+        ctx,
+        "Each attribute starts at {base} (minimum) with {budget} extra points to spend. Raising an attribute uses remaining points; lowering it refunds them. Spend all {budget} points to continue.",
+        { base: firstBase, budget: rules.budget },
+      )
+    : translate(
+        ctx,
+        "Each attribute starts at its base value (minimum) with {budget} extra points to spend. Raising an attribute uses remaining points; lowering it refunds them. Spend all {budget} points to continue.",
+        { budget: rules.budget },
+      );
   const result = await ctx.tools.call("create-form", {
     formId,
     title: translate(ctx, "Starting ability points: spread {budget} points", {
       budget: rules.budget,
     }),
+    description,
+    budget: {
+      total: rules.budget,
+      mode: "exact",
+      fields: rules.attributes.map((attribute) => ({
+        name: attribute.id,
+        base: attribute.base,
+      })),
+    },
     fields: rules.attributes.map((attribute) => {
       const value = earlier?.[attribute.id];
+      const fieldDescription = resolveI18nText(
+        schemaAttributes.get(attribute.id)?.description,
+        ctx.locale,
+      )?.trim();
       return {
         type: "number",
         name: attribute.id,
         label: attribute.label,
+        ...(fieldDescription ? { description: fieldDescription } : {}),
         min: attribute.base,
         max: attribute.max,
         step: 1,
+        control: "stepper",
         defaultValue:
           Number.isSafeInteger(value) &&
           value >= attribute.base &&

@@ -2535,7 +2535,12 @@
     "submittedHint": "已选择",
     "selectPrefix": "选择{{label}}",
     "requiredMissing": "请填写必填字段",
-    "missingInteraction": "无法提交此表单，请重新打开游戏后重试。"
+    "missingInteraction": "无法提交此表单，请重新打开游戏后重试。",
+    "remainingPoints": "剩余点数",
+    "budgetComplete": "已全部分配",
+    "budgetOver": "超出 {{count}} 点",
+    "decrease": "减少{{label}}",
+    "increase": "增加{{label}}"
   },
   "interaction": {
     "playerSelected": "你的选择：",

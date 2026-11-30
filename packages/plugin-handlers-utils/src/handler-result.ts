@@ -61,6 +61,19 @@ export type PluginFormInteraction = {
   readonly type: "form";
   readonly interactionId: string;
   readonly title: string;
+  /** Short explanation shown above the fields, in the session's language. */
+  readonly description?: string;
+  /** Optional point-pool display metadata for live remaining-point feedback. */
+  readonly budget?: {
+    readonly total: number;
+    readonly mode?: "exact" | "max";
+    readonly label?: string;
+    readonly fields: readonly {
+      readonly name: string;
+      readonly base?: number;
+      readonly weight?: number;
+    }[];
+  };
   readonly fields: readonly { readonly [key: string]: JsonValue }[];
   readonly submitLabel: string;
   /** Text with `{{fieldName}}` placeholders; the submitted values fill it. */

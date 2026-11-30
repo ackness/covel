@@ -319,6 +319,8 @@ plugin 工具封装插件自己的业务。它的 schema、文案和数据结构
 | ----------------- | ----------- | ---- | ----------------------------------- |
 | formId            | string      | ✓    | 表单唯一标识                        |
 | title             | string      | ✓    | 表单标题                            |
+| description       | string      |      | 字段上方的规则或填写说明            |
+| budget            | object      |      | `{ total, mode?, label?, fields }`，用于实时展示剩余点数并与步进按钮联动 |
 | fields            | FormField[] | ✓    | 表单字段列表                        |
 | submitLabel       | string      | ✓    | 提交按钮文本                        |
 | narrativeTemplate | string      | ✓    | 叙事模板，含 `{{fieldName}}` 占位符 |
@@ -329,7 +331,7 @@ plugin 工具封装插件自己的业务。它的 schema、文案和数据结构
 
 `actionKind` 是玩家回答时提交的行动类型：基础类型（如 `say`、`act`）或插件类型 `<pluginId>/<name>`。服务端按它校验回答者的座位身份，客户端提交别的类型会被拒绝（`invalid_action`），见 [API · 玩家交互](./api.md#玩家交互-1)。
 
-**FormField**: `{ type, name, label, placeholder?, options?, required?, defaultValue?, min?, max?, step? }`
+**FormField**: `{ type, name, label, description?, placeholder?, options?, required?, defaultValue?, min?, max?, step?, control? }`
 
 - type: `text` | `textarea` | `select` | `checkbox` | `number`
 - `name` 是必填的字段标识，不能用 `id` 代替。

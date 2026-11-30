@@ -319,6 +319,8 @@ Plugins can use the SDK's `fillNarrativeTemplate(template, values)` for a previe
 | ----------------- | ----------- | -------- | --------------------------------------------------------- |
 | formId            | string      | ✓        | Unique ID of the form                                     |
 | title             | string      | ✓        | Form title                                                |
+| description       | string      |          | Optional explanation shown above the fields               |
+| budget            | object      |          | `{ total, mode?, label?, fields }` for live remaining-point display and stepper feedback |
 | fields            | FormField[] | ✓        | List of form fields                                       |
 | submitLabel       | string      | ✓        | Text on the submit button                                 |
 | narrativeTemplate | string      | ✓        | Narrative template, with `{{fieldName}}` placeholders     |
@@ -329,7 +331,7 @@ Plugins can use the SDK's `fillNarrativeTemplate(template, values)` for a previe
 
 `actionKind` is the action kind the player's answer is submitted as: a base kind (such as `say` or `act`) or a plugin kind `<pluginId>/<name>`. The server checks the answering seat's role against it and refuses an answer submitted as another kind (`invalid_action`); see [API · player interactions](./api.md#player-interactions).
 
-**FormField**: `{ type, name, label, placeholder?, options?, required?, defaultValue?, min?, max?, step? }`
+**FormField**: `{ type, name, label, description?, placeholder?, options?, required?, defaultValue?, min?, max?, step?, control? }`
 
 - type: `text` | `textarea` | `select` | `checkbox` | `number`
 - `name` is the required field identifier; `id` cannot replace it.

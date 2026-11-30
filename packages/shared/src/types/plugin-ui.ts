@@ -50,6 +50,7 @@ export const PLUGIN_UI_COMPONENT_NAMES = [
   "FilterContainer",
   "Form",
   "FormHeader",
+  "FormBudget",
   "FormField",
   "SubmitButton",
   "Prose",

@@ -10,6 +10,7 @@ const option = z.union([text, z.object({ value: text, label: text })]);
 const field = z.object({
   name: z.string().min(1).max(128),
   label: text,
+  description: text.optional(),
   type: z.enum(["text", "textarea", "select", "checkbox", "number"]),
   placeholder: text.optional(),
   required: z.boolean().optional(),
@@ -17,12 +18,30 @@ const field = z.object({
   min: z.number().finite().optional(),
   max: z.number().finite().optional(),
   step: z.number().finite().positive().optional(),
+  control: z.enum(["input", "stepper", "slider"]).optional(),
   options: z.array(option).max(128).optional(),
+});
+const formBudget = z.object({
+  total: z.number().int().min(0),
+  mode: z.enum(["exact", "max"]).optional(),
+  label: text.optional(),
+  fields: z
+    .array(
+      z.object({
+        name: z.string().min(1).max(128),
+        base: z.number().finite().optional(),
+        weight: z.number().finite().positive().optional(),
+      }),
+    )
+    .min(1)
+    .max(64),
 });
 export const publicInteractionSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("form"),
     title: text.optional(),
+    description: text.optional(),
+    budget: formBudget.optional(),
     submitLabel: text.optional(),
     fields: z.array(field).min(1).max(64),
   }),
