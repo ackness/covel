@@ -511,7 +511,7 @@ MemoryStore, SQLite, PostgreSQL and browser checkpoints all keep these identitie
 - The snapshot builder collects JSON-serialized data: properties whose value is undefined are omitted, and the live records in MemoryStore are not changed.
 - Checkpoint export validates the stored branch ownership, but it does not repair rows that were historically divided by parent session.
 
-The old state patch cache remains in IndexedDB but is no longer read and does not need to be rebuilt for this change. The BrowserVault, browser checkpoint, snapshot payload and browser cache versions remain unchanged at 6, 2, 3 and 2, respectively.
+The old state patch cache remains in IndexedDB but is no longer read and does not need to be rebuilt for this change. The current BrowserVault, browser checkpoint, snapshot payload and browser cache versions are 6, 3, 3 and 2, respectively.
 
 **Plugin extension migration.** This migration removed the working-memory table and the character plugin mirror. Memory blocks are now ordinary plugin-owned data. Affected development sessions, snapshots and browser checkpoints must be rebuilt, and old data is not migrated.
 
