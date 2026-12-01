@@ -157,18 +157,40 @@ actionRoutes.post("/", rateLimiter({ max: 30 }), async (c) => {
     }
   }
 
+  let admissionRejection: Record<string, unknown> | undefined;
+  // Reject unsupported historical branch execution before approval preflights
+  // so no pending community-plugin or form-validator approvals are created.
+  if (type === "submit_actions" && payload.branchFromNodeId !== undefined) {
+    try {
+      await assertBranchFromNodeSupported(
+        store,
+        sessionId,
+        payload.branchFromNodeId,
+      );
+    } catch (error) {
+      if (error instanceof ActionRejectedError) {
+        admissionRejection = {
+          message: error.message,
+          code: error.code,
+        };
+      } else throw error;
+    }
+  }
+
   const eventBus = sessionEventBus(rootEventBus, session);
-  const approval = await preflightActionApprovals(c, session, body);
-  if (approval) return approval;
-  // A form's validator is its provider's server code: ask for that grant
-  // before the stream opens. The lock re-checks it against the live session.
-  if (interactionPayload) {
-    const formApproval = await preflightFormApprovals(
-      c,
-      session,
-      interactionPayload,
-    );
-    if (formApproval) return formApproval;
+  if (!admissionRejection) {
+    const approval = await preflightActionApprovals(c, session, body);
+    if (approval) return approval;
+    // A form's validator is its provider's server code: ask for that grant
+    // before the stream opens. The lock re-checks it against the live session.
+    if (interactionPayload) {
+      const formApproval = await preflightFormApprovals(
+        c,
+        session,
+        interactionPayload,
+      );
+      if (formApproval) return formApproval;
+    }
   }
 
   const submitInteraction = createInteractionSubmitter(async (request) => {
@@ -182,16 +204,15 @@ actionRoutes.post("/", rateLimiter({ max: 30 }), async (c) => {
     return validator(request);
   }, store);
 
-  let admissionRejection: Record<string, unknown> | undefined;
   // Admission reads must finish before registration can revoke another
   // request's advancement. Revalidate under the lock before any writes.
-  if (type === "submit_actions" && admissionContext && admissionActions) {
+  if (
+    !admissionRejection &&
+    type === "submit_actions" &&
+    admissionContext &&
+    admissionActions
+  ) {
     try {
-      await assertBranchFromNodeSupported(
-        store,
-        sessionId,
-        payload.branchFromNodeId,
-      );
       await assertRecoverableTurn(store, sessionId, payload.recoverFromTurnId, {
         type,
         payload,

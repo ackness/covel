@@ -33,21 +33,17 @@ export function createTurnNodeMethods(state: MemoryState): MemoryStoreMethods {
         record,
         state.turnNodes.get(record.id)?.sessionId,
       );
-      state.turnNodes.set(
-        record.id,
-        structuredClone(normalizeTurnNode(record)),
-      );
+      state.turnNodes.set(record.id, normalizeTurnNode(record));
     },
     async getTurnNode(id: string) {
-      const record = state.turnNodes.get(id);
-      return record ? structuredClone(record) : null;
+      return state.turnNodes.get(id) ?? null;
     },
     async listTurnNodes(sessionId: string) {
       return sortByCursorAsc(
         [...state.turnNodes.values()].filter(
           (record) => record.sessionId === sessionId,
         ),
-      ).map((record) => structuredClone(record));
+      );
     },
     async deleteTurnNode(id: string) {
       state.turnNodes.delete(id);

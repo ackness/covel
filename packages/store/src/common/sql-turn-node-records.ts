@@ -81,16 +81,18 @@ function toRecord(row: TurnNodeRow, json: JsonReader): TurnNodeRecord {
     depthFromBase: row.depthFromBase,
     statePayload: json.readRequired(row.statePayload),
     ...(tailDelta !== undefined ? { tailDelta } : {}),
-    messagesAdded: json.readRequired(row.messagesAdded) as readonly unknown[],
+    messagesAdded: json.readRequired(
+      row.messagesAdded,
+    ) as TurnNodeRecord["messagesAdded"],
     turnMessagesAdded: json.readRequired(
       row.turnMessagesAdded,
-    ) as readonly unknown[],
+    ) as TurnNodeRecord["turnMessagesAdded"],
     playerInputsAdded: json.readRequired(
       row.playerInputsAdded,
-    ) as readonly unknown[],
+    ) as TurnNodeRecord["playerInputsAdded"],
     interactionRecordsAdded: json.readRequired(
       row.interactionRecordsAdded,
-    ) as readonly unknown[],
+    ) as TurnNodeRecord["interactionRecordsAdded"],
     mediaRefIds: json.readRequired(row.mediaRefIds) as readonly string[],
     capturedThroughWriteSeq: Number(row.capturedThroughWriteSeq),
     createdAt: row.createdAt,

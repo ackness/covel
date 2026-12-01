@@ -27,7 +27,7 @@ export function branchPluginDataKey(
   namespace: string,
   key: string,
 ): string {
-  return `${pluginId}\u0000${namespace}\u0000${key}`;
+  return JSON.stringify([pluginId, namespace, key]);
 }
 
 /** Canonical delta key for a session lorebook entry, scoped by owner and id. */
@@ -35,9 +35,9 @@ export function branchLorebookEntryKey(
   owner: LorebookEntryRecord["owner"],
   id: string,
 ): string {
-  const ownerKey =
-    owner.kind === "plugin" ? `plugin:${owner.pluginId}` : owner.kind;
-  return `${ownerKey}\u0000${id}`;
+  return JSON.stringify(
+    owner.kind === "plugin" ? ["plugin", owner.pluginId, id] : [owner.kind, id],
+  );
 }
 
 /** Return the path from the root node through `targetNodeId`, inclusive. */
@@ -133,7 +133,7 @@ export function materializeBranchState(
   const baseNode = path[baseIndex]!;
   if (!isBasePayload(baseNode.statePayload))
     throw new Error(`Base checkpoint payload is incomplete: ${baseNode.id}`);
-  let state = cloneBase(baseNode.statePayload);
+  let state = applyNodeAppends(cloneBase(baseNode.statePayload), baseNode);
   if (baseNode.tailDelta != null) {
     state = applyTurnStateDelta(
       state,
@@ -146,9 +146,12 @@ export function materializeBranchState(
         `Unexpected checkpoint kind "${String(node.checkpointKind)}" at node: ${node.id}`,
       );
     }
-    state = applyTurnStateDelta(
-      state,
-      requireDeltaPayload(node.statePayload, node.id),
+    state = applyNodeAppends(
+      applyTurnStateDelta(
+        state,
+        requireDeltaPayload(node.statePayload, node.id),
+      ),
+      node,
     );
     if (node.tailDelta != null) {
       state = applyTurnStateDelta(
@@ -208,70 +211,65 @@ function cloneBase(payload: BranchBasePayload): MaterializedBranchState {
   });
 }
 
+function applyNodeAppends(
+  current: MaterializedBranchState,
+  rows: TurnStateDelta,
+): MaterializedBranchState {
+  return {
+    ...current,
+    messages: appendUnique(current.messages, rows.messagesAdded),
+    turnMessages: appendUnique(current.turnMessages, rows.turnMessagesAdded),
+    playerInputs: appendUnique(current.playerInputs, rows.playerInputsAdded),
+    interactionRecords: appendUnique(
+      current.interactionRecords,
+      rows.interactionRecordsAdded,
+    ),
+  };
+}
+
 function applyTurnStateDelta(
   current: MaterializedBranchState,
   delta: TurnStateDelta,
 ): MaterializedBranchState {
-  return {
-    ...current,
-    ...(delta.session !== undefined
-      ? { session: structuredClone(delta.session) }
-      : {}),
-    ...(delta.characterSchema !== undefined
-      ? { characterSchema: structuredClone(delta.characterSchema) }
-      : {}),
-    characters: applyCollectionDelta(
-      current.characters,
-      delta.characters,
-      (row) => row.id,
-    ),
-    pluginData: applyCollectionDelta(
-      current.pluginData,
-      delta.pluginData,
-      (row) => branchPluginDataKey(row.pluginId, row.namespace, row.key),
-    ),
-    lorebookEntries: applyCollectionDelta(
-      current.lorebookEntries,
-      delta.lorebookEntries,
-      (row) => branchLorebookEntryKey(row.owner, row.id),
-    ),
-    runtimeExports: delta.runtimeExports
-      ? structuredClone([...delta.runtimeExports])
-      : current.runtimeExports,
-    suspensions: delta.suspensions
-      ? structuredClone([...delta.suspensions])
-      : current.suspensions,
-    sessionSummaries: delta.sessionSummaries
-      ? structuredClone([...delta.sessionSummaries])
-      : current.sessionSummaries,
-    compactedMessageSummaryIds: delta.compactedMessageSummaryIds
-      ? { ...delta.compactedMessageSummaryIds }
-      : current.compactedMessageSummaryIds,
-    messages: delta.messagesAdded?.length
-      ? appendUnique(current.messages, delta.messagesAdded, (row) => row.id)
-      : current.messages,
-    turnMessages: delta.turnMessagesAdded?.length
-      ? appendUnique(
-          current.turnMessages,
-          delta.turnMessagesAdded,
-          (row) => row.id,
-        )
-      : current.turnMessages,
-    playerInputs: delta.playerInputsAdded?.length
-      ? appendUnique(
-          current.playerInputs,
-          delta.playerInputsAdded,
-          (row) => row.id,
-        )
-      : current.playerInputs,
-    interactionRecords: delta.interactionRecordsAdded?.length
-      ? appendUnique(
-          current.interactionRecords,
-          delta.interactionRecordsAdded,
-          (row) => row.id,
-        )
-      : current.interactionRecords,
-  };
+  return applyNodeAppends(
+    {
+      ...current,
+      ...(delta.session !== undefined
+        ? { session: structuredClone(delta.session) }
+        : {}),
+      ...(delta.characterSchema !== undefined
+        ? { characterSchema: structuredClone(delta.characterSchema) }
+        : {}),
+      characters: applyCollectionDelta(
+        current.characters,
+        delta.characters,
+        (row) => row.id,
+      ),
+      pluginData: applyCollectionDelta(
+        current.pluginData,
+        delta.pluginData,
+        (row) => branchPluginDataKey(row.pluginId, row.namespace, row.key),
+      ),
+      lorebookEntries: applyCollectionDelta(
+        current.lorebookEntries,
+        delta.lorebookEntries,
+        (row) => branchLorebookEntryKey(row.owner, row.id),
+      ),
+      runtimeExports: delta.runtimeExports
+        ? structuredClone([...delta.runtimeExports])
+        : current.runtimeExports,
+      suspensions: delta.suspensions
+        ? structuredClone([...delta.suspensions])
+        : current.suspensions,
+      sessionSummaries: delta.sessionSummaries
+        ? structuredClone([...delta.sessionSummaries])
+        : current.sessionSummaries,
+      compactedMessageSummaryIds: delta.compactedMessageSummaryIds
+        ? { ...delta.compactedMessageSummaryIds }
+        : current.compactedMessageSummaryIds,
+    },
+    delta,
+  );
 }
 
 function applyCollectionDelta<T>(
@@ -290,12 +288,12 @@ function applyCollectionDelta<T>(
   return [...rows.values()];
 }
 
-function appendUnique<T>(
+function appendUnique<T extends { readonly id: string }>(
   current: readonly T[],
-  additions: readonly T[],
-  keyOf: (row: T) => string,
+  additions: readonly T[] | undefined,
 ): readonly T[] {
-  const rows = new Map(current.map((row) => [keyOf(row), row]));
-  for (const row of additions) rows.set(keyOf(row), structuredClone(row));
+  if (!additions?.length) return current;
+  const rows = new Map(current.map((row) => [row.id, row]));
+  for (const row of additions) rows.set(row.id, structuredClone(row));
   return [...rows.values()];
 }

@@ -1,4 +1,14 @@
 import { describe, expect, it } from "vitest";
+import { createMemoryStore } from "@covel/store/memory";
+import { createSqliteStore } from "@covel/store/sqlite";
+import {
+  makeInteractionRecord,
+  makeMessage,
+  makePlayerInput,
+  makeSession,
+  makeTurnMessage,
+  makeTurnNode,
+} from "@covel/store/testing";
 import {
   BranchNodeCycleError,
   BranchNodeNotFoundError,
@@ -11,6 +21,7 @@ import {
   materializeBranchState,
   type BranchBasePayload,
   type BranchTurnNode,
+  type TurnStateDelta,
 } from "@covel/runtime";
 
 const base: BranchBasePayload = {
@@ -41,11 +52,15 @@ const base: BranchBasePayload = {
 function node(
   id: string,
   parentNodeId: string | null,
-  statePayload: BranchTurnNode["statePayload"],
+  statePayload: BranchBasePayload | TurnStateDelta,
   activeChildId: string | null = null,
   overrides: Partial<BranchTurnNode> = {},
 ): BranchTurnNode {
   return {
+    messagesAdded: [],
+    turnMessagesAdded: [],
+    playerInputsAdded: [],
+    interactionRecordsAdded: [],
     id,
     parentNodeId,
     activeChildId,
@@ -345,4 +360,158 @@ describe("turn branch helpers", () => {
       ),
     ).toThrow(/Delta checkpoint payload is invalid/);
   });
+
+  it("encodes composite deletion keys without NUL bytes or delimiter collisions", () => {
+    const keyA = branchPluginDataKey("a", "bc", "d");
+    const keyB = branchPluginDataKey("ab", "c", "d");
+    expect(keyA).not.toContain("\u0000");
+    expect(keyA).not.toBe(keyB);
+
+    const worldKey = branchLorebookEntryKey({ kind: "world" }, "entry");
+    const pluginKey = branchLorebookEntryKey(
+      { kind: "plugin", pluginId: "world" },
+      "entry",
+    );
+    expect(worldKey).not.toContain("\u0000");
+    expect(pluginKey).not.toContain("\u0000");
+    expect(worldKey).not.toBe(pluginKey);
+  });
+
+  it.each(["memory", "sqlite"] as const)(
+    "preserves deletions and top-level append columns across %s DataStore round-trips",
+    async (backend) => {
+      const store =
+        backend === "memory"
+          ? createMemoryStore()
+          : createSqliteStore(":memory:");
+      try {
+        const session = makeSession({ id: "sess-branch-roundtrip" });
+        await store.createSession(session);
+
+        const worldLore = {
+          id: "shared-lore",
+          sessionId: session.id,
+          owner: { kind: "world" as const },
+          keys: ["world"],
+          content: "World entry",
+          strategy: "constant" as const,
+          position: "before_char",
+          insertionOrder: 1,
+          enabled: true,
+          createdAt: "2026-01-01T00:00:00.000Z",
+          updatedAt: "2026-01-01T00:00:00.000Z",
+        };
+        const pluginLore = {
+          ...worldLore,
+          owner: { kind: "plugin" as const, pluginId: "lore-mod" },
+          content: "Plugin entry",
+        };
+        const rootPayload: BranchBasePayload = {
+          ...base,
+          pluginData: [
+            {
+              id: "pd-keep",
+              sessionId: session.id,
+              pluginId: "mod",
+              namespace: "stats",
+              key: "hp",
+              value: 10,
+              createdAt: "2026-01-01T00:00:00.000Z",
+              updatedAt: "2026-01-01T00:00:00.000Z",
+            },
+            {
+              id: "pd-drop",
+              sessionId: session.id,
+              pluginId: "mod",
+              namespace: "stats",
+              key: "mp",
+              value: 5,
+              createdAt: "2026-01-01T00:00:00.000Z",
+              updatedAt: "2026-01-01T00:00:00.000Z",
+            },
+          ],
+          lorebookEntries: [worldLore, pluginLore],
+        };
+
+        const msg = makeMessage({ id: "m-top", sessionId: session.id });
+        const turnMsg = makeTurnMessage({
+          id: "tm-top",
+          sessionId: session.id,
+        });
+        const playerInput = makePlayerInput({
+          id: "pi-top",
+          sessionId: session.id,
+        });
+        const interaction = makeInteractionRecord({
+          id: "ir-top",
+          sessionId: session.id,
+        });
+
+        await store.saveTurnNode(
+          makeTurnNode({
+            id: "root",
+            sessionId: session.id,
+            parentNodeId: null,
+            activeChildId: "child",
+            checkpointKind: "base",
+            baseNodeId: "root",
+            depthFromBase: 0,
+            statePayload: rootPayload,
+            createdAt: "2026-01-01T00:00:00.000Z",
+          }),
+        );
+        await store.saveTurnNode(
+          makeTurnNode({
+            id: "child",
+            sessionId: session.id,
+            parentNodeId: "root",
+            activeChildId: null,
+            checkpointKind: "delta",
+            baseNodeId: "root",
+            depthFromBase: 1,
+            statePayload: {
+              pluginData: {
+                upserts: [],
+                deletes: [branchPluginDataKey("mod", "stats", "mp")],
+              },
+              lorebookEntries: {
+                upserts: [],
+                deletes: [
+                  branchLorebookEntryKey({ kind: "world" }, "shared-lore"),
+                ],
+              },
+            },
+            messagesAdded: [msg],
+            turnMessagesAdded: [turnMsg],
+            playerInputsAdded: [playerInput],
+            interactionRecordsAdded: [interaction],
+            createdAt: "2026-01-01T00:00:01.000Z",
+          }),
+        );
+
+        const loaded = await store.listTurnNodes(session.id);
+        const materialized = materializeBranchState(loaded, "child");
+
+        expect(materialized.pluginData.map((row) => row.key)).toEqual(["hp"]);
+        expect(materialized.lorebookEntries).toEqual([
+          expect.objectContaining({
+            id: "shared-lore",
+            owner: { kind: "plugin", pluginId: "lore-mod" },
+          }),
+        ]);
+        expect(materialized.messages.map((row) => row.id)).toEqual(["m-top"]);
+        expect(materialized.turnMessages.map((row) => row.id)).toEqual([
+          "tm-top",
+        ]);
+        expect(materialized.playerInputs.map((row) => row.id)).toEqual([
+          "pi-top",
+        ]);
+        expect(materialized.interactionRecords.map((row) => row.id)).toEqual([
+          "ir-top",
+        ]);
+      } finally {
+        await store.close();
+      }
+    },
+  );
 });

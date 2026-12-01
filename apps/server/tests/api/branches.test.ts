@@ -10,6 +10,7 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
+import { createRpcApprovalGate, type RpcApprovalGate } from "@covel/approval";
 import { createEventBus } from "@covel/events";
 import { createHookPipeline } from "@covel/runtime";
 import { createPluginRegistry } from "@covel/plugin-loader";
@@ -88,6 +89,8 @@ function createApp(
   options: {
     sessionLock?: SessionLock;
     ensureEmbeddingLock?: (sessionId: string) => Promise<void>;
+    rpcApprovalGate?: RpcApprovalGate;
+    communityPluginId?: string;
   } = {},
 ) {
   const registry = createPluginRegistry();
@@ -116,6 +119,33 @@ function createApp(
     ],
     status: "registered",
   });
+  if (options.communityPluginId) {
+    const communityRuntime = makeFakeLoadedRuntime({
+      name: options.communityPluginId,
+      pluginId: options.communityPluginId,
+      outputKind: "story",
+    });
+    registry.register({
+      id: options.communityPluginId,
+      source: "community",
+      summary: {
+        id: options.communityPluginId,
+        name: options.communityPluginId,
+        description: "",
+        kind: "plugin",
+        runtimeCount: 1,
+      },
+      manifests: [
+        {
+          runtime: {},
+          manifest: communityRuntime.manifest,
+          promptTemplate: communityRuntime.promptTemplate,
+          rawFrontmatter: {},
+        },
+      ],
+      status: "registered",
+    });
+  }
 
   const { llm } = makeFakeLLM("ok");
   const eventBus = createEventBus(store);
@@ -133,6 +163,9 @@ function createApp(
     c.set("resolveModel", () => undefined);
     c.set("eventBus", eventBus);
     c.set("hookPipeline", hookPipeline);
+    if (options.rpcApprovalGate) {
+      c.set("rpcApprovalGate", options.rpcApprovalGate);
+    }
     if (options.ensureEmbeddingLock) {
       c.set("ensureEmbeddingLock", options.ensureEmbeddingLock);
     }
@@ -407,11 +440,13 @@ describe("session branch routes", () => {
     );
     expect(deleted.status).toBe(200);
     const body = (await deleted.json()) as {
+      ok: boolean;
       deletedNodeIds: string[];
       activeNodeId: string | null;
       branchEpoch: number;
       switched: boolean;
     };
+    expect(body.ok).toBe(true);
     expect(new Set(body.deletedNodeIds)).toEqual(
       new Set(["branch-b", "leaf-b"]),
     );
@@ -544,5 +579,51 @@ describe("session branch routes", () => {
 
     expect(ensureEmbeddingLock).not.toHaveBeenCalled();
     expect(await store.listMessages(sessionId)).toHaveLength(0);
+  });
+
+  it("rejects branchFromNodeId before community approval preflight without creating pending approvals", async () => {
+    const communityPluginId = "community-story";
+    const rpcApprovalGate = createRpcApprovalGate();
+    await store.updateSession(sessionId, {
+      activePlugins: ["fake-narrator", communityPluginId],
+    });
+    const actionApp = createApp(store, {
+      rpcApprovalGate,
+      communityPluginId,
+    });
+    const submit = (requestId: string, branchFromNodeId?: string) =>
+      actionApp.request("/api/actions", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          requestId,
+          sessionId,
+          type: "submit_actions",
+          payload: {
+            actions: [{ kind: "say", text: "Branch before approvals" }],
+            branchFromNodeId,
+          },
+        }),
+      });
+    const res = await submit("req-preflight-order", "branch-a");
+
+    expect(res.status).toBe(200);
+    const events = parseSseEvents(await res.text());
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          type: "error.occurred",
+          payload: expect.objectContaining({
+            code: "branch_checkout_required",
+          }),
+        }),
+      }),
+    );
+    expect(rpcApprovalGate.listAllPendingForSession(sessionId)).toEqual([]);
+
+    // Without branch selection the same session does require approval.
+    const normal = await submit("req-normal-approval");
+    expect(normal.status).toBe(202);
+    expect(rpcApprovalGate.listAllPendingForSession(sessionId)).toHaveLength(1);
   });
 });

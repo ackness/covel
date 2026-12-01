@@ -3,6 +3,9 @@ import type {
   TurnNodeCheckpointKind,
   TurnNodeInputSummary,
 } from "@covel/shared/branch";
+import type { PlayerInputRecord, TurnMessageRecord } from "./memory-records.js";
+import type { InteractionRecordRow } from "./runtime-records.js";
+import type { MessageRecord } from "./state-records.js";
 
 export type { TurnNodeCheckpointKind, TurnNodeInputSummary };
 
@@ -22,10 +25,10 @@ export interface TurnNodeRecord {
   readonly depthFromBase: number;
   readonly statePayload: unknown;
   readonly tailDelta?: unknown;
-  readonly messagesAdded: readonly unknown[];
-  readonly turnMessagesAdded: readonly unknown[];
-  readonly playerInputsAdded: readonly unknown[];
-  readonly interactionRecordsAdded: readonly unknown[];
+  readonly messagesAdded: readonly MessageRecord[];
+  readonly turnMessagesAdded: readonly TurnMessageRecord[];
+  readonly playerInputsAdded: readonly PlayerInputRecord[];
+  readonly interactionRecordsAdded: readonly InteractionRecordRow[];
   readonly mediaRefIds: readonly string[];
   readonly capturedThroughWriteSeq: number;
   readonly createdAt: string;

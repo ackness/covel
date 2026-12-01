@@ -68,7 +68,7 @@ Usage is simple: put the writes that must succeed or fail together into `fn`, an
 
 **Snapshot refresh.** When the same owner refreshes a snapshot, the capture time and the content are updated in the same write. The update follows the commit or rollback of the outer transaction. It does not change the snapshot ID, and it does not relax the rejection of cross-session ownership.
 
-**One ID belongs to one session.** The IDs of snapshots, suspension records, and the world-data import ledger each have exactly one owning session.
+**One ID belongs to one session.** The IDs of snapshots, suspension records, turn branch nodes (`turn_nodes`), and the world-data import ledger each have exactly one owning session.
 
 - Upserting an existing ID under another session's name throws `SessionRecordScopeConflictError` on every backend, and the original record is unchanged.
 - SQL backends check ownership inside an atomic conflict update. Concurrent first inserts are handled the same way.

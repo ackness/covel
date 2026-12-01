@@ -4,8 +4,8 @@
  * One scan serves the operator cleanup endpoint and the player's media
  * library. A media ID counts as used by a session when the session owns the
  * asset, holds an explicit reference to it, or names it anywhere in its
- * messages, plugin data, runtime outputs, trace events, snapshots or turn
- * results.
+ * messages, plugin data, runtime outputs, trace events, snapshots, turn
+ * results or turn nodes.
  */
 
 import { collectMediaRefIds } from "@covel/shared";
@@ -14,14 +14,15 @@ import type {
   MediaAssetRecord,
   MediaStore,
   SessionRecord,
+  TurnNodeRecord,
 } from "@covel/store";
 
 /**
  * Default per-session row scan ceiling of the cleanup endpoint. Each row in
  * {messages, plugin-data, runtime-outputs, trace-events, snapshots,
- * turn-results} contributes; once the running total exceeds the ceiling the
- * scan stops and reports the session instead of silently truncating (which
- * would risk deleting still-referenced media).
+ * turn-results, turn-nodes} contributes; once the running total exceeds the
+ * ceiling the scan stops and reports the session instead of silently truncating
+ * (which would risk deleting still-referenced media).
  */
 export const DEFAULT_SCAN_LIMIT_PER_SESSION = 1_000;
 
@@ -68,7 +69,8 @@ export interface SessionMediaIds {
 
 /**
  * The media IDs one session names in its messages, plugin data, runtime
- * outputs, trace events, snapshots or turn results. Claims are not included.
+ * outputs, trace events, snapshots, turn results or turn nodes. Claims are not
+ * included.
  */
 export async function scanSessionMediaIds(
   store: DataStore,
@@ -83,6 +85,13 @@ export async function scanSessionMediaIds(
     rowCount += rows.length;
     if (rowCount > maxRows) return false;
     collectMediaRefIds(rows, ids);
+    return true;
+  };
+  const scanTurnNodes = (nodes: readonly TurnNodeRecord[]): boolean => {
+    if (!scanRows(nodes)) return false;
+    for (const node of nodes) {
+      for (const mediaId of node.mediaRefIds) ids.add(mediaId);
+    }
     return true;
   };
   const scanPaged = async (
@@ -113,7 +122,8 @@ export async function scanSessionMediaIds(
     )) &&
     scanRows(await store.listSnapshots(sessionId)) &&
     // Each turn row embeds that execution's full runtime results.
-    scanRows(await store.listTurnResults(sessionId));
+    scanRows(await store.listTurnResults(sessionId)) &&
+    scanTurnNodes(await store.listTurnNodes(sessionId));
   return { ids, complete, rowCount };
 }
 

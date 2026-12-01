@@ -1,6 +1,7 @@
 /** Shared contracts and Zod schemas for the implicit turn-node branch tree. */
 import { z } from "zod";
 import type { TurnAction } from "@covel/plugin-handlers-utils";
+import { ACTION_ID_PATTERN } from "../schemas/api-contract.js";
 
 export type TurnNodeCheckpointKind = "base" | "delta";
 
@@ -45,17 +46,14 @@ export interface BranchSwitchResponse extends SessionBranchSummary {
 }
 
 export interface BranchDeleteResponse {
+  readonly ok: true;
   readonly deletedNodeIds: readonly string[];
   readonly activeNodeId: string | null;
   readonly branchEpoch: number;
   readonly switched: boolean;
 }
 
-const branchNodeIdSchema = z
-  .string()
-  .min(1)
-  .max(128)
-  .regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]*$/);
+const branchNodeIdSchema = z.string().min(1).max(128).regex(ACTION_ID_PATTERN);
 
 export const branchSwitchRequestSchema = z
   .object({

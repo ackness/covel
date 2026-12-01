@@ -1489,6 +1489,16 @@ Fork and community plugin grants:
   - If the snapshot has no dimension data: the child session is created normally, but without this binding.
 - After a process restart, volatile grants are not restored either. `GET /api/sessions/:id/plugins` shows a non-declarative community plugin that lacks its current grant as inactive (`approvalRequired: true`). It keeps the plugin selection saved in the session, so it can be authorized again later.
 
+### Turn branch endpoints
+
+<!-- prettier-ignore -->
+| Method | Path | Description |
+| --- | --- | --- |
+| GET | `/api/sessions/:id/branches` | Get a summary of the session's turn branch tree |
+| POST | `/api/sessions/:id/branches/switch` | Request a branch switch; currently returns 501 |
+| PATCH | `/api/sessions/:id/branches/nodes/:nodeId` | Set or clear a non-root branch node's label |
+| DELETE | `/api/sessions/:id/branches/nodes/:nodeId` | Delete an inactive branch subtree in one transaction |
+
 ### Character data
 
 > [!NOTE]
@@ -5103,7 +5113,7 @@ Request body: `{ "label": string | null }` (up to 256 characters; `null` clears 
 
 #### `DELETE /api/sessions/:id/branches/nodes/:nodeId`
 
-Accepts an empty body or `{ "discardUnsettled"?: boolean }` (malformed non-empty JSON returns `400 invalid_json_body`). Deletes the entire inactive subtree rooted at `nodeId` inside one transaction, reassigns the parent's `activeChildId` to the lowest-`seq` surviving sibling (or `null` when none remain), and returns `{ deletedNodeIds, activeNodeId, branchEpoch, switched }`.
+Accepts an empty body or `{ "discardUnsettled"?: boolean }` (malformed non-empty JSON returns `400 invalid_json_body`; `discardUnsettled` is reserved for future active-branch deletion with checkout and is ignored when deleting an inactive subtree). Deletes the entire inactive subtree rooted at `nodeId` inside one transaction, reassigns the parent's `activeChildId` to the lowest-`seq` surviving sibling (or `null` when none remain), and returns `{ ok: true, deletedNodeIds, activeNodeId, branchEpoch, switched }`.
 
 - Root node returns `400 cannot_delete_root_node`.
 - Missing or cross-session node returns `404 not_found`.
@@ -6191,7 +6201,7 @@ Downloads a media file. The `token` is a short-lived signature. Request it with 
 
 Deletes media that is no longer referenced. This is a destructive maintenance endpoint.
 
-It first scans `messages`, `plugin_data`, `runtime_outputs`, `trace_events`, `snapshots`, and `turn_results`. It collects the mediaIds that are still referenced. Then it calls `MediaStore.cleanup()` to delete the rest.
+It scans session data for media IDs still in use, then calls `MediaStore.cleanup()`. See [the media library's reference rules](./media-store.md#media-library) for what the scan covers.
 
 Every cleanup also releases the temporary references (`media-pin:<uuid>`) that a world-data import, upload or runtime write left behind and that were created 24 hours ago or earlier. A dry run only lists them in `expiredRefs`, and a real run removes them. A younger temporary reference keeps protecting its file. The limit is fixed. The rule is in [Media store](./media-store.md#temporary-references-during-world-data-import).
 
@@ -6368,7 +6378,7 @@ Only `unused` counts toward `totals.unusedCount` and `totals.unusedBytes`.
 
 Other fields:
 
-- **What counts as "used by a session"**: the session owns the file. Or it holds an explicit reference (`media_refs`). Or the mediaId appears in any row of its `messages`, `plugin_data`, `runtime_outputs`, `trace_events`, `snapshots`, or `turn_results`.
+- **What counts as "used by a session"**: see [the media library's reference rules](./media-store.md#media-library).
 - **`scan`**: When `complete: false`, it includes `incompleteSessionId`, which shows that this session has more rows than `scanLimit`. In that case, no item is `unused`.
 - **`totals`**: Counts the whole media library. It is not affected by the `kind` / `usage` filters.
 - **`sessions`**: Only includes the sessions mentioned by the items on this page.

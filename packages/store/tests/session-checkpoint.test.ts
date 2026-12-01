@@ -642,3 +642,75 @@ it("clears backend-local embeddingModelId and embeddingLockedAt on checkpoint ex
     await target.close();
   }
 });
+
+it.each(["memory", "sqlite"] as const)(
+  "strips unbacked session and snapshot branch pointers across %s checkpoint transfer",
+  async (backend) => {
+    const source =
+      backend === "memory"
+        ? createMemoryStore()
+        : createSqliteStore(":memory:");
+    const target =
+      backend === "memory"
+        ? createMemoryStore()
+        : createSqliteStore(":memory:");
+    const session = makeSession({
+      activeNodeId: "node-leaf",
+      branchEpoch: 3,
+      branchWriteWatermark: 42,
+    });
+    const snapshot = makeSnapshot({
+      sessionId: session.id,
+      branchNodeId: "node-leaf",
+    });
+    try {
+      await source.createSession(session);
+      await source.saveSnapshot(snapshot);
+
+      const checkpoint = await exportSessionCheckpoint(source, session.id, {
+        revision: 1,
+        actionId: "branch-export",
+      });
+      expect(checkpoint.session.activeNodeId).toBeUndefined();
+      expect(checkpoint.session.branchEpoch).toBeUndefined();
+      expect(checkpoint.session.branchWriteWatermark).toBeUndefined();
+      expect(checkpoint.snapshots[0]?.branchNodeId).toBeUndefined();
+
+      // Even if a checkpoint payload or session override carries branch pointers,
+      // restore strips them because turn_nodes are excluded from checkpoints.
+      await replaceSessionFromCheckpoint(
+        target,
+        {
+          ...checkpoint,
+          session: {
+            ...checkpoint.session,
+            activeNodeId: "dangling-node",
+            branchEpoch: 4,
+            branchWriteWatermark: 99,
+          },
+          snapshots: [
+            { ...checkpoint.snapshots[0]!, branchNodeId: "dangling-node" },
+          ],
+        },
+        {
+          session: {
+            ...checkpoint.session,
+            activeNodeId: "override-node",
+            branchEpoch: 5,
+            branchWriteWatermark: 100,
+          },
+        },
+      );
+      const restoredSession = await target.getSession(session.id);
+      expect(restoredSession?.activeNodeId).toBeNull();
+      expect(restoredSession?.branchEpoch).toBe(0);
+      expect(restoredSession?.branchWriteWatermark).toBe(0);
+      expect(
+        (await target.getSnapshot(snapshot.id))?.branchNodeId,
+      ).toBeUndefined();
+    } finally {
+      await source.close();
+      await target.close();
+    }
+  },
+);

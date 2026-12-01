@@ -9,7 +9,7 @@ import {
   type TurnNodeSummary,
 } from "@covel/shared/branch";
 import type { DataStore, SessionRecord, TurnNodeRecord } from "@covel/store";
-import { errorBody, parseJsonBody } from "../../api-error.js";
+import { errorBody, okBody, parseJsonBody } from "../../api-error.js";
 import type { SessionLock } from "../../lib/session-lock.js";
 import { withLockedSessionMutation } from "./session/locked-mutation.js";
 import {
@@ -78,42 +78,6 @@ function unavailable(c: Context): Response {
     }),
     501,
   );
-}
-
-/** Parse an optional DELETE JSON body; empty body defaults to `{}`. */
-async function parseOptionalDeleteBody(
-  c: Context,
-): Promise<{ body: { readonly discardUnsettled?: boolean } } | Response> {
-  const raw = await c.req.text();
-  if (raw.trim().length === 0) return { body: {} };
-  let value: unknown;
-  try {
-    value = JSON.parse(raw);
-  } catch {
-    return c.json(
-      errorBody("Invalid JSON body", { code: "invalid_json_body" }),
-      400,
-    );
-  }
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return c.json(
-      errorBody("Body must be a JSON object", {
-        code: "invalid_request_body",
-      }),
-      400,
-    );
-  }
-  const parsed = branchDeleteRequestSchema.safeParse(value);
-  if (!parsed.success) {
-    return c.json(
-      errorBody("Invalid request body", {
-        code: "invalid_request_body",
-        details: parsed.error.flatten(),
-      }),
-      400,
-    );
-  }
-  return { body: parsed.data };
 }
 
 function compareSiblingOrder(
@@ -243,7 +207,9 @@ branchRoutes.patch("/:id/branches/nodes/:nodeId", async (c) => {
 branchRoutes.delete("/:id/branches/nodes/:nodeId", async (c) => {
   const guard = await resolveSessionParam(c);
   if (!guard.ok) return guard.response;
-  const parsed = await parseOptionalDeleteBody(c);
+  const parsed = await parseJsonBody(c, branchDeleteRequestSchema, {
+    allowEmpty: true,
+  });
   if (parsed instanceof Response) return parsed;
   const store = c.get("store");
   const id = guard.session.id;
@@ -283,12 +249,12 @@ branchRoutes.delete("/:id/branches/nodes/:nodeId", async (c) => {
           });
         }
         for (const targetId of ids) await tx.deleteTurnNode(targetId);
-        const response: BranchDeleteResponse = {
+        const response: BranchDeleteResponse = okBody({
           deletedNodeIds: [...ids],
           activeNodeId: liveSession.activeNodeId ?? null,
           branchEpoch: liveSession.branchEpoch ?? 0,
           switched: false,
-        };
+        });
         return { kind: "deleted" as const, response };
       });
       switch (outcome.kind) {
