@@ -95,7 +95,7 @@
     "@playwright/test": "^1.65.0",
     "@types/node": "^26.6.6",
     "@vitest/coverage-v8": "^5.1.0",
-    "cross-spawn": "^7.0.6",
+    "cross-spawn": "^7.1.2",
     "fallow": "3.42.0",
     "oxc-parser": "0.158.0",
     "oxlint": "1.93.0",

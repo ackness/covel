@@ -5,6 +5,10 @@ packages:
 
 minimumReleaseAge: 10080
 
+# Exact security releases only; all other packages retain the seven-day delay.
+minimumReleaseAgeExclude:
+  - "cross-spawn@7.1.2"
+
 # pnpm 11 defaults verifyDepsBeforeRun to an implicit auto-install, which is
 # actively harmful here: a `pnpm --filter <pkg> run …` that trips the check
 # reinstalls only the filtered subgraph and prunes every other package from
@@ -44,11 +48,15 @@ overrides:
   # @electron/asar 3, dir-compare and glob 7: they call its default export or
   # internals that minimatch 11 removed, and 3.x has none of the
   # optimizationLevel preprocessing that the globParts advisory concerns.
-  "@electron/asar@4>minimatch": 11.0.3
-  "@electron/asar@4>glob": 14.0.3
-  "@electron/universal@2>minimatch": 11.0.3
-  "app-builder-lib>minimatch": 11.0.3
-  "filelist@1>minimatch": 11.0.3
+  "@electron/asar@4>minimatch": 11.0.9
+  "@electron/asar@4>glob": 14.0.6
+  "@electron/universal@2>minimatch": 11.0.9
+  "app-builder-lib>minimatch": 11.0.9
+  "filelist@1>minimatch": 11.0.9
+  # Windows batch-file command injection fixes (GHSA-ghv9-86vm-4v8m,
+  # GHSA-w3gc-668g-rf8f) and the %~dp0 regression fix in 7.1.2, staying on 7.x
+  # for electron-builder's CJS consumers.
+  "cross-spawn@>=7.0.0 <7.1.2": 7.1.2
   # VitePress 1.x still pins Vite 5; Vite 6.4.5 carries the dev-server and
   # launch-editor fixes and moves esbuild off the dev-server CORS bug.
   "vitepress>vite": 6.4.5
