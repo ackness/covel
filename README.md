@@ -17,7 +17,7 @@ Covel is both a playable AI RPG studio and an open-source framework where NPC re
 
 > [!WARNING]
 > **Early access (v0.0.56)**: APIs, world data, and plugin manifests may change between releases.
-> - **Platforms & runtime**: Unsigned desktop builds target macOS Apple Silicon (13.5+) and Windows x64 (`SHA256SUMS.txt` included; macOS builds are not notarized). Source and Docker setups require Node 26.12.1.
+> - **Platforms & runtime**: Unsigned desktop builds target macOS Apple Silicon (13.5+) and Windows x64 (`SHA256SUMS.txt` included; macOS builds are not notarized). Source and Docker setups require Node 26.13.1.
 > - **Upgrade & compatibility**: **Upgrading from v0.0.55 or earlier requires backing up and recreating SQLite/PostgreSQL databases and browser-private saves** (data schema version moved to 9 and browser checkpoints moved to v3 for turn branching; no automatic migration is provided). Fresh desktop setups without an explicit `proxy_mode` now default to `"system"`.
 > - See the [v0.0.56 breaking changes](./docs/CHANGELOG.md#breaking-changes-in-v0056), [upgrade notes](./docs/CHANGELOG.md#upgrade-notes-for-v0056), and [Data, backups, and upgrades](./docs/en/start/data-and-upgrade.md). When upgrading across multiple earlier versions, follow the matching sections in [`docs/CHANGELOG.md`](./docs/CHANGELOG.md) (and the [v0.0.42 upgrade guide](./docs/en/internals/upgrade-0.0.42.md) for pre-v0.0.42 data).
 
