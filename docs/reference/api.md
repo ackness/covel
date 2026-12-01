@@ -1489,6 +1489,16 @@ fork 和社区插件的授权：
   - 快照里没有维度数据：子会话正常创建，但不带这个绑定。
 - 进程重启后，易失的授权同样不会恢复。`GET /api/sessions/:id/plugins` 把缺少当前授权的非声明式社区插件显示为未激活（`approvalRequired: true`），但保留会话里保存的插件选择，方便之后重新授权。
 
+### 回合分支接口
+
+<!-- prettier-ignore -->
+| 方法 | 路径 | 描述 |
+| --- | --- | --- |
+| GET | `/api/sessions/:id/branches` | 获取会话回合分支树拓扑摘要 |
+| POST | `/api/sessions/:id/branches/switch` | 请求切换分支；当前返回 501 |
+| PATCH | `/api/sessions/:id/branches/nodes/:nodeId` | 设置或清除非根分支节点标签 |
+| DELETE | `/api/sessions/:id/branches/nodes/:nodeId` | 在单事务内删除非活跃分支子树 |
+
 ### 角色数据
 
 > [!NOTE]
@@ -5099,7 +5109,7 @@ runtime 导出的处理：
 
 #### `DELETE /api/sessions/:id/branches/nodes/:nodeId`
 
-请求体可省略或为 `{ "discardUnsettled"?: boolean }`（非空但格式错误的 JSON 返回 `400 invalid_json_body`）。在单个事务内删除以 `nodeId` 为根的整个非活跃子树，并将父节点指向它的 `activeChildId` 切换到剩余兄弟节点中序号最小的一项（没有剩余时为 `null`），返回 `{ deletedNodeIds, activeNodeId, branchEpoch, switched }`。
+请求体可省略或为 `{ "discardUnsettled"?: boolean }`（非空但格式错误的 JSON 返回 `400 invalid_json_body`；`discardUnsettled` 仅为未来删除活跃分支并触发 checkout 预留，删除非活跃子树时无需且不消费该标记）。在单个事务内删除以 `nodeId` 为根的整个非活跃子树，并将父节点指向它的 `activeChildId` 切换到剩余兄弟节点中序号最小的一项（没有剩余时为 `null`），返回 `{ ok: true, deletedNodeIds, activeNodeId, branchEpoch, switched }`。
 
 - 根节点返回 `400 cannot_delete_root_node`。
 - 不存在或不属于当前会话返回 `404 not_found`。
@@ -6187,7 +6197,7 @@ Trace 是服务器为每个回合记下的调试事件：哪个 runtime 开始�
 
 删除没有被引用的媒体。这是破坏性的维护端点。
 
-它先扫描 `messages`、`plugin_data`、`runtime_outputs`、`trace_events`、`snapshots`、`turn_results`，收集仍被引用的 mediaId，再调用 `MediaStore.cleanup()` 删掉其余的。
+它先扫描会话数据，收集仍被引用的媒体 ID，再调用 `MediaStore.cleanup()` 清理。扫描范围见[媒体库的引用规则](./media-store.md#media-library)。
 
 每次清理还会释放世界数据导入、上传或 runtime 写入留下的、创建已满 24 小时的临时引用（`media-pin:<uuid>`）。演练只在 `expiredRefs` 里列出它们，真正的清理移除它们。更新的临时引用继续保护它的文件。这个时限是固定的，规则见 [媒体存储](./media-store.md#世界数据导入时的临时引用)。
 
@@ -6364,7 +6374,7 @@ COVEL_MEDIA_CLEANUP_ENABLED=true \
 
 其他字段：
 
-- **什么算“被会话使用”**：会话是这个文件的所有者；或者持有显式引用（`media_refs`）；或者它的 `messages`、`plugin_data`、`runtime_outputs`、`trace_events`、`snapshots`、`turn_results` 任意一行里出现了这个 mediaId。
+- **什么算“被会话使用”**：见[媒体库的引用规则](./media-store.md#media-library)。
 - **`scan`**：`complete: false` 时带 `incompleteSessionId`，表示这个会话的行数超过了 `scanLimit`。这时没有任何一项是 `unused`。
 - **`totals`**：统计整个媒体库，不受 `kind` / `usage` 过滤影响。
 - **`sessions`**：只包含本页条目提到的会话。

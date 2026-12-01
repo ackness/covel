@@ -68,7 +68,7 @@ type StoreTransaction = Omit<DataStore, "withTransaction" | "close"> & {
 
 **快照刷新。** 同一个属主刷新快照时，采集时间和内容在同一次写入里更新，并跟随外层事务的提交或回滚。它不改变快照 ID，也不放松对跨会话归属的拒绝。
 
-**一个 ID 只属于一个会话。** 快照、挂起记录（suspension）和世界数据导入账本的 ID 各自只有一个会话属主。
+**一个 ID 只属于一个会话。** 快照、挂起记录（suspension）、回合分支节点（`turn_nodes`）和世界数据导入账本的 ID 各自只有一个会话属主。
 
 - 用另一个会话的名义 upsert 一个已有的 ID，在每个后端上都抛 `SessionRecordScopeConflictError`，原记录不变。
 - SQL 后端在原子的冲突更新里检查归属，并发的首次插入也一样。

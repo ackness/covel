@@ -12,6 +12,7 @@ import type {
   SnapshotSessionState,
   SuspensionRecord,
   TurnMessageRecord,
+  TurnNodeRecord,
 } from "@covel/store";
 
 export type { TurnNodeCheckpointKind };
@@ -28,11 +29,16 @@ export interface BranchCollectionDelta<T> {
   readonly deletes: readonly string[];
 }
 
-/**
- * Incremental state written by a turn node. Small, slowly changing domains are
- * stored as complete values while append-only domains are represented by rows.
- */
-export interface TurnStateDelta {
+type BranchAppends = Pick<
+  TurnNodeRecord,
+  | "messagesAdded"
+  | "turnMessagesAdded"
+  | "playerInputsAdded"
+  | "interactionRecordsAdded"
+>;
+
+/** Incremental branch state. Tail deltas may also carry append-only rows. */
+export interface TurnStateDelta extends Partial<BranchAppends> {
   readonly session?: SnapshotSessionState;
   readonly characterSchema?: CharacterSchemaRecord | null;
   readonly characters?: BranchCollectionDelta<CharacterRecord>;
@@ -42,10 +48,6 @@ export interface TurnStateDelta {
   readonly suspensions?: readonly SuspensionRecord[];
   readonly sessionSummaries?: readonly SessionSummaryRecord[];
   readonly compactedMessageSummaryIds?: Readonly<Record<string, string>>;
-  readonly messagesAdded?: readonly MessageRecord[];
-  readonly turnMessagesAdded?: readonly TurnMessageRecord[];
-  readonly playerInputsAdded?: readonly PlayerInputRecord[];
-  readonly interactionRecordsAdded?: readonly InteractionRecordRow[];
 }
 
 /** The complete state captured at a keyframe node. */
@@ -66,21 +68,22 @@ export interface BranchBasePayload {
 }
 
 /** Minimal persisted node shape needed to materialize a branch. */
-export interface BranchTurnNode {
-  readonly id: string;
-  readonly parentNodeId: string | null;
-  readonly activeChildId: string | null;
-  readonly turnId: string;
-  readonly turnIds: readonly string[];
-  readonly logicalTurn: number;
-  readonly seq: number;
-  readonly checkpointKind: TurnNodeCheckpointKind;
-  readonly baseNodeId: string;
-  readonly depthFromBase: number;
-  readonly statePayload: BranchBasePayload | TurnStateDelta;
-  /** Optional post-commit delta sealed onto this node before branching away. */
-  readonly tailDelta?: TurnStateDelta | null;
-}
+export type BranchTurnNode = Pick<
+  TurnNodeRecord,
+  | keyof BranchAppends
+  | "id"
+  | "parentNodeId"
+  | "activeChildId"
+  | "turnId"
+  | "turnIds"
+  | "logicalTurn"
+  | "seq"
+  | "checkpointKind"
+  | "baseNodeId"
+  | "depthFromBase"
+  | "statePayload"
+  | "tailDelta"
+>;
 
 /** Fully materialized state at a node. */
 export interface MaterializedBranchState extends BranchBasePayload {}

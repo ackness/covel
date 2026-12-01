@@ -324,7 +324,7 @@ The SQLite media factory holds its own reference to the shared connection until 
 
 The framework provides this endpoint for manual cleanup and for hooking into scheduled jobs.
 
-1. The route uses the shared `collectMediaRefIds()` to scan: the existing sessions, messages, plugin data, runtime outputs, trace events, snapshots, turn results, and `MediaStore.listAssets()` and `MediaStore.listRefs()`.
+1. The route scans each session's messages, plugin data, runtime outputs, trace events, snapshots, turn results, and turn branch nodes. It reads ownership and explicit references from `MediaStore.listAssets()` and `MediaStore.listRefs()`.
 2. It passes the resulting "protected ID set" to `MediaStore.cleanup()`.
 
 Conditions for using this endpoint:
@@ -374,7 +374,7 @@ The player views and deletes saved media in **Settings → Saves & data → Stor
 
 - It is the owner of the file (`recordOwnership`).
 - It holds an explicit reference (`addRef`, which is a row in `media_refs`).
-- The ID appears as a `MediaRef` in any row of that session's `messages`, `plugin_data`, `runtime_outputs`, `trace_events`, `snapshots`, or `turn_results`.
+- The ID appears as a `MediaRef` in the session's `messages`, `plugin_data`, `runtime_outputs`, `trace_events`, `snapshots`, `turn_results`, or `turn_nodes`, or is listed in a turn branch node's `mediaRefIds`.
 
 This gives four states:
 

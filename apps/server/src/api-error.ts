@@ -72,9 +72,17 @@ const jsonObjectBodySchema = z.record(z.string(), z.unknown());
 
 export async function readJsonBody<T = unknown>(
   c: Context,
+  options?: { readonly allowEmpty?: boolean },
 ): Promise<{ body: T } | Response> {
   try {
-    const parsed = jsonObjectBodySchema.safeParse(await c.req.json());
+    const raw = options?.allowEmpty ? await c.req.text() : undefined;
+    const value: unknown =
+      raw === undefined
+        ? await c.req.json()
+        : raw.trim()
+          ? JSON.parse(raw)
+          : {};
+    const parsed = jsonObjectBodySchema.safeParse(value);
     if (!parsed.success) {
       return c.json(
         errorBody("Body must be a JSON object", {
@@ -96,8 +104,9 @@ export async function readJsonBody<T = unknown>(
 export async function parseJsonBody<Schema extends ZodType>(
   c: Context,
   schema: Schema,
+  options?: { readonly allowEmpty?: boolean },
 ): Promise<{ body: Schema["_output"] } | Response> {
-  const json = await readJsonBody(c);
+  const json = await readJsonBody(c, options);
   if (json instanceof Response) return json;
   const parsed = schema.safeParse(json.body);
   if (!parsed.success) {

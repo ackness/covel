@@ -1041,7 +1041,7 @@ Scoped selector retries use host-validated committed public sources; manual call
 
 **`payload.branchFromNodeId`**
 
-`submit_actions` accepts an optional target branch node ID for checking out a historical turn node before running the submission. Until transactional branch checkout is wired, the server validates the node during admission and under the session lock, refusing the request on `error.occurred` without writing messages or state:
+The optional `submit_actions` field `branchFromNodeId` is reserved for submitting new input from a historical turn. Historical replay is not available yet. The server checks the node before plugin approval and rejects the request with `error.occurred`, without queuing an approval or starting a turn:
 
 - Node does not exist or belongs to another session: `code: "branch_node_not_found"`.
 - Node exists but historical branch execution is not yet available: `code: "branch_checkout_required"`.

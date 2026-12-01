@@ -190,11 +190,20 @@ export async function exportSessionCheckpoint(
   // Embedding model registry IDs are local integer keys in each store backend;
   // carrying them across checkpoints breaks MemoryStore target resolution and
   // causes cross-backend FK/dimension mismatches. Target backends re-lock on demand.
+  // Branch tree rows (`turn_nodes`) are excluded from browser checkpoints until
+  // BrowserVault branch sync is implemented, so omit unbacked branch pointers too.
   const {
     embeddingModelId: _exportEmbeddingModelId,
     embeddingLockedAt: _exportEmbeddingLockedAt,
+    activeNodeId: _exportActiveNodeId,
+    branchEpoch: _exportBranchEpoch,
+    branchWriteWatermark: _exportBranchWriteWatermark,
     ...portableSession
   } = session;
+  const portableSnapshots = snapshots.map(
+    ({ branchNodeId: _exportBranchNodeId, ...portableSnapshot }) =>
+      portableSnapshot,
+  );
 
   const checkpoint = {
     schemaVersion: BROWSER_CHECKPOINT_SCHEMA_VERSION,
@@ -229,7 +238,7 @@ export async function exportSessionCheckpoint(
     sessionSummaries,
     playerInputs,
     suspensions,
-    snapshots,
+    snapshots: portableSnapshots,
     worldDataLedger,
     logicalTurnLedger,
     setupAttempts,
@@ -261,6 +270,9 @@ async function writeCheckpoint(
   const {
     embeddingModelId: _restoreEmbeddingModelId,
     embeddingLockedAt: _restoreEmbeddingLockedAt,
+    activeNodeId: _restoreActiveNodeId,
+    branchEpoch: _restoreBranchEpoch,
+    branchWriteWatermark: _restoreBranchWriteWatermark,
     ...session
   } = rawSession;
 
@@ -316,7 +328,11 @@ async function writeCheckpoint(
     await store.saveSessionSummary(record);
   for (const record of checkpoint.suspensions)
     await store.saveSuspension(record);
-  for (const record of checkpoint.snapshots) await store.saveSnapshot(record);
+  for (const {
+    branchNodeId: _restoreBranchNodeId,
+    ...record
+  } of checkpoint.snapshots)
+    await store.saveSnapshot(record);
   for (const record of checkpoint.logicalTurnLedger)
     await store.insertLogicalTurnCompletion(record);
   for (const record of checkpoint.setupAttempts)

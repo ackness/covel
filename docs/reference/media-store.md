@@ -324,7 +324,7 @@ SQLite 媒体工厂在构造成功之前，自己持有共享连接的引用。�
 
 框架提供这个接口，用于手动清理和接入定时任务。
 
-1. 路由用共享的 `collectMediaRefIds()` 扫描：现存的会话、消息、插件数据、runtime 输出、trace 事件、快照、回合结果，以及 `MediaStore.listAssets()` 和 `MediaStore.listRefs()`。
+1. 路由扫描各会话的消息、插件数据、runtime 输出、trace 事件、快照、回合结果和回合分支节点，并从 `MediaStore.listAssets()` 和 `MediaStore.listRefs()` 读取归属和显式引用。
 2. 把得到的“受保护 ID 集合”传给 `MediaStore.cleanup()`。
 
 使用这个接口的条件：
@@ -374,7 +374,7 @@ SQLite 媒体工厂在构造成功之前，自己持有共享连接的引用。�
 
 - 它是文件的归属者（`recordOwnership`）；
 - 它持有一条明确的引用（`addRef`，即 `media_refs` 里的一行）；
-- 这个 ID 作为 `MediaRef` 出现在该会话的 `messages`、`plugin_data`、`runtime_outputs`、`trace_events`、`snapshots` 或 `turn_results` 的任何一行里。
+- 这个 ID 作为 `MediaRef` 出现在该会话的 `messages`、`plugin_data`、`runtime_outputs`、`trace_events`、`snapshots`、`turn_results` 或 `turn_nodes` 中，或者列在某个回合分支节点的 `mediaRefIds` 中。
 
 由此得到四种状态：
 

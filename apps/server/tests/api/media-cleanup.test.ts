@@ -23,6 +23,7 @@ import {
   type SessionRecord,
 } from "@covel/store";
 import { createMemoryMediaStore, createMemoryStore } from "@covel/store/memory";
+import { makeTurnNode } from "@covel/store/testing";
 import {
   ABANDONED_MEDIA_PIN_MAX_AGE_MS,
   mediaRoutes,
@@ -453,5 +454,58 @@ describe("POST /api/media/cleanup gate", () => {
     release();
     const firstRes = await first;
     expect(firstRes.status).toBe(200);
+  });
+
+  it("preserves media referenced by turn_nodes and reclaims it after the node is deleted", async () => {
+    process.env.COVEL_MEDIA_CLEANUP_ENABLED = "true";
+    const mediaStore = createMemoryMediaStore();
+    const dataStore = createMemoryStore();
+    await dataStore.createSession(makeSession("s-branch-media"));
+
+    const byIdRef = await mediaStore.put(
+      new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1]),
+      "image/png",
+    );
+    const byPayloadRef = await mediaStore.put(
+      new Uint8Array([0x89, 0x50, 0x4e, 0x47, 2]),
+      "image/png",
+    );
+
+    await dataStore.saveTurnNode(
+      makeTurnNode({
+        id: "branch-media-node",
+        sessionId: "s-branch-media",
+        mediaRefIds: [byIdRef.id],
+        statePayload: {
+          embeddedMedia: byPayloadRef,
+        },
+      }),
+    );
+
+    const app = createTestApp(mediaStore, dataStore);
+    const keepRes = await app.request("/api/media/cleanup", {
+      method: "POST",
+      body: JSON.stringify({ dryRun: false, maxBytes: 0 }),
+      headers: {
+        "content-type": "application/json",
+        "x-confirm-cleanup": "yes",
+      },
+    });
+    expect(keepRes.status).toBe(200);
+    expect(await mediaStore.exists(byIdRef.id)).toBe(true);
+    expect(await mediaStore.exists(byPayloadRef.id)).toBe(true);
+
+    await dataStore.deleteTurnNode("branch-media-node");
+    const reclaimRes = await app.request("/api/media/cleanup", {
+      method: "POST",
+      body: JSON.stringify({ dryRun: false, maxBytes: 0 }),
+      headers: {
+        "content-type": "application/json",
+        "x-confirm-cleanup": "yes",
+      },
+    });
+    expect(reclaimRes.status).toBe(200);
+    expect(await mediaStore.exists(byIdRef.id)).toBe(false);
+    expect(await mediaStore.exists(byPayloadRef.id)).toBe(false);
   });
 });
