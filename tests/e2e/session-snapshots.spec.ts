@@ -53,6 +53,18 @@ for (const appearance of [
     for (const width of [1440, 360]) {
       await page.setViewportSize({ width, height: 640 });
       await expect(dialog).toBeInViewport({ ratio: 1 });
+      await expect
+        .poll(() =>
+          dialog
+            .locator("p[id]")
+            .first()
+            .evaluate(
+              (description) =>
+                description.getBoundingClientRect().bottom <=
+                description.parentElement!.getBoundingClientRect().bottom,
+            ),
+        )
+        .toBe(true);
       await expect(save).toBeInViewport();
       await expect(
         dialog.getByRole("button", { name: "Close" }),
@@ -60,6 +72,9 @@ for (const appearance of [
     }
     await save.click();
     await expect(dialog.getByText("Manual snapshot")).toBeVisible();
+    await expect(
+      dialog.getByText("Turn 0", { exact: true }).first(),
+    ).toBeVisible();
     await dialog
       .getByRole("button", { name: /^Fork and open Manual snapshot/ })
       .click();
@@ -73,10 +88,43 @@ for (const appearance of [
     if (localSave) await page.reload();
     await openSnapshots();
     await expect(dialog.getByText("Fork snapshot")).toBeVisible();
-    await page.goto(`/session?sid=${original}`);
+    const originalName = `Original save ${original!.slice(-8)}`;
+    await expect(
+      dialog.getByText(`Forked from ${originalName} at Turn 0`),
+    ).toBeVisible();
+    await dialog
+      .getByRole("button", { name: "View this world’s saves" })
+      .click();
+    const settings = page.getByTestId("session-settings-drawer");
+    await expect(
+      settings.getByText(`Forked from ${originalName} at Turn 0`),
+    ).toBeVisible();
+    await settings
+      .getByRole("button", { name: new RegExp(`Switch.*${originalName}`, "i") })
+      .click();
+    await expect
+      .poll(() => new URL(page.url()).searchParams.get("sid"))
+      .toBe(original);
     await expect(composerInput(page)).toBeVisible();
     await openSnapshots();
     await expect(dialog.getByText("Manual snapshot")).toBeVisible();
     await expect(dialog.getByText("Fork snapshot")).toHaveCount(0);
+    if (appearance === "panel" || appearance === "book") {
+      await page.goto("/session");
+      await selectWorldByText(page, /Mistport|雾港/);
+      const history = page.getByRole("button", { name: /Saved games/ });
+      await history.click();
+      await page
+        .getByRole("button", { name: `Rename ${originalName}`, exact: true })
+        .click();
+      const name = "Before the storm";
+      await page.getByRole("textbox", { name: "Save name" }).fill(name);
+      await page.getByRole("button", { name: "Save", exact: true }).click();
+      const origin = page.getByText(`Forked from ${name} at Turn 0`);
+      await expect(origin).toBeVisible();
+      await page.reload();
+      await history.click();
+      await expect(origin).toBeVisible();
+    }
   });
 }

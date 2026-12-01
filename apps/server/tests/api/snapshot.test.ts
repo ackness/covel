@@ -405,7 +405,13 @@ describe("Snapshot routes", () => {
 
     it("returns metadata only — no payload, with payloadSize (audit R-04)", async () => {
       const app = createTestApp(store);
-      await app.request("/api/sessions/sess-1/snapshots", { method: "POST" });
+      const saved = await app.request("/api/sessions/sess-1/snapshots", {
+        method: "POST",
+      });
+      expect(await saved.json()).toMatchObject({
+        payload: { session: { completedPlayerTurns: 1 } },
+      });
+      await store.updateSession("sess-1", { completedPlayerTurns: 9 });
 
       const res = await app.request("/api/sessions/sess-1/snapshots");
       const body = (await res.json()) as {
@@ -418,6 +424,7 @@ describe("Snapshot routes", () => {
       expect(typeof meta.id).toBe("string");
       expect(typeof meta.turnId).toBe("string");
       expect(meta.kind).toBe("manual");
+      expect(meta.completedPlayerTurns).toBe(1);
       expect(typeof meta.createdAt).toBe("string");
       expect(typeof meta.payloadSize).toBe("number");
       expect(meta.payloadSize as number).toBeGreaterThan(0);

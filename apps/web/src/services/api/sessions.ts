@@ -312,7 +312,7 @@ export async function createSession(
 
 export async function updateSession(
   sessionId: string,
-  updates: Partial<Pick<SessionRecord, "status">> & {
+  updates: Partial<Pick<SessionRecord, "status" | "saveName">> & {
     /**
      * Per-runtime model slot overrides. Keys are runtime IDs in the form
      * `pluginId` (single-runtime plugin) or `pluginId/runtimeName` (multi-

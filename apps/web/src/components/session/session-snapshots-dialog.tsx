@@ -11,24 +11,29 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog.js";
 import { emitToast } from "@/lib/toast-channel.js";
+import { sessionTurnLabel } from "@/lib/session-display.js";
 import { ApiError } from "@/services/api/request.js";
 import type { SessionSnapshotItem } from "@/services/api.js";
 import { getDataService } from "@/services/data-service.js";
 
 interface SessionSnapshotsDialogProps {
+  readonly forkSource?: string;
   readonly sessionId: string;
   readonly executing: boolean;
   readonly onClose: () => void;
   readonly onOpenFork: (sessionId: string) => void;
+  readonly onViewSaves: () => void;
 }
 
 type SnapshotOperation = "load" | "save" | "fork";
 
 export function SessionSnapshotsDialog({
   sessionId,
+  forkSource,
   executing,
   onClose,
   onOpenFork,
+  onViewSaves,
 }: SessionSnapshotsDialogProps) {
   const { t, i18n } = useTranslation();
   const [page, setPage] = useState<CursorPage<SessionSnapshotItem>>({
@@ -143,8 +148,11 @@ export function SessionSnapshotsDialog({
         showCloseButton={!writing}
         className="flex max-h-[min(42rem,calc(100dvh-1rem))] flex-col gap-0 overflow-hidden p-0"
       >
-        <DialogHeader className="ui-panel-header shrink-0 border-b border-border px-4 py-4 sm:px-6">
+        <DialogHeader className="shrink-0 border-b border-border py-4 pl-4 sm:pl-6">
           <DialogTitle>{t("session.snapshots.title")}</DialogTitle>
+          {forkSource && (
+            <p className="text-sm font-medium wrap-anywhere">{forkSource}</p>
+          )}
           <DialogDescription>
             {t("session.snapshots.description")}
           </DialogDescription>
@@ -183,18 +191,18 @@ export function SessionSnapshotsDialog({
               {page.items.map((snapshot) => {
                 const timestamp = format.format(new Date(snapshot.createdAt));
                 const kind = t(`session.snapshots.kind.${snapshot.kind}`);
+                const turn = sessionTurnLabel(t, snapshot.completedPlayerTurns);
                 return (
                   <li
                     key={snapshot.id}
                     className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-2"
                   >
                     <div className="flex min-w-0 flex-col gap-0.5">
-                      <time dateTime={snapshot.createdAt} className="text-sm">
-                        {timestamp}
-                      </time>
-                      <span className="text-xs text-muted-foreground">
-                        {kind}
-                      </span>
+                      <strong className="text-sm">{turn}</strong>
+                      <div className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
+                        <span>{kind}</span>
+                        <time dateTime={snapshot.createdAt}>{timestamp}</time>
+                      </div>
                     </div>
                     <Button
                       type="button"
@@ -204,6 +212,7 @@ export function SessionSnapshotsDialog({
                       aria-label={t("session.snapshots.forkAria", {
                         timestamp,
                         kind,
+                        turn,
                       })}
                       disabled={disabled}
                       onClick={() => void forkSnapshot(snapshot.id)}
@@ -235,6 +244,16 @@ export function SessionSnapshotsDialog({
           )}
         </div>
         <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border px-4 py-3 sm:px-6">
+          <Button
+            type="button"
+            variant="link"
+            size="sm"
+            className="mr-auto"
+            disabled={writing}
+            onClick={onViewSaves}
+          >
+            {t("session.snapshots.viewSaves")}
+          </Button>
           {(executing || writing) && (
             <p role="status" className="mr-auto text-xs text-muted-foreground">
               {t(

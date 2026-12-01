@@ -19,7 +19,11 @@ import type {
   SessionRecord,
   WorldRecord,
 } from "@/services/api.js";
-import { sessionSaveLabel } from "@/lib/session-display.js";
+import {
+  forkSourceLabel,
+  saveTitle,
+  sessionSaveLabel,
+} from "@/lib/session-display.js";
 import { worldDisplayText } from "@/lib/world-locale.js";
 import { ignoreError } from "@/lib/ignore-error.js";
 import { useSetting } from "@/settings/use-settings.js";
@@ -93,6 +97,7 @@ export function SessionSettingsDrawer({
   );
 
   const activeCount = sessionPlugins.filter((plugin) => plugin.active).length;
+  const saves = [session, ...otherSessions];
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -121,8 +126,19 @@ export function SessionSettingsDrawer({
                 {t("session.currentSave")}
               </p>
               <p className="text-sm">
-                {sessionSaveLabel(t, locale, session, worldName)}
+                {sessionSaveLabel(
+                  t,
+                  locale,
+                  session,
+                  worldName,
+                  saveTitle(t, session),
+                )}
               </p>
+              {session.forkOrigin && (
+                <p className="text-xs text-muted-foreground">
+                  {forkSourceLabel(t, session, saves)}
+                </p>
+              )}
               {developerMode && (
                 <p className="break-all font-mono text-xs text-muted-foreground">
                   {session.id}
@@ -139,7 +155,13 @@ export function SessionSettingsDrawer({
                 </p>
               ) : (
                 otherSessions.map((other) => {
-                  const label = sessionSaveLabel(t, locale, other, worldName);
+                  const label = sessionSaveLabel(
+                    t,
+                    locale,
+                    other,
+                    worldName,
+                    saveTitle(t, other),
+                  );
                   return (
                     <div
                       key={other.id}
@@ -155,6 +177,11 @@ export function SessionSettingsDrawer({
                         className="min-w-0 flex-1 truncate px-2 py-1.5 text-left text-xs"
                       >
                         {label}
+                        {other.forkOrigin && (
+                          <span className="block whitespace-normal text-muted-foreground">
+                            {forkSourceLabel(t, other, saves)}
+                          </span>
+                        )}
                         {developerMode && (
                           <span className="block truncate font-mono text-[10px] text-muted-foreground">
                             {other.id}

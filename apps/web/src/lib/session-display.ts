@@ -1,4 +1,5 @@
 import type { TFunction } from "i18next";
+import type { SessionRecord } from "@/services/api.js";
 
 const STATUS_KEYS = {
   active: "session.statusActive",
@@ -26,19 +27,39 @@ export function formatSessionDate(value: string, locale: string): string {
   return new Date(value).toLocaleString(locale);
 }
 
-/**
- * How a save is named everywhere: its world, the turn it reached and when it
- * was started. A save has no title of its own and its id means nothing to a
- * player.
- */
+export function saveTitle(t: TFunction, session: SessionRecord): string {
+  return (
+    session.saveName ||
+    t(session.forkOrigin ? "session.forkSave" : "session.originalSave", {
+      id: session.id.slice(-8),
+    })
+  );
+}
+
+export function forkSourceLabel(
+  t: TFunction,
+  session: SessionRecord,
+  saves: readonly SessionRecord[],
+): string | undefined {
+  const origin = session.forkOrigin;
+  if (!origin) return;
+  const parent = saves.find((save) => save.id === origin.parentSessionId);
+  const turn = sessionTurnLabel(t, origin.completedPlayerTurns);
+  return parent
+    ? t("session.forkSource", { name: saveTitle(t, parent), turn })
+    : t("session.forkSourceUnavailable", { turn });
+}
+
 export function sessionSaveLabel(
   t: TFunction,
   locale: string,
-  session: { completedPlayerTurns: number; createdAt: string },
+  session: SessionRecord,
   worldName?: string,
+  name = session.saveName,
 ): string {
   return [
     worldName,
+    name,
     sessionTurnLabel(t, session.completedPlayerTurns),
     formatSessionDate(session.createdAt, locale),
   ]

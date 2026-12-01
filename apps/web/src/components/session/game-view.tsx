@@ -66,6 +66,7 @@ import type { SessionRecord } from "@/services/api.js";
 import { useSettingsDialog } from "@/hooks/use-settings-dialog.js";
 import { useDocumentSessionState } from "@/hooks/use-document-session-state.js";
 import { SessionSettingsDrawer } from "./session-settings-drawer.js";
+import { forkSourceLabel } from "@/lib/session-display.js";
 import { SessionSnapshotsDialog } from "./session-snapshots-dialog.js";
 import { useRightPanelState } from "./right-panel-state.js";
 import { RightPanel } from "./right-panel.js";
@@ -483,6 +484,7 @@ export function GameView({
 
   const [developerMode] = useSetting<boolean>("ui.developerView");
   const otherSessions = worldSessions.filter((s) => s.id !== session.id);
+  const listedSave = worldSessions.find((save) => save.id === session.id);
   // The author views belong to developer mode; without it, read.
   useEffect(() => {
     if (!developerMode && (viewMode === "detailed" || viewMode === "raw"))
@@ -655,7 +657,7 @@ export function GameView({
       <SessionSettingsDrawer
         open={drawerOpen}
         onOpenChange={setDrawerOpen}
-        session={session}
+        session={{ ...session, forkOrigin: listedSave?.forkOrigin }}
         world={world}
         otherSessions={otherSessions}
         plugins={plugins}
@@ -677,8 +679,15 @@ export function GameView({
         <SessionSnapshotsDialog
           key={session.id}
           sessionId={session.id}
+          forkSource={
+            listedSave && forkSourceLabel(t, listedSave, worldSessions)
+          }
           executing={executing}
           onClose={() => setSnapshotSessionId(undefined)}
+          onViewSaves={() => {
+            setSnapshotSessionId(undefined);
+            setDrawerOpen(true);
+          }}
           onOpenFork={(id) => {
             void navigate({ to: "/session", search: { sid: id } });
           }}
@@ -774,7 +783,10 @@ export function GameView({
                       />
                     }
                     onOpenGameSettings={() => setDrawerOpen(true)}
-                    onOpenSnapshots={() => setSnapshotSessionId(session.id)}
+                    onOpenSnapshots={() => {
+                      setSnapshotSessionId(session.id);
+                      void onLoadWorldSessions();
+                    }}
                     onOpenSettings={() => settings.setOpen(true)}
                     onRestart={() => void handleRestart()}
                     onExport={() => void exportChat(t, session.id, messages)}

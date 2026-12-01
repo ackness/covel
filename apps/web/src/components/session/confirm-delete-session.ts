@@ -3,11 +3,6 @@ import { requestConfirm } from "@/lib/confirm-channel.js";
 import { sessionSaveLabel } from "@/lib/session-display.js";
 import type { SessionRecord } from "@/services/api.js";
 
-/**
- * Ask before deleting a save. A save has no title of its own, so the prompt
- * names it the way the lists do: its world, the turn it reached and when it
- * was started.
- */
 export function confirmDeleteSession(
   t: TFunction,
   locale: string,

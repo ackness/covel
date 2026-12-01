@@ -11,6 +11,7 @@ import { request } from "./request.js";
 const snapshotSchema = z.object({
   id: z.string().min(1),
   kind: z.enum(["auto", "manual", "fork"]),
+  completedPlayerTurns: z.number().int().nonnegative(),
   createdAt: z.iso.datetime({ offset: true }),
 });
 
@@ -25,6 +26,18 @@ const forkResponseSchema = z.object({
   missingMediaCount: z.number().int().nonnegative(),
   ownerToken: z.string().min(1),
 });
+
+const savedSnapshotSchema = snapshotSchema
+  .omit({ completedPlayerTurns: true })
+  .extend({
+    payload: z.object({
+      session: snapshotSchema.pick({ completedPlayerTurns: true }),
+    }),
+  })
+  .transform(({ payload, ...snapshot }) => ({
+    ...snapshot,
+    ...payload.session,
+  }));
 
 export type SessionSnapshotItem = z.infer<typeof snapshotSchema>;
 export type SessionForkResult = Omit<
@@ -51,7 +64,7 @@ export function createSessionSnapshot(
 ): Promise<SessionSnapshotItem> {
   return request(`/api/sessions/${encodeURIComponent(sessionId)}/snapshots`, {
     method: "POST",
-    schema: snapshotSchema,
+    schema: savedSnapshotSchema,
     silentErrors: true,
   });
 }

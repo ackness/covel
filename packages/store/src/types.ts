@@ -943,6 +943,13 @@ export interface SnapshotStore {
   getSnapshot(id: string): Promise<SnapshotRecord | null>;
   /** List snapshots for a session, ordered by `createdAt` asc. */
   listSnapshots(sessionId: string): Promise<readonly SnapshotRecord[]>;
+  listSnapshotForks(sessionIds: readonly string[]): Promise<
+    readonly {
+      sessionId: string;
+      parentSessionId: string | null;
+      completedPlayerTurns: number;
+    }[]
+  >;
   /**
    * Keyset page of snapshot **metadata** (no payload), newest-first window.
    * `before` omitted ⇒ the newest `limit` snapshots; `before` set ⇒ the `limit`

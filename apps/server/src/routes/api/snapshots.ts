@@ -219,6 +219,7 @@ snapshotRoutes.get("/:id/snapshots", async (c) => {
     id: s.id,
     sessionId: s.sessionId,
     turnId: s.turnId,
+    completedPlayerTurns: s.completedPlayerTurns,
     kind: s.kind,
     ...(s.parentId !== undefined ? { parentId: s.parentId } : {}),
     createdAt: s.createdAt,

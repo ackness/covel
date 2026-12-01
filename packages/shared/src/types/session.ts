@@ -45,6 +45,11 @@ export interface SessionMemoryIndexStatus {
 }
 
 export interface Session {
+  readonly saveName?: string;
+  readonly forkOrigin?: {
+    readonly parentSessionId: string | null;
+    readonly completedPlayerTurns: number;
+  };
   /** Effective additional-round cap for the next submitted input. */
   readonly autoAdvanceLimit: number;
   readonly id: string;
