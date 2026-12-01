@@ -95,7 +95,7 @@ When importing, choose the file first. In the preview, tick the items you want t
 
 ## Snapshots and forks
 
-Open **Menu → Snapshots and forks…** in the session toolbar. You can capture your current progress or start a separate game from an existing snapshot. In the immersive Stage view, exit immersive mode to reveal the toolbar. See [how to save and fork](../start/data-and-upgrade.md#snapshots-and-forks).
+Open **Menu → Snapshots and forks…** in the session toolbar and choose a snapshot by turn to start a separate game. Open **Saved games** for that world to rename a save, check where a fork started, or open the original. In the immersive Stage view, exit immersive mode to reveal the toolbar. See [how to save and fork](../start/data-and-upgrade.md#snapshots-and-forks).
 
 ## Session orchestration settings
 

@@ -2444,6 +2444,8 @@ Returns the bytes of one image (or the world's theme music).
 
 Lists all game sessions. Use `?worldId=` to see only the sessions of one world.
 
+Named saves include `saveName`. Forks also include `forkOrigin`, with the `completedPlayerTurns` captured at the fork and the immediate source save’s `parentSessionId`. If the source snapshot has been removed, `parentSessionId` is `null`.
+
 > [!NOTE]
 > **Privacy gate**: when all three conditions below are true, this endpoint always returns `{ "items": [] }`. This stops players on a public, shared deployment from listing each other's sessions.
 >
@@ -2684,7 +2686,7 @@ Browser-private mode uses the same snapshot shape. It saves the current values, 
 
 #### `PATCH /api/sessions/:id`
 
-Updates session fields. You can change `status`, `runtimeModelOverrides`, and `autoAdvanceLimit`.
+Updates session fields. You can change `saveName`, `status`, `runtimeModelOverrides`, and `autoAdvanceLimit`.
 
 **Parameters:**
 
@@ -2706,11 +2708,12 @@ Updates session fields. You can change `status`, `runtimeModelOverrides`, and `a
 
 **Field notes:**
 
-| Field                   | Type                              | Required | Description                                                        |
-| ----------------------- | --------------------------------- | -------- | ------------------------------------------------------------------ |
-| `autoAdvanceLimit`      | number                            | No       | Advancement cap; see [session advancement settings](#auto-advance) |
-| `status`                | `'active' \| 'paused' \| 'ended'` | No       | The session lifecycle status                                       |
-| `runtimeModelOverrides` | object                            | No       | Sets a model slot for a single runtime: `runtimeId → slot name`    |
+| Field                   | Type                              | Required | Description                                                                      |
+| ----------------------- | --------------------------------- | -------- | -------------------------------------------------------------------------------- |
+| `autoAdvanceLimit`      | number                            | No       | Advancement cap; see [session advancement settings](#auto-advance)               |
+| `saveName`              | string                            | No       | Save name, up to 80 UTF-16 code units after trimming. An empty string clears it. |
+| `status`                | `'active' \| 'paused' \| 'ended'` | No       | The session lifecycle status                                                     |
+| `runtimeModelOverrides` | object                            | No       | Sets a model slot for a single runtime: `runtimeId → slot name`                  |
 
 `status`:
 
@@ -4925,6 +4928,7 @@ Lists this session's snapshots (`auto` / `manual` / `fork`) one page at a time. 
       "turnId": "turn-42",
       "kind": "manual",
       "parentId": null,
+      "completedPlayerTurns": 42,
       "createdAt": "2026-04-13T00:00:00.000Z",
       "payloadSize": 18342
     }

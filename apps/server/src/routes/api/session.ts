@@ -8,6 +8,7 @@ import { captureCreatePluginScope } from "./session/create-plugin-scope.js";
 import { authorizedSessionPluginIds } from "./session/plugins.js";
 import { registerOrchestrationRoutes } from "./orchestration.js";
 import { resolveAutoAdvanceLimit } from "@covel/shared";
+import { sessionSaveName } from "@covel/shared/session";
 import { readLockedSession } from "./session/locked-mutation.js";
 import {
   invalidateSessionEvents,
@@ -236,6 +237,7 @@ function sanitizeSessionForResponse<T extends SessionRecord>(
   return {
     ...session,
     incarnation: publicSessionIncarnation(session),
+    ...sessionSaveName(session.metadata),
     autoAdvanceLimit: resolveAutoAdvanceLimit(
       session.metadata?.autoAdvanceLimit,
     ),
@@ -267,8 +269,19 @@ sessionRoutes.get("/", async (c) => {
   // Decorate each session with embedding metadata so the archive list
   // can show RAG status badges without an extra round-trip per row.
   // listVectorModels is called once and shared across all sessions.
-  const decorated = await decorateSessionList(store, filtered);
-  return c.json({ items: decorated.map(sanitizeSessionForResponse) });
+  const [decorated, forks] = await Promise.all([
+    decorateSessionList(store, filtered),
+    store.listSnapshotForks(filtered.map((session) => session.id)),
+  ]);
+  const origins = new Map(
+    forks.map(({ sessionId, ...origin }) => [sessionId, origin]),
+  );
+  return c.json({
+    items: decorated.map((session) => ({
+      ...sanitizeSessionForResponse(session),
+      forkOrigin: origins.get(session.id),
+    })),
+  });
 });
 
 // POST /sessions

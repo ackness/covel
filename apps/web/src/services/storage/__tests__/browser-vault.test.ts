@@ -13,6 +13,7 @@ import {
 } from "@covel/store/browser-sync";
 import { replaceSessionFromCheckpoint } from "@covel/store";
 import { createMemoryStore } from "@covel/store/memory";
+import { makeSnapshot } from "@covel/store/testing";
 import type {
   BrowserCheckpoint,
   SessionCommit,
@@ -112,6 +113,45 @@ afterEach(async () => {
 });
 
 describe("BrowserVault checkpoints", () => {
+  it("indexes existing fork saves from their captured turn without changing the checkpoints", async () => {
+    const parent = makeSnapshot({ sessionId: "parent" });
+    const child = makeSnapshot({
+      sessionId: "child",
+      kind: "fork",
+      parentId: parent.id,
+    });
+    for (const snapshot of [parent, child]) {
+      await vault.saveCheckpoint(
+        checkpoint(snapshot.sessionId, 8, "latest", {
+          snapshots: [JSON.parse(JSON.stringify(snapshot))],
+        }),
+      );
+    }
+    const db = new Dexie(`covel-browser-vault-test-${databaseNumber}`);
+    try {
+      await db.open();
+      await db
+        .table("heads")
+        .toCollection()
+        .modify((head) => {
+          delete head.snapshotIds;
+          delete head.fork;
+        });
+      const heads = await vault.listSessions();
+      expect(
+        heads.find((head) => head.sessionId === "parent")?.snapshotIds,
+      ).toEqual([parent.id]);
+      expect(heads.find((head) => head.sessionId === "child")?.fork).toEqual({
+        parentId: parent.id,
+        completedPlayerTurns: child.payload.session.completedPlayerTurns,
+      });
+      expect((await vault.getLatestCheckpoint("child"))?.revision).toBe(8);
+      expect(await vault.listSessions()).toEqual(heads);
+    } finally {
+      db.close();
+    }
+  });
+
   it("keeps only the latest versioned checkpoint", async () => {
     await vault.saveCheckpoint(checkpoint("session-a", 1, "bootstrap"));
     await vault.saveCheckpoint(checkpoint("session-a", 2, "turn-1"));

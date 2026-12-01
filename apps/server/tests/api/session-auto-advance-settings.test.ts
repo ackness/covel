@@ -54,10 +54,16 @@ describe("session advancement settings", () => {
       const patch = await f.boot.app.request(`/api/sessions/${f.sessionId}`, {
         method: "PATCH",
         headers: f.headers,
-        body: JSON.stringify({ autoAdvanceLimit: 8 }),
+        body: JSON.stringify({
+          autoAdvanceLimit: 8,
+          saveName: "  Main story  ",
+        }),
       });
       expect(patch.status).toBe(200);
-      expect(await patch.json()).toMatchObject({ autoAdvanceLimit: 8 });
+      expect(await patch.json()).toMatchObject({
+        autoAdvanceLimit: 8,
+        saveName: "Main story",
+      });
       expect((await f.store.getSession(f.sessionId))?.metadata).toMatchObject({
         ...before?.metadata,
         autoAdvanceLimit: 8,
@@ -79,6 +85,22 @@ describe("session advancement settings", () => {
       );
       expect(fork.status).toBe(201);
       const child = await fork.json();
+      expect(
+        (await f.store.getSession(child.sessionId))?.metadata?.saveName,
+      ).toBeUndefined();
+      const rename = (saveName: unknown) =>
+        f.boot.app.request(`/api/sessions/${f.sessionId}`, {
+          method: "PATCH",
+          headers: f.headers,
+          body: JSON.stringify({ saveName }),
+        });
+      expect((await rename("a".repeat(81))).status).toBe(400);
+      expect((await f.store.getSession(f.sessionId))?.metadata?.saveName).toBe(
+        "Main story",
+      );
+      const cleared = await rename("");
+      expect(cleared.status).toBe(200);
+      expect(await cleared.json()).not.toHaveProperty("saveName");
       expect(
         (await f.store.getSession(child.sessionId))?.metadata?.autoAdvanceLimit,
       ).toBe(8);

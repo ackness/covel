@@ -16,7 +16,10 @@ export interface GeneratedWorldSaveOptions {
 }
 
 export type SessionPatch = Partial<
-  Pick<SessionRecord, "status" | "runtimeModelOverrides" | "autoAdvanceLimit">
+  Pick<
+    SessionRecord,
+    "status" | "runtimeModelOverrides" | "autoAdvanceLimit" | "saveName"
+  >
 >;
 
 /** Captured session identity; remote caches must not infer it after awaiting I/O. */

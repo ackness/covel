@@ -2444,6 +2444,8 @@ SSE。先发一个 `ready` 事件，之后每 15 秒发一行注释保持连接�
 
 列出所有游戏会话。可以用 `?worldId=` 只看某个世界的会话。
 
+有备注名的会话返回 `saveName`。分叉存档另有 `forkOrigin`，其中 `completedPlayerTurns` 是分叉时的回合数，`parentSessionId` 是直接来源存档的 ID。来源快照已移除时，`parentSessionId` 为 `null`。
+
 > [!NOTE]
 > **隐私门禁**：同时满足下面三条时，本端点固定返回 `{ "items": [] }`，防止公网共享部署下玩家互相枚举会话。
 >
@@ -2684,7 +2686,7 @@ SSE。先发一个 `ready` 事件，之后每 15 秒发一行注释保持连接�
 
 #### `PATCH /api/sessions/:id`
 
-更新会话字段。可以改 `status`、`runtimeModelOverrides` 与 [`autoAdvanceLimit`](#auto-advance)。
+更新会话字段。可以改 `saveName`、`status`、`runtimeModelOverrides` 与 [`autoAdvanceLimit`](#auto-advance)。
 
 **参数:**
 
@@ -2706,11 +2708,12 @@ SSE。先发一个 `ready` 事件，之后每 15 秒发一行注释保持连接�
 
 **字段说明:**
 
-| 字段                    | 类型                              | 必填 | 说明                                              |
-| ----------------------- | --------------------------------- | ---- | ------------------------------------------------- |
-| `autoAdvanceLimit`      | number                            | 否   | 推进上限，见[会话自动推进设置](#auto-advance)     |
-| `status`                | `'active' \| 'paused' \| 'ended'` | 否   | 会话生命周期状态                                  |
-| `runtimeModelOverrides` | object                            | 否   | 给单个 runtime 指定模型槽位：`runtimeId → 槽位名` |
+| 字段                    | 类型                              | 必填 | 说明                                                       |
+| ----------------------- | --------------------------------- | ---- | ---------------------------------------------------------- |
+| `autoAdvanceLimit`      | number                            | 否   | 推进上限，见[会话自动推进设置](#auto-advance)              |
+| `saveName`              | string                            | 否   | 备注名，去掉首尾空白后最多 80 个 UTF-16 码元。传空串清除。 |
+| `status`                | `'active' \| 'paused' \| 'ended'` | 否   | 会话生命周期状态                                           |
+| `runtimeModelOverrides` | object                            | 否   | 给单个 runtime 指定模型槽位：`runtimeId → 槽位名`          |
 
 `status`：
 
@@ -4921,6 +4924,7 @@ agent 恢复沿用已用步数、纠正计数及其准入上限，不把答案�
       "turnId": "turn-42",
       "kind": "manual",
       "parentId": null,
+      "completedPlayerTurns": 42,
       "createdAt": "2026-04-13T00:00:00.000Z",
       "payloadSize": 18342
     }

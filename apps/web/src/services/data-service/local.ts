@@ -1,4 +1,5 @@
 import { autoAdvanceLimitSchema } from "@covel/shared";
+import { saveNameSchema } from "@covel/shared/session";
 import {
   DEFAULT_LOCALE,
   summarizeWorld,
@@ -497,10 +498,21 @@ export class LocalDataService implements DataService {
 
   async listSessions(worldId?: string): Promise<SessionRecord[]> {
     const vault = await this.ready();
-    return (await vault.listSessions())
-      .map((head) => head.session)
-      .filter((s) => !worldId || s.worldId === worldId)
-      .map(toFrontendSession)
+    const heads = await vault.listSessions(worldId);
+    const snapshotOwners = new Map<string, string>();
+    for (const head of heads)
+      for (const id of head.snapshotIds ?? [])
+        snapshotOwners.set(id, head.sessionId);
+    return heads
+      .map(({ session, fork }) => ({
+        ...toFrontendSession(session),
+        ...(fork && {
+          forkOrigin: {
+            completedPlayerTurns: fork.completedPlayerTurns,
+            parentSessionId: snapshotOwners.get(fork.parentId ?? "") ?? null,
+          },
+        }),
+      }))
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
@@ -513,7 +525,9 @@ export class LocalDataService implements DataService {
     sessionId: string,
     cursor?: PageCursor,
   ): Promise<CursorPage<SessionSnapshotItem>> {
-    const checkpoint = await (await this.ready()).getLatestCheckpoint(sessionId);
+    const checkpoint = await (
+      await this.ready()
+    ).getLatestCheckpoint(sessionId);
     if (!checkpoint) throw new Error(`Session not found: ${sessionId}`);
     const before = cursor ? decodePageCursor(cursor) : undefined;
     const page = checkpoint.snapshots
@@ -531,7 +545,12 @@ export class LocalDataService implements DataService {
       .slice(-SNAPSHOT_PAGE_LIMIT - 1);
     const items = page
       .slice(-SNAPSHOT_PAGE_LIMIT)
-      .map(({ id, kind, createdAt }) => ({ id, kind, createdAt }));
+      .map(({ id, kind, createdAt, payload }) => ({
+        id,
+        kind,
+        createdAt,
+        completedPlayerTurns: payload.session.completedPlayerTurns,
+      }));
     const oldest = items[0];
     return {
       items,
@@ -580,9 +599,9 @@ export class LocalDataService implements DataService {
           );
         });
       } catch (error) {
-        await api.deleteSession(fork.sessionId, { silentErrors: true }).catch(
-          ignoreError("delete server fork after failed browser save"),
-        );
+        await api
+          .deleteSession(fork.sessionId, { silentErrors: true })
+          .catch(ignoreError("delete server fork after failed browser save"));
         throw error;
       }
       return fork;
@@ -674,13 +693,19 @@ export class LocalDataService implements DataService {
           ...(updates.status !== undefined
             ? { status: updates.status as SessionStatus }
             : {}),
-          ...(updates.autoAdvanceLimit !== undefined
+          ...(updates.autoAdvanceLimit !== undefined ||
+          updates.saveName !== undefined
             ? {
                 metadata: {
                   ...checkpoint.session.metadata,
-                  autoAdvanceLimit: autoAdvanceLimitSchema.parse(
-                    updates.autoAdvanceLimit,
-                  ),
+                  ...(updates.autoAdvanceLimit !== undefined && {
+                    autoAdvanceLimit: autoAdvanceLimitSchema.parse(
+                      updates.autoAdvanceLimit,
+                    ),
+                  }),
+                  ...(updates.saveName !== undefined && {
+                    saveName: saveNameSchema.parse(updates.saveName),
+                  }),
                 },
               }
             : {}),
