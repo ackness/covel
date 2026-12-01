@@ -84,25 +84,25 @@
     "preinstall": "node ./scripts/require-pnpm.mjs",
     "check:boundaries": "node --test scripts/tests/package-imports.test.mjs scripts/tests/test-source-imports.test.mjs && node scripts/check-package-boundaries.mjs"
   },
-  "packageManager": "pnpm@12.14.0",
+  "packageManager": "pnpm@12.23.0",
   "engines": {
-    "node": ">=26.12.1 <27"
+    "node": ">=26.13.1 <27"
   },
   "devDependencies": {
-    "@copilotkit/aimock": "1.48.0",
+    "@copilotkit/aimock": "1.48.1",
     "@covel/ai-provider": "workspace:*",
     "@covel/shared": "workspace:*",
-    "@playwright/test": "^1.65.0",
+    "@playwright/test": "^1.65.1",
     "@types/node": "^26.6.6",
-    "@vitest/coverage-v8": "^5.1.0",
+    "@vitest/coverage-v8": "^5.1.1",
     "cross-spawn": "^7.1.2",
-    "fallow": "3.42.0",
-    "oxc-parser": "0.158.0",
-    "oxlint": "1.93.0",
-    "playwright": "^1.65.0",
+    "fallow": "3.48.0",
+    "oxc-parser": "0.160.0",
+    "oxlint": "1.95.0",
+    "playwright": "^1.65.1",
     "prettier": "3.10.1",
     "tsx": "4.23.15",
-    "turbo": "2.11.11",
+    "turbo": "2.11.13",
     "yaml": "^2.9.1"
   }
 }

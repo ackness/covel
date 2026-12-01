@@ -10,7 +10,7 @@ Everyone taking part in the project follows the [Code of Conduct](../CODE_OF_CON
 
 ## Development environment
 
-- Node.js and pnpm: use the requirements in the root `mise.toml` and `package.json`; the current Node.js requirement is at least 26.12.1 within the 26.x line
+- Node.js and pnpm: use the requirements in the root `mise.toml` and `package.json`; the current Node.js requirement is at least 26.13.1 within the 26.x line
 - Run `mise install` to prepare the project toolchain
 - Optional: Docker (for PostgreSQL mode)
 
@@ -24,7 +24,7 @@ pnpm dev                       # start frontend + backend
 
 After `pnpm install --frozen-lockfile`, run `pnpm hooks:install` once in each new clone to install the local Git pre-push hook (preserving any existing pre-commit hook and refusing to overwrite an unrelated pre-push hook; resolve conflicts first):
 
-- **Toolchain selection**: The pre-push hook uses `mise exec` to select Node 26.12.1, pnpm 12.14.0, and actionlint from `mise.toml`, so install mise and run `mise install` first. If the Node running a check differs from `mise.toml` (for example, nvm precedes mise on `PATH`), the check refuses with the reason. Once verified, pre-push finds pnpm on the original `PATH` and prepends the target Node directory to the child `PATH` for pnpm, Turbo, and all test suites.
+- **Toolchain selection**: The pre-push hook uses `mise exec` to select Node 26.13.1, pnpm 12.23.0, and actionlint from `mise.toml`, so install mise and run `mise install` first. If the Node running a check differs from `mise.toml` (for example, nvm precedes mise on `PATH`), the check refuses with the reason. Once verified, pre-push finds pnpm on the original `PATH` and prepends the target Node directory to the child `PATH` for pnpm, Turbo, and all test suites.
 - **Pre-commit hooks**: Defined in the root `.pre-commit-config.yaml`; install pre-commit and run `pre-commit install` to enable, or run `pre-commit run --all-files` manually. Oxlint is pinned in root `devDependencies` and `pnpm-lock.yaml`, using the project toolchain via `mise exec` like Prettier without a separate Node environment. `scripts/run-with-project-node.mjs` validates the Node version against `mise.toml` and prepends it to the child `PATH`; existing hooks pick up config changes automatically without clearing global caches.
 - **Oxlint and check scope**: Rules live in the root `.oxlintrc.jsonc` with one line of rationale for each disabled rule. The commit hook checks changed files and `pnpm check` checks the full repository, both with `--deny-warnings` so warnings fail. Commit hooks omit type checking, which runs in `pnpm check`, pre-push, and CI.
 

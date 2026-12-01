@@ -10,7 +10,7 @@
 
 ## 开发环境
 
-- Node.js 与 pnpm：以根 `mise.toml` 和 `package.json` 的要求为准；当前 Node.js 至少为 26.12.1，且限于 26.x
+- Node.js 与 pnpm：以根 `mise.toml` 和 `package.json` 的要求为准；当前 Node.js 至少为 26.13.1，且限于 26.x
 - 可用 `mise install` 准备项目工具链
 - 可选：Docker（用于 PostgreSQL 模式）
 
@@ -24,7 +24,7 @@ pnpm dev                       # 同时启动前端与后端
 
 每个新克隆在 `pnpm install --frozen-lockfile` 后运行一次 `pnpm hooks:install`，安装本地 Git pre-push hook（保留已有的 pre-commit hook；若已有其他 pre-push hook 会拒绝覆盖，需先自行处理冲突）：
 
-- **工具链选择**：pre-push hook 通过 `mise exec` 使用 `mise.toml` 指定的 Node 26.12.1、pnpm 12.14.0 和 actionlint，因此需先安装 `mise` 并运行 `mise install`。若检查时的 Node 与 `mise.toml` 不一致（例如 `PATH` 里 nvm 排在 mise 前面），会直接拒绝并说明原因；通过后，pre-push 先按原 `PATH` 找到 `pnpm`，再将目标 Node 目录置于子进程 `PATH` 首位供 pnpm、Turbo 与测试使用。
+- **工具链选择**：pre-push hook 通过 `mise exec` 使用 `mise.toml` 指定的 Node 26.13.1、pnpm 12.23.0 和 actionlint，因此需先安装 `mise` 并运行 `mise install`。若检查时的 Node 与 `mise.toml` 不一致（例如 `PATH` 里 nvm 排在 mise 前面），会直接拒绝并说明原因；通过后，pre-push 先按原 `PATH` 找到 `pnpm`，再将目标 Node 目录置于子进程 `PATH` 首位供 pnpm、Turbo 与测试使用。
 - **提交前检查（pre-commit）**：由根目录 `.pre-commit-config.yaml` 定义；安装 pre-commit 后运行 `pre-commit install` 启用，或用 `pre-commit run --all-files` 手动检查。Oxlint 版本固定在根 `devDependencies` 与 `pnpm-lock.yaml`，与 Prettier 一样通过 `mise exec` 运行；`scripts/run-with-project-node.mjs` 会先校验 Node 版本并把它置于子进程 `PATH` 首位，更新配置后已有 hook 自动生效，无需清缓存。
 - **Oxlint 与检查范围**：规则在根目录 `.oxlintrc.jsonc`（关闭的规则各有一行说明）。pre-commit hook 检查改动的文件，`pnpm check` 检查整个仓库，两处均带 `--deny-warnings`，任何警告都会失败。类型检查在 `pnpm check`、pre-push hook 和 CI 中运行，不在提交 hook 内执行。
 

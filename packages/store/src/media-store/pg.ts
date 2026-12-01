@@ -1,4 +1,4 @@
-import postgres, { type JSONValue, type Sql } from "postgres";
+import postgres, { type Sql } from "postgres";
 import { CREATE_MEDIA_TABLES_SQL } from "../postgres/pg-schema-ddl.js";
 import { SCHEMA_DDL_LOCK_SQL } from "../postgres/pg-schema-boot.js";
 import type {
@@ -145,7 +145,7 @@ export function createPgMediaStoreFromClient(sql: Sql): MediaStore {
             ${mime},
             ${bytes.byteLength},
             ${Buffer.from(bytes)},
-            ${meta === undefined ? null : tx.json(meta as JSONValue)},
+            ${meta === undefined ? null : tx.json(meta)},
             ${new Date().toISOString()}
           )
           ON CONFLICT (id) DO NOTHING

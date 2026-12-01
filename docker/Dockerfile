@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.27.1@sha256:4edf897a3ffa55b89f906fc8cc78afdb3f1834cc9c7083565e611a8a7d5fe99e
 # Security releases bypass the normal seven-day window; keep tag and digest aligned.
-FROM node:26.12.1-alpine3.24@sha256:40cd011b55415bc894e45b02fdd5a5dfde056921b7d23a64c74f80497af48797 AS base
+FROM node:26.13.1-alpine3.24@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS base
 RUN apk add --no-cache libc6-compat libstdc++
 # Node 25+ no longer bundles Corepack. Pin both the shim and pnpm payload so
 # builds cannot drift and the non-root runtime never downloads a package
@@ -9,7 +9,7 @@ ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
     COREPACK_HOME=/opt/corepack
 RUN npm i -g corepack@0.36.0 \
     && corepack enable pnpm \
-    && corepack install --global pnpm@12.14.0 \
+    && corepack install --global pnpm@12.23.0 \
     && chmod -R a+rX /opt/corepack
 WORKDIR /app
 

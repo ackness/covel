@@ -1,7 +1,7 @@
 import path from "node:path";
 import process from "node:process";
 
-import { lint } from "tailwind-lint/dist/linter.cjs";
+import { lint } from "tailwind-lint";
 
 const cwd = process.cwd();
 
