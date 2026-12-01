@@ -7,6 +7,7 @@
 
 import { ActionRejectedError } from "./action-rejection.js";
 import type { ActionStream } from "./action-stream.js";
+import { isBranchAction, type FrozenActionBranch } from "./branch-admission.js";
 import {
   STOPPED_OUTCOME,
   type RequestLedger,
@@ -50,27 +51,41 @@ export async function runTurnOnce(
   };
   if (control.signal.aborted || (turnArgs.generated && !control.canAdvance))
     return stopBeforeStart();
-  const executeCapturedTurn = async (): Promise<
-    CommittedTurn | TurnStopped
-  > => {
-    host.workSignal?.throwIfAborted();
+  const executeCapturedTurn = async (
+    frozenBranch?: FrozenActionBranch,
+  ): Promise<CommittedTurn | TurnStopped> => {
+    const lockedPhase = { ...phase, frozenBranch };
     try {
-      const prepared = await prepareLockedTurn(phase);
+      host.workSignal?.throwIfAborted();
+      const prepared = await prepareLockedTurn(lockedPhase);
       if (prepared.stopped) return prepared;
-      const started = await startPreparedTurn(phase, prepared);
+      const started = await startPreparedTurn(lockedPhase, prepared);
       if (started.stopped) return started;
-      const execution = await executeStartedTurn(phase, prepared, started);
-      return await commitExecutedTurn(phase, prepared, started, execution);
+      const execution = await executeStartedTurn(
+        lockedPhase,
+        prepared,
+        started,
+      );
+      return await commitExecutedTurn(
+        lockedPhase,
+        prepared,
+        started,
+        execution,
+      );
     } finally {
       // Torn down while the lock is still held: after release the next
       // action owns the session, and its events must not be wrapped in
       // this stream's turnId/traceId envelope.
-      stream.stopForwarding();
+      if (!frozenBranch) stream.stopForwarding();
     }
   };
   let locked: CommittedTurn | TurnStopped;
   try {
-    locked = await host.withSettledLock(executeCapturedTurn, control.signal);
+    const first = turnArgs.turnId === request.turnId && !turnArgs.generated;
+    locked =
+      first && isBranchAction(request.body)
+        ? await host.withBranchTurn(executeCapturedTurn, stream, ledger)
+        : await host.withSettledLock(executeCapturedTurn, control.signal);
   } catch (error) {
     // The stop ended the wait for the lock or for earlier work to settle.
     if (control.signal.aborted && !ledger.hasStartedTurn)
@@ -83,6 +98,7 @@ export async function runTurnOnce(
       ledger.refuseAutoStart("session-unavailable");
       return { ...STOPPED_OUTCOME, notStarted: true };
     }
+    stream.stopForwarding();
     throw error;
   }
   if (locked.stopped) return { ...STOPPED_OUTCOME, notStarted: true };

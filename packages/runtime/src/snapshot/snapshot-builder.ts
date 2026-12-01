@@ -55,7 +55,23 @@ export interface SnapshotStore {
     locale: string;
     metadata?: Readonly<Record<string, unknown>>;
     activePlugins?: readonly string[];
+    activeNodeId?: string | null;
+    branchEpoch?: number;
   } | null>;
+  /**
+   * Persisted turn-tree nodes, present on DataStore implementations. When
+   * the session's active node resolves here, execution steps are filtered
+   * to the turns of the active branch lineage. Only the fields needed to
+   * walk the ancestor chain are read.
+   */
+  listTurnNodes?(sessionId: string): Promise<
+    readonly {
+      id: string;
+      parentNodeId?: string | null;
+      turnId: string;
+      turnIds: readonly string[];
+    }[]
+  >;
   listPluginData?(
     sessionId: string,
     pluginId: string,
@@ -118,7 +134,7 @@ export async function buildSessionSnapshot(
   // Parallel queries for all session data. Messages + trace events are
   // windowed to the most-recent slice (see the *_LIMIT constants); older
   // messages load on demand via the cursor endpoint.
-  const [rawMessages, playerInputs, characters, traceEvents] =
+  const [rawMessages, playerInputs, characters, traceEvents, turnNodes] =
     await Promise.all([
       store.listMessagesPage(sessionId, { limit: SNAPSHOT_MESSAGE_LIMIT }),
       store.listPlayerInputs(sessionId),
@@ -126,7 +142,48 @@ export async function buildSessionSnapshot(
       store.listTraceEventsPage(sessionId, {
         limit: SNAPSHOT_TRACE_EVENT_LIMIT,
       }),
+      session.activeNodeId && store.listTurnNodes
+        ? store.listTurnNodes(sessionId)
+        : Promise.resolve(undefined),
     ]);
+
+  // The execution timeline belongs to the active branch: turns committed on
+  // sibling branches never replay their steps after a checkout. Walk the
+  // turn-tree ancestors of the active node and collect every turn id they
+  // recorded. Turns that started on the current branch epoch but never
+  // committed (failed or interrupted) stay visible so a retry renders its
+  // timeline. Unbranched sessions keep the full trace window. (/api/traces
+  // is deliberately untouched: /debug keeps the cross-branch history.)
+  let branchFilteredTraceEvents = traceEvents;
+  if (turnNodes && session.activeNodeId) {
+    const byId = new Map(turnNodes.map((node) => [node.id, node] as const));
+    if (byId.has(session.activeNodeId)) {
+      const branchTurnIds = new Set<string>();
+      const seen = new Set<string>();
+      let current = byId.get(session.activeNodeId);
+      while (current && !seen.has(current.id)) {
+        seen.add(current.id);
+        branchTurnIds.add(current.turnId);
+        for (const turnId of current.turnIds) branchTurnIds.add(turnId);
+        const parentId = current.parentNodeId;
+        current = parentId ? byId.get(parentId) : undefined;
+      }
+      const currentEpoch = session.branchEpoch ?? 0;
+      const currentEpochTurnIds = new Set<string>();
+      for (const event of traceEvents) {
+        if (event.type !== "turn.started") continue;
+        const payload = event.payload as Record<string, unknown> | undefined;
+        if (payload?.branchEpoch === currentEpoch) {
+          currentEpochTurnIds.add(event.turnId);
+        }
+      }
+      branchFilteredTraceEvents = traceEvents.filter(
+        (event) =>
+          branchTurnIds.has(event.turnId) ||
+          currentEpochTurnIds.has(event.turnId),
+      );
+    }
+  }
 
   // A full window (=== limit) means older messages exist; hand back the oldest
   // returned position as the cursor to fetch them. A short window reaches the
@@ -186,12 +243,14 @@ export async function buildSessionSnapshot(
   }));
 
   // Map trace events
-  const executionSteps: SnapshotTraceEvent[] = traceEvents.map((t) => ({
-    type: t.type,
-    turnId: t.turnId,
-    payload: (t.payload ?? {}) as Record<string, unknown>,
-    timestamp: t.createdAt,
-  }));
+  const executionSteps: SnapshotTraceEvent[] = branchFilteredTraceEvents.map(
+    (t) => ({
+      type: t.type,
+      turnId: t.turnId,
+      payload: (t.payload ?? {}) as Record<string, unknown>,
+      timestamp: t.createdAt,
+    }),
+  );
 
   const provider = session.metadata?._dimensionProviderPluginId;
   if (

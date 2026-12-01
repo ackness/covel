@@ -72,9 +72,12 @@ export interface RequestLedgerOptions {
   readonly eventBus: EventBus;
   /** The action requested; a stopped opening records its recovery. */
   readonly request: Pick<ValidatedActionRequest, "type" | "payload">;
+  readonly branchEpoch: number;
 }
 
 export interface RequestLedger {
+  /** 初次准入所见的 epoch，只有本请求的切换或改写安装可更新。 */
+  branchEpoch: number;
   readonly root: AdvanceRoot;
   readonly control: ActionRequestControl;
   /** The runtimes active for the latest turn, read under the lock. */
@@ -178,6 +181,7 @@ export function createRequestLedger(
   return {
     root,
     control,
+    branchEpoch: options.branchEpoch,
     get activeRuntimes() {
       return activeRuntimes;
     },

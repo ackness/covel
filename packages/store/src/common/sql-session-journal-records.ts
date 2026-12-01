@@ -23,7 +23,6 @@ import {
   asc,
   desc,
   eq,
-  gt,
   inArray,
   isNotNull,
   isNull,
@@ -34,6 +33,7 @@ import {
 import type { Column, Table } from "drizzle-orm";
 
 import {
+  listAfterWriteSeq,
   writeOrderAsc,
   writeOrderPageOrder,
   writeOrderPageWhere,
@@ -63,6 +63,7 @@ import type {
   TraceEventRecord,
   TurnMessageRecord,
   TurnMessageStats,
+  WriteOrderedPlayerInput,
   WriteOrderedTurnMessage,
 } from "../types.js";
 
@@ -90,6 +91,7 @@ type PlayerInputsTable = Table & {
   sessionId: Column;
   formId: Column;
   createdAt: Column;
+  writeSeq: Column;
 };
 type SessionSummariesTable = Table & {
   id: Column;
@@ -135,7 +137,9 @@ export type SqlSessionJournalRecords = Pick<
   | "tagTurnMessagesCompacted"
   | "retagCompactedTurnMessages"
   | "savePlayerInput"
+  | "deletePlayerInputs"
   | "listPlayerInputs"
+  | "listPlayerInputsAfter"
   | "getLatestPlayerInput"
   | "saveSessionSummary"
   | "listSessionSummaries"
@@ -285,20 +289,7 @@ export function createSqlSessionJournalRecords(
       after: number | null,
       limit: number,
     ): Promise<WriteOrderedTurnMessage[]> {
-      if (limit <= 0) return [];
-      // `write_seq` comes from the session's write counter (write-order-ddl.ts).
-      const rows = await runner.select<TurnMessageRow>(turnMessages, {
-        where: and(
-          eq(turnMessages.sessionId, sessionId),
-          after === null ? undefined : gt(turnMessages.writeSeq, after),
-        ),
-        orderBy: [asc(turnMessages.writeSeq)],
-        limit,
-      });
-      return rows.map((row) => ({
-        ...toTurnMessageRecord(row, json),
-        writeSeq: Number(row.writeSeq),
-      }));
+      return listAfterWriteSeq(runner, turnMessages, sessionId, after, limit, toTurnMessageRecord, json);
     },
 
     async getTurnMessageStats(sessionId: string): Promise<TurnMessageStats> {
@@ -405,6 +396,15 @@ export function createSqlSessionJournalRecords(
       await runner.insert(playerInputs, values.playerInputInsert(record));
     },
 
+    async deletePlayerInputs(sessionId, ids): Promise<void> {
+      for (const chunk of chunkIds(ids)) {
+        await runner.delete(
+          playerInputs,
+          and(eq(playerInputs.sessionId, sessionId), inArray(playerInputs.id, chunk)),
+        );
+      }
+    },
+
     async getLatestPlayerInput(
       sessionId: string,
     ): Promise<PlayerInputRecord | null> {
@@ -427,6 +427,14 @@ export function createSqlSessionJournalRecords(
         orderBy: [asc(playerInputs.createdAt), asc(byteOrder(playerInputs.id))],
       });
       return rows.map((row) => toPlayerInputRecord(row, json));
+    },
+
+    async listPlayerInputsAfter(
+      sessionId: string,
+      after: number | null,
+      limit: number,
+    ): Promise<WriteOrderedPlayerInput[]> {
+      return listAfterWriteSeq(runner, playerInputs, sessionId, after, limit, toPlayerInputRecord, json);
     },
 
     async saveSessionSummary(record: SessionSummaryRecord): Promise<void> {

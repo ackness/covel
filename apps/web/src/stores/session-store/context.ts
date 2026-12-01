@@ -88,6 +88,28 @@ export interface SessionActions {
   resumeSuspension: (suspensionId: string, data: unknown) => Promise<void>;
   cancelSuspension: (suspensionId: string) => Promise<void>;
   refreshSuspensions: () => Promise<void>;
+  /** Re-read the session's turn-tree topology. No-op in browser-local mode. */
+  refreshBranches: () => Promise<void>;
+  /**
+   * Move the active timeline to another tree position. Resolves true when the
+   * checkout was applied; false when it was refused, cancelled or superseded.
+   */
+  switchBranch: (nodeId: string) => Promise<boolean>;
+  /** Set or clear the player-facing label of one route. */
+  renameBranchNode: (nodeId: string, label: string | null) => Promise<boolean>;
+  /** Delete a route and its whole subtree after a destructive confirmation. */
+  deleteBranchNode: (nodeId: string) => Promise<boolean>;
+  /**
+   * Start a new route: replay the position before one turn, then submit the
+   * given actions as that turn's alternative. Resolves true once the turn
+   * actually started; false when the submission was refused or the player
+   * declined discarding unsettled work.
+   */
+  branchFromNodeWithActions: (
+    parentNodeId: string,
+    beforeNodeId: string,
+    actions: readonly import("@covel/shared").TurnActionRequest[],
+  ) => Promise<boolean>;
 }
 
 export interface SessionContextValue extends SessionActions {

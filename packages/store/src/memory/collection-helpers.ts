@@ -1,3 +1,5 @@
+import type { MemoryState } from "./memory-types.js";
+
 /**
  * The `id`s of an append-only collection, built on first use. Every helper here
  * that removes rows drops the collection's entry; the size check rebuilds an
@@ -66,7 +68,7 @@ export function replaceArrayContents<T>(
 ): void {
   idIndexes.delete(target);
   target.length = 0;
-  target.push(...source);
+  for (const row of source) target.push(row);
 }
 
 export function replaceMapContents<K, V>(
@@ -75,4 +77,14 @@ export function replaceMapContents<K, V>(
 ): void {
   target.clear();
   for (const [key, value] of source) target.set(key, value);
+}
+
+/** Rebuild the message ID index after removing rows. */
+export function rebuildMessagePositions(
+  state: Pick<MemoryState, "messages" | "messagePositions">,
+): void {
+  state.messagePositions.clear();
+  state.messages.forEach((row, index) =>
+    state.messagePositions.set(row.id, index),
+  );
 }

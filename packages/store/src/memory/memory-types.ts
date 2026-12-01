@@ -3,12 +3,9 @@ import type {
   CharacterRecord,
   CharacterSchemaRecord,
   EventRecord,
-  InteractionRecordRow,
   JobStatusRecord,
   LogicalTurnLedgerRecord,
   LorebookEntryRecord,
-  MessageRecord,
-  PlayerInputRecord,
   PluginDataRecord,
   RuntimeExportRecord,
   RuntimeOutputRecord,
@@ -20,7 +17,6 @@ import type {
   SuspensionRecord,
   ToolCallRecordRow,
   TraceEventRecord,
-  TurnMessageRecord,
   TurnResultRecord,
   WorldDataImportLedgerRecord,
   WorldRecord,
@@ -28,6 +24,10 @@ import type {
   PluginGrantRecord,
   InstanceDataRecord,
   RecordChange,
+  WriteOrderedInteractionRecord,
+  WriteOrderedMessage,
+  WriteOrderedPlayerInput,
+  WriteOrderedTurnMessage,
 } from "../types.js";
 import type {
   VectorModelOps,
@@ -46,11 +46,6 @@ export interface MemoryVectorRow {
   payload: string | null;
 }
 
-/** A stored turn message and its save order in the session. */
-export type MemoryTurnMessage = TurnMessageRecord & {
-  readonly writeSeq: number;
-};
-
 /** The latest change of one record; mirrors a `record_changes` row. */
 export interface MemoryRecordChange {
   readonly sessionId: string;
@@ -62,7 +57,7 @@ export interface MemoryState {
   readonly turnResults: TurnResultRecord[];
   readonly toolCalls: ToolCallRecordRow[];
   readonly events: EventRecord[];
-  readonly messages: MessageRecord[];
+  readonly messages: WriteOrderedMessage[];
   /** Global message ID -> messages offset; deletion and rollback preserve alignment. */
   readonly messagePositions: Map<string, number>;
   readonly characterSchemas: Map<string, CharacterSchemaRecord>;
@@ -85,9 +80,9 @@ export interface MemoryState {
   readonly instanceData: Map<string, InstanceDataRecord>;
   readonly traceEvents: TraceEventRecord[];
   readonly runtimeOutputs: RuntimeOutputRecord[];
-  readonly interactionRecords: InteractionRecordRow[];
-  readonly turnMessages: MemoryTurnMessage[];
-  readonly playerInputs: PlayerInputRecord[];
+  readonly interactionRecords: WriteOrderedInteractionRecord[];
+  readonly turnMessages: WriteOrderedTurnMessage[];
+  readonly playerInputs: WriteOrderedPlayerInput[];
   readonly worldDataImportLedger: Map<string, WorldDataImportLedgerRecord>;
   readonly lorebookEntries: Map<string, LorebookEntryRecord>;
   readonly sessionSummaries: SessionSummaryRecord[];
@@ -102,8 +97,8 @@ export interface MemoryState {
   // idempotent, mirroring the SQL unique index.
   readonly runtimeExports: Map<string, RuntimeExportRecord>;
   // Write order (see common/write-order-ddl.ts). `recordChanges` is keyed by
-  // the record's identity; `sessionWriteCounters` by session ID. Transactions
-  // do not snapshot the counters, so a rollback never hands a number out twice.
+  // the record's identity; `sessionWriteCounters` by session ID. Transaction
+  // rollback restores both the records and their counter.
   readonly recordChanges: Map<string, MemoryRecordChange>;
   readonly sessionWriteCounters: Map<
     string,

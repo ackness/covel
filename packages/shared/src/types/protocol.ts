@@ -680,6 +680,25 @@ export type CovelEvent =
         readonly pluginId: string;
         readonly by: "clean-run" | "player";
       };
+    }
+  | {
+      readonly type: "branch.switched";
+      readonly payload: {
+        readonly sessionId: string;
+        readonly activeNodeId: string | null;
+        readonly previousActiveNodeId: string | null;
+        readonly reason?: "rewrite-rollback";
+        readonly branchEpoch: number;
+      };
+    }
+  | {
+      readonly type: "branch.updated";
+      readonly payload: {
+        readonly sessionId: string;
+        readonly activeNodeId: string | null;
+        readonly branchEpoch: number;
+        readonly reason: "commit" | "rename" | "delete" | "tail";
+      };
     };
 
 /** The closed vocabulary of every server→client event name. */
@@ -804,6 +823,9 @@ export const COVEL_EVENT_META = {
   // Kernel job-status progress — forwarded live so media-generation progress
   // reaches the client without waiting for the domain commit.
   "job-status.updated": { forwardToActionStream: true },
+  // In-session turn-tree branch updates.
+  "branch.switched": { forwardToActionStream: true },
+  "branch.updated": { forwardToActionStream: true },
 } satisfies Record<CovelEventType, CovelEventMeta>;
 
 /**

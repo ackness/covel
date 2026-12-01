@@ -5,6 +5,7 @@
  */
 import {
   BookOpen,
+  GitBranch,
   Maximize2,
   MessagesSquare,
   Minimize2,
@@ -25,6 +26,7 @@ export interface StageHudProps {
   readonly locale: string;
   readonly autoPlay: boolean;
   readonly immersive: boolean;
+  readonly routePill?: { label: string; onOpenRoutes: () => void };
   readonly onOpenHistory: () => void;
   readonly onToggleAutoPlay: () => void;
   readonly onToggleImmersive: () => void;
@@ -37,6 +39,7 @@ export function StageHud({
   autoPlay,
   immersive,
   onOpenHistory,
+  routePill,
   onToggleAutoPlay,
   onToggleImmersive,
   onExit,
@@ -74,7 +77,20 @@ export function StageHud({
         )}
       </div>
 
-      <div className="ui-stage-panel pointer-events-auto flex items-center gap-1 rounded-(--radius-control) p-1">
+      <div className="ui-stage-panel pointer-events-auto flex min-w-0 items-center gap-1 rounded-(--radius-control) p-1">
+        {routePill && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="min-h-6 min-w-6 max-w-36 gap-1 px-2 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+            aria-haspopup="dialog"
+            onClick={routePill.onOpenRoutes}
+          >
+            <GitBranch className="size-3.5 shrink-0" aria-hidden="true" />
+            <span className="truncate">{routePill.label}</span>
+          </Button>
+        )}
         <Button
           variant="ghost"
           size="icon-sm"

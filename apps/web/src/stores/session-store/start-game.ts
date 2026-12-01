@@ -1,3 +1,4 @@
+import { loadInitialBranches } from "./branch-actions.js";
 import type { MutableRef } from "./runtime-refs.js";
 import i18n from "i18next";
 import * as api from "@/services/api";
@@ -129,6 +130,7 @@ export async function startGameSession({
     });
 
     await hydrateInitialSnapshot(session.id, isCurrent, dispatch);
+    void loadInitialBranches(dispatch, session.id, isCurrent);
     if (!isCurrent()) return;
 
     try {

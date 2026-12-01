@@ -26,13 +26,17 @@ export async function preflightFormApprovals(
   c: Context,
   session: SessionRecord,
   payload: unknown,
+  reader: Pick<import("@covel/store").DataStore, "listTurnMessages"> = c.get(
+    "store",
+  ),
+  options?: { readonly allowPrompt?: boolean },
 ): Promise<Response | undefined> {
   const parsed = submissionTargets.safeParse(payload);
   // The interaction submitter owns input validation and its error messages.
   if (!parsed.success) return;
-  const messages = await c
-    .get("store")
-    .listTurnMessages(session.id, { turnId: parsed.data.turnId });
+  const messages = await reader.listTurnMessages(session.id, {
+    turnId: parsed.data.turnId,
+  });
   const registry = c.get("pluginRegistry");
   const providers = new Set<string>();
   for (const { interactionId } of parsed.data.submissions) {
@@ -95,6 +99,11 @@ export async function preflightFormApprovals(
     await c.get("trustedSources")?.ensureFresh(pluginId);
     const scope = sessionApprovalScope(session, pluginId);
     if (hasServerCodeGrant(gate, session, pluginId)) continue;
+    if (options?.allowPrompt === false)
+      return c.json(
+        errorBody("Plugin approval is required", { code: "approval_required" }),
+        409,
+      );
     const verdict = gate.evaluate({
       sessionId: session.id,
       sessionScope: scope,

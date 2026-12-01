@@ -28,7 +28,7 @@ function sortPluginData(rows: readonly PluginDataRecord[]): PluginDataRecord[] {
 
 export function createPluginDataMethods(
   state: MemoryState,
-): MemoryStoreMethods {
+) {
   // A rewrite changes the value and `updatedAt` only, as the SQL upsert does:
   // the row keeps its ID and its place in the lists.
   const write = (record: PluginDataRecord): void => {
@@ -236,8 +236,12 @@ export function createPluginDataMethods(
         });
     },
 
+    async getSessionWriteSeq(sessionId) {
+      return state.sessionWriteCounters.get(sessionId)?.value ?? 0;
+    },
+
     async listRecordChanges(sessionId, query) {
       return listRecordChanges(state, sessionId, query);
     },
-  };
+  } satisfies MemoryStoreMethods;
 }

@@ -1280,6 +1280,30 @@ export function registerRuntimeRecordStoreSuites(
       expect(await store.getLatestPlayerInput("missing-input")).toBeNull();
     });
 
+    it("discards only the named answers in one session and rolls the discard back on failure", async () => {
+      const first = makePlayerInput({ sessionId: "answers" });
+      const kept = makePlayerInput({ sessionId: "answers" });
+      const foreign = makePlayerInput({ sessionId: "another-session" });
+      for (const row of [first, kept, foreign])
+        await store.savePlayerInput(row);
+      const ids = [first.id, foreign.id];
+      await expect(
+        store.withTransaction(async (tx) => {
+          await tx.deletePlayerInputs(first.sessionId, ids);
+          expect(await tx.listPlayerInputs(first.sessionId)).toEqual([kept]);
+          throw new Error("rollback");
+        }),
+      ).rejects.toThrow("rollback");
+      expect(await store.listPlayerInputs(first.sessionId)).toContainEqual(
+        first,
+      );
+      await store.deletePlayerInputs(first.sessionId, ids);
+      expect(await store.listPlayerInputs(first.sessionId)).toEqual([kept]);
+      expect(await store.listPlayerInputs(foreign.sessionId)).toEqual([
+        foreign,
+      ]);
+    });
+
     it("should listPlayerInputs for a session", async () => {
       const i1 = makePlayerInput({ sessionId: "sess-1", formId: "form-a" });
       const i2 = makePlayerInput({ sessionId: "sess-1", formId: "form-b" });
@@ -1641,4 +1665,3 @@ export function registerRuntimeRecordStoreSuites(
     });
   });
 }
-

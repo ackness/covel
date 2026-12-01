@@ -41,6 +41,49 @@ export interface SessionBranchSummary {
   readonly nodes: readonly TurnNodeSummary[];
 }
 
+/** Inclusive deletion scope and number of leaf routes; count each node once. */
+export function branchSubtree(
+  nodes: readonly {
+    readonly id: string;
+    readonly parentNodeId?: string | null;
+  }[],
+  rootId: string,
+) {
+  const children = new Map<string, string[]>();
+  for (const { id, parentNodeId } of nodes) {
+    if (parentNodeId == null) continue;
+    const siblings = children.get(parentNodeId);
+    if (siblings) siblings.push(id);
+    else children.set(parentNodeId, [id]);
+  }
+  const ids = new Set<string>();
+  const pending = [rootId];
+  let leaves = 0;
+  while (pending.length) {
+    const id = pending.pop()!;
+    if (ids.has(id)) continue;
+    ids.add(id);
+    const descendants = children.get(id);
+    if (descendants) for (const child of descendants) pending.push(child);
+    else leaves++;
+  }
+  return { ids, leaves };
+}
+
+export interface BranchUnsettledJobSummary {
+  readonly jobId: string;
+  readonly runtimeId: string;
+  readonly pluginId: string;
+  readonly status: "queued" | "running";
+}
+
+export const BRANCH_UNSETTLED_WORK_CODE = "branch_unsettled_work";
+
+export interface BranchUnsettledWorkDetails {
+  readonly activeJobs: readonly BranchUnsettledJobSummary[];
+  readonly pendingApprovals: number;
+}
+
 export interface BranchSwitchResponse extends SessionBranchSummary {
   readonly view?: unknown;
 }
@@ -51,6 +94,8 @@ export interface BranchDeleteResponse {
   readonly activeNodeId: string | null;
   readonly branchEpoch: number;
   readonly switched: boolean;
+  readonly nodes?: readonly TurnNodeSummary[];
+  readonly view?: unknown;
 }
 
 const branchNodeIdSchema = z.string().min(1).max(128).regex(ACTION_ID_PATTERN);
@@ -70,6 +115,7 @@ export const branchLabelRequestSchema = z
 
 export const branchDeleteRequestSchema = z
   .object({
+    cascade: z.boolean().optional(),
     discardUnsettled: z.boolean().optional(),
   })
   .strict();

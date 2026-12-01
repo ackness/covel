@@ -32,6 +32,8 @@ describe("CovelEvent contract", () => {
     // accidental meta flag flip is caught here.
     const expected = [
       "asset.progress",
+      "branch.switched",
+      "branch.updated",
       "block.emitted",
       "character-schema.changed",
       "character.upserted",

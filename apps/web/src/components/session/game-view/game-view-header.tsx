@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronLeft,
   Clock,
+  GitBranch,
   PanelsTopLeft,
   MapPin,
   PanelRight,
@@ -43,6 +44,7 @@ interface GameViewHeaderProps {
   locale: SessionRecord["locale"];
   /** Committed player turns, shown beside the world name. */
   turnCount: number;
+  routePill?: { label: string; onOpenRoutes: () => void };
   world: WorldRecord | null;
   executing: boolean;
   executionState?: ExecutionPresentation;
@@ -74,6 +76,7 @@ export function GameViewHeader({
   sessionPhase,
   locale,
   turnCount,
+  routePill,
   world,
   executing,
   executionState,
@@ -180,6 +183,18 @@ export function GameViewHeader({
               </span>
             )}
           </>
+        )}
+        {routePill && (
+          <button
+            type="button"
+            data-testid="header-branch-pill"
+            aria-haspopup="dialog"
+            onClick={routePill.onOpenRoutes}
+            className="ui-chip ui-session-action min-h-6 max-w-36 gap-1 text-xs pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+          >
+            <GitBranch className="size-3 shrink-0" aria-hidden="true" />
+            <span className="truncate">{routePill.label}</span>
+          </button>
         )}
         {busy && (
           <span

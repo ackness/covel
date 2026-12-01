@@ -59,7 +59,7 @@ export function createWorldDataImportLedgerMethods(
   };
 }
 
-export function createLorebookMethods(state: MemoryState): MemoryStoreMethods {
+export function createLorebookMethods(state: MemoryState) {
   return {
     async upsertLorebookEntries(
       records: readonly LorebookEntryRecord[],
@@ -118,5 +118,5 @@ export function createLorebookMethods(state: MemoryState): MemoryStoreMethods {
       if (state.lorebookEntries.delete(lorebookEntryKey(sessionId, owner, id)))
         recordChange(state, sessionId, { kind: "lorebook", owner, id });
     },
-  };
+  } satisfies MemoryStoreMethods;
 }

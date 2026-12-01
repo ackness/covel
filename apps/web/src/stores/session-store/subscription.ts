@@ -18,10 +18,6 @@ import {
   registerConnectionRetry,
 } from "@/stores/connection-store.js";
 import {
-  replaceSessionPluginData,
-  type PluginData,
-} from "@/stores/plugin-data-store.js";
-import {
   reducePluginDataChanged,
   reduceTurnResumed,
   reduceTurnSuspended,
@@ -50,6 +46,13 @@ import {
   buildJobStatusExecutionStep,
   runtimeJobCorrelationId,
 } from "./execution-steps.js";
+import {
+  applyHydratedBranchSwitch,
+  branchingSupported,
+  handleBranchSwitchedEvent,
+  refreshBranchesQuietly,
+} from "./branch-actions.js";
+import { refreshSessionSideSlices } from "./session-plugin-data-refresh.js";
 import type { SessionAction, SessionState } from "./types.js";
 
 interface UseSessionSubscriptionOptions {
@@ -318,6 +321,40 @@ export function createSubscriptionEventHandler(
         }
         break;
       }
+      case "branch.switched": {
+        // When this tab owns an active action stream (e.g. branching a new
+        // turn via `submit_actions`), that stream already receives
+        // `branch.switched` with `requestId` so hydration preserves the
+        // in-flight turn. Letting the out-of-band subscription race it with no
+        // `preserveRequestId` would cancel that hydration and wipe live state.
+        const currentState = options.stateRef.current;
+        if (currentState.executing && !currentState.executionRecovery) break;
+        // Another tab or client moved this session's timeline. The whole
+        // projection follows the checkout, not just the topology.
+        void handleBranchSwitchedEvent(
+          {
+            dispatch: options.dispatch,
+            sessionIdRef: options.sessionIdRef,
+            stateRef: options.stateRef,
+          },
+          event.sessionId,
+          event.payload ?? {},
+          undefined,
+          options.isCurrent,
+        );
+        break;
+      }
+      case "branch.updated": {
+        void refreshBranchesQuietly(
+          {
+            dispatch: options.dispatch,
+            sessionIdRef: options.sessionIdRef,
+            stateRef: options.stateRef,
+          },
+          event.sessionId,
+        );
+        break;
+      }
       default:
         break;
     }
@@ -344,44 +381,6 @@ export async function rehydrateSessionSideState(
   const isCurrent = (): boolean =>
     sessionIdRef.current === sessionId && isRevisionCurrent();
 
-  const readPluginsAndData = async (): Promise<void> => {
-    const loaded: { plugins?: api.SessionPlugin[] } = {};
-    await refreshSessionResource(dispatch, ["plugins", sessionId], {
-      isCurrent,
-      read: () => api.listSessionPlugins(sessionId),
-      apply: (res) => {
-        loaded.plugins = [...res.items];
-        dispatch({
-          type: "LOAD_SESSION_PLUGINS",
-          plugins: loaded.plugins,
-          commands: [...res.commands],
-          unavailable: res.unavailable,
-        });
-      },
-    });
-    if (!loaded.plugins || !isCurrent()) return;
-    const activePlugins = loaded.plugins.filter((plugin) => plugin.active);
-    await refreshSessionResource(dispatch, ["plugin-data", sessionId], {
-      isCurrent,
-      read: () => api.listSessionPluginData(sessionId),
-      apply: (rows) => {
-        const pluginData: PluginData = Object.create(null);
-        for (const { id } of activePlugins)
-          pluginData[id] = Object.create(null);
-        for (const row of rows) {
-          // The server lists active plugins only; a row for another plugin
-          // would be a stale answer to an older plugin set.
-          const namespaces = pluginData[row.pluginId];
-          if (!namespaces) continue;
-          (namespaces[row.namespace] ??= Object.create(null))[row.key] =
-            row.value;
-        }
-        replaceSessionPluginData(sessionId, pluginData);
-        dispatch({ type: "REPLACE_PLUGIN_DATA", pluginData });
-      },
-    });
-  };
-
   const snapshotTask = (async () => {
     let worldId: string | undefined;
     await refreshSessionResource(
@@ -389,13 +388,53 @@ export async function rehydrateSessionSideState(
       ["game-state", sessionId, "reconnect"],
       {
         isCurrent,
-        read: (ownsRead) =>
-          readRecoveredSnapshot(
+        read: async (ownsRead) => {
+          const state = executionObservation?.stateRef.current;
+          const summary =
+            branchingSupported() &&
+            state?.session?.id === sessionId &&
+            state.projectedBranchEpoch !== null
+              ? await api
+                  .getSessionBranches(sessionId, { silentErrors: true })
+                  .catch(() => undefined)
+              : undefined;
+          if (
+            summary &&
+            state?.projectedBranchEpoch != null &&
+            summary.branchEpoch > state.projectedBranchEpoch
+          ) {
+            return {
+              snapshot: await api.getSessionView(sessionId),
+              summary,
+              switched: true,
+            };
+          }
+          const snapshot = await readRecoveredSnapshot(
             sessionId,
             executionObservation?.stateRef.current.messages ?? [],
             ownsRead,
-          ),
-        apply: (snapshot) => {
+          );
+          return { snapshot, summary, switched: false };
+        },
+        apply: ({ snapshot, summary, switched }) => {
+          if (summary && switched && executionObservation) {
+            void applyHydratedBranchSwitch(
+              {
+                dispatch,
+                sessionIdRef,
+                stateRef: executionObservation.stateRef,
+              },
+              sessionId,
+              summary,
+              snapshot,
+              { isCurrent },
+            );
+            executionObservation.onSnapshotApplied?.();
+            worldId = snapshot.session.worldId;
+            return;
+          }
+          if (summary)
+            dispatch({ type: "SET_BRANCH_TREE", sessionId, summary });
           const state = executionObservation?.stateRef.current;
           const ownsStream = !!state?.executing && !state.executionRecovery;
           const execution = snapshot.execution;
@@ -474,24 +513,13 @@ export async function rehydrateSessionSideState(
     return;
   }
 
-  const pluginsTask = Promise.all([
-    readPluginsAndData().catch(
-      ignoreError("reload session plugins and data after reconnect"),
-    ),
-    refreshSessionActionKinds(dispatch, sessionId, isCurrent),
-  ]);
-  const suspensionsTask = refreshSessionResource(
+  const pluginsTask = refreshSessionSideSlices(
+    sessionId,
     dispatch,
-    ["suspensions", sessionId],
-    {
-      isCurrent,
-      read: () => api.listSuspensions(sessionId),
-      apply: (suspensions) =>
-        dispatch({ type: "SET_SUSPENSIONS", suspensions }),
-    },
-  ).catch(ignoreError("refresh suspensions after reconnect"));
+    isCurrent,
+  ).catch(ignoreError("reload session plugins and data after reconnect"));
 
-  await Promise.all([pluginsTask, snapshotTask, suspensionsTask]);
+  await Promise.all([pluginsTask, snapshotTask]);
 }
 
 export function useSessionSubscription({
@@ -733,7 +761,15 @@ export function useSessionSubscription({
     // plugin-data.changed arrives on topic="plugin" with
     // _subType="plugin-data.changed". `game` carries turn.suspended/resumed.
     const sub = createSessionSubscription(sessionId, {
-      topics: ["plugin", "system", "game", "runtime", "job", "state"],
+      topics: [
+        "plugin",
+        "system",
+        "game",
+        "runtime",
+        "job",
+        "state",
+        "session",
+      ],
       onStateChange: handleConnectionStateChange,
       // Events published between the restore's view read and this stream's
       // registration reached neither; read everything again, as on a reset.

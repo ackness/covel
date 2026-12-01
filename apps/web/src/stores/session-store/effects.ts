@@ -58,6 +58,7 @@ export function useUiSpecHydrationEffect(
   dispatch: SessionDispatch,
   sessionGenerationRef: { current: number },
   plugins: readonly api.SessionPlugin[],
+  branchEpoch?: number | null,
 ): void {
   const { i18n } = useTranslation();
   const activePluginKey = plugins
@@ -87,7 +88,7 @@ export function useUiSpecHydrationEffect(
       scope.active = false;
       if (kvScopeRef.current === scope) kvScopeRef.current = null;
     };
-  }, [sessionId, dispatch, generation, activePluginKey]);
+  }, [sessionId, dispatch, generation, activePluginKey, branchEpoch]);
 
   useEffect(() => {
     if (!sessionId) {
@@ -200,6 +201,7 @@ export function useUiSpecHydrationEffect(
     generation,
     sessionGenerationRef,
     activePluginKey,
+    branchEpoch,
     i18n.language,
   ]);
 }

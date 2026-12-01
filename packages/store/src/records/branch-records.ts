@@ -1,13 +1,42 @@
 /** Persisted implicit turn-tree records used for in-session branching. */
+import type { CharacterSchemaRecord, RuntimeExportRecord } from "@covel/shared";
 import type {
   TurnNodeCheckpointKind,
   TurnNodeInputSummary,
 } from "@covel/shared/branch";
-import type { PlayerInputRecord, TurnMessageRecord } from "./memory-records.js";
+import type {
+  LorebookEntryRecord,
+  PlayerInputRecord,
+  SessionSummaryRecord,
+  TurnMessageRecord,
+} from "./memory-records.js";
+import type { PluginDataRecord } from "./plugin-records.js";
 import type { InteractionRecordRow } from "./runtime-records.js";
-import type { MessageRecord } from "./state-records.js";
+import type {
+  SnapshotSessionState,
+  SuspensionRecord,
+} from "./snapshot-records.js";
+import type { CharacterRecord, MessageRecord } from "./state-records.js";
 
 export type { TurnNodeCheckpointKind, TurnNodeInputSummary };
+
+export interface ReplaceSessionBranchStateInput {
+  readonly activeNodeId: string | null;
+  readonly branchEpoch: number;
+  readonly session: SnapshotSessionState;
+  readonly characterSchema: CharacterSchemaRecord | null;
+  readonly characters: readonly CharacterRecord[];
+  readonly pluginData: readonly PluginDataRecord[];
+  readonly lorebookEntries: readonly LorebookEntryRecord[];
+  readonly runtimeExports: readonly RuntimeExportRecord[];
+  readonly suspensions: readonly SuspensionRecord[];
+  readonly sessionSummaries: readonly SessionSummaryRecord[];
+  readonly compactedMessageSummaryIds: Readonly<Record<string, string>>;
+  readonly messages: readonly MessageRecord[];
+  readonly turnMessages: readonly TurnMessageRecord[];
+  readonly playerInputs: readonly PlayerInputRecord[];
+  readonly interactionRecords: readonly InteractionRecordRow[];
+}
 
 export interface TurnNodeRecord {
   readonly id: string;

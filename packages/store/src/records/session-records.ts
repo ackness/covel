@@ -4,6 +4,9 @@
 
 import type { Seat, SessionStatus, SetupRuntimeState } from "@covel/shared";
 
+/** 会话当前执行已写入、尚未提交的表单答案 ID。 */
+export const PENDING_INTERACTION_ANSWERS_KEY = "_pendingInteractionAnswers";
+
 export interface SessionRecord {
   readonly id: string;
   readonly worldId?: string;

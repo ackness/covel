@@ -290,6 +290,14 @@ There is no `phase.changed` event.
 
 The real session progress values are `SessionRecord.phase` (`'setup' | 'playing'`), `completedPlayerTurns`, and `setupRuntimes`. When `phase` changes, no SSE is pushed on its own. The client reads these three fields from the session's answer or snapshot.
 
+In-session turn branch changes emit these two events (both are forwarded onto `/api/actions`):
+
+<!-- prettier-ignore -->
+| Event type | Dir. | Description | Payload |
+| --- | --- | --- | --- |
+| `branch.switched` | S→C | The selected projection changed (`branchEpoch` incremented; the node IDs can match when rewriting from the same parent) | `{ sessionId, activeNodeId, previousActiveNodeId, branchEpoch, reason? }` |
+| `branch.updated` | S→C | The branch tree changed; `commit` advances `activeNodeId` to the new child without incrementing `branchEpoch` | `{ sessionId, activeNodeId, branchEpoch, reason }` (`reason`: `"commit" \| "rename" \| "delete" \| "tail"`) |
+
 ### System events
 
 | Event type       | Dir. | Description        | Payload                        |
@@ -297,7 +305,7 @@ The real session progress values are `SessionRecord.phase` (`'setup' | 'playing'
 | `error.occurred` | S→C  | An execution error | `{ message, code?, details? }` |
 
 - `code` is an optional, stable error code (such as `"session_busy"`). The client can use it to translate the message and to retry. Without `code`, the client shows `message`. For the codes of an action refused before it starts, see [api.md § Rejections in the stream](./api.md#rejections-in-the-stream).
-- `details` appears only with `code: "form_rejected"`. See [Interaction responses](#interaction-responses).
+- `details` appears with `code: "form_rejected"` (see [Interaction responses](#interaction-responses)) or `code: "branch_unsettled_work"` (`{ activeJobs, pendingApprovals }`, see `payload.branchFromNodeId`).
 
 The world translation endpoint uses a different SSE event, `{ type: "error", message }`, with no `code` field:
 
@@ -1041,10 +1049,14 @@ Scoped selector retries use host-validated committed public sources; manual call
 
 **`payload.branchFromNodeId`**
 
-The optional `submit_actions` field `branchFromNodeId` is reserved for submitting new input from a historical turn. Historical replay is not available yet. The server checks the node before plugin approval and rejects the request with `error.occurred`, without queuing an approval or starting a turn:
+`submit_actions` can set `branchFromNodeId` to the parent of the new turn. To rewrite an existing child turn, also send its ID in `payload.beforeNodeId`. The two nodes must be direct parent and child in the same session. The new route starts from the state before the original turn, without inheriting later changes to its parent.
 
-- Node does not exist or belongs to another session: `code: "branch_node_not_found"`.
-- Node exists but historical branch execution is not yet available: `code: "branch_checkout_required"`.
+Any action request can send the displayed route’s version in the top-level `expectedBranchEpoch` field. The server checks it at admission and again under the execution lock. If the route has changed, it rejects the stale action with `branch_changed` instead of running it on the new route. Refresh the view before resubmitting.
+
+- A missing node or a node in another session produces `error.occurred` with `branch_node_not_found`.
+- If checkout is needed and the session has pending approvals or background jobs, `error.occurred` carries `branch_unsettled_work` and includes `activeJobs` and `pendingApprovals` in `details`. A refusal creates no approvals or messages.
+- A historical rewrite waits at the settlement barrier, then rechecks its target under the session lock. Only work still pending after the target passes this check is discarded. When a failed or cancelled rewrite restores the projection, `branch.switched` includes `reason: "rewrite-rollback"`; replace optimistic messages with the restored view.
+- Set `discardUnsettled: true` to cancel background jobs and clear pending approvals on the old branch. A successful checkout emits `branch.switched` before the new turn’s `execution.started`.
 
 **The difference between a chat turn and a plugin call**
 

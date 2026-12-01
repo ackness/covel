@@ -24,6 +24,7 @@ export function createSqliteDataCrud(db: SqliteDb): SqliteDataCrud {
       worldDataImportLedger: schema.worldDataImportLedger,
       lorebookEntries: schema.lorebookEntries,
       recordChanges: schema.recordChanges,
+      sessionWriteCounters: schema.sessionWriteCounters,
     },
     json: sqliteJsonReader,
     values: makeInsertValues(sqliteJsonWriter),

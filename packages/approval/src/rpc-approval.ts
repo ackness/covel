@@ -88,6 +88,7 @@ export interface RpcApprovalGate {
   ): readonly RpcApprovalPending[];
   /** Enumerate every incarnation for local cleanup. */
   listAllPendingForSession(sessionId: string): readonly RpcApprovalPending[];
+  discardPendingForSession?(sessionId: string): void;
   /** Test whether one pending request belongs to the supplied incarnation. */
   pendingMatchesScope(approvalId: string, sessionScope: string): boolean;
   /**
@@ -657,6 +658,12 @@ export function createRpcApprovalGate(
       return [...state.pending.values()]
         .filter((pending) => pending.record.sessionId === sessionId)
         .map((pending) => pending.record);
+    },
+
+    discardPendingForSession(sessionId) {
+      for (const [id, entry] of state.pending) {
+        if (entry.record.sessionId === sessionId) state.pending.delete(id);
+      }
     },
 
     getPending(approvalId) {

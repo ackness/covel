@@ -13,6 +13,10 @@ describe("errorCodeReason", () => {
     ["retry_target_not_active", "session.reasonRetryStale"],
     ["retry_target_not_failed", "session.reasonRetryStale"],
     ["recovery_unavailable", "session.reasonRetryStale"],
+    ["branch_changed", "session.reasonBranchChanged"],
+    ["branch_node_not_found", "session.reasonBranchNodeNotFound"],
+    ["branch_has_descendants", "session.reasonBranchHasDescendants"],
+    ["session_not_active", "session.reasonSessionNotActive"],
   ])("maps %s to %s", (code, key) => {
     expect(errorCodeReason(code)).toBe(key);
   });

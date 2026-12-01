@@ -20,5 +20,9 @@ export function selectSessionId(state: SessionState): string | null {
 }
 
 export function canRunSessionAction(state: SessionState): boolean {
-  return state.session?.status === "active" && !state.executing;
+  return (
+    state.session?.status === "active" &&
+    !state.executing &&
+    !state.branchSwitching
+  );
 }

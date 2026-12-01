@@ -53,7 +53,12 @@ import type {
   SnapshotPayload,
   TurnMessageRecord,
 } from "@covel/store";
-import { buildSnapshotPayload } from "@covel/runtime";
+import {
+  buildSnapshotPayload,
+  flushActiveNodeTailDelta,
+  materializeBranchState,
+  type MaterializedBranchState,
+} from "@covel/runtime";
 import { registeredConcealedRuntimeIds } from "./concealed-runtimes.js";
 import { suspensionSummary } from "./resume.js";
 import {
@@ -123,14 +128,23 @@ snapshotRoutes.post("/:id/snapshots", async (c) => {
     expectedSession: resolved.session,
     allowedStatuses: "any",
     mutate: async (session) => {
-      // Derive a turnId for the snapshot from the latest execution artifact,
-      // or the authoritative completed-player-turn count for a fresh session.
-      const [latest] = await store.queryTurnResults(sessionId, {
-        newestFirst: true,
-        limit: 1,
-      });
+      const { activeNode } = await store.withTransaction((tx) =>
+        flushActiveNodeTailDelta(tx, sessionId),
+      );
+      // Turn results span all branches, so only use them for unbranched sessions.
+      const [latest] = activeNode
+        ? []
+        : await store.queryTurnResults(sessionId, {
+            newestFirst: true,
+            limit: 1,
+          });
       const latestTurnId =
-        latest?.turnId ?? `turn-${session.completedPlayerTurns}`;
+        activeNode?.turnIds.at(-1) ??
+        (activeNode && activeNode.turnId !== "root"
+          ? activeNode.turnId
+          : undefined) ??
+        latest?.turnId ??
+        `turn-${session.completedPlayerTurns}`;
 
       const payload = await buildSnapshotPayload(
         store,
@@ -139,11 +153,13 @@ snapshotRoutes.post("/:id/snapshots", async (c) => {
       );
 
       const now = new Date().toISOString();
+      const branchNodeId = activeNode?.id ?? session.activeNodeId ?? undefined;
       const snapshot: SnapshotRecord = {
         id: randomUUID(),
         sessionId,
         turnId: latestTurnId,
         kind: "manual",
+        ...(branchNodeId ? { branchNodeId } : {}),
         payload,
         createdAt: now,
       };
@@ -536,6 +552,21 @@ snapshotRoutes.post("/:id/fork", rateLimiter({ max: 10 }), async (c) => {
               childSessionId,
             );
 
+            // Restore the snapshot's message sources when its node is inactive.
+            let snapshotBranch: MaterializedBranchState | undefined;
+            if (
+              snapshot.branchNodeId &&
+              snapshot.branchNodeId !== parentSession.activeNodeId
+            ) {
+              const nodes = await tx.listTurnNodes(parentSessionId);
+              if (nodes.some((node) => node.id === snapshot.branchNodeId)) {
+                snapshotBranch = materializeBranchState(
+                  nodes,
+                  snapshot.branchNodeId,
+                );
+              }
+            }
+
             const {
               messages: displayMessages,
               boundary: childDisplayMessagesBoundary,
@@ -544,6 +575,7 @@ snapshotRoutes.post("/:id/fork", rateLimiter({ max: 10 }), async (c) => {
               parentSessionId,
               childSessionId,
               snapshot,
+              snapshotBranch?.messages,
             );
 
             // Fork media gate: recursively scan the snapshot's
@@ -614,7 +646,9 @@ snapshotRoutes.post("/:id/fork", rateLimiter({ max: 10 }), async (c) => {
             const childCompactedMessageSummaryIds: Record<string, string> = {};
             let childMessagesCursor = "";
             if (snapshot.payload.messagesCursor !== "") {
-              const parentMessages = await tx.listTurnMessages(parentSessionId);
+              const parentMessages =
+                snapshotBranch?.turnMessages ??
+                (await tx.listTurnMessages(parentSessionId));
               const cursorIdx = parentMessages.findIndex(
                 (m) => m.id === snapshot.payload.messagesCursor,
               );

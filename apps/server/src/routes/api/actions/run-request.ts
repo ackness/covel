@@ -21,6 +21,7 @@ import { listRuntimeJobs } from "../plugin-rpc/jobs.js";
 import { ActionRejectedError } from "./action-rejection.js";
 import type { ActionStream } from "./action-stream.js";
 import { runAutoAdvance } from "./auto-advance.js";
+import { isBranchAction } from "./branch-admission.js";
 import {
   STOPPED_OUTCOME,
   type RequestLedger,
@@ -39,7 +40,7 @@ export async function runActionRequest(
   const { control, root } = ledger;
   // A settlement an earlier turn left pending would refuse this turn:
   // try it again first, as the player would from the notice.
-  if (!isRuntimeRetry)
+  if (!isRuntimeRetry && !isBranchAction(request.body))
     await host.retryPendingDimensionSettlements(control.signal);
   const first = await runTurnOnce(request, stream, ledger, {
     turnId: request.turnId,
@@ -212,7 +213,11 @@ export async function failActionRequest(
       lockBusy
         ? { message: SESSION_BUSY_MESSAGE, code: SESSION_BUSY_CODE }
         : err instanceof ActionRejectedError
-          ? { message: err.message, ...(err.code ? { code: err.code } : {}) }
+          ? {
+              message: err.message,
+              ...(err.code ? { code: err.code } : {}),
+              ...(err.details !== undefined ? { details: err.details } : {}),
+            }
           : err instanceof InteractionSubmissionError
             ? {
                 // Written for the player (or names a malformed request):

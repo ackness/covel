@@ -26,6 +26,7 @@ export interface MessageRow {
   content: string;
   metadata: unknown;
   createdAt: string;
+  writeSeq: number | string;
 }
 
 export interface CharacterRow {

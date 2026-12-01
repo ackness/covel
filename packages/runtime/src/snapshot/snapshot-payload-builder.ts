@@ -24,6 +24,8 @@ import { resolveAutoAdvanceLimit } from "@covel/shared";
 import type {
   DataStore,
   SnapshotPayload,
+  SnapshotSessionState,
+  SessionRecord,
   CharacterRecord,
   PluginDataRecord,
   SessionSummaryRecord,
@@ -31,6 +33,39 @@ import type {
   SuspensionRecord,
 } from "@covel/store";
 import { isControlPlanePluginDataNamespace } from "@covel/shared";
+
+/** Session fields restored by both snapshots and branch checkouts. */
+export function extractSnapshotSessionState(session: SessionRecord): SnapshotSessionState {
+  return {
+  status: session.status,
+  autoAdvanceLimit: resolveAutoAdvanceLimit(
+    session.metadata?.autoAdvanceLimit,
+  ),
+  locale: session.locale,
+  activePlugins: session.activePlugins,
+  runtimeModelOverrides: session.runtimeModelOverrides,
+  phase: session.phase,
+  completedPlayerTurns: session.completedPlayerTurns,
+  setupRuntimes: session.setupRuntimes,
+  seats: session.seats,
+  ...(session.metadata?.orchestration !== undefined
+    ? {
+        orchestration: orchestrationSettingsSchema.parse(
+          session.metadata.orchestration,
+        ),
+      }
+    : {}),
+  ...(typeof session.metadata?.loreOverride === "string"
+    ? { loreOverride: session.metadata.loreOverride }
+    : {}),
+  ...(typeof session.metadata?._dimensionProviderPluginId === "string"
+    ? {
+        dimensionProviderPluginId:
+          session.metadata._dimensionProviderPluginId,
+      }
+    : {}),
+};
+}
 
 /**
  * Build a full snapshot payload for a session at a given turn.
@@ -130,35 +165,7 @@ export async function buildSnapshotPayload(
     // Version 3 is the sole supported snapshot schema.
     schemaVersion: 3,
     turnId,
-    session: {
-      status: session.status,
-      autoAdvanceLimit: resolveAutoAdvanceLimit(
-        session.metadata?.autoAdvanceLimit,
-      ),
-      locale: session.locale,
-      activePlugins: session.activePlugins,
-      runtimeModelOverrides: session.runtimeModelOverrides,
-      phase: session.phase,
-      completedPlayerTurns: session.completedPlayerTurns,
-      setupRuntimes: session.setupRuntimes,
-      seats: session.seats,
-      ...(session.metadata?.orchestration !== undefined
-        ? {
-            orchestration: orchestrationSettingsSchema.parse(
-              session.metadata.orchestration,
-            ),
-          }
-        : {}),
-      ...(typeof session.metadata?.loreOverride === "string"
-        ? { loreOverride: session.metadata.loreOverride }
-        : {}),
-      ...(typeof session.metadata?._dimensionProviderPluginId === "string"
-        ? {
-            dimensionProviderPluginId:
-              session.metadata._dimensionProviderPluginId,
-          }
-        : {}),
-    },
+    session: extractSnapshotSessionState(session),
     characters,
     characterSchema: await store.getCharacterSchema(sessionId),
     pluginData,

@@ -6,6 +6,7 @@ import {
   Database,
   Download,
   GitFork,
+  GitBranch,
   ListTree,
   Menu,
   RotateCcw,
@@ -33,6 +34,7 @@ interface SessionMenuProps {
   /** This game's theme choice; draws nothing when no plugin offers themes. */
   readonly themeSection: ReactNode;
   readonly onOpenGameSettings: () => void;
+  readonly onOpenBranches?: () => void;
   readonly onOpenSnapshots: () => void;
   readonly onOpenSettings: () => void;
   readonly onRestart: () => void;
@@ -54,6 +56,7 @@ export function SessionMenu({
   themeSection,
   onOpenGameSettings,
   onOpenSnapshots,
+  onOpenBranches,
   onOpenSettings,
   onRestart,
   onExport,
@@ -72,6 +75,13 @@ export function SessionMenu({
         label={t("session.menuGameSettings")}
         onSelect={onOpenGameSettings}
       />
+      {onOpenBranches && (
+        <MenuItem
+          icon={GitBranch}
+          label={t("session.branches.menuLabel")}
+          onSelect={onOpenBranches}
+        />
+      )}
       <MenuItem
         icon={GitFork}
         label={t("session.menuSnapshots")}

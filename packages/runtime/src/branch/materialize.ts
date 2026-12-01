@@ -1,3 +1,4 @@
+import { compareText } from "@covel/shared";
 import type { LorebookEntryRecord } from "@covel/store";
 import type {
   BranchBasePayload,
@@ -41,12 +42,12 @@ export function branchLorebookEntryKey(
 }
 
 /** Return the path from the root node through `targetNodeId`, inclusive. */
-export function branchPathToNode(
-  nodes: readonly BranchTurnNode[],
+export function branchPathToNode<T extends BranchTurnNode>(
+  nodes: readonly T[],
   targetNodeId: string,
-): readonly BranchTurnNode[] {
+): readonly T[] {
   const byId = new Map(nodes.map((node) => [node.id, node] as const));
-  const path: BranchTurnNode[] = [];
+  const path: T[] = [];
   const seen = new Set<string>();
   let current = byId.get(targetNodeId);
   if (!current) throw new BranchNodeNotFoundError(targetNodeId);
@@ -92,10 +93,10 @@ export function lowestCommonAncestor(
 }
 
 /** Follow active-child links from a node to its selected leaf. */
-export function activeLeafFromNode(
-  nodes: readonly BranchTurnNode[],
+export function activeLeafFromNode<T extends BranchTurnNode>(
+  nodes: readonly T[],
   nodeId: string,
-): BranchTurnNode {
+): T {
   const byId = new Map(nodes.map((node) => [node.id, node] as const));
   const seen = new Set<string>();
   let current = byId.get(nodeId);
@@ -119,7 +120,23 @@ export function activeLeafFromNode(
 export function materializeBranchState(
   nodes: readonly BranchTurnNode[],
   targetNodeId: string,
+  options?: { readonly beforeNodeId?: string },
 ): MaterializedBranchState {
+  return materializeBranchPoint(nodes, targetNodeId, options).state;
+}
+
+/** 改写子节点时，用该子节点记录的起点替代目标节点的当前 tail。 */
+export function materializeBranchPoint(
+  nodes: readonly BranchTurnNode[],
+  targetNodeId: string,
+  options?: { readonly beforeNodeId?: string },
+) {
+  const beforeNodeId = options?.beforeNodeId;
+  const before = beforeNodeId === undefined ? undefined : nodes.find((node) => node.id === beforeNodeId);
+  if (beforeNodeId !== undefined && before?.parentNodeId !== targetNodeId) {
+    throw new BranchNodeNotFoundError(beforeNodeId);
+  }
+  const parentTailDelta = before ? requireDeltaPayload(before.statePayload, before.id).parentTailDelta ?? null : undefined;
   const path = branchPathToNode(nodes, targetNodeId);
   let baseIndex = -1;
   for (let index = path.length - 1; index >= 0; index -= 1) {
@@ -134,40 +151,39 @@ export function materializeBranchState(
   if (!isBasePayload(baseNode.statePayload))
     throw new Error(`Base checkpoint payload is incomplete: ${baseNode.id}`);
   let state = applyNodeAppends(cloneBase(baseNode.statePayload), baseNode);
-  if (baseNode.tailDelta != null) {
-    state = applyTurnStateDelta(
-      state,
-      requireDeltaPayload(baseNode.tailDelta, baseNode.id),
-    );
-  }
-  for (const node of path.slice(baseIndex + 1)) {
-    if (node.checkpointKind !== "delta") {
-      throw new Error(
-        `Unexpected checkpoint kind "${String(node.checkpointKind)}" at node: ${node.id}`,
+  for (let index = baseIndex; index < path.length; index += 1) {
+    const node = path[index]!;
+    if (index !== baseIndex) {
+      state = applyNodeAppends(
+        applyTurnStateDelta(state, requireDeltaPayload(node.statePayload, node.id)),
+        node,
       );
     }
-    state = applyNodeAppends(
-      applyTurnStateDelta(
-        state,
-        requireDeltaPayload(node.statePayload, node.id),
-      ),
-      node,
-    );
-    if (node.tailDelta != null) {
-      state = applyTurnStateDelta(
-        state,
-        requireDeltaPayload(node.tailDelta, node.id),
-      );
-    }
+    const child = path[index + 1];
+    // Existing children keep the parent's tail as it was when they branched.
+    const tail = child
+      ? requireDeltaPayload(child.statePayload, child.id).parentTailDelta
+      : before ? parentTailDelta : node.tailDelta;
+    if (tail != null) state = applyTurnStateDelta(state, requireDeltaPayload(tail, node.id));
   }
-  return state;
+  state = {
+    ...state,
+    messages: [...state.messages].sort((a, b) => compareText(a.createdAt, b.createdAt)),
+    turnMessages: [...state.turnMessages].sort((a, b) => compareText(a.createdAt, b.createdAt) || a.order - b.order || compareText(a.id, b.id)).map((row) => ({
+      ...row,
+      compactedAtTurnId: Object.hasOwn(state.compactedMessageSummaryIds, row.id)
+        ? state.compactedMessageSummaryIds[row.id]
+        : undefined,
+    })),
+  };
+  return { state, parentTailDelta };
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function requireDeltaPayload(payload: unknown, nodeId: string): TurnStateDelta {
+export function requireDeltaPayload(payload: unknown, nodeId: string): TurnStateDelta {
   if (!isPlainObject(payload)) {
     throw new Error(`Delta checkpoint payload is invalid: ${nodeId}`);
   }

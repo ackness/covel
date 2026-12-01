@@ -53,6 +53,7 @@ function retryPayload(
   live: Pick<
     StagedRuntimeJobPayload,
     | "expectedSessionIncarnation"
+    | "expectedBranchEpoch"
     | "expectedApprovalScope"
     | "locale"
     | "runtimeModelOverrides"
@@ -176,6 +177,18 @@ runtimeJobRoutes.post("/:id/runtime-jobs/:jobId/retry", async (c) => {
         parseActivatedRuntimeJobPayload(source.payload);
       if (!parsedPrior) return undefined;
 
+      // A job frozen on another branch epoch cannot replay onto the active
+      // branch: its inputs were captured against state the checkout replaced.
+      if (parsedPrior.expectedBranchEpoch !== (live.branchEpoch ?? 0)) {
+        return c.json(
+          errorBody(
+            "Runtime job belongs to a different branch epoch and cannot be retried on the current branch",
+            { code: "runtime_job_branch_mismatch" },
+          ),
+          409,
+        );
+      }
+
       const pluginRegistry = c.get("pluginRegistry");
       if (pluginRegistry) {
         const entry = pluginRegistry.get(source.pluginId);
@@ -223,6 +236,7 @@ runtimeJobRoutes.post("/:id/runtime-jobs/:jobId/retry", async (c) => {
       const jobId = crypto.randomUUID();
       const payload = retryPayload(source.payload, jobId, {
         expectedSessionIncarnation: sessionIncarnationIdentity(live),
+        expectedBranchEpoch: live.branchEpoch ?? 0,
         expectedApprovalScope: liveApprovalScope,
         locale: live.locale,
         ...(live.runtimeModelOverrides

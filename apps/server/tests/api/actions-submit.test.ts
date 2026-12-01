@@ -16,7 +16,7 @@ import {
  * - A failed turn is retried with its resolved actions.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
 import type { DataStore } from "@covel/store";
 import { createMemoryStore } from "@covel/store/memory";
@@ -24,10 +24,15 @@ import { createEventBus, type EventBus } from "@covel/events";
 import {
   createPluginRegistry,
   parsePluginMd,
-  type LoadedRuntime,
   type PluginRegistryEntry,
 } from "@covel/plugin-loader";
-import type { LLMAdapter, LLMResponse } from "@covel/runtime";
+import {
+  checkoutSessionBranchNode,
+  flushActiveNodeTailDelta,
+  materializeBranchState,
+  type LLMAdapter,
+  type LLMResponse,
+} from "@covel/runtime";
 import type {
   ActionKindDescriptor,
   Seat,
@@ -38,8 +43,13 @@ import { actionRoutes } from "../../src/routes/api/actions.js";
 import { messageRoutes } from "../../src/routes/api/messages.js";
 import { sessionRoutes } from "../../src/routes/api/session.js";
 import { createInProcessSessionLock } from "../../src/lib/session-lock.js";
-import { makeFakeLoadedRuntime } from "./__helpers/fake-llm.js";
+import { makeFakeLoadedRuntime, narratorEntry } from "./__helpers/fake-llm.js";
 import { parseJsonFrames } from "./sse-test-utils.js";
+
+const client = vi.hoisted(() => ({ address: "" }));
+vi.mock("@hono/node-server/conninfo", () => ({
+  getConnInfo: () => ({ remote: { address: client.address } }),
+}));
 
 const SESSION_ID = "sess-submit-actions";
 const NARRATOR = "fake-narrator";
@@ -102,29 +112,6 @@ const offerKind: ActionKindDescriptor = {
   },
 };
 
-function narratorEntry(loaded: LoadedRuntime): PluginRegistryEntry {
-  return {
-    id: loaded.manifest.pluginId,
-    source: "builtin",
-    summary: {
-      id: loaded.manifest.pluginId,
-      name: loaded.manifest.pluginId,
-      description: "",
-      kind: "plugin",
-      runtimeCount: 1,
-    },
-    manifests: [
-      {
-        runtime: {},
-        manifest: loaded.manifest,
-        promptTemplate: loaded.promptTemplate,
-        rawFrontmatter: {},
-      },
-    ],
-    status: "registered",
-  } as PluginRegistryEntry;
-}
-
 /** A package with no runtime: it only declares an action kind. */
 function whisperEntry(): PluginRegistryEntry {
   return {
@@ -152,18 +139,20 @@ function whisperEntry(): PluginRegistryEntry {
 describe("submit_actions", () => {
   let store: DataStore;
   let eventBus: EventBus;
+  let llm: LLMAdapter;
   let app: Hono;
   /** The last user message of each model request. */
   let userMessages: string[];
 
   beforeEach(async () => {
+    client.address = crypto.randomUUID();
     store = createMemoryStore();
     const registry = createPluginRegistry();
     const loaded = makeFakeLoadedRuntime({ name: NARRATOR });
     registry.register(narratorEntry(loaded));
     registry.register(whisperEntry());
     userMessages = [];
-    const llm: LLMAdapter = {
+    llm = {
       async generate(params): Promise<LLMResponse> {
         const last = [...params.messages]
           .reverse()
@@ -629,6 +618,93 @@ describe("submit_actions", () => {
       },
       fields: { selectedId: "left", selectedLabel: "Left" },
     };
+
+    it.each(["retry", "new input", "another form"])(
+      "keeps a failed form answer off the parent after %s",
+      async (next) => {
+        await seedInteractions();
+        const failure = vi
+          .spyOn(llm, "generate")
+          .mockRejectedValue(new Error("test narrator unavailable"));
+        const failed = await submit({ actions: [form({ plan: "climb" })] });
+        expect(completed(failed)).toMatchObject({ committed: false });
+        const answerEvent = failed.find(
+          (event) => event.type === "interaction.submitted",
+        )!;
+        expect(answerEvent).toBeDefined();
+        const pending = await store.listPlayerInputs(SESSION_ID);
+        expect(pending).toHaveLength(1);
+        expect(answerEvent.payload.results).toMatchObject([
+          { submissionId: pending[0]!.id },
+        ]);
+        let recoverFromTurnId = answerEvent.turnId;
+        if (next === "retry") {
+          const duplicate = await submit({ actions: [form({ plan: "swim" })] });
+          expect(duplicate).toMatchObject([
+            {
+              type: "error.occurred",
+              payload: { code: "interaction_already_submitted" },
+            },
+          ]);
+          const retry = await submit({ recoverFromTurnId }, "retry_turn");
+          expect(completed(retry)).toMatchObject({ committed: false });
+          const retryId = retry.find(
+            (event) => event.type === "execution.started",
+          )!.turnId;
+          expect(retryId).not.toBe(recoverFromTurnId);
+          for (const id of [recoverFromTurnId, retryId]) {
+            expect(await startedPayload(id)).toMatchObject({
+              playerInput: { answerIds: [pending[0]!.id] },
+            });
+          }
+          recoverFromTurnId = retryId;
+        }
+        failure.mockRestore();
+        const { activeNode: parent } = await store.withTransaction((tx) =>
+          flushActiveNodeTailDelta(tx, SESSION_ID),
+        );
+        expect(
+          materializeBranchState(
+            await store.listTurnNodes(SESSION_ID),
+            parent!.id,
+          ).playerInputs,
+        ).toEqual([]);
+
+        const events =
+          next === "retry"
+            ? await submit({ recoverFromTurnId }, "retry_turn")
+            : await submit({
+                actions: [
+                  next === "another form"
+                    ? choice
+                    : { kind: "say", text: "I wait." },
+                ],
+              });
+        expect(completed(events)).toMatchObject({ committed: true });
+        const child = (await store.getSession(SESSION_ID))!.activeNodeId!;
+        expect(child).not.toBe(parent!.id);
+        const expectedAnswers =
+          next === "retry"
+            ? pending
+            : next === "another form"
+              ? [
+                  expect.objectContaining({
+                    formId: "path",
+                    turnId: "ask-turn",
+                  }),
+                ]
+              : [];
+        expect(await store.listPlayerInputs(SESSION_ID)).toEqual(
+          expectedAnswers,
+        );
+        await checkoutSessionBranchNode(store, SESSION_ID, parent!.id);
+        expect(await store.listPlayerInputs(SESSION_ID)).toEqual([]);
+        await checkoutSessionBranchNode(store, SESSION_ID, child);
+        expect(await store.listPlayerInputs(SESSION_ID)).toEqual(
+          expectedAnswers,
+        );
+      },
+    );
 
     it("answers a form and a choice in one submission", async () => {
       await seedInteractions();

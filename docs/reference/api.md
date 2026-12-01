@@ -865,7 +865,8 @@ curl -X DELETE http://localhost:3001/api/sessions/<sessionId>
 
 `GET /api/sessions/:id/view` 有几点要知道：
 
-- **只含最近窗口。** `messages` 和 `executionSteps` 默认是最新的 80 条消息和 600 条 trace 事件，不是全量。
+- **只含最近窗口。** `messages` 最多返回最近 80 条消息。服务端从最近 600 条 trace 事件中构建 `executionSteps`。
+- **按分支恢复。** `executionSteps` 保留当前节点及其祖先的回合，以及在当前 `branchEpoch` 启动的回合。切换分支后，旧 epoch 的失败或中断回合不会出现在 `execution` 中。
 - **故事消息带 `segments`**，形状和 [`GET /messages`](#get-apisessionsidmessages) 相同，舞台据此显示每段的说话人。
 - **玩家消息带 `actions`**：这条消息提交的解析后行动（`SnapshotMessage.actions`，和 `GET /messages` 的 `actions` 相同）。恢复后的聊天据此显示“角色名 · 类型名”署名；没有记录行动的旧消息没有这个字段。
 - **向上翻页。** 视图带一个不透明的 `messagesCursor`。前端向上滚动时，把它原样作为 `?cursor=` 传给 `GET /api/sessions/:id/messages/page`。
@@ -1276,11 +1277,11 @@ GitHub 插件安装和更新预览始终返回 `capabilities` 与 `trustedSource
 
 ### 消息历史
 
-| 方法 | 路径                              | 描述                                                      |
-| ---- | --------------------------------- | --------------------------------------------------------- |
-| GET  | `/api/sessions/:id/messages`      | 获取会话完整消息列表（`{ items }`；长会话优先用 `/page`） |
-| GET  | `/api/sessions/:id/messages/page` | keyset 游标分页消息（最新窗口 + 向上加载更旧）            |
-| POST | `/api/sessions/:id/messages/sync` | 按稳定 ID 幂等追加消息（外部客户端用）                    |
+| 方法   | 路径                                | 描述                                                      |
+| ------ | ----------------------------------- | --------------------------------------------------------- |
+| GET    | `/api/sessions/:id/messages`        | 获取会话完整消息列表（`{ items }`；长会话优先用 `/page`） |
+| GET    | `/api/sessions/:id/messages/page`   | keyset 游标分页消息（最新窗口 + 向上加载更旧）            |
+| POST   | `/api/sessions/:id/messages/sync`   | 按稳定 ID 幂等追加消息（外部客户端用）                    |
 
 ### 统一翻译层（Runtime Outputs / Interaction Records）
 
@@ -1495,9 +1496,9 @@ fork 和社区插件的授权：
 | 方法 | 路径 | 描述 |
 | --- | --- | --- |
 | GET | `/api/sessions/:id/branches` | 获取会话回合分支树拓扑摘要 |
-| POST | `/api/sessions/:id/branches/switch` | 请求切换分支；当前返回 501 |
+| POST | `/api/sessions/:id/branches/switch` | 在单事务内切换到指定分支节点并返回最新视图 |
 | PATCH | `/api/sessions/:id/branches/nodes/:nodeId` | 设置或清除非根分支节点标签 |
-| DELETE | `/api/sessions/:id/branches/nodes/:nodeId` | 在单事务内删除非活跃分支子树 |
+| DELETE | `/api/sessions/:id/branches/nodes/:nodeId` | 在单事务内删除非根分支子树（若含活跃节点则自动回退切换） |
 
 ### 角色数据
 
@@ -2976,7 +2977,8 @@ SSE。先发一个 `ready` 事件，之后每 15 秒发一行注释保持连接�
 - 重试保留冻结的原始输入和稳定设置，并刷新这些：当前会话身份、插件审批范围、locale、`runtimeModelOverrides`。
 - 重试创建一个**新的** `jobId`，状态是 `queued`；手动或事件激活的作业同时换用新的执行 `turnId`。原作业的终态不变。
 - 成功时以 `202` 直接返回新作业对象。
-- 不可重试时返回 `409`，`code: "runtime_job_not_retryable"`。
+- 持久化作业的执行载荷使用版本 2，必须包含准入时的路线版本。升级前请让未完成的作业运行完毕；旧载荷不迁移。仍需执行的旧作业，应在目标路线上重新触发原操作。
+- 作业记录的 `expectedBranchEpoch` 与当前 `branchEpoch` 不同时，返回 `409 runtime_job_branch_mismatch`。其他不可重试的终态校验失败返回 `409 runtime_job_not_retryable`。
 
 框架不会自动重跑失败类的作业，以免重复调用已经计费、但结果没有存下来的 provider。`queued` 作业在重启后会继续执行，包括正常关闭时放回队列的作业。
 
@@ -4448,6 +4450,7 @@ runtime 报告失败时，它的原始错误保留在 `result.runtimeResults` �
 
 返回本存档当前历史的版本化玩家归档。沿用消息接口的会话所有者校验，响应设为 `Cache-Control: no-store`。读取不会修改存档，也不运行插件。任何必需的读取失败时，整个请求失败，不返回部分归档。浏览器私有模式直接从 BrowserVault 生成同一格式，不调用此端点。
 
+<!-- prettier-ignore -->
 | 字段 | 第 1 版 |
 | --- | --- |
 | `format`、`schemaVersion`、`exportedAt` | `"covel-player-archive"`、`1` 和 UTC 导出时间。 |
@@ -4836,7 +4839,7 @@ agent 恢复沿用已用步数、纠正计数及其准入上限，不把答案�
 
 #### `POST /api/sessions/:id/snapshots`
 
-把会话当前的状态存成一份 `kind="manual"` 的快照。
+把会话当前的状态存成一份 `kind="manual"` 的快照。会话已有分支树时，服务端先将回合之间的修改保存到当前节点，并从该节点取 `branchNodeId` 和 `turnId`。
 
 **快照里有什么**
 
@@ -5042,6 +5045,8 @@ agent 恢复沿用已用步数、纠正计数及其准入上限，不把答案�
 
 **第 4 步：拷贝消息和摘要**
 
+快照关联的分支节点仍存在时，即使父会话已切到别的分支，服务端也会从快照所在分支读取聊天记录和模型历史。
+
 - 从 `turn_messages` 按顺序拷贝消息，直到 `payload.messagesCursor`（含这一条）。游标之后的消息不拷贝。
 - 按 `compactedMessageSummaryIds`，拷贝 `payload.sessionSummaries` 里快照时刻实际引用的压缩摘要。子会话的摘要 ID 会重建，消息上的 `compactedAtTurnId` 相应改写。所以父会话之后合并摘要、重新标记历史消息，都不会改变这份旧快照的分叉结果。
 - 这些字段是必需的。服务端不会读父会话消息当前的标签去猜历史。
@@ -5093,7 +5098,7 @@ runtime 导出的处理：
 
 ### 回合分支
 
-会话内的回合分支树（`turn_nodes`）暴露以下四个端点，使用统一的会话访问守卫；所有变更端点在结算屏障和会话锁内重新校验会话所有者、化身和删除状态。
+会话内的回合分支树（`turn_nodes`）暴露以下四个端点，使用统一的会话访问守卫；变更端点在会话锁内重新校验会话所有者、化身和删除状态。切换与删除检查待审批项和后台作业，不持锁等待它们完成。实际运行新回合前仍需等待要求结算的工作，再在会话锁内执行。
 
 #### `GET /api/sessions/:id/branches`
 
@@ -5101,7 +5106,7 @@ runtime 导出的处理：
 
 #### `POST /api/sessions/:id/branches/switch`
 
-请求体：`{ "nodeId": string, "discardUnsettled"?: boolean }`。校验请求体与目标节点归属后调用存储的事务性 checkout 能力，并返回更新后的 `SessionBranchSummary`。在底层存储尚未接入 `checkoutTurnNode` 时返回 `501 { "code": "branching_unavailable" }`。
+请求体为 `{ "nodeId": string, "discardUnsettled"?: boolean }`。成功时返回更新后的 `SessionBranchSummary` 和 `view`。切换到另一个节点时，`branchEpoch` 加一。若仍有后台作业或待审批项，返回 `409 branch_unsettled_work`。传入 `discardUnsettled: true` 会取消这些作业并清除待审批项，然后切换。
 
 #### `PATCH /api/sessions/:id/branches/nodes/:nodeId`
 
@@ -5109,11 +5114,11 @@ runtime 导出的处理：
 
 #### `DELETE /api/sessions/:id/branches/nodes/:nodeId`
 
-请求体可省略或为 `{ "discardUnsettled"?: boolean }`（非空但格式错误的 JSON 返回 `400 invalid_json_body`；`discardUnsettled` 仅为未来删除活跃分支并触发 checkout 预留，删除非活跃子树时无需且不消费该标记）。在单个事务内删除以 `nodeId` 为根的整个非活跃子树，并将父节点指向它的 `activeChildId` 切换到剩余兄弟节点中序号最小的一项（没有剩余时为 `null`），返回 `{ ok: true, deletedNodeIds, activeNodeId, branchEpoch, switched }`。
+请求体可省略，也可以传 `{ "cascade"?: boolean, "discardUnsettled"?: boolean }`。叶节点可直接删除。有后代的节点必须传 `cascade: true`，否则返回 `409 branch_has_descendants`，`details.descendantCount` 是不含目标本身的后代数；树和作业均不变。`cascade` 只确认删除范围，不替代 `discardUnsettled`。服务端在一个事务里删除子树，返回 `{ ok: true, deletedNodeIds, activeNodeId, branchEpoch, switched, nodes }`。删除非活跃子树时，如果父节点原先指向被删除的子树，会改为指向序号最小的剩余兄弟节点，若没有兄弟节点则清空该指针。
 
 - 根节点返回 `400 cannot_delete_root_node`。
 - 不存在或不属于当前会话返回 `404 not_found`。
-- 目标子树包含当前 `activeNodeId` 时，在事务性 checkout 接入前返回 `409 branch_checkout_required`，不删除任何节点。
+- 目标子树包含当前 `activeNodeId` 时，依次选择前一个兄弟节点的活跃叶节点、后一个兄弟节点的活跃叶节点或父节点。响应还包含 `view`。未结算工作的处理规则与切换分支相同。
 
 ### 角色数据
 
@@ -5360,10 +5365,11 @@ provider 运行期间，流只报告 runtime/step/tool 进度。每次执行提�
 | `sessionId` | string | 是   | 会话 ID                             |
 | `model`     | string | 否   | 这次请求的模型覆盖                  |
 | `payload`   | object | 是   | 与 `type` 对应的内容                |
+| `expectedBranchEpoch` | number | 否 | 页面显示的路线版本；必须是非负安全整数，过期请求以 `branch_changed` 拒绝 |
 
 校验规则：
 
-- 顶层只接受上面五个字段。每种动作的 `payload` 也拒绝没有声明的字段。
+- 顶层只接受上表中的字段。每种动作的 `payload` 也拒绝没有声明的字段。
 - 支持的 `type` 共五种：`submit_actions`、`start_session`、`retry_turn`、`retry_runtime`、`retry_failed_runtimes`。没列出的 `type` 一律返回 `400`，包括已经删除的 `send_message`、`execute_command` 和 `submit_interaction`。
 - 五种请求都必须带与 `type` 对应的 `payload`，即使它是空对象。
 - 请求不能带 `locale`。回合一律使用会话创建时确定的内容语言（`session.locale`），带 `locale` 的请求会被拒绝。
@@ -5372,17 +5378,19 @@ provider 运行期间，流只报告 runtime/step/tool 进度。每次执行提�
 
 各 `type` 的 `payload`：
 
-| `payload` 字段     | 适用 `type`             | 必填 | 说明                                                                                                                            |
-| ------------------ | ----------------------- | ---- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `actions`          | `submit_actions`        | 是   | 1–8 个行动，见 [`submit_actions`](#submit_actions)                                                                              |
-| `inputMessageId`   | `submit_actions`        | 否   | 浏览器先保存的玩家输入的 ID，见[协议](./protocol.md)                                                                            |
-| `branchFromNodeId` | `submit_actions`        | 否   | 目标历史分支节点 ID；在事务性分支 checkout 上线前于准入与锁准备阶段以 `branch_node_not_found` / `branch_checkout_required` 拒绝 |
-| `loreOverride`     | `start_session`         | 否   | 覆盖世界背景的文本，最多 500000 字符                                                                                            |
-| —                  | `retry_turn`            | —    | `payload` 为空对象                                                                                                              |
-| `runtimeId`        | `retry_runtime`         | 是   | 只重跑这一个 runtime                                                                                                            |
-| `retryFromTurnId`  | `retry_runtime`         | 否   | 指明要修复的是哪个回合里的失败                                                                                                  |
-| `runtimeIds`       | `retry_failed_runtimes` | 是   | 1–20 个不重复的、已启用的 runtime ID                                                                                            |
-| `retryFromTurnId`  | `retry_failed_runtimes` | 是   | 这些 runtime 失败时所在的、已提交的原回合                                                                                       |
+| `payload` 字段     | 适用 `type`             | 必填 | 说明                                                 |
+| ------------------ | ----------------------- | ---- | ---------------------------------------------------- |
+| `actions`          | `submit_actions`        | 是   | 1–8 个行动，见 [`submit_actions`](#submit_actions)   |
+| `inputMessageId`   | `submit_actions`        | 否   | 浏览器先保存的玩家输入的 ID，见[协议](./protocol.md) |
+| `branchFromNodeId` | `submit_actions`        | 否   | 从该历史节点提交新一轮行动                           |
+| `beforeNodeId` | `submit_actions` | 否 | 被改写的回合；须同时传入其直接父节点 `branchFromNodeId`，从原回合开始前的状态执行 |
+| `discardUnsettled` | `submit_actions`        | 否   | 切换到历史节点时取消后台作业并清除待审批项           |
+| `loreOverride`     | `start_session`         | 否   | 覆盖世界背景的文本，最多 500000 字符                 |
+| —                  | `retry_turn`            | —    | `payload` 为空对象                                   |
+| `runtimeId`        | `retry_runtime`         | 是   | 只重跑这一个 runtime                                 |
+| `retryFromTurnId`  | `retry_runtime`         | 否   | 指明要修复的是哪个回合里的失败                       |
+| `runtimeIds`       | `retry_failed_runtimes` | 是   | 1–20 个不重复的、已启用的 runtime ID                 |
+| `retryFromTurnId`  | `retry_failed_runtimes` | 是   | 这些 runtime 失败时所在的、已提交的原回合            |
 
 > [!NOTE]
 > 玩家输入只走 `submit_actions`：发言是 `say`，斜杠命令是 `command`，回答交互是带 `interaction` 的行动。插件里要发事件，请用内置的 `emit-event` 工具。

@@ -25,6 +25,11 @@ interface ActionRequestBase {
   readonly requestId: string;
   readonly sessionId: string;
   readonly model?: string;
+  /**
+   * Branch epoch the client expects to execute against. Rejected with
+   * `branch_changed` when the active branch switched before execution.
+   */
+  readonly expectedBranchEpoch?: number;
 }
 
 export type ActionRequest = {
@@ -41,6 +46,12 @@ export type ActionRequest = {
         readonly inputMessageId?: string;
         /** Historical node to materialize before executing this submission. */
         readonly branchFromNodeId?: string;
+        /**
+         * Existing child node being rewritten from `branchFromNodeId`. When
+         * set, materializes the parent state frozen before this child ran.
+         */
+        readonly beforeNodeId?: string;
+        readonly discardUnsettled?: boolean;
       };
     })
   | (ActionRequestBase & {

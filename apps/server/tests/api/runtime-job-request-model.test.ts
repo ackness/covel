@@ -197,8 +197,9 @@ runtime:
       maxQueueMs: 60_000,
       origin: { activation: "stage", sourceTurnId: "source-turn" },
       payload: {
-        schemaVersion: 1,
+        schemaVersion: 2,
         expectedSessionIncarnation: sessionIncarnationIdentity(session),
+        expectedBranchEpoch: 0,
         expectedApprovalScope: sessionApprovalScope(session, pluginId),
         locale: "en-US",
         descriptor: {
@@ -378,8 +379,9 @@ runtime:
       maxQueueMs: 60_000,
       origin: { activation: "stage", sourceTurnId: "source-turn" },
       payload: {
-        schemaVersion: 1,
+        schemaVersion: 2,
         expectedSessionIncarnation: sessionIncarnationIdentity(session),
+        expectedBranchEpoch: 0,
         expectedApprovalScope: sessionApprovalScope(session, pluginId),
         locale: "en-US",
         descriptor: {

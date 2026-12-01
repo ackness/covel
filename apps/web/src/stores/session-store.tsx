@@ -90,6 +90,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     dispatch,
     refs.sessionGenerationRef,
     state.sessionPlugins,
+    state.projectedBranchEpoch,
   );
   useSessionSubscription({
     storageMode: getStorageMode(),
@@ -116,4 +117,3 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     </SessionActionsContext.Provider>
   );
 }
-

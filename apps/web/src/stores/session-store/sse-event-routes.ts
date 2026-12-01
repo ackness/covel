@@ -36,6 +36,10 @@ import {
 import { retryStepMetadata } from "./execution-projection.js";
 import { buildRetryAttemptSteps } from "./execution-attempts.js";
 import { errorCodeReason } from "./error-code-reasons.js";
+import {
+  handleBranchSwitchedEvent,
+  refreshBranchesQuietly,
+} from "./branch-actions.js";
 import type {
   AssetProgressEvent,
   ExecutionStep,
@@ -59,6 +63,7 @@ export interface SseEventContext<K extends CovelEventType = CovelEventType> {
   readonly envelope: SseEnvelope;
   readonly payload: SseEnvelope["payload"];
   readonly turnId: string;
+  readonly isCurrent?: () => boolean;
 }
 
 /**
@@ -66,7 +71,7 @@ export interface SseEventContext<K extends CovelEventType = CovelEventType> {
  * stream deliberately does nothing with it.
  */
 export type SseEventRoute<K extends CovelEventType> =
-  "ignored" | ((context: SseEventContext<K>) => void);
+  "ignored" | ((context: SseEventContext<K>) => void | Promise<void>);
 
 /** Exactly one route per protocol event type. */
 export type SseEventRouteTable = {
@@ -687,6 +692,29 @@ function handleJobStatusUpdated({
   if (step) deps.dispatch({ type: "UPSERT_EXECUTION_STEP", step });
 }
 
+function handleBranchSwitched({
+  deps,
+  envelope,
+  payload,
+  isCurrent,
+}: SseEventContext<"branch.switched">): Promise<void> {
+  return handleBranchSwitchedEvent(
+    deps,
+    envelope.sessionId,
+    payload,
+    envelope.requestId,
+    isCurrent,
+  );
+}
+
+function handleBranchUpdated({
+  deps,
+  envelope,
+}: SseEventContext<"branch.updated">): void {
+  // Topology changed without moving the timeline (rename, delete, tail trim).
+  void refreshBranchesQuietly(deps, envelope.sessionId);
+}
+
 /**
  * How the action stream treats every protocol event. The type annotation
  * makes the table exhaustive over `CovelEventType`: adding a protocol event
@@ -792,6 +820,9 @@ export const SSE_EVENT_ROUTES: SseEventRouteTable = {
   "context.pruned": "ignored",
   // Story-context selection belongs to the debug trace, not the action view.
   "story-context.selected": "ignored",
+  // Branch tree events: a checkout repaints the session behind the stream.
+  "branch.switched": handleBranchSwitched,
+  "branch.updated": handleBranchUpdated,
 };
 
 /** Narrows a raw wire string to a protocol event type with a route. */
@@ -802,7 +833,7 @@ export function isRoutedEventType(type: string): type is CovelEventType {
 /** Runs the route for one event; `"ignored"` events do nothing. */
 export function routeSseEvent<K extends CovelEventType>(
   context: SseEventContext<K>,
-): void {
+): void | Promise<void> {
   const route: SseEventRoute<K> = SSE_EVENT_ROUTES[context.type];
-  if (route !== "ignored") route(context);
+  if (route !== "ignored") return route(context);
 }

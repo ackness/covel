@@ -176,6 +176,7 @@ export function createActionStream(options: ActionStreamOptions): ActionStream {
   // per-turn stream.
   let eventBusUnsubscribe: (() => void) | undefined;
   const forwardBusEvents = (): void => {
+    if (eventBusUnsubscribe) return;
     eventBusUnsubscribe = eventBus.onEmit((ev) => {
       if (ev.sessionId !== sessionId) return;
       // The trace copy already drives this POST; the public copy is for subscriptions.

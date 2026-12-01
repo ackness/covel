@@ -24,6 +24,7 @@ export function createPgDataCrud(getDb: () => PgDb): PgDataCrud {
       worldDataImportLedger: schema.worldDataImportLedger,
       lorebookEntries: schema.lorebookEntries,
       recordChanges: schema.recordChanges,
+      sessionWriteCounters: schema.sessionWriteCounters,
     },
     json: pgJsonReader,
     values: makeInsertValues(pgJsonWriter),

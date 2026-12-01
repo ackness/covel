@@ -911,6 +911,7 @@ io:
 │  ├── sessions          会话记录 (id, worldId, status, phase,    │
 │  │                                 completedPlayerTurns,        │
 │  │                                 setupRuntimes, plugins)      │
+│  ├── turn_nodes        回合分支树（base/delta 检查点与 tailDelta）│
 │  ├── turn_results      每次执行的产物（含全部 runtime 结果）     │
 │  ├── tool_calls        工具调用审计日志                          │
 │  ├── trace_events      追踪事件（调试用）                        │
@@ -943,6 +944,8 @@ checkpoint，服务端 MemoryStore 只作为单次执行的临时工作区。
 ```
 
 后端由 `STORE_BACKEND=memory|sqlite|pg` 选择，默认是 `sqlite`。三种后端的差别和浏览器存档见[存储](./storage.md)。
+
+**回合分支与切出。** `submit_actions` 用 `payload.branchFromNodeId` 指定父节点，用 `payload.beforeNodeId` 指定要改写的原回合。服务端检查目标、待审批项和后台作业；需要切换时，在事务中替换会话投影，刷新 runtime、UI slot 和向量索引。动作仍先等待需要结算的工作，再持锁执行。新玩家回合在提交事务内向 `turn_nodes` 追加子节点，回合外写入则并入当前节点的 `tailDelta`。后台作业在入队和提交时按 `expectedBranchEpoch` 隔离，切出旧分支后不再回写新路线。接口细节见[回合分支 API](../reference/api.md#回合分支)。
 
 ### 6.2 数据所有权与导入
 

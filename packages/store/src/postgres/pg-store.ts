@@ -8,6 +8,10 @@
 import postgres from "postgres";
 import { eq } from "drizzle-orm";
 import { applyPluginDataBatchCas } from "../common/plugin-data-batch-cas.js";
+import { makeInsertValues } from "../common/insert-values.js";
+import { pgJsonWriter } from "../common/json-writers.js";
+import { replaceSqlBranchState } from "../common/sql-branch-state.js";
+import { createPgSqlRunner } from "./pg-sql-runner.js";
 import { drizzle } from "drizzle-orm/postgres-js";
 
 import { SessionNotFoundError } from "../errors.js";
@@ -80,6 +84,30 @@ function buildPgData(
       return getDb().transaction(async (sp) =>
         fn(buildPgData(() => sp as unknown as PgDb, true)),
       );
+    },
+    async replaceSessionBranchState(sessionId, input) {
+      // Use a transaction on the root store and a savepoint on a transaction view.
+      return getDb().transaction(async (tx) => {
+        const [session] = await tx
+          .select({ id: schema.sessions.id })
+          .from(schema.sessions)
+          .where(eq(schema.sessions.id, sessionId))
+          .for("no key update");
+        if (!session) throw new SessionNotFoundError(sessionId);
+        const getTx = () => tx;
+        return replaceSqlBranchState(
+          createPgSqlRunner(getTx),
+          schema,
+          makeInsertValues(pgJsonWriter),
+          {
+            ...createPgSessionRecords(getTx),
+            ...createPgSessionContentRecords(getTx),
+            ...createPgDataCrud(getTx),
+          },
+          sessionId,
+          input,
+        );
+      });
     },
     async compareAndSetPluginDataBatch(sessionId, pluginId, records) {
       if (!transactionBound) {

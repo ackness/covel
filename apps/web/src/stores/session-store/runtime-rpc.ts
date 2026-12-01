@@ -18,6 +18,7 @@ import type { MutableRef, SessionActionOwner } from "./runtime-refs.js";
 import type { SseEventHandler } from "./sse-handler.js";
 import type { SessionDispatch } from "./types.js";
 import { actionsText, echoContent } from "./composer-actions.js";
+import { errorCodeReason } from "./error-code-reasons.js";
 import { toExecutionStepStatus } from "./execution-steps.js";
 import { refreshSessionResource } from "./session-resource-reads.js";
 
@@ -249,6 +250,13 @@ export function runActionStream(
     sessionIdRef?: MutableRef<string | null>;
     isCurrentAction?: () => boolean;
     canDispatch?: () => boolean;
+    /**
+     * An `error.occurred` payload the caller owns itself: the frame is
+     * neither dispatched nor echoed back into the composer. The caller sees
+     * the stream end and decides (branch unsettled-work confirmation).
+     */
+    suppressError?: (payload: { code?: unknown; details?: unknown }) => boolean;
+    ownsInputDraft?: boolean;
   },
 ): Promise<void> {
   return new Promise<void>((resolve, reject) => {
@@ -293,12 +301,22 @@ export function runActionStream(
           // Typed input only: an interaction answer has no echo to restore.
           request.type === "submit_actions" &&
           !request.payload.actions.some((action) => action.interaction);
+        const suppressedError =
+          envelope.type === "error.occurred" &&
+          !executionStarted &&
+          (opts?.suppressError?.({
+            code: envelope.payload.code,
+            details: envelope.payload.details,
+          }) ??
+            false);
         if (
-          stoppedBeforeStart ||
-          (envelope.type === "error.occurred" &&
-            !executionStarted &&
-            request.type === "submit_actions" &&
-            !request.payload.actions.some((action) => action.interaction))
+          !opts?.ownsInputDraft &&
+          !suppressedError &&
+          (stoppedBeforeStart ||
+            (envelope.type === "error.occurred" &&
+              !executionStarted &&
+              request.type === "submit_actions" &&
+              !request.payload.actions.some((action) => action.interaction)))
         ) {
           dispatch({
             type: "RESTORE_STOPPED_INPUT",
@@ -331,7 +349,7 @@ export function runActionStream(
                 (envelope.payload.committed === false && !stoppedBeforeStart)
               : executionStarted;
         }
-        handleSseEvent(envelope);
+        if (!suppressedError) handleSseEvent(envelope);
         if (recoveryRequired) observeUnfinishedAction();
       },
       (err) => {
@@ -342,16 +360,26 @@ export function runActionStream(
         const rejected =
           err instanceof ApiError && err.status >= 400 && err.status < 500;
         if (!rejected) observeUnfinishedAction();
-        if (isCurrent() && (rejected || terminalReceived)) {
-          dispatch({ type: "SET_EXECUTION_ERROR", error: err.message });
+        const reason =
+          err instanceof ApiError ? errorCodeReason(err.code) : undefined;
+        const suppressed =
+          rejected &&
+          !executionStarted &&
+          err.response &&
+          opts?.suppressError?.(err.response);
+        if (isCurrent() && !suppressed && (rejected || terminalReceived)) {
+          dispatch({
+            type: "SET_EXECUTION_ERROR",
+            error: reason ? `__i18n:${reason}__` : err.message,
+          });
         }
-        if (isCurrent() && opts?.toastOnError && rejected) {
+        if (isCurrent() && !suppressed && opts?.toastOnError && rejected) {
           emitToast(
             "error",
             i18n.t("toast.sendMessageFailed", {
               defaultValue: "Failed to send message",
             }) as string,
-            err.message,
+            reason ? i18n.t(reason) : err.message,
           );
         }
         reject(err);
@@ -395,6 +423,7 @@ export async function runSingleSessionAction({
   echoActions,
   echoUserMessage,
   owner,
+  expectedBranchEpoch,
   session,
   workspace,
   dispatch,
@@ -407,6 +436,7 @@ export async function runSingleSessionAction({
   echoActions?: readonly TurnAction[];
   echoUserMessage: boolean;
   owner: SessionActionOwner;
+  expectedBranchEpoch?: number;
   canDispatch?: () => boolean;
   session: api.SessionRecord;
   workspace: SessionWorkspace;
@@ -470,6 +500,7 @@ export async function runSingleSessionAction({
         const action: api.ActionRequest = {
           ...base,
           type: "submit_actions",
+          expectedBranchEpoch,
           payload: {
             actions: [...actions],
             ...(inputMessageId ? { inputMessageId } : {}),

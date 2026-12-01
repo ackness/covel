@@ -10,7 +10,7 @@
  * runtime-records surface.
  */
 
-import { writeOrderAsc, writeOrderPageOrder } from "./cursor.js";
+import { listAfterWriteSeq, writeOrderAsc, writeOrderPageOrder } from "./cursor.js";
 import { and, asc, desc, eq, gte, inArray, isNull, ne } from "drizzle-orm";
 import type { Column, SQL, Table } from "drizzle-orm";
 
@@ -43,6 +43,7 @@ import type {
   RuntimeOutputRecord,
   ToolCallRecordRow,
   TurnResultRecord,
+  WriteOrderedInteractionRecord,
 } from "../types.js";
 
 type TurnResultsTable = Table & {
@@ -75,6 +76,7 @@ type InteractionRecordsTable = Table & {
   source: Column;
   targetPluginId: Column;
   timestamp: Column;
+  writeSeq: Column;
 };
 
 export interface SqlRuntimeTables {
@@ -111,6 +113,7 @@ export type SqlRuntimeRecords = Pick<
   | "listRuntimeOutputs"
   | "saveInteractionRecord"
   | "listInteractionRecords"
+  | "listInteractionRecordsAfter"
 >;
 
 export function createSqlRuntimeRecords(
@@ -308,6 +311,14 @@ export function createSqlRuntimeRecords(
         limit: filters?.limit,
       });
       return rows.map((row) => toInteractionRecordRow(row, json));
+    },
+
+    async listInteractionRecordsAfter(
+      sessionId: string,
+      after: number | null,
+      limit: number,
+    ): Promise<WriteOrderedInteractionRecord[]> {
+      return listAfterWriteSeq(runner, interactionRecords, sessionId, after, limit, toInteractionRecordRow, json);
     },
   };
 }

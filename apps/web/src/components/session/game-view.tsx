@@ -1,3 +1,6 @@
+import { deriveSessionRouteIndicator } from "@/lib/branch-tree.js";
+import { branchingSupported } from "@/stores/session-store/branch-actions.js";
+import { SessionBranchesDrawer } from "./session-branches-drawer.js";
 import { StoryRevealProvider } from "@/lib/reveal/story-reveal-context.js";
 import { usePluginThemes } from "./game-view/use-plugin-themes.js";
 import { SessionThemeSettings } from "./session-theme-settings.js";
@@ -141,6 +144,7 @@ export function GameView({
     renameCurrentSave,
     loadSessionPlugins: onLoadSessionPlugins,
     toggleSessionPlugin: onTogglePlugin,
+    refreshBranches,
   } = useSession();
   const {
     world,
@@ -362,6 +366,36 @@ export function GameView({
   });
   const [suspensionsOpen, setSuspensionsOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [branchesSessionId, setBranchesSessionId] = useState<string>();
+  const branchesTrigger = useRef<HTMLElement | null>(null);
+  const branchesEnabled = branchingSupported();
+  const openBranches = () => {
+    branchesTrigger.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    setBranchesSessionId(session.id);
+    void refreshBranches();
+  };
+  const indicator = useMemo(
+    () => deriveSessionRouteIndicator(state.branchTree),
+    [state.branchTree],
+  );
+  const routePill =
+    branchesEnabled && indicator.showHeaderPill
+      ? {
+          label: indicator.isAtHistoricalNode
+            ? t("session.branches.historicalPill", {
+                turn: indicator.activeLogicalTurn ?? 0,
+              })
+            : indicator.activeLabel ||
+              t("session.branches.routePill", {
+                current: indicator.currentRouteIndex,
+                total: indicator.totalRoutes,
+              }),
+          onOpenRoutes: openBranches,
+        }
+      : undefined;
   const [snapshotSessionId, setSnapshotSessionId] = useState<string>();
   const openSnapshots = () => {
     void onLoadWorldSessions();
@@ -371,6 +405,7 @@ export function GameView({
   const sessionPlatformSpecs = useSessionPlatformSpecs(
     session.id,
     sessionPlugins,
+    state.projectedBranchEpoch,
   );
   useEffect(() => {
     setActiveSessionPaletteCommands(session.id, sessionCommands);
@@ -462,7 +497,11 @@ export function GameView({
     requestedPanel,
     onPanelHandled,
   });
-  const rightPanelState = useRightPanelState(session.id, panelRequest);
+  const rightPanelState = useRightPanelState(
+    session.id,
+    panelRequest,
+    state.projectedBranchEpoch,
+  );
 
   const direction = "horizontal";
   const visual = worldVisual(world);
@@ -680,6 +719,26 @@ export function GameView({
         }}
       />
 
+      {branchesEnabled && (
+        <SessionBranchesDrawer
+          key={session.id}
+          open={branchesSessionId === session.id}
+          onOpenChange={(open) =>
+            setBranchesSessionId(open ? session.id : undefined)
+          }
+          onCloseAutoFocus={(event) => {
+            if (branchesTrigger.current?.isConnected) {
+              event.preventDefault();
+              branchesTrigger.current.focus();
+            }
+          }}
+          onOpenSnapshots={openSnapshots}
+        />
+      )}
+      <div className="sr-only" aria-live="polite" aria-atomic="true">
+        {state.branchAnnouncement}
+      </div>
+
       {snapshotSessionId === session.id && (
         <SessionSnapshotsDialog
           key={session.id}
@@ -787,6 +846,7 @@ export function GameView({
                     }
                     onOpenGameSettings={() => setDrawerOpen(true)}
                     onOpenSnapshots={openSnapshots}
+                    onOpenBranches={branchesEnabled ? openBranches : undefined}
                     onOpenSettings={() => settings.setOpen(true)}
                     onRestart={() => void handleRestart()}
                     onExport={() => void exportPlayerArchive(t, session.id)}
@@ -800,6 +860,7 @@ export function GameView({
                 sessionPhase={session.phase}
                 locale={session.locale}
                 turnCount={session.completedPlayerTurns}
+                routePill={routePill}
                 world={world}
                 executing={executing}
                 composerHidden={
@@ -1000,6 +1061,7 @@ export function GameView({
             </>
           ) : stageActive ? (
             <StageView
+              routePill={routePill}
               advancing={!!state.advance && state.advance.phase !== "stopped"}
               recoveryTurnId={recoveryTurnId}
               composerDraft={{ value: inputValue, onChange: setInputValue }}

@@ -1,3 +1,7 @@
+import {
+  PlayerTurnBranchControls,
+  type PlayerTurnBranchControlsProps,
+} from "./player-turn-branch-controls.js";
 import { projectStoryOperationFailures } from "@covel/shared";
 import { StoryOperationFailureNotice } from "./story-operation-failure-notice.js";
 import { memo } from "react";
@@ -29,6 +33,7 @@ export interface ChatMessageRendererProps {
   readonly t: TFunction;
   readonly messageActions?: readonly UISlotEntry[];
   readonly messageBelow?: readonly UISlotEntry[];
+  readonly branchControls?: Omit<PlayerTurnBranchControlsProps, "message">;
 }
 
 /**
@@ -51,6 +56,7 @@ export const ChatMessageRenderer = memo(function ChatMessageRenderer({
   t,
   messageActions,
   messageBelow,
+  branchControls,
 }: ChatMessageRendererProps) {
   const { i18n } = useTranslation();
   const locale = i18n.resolvedLanguage ?? i18n.language;
@@ -126,7 +132,7 @@ export const ChatMessageRenderer = memo(function ChatMessageRenderer({
   return (
     <div
       data-role={isUser ? "user" : "assistant"}
-      className={`ui-message-row flex flex-col gap-1.5 w-full ${isUser ? "items-end" : "items-start"}`}
+      className={`ui-message-row flex flex-col gap-1.5 w-full ${isUser ? "group/player items-end" : "items-start"}`}
     >
       {showSourceBadge && (
         <span className="text-[10px] font-mono text-muted-foreground/70 uppercase tracking-wider">
@@ -169,6 +175,13 @@ export const ChatMessageRenderer = memo(function ChatMessageRenderer({
       )}
 
       <StoryOperationFailureNotice message={msg} />
+      {isUser && branchControls && (
+        <PlayerTurnBranchControls
+          key={branchControls.info.node.id}
+          {...branchControls}
+          message={msg}
+        />
+      )}
 
       {(showImageButton || (messageActions && messageActions.length > 0)) && (
         <div className="flex flex-wrap items-center gap-1.5">

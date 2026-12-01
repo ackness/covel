@@ -64,21 +64,13 @@ function resolveIntervalTurns(intervalTurns?: number): number {
 export async function saveAutoSnapshot(
   options: SaveAutoSnapshotOptions,
 ): Promise<SnapshotRecord | null> {
-  if (!options.force) {
-    const interval = resolveIntervalTurns(options.intervalTurns);
-    if (interval > 1) {
-      const session = await options.store.getSession(options.sessionId);
-      if (!session) {
-        throw new Error(
-          `Session not found while saving snapshot: ${options.sessionId}`,
-        );
-      }
-      const completedPlayerTurns = session.completedPlayerTurns;
-      if (completedPlayerTurns > 1 && completedPlayerTurns % interval !== 0) {
-        return null;
-      }
-    }
+  const session = await options.store.getSession(options.sessionId);
+  if (!session) {
+    throw new Error(`Session not found while saving snapshot: ${options.sessionId}`);
   }
+  const interval = resolveIntervalTurns(options.intervalTurns);
+  const completed = session.completedPlayerTurns;
+  if (!options.force && completed > 1 && completed % interval !== 0) return null;
 
   const payload = await buildSnapshotPayload(
     options.store,
@@ -86,10 +78,9 @@ export async function saveAutoSnapshot(
     options.turnId,
   );
   const snapshot: SnapshotRecord = {
-    // One auto checkpoint per completed-turn count: later commits at the same
-    // count (detached work, followers, resumes) refresh it in place instead
-    // of writing another full copy of the session.
-    id: `auto-${payload.session.completedPlayerTurns}-${options.sessionId}`,
+    // Refresh the active checkpoint for later work on the same node.
+    id: `auto-${session.activeNodeId ?? completed}-${options.sessionId}`,
+    ...(session.activeNodeId ? { branchNodeId: session.activeNodeId } : {}),
     sessionId: options.sessionId,
     turnId: options.turnId,
     kind: "auto",

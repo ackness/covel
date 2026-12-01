@@ -13,10 +13,12 @@ async function readForkDisplayMessages(
   store: Pick<DataStore, "listMessages">,
   parentSessionId: string,
   snapshot: SnapshotRecord,
+  sourceMessages?: readonly MessageRecord[],
 ): Promise<MessageRecord[]> {
   const boundary = snapshot.payload.displayMessagesBoundary;
   if (boundary === null) return [];
-  const messages = await store.listMessages(parentSessionId);
+  const messages =
+    sourceMessages ?? (await store.listMessages(parentSessionId));
   const ids = new Set(boundary.ids);
   const present = new Set(
     messages
@@ -37,6 +39,7 @@ export async function copyForkDisplayMessages(
   parentSessionId: string,
   childSessionId: string,
   snapshot: SnapshotRecord,
+  sourceMessages?: readonly MessageRecord[],
 ): Promise<{
   messages: MessageRecord[];
   boundary: SnapshotPayload["displayMessagesBoundary"];
@@ -45,6 +48,7 @@ export async function copyForkDisplayMessages(
     store,
     parentSessionId,
     snapshot,
+    sourceMessages,
   );
   // Keep IDs distinct from both parent and siblings. The insertion sequence
   // below, rather than the IDs themselves, preserves same-time display order.

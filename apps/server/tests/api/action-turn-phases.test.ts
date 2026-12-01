@@ -63,6 +63,7 @@ function fakeHost(overrides: Partial<TurnHost> = {}): TurnHost {
     announceDeferredJobs: async () => {},
     announceQueuedJobs: () => {},
     withSettledLock: (run) => run(),
+    withBranchTurn: (run) => run(),
     withSessionLock: (run) => run(),
     retryPendingDimensionSettlements: async () => {},
     logRequestError: () => {},
@@ -135,6 +136,7 @@ async function turnContext(
     control,
     eventBus,
     request: body,
+    branchEpoch: session.branchEpoch ?? 0,
   });
   const request: ActionTurnRequest = {
     store,

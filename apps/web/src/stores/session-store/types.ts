@@ -9,6 +9,7 @@ import type {
   StoryMessageSegment,
   TurnAction,
 } from "@covel/shared";
+import type { SessionBranchSummary } from "@covel/shared/branch";
 import type * as api from "@/services/api";
 import type { OutputDraft, OutputDraftAction } from "./output-drafts.js";
 
@@ -311,6 +312,26 @@ export interface SessionState {
    * forms so the player can still see what they originally entered.
    */
   submittedBlockValues: Readonly<Record<string, Record<string, unknown>>>;
+
+  /**
+   * In-session turn-tree topology from `GET /api/sessions/:id/branches`.
+   * `null` until the first read (or forever in browser-local mode, where
+   * branching is not offered). Cleared on session swap and reset.
+   */
+  branchTree: SessionBranchSummary | null;
+
+  /** Checkout revision currently represented by the message and state projection. */
+  projectedBranchEpoch: number | null;
+
+  /** A branch checkout is in flight; route controls stay disabled meanwhile. */
+  branchSwitching: boolean;
+
+  /**
+   * Human-readable completion of the last branch operation, rendered inside
+   * a polite live region so screen readers hear route switches that repaint
+   * the whole timeline.
+   */
+  branchAnnouncement: string | null;
 }
 
 export interface ExecutionRecovery {
@@ -479,6 +500,48 @@ export type SessionAction =
   | { type: "SET_SUSPENSIONS"; suspensions: SuspensionSummary[] }
   | { type: "ADD_SUSPENSION"; suspension: SuspensionSummary }
   | { type: "REMOVE_SUSPENSION"; suspensionId: string }
+  | {
+      type: "SET_BRANCH_TREE";
+      sessionId: string;
+      summary: SessionBranchSummary;
+    }
+  | {
+      type: "SET_BRANCH_SESSION_RECORD";
+      session: api.SessionRecord;
+      branchEpoch: number;
+    }
+  | { type: "SET_BRANCH_SWITCHING"; value: boolean }
+  | {
+      /**
+       * Atomic projection swap for a branch checkout: the messages, cursors,
+       * interaction answers, drafts and execution rows of the previous route
+       * are replaced wholesale with the hydrated view of the target position,
+       * never merged — merging would resurrect messages that only exist on
+       * the abandoned route.
+       *
+       * `preserveRequestId` keeps the in-flight messages and execution rows of
+       * one turn: a `branch.switched` frame ahead of its own execution must
+       * not wipe the stream it precedes. Plain checkouts pass nothing.
+       */
+      type: "REPLACE_SESSION_FOR_BRANCH";
+      sessionId: string;
+      snapshot: import("@covel/shared").SessionSnapshot;
+      summary: SessionBranchSummary;
+      preserveRequestId?: string;
+    }
+  | {
+      /**
+       * Immediate trim of messages that belong to turns left behind by a
+       * checkout, ahead of the authoritative view resync. Unknown turnIds
+       * (pre-turn openings) and the admitted request are kept; the resync
+       * settles them exactly.
+       */
+      type: "TRIM_BRANCH_DIVERGED";
+      sessionId: string;
+      dropTurnIds: ReadonlySet<string>;
+      preserveRequestId?: string;
+    }
+  | { type: "SET_BRANCH_ANNOUNCEMENT"; announcement: string | null }
   | { type: "ASSET_GENERATED"; turnId: string; asset: AssetGenerateView }
   | { type: "ASSET_PROGRESS"; turnId: string; progress: AssetProgressEvent };
 

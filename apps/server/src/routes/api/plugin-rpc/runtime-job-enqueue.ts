@@ -18,6 +18,7 @@ import {
 } from "./jobs.js";
 import {
   makeRuntimeJobStatusRecord,
+  RUNTIME_JOB_PAYLOAD_VERSION,
   type ActivatedRuntimeJobPayload,
   type RuntimeJobTriggerEvent,
   type StagedRuntimeJobPayload,
@@ -115,9 +116,10 @@ export async function enqueueDeferredRuntimeJobs(
     if (target.presentation && !descriptor.presentation?.committed) continue;
     const policy = getRuntimeSpec(target).turnCompletionPolicy;
     const jobPayload: StagedRuntimeJobPayload = {
-      schemaVersion: 1,
+      schemaVersion: RUNTIME_JOB_PAYLOAD_VERSION,
       descriptor,
       expectedSessionIncarnation: sessionIncarnationIdentity(args.session),
+      expectedBranchEpoch: args.session.branchEpoch ?? 0,
       expectedApprovalScope: sessionApprovalScope(
         args.session,
         descriptor.pluginId,
@@ -204,10 +206,11 @@ export async function enqueueActivatedRuntimeJob(
 ): Promise<QueuedRuntimeJob> {
   const jobId = args.jobId ?? crypto.randomUUID();
   const jobPayload: ActivatedRuntimeJobPayload = {
-    schemaVersion: 1,
+    schemaVersion: RUNTIME_JOB_PAYLOAD_VERSION,
     activation: args.activation,
     turnId: args.turnId ?? crypto.randomUUID(),
     expectedSessionIncarnation: sessionIncarnationIdentity(args.session),
+      expectedBranchEpoch: args.session.branchEpoch ?? 0,
     expectedApprovalScope: sessionApprovalScope(args.session, args.pluginId),
     locale: args.locale ?? DEFAULT_LOCALE,
     ...(args.session.runtimeModelOverrides

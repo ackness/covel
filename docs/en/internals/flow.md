@@ -912,6 +912,7 @@ All server reads and writes go through the `DataStore` interface. The tables it 
 │  ├── sessions          Session record (id, worldId, status, phase,                         │
 │  │                                     completedPlayerTurns,                               │
 │  │                                     setupRuntimes, plugins)                             │
+│  ├── turn_nodes        Turn branch tree (base/delta checkpoints and tailDelta)             │
 │  ├── turn_results      Output of each execution (including all runtime results)            │
 │  ├── tool_calls        Tool call audit log                                                 │
 │  ├── trace_events      Trace events (for debugging)                                        │
@@ -944,6 +945,8 @@ checkpoints. The server MemoryStore is used only as a temporary workspace for a 
 ```
 
 The backend is chosen with `STORE_BACKEND=memory|sqlite|pg`. The default is `sqlite`. For the differences between the three backends and browser saves, see [Storage](./storage.md).
+
+**Turn branching and checkout.** `submit_actions` names the parent in `payload.branchFromNodeId` and the turn to rewrite in `payload.beforeNodeId`. The server validates the target and checks for pending approvals and active jobs. When checkout is needed, it swaps the session projection in one transaction and syncs runtimes, UI slots, and the vector index. The action still waits for work that requires settlement before it executes under the session lock. Committed player turns append a child row to `turn_nodes` in the same commit transaction, while out-of-turn writes fold into the active node's `tailDelta`. Background jobs fence on `expectedBranchEpoch` at enqueue and commit time so stale jobs never write back onto a switched route. See [Turn Branches](../reference/api.md#turn-branches).
 
 ### 6.2 Data ownership and import
 

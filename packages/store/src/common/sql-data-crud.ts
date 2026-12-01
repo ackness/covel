@@ -79,6 +79,11 @@ type RecordChangesTable = Table & {
   seq: Column;
 };
 
+type SessionWriteCountersTable = Table & {
+  sessionId: Column;
+  value: Column;
+};
+
 interface RecordChangeRow {
   kind: string;
   pluginId: string;
@@ -142,6 +147,7 @@ export interface SqlDataCrudTables {
   readonly worldDataImportLedger: WorldDataLedgerTable;
   readonly lorebookEntries: LorebookEntriesTable;
   readonly recordChanges: RecordChangesTable;
+  readonly sessionWriteCounters: SessionWriteCountersTable;
 }
 
 export interface SqlDataCrudDeps {
@@ -178,13 +184,19 @@ export type SqlDataCrud = Pick<
   | "listSessionLorebookEntries"
   | "getLorebookEntry"
   | "deleteLorebookEntry"
+  | "getSessionWriteSeq"
   | "listRecordChanges"
 >;
 
 export function createSqlDataCrud(deps: SqlDataCrudDeps): SqlDataCrud {
   const { runner, tables, json, values } = deps;
-  const { pluginData, worldDataImportLedger, lorebookEntries, recordChanges } =
-    tables;
+  const {
+    pluginData,
+    worldDataImportLedger,
+    lorebookEntries,
+    recordChanges,
+    sessionWriteCounters,
+  } = tables;
   const { byteOrder } = runner;
   // One order for every plugin-data list. The key breaks a tie between rows
   // written in the same millisecond: it is unique within a session, and it is
@@ -197,6 +209,17 @@ export function createSqlDataCrud(deps: SqlDataCrudDeps): SqlDataCrud {
   ];
 
   return {
+    async getSessionWriteSeq(sessionId) {
+      const row = await runner.selectFirst<{ value: number | string }>(
+        sessionWriteCounters,
+        {
+          columns: { value: sessionWriteCounters.value },
+          where: eq(sessionWriteCounters.sessionId, sessionId),
+        },
+      );
+      return Number(row?.value ?? 0);
+    },
+
     async listRecordChanges(sessionId, query) {
       if (query.limit <= 0) return [];
       // The rows are written by triggers (`common/write-order-ddl.ts`).

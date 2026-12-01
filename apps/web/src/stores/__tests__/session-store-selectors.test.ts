@@ -59,6 +59,10 @@ function stateFor(
     assetProgressByTurn: new Map(),
     submittedBlockIds: new Set(),
     submittedBlockValues: {},
+    branchTree: null,
+    projectedBranchEpoch: null,
+    branchSwitching: false,
+    branchAnnouncement: null,
     ...overrides,
   };
 }

@@ -15,7 +15,8 @@ import {
   type TurnControl,
 } from "@covel/runtime";
 import type { RuntimeManifest, TurnAction } from "@covel/shared";
-import type { DataStore, SessionRecord } from "@covel/store";
+import { flushActiveNodeTailDelta } from "@covel/runtime";
+import type { SessionRecord } from "@covel/store";
 import { syncSessionRuntimes } from "../execution-context.js";
 import { ActionRejectedError, entryRejection } from "./action-rejection.js";
 import {
@@ -36,29 +37,10 @@ import { prepareRuntimeRetry, type RuntimeRetryPlan } from "./runtime-retry.js";
 import { ActionValidationError } from "./submit-actions.js";
 import type { TurnPhase, TurnStopped } from "./turn-request.js";
 
-/** Reject `submit_actions.payload.branchFromNodeId` until branch checkout exists. */
-export async function assertBranchFromNodeSupported(
-  store: DataStore,
-  sessionId: string,
-  branchFromNodeId: string | undefined,
-): Promise<void> {
-  if (branchFromNodeId === undefined) return;
-  const node = await store.getTurnNode(branchFromNodeId);
-  if (!node || node.sessionId !== sessionId) {
-    throw new ActionRejectedError(
-      "The requested branch node was not found",
-      "branch_node_not_found",
-    );
-  }
-  throw new ActionRejectedError(
-    "Historical branch execution is not available yet",
-    "branch_checkout_required",
-  );
-}
-
 /** A turn admitted under the lock, not yet started. */
 export interface PreparedTurn {
   readonly stopped: false;
+  readonly preTurnWatermark: number;
   /** The session read under the lock. */
   readonly liveSession: SessionRecord;
   /** The flow `turn.started` records: a player turn or the opening. */
@@ -93,14 +75,7 @@ export async function prepareLockedTurn(
   // check must not get player messages, interaction records, or
   // compaction appended to a non-active session. The throw surfaces
   // as an `error.occurred` SSE event via the request's failure path.
-  const liveSession = await host.readLiveSession();
-  if (!turnArgs.generated && type === "submit_actions") {
-    await assertBranchFromNodeSupported(
-      store,
-      sessionId,
-      payload.branchFromNodeId,
-    );
-  }
+  const liveSession = await host.readLiveSession(ledger.branchEpoch);
   if (turnArgs.generated) {
     if (!control.canAdvance) return { stopped: true as const };
     if (liveSession.phase !== "playing") {
@@ -161,6 +136,7 @@ export async function prepareLockedTurn(
     resolvedActions = recovered.actions;
   }
   let inputMessageId: string | undefined;
+  let retryAnswerIds: readonly string[] | undefined;
   const liveActionContext =
     turnOrigin === "player" &&
     (type === "submit_actions" || type === "retry_turn")
@@ -196,6 +172,7 @@ export async function prepareLockedTurn(
     );
     resolvedActions = recorded?.actions;
     inputMessageId = recorded?.messageId;
+    retryAnswerIds = recorded?.answerIds;
   }
   // A resent input whose turn is already saved would run the whole
   // turn only for the commit to refuse it: refuse it before it runs.
@@ -215,7 +192,9 @@ export async function prepareLockedTurn(
   // The answer is checked here, under the lock, and stored by the start
   // phase with the `turn.started` marker: one decision answers the
   // interaction and starts its turn, so a second submit finds both or
-  // neither.
+  // neither. A plain submission that starts abandons a failed turn's
+  // unsettled answers — the start phase deletes them in the same
+  // transaction, so an input refused before that point keeps them retryable.
   let submission: PreparedInteractionSubmission | undefined;
   const answers =
     type === "submit_actions" && resolvedActions
@@ -238,6 +217,7 @@ export async function prepareLockedTurn(
         resolvedActions,
         inputMessageId ?? crypto.randomUUID(),
         submission,
+        retryAnswerIds,
       );
     } catch (error) {
       if (error instanceof ActionValidationError)
@@ -264,6 +244,20 @@ export async function prepareLockedTurn(
     ? AbortSignal.any([control.signal, executionSignal])
     : control.signal;
   commitSignal.throwIfAborted();
+  const initializeRoot =
+    turnOrigin === "player" &&
+    liveSession.phase === "playing" &&
+    !request.isRuntimeRetry;
+  // 冻结起点不是父节点的当前历史，不能将它 flush 到父节点的 tail。
+  const preTurnWatermark =
+    phase.frozenBranch?.writeSeq ??
+    (liveSession.activeNodeId || initializeRoot
+      ? (
+          await store.withTransaction((tx) =>
+            flushActiveNodeTailDelta(tx, sessionId, { initializeRoot }),
+          )
+        ).writeSeq
+      : await store.getSessionWriteSeq(sessionId));
   // Progress display metadata follows the live manifests for this run.
   const outputKindByRuntime = new Map(
     activeRuntimes.map((runtime) => [
@@ -273,6 +267,7 @@ export async function prepareLockedTurn(
   );
   return {
     stopped: false,
+    preTurnWatermark,
     liveSession,
     origin: turnOrigin,
     recovered,

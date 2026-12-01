@@ -2,6 +2,12 @@
 
 This page explains where the desktop app keeps its data, how to back it up, and what to check before an upgrade.
 
+## Story Routes
+
+In a server-saved game, open **Menu → Story Routes** to revisit the opening or any recorded turn. Hover over a player message or use the keyboard to focus **Edit & branch** below it. Change the action to start a new route. The original route stays saved. Use the arrows beneath a turn to switch between its alternatives, or open Story Routes to name a turn or delete it and its continuations.
+
+Story routes share a save. Use snapshots to start a separate save. If you store games in the browser, you can fork them from snapshots.
+
 ## Snapshots and forks
 
 In a game, open **Menu → Snapshots and forks…**. Each snapshot shows the turn reached when it was taken, its type, and its time. Select **Save snapshot** to capture your current progress manually.

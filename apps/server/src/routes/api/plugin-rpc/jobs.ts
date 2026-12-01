@@ -162,6 +162,7 @@ const LEGAL_RUNTIME_JOB_TRANSITIONS: Readonly<
     "orphaned",
   ]),
   committing: new Set([
+    "cancelled",
     "queued",
     "succeeded",
     "failed",

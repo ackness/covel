@@ -54,6 +54,7 @@ import {
   type CommitFollowUpQueue,
   type QueuedCommitFollowUps,
 } from "../commit-envelope.js";
+import { RuntimeJobNoLongerCurrentError } from "./runtime-job-worker.js";
 import type { SettleWaitBudget } from "./settled-session-lock.js";
 
 export class SessionApprovalScopeChangedError extends Error {
@@ -157,6 +158,7 @@ export interface RunCommitOutcome extends TurnCommitOutcome {
 
 export interface QueuedRunControl {
   readonly expectedSessionIncarnation?: string;
+  readonly expectedBranchEpoch?: number;
   /** The plugin version the job was admitted under; checked again at commit. */
   readonly expectedPluginVersion?: string;
   readonly beforeExecute?: () => Promise<void>;
@@ -214,6 +216,7 @@ export interface RunDetachedStageArgs extends RunCommitSteps {
   readonly descriptor: DeferredRuntimeJob;
   readonly backgroundTurnId: string;
   readonly expectedSessionIncarnation: string;
+  readonly expectedBranchEpoch?: number;
   readonly userSettings?: Readonly<
     Record<string, Readonly<Record<string, unknown>>>
   >;
@@ -258,6 +261,7 @@ function queuedRunOptions(control: QueuedRunControl): QueuedRunControl {
     ...(control.expectedSessionIncarnation
       ? { expectedSessionIncarnation: control.expectedSessionIncarnation }
       : {}),
+    expectedBranchEpoch: control.expectedBranchEpoch,
     ...(control.expectedPluginVersion !== undefined
       ? { expectedPluginVersion: control.expectedPluginVersion }
       : {}),
@@ -499,6 +503,7 @@ export function createPluginRpcRuntimeTurnRunner(
     emitter: ReturnType<typeof createTurnEmitter>,
     opts: {
       readonly expectedSessionIncarnation?: string;
+  readonly expectedBranchEpoch?: number;
       readonly expectedPluginVersion?: string;
       readonly expectedPluginId?: string;
       readonly beforeCommit?: (args: {
@@ -532,6 +537,11 @@ export function createPluginRpcRuntimeTurnRunner(
     const needsSettle = !opts.expectedSessionIncarnation && ctx.withSettledLock;
     let settleTimedOut = false;
     const jobLockId = backgroundRuntimeLockId(ctx.sessionId, runtimeId);
+    const assertCurrentBranch = (session: SessionRecord): void => {
+      if (opts.expectedBranchEpoch !== undefined && (session.branchEpoch ?? 0) !== opts.expectedBranchEpoch) {
+        throw new RuntimeJobNoLongerCurrentError();
+      }
+    };
     const assertPluginVersion = (): void => {
       if (opts.expectedPluginVersion === undefined) return;
       const target = activeRuntimes().find(
@@ -578,6 +588,7 @@ export function createPluginRpcRuntimeTurnRunner(
                 ctx.sessionId,
                 async () => {
                   const live = await requireLiveApprovedSession(runtimeId);
+                  assertCurrentBranch(live);
                   if (
                     opts.expectedSessionIncarnation &&
                     sessionIncarnationIdentity(live) !==
@@ -630,6 +641,7 @@ export function createPluginRpcRuntimeTurnRunner(
                     // ended — the runtime job worker settles the throw as a
                     // stale job, and `abandonOnThrow` its record.
                     const live = await requireLiveApprovedSession(runtimeId);
+                  assertCurrentBranch(live);
                     // A development reload can replace the plugin while the
                     // generation runs; its results belong to the old version.
                     assertPluginVersion();
@@ -870,6 +882,7 @@ export function createPluginRpcRuntimeTurnRunner(
     };
     return runDetached(args.descriptor.runtimeId, turnInput, emitter, {
       expectedSessionIncarnation: args.expectedSessionIncarnation,
+      expectedBranchEpoch: args.expectedBranchEpoch,
       ...(args.descriptor.pluginVersion
         ? { expectedPluginVersion: args.descriptor.pluginVersion }
         : {}),

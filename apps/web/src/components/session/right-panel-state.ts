@@ -56,6 +56,7 @@ export interface RightPanelState {
 export function useRightPanelState(
   sessionId: string,
   panelRequest?: RightPanelRequest | null,
+  branchEpoch?: number | null,
 ): RightPanelState {
   const { i18n, t } = useTranslation();
   const sessionState = useSessionStructure();
@@ -92,6 +93,7 @@ export function useRightPanelState(
     activePluginKey,
     i18n.language,
     specsAttempt,
+    branchEpoch,
   ]);
 
   useEffect(() => {

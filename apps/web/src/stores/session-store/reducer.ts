@@ -10,6 +10,7 @@ import {
   summarizeWorld,
 } from "@covel/shared";
 import {
+  enrichGameStateFromSnapshot,
   mergeGameStateForReplacement,
   upsertGameStateCharacter,
   mergeCommittedDimensions,
@@ -31,6 +32,9 @@ import {
 import { mergeRecoveredMessages } from "./recovered-messages.js";
 import { settleExecutionAttempt } from "./execution-attempts.js";
 import { orderStoryBeforePluginMessages } from "./message-order.js";
+import { reconcileExecutionSteps } from "./snapshot-execution-steps.js";
+import { submittedBlocksFromServer } from "./submitted-interactions.js";
+import { toStreamMessages } from "./restore-session.js";
 import type {
   AssetProgressEvent,
   SessionAction,
@@ -230,6 +234,10 @@ export const initialState: SessionState = {
   suspensions: [],
   assetsByTurn: new Map<string, readonly AssetGenerateView[]>(),
   assetProgressByTurn: new Map<string, readonly AssetProgressEvent[]>(),
+  branchTree: null,
+  projectedBranchEpoch: null,
+  branchSwitching: false,
+  branchAnnouncement: null,
 };
 
 /**
@@ -266,6 +274,10 @@ const SESSION_RESET: Partial<SessionState> = {
   suspensions: [],
   assetsByTurn: new Map<string, readonly AssetGenerateView[]>(),
   assetProgressByTurn: new Map<string, readonly AssetProgressEvent[]>(),
+  branchTree: null,
+  projectedBranchEpoch: null,
+  branchSwitching: false,
+  branchAnnouncement: null,
 };
 
 // A session restored before the world catalog has loaded finds no world in
@@ -433,6 +445,16 @@ export function reducer(
       return {
         ...state,
         session: action.session,
+        ...(!sameSession
+          ? {
+              branchTree: null,
+              // Pin the first published session. A later record refresh isn't
+              // proof that the history displayed by this page has changed.
+              projectedBranchEpoch: action.session.branchEpoch ?? null,
+              branchSwitching: false,
+              branchAnnouncement: null,
+            }
+          : {}),
         world: sessionWorld(state.world, action.session, state.worlds),
         assetsByTurn: sameSession
           ? state.assetsByTurn
@@ -941,6 +963,146 @@ export function reducer(
       return outputDrafts === state.outputDrafts
         ? state
         : { ...state, outputDrafts };
+    }
+    case "SET_BRANCH_TREE":
+      if (state.session?.id !== action.sessionId) return state;
+      if (
+        state.branchTree &&
+        action.summary.branchEpoch < state.branchTree.branchEpoch
+      )
+        return state;
+      return { ...state, branchTree: action.summary };
+    case "SET_BRANCH_SESSION_RECORD": {
+      if (
+        state.session?.id !== action.session.id ||
+        state.projectedBranchEpoch !== action.branchEpoch ||
+        action.session.completedPlayerTurns < state.session.completedPlayerTurns
+      )
+        return state;
+      return { ...state, session: action.session };
+    }
+    case "SET_BRANCH_SWITCHING":
+      return { ...state, branchSwitching: action.value };
+    case "SET_BRANCH_ANNOUNCEMENT":
+      return { ...state, branchAnnouncement: action.announcement };
+    case "TRIM_BRANCH_DIVERGED": {
+      if (state.session?.id !== action.sessionId) return state;
+      if (action.dropTurnIds.size === 0) return state;
+      const dropped = action.dropTurnIds;
+      const messages = state.messages.filter(
+        (message) =>
+          (action.preserveRequestId !== undefined &&
+            message.requestId === action.preserveRequestId) ||
+          message.turnId === undefined ||
+          !dropped.has(message.turnId),
+      );
+      if (messages.length === state.messages.length) return state;
+      return { ...state, messages };
+    }
+    case "REPLACE_SESSION_FOR_BRANCH": {
+      if (state.session?.id !== action.sessionId) return state;
+      const { snapshot, preserveRequestId } = action;
+      if (snapshot.session.id !== action.sessionId) return state;
+      if (
+        state.projectedBranchEpoch !== null &&
+        action.summary.branchEpoch < state.projectedBranchEpoch
+      )
+        return state;
+      const liveTurnId = preserveRequestId
+        ? state.messages.find(
+            (message) => message.requestId === preserveRequestId,
+          )?.turnId
+        : undefined;
+      // Messages of the in-flight turn this checkout belongs to (or local
+      // echoes awaiting one) ride over the view; everything else is replaced
+      // wholesale so the abandoned route leaves no residue.
+      const viewMessages = toStreamMessages(snapshot.messages);
+      const viewIds = new Set(viewMessages.map((message) => message.id));
+      const preserved = preserveRequestId
+        ? state.messages.filter(
+            (message) =>
+              !viewIds.has(message.id) &&
+              (message.requestId === preserveRequestId ||
+                (liveTurnId && message.turnId === liveTurnId)),
+          )
+        : [];
+      const messages = orderStoryBeforePluginMessages([
+        ...viewMessages,
+        ...preserved,
+      ]);
+      const submitted = submittedBlocksFromServer(
+        snapshot.messages.map((message) => ({
+          id: message.id,
+          turnId: message.turnId,
+          block: message.block as Record<string, unknown> | undefined,
+        })),
+        snapshot.submittedInteractions,
+      );
+      const visibleTurnIds = new Set(
+        messages.map((message) => message.turnId).filter(Boolean),
+      );
+      const assetsByTurn = new Map(
+        [...state.assetsByTurn].filter(
+          ([turnId]) => turnId && visibleTurnIds.has(turnId),
+        ),
+      );
+      const assetProgressByTurn = new Map(
+        [...state.assetProgressByTurn].filter(
+          ([turnId]) => turnId && visibleTurnIds.has(turnId),
+        ),
+      );
+      const execution = snapshot.execution ?? null;
+      return {
+        ...state,
+        messages,
+        session: {
+          ...state.session,
+          ...snapshot.session,
+          worldId: snapshot.session.worldId ?? state.session.worldId,
+          locale: snapshot.session.locale ?? state.session.locale,
+          activeNodeId: action.summary.activeNodeId,
+          branchEpoch: action.summary.branchEpoch,
+        },
+        olderMessagesCursor: snapshot.messagesCursor ?? null,
+        initialEventCursor: snapshot.eventCursor ?? null,
+        submittedBlockIds: new Set(submitted.map((row) => row.blockId)),
+        submittedBlockValues: Object.fromEntries(
+          submitted.map((row) => [row.blockId, row.values]),
+        ),
+        pendingInteractionDrafts: [],
+        outputDrafts: preserveRequestId ? state.outputDrafts : [],
+        executionError: preserveRequestId ? state.executionError : null,
+        advance: preserveRequestId ? state.advance : null,
+        restoredInput: null,
+        executionSteps: reconcileExecutionSteps(
+          liveTurnId
+            ? state.executionSteps.filter((step) => step.turnId === liveTurnId)
+            : [],
+          snapshot.executionSteps,
+          snapshot.execution,
+        ),
+        executionRecovery: preserveRequestId
+          ? state.executionRecovery
+          : {
+              sessionId: action.sessionId,
+              status: execution,
+              hydrating: false,
+              checking: false,
+            },
+        executing: preserveRequestId
+          ? state.executing
+          : executionMayBeRunning(execution),
+        pluginMessageData: {},
+        branchTree:
+          state.branchTree &&
+            state.branchTree.branchEpoch > action.summary.branchEpoch
+            ? state.branchTree
+            : action.summary,
+        projectedBranchEpoch: action.summary.branchEpoch,
+        gameState: enrichGameStateFromSnapshot(snapshot),
+        assetsByTurn,
+        assetProgressByTurn,
+      };
     }
     case "ASSET_GENERATED": {
       // Append the asset to its turn's bucket. We construct a new Map and a

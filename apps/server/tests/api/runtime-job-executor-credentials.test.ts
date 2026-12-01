@@ -94,10 +94,11 @@ async function setup() {
     status: "running",
     origin: { activation: "manual", sourceTurnId: "turn-0" },
     payload: {
-      schemaVersion: 1,
+      schemaVersion: 2,
       activation: "manual",
       turnId: "turn-1",
       expectedSessionIncarnation,
+      expectedBranchEpoch: 0,
       expectedApprovalScope: sessionApprovalScope(session, PLUGIN_ID),
       locale: "en-US",
     },

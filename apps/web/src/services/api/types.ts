@@ -56,6 +56,8 @@ export interface SessionRecord extends Omit<
   readonly worldId: string;
   /** Server-issued identity; browser-local records use workspace ownership. */
   readonly incarnation?: string;
+  readonly activeNodeId?: string | null;
+  readonly branchEpoch?: number;
 }
 
 /**

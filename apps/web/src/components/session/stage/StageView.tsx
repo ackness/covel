@@ -52,7 +52,7 @@ import { ChatMessages } from "../chat-messages.js";
 import { MessageBlockRenderer } from "../chat-messages/message-blocks.js";
 import { StageBackdrop } from "./StageBackdrop.js";
 import { StageSprites } from "./StageSprites.js";
-import { StageHud } from "./StageHud.js";
+import { StageHud, type StageHudProps } from "./StageHud.js";
 import { StageDialog } from "./StageDialog.js";
 import { StageReader } from "./StageReader.js";
 import type { RightPanelState } from "../right-panel-state.js";
@@ -115,6 +115,7 @@ export interface StageViewProps {
   /** Whether studio rails are collapsed for full-screen immersion. */
   readonly immersive: boolean;
   /** Toggle immersive (full-screen) stage mode. */
+  readonly routePill?: StageHudProps["routePill"];
   readonly onToggleImmersive: () => void;
   readonly messagesEndRef: React.RefObject<HTMLDivElement | null>;
 }
@@ -158,6 +159,7 @@ export function StageView(props: StageViewProps): ReactElement {
     onViewModeChange,
     immersive,
     onToggleImmersive,
+    routePill,
   } = props;
   const { t, i18n } = useTranslation();
   const locale = i18n.language;
@@ -364,6 +366,7 @@ export function StageView(props: StageViewProps): ReactElement {
           />
         )}
         <StageHud
+          routePill={routePill}
           sceneCurrent={effectiveSceneCurrent}
           locale={locale}
           autoPlay={autoPlay}

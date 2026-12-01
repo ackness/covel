@@ -7,7 +7,7 @@ import { requireSnapshotPayload } from "../common/mappers/snapshot-mappers.js";
 
 export function createSuspensionMethods(
   state: MemoryState,
-): MemoryStoreMethods {
+) {
   return {
     async saveSuspension(record) {
       assertSessionRecordScope(
@@ -115,7 +115,7 @@ export function createSuspensionMethods(
       }
       return released;
     },
-  };
+  } satisfies MemoryStoreMethods;
 }
 
 export function createSnapshotMethods(state: MemoryState): MemoryStoreMethods {

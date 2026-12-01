@@ -2,6 +2,7 @@ import {
   admitCommunityRoutePlugin,
   refreshDeclarativeEligibility,
 } from "../../../trust/plugin-admission.js";
+import { errorBody } from "../../../api-error.js";
 import { approvalVerdictResponse } from "../approval-verdict.js";
 import {
   pluginRuntimeManifests,
@@ -21,6 +22,7 @@ export async function preflightActionApprovals(
   c: Context,
   session: SessionRecord,
   request: ValidatedActionRequest,
+  options?: { readonly allowPrompt?: boolean },
 ): Promise<Response | undefined> {
   // Manual runtimes need their own RPC grant unless explicitly retried.
   const retryTargets =
@@ -38,6 +40,7 @@ export async function preflightActionApprovals(
         ? retryTargets.includes(manifest.name)
         : manifest.trigger?.type !== "manual"),
     "session-action",
+    options?.allowPrompt,
   );
 }
 
@@ -117,6 +120,7 @@ async function preflightApprovals(
   session: SessionRecord,
   selected: (manifest: RuntimeManifest) => boolean,
   operation: string,
+  allowPrompt = true,
 ): Promise<Response | undefined> {
   const registry = c.get("pluginRegistry");
   const gate = c.get("rpcApprovalGate");
@@ -149,6 +153,13 @@ async function preflightApprovals(
       `runtime:${manifest.name}`,
     ]) {
       if (gate.hasGrant(session.id, manifest.pluginId, action, scope)) continue;
+      if (!allowPrompt)
+        return c.json(
+          errorBody("Plugin approval is required", {
+            code: "approval_required",
+          }),
+          409,
+        );
       const verdict = gate.evaluate({
         sessionId: session.id,
         sessionScope: scope,

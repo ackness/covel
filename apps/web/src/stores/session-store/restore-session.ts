@@ -1,3 +1,4 @@
+import { loadInitialBranches } from "./branch-actions.js";
 import { projectStoryOperationFailures } from "@covel/shared";
 import type { MutableRef } from "./runtime-refs.js";
 import * as api from "@/services/api";
@@ -398,4 +399,5 @@ export async function restoreSessionState({
   }
 
   refreshSessionSideData(session.id, dispatch, isCurrent);
+  void loadInitialBranches(dispatch, session.id, isCurrent);
 }
