@@ -132,6 +132,8 @@
     "forkSource": "Forked from {{name}} at {{turn}}",
     "forkSourceUnavailable": "Forked at {{turn}} · Source save unavailable",
     "saveName": "Save name",
+    "saveNamePlaceholder": "Optional",
+    "forkNameSuffix": "-Fork-{{number}}",
     "renameSave": "Rename save",
     "renameSaveAria": "Rename {{name}}",
     "renameFailed": "Could not save the name. Try again.",
@@ -362,9 +364,10 @@
     "connectionConnecting": "Connecting…",
     "connectionReconnecting": "Reconnecting…",
     "connectionLost": "Connection lost",
-    "exportEmpty": "No messages to export yet",
-    "exportSuccess": "Chat exported",
-    "exportFailed": "Failed to export chat",
+    "exportSuccess": "Save archive downloaded",
+    "exportFailed": "Could not export the save archive. No file was downloaded.",
+    "exportDownload": "Download JSON",
+    "exportWarning": "This archive is for reading and sharing, not restoring a save. It keeps media references, not media files. Review the story, your answers, and other free text before sharing: they may contain private information.",
     "executionFailures": "Failed: {{count}}",
     "partialCompletion": "Some updates failed. Review the affected tasks below.",
     "runtimeFailedDetail": "This task did not complete. Retry it or inspect its trace.",
@@ -600,8 +603,11 @@
       "viewSaves": "View this world’s saves",
       "save": "Save snapshot",
       "saved": "Snapshot saved",
-      "fork": "Fork and open",
-      "forkAria": "Fork and open {{kind}} at {{turn}} ({{timestamp}})",
+      "confirmTitle": "Confirm fork",
+      "confirmDescription": "Create a separate save from {{turn}}.",
+      "confirmFork": "Fork and open",
+      "fork": "Select this turn",
+      "forkAria": "Select {{kind}} at {{turn}} ({{timestamp}})",
       "forked": "Fork opened. Your original progress is in this world’s saved games.",
       "missingMedia": "Media files unavailable in the new save ({{total}}).",
       "empty": "No snapshots yet.",
@@ -620,6 +626,7 @@
         "fork": "Creating new save…"
       },
       "error": {
+        "choose": "Could not load this world’s saves. Select the snapshot again to retry.",
         "load": "Could not load snapshots.",
         "save": "Could not save a snapshot.",
         "fork": "Could not create a new save from this snapshot."
@@ -3112,7 +3119,7 @@
     "localRelayGuide": "Local connection guide",
     "localHttp": "Browsers do not let this HTTPS page reach a plain-http address on your local network. Serve the model over HTTPS on your network, or forward it on this computer through 127.0.0.1 or localhost.",
     "keyAdvice": "Create a temporary API key just for this trial, ideally with a spending limit. We do our best to protect your data, but please delete or rotate the key at your provider when you finish.",
-    "saveAdvice": "Your saves live only in this browser, and the trial cannot export or import a full save; \"Export save\" in the menu exports the chat log only. Clearing this site's data, switching browsers or using a private window loses them, so play anything you want to keep in the desktop app."
+    "saveAdvice": "Your saves live only in this browser. You can share your story as JSON, but the file cannot restore your progress. Clearing site data deletes your saves; another browser or a private window cannot see them. Use the desktop app for progress you want to keep."
   },
   "orchestration": {
     "clearPolicy": "Clear selection",

@@ -718,7 +718,7 @@ When forking from a snapshot, the client requests that same first export from th
 | Method | Path                                   | Description                                                                            |
 | ------ | -------------------------------------- | -------------------------------------------------------------------------------------- |
 | PUT    | `/api/sessions/:id/browser-checkpoint` | Body `{ checkpoint }`. Replaces the temporary MemoryStore workspace in one transaction |
-| POST   | `/api/sessions/:id/browser-commit`     | Body `{ actionId, baseRevision, forkSnapshotId? }`. Exports the next full checkpoint |
+| POST   | `/api/sessions/:id/browser-commit`     | Body `{ actionId, baseRevision, forkSnapshotId? }`. Exports the next full checkpoint   |
 
 - `browser-checkpoint` rejects an outdated revision. It also rejects a fork where the revision is the same but the head is different.
 - A full replacement takes session metadata from the browser save, including the player's plugin selection (`pluginSelection`). The server keeps only its own credentials and capability generations, such as the owner token hash and the session incarnation.
@@ -727,19 +727,19 @@ When forking from a snapshot, the client requests that same first export from th
 
 #### Validation and errors
 
-| Status code | `code`                             | When                                                                                                                                                                           |
-| ----------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 400         | `invalid_checkpoint`               | The checkpoint structure is not valid, including duplicate message IDs in `checkpoint.messages`                                                                                |
-| 400         | `invalid_checkpoint_scope`         | The checkpoint's `sessionId` does not match `:id` in the path, or `profile` is not `browser-private`;                                                                          |
-| 400         | `session_record_scope_conflict`    | The global record ID of a snapshot, a pending record, or a world import ledger already belongs to another session                                                              |
-| 401         | `operator_token_required`          | An ordinary owner refers, through a checkpoint, to a world the server does not have yet (see "Shared deployments" below)                                                       |
-| 401         | —                                  | The owner of the session changed while the request was queued                                                                                                                  |
-| 409         | `browser_private_profile_required` | The server's storage is not MemoryStore                                                                                                                                        |
-| 409         | `unsupported_browser_mutation`     | When a durable detached job exists, the upload deletes or rewrites the execution domain, or changes the session identity                                                       |
-| 409         | `world_deleting`                   | The original world or the target world is being deleted                                                                                                                        |
-| 409         | `browser_checkpoint_required`      | No checkpoint has been uploaded and the request does not meet the first-export conditions for a new or forked save |
-| 409         | —                                  | A revision conflict, the session instance changed, or the session is being deleted                                                                                             |
-| 413         | —                                  | The `browser-checkpoint` request body is over 64 MiB                                                                                                                           |
+| Status code | `code`                             | When                                                                                                                     |
+| ----------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| 400         | `invalid_checkpoint`               | The checkpoint structure is not valid, including duplicate message IDs in `checkpoint.messages`                          |
+| 400         | `invalid_checkpoint_scope`         | The checkpoint's `sessionId` does not match `:id` in the path, or `profile` is not `browser-private`;                    |
+| 400         | `session_record_scope_conflict`    | The global record ID of a snapshot, a pending record, or a world import ledger already belongs to another session        |
+| 401         | `operator_token_required`          | An ordinary owner refers, through a checkpoint, to a world the server does not have yet (see "Shared deployments" below) |
+| 401         | —                                  | The owner of the session changed while the request was queued                                                            |
+| 409         | `browser_private_profile_required` | The server's storage is not MemoryStore                                                                                  |
+| 409         | `unsupported_browser_mutation`     | When a durable detached job exists, the upload deletes or rewrites the execution domain, or changes the session identity |
+| 409         | `world_deleting`                   | The original world or the target world is being deleted                                                                  |
+| 409         | `browser_checkpoint_required`      | No checkpoint has been uploaded and the request does not meet the first-export conditions for a new or forked save       |
+| 409         | —                                  | A revision conflict, the session instance changed, or the session is being deleted                                       |
+| 413         | —                                  | The `browser-checkpoint` request body is over 64 MiB                                                                     |
 
 Validation rules:
 
@@ -2498,6 +2498,7 @@ Creates a new game session.
 | `id`               | string   | No       | A session ID chosen by the client. If not given, it is generated as `{worldId}-{uuid8}`                                                         |
 | `loreOverride`     | string   | No       | The world background text used for this session. See "World background" below                                                                   |
 | `autoAdvanceLimit` | number   | No       | Advancement limit; see [session advancement settings](#auto-advance)                                                                            |
+| `saveName`         | string   | No       | Optional save name, up to 80 UTF-16 code units after trimming.                                                                                  |
 | `seatRole`         | string   | No       | New session's game role: `player` (default), `host` or `spectator`; the latter two start without character bindings                             |
 
 **Content language (`locale`):**
@@ -4435,6 +4436,23 @@ The notice describes attached operations that did not apply when this story comm
 }
 ```
 
+#### `GET /api/sessions/:id/archive`
+
+Returns the versioned player archive for the save's current history. It uses the same session owner authorization as the message endpoints, sets `Cache-Control: no-store`, and does not change the save or run plugins. If a required read fails, the whole request fails rather than returning a partial archive. Browser-private play builds the same format directly from BrowserVault without calling this endpoint.
+
+| Field | Version 1 |
+| --- | --- |
+| `format`, `schemaVersion`, `exportedAt` | `"covel-player-archive"`, `1`, and the UTC export time. |
+| `session` | ID, world ID (if any), status, phase, content locale, active plugin IDs, completed player turn count and timestamps. Once named, `metadata.saveName` carries the save name. |
+| `world`, `characters` | World identity, the title and background in the matching locale (or this save's own background if it was changed), and character identities, types, descriptions and timestamps. Narrator-only lore is omitted. `world` is `null` when there is no world record. |
+| `messages` | All saved player-facing messages, oldest first, with no display window or cursor limit. Includes committed story segments and speakers, and supported forms, choices, cards and media references. Unknown display blocks are marked `unsupported` and carry no raw payload. Player messages can include the action kind, the acting character, text and interaction reference, not arbitrary action parameters. |
+| `playerInputs` | Durable submissions with their submission time, source `turnId` and `interactionId`. Forms keep only the fields displayed for that turn; choices keep the selected ID and label. Displayed-but-unsubmitted choices, drafts and suggestions do not count as submissions. |
+| `completedPlayerTurns` | Completed player turns in this save’s ledger, with `logicalTurnId` and `completedAt`, even when no message was displayed. Turn numbers are not inferred from message order. |
+| `turns` | Turn IDs with the earliest and latest timestamp in the archive for each ID — not the execution lifecycle or logical turn number. |
+| `pluginState` | Supported display fields from persisted `message` card state, such as action suggestions, alternative replies and the currently selected or accepted candidate ID, plus current public world dimension values. Does not read arbitrary plugin namespaces, render plugin specs, or call plugin handlers. |
+
+Media references contain `id`, `mime`, and `size` — not the file itself, a signed URL, or access authorization. The archive is for reading and adaptation, not for importing or resuming play. It omits credentials, authorizations, hidden plugin data, private character fields, diagnostic traces, prompts, and recovery checkpoints. Review the story, your answers, and other free text before sharing.
+
 #### `GET /api/sessions/:id/messages/page`
 
 Reads messages a page at a time. Within each page, messages are in **ascending time order (older first)**. The chat screen uses it to load history one page at a time as the user scrolls up.
@@ -4970,9 +4988,10 @@ Creates a new session from a snapshot.
 { "fromSnapshotId": "<snapshot-uuid>" }
 ```
 
-| Field            | Type   | Required | Description                                         |
-| ---------------- | ------ | -------- | --------------------------------------------------- |
-| `fromSnapshotId` | string | Yes      | The source snapshot. It must belong to this session |
+| Field            | Type   | Required | Description                                                       |
+| ---------------- | ------ | -------- | ----------------------------------------------------------------- |
+| `fromSnapshotId` | string | Yes      | The source snapshot. It must belong to this session               |
+| `saveName`       | string | No       | Name for the new save, up to 80 UTF-16 code units after trimming. |
 
 **Response**
 

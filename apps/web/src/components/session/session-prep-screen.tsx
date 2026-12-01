@@ -385,6 +385,7 @@ export function SessionPrepScreen({
   // or double resume on a slow connection.
   const [isStarting, setIsStarting] = useState(false);
   const [resumingId, setResumingId] = useState<string | null>(null);
+  const [saveName, setSaveName] = useState("");
 
   const handleStart = useCallback(
     async (allowMissingCredentials = false) => {
@@ -407,6 +408,7 @@ export function SessionPrepScreen({
           lore.value === originalLore ? undefined : lore.value,
           excludedPluginIds,
           seatRole,
+          ...(saveName.trim() ? [saveName.trim()] : []),
         );
       } catch {
         // startGameSession stores the actionable message in session state; keep
@@ -425,6 +427,7 @@ export function SessionPrepScreen({
       requestedPluginIds,
       excludedPluginIds,
       seatRole,
+      saveName,
       onStart,
       missingModelUses,
     ],
@@ -557,6 +560,8 @@ export function SessionPrepScreen({
             isStarting={isStarting}
             canStart={canStart}
             onStart={() => void handleStart()}
+            saveName={saveName}
+            onSaveNameChange={setSaveName}
             roles={SEAT_ROLES}
             seatRole={seatRole}
             onSeatRoleChange={setSeatRole}

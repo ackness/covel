@@ -12,6 +12,10 @@
       "types": "./src/browser-sync/index.ts",
       "import": "./src/browser-sync/index.ts"
     },
+    "./player-archive": {
+      "types": "./src/player-archive/index.ts",
+      "import": "./src/player-archive/index.ts"
+    },
     "./idb-schema": {
       "types": "./src/indexeddb/idb-schema.ts",
       "import": "./src/indexeddb/idb-schema.ts"

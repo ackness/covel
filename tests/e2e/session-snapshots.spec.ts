@@ -76,7 +76,25 @@ for (const appearance of [
       dialog.getByText("Turn 0", { exact: true }).first(),
     ).toBeVisible();
     await dialog
-      .getByRole("button", { name: /^Fork and open Manual snapshot/ })
+      .getByRole("button", { name: /^Select Manual snapshot/ })
+      .click();
+    const confirmation = page.getByRole("dialog", { name: "Confirm fork" });
+    const nameInput = confirmation.getByRole("textbox", { name: "Save name" });
+    await expect(nameInput).toHaveValue(
+      `Original save ${original!.slice(-8)}-Fork-1`,
+    );
+    await confirmation
+      .getByRole("button", { name: "Cancel", exact: true })
+      .click();
+    await expect
+      .poll(() => new URL(page.url()).searchParams.get("sid"))
+      .toBe(original);
+    await dialog
+      .getByRole("button", { name: /^Select Manual snapshot/ })
+      .click();
+    await nameInput.fill("A different path");
+    await confirmation
+      .getByRole("button", { name: "Fork and open", exact: true })
       .click();
     await expect
       .poll(() => new URL(page.url()).searchParams.get("sid"))
@@ -118,8 +136,9 @@ for (const appearance of [
         .getByRole("button", { name: `Rename ${originalName}`, exact: true })
         .click();
       const name = "Before the storm";
-      await page.getByRole("textbox", { name: "Save name" }).fill(name);
-      await page.getByRole("button", { name: "Save", exact: true }).click();
+      const saves = page.locator("#session-history-content");
+      await saves.getByRole("textbox", { name: "Save name" }).fill(name);
+      await saves.getByRole("button", { name: "Save", exact: true }).click();
       const origin = page.getByText(`Forked from ${name} at Turn 0`);
       await expect(origin).toBeVisible();
       await page.reload();

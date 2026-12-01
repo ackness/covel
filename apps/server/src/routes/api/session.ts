@@ -106,6 +106,7 @@ import { importWorldEmbeddedLorebook } from "./session/world-lorebook.js";
 import { registerSessionMediaTokenRoute } from "./session/media-token-route.js";
 import { registerSessionPluginRoutes } from "./session/plugin-routes.js";
 import type { SessionRouteEnv } from "./session/route-env.js";
+import { registerSessionArchiveRoute } from "./session/archive-route.js";
 import { registerSessionViewRoute } from "./session/view-route.js";
 import { registerSessionDeleteRoute } from "./session/delete-route.js";
 import { registerSessionMemoryIndexRoutes } from "./session/memory-index-route.js";
@@ -188,6 +189,7 @@ export const sessionRoutes = new Hono<SessionRouteEnv>();
 registerSessionMediaTokenRoute(sessionRoutes);
 registerSessionPluginRoutes(sessionRoutes);
 registerSessionViewRoute(sessionRoutes);
+registerSessionArchiveRoute(sessionRoutes);
 registerSessionDeleteRoute(sessionRoutes);
 registerSessionMemoryIndexRoutes(sessionRoutes);
 registerSessionSeatRoutes(sessionRoutes);
@@ -512,6 +514,7 @@ sessionRoutes.post("/", async (c) => {
       ...(parsedCreate.autoAdvanceLimit !== undefined
         ? { autoAdvanceLimit: parsedCreate.autoAdvanceLimit }
         : {}),
+      ...(parsedCreate.saveName ? { saveName: parsedCreate.saveName } : {}),
       pluginSelection: storedPluginSelection({
         requested: [
           ...new Set([

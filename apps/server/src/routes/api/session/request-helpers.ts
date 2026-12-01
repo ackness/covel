@@ -31,6 +31,7 @@ type ParsedCreateSessionBody =
       loreOverride: string | undefined;
       autoAdvanceLimit: number | undefined;
       seatRole: import("@covel/shared").SeatRole | undefined;
+      saveName: string | undefined;
     }
   | { ok: false; error: string };
 
@@ -89,6 +90,7 @@ export function parseCreateSessionBody(
     loreOverride: loreOverride.data,
     autoAdvanceLimit: request.data.autoAdvanceLimit,
     seatRole: request.data.seatRole,
+    saveName: request.data.saveName,
   };
 }
 

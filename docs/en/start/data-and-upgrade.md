@@ -6,9 +6,9 @@ This page explains where the desktop app keeps its data, how to back it up, and 
 
 In a game, open **Menu → Snapshots and forks…**. Each snapshot shows the turn reached when it was taken, its type, and its time. Select **Save snapshot** to capture your current progress manually.
 
-Select **Fork and open** to start a separate game at that turn. Your original save keeps its progress. To switch back during play, select **View this world’s saves** in the snapshot window and choose the original under **Other saves**.
+Choose **Select this turn** beside a snapshot. Review the source turn, edit the suggested name if you like, and select **Fork and open**. Cancel returns you to the snapshots. To return to the original save and its progress, select **View this world’s saves** in the snapshot window and choose it under **Other saves**.
 
-Enter the same world from the world picker and expand **Saved games** to see the original and its forks. Each fork shows its source save and starting turn. Select the pencil beside a save, enter a name, and choose **Save**. Clear the name and save to restore the default.
+You can name a save before starting a game. Rename the current save in **This game’s settings**, or open the world’s **Saved games** and select the pencil beside a save. Clear the name and save to restore the default. Forks appear under their source save and show the source turn. A fork stays accessible if its source save is removed.
 
 The menu is available on desktop and web. In browser-private mode, the new save stays in the current browser. A hosted server may require an operator token to fork.
 

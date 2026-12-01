@@ -15,6 +15,8 @@ Covel is a modular monolith: one repository, released together, with its code sp
 
 The other libraries are mainly combined inside the workspace by the applications and the framework. `pnpm test:docs:packages` groups documentation-reading test files by package, including SDK README checks for peer versions and exported subpaths and declarative example admission/trust checks, starting each package's test runner once. See [Commands](./commands.md#documentation-only-changes) for its scope.
 
+`@covel/store/player-archive` exports the browser-safe player archive schema and projection. The server and BrowserVault share it without bundling database drivers into the browser or putting a full checkpoint into a download.
+
 ## Three usage paths
 
 | User                                    | Entry points they should use                                                                                                                                                                                  | Implementation they do not need to touch                                                                                                                                                                                          |

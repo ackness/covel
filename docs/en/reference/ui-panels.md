@@ -854,7 +854,9 @@ Write source text in English and translations under `messages` in `locales/<loca
 
 ### Live session components
 
-An ordinary declarative `ui.view` can compose `SessionMessages` and `SessionComposer` for the host's public story, pending interactions and current role's input. Community and bundled packages use the same API. Exact props, counts and placement limits are in [Live session view components](./ui-components.md#live-session-view-components).
+An ordinary declarative `ui.view` can compose `SessionMessages` and `SessionComposer` for the host's public story, pending interactions and current role's input, and `SessionSnapshotsButton` for the same "Snapshots and forks" entry as the session menu. Community and bundled packages use the same API. Exact props, counts and placement limits are in [Live session view components](./ui-components.md#live-session-view-components).
+
+`SessionSnapshotsButton` is only a button that opens the host dialog: it has no parameters, declaring `on` or `watch` is a validation error, and mounting or data updates never trigger it. Snapshot choice, save naming, confirmation and session/operator-token checks all stay inside the dialog; a plugin cannot create or fork a save silently through it, nor read snapshot content. The boundary of save copies is in [Live session view components](./ui-components.md#live-session-view-components).
 
 The host supplies render slots for the current session only. Messages, settings, credentials and action callbacks are never added to `/data`, `/sources`, JSON state or browser messages. Story uses public parsed rendering of complete committed messages, without execution detail or reasoning. Pending is determined against complete history and submitted identities before filtering: unanswered forms, choices and confirmations that no later player message has superseded. Suggestions are optional. Interactions retain real validation and rejection feedback.
 

@@ -1,4 +1,5 @@
 import { autoAdvanceLimitSchema } from "./session-settings.js";
+import { saveNameSchema } from "./session-save-name.js";
 import { viewModeSchema } from "./view-mode.js";
 import { z } from "zod";
 import type {
@@ -503,6 +504,7 @@ export const worldSummarySchema = worldWireRecordSchema.omit({
 /** Session creation preserves explicit opt-outs independently of resolved activation. */
 export const createSessionRequestSchema = z.strictObject({
   autoAdvanceLimit: autoAdvanceLimitSchema.optional(),
+  saveName: saveNameSchema.optional(),
   seatRole: z.enum(["player", "host", "spectator"]).optional(),
   id: z.string().optional(),
   worldId: z.string().optional(),

@@ -35,7 +35,7 @@ const INVOKE_CHANNELS = [
 const RECEIVE_CHANNELS = [
   "covel:menu:open-settings",
   "covel:menu:new-world",
-  "covel:menu:export-chat",
+  "covel:menu:export-save",
   "covel:menu:import-plugin",
   "covel:menu:import-world",
   "covel:server:status",

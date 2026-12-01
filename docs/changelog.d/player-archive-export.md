@@ -1,0 +1,3 @@
+### Added
+
+- **Export a full save as a versioned JSON archive.** Open **Menu → Export save** to download `covel-archive.json`: the save's complete history (not just what is on screen), including story, supported cards, submitted answers, world, characters, and supported game state, for reading or adapting the story. Media are listed by reference only. It omits credentials, hidden plugin data, private character fields, diagnostic traces, and recovery checkpoints, and a failed read never downloads an incomplete file. See [export a save archive](../en/builtin/features.md#export-a-save-archive) and [the archive endpoint](../en/reference/api.md#get-apisessionsidarchive).

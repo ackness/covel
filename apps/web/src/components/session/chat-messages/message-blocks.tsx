@@ -15,7 +15,7 @@ import { messageToSpec, messageToSpecDisabled } from "@/lib/message-to-spec.js";
 import { rewriteComponentToType } from "@/lib/plugin-panel-spec.js";
 import type { StreamMessage } from "@/stores/session-store.js";
 import { useSessionActions } from "@/stores/session-store.js";
-import { readBlockInteractionRef } from "@/stores/session-store/submitted-interactions.js";
+import { readBlockInteractionRef } from "@covel/shared/actions";
 import { PluginPanel } from "../plugin-panel.js";
 import { RawJsonBlock } from "./message-primitives.js";
 

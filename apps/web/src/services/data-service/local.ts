@@ -572,7 +572,11 @@ export class LocalDataService implements DataService {
     });
   }
 
-  async forkSessionFromSnapshot(sessionId: string, snapshotId: string) {
+  async forkSessionFromSnapshot(
+    sessionId: string,
+    snapshotId: string,
+    saveName?: string,
+  ) {
     return this.withSessionWorkspaceLock(sessionId, async () => {
       await this.syncToServerNow(sessionId);
       const vault = await this.ready();
@@ -582,7 +586,11 @@ export class LocalDataService implements DataService {
       const world = parent.session.worldId
         ? await vault.getWorld(parent.session.worldId)
         : parent.world;
-      const fork = await api.forkSessionFromSnapshot(sessionId, snapshotId);
+      const fork = await api.forkSessionFromSnapshot(
+        sessionId,
+        snapshotId,
+        saveName,
+      );
       try {
         await vault.withSessionLock(fork.sessionId, async () => {
           const commit = await api.fetchBrowserCommit(
@@ -615,18 +623,8 @@ export class LocalDataService implements DataService {
     locale?: string,
     loreOverride?: string,
     excludedPlugins?: string[],
-    autoAdvanceLimit?: number,
-    seatRole?: import("@covel/shared").SeatRole,
+    options?: api.SessionCreateOptions,
   ): Promise<SessionRecord> {
-    const creationOptions: [
-      autoAdvanceLimit?: number,
-      seatRole?: import("@covel/shared").SeatRole,
-    ] =
-      seatRole !== undefined
-        ? [autoAdvanceLimit, seatRole]
-        : autoAdvanceLimit === undefined
-          ? []
-          : [autoAdvanceLimit];
     worldWireRecordSchema.shape.lore.parse(loreOverride);
     const vault = await this.ready();
     const sessionId = _id ?? humanSessionId();
@@ -646,7 +644,7 @@ export class LocalDataService implements DataService {
             locale ?? DEFAULT_LOCALE,
             loreOverride,
             excludedPlugins ?? [],
-            ...creationOptions,
+            options,
           );
           const commit = await api.fetchBrowserCommit(
             sessionId,
@@ -752,6 +750,10 @@ export class LocalDataService implements DataService {
   }
 
   // Messages
+
+  async getPlayerArchive(sessionId: string) {
+    return this.vault.readPlayerArchive(sessionId);
+  }
 
   async listMessages(sessionId: string): Promise<MessageRecord[]> {
     const messages =

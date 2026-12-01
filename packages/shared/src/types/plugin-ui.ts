@@ -35,6 +35,7 @@ export const PLUGIN_UI_COMPONENT_NAMES = [
   "SceneCastList",
   "SessionMessages",
   "SessionComposer",
+  "SessionSnapshotsButton",
   "CharacterFieldsView",
   "CharacterAvatar",
   "Button",

@@ -1,24 +1,5 @@
+import { readBlockInteractionRef } from "@covel/shared/actions";
 import type { SnapshotSubmittedInteraction } from "@covel/shared";
-
-/**
- * The turn and interaction a message block answers to, as an answering
- * action of `submit_actions` names them. One reader for the form that submits and for the restore
- * that matches the server's record back to blocks.
- */
-export function readBlockInteractionRef(
-  block: Record<string, unknown>,
-  messageTurnId: string | undefined,
-): { turnId: string; interactionId: string } {
-  const data = (block.data ?? block) as Record<string, unknown>;
-  const meta = (block.meta ?? {}) as Record<string, unknown>;
-  return {
-    turnId: (meta.turnId as string | undefined) ?? messageTurnId ?? "",
-    interactionId:
-      (data.interactionId as string | undefined) ??
-      (data.formId as string | undefined) ??
-      "form",
-  };
-}
 
 /**
  * The blocks among `messages` that the server holds an answer for, with the

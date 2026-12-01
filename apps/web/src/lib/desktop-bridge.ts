@@ -59,7 +59,7 @@ const SERVER_STATES: ReadonlySet<string> = new Set([
 interface DesktopBridgeHandlers {
   onOpenSettings: () => void;
   onNewWorld: () => void;
-  onExportChat: () => void;
+  onExportSave: () => void;
   /**
    * Fired when the user picks Import Plugin / World from the native menu.
    * Opens the shared package installer, which validates and reports results.
@@ -159,7 +159,7 @@ export function hasElectronIpc(): boolean {
 const IPC_CHANNELS = {
   openSettings: "covel:menu:open-settings",
   newWorld: "covel:menu:new-world",
-  exportChat: "covel:menu:export-chat",
+  exportSave: "covel:menu:export-save",
   importPlugin: "covel:menu:import-plugin",
   importWorld: "covel:menu:import-world",
   serverStatus: "covel:server:status",
@@ -176,7 +176,7 @@ export function initDesktopBridge(handlers: DesktopBridgeHandlers): CleanupFn {
     );
     cleanups.push(ipc.on(IPC_CHANNELS.newWorld, () => handlers.onNewWorld()));
     cleanups.push(
-      ipc.on(IPC_CHANNELS.exportChat, () => handlers.onExportChat()),
+      ipc.on(IPC_CHANNELS.exportSave, () => handlers.onExportSave()),
     );
     cleanups.push(
       ipc.on(IPC_CHANNELS.importPlugin, () => {

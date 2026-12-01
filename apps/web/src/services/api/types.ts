@@ -65,6 +65,11 @@ export interface SessionRecord extends Omit<
  * strips it here and stashes it in the session-credential store, so it never
  * reaches the stored `SessionRecord` that read endpoints return.
  */
+export type SessionCreateOptions = Pick<
+  import("@covel/shared").CreateSessionRequest,
+  "autoAdvanceLimit" | "seatRole" | "saveName"
+>;
+
 export interface SessionCreateResponse extends SessionRecord {
   ownerToken: string;
   readonly incarnation: string;

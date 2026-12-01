@@ -23,6 +23,7 @@ interface StartGameOptions {
   loreOverride?: string;
   excludedPlugins?: string[];
   seatRole?: import("@covel/shared").SeatRole;
+  saveName?: string;
 }
 
 async function hydrateInitialSnapshot(
@@ -74,6 +75,7 @@ export async function startGameSession({
   loreOverride,
   excludedPlugins,
   seatRole,
+  saveName,
 }: StartGameOptions): Promise<void> {
   const generation = ++sessionGenerationRef.current;
   const previousSessionId = sessionIdRef.current;
@@ -84,10 +86,6 @@ export async function startGameSession({
     sessionIdRef.current === (published ? createdSessionId : previousSessionId);
   dispatch({ type: "SET_EXECUTION_ERROR", error: null });
   try {
-    const creationOptions: [
-      autoAdvanceLimit?: number,
-      seatRole?: import("@covel/shared").SeatRole,
-    ] = seatRole === undefined ? [] : [undefined, seatRole];
     const session = await ds.createSession(
       world.id,
       undefined,
@@ -96,7 +94,7 @@ export async function startGameSession({
       worldPlayLocale(world, i18n.language) ?? i18n.language,
       loreOverride,
       excludedPlugins,
-      ...creationOptions,
+      { seatRole, saveName },
     );
     createdSessionId = session.id;
     if (!isCurrent()) return;

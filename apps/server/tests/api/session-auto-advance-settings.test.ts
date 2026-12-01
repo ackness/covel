@@ -36,16 +36,62 @@ describe("session advancement settings", () => {
       }
     },
   );
+  it("allows only the save owner or operator to rename a hosted save", async () => {
+    vi.stubEnv("DEPLOYMENT_TIER", "demo");
+    const f = await advanceFixture();
+    try {
+      const create = async () => {
+        const response = await f.boot.app.request("/api/sessions", {
+          method: "POST",
+          headers: f.headers,
+          body: JSON.stringify({ plugins: [], saveName: "Before" }),
+        });
+        expect(response.status).toBe(201);
+        return (await response.json()) as { id: string; ownerToken: string };
+      };
+      const first = await create();
+      const other = await create();
+      const rename = (token: string) =>
+        f.boot.app.request(`/api/sessions/${first.id}`, {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Session-Token": token,
+          },
+          body: JSON.stringify({ saveName: "After" }),
+        });
+      expect((await rename(other.ownerToken)).status).toBe(401);
+      expect((await f.store.getSession(first.id))?.metadata?.saveName).toBe(
+        "Before",
+      );
+      const renamed = await rename(first.ownerToken);
+      expect(renamed.status).toBe(200);
+      expect(await renamed.json()).toMatchObject({
+        id: first.id,
+        saveName: "After",
+      });
+    } finally {
+      await f.close();
+    }
+  });
+
   it("creates, patches and forks the typed setting without losing other metadata", async () => {
     const f = await advanceFixture();
     try {
       const created = await f.boot.app.request("/api/sessions", {
         method: "POST",
         headers: f.headers,
-        body: JSON.stringify({ plugins: [], autoAdvanceLimit: 7 }),
+        body: JSON.stringify({
+          plugins: [],
+          autoAdvanceLimit: 7,
+          saveName: "  First chapter  ",
+        }),
       });
       expect(created.status).toBe(201);
-      expect(await created.json()).toMatchObject({ autoAdvanceLimit: 7 });
+      expect(await created.json()).toMatchObject({
+        autoAdvanceLimit: 7,
+        saveName: "First chapter",
+      });
       const before = await f.store.getSession(f.sessionId);
       const get = await f.boot.app.request(`/api/sessions/${f.sessionId}`, {
         headers: f.headers,
@@ -80,14 +126,17 @@ describe("session advancement settings", () => {
         {
           method: "POST",
           headers: f.headers,
-          body: JSON.stringify({ fromSnapshotId: saved.id }),
+          body: JSON.stringify({
+            fromSnapshotId: saved.id,
+            saveName: "  New path  ",
+          }),
         },
       );
       expect(fork.status).toBe(201);
       const child = await fork.json();
       expect(
         (await f.store.getSession(child.sessionId))?.metadata?.saveName,
-      ).toBeUndefined();
+      ).toBe("New path");
       const rename = (saveName: unknown) =>
         f.boot.app.request(`/api/sessions/${f.sessionId}`, {
           method: "PATCH",

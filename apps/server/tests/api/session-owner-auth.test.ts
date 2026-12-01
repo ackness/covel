@@ -12,7 +12,8 @@
  * Mounts the REAL route modules, mirroring bootstrap.ts wiring.
  */
 
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { playerArchiveSchema } from "@covel/store/player-archive";
 import { Hono } from "hono";
 import {
   createPluginRegistry,
@@ -256,6 +257,65 @@ describe("commercial tier — owner token hard-required", () => {
         })
       ).status,
     ).toBe(200);
+  });
+
+  it("exports the full authorized history instead of the newest page", async () => {
+    const path = `/api/sessions/${created.id}/archive`;
+    expect((await app.request(path)).status).toBe(401);
+    const at = "2026-03-17T01:02:03.000Z";
+    const messages = Array.from({ length: 92 }, (_, i) => ({
+      sessionId: created.id,
+      id: `m-${i}`,
+      role: "assistant",
+      content: `Story ${i}`,
+      createdAt: at,
+      metadata: { kind: "story", turnId: `turn-${i}` },
+    }));
+    await store.withTransaction(async (tx) => {
+      await tx.updateSession(created.id, {
+        metadata: { saveName: "Long voyage", unknownPrivate: "do-not-export" },
+      });
+      await tx.insertLogicalTurnCompletion({
+        sessionId: created.id,
+        logicalTurnId: "silent",
+        completedByExecutionId: "do-not-export",
+        completedAt: at,
+      });
+      for (const message of messages) await tx.addMessage(message);
+    });
+    const res = await app.request(path, {
+      headers: { authorization: `Bearer ${created.ownerToken}` },
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
+    const body = await res.text();
+    const archive = playerArchiveSchema.parse(JSON.parse(body));
+    expect(archive.messages.map(({ id }) => id)).toEqual(
+      messages.map(({ id }) => id),
+    );
+    expect(archive.completedPlayerTurns).toEqual([
+      { logicalTurnId: "silent", completedAt: at },
+    ]);
+    expect(archive.session.metadata).toEqual({ saveName: "Long voyage" });
+    expect(body).not.toContain(created.ownerToken);
+    expect(body).not.toContain("ownerTokenHash");
+    expect(body).not.toContain("do-not-export");
+  });
+
+  it("fails the archive request if any required domain read fails", async () => {
+    const read = vi
+      .spyOn(store, "listPlayerInputs")
+      .mockRejectedValueOnce(new Error("read failed"));
+    app.onError((_error, c) => c.json({ error: "read failed" }, 500));
+    try {
+      const res = await app.request(`/api/sessions/${created.id}/archive`, {
+        headers: { authorization: `Bearer ${created.ownerToken}` },
+      });
+      expect(res.status).toBe(500);
+      expect(await res.json()).toEqual({ error: "read failed" });
+    } finally {
+      read.mockRestore();
+    }
   });
 
   it("rejects data read from a same-id replacement after owner authorization", async () => {

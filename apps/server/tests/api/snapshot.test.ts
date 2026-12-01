@@ -1578,7 +1578,10 @@ describe("Snapshot routes", () => {
             "Content-Type": "application/json",
             Authorization: "Bearer operator-secret",
           },
-          body: JSON.stringify({ fromSnapshotId: snapshotBody.id }),
+          body: JSON.stringify({
+            fromSnapshotId: snapshotBody.id,
+            saveName: "New path",
+          }),
         });
         expect(forkRes.status).toBe(201);
         const fork = (await forkRes.json()) as {
@@ -1589,6 +1592,7 @@ describe("Snapshot routes", () => {
         expect(fork.ownerToken).not.toBe(parentToken);
 
         const child = await store.getSession(fork.sessionId);
+        expect(child?.metadata?.saveName).toBe("New path");
         expect(child?.metadata?.[SESSION_OWNER_TOKEN_HASH_KEY]).toBe(
           hashSessionOwnerToken(fork.ownerToken!),
         );

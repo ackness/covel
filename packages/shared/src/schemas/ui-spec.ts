@@ -130,12 +130,23 @@ const uiViewNodeSchema: z.ZodType = z.lazy(() =>
       const sessionProps =
         name === "SessionMessages"
           ? sessionMessagesPropsSchema.safeParse(node.props ?? {})
-          : name === "SessionComposer"
+          : name === "SessionComposer" || name === "SessionSnapshotsButton"
             ? sessionComposerPropsSchema.safeParse(node.props ?? {})
             : undefined;
       if (sessionProps && !sessionProps.success)
         for (const issue of sessionProps.error.issues)
           ctx.addIssue({ ...issue, path: ["props", ...issue.path] });
+      if (name === "SessionSnapshotsButton")
+        // json-render executes `watch` bindings on state changes: either field
+        // could open the dialog without a real click, so neither is allowed.
+        for (const field of ["on", "watch"] as const)
+          if (node[field] !== undefined)
+            ctx.addIssue({
+              code: "custom",
+              path: [field],
+              message:
+                "SessionSnapshotsButton only opens the host dialog from its own click; remove the action",
+            });
       if ((node.component ?? node.type) === "FilterContainer") {
         const props = z
           .looseObject({
@@ -706,7 +717,12 @@ export function pluginUiSpecIssues(
     visitViewNodes(record.view, ["view"], (node, at, repeated) => {
       const field = node.component !== undefined ? "component" : "type";
       const name = node[field];
-      if (name !== "SessionMessages" && name !== "SessionComposer") return;
+      if (
+        name !== "SessionMessages" &&
+        name !== "SessionComposer" &&
+        name !== "SessionSnapshotsButton"
+      )
+        return;
       const path = formatPath([...at, field]);
       if (slot !== "view" || record.webview !== undefined)
         issues.push({
@@ -720,7 +736,7 @@ export function pluginUiSpecIssues(
         });
       const props = sessionMessagesPropsSchema.safeParse(node.props ?? {});
       const key =
-        name === "SessionComposer"
+        name === "SessionComposer" || name === "SessionSnapshotsButton"
           ? name
           : `${name}:${props.success ? props.data.content : "story"}`;
       if (sessionWidgets.has(key))

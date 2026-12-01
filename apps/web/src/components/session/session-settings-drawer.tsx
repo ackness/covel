@@ -1,3 +1,5 @@
+import { Button } from "@/components/ui/button.js";
+import { SaveNameForm } from "./save-name-form.js";
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Trash2 } from "lucide-react";
@@ -42,6 +44,7 @@ export interface SessionSettingsDrawerProps {
   /** Refresh the world's other saves; called each time the drawer opens. */
   onLoadSessions: () => void;
   onSwitchSession: (session: SessionRecord) => void;
+  onRenameSave: (name: string) => Promise<void>;
   onDeleteSession: (sessionId: string) => Promise<void>;
   onTogglePlugin: (pluginId: string, enable: boolean) => void;
   /** Open the settings dialog on the model pane. */
@@ -67,6 +70,7 @@ export function SessionSettingsDrawer({
   onLoadSessions,
   onSwitchSession,
   onDeleteSession,
+  onRenameSave,
   onTogglePlugin,
   onOpenModelSettings,
 }: SessionSettingsDrawerProps) {
@@ -97,6 +101,7 @@ export function SessionSettingsDrawer({
   );
 
   const activeCount = sessionPlugins.filter((plugin) => plugin.active).length;
+  const [renaming, setRenaming] = useState(false);
   const saves = [session, ...otherSessions];
 
   return (
@@ -134,6 +139,25 @@ export function SessionSettingsDrawer({
                   saveTitle(t, session),
                 )}
               </p>
+              {renaming ? (
+                <SaveNameForm
+                  initialName={session.saveName}
+                  onCancel={() => setRenaming(false)}
+                  onSave={async (name) => {
+                    await onRenameSave(name);
+                    setRenaming(false);
+                  }}
+                />
+              ) : (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setRenaming(true)}
+                >
+                  {t("session.renameSave")}
+                </Button>
+              )}
               {session.forkOrigin && (
                 <p className="text-xs text-muted-foreground">
                   {forkSourceLabel(t, session, saves)}

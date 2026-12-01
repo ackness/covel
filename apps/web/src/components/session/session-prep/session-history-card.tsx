@@ -1,6 +1,6 @@
 import { History, Loader2, Pencil, Trash2 } from "lucide-react";
 import { useState } from "react";
-import { MAX_SAVE_NAME_LENGTH } from "@covel/shared/session";
+import { SaveNameForm } from "../save-name-form.js";
 import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge.js";
 import { Button } from "@/components/ui/button.js";
@@ -8,6 +8,7 @@ import { Card, CardContent } from "@/components/ui/card.js";
 import type * as api from "@/services/api.js";
 import {
   formatSessionDate,
+  orderedSaveHistory,
   forkSourceLabel,
   saveTitle,
   sessionSaveLabel,
@@ -45,24 +46,6 @@ export function SessionHistoryCard({
 }: SessionHistoryCardProps) {
   const { t, i18n } = useTranslation();
   const [editingId, setEditingId] = useState<string>();
-  const [draft, setDraft] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [renameFailed, setRenameFailed] = useState(false);
-
-  async function saveName(id: string) {
-    if (saving) return;
-    setSaving(true);
-    setRenameFailed(false);
-    try {
-      await onRename(id, draft.trim());
-      setEditingId(undefined);
-    } catch {
-      setRenameFailed(true);
-    } finally {
-      setSaving(false);
-    }
-  }
-
   if (sessions.length === 0 && status === "success") return null;
 
   return (
@@ -105,9 +88,10 @@ export function SessionHistoryCard({
               </Button>
             </div>
           )}
-          {sessions.map((session) => (
+          {orderedSaveHistory(sessions).map(({ session, depth }) => (
             <div
               key={session.id}
+              style={{ marginInlineStart: `${Math.min(depth, 4)}rem` }}
               className="flex flex-wrap items-center justify-between gap-2 border border-border px-4 py-3 hover:bg-muted/50 transition-colors"
             >
               <div className="flex min-w-0 flex-auto items-center gap-3">
@@ -167,10 +151,7 @@ export function SessionHistoryCard({
                   aria-label={t("session.renameSaveAria", {
                     name: saveTitle(t, session),
                   })}
-                  disabled={saving}
                   onClick={() => {
-                    setDraft(session.saveName ?? "");
-                    setRenameFailed(false);
                     setEditingId(session.id);
                   }}
                 >
@@ -202,42 +183,14 @@ export function SessionHistoryCard({
                 </Button>
               </div>
               {editingId === session.id && (
-                <form
-                  className="flex w-full flex-wrap items-center gap-2"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    void saveName(session.id);
+                <SaveNameForm
+                  initialName={session.saveName}
+                  onCancel={() => setEditingId(undefined)}
+                  onSave={async (name) => {
+                    await onRename(session.id, name);
+                    setEditingId(undefined);
                   }}
-                >
-                  <label className="flex min-w-0 grow flex-col gap-1 text-xs">
-                    {t("session.saveName")}
-                    <input
-                      autoFocus
-                      className="ui-input-shell w-full px-2 py-1.5"
-                      maxLength={MAX_SAVE_NAME_LENGTH}
-                      value={draft}
-                      disabled={saving}
-                      onChange={(event) => setDraft(event.target.value)}
-                    />
-                  </label>
-                  <Button size="sm" type="submit" disabled={saving}>
-                    {t("common.save")}
-                  </Button>
-                  <Button
-                    size="sm"
-                    type="button"
-                    variant="ghost"
-                    disabled={saving}
-                    onClick={() => setEditingId(undefined)}
-                  >
-                    {t("common.cancel")}
-                  </Button>
-                  {renameFailed && (
-                    <p role="alert" className="w-full text-sm text-destructive">
-                      {t("session.renameFailed")}
-                    </p>
-                  )}
-                </form>
+                />
               )}
             </div>
           ))}

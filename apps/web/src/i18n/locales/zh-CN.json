@@ -134,6 +134,8 @@
     "forkSource": "从「{{name}}」的{{turn}}分叉",
     "forkSourceUnavailable": "从{{turn}}分叉 · 来源存档不可用",
     "saveName": "存档备注名",
+    "saveNamePlaceholder": "可选",
+    "forkNameSuffix": "-分叉-{{number}}",
     "renameSave": "修改备注名",
     "renameSaveAria": "修改「{{name}}」的备注名",
     "renameFailed": "备注名未保存，请重试。",
@@ -346,9 +348,10 @@
     "connectionConnecting": "连接中…",
     "connectionReconnecting": "重新连接中…",
     "connectionLost": "连接已断开",
-    "exportEmpty": "暂无可导出的消息",
-    "exportSuccess": "聊天记录已导出",
-    "exportFailed": "导出聊天记录失败",
+    "exportSuccess": "已下载存档归档",
+    "exportFailed": "无法导出存档归档，未下载文件。",
+    "exportDownload": "下载 JSON",
+    "exportWarning": "这份归档可供阅读和分享，不能用来恢复存档。它只保留媒体引用，不包含媒体文件。故事、你的回答和其他自由文本可能含有私人信息，分享前请先检查。",
     "executionFailures": "失败 {{count}} 项",
     "partialCompletion": "部分更新未完成，请查看下方受影响的任务。",
     "runtimeFailedDetail": "这项任务未完成，可以重试或查看执行追踪。",
@@ -558,8 +561,11 @@
       "viewSaves": "查看本世界存档",
       "save": "保存快照",
       "saved": "快照已保存",
-      "fork": "分叉并打开",
-      "forkAria": "从{{turn}}的{{kind}}分叉并打开（{{timestamp}}）",
+      "confirmTitle": "确认分叉",
+      "confirmDescription": "从{{turn}}创建独立存档。",
+      "confirmFork": "分叉并打开",
+      "fork": "选择此回合",
+      "forkAria": "选择{{turn}}的{{kind}}（{{timestamp}}）",
       "forked": "已打开分叉存档，原进度保存在这个世界的历史存档中。",
       "missingMedia": "新存档中有 {{total}} 个媒体文件不可用。",
       "empty": "还没有快照。",
@@ -578,6 +584,7 @@
         "fork": "正在创建新存档…"
       },
       "error": {
+        "choose": "未能读取本世界的存档。请重新选择快照。",
         "load": "无法加载快照。",
         "save": "无法保存快照。",
         "fork": "无法从这份快照创建新存档。"
@@ -3008,7 +3015,7 @@
     "localHttp": "浏览器不允许这个 HTTPS 页面访问局域网里的普通 http 地址。请给局域网里的模型服务配上 HTTPS，或者在这台电脑上用 127.0.0.1 / localhost 转发它。",
     "keyAdvice": "请专门为体验创建一个临时 API 密钥，最好设好消费上限。我们已尽力保护你的数据，但仍建议体验结束后到服务商后台删除或轮换这个密钥。",
     "keyPolicyLink": "查看数据与密钥说明",
-    "saveAdvice": "存档只在这个浏览器里，体验站不能导出或导入完整存档；菜单里的“导出存档”只导出聊天记录。清除浏览器数据、换浏览器或用无痕窗口都会丢掉存档，重要的进度请用桌面版来玩。"
+    "saveAdvice": "存档只在这个浏览器里。你可以下载 JSON 分享故事，但不能用它恢复进度。清除网站数据会删除存档；换浏览器或用无痕窗口也看不到原存档。想长期保留进度，请用桌面版。"
   },
   "orchestration": {
     "clearPolicy": "清除选择",

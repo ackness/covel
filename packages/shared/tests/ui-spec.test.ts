@@ -531,6 +531,7 @@ describe("live session view widgets", () => {
               widget("SessionMessages"),
               widget("SessionMessages", { content: "pending" }),
               { type: "SessionComposer", props: {} },
+              { type: "SessionSnapshotsButton" },
             ],
           },
         }),
@@ -549,6 +550,8 @@ describe("live session view widgets", () => {
     ],
     ["SessionComposer", { seatId: "host" }, "view.props"],
     ["SessionComposer", { action: "direct" }, "view.props"],
+    ["SessionSnapshotsButton", { snapshotId: "any" }, "view.props"],
+    ["SessionSnapshotsButton", { label: "Save" }, "view.props"],
   ])("rejects author-selected props for %s", (name, props, path) => {
     const issues = pluginUiSpecIssues(
       view(widget(name as string, props as Record<string, unknown>)),
@@ -606,8 +609,36 @@ describe("live session view widgets", () => {
       ]);
     },
   );
+  it.each(["on", "watch"] as const)(
+    "rejects %s bindings on SessionSnapshotsButton so no state change can open the dialog",
+    (field) => {
+      expect(
+        pluginUiSpecIssues(
+          view({
+            ...widget("SessionSnapshotsButton"),
+            [field]: {
+              click: { action: "openSnapshots" },
+            },
+          }),
+          "community",
+          "view",
+        ),
+      ).toEqual([
+        {
+          path: `view.${field}`,
+          message:
+            "SessionSnapshotsButton only opens the host dialog from its own click; remove the action",
+        },
+      ]);
+    },
+  );
   it.each([
     [widget("SessionComposer"), { type: "SessionComposer" }, "SessionComposer"],
+    [
+      widget("SessionSnapshotsButton"),
+      widget("SessionSnapshotsButton"),
+      "SessionSnapshotsButton",
+    ],
     [
       widget("SessionMessages"),
       widget("SessionMessages", { content: "story" }),

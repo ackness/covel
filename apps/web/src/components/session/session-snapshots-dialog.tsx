@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { GitFork, Save } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { MAX_SAVE_NAME_LENGTH } from "@covel/shared/session";
 import type { CursorPage, PageCursor } from "@covel/shared";
 import { Button } from "@/components/ui/button.js";
 import {
@@ -11,31 +12,39 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog.js";
 import { emitToast } from "@/lib/toast-channel.js";
-import { sessionTurnLabel } from "@/lib/session-display.js";
+import {
+  forkSourceLabel,
+  sessionTurnLabel,
+  suggestForkName,
+} from "@/lib/session-display.js";
 import { ApiError } from "@/services/api/request.js";
-import type { SessionSnapshotItem } from "@/services/api.js";
+import type { SessionRecord, SessionSnapshotItem } from "@/services/api.js";
 import { getDataService } from "@/services/data-service.js";
 
 interface SessionSnapshotsDialogProps {
-  readonly forkSource?: string;
-  readonly sessionId: string;
+  readonly session: SessionRecord;
+  readonly worldSessions: readonly SessionRecord[];
   readonly executing: boolean;
   readonly onClose: () => void;
   readonly onOpenFork: (sessionId: string) => void;
   readonly onViewSaves: () => void;
 }
 
-type SnapshotOperation = "load" | "save" | "fork";
+type SnapshotOperation = "load" | "save" | "fork" | "choose";
 
 export function SessionSnapshotsDialog({
-  sessionId,
-  forkSource,
+  session,
+  worldSessions,
   executing,
   onClose,
   onOpenFork,
   onViewSaves,
 }: SessionSnapshotsDialogProps) {
   const { t, i18n } = useTranslation();
+  const sessionId = session.id;
+  const [selected, setSelected] = useState<SessionSnapshotItem>();
+  const [draft, setDraft] = useState("");
+  const forkInFlight = useRef(false);
   const [page, setPage] = useState<CursorPage<SessionSnapshotItem>>({
     items: [],
     nextCursor: null,
@@ -47,6 +56,9 @@ export function SessionSnapshotsDialog({
     cause: unknown;
     cursor?: PageCursor;
   }>();
+  const listedSave = worldSessions.find((save) => save.id === sessionId);
+  const forkSource =
+    listedSave && forkSourceLabel(t, listedSave, worldSessions);
   const writing = pending === "save" || pending === "fork";
   const disabled = executing || pending !== null;
   const format = new Intl.DateTimeFormat(
@@ -107,7 +119,32 @@ export function SessionSnapshotsDialog({
     }
   }
 
+  async function selectFork(snapshot: SessionSnapshotItem) {
+    const generation = loadGeneration.current;
+    setPending("choose");
+    setError(undefined);
+    try {
+      const current = await getDataService().listSessions(session.worldId);
+      if (generation !== loadGeneration.current) return;
+      setDraft(
+        suggestForkName(
+          t,
+          current.find((save) => save.id === sessionId) ?? session,
+          current,
+        ),
+      );
+      setSelected(snapshot);
+    } catch (cause) {
+      if (generation === loadGeneration.current)
+        setError({ operation: "choose", cause });
+    } finally {
+      if (generation === loadGeneration.current) setPending(null);
+    }
+  }
+
   async function forkSnapshot(snapshotId: string) {
+    if (disabled || forkInFlight.current) return;
+    forkInFlight.current = true;
     const generation = loadGeneration.current;
     setPending("fork");
     setError(undefined);
@@ -115,6 +152,7 @@ export function SessionSnapshotsDialog({
       const fork = await getDataService().forkSessionFromSnapshot(
         sessionId,
         snapshotId,
+        draft,
       );
       emitToast(
         fork.missingMediaCount ? "info" : "success",
@@ -131,15 +169,24 @@ export function SessionSnapshotsDialog({
     } catch (cause) {
       setError({ operation: "fork", cause });
     } finally {
+      forkInFlight.current = false;
       setPending(null);
     }
+  }
+
+  function cancelFork() {
+    setSelected(undefined);
+    setError(undefined);
   }
 
   return (
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && !writing) onClose();
+        if (!open && !forkInFlight.current && !writing) {
+          if (selected) cancelFork();
+          else onClose();
+        }
       }}
     >
       <DialogContent
@@ -149,12 +196,22 @@ export function SessionSnapshotsDialog({
         className="flex max-h-[min(42rem,calc(100dvh-1rem))] flex-col gap-0 overflow-hidden p-0"
       >
         <DialogHeader className="shrink-0 border-b border-border py-4 pl-4 sm:pl-6">
-          <DialogTitle>{t("session.snapshots.title")}</DialogTitle>
-          {forkSource && (
+          <DialogTitle>
+            {t(
+              selected
+                ? "session.snapshots.confirmTitle"
+                : "session.snapshots.title",
+            )}
+          </DialogTitle>
+          {!selected && forkSource && (
             <p className="text-sm font-medium wrap-anywhere">{forkSource}</p>
           )}
           <DialogDescription>
-            {t("session.snapshots.description")}
+            {selected
+              ? t("session.snapshots.confirmDescription", {
+                  turn: sessionTurnLabel(t, selected.completedPlayerTurns),
+                })
+              : t("session.snapshots.description")}
           </DialogDescription>
         </DialogHeader>
         <div className="ui-scroll flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6">
@@ -181,12 +238,36 @@ export function SessionSnapshotsDialog({
               )}
             </div>
           )}
-          {page.items.length === 0 && !error && pending !== "load" && (
-            <p className="text-sm text-muted-foreground">
-              {t("session.snapshots.empty")}
-            </p>
+          {selected && (
+            <form
+              id="confirm-session-fork"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void forkSnapshot(selected.id);
+              }}
+            >
+              <label className="flex flex-col gap-1 text-sm">
+                {t("session.saveName")}
+                <input
+                  autoFocus
+                  className="ui-input-shell px-2 py-1.5"
+                  maxLength={MAX_SAVE_NAME_LENGTH}
+                  value={draft}
+                  disabled={writing}
+                  onChange={(event) => setDraft(event.target.value)}
+                />
+              </label>
+            </form>
           )}
-          {page.items.length > 0 && (
+          {!selected &&
+            page.items.length === 0 &&
+            !error &&
+            pending !== "load" && (
+              <p className="text-sm text-muted-foreground">
+                {t("session.snapshots.empty")}
+              </p>
+            )}
+          {!selected && page.items.length > 0 && (
             <ul className="divide-y divide-border">
               {page.items.map((snapshot) => {
                 const timestamp = format.format(new Date(snapshot.createdAt));
@@ -215,7 +296,7 @@ export function SessionSnapshotsDialog({
                         turn,
                       })}
                       disabled={disabled}
-                      onClick={() => void forkSnapshot(snapshot.id)}
+                      onClick={() => void selectFork(snapshot)}
                     >
                       <GitFork data-icon="inline-start" />
                       {t("session.snapshots.fork")}
@@ -225,7 +306,7 @@ export function SessionSnapshotsDialog({
               })}
             </ul>
           )}
-          {page.nextCursor && error?.operation !== "load" && (
+          {!selected && page.nextCursor && error?.operation !== "load" && (
             <Button
               type="button"
               variant="ghost"
@@ -244,33 +325,58 @@ export function SessionSnapshotsDialog({
           )}
         </div>
         <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-border px-4 py-3 sm:px-6">
-          <Button
-            type="button"
-            variant="link"
-            size="sm"
-            className="mr-auto"
-            disabled={writing}
-            onClick={onViewSaves}
-          >
-            {t("session.snapshots.viewSaves")}
-          </Button>
-          {(executing || writing) && (
-            <p role="status" className="mr-auto text-xs text-muted-foreground">
-              {t(
-                writing
-                  ? `session.snapshots.pending.${pending}`
-                  : "session.snapshots.executing",
+          {selected ? (
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={writing}
+                onClick={cancelFork}
+              >
+                {t("common.cancel")}
+              </Button>
+              <Button
+                type="submit"
+                form="confirm-session-fork"
+                disabled={disabled}
+              >
+                {t("session.snapshots.confirmFork")}
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button
+                type="button"
+                variant="link"
+                size="sm"
+                className="mr-auto"
+                disabled={writing}
+                onClick={onViewSaves}
+              >
+                {t("session.snapshots.viewSaves")}
+              </Button>
+              {(executing || writing) && (
+                <p
+                  role="status"
+                  className="mr-auto text-xs text-muted-foreground"
+                >
+                  {t(
+                    writing
+                      ? `session.snapshots.pending.${pending}`
+                      : "session.snapshots.executing",
+                  )}
+                </p>
               )}
-            </p>
+              <Button
+                type="button"
+                disabled={disabled}
+                onClick={() => void saveSnapshot()}
+              >
+                <Save data-icon="inline-start" />
+                {t("session.snapshots.save")}
+              </Button>
+            </>
           )}
-          <Button
-            type="button"
-            disabled={disabled}
-            onClick={() => void saveSnapshot()}
-          >
-            <Save data-icon="inline-start" />
-            {t("session.snapshots.save")}
-          </Button>
         </div>
       </DialogContent>
     </Dialog>

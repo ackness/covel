@@ -55,6 +55,7 @@ const slots: PluginViewSession = {
   sessionId: "s",
   renderMessages: (content) => <p>Public {content}</p>,
   renderComposer: () => <button>Host input</button>,
+  openSnapshots: () => {},
 };
 function shell(children: React.ReactNode) {
   return (
@@ -129,6 +130,50 @@ it("renders community widgets only with a matching current live host and strict 
   );
   expect(segmentTemplateRegistry.SessionMessages).toBeUndefined();
   expect(segmentTemplateRegistry.SessionComposer).toBeUndefined();
+  expect(segmentTemplateRegistry.SessionSnapshotsButton).toBeUndefined();
+});
+
+it("opens snapshots only from its own click on the matching live host", () => {
+  const openSnapshots = vi.fn();
+  const host: PluginViewSession = { ...slots, openSnapshots };
+  render(
+    shell(
+      <PluginViewSessionContext.Provider value={host}>
+        {widget("SessionSnapshotsButton")}
+      </PluginViewSessionContext.Provider>,
+    ),
+  );
+  // Mounting renders the entry, but nothing has been opened or written yet.
+  expect(openSnapshots).not.toHaveBeenCalled();
+  const button = screen.getByRole("button", { name: "Snapshots and forks…" });
+  fireEvent.click(button);
+  expect(openSnapshots).toHaveBeenCalledTimes(1);
+});
+
+it("offers no snapshots entry outside the live host or with spec props", () => {
+  const openSnapshots = vi.fn();
+  const host: PluginViewSession = { ...slots, openSnapshots };
+  const view = render(
+    shell(
+      <PluginViewSessionContext.Provider value={host}>
+        {widget("SessionSnapshotsButton", { sessionId: "s" })}
+      </PluginViewSessionContext.Provider>,
+    ),
+  );
+  expect(screen.queryByRole("button")).toBeNull();
+  view.rerender(
+    shell(
+      <PluginViewSessionContext.Provider value={{ ...host, sessionId: "other" }}>
+        {widget("SessionSnapshotsButton")}
+      </PluginViewSessionContext.Provider>,
+    ),
+  );
+  expect(screen.queryByRole("button")).toBeNull();
+  view.rerender(shell(widget("SessionSnapshotsButton")));
+  expect(screen.getByRole("status").textContent).toContain(
+    "only on the current plugin page",
+  );
+  expect(openSnapshots).not.toHaveBeenCalled();
 });
 
 it("masks an inherited live host in snapshot and debug panels", () => {
@@ -337,6 +382,7 @@ it("does not serialize host slots or public messages into the declarative state 
     "renderComposer",
     "renderMessages",
     "sessionId",
+    "openSnapshots",
   ])
     expect(snapshot).not.toContain(field);
 });

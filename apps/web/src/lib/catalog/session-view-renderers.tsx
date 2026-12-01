@@ -47,3 +47,32 @@ export const SessionComposer: ComponentRenderer = ({ element }) => {
     </PluginViewSessionContext.Provider>
   );
 };
+
+/**
+ * The declarative entry to the host snapshots dialog. It carries no state,
+ * no parameters and no `on`/`watch` binding: only the host `onClick` opens
+ * the dialog, so a spec can never create, name or fork a save silently.
+ */
+export const SessionSnapshotsButton: ComponentRenderer = ({ element }) => {
+  const { t } = useTranslation();
+  const host = useLiveView();
+  // Validation rejects `on` and `watch` for this component; the runtime gate
+  // repeats it because json-render executes `watch` on state changes, and
+  // only a real click may open the dialog.
+  if (
+    !host ||
+    !sessionComposerPropsSchema.safeParse(element.props ?? {}).success ||
+    element.on !== undefined ||
+    element.watch !== undefined
+  )
+    return <Unavailable />;
+  return (
+    <button
+      type="button"
+      className="inline-flex items-center gap-1.5 rounded-(--radius-control) border border-border bg-transparent px-3.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:border-foreground/40 hover:bg-foreground/5"
+      onClick={() => host.openSnapshots()}
+    >
+      {t("session.menuSnapshots")}
+    </button>
+  );
+};

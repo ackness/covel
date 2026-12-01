@@ -6,7 +6,7 @@ If you use the desktop app, or a web app you deployed for your own use, your dat
 
 ## How to recognize a trial
 
-A trial opens with a warning card at the top right of the page: "This is a public Covel trial". It reminds you of two things: use a temporary API key, and your saves live only in this browser because the trial cannot export a full save. The card also has two links: one, "How your data and keys are handled", leads to this page; the other leads to the version of the source code the site is running (present only when the operator configured the source address).
+A trial opens with a warning card at the top right of the page: "This is a public Covel trial". It reminds you of two things: use a temporary API key, and only this browser holds the saves you can continue playing. The card also has two links: one, "How your data and keys are handled", leads to this page; the other leads to the version of the source code the site is running (present only when the operator configured the source address).
 
 Closing the card only collapses it into the notification bell at the top right; later visits in this browser keep it there, and selecting it shows the card again. In **Settings → Models → Providers & keys**, the place where you enter each provider's key still links to this page.
 
@@ -28,7 +28,7 @@ The server does restart: every deploy of a new version restarts it. A trial on a
 
 A session's save is at most 64 MiB. The page warns you when it gets close to that; then carry the story on in a new session.
 
-A trial cannot export or import a full save yet. "Export save" in the session menu saves the chat log as a text file only, and it cannot be loaded back to continue playing. Do not keep important progress here; to play for the long term, use the [desktop app](./install.md).
+The game menu lets you download the saved story and player-visible state as JSON to read or share. You cannot import that file to resume play on the trial. For progress you want to keep, use the [desktop app](./install.md) and [back it up](./data-and-upgrade.md#backup) regularly.
 
 When you reopen the page, the trial adds newly published worlds. Your existing worlds and saves stay in this browser.
 

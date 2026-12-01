@@ -22,6 +22,7 @@ export interface ServerSessionSeed {
   readonly loreOverride?: string;
   readonly seatRole?: SeatRole;
   readonly autoAdvanceLimit?: number;
+  readonly saveName?: string;
   readonly session?: Partial<BrowserCheckpoint["session"]>;
 }
 
@@ -46,6 +47,7 @@ export function serverInitialCheckpoint(
       locale: seed.locale ?? "en",
       activePlugins,
       metadata: {
+        ...(seed.saveName?.trim() ? { saveName: seed.saveName.trim() } : {}),
         ...(seed.autoAdvanceLimit === undefined
           ? {}
           : { autoAdvanceLimit: seed.autoAdvanceLimit }),
@@ -131,8 +133,7 @@ export function fakeSessionServer(options: FakeSessionServerOptions = {}) {
           locale,
           loreOverride,
           excluded,
-          autoAdvanceLimit,
-          seatRole,
+          { autoAdvanceLimit, seatRole, saveName } = {},
         ]: CreateSessionArgs
       ): Promise<SessionRecord> => {
         if (!id) throw new Error("the browser always names its session");
@@ -145,6 +146,7 @@ export function fakeSessionServer(options: FakeSessionServerOptions = {}) {
           loreOverride,
           autoAdvanceLimit,
           seatRole,
+          saveName,
         };
         const checkpoint = serverInitialCheckpoint({
           ...seed,

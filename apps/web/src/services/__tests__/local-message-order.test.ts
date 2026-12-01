@@ -1,6 +1,7 @@
 import "fake-indexeddb/auto";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { encodePageCursor, type PageCursor } from "@covel/shared";
+import { serverInitialCheckpoint } from "./support/fake-session-server.js";
 import { LocalDataService } from "../data-service/local.js";
 import { BrowserVault } from "../storage/browser-vault.js";
 
@@ -90,3 +91,109 @@ it.each(["missing", "old"])(
     expect(page.nextCursor).toBeNull();
   },
 );
+
+it("archives all BrowserVault history offline, including an old structured choice and its submitted value", async () => {
+  const base = serverInitialCheckpoint(
+    { sessionId: "archive", worldId: "world" },
+    earlier,
+  );
+  await vault.saveCheckpoint({
+    ...base,
+    revision: base.revision + 1,
+    session: {
+      ...base.session,
+      metadata: { saveName: "Browser save", ownerTokenHash: "private-token" },
+    },
+    messages: Array.from({ length: 92 }, (_, i) => ({
+      sessionId: "archive",
+      id: `m-${i}`,
+      role: "assistant",
+      content: i === 0 ? "" : `Story ${i}`,
+      createdAt: earlier,
+      metadata:
+        i === 0
+          ? {
+              kind: "plugin",
+              turnId: "turn-1",
+              block: {
+                type: "interactive_choice",
+                data: {
+                  interactionId: "route",
+                  choices: [{ id: "north", label: "North" }],
+                },
+              },
+            }
+          : { kind: "story" },
+    })),
+    logicalTurnLedger: [
+      {
+        sessionId: "archive",
+        logicalTurnId: "silent",
+        completedByExecutionId: "private-exec",
+        completedAt: at,
+      },
+    ],
+    playerInputs: [
+      {
+        id: "answer",
+        sessionId: "archive",
+        turnId: "turn-1",
+        formId: "route",
+        createdAt: at,
+        values: { selectedId: "north", selectedLabel: "North" },
+      },
+    ],
+    traceEvents: [
+      {
+        id: "trace",
+        sessionId: "archive",
+        turnId: "turn-1",
+        traceId: "trace",
+        type: "tool.response",
+        createdAt: at,
+        payload: { concealed: "private-trace" },
+      },
+    ],
+  });
+  await vault.upsertWorld({
+    id: "world",
+    name: "Locally edited world",
+    description: "",
+    createdAt: earlier,
+  });
+  // Isolate the archive read itself from the background world import that
+  // createSession triggered during beforeEach.
+  api.getWorld.mockClear();
+  const archive = await service.getPlayerArchive("archive");
+  expect(archive.world?.name).toBe("Locally edited world");
+  expect(archive.completedPlayerTurns).toEqual([
+    { logicalTurnId: "silent", completedAt: at },
+  ]);
+  expect(archive.messages).toHaveLength(92);
+  expect(archive.messages[0]).toMatchObject({
+    id: "m-0",
+    content: "",
+    block: { type: "interaction", interactionId: "route" },
+  });
+  expect(archive.playerInputs[0]).toMatchObject({
+    values: { selectedId: "north", selectedLabel: "North" },
+  });
+  expect(JSON.stringify(archive)).not.toContain("private-");
+  expect(api.getWorld).not.toHaveBeenCalled();
+});
+
+it("does not replace a failed BrowserVault archive read with an empty session", async () => {
+  const read = vi
+    .spyOn(vault, "getWorld")
+    .mockRejectedValueOnce(new Error("unreadable world"));
+  try {
+    await expect(service.getPlayerArchive("session")).rejects.toThrow(
+      "unreadable world",
+    );
+    await expect(service.getPlayerArchive("missing")).rejects.toThrow(
+      "Session checkpoint unavailable",
+    );
+  } finally {
+    read.mockRestore();
+  }
+});

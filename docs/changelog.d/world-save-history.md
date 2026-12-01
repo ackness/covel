@@ -1,3 +1,3 @@
 ### Changed
 
-- **Snapshots show the turn they captured.** The snapshot window opens the world’s saves, and Saved games shows each fork’s source and starting turn. Players can rename saves there. See [snapshots and forks](../en/start/data-and-upgrade.md#snapshots-and-forks).
+- **Name saves and confirm forks.** Name a save before play, rename it during play or in Saved games, and review the source turn and editable name before creating a fork. Saved games groups forks under their source saves. See [snapshots and forks](../en/start/data-and-upgrade.md#snapshots-and-forks).

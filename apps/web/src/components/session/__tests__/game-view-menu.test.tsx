@@ -33,8 +33,8 @@ vi.mock("@/settings/use-settings.js", async (importOriginal) => ({
 vi.mock("@/lib/confirm-channel.js", () => ({
   requestConfirm: (request: unknown) => flags.confirm(request),
 }));
-vi.mock("@/lib/chat-export.js", () => ({
-  exportChat: (...args: unknown[]) => flags.exported(...args),
+vi.mock("@/lib/player-archive-export.js", () => ({
+  exportPlayerArchive: (...args: unknown[]) => flags.exported(...args),
 }));
 // Keep GameView, its view switcher and auto-advance chip mounted together;
 // scene content and unrelated data loading do not affect this regression.
@@ -203,12 +203,12 @@ it("asks before starting over and only then resets", async () => {
   await vi.waitFor(() => expect(actions.resetSession).toHaveBeenCalledTimes(1));
 });
 
-it("exports the chat from the menu", () => {
+it("exports the persisted player archive from the menu", () => {
   render(view());
   openMenu();
   fireEvent.click(screen.getByRole("button", { name: "Export save" }));
   expect(flags.exported).toHaveBeenCalledTimes(1);
-  expect(flags.exported.mock.calls[0]![1]).toBe("session");
+  expect(flags.exported).toHaveBeenCalledWith(expect.any(Function), "session");
 });
 
 it("falls back to the read view when developer mode turns off on a developer view", () => {

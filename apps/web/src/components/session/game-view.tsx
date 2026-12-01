@@ -21,7 +21,7 @@ import {
   setActiveSessionPaletteCommands,
 } from "@/lib/platform-ui-events.js";
 import { requestConfirm } from "@/lib/confirm-channel.js";
-import { exportChat } from "@/lib/chat-export.js";
+import { exportPlayerArchive } from "@/lib/player-archive-export.js";
 import { useSetting } from "@/settings/use-settings.js";
 import { useCallback, useMemo, useState, useRef, useEffect } from "react";
 import { useTranslation } from "react-i18next";
@@ -66,7 +66,6 @@ import type { SessionRecord } from "@/services/api.js";
 import { useSettingsDialog } from "@/hooks/use-settings-dialog.js";
 import { useDocumentSessionState } from "@/hooks/use-document-session-state.js";
 import { SessionSettingsDrawer } from "./session-settings-drawer.js";
-import { forkSourceLabel } from "@/lib/session-display.js";
 import { SessionSnapshotsDialog } from "./session-snapshots-dialog.js";
 import { useRightPanelState } from "./right-panel-state.js";
 import { RightPanel } from "./right-panel.js";
@@ -139,6 +138,7 @@ export function GameView({
     resumeSession: onSwitchSession,
     deleteSession: onDeleteSession,
     loadWorldSessions: onLoadWorldSessions,
+    renameCurrentSave,
     loadSessionPlugins: onLoadSessionPlugins,
     toggleSessionPlugin: onTogglePlugin,
   } = useSession();
@@ -363,6 +363,10 @@ export function GameView({
   const [suspensionsOpen, setSuspensionsOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [snapshotSessionId, setSnapshotSessionId] = useState<string>();
+  const openSnapshots = () => {
+    void onLoadWorldSessions();
+    setSnapshotSessionId(session.id);
+  };
   const [mobileRightOpen, setMobileRightOpen] = useState(false);
   const sessionPlatformSpecs = useSessionPlatformSpecs(
     session.id,
@@ -666,6 +670,7 @@ export function GameView({
         executing={executing}
         resolvedSlots={resolvedSlots}
         onLoadSessions={onLoadWorldSessions}
+        onRenameSave={renameCurrentSave}
         onSwitchSession={onSwitchSession}
         onDeleteSession={onDeleteSession}
         onTogglePlugin={onTogglePlugin}
@@ -678,10 +683,8 @@ export function GameView({
       {snapshotSessionId === session.id && (
         <SessionSnapshotsDialog
           key={session.id}
-          sessionId={session.id}
-          forkSource={
-            listedSave && forkSourceLabel(t, listedSave, worldSessions)
-          }
+          worldSessions={worldSessions}
+          session={session}
           executing={executing}
           onClose={() => setSnapshotSessionId(undefined)}
           onViewSaves={() => {
@@ -783,13 +786,10 @@ export function GameView({
                       />
                     }
                     onOpenGameSettings={() => setDrawerOpen(true)}
-                    onOpenSnapshots={() => {
-                      setSnapshotSessionId(session.id);
-                      void onLoadWorldSessions();
-                    }}
+                    onOpenSnapshots={openSnapshots}
                     onOpenSettings={() => settings.setOpen(true)}
                     onRestart={() => void handleRestart()}
-                    onExport={() => void exportChat(t, session.id, messages)}
+                    onExport={() => void exportPlayerArchive(t, session.id)}
                     onOpenDatabase={() => emitNavEvent("open-database")}
                   />
                 }
@@ -975,6 +975,9 @@ export function GameView({
                       </div>
                     ),
                     renderComposer,
+                    // The same entry the session menu uses; the dialog below
+                    // owns every save decision for this session.
+                    openSnapshots,
                   }}
                   sessionBridgeAllowed={viewConsent.isAllowed(activePluginView)}
                   isCurrent={currentView(activePluginView)}

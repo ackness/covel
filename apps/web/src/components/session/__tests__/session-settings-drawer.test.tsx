@@ -4,6 +4,7 @@ import {
   render,
   screen,
   within,
+  waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
@@ -70,6 +71,7 @@ function show(
     executing: false,
     resolvedSlots: [],
     onLoadSessions: vi.fn(),
+    onRenameSave: vi.fn().mockResolvedValue(undefined),
     onSwitchSession: vi.fn(),
     onDeleteSession: vi.fn().mockResolvedValue(undefined),
     onTogglePlugin: vi.fn(),
@@ -128,4 +130,19 @@ it("opens the model settings from the plugin list", () => {
   const props = show();
   fireEvent.click(screen.getByRole("button", { name: "to model settings" }));
   expect(props.onOpenModelSettings).toHaveBeenCalled();
+});
+
+it("renames the current save through its settings", async () => {
+  const props = show({
+    session: { ...record("current", 5), saveName: "Before" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Rename save" }));
+  const input = screen.getByRole("textbox", { name: "Save name" });
+  expect(input).toHaveProperty("value", "Before");
+  fireEvent.change(input, { target: { value: "After" } });
+  fireEvent.click(screen.getByRole("button", { name: /^Save$/ }));
+  await waitFor(() =>
+    expect(screen.queryByRole("textbox", { name: "Save name" })).toBeNull(),
+  );
+  expect(props.onRenameSave).toHaveBeenCalledWith("After");
 });

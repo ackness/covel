@@ -7,6 +7,10 @@ import {
   type SessionRecord,
   type WorldRecord,
 } from "@covel/store/browser-sync";
+import {
+  buildPlayerArchive,
+  type PlayerArchive,
+} from "@covel/store/player-archive";
 import Dexie, { type Table } from "dexie";
 import { sha256Hex } from "@/lib/media-hash.js";
 
@@ -440,6 +444,23 @@ export class BrowserVault {
     return record ? validateBrowserCheckpoint(record.checkpoint) : null;
   }
 
+  async readPlayerArchive(sessionId: string): Promise<PlayerArchive> {
+    const { checkpoint, world } = await this.db.transaction(
+      "r",
+      this.db.checkpoints,
+      this.db.worlds,
+      async () => {
+        const checkpoint = await this.getCheckpoint(sessionId);
+        if (!checkpoint) throw new Error("Session checkpoint unavailable");
+        const world = checkpoint.session.worldId
+          ? await this.getWorld(checkpoint.session.worldId)
+          : checkpoint.world;
+        return { checkpoint, world };
+      },
+    );
+    return buildPlayerArchive({ ...checkpoint, world });
+  }
+
   async getLatestCheckpoint(
     sessionId: string,
   ): Promise<BrowserCheckpoint | null> {
@@ -460,15 +481,18 @@ export class BrowserVault {
   async listSessions(
     worldId?: string,
   ): Promise<readonly BrowserVaultSession[]> {
-    const heads = worldId
-      ? await this.db.heads.where("session.worldId").equals(worldId).toArray()
-      : await this.db.heads.orderBy("sessionId").toArray();
+    const readHeads = () =>
+      worldId
+        ? this.db.heads.where("session.worldId").equals(worldId).toArray()
+        : this.db.heads.orderBy("sessionId").toArray();
+    const heads = await readHeads();
     if (heads.every((head) => head.snapshotIds)) return heads;
     return this.db.transaction(
       "rw",
       this.db.checkpoints,
       this.db.heads,
       async () => {
+        const heads = await readHeads();
         const result: BrowserVaultSession[] = [];
         for (const head of heads) {
           if (head.snapshotIds) result.push(head);

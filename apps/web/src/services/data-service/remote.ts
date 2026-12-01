@@ -180,8 +180,12 @@ export class RemoteDataService implements DataService {
   createSessionSnapshot(sessionId: string) {
     return api.createSessionSnapshot(sessionId);
   }
-  forkSessionFromSnapshot(sessionId: string, snapshotId: string) {
-    return api.forkSessionFromSnapshot(sessionId, snapshotId);
+  forkSessionFromSnapshot(
+    sessionId: string,
+    snapshotId: string,
+    saveName?: string,
+  ) {
+    return api.forkSessionFromSnapshot(sessionId, snapshotId, saveName);
   }
 
   async getSession(sessionId: string) {
@@ -192,34 +196,8 @@ export class RemoteDataService implements DataService {
       return nullIfMissing(err);
     }
   }
-  async createSession(
-    worldId: string,
-    id?: string,
-    plugins?: string[],
-    locale?: string,
-    loreOverride?: string,
-    excludedPlugins?: string[],
-    autoAdvanceLimit?: number,
-    seatRole?: import("@covel/shared").SeatRole,
-  ) {
-    const creationOptions: [
-      autoAdvanceLimit?: number,
-      seatRole?: import("@covel/shared").SeatRole,
-    ] =
-      seatRole !== undefined
-        ? [autoAdvanceLimit, seatRole]
-        : autoAdvanceLimit === undefined
-          ? []
-          : [autoAdvanceLimit];
-    return api.createSession(
-      worldId,
-      id,
-      plugins,
-      locale,
-      loreOverride,
-      excludedPlugins,
-      ...creationOptions,
-    );
+  createSession(...args: Parameters<typeof api.createSession>) {
+    return api.createSession(...args);
   }
   async updateSession(sessionId: string, updates: SessionPatch) {
     return api.updateSession(sessionId, updates);
@@ -228,6 +206,10 @@ export class RemoteDataService implements DataService {
     return this.deleteWithCacheCleanup({ kind: "session", id: sessionId }, () =>
       api.deleteSession(sessionId),
     );
+  }
+
+  async getPlayerArchive(sessionId: string) {
+    return api.getPlayerArchive(sessionId);
   }
 
   async listMessages(sessionId: string) {

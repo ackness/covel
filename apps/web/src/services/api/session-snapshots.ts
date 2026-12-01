@@ -72,6 +72,7 @@ export function createSessionSnapshot(
 export async function forkSessionFromSnapshot(
   sessionId: string,
   fromSnapshotId: string,
+  saveName?: string,
 ): Promise<SessionForkResult> {
   await getSessionToken("");
   const { ownerToken, ...fork } = await request(
@@ -79,7 +80,7 @@ export async function forkSessionFromSnapshot(
     {
       method: "POST",
       operatorAuth: true,
-      body: JSON.stringify({ fromSnapshotId }),
+      body: JSON.stringify({ fromSnapshotId, saveName }),
       schema: forkResponseSchema,
       silentErrors: true,
     },

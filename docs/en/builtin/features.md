@@ -87,6 +87,12 @@ In "Settings", "Install & manage" can install plugin packages, world packages an
 
 The packaged desktop app can restart its bundled backend. A desktop shell running from source does not own the external development server, so restart buttons in Desktop and Install & manage are disabled. Restart the server in the terminal running `pnpm dev` instead.
 
+## Export a save archive
+
+In a game, open **Menu → Export save**. After you confirm, Covel downloads `covel-archive.json`. It includes the saved story, supported cards, and submitted answers from the full history, including turns no longer on screen. It also includes world, character, and supported game state for reading or adapting the story. Media are listed by reference; the file does not include images or audio. A failed read does not download an incomplete file.
+
+Review the text before sharing: the story and your answers can still contain private information. You cannot resume play from the JSON. To keep a restorable copy of desktop data, follow [Data, backup, and upgrades](../start/data-and-upgrade.md#backup).
+
 ## Export and import settings
 
 Under "Saves & data" in "Settings". "Export settings" saves the settings on this device as a JSON file, which you can use as a backup or move to another device. The default file does not include API keys. Tick "Include API keys (sensitive)" to include them. Keep this file safe.
@@ -95,7 +101,7 @@ When importing, choose the file first. In the preview, tick the items you want t
 
 ## Snapshots and forks
 
-Open **Menu → Snapshots and forks…** in the session toolbar and choose a snapshot by turn to start a separate game. Open **Saved games** for that world to rename a save, check where a fork started, or open the original. In the immersive Stage view, exit immersive mode to reveal the toolbar. See [how to save and fork](../start/data-and-upgrade.md#snapshots-and-forks).
+Open **Menu → Snapshots and forks…** in the session toolbar and choose a snapshot by turn and confirm the new save name to start a separate game. Open **Saved games** for that world to rename a save, check where a fork started, or open the original. In the immersive Stage view, exit immersive mode to reveal the toolbar. See [how to save and fork](../start/data-and-upgrade.md#snapshots-and-forks).
 
 ## Session orchestration settings
 

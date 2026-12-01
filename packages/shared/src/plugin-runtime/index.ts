@@ -1,3 +1,4 @@
+export { extractPluginMessageTurnId } from "./plugin-message-turn-id.js";
 export type {
   PluginExtensionContext,
   PluginExtensionDefinition,
