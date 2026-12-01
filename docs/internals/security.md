@@ -117,6 +117,8 @@ browser-private 一列只对访客开放他们用自己的密钥和存档做的�
   - **门控前检查（`RpcApprovalGate`）**：评估需要权限的插件操作时先运行统一策略检查（`evaluateRpcApproval`）：先检查 L1 天花板（`ceiling`）、L2 实例策略（`policy`）与 L3 显式拒绝（`grant`），任一层拒绝即返回 `403`（`capability_disabled`、`capability_denied_by_policy`、`capability_denied_by_grant`）；若均未拒绝，再对服务端代码与 runtime 动作检查有效 L3 持久放行（`persistent-grant`）或可信来源策略（`trusted-source`）；仍未决议时才进入 L4 会话级 / 一次性审批队列（`202 approval-required`）。在共享形态下，`plugin.communityCode: "operator-only"` 同时约束会话插件列表、世界数据投影与编排查询，非运维调用方不会获得社区代码授权。
   - **声明式插件与运行时能力**：`plugin.declarative` 的 L1–L3 策略统一应用于启用、动作预检、插件 RPC、事件派发、浏览器检查点导入、后台任务重试与会话分叉；`net.httpDeclared` 在入口 `covel.http`、function runtime 与 presentation runtime 的全部声明出站请求中实时生效；`plugin.globalAutoEnable` 门控新建会话时声明 `globalSessionDefault: "optional"` 的辅助插件自动加入；`session.bridgeWrite` 门控非框架插件 RPC 与 `plugin-data` 写入；`runtime.highRiskTools` 门控非只读且非幂等的模型工具调用。
 
+[玩家归档](../reference/api.md#get-apisessionsidarchive)比数据库视图和恢复 checkpoint 更窄。它从持久化展示消息里提取已知结构和明确列出的展示字段，不带任意插件 KV、动态 UI spec、角色私有字段、trace 内容和签名媒体 URL。服务端在读取前验证所有者与会话代次，并在发回结果前再次核对代次。BrowserVault 一起读取本地存档和世界。两端都不运行插件；展示过的故事和回答仍可能包含私人信息。
+
 ## Outbound requests (SSRF guard)
 
 服务端替玩家向模型供应商发请求。SSRF 防护要保证这些请求不会被引到内网或本机上的服务。

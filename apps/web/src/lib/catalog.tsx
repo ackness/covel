@@ -21,6 +21,7 @@ import { GraphCanvas } from "./graph-canvas.js";
 import {
   SessionMessages,
   SessionComposer,
+  SessionSnapshotsButton,
 } from "./catalog/session-view-renderers.js";
 import {
   filterItems,
@@ -139,6 +140,7 @@ const covelComponents = {
   SceneCastList,
   SessionMessages,
   SessionComposer,
+  SessionSnapshotsButton,
   CharacterFieldsView,
   CharacterAvatar,
   // Interactive

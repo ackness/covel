@@ -152,9 +152,9 @@ export function buildAppMenu(): Electron.Menu {
         },
         { type: "separator" },
         {
-          label: t("menu.exportChat"),
+          label: t("menu.exportSave"),
           accelerator: "CmdOrCtrl+Shift+E",
-          click: () => sendMenuAction("covel:menu:export-chat"),
+          click: () => sendMenuAction("covel:menu:export-save"),
         },
         { type: "separator" },
         ...(!isMac

@@ -704,6 +704,14 @@ export function registerPersistenceStoreSuites(
       const result = await store.getSnapshot(forkChild.id);
       expect(result!.kind).toBe("fork");
       expect(result!.parentId).toBe(origin.id);
+      expect(await store.listSnapshotForks([forkChild.sessionId])).toEqual([
+        {
+          sessionId: forkChild.sessionId,
+          parentSessionId: origin.sessionId,
+          completedPlayerTurns: 2,
+        },
+      ]);
+      expect(await store.listSnapshotForks([origin.sessionId])).toEqual([]);
     });
   });
 
@@ -747,6 +755,7 @@ export function registerPersistenceStoreSuites(
 
       const largeMeta = page[1]!;
       expect(largeMeta.turnId).toBe("turn-b");
+      expect(largeMeta).toHaveProperty("completedPlayerTurns", 2);
       expect(largeMeta.kind).toBe("auto");
       // Payload is projected away; only its serialized length survives.
       expect(largeMeta).not.toHaveProperty("payload");

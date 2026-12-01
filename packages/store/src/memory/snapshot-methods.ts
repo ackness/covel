@@ -148,6 +148,20 @@ export function createSnapshotMethods(state: MemoryState): MemoryStoreMethods {
       ).map((r) => structuredClone(r));
     },
 
+    async listSnapshotForks(sessionIds) {
+      const selected = new Set(sessionIds);
+      return [...state.snapshots.values()]
+        .filter(
+          (record) => record.kind === "fork" && selected.has(record.sessionId),
+        )
+        .map((record) => ({
+          sessionId: record.sessionId,
+          parentSessionId:
+            state.snapshots.get(record.parentId ?? "")?.sessionId ?? null,
+          completedPlayerTurns: record.payload.session.completedPlayerTurns,
+        }));
+    },
+
     async listSnapshotsPage(sessionId, opts) {
       // JS mirror of the SQL keyset page: sort by `(createdAt, id)` then slice
       // the window. Metadata only — `size` is the serialized payload length,
@@ -160,6 +174,7 @@ export function createSnapshotMethods(state: MemoryState): MemoryStoreMethods {
         id: r.id,
         sessionId: r.sessionId,
         turnId: r.turnId,
+        completedPlayerTurns: r.payload.session.completedPlayerTurns,
         kind: r.kind,
         ...(r.parentId != null ? { parentId: r.parentId } : {}),
         ...(r.branchNodeId != null ? { branchNodeId: r.branchNodeId } : {}),

@@ -1,4 +1,5 @@
 import type { SessionRecord } from "@covel/store";
+import { saveNameSchema } from "@covel/shared/session";
 import type { SessionStatus } from "@covel/shared";
 import {
   autoAdvanceLimitSchema,
@@ -30,6 +31,7 @@ type ParsedCreateSessionBody =
       loreOverride: string | undefined;
       autoAdvanceLimit: number | undefined;
       seatRole: import("@covel/shared").SeatRole | undefined;
+      saveName: string | undefined;
     }
   | { ok: false; error: string };
 
@@ -88,6 +90,7 @@ export function parseCreateSessionBody(
     loreOverride: loreOverride.data,
     autoAdvanceLimit: request.data.autoAdvanceLimit,
     seatRole: request.data.seatRole,
+    saveName: request.data.saveName,
   };
 }
 
@@ -120,6 +123,14 @@ export function buildSessionPatchUpdates(
     const limit = autoAdvanceLimitSchema.safeParse(body.autoAdvanceLimit);
     if (!limit.success) return { ok: false, error: limit.error.message };
     updates.metadata = { autoAdvanceLimit: limit.data };
+  }
+  if (body.saveName !== undefined) {
+    const name = saveNameSchema.safeParse(body.saveName);
+    if (!name.success) return { ok: false, error: name.error.message };
+    updates.metadata = {
+      ...updates.metadata,
+      saveName: name.data || undefined,
+    };
   }
 
   // Validate status against the SessionStatus union. Pre-existing code

@@ -1,6 +1,7 @@
 import { Loader2, Play } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { SeatRole } from "@covel/shared";
+import { MAX_SAVE_NAME_LENGTH } from "@covel/shared/session";
 import { Button } from "@/components/ui/button.js";
 
 export type ModelLine =
@@ -13,6 +14,9 @@ interface StartPanelProps {
   readonly isStarting: boolean;
   readonly canStart: boolean;
   readonly onStart: () => void;
+  /** Optional note name the player gives the save they are about to start. */
+  readonly saveName: string;
+  readonly onSaveNameChange: (value: string) => void;
   readonly roles: readonly SeatRole[];
   readonly seatRole: SeatRole;
   readonly onSeatRoleChange: (role: SeatRole) => void;
@@ -86,6 +90,19 @@ export function StartPanel(props: StartPanelProps) {
           </fieldset>
         )}
       </div>
+
+      <label className="flex max-w-md flex-col gap-1 text-xs text-muted-foreground">
+        {t("session.saveName")}
+        <input
+          type="text"
+          className="ui-input-shell w-full px-2 py-1.5 text-sm"
+          maxLength={MAX_SAVE_NAME_LENGTH}
+          placeholder={t("session.saveNamePlaceholder")}
+          value={props.saveName}
+          disabled={props.isStarting}
+          onChange={(event) => props.onSaveNameChange(event.target.value)}
+        />
+      </label>
 
       <p
         className={`text-sm ${

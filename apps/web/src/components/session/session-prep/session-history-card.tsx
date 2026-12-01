@@ -1,4 +1,6 @@
-import { History, Loader2, Trash2 } from "lucide-react";
+import { History, Loader2, Pencil, Trash2 } from "lucide-react";
+import { useState } from "react";
+import { SaveNameForm } from "../save-name-form.js";
 import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge.js";
 import { Button } from "@/components/ui/button.js";
@@ -6,6 +8,9 @@ import { Card, CardContent } from "@/components/ui/card.js";
 import type * as api from "@/services/api.js";
 import {
   formatSessionDate,
+  orderedSaveHistory,
+  forkSourceLabel,
+  saveTitle,
   sessionSaveLabel,
   sessionStatusLabel,
   sessionTurnLabel,
@@ -13,7 +18,8 @@ import {
 import { CollapsibleCardHeader } from "./collapsible-card-header.js";
 
 interface SessionHistoryCardProps {
-  activeSessions: api.SessionRecord[];
+  sessions: api.SessionRecord[];
+  onRename: (id: string, name: string) => Promise<void>;
   status?: "loading" | "success" | "error";
   onRetry?: () => void;
   expanded: boolean;
@@ -27,7 +33,8 @@ interface SessionHistoryCardProps {
 }
 
 export function SessionHistoryCard({
-  activeSessions,
+  sessions,
+  onRename,
   status = "success",
   onRetry,
   expanded,
@@ -38,8 +45,8 @@ export function SessionHistoryCard({
   onRequestDelete,
 }: SessionHistoryCardProps) {
   const { t, i18n } = useTranslation();
-
-  if (activeSessions.length === 0 && status === "success") return null;
+  const [editingId, setEditingId] = useState<string>();
+  if (sessions.length === 0 && status === "success") return null;
 
   return (
     <Card>
@@ -49,7 +56,7 @@ export function SessionHistoryCard({
         contentId="session-history-content"
         summary={
           status === "success"
-            ? t("session.historySummary", { count: activeSessions.length })
+            ? t("session.historySummary", { count: sessions.length })
             : undefined
         }
       >
@@ -57,7 +64,7 @@ export function SessionHistoryCard({
         {t("session.history", "Saved games")}
         {status === "success" && (
           <Badge variant="secondary" className="text-xs ml-1">
-            {activeSessions.length}
+            {sessions.length}
           </Badge>
         )}
       </CollapsibleCardHeader>
@@ -81,12 +88,13 @@ export function SessionHistoryCard({
               </Button>
             </div>
           )}
-          {activeSessions.map((session) => (
+          {orderedSaveHistory(sessions).map(({ session, depth }) => (
             <div
               key={session.id}
-              className="flex items-center justify-between border border-border px-4 py-3 hover:bg-muted/50 transition-colors"
+              style={{ marginInlineStart: `${Math.min(depth, 4)}rem` }}
+              className="flex flex-wrap items-center justify-between gap-2 border border-border px-4 py-3 hover:bg-muted/50 transition-colors"
             >
-              <div className="flex items-center gap-3 min-w-0">
+              <div className="flex min-w-0 flex-auto items-center gap-3">
                 <div
                   className={`w-2 h-2 rounded-full shrink-0 ${
                     session.status === "active"
@@ -95,10 +103,15 @@ export function SessionHistoryCard({
                   }`}
                 />
                 <div className="min-w-0">
-                  <span className="text-xs font-mono text-muted-foreground">
-                    {session.id.slice(0, 16)}
+                  <span className="text-sm font-medium wrap-anywhere">
+                    {saveTitle(t, session)}
                   </span>
-                  <div className="flex items-center gap-2 mt-0.5">
+                  {session.forkOrigin && (
+                    <p className="text-xs wrap-anywhere text-muted-foreground">
+                      {forkSourceLabel(t, session, sessions)}
+                    </p>
+                  )}
+                  <div className="mt-0.5 flex flex-wrap items-center gap-2">
                     <Badge variant="outline" className="text-xs">
                       {sessionStatusLabel(t, session.status)} ·{" "}
                       {sessionTurnLabel(t, session.completedPlayerTurns)}
@@ -125,7 +138,25 @@ export function SessionHistoryCard({
                   )}
                   {resumingId === session.id
                     ? t("session.resuming", "Resuming…")
-                    : t("session.resume")}
+                    : t(
+                        session.status === "ended"
+                          ? "session.openSave"
+                          : "session.resume",
+                      )}
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  aria-label={t("session.renameSaveAria", {
+                    name: saveTitle(t, session),
+                  })}
+                  onClick={() => {
+                    setEditingId(session.id);
+                  }}
+                >
+                  <Pencil data-icon="inline-start" />
+                  {t("session.renameSave")}
                 </Button>
                 <Button
                   variant="ghost"
@@ -151,6 +182,16 @@ export function SessionHistoryCard({
                   )}
                 </Button>
               </div>
+              {editingId === session.id && (
+                <SaveNameForm
+                  initialName={session.saveName}
+                  onCancel={() => setEditingId(undefined)}
+                  onSave={async (name) => {
+                    await onRename(session.id, name);
+                    setEditingId(undefined);
+                  }}
+                />
+              )}
             </div>
           ))}
         </CardContent>

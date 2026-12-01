@@ -21,7 +21,7 @@ import {
   setActiveSessionPaletteCommands,
 } from "@/lib/platform-ui-events.js";
 import { requestConfirm } from "@/lib/confirm-channel.js";
-import { exportChat } from "@/lib/chat-export.js";
+import { exportPlayerArchive } from "@/lib/player-archive-export.js";
 import { useSetting } from "@/settings/use-settings.js";
 import { useCallback, useMemo, useState, useRef, useEffect } from "react";
 import { useTranslation } from "react-i18next";
@@ -138,6 +138,7 @@ export function GameView({
     resumeSession: onSwitchSession,
     deleteSession: onDeleteSession,
     loadWorldSessions: onLoadWorldSessions,
+    renameCurrentSave,
     loadSessionPlugins: onLoadSessionPlugins,
     toggleSessionPlugin: onTogglePlugin,
   } = useSession();
@@ -362,6 +363,10 @@ export function GameView({
   const [suspensionsOpen, setSuspensionsOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [snapshotSessionId, setSnapshotSessionId] = useState<string>();
+  const openSnapshots = () => {
+    void onLoadWorldSessions();
+    setSnapshotSessionId(session.id);
+  };
   const [mobileRightOpen, setMobileRightOpen] = useState(false);
   const sessionPlatformSpecs = useSessionPlatformSpecs(
     session.id,
@@ -483,6 +488,7 @@ export function GameView({
 
   const [developerMode] = useSetting<boolean>("ui.developerView");
   const otherSessions = worldSessions.filter((s) => s.id !== session.id);
+  const listedSave = worldSessions.find((save) => save.id === session.id);
   // The author views belong to developer mode; without it, read.
   useEffect(() => {
     if (!developerMode && (viewMode === "detailed" || viewMode === "raw"))
@@ -655,7 +661,7 @@ export function GameView({
       <SessionSettingsDrawer
         open={drawerOpen}
         onOpenChange={setDrawerOpen}
-        session={session}
+        session={{ ...session, forkOrigin: listedSave?.forkOrigin }}
         world={world}
         otherSessions={otherSessions}
         plugins={plugins}
@@ -664,6 +670,7 @@ export function GameView({
         executing={executing}
         resolvedSlots={resolvedSlots}
         onLoadSessions={onLoadWorldSessions}
+        onRenameSave={renameCurrentSave}
         onSwitchSession={onSwitchSession}
         onDeleteSession={onDeleteSession}
         onTogglePlugin={onTogglePlugin}
@@ -676,9 +683,14 @@ export function GameView({
       {snapshotSessionId === session.id && (
         <SessionSnapshotsDialog
           key={session.id}
-          sessionId={session.id}
+          worldSessions={worldSessions}
+          session={session}
           executing={executing}
           onClose={() => setSnapshotSessionId(undefined)}
+          onViewSaves={() => {
+            setSnapshotSessionId(undefined);
+            setDrawerOpen(true);
+          }}
           onOpenFork={(id) => {
             void navigate({ to: "/session", search: { sid: id } });
           }}
@@ -774,10 +786,10 @@ export function GameView({
                       />
                     }
                     onOpenGameSettings={() => setDrawerOpen(true)}
-                    onOpenSnapshots={() => setSnapshotSessionId(session.id)}
+                    onOpenSnapshots={openSnapshots}
                     onOpenSettings={() => settings.setOpen(true)}
                     onRestart={() => void handleRestart()}
-                    onExport={() => void exportChat(t, session.id, messages)}
+                    onExport={() => void exportPlayerArchive(t, session.id)}
                     onOpenDatabase={() => emitNavEvent("open-database")}
                   />
                 }
@@ -963,6 +975,9 @@ export function GameView({
                       </div>
                     ),
                     renderComposer,
+                    // The same entry the session menu uses; the dialog below
+                    // owns every save decision for this session.
+                    openSnapshots,
                   }}
                   sessionBridgeAllowed={viewConsent.isAllowed(activePluginView)}
                   isCurrent={currentView(activePluginView)}

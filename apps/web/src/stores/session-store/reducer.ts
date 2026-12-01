@@ -1,3 +1,4 @@
+import { extractPluginMessageTurnId } from "@covel/shared/plugin-runtime";
 import { executionProgressStep } from "./execution-progress.js";
 import { reduceOutputDrafts } from "./output-drafts.js";
 import { appendReasoningStep } from "./reasoning.js";
@@ -21,7 +22,6 @@ import {
 } from "./execution-steps.js";
 import {
   applyPluginMessageSurface,
-  extractPluginMessageTurnId,
   refreshPluginMessageSurfaces,
 } from "./plugin-message-surface.js";
 import {

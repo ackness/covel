@@ -8,6 +8,7 @@ import { captureCreatePluginScope } from "./session/create-plugin-scope.js";
 import { authorizedSessionPluginIds } from "./session/plugins.js";
 import { registerOrchestrationRoutes } from "./orchestration.js";
 import { resolveAutoAdvanceLimit } from "@covel/shared";
+import { sessionSaveName } from "@covel/shared/session";
 import { readLockedSession } from "./session/locked-mutation.js";
 import {
   invalidateSessionEvents,
@@ -105,6 +106,7 @@ import { importWorldEmbeddedLorebook } from "./session/world-lorebook.js";
 import { registerSessionMediaTokenRoute } from "./session/media-token-route.js";
 import { registerSessionPluginRoutes } from "./session/plugin-routes.js";
 import type { SessionRouteEnv } from "./session/route-env.js";
+import { registerSessionArchiveRoute } from "./session/archive-route.js";
 import { registerSessionViewRoute } from "./session/view-route.js";
 import { registerSessionDeleteRoute } from "./session/delete-route.js";
 import { registerSessionMemoryIndexRoutes } from "./session/memory-index-route.js";
@@ -187,6 +189,7 @@ export const sessionRoutes = new Hono<SessionRouteEnv>();
 registerSessionMediaTokenRoute(sessionRoutes);
 registerSessionPluginRoutes(sessionRoutes);
 registerSessionViewRoute(sessionRoutes);
+registerSessionArchiveRoute(sessionRoutes);
 registerSessionDeleteRoute(sessionRoutes);
 registerSessionMemoryIndexRoutes(sessionRoutes);
 registerSessionSeatRoutes(sessionRoutes);
@@ -236,6 +239,7 @@ function sanitizeSessionForResponse<T extends SessionRecord>(
   return {
     ...session,
     incarnation: publicSessionIncarnation(session),
+    ...sessionSaveName(session.metadata),
     autoAdvanceLimit: resolveAutoAdvanceLimit(
       session.metadata?.autoAdvanceLimit,
     ),
@@ -267,8 +271,19 @@ sessionRoutes.get("/", async (c) => {
   // Decorate each session with embedding metadata so the archive list
   // can show RAG status badges without an extra round-trip per row.
   // listVectorModels is called once and shared across all sessions.
-  const decorated = await decorateSessionList(store, filtered);
-  return c.json({ items: decorated.map(sanitizeSessionForResponse) });
+  const [decorated, forks] = await Promise.all([
+    decorateSessionList(store, filtered),
+    store.listSnapshotForks(filtered.map((session) => session.id)),
+  ]);
+  const origins = new Map(
+    forks.map(({ sessionId, ...origin }) => [sessionId, origin]),
+  );
+  return c.json({
+    items: decorated.map((session) => ({
+      ...sanitizeSessionForResponse(session),
+      forkOrigin: origins.get(session.id),
+    })),
+  });
 });
 
 // POST /sessions
@@ -499,6 +514,7 @@ sessionRoutes.post("/", async (c) => {
       ...(parsedCreate.autoAdvanceLimit !== undefined
         ? { autoAdvanceLimit: parsedCreate.autoAdvanceLimit }
         : {}),
+      ...(parsedCreate.saveName ? { saveName: parsedCreate.saveName } : {}),
       pluginSelection: storedPluginSelection({
         requested: [
           ...new Set([

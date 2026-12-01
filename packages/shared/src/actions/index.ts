@@ -46,3 +46,10 @@ export function isSinglePlayerInput(
           (action.kind === "say" && action.fields === undefined)),
   );
 }
+
+export {
+  publicInteraction,
+  publicInteractionSchema,
+  readBlockInteractionRef,
+  type PublicInteraction,
+} from "./public-interaction.js";

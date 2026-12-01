@@ -715,9 +715,9 @@ curl -X DELETE http://localhost:3001/api/sessions/<sessionId>
 
 从快照分叉时，客户端向新会话请求同样的首次导出，并带上 `/fork` 返回的 `forkSnapshotId`。服务端核对快照属于新会话、由这次分叉创建，并且玩家回合计数与新会话相同。这样即使源快照已包含玩家回合，新存档也能从 revision `1` 开始。
 
-| 方法 | 路径                                   | 描述                                                                                   |
-| ---- | -------------------------------------- | -------------------------------------------------------------------------------------- |
-| PUT  | `/api/sessions/:id/browser-checkpoint` | body `{ checkpoint }`；事务性地替换临时 MemoryStore 工作区                             |
+| 方法 | 路径                                   | 描述                                                                          |
+| ---- | -------------------------------------- | ----------------------------------------------------------------------------- |
+| PUT  | `/api/sessions/:id/browser-checkpoint` | body `{ checkpoint }`；事务性地替换临时 MemoryStore 工作区                    |
 | POST | `/api/sessions/:id/browser-commit`     | body `{ actionId, baseRevision, forkSnapshotId? }`，导出下一版完整 checkpoint |
 
 - `browser-checkpoint` 拒绝过期的 revision，也拒绝 revision 相同但 head 不同的分叉。
@@ -727,19 +727,19 @@ curl -X DELETE http://localhost:3001/api/sessions/<sessionId>
 
 #### 校验与错误
 
-| 状态码 | `code`                             | 什么时候                                                                                                                                    |
-| ------ | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| 400    | `invalid_checkpoint`               | checkpoint 结构不合法，包括 `checkpoint.messages` 里有重复的消息 ID                                                                         |
-| 400    | `invalid_checkpoint_scope`         | checkpoint 的 `sessionId` 和路径里的 `:id` 不一致，或 `profile` 不是 `browser-private`                                                      |
-| 400    | `session_record_scope_conflict`    | 快照、挂起记录或世界导入账本的全局记录 ID 已经属于其他会话                                                                                  |
-| 401    | `operator_token_required`          | 普通所有者通过 checkpoint 引用服务端还没有的世界（见下文“共享部署”）                                                                        |
-| 401    | —                                  | 排队期间会话的所有者变了                                                                                                                    |
-| 409    | `browser_private_profile_required` | 服务端的存储不是 MemoryStore                                                                                                                |
-| 409    | `unsupported_browser_mutation`     | 有 durable detached job 时，上传删除或改写了执行域，或改变了会话身份                                                                        |
-| 409    | `world_deleting`                   | 原世界或目标世界正在删除                                                                                                                    |
-| 409    | `browser_checkpoint_required`      | 还没有上传过 checkpoint，且本次请求不符合新存档或分叉存档的首次导出条件 |
-| 409    | —                                  | revision 冲突、会话实例变了或会话正在删除                                                                                                   |
-| 413    | —                                  | `browser-checkpoint` 的请求体超过 64 MiB                                                                                                    |
+| 状态码 | `code`                             | 什么时候                                                                               |
+| ------ | ---------------------------------- | -------------------------------------------------------------------------------------- |
+| 400    | `invalid_checkpoint`               | checkpoint 结构不合法，包括 `checkpoint.messages` 里有重复的消息 ID                    |
+| 400    | `invalid_checkpoint_scope`         | checkpoint 的 `sessionId` 和路径里的 `:id` 不一致，或 `profile` 不是 `browser-private` |
+| 400    | `session_record_scope_conflict`    | 快照、挂起记录或世界导入账本的全局记录 ID 已经属于其他会话                             |
+| 401    | `operator_token_required`          | 普通所有者通过 checkpoint 引用服务端还没有的世界（见下文“共享部署”）                   |
+| 401    | —                                  | 排队期间会话的所有者变了                                                               |
+| 409    | `browser_private_profile_required` | 服务端的存储不是 MemoryStore                                                           |
+| 409    | `unsupported_browser_mutation`     | 有 durable detached job 时，上传删除或改写了执行域，或改变了会话身份                   |
+| 409    | `world_deleting`                   | 原世界或目标世界正在删除                                                               |
+| 409    | `browser_checkpoint_required`      | 还没有上传过 checkpoint，且本次请求不符合新存档或分叉存档的首次导出条件                |
+| 409    | —                                  | revision 冲突、会话实例变了或会话正在删除                                              |
+| 413    | —                                  | `browser-checkpoint` 的请求体超过 64 MiB                                               |
 
 校验规则：
 
@@ -2444,6 +2444,8 @@ SSE。先发一个 `ready` 事件，之后每 15 秒发一行注释保持连接�
 
 列出所有游戏会话。可以用 `?worldId=` 只看某个世界的会话。
 
+有备注名的会话返回 `saveName`。分叉存档另有 `forkOrigin`，其中 `completedPlayerTurns` 是分叉时的回合数，`parentSessionId` 是直接来源存档的 ID。来源快照已移除时，`parentSessionId` 为 `null`。
+
 > [!NOTE]
 > **隐私门禁**：同时满足下面三条时，本端点固定返回 `{ "items": [] }`，防止公网共享部署下玩家互相枚举会话。
 >
@@ -2496,6 +2498,7 @@ SSE。先发一个 `ready` 事件，之后每 15 秒发一行注释保持连接�
 | `id`               | string   | 否   | 客户端自定义的会话 ID。不提供时自动生成 `{worldId}-{uuid8}`                            |
 | `loreOverride`     | string   | 否   | 本次会话使用的世界背景文本。见下方“世界背景”                                           |
 | `autoAdvanceLimit` | number   | 否   | 自动推进上限，见[会话推进设置](#auto-advance)                                          |
+| `saveName`         | string   | 否   | 存档备注名，去掉首尾空白后最多 80 个 UTF-16 码元。                                     |
 | `seatRole`         | string   | 否   | 新会话的游戏身份：`player`（默认）、`host` 或 `spectator`；后两者没有角色绑定          |
 
 **内容语言（`locale`）:**
@@ -2684,7 +2687,7 @@ SSE。先发一个 `ready` 事件，之后每 15 秒发一行注释保持连接�
 
 #### `PATCH /api/sessions/:id`
 
-更新会话字段。可以改 `status`、`runtimeModelOverrides` 与 [`autoAdvanceLimit`](#auto-advance)。
+更新会话字段。可以改 `saveName`、`status`、`runtimeModelOverrides` 与 [`autoAdvanceLimit`](#auto-advance)。
 
 **参数:**
 
@@ -2706,11 +2709,12 @@ SSE。先发一个 `ready` 事件，之后每 15 秒发一行注释保持连接�
 
 **字段说明:**
 
-| 字段                    | 类型                              | 必填 | 说明                                              |
-| ----------------------- | --------------------------------- | ---- | ------------------------------------------------- |
-| `autoAdvanceLimit`      | number                            | 否   | 推进上限，见[会话自动推进设置](#auto-advance)     |
-| `status`                | `'active' \| 'paused' \| 'ended'` | 否   | 会话生命周期状态                                  |
-| `runtimeModelOverrides` | object                            | 否   | 给单个 runtime 指定模型槽位：`runtimeId → 槽位名` |
+| 字段                    | 类型                              | 必填 | 说明                                                       |
+| ----------------------- | --------------------------------- | ---- | ---------------------------------------------------------- |
+| `autoAdvanceLimit`      | number                            | 否   | 推进上限，见[会话自动推进设置](#auto-advance)              |
+| `saveName`              | string                            | 否   | 备注名，去掉首尾空白后最多 80 个 UTF-16 码元。传空串清除。 |
+| `status`                | `'active' \| 'paused' \| 'ended'` | 否   | 会话生命周期状态                                           |
+| `runtimeModelOverrides` | object                            | 否   | 给单个 runtime 指定模型槽位：`runtimeId → 槽位名`          |
 
 `status`：
 
@@ -4430,6 +4434,23 @@ runtime 报告失败时，它的原始错误保留在 `result.runtimeResults` �
 }
 ```
 
+#### `GET /api/sessions/:id/archive`
+
+返回本存档当前历史的版本化玩家归档。沿用消息接口的会话所有者校验，响应设为 `Cache-Control: no-store`。读取不会修改存档，也不运行插件。任何必需的读取失败时，整个请求失败，不返回部分归档。浏览器私有模式直接从 BrowserVault 生成同一格式，不调用此端点。
+
+| 字段 | 第 1 版 |
+| --- | --- |
+| `format`、`schemaVersion`、`exportedAt` | `"covel-player-archive"`、`1` 和 UTC 导出时间。 |
+| `session` | ID、世界 ID（如有）、状态、阶段、内容语言、启用插件 ID、已完成的玩家回合数和时间。命名后，`metadata.saveName` 中会有存档名。 |
+| `world`、`characters` | 世界标识、对应语言的标题和背景（若本局改过背景，则使用本局背景），以及角色标识、类型、简介和时间。背景排除仅供叙事者阅读的段落；没有世界记录时 `world` 为 `null`。 |
+| `messages` | 从旧到新的全部已保存玩家消息，不受显示窗口或游标限制。包括已提交的故事段落和说话人，以及支持的表单、选项、卡片和媒体引用。未知展示块标记为 `unsupported`，不带原始负载。玩家消息可包含行为种类、行动角色、文本和交互引用，不含任意动作参数。 |
+| `playerInputs` | 已持久化的提交，带提交时间、来源 `turnId` 和 `interactionId`。表单只保留对应回合的展示字段；选项保留选中 ID 和标签。展示过的选项、草稿和建议不算提交。 |
+| `completedPlayerTurns` | 本局账本中已完成的玩家回合及完成时间（`logicalTurnId`、`completedAt`），即使没有展示消息也会保留。不按消息顺序推算回合数。 |
+| `turns` | 回合 ID 与归档中该 ID 对应的最早和最晚时间；不是执行生命周期或逻辑回合序号。 |
+| `pluginState` | 持久化 `message` 卡片状态中支持的展示字段，如行动建议、备选回复、当前选中或已采用的候选 ID，以及当前公开世界维度值。不读取任意插件命名空间，不渲染插件 spec，也不调用插件处理器。 |
+
+媒体引用包含 `id`、`mime`、`size`，不含文件本体、签名 URL 或访问授权。归档可用于阅读和二次创作，不能导入或恢复游戏。它不含凭证、授权、隐藏插件数据、角色私有字段、诊断 trace、提示词和恢复 checkpoint。分享前请检查故事、回答及其他自由文本。
+
 #### `GET /api/sessions/:id/messages/page`
 
 分页读取消息，每页内**按时间正序（旧的在前）**。聊天界面向上滚动时用它一页一页加载历史。
@@ -4921,6 +4942,7 @@ agent 恢复沿用已用步数、纠正计数及其准入上限，不把答案�
       "turnId": "turn-42",
       "kind": "manual",
       "parentId": null,
+      "completedPlayerTurns": 42,
       "createdAt": "2026-04-13T00:00:00.000Z",
       "payloadSize": 18342
     }
@@ -4962,9 +4984,10 @@ agent 恢复沿用已用步数、纠正计数及其准入上限，不把答案�
 { "fromSnapshotId": "<snapshot-uuid>" }
 ```
 
-| 字段             | 类型   | 必填 | 说明                       |
-| ---------------- | ------ | ---- | -------------------------- |
-| `fromSnapshotId` | string | 是   | 来源快照，必须属于这个会话 |
+| 字段             | 类型   | 必填 | 说明                                                   |
+| ---------------- | ------ | ---- | ------------------------------------------------------ |
+| `fromSnapshotId` | string | 是   | 来源快照，必须属于这个会话                             |
+| `saveName`       | string | 否   | 新存档的备注名，去掉首尾空白后最多 80 个 UTF-16 码元。 |
 
 **响应**
 

@@ -148,6 +148,7 @@ export interface SnapshotRecord {
  * transferred or deserialized during a list.
  */
 export interface SnapshotMetadata {
+  readonly completedPlayerTurns: number;
   readonly id: string;
   readonly sessionId: string;
   readonly turnId: string;

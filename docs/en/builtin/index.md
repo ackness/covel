@@ -12,7 +12,7 @@ The built-in plugins and worlds are only demos, and you do not have to use them;
 | [RPG Mechanics](./rpg.md)              | Dice checks, point buy at the start, quests, bag, affinity, hidden story events                         |
 | [Characters and World](./world.md)     | Setup at the start, creating a character, character profiles, world state, time, almanac, relationships |
 | [Stage and Sound](./stage.md)          | Stage mode, scenes and characters on stage, background music                                            |
-| [Built-in App Features](./features.md) | Views, appearance, snapshots and forks, AI world creation, and debugging                                |
+| [Built-in App Features](./features.md) | Views, appearance, saved games, snapshots and forks, JSON archives, AI world creation, and debugging    |
 
 ## Gameplay packs: pick a set of plugins at once
 

@@ -9,6 +9,7 @@ import type {
 
 export interface SessionActions {
   boot: () => Promise<void>;
+  renameCurrentSave: (name: string) => Promise<void>;
   setAutoAdvanceLimit: (limit: number) => Promise<void>;
   selectWorld: (worldId: string) => void;
   startGame: (
@@ -143,4 +144,3 @@ export function useSession(): SessionContextValue {
   const actions = useSessionActions();
   return { state, ...actions };
 }
-

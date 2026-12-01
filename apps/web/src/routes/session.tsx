@@ -4,7 +4,7 @@ import { lazyWithRetry } from "@/lib/lazy-with-retry.js";
 import { useTranslation } from "react-i18next";
 import { Loader2, AlertCircle } from "lucide-react";
 import { useSession } from "@/stores/session-store.js";
-import { exportChat } from "@/lib/chat-export.js";
+import { exportPlayerArchive } from "@/lib/player-archive-export.js";
 import { useSlotConfig } from "@/hooks/use-slot-config.js";
 import { useSessionNavigation } from "@/hooks/use-session-navigation.js";
 import { usePrepWorldRestore } from "@/hooks/use-prep-world-restore.js";
@@ -138,8 +138,6 @@ function SessionScreen() {
   // Desktop bridge: translate Electron menu events into app actions
   const navigateRef = useRef(navigate);
   navigateRef.current = navigate;
-  const messagesRef = useRef(state.messages);
-  messagesRef.current = state.messages;
   const sessionIdRef = useRef(state.session?.id);
   sessionIdRef.current = state.session?.id;
   const tRef = useRef(t);
@@ -166,12 +164,10 @@ function SessionScreen() {
       onImportPlugin: () => settings.openWithKey("packages"),
       onImportWorld: () => settings.openWithKey("packages"),
       onNewWorld: () => navigateRef.current({ to: "/session", search: {} }),
-      onExportChat: () =>
-        void exportChat(
-          tRef.current,
-          sessionIdRef.current,
-          messagesRef.current,
-        ),
+      onExportSave: () => {
+        if (sessionIdRef.current)
+          void exportPlayerArchive(tRef.current, sessionIdRef.current);
+      },
     });
   }, []);
 

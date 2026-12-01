@@ -1,3 +1,4 @@
+import { extractPluginMessageTurnId } from "@covel/shared/plugin-runtime";
 import { orderStoryBeforePluginMessages } from "./message-order.js";
 import { pluginMessageTurnResolver } from "./plugin-message-turn.js";
 import type { SessionState, StreamMessage } from "./types.js";
@@ -14,18 +15,6 @@ function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null;
-}
-
-export function extractPluginMessageTurnId(
-  key: string,
-  value: unknown,
-): string {
-  const record = asRecord(value);
-  return (
-    (typeof record?.__turnId === "string" && record.__turnId) ||
-    (typeof record?.turnId === "string" && record.turnId) ||
-    key
-  );
 }
 
 function collectPluginMessageStates(

@@ -1,3 +1,4 @@
+import { downloadJson } from "@/lib/download-json.js";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Download, Eye, EyeOff } from "lucide-react";
@@ -11,20 +12,6 @@ function readable(text: string): string {
   } catch {
     return text;
   }
-}
-
-function download(name: string, text: string): void {
-  const fileName = name.replace(/[^A-Za-z0-9._-]+/g, "-");
-  const url = URL.createObjectURL(
-    new Blob([text], { type: "application/json" }),
-  );
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = fileName.endsWith(".json") ? fileName : `${fileName}.json`;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
 }
 
 /**
@@ -98,7 +85,7 @@ export function SettingsBackups() {
                     onClick={async () => {
                       const text = await read(name);
                       if (text === null) setShown({ name, text });
-                      else download(name, text);
+                      else downloadJson(name, text);
                     }}
                   >
                     <Download className="mr-1 h-3 w-3" />

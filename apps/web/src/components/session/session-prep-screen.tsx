@@ -30,7 +30,6 @@ import { formatSlotLabel, useSlotConfig } from "@/hooks/use-slot-config.js";
 import { isUsableTextSlot } from "@/lib/usable-text-slot.js";
 import { isDeclaredSlotMissing } from "./session-prep/model-slot-helpers.js";
 import {
-  activeSessionRecords,
   removeSessionById,
   startPluginsPayload,
 } from "./session-prep/session-actions.js";
@@ -343,10 +342,6 @@ export function SessionPrepScreen({
     [onSettingsOpenChange, refreshSlots],
   );
 
-  const activeSessions = useMemo(
-    () => activeSessionRecords(existingSessions),
-    [existingSessions],
-  );
   const visual = useMemo(() => worldVisual(world), [world]);
   const selectedFlowSteps = useMemo(() => {
     if (!flowData) return [];
@@ -390,6 +385,7 @@ export function SessionPrepScreen({
   // or double resume on a slow connection.
   const [isStarting, setIsStarting] = useState(false);
   const [resumingId, setResumingId] = useState<string | null>(null);
+  const [saveName, setSaveName] = useState("");
 
   const handleStart = useCallback(
     async (allowMissingCredentials = false) => {
@@ -412,6 +408,7 @@ export function SessionPrepScreen({
           lore.value === originalLore ? undefined : lore.value,
           excludedPluginIds,
           seatRole,
+          ...(saveName.trim() ? [saveName.trim()] : []),
         );
       } catch {
         // startGameSession stores the actionable message in session state; keep
@@ -430,6 +427,7 @@ export function SessionPrepScreen({
       requestedPluginIds,
       excludedPluginIds,
       seatRole,
+      saveName,
       onStart,
       missingModelUses,
     ],
@@ -562,6 +560,8 @@ export function SessionPrepScreen({
             isStarting={isStarting}
             canStart={canStart}
             onStart={() => void handleStart()}
+            saveName={saveName}
+            onSaveNameChange={setSaveName}
             roles={SEAT_ROLES}
             seatRole={seatRole}
             onSeatRoleChange={setSeatRole}
@@ -875,7 +875,20 @@ export function SessionPrepScreen({
 
           <div className="mt-5">
             <SessionHistoryCard
-              activeSessions={activeSessions}
+              key={world.id}
+              sessions={existingSessions}
+              onRename={async (id, name) => {
+                const updated = await getDataService().updateSession(id, {
+                  saveName: name,
+                });
+                setExistingSessions((current) =>
+                  current.map((save) =>
+                    save.id === id
+                      ? { ...save, saveName: updated.saveName }
+                      : save,
+                  ),
+                );
+              }}
               status={sessionHistoryStatus}
               onRetry={retrySessionHistory}
               expanded={sessionsExpanded}

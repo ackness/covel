@@ -65,7 +65,7 @@ it("warns about keys and saves and links the docs and the running source", () =>
   ).toContain("delete or rotate the key at your provider");
   expect(
     screen.getByText(/Your saves live only in this browser/).textContent,
-  ).toContain("exports the chat log only");
+  ).toContain("cannot restore your progress");
   expect(sharedCard()?.notice.tone).toBe("warning");
   expect(
     screen

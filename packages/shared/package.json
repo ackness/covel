@@ -8,6 +8,10 @@
       "types": "./src/index.ts",
       "import": "./src/index.ts"
     },
+    "./session": {
+      "types": "./src/schemas/session-save-name.ts",
+      "import": "./src/schemas/session-save-name.ts"
+    },
     "./contracts": {
       "types": "./src/framework-contracts.ts",
       "import": "./src/framework-contracts.ts"

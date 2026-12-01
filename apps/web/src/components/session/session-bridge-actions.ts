@@ -7,7 +7,7 @@ import {
 import type { SessionActions } from "@/stores/session-store/context.js";
 import type { SessionState } from "@/stores/session-store/types.js";
 import { isPendingInteractionMessage } from "./game-view/interaction-blocks.js";
-import { publicInteraction } from "./session-bridge-interactions.js";
+import { publicInteraction } from "@covel/shared/actions";
 import type { createInteractionHandles } from "./session-bridge-interactions.js";
 
 type Dependencies = {

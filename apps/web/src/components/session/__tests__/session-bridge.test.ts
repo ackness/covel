@@ -19,10 +19,8 @@ import {
   SESSION_BRIDGE_MAX_MESSAGE_BYTES,
   SESSION_BRIDGE_MAX_TEXT_BYTES,
 } from "../session-bridge.js";
-import {
-  createInteractionHandles,
-  publicInteraction,
-} from "../session-bridge-interactions.js";
+import { createInteractionHandles } from "../session-bridge-interactions.js";
+import { publicInteraction } from "@covel/shared/actions";
 
 const message = (
   id: string,

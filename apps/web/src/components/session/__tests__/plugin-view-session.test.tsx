@@ -50,11 +50,27 @@ const mocks = vi.hoisted(() => ({
   entries: [] as PluginViewEntry[],
   realDiscovery: false,
   fetch: vi.fn<typeof import("@/services/api.js").fetchUiSpecs>(),
+  listSessionSnapshots: vi.fn(async () => ({ items: [], nextCursor: null })),
+  createSessionSnapshot: vi.fn(),
+  forkSessionFromSnapshot: vi.fn(),
 }));
 vi.mock("@/services/api.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/services/api.js")>()),
   fetchUiSpecs: mocks.fetch,
 }));
+vi.mock("@/services/data-service.js", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@/services/data-service.js")>();
+  return {
+    ...actual,
+    getDataService: () =>
+      ({
+        listSessionSnapshots: mocks.listSessionSnapshots,
+        createSessionSnapshot: mocks.createSessionSnapshot,
+        forkSessionFromSnapshot: mocks.forkSessionFromSnapshot,
+      }) as unknown as ReturnType<typeof actual.getDataService>,
+  };
+});
 vi.mock("../game-view/use-plugin-themes.js", () => ({
   usePluginThemes: () => ({ source: undefined, reload: vi.fn() }),
 }));
@@ -160,6 +176,7 @@ const community: PluginViewEntry = {
 };
 let state: SessionState;
 const actions = {
+  loadWorldSessions: vi.fn(async () => {}),
   loadSessionPlugins: vi.fn(async () => {}),
   clearRestoredInput: vi.fn(),
   sendMessage: vi.fn(() => true),
@@ -239,6 +256,10 @@ beforeEach(async () => {
   mocks.entries = [entry, community];
   mocks.realDiscovery = false;
   mocks.fetch.mockReset();
+  mocks.listSessionSnapshots.mockResolvedValue({
+    items: [],
+    nextCursor: null,
+  });
   state = {
     ...initialState,
     session: {
@@ -748,4 +769,47 @@ it("retains busy drafts, keeps Stop outside plugin content and falls back when a
   expect(
     (screen.getByTestId("game-composer-input") as HTMLInputElement).value,
   ).toBe("Second draft");
+});
+
+it("opens the host snapshots dialog only from the declarative button click, never silently", async () => {
+  const savesEntry: PluginViewEntry = {
+    mode: "plugin:community:saves",
+    pluginId: "community",
+    viewId: "saves",
+    label: "Saves",
+    pluginName: "Community",
+    spec: {
+      id: "saves",
+      label: "Saves",
+      alwaysRender: true,
+      view: {
+        component: "Stack",
+        children: [{ component: "SessionSnapshotsButton" }],
+      },
+    },
+  };
+  mocks.entries = [savesEntry];
+  render(shell(<GameView session={state.session!} />));
+  choose("Saves");
+  // Mounting the page must not open the dialog or touch snapshot storage.
+  expect(screen.queryByTestId("session-snapshots-dialog")).toBeNull();
+  expect(mocks.listSessionSnapshots).not.toHaveBeenCalled();
+  // Neither may a plugin-data refresh: only a real click opens the dialog.
+  act(() => {
+    replaceSessionPluginData("s", {
+      community: { entries: { refreshed: { value: 1 } } },
+    });
+  });
+  expect(screen.queryByTestId("session-snapshots-dialog")).toBeNull();
+  expect(mocks.listSessionSnapshots).not.toHaveBeenCalled();
+  const open = screen.getByRole("button", { name: "Snapshots and forks…" });
+  fireEvent.click(open);
+  expect(await screen.findByTestId("session-snapshots-dialog")).toBeTruthy();
+  await waitFor(() =>
+    expect(mocks.listSessionSnapshots).toHaveBeenCalledWith("s", undefined),
+  );
+  // The declarative click only opened the dialog: no save is created or
+  // forked until the player confirms inside it.
+  expect(mocks.createSessionSnapshot).not.toHaveBeenCalled();
+  expect(mocks.forkSessionFromSnapshot).not.toHaveBeenCalled();
 });

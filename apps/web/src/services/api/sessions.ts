@@ -16,6 +16,10 @@ import {
   type BrowserCheckpoint,
   type SessionCommit,
 } from "@covel/store/browser-sync";
+import {
+  playerArchiveSchema,
+  type PlayerArchive,
+} from "@covel/store/player-archive";
 import i18n from "@/i18n";
 import { emitToast } from "@/lib/toast-channel";
 import { actionApprovalSchema, type ActionApproval } from "./actions.js";
@@ -43,6 +47,7 @@ import {
 } from "../session-credentials.js";
 import type {
   MessageRecord,
+  SessionCreateOptions,
   SessionCreateResponse,
   SessionRecord,
   SetupRuntimeState,
@@ -272,8 +277,7 @@ export async function createSession(
   locale?: string,
   loreOverride?: string,
   excludedPlugins?: string[],
-  autoAdvanceLimit?: number,
-  seatRole?: import("@covel/shared").SeatRole,
+  options?: SessionCreateOptions,
 ): Promise<SessionRecord> {
   // Open credential storage before creating server state, and capture any
   // previous authority before the HTTP request can overlap another creation.
@@ -288,8 +292,7 @@ export async function createSession(
         ...(plugins ? { plugins } : {}),
         ...(excludedPlugins ? { excludedPlugins } : {}),
         ...(locale ? { locale } : {}),
-        ...(autoAdvanceLimit !== undefined ? { autoAdvanceLimit } : {}),
-        ...(seatRole !== undefined ? { seatRole } : {}),
+        ...options,
         ...(loreOverride !== undefined ? { loreOverride } : {}),
       }),
     });
@@ -312,7 +315,7 @@ export async function createSession(
 
 export async function updateSession(
   sessionId: string,
-  updates: Partial<Pick<SessionRecord, "status">> & {
+  updates: Partial<Pick<SessionRecord, "status" | "saveName">> & {
     /**
      * Per-runtime model slot overrides. Keys are runtime IDs in the form
      * `pluginId` (single-runtime plugin) or `pluginId/runtimeName` (multi-
@@ -361,6 +364,18 @@ export async function deleteSession(
     throw error;
   }
   await clearCaptured();
+}
+
+export async function getPlayerArchive(
+  sessionId: string,
+): Promise<PlayerArchive> {
+  const archive = await request<PlayerArchive>(
+    `/api/sessions/${encodeURIComponent(sessionId)}/archive`,
+    { schema: playerArchiveSchema, silentErrors: true },
+  );
+  if (!archive || archive.session.id !== sessionId)
+    throw new Error("Session archive unavailable");
+  return archive;
 }
 
 export async function listMessages(

@@ -15,6 +15,8 @@ Covel 是模块化单体：一个仓库、一起发布，内部分成若干包�
 
 其余的库主要由应用和框架在工作区内组合使用。`pnpm test:docs:packages` 按包合并读取文档的测试文件，包括 SDK README 的 peer 版本和导出子路径同步检查，以及声明式示例的公共准入与信任验证，每个包只启动一次测试运行器；具体范围见[命令](./commands.md#documentation-only-changes)。
 
+`@covel/store/player-archive` 导出浏览器可用的玩家归档 schema 和投影。服务端与 BrowserVault 共用它，不会把数据库驱动打进浏览器，也不会把完整 checkpoint 放进下载文件。
+
 ## 三条使用路径
 
 | 使用者                           | 应接触的入口                                                                                                                           | 不需要接触的实现                                                                                                                      |

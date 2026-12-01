@@ -15,7 +15,17 @@
  * `changes`).
  */
 
-import { and, asc, eq, gte, isNull, lt, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  getTableName,
+  gte,
+  inArray,
+  isNull,
+  lt,
+  sql,
+} from "drizzle-orm";
 import type { Column, Table } from "drizzle-orm";
 
 import { cursorPageOrder, cursorPageWhere } from "./cursor.js";
@@ -49,6 +59,7 @@ type StateSnapshotsTable = Table & {
 
 /** Projected row for the payload-free metadata page. */
 interface SnapshotMetaRow {
+  completedPlayerTurns: number;
   id: string;
   sessionId: string;
   turnId: string;
@@ -88,6 +99,7 @@ export type SqlSnapshotRecords = Pick<
   | "saveSnapshot"
   | "getSnapshot"
   | "listSnapshots"
+  | "listSnapshotForks"
   | "listSnapshotsPage"
   | "pruneAutoSnapshots"
   | "saveSuspension"
@@ -108,6 +120,7 @@ export function createSqlSnapshotRecords(
   const { runner, tables, json, values } = deps;
   const { stateSnapshots, suspensions } = tables;
   const { byteOrder } = runner;
+  const completedPlayerTurns = sql<number>`cast(${stateSnapshots.payload} -> 'session' ->> 'completedPlayerTurns' as integer)`;
 
   return {
     // ── Snapshots ────────────────────────────────────────────────
@@ -144,6 +157,25 @@ export function createSqlSnapshotRecords(
       return rows.map((row) => toSnapshotRecord(row, json));
     },
 
+    async listSnapshotForks(sessionIds) {
+      if (!sessionIds.length) return [];
+      return runner.select<{
+        sessionId: string;
+        parentSessionId: string | null;
+        completedPlayerTurns: number;
+      }>(stateSnapshots, {
+        columns: {
+          sessionId: stateSnapshots.sessionId,
+          parentSessionId: sql`(select parent.${sql.identifier(stateSnapshots.sessionId.name)} from ${stateSnapshots} as parent where parent.${sql.identifier(stateSnapshots.id.name)} = ${sql.identifier(getTableName(stateSnapshots))}.${sql.identifier(stateSnapshots.parentId.name)})`,
+          completedPlayerTurns,
+        },
+        where: and(
+          eq(stateSnapshots.kind, "fork"),
+          inArray(stateSnapshots.sessionId, sessionIds),
+        ),
+      });
+    },
+
     async listSnapshotsPage(
       sessionId: string,
       opts: CursorPageOpts,
@@ -159,6 +191,7 @@ export function createSqlSnapshotRecords(
           id: stateSnapshots.id,
           sessionId: stateSnapshots.sessionId,
           turnId: stateSnapshots.turnId,
+          completedPlayerTurns,
           kind: stateSnapshots.kind,
           parentId: stateSnapshots.parentId,
           branchNodeId: stateSnapshots.branchNodeId,
@@ -178,6 +211,7 @@ export function createSqlSnapshotRecords(
         id: row.id,
         sessionId: row.sessionId,
         turnId: row.turnId,
+        completedPlayerTurns: row.completedPlayerTurns,
         kind: row.kind as SnapshotKind,
         ...(row.parentId != null ? { parentId: row.parentId } : {}),
         ...(row.branchNodeId != null ? { branchNodeId: row.branchNodeId } : {}),

@@ -193,7 +193,7 @@ describe("startGameSession bootstrap order", () => {
         });
         const id = sessionIdRef.current!;
         expect(server.created.get(id)?.session.seats).toEqual(expectedSeats);
-        expect(api.createSession.mock.calls[0]?.[7]).toBe(seatRole);
+        expect(api.createSession.mock.calls[0]?.[6]).toMatchObject({ seatRole });
         expect(stateRef.current.session?.phase).toBe("setup");
         expect(stateRef.current.session?.runtimeModelOverrides).toEqual({
           narrator: "fast",
@@ -334,6 +334,7 @@ describe("startGameSession bootstrap order", () => {
       "en-US",
       undefined,
       undefined,
+      { seatRole: undefined, saveName: undefined },
     );
   });
 

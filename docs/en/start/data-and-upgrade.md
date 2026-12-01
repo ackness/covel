@@ -4,9 +4,11 @@ This page explains where the desktop app keeps its data, how to back it up, and 
 
 ## Snapshots and forks
 
-In a game, open **Menu → Snapshots and forks…**. Select **Save snapshot** to capture your current progress. The list also shows any automatic snapshots still available.
+In a game, open **Menu → Snapshots and forks…**. Each snapshot shows the turn reached when it was taken, its type, and its time. Select **Save snapshot** to capture your current progress manually.
 
-Select **Fork and open** next to a snapshot. Covel opens a separate save that you can continue from that point. To return to your original game, open **Menu → This game's settings…** and choose the original from **Other saves**.
+Choose **Select this turn** beside a snapshot. Review the source turn, edit the suggested name if you like, and select **Fork and open**. Cancel returns you to the snapshots. To return to the original save and its progress, select **View this world’s saves** in the snapshot window and choose it under **Other saves**.
+
+You can name a save before starting a game. Rename the current save in **This game’s settings**, or open the world’s **Saved games** and select the pencil beside a save. Clear the name and save to restore the default. Forks appear under their source save and show the source turn. A fork stays accessible if its source save is removed.
 
 The menu is available on desktop and web. In browser-private mode, the new save stays in the current browser. A hosted server may require an operator token to fork.
 

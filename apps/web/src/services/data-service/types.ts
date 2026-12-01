@@ -1,6 +1,8 @@
 import type { CursorPage, PageCursor, WorldPatchRequest } from "@covel/shared";
+import type { PlayerArchive } from "@covel/store/player-archive";
 import type {
   MessageRecord,
+  SessionCreateOptions,
   SessionForkResult,
   SessionRecord,
   SessionSnapshotItem,
@@ -16,7 +18,10 @@ export interface GeneratedWorldSaveOptions {
 }
 
 export type SessionPatch = Partial<
-  Pick<SessionRecord, "status" | "runtimeModelOverrides" | "autoAdvanceLimit">
+  Pick<
+    SessionRecord,
+    "status" | "runtimeModelOverrides" | "autoAdvanceLimit" | "saveName"
+  >
 >;
 
 /** Captured session identity; remote caches must not infer it after awaiting I/O. */
@@ -65,8 +70,7 @@ export interface DataService {
     locale?: string,
     loreOverride?: string,
     excludedPlugins?: string[],
-    autoAdvanceLimit?: number,
-    seatRole?: import("@covel/shared").SeatRole,
+    options?: SessionCreateOptions,
   ): Promise<SessionRecord>;
   updateSession(
     sessionId: string,
@@ -81,9 +85,12 @@ export interface DataService {
   forkSessionFromSnapshot(
     sessionId: string,
     snapshotId: string,
+    saveName?: string,
   ): Promise<SessionForkResult>;
 
   // Messages
+  getPlayerArchive(sessionId: string): Promise<PlayerArchive>;
+
   listMessages(sessionId: string): Promise<MessageRecord[]>;
   /**
    * Keyset page of messages, oldest-first. `before` omitted ⇒ the newest

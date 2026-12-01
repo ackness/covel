@@ -39,6 +39,7 @@ import {
   isControlPlanePluginDataNamespace,
   type SuspensionSummary,
 } from "@covel/shared";
+import { saveNameSchema } from "@covel/shared/session";
 import { rebindSnapshotPayloadSession } from "@covel/store/session";
 import type {
   DataStore,
@@ -219,6 +220,7 @@ snapshotRoutes.get("/:id/snapshots", async (c) => {
     id: s.id,
     sessionId: s.sessionId,
     turnId: s.turnId,
+    completedPlayerTurns: s.completedPlayerTurns,
     kind: s.kind,
     ...(s.parentId !== undefined ? { parentId: s.parentId } : {}),
     createdAt: s.createdAt,
@@ -297,10 +299,15 @@ snapshotRoutes.post("/:id/fork", rateLimiter({ max: 10 }), async (c) => {
 
   const parsedBody = await parseJsonBody(
     c,
-    z.object({ fromSnapshotId: z.string().min(1) }).strict(),
+    z
+      .object({
+        fromSnapshotId: z.string().min(1),
+        saveName: saveNameSchema.optional(),
+      })
+      .strict(),
   );
   if (parsedBody instanceof Response) return parsedBody;
-  const { fromSnapshotId } = parsedBody.body;
+  const { fromSnapshotId, saveName } = parsedBody.body;
 
   const resolved = await resolveSessionParam(c);
   if (!resolved.ok) return resolved.response;
@@ -447,6 +454,7 @@ snapshotRoutes.post("/:id/fork", rateLimiter({ max: 10 }), async (c) => {
                 ...(keepsProvider
                   ? { _dimensionProviderPluginId: boundProvider }
                   : {}),
+                ...(saveName ? { saveName } : {}),
                 [SESSION_OWNER_TOKEN_HASH_KEY]: childOwner.tokenHash,
                 [SESSION_APPROVAL_SCOPE_KEY]: mintSessionApprovalScope(),
                 [SESSION_INCARNATION_KEY]: childIncarnationNonce,

@@ -165,6 +165,7 @@ export function useBuildSessionActions({
       loreOverride?: string,
       excludedPlugins?: string[],
       seatRole?: import("@covel/shared").SeatRole,
+      saveName?: string,
     ) => {
       const world = stateRef.current.world;
       if (!world) return;
@@ -179,6 +180,7 @@ export function useBuildSessionActions({
         loreOverride,
         excludedPlugins,
         seatRole,
+        saveName,
       });
     },
     [ds, workspace, dispatch, sessionIdRef, sessionGenerationRef, stateRef],
@@ -239,6 +241,31 @@ export function useBuildSessionActions({
       // Non-critical: the picker can retry.
     }
   }, [ds, dispatch, stateRef]);
+
+  const renameCurrentSave = useCallback(
+    async (saveName: string) => {
+      const sid = sessionIdRef.current;
+      const generation = sessionGenerationRef.current;
+      if (!sid) return;
+      const updated = await ds.updateSession(sid, { saveName });
+      const current = stateRef.current.session;
+      if (current?.id !== sid || sessionGenerationRef.current !== generation)
+        return;
+      dispatch({
+        type: "SET_SESSION",
+        session: { ...current, saveName: updated.saveName },
+      });
+      void loadWorldSessions();
+    },
+    [
+      ds,
+      dispatch,
+      loadWorldSessions,
+      sessionGenerationRef,
+      sessionIdRef,
+      stateRef,
+    ],
+  );
 
   const deleteSession = useCallback(
     async (sessionId: string) => {
@@ -947,6 +974,7 @@ export function useBuildSessionActions({
       resumeSession,
       resumeSessionById,
       loadWorldSessions,
+      renameCurrentSave,
       deleteSession,
       sendMessage,
       submitComposerAction,
@@ -986,6 +1014,7 @@ export function useBuildSessionActions({
       resumeSession,
       resumeSessionById,
       loadWorldSessions,
+      renameCurrentSave,
       deleteSession,
       sendMessage,
       submitComposerAction,

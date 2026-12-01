@@ -1,3 +1,4 @@
+import { downloadJson } from "@/lib/download-json.js";
 import { useSettingsWritable } from "./use-settings-save.js";
 import { requestConfirm } from "@/lib/confirm-channel.js";
 import { useRef, useState } from "react";
@@ -42,17 +43,10 @@ export function DataPane() {
     setError(null);
     try {
       const bundle = await store.export({ includeSecrets });
-      const blob = new Blob([JSON.stringify(bundle, null, 2)], {
-        type: "application/json",
-      });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `covel-settings-${new Date().toISOString().slice(0, 10)}.json`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
+      downloadJson(
+        `covel-settings-${new Date().toISOString().slice(0, 10)}.json`,
+        JSON.stringify(bundle, null, 2),
+      );
       flash(t("settings.exported"));
     } catch {
       setError(t("settings.dataOperationFailed"));

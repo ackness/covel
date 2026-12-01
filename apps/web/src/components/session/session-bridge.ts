@@ -10,7 +10,7 @@ import {
 import {
   publicInteraction,
   publicInteractionSchema,
-} from "./session-bridge-interactions.js";
+} from "@covel/shared/actions";
 import type { SessionRecord } from "@/services/api.js";
 import type { StreamMessage } from "@/stores/session-store.js";
 import {

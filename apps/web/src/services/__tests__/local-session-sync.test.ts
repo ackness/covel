@@ -16,6 +16,7 @@ import {
   SessionWorkspaceSyncError,
 } from "../data-service/workspace.js";
 import { resolveSetupRuntime } from "../../stores/session-store/setup-recovery-actions.js";
+import { makeSnapshot } from "@covel/store/testing";
 import { createMemoryStore } from "@covel/store/memory";
 
 const api = vi.hoisted(() => ({
@@ -24,6 +25,7 @@ const api = vi.hoisted(() => ({
   updateWorld: vi.fn(),
   getSession: vi.fn(),
   createSession: vi.fn(),
+  forkSessionFromSnapshot: vi.fn(),
   deleteSession: vi.fn(),
   uploadBrowserCheckpoint: vi.fn(),
   fetchBrowserCommit: vi.fn(),
@@ -115,6 +117,86 @@ afterEach(async () => {
 });
 
 describe("LocalDataService browser-authoritative sync", () => {
+  it("keeps save names and the child identity across browser checkpoints and parent deletion", async () => {
+    const service = await serviceWithWorld();
+    const parent = await service.createSession(
+      "world-1",
+      "parent",
+      [],
+      "en-US",
+      undefined,
+      [],
+      { saveName: "  First chapter  " },
+    );
+    expect(parent.saveName).toBe("First chapter");
+    const parentSnapshot = makeSnapshot({ sessionId: parent.id });
+    const checkpoint = (await vault.getLatestCheckpoint(parent.id))!;
+    await vault.saveCheckpoint({
+      ...checkpoint,
+      actionId: "snapshot",
+      revision: checkpoint.revision + 1,
+      snapshots: [JSON.parse(JSON.stringify(parentSnapshot))],
+    });
+    const before = await vault.getLatestCheckpoint(parent.id);
+    const forkSnapshot = makeSnapshot({
+      sessionId: "child",
+      kind: "fork",
+      parentId: parentSnapshot.id,
+    });
+    api.forkSessionFromSnapshot.mockImplementationOnce(
+      async (_parent, _snapshot, saveName) => {
+        server.created.set("child", {
+          ...serverInitialCheckpoint({
+            sessionId: "child",
+            worldId: "world-1",
+            saveName,
+          }),
+          snapshots: [JSON.parse(JSON.stringify(forkSnapshot))],
+        });
+        return { sessionId: "child", forkSnapshotId: forkSnapshot.id };
+      },
+    );
+    await service.forkSessionFromSnapshot(
+      parent.id,
+      parentSnapshot.id,
+      "New path",
+    );
+    expect(await vault.getLatestCheckpoint(parent.id)).toEqual(before);
+    const reloaded = new LocalDataService(vault);
+    expect(
+      (await reloaded.listSessions("world-1")).find(
+        (save) => save.id === "child",
+      ),
+    ).toMatchObject({
+      saveName: "New path",
+      forkOrigin: { parentSessionId: parent.id },
+    });
+    expect(
+      await reloaded.updateSession("child", { saveName: "  Renamed  " }),
+    ).toMatchObject({ id: "child", saveName: "Renamed" });
+    await createSessionWorkspace(reloaded, "local").hydrate("child");
+    expect(api.uploadBrowserCheckpoint).toHaveBeenLastCalledWith(
+      "child",
+      expect.objectContaining({
+        session: expect.objectContaining({
+          metadata: expect.objectContaining({ saveName: "Renamed" }),
+        }),
+      }),
+    );
+    await reloaded.deleteSession(parent.id);
+    expect(await reloaded.listSessions("world-1")).toMatchObject([
+      {
+        id: "child",
+        saveName: "Renamed",
+        forkOrigin: { parentSessionId: null },
+      },
+    ]);
+    expect(await reloaded.getSession("child")).toMatchObject({
+      id: "child",
+      saveName: "Renamed",
+    });
+  });
+
   it.each([
     { clear: false, metadata: false },
     { clear: true, metadata: false },
@@ -182,8 +264,7 @@ describe("LocalDataService browser-authoritative sync", () => {
         "en-US",
         undefined,
         [],
-        0,
-        seatRole,
+        { autoAdvanceLimit: 0, seatRole },
       );
       const seats = [
         {
@@ -774,6 +855,7 @@ describe("LocalDataService browser-authoritative sync", () => {
       "en-US",
       undefined,
       [],
+      undefined,
     );
     expect(api.fetchBrowserCommit).toHaveBeenCalledExactlyOnceWith(
       "sess-1",
@@ -811,7 +893,7 @@ describe("LocalDataService browser-authoritative sync", () => {
         "en-US",
         undefined,
         [],
-        autoAdvanceLimit,
+        { autoAdvanceLimit },
       );
       expect(api.createSession).toHaveBeenCalledExactlyOnceWith(
         "world-1",
@@ -820,7 +902,7 @@ describe("LocalDataService browser-authoritative sync", () => {
         "en-US",
         undefined,
         [],
-        autoAdvanceLimit,
+        { autoAdvanceLimit },
       );
     },
   );

@@ -7,6 +7,10 @@ import {
   type SessionRecord,
   type WorldRecord,
 } from "@covel/store/browser-sync";
+import {
+  buildPlayerArchive,
+  type PlayerArchive,
+} from "@covel/store/player-archive";
 import Dexie, { type Table } from "dexie";
 import { sha256Hex } from "@/lib/media-hash.js";
 
@@ -33,6 +37,11 @@ export interface ApplySessionCommitOptions {
 }
 
 export interface BrowserVaultSession {
+  readonly snapshotIds?: readonly string[];
+  readonly fork?: {
+    readonly parentId?: string;
+    readonly completedPlayerTurns: number;
+  };
   readonly session: SessionRecord;
   readonly sessionId: string;
   readonly revision: number;
@@ -72,6 +81,25 @@ interface CheckpointRecord {
   revision: number;
   checkpoint: BrowserCheckpoint;
   committedAt: string;
+}
+
+function sessionHead(checkpoint: BrowserCheckpoint): BrowserVaultSession {
+  const fork = checkpoint.snapshots.find(
+    (snapshot) => snapshot.kind === "fork",
+  );
+  return {
+    sessionId: checkpoint.sessionId,
+    session: checkpoint.session,
+    revision: checkpoint.revision,
+    updatedAt: checkpoint.committedAt,
+    snapshotIds: checkpoint.snapshots.map((snapshot) => snapshot.id),
+    ...(fork && {
+      fork: {
+        parentId: fork.parentId,
+        completedPlayerTurns: fork.payload.session.completedPlayerTurns,
+      },
+    }),
+  };
 }
 
 interface CommitRecord {
@@ -296,12 +324,7 @@ export class BrowserVault {
           checkpoint,
           committedAt: checkpoint.committedAt,
         });
-        await this.db.heads.put({
-          sessionId: checkpoint.sessionId,
-          revision: checkpoint.revision,
-          updatedAt: checkpoint.committedAt,
-          session: checkpoint.session,
-        });
+        await this.db.heads.put(sessionHead(checkpoint));
         if (checkpoint.world) await this.db.worlds.put(checkpoint.world);
         return checkpoint;
       },
@@ -378,12 +401,7 @@ export class BrowserVault {
           checkpoint: next,
           committedAt: next.committedAt,
         });
-        await this.db.heads.put({
-          sessionId: next.sessionId,
-          revision: next.revision,
-          updatedAt: next.committedAt,
-          session: next.session,
-        });
+        await this.db.heads.put(sessionHead(next));
         await this.db.commits.add({
           id,
           sessionId: next.sessionId,
@@ -426,6 +444,23 @@ export class BrowserVault {
     return record ? validateBrowserCheckpoint(record.checkpoint) : null;
   }
 
+  async readPlayerArchive(sessionId: string): Promise<PlayerArchive> {
+    const { checkpoint, world } = await this.db.transaction(
+      "r",
+      this.db.checkpoints,
+      this.db.worlds,
+      async () => {
+        const checkpoint = await this.getCheckpoint(sessionId);
+        if (!checkpoint) throw new Error("Session checkpoint unavailable");
+        const world = checkpoint.session.worldId
+          ? await this.getWorld(checkpoint.session.worldId)
+          : checkpoint.world;
+        return { checkpoint, world };
+      },
+    );
+    return buildPlayerArchive({ ...checkpoint, world });
+  }
+
   async getLatestCheckpoint(
     sessionId: string,
   ): Promise<BrowserCheckpoint | null> {
@@ -443,8 +478,35 @@ export class BrowserVault {
     return (await this.db.heads.get(sessionId)) ?? null;
   }
 
-  async listSessions(): Promise<readonly BrowserVaultSession[]> {
-    return this.db.heads.orderBy("sessionId").toArray();
+  async listSessions(
+    worldId?: string,
+  ): Promise<readonly BrowserVaultSession[]> {
+    const readHeads = () =>
+      worldId
+        ? this.db.heads.where("session.worldId").equals(worldId).toArray()
+        : this.db.heads.orderBy("sessionId").toArray();
+    const heads = await readHeads();
+    if (heads.every((head) => head.snapshotIds)) return heads;
+    return this.db.transaction(
+      "rw",
+      this.db.checkpoints,
+      this.db.heads,
+      async () => {
+        const heads = await readHeads();
+        const result: BrowserVaultSession[] = [];
+        for (const head of heads) {
+          if (head.snapshotIds) result.push(head);
+          else {
+            const record = await this.db.checkpoints.get(head.sessionId);
+            if (!record) continue;
+            const indexed = sessionHead(record.checkpoint);
+            await this.db.heads.put(indexed);
+            result.push(indexed);
+          }
+        }
+        return result;
+      },
+    );
   }
 
   async listWorlds(): Promise<readonly WorldRecord[]> {

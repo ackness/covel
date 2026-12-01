@@ -3,6 +3,7 @@ import {
   resolveAutoAdvanceLimit,
 } from "@covel/shared";
 import type { I18nText } from "@covel/shared";
+import { sessionSaveName } from "@covel/shared/session";
 import type {
   MessageRecord as StoreMessageRecord,
   SessionRecord as StoreSessionRecord,
@@ -29,6 +30,7 @@ export function toFrontendWorld(w: StoreWorldRecord): WorldRecord {
 export function toFrontendSession(s: StoreSessionRecord): SessionRecord {
   return {
     id: s.id,
+    ...sessionSaveName(s.metadata),
     autoAdvanceLimit: resolveAutoAdvanceLimit(s.metadata?.autoAdvanceLimit),
     worldId: s.worldId ?? "",
     status: s.status,

@@ -245,10 +245,27 @@ See [form tools](./tools.md#create-form) and [plugin testing](../plugins/testing
 | --- | --- | --- |
 | `SessionMessages` | Only optional literal `content: "story" \| "pending"`, default `"story"` | Complete committed public story/player messages, or pending public interactions with an empty state |
 | `SessionComposer` | Empty object `{}`; `props` may be omitted | The current session's shared mode bar, fields, input, queued drafts and feedback |
+| `SessionSnapshotsButton` | Empty object `{}`; `props` may be omitted | A button that opens the host "Snapshots and forks" dialog — the same entry as the session menu |
 
 These components are valid only in live declarative `contributes.ui.view`. Each view allows at most one story region, one pending region and one composer. They cannot use `repeat`, have a repeated ancestor, or occur inside `FilterContainer.props.itemTemplate`. Both `component` and `type` are checked, including named slots and row templates, with exact diagnostic paths. Other props, including session, seat, actor, source and action parameters, are rejected. Expressions cannot select `content`. This control value is never translated; translate region headings through ordinary text components. When a page embeds `SessionComposer`, the host shows no second input box below it; see [the input box on a page](./ui-panels.md#the-input-box-on-a-page).
 
 Right, message and segment placements reject them. Webviews, snapshots, debug panels and nested messages have no live host context. Runtime checks also reject invalid props and show a bounded unavailable notice. Pending means already public unanswered, non-stale forms, choices and confirmations, determined using complete history. Pending blocks are not duplicated in story; suggestions do not lock input. Unrevealed plot queues, conditions and counts are excluded. See [Live session components](./ui-panels.md#live-session-components) for host and action rules.
+
+`SessionSnapshotsButton` only brings the player to the host's own dialog: it accepts no session ID, snapshot ID or name; declaring `on` or `watch` is a validation error the runtime also rejects, and only a real click on the button opens the dialog — mounting and data updates never do. Choosing a snapshot, naming a save, confirming and session/operator-token checks all stay inside the dialog. The button cannot make a plugin create or fork a save silently, and the plugin reads no snapshot content through it. Minimal example:
+
+```json
+{
+  "id": "saves",
+  "label": "Saves",
+  "alwaysRender": true,
+  "view": {
+    "component": "Stack",
+    "children": [{ "component": "SessionSnapshotsButton" }]
+  }
+}
+```
+
+**Using an archive for creative work.** Players [export JSON](../builtin/features.md#export-a-save-archive) from the game menu without a plugin. A writing or artwork tool can process a copy the player gives it. This button neither hands the archive to a plugin nor changes the download.
 
 `SceneCastList` still reads only public `stage.cast@1`, with an empty state when no provider or actor exists. It is not all known characters, kernel witnessed history or actor eligibility.
 

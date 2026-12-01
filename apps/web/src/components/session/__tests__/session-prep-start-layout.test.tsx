@@ -93,7 +93,7 @@ const usable = {
   isAvailable: true,
 };
 
-function Screen() {
+function Screen({ onStart = vi.fn() }: { onStart?: () => void } = {}) {
   const [open, setOpen] = useState(false);
   return (
     <SessionPrepScreen
@@ -101,7 +101,7 @@ function Screen() {
       plugins={[]}
       presets={[]}
       onBack={vi.fn()}
-      onStart={vi.fn()}
+      onStart={onStart}
       onResume={vi.fn()}
       onDeleteSession={vi.fn()}
       settingsOpen={open}
@@ -129,6 +129,21 @@ describe("session prep start screen", () => {
     expect(screen.queryByTestId("plugin-picker")).toBeNull();
     expect(screen.queryByRole("button", { name: /World Document/ })).toBeNull();
     expect(screen.getByText(/Using the recommended settings/)).toBeTruthy();
+  });
+
+  it("passes the optional save name when the player starts", async () => {
+    prep.slots = [usable];
+    const onStart = vi.fn();
+    render(<Screen onStart={onStart} />);
+    fireEvent.change(screen.getByRole("textbox", { name: "Save name" }), {
+      target: { value: "  First chapter  " },
+    });
+    const start = screen.getByTestId("start-panel").querySelector("button")!;
+    await waitFor(() => expect(start.disabled).toBe(false));
+    fireEvent.click(start);
+    await waitFor(() =>
+      expect(onStart.mock.calls[0]?.[4]).toBe("First chapter"),
+    );
   });
 
   it("opens the world document, world state, plugin picker and checks in one section", async () => {
@@ -201,6 +216,8 @@ describe("StartPanel", () => {
     isStarting: false,
     canStart: true,
     onStart: vi.fn(),
+    saveName: "",
+    onSaveNameChange: vi.fn(),
     seatRole: "player" as const,
     onSeatRoleChange: vi.fn(),
     model: { kind: "none" } as const,
