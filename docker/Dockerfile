@@ -19,7 +19,7 @@ RUN apk add --no-cache --virtual .build-deps python3 make g++
 # Every workspace importer declared in pnpm-lock.yaml must have its manifest
 # present for --frozen-lockfile to succeed. Stable Dockerfile 1.27 supports
 # `--parents`, which preserves workspace paths without a drifting member list.
-COPY --parents pnpm-lock.yaml package.json pnpm-workspace.yaml apps/*/package.json packages/*/package.json plugins/*/package.json ./
+COPY --parents pnpm-lock.yaml package.json pnpm-workspace.yaml patches/*.patch apps/*/package.json packages/*/package.json plugins/*/package.json ./
 # The root preinstall guard is local and lockfile-independent; it must be
 # present before either dependency install runs.
 COPY scripts/require-pnpm.mjs scripts/require-pnpm.mjs
