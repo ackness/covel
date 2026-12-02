@@ -6,6 +6,13 @@ import type { Seat, SessionStatus, SetupRuntimeState } from "@covel/shared";
 
 /** 会话当前执行已写入、尚未提交的表单答案 ID。 */
 export const PENDING_INTERACTION_ANSWERS_KEY = "_pendingInteractionAnswers";
+/** 历史改写安装临时父投影期间的持久化恢复标记，提交子节点或恢复父节点时原子清除。 */
+export const PENDING_BRANCH_REWRITE_KEY = "_pendingBranchRewrite";
+
+export interface PendingBranchRewrite {
+  readonly activeNodeId: string;
+  readonly branchEpoch: number;
+}
 
 export interface SessionRecord {
   readonly id: string;

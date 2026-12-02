@@ -13,6 +13,7 @@ import {
 } from "@covel/shared";
 import {
   characters,
+  checkpointRecordArrays,
   createdRow,
   executionOrigin,
   jsonObject,
@@ -304,6 +305,8 @@ const runtimeExport = z.looseObject({
 });
 
 export const snapshotRecordArrays = {
+  messages: checkpointRecordArrays.messages.optional(),
+  turnMessages: checkpointRecordArrays.turnMessages.optional(),
   characters: z.array(characters),
   runtimeExports: z.array(runtimeExport),
   pluginData: z.array(pluginData),

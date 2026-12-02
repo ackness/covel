@@ -100,12 +100,14 @@ describe("session branch tree", () => {
     };
     expect(branchDeletionImpact(tree, first.id)).toEqual({
       target: first,
+      nodeIds: expect.arrayContaining([first.id, deep.id, fork.id]),
       turns: 3,
       routes: 2,
       active: true,
     });
     expect(branchDeletionImpact(tree, second.id)).toEqual({
       target: second,
+      nodeIds: [second.id],
       turns: 1,
       routes: 1,
       active: false,

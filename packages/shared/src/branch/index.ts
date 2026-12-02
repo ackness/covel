@@ -117,5 +117,6 @@ export const branchDeleteRequestSchema = z
   .object({
     cascade: z.boolean().optional(),
     discardUnsettled: z.boolean().optional(),
+    expectedDeletedNodeIds: z.array(branchNodeIdSchema).min(1).optional(),
   })
   .strict();

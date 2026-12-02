@@ -1,5 +1,5 @@
 import { compareText } from "@covel/shared";
-import type { LorebookEntryRecord } from "@covel/store";
+import type { LorebookEntryRecord, SessionRecord } from "@covel/store";
 import type {
   BranchBasePayload,
   BranchCollectionDelta,
@@ -69,6 +69,62 @@ export function activeBranchPath(
   activeNodeId: string | null,
 ): readonly BranchTurnNode[] {
   return activeNodeId ? branchPathToNode(nodes, activeNodeId) : [];
+}
+
+export interface ActiveBranchTurnLineage {
+  readonly activeNodeId: string;
+  /** Turn ids belonging to the active root-to-node lineage. */
+  readonly turnIds: ReadonlySet<string>;
+  /** Turn ids on the active lineage, ordered newest-first. */
+  readonly orderedTurnIds: readonly string[];
+}
+
+/**
+ * Resolve turn ids belonging to the session's active branch lineage.
+ * Returns `null` when the session has no active branch tree.
+ */
+export async function resolveActiveBranchTurnIds(
+  store: {
+    getSession(id: string): Promise<SessionRecord | null>;
+    listTurnNodes?(sessionId: string): Promise<readonly BranchTurnNode[]>;
+  },
+  sessionId: string,
+  existingSession?: SessionRecord | null,
+): Promise<ActiveBranchTurnLineage | null> {
+  if (typeof store.listTurnNodes !== "function") return null;
+  const session =
+    existingSession !== undefined
+      ? existingSession
+      : await store.getSession(sessionId);
+  if (!session?.activeNodeId) return null;
+  const nodes = await store.listTurnNodes(sessionId);
+  if (!nodes.length) return null;
+  const path = branchPathToNode(nodes, session.activeNodeId);
+  const turnIds = new Set<string>();
+  const orderedTurnIds: string[] = [];
+  const record = (turnId: string | undefined) => {
+    if (!turnId || turnIds.has(turnId)) return;
+    turnIds.add(turnId);
+    orderedTurnIds.push(turnId);
+  };
+  for (let nodeIndex = path.length - 1; nodeIndex >= 0; nodeIndex -= 1) {
+    const node = path[nodeIndex]!;
+    for (let i = node.turnIds.length - 1; i >= 0; i -= 1) {
+      record(node.turnIds[i]);
+    }
+    if (node.parentNodeId !== null) {
+      record(node.turnId);
+    } else {
+      for (let i = node.turnMessagesAdded.length - 1; i >= 0; i -= 1) {
+        record(node.turnMessagesAdded[i]?.turnId);
+      }
+    }
+  }
+  return {
+    activeNodeId: session.activeNodeId,
+    turnIds,
+    orderedTurnIds,
+  };
 }
 
 /** Find the nearest common ancestor of two nodes. */

@@ -1,7 +1,17 @@
 import { branchSubtree } from "@covel/shared/branch";
 import { compareText } from "@covel/shared";
-import type { DataStore, StoreTransaction, TurnNodeRecord } from "@covel/store";
-import { flushActiveNodeTailDelta } from "./lifecycle.js";
+import { PENDING_BRANCH_REWRITE_KEY } from "@covel/store/session";
+import type {
+  DataStore,
+  MessageRecord,
+  StoreTransaction,
+  TurnMessageRecord,
+  TurnNodeRecord,
+} from "@covel/store";
+import {
+  flushActiveNodeTailDelta,
+  recoverPendingBranchRewrite,
+} from "./lifecycle.js";
 import {
   activeLeafFromNode,
   BranchNodeNotFoundError,
@@ -72,6 +82,16 @@ export function checkoutSessionBranchNode(
           branchEpoch,
         })
       : { writeSeq };
+    if (parentTailDelta !== undefined) {
+      await tx.updateSession(sessionId, {
+        metadata: {
+          [PENDING_BRANCH_REWRITE_KEY]: {
+            activeNodeId: targetNodeId,
+            branchEpoch,
+          },
+        },
+      });
+    }
     return {
       previousActiveNodeId,
       activeNodeId: targetNodeId,
@@ -109,6 +129,51 @@ export function restoreSessionBranchAfterRewrite(
   });
 }
 
+/** 归档被删除节点上各快照捕获时的消息，保证删除子树后快照仍然可以分叉。 */
+async function archiveDeletedBranchSnapshots(
+  tx: StoreTransaction,
+  sessionId: string,
+  activeNodeId: string | null,
+  nodes: readonly TurnNodeRecord[],
+  deletedIds: ReadonlySet<string>,
+): Promise<void> {
+  const snapshots = await tx.listSnapshots(sessionId);
+  const sources = new Map<string, {
+    messages: readonly MessageRecord[];
+    turnMessages: readonly TurnMessageRecord[];
+  }>();
+  for (const snapshot of snapshots) {
+    const sourceId = snapshot.branchNodeId;
+    if (!sourceId || !deletedIds.has(sourceId)) continue;
+    let source = sources.get(sourceId);
+    if (!source) {
+      source = sourceId === activeNodeId
+        ? {
+            messages: await tx.listMessages(sessionId),
+            turnMessages: await tx.listTurnMessages(sessionId),
+          }
+        : materializeBranchState(nodes, sourceId);
+      sources.set(sourceId, source);
+    }
+    const boundary = snapshot.payload.displayMessagesBoundary;
+    const ids = new Set(boundary?.ids);
+    const messages = boundary === null
+      ? []
+      : source.messages.filter((row) => row.createdAt < boundary.createdAt || ids.has(row.id));
+    const cursor = snapshot.payload.messagesCursor;
+    const end = cursor === "" ? -1 : source.turnMessages.findIndex((row) => row.id === cursor);
+    await tx.saveSnapshot({
+      ...snapshot,
+      branchNodeId: undefined,
+      payload: {
+        ...snapshot.payload,
+        messages,
+        turnMessages: source.turnMessages.slice(0, end + 1),
+      },
+    });
+  }
+}
+
 /** Delete a subtree and restore a surviving projection if it contained the selected node. */
 export function deleteSessionBranchSubtree(
   store: DataStore | StoreTransaction,
@@ -116,6 +181,7 @@ export function deleteSessionBranchSubtree(
   nodeId: string,
 ) {
   return withinTransaction(store, async (tx) => {
+    await recoverPendingBranchRewrite(tx, sessionId);
     const session = await tx.getSession(sessionId);
     if (!session) throw new Error(`Session not found: ${sessionId}`);
     const nodes = await tx.listTurnNodes(sessionId);
@@ -126,6 +192,13 @@ export function deleteSessionBranchSubtree(
     if (!parent) throw new BranchNodeNotFoundError(root.parentNodeId);
     const { ids } = branchSubtree(nodes, nodeId);
     const deletedNodeIds = [...ids];
+    await archiveDeletedBranchSnapshots(
+      tx,
+      sessionId,
+      session.activeNodeId ?? null,
+      nodes,
+      ids,
+    );
     const surviving = nodes.filter((node) => !ids.has(node.id));
     const siblings = surviving
       .filter((node) => node.parentNodeId === parent.id)

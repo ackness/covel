@@ -86,13 +86,14 @@ export async function renameSessionBranchNode(
 export async function deleteSessionBranchNode(
   sessionId: string,
   nodeId: string,
-  options?: { cascade?: boolean; discardUnsettled?: boolean },
+  options?: { cascade?: boolean; discardUnsettled?: boolean; expectedDeletedNodeIds?: readonly string[] },
 ): Promise<BranchDeleteResponse> {
   return request<BranchDeleteResponse>(
     `/api/sessions/${encodeURIComponent(sessionId)}/branches/nodes/${encodeURIComponent(nodeId)}`,
     {
       method: "DELETE",
       body: JSON.stringify({
+        expectedDeletedNodeIds: options?.expectedDeletedNodeIds,
         ...(options?.cascade ? { cascade: true } : {}),
         ...(options?.discardUnsettled ? { discardUnsettled: true } : {}),
       }),

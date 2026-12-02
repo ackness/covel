@@ -634,6 +634,11 @@ it.each([false, true])(
       if (confirmed)
         expect(mutate).toHaveBeenCalledExactlyOnceWith(session.id, old.id, {
           cascade: true,
+          expectedDeletedNodeIds: expect.arrayContaining([
+            old.id,
+            tail.id,
+            otherTail.id,
+          ]),
           discardUnsettled: false,
         });
       else expect(mutate).not.toHaveBeenCalled();
@@ -642,6 +647,73 @@ it.each([false, true])(
     }
   },
 );
+
+it("sends the original confirmed deletion scope on both attempts when the tree grows", async () => {
+  const tail = { ...old, id: "tail", parentNodeId: old.id };
+  const tree = {
+    ...oldTree,
+    activeNodeId: tail.id,
+    nodes: [...oldTree.nodes, tail],
+  };
+  const newChild = { ...tail, id: "new-child", parentNodeId: tail.id };
+  const afterOpening = { ...tree, nodes: [...tree.nodes, newChild] };
+  const afterRetryPrompt = {
+    ...tree,
+    nodes: [...afterOpening.nodes, { ...newChild, id: "another-child" }],
+  };
+  const { actions, dispatch } = setup({ branchTree: tree });
+  vi.spyOn(api, "getSessionBranches").mockResolvedValue(afterRetryPrompt);
+  const fetchDelete = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValueOnce(
+      Response.json(
+        { error: "Unsettled", code: "branch_unsettled_work", details },
+        { status: 409 },
+      ),
+    )
+    .mockResolvedValueOnce(
+      Response.json(
+        {
+          error: "Branch deletion scope changed",
+          code: "branch_has_descendants",
+          details: { descendantCount: 3 },
+        },
+        { status: 409 },
+      ),
+    );
+  const confirm = vi.fn(
+    (request: Parameters<Parameters<typeof subscribeConfirm>[0]>[0]) => {
+      dispatch({
+        type: "SET_BRANCH_TREE",
+        sessionId: session.id,
+        summary:
+          fetchDelete.mock.calls.length === 0 ? afterOpening : afterRetryPrompt,
+      });
+      request.resolve(true);
+    },
+  );
+  const stop = subscribeConfirm(confirm);
+  try {
+    await act(async () =>
+      expect(await actions.deleteBranchNode(old.id)).toBe(false),
+    );
+    expect(confirm).toHaveBeenCalledTimes(2);
+    const url = `/api/sessions/${session.id}/branches/nodes/${old.id}`;
+    const body = { cascade: true, expectedDeletedNodeIds: [old.id, tail.id] };
+    expect(
+      fetchDelete.mock.calls.map(([path, init]) => ({
+        path,
+        method: init?.method,
+        body: JSON.parse(String(init?.body)),
+      })),
+    ).toEqual([
+      { path: url, method: "DELETE", body },
+      { path: url, method: "DELETE", body: { ...body, discardUnsettled: true } },
+    ]);
+  } finally {
+    stop();
+  }
+});
 
 it("does not upgrade a stale leaf confirmation to cascade when the server reports new descendants", async () => {
   await i18n.changeLanguage("en-US");
@@ -669,6 +741,7 @@ it("does not upgrade a stale leaf confirmation to cascade when the server report
       expect(await actions.deleteBranchNode(old.id)).toBe(false),
     );
     expect(mutate).toHaveBeenCalledExactlyOnceWith(session.id, old.id, {
+      expectedDeletedNodeIds: [old.id],
       discardUnsettled: false,
     });
     expect(refresh).toHaveBeenCalledOnce();

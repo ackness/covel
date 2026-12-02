@@ -3,9 +3,19 @@ import { Hono } from "hono";
 import { createRpcApprovalGate } from "@covel/approval";
 import { createEventBus } from "@covel/events";
 import { createPluginRegistry } from "@covel/plugin-loader";
-import { createHookPipeline, type LLMAdapter } from "@covel/runtime";
+import {
+  checkoutSessionBranchNode,
+  createHookPipeline,
+  type LLMAdapter,
+} from "@covel/runtime";
 import { createMemoryStore } from "@covel/store/memory";
-import { makeCharacter, makeMessage, makeSession } from "@covel/store/testing";
+import { PENDING_BRANCH_REWRITE_KEY } from "@covel/store/session";
+import {
+  makeCharacter,
+  makeMessage,
+  makeSession,
+  makeTurnMessage,
+} from "@covel/store/testing";
 import { createInProcessSessionLock } from "../../src/lib/session-lock.js";
 import { actionRoutes } from "../../src/routes/api/actions.js";
 import { branchRoutes } from "../../src/routes/api/branches.js";
@@ -136,6 +146,15 @@ async function fixture(llm: LLMAdapter = makeFakeLLM("A story beat").llm) {
     expect(response.status).toBe(200);
     return response.json();
   };
+  const capture = async () => {
+    const response = await post(`${url}/snapshots`);
+    expect(response.status).toBe(201);
+    return response.json() as Promise<{
+      id: string;
+      branchNodeId: string;
+      turnId: string;
+    }>;
+  };
   const queueJob = async (
     settle?: "before-next-execution",
     maxSettleWaitMs = 2000,
@@ -173,6 +192,7 @@ async function fixture(llm: LLMAdapter = makeFakeLLM("A story beat").llm) {
     play,
     playCommitted,
     switchTo,
+    capture,
     queueJob,
     waitingForSettle: waitingForSettle.promise,
   };
@@ -588,6 +608,81 @@ describe("cross-branch isolation", () => {
     },
   );
 
+  it("refuses a waiting rewrite when a normal commit advances the active node in the same epoch", async () => {
+    const f = await fixture();
+    const first = await f.playCommitted("one");
+    const second = await f.playCommitted("two");
+    await f.switchTo(first.id);
+    const job = await f.queueJob("before-next-execution", 10_000);
+    const execute = vi.fn<
+      Parameters<typeof createRuntimeJobWorker>[0]["execute"]
+    >(async (_job, control) => {
+      await control.assertCurrent();
+      control.executionFinished();
+      await f.sessionLock.withLock(f.sessionId, async () => {
+        await control.beforeCommit({
+          backgroundTurnId: "background-turn",
+          backgroundExecutionId: "background-execution",
+        });
+        await f.store.withTransaction((tx) => control.completeInTx(tx));
+        await f.playCommitted("ordinary");
+      });
+    });
+    const worker = createRuntimeJobWorker({
+      store: f.store,
+      eventBus: f.eventBus,
+      tryWithCommitLock: f.sessionLock.tryWithLock.bind(f.sessionLock),
+      execute,
+    });
+    const rewrite = f.play("stale-rewrite", {
+      branchFromNodeId: first.id,
+      beforeNodeId: second.id,
+    });
+    try {
+      expect(
+        await Promise.race([
+          f.waitingForSettle.then(() => "settling"),
+          rewrite.then(() => "finished"),
+        ]),
+      ).toBe("settling");
+      expect(await f.store.getSession(f.sessionId)).toMatchObject({
+        activeNodeId: first.id,
+        branchEpoch: 1,
+      });
+      worker.wake(f.sessionId);
+      expect(await rewrite).toEqual([
+        expect.objectContaining({
+          type: "error.occurred",
+          payload: expect.objectContaining({ code: "branch_changed" }),
+        }),
+      ]);
+      await expect(execute.mock.results[0]?.value).resolves.toBeUndefined();
+      expect(await getRuntimeJob(f.store, job)).toMatchObject({
+        status: "succeeded",
+      });
+      const live = (await f.store.getSession(f.sessionId))!;
+      expect(live).toMatchObject({ branchEpoch: 1, completedPlayerTurns: 2 });
+      expect(await f.store.getTurnNode(live.activeNodeId!)).toMatchObject({
+        parentNodeId: first.id,
+        inputSummary: { content: "ordinary" },
+      });
+      expect(await f.store.listTurnNodes(f.sessionId)).toHaveLength(4);
+      expect(
+        await f.store.queryTraceEvents(f.sessionId, {
+          types: ["turn.started"],
+        }),
+      ).toHaveLength(3);
+      expect(
+        await f.store.queryTraceEvents(f.sessionId, {
+          types: ["execution.settle-timeout"],
+        }),
+      ).toEqual([]);
+    } finally {
+      await worker.close();
+      await f.eventBus.close();
+    }
+  });
+
   it("rejects unrelated, missing and cross-session rewrite points without discarding live work", async () => {
     const f = await fixture();
     const first = await f.playCommitted("one");
@@ -744,69 +839,180 @@ describe("cross-branch isolation", () => {
     ).not.toHaveLength(0);
   });
 
-  it("stamps manual snapshots on the selected branch and forks an inactive branch's messages and state", async () => {
+  it("restores an orphaned frozen rewrite projection before returning the session view", async () => {
     const f = await fixture();
-    const first = await f.playCommitted("one");
-    const second = await f.playCommitted("two");
-    const hero = makeCharacter({
-      sessionId: f.sessionId,
-      name: "Branch A hero",
-    });
-    await f.store.upsertCharacter(hero);
-    const note = makeMessage({
-      id: "branch-note",
-      sessionId: f.sessionId,
-      content: "Branch A note",
-      createdAt: "2099-01-01T00:00:00.000Z",
-    });
-    await f.store.addMessage(note);
-    const capture = async () => {
-      const response = await f.post(`${f.url}/snapshots`);
-      expect(response.status).toBe(201);
-      return response.json() as Promise<{
-        id: string;
-        branchNodeId: string;
-        turnId: string;
-      }>;
-    };
-    const snapshotA = await capture();
-    expect(snapshotA).toMatchObject({
-      branchNodeId: second.id,
-      turnId: second.turnId,
-    });
-    expect(await f.store.getTurnNode(second.id)).toMatchObject({
-      tailDelta: { messagesAdded: [note] },
-    });
-    const expectedDisplay = (await f.store.listMessages(f.sessionId)).map(
-      ({ content }) => content,
-    );
-    const expectedJournal = (await f.store.listTurnMessages(f.sessionId)).map(
-      ({ content }) => content,
-    );
+    try {
+      const first = await f.playCommitted("one");
+      const hero = makeCharacter({
+        sessionId: f.sessionId,
+        name: "Before rewrite",
+      });
+      await f.store.upsertCharacter(hero);
+      const second = await f.playCommitted("two");
+      await f.switchTo(first.id);
+      const edited = { ...hero, name: "Edited later" };
+      await f.store.upsertCharacter(edited);
+      const note = makeMessage({
+        sessionId: f.sessionId,
+        content: "Added after the original turn",
+      });
+      await f.store.addMessage(note);
 
-    await f.switchTo(first.id);
-    expect(await capture()).toMatchObject({
-      branchNodeId: first.id,
-      turnId: first.turnId,
-    });
-    await f.playCommitted("alternative");
-    expect(await f.store.listCharacters(f.sessionId)).toEqual([]);
-    const fork = await f.post(`${f.url}/fork`, {
-      fromSnapshotId: snapshotA.id,
-    });
-    expect(fork.status).toBe(201);
-    const child = ((await fork.json()) as { sessionId: string }).sessionId;
-    expect(
-      (await f.store.listMessages(child)).map(({ content }) => content),
-    ).toEqual(expectedDisplay);
-    expect(
-      (await f.store.listTurnMessages(child)).map(({ content }) => content),
-    ).toEqual(expectedJournal);
-    expect(await f.store.listCharacters(child)).toEqual([
-      expect.objectContaining({ id: hero.id, name: hero.name }),
-    ]);
-    expect(await f.store.getSession(child)).toMatchObject({
-      completedPlayerTurns: 2,
-    });
+      const frozen = await f.sessionLock.withLock(f.sessionId, () =>
+        checkoutSessionBranchNode(f.store, f.sessionId, first.id, {
+          beforeNodeId: second.id,
+        }),
+      );
+      expect(await f.store.getSession(f.sessionId)).toMatchObject({
+        activeNodeId: first.id,
+        branchEpoch: frozen.branchEpoch,
+        metadata: {
+          [PENDING_BRANCH_REWRITE_KEY]: {
+            activeNodeId: first.id,
+            branchEpoch: frozen.branchEpoch,
+          },
+        },
+      });
+      expect(await f.store.listCharacters(f.sessionId)).toEqual([hero]);
+      expect(await f.store.getMessage(f.sessionId, note.id)).toBeNull();
+
+      const response = await f.app.request(`${f.url}/view`);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({
+        characters: [{ id: edited.id, name: edited.name }],
+        messages: expect.arrayContaining([
+          expect.objectContaining({ id: note.id, content: note.content }),
+        ]),
+      });
+      const live = await f.store.getSession(f.sessionId);
+      expect(live).toMatchObject({
+        activeNodeId: first.id,
+        branchEpoch: frozen.branchEpoch + 1,
+      });
+      expect(live?.metadata).not.toHaveProperty(PENDING_BRANCH_REWRITE_KEY);
+      expect(await f.store.getMessage(f.sessionId, note.id)).toEqual(note);
+    } finally {
+      await f.eventBus.close();
+    }
+  });
+
+  it.each(["inactive", "deleted"] as const)(
+    "stamps manual snapshots on the selected branch and forks from a %s source",
+    async (source) => {
+      const f = await fixture();
+      try {
+        const first = await f.playCommitted("one");
+        const branchB = await f.playCommitted("two");
+        const hero = makeCharacter({
+          sessionId: f.sessionId,
+          name: "Branch B hero",
+        });
+        await f.store.upsertCharacter(hero);
+        const note = makeMessage({
+          id: "branch-note",
+          sessionId: f.sessionId,
+          content: "Branch B note",
+          createdAt: "2099-01-01T00:00:00.000Z",
+        });
+        await f.store.addMessage(note);
+        const snapshot = await f.capture();
+        expect(snapshot).toMatchObject({
+          branchNodeId: branchB.id,
+          turnId: branchB.turnId,
+        });
+        expect(await f.store.getTurnNode(branchB.id)).toMatchObject({
+          tailDelta: { messagesAdded: [note] },
+        });
+        const expectedDisplay = (await f.store.listMessages(f.sessionId)).map(
+          ({ content }) => content,
+        );
+        const expectedJournal = (
+          await f.store.listTurnMessages(f.sessionId)
+        ).map(({ content }) => content);
+        await f.store.addMessage({
+          ...note,
+          id: "later-branch-note",
+          content: "Later display message at the same timestamp",
+        });
+        await f.store.appendTurnMessage(
+          makeTurnMessage({
+            sessionId: f.sessionId,
+            turnId: branchB.turnId,
+            content: "Later model message",
+            createdAt: note.createdAt,
+          }),
+        );
+
+        await f.switchTo(first.id);
+        expect(await f.capture()).toMatchObject({
+          branchNodeId: first.id,
+          turnId: first.turnId,
+        });
+        const branchA = await f.playCommitted("alternative");
+        expect(await f.store.listCharacters(f.sessionId)).toEqual([]);
+        if (source === "deleted") {
+          const deletion = await f.app.request(
+            `${f.url}/branches/nodes/${branchB.id}`,
+            { method: "DELETE" },
+          );
+          expect(deletion.status).toBe(200);
+          expect(await deletion.json()).toMatchObject({
+            deletedNodeIds: [branchB.id],
+            activeNodeId: branchA.id,
+            switched: false,
+          });
+          expect(await f.store.getTurnNode(branchB.id)).toBeNull();
+          const detail = await f.app.request(
+            `${f.url}/snapshots/${snapshot.id}`,
+          );
+          expect(detail.status).toBe(200);
+          const { payload } = (await detail.json()) as { payload: unknown };
+          expect(payload).not.toHaveProperty("messages");
+          expect(payload).not.toHaveProperty("turnMessages");
+        }
+        const fork = await f.post(`${f.url}/fork`, {
+          fromSnapshotId: snapshot.id,
+        });
+        expect(fork.status).toBe(201);
+        const child = ((await fork.json()) as { sessionId: string }).sessionId;
+        expect(
+          (await f.store.listMessages(child)).map(({ content }) => content),
+        ).toEqual(expectedDisplay);
+        expect(
+          (await f.store.listTurnMessages(child)).map(({ content }) => content),
+        ).toEqual(expectedJournal);
+        expect(await f.store.listCharacters(child)).toEqual([
+          expect.objectContaining({ id: hero.id, name: hero.name }),
+        ]);
+        expect(await f.store.getSession(child)).toMatchObject({
+          completedPlayerTurns: 2,
+        });
+      } finally {
+        await f.eventBus.close();
+      }
+    },
+  );
+
+  it("refuses a fork from a missing source node without an archive even when the live cursors match", async () => {
+    const f = await fixture();
+    try {
+      await f.playCommitted("one");
+      const { id } = await f.capture();
+      const snapshot = (await f.store.getSnapshot(id))!;
+      expect(snapshot.payload.displayMessagesBoundary).not.toBeNull();
+      expect(snapshot.payload.messagesCursor).not.toBe("");
+      await f.store.saveSnapshot({
+        ...snapshot,
+        branchNodeId: "missing-source",
+      });
+      const fork = await f.post(`${f.url}/fork`, { fromSnapshotId: id });
+      expect(fork.status).toBe(409);
+      expect(await fork.json()).toMatchObject({ code: "cursor_missing" });
+      expect(
+        (await f.store.listSessions()).map((session) => session.id),
+      ).toEqual([f.sessionId]);
+    } finally {
+      await f.eventBus.close();
+    }
   });
 });

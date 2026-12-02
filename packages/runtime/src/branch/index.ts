@@ -6,6 +6,7 @@ export type {
   TurnNodeCheckpointKind,
   TurnStateDelta,
 } from "./types.js";
+export type { ActiveBranchTurnLineage } from "./materialize.js";
 export {
   BranchNodeCycleError,
   BranchNodeNotFoundError,
@@ -16,8 +17,17 @@ export {
   branchPluginDataKey,
   lowestCommonAncestor,
   materializeBranchState,
+  resolveActiveBranchTurnIds,
 } from "./materialize.js";
 export { buildTurnNodeInputSummary, captureBranchBasePayload, captureIncrementalDelta, pendingInteractionAnswerIds } from "./capture.js";
 export { mergeTurnStateDeltas } from "./delta.js";
-export { appendCommittedPlayerTurnNode, BRANCH_KEYFRAME_INTERVAL, ensureSessionRootNode, flushActiveNodeTailDelta } from "./lifecycle.js";
+export {
+  appendCommittedPlayerTurnNode,
+  BRANCH_KEYFRAME_INTERVAL,
+  ensureSessionRootNode,
+  flushActiveNodeTailDelta,
+  hasPendingBranchRewrite,
+  parsePendingBranchRewrite,
+  recoverPendingBranchRewrite,
+} from "./lifecycle.js";
 export { CannotDeleteBranchRootError, checkoutSessionBranchNode, restoreSessionBranchAfterRewrite, deleteSessionBranchSubtree } from "./checkout.js";

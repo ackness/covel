@@ -8,12 +8,15 @@
  * live projections.
  */
 
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { PENDING_INTERACTION_ANSWERS_KEY } from "@covel/store/session";
-import type {
-  DataStore,
-  TurnNodeRecord,
-} from "@covel/store";
+import type { DataStore, TurnNodeRecord } from "@covel/store";
+import {
+  PENDING_BRANCH_REWRITE_KEY,
+  PENDING_INTERACTION_ANSWERS_KEY,
+} from "@covel/store/session";
 import { createMemoryStore } from "@covel/store/memory";
 import { createSqliteStore } from "@covel/store/sqlite";
 import {
@@ -111,6 +114,73 @@ async function seedSession(backend: (typeof backends)[number]) {
   await store.createSession(session);
   return { store, sessionId: session.id };
 }
+
+it("recovers an interrupted branch rewrite on the first flush after reopening SQLite", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "covel-branch-rewrite-"));
+  const dbPath = join(directory, "session.db");
+  const sessionId = "interrupted-rewrite";
+  let store: DataStore | undefined;
+  try {
+    store = createSqliteStore(dbPath);
+    await store.createSession(makeSession({ id: sessionId, phase: "playing" }));
+    const parent = await commitPlayerTurn(store, sessionId, 1);
+    const hero = makeCharacter({ id: "hero", sessionId, name: "Original" });
+    await store.upsertCharacter(hero);
+    const child = await commitPlayerTurn(store, sessionId, 2);
+    const keptChildState = await materialize(store, sessionId, child.id);
+    await checkoutSessionBranchNode(store, sessionId, parent.id);
+    await store.upsertCharacter({ ...hero, name: "Edited parent" });
+    const keptParentState = (await captureBranchBasePayload(store, sessionId))
+      .payload;
+
+    const rewrite = await checkoutSessionBranchNode(
+      store,
+      sessionId,
+      parent.id,
+      { beforeNodeId: child.id },
+    );
+    const parentTail = (await store.getTurnNode(parent.id))?.tailDelta;
+    expect(parentTail).toMatchObject({
+      characters: {
+        upserts: [expect.objectContaining({ name: "Edited parent" })],
+      },
+    });
+    await store.close();
+    store = undefined;
+
+    store = createSqliteStore(dbPath);
+    const marker = { activeNodeId: parent.id, branchEpoch: rewrite.branchEpoch };
+    expect(await store.getSession(sessionId)).toMatchObject({
+      ...marker,
+      metadata: { [PENDING_BRANCH_REWRITE_KEY]: marker },
+    });
+    expect(await store.listCharacters(sessionId)).toEqual([hero]);
+    expect(await materialize(store, sessionId, parent.id)).toEqual(
+      keptParentState,
+    );
+
+    for (const attempt of [1, 2]) {
+      const { activeNode } = await store.withTransaction((tx) =>
+        flushActiveNodeTailDelta(tx, sessionId),
+      );
+      expect(activeNode?.id, `flush ${attempt}`).toBe(parent.id);
+      expect(activeNode?.tailDelta).toEqual(parentTail);
+      const restored = await store.getSession(sessionId);
+      expect(restored).toMatchObject({
+        activeNodeId: parent.id,
+        branchEpoch: rewrite.branchEpoch + 1,
+      });
+      expect(restored?.metadata?.[PENDING_BRANCH_REWRITE_KEY]).toBeUndefined();
+      const live = (await captureBranchBasePayload(store, sessionId)).payload;
+      expect(live).toEqual(keptParentState);
+      expect(await materialize(store, sessionId, parent.id)).toEqual(live);
+    }
+    expect(await materialize(store, sessionId, child.id)).toEqual(keptChildState);
+  } finally {
+    await store?.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
 describe.each(backends)("branch capture pipeline (%s)", (backend) => {
   it("captures sequential commits across the keyframe interval and materializes the live state at every turn", async () => {

@@ -461,6 +461,7 @@ export function useBranchActions({
         const response = await retryBranchMutation(
           (discardUnsettled) =>
             api.deleteSessionBranchNode(id, nodeId, {
+              expectedDeletedNodeIds: impact.nodeIds,
               ...(turns > 1 ? { cascade: true } : {}),
               discardUnsettled,
             }),

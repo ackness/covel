@@ -170,6 +170,7 @@ export function branchDeletionImpact(
   nodeId: string,
 ): {
   target: TurnNodeSummary;
+  nodeIds: readonly string[];
   turns: number;
   routes: number;
   active: boolean;
@@ -180,6 +181,7 @@ export function branchDeletionImpact(
   const { ids, leaves } = branchSubtree(summary.nodes, target.id);
   return {
     target,
+    nodeIds: [...ids],
     turns: ids.size,
     routes: leaves,
     active: summary.activeNodeId !== null && ids.has(summary.activeNodeId),

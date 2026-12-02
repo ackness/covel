@@ -1,6 +1,7 @@
 import { requireSeats } from "../common/mappers/session-mappers.js";
 import type { ReplaceSessionBranchStateInput } from "./branch-records.js";
 import {
+  PENDING_BRANCH_REWRITE_KEY,
   PENDING_INTERACTION_ANSWERS_KEY,
   type SessionUpdatePatch,
 } from "./session-records.js";
@@ -32,6 +33,7 @@ export function branchSessionPatch({
       loreOverride: session.loreOverride,
       _dimensionProviderPluginId: session.dimensionProviderPluginId,
       [PENDING_INTERACTION_ANSWERS_KEY]: undefined,
+      [PENDING_BRANCH_REWRITE_KEY]: undefined,
     },
   };
 }

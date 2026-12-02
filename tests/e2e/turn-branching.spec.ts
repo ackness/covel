@@ -206,7 +206,11 @@ test("rewrite a turn, switch between the two histories, rename and delete a rout
     await confirmation
       .getByRole("button", { name: "Delete route", exact: true })
       .click();
-    expect((await request).postDataJSON()).toEqual({ cascade: true });
+    const deletion = await request;
+    expect(deletion.postDataJSON()).toEqual({
+      cascade: true,
+      expectedDeletedNodeIds: [deletion.url().split("/").at(-1), expect.any(String)],
+    });
     await expect(drawer.getByText("Sunlit Passage")).toHaveCount(0);
     await page.keyboard.press("Escape");
     await expect(page.getByText(stories[1]!, { exact: true })).toBeVisible();

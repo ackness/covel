@@ -1,10 +1,84 @@
 import { describe, expect, it } from "vitest";
 import type { RuntimeResult, RuntimeManifest } from "@covel/shared";
+import { makeTurnNode, makeTurnResult } from "@covel/store/testing";
 import {
   prepareRuntimeRetry,
   settleRuntimeRetry,
 } from "../../src/routes/api/actions/runtime-retry.js";
 import { batchRetryFixture, seedResult } from "./__helpers/batch-retry.js";
+
+async function branchedRetryFixture() {
+  const f = await batchRetryFixture();
+  const { store, sessionId } = f;
+  await store.saveTurnNode(
+    makeTurnNode({
+      id: "root",
+      sessionId,
+      turnId: "source",
+      turnIds: ["source"],
+      activeChildId: "active",
+      baseNodeId: "root",
+    }),
+  );
+  for (const [seq, id] of ["active", "sibling"].entries()) {
+    const turnId = `${id}-player`;
+    await store.saveTurnNode(
+      makeTurnNode({
+        id,
+        sessionId,
+        turnId,
+        turnIds: [turnId],
+        parentNodeId: "root",
+        checkpointKind: "delta",
+        baseNodeId: "root",
+        depthFromBase: 1,
+        seq,
+      }),
+    );
+    await store.saveTurnResult(
+      makeTurnResult({
+        sessionId,
+        turnId,
+        commitStatus: "committed",
+        runtimeResults: [{ ...seedResult("a", "failed"), turnId }],
+        createdAt: `2026-02-01T00:00:0${seq}.000Z`,
+      }),
+    );
+  }
+  await store.updateSession(sessionId, { activeNodeId: "active" });
+  const retry = (retryFromTurnId?: string) =>
+    prepareRuntimeRetry(
+      store,
+      sessionId,
+      {
+        type: "retry_runtime",
+        requestId: "request",
+        sessionId,
+        payload: {
+          runtimeId: "a",
+          ...(retryFromTurnId ? { retryFromTurnId } : {}),
+        },
+      },
+      [{ name: "a" }] as RuntimeManifest[],
+    );
+  const advance = async () => {
+    const active = (await store.getTurnNode("active"))!;
+    await store.saveTurnNode({
+      ...active,
+      turnIds: [...active.turnIds, "active-continuation"],
+    });
+    await store.saveTurnResult(
+      makeTurnResult({
+        sessionId,
+        turnId: "active-continuation",
+        origin: "continuation",
+        commitStatus: "committed",
+        createdAt: "2026-02-01T00:00:02.000Z",
+      }),
+    );
+  };
+  return { retry, advance };
+}
 
 describe("committed runtime recovery projection", () => {
   it.each([
@@ -299,5 +373,28 @@ describe("committed runtime recovery projection", () => {
     expect(
       (await f.post({ runtimeIds: ["b"], retryFromTurnId: "attempt" })).text,
     ).toContain("original source");
+  });
+
+  it("validates an explicit retry source against the active branch", async () => {
+    const { retry, advance } = await branchedRetryFixture();
+
+    expect((await retry("active-player")).scope?.sourceTurnId).toBe(
+      "active-player",
+    );
+    await expect(retry("sibling-player")).rejects.toMatchObject({
+      code: "retry_source_not_found",
+    });
+
+    await advance();
+    await expect(retry("active-player")).rejects.toMatchObject({
+      code: "retry_source_stale",
+    });
+  });
+
+  it("defaults the retry source to the latest player turn on the active branch", async () => {
+    const { retry, advance } = await branchedRetryFixture();
+    await advance();
+
+    expect((await retry()).scope?.sourceTurnId).toBe("active-player");
   });
 });

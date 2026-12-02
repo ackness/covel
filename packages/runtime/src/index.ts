@@ -404,6 +404,9 @@ export {
   deleteSessionBranchSubtree,
   ensureSessionRootNode,
   flushActiveNodeTailDelta,
+  hasPendingBranchRewrite,
+  parsePendingBranchRewrite,
+  recoverPendingBranchRewrite,
   mergeTurnStateDeltas,
   BranchNodeCycleError,
   BranchNodeNotFoundError,
@@ -415,8 +418,10 @@ export {
   lowestCommonAncestor,
   materializeBranchState,
   pendingInteractionAnswerIds,
+  resolveActiveBranchTurnIds,
 } from "./branch/index.js";
 export type {
+  ActiveBranchTurnLineage,
   BranchBasePayload,
   BranchCollectionDelta,
   BranchTurnNode,

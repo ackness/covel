@@ -249,7 +249,10 @@ snapshotRoutes.get("/:id/snapshots", async (c) => {
 // ── GET /api/sessions/:id/snapshots/:snapshotId — full payload ────
 
 type PlayerSnapshot = Omit<SnapshotRecord, "payload"> & {
-  readonly payload: Omit<SnapshotPayload, "suspensions"> & {
+  readonly payload: Omit<
+    SnapshotPayload,
+    "suspensions" | "messages" | "turnMessages"
+  > & {
     readonly suspensions: readonly SuspensionSummary[];
   };
 };
@@ -258,7 +261,11 @@ function playerSnapshot(
   snapshot: SnapshotRecord,
   concealed: ReadonlySet<string>,
 ): PlayerSnapshot {
-  const { payload } = snapshot;
+  const {
+    messages: _archivedMessages,
+    turnMessages: _archivedTurnMessages,
+    ...payload
+  } = snapshot.payload;
   return {
     ...snapshot,
     payload: {
@@ -552,19 +559,24 @@ snapshotRoutes.post("/:id/fork", rateLimiter({ max: 10 }), async (c) => {
               childSessionId,
             );
 
-            // Restore the snapshot's message sources when its node is inactive.
+            // Deleted source nodes archive their captured message prefixes. An
+            // inactive node without either archive must still exist: never
+            // substitute another branch's live projection when it is missing.
             let snapshotBranch: MaterializedBranchState | undefined;
             if (
               snapshot.branchNodeId &&
-              snapshot.branchNodeId !== parentSession.activeNodeId
+              snapshot.branchNodeId !== parentSession.activeNodeId &&
+              (snapshot.payload.messages === undefined ||
+                snapshot.payload.turnMessages === undefined)
             ) {
               const nodes = await tx.listTurnNodes(parentSessionId);
-              if (nodes.some((node) => node.id === snapshot.branchNodeId)) {
-                snapshotBranch = materializeBranchState(
-                  nodes,
-                  snapshot.branchNodeId,
-                );
+              if (!nodes.some((node) => node.id === snapshot.branchNodeId)) {
+                throw new ForkCursorMissingError();
               }
+              snapshotBranch = materializeBranchState(
+                nodes,
+                snapshot.branchNodeId,
+              );
             }
 
             const {
@@ -575,7 +587,7 @@ snapshotRoutes.post("/:id/fork", rateLimiter({ max: 10 }), async (c) => {
               parentSessionId,
               childSessionId,
               snapshot,
-              snapshotBranch?.messages,
+              snapshot.payload.messages ?? snapshotBranch?.messages,
             );
 
             // Fork media gate: recursively scan the snapshot's
@@ -647,6 +659,7 @@ snapshotRoutes.post("/:id/fork", rateLimiter({ max: 10 }), async (c) => {
             let childMessagesCursor = "";
             if (snapshot.payload.messagesCursor !== "") {
               const parentMessages =
+                snapshot.payload.turnMessages ??
                 snapshotBranch?.turnMessages ??
                 (await tx.listTurnMessages(parentSessionId));
               const cursorIdx = parentMessages.findIndex(
@@ -695,7 +708,13 @@ snapshotRoutes.post("/:id/fork", rateLimiter({ max: 10 }), async (c) => {
             }
 
             // Record a 'fork' snapshot on the child so the provenance graph is
-            // traversable from either direction.
+            // traversable from either direction. Its cursors name fresh child
+            // rows, never the parent's deleted-branch message archive.
+            const {
+              messages: _archivedMessages,
+              turnMessages: _archivedTurnMessages,
+              ...forkPayload
+            } = snapshot.payload;
             const built: SnapshotRecord = {
               id: randomUUID(),
               sessionId: childSessionId,
@@ -704,7 +723,7 @@ snapshotRoutes.post("/:id/fork", rateLimiter({ max: 10 }), async (c) => {
               parentId: snapshot.id,
               payload: {
                 ...rebindSnapshotPayloadSession(
-                  { ...snapshot.payload, pluginData: gamePluginData },
+                  { ...forkPayload, pluginData: gamePluginData },
                   childSessionId,
                 ),
                 suspensions: childSuspensions,

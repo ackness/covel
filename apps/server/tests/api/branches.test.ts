@@ -359,7 +359,16 @@ describe("session branch routes", () => {
       {
         method: "DELETE",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ cascade: true }),
+        body: JSON.stringify({
+          cascade: true,
+          expectedDeletedNodeIds: [
+            "root",
+            "branch-a",
+            "leaf-a",
+            "branch-b",
+            "leaf-b",
+          ],
+        }),
       },
     );
     expect(deleteRoot.status).toBe(400);
@@ -422,13 +431,15 @@ describe("session branch routes", () => {
     });
     expect(await store.getTurnNode("branch-b")).not.toBeNull();
 
-    // cascade: true removes the subtree and repoints root.activeChildId to branch-a (lowest seq).
     const deleted = await app.request(
       `/api/sessions/${sessionId}/branches/nodes/branch-b`,
       {
         method: "DELETE",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ cascade: true }),
+        body: JSON.stringify({
+          cascade: true,
+          expectedDeletedNodeIds: ["leaf-b", "branch-b"],
+        }),
       },
     );
     expect(deleted.status).toBe(200);
@@ -451,6 +462,33 @@ describe("session branch routes", () => {
     expect((await store.getTurnNode("root"))?.activeChildId).toBe("branch-a");
   });
 
+  it("preserves the subtree when a new descendant appears after cascade confirmation", async () => {
+    const expectedDeletedNodeIds = ["branch-b", "leaf-b"];
+    await store.saveTurnNode(
+      makeNode({
+        id: "new-descendant",
+        sessionId,
+        parentNodeId: "leaf-b",
+      }),
+    );
+    const before = await store.listTurnNodes(sessionId);
+
+    const refused = await app.request(
+      `/api/sessions/${sessionId}/branches/nodes/branch-b`,
+      {
+        method: "DELETE",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ cascade: true, expectedDeletedNodeIds }),
+      },
+    );
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({
+      code: "branch_has_descendants",
+      details: { descendantCount: 2 },
+    });
+    expect(await store.listTurnNodes(sessionId)).toEqual(before);
+  });
+
   const switchTo = (nodeId: string, discardUnsettled?: boolean) =>
     app.request(`/api/sessions/${sessionId}/branches/switch`, {
       method: "POST",
@@ -470,15 +508,19 @@ describe("session branch routes", () => {
   });
 
   it("switches when deleting an active subtree and falls back to its parent without siblings", async () => {
-    const remove = (nodeId: string) => app.request(`/api/sessions/${sessionId}/branches/nodes/${nodeId}`, {
-      method: "DELETE",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ cascade: true }),
-    });
-    const first = await remove("branch-a");
+    const remove = (nodeId: string, childId: string) =>
+      app.request(`/api/sessions/${sessionId}/branches/nodes/${nodeId}`, {
+        method: "DELETE",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          cascade: true,
+          expectedDeletedNodeIds: [nodeId, childId],
+        }),
+      });
+    const first = await remove("branch-a", "leaf-a");
     expect(first.status).toBe(200);
     expect(await first.json()).toMatchObject({ switched: true, activeNodeId: "leaf-b", branchEpoch: 2, deletedNodeIds: ["branch-a", "leaf-a"], view: { session: { id: sessionId } } });
-    const second = await remove("branch-b");
+    const second = await remove("branch-b", "leaf-b");
     expect(second.status).toBe(200);
     expect(await second.json()).toMatchObject({ switched: true, activeNodeId: "root", branchEpoch: 3, nodes: [{ id: "root", activeChildId: null }] });
   });
@@ -499,38 +541,60 @@ describe("session branch routes", () => {
     expect(rpcApprovalGate.listAllPendingForSession(sessionId)).toEqual([]);
   });
 
-  it("does not cancel queued work when a non-leaf delete is refused without cascade", async () => {
-    const rpcApprovalGate = createRpcApprovalGate();
-    const job = await createRuntimeJob(store, {
-      sessionId,
-      jobId: "job-delete-guard",
-      pluginId: "test-plugin",
-      runtimeId: "test-runtime",
-      origin: { activation: "manual", sourceTurnId: "turn-leaf-a" },
-      payload: {},
-    });
-    app = createApp(store, { rpcApprovalGate });
-
-    // Deleting branch-a, which contains the active leaf-a, would switch the
-    // active branch. With unsettled work + discardUnsettled the route would
-    // cancel the job — but the missing cascade confirmation must refuse first.
-    const refused = await app.request(
-      `/api/sessions/${sessionId}/branches/nodes/branch-a`,
-      {
-        method: "DELETE",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ discardUnsettled: true }),
+  it.each([
+    {
+      reason: "missing cascade",
+      confirmation: { expectedDeletedNodeIds: ["branch-a", "leaf-a"] },
+    },
+    { reason: "missing scope", confirmation: { cascade: true } },
+    {
+      reason: "wrong scope",
+      confirmation: {
+        cascade: true,
+        expectedDeletedNodeIds: ["branch-a", "leaf-b"],
       },
-    );
-    expect(refused.status).toBe(409);
-    expect(await refused.json()).toMatchObject({
-      code: "branch_has_descendants",
-      details: { descendantCount: 1 },
-    });
-    expect((await getRuntimeJob(store, job))?.status).toBe("queued");
-    expect((await store.getSession(sessionId))?.activeNodeId).toBe("leaf-a");
-    expect(await store.getTurnNode("branch-a")).not.toBeNull();
-  });
+    },
+    {
+      reason: "duplicate IDs",
+      confirmation: {
+        cascade: true,
+        expectedDeletedNodeIds: ["branch-a", "leaf-a", "leaf-a"],
+      },
+    },
+  ])(
+    "preserves queued work when a non-leaf delete is refused for $reason",
+    async ({ confirmation }) => {
+      const job = await createRuntimeJob(store, {
+        sessionId,
+        jobId: "job-delete-guard",
+        pluginId: "test-plugin",
+        runtimeId: "test-runtime",
+        origin: { activation: "manual", sourceTurnId: "turn-leaf-a" },
+        payload: {},
+      });
+
+      const before = await store.listTurnNodes(sessionId);
+      const refused = await app.request(
+        `/api/sessions/${sessionId}/branches/nodes/branch-a`,
+        {
+          method: "DELETE",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ ...confirmation, discardUnsettled: true }),
+        },
+      );
+      expect(refused.status).toBe(409);
+      expect(await refused.json()).toMatchObject({
+        code: "branch_has_descendants",
+        details: { descendantCount: 1 },
+      });
+      expect((await getRuntimeJob(store, job))?.status).toBe("queued");
+      expect(await store.getSession(sessionId)).toMatchObject({
+        activeNodeId: "leaf-a",
+        branchEpoch: 1,
+      });
+      expect(await store.listTurnNodes(sessionId)).toEqual(before);
+    },
+  );
 
   it("rejects submit_actions.payload.branchFromNodeId during pre-registration admission without side effects", async () => {
     const ensureEmbeddingLock = vi.fn(async () => {});

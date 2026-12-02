@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { branchDeleteRequestSchema } from "../src/branch/index.js";
 import {
   actionRequestSchema,
   apiListResponseSchema,
@@ -60,6 +61,35 @@ function presentationPlugin(presentation: unknown) {
 }
 
 describe("shared API contracts", () => {
+  it("accepts an omitted or explicit branch deletion scope", () => {
+    const request = {
+      cascade: true,
+      discardUnsettled: true,
+      expectedDeletedNodeIds: ["parent-node", "child-node"],
+    };
+    expect(branchDeleteRequestSchema.parse(request)).toEqual(request);
+    expect(branchDeleteRequestSchema.parse({})).toEqual({});
+  });
+
+  it.each([
+    { expectedDeletedNodeIds: [] },
+    { expectedDeletedNodeIds: [""] },
+    { expectedDeletedNodeIds: ["contains space"] },
+    { expectedDeletedNodeIds: ["x".repeat(129)] },
+    { expectedDeletedNodeIds: [99] },
+    { expectedDeletedNodeIds: "node-1" },
+  ])(
+    "rejects an invalid branch deletion scope: %j",
+    ({ expectedDeletedNodeIds }) => {
+      expect(
+        branchDeleteRequestSchema.safeParse({
+          cascade: true,
+          expectedDeletedNodeIds,
+        }).success,
+      ).toBe(false);
+    },
+  );
+
   it.each([
     { calls: 0, generations: 0 },
     { calls: 2, generations: 1 },

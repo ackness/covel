@@ -104,7 +104,7 @@ export const KERNEL_TABLE_OWNERSHIP: Readonly<
     snapshot: "excluded",
     checkpoint: "exported",
     fork: "copied",
-    note: "Snapshot holds a display boundary, not rows; fork copies its prefix.",
+    note: "Snapshot holds a display boundary, not rows (except an archived prefix when its branch node is deleted); fork copies its prefix.",
   },
   character_schemas: {
     owner: "kernel",
@@ -164,7 +164,7 @@ export const KERNEL_TABLE_OWNERSHIP: Readonly<
     snapshot: "excluded",
     checkpoint: "exported",
     fork: "copied",
-    note: "Snapshot captures cursor and compaction tags, not message rows.",
+    note: "Snapshot captures cursor and compaction tags, not message rows (except an archived prefix when its branch node is deleted).",
   },
   session_summaries: {
     owner: "kernel",

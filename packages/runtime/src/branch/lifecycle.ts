@@ -1,5 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
+import { PENDING_BRANCH_REWRITE_KEY, type PendingBranchRewrite } from "@covel/store/session";
 import type {
+  DataStore,
   SessionRecord,
   StoreTransaction,
   TurnNodeInputSummary,
@@ -13,6 +15,7 @@ import { mergeTurnStateDeltas } from "./delta.js";
 import {
   activeLeafFromNode,
   BranchNodeNotFoundError,
+  materializeBranchState,
   requireDeltaPayload,
 } from "./materialize.js";
 import type { BranchBasePayload, TurnStateDelta } from "./types.js";
@@ -35,6 +38,67 @@ async function getSession(
   if (!session)
     throw new Error(`Session not found while capturing branch: ${sessionId}`);
   return session;
+}
+
+export function parsePendingBranchRewrite(
+  value: unknown,
+): PendingBranchRewrite | undefined {
+  if (
+    value === null ||
+    typeof value !== "object" ||
+    !("activeNodeId" in value) ||
+    typeof value.activeNodeId !== "string" ||
+    value.activeNodeId.length === 0 ||
+    !("branchEpoch" in value) ||
+    typeof value.branchEpoch !== "number" ||
+    !Number.isSafeInteger(value.branchEpoch) ||
+    value.branchEpoch < 0
+  )
+    return undefined;
+  return { activeNodeId: value.activeNodeId, branchEpoch: value.branchEpoch };
+}
+
+export function hasPendingBranchRewrite(session: SessionRecord): boolean {
+  return session.metadata?.[PENDING_BRANCH_REWRITE_KEY] !== undefined;
+}
+
+/** 在会话锁和事务中恢复中断的历史改写；旧标记不能覆盖新选区。 */
+export async function recoverPendingBranchRewrite(
+  store: DataStore | StoreTransaction,
+  sessionId: string,
+): Promise<boolean> {
+  const recover = async (tx: StoreTransaction): Promise<boolean> => {
+    const session = await tx.getSession(sessionId);
+    if (!session || !hasPendingBranchRewrite(session)) return false;
+    const marker = parsePendingBranchRewrite(
+      session.metadata?.[PENDING_BRANCH_REWRITE_KEY],
+    );
+    if (
+      !marker ||
+      session.activeNodeId !== marker.activeNodeId ||
+      session.branchEpoch !== marker.branchEpoch
+    ) {
+      await tx.updateSession(sessionId, {
+        metadata: { [PENDING_BRANCH_REWRITE_KEY]: undefined },
+      });
+      return false;
+    }
+    const nodes = await tx.listTurnNodes(sessionId);
+    if (!nodes.some((node) => node.id === marker.activeNodeId)) {
+      await tx.updateSession(sessionId, {
+        metadata: { [PENDING_BRANCH_REWRITE_KEY]: undefined },
+      });
+      return false;
+    }
+    const state = materializeBranchState(nodes, marker.activeNodeId);
+    await tx.replaceSessionBranchState(sessionId, {
+      ...state,
+      activeNodeId: marker.activeNodeId,
+      branchEpoch: marker.branchEpoch + 1,
+    });
+    return true;
+  };
+  return "withTransaction" in store ? store.withTransaction(recover) : recover(store);
 }
 
 /** Resolve or initialize the selected node under the session mutation lock. */
@@ -103,7 +167,11 @@ export async function flushActiveNodeTailDelta(
   activeNode: TurnNodeRecord | null;
   writeSeq: number;
 }> {
-  const session = await getSession(tx, sessionId);
+  let session = await getSession(tx, sessionId);
+  if (hasPendingBranchRewrite(session)) {
+    await recoverPendingBranchRewrite(tx, sessionId);
+    session = await getSession(tx, sessionId);
+  }
   if (
     !session.activeNodeId &&
     !options?.initializeRoot &&
@@ -266,6 +334,7 @@ export async function appendCommittedPlayerTurnNode(
   await tx.updateSession(sessionId, {
     activeNodeId: id,
     branchWriteWatermark: writeSeq,
+    metadata: { [PENDING_BRANCH_REWRITE_KEY]: undefined },
   });
   return node;
 }

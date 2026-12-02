@@ -4,10 +4,11 @@
  * Re-exported through the store's public types entry point.
  */
 
-import type { CharacterRecord } from "./state-records.js";
+import type { CharacterRecord, MessageRecord } from "./state-records.js";
 import type {
   LorebookEntryRecord,
   SessionSummaryRecord,
+  TurnMessageRecord,
 } from "./memory-records.js";
 import type { PluginDataRecord } from "./plugin-records.js";
 import type { SessionRecord } from "./session-records.js";
@@ -95,6 +96,16 @@ export interface SnapshotPayload {
     readonly createdAt: string;
     readonly ids: readonly string[];
   } | null;
+  /**
+   * Archived display messages materialized when the snapshot's source branch
+   * node is deleted so the snapshot remains forkable without that branch node.
+   */
+  readonly messages?: readonly MessageRecord[];
+  /**
+   * Archived model conversation rows materialized alongside {@link messages}
+   * when the snapshot's source branch node is deleted.
+   */
+  readonly turnMessages?: readonly TurnMessageRecord[];
 }
 
 /**

@@ -245,10 +245,18 @@ branchRoutes.delete("/:id/branches/nodes/:nodeId", async (c) => {
     // Deleting a non-leaf drops every descendant along with the node. That is
     // destructive across independent player-authored lines, so it must be
     // confirmed explicitly; otherwise nothing cancels, mutates, or deletes.
-    const descendantCount = branchSubtree(allNodes, nodeId).ids.size - 1;
-    if (descendantCount > 0 && parsed.body.cascade !== true) {
+    const actualIds = branchSubtree(allNodes, nodeId).ids;
+    const descendantCount = actualIds.size - 1;
+    const confirmed = parsed.body.expectedDeletedNodeIds;
+    if (
+      (descendantCount > 0 && (!parsed.body.cascade || !confirmed)) ||
+      (confirmed &&
+        (confirmed.length !== actualIds.size ||
+          new Set(confirmed).size !== actualIds.size ||
+          confirmed.some((id) => !actualIds.has(id))))
+    ) {
       return c.json(
-        errorBody("Branch node has descendants; confirm cascade deletion", {
+        errorBody("Refresh the branch tree and confirm the deletion scope", {
           code: "branch_has_descendants",
           details: { descendantCount },
         }),

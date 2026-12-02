@@ -5,6 +5,8 @@ import type { SessionLock } from "../../../lib/session-lock.js";
 import { withSettledSessionLock } from "../plugin-rpc/settled-request.js";
 import {
   checkSessionOwner,
+  isActiveBranchRewrite,
+  recoverStalePendingBranchRewrite,
   sessionIncarnationIdentity,
   SESSION_DELETION_PENDING_KEY,
   SESSION_NOT_FOUND_CODE,
@@ -18,6 +20,7 @@ export async function readLockedSession(options: {
   readonly expectedSession: SessionRecord;
   readonly allowedStatuses: "any" | readonly string[];
   readonly allowDeletionPending?: boolean;
+  readonly allowPendingRewrite?: boolean;
 }): Promise<SessionRecord | Response> {
   const live = await options.store.getSession(options.sessionId);
   if (!live) {
@@ -52,18 +55,27 @@ export async function readLockedSession(options: {
       409,
     );
   }
+  const resolved =
+    options.allowPendingRewrite || isActiveBranchRewrite(options.sessionId)
+      ? live
+      : await recoverStalePendingBranchRewrite(
+          options.c,
+          options.store,
+          live,
+          { lockHeld: true },
+        );
   if (
     options.allowedStatuses !== "any" &&
-    !options.allowedStatuses.includes(live.status)
+    !options.allowedStatuses.includes(resolved.status)
   ) {
     return options.c.json(
-      errorBody(`Session is ${live.status}; mutation refused`, {
+      errorBody(`Session is ${resolved.status}; mutation refused`, {
         code: "session_not_active",
       }),
       409,
     );
   }
-  return live;
+  return resolved;
 }
 
 /**

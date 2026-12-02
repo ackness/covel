@@ -9,7 +9,11 @@ import type {
 } from "@covel/shared";
 import type { DataStore } from "@covel/store";
 import { ActionRejectedError } from "./action-rejection.js";
-import { capturePresentationRecovery, deliveredEventOf } from "@covel/runtime";
+import {
+  capturePresentationRecovery,
+  deliveredEventOf,
+  resolveActiveBranchTurnIds,
+} from "@covel/runtime";
 
 type RuntimeRetryAction = Extract<
   ActionRequest,
@@ -43,23 +47,37 @@ export async function prepareRuntimeRetry(
       ? [action.payload.runtimeId]
       : action.payload.runtimeIds;
   const requestedSource = action.payload.retryFromTurnId;
-  const [source] = await store.queryTurnResults(
-    sessionId,
-    requestedSource
-      ? { turnId: requestedSource, limit: 1 }
-      : {
-          origins: ["player"],
-          commitStatus: "committed",
-          newestFirst: true,
-          limit: 1,
-        },
-  );
+  const lineage = await resolveActiveBranchTurnIds(store, sessionId);
+  let source: Awaited<ReturnType<DataStore["queryTurnResults"]>>[number] | undefined;
+  if (requestedSource) {
+    if (!lineage || lineage.turnIds.has(requestedSource)) {
+      [source] = await store.queryTurnResults(sessionId, {
+        turnId: requestedSource,
+        limit: 1,
+      });
+    }
+  } else {
+    const options = {
+      origins: ["player"],
+      commitStatus: "committed",
+      newestFirst: true,
+      limit: 1,
+    } as const;
+    if (!lineage) {
+      [source] = await store.queryTurnResults(sessionId, options);
+    } else {
+      for (const turnId of lineage.orderedTurnIds) {
+        [source] = await store.queryTurnResults(sessionId, { ...options, turnId });
+        if (source) break;
+      }
+    }
+  }
   if (!source) {
     // Preserve unseeded manual calls only when no explicit source was supplied.
     if (action.type === "retry_runtime" && !requestedSource)
       return { seedResults: [], sourceRuntimeIds: [] };
     throw new ActionRejectedError(
-      "The retry source turn was not found in this session.",
+      "The retry source turn was not found on the active branch.",
       "retry_source_not_found",
     );
   }
@@ -79,10 +97,13 @@ export async function prepareRuntimeRetry(
       "retry_target_not_active",
     );
   }
-  const rows = await store.queryTurnResults(sessionId, {
+  const sinceSource = await store.queryTurnResults(sessionId, {
     since: source.createdAt,
     commitStatus: "committed",
   });
+  const rows = lineage
+    ? sinceSource.filter((row) => lineage.turnIds.has(row.turnId))
+    : sinceSource;
   if (
     requestedSource &&
     rows

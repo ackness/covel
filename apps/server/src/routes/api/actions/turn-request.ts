@@ -29,6 +29,10 @@ import {
 } from "../plugin-rpc/settled-request.js";
 import { withSettledExecutionLock } from "../execution-context.js";
 import { readLockedSession } from "../session/locked-mutation.js";
+import {
+  beginActiveBranchRewrite,
+  endActiveBranchRewrite,
+} from "../session/session-guard.js";
 import { buildTurnExecutorDeps } from "../turn-execution-deps.js";
 import { entryRejection } from "./action-rejection.js";
 import type { ActionStream } from "./action-stream.js";
@@ -274,30 +278,35 @@ export function createTurnHost(
           await assertLockedActionBranch(c, live, body);
           stop.throwIfAborted();
           if (payload.beforeNodeId === undefined) return enterSnapshot();
-          const result = await checkoutActionBranch(c, sessionId, payload);
-          const { checkout } = result;
-          frozen = {
-            activeNodeId: checkout.activeNodeId,
-            branchEpoch: checkout.branchEpoch,
-            writeSeq: checkout.writeSeq,
-            parentTailDelta: checkout.parentTailDelta ?? null,
-          };
-          ledger.branchEpoch = checkout.branchEpoch;
+          beginActiveBranchRewrite(sessionId);
           try {
-            stream.forwardBusEvents();
-            await syncActionBranch(
-              c,
-              sessionId,
-              result,
-              payload.discardUnsettled,
-            );
-            return await enterSnapshot();
-          } finally {
+            const result = await checkoutActionBranch(c, sessionId, payload);
+            const { checkout } = result;
+            frozen = {
+              activeNodeId: checkout.activeNodeId,
+              branchEpoch: checkout.branchEpoch,
+              writeSeq: checkout.writeSeq,
+              parentTailDelta: checkout.parentTailDelta ?? null,
+            };
+            ledger.branchEpoch = checkout.branchEpoch;
             try {
-              await restoreActionBranch(c, sessionId, frozen);
+              stream.forwardBusEvents();
+              await syncActionBranch(
+                c,
+                sessionId,
+                result,
+                payload.discardUnsettled,
+              );
+              return await enterSnapshot();
             } finally {
-              stream.stopForwarding();
+              try {
+                await restoreActionBranch(c, sessionId, frozen);
+              } finally {
+                stream.stopForwarding();
+              }
             }
+          } finally {
+            endActiveBranchRewrite(sessionId);
           }
         },
       );

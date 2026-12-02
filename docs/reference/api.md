@@ -5114,7 +5114,7 @@ runtime 导出的处理：
 
 #### `DELETE /api/sessions/:id/branches/nodes/:nodeId`
 
-请求体可省略，也可以传 `{ "cascade"?: boolean, "discardUnsettled"?: boolean }`。叶节点可直接删除。有后代的节点必须传 `cascade: true`，否则返回 `409 branch_has_descendants`，`details.descendantCount` 是不含目标本身的后代数；树和作业均不变。`cascade` 只确认删除范围，不替代 `discardUnsettled`。服务端在一个事务里删除子树，返回 `{ ok: true, deletedNodeIds, activeNodeId, branchEpoch, switched, nodes }`。删除非活跃子树时，如果父节点原先指向被删除的子树，会改为指向序号最小的剩余兄弟节点，若没有兄弟节点则清空该指针。
+请求体可省略，也可以传 `{ "cascade"?: boolean, "expectedDeletedNodeIds"?: string[], "discardUnsettled"?: boolean }`。叶节点可直接删除。删除有后代的节点必须同时传 `cascade: true` 和 `expectedDeletedNodeIds`。后者应列出玩家确认时看到的目标及其全部后代，每个 ID 只列一次，顺序不限。缺少确认，或确认后子树成员发生变化，均返回 `409 branch_has_descendants`，`details.descendantCount` 是不含目标本身的后代数；树和作业均不变。`cascade` 只确认删除范围，不替代 `discardUnsettled`。服务端在一个事务里删除子树，返回 `{ ok: true, deletedNodeIds, activeNodeId, branchEpoch, switched, nodes }`。删除非活跃子树时，如果父节点原先指向被删除的子树，会改为指向序号最小的剩余兄弟节点，若没有兄弟节点则清空该指针。
 
 - 根节点返回 `400 cannot_delete_root_node`。
 - 不存在或不属于当前会话返回 `404 not_found`。

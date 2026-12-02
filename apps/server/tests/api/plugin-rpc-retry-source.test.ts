@@ -1,9 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { RuntimeResult } from "@covel/shared";
 import { createMemoryStore } from "@covel/store/memory";
+import { makeTurnNode } from "@covel/store/testing";
 import {
   bootstrapApi,
   type ApiBootstrapResult,
@@ -184,5 +185,49 @@ describe("plugin-rpc retry source commit gate", () => {
     expect(
       (await store.getPluginData(sessionId, pluginId, "results", "ran"))?.value,
     ).toBe(true);
+  });
+
+  it("rejects a sibling-branch retry without reading its source results", async () => {
+    await seedSource("committed");
+    await store.saveTurnNode(
+      makeTurnNode({
+        id: "root",
+        sessionId,
+        turnIds: [],
+        activeChildId: "active",
+        baseNodeId: "root",
+      }),
+    );
+    for (const [seq, id, turnId] of [
+      [0, "active", "active-turn"],
+      [1, "sibling", sourceTurnId],
+    ] as const) {
+      await store.saveTurnNode(
+        makeTurnNode({
+          id,
+          sessionId,
+          turnId,
+          turnIds: [turnId],
+          parentNodeId: "root",
+          checkpointKind: "delta",
+          baseNodeId: "root",
+          depthFromBase: 1,
+          seq,
+        }),
+      );
+    }
+    await store.updateSession(sessionId, { activeNodeId: "active" });
+    const query = vi.spyOn(store, "queryTurnResults");
+
+    const response = await retryConsumer();
+
+    expect(response.status, await response.clone().text()).toBe(404);
+    expect(await response.json()).toMatchObject({
+      code: "retry_turn_not_found",
+    });
+    expect(query).not.toHaveBeenCalled();
+    expect(
+      await store.getPluginData(sessionId, pluginId, "results", "ran"),
+    ).toBeNull();
   });
 });
