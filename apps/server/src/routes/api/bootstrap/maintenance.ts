@@ -13,8 +13,10 @@ import {
 import type { DataStore, StoreBackend } from "@covel/store";
 import type { SessionLock } from "../../../lib/session-lock.js";
 import type { RuntimeJobWorker } from "../plugin-rpc/runtime-job-worker.js";
-import { isActiveBranchRewrite } from "../session/session-guard.js";
-import { sessionEventBus } from "../session/session-events.js";
+import {
+  emitBranchSwitchedEvent,
+  isActiveBranchRewrite,
+} from "../session/session-guard.js";
 import {
   maybeSweepExpiredSuspensions,
   suspensionExpirer,
@@ -37,22 +39,12 @@ async function recoverInterruptedBranchRewrites(args: {
       if (!recovered) return;
       const latest = await store.getSession(session.id);
       if (!latest) return;
-      sessionEventBus(eventBus, latest).emit({
-        id: crypto.randomUUID(),
-        type: "event",
-        topic: "session",
-        sessionId: latest.id,
-        timestamp: new Date().toISOString(),
-        payload: {
-          _subTopic: "session",
-          _subType: "branch.switched",
-          sessionId: latest.id,
-          activeNodeId: latest.activeNodeId ?? null,
-          previousActiveNodeId,
-          reason: "rewrite-rollback",
-          branchEpoch: latest.branchEpoch ?? 0,
-        },
-      });
+      emitBranchSwitchedEvent(
+        eventBus,
+        latest,
+        previousActiveNodeId,
+        "rewrite-rollback",
+      );
     };
     try {
       if (sessionLock.tryWithLock) {

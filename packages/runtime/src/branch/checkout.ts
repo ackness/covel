@@ -10,8 +10,12 @@ import type {
 } from "@covel/store";
 import {
   flushActiveNodeTailDelta,
+  hasPendingBranchRewrite,
   recoverPendingBranchRewrite,
+  restoreBranchNodeProjection,
+  withinTransaction,
 } from "./lifecycle.js";
+import { selectDisplayMessagesThroughBoundary } from "../snapshot/snapshot-payload-builder.js";
 import {
   activeLeafFromNode,
   BranchNodeNotFoundError,
@@ -25,13 +29,6 @@ export class CannotDeleteBranchRootError extends Error {
     super("The root branch cannot be deleted");
     this.name = "CannotDeleteBranchRootError";
   }
-}
-
-function withinTransaction<T>(
-  store: DataStore | StoreTransaction,
-  fn: (tx: StoreTransaction) => Promise<T>,
-): Promise<T> {
-  return "withTransaction" in store ? store.withTransaction(fn) : fn(store);
 }
 
 async function selectChildPath(
@@ -116,15 +113,12 @@ export function restoreSessionBranchAfterRewrite(
       session.branchEpoch !== expected.branchEpoch
     )
       return false;
-    const state = materializeBranchState(
+    await restoreBranchNodeProjection(
+      tx,
+      sessionId,
       await tx.listTurnNodes(sessionId),
-      expected.activeNodeId,
+      expected,
     );
-    await tx.replaceSessionBranchState(sessionId, {
-      ...state,
-      activeNodeId: expected.activeNodeId,
-      branchEpoch: expected.branchEpoch + 1,
-    });
     return true;
   });
 }
@@ -135,31 +129,41 @@ async function archiveDeletedBranchSnapshots(
   sessionId: string,
   activeNodeId: string | null,
   nodes: readonly TurnNodeRecord[],
-  deletedIds: ReadonlySet<string>,
+  deletedNodeIds: readonly string[],
 ): Promise<void> {
-  const snapshots = await tx.listSnapshots(sessionId);
-  const sources = new Map<string, {
-    messages: readonly MessageRecord[];
-    turnMessages: readonly TurnMessageRecord[];
-  }>();
+  const snapshots = await tx.listSnapshots(sessionId, {
+    branchNodeIds: deletedNodeIds,
+  });
+  const sources = new Map<
+    string,
+    {
+      messages: readonly MessageRecord[];
+      turnMessages: readonly TurnMessageRecord[];
+    }
+  >();
   for (const snapshot of snapshots) {
     const sourceId = snapshot.branchNodeId;
-    if (!sourceId || !deletedIds.has(sourceId)) continue;
+    if (!sourceId) continue;
     let source = sources.get(sourceId);
     if (!source) {
-      source = sourceId === activeNodeId
-        ? {
-            messages: await tx.listMessages(sessionId),
-            turnMessages: await tx.listTurnMessages(sessionId),
-          }
-        : materializeBranchState(nodes, sourceId);
+      if (sourceId === activeNodeId) {
+        source = {
+          messages: await tx.listMessages(sessionId),
+          turnMessages: await tx.listTurnMessages(sessionId),
+        };
+      } else {
+        const { messages, turnMessages } = materializeBranchState(
+          nodes,
+          sourceId,
+        );
+        source = { messages, turnMessages };
+      }
       sources.set(sourceId, source);
     }
-    const boundary = snapshot.payload.displayMessagesBoundary;
-    const ids = new Set(boundary?.ids);
-    const messages = boundary === null
-      ? []
-      : source.messages.filter((row) => row.createdAt < boundary.createdAt || ids.has(row.id));
+    const messages = selectDisplayMessagesThroughBoundary(
+      source.messages,
+      snapshot.payload.displayMessagesBoundary,
+    );
     const cursor = snapshot.payload.messagesCursor;
     const end = cursor === "" ? -1 : source.turnMessages.findIndex((row) => row.id === cursor);
     await tx.saveSnapshot({
@@ -181,9 +185,13 @@ export function deleteSessionBranchSubtree(
   nodeId: string,
 ) {
   return withinTransaction(store, async (tx) => {
-    await recoverPendingBranchRewrite(tx, sessionId);
-    const session = await tx.getSession(sessionId);
+    let session = await tx.getSession(sessionId);
     if (!session) throw new Error(`Session not found: ${sessionId}`);
+    if (hasPendingBranchRewrite(session)) {
+      await recoverPendingBranchRewrite(tx, sessionId);
+      session = await tx.getSession(sessionId);
+      if (!session) throw new Error(`Session not found: ${sessionId}`);
+    }
     const nodes = await tx.listTurnNodes(sessionId);
     const root = nodes.find((node) => node.id === nodeId);
     if (!root) throw new BranchNodeNotFoundError(nodeId);
@@ -197,7 +205,7 @@ export function deleteSessionBranchSubtree(
       sessionId,
       session.activeNodeId ?? null,
       nodes,
-      ids,
+      deletedNodeIds,
     );
     const surviving = nodes.filter((node) => !ids.has(node.id));
     const siblings = surviving

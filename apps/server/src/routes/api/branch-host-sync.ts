@@ -3,10 +3,7 @@ import type { RpcApprovalGate } from "@covel/approval";
 import type { BranchUnsettledWorkDetails } from "@covel/shared/branch";
 import type { DataStore, SessionRecord, StoreTransaction } from "@covel/store";
 import { SessionNotFoundError } from "@covel/store/session";
-import { supportsVector } from "@covel/store/vector";
 import { logRequestError } from "../../api-error.js";
-import { withMemoryIngestLock } from "../../lib/memory-ingest-lock.js";
-import { scheduleMemoryIngest } from "./commit-execution.js";
 import { syncSessionRuntimes } from "./execution-context.js";
 import { listRuntimeJobs, transitionRuntimeJob } from "./plugin-rpc/jobs.js";
 import {
@@ -14,6 +11,10 @@ import {
   runtimeJobIncarnation,
 } from "./plugin-rpc/runtime-job-worker.js";
 import { sessionEventBus } from "./session/session-events.js";
+import {
+  emitBranchSwitchedEvent,
+  resetBranchMemoryIndex,
+} from "./session/session-guard.js";
 
 const UNSETTLED_STATUSES = [
   "queued",
@@ -159,46 +160,11 @@ export async function syncBranchCheckout(
   previousActiveNodeId: string | null,
   reason?: "rewrite-rollback",
 ): Promise<void> {
-  const { id: sessionId, activeNodeId, branchEpoch } = session;
+  const { id: sessionId } = session;
   const registry = c.get("pluginRegistry");
   if (registry) syncSessionRuntimes(registry, sessionId, session.activePlugins);
   c.get("uiSlots")?.invalidateSession(sessionId);
-  const store = c.get("store");
-  const memory = c.get("memorySystem");
-  if (memory && supportsVector(store)) {
-    try {
-      await withMemoryIngestLock(c, sessionId, async () => {
-        const target = await store.resolveSessionVectorTarget(sessionId);
-        const reset = await store.resetSessionVectorIndex({
-          sessionId,
-          expectedSessionCreatedAt: session.createdAt,
-          expectedModelRegistryId: session.embeddingModelId ?? null,
-          target,
-        });
-        if (!reset)
-          throw new Error("Memory index lock changed during checkout");
-      });
-      scheduleMemoryIngest(memory, sessionId);
-    } catch (error) {
-      logRequestError(c, "[branches] memory index could not be reset", error);
-    }
-  }
+  await resetBranchMemoryIndex(c, c.get("store"), session, "checkout");
   const bus = c.get("eventBus");
-  if (!bus) return;
-  sessionEventBus(bus, session).emit({
-    id: crypto.randomUUID(),
-    type: "event",
-    topic: "session",
-    sessionId,
-    timestamp: new Date().toISOString(),
-    payload: {
-      _subTopic: "session",
-      _subType: "branch.switched",
-      sessionId,
-      activeNodeId: activeNodeId ?? null,
-      previousActiveNodeId,
-      ...(reason ? { reason } : {}),
-      branchEpoch: branchEpoch ?? 0,
-    },
-  });
+  if (bus) emitBranchSwitchedEvent(bus, session, previousActiveNodeId, reason);
 }

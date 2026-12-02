@@ -22,7 +22,10 @@ import type {
   TurnMessageRecord,
   TurnResultRecord,
 } from "@covel/store";
-import { resolveActiveBranchTurnIds } from "../branch/materialize.js";
+import {
+  findLatestCommittedBranchTurn,
+  resolveActiveBranchTurnIds,
+} from "../branch/materialize.js";
 import { journalOf } from "../execution-journal.js";
 import type { TurnExecutorDeps } from "./turn-executor-types.js";
 import {
@@ -341,29 +344,6 @@ async function loadPreviousCommittedTurn(
   sessionId: string,
   existingSession: SessionRecord | null,
 ): Promise<TurnResultRecord | null> {
-  const lineage = await resolveActiveBranchTurnIds(
-    store,
-    sessionId,
-    existingSession,
-  );
-  if (!lineage) {
-    const [previous] = await store.queryTurnResults(sessionId, {
-      origins: ["player", "continuation"],
-      commitStatus: "committed",
-      newestFirst: true,
-      limit: 1,
-    });
-    return previous ?? null;
-  }
-  for (const turnId of lineage.orderedTurnIds) {
-    const [previous] = await store.queryTurnResults(sessionId, {
-      turnId,
-      origins: ["player", "continuation"],
-      commitStatus: "committed",
-      newestFirst: true,
-      limit: 1,
-    });
-    if (previous) return previous;
-  }
-  return null;
+  const lineage = await resolveActiveBranchTurnIds(store, sessionId, existingSession);
+  return findLatestCommittedBranchTurn(store, sessionId, lineage, ["player", "continuation"]);
 }

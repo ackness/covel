@@ -29,6 +29,7 @@ import {
 import type { Column, Table } from "drizzle-orm";
 
 import { cursorPageOrder, cursorPageWhere } from "./cursor.js";
+import { sortByCursorAsc } from "./pagination.js";
 import type { InsertValueBuilders } from "./insert-values.js";
 import type { JsonReader } from "./mappers.js";
 import { toSnapshotRecord, toSuspensionRecord } from "./mappers.js";
@@ -146,13 +147,38 @@ export function createSqlSnapshotRecords(
       return row ? toSnapshotRecord(row, json) : null;
     },
 
-    async listSnapshots(sessionId: string): Promise<readonly SnapshotRecord[]> {
+    async listSnapshots(
+      sessionId: string,
+      opts?: { readonly branchNodeIds?: readonly string[] },
+    ): Promise<readonly SnapshotRecord[]> {
+      const orderBy = [
+        asc(stateSnapshots.createdAt),
+        asc(byteOrder(stateSnapshots.id)),
+      ];
+      if (opts?.branchNodeIds !== undefined) {
+        const uniqueIds = [...new Set(opts.branchNodeIds)];
+        if (uniqueIds.length === 0) return [];
+        const rows: SnapshotRow[] = [];
+        for (let start = 0; start < uniqueIds.length; start += 500) {
+          rows.push(
+            ...(await runner.select<SnapshotRow>(stateSnapshots, {
+              where: and(
+                eq(stateSnapshots.sessionId, sessionId),
+                inArray(
+                  stateSnapshots.branchNodeId,
+                  uniqueIds.slice(start, start + 500),
+                ),
+              ),
+              orderBy,
+            })),
+          );
+        }
+        const ordered = uniqueIds.length > 500 ? sortByCursorAsc(rows) : rows;
+        return ordered.map((row) => toSnapshotRecord(row, json));
+      }
       const rows = await runner.select<SnapshotRow>(stateSnapshots, {
         where: eq(stateSnapshots.sessionId, sessionId),
-        orderBy: [
-          asc(stateSnapshots.createdAt),
-          asc(byteOrder(stateSnapshots.id)),
-        ],
+        orderBy,
       });
       return rows.map((row) => toSnapshotRecord(row, json));
     },

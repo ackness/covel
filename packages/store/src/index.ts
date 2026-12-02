@@ -130,6 +130,7 @@ export type {
   ReplaceSessionBranchStateInput,
   TurnNodeCheckpointKind,
   TurnNodeInputSummary,
+  TurnNodeLineage,
   TurnNodeMetadata,
   TurnNodeRecord,
 } from "./types.js";

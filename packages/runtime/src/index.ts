@@ -290,7 +290,11 @@ export { buildSessionSnapshot } from "./snapshot/snapshot-builder.js";
 export type { SnapshotStore } from "./snapshot/snapshot-builder.js";
 
 // ── Snapshot Payload Builder ────────────────────────────
-export { buildSnapshotPayload, extractSnapshotSessionState } from "./snapshot/snapshot-payload-builder.js";
+export {
+  buildSnapshotPayload,
+  extractSnapshotSessionState,
+  selectDisplayMessagesThroughBoundary,
+} from "./snapshot/snapshot-payload-builder.js";
 export { saveAutoSnapshot } from "./snapshot/auto-snapshot.js";
 export type { SaveAutoSnapshotOptions } from "./snapshot/auto-snapshot.js";
 
@@ -404,6 +408,7 @@ export {
   deleteSessionBranchSubtree,
   ensureSessionRootNode,
   flushActiveNodeTailDelta,
+  findLatestCommittedBranchTurn,
   hasPendingBranchRewrite,
   parsePendingBranchRewrite,
   recoverPendingBranchRewrite,
@@ -421,7 +426,6 @@ export {
   resolveActiveBranchTurnIds,
 } from "./branch/index.js";
 export type {
-  ActiveBranchTurnLineage,
   BranchBasePayload,
   BranchCollectionDelta,
   BranchTurnNode,

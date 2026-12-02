@@ -185,7 +185,13 @@ export async function prepareLockedTurn(
   const activeRuntimes = ledger.activeRuntimes;
   const retryPlan =
     body.type === "retry_runtime" || body.type === "retry_failed_runtimes"
-      ? await prepareRuntimeRetry(store, sessionId, body, activeRuntimes)
+      ? await prepareRuntimeRetry(
+          store,
+          sessionId,
+          body,
+          activeRuntimes,
+          liveSession,
+        )
       : undefined;
   stream.setRetryScope(retryPlan?.scope);
 

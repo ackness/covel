@@ -77,6 +77,7 @@ export type {
   ReplaceSessionBranchStateInput,
   TurnNodeCheckpointKind,
   TurnNodeInputSummary,
+  TurnNodeLineage,
   TurnNodeMetadata,
   TurnNodeRecord,
 } from "./records/branch-records.js";
@@ -141,6 +142,7 @@ import type {
 } from "./records/snapshot-records.js";
 import type {
   ReplaceSessionBranchStateInput,
+  TurnNodeLineage,
   TurnNodeRecord,
 } from "./records/branch-records.js";
 import type {
@@ -988,7 +990,10 @@ export interface SnapshotStore {
   saveSnapshot(record: SnapshotRecord): Promise<void>;
   getSnapshot(id: string): Promise<SnapshotRecord | null>;
   /** List snapshots for a session, ordered by `createdAt` asc. */
-  listSnapshots(sessionId: string): Promise<readonly SnapshotRecord[]>;
+  listSnapshots(
+    sessionId: string,
+    opts?: { readonly branchNodeIds?: readonly string[] },
+  ): Promise<readonly SnapshotRecord[]>;
   listSnapshotForks(sessionIds: readonly string[]): Promise<
     readonly {
       sessionId: string;
@@ -1024,6 +1029,8 @@ export interface TurnNodeStore {
   saveTurnNode(record: TurnNodeRecord): Promise<void>;
   getTurnNode(id: string): Promise<TurnNodeRecord | null>;
   listTurnNodes(sessionId: string): Promise<readonly TurnNodeRecord[]>;
+  /** Lightweight lineage projection without statePayload/tailDelta deserialization. */
+  listTurnNodeLineage(sessionId: string): Promise<readonly TurnNodeLineage[]>;
   deleteTurnNode(id: string): Promise<void>;
   /**
    * Atomically replace a session branch projection and return its write watermark.

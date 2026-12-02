@@ -62,12 +62,35 @@ export function hasPendingBranchRewrite(session: SessionRecord): boolean {
   return session.metadata?.[PENDING_BRANCH_REWRITE_KEY] !== undefined;
 }
 
+/** Run `fn` inside a transaction when given a root store, or directly on an active tx. */
+export function withinTransaction<T>(
+  store: DataStore | StoreTransaction,
+  fn: (tx: StoreTransaction) => Promise<T>,
+): Promise<T> {
+  return "withTransaction" in store ? store.withTransaction(fn) : fn(store);
+}
+
+/** Replace the live session projection with `expected.activeNodeId` and advance its epoch. */
+export async function restoreBranchNodeProjection(
+  tx: StoreTransaction,
+  sessionId: string,
+  nodes: readonly TurnNodeRecord[],
+  expected: { readonly activeNodeId: string; readonly branchEpoch: number },
+): Promise<void> {
+  const state = materializeBranchState(nodes, expected.activeNodeId);
+  await tx.replaceSessionBranchState(sessionId, {
+    ...state,
+    activeNodeId: expected.activeNodeId,
+    branchEpoch: expected.branchEpoch + 1,
+  });
+}
+
 /** 在会话锁和事务中恢复中断的历史改写；旧标记不能覆盖新选区。 */
 export async function recoverPendingBranchRewrite(
   store: DataStore | StoreTransaction,
   sessionId: string,
 ): Promise<boolean> {
-  const recover = async (tx: StoreTransaction): Promise<boolean> => {
+  return withinTransaction(store, async (tx) => {
     const session = await tx.getSession(sessionId);
     if (!session || !hasPendingBranchRewrite(session)) return false;
     const marker = parsePendingBranchRewrite(
@@ -90,15 +113,9 @@ export async function recoverPendingBranchRewrite(
       });
       return false;
     }
-    const state = materializeBranchState(nodes, marker.activeNodeId);
-    await tx.replaceSessionBranchState(sessionId, {
-      ...state,
-      activeNodeId: marker.activeNodeId,
-      branchEpoch: marker.branchEpoch + 1,
-    });
+    await restoreBranchNodeProjection(tx, sessionId, nodes, marker);
     return true;
-  };
-  return "withTransaction" in store ? store.withTransaction(recover) : recover(store);
+  });
 }
 
 /** Resolve or initialize the selected node under the session mutation lock. */

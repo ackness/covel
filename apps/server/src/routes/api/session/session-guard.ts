@@ -41,6 +41,7 @@
  */
 import { createHash, randomUUID } from "node:crypto";
 import type { Context } from "hono";
+import type { EventBus } from "@covel/events";
 import {
   hasPendingBranchRewrite,
   recoverPendingBranchRewrite,
@@ -114,6 +115,66 @@ export function isActiveBranchRewrite(sessionId: string): boolean {
   return (activeBranchRewrites.get(sessionId) ?? 0) > 0;
 }
 
+/** Publish a session-incarnation-scoped `branch.switched` event. */
+export function emitBranchSwitchedEvent(
+  bus: EventBus,
+  session: SessionRecord,
+  previousActiveNodeId: string | null,
+  reason?: "rewrite-rollback",
+): void {
+  bus.emit({
+    sessionIncarnation: publicSessionIncarnation(session),
+    id: randomUUID(),
+    type: "event",
+    topic: "session",
+    sessionId: session.id,
+    timestamp: new Date().toISOString(),
+    payload: {
+      _subTopic: "session",
+      _subType: "branch.switched",
+      sessionId: session.id,
+      activeNodeId: session.activeNodeId ?? null,
+      previousActiveNodeId,
+      ...(reason ? { reason } : {}),
+      branchEpoch: session.branchEpoch ?? 0,
+    },
+  });
+}
+
+/** Reset the session vector index under the ingest lock and queue re-ingestion. */
+export async function resetBranchMemoryIndex(
+  c: Context,
+  store: DataStore,
+  session: SessionRecord,
+  contextLabel: string,
+): Promise<void> {
+  const memory = c.get("memorySystem");
+  if (!memory || !supportsVector(store)) return;
+  try {
+    await withMemoryIngestLock(c, session.id, async () => {
+      const target = await store.resolveSessionVectorTarget(session.id);
+      const reset = await store.resetSessionVectorIndex({
+        sessionId: session.id,
+        expectedSessionCreatedAt: session.createdAt,
+        expectedModelRegistryId: session.embeddingModelId ?? null,
+        target,
+      });
+      if (!reset) {
+        throw new Error(`Memory index lock changed during ${contextLabel}`);
+      }
+    });
+    void memory.ingest(session.id).catch(() => {
+      console.warn(`[memory] ingestion failed for ${session.id}`);
+    });
+  } catch (error) {
+    logRequestError(
+      c,
+      `[branches] memory index could not be reset (${contextLabel})`,
+      error,
+    );
+  }
+}
+
 /**
  * Recover a persisted pending-rewrite marker left behind by a crashed process
  * (never when this process is actively running the rewrite for `session.id`).
@@ -141,50 +202,15 @@ export async function recoverStalePendingBranchRewrite(
       latest.activePlugins,
     );
     c.get("uiSlots")?.invalidateSession(sessionId);
-    const memory = c.get("memorySystem");
-    if (memory && supportsVector(store)) {
-      try {
-        await withMemoryIngestLock(c, sessionId, async () => {
-          const target = await store.resolveSessionVectorTarget(sessionId);
-          const reset = await store.resetSessionVectorIndex({
-            sessionId,
-            expectedSessionCreatedAt: latest.createdAt,
-            expectedModelRegistryId: latest.embeddingModelId ?? null,
-            target,
-          });
-          if (!reset)
-            throw new Error("Memory index lock changed during rewrite recovery");
-        });
-        void memory.ingest(sessionId).catch(() => {
-          console.warn(`[memory] ingestion failed for ${sessionId}`);
-        });
-      } catch (error) {
-        logRequestError(
-          c,
-          "[branches] memory index could not be reset after rewrite recovery",
-          error,
-        );
-      }
-    }
+    await resetBranchMemoryIndex(c, store, latest, "rewrite recovery");
     const bus = c.get("eventBus");
     if (bus) {
-      bus.emit({
-        sessionIncarnation: publicSessionIncarnation(latest),
-        id: randomUUID(),
-        type: "event",
-        topic: "session",
-        sessionId,
-        timestamp: new Date().toISOString(),
-        payload: {
-          _subTopic: "session",
-          _subType: "branch.switched",
-          sessionId,
-          activeNodeId: latest.activeNodeId ?? null,
-          previousActiveNodeId,
-          reason: "rewrite-rollback",
-          branchEpoch: latest.branchEpoch ?? 0,
-        },
-      });
+      emitBranchSwitchedEvent(
+        bus,
+        latest,
+        previousActiveNodeId,
+        "rewrite-rollback",
+      );
     }
     return latest;
   };

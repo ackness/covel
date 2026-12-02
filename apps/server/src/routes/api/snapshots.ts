@@ -513,6 +513,18 @@ snapshotRoutes.post("/:id/fork", rateLimiter({ max: 10 }), async (c) => {
               await tx.setPluginDataBatch(pluginDataBatch);
             }
 
+            // Rebind once for both the copied suspension records and the child's
+            // fork snapshot, dropping any parent deleted-branch message archive.
+            const {
+              messages: _archivedMessages,
+              turnMessages: _archivedTurnMessages,
+              ...forkPayload
+            } = snapshot.payload;
+            const reboundPayload = rebindSnapshotPayloadSession(
+              { ...forkPayload, pluginData: gamePluginData },
+              childSessionId,
+            );
+
             // Copy unresolved suspensions (audit 2026-04-20 finding 7.3). Each
             // record is rebound to the child session with a fresh id so the parent
             // copy remains untouched. Delegation keeps its consumed allowance
@@ -520,10 +532,7 @@ snapshotRoutes.post("/:id/fork", rateLimiter({ max: 10 }), async (c) => {
             // POST /suspensions/:suspensionId/resume on the child uses the new id
             // to re-enter the tool loop.
             const childSuspensions: SuspensionRecord[] = [];
-            for (const susp of rebindSnapshotPayloadSession(
-              snapshot.payload,
-              childSessionId,
-            ).suspensions) {
+            for (const susp of reboundPayload.suspensions) {
               const record: SuspensionRecord = {
                 ...susp,
                 id: randomUUID(),
@@ -710,11 +719,6 @@ snapshotRoutes.post("/:id/fork", rateLimiter({ max: 10 }), async (c) => {
             // Record a 'fork' snapshot on the child so the provenance graph is
             // traversable from either direction. Its cursors name fresh child
             // rows, never the parent's deleted-branch message archive.
-            const {
-              messages: _archivedMessages,
-              turnMessages: _archivedTurnMessages,
-              ...forkPayload
-            } = snapshot.payload;
             const built: SnapshotRecord = {
               id: randomUUID(),
               sessionId: childSessionId,
@@ -722,10 +726,7 @@ snapshotRoutes.post("/:id/fork", rateLimiter({ max: 10 }), async (c) => {
               kind: "fork",
               parentId: snapshot.id,
               payload: {
-                ...rebindSnapshotPayloadSession(
-                  { ...forkPayload, pluginData: gamePluginData },
-                  childSessionId,
-                ),
+                ...reboundPayload,
                 suspensions: childSuspensions,
                 runtimeExports: childRuntimeExports,
                 sessionSummaries: childSessionSummaries,

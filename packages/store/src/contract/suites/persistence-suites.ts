@@ -12,6 +12,7 @@ import {
   makeSnapshot,
   makeSnapshotPayload,
   makeSuspension,
+  makeTurnMessage,
   makeTurnNode,
   ts,
 } from "../test-fixtures.js";
@@ -978,6 +979,7 @@ export function registerPersistenceStoreSuites(
         activeChildId: "node-b",
         turnId: "turn-1",
         turnIds: ["turn-1"],
+        turnMessagesAdded: [makeTurnMessage({ sessionId, turnId: "opening" })],
         logicalTurn: 0,
         seq: 0,
         checkpointKind: "base",
@@ -1003,6 +1005,21 @@ export function registerPersistenceStoreSuites(
       // Deterministic (createdAt, id) order across Memory, SQLite, and PG.
       const listed = await store.listTurnNodes(sessionId);
       expect(listed.map((n) => n.id)).toEqual(["node-a", "node-b"]);
+      expect(await store.listTurnNodeLineage(sessionId)).toEqual([
+        {
+          id: "node-a",
+          parentNodeId: null,
+          turnId: "turn-1",
+          turnIds: ["turn-1"],
+          rootTurnMessageTurnIds: ["opening"],
+        },
+        {
+          id: "node-b",
+          parentNodeId: "node-a",
+          turnId: "turn-2",
+          turnIds: ["turn-2"],
+        },
+      ]);
 
       // Clearing label to null must round-trip without a null key on every backend.
       await store.saveTurnNode({ ...nodeB, label: null });
@@ -1033,7 +1050,15 @@ export function registerPersistenceStoreSuites(
 
     it("preserves snapshot branchNodeId across getSnapshot, listSnapshots, and listSnapshotsPage", async () => {
       const sessionId = "sess-snap-branch-node";
+      const otherSessionId = "sess-snap-branch-node-other";
       await store.createSession(makeSession({ id: sessionId }));
+      await store.createSession(makeSession({ id: otherSessionId }));
+      const earlierInSecondChunk = makeSnapshot({
+        id: "snap-branch-0",
+        sessionId,
+        branchNodeId: "node-501",
+        createdAt: ts(500),
+      });
       const linked = makeSnapshot({
         id: "snap-branch-1",
         sessionId,
@@ -1045,16 +1070,48 @@ export function registerPersistenceStoreSuites(
         sessionId,
         createdAt: ts(2000),
       });
+      const otherSessionSnap = makeSnapshot({
+        id: "snap-branch-other",
+        sessionId: otherSessionId,
+        branchNodeId: "node-1",
+        createdAt: ts(500),
+      });
+      await store.saveSnapshot(earlierInSecondChunk);
       await store.saveSnapshot(linked);
       await store.saveSnapshot(unlinked);
+      await store.saveSnapshot(otherSessionSnap);
 
       expect((await store.getSnapshot(linked.id))?.branchNodeId).toBe("node-1");
       expect(
         (await store.getSnapshot(unlinked.id))?.branchNodeId,
       ).toBeUndefined();
 
+      expect(
+        (
+          await store.listSnapshots(sessionId, {
+            branchNodeIds: ["node-1", "node-1", "missing"],
+          })
+        ).map((row) => row.id),
+      ).toEqual(["snap-branch-1"]);
+      expect(
+        await store.listSnapshots(sessionId, { branchNodeIds: [] }),
+      ).toEqual([]);
+      const crossChunkIds = [
+        "node-1",
+        ...Array.from({ length: 499 }, (_, index) => `missing-${index}`),
+        "node-501",
+      ];
+      expect(
+        (
+          await store.listSnapshots(sessionId, {
+            branchNodeIds: crossChunkIds,
+          })
+        ).map((row) => row.id),
+      ).toEqual(["snap-branch-0", "snap-branch-1"]);
+
       const page = await store.listSnapshotsPage(sessionId, { limit: 10 });
       expect(page.map((row) => [row.id, row.branchNodeId])).toEqual([
+        ["snap-branch-0", "node-501"],
         ["snap-branch-1", "node-1"],
         ["snap-branch-2", undefined],
       ]);

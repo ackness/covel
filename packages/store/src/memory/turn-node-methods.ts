@@ -45,6 +45,25 @@ export function createTurnNodeMethods(state: MemoryState): MemoryStoreMethods {
         ),
       );
     },
+    async listTurnNodeLineage(sessionId: string) {
+      return sortByCursorAsc(
+        [...state.turnNodes.values()].filter(
+          (record) => record.sessionId === sessionId,
+        ),
+      ).map((record) => ({
+        id: record.id,
+        parentNodeId: record.parentNodeId ?? null,
+        turnId: record.turnId,
+        turnIds: record.turnIds,
+        ...(record.parentNodeId == null
+          ? {
+              rootTurnMessageTurnIds: record.turnMessagesAdded.map(
+                (message) => message.turnId,
+              ),
+            }
+          : {}),
+      }));
+    },
     async deleteTurnNode(id: string) {
       state.turnNodes.delete(id);
     },

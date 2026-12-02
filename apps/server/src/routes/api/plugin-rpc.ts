@@ -323,7 +323,7 @@ pluginRpcRoutes.post("/:id/plugin-rpc", rateLimiter({ max: 30 }), async (c) => {
     let retrySeedResults: readonly RuntimeResult[] | undefined;
     if (body.retryFromTurnId) {
       const lineage = await resolveActiveBranchTurnIds(store, sessionId);
-      const [row] = lineage && !lineage.turnIds.has(body.retryFromTurnId)
+      const [row] = lineage && !lineage.has(body.retryFromTurnId)
         ? []
         : await store.queryTurnResults(sessionId, {
             turnId: body.retryFromTurnId,

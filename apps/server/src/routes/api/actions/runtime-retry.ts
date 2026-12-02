@@ -7,11 +7,12 @@ import type {
   RuntimeRetryScope,
   TurnInput,
 } from "@covel/shared";
-import type { DataStore } from "@covel/store";
+import type { DataStore, SessionRecord, TurnResultRecord } from "@covel/store";
 import { ActionRejectedError } from "./action-rejection.js";
 import {
   capturePresentationRecovery,
   deliveredEventOf,
+  findLatestCommittedBranchTurn,
   resolveActiveBranchTurnIds,
 } from "@covel/runtime";
 
@@ -41,36 +42,26 @@ export async function prepareRuntimeRetry(
   sessionId: string,
   action: RuntimeRetryAction,
   activeRuntimes: readonly RuntimeManifest[],
+  liveSession?: SessionRecord,
 ): Promise<RuntimeRetryPlan> {
   const runtimeIds =
     action.type === "retry_runtime"
       ? [action.payload.runtimeId]
       : action.payload.runtimeIds;
   const requestedSource = action.payload.retryFromTurnId;
-  const lineage = await resolveActiveBranchTurnIds(store, sessionId);
-  let source: Awaited<ReturnType<DataStore["queryTurnResults"]>>[number] | undefined;
+  const lineage = await resolveActiveBranchTurnIds(store, sessionId, liveSession);
+  let source: TurnResultRecord | null | undefined;
   if (requestedSource) {
-    if (!lineage || lineage.turnIds.has(requestedSource)) {
+    if (!lineage || lineage.has(requestedSource)) {
       [source] = await store.queryTurnResults(sessionId, {
         turnId: requestedSource,
         limit: 1,
       });
     }
   } else {
-    const options = {
-      origins: ["player"],
-      commitStatus: "committed",
-      newestFirst: true,
-      limit: 1,
-    } as const;
-    if (!lineage) {
-      [source] = await store.queryTurnResults(sessionId, options);
-    } else {
-      for (const turnId of lineage.orderedTurnIds) {
-        [source] = await store.queryTurnResults(sessionId, { ...options, turnId });
-        if (source) break;
-      }
-    }
+    source = await findLatestCommittedBranchTurn(store, sessionId, lineage, [
+      "player",
+    ]);
   }
   if (!source) {
     // Preserve unseeded manual calls only when no explicit source was supplied.
@@ -102,7 +93,7 @@ export async function prepareRuntimeRetry(
     commitStatus: "committed",
   });
   const rows = lineage
-    ? sinceSource.filter((row) => lineage.turnIds.has(row.turnId))
+    ? sinceSource.filter((row) => lineage.has(row.turnId))
     : sinceSource;
   if (
     requestedSource &&

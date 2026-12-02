@@ -6,7 +6,6 @@ export type {
   TurnNodeCheckpointKind,
   TurnStateDelta,
 } from "./types.js";
-export type { ActiveBranchTurnLineage } from "./materialize.js";
 export {
   BranchNodeCycleError,
   BranchNodeNotFoundError,
@@ -15,6 +14,7 @@ export {
   branchLorebookEntryKey,
   branchPathToNode,
   branchPluginDataKey,
+  findLatestCommittedBranchTurn,
   lowestCommonAncestor,
   materializeBranchState,
   resolveActiveBranchTurnIds,

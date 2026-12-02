@@ -82,3 +82,13 @@ export type TurnNodeMetadata = Pick<
   | "capturedThroughWriteSeq"
   | "createdAt"
 >;
+
+/** Lightweight turn-tree row for resolving active-branch turn membership. */
+export interface TurnNodeLineage {
+  readonly id: string;
+  readonly parentNodeId: string | null;
+  readonly turnId: string;
+  readonly turnIds: readonly string[];
+  /** Turn ids from the root node's pre-branch `turnMessagesAdded`, only on roots. */
+  readonly rootTurnMessageTurnIds?: readonly string[];
+}

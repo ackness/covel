@@ -23,6 +23,7 @@ import { orchestrationSettingsSchema } from "@covel/shared";
 import { resolveAutoAdvanceLimit } from "@covel/shared";
 import type {
   DataStore,
+  MessageRecord,
   SnapshotPayload,
   SnapshotSessionState,
   SessionRecord,
@@ -180,6 +181,18 @@ export async function buildSnapshotPayload(
   // Capture the JSON contract, including omission of undefined object fields.
   // The live MemoryStore may still contain those fields; do not mutate its rows.
   return JSON.parse(JSON.stringify(payload)) as SnapshotPayload;
+}
+
+/** Preserve insertion order inside the last captured timestamp, excluding later ties. */
+export function selectDisplayMessagesThroughBoundary(
+  messages: readonly MessageRecord[],
+  boundary: SnapshotPayload["displayMessagesBoundary"],
+): MessageRecord[] {
+  if (!boundary) return [];
+  const ids = new Set(boundary.ids);
+  return messages.filter(
+    (message) => message.createdAt < boundary.createdAt || ids.has(message.id),
+  );
 }
 
 /** Read only the newest timestamp group, even when it spans multiple pages. */

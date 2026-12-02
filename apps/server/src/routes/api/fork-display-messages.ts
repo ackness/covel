@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { selectDisplayMessagesThroughBoundary } from "@covel/runtime";
 import type {
   DataStore,
   MessageRecord,
@@ -19,7 +20,6 @@ async function readForkDisplayMessages(
   if (boundary === null) return [];
   const messages =
     sourceMessages ?? (await store.listMessages(parentSessionId));
-  const ids = new Set(boundary.ids);
   const present = new Set(
     messages
       .filter((message) => message.createdAt === boundary.createdAt)
@@ -29,9 +29,7 @@ async function readForkDisplayMessages(
     throw new ForkCursorMissingError();
   // listMessages already orders timestamp ties by write position. Keep that
   // order when assigning new IDs and writing the child history.
-  return messages.filter(
-    (message) => message.createdAt < boundary.createdAt || ids.has(message.id),
-  );
+  return selectDisplayMessagesThroughBoundary(messages, boundary);
 }
 
 export async function copyForkDisplayMessages(
