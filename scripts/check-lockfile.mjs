@@ -1,5 +1,6 @@
 import {
   copyFileSync,
+  cpSync,
   existsSync,
   mkdtempSync,
   readdirSync,
@@ -22,6 +23,10 @@ export function checkLockfile(repoRoot = defaultRoot, pnpm = "pnpm") {
       "pnpm-lock.yaml",
     ]) {
       copyFileSync(path.join(repoRoot, filename), path.join(scratch, filename));
+    }
+    const patchesDir = path.join(repoRoot, "patches");
+    if (existsSync(patchesDir)) {
+      cpSync(patchesDir, path.join(scratch, "patches"), { recursive: true });
     }
     for (const group of ["apps", "packages", "plugins"]) {
       const groupDir = path.join(repoRoot, group);

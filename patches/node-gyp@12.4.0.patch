@@ -1,0 +1,44 @@
+--- a/lib/install.js
++++ b/lib/install.js
+@@ -231,12 +231,35 @@
+                 contentShasums[filename] = checksum
+                 log.verbose('content checksum', filename, checksum)
+               }),
+-              tar.extract({
+-                strip: 1,
+-                cwd: tarExtractDir,
+-                filter: isValid,
+-                onwarn
+-              })
++              async function (source) {
++                const iterator = source[Symbol.asyncIterator]()
++                let done = false
++                const tarInput = {
++                  [Symbol.asyncIterator] () {
++                    return {
++                      async next () {
++                        const result = await iterator.next()
++                        if (result.done) done = true
++                        return result
++                      },
++                      async return () {
++                        return { value: undefined, done: true }
++                      }
++                    }
++                  }
++                }
++                await tar.extract({
++                  input: tarInput,
++                  strip: 1,
++                  cwd: tarExtractDir,
++                  filter: isValid,
++                  onwarn
++                })
++                while (!done) {
++                  const result = await iterator.next()
++                  if (result.done) done = true
++                }
++              }
+             )
+           } catch (err) {
+           // something went wrong downloading the tarball?

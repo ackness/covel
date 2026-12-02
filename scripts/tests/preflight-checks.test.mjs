@@ -75,6 +75,10 @@ test("lockfile check rejects stale workspace manifests without installing or run
   }
 });
 
+test("lockfile check validates patchedDependencies against the patches directory", () => {
+  checkLockfile();
+});
+
 test("workflow check fails clearly when actionlint is missing", () => {
   const root = mkdtempSync(path.join(os.tmpdir(), "covel-workflow-test-"));
   try {
