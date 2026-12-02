@@ -865,7 +865,8 @@ The following describes the behavior of the web client itself. It is written for
 
 A few things to know about `GET /api/sessions/:id/view`:
 
-- **It contains only the recent window.** By default `messages` and `executionSteps` hold the latest 80 messages and 600 trace events, not the full history.
+- **Recent history.** `messages` contains up to 80 recent messages. The server builds `executionSteps` from the 600 most recent trace events.
+- **Branch recovery.** `executionSteps` includes turns on the active node and its ancestors, plus turns started in the current `branchEpoch`. After checkout, failed or interrupted turns from an earlier epoch are excluded from `execution`.
 - **Story messages carry `segments`**, in the same shape as [`GET /messages`](#get-apisessionsidmessages); the stage uses them to show each paragraph's speaker.
 - **Player messages carry `actions`**: the resolved actions the message submitted (`SnapshotMessage.actions`, the same as `actions` on `GET /messages`). A restored chat uses them to label the message "character · kind"; older messages that recorded no actions have no such field.
 - **Paging backward.** The view carries an opaque `messagesCursor`. When the front end scrolls up, it passes this value unchanged as `?cursor=` to `GET /api/sessions/:id/messages/page`.
@@ -1276,11 +1277,11 @@ To restore a whole session, use `GET /api/sessions/:id/view`. Creating, listing,
 
 ### Message history
 
-| Method | Path                              | Description                                                                               |
-| ------ | --------------------------------- | ----------------------------------------------------------------------------------------- |
-| GET    | `/api/sessions/:id/messages`      | Get the full message list of the session (`{ items }`. For long sessions, prefer `/page`) |
-| GET    | `/api/sessions/:id/messages/page` | Messages paged by keyset cursor (the latest window, then load older ones going up)        |
-| POST   | `/api/sessions/:id/messages/sync` | Append messages idempotently by stable ID (for external clients)                          |
+| Method | Path                                | Description                                                                                |
+| ------ | ----------------------------------- | ------------------------------------------------------------------------------------------ |
+| GET    | `/api/sessions/:id/messages`        | Get the full message list of the session (`{ items }`. For long sessions, prefer `/page`)  |
+| GET    | `/api/sessions/:id/messages/page`   | Messages paged by keyset cursor (the latest window, then load older ones going up)         |
+| POST   | `/api/sessions/:id/messages/sync`   | Append messages idempotently by stable ID (for external clients)                           |
 
 ### Unified translation layer (Runtime Outputs / Interaction Records)
 
@@ -1495,9 +1496,9 @@ Fork and community plugin grants:
 | Method | Path | Description |
 | --- | --- | --- |
 | GET | `/api/sessions/:id/branches` | Get a summary of the session's turn branch tree |
-| POST | `/api/sessions/:id/branches/switch` | Request a branch switch; currently returns 501 |
+| POST | `/api/sessions/:id/branches/switch` | Switch to a branch node in one transaction and return the updated view |
 | PATCH | `/api/sessions/:id/branches/nodes/:nodeId` | Set or clear a non-root branch node's label |
-| DELETE | `/api/sessions/:id/branches/nodes/:nodeId` | Delete an inactive branch subtree in one transaction |
+| DELETE | `/api/sessions/:id/branches/nodes/:nodeId` | Delete a non-root branch subtree in one transaction (checks out a fallback node when active) |
 
 ### Character data
 
@@ -2976,7 +2977,8 @@ Retries a job that has already failed and ended.
 - A retry keeps the frozen original inputs and the stable settings, and refreshes these: the current session identity, the plugin approval scope, the locale, and `runtimeModelOverrides`.
 - A retry creates a **new** `jobId` with the status `queued`. A job activated manually or by an event also uses a new execution `turnId`. The state of the original job does not change.
 - On success, it returns the new job object directly with `202`.
-- If the job cannot be retried, it returns `409` with `code: "runtime_job_not_retryable"`.
+- Durable jobs use version 2 execution payloads, which must include the branch epoch at admission. Let unfinished jobs complete before upgrading. Old payloads are not migrated; if an old job still needs to run, trigger its original action again on the intended route.
+- If the job records an `expectedBranchEpoch` that differs from the current `branchEpoch`, retry returns `409 runtime_job_branch_mismatch`. Jobs that fail the retryable status check return `409 runtime_job_not_retryable`.
 
 The framework does not automatically re-run jobs that failed. This avoids calling a paid provider again when its result was not saved. A `queued` job keeps running after a restart, including one that a normal shutdown put back in the queue.
 
@@ -4450,6 +4452,7 @@ The notice describes attached operations that did not apply when this story comm
 
 Returns the versioned player archive for the save's current history. It uses the same session owner authorization as the message endpoints, sets `Cache-Control: no-store`, and does not change the save or run plugins. If a required read fails, the whole request fails rather than returning a partial archive. Browser-private play builds the same format directly from BrowserVault without calling this endpoint.
 
+<!-- prettier-ignore -->
 | Field | Version 1 |
 | --- | --- |
 | `format`, `schemaVersion`, `exportedAt` | `"covel-player-archive"`, `1`, and the UTC export time. |
@@ -4838,7 +4841,7 @@ A snapshot saves the full session state at the end of a turn as one `payload`. I
 
 #### `POST /api/sessions/:id/snapshots`
 
-Saves the session's current state as a snapshot with `kind="manual"`.
+Saves the session's current state as a snapshot with `kind="manual"`. If the session has a branch tree, the server saves edits made between turns to the active node and uses that node to set `branchNodeId` and `turnId`.
 
 **What a snapshot contains**
 
@@ -5046,6 +5049,8 @@ The details of each step follow.
 
 **Step 4: Copy the messages and summaries**
 
+While the snapshot’s branch node exists, the server reads chat and model history from that branch even if the parent session has switched to another one.
+
 - Messages are copied in order from `turn_messages`, up to and including `payload.messagesCursor`. Messages after the cursor are not copied.
 - Using `compactedMessageSummaryIds`, the server copies the compressed summaries from `payload.sessionSummaries` that the snapshot actually referred to. The child session rebuilds its summary IDs, and the `compactedAtTurnId` on each message is rewritten to match. So if the parent session later merges summaries or re-tags old messages, the result of forking this old snapshot does not change.
 - These fields are required. The server does not read the parent session's current message tags to guess the history.
@@ -5097,7 +5102,7 @@ Other rules:
 
 ### Turn Branches
 
-The in-session turn tree (`turn_nodes`) exposes four routes protected by the standard session access guard. All mutating routes run under the settled session lock and revalidate session ownership, incarnation identity, and deletion status.
+The in-session turn tree (`turn_nodes`) exposes four routes protected by the standard session access guard. Mutations revalidate session ownership, incarnation, and deletion status under the session lock. Switching and deleting check for pending approvals and jobs without holding the lock while waiting for them to finish. A new turn still waits for work that requires settlement before executing under the session lock.
 
 #### `GET /api/sessions/:id/branches`
 
@@ -5105,7 +5110,7 @@ Returns the session's branch topology summary (`SessionBranchSummary`): `activeN
 
 #### `POST /api/sessions/:id/branches/switch`
 
-Request body: `{ "nodeId": string, "discardUnsettled"?: boolean }`. Validates the body and target node ownership, invokes the store's transactional checkout capability, and returns the updated `SessionBranchSummary`. Returns `501 { "code": "branching_unavailable" }` until `checkoutTurnNode` is wired on the store.
+Send `{ "nodeId": string, "discardUnsettled"?: boolean }`. A successful response contains the updated `SessionBranchSummary` and `view`. Switching to a different node increments `branchEpoch`. Pending approvals or background jobs cause `409 branch_unsettled_work`. Set `discardUnsettled: true` to cancel those jobs and clear the pending approvals before switching.
 
 #### `PATCH /api/sessions/:id/branches/nodes/:nodeId`
 
@@ -5113,11 +5118,11 @@ Request body: `{ "label": string | null }` (up to 256 characters; `null` clears 
 
 #### `DELETE /api/sessions/:id/branches/nodes/:nodeId`
 
-Accepts an empty body or `{ "discardUnsettled"?: boolean }` (malformed non-empty JSON returns `400 invalid_json_body`; `discardUnsettled` is reserved for future active-branch deletion with checkout and is ignored when deleting an inactive subtree). Deletes the entire inactive subtree rooted at `nodeId` inside one transaction, reassigns the parent's `activeChildId` to the lowest-`seq` surviving sibling (or `null` when none remain), and returns `{ ok: true, deletedNodeIds, activeNodeId, branchEpoch, switched }`.
+Send an empty body or `{ "cascade"?: boolean, "expectedDeletedNodeIds"?: string[], "discardUnsettled"?: boolean }`. A leaf can be deleted directly. For a node with descendants, send both `cascade: true` and `expectedDeletedNodeIds`. List the target and every descendant the player confirmed, once each, in any order. If confirmation is missing or the subtree membership has changed, `409 branch_has_descendants` reports their number in `details.descendantCount` (excluding the target), leaving the tree and jobs untouched. `cascade` confirms the deletion scope, not the separate decision to `discardUnsettled`. The server deletes the subtree in one transaction and returns `{ ok: true, deletedNodeIds, activeNodeId, branchEpoch, switched, nodes }`. When deleting an inactive subtree, a parent that pointed to the deleted node switches its pointer to the lowest-`seq` surviving sibling, or clears it if no sibling remains.
 
 - Root node returns `400 cannot_delete_root_node`.
 - Missing or cross-session node returns `404 not_found`.
-- A subtree containing the session's `activeNodeId` returns `409 branch_checkout_required` without deleting any nodes until transactional checkout is available.
+- If the subtree contains the current `activeNodeId`, the server selects the previous sibling’s active leaf, the next sibling’s active leaf, or the parent, in that order. The response includes `view`. The same rules for unsettled work apply as for switching branches.
 
 ### Character Data
 
@@ -5364,10 +5369,11 @@ Top-level fields:
 | `sessionId` | string | Yes      | Session ID                                                  |
 | `model`     | string | No       | A model override for this request                           |
 | `payload`   | object | Yes      | The content that matches `type`                             |
+| `expectedBranchEpoch` | number | No | The displayed route version, a nonnegative safe integer; stale requests are rejected with `branch_changed` |
 
 Validation rules:
 
-- Only the five fields above are accepted at the top level. The `payload` of each action also rejects any field that is not declared.
+- Only the fields above are accepted at the top level. The `payload` of each action also rejects any field that is not declared.
 - Five `type` values are supported: `submit_actions`, `start_session`, `retry_turn`, `retry_runtime`, and `retry_failed_runtimes`. Any `type` not on this list returns `400`, including the removed `send_message`, `execute_command`, and `submit_interaction`.
 - All five request types must include a `payload` that matches the `type`, even when it is an empty object.
 - A request cannot include `locale`. Turns always use the content language that was set when the session was created (`session.locale`). A request with `locale` is rejected.
@@ -5376,17 +5382,19 @@ Validation rules:
 
 `payload` for each `type`:
 
-| `payload` field    | Applies to `type`       | Required | Description                                                                                                                                                    |
-| ------------------ | ----------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `actions`          | `submit_actions`        | Yes      | 1 to 8 actions; see [`submit_actions`](#submit_actions)                                                                                                        |
-| `inputMessageId`   | `submit_actions`        | No       | The ID of the player input the browser saved first; see the [protocol](./protocol.md)                                                                          |
-| `branchFromNodeId` | `submit_actions`        | No       | Target historical branch node ID; refused during admission and lock preparation with `branch_node_not_found` / `branch_checkout_required` until checkout lands |
-| `loreOverride`     | `start_session`         | No       | Text that overrides the world background. Up to 500000 characters                                                                                              |
-| —                  | `retry_turn`            | —        | `payload` is an empty object                                                                                                                                   |
-| `runtimeId`        | `retry_runtime`         | Yes      | Runs only this one runtime again                                                                                                                               |
-| `retryFromTurnId`  | `retry_runtime`         | No       | Says which turn the failure to fix comes from                                                                                                                  |
-| `runtimeIds`       | `retry_failed_runtimes` | Yes      | 1–20 unique, enabled runtime IDs                                                                                                                               |
-| `retryFromTurnId`  | `retry_failed_runtimes` | Yes      | The committed original turn where these runtimes failed                                                                                                        |
+| `payload` field    | Applies to `type`       | Required | Description                                                                              |
+| ------------------ | ----------------------- | -------- | ---------------------------------------------------------------------------------------- |
+| `actions`          | `submit_actions`        | Yes      | 1 to 8 actions; see [`submit_actions`](#submit_actions)                                  |
+| `inputMessageId`   | `submit_actions`        | No       | The ID of the player input the browser saved first; see the [protocol](./protocol.md)    |
+| `branchFromNodeId` | `submit_actions`        | No       | Submit a new turn from this historical node                                              |
+| `beforeNodeId` | `submit_actions` | No | The turn to rewrite; send its direct parent as `branchFromNodeId` to start from the state before that turn |
+| `discardUnsettled` | `submit_actions`        | No       | Cancel background jobs and clear pending approvals when switching to the historical node |
+| `loreOverride`     | `start_session`         | No       | Text that overrides the world background. Up to 500000 characters                        |
+| —                  | `retry_turn`            | —        | `payload` is an empty object                                                             |
+| `runtimeId`        | `retry_runtime`         | Yes      | Runs only this one runtime again                                                         |
+| `retryFromTurnId`  | `retry_runtime`         | No       | Says which turn the failure to fix comes from                                            |
+| `runtimeIds`       | `retry_failed_runtimes` | Yes      | 1–20 unique, enabled runtime IDs                                                         |
+| `retryFromTurnId`  | `retry_failed_runtimes` | Yes      | The committed original turn where these runtimes failed                                  |
 
 > [!NOTE]
 > Player input goes only through `submit_actions`: speech is `say`, a slash command is `command`, and an answer to an interaction is an action that carries `interaction`. To send an event from a plugin, use the built-in `emit-event` tool.

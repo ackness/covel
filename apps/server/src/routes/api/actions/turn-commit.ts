@@ -9,9 +9,14 @@
  * for announcement after the lock.
  */
 
-import type { StoreTransaction } from "@covel/store";
+import { PENDING_INTERACTION_ANSWERS_KEY } from "@covel/store/session";
+import type {
+  StoreTransaction,
+} from "@covel/store";
 import {
   applyIsolatedRuntimes,
+  buildTurnNodeInputSummary,
+  pendingInteractionAnswerIds,
   type ExecutedTurn,
   type TraceRecorder,
 } from "@covel/runtime";
@@ -64,7 +69,7 @@ export async function commitExecutedTurn(
   started: StartedTurn,
   execution: ExecutedTurn,
 ): Promise<CommittedTurn> {
-  const { request, stream, ledger } = phase;
+  const { request, stream, ledger, frozenBranch } = phase;
   const { store, eventBus, mediaStore, body, host } = request;
   const { type, sessionId, model } = body;
   const { control } = ledger;
@@ -115,6 +120,7 @@ export async function commitExecutedTurn(
     }
   };
   const correctedRuns = new Set<string>();
+  const adoptedAnswerIds = playerInput?.answerIds ?? [];
   const imageFlowRuntimeIds = (
     await resolveMediaImageFlow({
       store,
@@ -127,6 +133,33 @@ export async function commitExecutedTurn(
   // From here the commit settles the execution, whatever its outcome.
   ledger.handExecutionToCommit();
   const outcome = await commitExecution({
+    ...(result.executionContext.countPolicy === "complete-player-turn"
+      ? {
+          branchCapture: {
+            mode: "player_turn" as const,
+            turnId: result.turnId,
+            preTurnWatermark: prepared.preTurnWatermark,
+            ...(frozenBranch
+              ? { parentTailDelta: frozenBranch.parentTailDelta }
+              : {}),
+            inputSummary: buildTurnNodeInputSummary(
+              playerInput?.actions ?? prepared.resolvedActions ?? [],
+              playerInput?.content,
+              playerInputWrites !== undefined,
+            ),
+            ...(playerInputWrites
+              ? { adoptedMessageIds: [playerInputWrites.message.id] }
+              : {}),
+            adoptedAnswerIds,
+          },
+        }
+      : {
+          branchCapture: {
+            mode: "tail_or_root" as const,
+            turnId: result.turnId,
+            adoptedAnswerIds,
+          },
+        }),
     onRuntimeCorrection: (type, payload) => {
       if (typeof payload.runId === "string") correctedRuns.add(payload.runId);
       return stream.write(
@@ -218,6 +251,27 @@ export async function commitExecutedTurn(
       if (playerInputWrites) {
         await tx.commitPlayerInputMessage(playerInputWrites.message);
         await tx.saveInteractionRecord(playerInputWrites.interaction);
+      }
+      // Interaction answers were stored with `turn.started` so a retry can
+      // reuse them. This commit is what consumes them: their ids leave the
+      // session's unsettled set, which is what attributes the rows — same
+      // ids, same rows — to this turn's branch node, and only to it.
+      if (adoptedAnswerIds.length) {
+        const current = await tx.getSession(sessionId);
+        const pending = pendingInteractionAnswerIds(current);
+        if (pending.length) {
+          const consumed = new Set(adoptedAnswerIds);
+          const remaining = pending.filter((id) => !consumed.has(id));
+          if (remaining.length !== pending.length) {
+            await tx.updateSession(sessionId, {
+              metadata: {
+                [PENDING_INTERACTION_ANSWERS_KEY]: remaining.length
+                  ? remaining
+                  : undefined,
+              },
+            });
+          }
+        }
       }
       // Deferred stage jobs and background followers (e.g. image
       // generation) are queued with the writes they react to, so a

@@ -38,5 +38,11 @@ export function rebindSnapshotPayloadSession(
           : record.pendingContinuation,
     })),
     sessionSummaries: rebind(payload.sessionSummaries),
+    ...(payload.messages !== undefined
+      ? { messages: rebind(payload.messages) }
+      : {}),
+    ...(payload.turnMessages !== undefined
+      ? { turnMessages: rebind(payload.turnMessages) }
+      : {}),
   };
 }

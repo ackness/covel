@@ -1,5 +1,5 @@
 import { createRef } from "react";
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ChatMessages, type ChatMessagesProps } from "../chat-messages.js";
 import {
@@ -8,8 +8,11 @@ import {
   type SessionActions,
 } from "@/stores/session-store/context.js";
 import { initialState } from "@/stores/session-store/reducer.js";
+import { setStorageMode } from "@/services/data-service.js";
+import type { useMessageGrouping } from "../chat-messages/use-message-grouping.js";
+import type { TurnNodeSummary } from "@covel/shared/branch";
 const mocks = vi.hoisted(() => ({
-  group: vi.fn(() => []),
+  group: vi.fn<typeof useMessageGrouping>(() => []),
   scroll: vi.fn(),
   generate: vi.fn(),
 }));
@@ -40,9 +43,13 @@ vi.mock("../chat-messages/use-image-generation.js", () => ({
 vi.mock("../chat-messages/use-message-grouping.js", () => ({
   useMessageGrouping: mocks.group,
 }));
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  mocks.group.mockImplementation(() => []);
+  setStorageMode("remote");
+});
 
-it("keeps history rendering stable for unchanged props and unrelated session state", () => {
+function chatFixture() {
   const props: ChatMessagesProps = {
     messages: [],
     executionSteps: [],
@@ -72,6 +79,11 @@ it("keeps history rendering stable for unchanged props and unrelated session sta
       </SessionStateContext.Provider>
     </SessionActionsContext.Provider>
   );
+  return { view, props };
+}
+
+it("keeps history rendering stable for unchanged props and unrelated session state", () => {
+  const { view, props } = chatFixture();
   const { rerender } = render(view());
   const calls = mocks.group.mock.calls.length;
   rerender(view());
@@ -86,4 +98,45 @@ it("keeps history rendering stable for unchanged props and unrelated session sta
     }),
   );
   expect(mocks.group.mock.calls.length).toBeGreaterThan(calls);
+});
+
+it("hides branch controls for BrowserVault games even with a populated tree", () => {
+  const { view, props } = chatFixture();
+  const turn: TurnNodeSummary = {
+    id: "turn",
+    parentNodeId: "root",
+    activeChildId: null,
+    turnId: "turn-1",
+    logicalTurn: 1,
+    seq: 1,
+    checkpointKind: "delta",
+    createdAt: "now",
+  };
+  const tree = {
+    activeNodeId: turn.id,
+    branchEpoch: 0,
+    nodes: [turn, { ...turn, id: "sibling", turnId: "turn-2", seq: 2 }],
+  };
+  const messages = [
+    {
+      id: "input",
+      role: "user" as const,
+      turnId: turn.turnId,
+      content: "Hello",
+      timestamp: "now",
+    },
+  ];
+  mocks.group.mockImplementation(({ messages, renderMessage }) =>
+    messages.map(renderMessage),
+  );
+  const renderView = () =>
+    view({ ...initialState, branchTree: tree }, { ...props, messages });
+  setStorageMode("local");
+  const { rerender } = render(renderView());
+  expect(screen.getByText("Hello")).toBeTruthy();
+  expect(screen.queryByTestId("turn-route-switcher")).toBeNull();
+  expect(screen.queryByRole("button")).toBeNull();
+  setStorageMode("remote");
+  rerender(renderView());
+  expect(screen.getByTestId("turn-route-switcher")).toBeTruthy();
 });

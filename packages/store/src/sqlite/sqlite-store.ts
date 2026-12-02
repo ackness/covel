@@ -6,6 +6,11 @@
  */
 
 import { applyPluginDataBatchCas } from "../common/plugin-data-batch-cas.js";
+import { makeInsertValues } from "../common/insert-values.js";
+import { sqliteJsonWriter } from "../common/json-writers.js";
+import { replaceSqlBranchState } from "../common/sql-branch-state.js";
+import { SessionNotFoundError } from "../errors.js";
+import { createSqliteSqlRunner } from "./sqlite-sql-runner.js";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 
@@ -102,6 +107,31 @@ export function createSqliteStore(
   };
   const data: StoreTransaction = {
     ...records,
+    async replaceSessionBranchState(sessionId, input) {
+      const replace = async () => {
+        if (!(await records.getSession(sessionId))) {
+          throw new SessionNotFoundError(sessionId);
+        }
+        return replaceSqlBranchState(
+          createSqliteSqlRunner(db),
+          schema,
+          makeInsertValues(sqliteJsonWriter),
+          records,
+          sessionId,
+          input,
+        );
+      };
+      if (sqlite.isTransaction) return txScope.savepoint!(replace);
+      sqlite.exec("BEGIN IMMEDIATE");
+      try {
+        const result = await replace();
+        sqlite.exec("COMMIT");
+        return result;
+      } catch (error) {
+        sqlite.exec("ROLLBACK");
+        throw error;
+      }
+    },
     async deleteTraceEventsBefore(sessionId, before) {
       await records.deleteTraceEventsBefore(sessionId, before);
       // Traces are the bulk of a long-lived file; hand their pages back.

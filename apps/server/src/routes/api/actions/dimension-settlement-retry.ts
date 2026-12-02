@@ -13,7 +13,7 @@ import {
 import type { SessionRecord } from "@covel/store";
 import {
   loadExecutionUserSettings,
-  syncLiveSessionRuntimes,
+  syncSessionRuntimes,
 } from "../execution-context.js";
 import { refuseFollowUps } from "../commit-envelope.js";
 import { resolveMediaImageFlow } from "../media-image-flow.js";
@@ -23,6 +23,7 @@ import { sessionApprovalScope } from "../session/session-guard.js";
 import { runnablePluginIds } from "../session/plugins.js";
 import { loadSessionPluginSettings } from "../session/hook-scope.js";
 import { buildTurnExecutorDeps } from "../turn-execution-deps.js";
+import { ActionRejectedError } from "./action-rejection.js";
 import { runtimeRunsWithoutPrompt } from "./approval-preflight.js";
 
 /**
@@ -36,8 +37,7 @@ import { runtimeRunsWithoutPrompt } from "./approval-preflight.js";
  * recorded results. The turn then starts as usual and is refused only when
  * the receipt is still pending.
  *
- * Never throws: a failed retry leaves the receipt as it was, and the
- * executor's barrier tells the player what to do.
+ * 补偿失败时让回执保持待结算；属于旧路线的请求直接拒绝。
  */
 export async function retryPendingDimensionSettlements(
   c: Context,
@@ -47,20 +47,53 @@ export async function retryPendingDimensionSettlements(
     readonly playerSettings: TurnInput["userSettings"];
     /** The player stopping the action stops this retry too. */
     readonly signal?: AbortSignal;
+    /** 调用者持有会话锁；拒绝不再属于准入路线的请求。 */
+    readonly readCurrentSession: () => Promise<SessionRecord>;
   },
 ): Promise<void> {
-  const { session, signal } = args;
-  const sessionId = session.id;
-  if (session.status !== "active" || session.phase !== "playing") return;
+  const { signal, readCurrentSession } = args;
+  const sessionId = args.session.id;
+  if (args.session.status !== "active" || args.session.phase !== "playing")
+    return;
   const store = c.get("store");
   const pluginRegistry = c.get("pluginRegistry");
   try {
-    const activeRuntimes = await syncLiveSessionRuntimes(c, sessionId, signal);
-    const pending = await pendingDimensionSettlements({
-      store,
+    const withCurrentLock: NonNullable<
+      Parameters<typeof createPluginRpcRuntimeTurnRunner>[0]["withSettledLock"]
+    > = (fn, waitBudget) =>
+      withSettledSessionLock(
+        c,
+        sessionId,
+        async () => {
+          await readCurrentSession();
+          return fn();
+        },
+        waitBudget,
+        signal,
+      );
+    const { session, activeRuntimes, pending } = await withSettledSessionLock(
+      c,
       sessionId,
-      runtimes: activeRuntimes,
-    });
+      async () => {
+        const session = await readCurrentSession();
+        const activeRuntimes = syncSessionRuntimes(
+          pluginRegistry,
+          sessionId,
+          session.activePlugins,
+        );
+        return {
+          session,
+          activeRuntimes,
+          pending: await pendingDimensionSettlements({
+            store,
+            sessionId,
+            runtimes: activeRuntimes,
+          }),
+        };
+      },
+      undefined,
+      signal,
+    );
     if (!pending || pending.receipts.length === 0) return;
     const { providerPluginId } = pending;
     const extensionHost = c.get("pluginExtensions");
@@ -122,11 +155,13 @@ export async function retryPendingDimensionSettlements(
             settings,
           })
         )?.assetRuntimeIds,
-      withSettledLock: (fn, waitBudget) =>
-        withSettledSessionLock(c, sessionId, fn, waitBudget, signal),
-      withSnapshot: (fn, beforeCapture) =>
-        c.get("withPluginSnapshot")?.(sessionId, fn, beforeCapture) ??
-        sessionLock.withLock(sessionId, async () => beforeCapture?.()).then(fn),
+      withSettledLock: withCurrentLock,
+      withSnapshot: (fn, beforeCapture) => {
+        const snapshot = c.get("withPluginSnapshot");
+        if (snapshot) return snapshot(sessionId, fn, beforeCapture);
+        // 同步补偿的 runner 此时已由 withCurrentLock 持有会话锁。
+        return Promise.resolve(beforeCapture?.()).then(fn);
+      },
       pluginRegistry,
       store,
       eventBus: sessionEventBus(eventBus, session),
@@ -183,6 +218,7 @@ export async function retryPendingDimensionSettlements(
       );
     }
   } catch (error) {
+    if (error instanceof ActionRejectedError) throw error;
     // Stopped by the player: the receipt stays as it was, nothing to report.
     if (signal?.aborted) return;
     console.warn(

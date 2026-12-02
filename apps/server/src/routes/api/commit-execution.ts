@@ -25,7 +25,10 @@ export async function commitExecution(
     readonly memorySystem?: MemorySystem;
   },
 ): ReturnType<typeof commitRuntimeExecution> {
-  const outcome = await commitRuntimeExecution(args);
+  const outcome = await commitRuntimeExecution({
+    ...args,
+    branchCapture: args.branchCapture ?? { mode: "tail_or_root", turnId: args.completion.turnId },
+  });
   await recordExecutionFaults({
     store: args.store,
     execution: args.execution,

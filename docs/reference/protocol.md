@@ -291,6 +291,14 @@ agent runtime 的工具循环每一种结束方式都对应一个结束原因（
 
 会话进度的真实值是 `SessionRecord.phase`（`'setup' | 'playing'`）、`completedPlayerTurns` 和 `setupRuntimes`。`phase` 变化时不单独推送 SSE，客户端从会话的回答或快照里读这三个字段。
 
+会话内的回合分支变动会推送以下两个事件（两者均会转发到 `/api/actions` 流）：
+
+<!-- prettier-ignore -->
+| 事件类型 | 方向 | 描述 | 负载 |
+| --- | --- | --- | --- |
+| `branch.switched` | S→C | 会话已切换路线投影（`branchEpoch` 递增；改写同一父节点时两个节点 ID 可相同） | `{ sessionId, activeNodeId, previousActiveNodeId, branchEpoch, reason? }` |
+| `branch.updated` | S→C | 分支树已更新；`commit` 将 `activeNodeId` 前移到新子节点，不增加 `branchEpoch` | `{ sessionId, activeNodeId, branchEpoch, reason }`（`reason`: `"commit" \| "rename" \| "delete" \| "tail"`） |
+
 ### 系统事件
 
 | 事件类型         | 方向 | 描述     | 负载                           |
@@ -298,7 +306,7 @@ agent runtime 的工具循环每一种结束方式都对应一个结束原因（
 | `error.occurred` | S→C  | 执行错误 | `{ message, code?, details? }` |
 
 - `code` 是可选的、稳定的错误码（如 `"session_busy"`）。客户端可以据此做翻译和重试。没有 `code` 时按 `message` 显示。动作开始前被拒绝的 code 见 [api.md § 流里的拒绝](./api.md#流里的拒绝)。
-- `details` 只随 `code: "form_rejected"` 出现，见[交互响应](#交互响应)。
+- `details` 随 `code: "form_rejected"`（见[交互响应](#交互响应)）或 `code: "branch_unsettled_work"`（`{ activeJobs, pendingApprovals }`，见 `payload.branchFromNodeId`）出现。
 
 世界翻译接口使用另一种独立的 SSE 事件 `{ type: "error", message }`，没有 `code` 字段：
 
@@ -1042,10 +1050,14 @@ data: {
 
 **`payload.branchFromNodeId`**
 
-`submit_actions` 的 `branchFromNodeId` 为从历史回合提交新输入预留。历史分支重跑尚未接入；服务端在插件审批前校验节点，用 `error.occurred` 拒绝，不生成待审批项，也不开始回合：
+`submit_actions` 可以通过 `branchFromNodeId` 指定新回合的父节点。若要改写已有子回合，同时把它的 ID 放进 `payload.beforeNodeId`。两者必须是同一会话中的直接父子节点。新路线从原回合开始前的状态出发，不继承父节点后来的修改。
 
-- 节点不存在或不属于当前会话：`code: "branch_node_not_found"`。
-- 节点存在但历史分支执行尚未接入：`code: "branch_checkout_required"`。
+任一动作请求都可以带顶层 `expectedBranchEpoch`，取页面所显示的路线版本。服务端在准入时以及取得执行锁后检查版本；路线已切换时以 `branch_changed` 拒绝，不在新路线上执行旧动作。刷新视图后再提交。
+
+- 节点不存在或不属于当前会话时，返回 `error.occurred`，错误码为 `branch_node_not_found`。
+- 需要切换分支且仍有待审批项或后台作业时，返回 `error.occurred`，错误码为 `branch_unsettled_work`，`details` 包含 `activeJobs` 和 `pendingApprovals`。拒绝时不会创建待审批项或写入消息。
+- 历史改写仍先经过结算屏障，随后在锁内复核目标。只有目标仍然有效，才会丢弃剩余的未结算工作。失败或取消导致投影恢复时，`branch.switched` 会带上 `reason: "rewrite-rollback"`，客户端应以恢复后的视图替换临时消息。
+- 传入 `discardUnsettled: true` 可取消旧分支的后台作业并清除待审批项。切换成功后，`branch.switched` 在新回合的 `execution.started` 前发出。
 
 **聊天回合和插件调用的区别**
 

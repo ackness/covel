@@ -9,6 +9,11 @@ import { projectExecutionTurns } from "../execution-projection.js";
 import { useSessionRuntimeRefs } from "../runtime-refs.js";
 
 const api = vi.hoisted(() => ({
+  getSessionBranches: vi.fn(async () => ({
+    activeNodeId: null,
+    branchEpoch: 0,
+    nodes: [],
+  })),
   getSessionView: vi.fn(),
   listSessionPlugins: vi.fn(),
   listSuspensions: vi.fn(),

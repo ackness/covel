@@ -128,8 +128,9 @@ async function setup(handler: FunctionHandler) {
   const enqueue = async (activation: Activation) => {
     const session = (await store.getSession(SESSION_ID))!;
     const admitted = {
-      schemaVersion: 1,
+      schemaVersion: 2,
       expectedSessionIncarnation: sessionIncarnationIdentity(session),
+      expectedBranchEpoch: 0,
       expectedApprovalScope: sessionApprovalScope(session, PLUGIN_ID),
       locale: session.locale,
     } as const;

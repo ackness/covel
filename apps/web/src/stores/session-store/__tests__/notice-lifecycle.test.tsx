@@ -19,7 +19,14 @@ import { applyResumeEvents, createSseEventHandler } from "../sse-handler.js";
 import type { SessionAction, SessionState } from "../types.js";
 import { suspendedStory } from "./helpers/suspended-story.js";
 
-const api = vi.hoisted(() => ({ getSessionView: vi.fn() }));
+const api = vi.hoisted(() => ({
+  getSessionBranches: vi.fn(async () => ({
+    activeNodeId: null,
+    branchEpoch: 0,
+    nodes: [],
+  })),
+  getSessionView: vi.fn(),
+}));
 const subscription = vi.hoisted(() => ({ createSessionSubscription: vi.fn() }));
 vi.mock("@/services/api", () => api);
 vi.mock("@/services/subscription.js", () => subscription);
@@ -184,7 +191,11 @@ it("loads a committed story and notice for an idle observer while a system runti
               type,
             ),
         ),
-    ).toEqual(["narrative.completed", "turn.suspended"]);
+    ).toEqual([
+      "narrative.completed",
+      "turn.suspended",
+      "state.snapshot.created",
+    ]);
     expect(await fixture.store.listPluginData("session", "provider")).toEqual(
       [],
     );

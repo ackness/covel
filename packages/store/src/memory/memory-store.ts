@@ -24,6 +24,7 @@ import { createServerSettingMethods } from "./server-setting-methods.js";
 import { createPluginGrantMethods } from "./plugin-grant-methods.js";
 import { createInstanceDataMethods } from "./instance-data-methods.js";
 import { createTurnNodeMethods } from "./turn-node-methods.js";
+import { createMemoryBranchStateReplacement } from "./branch-state.js";
 import type { MemoryStore } from "./memory-types.js";
 import type { StoreTransaction } from "../types.js";
 import { createSerializedWriteGate } from "../serialized-write-gate.js";
@@ -56,7 +57,10 @@ export function createMemoryStore(): MemoryStore {
     ...createExportMethods(state),
     ...createVectorMethods(state),
   };
-  const isolatedData = withStructuredCloneBoundary(data);
+  const isolatedData = withStructuredCloneBoundary({
+    ...data,
+    replaceSessionBranchState: createMemoryBranchStateReplacement(state, data),
+  });
 
   // One shared state means a transaction cannot isolate on its own: writes are
   // applied to the live collections before the callback settles. Queue every

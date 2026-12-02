@@ -29,8 +29,9 @@ import {
 
 function stagedPayload(session: SessionRecord): StagedRuntimeJobPayload {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     expectedSessionIncarnation: sessionIncarnationIdentity(session),
+    expectedBranchEpoch: 0,
     expectedApprovalScope: sessionApprovalScope(session, "media"),
     locale: "zh-CN",
     descriptor: {

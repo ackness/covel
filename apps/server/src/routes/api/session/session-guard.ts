@@ -41,13 +41,24 @@
  */
 import { createHash, randomUUID } from "node:crypto";
 import type { Context } from "hono";
-import type { DataStore, SessionRecord } from "@covel/store";
-import { errorBody } from "../../../api-error.js";
+import type { EventBus } from "@covel/events";
+import {
+  hasPendingBranchRewrite,
+  recoverPendingBranchRewrite,
+} from "@covel/runtime";
+import { PENDING_BRANCH_REWRITE_KEY } from "@covel/store/session";
+import type {
+  DataStore,
+  SessionRecord,
+} from "@covel/store";
+import { supportsVector } from "@covel/store/vector";
+import { errorBody, logRequestError } from "../../../api-error.js";
 import {
   hostProfileOf,
   presentedToken,
   safeEqual,
 } from "../../../host-profile.js";
+import { withMemoryIngestLock } from "../../../lib/memory-ingest-lock.js";
 
 export const SESSION_NOT_FOUND_CODE = "session_not_found";
 export const SESSION_INCARNATION_CHANGED_CODE = "session_incarnation_changed";
@@ -82,7 +93,136 @@ const PRIVATE_SESSION_METADATA_KEYS: ReadonlySet<string> = new Set([
   SESSION_DELETION_RETRY_KEY,
   SESSION_DELETION_END_FIRED_KEY,
   SESSION_LIFECYCLE_PENDING_KEY,
+  PENDING_BRANCH_REWRITE_KEY,
 ]);
+
+const activeBranchRewrites = new Map<string, number>();
+
+export function beginActiveBranchRewrite(sessionId: string): void {
+  activeBranchRewrites.set(
+    sessionId,
+    (activeBranchRewrites.get(sessionId) ?? 0) + 1,
+  );
+}
+
+export function endActiveBranchRewrite(sessionId: string): void {
+  const next = (activeBranchRewrites.get(sessionId) ?? 0) - 1;
+  if (next > 0) activeBranchRewrites.set(sessionId, next);
+  else activeBranchRewrites.delete(sessionId);
+}
+
+export function isActiveBranchRewrite(sessionId: string): boolean {
+  return (activeBranchRewrites.get(sessionId) ?? 0) > 0;
+}
+
+/** Publish a session-incarnation-scoped `branch.switched` event. */
+export function emitBranchSwitchedEvent(
+  bus: EventBus,
+  session: SessionRecord,
+  previousActiveNodeId: string | null,
+  reason?: "rewrite-rollback",
+): void {
+  bus.emit({
+    sessionIncarnation: publicSessionIncarnation(session),
+    id: randomUUID(),
+    type: "event",
+    topic: "session",
+    sessionId: session.id,
+    timestamp: new Date().toISOString(),
+    payload: {
+      _subTopic: "session",
+      _subType: "branch.switched",
+      sessionId: session.id,
+      activeNodeId: session.activeNodeId ?? null,
+      previousActiveNodeId,
+      ...(reason ? { reason } : {}),
+      branchEpoch: session.branchEpoch ?? 0,
+    },
+  });
+}
+
+/** Reset the session vector index under the ingest lock and queue re-ingestion. */
+export async function resetBranchMemoryIndex(
+  c: Context,
+  store: DataStore,
+  session: SessionRecord,
+  contextLabel: string,
+): Promise<void> {
+  const memory = c.get("memorySystem");
+  if (!memory || !supportsVector(store)) return;
+  try {
+    await withMemoryIngestLock(c, session.id, async () => {
+      const target = await store.resolveSessionVectorTarget(session.id);
+      const reset = await store.resetSessionVectorIndex({
+        sessionId: session.id,
+        expectedSessionCreatedAt: session.createdAt,
+        expectedModelRegistryId: session.embeddingModelId ?? null,
+        target,
+      });
+      if (!reset) {
+        throw new Error(`Memory index lock changed during ${contextLabel}`);
+      }
+    });
+    void memory.ingest(session.id).catch(() => {
+      console.warn(`[memory] ingestion failed for ${session.id}`);
+    });
+  } catch (error) {
+    logRequestError(
+      c,
+      `[branches] memory index could not be reset (${contextLabel})`,
+      error,
+    );
+  }
+}
+
+/**
+ * Recover a persisted pending-rewrite marker left behind by a crashed process
+ * (never when this process is actively running the rewrite for `session.id`).
+ */
+export async function recoverStalePendingBranchRewrite(
+  c: Context,
+  store: DataStore,
+  session: SessionRecord,
+  options?: { readonly lockHeld?: boolean },
+): Promise<SessionRecord> {
+  if (!hasPendingBranchRewrite(session) || isActiveBranchRewrite(session.id)) {
+    return session;
+  }
+  const sessionId = session.id;
+  const run = async (): Promise<SessionRecord> => {
+    if (isActiveBranchRewrite(sessionId)) {
+      return (await store.getSession(sessionId)) ?? session;
+    }
+    const previousActiveNodeId = session.activeNodeId ?? null;
+    const recovered = await recoverPendingBranchRewrite(store, sessionId);
+    const latest = (await store.getSession(sessionId)) ?? session;
+    if (!recovered) return latest;
+    c.get("pluginRegistry")?.syncSessionActivations(
+      sessionId,
+      latest.activePlugins,
+    );
+    c.get("uiSlots")?.invalidateSession(sessionId);
+    await resetBranchMemoryIndex(c, store, latest, "rewrite recovery");
+    const bus = c.get("eventBus");
+    if (bus) {
+      emitBranchSwitchedEvent(
+        bus,
+        latest,
+        previousActiveNodeId,
+        "rewrite-rollback",
+      );
+    }
+    return latest;
+  };
+  if (options?.lockHeld) return run();
+  const lock = c.get("sessionLock");
+  if (!lock) return run();
+  if (lock.tryWithLock) {
+    const locked = await lock.tryWithLock(sessionId, run);
+    return locked.acquired ? locked.value : session;
+  }
+  return lock.withLock(sessionId, run);
+}
 
 function filterSessionMetadata(
   metadata: SessionRecord["metadata"],
@@ -326,13 +466,25 @@ export async function resolveSessionById(
   if (denied) {
     return { ok: false, response: denied };
   }
+  const resolved = await recoverStalePendingBranchRewrite(c, store, session);
+  if (sessionIncarnationIdentity(resolved) !== sessionIncarnationIdentity(session)) {
+    return {
+      ok: false,
+      response: c.json(
+        errorBody("Session was replaced while the request was waiting", {
+          code: SESSION_INCARNATION_CHANGED_CODE,
+        }),
+        409,
+      ),
+    };
+  }
   if (c.req.method === "GET" || c.req.method === "HEAD") {
     c.set("sessionReadIncarnation", {
       sessionId,
-      identity: sessionIncarnationIdentity(session),
+      identity: sessionIncarnationIdentity(resolved),
     });
   }
-  return { ok: true, session };
+  return { ok: true, session: resolved };
 }
 
 /**

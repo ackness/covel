@@ -15,6 +15,7 @@ import { and, asc, eq, inArray, isNull, lt } from "drizzle-orm";
 import type { Column, SQL, Table } from "drizzle-orm";
 
 import {
+  listAfterWriteSeq,
   writeOrderAsc,
   writeOrderPageOrder,
   writeOrderPageWhere,
@@ -44,6 +45,7 @@ import type {
   EventRecord,
   MessageRecord,
   PaginationOpts,
+  WriteOrderedMessage,
 } from "../types.js";
 
 type EventsTable = Table & {
@@ -60,6 +62,7 @@ type MessagesTable = Table & {
   metadata: Column;
   createdAt: Column;
   seq: Column;
+  writeSeq: Column;
 };
 type CharactersTable = Table & {
   id: Column;
@@ -100,6 +103,7 @@ export type SqlSessionContentRecords = Pick<
   | "listMessages"
   | "listMessagesPage"
   | "listExistingMessageIds"
+  | "listMessagesAfter"
   | "getCharacterSchema"
   | "upsertCharacterSchema"
   | "upsertCharacter"
@@ -267,6 +271,14 @@ export function createSqlSessionContentRecords(
         found.push(...rows.map((row) => row.id));
       }
       return found;
+    },
+
+    async listMessagesAfter(
+      sessionId: string,
+      after: number | null,
+      limit: number,
+    ): Promise<WriteOrderedMessage[]> {
+      return listAfterWriteSeq(runner, messages, sessionId, after, limit, toMessageRecord, json);
     },
 
     async getCharacterSchema(

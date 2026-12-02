@@ -149,45 +149,97 @@ export function registerWriteOrderStoreSuites(getStore: () => DataStore): void {
       expect(message?.writeSeq).toBe(1);
     });
 
-    it("advances consistently across messages, interactions, player inputs and adoption", async () => {
+    it("keeps a shared write number across journals and preserves it on input adoption", async () => {
       const sessionId = "sess-write-append-parity";
+      expect(await store.getSessionWriteSeq(sessionId)).toBe(0);
       await store.createSession(makeSession({ id: sessionId }));
+      expect(await store.getSessionWriteSeq(sessionId)).toBe(0);
 
-      const draft = makeMessage({
-        id: "msg-draft",
+      const draft = makeMessage({ sessionId, role: "user", createdAt: ts(20) });
+      await store.addMessage(draft);
+      const committed = { ...draft, metadata: { turnId: "turn-1" } };
+      await store.commitPlayerInputMessage(committed);
+      await store.commitPlayerInputMessage(committed);
+      expect(await store.getSessionWriteSeq(sessionId)).toBe(1);
+      expect(await store.listMessagesAfter(sessionId, null, 1)).toEqual([
+        { ...committed, writeSeq: 1 },
+      ]);
+      expect(await store.getMessage(sessionId, draft.id)).toEqual(committed);
+
+      const direct = makeMessage({
         sessionId,
         role: "user",
-        content: "hello",
-        metadata: undefined,
+        metadata: { turnId: "turn-2" },
+        createdAt: ts(10),
       });
-      await store.addMessage(draft); // write_seq 1
-      await store.commitPlayerInputMessage({
-        ...draft,
-        metadata: { turnId: "turn-1" },
-      }); // adopts existing row — must NOT advance write_seq
-      await store.commitPlayerInputMessage(
-        makeMessage({
-          id: "msg-direct",
-          sessionId,
-          role: "user",
-          content: "direct",
-          metadata: { turnId: "turn-2" },
-        }),
-      ); // insert — write_seq 2
-      await store.saveInteractionRecord(makeInteractionRecord({ sessionId })); // write_seq 3
-      await store.savePlayerInput(makePlayerInput({ sessionId })); // write_seq 4
+      await store.commitPlayerInputMessage(direct);
+      const interaction = makeInteractionRecord({
+        sessionId,
+        timestamp: ts(20),
+      });
+      const playerInput = makePlayerInput({ sessionId, createdAt: ts(20) });
+      await store.saveInteractionRecord(interaction);
+      await store.savePlayerInput(playerInput);
+      expect(await store.getSessionWriteSeq(sessionId)).toBe(4);
+
+      const rolledBack = makeMessage({ sessionId });
       await expect(
         store.withTransaction(async (tx) => {
-          await tx.addMessage(makeMessage({ id: "msg-rolled", sessionId }));
+          await tx.addMessage(rolledBack);
           await tx.saveInteractionRecord(makeInteractionRecord({ sessionId }));
           await tx.savePlayerInput(makePlayerInput({ sessionId }));
+          expect(await tx.getSessionWriteSeq(sessionId)).toBe(7);
+          expect(await tx.listMessagesAfter(sessionId, 4, 10)).toHaveLength(1);
+          expect(
+            await tx.listInteractionRecordsAfter(sessionId, 4, 10),
+          ).toHaveLength(1);
+          expect(await tx.listPlayerInputsAfter(sessionId, 4, 10)).toHaveLength(
+            1,
+          );
           throw new Error("rollback-append");
         }),
       ).rejects.toThrow("rollback-append");
-
-      await store.appendTurnMessage(
-        makeTurnMessage({ id: "tm-after", sessionId }),
+      expect(await store.getSessionWriteSeq(sessionId)).toBe(4);
+      expect(await store.getMessage(sessionId, rolledBack.id)).toBeNull();
+      expect(await store.listMessagesAfter(sessionId, 4, 10)).toEqual([]);
+      expect(await store.listInteractionRecordsAfter(sessionId, 4, 10)).toEqual(
+        [],
       );
+      expect(await store.listPlayerInputsAfter(sessionId, 4, 10)).toEqual([]);
+
+      await store.appendTurnMessage(makeTurnMessage({ sessionId }));
+      const laterInteraction = makeInteractionRecord({
+        sessionId,
+        timestamp: ts(10),
+      });
+      const laterInput = makePlayerInput({ sessionId, createdAt: ts(10) });
+      await store.saveInteractionRecord(laterInteraction);
+      await store.savePlayerInput(laterInput);
+      const other = { sessionId: "other-session" };
+      await store.createSession(makeSession({ id: other.sessionId }));
+      await store.addMessage(makeMessage(other));
+      await store.saveInteractionRecord(makeInteractionRecord(other));
+      await store.savePlayerInput(makePlayerInput(other));
+      expect(await store.getSessionWriteSeq(sessionId)).toBe(7);
+      expect(await store.getSessionWriteSeq(other.sessionId)).toBe(3);
+
+      const journals = [
+        ["listMessagesAfter", committed, 1, direct, 2],
+        ["listInteractionRecordsAfter", interaction, 3, laterInteraction, 6],
+        ["listPlayerInputsAfter", playerInput, 4, laterInput, 7],
+      ] as const;
+      for (const [read, first, firstSeq, second, secondSeq] of journals) {
+        expect(await store[read]("absent", null, 10)).toEqual([]);
+        expect(await store[read](sessionId, null, 0)).toEqual([]);
+        expect(await store[read](sessionId, firstSeq, -1)).toEqual([]);
+        expect(await store[read](sessionId, null, 1)).toEqual([
+          { ...first, writeSeq: firstSeq },
+        ]);
+        expect(await store[read](sessionId, firstSeq, 10)).toEqual([
+          { ...second, writeSeq: secondSeq },
+        ]);
+        expect(await store[read](sessionId, secondSeq, 10)).toEqual([]);
+      }
       const [turnMessage] = await store.listTurnMessagesAfter(
         sessionId,
         null,

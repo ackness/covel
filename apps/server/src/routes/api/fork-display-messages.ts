@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { selectDisplayMessagesThroughBoundary } from "@covel/runtime";
 import type {
   DataStore,
   MessageRecord,
@@ -13,11 +14,12 @@ async function readForkDisplayMessages(
   store: Pick<DataStore, "listMessages">,
   parentSessionId: string,
   snapshot: SnapshotRecord,
+  sourceMessages?: readonly MessageRecord[],
 ): Promise<MessageRecord[]> {
   const boundary = snapshot.payload.displayMessagesBoundary;
   if (boundary === null) return [];
-  const messages = await store.listMessages(parentSessionId);
-  const ids = new Set(boundary.ids);
+  const messages =
+    sourceMessages ?? (await store.listMessages(parentSessionId));
   const present = new Set(
     messages
       .filter((message) => message.createdAt === boundary.createdAt)
@@ -27,9 +29,7 @@ async function readForkDisplayMessages(
     throw new ForkCursorMissingError();
   // listMessages already orders timestamp ties by write position. Keep that
   // order when assigning new IDs and writing the child history.
-  return messages.filter(
-    (message) => message.createdAt < boundary.createdAt || ids.has(message.id),
-  );
+  return selectDisplayMessagesThroughBoundary(messages, boundary);
 }
 
 export async function copyForkDisplayMessages(
@@ -37,6 +37,7 @@ export async function copyForkDisplayMessages(
   parentSessionId: string,
   childSessionId: string,
   snapshot: SnapshotRecord,
+  sourceMessages?: readonly MessageRecord[],
 ): Promise<{
   messages: MessageRecord[];
   boundary: SnapshotPayload["displayMessagesBoundary"];
@@ -45,6 +46,7 @@ export async function copyForkDisplayMessages(
     store,
     parentSessionId,
     snapshot,
+    sourceMessages,
   );
   // Keep IDs distinct from both parent and siblings. The insertion sequence
   // below, rather than the IDs themselves, preserves same-time display order.

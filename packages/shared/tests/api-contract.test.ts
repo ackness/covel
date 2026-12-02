@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { branchDeleteRequestSchema } from "../src/branch/index.js";
 import {
   actionRequestSchema,
   apiListResponseSchema,
@@ -60,6 +61,35 @@ function presentationPlugin(presentation: unknown) {
 }
 
 describe("shared API contracts", () => {
+  it("accepts an omitted or explicit branch deletion scope", () => {
+    const request = {
+      cascade: true,
+      discardUnsettled: true,
+      expectedDeletedNodeIds: ["parent-node", "child-node"],
+    };
+    expect(branchDeleteRequestSchema.parse(request)).toEqual(request);
+    expect(branchDeleteRequestSchema.parse({})).toEqual({});
+  });
+
+  it.each([
+    { expectedDeletedNodeIds: [] },
+    { expectedDeletedNodeIds: [""] },
+    { expectedDeletedNodeIds: ["contains space"] },
+    { expectedDeletedNodeIds: ["x".repeat(129)] },
+    { expectedDeletedNodeIds: [99] },
+    { expectedDeletedNodeIds: "node-1" },
+  ])(
+    "rejects an invalid branch deletion scope: %j",
+    ({ expectedDeletedNodeIds }) => {
+      expect(
+        branchDeleteRequestSchema.safeParse({
+          cascade: true,
+          expectedDeletedNodeIds,
+        }).success,
+      ).toBe(false);
+    },
+  );
+
   it.each([
     { calls: 0, generations: 0 },
     { calls: 2, generations: 1 },
@@ -124,6 +154,72 @@ describe("shared API contracts", () => {
       }).success,
     ).toBe(false);
   });
+  it("preserves a boolean discard confirmation on historical branch submissions", () => {
+    const request = {
+      requestId: "req-1",
+      sessionId: "session-1",
+      type: "submit_actions",
+      payload: {
+        actions: [{ kind: "say", text: "hello" }],
+        branchFromNodeId: "node-1",
+      },
+    };
+    for (const discardUnsettled of [true, false]) {
+      const confirmed = {
+        ...request,
+        payload: { ...request.payload, discardUnsettled },
+      };
+      expect(validateActionRequest(confirmed)).toEqual({
+        ok: true,
+        value: confirmed,
+      });
+    }
+    expect(
+      validateActionRequest({
+        ...request,
+        payload: { ...request.payload, discardUnsettled: "true" },
+      }).ok,
+    ).toBe(false);
+  });
+
+  it("validates expectedBranchEpoch and beforeNodeId on action requests", () => {
+    const withEpoch = {
+      requestId: "req-1",
+      sessionId: "session-1",
+      expectedBranchEpoch: 3,
+      type: "submit_actions",
+      payload: {
+        actions: [{ kind: "say", text: "hello" }],
+        branchFromNodeId: "node-1",
+        beforeNodeId: "node-2",
+      },
+    };
+    expect(validateActionRequest(withEpoch)).toEqual({
+      ok: true,
+      value: withEpoch,
+    });
+    expect(
+      validateActionRequest({ ...withEpoch, expectedBranchEpoch: 0 }).ok,
+    ).toBe(true);
+    for (const badEpoch of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1, "2"]) {
+      expect(
+        validateActionRequest({ ...withEpoch, expectedBranchEpoch: badEpoch })
+          .ok,
+      ).toBe(false);
+    }
+    expect(
+      validateActionRequest({
+        requestId: "req-2",
+        sessionId: "session-1",
+        type: "submit_actions",
+        payload: {
+          actions: [{ kind: "say", text: "hello" }],
+          beforeNodeId: "node-2",
+        },
+      }).ok,
+    ).toBe(false);
+  });
+
   it("parses and narrows an action request", () => {
     const parsed = validateActionRequest({
       requestId: "req-1",

@@ -4,6 +4,8 @@
  * and each step's comment says why it sits where it does.
  */
 
+import { appendCommittedPlayerTurnNode, flushActiveNodeTailDelta } from "../branch/lifecycle.js";
+import { emitSubEvent } from "../turn-executor/turn-runtime-helpers.js";
 import type { StoreTransaction } from "@covel/store";
 import type { SessionEvent } from "@covel/shared";
 import { committedEventFollowers } from "../event-dependencies.js";
@@ -66,6 +68,7 @@ const COMMIT_STEPS: readonly CommitStep[] = [
   recordTriggers,
   publishExports,
   settleCommitStatus,
+  captureBranch,
   throwIfAborted,
 ];
 
@@ -281,4 +284,27 @@ async function settleCommitStatus(ctx: CommitTxContext): Promise<void> {
       settledOperations,
     );
   }
+}
+
+async function captureBranch(ctx: CommitTxContext): Promise<void> {
+  const { args, tx } = ctx;
+  const capture = args.branchCapture;
+  if (!capture) return;
+  const { sessionId } = args;
+  const node = capture.mode === "player_turn"
+    ? await appendCommittedPlayerTurnNode(tx, { ...capture, sessionId })
+    : (await flushActiveNodeTailDelta(tx, sessionId, {
+        initializeRoot: true,
+        appendTurnId: capture.turnId,
+        adoptedAnswerIds: capture.adoptedAnswerIds,
+      })).activeNode;
+  const session = await tx.getSession(sessionId);
+  ctx.postCommit.push(async () => {
+    emitSubEvent(args.eventBus, "session", "branch.updated", sessionId, {
+      sessionId,
+      activeNodeId: node?.id ?? null,
+      branchEpoch: session?.branchEpoch ?? 0,
+      reason: capture.mode === "player_turn" ? "commit" : "tail",
+    });
+  });
 }

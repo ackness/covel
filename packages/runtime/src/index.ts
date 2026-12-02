@@ -290,7 +290,11 @@ export { buildSessionSnapshot } from "./snapshot/snapshot-builder.js";
 export type { SnapshotStore } from "./snapshot/snapshot-builder.js";
 
 // ── Snapshot Payload Builder ────────────────────────────
-export { buildSnapshotPayload } from "./snapshot/snapshot-payload-builder.js";
+export {
+  buildSnapshotPayload,
+  extractSnapshotSessionState,
+  selectDisplayMessagesThroughBoundary,
+} from "./snapshot/snapshot-payload-builder.js";
 export { saveAutoSnapshot } from "./snapshot/auto-snapshot.js";
 export type { SaveAutoSnapshotOptions } from "./snapshot/auto-snapshot.js";
 
@@ -393,6 +397,22 @@ export {
 
 // ── Turn branching ───────────────────────────────────────────────
 export {
+  appendCommittedPlayerTurnNode,
+  BRANCH_KEYFRAME_INTERVAL,
+  buildTurnNodeInputSummary,
+  CannotDeleteBranchRootError,
+  captureBranchBasePayload,
+  captureIncrementalDelta,
+  checkoutSessionBranchNode,
+  restoreSessionBranchAfterRewrite,
+  deleteSessionBranchSubtree,
+  ensureSessionRootNode,
+  flushActiveNodeTailDelta,
+  findLatestCommittedBranchTurn,
+  hasPendingBranchRewrite,
+  parsePendingBranchRewrite,
+  recoverPendingBranchRewrite,
+  mergeTurnStateDeltas,
   BranchNodeCycleError,
   BranchNodeNotFoundError,
   activeBranchPath,
@@ -402,6 +422,8 @@ export {
   branchPluginDataKey,
   lowestCommonAncestor,
   materializeBranchState,
+  pendingInteractionAnswerIds,
+  resolveActiveBranchTurnIds,
 } from "./branch/index.js";
 export type {
   BranchBasePayload,

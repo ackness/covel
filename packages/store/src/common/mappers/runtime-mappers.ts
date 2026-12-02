@@ -67,6 +67,7 @@ export interface InteractionRow {
   payload: unknown;
   metaData: unknown;
   createdAt: string;
+  writeSeq: number | string;
 }
 
 const COMMIT_STATUSES = new Set<TurnResultRecord["commitStatus"]>([

@@ -11,12 +11,15 @@ export {
   type SseEventHandlerDeps,
 } from "./sse-event-routes.js";
 
-export type SseEventHandler = (envelope: api.SseEnvelope) => void;
+export type SseEventHandler = (
+  envelope: api.SseEnvelope,
+  isCurrent?: () => boolean,
+) => void | Promise<void>;
 
 export function createSseEventHandler(
   deps: SseEventHandlerDeps,
 ): SseEventHandler {
-  return (envelope) => {
+  return (envelope, isCurrent) => {
     const { payload, turnId } = envelope;
     // Nothing aborts the previous action stream when the player switches
     // sessions mid-turn, so envelopes from the old session keep arriving on
@@ -49,7 +52,7 @@ export function createSseEventHandler(
       console.warn(`[sse-handler] unhandled SSE event type: ${type}`);
       return;
     }
-    routeSseEvent({ type, deps, envelope, payload, turnId });
+    return routeSseEvent({ type, deps, envelope, payload, turnId, isCurrent });
   };
 }
 

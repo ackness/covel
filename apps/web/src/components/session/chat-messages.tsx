@@ -1,3 +1,9 @@
+import {
+  buildTurnBranchLookup,
+  type TurnNodeBranchInfo,
+} from "@/lib/branch-tree.js";
+import { branchingSupported } from "@/stores/session-store/branch-actions.js";
+import type { SessionActions } from "@/stores/session-store/context.js";
 import type { SessionState } from "@/stores/session-store/types.js";
 import { ActionableErrorNotice } from "@/components/shared/actionable-error-notice.js";
 import type { InteractionSubmitResult } from "@/stores/session-store/types.js";
@@ -83,7 +89,10 @@ export interface ChatMessagesProps {
 export const ChatMessages = memo(function ChatMessages(
   props: ChatMessagesProps,
 ) {
-  const { state, loadOlderMessages } = useSession();
+  const { state, loadOlderMessages, switchBranch, branchFromNodeWithActions } =
+    useSession();
+  const tree = branchingSupported() ? state.branchTree : null;
+  const branchLookup = useMemo(() => buildTurnBranchLookup(tree), [tree]);
   return (
     <ChatMessagesContent
       {...props}
@@ -91,6 +100,10 @@ export const ChatMessages = memo(function ChatMessages(
       outputDrafts={state.outputDrafts}
       dimensions={state.gameState.dimensions}
       loadOlderMessages={loadOlderMessages}
+      branchLookup={branchLookup}
+      branchSwitching={state.branchSwitching}
+      onSwitchBranch={switchBranch}
+      onBranchWithActions={branchFromNodeWithActions}
     />
   );
 });
@@ -101,6 +114,10 @@ const ChatMessagesContent = memo(function ChatMessagesContent({
   olderMessagesCursor,
   dimensions,
   loadOlderMessages,
+  branchLookup,
+  branchSwitching,
+  onSwitchBranch,
+  onBranchWithActions,
   messages,
   executionSteps,
   showExecutionTimeline,
@@ -129,6 +146,10 @@ const ChatMessagesContent = memo(function ChatMessagesContent({
   olderMessagesCursor: SessionState["olderMessagesCursor"];
   dimensions: SessionState["gameState"]["dimensions"];
   loadOlderMessages: () => Promise<void>;
+  branchLookup: ReadonlyMap<string, TurnNodeBranchInfo>;
+  branchSwitching: boolean;
+  onSwitchBranch: SessionActions["switchBranch"];
+  onBranchWithActions: SessionActions["branchFromNodeWithActions"];
 }) {
   const { t } = useTranslation();
   const [expandUpdates] = useSetting<boolean>("ui.expandTurnUpdates");
@@ -198,6 +219,19 @@ const ChatMessagesContent = memo(function ChatMessagesContent({
   // mode); the per-message renderers below only know parsed/detailed/raw.
   const renderViewMode = content || viewMode === "stage" ? "parsed" : viewMode;
 
+  const primaryUserByTurn = useMemo(() => {
+    const primary = new Map<string, string>();
+    for (const message of messages) {
+      if (
+        message.role === "user" &&
+        message.turnId &&
+        !primary.has(message.turnId)
+      )
+        primary.set(message.turnId, message.id);
+    }
+    return primary;
+  }, [messages]);
+
   const renderMessage = useCallback(
     (msg: StreamMessage, index: number) => {
       if (msg.block) {
@@ -220,6 +254,13 @@ const ChatMessagesContent = memo(function ChatMessagesContent({
           />
         );
       }
+      const info =
+        msg.role === "user" &&
+        msg.turnId &&
+        renderViewMode !== "raw" &&
+        primaryUserByTurn.get(msg.turnId) === msg.id
+          ? branchLookup.get(msg.turnId)
+          : undefined;
       return (
         <ChatMessageRenderer
           key={msg.id}
@@ -233,11 +274,26 @@ const ChatMessagesContent = memo(function ChatMessagesContent({
           t={t}
           messageActions={messageActions}
           messageBelow={messageBelow}
+          branchControls={
+            info
+              ? {
+                  info,
+                  disabled: executing || branchSwitching,
+                  onSwitch: onSwitchBranch,
+                  onBranch: onBranchWithActions,
+                }
+              : undefined
+          }
         />
       );
     },
     [
       renderViewMode,
+      primaryUserByTurn,
+      branchLookup,
+      branchSwitching,
+      onSwitchBranch,
+      onBranchWithActions,
       plugins,
       lastUserMsgIndex,
       sessionId,

@@ -6,12 +6,13 @@ import { requireSeats } from "../common/mappers/session-mappers.js";
 import {
   deleteArrayRowsBySession,
   deleteMapRowsBySession,
+  rebuildMessagePositions,
 } from "./collection-helpers.js";
 import type { MemoryState, MemoryStoreMethods } from "./memory-types.js";
 
 type SessionRow = { sessionId: string };
 
-export function createSessionMethods(state: MemoryState): MemoryStoreMethods {
+export function createSessionMethods(state: MemoryState) {
   return {
     async createSession(session) {
       if (state.sessions.has(session.id)) {
@@ -55,14 +56,11 @@ export function createSessionMethods(state: MemoryState): MemoryStoreMethods {
       }
       // Removing rows shifts surviving offsets. Rebuild once, not per insertion.
       if (state.messages.length !== previousMessageCount) {
-        state.messagePositions.clear();
-        state.messages.forEach((message, index) => {
-          state.messagePositions.set(message.id, index);
-        });
+        rebuildMessagePositions(state);
       }
       // Vector storage is MemoryStore-only (no SQL table); clean it explicitly.
       deleteMapRowsBySession(state.vectorRows, id);
       state.sessionVectorTargets.delete(id);
     },
-  };
+  } satisfies MemoryStoreMethods;
 }

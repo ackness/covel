@@ -262,14 +262,35 @@ describe("standalone third-party plugin ZIP lifecycle", () => {
       generate.mock.calls[0]?.[0].tools?.map((tool) => tool.name),
     ).toContain("lifecycle-probe-record");
 
-    const background = await approvedRpc(runtimeBody("background"));
-    expect(background.status).toBe(202);
-    const accepted = await background.json();
-    expect(accepted).toMatchObject({
-      status: "accepted",
-      jobId: expect.any(String),
-    });
-    await vi.waitFor(async () => {
+    // A 202 acknowledges enqueue, not completion. Subscribe before sending so
+    // both a fast completion and one delayed by other suites are observable.
+    const terminal = Promise.withResolvers<Readonly<Record<string, unknown>>>();
+    const unsubscribe = boot.eventBus.onEmit(
+      ({ sessionId: id, type, payload }) => {
+        if (
+          id === sessionId &&
+          type === "job-status.updated" &&
+          payload.pluginId === pluginId &&
+          payload.runtimeId === `${pluginId}/background` &&
+          (payload.state === "succeeded" ||
+            payload.state === "failed" ||
+            payload.state === "cancelled")
+        )
+          terminal.resolve(payload);
+      },
+    );
+    try {
+      const background = await approvedRpc(runtimeBody("background"));
+      expect(background.status).toBe(202);
+      const accepted = await background.json();
+      expect(accepted).toMatchObject({
+        status: "accepted",
+        jobId: expect.any(String),
+      });
+      expect(await terminal.promise).toMatchObject({
+        jobId: accepted.jobId,
+        state: "succeeded",
+      });
       expect(
         await boot.store.getPluginData(
           sessionId,
@@ -278,7 +299,9 @@ describe("standalone third-party plugin ZIP lifecycle", () => {
           accepted.jobId,
         ),
       ).toMatchObject({ value: { status: "succeeded" } });
-    });
+    } finally {
+      unsubscribe();
+    }
     expect(await readNote("background")).toMatchObject({ kind: "background" });
 
     const status = await approvedRpc({

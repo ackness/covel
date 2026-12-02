@@ -11,11 +11,13 @@
 import {
   createTraceRecorder,
   createTurnEmitter,
+  pendingInteractionAnswerIds,
   type HookScope,
   type TraceRecorder,
   type TurnEmitter,
 } from "@covel/runtime";
 import { concealedRuntimeIds, type TurnInput } from "@covel/shared";
+import { PENDING_INTERACTION_ANSWERS_KEY } from "@covel/store/session";
 import type {
   InteractionRecordRow,
   MessageRecord,
@@ -182,6 +184,9 @@ export async function startPreparedTurn(
     runtimeCount: activeRuntimes.length,
     requestId,
     origin: turnOrigin,
+    // The branch this turn belongs to: a status read on another branch's
+    // epoch must not surface its failure or interruption as recoverable.
+    branchEpoch: effectiveSession.branchEpoch ?? 0,
     // A failed turn is retried with the same resolved actions. One
     // that answered an interaction is retried as `retry_turn`, from
     // the actions recorded here: the answer is already stored and
@@ -199,6 +204,7 @@ export async function startPreparedTurn(
           playerInput: {
             actions: playerInput.actions,
             messageId: playerInput.messageId,
+            ...(playerInput.answerIds ? { answerIds: playerInput.answerIds } : {}),
           },
         }
       : {}),
@@ -208,15 +214,34 @@ export async function startPreparedTurn(
     root.reserve();
   }
   ledger.enterTurn(turnArgs.turnId);
-  if (submission) {
-    const stored = submission;
+  // A plain submission that reaches `turn.started` abandons whatever a
+  // failed turn left unsettled — the rows are deleted here, with the start,
+  // so an input refused before this point keeps the failure retryable. A
+  // retry never abandons: it reuses the rows.
+  const abandoned =
+    type === "submit_actions"
+      ? pendingInteractionAnswerIds(effectiveSession)
+      : [];
+  if (submission || abandoned.length) {
     await store.withTransaction(async (tx) => {
-      await stored.persist(tx);
+      if (abandoned.length) await tx.deletePlayerInputs(sessionId, abandoned);
+      // The answers are stored with `turn.started` so a retry can reuse
+      // them, and registered as unsettled in the session metadata: until
+      // this turn's commit settles them they belong to no branch history —
+      // capture excludes them, a tail sweep never keeps them, and a plain
+      // submission that abandons the failed turn deletes them.
+      if (submission) await submission.persist(tx);
+      await tx.updateSession(sessionId, {
+        metadata: {
+          [PENDING_INTERACTION_ANSWERS_KEY]: playerInput?.answerIds,
+        },
+      });
       await createTraceRecorder(
         tx,
         sessionId,
         turnArgs.turnId,
         traceId,
+        stream.retryScope,
       ).turnStarted(turnStarted);
     });
   } else {

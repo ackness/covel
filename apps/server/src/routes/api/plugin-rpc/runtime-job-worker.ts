@@ -40,10 +40,18 @@ const MAINTENANCE_INTERVAL_MS = 30_000;
 /** Clock-skew margin when revisiting jobs finished since the last full pass. */
 const RECONCILE_OVERLAP_MS = 5_000;
 
+export const RUNTIME_JOB_PAYLOAD_VERSION = 2;
+
 export interface StagedRuntimeJobPayload {
-  readonly schemaVersion: 1;
+  readonly schemaVersion: typeof RUNTIME_JOB_PAYLOAD_VERSION;
   readonly descriptor: DeferredRuntimeJob;
   readonly expectedSessionIncarnation: string;
+  /**
+   * Required for every durable runtime job: the branch epoch it was admitted
+   * under. A staged payload frozen without one cannot be retried or committed
+   * onto a checked-out branch, and must not be admitted.
+   */
+  readonly expectedBranchEpoch: number;
   readonly expectedApprovalScope: string;
   readonly locale: string;
   readonly modelOverride?: string;
@@ -51,6 +59,12 @@ export interface StagedRuntimeJobPayload {
   readonly userSettings?: Readonly<
     Record<string, Readonly<Record<string, unknown>>>
   >;
+}
+
+function validBranchEpoch(value: unknown): boolean {
+  return (
+    typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+  );
 }
 
 export function parseStagedRuntimeJobPayload(
@@ -61,8 +75,9 @@ export function parseStagedRuntimeJobPayload(
   const descriptor = payload.descriptor as
     Partial<DeferredRuntimeJob> | undefined;
   if (
-    payload.schemaVersion !== 1 ||
+    payload.schemaVersion !== RUNTIME_JOB_PAYLOAD_VERSION ||
     typeof payload.expectedSessionIncarnation !== "string" ||
+    !validBranchEpoch(payload.expectedBranchEpoch) ||
     typeof payload.expectedApprovalScope !== "string" ||
     typeof payload.locale !== "string" ||
     !descriptor ||
@@ -153,10 +168,16 @@ export interface RuntimeJobTriggerEvent {
  * correlate the execution before it runs.
  */
 export interface ActivatedRuntimeJobPayload {
-  readonly schemaVersion: 1;
+  readonly schemaVersion: typeof RUNTIME_JOB_PAYLOAD_VERSION;
   readonly activation: "manual" | "event";
   readonly turnId: string;
   readonly expectedSessionIncarnation: string;
+  /**
+   * Required for every durable runtime job: the branch epoch it was admitted
+   * under. An activation frozen without one cannot be retried or committed
+   * onto a checked-out branch, and must not be admitted.
+   */
+  readonly expectedBranchEpoch: number;
   readonly expectedApprovalScope: string;
   readonly locale: string;
   readonly runtimeModelOverrides?: Readonly<Record<string, string>>;
@@ -179,10 +200,11 @@ export function parseActivatedRuntimeJobPayload(
   if (!value || typeof value !== "object") return undefined;
   const payload = value as Partial<ActivatedRuntimeJobPayload>;
   if (
-    payload.schemaVersion !== 1 ||
+    payload.schemaVersion !== RUNTIME_JOB_PAYLOAD_VERSION ||
     (payload.activation !== "manual" && payload.activation !== "event") ||
     typeof payload.turnId !== "string" ||
     typeof payload.expectedSessionIncarnation !== "string" ||
+    !validBranchEpoch(payload.expectedBranchEpoch) ||
     typeof payload.expectedApprovalScope !== "string" ||
     typeof payload.locale !== "string"
   ) {

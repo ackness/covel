@@ -148,14 +148,18 @@ export async function withSettledExecutionLock<T>(
   fn: () => Promise<T>,
   waitBudget?: SettleWaitBudget,
   stopSignal?: AbortSignal,
+  aroundSnapshot?: (enterSnapshot: () => Promise<T>) => Promise<T>,
 ): Promise<T> {
   return withSettledSessionLock(
     c,
     sessionId,
     async () => {
-      await syncLockedSessionRuntimes(c, sessionId);
-      const snapshot = c.get("withPluginSnapshot");
-      return snapshot ? snapshot(sessionId, fn) : fn();
+      const enterSnapshot = async () => {
+        await syncLockedSessionRuntimes(c, sessionId);
+        const snapshot = c.get("withPluginSnapshot");
+        return snapshot ? snapshot(sessionId, fn) : fn();
+      };
+      return aroundSnapshot ? aroundSnapshot(enterSnapshot) : enterSnapshot();
     },
     waitBudget,
     stopSignal,

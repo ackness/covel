@@ -8,7 +8,7 @@ import { submittedStory } from "../../helpers/output-submission.js";
  */
 
 import type { LLMAdapter, LLMResponse } from "@covel/runtime";
-import type { LoadedRuntime } from "@covel/plugin-loader";
+import type { LoadedRuntime, PluginRegistryEntry } from "@covel/plugin-loader";
 import type { RuntimeManifest } from "@covel/shared";
 
 export interface FakeLlmCall {
@@ -72,5 +72,31 @@ export function makeFakeLoadedRuntime(args: {
     promptTemplate:
       args.promptTemplate ??
       "You are a test narrator. Submit a single narrative line.",
+  };
+}
+
+export function narratorEntry(
+  loaded: LoadedRuntime,
+  source: "builtin" | "community" = "builtin",
+): PluginRegistryEntry {
+  return {
+    id: loaded.manifest.pluginId,
+    source,
+    summary: {
+      id: loaded.manifest.pluginId,
+      name: loaded.manifest.pluginId,
+      description: "",
+      kind: "plugin",
+      runtimeCount: 1,
+    },
+    manifests: [
+      {
+        runtime: {},
+        manifest: loaded.manifest,
+        promptTemplate: loaded.promptTemplate,
+        rawFrontmatter: {},
+      },
+    ],
+    status: "registered",
   };
 }

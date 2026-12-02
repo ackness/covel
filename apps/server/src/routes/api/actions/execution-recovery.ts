@@ -99,6 +99,15 @@ async function readExecutionStatus(
   if (!started) return { state: "idle" };
 
   const payload = (started.payload ?? {}) as Record<string, unknown>;
+  // A turn started on another branch is not this branch's pending work:
+  // after a checkout its failure or interruption must not surface as a
+  // recoverable banner, and assertRecoverableTurn refuses its retry.
+  if (typeof payload.branchEpoch === "number") {
+    const session = await store.getSession(sessionId);
+    if (payload.branchEpoch !== (session?.branchEpoch ?? 0)) {
+      return { state: "idle" };
+    }
+  }
   const identity: {
     turnId: string;
     startedAt: string;

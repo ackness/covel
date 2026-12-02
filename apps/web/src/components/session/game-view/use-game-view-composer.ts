@@ -154,6 +154,7 @@ export function useGameViewComposer({
   // While a turn is executing the composer stays usable — submitting
   // steers the in-flight turn instead of starting a new one.
   const composerDisabled =
+    sessionState.branchSwitching ||
     composerBlocked ||
     awaitingBegin ||
     session.status === "ended" ||

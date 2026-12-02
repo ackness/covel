@@ -40,6 +40,7 @@ export interface PlayerInputRow {
   formId: string;
   values: unknown;
   createdAt: string;
+  writeSeq: number | string;
 }
 
 export interface WorldDataLedgerRow {

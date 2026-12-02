@@ -61,6 +61,7 @@ import type {
   SessionDispatch,
   SessionState,
 } from "./types.js";
+import { projectedActionEpoch, useBranchActions } from "./branch-actions.js";
 
 interface UseSessionActionsOptions {
   state: SessionState;
@@ -85,6 +86,7 @@ export function useBuildSessionActions({
   handleSseEvent,
 }: UseSessionActionsOptions): SessionActions {
   const { sessionIdRef, sessionGenerationRef, stateRef } = refs;
+  const branchOperation = useRef<number | null>(null);
   const activeActionRef = useRef<symbol | null>(null);
   const admittedInput = useRef<{
     sessionId: string;
@@ -283,6 +285,7 @@ export function useBuildSessionActions({
       opts: {
         echoUserMessage: boolean;
         owner: SessionActionOwner;
+        expectedBranchEpoch: number | undefined;
         /** Seats a character switch just returned, ahead of the state. */
         seats?: readonly Seat[];
         canDispatch?: () => boolean;
@@ -313,12 +316,14 @@ export function useBuildSessionActions({
   const startActions = useCallback(
     (
       actions: readonly TurnActionRequest[],
+      expectedBranchEpoch: number | undefined,
       seats?: readonly Seat[],
       afterAdvance = false,
       isCurrent?: () => boolean,
     ) => {
       const state = stateRef.current;
       if (
+        branchOperation.current === sessionGenerationRef.current ||
         (isCurrent && !isCurrent()) ||
         !state.session ||
         state.session.status !== "active" ||
@@ -347,6 +352,7 @@ export function useBuildSessionActions({
       runSingleAction(actions, {
         echoUserMessage: true,
         owner,
+        expectedBranchEpoch,
         canDispatch: isCurrent,
         ...(seats ? { seats } : {}),
       }).finally(() => {
@@ -397,8 +403,14 @@ export function useBuildSessionActions({
   // old one while the bubble named the new one (or the reverse).
   const sendActions = useCallback(
     (actions: readonly TurnActionRequest[], currentOwner?: () => boolean) => {
-      if (currentOwner && !currentOwner()) return false;
+      if (
+        branchOperation.current === sessionGenerationRef.current ||
+        (currentOwner && !currentOwner())
+      )
+        return false;
       const state = stateRef.current;
+      // A deferred send still belongs to the history visible at the click.
+      const expectedBranchEpoch = projectedActionEpoch(state);
       // The old stream can finish before its checkpoint does. Keep admission
       // closed until the entire interrupt-and-submit operation has settled.
       if (
@@ -431,7 +443,13 @@ export function useBuildSessionActions({
             if (
               isCurrent() &&
               (currentOwner?.() ?? true) &&
-              !startActions(actions, seats, true, currentOwner)
+              !startActions(
+                actions,
+                expectedBranchEpoch,
+                seats,
+                true,
+                currentOwner,
+              )
             )
               restoreDraft(actions);
           } catch (error) {
@@ -467,7 +485,13 @@ export function useBuildSessionActions({
             if (
               isCurrent() &&
               (currentOwner?.() ?? true) &&
-              !startActions(actions, seats, false, currentOwner)
+              !startActions(
+                actions,
+                expectedBranchEpoch,
+                seats,
+                false,
+                currentOwner,
+              )
             )
               restoreDraft(actions);
           })
@@ -481,7 +505,13 @@ export function useBuildSessionActions({
         return true;
       }
       if (!hasPendingSeatSwitch(sid))
-        return startActions(actions, undefined, false, currentOwner);
+        return startActions(
+          actions,
+          expectedBranchEpoch,
+          undefined,
+          false,
+          currentOwner,
+        );
       const token = Symbol("seat-input");
       pendingAdvanceInput.current = { sessionId: sid, generation, token };
       const isCurrent = () =>
@@ -492,7 +522,13 @@ export function useBuildSessionActions({
           if (
             isCurrent() &&
             (currentOwner?.() ?? true) &&
-            !startActions(actions, seats, false, currentOwner)
+            !startActions(
+              actions,
+              expectedBranchEpoch,
+              seats,
+              false,
+              currentOwner,
+            )
           )
             restoreDraft(actions);
         })
@@ -579,7 +615,8 @@ export function useBuildSessionActions({
   const loadOlderMessages = useCallback(async () => {
     const sid = sessionIdRef.current;
     const generation = sessionGenerationRef.current;
-    const cursor = stateRef.current.olderMessagesCursor;
+    const { olderMessagesCursor: cursor, projectedBranchEpoch } =
+      stateRef.current;
     if (!sid || !cursor) return;
     // A failure propagates so the message list can show it with a retry.
     const page = await ds.listMessagesPage(sid, {
@@ -590,7 +627,8 @@ export function useBuildSessionActions({
     if (
       sessionIdRef.current !== sid ||
       sessionGenerationRef.current !== generation ||
-      stateRef.current.olderMessagesCursor !== cursor
+      stateRef.current.olderMessagesCursor !== cursor ||
+      stateRef.current.projectedBranchEpoch !== projectedBranchEpoch
     )
       return;
     dispatch({
@@ -618,8 +656,10 @@ export function useBuildSessionActions({
 
   const submittingInteractions = useRef(new Set<string>());
   const submitInteraction = useCallback<SessionActions["submitInteraction"]>(
-    (...submission) =>
-      submitInteractionBlock(
+    (...submission) => {
+      if (branchOperation.current === sessionGenerationRef.current)
+        return Promise.resolve();
+      return submitInteractionBlock(
         {
           dispatch,
           workspace,
@@ -631,7 +671,8 @@ export function useBuildSessionActions({
           stateRef,
         },
         submission,
-      ),
+      );
+    },
     [
       dispatch,
       workspace,
@@ -640,13 +681,22 @@ export function useBuildSessionActions({
       resyncSession,
       claimAction,
       stateRef,
+      sessionGenerationRef,
     ],
   );
 
   const runKernelAction = useCallback(
     (request: api.ActionRequest): void => {
-      if (sessionIdRef.current !== request.sessionId) return;
-      const owner = claimAction(request.sessionId, request.requestId);
+      if (
+        sessionIdRef.current !== request.sessionId ||
+        branchOperation.current === sessionGenerationRef.current
+      )
+        return;
+      const action = {
+        ...request,
+        expectedBranchEpoch: projectedActionEpoch(stateRef.current),
+      };
+      const owner = claimAction(action.sessionId, action.requestId);
       dispatch({ type: "SET_EXECUTION_RECOVERY", recovery: null });
       dispatch({ type: "SET_EXECUTING", value: true });
       dispatch({ type: "SET_EXECUTION_ERROR", error: null });
@@ -658,7 +708,7 @@ export function useBuildSessionActions({
               new Error("Session changed before action start"),
             );
           }
-          return runActionStream(request, handleSseEvent, dispatch, {
+          return runActionStream(action, handleSseEvent, dispatch, {
             sessionIdRef,
             isCurrentAction: owner.isCurrent,
           });
@@ -682,7 +732,9 @@ export function useBuildSessionActions({
       handleSseEvent,
       resyncSession,
       sessionIdRef,
+      sessionGenerationRef,
       claimAction,
+      stateRef,
     ],
   );
 
@@ -702,7 +754,11 @@ export function useBuildSessionActions({
   const executeCommand = useCallback(
     (command: string) => {
       const state = stateRef.current;
-      if (!canRunSessionAction(state)) return;
+      if (
+        branchOperation.current === sessionGenerationRef.current ||
+        !canRunSessionAction(state)
+      )
+        return;
       const sessionId = state.session?.id;
       if (!sessionId) return;
 
@@ -727,7 +783,11 @@ export function useBuildSessionActions({
   const retryRuntime = useCallback(
     (runtimeId?: string | readonly string[], sourceTurnId?: string) => {
       const state = stateRef.current;
-      if (!canRunSessionAction(state)) return;
+      if (
+        branchOperation.current === sessionGenerationRef.current ||
+        !canRunSessionAction(state)
+      )
+        return;
       const sessionId = state.session?.id;
       if (!sessionId) return;
       const recovery = state.executionRecovery?.status;
@@ -964,6 +1024,28 @@ export function useBuildSessionActions({
     }
   }, [dispatch, sessionIdRef]);
 
+  const hasPendingInput = useCallback(
+    (generation: number) =>
+      admittedInput.current?.generation === generation ||
+      pendingAdvanceInput.current?.generation === generation,
+    [],
+  );
+  const {
+    refreshBranches,
+    switchBranch,
+    renameBranchNode,
+    deleteBranchNode,
+    branchFromNodeWithActions,
+  } = useBranchActions({
+    dispatch,
+    refs,
+    branchOperation,
+    hasPendingInput,
+    claimAction,
+    handleSseEvent,
+    resyncSession,
+  });
+
   return useMemo(
     () => ({
       boot,
@@ -1004,6 +1086,11 @@ export function useBuildSessionActions({
       resumeSuspension,
       cancelSuspension,
       refreshSuspensions,
+      refreshBranches,
+      switchBranch,
+      renameBranchNode,
+      deleteBranchNode,
+      branchFromNodeWithActions,
     }),
     [
       boot,
@@ -1044,6 +1131,11 @@ export function useBuildSessionActions({
       resumeSuspension,
       cancelSuspension,
       refreshSuspensions,
+      refreshBranches,
+      switchBranch,
+      renameBranchNode,
+      deleteBranchNode,
+      branchFromNodeWithActions,
     ],
   );
 }

@@ -92,10 +92,11 @@ function job(
       sourceExecutionId: "source-execution",
     },
     payload: {
-      schemaVersion: 1,
+      schemaVersion: 2,
       activation: "manual",
       turnId: "background-turn",
       expectedSessionIncarnation: `incarnation:test-${sessionId}`,
+      expectedBranchEpoch: 0,
       expectedApprovalScope: "test-scope",
       locale: "en-US",
       inputs: [{ id: "narrative", value: "hello" }],

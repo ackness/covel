@@ -8,7 +8,7 @@
  *   logged: the stream still ends with the completion frame and the opening
  *   still runs.
  * - A resent input whose turn is saved is refused before any model call.
- * - A stale retry is refused with a code and its message in production.
+ * - A missing retry source is refused with a code and its message in production.
  */
 
 import { AsyncResource } from "node:async_hooks";
@@ -306,7 +306,7 @@ describe("POST /api/actions — how an action ends", () => {
     expect(await store.listTurnResults(SESSION_ID)).toHaveLength(1);
   });
 
-  it("refuses a stale retry with its code and message in production", async () => {
+  it("refuses a missing retry source with its code and message in production", async () => {
     vi.stubEnv("NODE_ENV", "production");
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -318,7 +318,7 @@ describe("POST /api/actions — how an action ends", () => {
 
       expect(events.map((event) => event.type)).toEqual(["error.occurred"]);
       expect(last(events)?.payload).toEqual({
-        message: "The retry source turn was not found in this session.",
+        message: "The retry source turn was not found on the active branch.",
         code: "retry_source_not_found",
       });
       // An expected refusal is not logged as a failed turn.

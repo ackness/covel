@@ -10,6 +10,7 @@ export class ActionRejectedError extends Error {
   constructor(
     message: string,
     readonly code: string | undefined,
+    readonly details?: unknown,
   ) {
     super(message);
     this.name = "ActionRejectedError";
@@ -22,7 +23,7 @@ export async function entryRejection(
 ): Promise<ActionRejectedError> {
   const body = (await response.json()) as Partial<ApiErrorResponse>;
   return typeof body.error === "string"
-    ? new ActionRejectedError(body.error, body.code)
+    ? new ActionRejectedError(body.error, body.code, body.details)
     : new ActionRejectedError(
         "Plugin approval is required",
         "approval_required",

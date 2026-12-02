@@ -1,4 +1,4 @@
-import { asc, eq } from "drizzle-orm";
+import { asc, eq, sql } from "drizzle-orm";
 import type { Column, Table } from "drizzle-orm";
 import type { InsertValueBuilders } from "./insert-values.js";
 import type { JsonReader } from "./mappers.js";
@@ -13,6 +13,10 @@ import { SessionRecordScopeConflictError } from "../errors.js";
 type TurnNodesTable = Table & {
   id: Column;
   sessionId: Column;
+  parentNodeId: Column;
+  turnId: Column;
+  turnIds: Column;
+  turnMessagesAdded: Column;
   createdAt: Column;
 };
 
@@ -101,7 +105,11 @@ function toRecord(row: TurnNodeRow, json: JsonReader): TurnNodeRecord {
 
 export type SqlTurnNodeRecords = Pick<
   DataStore,
-  "saveTurnNode" | "getTurnNode" | "listTurnNodes" | "deleteTurnNode"
+  | "saveTurnNode"
+  | "getTurnNode"
+  | "listTurnNodes"
+  | "listTurnNodeLineage"
+  | "deleteTurnNode"
 >;
 
 export function createSqlTurnNodeRecords(
@@ -134,6 +142,31 @@ export function createSqlTurnNodeRecords(
         orderBy: [asc(table.createdAt), asc(byteOrder(table.id))],
       });
       return rows.map((row) => toRecord(row, json));
+    },
+    async listTurnNodeLineage(sessionId) {
+      const rows = await runner.select<Pick<TurnNodeRow,
+        "id" | "parentNodeId" | "turnId" | "turnIds" | "turnMessagesAdded"
+      >>(table, {
+        columns: {
+          id: table.id,
+          parentNodeId: table.parentNodeId,
+          turnId: table.turnId,
+          turnIds: table.turnIds,
+          turnMessagesAdded: sql`case when ${table.parentNodeId} is null then ${table.turnMessagesAdded} end`,
+        },
+        where: eq(table.sessionId, sessionId),
+        orderBy: [asc(table.createdAt), asc(byteOrder(table.id))],
+      });
+      return rows.map((row) => {
+        const messages = json.read(row.turnMessagesAdded) as TurnNodeRecord["turnMessagesAdded"] | undefined;
+        return {
+          id: row.id,
+          parentNodeId: row.parentNodeId,
+          turnId: row.turnId,
+          turnIds: json.readRequired(row.turnIds) as readonly string[],
+          ...(messages && { rootTurnMessageTurnIds: messages.map((message) => message.turnId) }),
+        };
+      });
     },
     async deleteTurnNode(id) {
       await runner.delete(table, eq(table.id, id));

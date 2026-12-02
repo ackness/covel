@@ -27,6 +27,24 @@ type ChangeIdentity =
       readonly key: string;
     };
 
+export function listAfterWriteSeq<
+  T extends { readonly sessionId: string; readonly writeSeq: number },
+>(
+  rows: readonly T[],
+  sessionId: string,
+  after: number | null,
+  limit: number,
+): T[] {
+  if (limit <= 0) return [];
+  return rows
+    .filter(
+      (row) =>
+        row.sessionId === sessionId && (after === null || row.writeSeq > after),
+    )
+    .sort((a, b) => a.writeSeq - b.writeSeq)
+    .slice(0, limit);
+}
+
 /** The next write number of a session. */
 export function nextSessionWrite(
   state: MemoryState,
@@ -41,9 +59,9 @@ function changeKey(sessionId: string, change: ChangeIdentity): string {
   const parts =
     change.kind === "lorebook"
       ? [lorebookOwnerKey(change.owner), change.id]
-      : change.kind === "character"
-        ? [change.id]
-        : [change.pluginId, change.namespace, change.key];
+      : change.kind === "plugin_data"
+        ? [change.pluginId, change.namespace, change.key]
+        : [change.id];
   return JSON.stringify([sessionId, change.kind, ...parts]);
 }
 

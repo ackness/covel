@@ -24,7 +24,7 @@ function exportKey(r: RuntimeExportRecord): string {
   ]);
 }
 
-export function createExportMethods(state: MemoryState): MemoryStoreMethods {
+export function createExportMethods(state: MemoryState) {
   return {
     async appendRuntimeExport(record: RuntimeExportRecord) {
       const key = exportKey(record);
@@ -87,5 +87,5 @@ export function createExportMethods(state: MemoryState): MemoryStoreMethods {
           a.revision - b.revision,
       );
     },
-  };
+  } satisfies MemoryStoreMethods;
 }

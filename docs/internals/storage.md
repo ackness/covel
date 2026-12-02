@@ -482,6 +482,7 @@ Dexie BrowserVault 的 schema 归 `apps/web` 所有，不作为服务端 `DataSt
 - SQLite 在它串行化的写入边界内分配。
 - 回滚后序号有空洞是正常的。按顺序导入时，按导入列表的顺序分配新的位置。游标分页和完整列表用相同的位置。
 - 两个 SQL 后端的数据 schema 版本都是 9。启动时会检查它，见[启动时检查数据 schema 版本](#capabilities-and-migrations)。版本 9 新增了 `turn_nodes` 表、会话的分支字段、快照的 `branch_node_id` 列以及追加表的 `write_seq` 列，浏览器检查点信封也升级到了版本 3；更早版本的 SQLite / PostgreSQL 开发数据库和浏览器检查点必须重建。
+- **回合分支物化与原子切出。** `turn_nodes` 在根节点以及每间隔 10 个玩家回合保存完整基线（`checkpointKind: "base"`），中间节点保存相对父节点的增量（`checkpointKind: "delta"`）；开场、手动 RPC 和后台提交等回合外写入按 `branchWriteWatermark` 合并进当前节点的 `tailDelta`。每个子节点（包括完整基线）都保存回合开始时的 `parentTailDelta`。改写回合时使用这个起点，不覆盖父节点后来保存的修改。失败回合的表单答案保留供重试，不进入父节点；只有带着该答案提交成功的回合才将它纳入路线。切换分支或删除活跃子树时，三个后端（内存、SQLite、PostgreSQL）均通过 `replaceSessionBranchState` 在单事务内整体替换会话的实时投影并递增 `branchEpoch`。
 
 **向量检索。** 先按会话、插件、命名空间过滤，再精确选出 top-K。内存、SQLite 和 PostgreSQL 都返回欧氏 L2 距离。PostgreSQL 会把过滤后的候选物化，而不是用全局的近似索引，因为后者在过滤之后可能漏掉命中。
 

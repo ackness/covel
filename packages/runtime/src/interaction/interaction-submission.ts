@@ -4,7 +4,10 @@
  * The submitter validates the answer against the committed interaction and
  * fills its narrative template. It writes nothing: the caller stores the
  * answer with `persist` in the transaction that starts the follow-up turn, so
- * an interaction is answered once and its turn runs once.
+ * an interaction is answered once and its turn runs once. The stored rows are
+ * unsettled until that turn's commit consumes them (see
+ * `pendingInteractionAnswerIds`): a failed turn's rows stay out of every
+ * branch checkpoint, and abandoning the turn deletes them.
  */
 
 import { compareText } from "@covel/shared";

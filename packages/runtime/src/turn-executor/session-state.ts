@@ -16,7 +16,16 @@ import {
   stageMessageOrder,
   turnDigestSchema,
 } from "@covel/shared";
-import type { SessionRecord, TurnMessageRecord } from "@covel/store";
+import type {
+  DataStore,
+  SessionRecord,
+  TurnMessageRecord,
+  TurnResultRecord,
+} from "@covel/store";
+import {
+  findLatestCommittedBranchTurn,
+  resolveActiveBranchTurnIds,
+} from "../branch/materialize.js";
 import { journalOf } from "../execution-journal.js";
 import type { TurnExecutorDeps } from "./turn-executor-types.js";
 import {
@@ -131,6 +140,10 @@ export async function loadTurnSessionState(args: {
   if (deps.store) {
     // No read here needs the result of another, so the turn waits for the
     // slowest of them, not for their sum.
+    const sessionPromise =
+      deps.delegation?.sessionAtAdmission !== undefined
+        ? Promise.resolve(deps.delegation.sessionAtAdmission)
+        : deps.store.getSession(input.sessionId);
     const [
       uncompacted,
       stats,
@@ -139,14 +152,12 @@ export async function loadTurnSessionState(args: {
       charRecords,
       newest,
       recent,
-      previousTurns,
+      previousTurn,
     ] = await Promise.all([
       deps.store.listUncompactedTurnMessages(input.sessionId),
       deps.store.getTurnMessageStats(input.sessionId),
       readRuntimeTriggerLedger(deps.store, input.sessionId),
-      deps.delegation?.sessionAtAdmission !== undefined
-        ? deps.delegation.sessionAtAdmission
-        : deps.store.getSession(input.sessionId),
+      sessionPromise,
       deps.store.listCharacters(input.sessionId),
       input.detachedStage
         ? lastPlayerInput
@@ -154,16 +165,13 @@ export async function loadTurnSessionState(args: {
       deps.store.listRecentTurnMessages(input.sessionId, 20),
       (input.origin === "player" || input.origin === "continuation") &&
       !isScopedRuntimeRecovery(input)
-        ? deps.store.queryTurnResults(input.sessionId, {
-            origins: ["player", "continuation"],
-            commitStatus: "committed",
-            newestFirst: true,
-            limit: 1,
-          })
-        : [],
+        ? sessionPromise.then((resolved) =>
+            loadPreviousCommittedTurn(deps.store!, input.sessionId, resolved),
+          )
+        : null,
     ]);
     const previous = previousOperationsSchema.safeParse(
-      previousTurns[0]?.runtimeResults,
+      previousTurn?.runtimeResults,
     );
     if (previous.success)
       for (const result of previous.data)
@@ -325,4 +333,17 @@ export async function loadLastPlayerInput(
   return snapshotPlayerInput(
     (await store?.getLatestPlayerInput(sessionId)) ?? null,
   );
+}
+
+/**
+ * Resolve the latest committed player/continuation turn on the active branch.
+ * Unbranched sessions fall back to the session-wide query.
+ */
+async function loadPreviousCommittedTurn(
+  store: DataStore,
+  sessionId: string,
+  existingSession: SessionRecord | null,
+): Promise<TurnResultRecord | null> {
+  const lineage = await resolveActiveBranchTurnIds(store, sessionId, existingSession);
+  return findLatestCommittedBranchTurn(store, sessionId, lineage, ["player", "continuation"]);
 }

@@ -70,6 +70,14 @@ const actionBase = {
   requestId: requiredActionString("requestId", 128, ACTION_ID_PATTERN),
   sessionId: requiredActionString("sessionId", 256, ACTION_ID_PATTERN),
   model: actionModelSchema.optional(),
+  expectedBranchEpoch: z
+    .number()
+    .int()
+    .min(0)
+    .refine(Number.isSafeInteger, {
+      message: "expectedBranchEpoch must be a non-negative integer",
+    })
+    .optional(),
 };
 
 const actionRecoveryPayload = {
@@ -100,9 +108,21 @@ export const actionRequestSchema = z.discriminatedUnion("type", [
             128,
             ACTION_ID_PATTERN,
           ).optional(),
+          beforeNodeId: requiredActionString(
+            "beforeNodeId",
+            128,
+            ACTION_ID_PATTERN,
+          ).optional(),
+          discardUnsettled: z.boolean().optional(),
           ...actionRecoveryPayload,
         })
-        .strict(),
+        .strict()
+        .refine(
+          (payload) =>
+            payload.beforeNodeId === undefined ||
+            payload.branchFromNodeId !== undefined,
+          { message: "beforeNodeId requires branchFromNodeId" },
+        ),
     })
     .strict(),
   z

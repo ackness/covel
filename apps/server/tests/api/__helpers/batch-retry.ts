@@ -113,6 +113,16 @@ export async function batchRetryFixture() {
     createdAt: "2026-01-01T00:00:00Z",
     updatedAt: "2026-01-01T00:00:00Z",
   });
+  await store.appendTurnMessage({
+    id: "source-message",
+    sessionId,
+    turnId: "source",
+    sourceType: "player",
+    role: "user",
+    content: "Continue the story",
+    order: 0,
+    createdAt: "2026-01-01T00:00:00Z",
+  });
   await store.saveTurnResult({
     id: "source",
     sessionId,

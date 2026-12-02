@@ -200,6 +200,16 @@ describe("prose-loss credit in a batch recovery", () => {
       );
     for (const [index, runtimeId] of costs.entries())
       await setData("cost-probe", "plan", runtimeId, plan[index]);
+    await store.appendTurnMessage({
+      id: `${sourceTurnId}-message`,
+      sessionId,
+      turnId: sourceTurnId,
+      sourceType: "player",
+      role: "user",
+      content: "Use the supplies",
+      order: 0,
+      createdAt: "2026-11-17T00:00:00.000Z",
+    });
     await store.saveTurnResult({
       id: sourceTurnId,
       sessionId,

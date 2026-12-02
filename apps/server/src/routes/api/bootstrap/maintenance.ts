@@ -5,14 +5,60 @@
 
 import type { EventBus } from "@covel/events";
 import type { PluginRegistry } from "@covel/plugin-loader";
-import { maybeSweepOldTraces } from "@covel/runtime";
+import {
+  hasPendingBranchRewrite,
+  maybeSweepOldTraces,
+  recoverPendingBranchRewrite,
+} from "@covel/runtime";
 import type { DataStore, StoreBackend } from "@covel/store";
 import type { SessionLock } from "../../../lib/session-lock.js";
 import type { RuntimeJobWorker } from "../plugin-rpc/runtime-job-worker.js";
 import {
+  emitBranchSwitchedEvent,
+  isActiveBranchRewrite,
+} from "../session/session-guard.js";
+import {
   maybeSweepExpiredSuspensions,
   suspensionExpirer,
 } from "../suspension-sweep.js";
+
+async function recoverInterruptedBranchRewrites(args: {
+  readonly store: DataStore;
+  readonly sessionLock: SessionLock;
+  readonly eventBus: EventBus;
+}): Promise<void> {
+  const { store, sessionLock, eventBus } = args;
+  const sessions = await store.listSessions();
+  for (const session of sessions) {
+    if (!hasPendingBranchRewrite(session) || isActiveBranchRewrite(session.id))
+      continue;
+    const previousActiveNodeId = session.activeNodeId ?? null;
+    const recover = async () => {
+      if (isActiveBranchRewrite(session.id)) return;
+      const recovered = await recoverPendingBranchRewrite(store, session.id);
+      if (!recovered) return;
+      const latest = await store.getSession(session.id);
+      if (!latest) return;
+      emitBranchSwitchedEvent(
+        eventBus,
+        latest,
+        previousActiveNodeId,
+        "rewrite-rollback",
+      );
+    };
+    try {
+      if (sessionLock.tryWithLock) {
+        await sessionLock.tryWithLock(session.id, recover);
+      } else {
+        await sessionLock.withLock(session.id, recover);
+      }
+    } catch {
+      console.warn(
+        `[branch-rewrite-recovery] startup recovery failed for ${session.id}`,
+      );
+    }
+  }
+}
 
 /**
  * Returns the startup scans. They remain non-blocking for readiness, but
@@ -37,11 +83,21 @@ export function startBootstrapMaintenance(args: {
       worker: runtimeJobWorker,
     }),
   };
-  const startupMaintenance = maybeSweepExpiredSuspensions(suspensionSweep, {
-    force: true,
-    // Only PostgreSQL can have another server process with a live claim.
-    ...(args.storeBackend === "pg" ? {} : { claimMaxAgeMs: 0 }),
+  const startupMaintenance = recoverInterruptedBranchRewrites({
+    store,
+    sessionLock: args.sessionLock,
+    eventBus: args.eventBus,
   })
+    .catch(() => {
+      console.warn("[branch-rewrite-recovery] startup sweep failed");
+    })
+    .then(() =>
+      maybeSweepExpiredSuspensions(suspensionSweep, {
+        force: true,
+        // Only PostgreSQL can have another server process with a live claim.
+        ...(args.storeBackend === "pg" ? {} : { claimMaxAgeMs: 0 }),
+      }),
+    )
     .catch(() => {
       console.warn("[suspension-sweep] startup sweep failed");
     })

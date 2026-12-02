@@ -77,11 +77,13 @@ export function createRuntimeJobExecutor(deps: {
     job: RuntimeJobRecord,
     expected: {
       readonly expectedSessionIncarnation: string;
+      readonly expectedBranchEpoch: number;
       readonly expectedApprovalScope: string;
     },
   ): Promise<readonly RuntimeManifest[]> => {
     const live = await requireActiveSession(store, job.sessionId);
     if (
+      (live.branchEpoch ?? 0) !== expected.expectedBranchEpoch ||
       sessionIncarnationIdentity(live) !==
         expected.expectedSessionIncarnation ||
       sessionApprovalScope(live, job.pluginId) !==
@@ -168,6 +170,7 @@ export function createRuntimeJobExecutor(deps: {
     const queuedRun = {
       executionSignal: control.signal,
       expectedSessionIncarnation: payload.expectedSessionIncarnation,
+      expectedBranchEpoch: payload.expectedBranchEpoch,
       // The job commits only under the plugin version it started with.
       ...(target.version !== undefined
         ? { expectedPluginVersion: target.version }
@@ -286,6 +289,7 @@ export function createRuntimeJobExecutor(deps: {
         descriptor: payload.descriptor,
         backgroundTurnId,
         expectedSessionIncarnation: payload.expectedSessionIncarnation,
+      expectedBranchEpoch: payload.expectedBranchEpoch,
         ...(payload.userSettings ? { userSettings: payload.userSettings } : {}),
         ...(payload.modelOverride
           ? { modelOverride: payload.modelOverride }

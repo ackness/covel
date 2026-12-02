@@ -172,6 +172,23 @@ describe("turn branch helpers", () => {
       createdAt: "1",
       updatedAt: "2",
     };
+    const parentTailDelta: TurnStateDelta = {
+      pluginData: {
+        upserts: [
+          {
+            id: "pd-1",
+            sessionId: "s",
+            pluginId: "mod",
+            namespace: "stats",
+            key: "hp",
+            value: 12,
+            createdAt: "1",
+            updatedAt: "1.5",
+          },
+        ],
+        deletes: [branchPluginDataKey("mod", "stats", "mp")],
+      },
+    };
     const nodes = [
       node(
         "root",
@@ -223,30 +240,13 @@ describe("turn branch helpers", () => {
           lorebookEntries: [worldEntry, pluginEntry],
         },
         "next",
-        {
-          tailDelta: {
-            pluginData: {
-              upserts: [
-                {
-                  id: "pd-1",
-                  sessionId: "s",
-                  pluginId: "mod",
-                  namespace: "stats",
-                  key: "hp",
-                  value: 12,
-                  createdAt: "1",
-                  updatedAt: "1.5",
-                },
-              ],
-              deletes: [branchPluginDataKey("mod", "stats", "mp")],
-            },
-          },
-        },
+        { tailDelta: parentTailDelta },
       ),
       node(
         "next",
         "root",
         {
+          parentTailDelta,
           session: { ...base.session, completedPlayerTurns: 1 },
           characters: {
             upserts: [updatedHero],

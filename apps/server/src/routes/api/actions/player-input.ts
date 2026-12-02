@@ -30,7 +30,7 @@ import {
 
 /** What the session needs to check and render a player's actions. */
 export async function actionContext(
-  store: DataStore,
+  store: Pick<DataStore, "listCharacters">,
   registry: PluginRegistry,
   session: SessionRecord,
 ) {
@@ -48,7 +48,7 @@ export type ActionContext = Awaited<ReturnType<typeof actionContext>>;
  * from their committed messages, by `interactionKey`.
  */
 async function declaredInteractionKinds(
-  store: DataStore,
+  store: Pick<DataStore, "listTurnMessages">,
   sessionId: string,
   requests: readonly TurnActionRequest[],
 ): Promise<Map<string, string>> {
@@ -79,7 +79,7 @@ async function declaredInteractionKinds(
 
 /** The submitted actions checked against the session; throws `ActionValidationError`. */
 export async function resolveActionsFor(
-  store: DataStore,
+  store: Pick<DataStore, "listTurnMessages">,
   context: ActionContext,
   session: Pick<SessionRecord, "id">,
   requests: readonly TurnActionRequest[],
@@ -106,10 +106,15 @@ export interface PlayerTurnInput {
    */
   readonly content: string;
   readonly messageId: string;
+  /**
+   * Stable ids of the interaction answer rows this turn consumes: a fresh
+   * submission's ids, or the ones a retry carries over from the recorded turn.
+   */
+  readonly answerIds?: readonly string[];
 }
 
 export async function assertInputUncommitted(
-  store: DataStore,
+  store: Pick<DataStore, "getMessage">,
   sessionId: string,
   inputMessageId?: string,
 ): Promise<void> {
@@ -132,6 +137,7 @@ export async function playerTurnInput(
   actions: readonly TurnAction[],
   messageId: string,
   submission?: PreparedInteractionSubmission,
+  retryAnswerIds?: readonly string[],
 ): Promise<PlayerTurnInput> {
   // Validate the values the answer stores, including defaults and coercion,
   // and count its filled narrative together with the other submitted text.
@@ -164,11 +170,13 @@ export async function playerTurnInput(
     locale: session.locale,
     kindLabels: pluginKindLabels(kinds),
   });
+  const answerIds = submission?.results.map(({ submissionId }) => submissionId) ?? retryAnswerIds;
   return {
     actions,
     message,
     content: actionsContent(actions) || message,
     messageId,
+    ...(answerIds?.length ? { answerIds } : {}),
   };
 }
 
@@ -176,6 +184,8 @@ export async function playerTurnInput(
 const recordedPlayerInputSchema = z.object({
   actions: z.array(turnActionSchema).min(1),
   messageId: z.string().min(1),
+  /** Stable ids of the answer rows the recorded turn stored, reused by retries. */
+  answerIds: z.array(z.string().min(1)).optional(),
 });
 
 export async function recordedPlayerInput(

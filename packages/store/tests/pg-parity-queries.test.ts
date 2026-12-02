@@ -28,6 +28,7 @@ describe("PostgreSQL query parity checks (offline SQL verification)", () => {
         worldDataImportLedger: pgSchema.worldDataImportLedger,
         lorebookEntries: pgSchema.lorebookEntries,
         recordChanges: pgSchema.recordChanges,
+        sessionWriteCounters: pgSchema.sessionWriteCounters,
       },
       json: pgJsonReader,
       values: makeInsertValues(pgJsonWriter),

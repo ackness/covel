@@ -53,7 +53,12 @@ import type {
   SnapshotPayload,
   TurnMessageRecord,
 } from "@covel/store";
-import { buildSnapshotPayload } from "@covel/runtime";
+import {
+  buildSnapshotPayload,
+  flushActiveNodeTailDelta,
+  materializeBranchState,
+  type MaterializedBranchState,
+} from "@covel/runtime";
 import { registeredConcealedRuntimeIds } from "./concealed-runtimes.js";
 import { suspensionSummary } from "./resume.js";
 import {
@@ -123,14 +128,23 @@ snapshotRoutes.post("/:id/snapshots", async (c) => {
     expectedSession: resolved.session,
     allowedStatuses: "any",
     mutate: async (session) => {
-      // Derive a turnId for the snapshot from the latest execution artifact,
-      // or the authoritative completed-player-turn count for a fresh session.
-      const [latest] = await store.queryTurnResults(sessionId, {
-        newestFirst: true,
-        limit: 1,
-      });
+      const { activeNode } = await store.withTransaction((tx) =>
+        flushActiveNodeTailDelta(tx, sessionId),
+      );
+      // Turn results span all branches, so only use them for unbranched sessions.
+      const [latest] = activeNode
+        ? []
+        : await store.queryTurnResults(sessionId, {
+            newestFirst: true,
+            limit: 1,
+          });
       const latestTurnId =
-        latest?.turnId ?? `turn-${session.completedPlayerTurns}`;
+        activeNode?.turnIds.at(-1) ??
+        (activeNode && activeNode.turnId !== "root"
+          ? activeNode.turnId
+          : undefined) ??
+        latest?.turnId ??
+        `turn-${session.completedPlayerTurns}`;
 
       const payload = await buildSnapshotPayload(
         store,
@@ -139,11 +153,13 @@ snapshotRoutes.post("/:id/snapshots", async (c) => {
       );
 
       const now = new Date().toISOString();
+      const branchNodeId = activeNode?.id ?? session.activeNodeId ?? undefined;
       const snapshot: SnapshotRecord = {
         id: randomUUID(),
         sessionId,
         turnId: latestTurnId,
         kind: "manual",
+        ...(branchNodeId ? { branchNodeId } : {}),
         payload,
         createdAt: now,
       };
@@ -233,7 +249,10 @@ snapshotRoutes.get("/:id/snapshots", async (c) => {
 // ── GET /api/sessions/:id/snapshots/:snapshotId — full payload ────
 
 type PlayerSnapshot = Omit<SnapshotRecord, "payload"> & {
-  readonly payload: Omit<SnapshotPayload, "suspensions"> & {
+  readonly payload: Omit<
+    SnapshotPayload,
+    "suspensions" | "messages" | "turnMessages"
+  > & {
     readonly suspensions: readonly SuspensionSummary[];
   };
 };
@@ -242,7 +261,11 @@ function playerSnapshot(
   snapshot: SnapshotRecord,
   concealed: ReadonlySet<string>,
 ): PlayerSnapshot {
-  const { payload } = snapshot;
+  const {
+    messages: _archivedMessages,
+    turnMessages: _archivedTurnMessages,
+    ...payload
+  } = snapshot.payload;
   return {
     ...snapshot,
     payload: {
@@ -490,6 +513,18 @@ snapshotRoutes.post("/:id/fork", rateLimiter({ max: 10 }), async (c) => {
               await tx.setPluginDataBatch(pluginDataBatch);
             }
 
+            // Rebind once for both the copied suspension records and the child's
+            // fork snapshot, dropping any parent deleted-branch message archive.
+            const {
+              messages: _archivedMessages,
+              turnMessages: _archivedTurnMessages,
+              ...forkPayload
+            } = snapshot.payload;
+            const reboundPayload = rebindSnapshotPayloadSession(
+              { ...forkPayload, pluginData: gamePluginData },
+              childSessionId,
+            );
+
             // Copy unresolved suspensions (audit 2026-04-20 finding 7.3). Each
             // record is rebound to the child session with a fresh id so the parent
             // copy remains untouched. Delegation keeps its consumed allowance
@@ -497,10 +532,7 @@ snapshotRoutes.post("/:id/fork", rateLimiter({ max: 10 }), async (c) => {
             // POST /suspensions/:suspensionId/resume on the child uses the new id
             // to re-enter the tool loop.
             const childSuspensions: SuspensionRecord[] = [];
-            for (const susp of rebindSnapshotPayloadSession(
-              snapshot.payload,
-              childSessionId,
-            ).suspensions) {
+            for (const susp of reboundPayload.suspensions) {
               const record: SuspensionRecord = {
                 ...susp,
                 id: randomUUID(),
@@ -536,6 +568,26 @@ snapshotRoutes.post("/:id/fork", rateLimiter({ max: 10 }), async (c) => {
               childSessionId,
             );
 
+            // Deleted source nodes archive their captured message prefixes. An
+            // inactive node without either archive must still exist: never
+            // substitute another branch's live projection when it is missing.
+            let snapshotBranch: MaterializedBranchState | undefined;
+            if (
+              snapshot.branchNodeId &&
+              snapshot.branchNodeId !== parentSession.activeNodeId &&
+              (snapshot.payload.messages === undefined ||
+                snapshot.payload.turnMessages === undefined)
+            ) {
+              const nodes = await tx.listTurnNodes(parentSessionId);
+              if (!nodes.some((node) => node.id === snapshot.branchNodeId)) {
+                throw new ForkCursorMissingError();
+              }
+              snapshotBranch = materializeBranchState(
+                nodes,
+                snapshot.branchNodeId,
+              );
+            }
+
             const {
               messages: displayMessages,
               boundary: childDisplayMessagesBoundary,
@@ -544,6 +596,7 @@ snapshotRoutes.post("/:id/fork", rateLimiter({ max: 10 }), async (c) => {
               parentSessionId,
               childSessionId,
               snapshot,
+              snapshot.payload.messages ?? snapshotBranch?.messages,
             );
 
             // Fork media gate: recursively scan the snapshot's
@@ -614,7 +667,10 @@ snapshotRoutes.post("/:id/fork", rateLimiter({ max: 10 }), async (c) => {
             const childCompactedMessageSummaryIds: Record<string, string> = {};
             let childMessagesCursor = "";
             if (snapshot.payload.messagesCursor !== "") {
-              const parentMessages = await tx.listTurnMessages(parentSessionId);
+              const parentMessages =
+                snapshot.payload.turnMessages ??
+                snapshotBranch?.turnMessages ??
+                (await tx.listTurnMessages(parentSessionId));
               const cursorIdx = parentMessages.findIndex(
                 (m) => m.id === snapshot.payload.messagesCursor,
               );
@@ -661,7 +717,8 @@ snapshotRoutes.post("/:id/fork", rateLimiter({ max: 10 }), async (c) => {
             }
 
             // Record a 'fork' snapshot on the child so the provenance graph is
-            // traversable from either direction.
+            // traversable from either direction. Its cursors name fresh child
+            // rows, never the parent's deleted-branch message archive.
             const built: SnapshotRecord = {
               id: randomUUID(),
               sessionId: childSessionId,
@@ -669,10 +726,7 @@ snapshotRoutes.post("/:id/fork", rateLimiter({ max: 10 }), async (c) => {
               kind: "fork",
               parentId: snapshot.id,
               payload: {
-                ...rebindSnapshotPayloadSession(
-                  { ...snapshot.payload, pluginData: gamePluginData },
-                  childSessionId,
-                ),
+                ...reboundPayload,
                 suspensions: childSuspensions,
                 runtimeExports: childRuntimeExports,
                 sessionSummaries: childSessionSummaries,

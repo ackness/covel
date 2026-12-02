@@ -7,7 +7,7 @@ import { requireSnapshotPayload } from "../common/mappers/snapshot-mappers.js";
 
 export function createSuspensionMethods(
   state: MemoryState,
-): MemoryStoreMethods {
+) {
   return {
     async saveSuspension(record) {
       assertSessionRecordScope(
@@ -115,7 +115,7 @@ export function createSuspensionMethods(
       }
       return released;
     },
-  };
+  } satisfies MemoryStoreMethods;
 }
 
 export function createSnapshotMethods(state: MemoryState): MemoryStoreMethods {
@@ -142,9 +142,19 @@ export function createSnapshotMethods(state: MemoryState): MemoryStoreMethods {
       return rec ? structuredClone(rec) : null;
     },
 
-    async listSnapshots(sessionId) {
+    async listSnapshots(sessionId, opts) {
+      const branchIds =
+        opts?.branchNodeIds !== undefined
+          ? new Set(opts.branchNodeIds)
+          : undefined;
+      if (branchIds?.size === 0) return [];
       return sortByCursorAsc(
-        [...state.snapshots.values()].filter((r) => r.sessionId === sessionId),
+        [...state.snapshots.values()].filter(
+          (r) =>
+            r.sessionId === sessionId &&
+            (!branchIds ||
+              (r.branchNodeId !== undefined && branchIds.has(r.branchNodeId))),
+        ),
       ).map((r) => structuredClone(r));
     },
 

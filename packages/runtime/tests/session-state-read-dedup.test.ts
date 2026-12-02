@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { createMemoryStore } from "@covel/store/memory";
 import type { DataStore } from "@covel/store";
+import type { RuntimeResult } from "@covel/shared";
+import { makeTurnNode, makeTurnResult } from "@covel/store/testing";
 import { loadTurnSessionState } from "../src/turn-executor/session-state.js";
 import { recordRuntimeTriggersTx } from "../src/trigger/trigger-ledger.js";
 import type { TurnExecutorDeps } from "../src/turn-executor/turn-executor-types.js";
@@ -172,4 +174,100 @@ describe("loadTurnSessionState read dedup (audit R-13)", () => {
     expect(state.runtimeTriggerCounts.get("demo/narrator")).toBe(1);
     expect(state.runtimeTurnsSinceLastTrigger.get("demo/narrator")).toBe(1);
   });
+});
+
+describe("loadTurnSessionState failed operation summaries", () => {
+  it.each(["player", "continuation"] as const)(
+    "loads only the latest committed %s summaries on the active branch",
+    async (origin) => {
+      const store = await makeStore();
+      const sessionId = "sess-dedup";
+      await store.saveTurnNode(
+        makeTurnNode({
+          id: "root",
+          sessionId,
+          turnIds: ["turn-0"],
+          activeChildId: "active",
+          baseNodeId: "root",
+        }),
+      );
+      for (const [seq, id, turnIds] of [
+        [0, "active", ["active-turn", "active-manual"]],
+        [1, "sibling", ["sibling-turn"]],
+      ] as const) {
+        await store.saveTurnNode(
+          makeTurnNode({
+            id,
+            sessionId,
+            turnId: turnIds[0],
+            turnIds,
+            parentNodeId: "root",
+            checkpointKind: "delta",
+            baseNodeId: "root",
+            depthFromBase: 1,
+            seq,
+          }),
+        );
+      }
+      await store.updateSession(sessionId, { activeNodeId: "active" });
+      const turns = [
+        ["turn-0", "player"],
+        ["active-turn", origin],
+        ["active-manual", "manual"],
+        ["sibling-turn", "player"],
+      ] as const;
+      for (const [seq, [turnId, resultOrigin]] of turns.entries()) {
+        const runtimeId = "demo/narrator";
+        const createdAt = `2026-02-01T00:00:0${seq}.000Z`;
+        const result: RuntimeResult = {
+          pluginId: "demo",
+          runtimeId,
+          runId: `run-${turnId}`,
+          turnId,
+          status: "success",
+          output: null,
+          toolCalls: [],
+          durationMs: 1,
+          timestamp: createdAt,
+          operations: [
+            {
+              id: `operation-${turnId}`,
+              contract: "change@1",
+              providerPluginId: "provider",
+              service: "change",
+              invokedBy: { pluginId: "demo", runtimeId },
+              seq: 1,
+              status: "failed",
+              summary: `failure on ${turnId}`,
+            },
+          ],
+        };
+        await store.saveTurnResult(
+          makeTurnResult({
+            sessionId,
+            turnId,
+            origin: resultOrigin,
+            commitStatus: "committed",
+            runtimeResults: [result],
+            createdAt,
+          }),
+        );
+      }
+
+      const state = await loadTurnSessionState({
+        input: {
+          origin: "player",
+          sessionId,
+          turnId: "next-turn",
+          playerMessage: "hello",
+        },
+        deps: { store } as unknown as TurnExecutorDeps,
+        shouldAppendPlayerMessage: true,
+      });
+
+      expect(state.sessionMeta.failedOperationSummaries).toEqual({
+        "demo/narrator": ["failure on active-turn"],
+      });
+    },
+  );
 });

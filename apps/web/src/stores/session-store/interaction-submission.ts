@@ -20,6 +20,7 @@ import type {
   SessionState,
   StreamMessage,
 } from "./types.js";
+import { projectedActionEpoch } from "./branch-actions.js";
 import { canRunSessionAction } from "./selectors.js";
 import {
   finalizeActionExecution,
@@ -88,12 +89,10 @@ export async function submitInteractionBlock(
   const [blockId, turnId, interactionId, type, values, options] = submission;
   const { dispatch, sessionIdRef, inFlight } = deps;
   const sid = sessionIdRef.current;
-  if (
-    !sid ||
-    !(options?.isCurrent?.() ?? true) ||
-    !canRunSessionAction(deps.stateRef.current)
-  )
+  const state = deps.stateRef.current;
+  if (!sid || !(options?.isCurrent?.() ?? true) || !canRunSessionAction(state))
     return;
+  const expectedBranchEpoch = projectedActionEpoch(state);
   const key = `${sid}:${blockId}`;
   if (inFlight.has(key)) return;
   inFlight.add(key);
@@ -104,14 +103,14 @@ export async function submitInteractionBlock(
   const request = {
     kind: interactionActionKind(
       type,
-      declaredActionKind(deps.stateRef.current.messages, blockId),
+      declaredActionKind(state.messages, blockId),
     ),
     interaction: { turnId, interactionId, type },
     fields: values as Record<string, JsonValue>,
   };
   // The answer is an action of the acting character like any other, so its
   // bubble names whoever the server will record it for.
-  const { session, gameState, sessionActionKinds } = deps.stateRef.current;
+  const { session, gameState, sessionActionKinds } = state;
   const actions = session
     ? echoedActions([request], {
         seats: session.seats ?? [],
@@ -183,6 +182,7 @@ export async function submitInteractionBlock(
             requestId: owner.requestId,
             sessionId: sid,
             type: "submit_actions",
+            expectedBranchEpoch,
             payload: {
               actions: [request],
             },

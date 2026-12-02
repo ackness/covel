@@ -7,7 +7,12 @@ import {
   sortByWriteOrder,
 } from "../common/pagination.js";
 import { characterKey } from "../common/keys.js";
-import type { TurnMessageRecord } from "../types.js";
+import type {
+  MessageRecord,
+  TurnMessageRecord,
+  WriteOrderedPlayerInput,
+  WriteOrderedTurnMessage,
+} from "../types.js";
 import { computeTurnMessageStats } from "../common/turn-message-stats.js";
 import {
   adoptPlayerInputMessage,
@@ -24,16 +29,16 @@ import {
   removeRowAt,
   replaceArrayContents,
 } from "./collection-helpers.js";
-import type {
-  MemoryState,
-  MemoryStoreMethods,
-  MemoryTurnMessage,
-} from "./memory-types.js";
-import { nextSessionWrite, recordChange } from "./write-order.js";
+import type { MemoryState, MemoryStoreMethods } from "./memory-types.js";
+import {
+  listAfterWriteSeq,
+  nextSessionWrite,
+  recordChange,
+} from "./write-order.js";
 
 /** The JS mirror of `turnMessageOrder` in `common/sql-session-journal-records.ts`. */
 function sortTurnMessages(
-  rows: readonly MemoryTurnMessage[],
+  rows: readonly WriteOrderedTurnMessage[],
 ): TurnMessageRecord[] {
   return [...rows]
     .sort((a, b) => {
@@ -45,14 +50,39 @@ function sortTurnMessages(
     .map(withoutWriteSeq);
 }
 
-/** A stored message as the SQL backends return it: `writeSeq` is not part of a record. */
-function withoutWriteSeq(row: MemoryTurnMessage): TurnMessageRecord {
+/** Strip internal save-order numbering from a stored row before returning it. */
+function withoutWriteSeq<T extends { readonly writeSeq: number }>(
+  row: T,
+): Omit<T, "writeSeq"> {
   const { writeSeq, ...record } = row;
   void writeSeq;
   return record;
 }
 
-export function createRuntimeMethods(state: MemoryState): MemoryStoreMethods {
+export function createRuntimeMethods(state: MemoryState) {
+  function insertMessage(record: MessageRecord): void {
+    state.messagePositions.set(record.id, state.messages.length);
+    state.messages.push({
+      ...record,
+      writeSeq: nextSessionWrite(state, record.sessionId),
+    });
+  }
+
+  function appendWithWriteSeq<
+    T extends { readonly id: string; readonly sessionId: string },
+  >(
+    rows: (T & { readonly writeSeq: number })[],
+    record: T,
+    label: string,
+  ): void {
+    const ids = assertNewRowId(rows, record.id, label);
+    rows.push({
+      ...record,
+      writeSeq: nextSessionWrite(state, record.sessionId),
+    });
+    ids.add(record.id);
+  }
+
   return {
     async saveTurnResult(record) {
       appendUniqueRow(state.turnResults, record, "Turn result");
@@ -164,8 +194,11 @@ export function createRuntimeMethods(state: MemoryState): MemoryStoreMethods {
     },
 
     async saveInteractionRecord(record) {
-      appendUniqueRow(state.interactionRecords, record, "Interaction record");
-      nextSessionWrite(state, record.sessionId);
+      appendWithWriteSeq(
+        state.interactionRecords,
+        record,
+        "Interaction record",
+      );
     },
 
     async listInteractionRecords(sessionId, filters) {
@@ -188,7 +221,16 @@ export function createRuntimeMethods(state: MemoryState): MemoryStoreMethods {
       if (filters?.limit !== undefined) {
         rows = rows.slice(0, filters.limit);
       }
-      return rows;
+      return rows.map(withoutWriteSeq);
+    },
+
+    async listInteractionRecordsAfter(sessionId, after, limit) {
+      return listAfterWriteSeq(
+        state.interactionRecords,
+        sessionId,
+        after,
+        limit,
+      );
     },
 
     async saveEvent(record) {
@@ -228,24 +270,21 @@ export function createRuntimeMethods(state: MemoryState): MemoryStoreMethods {
       if (state.messagePositions.has(record.id)) {
         throw new Error(`Message already exists: ${record.id}`);
       }
-      state.messagePositions.set(record.id, state.messages.length);
-      state.messages.push(record);
-      nextSessionWrite(state, record.sessionId);
+      insertMessage(record);
     },
 
     async commitPlayerInputMessage(record) {
       assertCommittedPlayerInput(record);
       const index = state.messagePositions.get(record.id);
       if (index === undefined) {
-        state.messagePositions.set(record.id, state.messages.length);
-        state.messages.push(record);
-        nextSessionWrite(state, record.sessionId);
+        insertMessage(record);
       } else {
-        // Replace instead of mutating: transaction snapshots share row objects.
-        state.messages[index] = adoptPlayerInputMessage(
-          state.messages[index]!,
-          record,
-        );
+        // Adoption keeps the stored writeSeq and replaces the row object.
+        const existing = state.messages[index]!;
+        const adopted = adoptPlayerInputMessage(existing, record);
+        if (adopted !== existing) {
+          state.messages[index] = { ...adopted, writeSeq: existing.writeSeq };
+        }
       }
     },
 
@@ -253,20 +292,20 @@ export function createRuntimeMethods(state: MemoryState): MemoryStoreMethods {
       const sorted = sortByWriteOrder(
         state.messages.filter((r) => r.sessionId === sessionId),
       );
-      return applyPagination(sorted, pagination);
+      return applyPagination(sorted, pagination).map(withoutWriteSeq);
     },
 
     async listMessagesPage(sessionId, opts) {
       const sorted = sortByWriteOrder(
         state.messages.filter((r) => r.sessionId === sessionId),
       );
-      return applyWriteOrderPage(sorted, opts);
+      return applyWriteOrderPage(sorted, opts).map(withoutWriteSeq);
     },
 
     async getMessage(sessionId, id) {
       const index = state.messagePositions.get(id);
       const record = index === undefined ? undefined : state.messages[index];
-      return record?.sessionId === sessionId ? record : null;
+      return record?.sessionId === sessionId ? withoutWriteSeq(record) : null;
     },
 
     async listExistingMessageIds(sessionId, ids) {
@@ -276,6 +315,10 @@ export function createRuntimeMethods(state: MemoryState): MemoryStoreMethods {
           index !== undefined && state.messages[index]?.sessionId === sessionId
         );
       });
+    },
+
+    async listMessagesAfter(sessionId, after, limit) {
+      return listAfterWriteSeq(state.messages, sessionId, after, limit);
     },
 
     async getCharacterSchema(sessionId) {
@@ -371,14 +414,7 @@ export function createRuntimeMethods(state: MemoryState): MemoryStoreMethods {
     },
 
     async appendTurnMessage(record) {
-      // Match the SQL turn_messages primary key: a duplicate id is an error,
-      // checked before the session's write number is taken.
-      assertNewRowId(state.turnMessages, record.id, "Turn message");
-      appendUniqueRow(
-        state.turnMessages,
-        { ...record, writeSeq: nextSessionWrite(state, record.sessionId) },
-        "Turn message",
-      );
+      appendWithWriteSeq(state.turnMessages, record, "Turn message");
     },
 
     async listTurnMessages(sessionId, options?) {
@@ -407,14 +443,7 @@ export function createRuntimeMethods(state: MemoryState): MemoryStoreMethods {
     },
 
     async listTurnMessagesAfter(sessionId, after, limit) {
-      if (limit <= 0) return [];
-      return state.turnMessages
-        .filter(
-          (r) =>
-            r.sessionId === sessionId && (after === null || r.writeSeq > after),
-        )
-        .sort((a, b) => a.writeSeq - b.writeSeq)
-        .slice(0, limit);
+      return listAfterWriteSeq(state.turnMessages, sessionId, after, limit);
     },
 
     async listRecentTurnMessages(sessionId, limit) {
@@ -436,12 +465,22 @@ export function createRuntimeMethods(state: MemoryState): MemoryStoreMethods {
     },
 
     async savePlayerInput(record) {
-      appendUniqueRow(state.playerInputs, record, "Player input");
-      nextSessionWrite(state, record.sessionId);
+      appendWithWriteSeq(state.playerInputs, record, "Player input");
+    },
+
+    async deletePlayerInputs(sessionId, ids) {
+      if (!ids.length) return;
+      const removed = new Set(ids);
+      for (let index = state.playerInputs.length - 1; index >= 0; index -= 1) {
+        const row = state.playerInputs[index]!;
+        if (row.sessionId === sessionId && removed.has(row.id)) {
+          removeRowAt(state.playerInputs, index);
+        }
+      }
     },
 
     async getLatestPlayerInput(sessionId) {
-      let newest: import("../types.js").PlayerInputRecord | null = null;
+      let newest: WriteOrderedPlayerInput | undefined;
       for (const row of state.playerInputs) {
         if (row.sessionId !== sessionId) continue;
         if (
@@ -452,13 +491,17 @@ export function createRuntimeMethods(state: MemoryState): MemoryStoreMethods {
         )
           newest = row;
       }
-      return newest;
+      return newest ? withoutWriteSeq(newest) : null;
     },
 
     async listPlayerInputs(sessionId) {
       return sortByCursorAsc(
         state.playerInputs.filter((r) => r.sessionId === sessionId),
-      );
+      ).map(withoutWriteSeq);
+    },
+
+    async listPlayerInputsAfter(sessionId, after, limit) {
+      return listAfterWriteSeq(state.playerInputs, sessionId, after, limit);
     },
 
     async saveSessionSummary(record: SessionSummaryRecord): Promise<void> {
@@ -520,5 +563,5 @@ export function createRuntimeMethods(state: MemoryState): MemoryStoreMethods {
         }
       }
     },
-  };
+  } satisfies MemoryStoreMethods;
 }

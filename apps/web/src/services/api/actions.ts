@@ -52,6 +52,12 @@ export function sendAction(
           sessionId: req.sessionId,
           operatorAuth: true,
           canDispatch,
+          silentCodes: [
+            "branch_changed",
+            "branch_unsettled_work",
+            "branch_node_not_found",
+            "session_not_active",
+          ],
         });
       };
       let res = await send();

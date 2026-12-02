@@ -93,6 +93,7 @@ export const WRITE_METHOD_TOUCHES: Readonly<Record<string, Touched>> = {
   tagTurnMessagesCompacted: ["turnMessages"],
   retagCompactedTurnMessages: ["turnMessages"],
   savePlayerInput: ["playerInputs", "sessionWriteCounters"],
+  deletePlayerInputs: ["playerInputs"],
   saveSessionSummary: ["sessionSummaries"],
   deleteSessionSummaries: ["sessionSummaries"],
   // plugin data
@@ -133,6 +134,23 @@ export const WRITE_METHOD_TOUCHES: Readonly<Record<string, Touched>> = {
   saveSnapshot: ["snapshots"],
   saveTurnNode: ["turnNodes"],
   deleteTurnNode: ["turnNodes"],
+  replaceSessionBranchState: [
+    "sessions",
+    "characterSchemas",
+    "characters",
+    "pluginData",
+    "lorebookEntries",
+    "runtimeExports",
+    "suspensions",
+    "sessionSummaries",
+    "messages",
+    "messagePositions",
+    "turnMessages",
+    "playerInputs",
+    "interactionRecords",
+    "recordChanges",
+    "sessionWriteCounters",
+  ],
   pruneAutoSnapshots: ["snapshots"],
   // scheduling-redesign lifecycle records
   insertLogicalTurnCompletion: ["logicalTurnLedger"],
@@ -221,6 +239,22 @@ function captureCollection(
       ? new Map(value as Map<unknown, unknown>)
       : [...(value as readonly unknown[])],
   );
+}
+
+export async function withBranchStateRollback<T>(
+  state: MemoryState,
+  replace: () => Promise<T>,
+): Promise<T> {
+  const snapshot: MemorySnapshot = new Map();
+  for (const key of WRITE_METHOD_TOUCHES.replaceSessionBranchState!) {
+    captureCollection(state, snapshot, key);
+  }
+  try {
+    return await replace();
+  } catch (error) {
+    restoreSnapshot(state, snapshot);
+    throw error;
+  }
 }
 
 function restoreSnapshot(state: MemoryState, snapshot: MemorySnapshot): void {

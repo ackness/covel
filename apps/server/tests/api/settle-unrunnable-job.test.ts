@@ -57,8 +57,9 @@ it("does not hold the next request to the settle wait of a job no model can run"
     maxSettleWaitMs: 30_000,
     origin: { activation: "stage", sourceTurnId: "turn-1" },
     payload: {
-      schemaVersion: 1,
+      schemaVersion: 2,
       expectedSessionIncarnation: sessionIncarnationIdentity(session),
+      expectedBranchEpoch: 0,
       expectedApprovalScope: sessionApprovalScope(session, pluginId),
       locale: "en-US",
       descriptor: {

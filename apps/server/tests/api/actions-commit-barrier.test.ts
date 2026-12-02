@@ -587,9 +587,15 @@ describe("POST /api/actions — turn accounting follows the commit outcome", () 
     // A non-proposal transaction failure has no proposal.failed frame, so the
     // terminal envelope itself must carry the generic finalizer error.
     vetoEnabled = false;
+    const withTransaction = store.withTransaction.bind(store);
+    let prepare = true;
     Object.defineProperty(store, "withTransaction", {
       configurable: true,
-      value: async () => {
+      value: async (run: Parameters<typeof store.withTransaction>[0]) => {
+        if (prepare) {
+          prepare = false;
+          return withTransaction(run);
+        }
         throw new Error("injected transaction failure");
       },
     });

@@ -47,6 +47,9 @@ const SNAPSHOT_TABLES = {
   suspensions: "suspensions",
   messagesCursor: null,
   displayMessagesBoundary: null,
+  // Optional prefix archives populated only when the snapshot's branch node is deleted.
+  messages: null,
+  turnMessages: null,
 } satisfies Record<keyof SnapshotPayload, StoreTableName | null>;
 
 // Both the runtime schemas and the public checkpoint contract must stay mapped.

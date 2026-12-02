@@ -53,7 +53,14 @@ import {
   runActionRequest,
 } from "./actions/run-request.js";
 import { ActionValidationError } from "./actions/submit-actions.js";
-import { assertBranchFromNodeSupported } from "./actions/turn-preparation.js";
+import {
+  assertActionBranchActive,
+  assertNoUnsettledBranchWork,
+  branchChanged,
+  isBranchAction,
+  readActionBranch,
+  type ActionAdmissionReader,
+} from "./actions/branch-admission.js";
 import {
   createTurnHost,
   type ActionTurnRequest,
@@ -116,11 +123,16 @@ actionRoutes.post("/", rateLimiter({ max: 30 }), async (c) => {
   if (!guard.ok) return guard.response;
   const session = guard.session;
 
-  // Fast path: a paused/ended session takes no actions. The authoritative
-  // re-check happens under the session lock, in the turn preparation (this
-  // read is racy), but rejecting here returns a clean 409 before the SSE
-  // stream opens.
-  if (session.status !== "active") {
+  const branchEpoch = session.branchEpoch ?? 0;
+  if (
+    body.expectedBranchEpoch !== undefined &&
+    body.expectedBranchEpoch !== branchEpoch
+  ) {
+    const rejection = branchChanged();
+    return c.json(errorBody(rejection.message, { code: rejection.code }), 409);
+  }
+  // 历史请求按目标视图准入，不因当前路线已暂停或结束而拒绝。
+  if (!isBranchAction(body) && session.status !== "active") {
     return c.json(
       errorBody(
         `session is ${session.status}; it must be active to accept actions`,
@@ -130,18 +142,57 @@ actionRoutes.post("/", rateLimiter({ max: 30 }), async (c) => {
     );
   }
 
+  let admissionRejection: Record<string, unknown> | undefined;
+  let admissionSession = session;
+  let admissionReader: ActionAdmissionReader = store;
+  if (isBranchAction(body)) {
+    try {
+      const target = await readActionBranch(store, session, body.payload);
+      admissionSession = target.session;
+      admissionReader = target.reader;
+      assertActionBranchActive(admissionSession);
+      if (
+        (body.payload.branchFromNodeId !== session.activeNodeId ||
+          body.payload.beforeNodeId !== undefined) &&
+        !body.payload.discardUnsettled
+      ) {
+        // On the current parent the barrier can finish its settling jobs. Other
+        // work would still block checkout: reject it before opening approvals.
+        await assertNoUnsettledBranchWork(
+          c,
+          sessionId,
+          store,
+          body.payload.branchFromNodeId === session.activeNodeId
+            ? session.activePlugins
+            : undefined,
+        );
+      }
+    } catch (error) {
+      if (!(error instanceof ActionRejectedError)) throw error;
+      admissionRejection = {
+        message: error.message,
+        code: error.code,
+        details: error.details,
+      };
+    }
+  }
+
   // The actions are checked here, for a status the client can read, and
   // again under the lock against the live session.
   let interactionPayload: ReturnType<typeof interactionSubmissionPayload>;
   let admissionContext: ActionContext | undefined;
   let admissionActions: readonly TurnAction[] | undefined;
-  if (type === "submit_actions") {
+  if (!admissionRejection && type === "submit_actions") {
     try {
-      admissionContext = await actionContext(store, pluginRegistry, session);
+      admissionContext = await actionContext(
+        admissionReader,
+        pluginRegistry,
+        admissionSession,
+      );
       admissionActions = await resolveActionsFor(
-        store,
+        admissionReader,
         admissionContext,
-        session,
+        admissionSession,
         payload.actions,
       );
       interactionPayload = interactionSubmissionPayload(admissionActions);
@@ -157,43 +208,26 @@ actionRoutes.post("/", rateLimiter({ max: 30 }), async (c) => {
     }
   }
 
-  let admissionRejection: Record<string, unknown> | undefined;
-  // Reject unsupported historical branch execution before approval preflights
-  // so no pending community-plugin or form-validator approvals are created.
-  if (type === "submit_actions" && payload.branchFromNodeId !== undefined) {
-    try {
-      await assertBranchFromNodeSupported(
-        store,
-        sessionId,
-        payload.branchFromNodeId,
-      );
-    } catch (error) {
-      if (error instanceof ActionRejectedError) {
-        admissionRejection = {
-          message: error.message,
-          code: error.code,
-        };
-      } else throw error;
-    }
-  }
-
   const eventBus = sessionEventBus(rootEventBus, session);
   if (!admissionRejection) {
-    const approval = await preflightActionApprovals(c, session, body);
+    const approval = await preflightActionApprovals(c, admissionSession, body);
     if (approval) return approval;
     // A form's validator is its provider's server code: ask for that grant
     // before the stream opens. The lock re-checks it against the live session.
     if (interactionPayload) {
       const formApproval = await preflightFormApprovals(
         c,
-        session,
+        admissionSession,
         interactionPayload,
+        admissionReader,
       );
       if (formApproval) return formApproval;
     }
   }
 
-  const submitInteraction = createInteractionSubmitter(async (request) => {
+  const validateForm: Parameters<typeof createInteractionSubmitter>[0] = async (
+    request,
+  ) => {
     const validator = c
       .get("rpcRegistry")
       .getFormValidator(request.pluginId, request.name);
@@ -202,7 +236,8 @@ actionRoutes.post("/", rateLimiter({ max: 30 }), async (c) => {
         "Form validator is unavailable; activate and approve its plugin first",
       );
     return validator(request);
-  }, store);
+  };
+  const submitInteraction = createInteractionSubmitter(validateForm, store);
 
   // Admission reads must finish before registration can revoke another
   // request's advancement. Revalidate under the lock before any writes.
@@ -217,16 +252,23 @@ actionRoutes.post("/", rateLimiter({ max: 30 }), async (c) => {
         type,
         payload,
       });
-      await assertInputUncommitted(store, sessionId, payload.inputMessageId);
+      await assertInputUncommitted(
+        admissionReader,
+        sessionId,
+        payload.inputMessageId,
+      );
       const submission = interactionPayload
-        ? await submitInteraction(interactionPayload, {
-            sessionId,
-            locale: session.locale,
-          })
+        ? await createInteractionSubmitter(validateForm, admissionReader)(
+            interactionPayload,
+            {
+              sessionId,
+              locale: admissionSession.locale,
+            },
+          )
         : undefined;
       await playerTurnInput(
         admissionContext,
-        session,
+        admissionSession,
         admissionActions,
         payload.inputMessageId ?? crypto.randomUUID(),
         submission,
@@ -341,6 +383,7 @@ actionRoutes.post("/", rateLimiter({ max: 30 }), async (c) => {
       control,
       eventBus,
       request: body,
+      branchEpoch,
     });
     const request: ActionTurnRequest = {
       store,

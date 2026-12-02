@@ -24,6 +24,11 @@ import { useUiSpecHydrationEffect } from "../effects.js";
 import type { SessionAction, SessionState } from "../types.js";
 
 const api = vi.hoisted(() => ({
+  getSessionBranches: vi.fn(async () => ({
+    activeNodeId: null,
+    branchEpoch: 0,
+    nodes: [],
+  })),
   fetchUiSpecs: vi.fn(),
   listPluginData: vi.fn(),
   listSessionPluginData: vi.fn(),

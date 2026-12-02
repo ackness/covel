@@ -74,8 +74,10 @@ export type {
   SuspendedLoopState,
 } from "./records/snapshot-records.js";
 export type {
+  ReplaceSessionBranchStateInput,
   TurnNodeCheckpointKind,
   TurnNodeInputSummary,
+  TurnNodeLineage,
   TurnNodeMetadata,
   TurnNodeRecord,
 } from "./records/branch-records.js";
@@ -138,7 +140,11 @@ import type {
   SnapshotMetadata,
   SuspensionRecord,
 } from "./records/snapshot-records.js";
-import type { TurnNodeRecord } from "./records/branch-records.js";
+import type {
+  ReplaceSessionBranchStateInput,
+  TurnNodeLineage,
+  TurnNodeRecord,
+} from "./records/branch-records.js";
 import type {
   PaginationOpts,
   CursorPageOpts,
@@ -260,6 +266,12 @@ export interface RuntimeRecordStore {
     sessionId: string,
     filters?: InteractionRecordFilters,
   ): Promise<InteractionRecordRow[]>;
+  /** Page forward by write sequence as in {@link TurnMessageStore.listTurnMessagesAfter}. */
+  listInteractionRecordsAfter(
+    sessionId: string,
+    after: number | null,
+    limit: number,
+  ): Promise<WriteOrderedInteractionRecord[]>;
 }
 
 /** Session-scoped event log. Part of `sql-session-content-records`. */
@@ -317,6 +329,12 @@ export interface MessageStore {
     sessionId: string,
     ids: readonly string[],
   ): Promise<string[]>;
+  /** Page forward by write sequence as in {@link TurnMessageStore.listTurnMessagesAfter}. */
+  listMessagesAfter(
+    sessionId: string,
+    after: number | null,
+    limit: number,
+  ): Promise<WriteOrderedMessage[]>;
 }
 
 /** Character records. Part of `sql-session-content-records`. */
@@ -373,6 +391,8 @@ export interface RecordChangeQuery {
  * never visible before one with a lower `seq` of the same session.
  */
 export interface RecordChangeStore {
+  /** Current `session_write_counters.value` for `sessionId` (0 when absent). */
+  getSessionWriteSeq(sessionId: string): Promise<number>;
   /** Changes of a session in ascending `seq` order. `limit <= 0` ⇒ `[]`. */
   listRecordChanges(
     sessionId: string,
@@ -590,6 +610,21 @@ export interface CompactedTurnMessageTag {
   readonly summaryId: string;
 }
 
+/** A message and its save order in the session (see `listMessagesAfter`). */
+export type WriteOrderedMessage = MessageRecord & {
+  readonly writeSeq: number;
+};
+
+/** An interaction record and its save order in the session (see `listInteractionRecordsAfter`). */
+export type WriteOrderedInteractionRecord = InteractionRecordRow & {
+  readonly writeSeq: number;
+};
+
+/** A player input and its save order in the session (see `listPlayerInputsAfter`). */
+export type WriteOrderedPlayerInput = PlayerInputRecord & {
+  readonly writeSeq: number;
+};
+
 /** A turn message and its save order in the session (see `listTurnMessagesAfter`). */
 export type WriteOrderedTurnMessage = TurnMessageRecord & {
   readonly writeSeq: number;
@@ -694,7 +729,20 @@ export interface PlayerInputStore {
   /** Newest form submission ordered by createdAt, then byte-ordered ID. */
   getLatestPlayerInput(sessionId: string): Promise<PlayerInputRecord | null>;
   savePlayerInput(record: PlayerInputRecord): Promise<void>;
+  /**
+   * Delete the rows of `ids` that belong to the session. Only for abandoning
+   * interaction answers whose consuming turn never committed; committed
+   * history is never deleted through this method. A deletion is not a write:
+   * it does not advance the session write counter.
+   */
+  deletePlayerInputs(sessionId: string, ids: readonly string[]): Promise<void>;
   listPlayerInputs(sessionId: string): Promise<PlayerInputRecord[]>;
+  /** Page forward by write sequence as in {@link TurnMessageStore.listTurnMessagesAfter}. */
+  listPlayerInputsAfter(
+    sessionId: string,
+    after: number | null,
+    limit: number,
+  ): Promise<WriteOrderedPlayerInput[]>;
 }
 
 /** World-data import ledger (`common/sql-data-crud.ts`). */
@@ -942,7 +990,10 @@ export interface SnapshotStore {
   saveSnapshot(record: SnapshotRecord): Promise<void>;
   getSnapshot(id: string): Promise<SnapshotRecord | null>;
   /** List snapshots for a session, ordered by `createdAt` asc. */
-  listSnapshots(sessionId: string): Promise<readonly SnapshotRecord[]>;
+  listSnapshots(
+    sessionId: string,
+    opts?: { readonly branchNodeIds?: readonly string[] },
+  ): Promise<readonly SnapshotRecord[]>;
   listSnapshotForks(sessionIds: readonly string[]): Promise<
     readonly {
       sessionId: string;
@@ -978,7 +1029,17 @@ export interface TurnNodeStore {
   saveTurnNode(record: TurnNodeRecord): Promise<void>;
   getTurnNode(id: string): Promise<TurnNodeRecord | null>;
   listTurnNodes(sessionId: string): Promise<readonly TurnNodeRecord[]>;
+  /** Lightweight lineage projection without statePayload/tailDelta deserialization. */
+  listTurnNodeLineage(sessionId: string): Promise<readonly TurnNodeLineage[]>;
   deleteTurnNode(id: string): Promise<void>;
+  /**
+   * Atomically replace a session branch projection and return its write watermark.
+   * The caller selects the node and settles pending work under the session lock.
+   */
+  replaceSessionBranchState(
+    sessionId: string,
+    input: ReplaceSessionBranchStateInput,
+  ): Promise<{ readonly writeSeq: number }>;
 }
 
 /**

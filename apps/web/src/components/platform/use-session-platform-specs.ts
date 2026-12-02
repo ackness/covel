@@ -76,6 +76,7 @@ export function usePlatformUiSpecs(enabled = true) {
 export function useSessionPlatformSpecs(
   sessionId: string | undefined,
   sessionPlugins: readonly SessionPlugin[],
+  branchEpoch?: number | null,
 ) {
   const { i18n } = useTranslation();
   const [specs, setSpecs] = useState(EMPTY_SESSION_MICRO_SPECS);
@@ -111,7 +112,7 @@ export function useSessionPlatformSpecs(
     return () => {
       cancelled = true;
     };
-  }, [sessionId, activePluginKey, i18n.language]);
+  }, [sessionId, activePluginKey, i18n.language, branchEpoch]);
 
   return specs;
 }

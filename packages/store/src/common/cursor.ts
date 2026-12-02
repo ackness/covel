@@ -15,9 +15,11 @@
  * SQLite and MemoryStore do.
  */
 
-import { and, asc, desc, eq, lt, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, lt, or, sql } from "drizzle-orm";
 import type { Column, SQL, Table } from "drizzle-orm";
 
+import type { JsonReader } from "./mappers/json-reader.js";
+import type { SqlRunner } from "./sql-runner.js";
 import type { CursorPageOpts } from "../records/pagination-records.js";
 
 /** A text column compared byte by byte; see `SqlRunner.byteOrder`. */
@@ -138,4 +140,32 @@ export function writeOrderPageWhere(
     ),
   );
   return and(base, older);
+}
+
+/** Read a page of appends in session write-sequence order, not display order. */
+export async function listAfterWriteSeq<
+  Row extends { writeSeq: number | string },
+  Record,
+>(
+  runner: SqlRunner,
+  table: Table & { sessionId: Column; writeSeq: Column },
+  sessionId: string,
+  after: number | null,
+  limit: number,
+  map: (row: Row, json: JsonReader) => Record,
+  json: JsonReader,
+): Promise<(Record & { writeSeq: number })[]> {
+  if (limit <= 0) return [];
+  const rows = await runner.select<Row>(table, {
+    where: and(
+      eq(table.sessionId, sessionId),
+      after === null ? undefined : gt(table.writeSeq, after),
+    ),
+    orderBy: [asc(table.writeSeq)],
+    limit,
+  });
+  return rows.map((row) => ({
+    ...map(row, json),
+    writeSeq: Number(row.writeSeq),
+  }));
 }

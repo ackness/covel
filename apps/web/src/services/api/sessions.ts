@@ -39,6 +39,23 @@ export {
   type SessionForkResult,
   type SessionSnapshotItem,
 } from "./session-snapshots.js";
+export {
+  BRANCH_UNSETTLED_WORK_CODE,
+  deleteSessionBranchNode,
+  getSessionBranches,
+  parseBranchUnsettledError,
+  renameSessionBranchNode,
+  switchSessionBranch,
+} from "./session-branches.js";
+export type {
+  BranchDeleteResponse,
+  BranchSwitchResponse,
+  BranchUnsettledJobSummary,
+  BranchUnsettledWorkDetails,
+  SessionBranchSummary,
+  TurnNodeInputSummary,
+  TurnNodeSummary,
+} from "./session-branches.js";
 import { verifyCreatedSessionCredential } from "./session-credential-cleanup.js";
 import {
   clearSessionToken,

@@ -1,4 +1,4 @@
-import type { Hono } from "hono";
+import type { Context, Hono } from "hono";
 import { buildSessionSnapshot, createWorldModelView } from "@covel/runtime";
 import { pluginRuntimeManifests } from "@covel/plugin-loader";
 import { sessionWorldContextV1 } from "@covel/shared";
@@ -14,42 +14,36 @@ import { getSessionExecutionStatus } from "../actions/execution-recovery.js";
 
 export function registerSessionViewRoute(routes: Hono<SessionRouteEnv>): void {
   routes.get("/:id/view", async (c) => {
-    const store = c.get("store");
-    const pluginRegistry = c.get("pluginRegistry");
-    const id = c.req.param("id");
     const guard = await resolveSessionParam(c);
     if (!guard.ok) return guard.response;
+    const id = guard.session.id;
+    const view = await buildHydratedSessionView(c, id);
+    return view ? c.json(view) : c.json(
+      errorBody(`Session not found: ${id}`, { code: SESSION_NOT_FOUND_CODE }),
+      404,
+    );
+  });
+}
 
+export async function buildHydratedSessionView(c: Context, id: string) {
+  const store = c.get("store");
+  const pluginRegistry = c.get("pluginRegistry");
     // Read before the snapshot: an event published while the snapshot is read
     // is then both in the snapshot and after the cursor, never in neither.
-    const eventCursor = c.get("eventBus").headCursor(id);
+    const eventCursor = c.get("eventBus")?.headCursor(id) ?? null;
     const execution = await getSessionExecutionStatus(
       store,
       id,
       c.get("sessionLock"),
     );
     const snapshot = await buildSessionSnapshot(store, id);
-    if (!snapshot) {
-      return c.json(
-        errorBody(`Session not found: ${id}`, {
-          code: SESSION_NOT_FOUND_CODE,
-        }),
-        404,
-      );
-    }
+    if (!snapshot) return null;
     const currentSession = await store.getSession(id);
-    if (!currentSession) {
-      return c.json(
-        errorBody(`Session not found: ${id}`, {
-          code: SESSION_NOT_FOUND_CODE,
-        }),
-        404,
-      );
-    }
-    const runnable = runnablePluginIds(
+    if (!currentSession) return null;
+    const runnable = pluginRegistry ? runnablePluginIds(
       currentSession.activePlugins,
       pluginRegistry,
-    );
+    ) : [];
 
     const extensionHost = c.get("pluginExtensions");
     // A bound provider that is not running only pauses the dimensions: the
@@ -96,15 +90,11 @@ export function registerSessionViewRoute(routes: Hono<SessionRouteEnv>): void {
         : {}),
       execution,
       eventCursor,
-      plugins: buildSnapshotPluginList(
+      plugins: pluginRegistry ? buildSnapshotPluginList(
         pluginRegistry,
         new Set(runnable),
         c.get("pluginFaults")?.latched(id),
-      ),
+      ) : [],
     };
-    return c.json({
-      ...view,
-      characterSchema: await store.getCharacterSchema(id),
-    });
-  });
+  return { ...view, characterSchema: await store.getCharacterSchema(id) };
 }

@@ -55,6 +55,15 @@ export type FinalizableResult = CommittableRuntimeResult &
   Pick<RuntimeResult, "runId" | "status" | "operations" | "operationWrites">;
 
 export interface FinalizeExecutionArgs {
+  /** Persist the selected branch in the same transaction as the execution. */
+  readonly branchCapture?:
+    | ({ readonly mode: "player_turn" } & Omit<import("../branch/lifecycle.js").AppendPlayerTurnParams, "sessionId">)
+    | {
+        readonly mode: "tail_or_root";
+        readonly turnId: string;
+        readonly adoptedAnswerIds?: readonly string[];
+      };
+
   /** Host-only receipts retained across the immutable commit-plan clone. */
   readonly presentationStates?: ReadonlyMap<string, PresentationState>;
   /** Execution-level veto/cancellation forbids all domain writes and success fan-out. */

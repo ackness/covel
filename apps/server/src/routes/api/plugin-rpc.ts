@@ -59,6 +59,7 @@ import {
 
 import { Hono } from "hono";
 import { COMMUNITY_SERVER_CODE_ACTION } from "@covel/approval";
+import { resolveActiveBranchTurnIds } from "@covel/runtime";
 import {
   type RpcCommandInvocation,
   type RuntimeResult,
@@ -321,10 +322,13 @@ pluginRpcRoutes.post("/:id/plugin-rpc", rateLimiter({ max: 30 }), async (c) => {
     // (narrative etc.) instead of empty manual-trigger context.
     let retrySeedResults: readonly RuntimeResult[] | undefined;
     if (body.retryFromTurnId) {
-      const [row] = await store.queryTurnResults(sessionId, {
-        turnId: body.retryFromTurnId,
-        limit: 1,
-      });
+      const lineage = await resolveActiveBranchTurnIds(store, sessionId);
+      const [row] = lineage && !lineage.has(body.retryFromTurnId)
+        ? []
+        : await store.queryTurnResults(sessionId, {
+            turnId: body.retryFromTurnId,
+            limit: 1,
+          });
       if (!row) {
         return c.json(
           errorBody(

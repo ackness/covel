@@ -18,6 +18,7 @@ export interface TraceRecorder {
     runtimeCount: number;
     requestId?: string;
     origin?: "player" | "continuation";
+    branchEpoch?: number;
     recoveryAction?: SessionExecutionStatus["retry"];
     /**
      * The player's resolved actions and the id their chat row is saved
@@ -27,6 +28,7 @@ export interface TraceRecorder {
     playerInput?: {
       readonly actions: readonly TurnAction[];
       readonly messageId: string;
+      readonly answerIds?: readonly string[];
     };
   }): Promise<void>;
   turnCompleted(

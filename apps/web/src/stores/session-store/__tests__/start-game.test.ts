@@ -21,6 +21,11 @@ import type { SessionAction } from "../types.js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const api = vi.hoisted(() => ({
+  getSessionBranches: vi.fn(async () => ({
+    activeNodeId: null,
+    branchEpoch: 0,
+    nodes: [],
+  })),
   getPrepRuntimeBindings: vi.fn(),
   updateSession: vi.fn(),
   clearPrepRuntimeBindings: vi.fn(),
@@ -193,7 +198,9 @@ describe("startGameSession bootstrap order", () => {
         });
         const id = sessionIdRef.current!;
         expect(server.created.get(id)?.session.seats).toEqual(expectedSeats);
-        expect(api.createSession.mock.calls[0]?.[6]).toMatchObject({ seatRole });
+        expect(api.createSession.mock.calls[0]?.[6]).toMatchObject({
+          seatRole,
+        });
         expect(stateRef.current.session?.phase).toBe("setup");
         expect(stateRef.current.session?.runtimeModelOverrides).toEqual({
           narrator: "fast",
