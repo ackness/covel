@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { PENDING_BRANCH_REWRITE_KEY, type PendingBranchRewrite } from "@covel/store/session";
+import { PENDING_BRANCH_REWRITE_KEY } from "@covel/store/session";
 import type {
   DataStore,
   SessionRecord,
@@ -12,6 +12,7 @@ import {
   captureIncrementalDelta,
 } from "./capture.js";
 import { mergeTurnStateDeltas } from "./delta.js";
+import { parsePendingBranchRewrite } from "./lineage.js";
 import {
   activeLeafFromNode,
   BranchNodeNotFoundError,
@@ -38,24 +39,6 @@ async function getSession(
   if (!session)
     throw new Error(`Session not found while capturing branch: ${sessionId}`);
   return session;
-}
-
-export function parsePendingBranchRewrite(
-  value: unknown,
-): PendingBranchRewrite | undefined {
-  if (
-    value === null ||
-    typeof value !== "object" ||
-    !("activeNodeId" in value) ||
-    typeof value.activeNodeId !== "string" ||
-    value.activeNodeId.length === 0 ||
-    !("branchEpoch" in value) ||
-    typeof value.branchEpoch !== "number" ||
-    !Number.isSafeInteger(value.branchEpoch) ||
-    value.branchEpoch < 0
-  )
-    return undefined;
-  return { activeNodeId: value.activeNodeId, branchEpoch: value.branchEpoch };
 }
 
 export function hasPendingBranchRewrite(session: SessionRecord): boolean {
@@ -148,6 +131,7 @@ export async function ensureSessionRootNode(
     activeChildId: null,
     turnId: "root",
     turnIds: [],
+    parentTurnCount: null,
     logicalTurn: session.completedPlayerTurns,
     seq: 0,
     checkpointKind: "base",
@@ -216,6 +200,7 @@ export async function flushActiveNodeTailDelta(
       : requireDeltaPayload(node.tailDelta, node.id);
   const captured = node.statePayload as BranchBasePayload | TurnStateDelta;
   const appendTurnId = options?.appendTurnId;
+  // 子边以长度保存冻结前缀；这里只能在末尾追加，不得重排。
   const turnIds = appendTurnId
     ? [...new Set([...node.turnIds, appendTurnId])]
     : node.turnIds;
@@ -287,6 +272,19 @@ export async function appendCommittedPlayerTurnNode(
     : null;
   if (!parent || parent.sessionId !== sessionId)
     throw new BranchNodeNotFoundError(session.activeNodeId ?? "root");
+  const rewrite = parsePendingBranchRewrite(
+    session.metadata?.[PENDING_BRANCH_REWRITE_KEY],
+  );
+  if (
+    (params.parentTailDelta !== undefined || hasPendingBranchRewrite(session)) &&
+    (!rewrite ||
+      rewrite.activeNodeId !== parent.id ||
+      rewrite.branchEpoch !== session.branchEpoch ||
+      rewrite.parentTurnCount > parent.turnIds.length ||
+      params.parentTailDelta === undefined)
+  ) {
+    throw new Error("Branch rewrite no longer owns the selected node");
+  }
   const nodes = await tx.listTurnNodes(sessionId);
   const seq = nodes.reduce(
     (next, node) =>
@@ -327,6 +325,7 @@ export async function appendCommittedPlayerTurnNode(
     activeChildId: null,
     turnId,
     turnIds: [turnId],
+    parentTurnCount: rewrite?.parentTurnCount ?? parent.turnIds.length,
     logicalTurn: session.completedPlayerTurns,
     seq,
     inputSummary: params.inputSummary,

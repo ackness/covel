@@ -29,12 +29,14 @@ import {
 } from "@covel/store/testing";
 import {
   appendCommittedPlayerTurnNode,
+  buildSessionSnapshot,
   captureBranchBasePayload,
   captureIncrementalDelta,
   checkoutSessionBranchNode,
   deleteSessionBranchSubtree,
   flushActiveNodeTailDelta,
   materializeBranchState,
+  resolveActiveBranchTurnIds,
   restoreSessionBranchAfterRewrite,
   type TurnStateDelta,
 } from "@covel/runtime";
@@ -149,9 +151,14 @@ it("recovers an interrupted branch rewrite on the first flush after reopening SQ
     store = undefined;
 
     store = createSqliteStore(dbPath);
-    const marker = { activeNodeId: parent.id, branchEpoch: rewrite.branchEpoch };
+    const marker = {
+      activeNodeId: parent.id,
+      branchEpoch: rewrite.branchEpoch,
+      parentTurnCount: parent.turnIds.length,
+    };
     expect(await store.getSession(sessionId)).toMatchObject({
-      ...marker,
+      activeNodeId: marker.activeNodeId,
+      branchEpoch: marker.branchEpoch,
       metadata: { [PENDING_BRANCH_REWRITE_KEY]: marker },
     });
     expect(await store.listCharacters(sessionId)).toEqual([hero]);
@@ -259,16 +266,32 @@ describe.each(backends)("branch capture pipeline (%s)", (backend) => {
       let parent = await commitPlayerTurn(store, sessionId, 1);
       for (let i = 2; i < turn; i++) parent = await commitPlayerTurn(store, sessionId, i);
       const hero = makeCharacter({ id: "hero", sessionId, name: "Before" });
-      if (hasTail) await store.upsertCharacter(hero);
+      if (hasTail) {
+        await store.upsertCharacter(hero);
+        await store.withTransaction((tx) =>
+          flushActiveNodeTailDelta(tx, sessionId, { appendTurnId: "before" }),
+        );
+      }
       const before = await store.listCharacters(sessionId);
       const child = await commitPlayerTurn(store, sessionId, turn);
       expect(child.checkpointKind).toBe(kind);
       await checkoutSessionBranchNode(store, sessionId, parent.id);
       await store.upsertCharacter({ ...hero, name: "Later" });
+      await store.withTransaction((tx) =>
+        flushActiveNodeTailDelta(tx, sessionId, { appendTurnId: "later" }),
+      );
       const after = await store.listCharacters(sessionId);
       const rewrite = () => checkoutSessionBranchNode(store, sessionId, parent.id, { beforeNodeId: child.id });
+      const expectLineage = async (latest: string, includesLater: boolean) => {
+        const ids = [...(await resolveActiveBranchTurnIds(store, sessionId))!];
+        expect(ids[0]).toBe(latest);
+        expect(ids.includes("before")).toBe(hasTail);
+        expect(ids.includes("later")).toBe(includesLater);
+      };
+      await expectLineage("later", true);
 
       const failed = await rewrite();
+      await expectLineage(hasTail ? "before" : parent.turnId, false);
       expect(await store.listCharacters(sessionId)).toEqual(before);
       expect(await restoreSessionBranchAfterRewrite(store, sessionId, failed)).toBe(true);
       expect(await store.listCharacters(sessionId)).toEqual(after);
@@ -282,6 +305,12 @@ describe.each(backends)("branch capture pipeline (%s)", (backend) => {
         await checkoutSessionBranchNode(store, sessionId, node.id);
         expect(await store.listCharacters(sessionId)).toEqual(characters);
       }
+      await expectLineage(sibling.turnId, false);
+      await checkoutSessionBranchNode(store, sessionId, child.id);
+      await expectLineage(child.turnId, false);
+      await checkoutSessionBranchNode(store, sessionId, parent.id);
+      const fresh = await commitPlayerTurn(store, sessionId, 100);
+      await expectLineage(fresh.turnId, true);
       expect((await materialize(store, sessionId, child.id)).messages.at(-1)?.content).toBe(`player input ${turn}`);
       expect((await materialize(store, sessionId, sibling.id)).messages.at(-1)?.content).toBe("player input 99");
     } finally {
@@ -346,12 +375,36 @@ describe.each(backends)("branch capture pipeline (%s)", (backend) => {
       );
       const editedParent = (await captureBranchBasePayload(store, sessionId))
         .payload;
+      await store.withTransaction((tx) =>
+        flushActiveNodeTailDelta(tx, sessionId, { appendTurnId: "late-execution" }),
+      );
       const b2 = await commitPlayerTurn(store, sessionId, 3);
 
       expect(await materialize(store, sessionId, b1.id)).toEqual(original);
       expect(await materialize(store, sessionId, n1.id)).toEqual(editedParent);
       expect(await materialize(store, sessionId, b2.id)).toEqual(
         (await captureBranchBasePayload(store, sessionId)).payload,
+      );
+      const switched = await checkoutSessionBranchNode(store, sessionId, b1.id);
+      for (const [turnId, branchEpoch] of [
+        [n1.turnId, 0],
+        [b1.turnId, 0],
+        ["late-execution", switched.branchEpoch - 1],
+        ["failed-here", switched.branchEpoch],
+      ] as const) {
+        await store.addTraceEvent({
+          id: turnId,
+          traceId: turnId,
+          sessionId,
+          turnId,
+          type: "turn.started",
+          payload: { branchEpoch },
+          createdAt: WRITE_TIME,
+        });
+      }
+      const snapshot = await buildSessionSnapshot(store, sessionId);
+      expect(new Set(snapshot?.executionSteps.map((step) => step.turnId))).toEqual(
+        new Set([n1.turnId, b1.turnId, "failed-here"]),
       );
     } finally {
       await store.close();

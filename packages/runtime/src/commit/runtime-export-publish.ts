@@ -56,6 +56,8 @@ export interface ExportDecl {
   readonly recordAs: string;
   readonly pluginId: string;
   readonly pluginVersion: string;
+  /** `io.concealed` from the execution's runtime manifest. */
+  readonly concealed: boolean;
 }
 
 export interface PublishExecutionExportsArgs {
@@ -193,6 +195,7 @@ export async function publishExecutionExports(
         resultId,
         value,
         committedAt,
+        concealed: decl.concealed,
       });
 
       const append = async (target: ExportSink): Promise<boolean> => {
@@ -253,6 +256,7 @@ export function exportDeclsOf(
       recordAs,
       pluginId: rt.pluginId,
       pluginVersion: rt.version ?? "0.0.0",
+      concealed: rt.concealed === true,
     });
   }
   return exportDeclByRuntime;

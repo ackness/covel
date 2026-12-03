@@ -939,6 +939,7 @@ export interface SessionSnapshot {
     readonly completedPlayerTurns: number;
     readonly setupRuntimes: Readonly<Record<string, SetupRuntimeState>>;
     readonly locale?: string;
+    readonly branchEpoch?: number;
   };
   readonly messages: readonly SnapshotMessage[];
   /**
@@ -968,10 +969,10 @@ export interface SessionSnapshot {
    * `system.connected` head is past it, or in another epoch, has missed
    * events and must read the session again.
    */
-  readonly eventCursor?: string;
+  readonly eventCursor?: string | null;
   readonly plugins: readonly SnapshotPluginStatus[];
   /** Character attribute schema from world-data-provider plugin (if available). */
-  readonly characterSchema?: Readonly<Record<string, unknown>>;
+  readonly characterSchema?: Readonly<Record<string, unknown>> | null;
 }
 
 export interface SnapshotSubmittedInteraction {

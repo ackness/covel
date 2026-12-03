@@ -55,6 +55,7 @@ export function createTurnNodeMethods(state: MemoryState): MemoryStoreMethods {
         parentNodeId: record.parentNodeId ?? null,
         turnId: record.turnId,
         turnIds: record.turnIds,
+        parentTurnCount: record.parentTurnCount,
         ...(record.parentNodeId == null
           ? {
               rootTurnMessageTurnIds: record.turnMessagesAdded.map(

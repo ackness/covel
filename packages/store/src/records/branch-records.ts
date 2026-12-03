@@ -45,6 +45,8 @@ export interface TurnNodeRecord {
   readonly activeChildId?: string | null;
   readonly turnId: string;
   readonly turnIds: readonly string[];
+  /** 创建这条子边时，父节点 turnIds 的可见前缀长度；根节点为 null。 */
+  readonly parentTurnCount: number | null;
   readonly logicalTurn: number;
   readonly seq: number;
   readonly label?: string | null;
@@ -89,6 +91,8 @@ export interface TurnNodeLineage {
   readonly parentNodeId: string | null;
   readonly turnId: string;
   readonly turnIds: readonly string[];
+  /** 创建这条子边时，父节点 turnIds 的可见前缀长度；根节点为 null。 */
+  readonly parentTurnCount: number | null;
   /** Turn ids from the root node's pre-branch `turnMessagesAdded`, only on roots. */
   readonly rootTurnMessageTurnIds?: readonly string[];
 }

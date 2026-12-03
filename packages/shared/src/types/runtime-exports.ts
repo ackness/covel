@@ -7,10 +7,7 @@
  * `getLatestRuntimeExport`'s `atOrBefore`), so a producer that publishes a new
  * revision mid-plan does not change what an already-running consumer observes.
  *
- * This file only declares the persistence-facing shape; no kernel logic reads
- * or writes it yet (the finalizeExecution wiring is a later wave). The record is
- * immutable — a new publish is a new record at the next `revision`, never an
- * in-place edit.
+ * The record is immutable: a publication creates the next `revision`.
  *
  * Identity / idempotency key: `(sessionId, producerRuntimeId, recordAs,
  * revision)`. `revision` is a per-`(producerRuntimeId, recordAs)` counter that
@@ -34,4 +31,11 @@ export interface RuntimeExportRecord {
   readonly resultId: string;
   readonly value: JsonValue;
   readonly committedAt: string;
+  /**
+   * The producer runtime's `io.concealed` declaration frozen at publish time.
+   * Written on every new publish; absent on rows and snapshots captured before
+   * the field existed. Player-facing reads never infer it from the current
+   * registry alone: only an explicit `false` can be shown.
+   */
+  readonly concealed?: boolean;
 }

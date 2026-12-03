@@ -573,6 +573,7 @@ export const turnNodes = pgTable(
     activeChildId: text("active_child_id"),
     turnId: text("turn_id").notNull(),
     turnIds: jsonb("turn_ids").notNull(),
+    parentTurnCount: integer("parent_turn_count"),
     logicalTurn: integer("logical_turn").notNull(),
     seq: integer("seq").notNull(),
     label: text("label"),
@@ -773,6 +774,9 @@ export const runtimeExports = pgTable(
     resultId: text("result_id").notNull(),
     value: jsonb("value"), // JsonValue (required field; nullable column)
     committedAt: text("committed_at").notNull(),
+    // 0/1; nullable — rows restored from pre-marker snapshots stay unmarked,
+    // which player-facing reads treat as concealed.
+    concealed: integer("concealed"),
   },
   (table) => [
     uniqueIndex("pg_runtime_exports_unique_idx").on(

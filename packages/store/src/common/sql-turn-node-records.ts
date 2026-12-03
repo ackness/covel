@@ -16,6 +16,7 @@ type TurnNodesTable = Table & {
   parentNodeId: Column;
   turnId: Column;
   turnIds: Column;
+  parentTurnCount: Column;
   turnMessagesAdded: Column;
   createdAt: Column;
 };
@@ -27,6 +28,7 @@ interface TurnNodeRow {
   activeChildId: string | null;
   turnId: string;
   turnIds: unknown;
+  parentTurnCount: number | null;
   logicalTurn: number;
   seq: number;
   label: string | null;
@@ -74,6 +76,7 @@ function toRecord(row: TurnNodeRow, json: JsonReader): TurnNodeRecord {
     activeChildId: row.activeChildId,
     turnId: row.turnId,
     turnIds: json.readRequired(row.turnIds) as readonly string[],
+    parentTurnCount: row.parentTurnCount,
     logicalTurn: row.logicalTurn,
     seq: row.seq,
     ...(row.label !== null ? { label: row.label } : {}),
@@ -145,13 +148,14 @@ export function createSqlTurnNodeRecords(
     },
     async listTurnNodeLineage(sessionId) {
       const rows = await runner.select<Pick<TurnNodeRow,
-        "id" | "parentNodeId" | "turnId" | "turnIds" | "turnMessagesAdded"
+        "id" | "parentNodeId" | "turnId" | "turnIds" | "parentTurnCount" | "turnMessagesAdded"
       >>(table, {
         columns: {
           id: table.id,
           parentNodeId: table.parentNodeId,
           turnId: table.turnId,
           turnIds: table.turnIds,
+          parentTurnCount: table.parentTurnCount,
           turnMessagesAdded: sql`case when ${table.parentNodeId} is null then ${table.turnMessagesAdded} end`,
         },
         where: eq(table.sessionId, sessionId),
@@ -164,6 +168,7 @@ export function createSqlTurnNodeRecords(
           parentNodeId: row.parentNodeId,
           turnId: row.turnId,
           turnIds: json.readRequired(row.turnIds) as readonly string[],
+          parentTurnCount: row.parentTurnCount,
           ...(messages && { rootTurnMessageTurnIds: messages.map((message) => message.turnId) }),
         };
       });

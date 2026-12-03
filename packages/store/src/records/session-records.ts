@@ -12,6 +12,7 @@ export const PENDING_BRANCH_REWRITE_KEY = "_pendingBranchRewrite";
 export interface PendingBranchRewrite {
   readonly activeNodeId: string;
   readonly branchEpoch: number;
+  readonly parentTurnCount: number;
 }
 
 export interface SessionRecord {

@@ -91,6 +91,7 @@ export function makeTurnNode(
     activeChildId: null,
     turnId: "turn-1",
     turnIds: ["turn-1"],
+    parentTurnCount: overrides?.parentNodeId == null ? null : 0,
     logicalTurn: 0,
     seq: 0,
     checkpointKind: "base",

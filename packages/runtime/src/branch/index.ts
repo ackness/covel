@@ -14,11 +14,14 @@ export {
   branchLorebookEntryKey,
   branchPathToNode,
   branchPluginDataKey,
-  findLatestCommittedBranchTurn,
   lowestCommonAncestor,
   materializeBranchState,
-  resolveActiveBranchTurnIds,
 } from "./materialize.js";
+export {
+  findLatestCommittedBranchTurn,
+  parsePendingBranchRewrite,
+  resolveActiveBranchTurnIds,
+} from "./lineage.js";
 export { buildTurnNodeInputSummary, captureBranchBasePayload, captureIncrementalDelta, pendingInteractionAnswerIds } from "./capture.js";
 export { mergeTurnStateDeltas } from "./delta.js";
 export {
@@ -27,7 +30,6 @@ export {
   ensureSessionRootNode,
   flushActiveNodeTailDelta,
   hasPendingBranchRewrite,
-  parsePendingBranchRewrite,
   recoverPendingBranchRewrite,
 } from "./lifecycle.js";
 export { CannotDeleteBranchRootError, checkoutSessionBranchNode, restoreSessionBranchAfterRewrite, deleteSessionBranchSubtree } from "./checkout.js";

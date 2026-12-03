@@ -191,6 +191,7 @@ describe.skipIf(!database)("PostgreSQL export failure isolation", () => {
           declFor: () => ({
             pluginId: "probe",
             pluginVersion: "1.0.0",
+            concealed: false,
             recordAs: "probe@1",
           }),
           loadOutputSchema: async () => ({

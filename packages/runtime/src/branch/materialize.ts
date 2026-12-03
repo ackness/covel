@@ -1,10 +1,5 @@
 import { compareText } from "@covel/shared";
-import type {
-  DataStore,
-  LorebookEntryRecord,
-  SessionRecord,
-  TurnResultRecord,
-} from "@covel/store";
+import type { LorebookEntryRecord } from "@covel/store";
 import type {
   BranchBasePayload,
   BranchCollectionDelta,
@@ -74,51 +69,6 @@ export function activeBranchPath(
   activeNodeId: string | null,
 ): readonly BranchTurnNode[] {
   return activeNodeId ? branchPathToNode(nodes, activeNodeId) : [];
-}
-
-/** 当前路线的回合 ID，按从新到旧的顺序迭代；没有分支树时返回 null。 */
-export async function resolveActiveBranchTurnIds(
-  store: Pick<DataStore, "getSession" | "listTurnNodeLineage">,
-  sessionId: string,
-  existingSession?: SessionRecord | null,
-): Promise<ReadonlySet<string> | null> {
-  const session = existingSession === undefined
-    ? await store.getSession(sessionId)
-    : existingSession;
-  if (!session?.activeNodeId) return null;
-  const nodes = await store.listTurnNodeLineage(sessionId);
-  if (!nodes.length) return null;
-  const turnIds = new Set<string>();
-  const path = branchPathToNode(nodes, session.activeNodeId);
-  function addNewestFirst(ids: readonly string[]) {
-    for (let i = ids.length - 1; i >= 0; i--) {
-      const id = ids[i]!;
-      if (id) turnIds.add(id);
-    }
-  }
-  for (let i = path.length - 1; i >= 0; i--) {
-    const node = path[i]!;
-    addNewestFirst(node.turnIds);
-    if (node.parentNodeId === null) addNewestFirst(node.rootTurnMessageTurnIds ?? []);
-    else if (node.turnId) turnIds.add(node.turnId);
-  }
-  return turnIds;
-}
-
-/** 谱系顺序不等于提交时间：祖先节点后来追加的回合不能排在子节点之前。 */
-export async function findLatestCommittedBranchTurn(
-  store: Pick<DataStore, "queryTurnResults">,
-  sessionId: string,
-  lineage: ReadonlySet<string> | null,
-  origins: readonly TurnResultRecord["origin"][],
-): Promise<TurnResultRecord | null> {
-  const options = { origins, commitStatus: "committed", newestFirst: true, limit: 1 } as const;
-  if (!lineage) return (await store.queryTurnResults(sessionId, options))[0] ?? null;
-  for (const turnId of lineage) {
-    const [row] = await store.queryTurnResults(sessionId, { ...options, turnId });
-    if (row) return row;
-  }
-  return null;
 }
 
 /** Find the nearest common ancestor of two nodes. */

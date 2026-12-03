@@ -573,6 +573,7 @@ function buildInsertValues(json: JsonWriter): InsertValueBuilders {
         activeChildId: record.activeChildId ?? null,
         turnId: record.turnId,
         turnIds: json.writeJson(record.turnIds),
+        parentTurnCount: record.parentTurnCount,
         logicalTurn: record.logicalTurn,
         seq: record.seq,
         label: record.label ?? null,
@@ -597,6 +598,7 @@ function buildInsertValues(json: JsonWriter): InsertValueBuilders {
         activeChildId: record.activeChildId ?? null,
         turnId: record.turnId,
         turnIds: json.writeJson(record.turnIds),
+        parentTurnCount: record.parentTurnCount,
         logicalTurn: record.logicalTurn,
         seq: record.seq,
         label: record.label ?? null,
@@ -702,6 +704,8 @@ function buildInsertValues(json: JsonWriter): InsertValueBuilders {
         resultId: record.resultId,
         value: json.writeJson(record.value),
         committedAt: record.committedAt,
+        concealed:
+          record.concealed === false ? 0 : record.concealed === true ? 1 : null,
       };
     },
   };

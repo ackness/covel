@@ -260,7 +260,12 @@ describe("scenario 10: MediaRef canonicalization shared across boundaries", () =
         return true;
       },
     };
-    const decl = { recordAs: "track", pluginId: "p", pluginVersion: "1.0.0" };
+    const decl = {
+      recordAs: "track",
+      pluginId: "p",
+      pluginVersion: "1.0.0",
+      concealed: false,
+    };
     const args = (output: import("@covel/shared").RuntimeResult["output"]) => ({
       sink,
       sessionId: OUR,

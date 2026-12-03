@@ -251,8 +251,11 @@ snapshotRoutes.get("/:id/snapshots", async (c) => {
 type PlayerSnapshot = Omit<SnapshotRecord, "payload"> & {
   readonly payload: Omit<
     SnapshotPayload,
-    "suspensions" | "messages" | "turnMessages"
+    "suspensions" | "messages" | "turnMessages" | "runtimeExports"
   > & {
+    readonly runtimeExports: ReadonlyArray<
+      Omit<SnapshotPayload["runtimeExports"][number], "concealed">
+    >;
     readonly suspensions: readonly SuspensionSummary[];
   };
 };
@@ -275,8 +278,13 @@ function playerSnapshot(
         const value = publicPluginDataValue(record);
         return value === undefined ? [] : [{ ...record, value }];
       }),
-      runtimeExports: payload.runtimeExports.filter(
-        (record) => !concealed.has(record.producerRuntimeId),
+      // The registry can tighten visibility, but cannot declassify history.
+      // Unmarked revisions also stay private: their original policy is unknown.
+      runtimeExports: payload.runtimeExports.flatMap(
+        ({ concealed: atPublish, ...record }) =>
+          atPublish === false && !concealed.has(record.producerRuntimeId)
+            ? [record]
+            : [],
       ),
       // Continuations hold the suspended runtime's full prompt.
       suspensions: payload.suspensions.map(suspensionSummary),

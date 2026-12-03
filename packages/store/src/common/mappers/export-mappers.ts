@@ -4,9 +4,10 @@
  * Column names already match the camelCase record fields. `value` is the only
  * JSON column: a required `JsonValue` stored in a nullable column, read through
  * the injected {@link JsonReader}'s `readRequired` (PG `null` / SQLite `"null"`
- * → `null`), matching `plugin_data.value`. Every other field is a plain
- * scalar, so there is nothing to canonicalise — the record has no optional
- * fields and Memory / IDB store it verbatim.
+ * → `null`), matching `plugin_data.value`. `concealed` is the 0/1 publish-time
+ * `io.concealed` marker: SQL NULL means the row was written before the marker
+ * existed (or was restored from a pre-marker snapshot) and surfaces as an
+ * absent optional field, never as a guess either way.
  */
 
 import type { RuntimeExportRecord } from "../../types.js";
@@ -23,6 +24,7 @@ export interface RuntimeExportRow {
   resultId: string;
   value: unknown;
   committedAt: string;
+  concealed: number | null;
 }
 
 export function toRuntimeExportRecord(
@@ -40,5 +42,8 @@ export function toRuntimeExportRecord(
     resultId: row.resultId,
     value: json.readRequired(row.value) as RuntimeExportRecord["value"],
     committedAt: row.committedAt,
+    ...(row.concealed === 0 || row.concealed === 1
+      ? { concealed: row.concealed === 1 }
+      : {}),
   };
 }
