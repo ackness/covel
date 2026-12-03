@@ -8,6 +8,7 @@ minimumReleaseAge: 10080
 # Exact security releases only; all other packages retain the seven-day delay.
 minimumReleaseAgeExclude:
   - "cross-spawn@7.1.2"
+  - "tar@8.0.5"
 
 # pnpm 11 defaults verifyDepsBeforeRun to an implicit auto-install, which is
 # actively harmful here: a `pnpm --filter <pkg> run …` that trips the check
@@ -57,6 +58,12 @@ overrides:
   # GHSA-w3gc-668g-rf8f) and the %~dp0 regression fix in 7.1.2, staying on 7.x
   # for electron-builder's CJS consumers.
   "cross-spawn@>=7.0.0 <7.1.2": 7.1.2
+  # UnpackSync stream hang (GHSA-25mm-r35j-6hgm / CVE-2026-140252) is fixed in
+  # tar 8.x. app-builder-lib uses Promise-based file create/extract;
+  # node-gyp@12.4.0 is patched below to feed streamed downloads via tar 8's
+  # `input` option instead of piping into the removed v7 writable stream.
+  "app-builder-lib>tar": 8.0.5
+  "node-gyp@12.4.0>tar": 8.0.5
   # VitePress 1.x still pins Vite 5; Vite 6.4.5 carries the dev-server and
   # launch-editor fixes and moves esbuild off the dev-server CORS bug.
   "vitepress>vite": 6.4.5
@@ -80,3 +87,6 @@ peerDependencyRules:
   allowedVersions:
     "@csstools/media-query-list-parser@2.0.4>@csstools/css-parser-algorithms": "3.0.4"
     "@csstools/media-query-list-parser@2.0.4>@csstools/css-tokenizer": "3.0.3"
+
+patchedDependencies:
+  "node-gyp@12.4.0": patches/node-gyp@12.4.0.patch
