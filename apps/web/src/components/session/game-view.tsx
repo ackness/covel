@@ -1,5 +1,5 @@
 import { deriveSessionRouteIndicator } from "@/lib/branch-tree.js";
-import { branchingSupported } from "@/stores/session-store/branch-actions.js";
+import { branchingSupported } from "@/stores/session-store/branch-projection.js";
 import { SessionBranchesDrawer } from "./session-branches-drawer.js";
 import { StoryRevealProvider } from "@/lib/reveal/story-reveal-context.js";
 import { usePluginThemes } from "./game-view/use-plugin-themes.js";

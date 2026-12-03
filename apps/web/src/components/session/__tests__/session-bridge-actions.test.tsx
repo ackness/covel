@@ -561,7 +561,7 @@ it("keeps every page-script port message public through the mounted host and ses
   const abort = vi.spyOn(api, "abortTurn").mockResolvedValue(true);
   let dispatch!: React.Dispatch<Parameters<typeof reducer>[1]>;
   function Wrapper({ children }: { children: ReactNode }) {
-    const [state, update] = useReducer(reducer, f.state);
+    const [state, update] = useReducer(reducer, { ...f.state, projectedBranchEpoch: 0 });
     dispatch = update;
     const refs = useSessionRuntimeRefs(state);
     const actions = useBuildSessionActions({

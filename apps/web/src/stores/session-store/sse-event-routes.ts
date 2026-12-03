@@ -39,7 +39,7 @@ import { errorCodeReason } from "./error-code-reasons.js";
 import {
   handleBranchSwitchedEvent,
   refreshBranchesQuietly,
-} from "./branch-actions.js";
+} from "./branch-projection.js";
 import type {
   AssetProgressEvent,
   ExecutionStep,
@@ -52,6 +52,7 @@ import type {
 export interface SseEventHandlerDeps {
   dispatch: (action: SessionAction) => void;
   sessionIdRef: MutableRef<string | null>;
+  sessionGenerationRef?: MutableRef<number>;
   stateRef: MutableRef<SessionState>;
   lastBackfilledTurnIdRef: MutableRef<string | null>;
 }

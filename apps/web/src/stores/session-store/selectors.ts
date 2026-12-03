@@ -23,6 +23,7 @@ export function canRunSessionAction(state: SessionState): boolean {
   return (
     state.session?.status === "active" &&
     !state.executing &&
-    !state.branchSwitching
+    !state.branchSwitching &&
+    state.pendingBranchEpoch == null
   );
 }

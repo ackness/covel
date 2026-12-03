@@ -323,6 +323,9 @@ export interface SessionState {
   /** Checkout revision currently represented by the message and state projection. */
   projectedBranchEpoch: number | null;
 
+  /** Highest checkout noticed but not yet represented by the projection. */
+  pendingBranchEpoch: number | null;
+
   /** A branch checkout is in flight; route controls stay disabled meanwhile. */
   branchSwitching: boolean;
 
@@ -528,18 +531,12 @@ export type SessionAction =
       snapshot: import("@covel/shared").SessionSnapshot;
       summary: SessionBranchSummary;
       preserveRequestId?: string;
+      announcement?: string;
     }
   | {
-      /**
-       * Immediate trim of messages that belong to turns left behind by a
-       * checkout, ahead of the authoritative view resync. Unknown turnIds
-       * (pre-turn openings) and the admitted request are kept; the resync
-       * settles them exactly.
-       */
-      type: "TRIM_BRANCH_DIVERGED";
+      type: "MARK_BRANCH_PROJECTION_PENDING" | "CONFIRM_BRANCH_PROJECTION";
       sessionId: string;
-      dropTurnIds: ReadonlySet<string>;
-      preserveRequestId?: string;
+      branchEpoch: number;
     }
   | { type: "SET_BRANCH_ANNOUNCEMENT"; announcement: string | null }
   | { type: "ASSET_GENERATED"; turnId: string; asset: AssetGenerateView }

@@ -88,6 +88,7 @@ function makeDeps(): Parameters<typeof submitInteractionBlock>[0] {
     stateRef: {
       current: {
         ...initialState,
+        projectedBranchEpoch: 0,
         session: {
           id: "session-1",
           status: "active",

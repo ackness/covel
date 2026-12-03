@@ -15,6 +15,7 @@ import {
   type BranchDeleteResponse,
   type BranchSwitchResponse,
   type SessionBranchSummary,
+  type SessionBranchView,
   type TurnNodeSummary,
 } from "@covel/shared/branch";
 import type {
@@ -44,7 +45,10 @@ import {
   syncBranchCheckout,
 } from "./branch-host-sync.js";
 import { readLockedSession } from "./session/locked-mutation.js";
-import { resolveSessionParam } from "./session/session-guard.js";
+import {
+  resolveSessionParam,
+  SESSION_NOT_FOUND_CODE,
+} from "./session/session-guard.js";
 import { buildHydratedSessionView } from "./session/view-route.js";
 
 type Env = {
@@ -93,7 +97,7 @@ async function branchSummary(
   };
 }
 
-async function withBranchMutation(
+async function withLockedBranch(
   c: Context,
   expectedSession: SessionRecord,
   mutate: (session: SessionRecord) => Promise<Response>,
@@ -162,6 +166,26 @@ branchRoutes.get("/:id/branches", async (c) => {
   return c.json(await branchSummary(c.get("store"), guard.session));
 });
 
+branchRoutes.get("/:id/branches/view", async (c) => {
+  const guard = await resolveSessionParam(c);
+  if (!guard.ok) return guard.response;
+  return withLockedBranch(c, guard.session, async (session) => {
+    const view = await buildHydratedSessionView(c, session.id);
+    if (!view)
+      return c.json(
+        errorBody(`Session not found: ${session.id}`, {
+          code: SESSION_NOT_FOUND_CODE,
+        }),
+        404,
+      );
+    const response: SessionBranchView = {
+      ...(await branchSummary(c.get("store"), session)),
+      view,
+    };
+    return c.json(response);
+  });
+});
+
 branchRoutes.post("/:id/branches/switch", async (c) => {
   const guard = await resolveSessionParam(c);
   if (!guard.ok) return guard.response;
@@ -169,7 +193,7 @@ branchRoutes.post("/:id/branches/switch", async (c) => {
   if (parsed instanceof Response) return parsed;
   const store = c.get("store");
   const id = guard.session.id;
-  return withBranchMutation(c, guard.session, async (session) => {
+  return withLockedBranch(c, guard.session, async (session) => {
     const { nodeId, discardUnsettled } = parsed.body;
     if ((await store.getTurnNode(nodeId))?.sessionId !== id)
       throw new BranchNodeNotFoundError(nodeId);
@@ -209,7 +233,7 @@ branchRoutes.patch("/:id/branches/nodes/:nodeId", async (c) => {
   const store = c.get("store");
   const id = guard.session.id;
   const nodeId = c.req.param("nodeId");
-  return withBranchMutation(c, guard.session, async (session) => {
+  return withLockedBranch(c, guard.session, async (session) => {
     const node = await store.getTurnNode(nodeId);
     if (node?.sessionId !== id) throw new BranchNodeNotFoundError(nodeId);
     if (node.parentNodeId == null) {
@@ -237,7 +261,7 @@ branchRoutes.delete("/:id/branches/nodes/:nodeId", async (c) => {
   const store = c.get("store");
   const id = guard.session.id;
   const nodeId = c.req.param("nodeId");
-  return withBranchMutation(c, guard.session, async (session) => {
+  return withLockedBranch(c, guard.session, async (session) => {
     const target = await store.getTurnNode(nodeId);
     if (target?.sessionId !== id) throw new BranchNodeNotFoundError(nodeId);
     if (target.parentNodeId == null) throw new CannotDeleteBranchRootError();

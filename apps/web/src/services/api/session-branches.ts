@@ -12,6 +12,7 @@ import {
   type BranchSwitchResponse,
   type BranchUnsettledWorkDetails,
   type SessionBranchSummary,
+  type SessionBranchView,
   type TurnNodeSummary,
 } from "@covel/shared/branch";
 import { ApiError, request } from "./request.js";
@@ -44,6 +45,17 @@ export async function getSessionBranches(
   return request<SessionBranchSummary>(
     `/api/sessions/${encodeURIComponent(sessionId)}/branches`,
     { silentErrors: options?.silentErrors ?? true },
+  );
+}
+
+/** Read the topology and projection together, never as independent GETs. */
+export function getSessionBranchView(
+  sessionId: string,
+  signal?: AbortSignal,
+): Promise<SessionBranchView> {
+  return request<SessionBranchView>(
+    `/api/sessions/${encodeURIComponent(sessionId)}/branches/view`,
+    { silentErrors: true, retry: false, signal },
   );
 }
 

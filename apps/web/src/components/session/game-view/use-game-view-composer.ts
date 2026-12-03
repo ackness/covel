@@ -155,6 +155,7 @@ export function useGameViewComposer({
   // steers the in-flight turn instead of starting a new one.
   const composerDisabled =
     sessionState.branchSwitching ||
+    sessionState.pendingBranchEpoch != null ||
     composerBlocked ||
     awaitingBegin ||
     session.status === "ended" ||

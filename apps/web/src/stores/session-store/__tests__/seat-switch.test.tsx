@@ -14,6 +14,7 @@ afterEach(() => vi.restoreAllMocks());
 function session(id: string): api.SessionRecord {
   return {
     id,
+    branchEpoch: 0,
     worldId: "world",
     status: "active",
     phase: "playing",
@@ -66,6 +67,7 @@ function fixture() {
   const hook = renderHook(() => {
     const [state, dispatch] = useReducer(reducer, {
       ...initialState,
+      projectedBranchEpoch: 0,
       session: initial,
       gameState: {
         characters: ["alice", "bob", "carol"].map((id) => ({

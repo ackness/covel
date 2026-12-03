@@ -61,6 +61,7 @@ function stateFor(
     submittedBlockValues: {},
     branchTree: null,
     projectedBranchEpoch: null,
+    pendingBranchEpoch: null,
     branchSwitching: false,
     branchAnnouncement: null,
     ...overrides,

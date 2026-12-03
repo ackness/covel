@@ -19,6 +19,7 @@ export async function readRecoveredSnapshot(
   sessionId: string,
   current: readonly StreamMessage[],
   isCurrent: () => boolean,
+  canMerge: (snapshot: SessionSnapshot) => boolean = () => true,
 ): Promise<SessionSnapshot> {
   const loadedIds = new Set(
     current
@@ -34,6 +35,7 @@ export async function readRecoveredSnapshot(
     .catch((error: unknown) => {
       throw new RecoveredMessageWindowError(error);
     });
+  if (!isCurrent() || !canMerge(snapshot)) return snapshot;
   let messages = [...snapshot.messages];
   let cursor = snapshot.messagesCursor;
   const seenCursors = new Set<string>();
@@ -58,6 +60,21 @@ export async function readRecoveredSnapshot(
     if (!connected() && page.nextCursor && older.length === 0)
       throw new RecoveredMessageWindowError("pagination did not advance");
     cursor = page.nextCursor;
+  }
+  if (
+    seenCursors.size > 0 &&
+    snapshot.session.branchEpoch !== undefined &&
+    isCurrent()
+  ) {
+    const session = await api
+      .getSession(sessionId, { silentErrors: true })
+      .catch((error: unknown) => {
+        throw new RecoveredMessageWindowError(error);
+      });
+    if ((session.branchEpoch ?? 0) !== snapshot.session.branchEpoch)
+      throw new RecoveredMessageWindowError(
+        "branch changed during message pagination",
+      );
   }
   return { ...snapshot, messages };
 }

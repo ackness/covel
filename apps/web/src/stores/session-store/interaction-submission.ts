@@ -20,7 +20,10 @@ import type {
   SessionState,
   StreamMessage,
 } from "./types.js";
-import { projectedActionEpoch } from "./branch-actions.js";
+import {
+  canSubmitProjectedAction,
+  projectedActionEpoch,
+} from "./branch-projection.js";
 import { canRunSessionAction } from "./selectors.js";
 import {
   finalizeActionExecution,
@@ -32,6 +35,7 @@ interface SubmissionDependencies {
   dispatch: SessionDispatch;
   workspace: Pick<SessionWorkspace, "run">;
   sessionIdRef: MutableRef<string | null>;
+  sessionGenerationRef?: MutableRef<number>;
   stateRef: MutableRef<SessionState>;
   handleSseEvent: SseEventHandler;
   resyncSession: (sessionId: string, isCurrentAction?: () => boolean) => void;
@@ -90,8 +94,14 @@ export async function submitInteractionBlock(
   const { dispatch, sessionIdRef, inFlight } = deps;
   const sid = sessionIdRef.current;
   const state = deps.stateRef.current;
-  if (!sid || !(options?.isCurrent?.() ?? true) || !canRunSessionAction(state))
-    return;
+  const canDispatch = () =>
+    (options?.isCurrent?.() ?? true) &&
+    canSubmitProjectedAction(
+      dispatch,
+      deps.stateRef.current,
+      deps.sessionGenerationRef?.current,
+    );
+  if (!sid || !canDispatch() || !canRunSessionAction(state)) return;
   const expectedBranchEpoch = projectedActionEpoch(state);
   const key = `${sid}:${blockId}`;
   if (inFlight.has(key)) return;
@@ -175,7 +185,7 @@ export async function submitInteractionBlock(
       sid,
       owner.requestId,
       () => {
-        if (!owner.isCurrent() || !(options?.isCurrent?.() ?? true))
+        if (!owner.isCurrent() || !canDispatch())
           throw new Error("Action was superseded before submission");
         return runActionStream(
           {
@@ -192,7 +202,7 @@ export async function submitInteractionBlock(
           {
             sessionIdRef,
             isCurrentAction: owner.isCurrent,
-            canDispatch: options?.isCurrent,
+            canDispatch,
           },
         );
       },

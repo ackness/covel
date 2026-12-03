@@ -1,4 +1,8 @@
-import { loadInitialBranches } from "./branch-actions.js";
+import {
+  branchingSupported,
+  loadInitialBranches,
+  observeBranchProjection,
+} from "./branch-projection.js";
 import { projectStoryOperationFailures } from "@covel/shared";
 import type { MutableRef } from "./runtime-refs.js";
 import * as api from "@/services/api";
@@ -13,7 +17,12 @@ import {
   enrichGameStateFromSnapshot,
   publishSessionGameState,
 } from "./game-state.js";
-import type { ExecutionStep, SessionDispatch, StreamMessage } from "./types.js";
+import type {
+  ExecutionStep,
+  SessionDispatch,
+  SessionState,
+  StreamMessage,
+} from "./types.js";
 import { submittedBlocksFromServer } from "./submitted-interactions.js";
 
 interface RestoreSessionOptions {
@@ -23,6 +32,7 @@ interface RestoreSessionOptions {
   sessionIdRef: MutableRef<string | null>;
   sessionGenerationRef: MutableRef<number>;
   generation?: number;
+  stateRef?: MutableRef<SessionState>;
   worlds: readonly api.WorldSummary[];
   session: api.SessionRecord;
 }
@@ -91,6 +101,7 @@ async function restoreServerSnapshot(
   dispatch: SessionDispatch,
   localSteps: readonly ExecutionStep[],
   isCurrent: () => boolean,
+  projectedEpoch: number | undefined,
 ): Promise<boolean> {
   try {
     let applied = false;
@@ -101,6 +112,11 @@ async function restoreServerSnapshot(
         isCurrent,
         read: () => api.getSessionView(sessionId),
         apply: (snapshot) => {
+          if (
+            projectedEpoch !== undefined &&
+            snapshot.session.branchEpoch !== projectedEpoch
+          )
+            return;
           dispatch({
             type: "MERGE_RECOVERED_MESSAGES",
             messages: toStreamMessages(snapshot.messages),
@@ -145,6 +161,12 @@ async function restoreServerSnapshot(
             },
           });
 
+          if (projectedEpoch !== undefined)
+            dispatch({
+              type: "CONFIRM_BRANCH_PROJECTION",
+              sessionId,
+              branchEpoch: projectedEpoch,
+            });
           applied = true;
         },
       },
@@ -304,6 +326,7 @@ export async function restoreSessionState({
   sessionIdRef,
   sessionGenerationRef,
   generation = ++sessionGenerationRef.current,
+  stateRef,
   worlds,
   session,
 }: RestoreSessionOptions): Promise<void> {
@@ -368,7 +391,17 @@ export async function restoreSessionState({
   setActivePluginDataSession(targetSessionId);
   const freshSession = await api.getSession(session.id).catch(() => session);
   if (!isCurrent()) return;
+  const projectedEpoch =
+    stateRef && branchingSupported()
+      ? (freshSession.branchEpoch ?? 0)
+      : undefined;
   dispatch({ type: "SET_SESSION", session: freshSession });
+  if (projectedEpoch !== undefined)
+    dispatch({
+      type: "MARK_BRANCH_PROJECTION_PENDING",
+      sessionId: targetSessionId,
+      branchEpoch: projectedEpoch,
+    });
 
   const localSteps = await restorePersistedExecutionSteps(ds, freshSession);
   if (!isCurrent()) return;
@@ -380,10 +413,18 @@ export async function restoreSessionState({
     dispatch,
     localSteps,
     isCurrent,
+    projectedEpoch,
   );
   if (!isCurrent()) return;
 
-  if (!snapshotLoaded) {
+  if (!snapshotLoaded && projectedEpoch !== undefined && stateRef) {
+    void observeBranchProjection(
+      { dispatch, sessionIdRef, sessionGenerationRef, stateRef },
+      session.id,
+      projectedEpoch,
+      { isVisitCurrent: isCurrent, announce: false },
+    );
+  } else if (!snapshotLoaded) {
     await restoreLocalFallback(ds, session.id, dispatchCurrent);
     if (!isCurrent()) return;
     dispatch({ type: "LOAD_EXECUTION_STEPS", steps: localSteps });

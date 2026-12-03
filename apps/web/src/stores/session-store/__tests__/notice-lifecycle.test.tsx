@@ -47,7 +47,9 @@ function observer(session: NonNullable<SessionState["session"]>) {
       },
     }),
   );
-  const stateRef = { current: { ...initialState, session } as SessionState };
+  const stateRef = {
+    current: { ...initialState, session, projectedBranchEpoch: session.branchEpoch ?? 0 } as SessionState,
+  };
   const dispatch = vi.fn((action: SessionAction) => {
     stateRef.current = reducer(stateRef.current, action);
   });
@@ -90,6 +92,7 @@ it.each(["recovery first", "resume first"])(
     };
     const session: NonNullable<SessionState["session"]> = {
       id: "session",
+      branchEpoch: 0,
       worldId: "",
       locale: "en-US",
       status: "active",

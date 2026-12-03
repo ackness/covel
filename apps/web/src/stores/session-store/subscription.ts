@@ -47,11 +47,14 @@ import {
   runtimeJobCorrelationId,
 } from "./execution-steps.js";
 import {
-  applyHydratedBranchSwitch,
   branchingSupported,
+  cancelBranchProjection,
   handleBranchSwitchedEvent,
+  loadInitialBranches,
+  observeBranchProjection,
+  pendingBranchProjection,
   refreshBranchesQuietly,
-} from "./branch-actions.js";
+} from "./branch-projection.js";
 import { refreshSessionSideSlices } from "./session-plugin-data-refresh.js";
 import type { SessionAction, SessionState } from "./types.js";
 
@@ -83,6 +86,7 @@ const RECOVERY_RETRY_LIMIT = 5;
 
 interface ExecutionObservation {
   onSnapshotApplied?: () => void;
+  sessionGenerationRef?: MutableRef<number>;
   stateRef: MutableRef<SessionState>;
   activeTurnIdRef: MutableRef<string | null>;
 }
@@ -142,6 +146,7 @@ export function createSubscriptionEventHandler(
     UseSessionSubscriptionOptions,
     "dispatch" | "sessionIdRef" | "stateRef"
   > & {
+    sessionGenerationRef?: MutableRef<number>;
     onReset: () => void;
     onBackgroundJobEnded: () => void;
     isCurrent: () => boolean;
@@ -322,20 +327,12 @@ export function createSubscriptionEventHandler(
         break;
       }
       case "branch.switched": {
-        // When this tab owns an active action stream (e.g. branching a new
-        // turn via `submit_actions`), that stream already receives
-        // `branch.switched` with `requestId` so hydration preserves the
-        // in-flight turn. Letting the out-of-band subscription race it with no
-        // `preserveRequestId` would cancel that hydration and wipe live state.
-        const currentState = options.stateRef.current;
-        if (currentState.executing && !currentState.executionRecovery) break;
-        // Another tab or client moved this session's timeline. The whole
-        // projection follows the checkout, not just the topology.
         void handleBranchSwitchedEvent(
           {
             dispatch: options.dispatch,
             sessionIdRef: options.sessionIdRef,
             stateRef: options.stateRef,
+            sessionGenerationRef: options.sessionGenerationRef,
           },
           event.sessionId,
           event.payload ?? {},
@@ -381,6 +378,23 @@ export async function rehydrateSessionSideState(
   const isCurrent = (): boolean =>
     sessionIdRef.current === sessionId && isRevisionCurrent();
 
+  const branching = branchingSupported() && !!executionObservation;
+  const canMerge = (snapshot: import("@covel/shared").SessionSnapshot) => {
+    if (!branching) return true;
+    const state = executionObservation?.stateRef.current;
+    return (
+      snapshot.session.branchEpoch ===
+        (state?.projectedBranchEpoch ?? undefined) &&
+      state?.pendingBranchEpoch == null &&
+      !pendingBranchProjection(
+        dispatch,
+        sessionId,
+        state?.projectedBranchEpoch ?? -1,
+        executionObservation?.sessionGenerationRef?.current,
+      )
+    );
+  };
+  let checkout: Promise<boolean> | undefined;
   const snapshotTask = (async () => {
     let worldId: string | undefined;
     await refreshSessionResource(
@@ -388,53 +402,35 @@ export async function rehydrateSessionSideState(
       ["game-state", sessionId, "reconnect"],
       {
         isCurrent,
-        read: async (ownsRead) => {
-          const state = executionObservation?.stateRef.current;
-          const summary =
-            branchingSupported() &&
-            state?.session?.id === sessionId &&
-            state.projectedBranchEpoch !== null
-              ? await api
-                  .getSessionBranches(sessionId, { silentErrors: true })
-                  .catch(() => undefined)
-              : undefined;
-          if (
-            summary &&
-            state?.projectedBranchEpoch != null &&
-            summary.branchEpoch > state.projectedBranchEpoch
-          ) {
-            return {
-              snapshot: await api.getSessionView(sessionId),
-              summary,
-              switched: true,
-            };
-          }
-          const snapshot = await readRecoveredSnapshot(
+        read: (ownsRead) =>
+          readRecoveredSnapshot(
             sessionId,
             executionObservation?.stateRef.current.messages ?? [],
             ownsRead,
-          );
-          return { snapshot, summary, switched: false };
-        },
-        apply: ({ snapshot, summary, switched }) => {
-          if (summary && switched && executionObservation) {
-            void applyHydratedBranchSwitch(
-              {
-                dispatch,
-                sessionIdRef,
-                stateRef: executionObservation.stateRef,
-              },
-              sessionId,
-              summary,
-              snapshot,
-              { isCurrent },
-            );
-            executionObservation.onSnapshotApplied?.();
-            worldId = snapshot.session.worldId;
+            canMerge,
+          ),
+        apply: (snapshot) => {
+          if (executionObservation && !canMerge(snapshot)) {
+            const epoch = snapshot.session.branchEpoch;
+            if (epoch !== undefined)
+              checkout = observeBranchProjection(
+                {
+                  dispatch,
+                  sessionIdRef,
+                  stateRef: executionObservation.stateRef,
+                  sessionGenerationRef:
+                    executionObservation.sessionGenerationRef,
+                },
+                sessionId,
+                epoch,
+                {
+                  isVisitCurrent: executionObservation.sessionGenerationRef
+                    ? undefined
+                    : isCurrent,
+                },
+              );
             return;
           }
-          if (summary)
-            dispatch({ type: "SET_BRANCH_TREE", sessionId, summary });
           const state = executionObservation?.stateRef.current;
           const ownsStream = !!state?.executing && !state.executionRecovery;
           const execution = snapshot.execution;
@@ -490,9 +486,16 @@ export async function rehydrateSessionSideState(
             }
           }
           worldId = snapshot.session.worldId;
+          if (
+            scope === "full" &&
+            branching &&
+            snapshot.session.branchEpoch !== undefined
+          )
+            void loadInitialBranches(dispatch, sessionId, isCurrent);
         },
       },
     );
+    await checkout;
     if (scope !== "full" || !worldId || !isCurrent()) return;
     const targetWorldId = worldId;
     await refreshSessionResource(dispatch, ["world", worldId], {
@@ -583,6 +586,7 @@ export function useSessionSubscription({
       dispatch,
       sessionIdRef,
       stateRef,
+      sessionGenerationRef,
       onReset: () => startRecovery("full"),
       // A buffered job end asked for its refresh when it arrived.
       onBackgroundJobEnded: () => {
@@ -597,7 +601,19 @@ export function useSessionSubscription({
       bufferedEvents = [];
       replaying = true;
       try {
-        for (const event of replay) applySubscriptionEvent(event);
+        for (const event of replay) {
+          if (
+            pendingBranchProjection(
+              dispatch,
+              sessionId,
+              undefined,
+              sessionGeneration,
+            ) &&
+            event.type !== "world.dimensions.changed"
+          )
+            continue;
+          applySubscriptionEvent(event);
+        }
       } finally {
         replaying = false;
       }
@@ -616,6 +632,7 @@ export function useSessionSubscription({
       let snapshotPublished = false;
       const observation = {
         stateRef,
+        sessionGenerationRef,
         activeTurnIdRef,
         onSnapshotApplied: () => {
           snapshotPublished = true;
@@ -698,6 +715,26 @@ export function useSessionSubscription({
         workspace
           .checkpoint(event.sessionId, actionId)
           .catch(ignoreError("checkpoint terminal background job"));
+      }
+      if (event.type === "branch.switched") {
+        // 登记不能等缓冲回放：更早的 HTTP 响应可能先提交。
+        applySubscriptionEvent(event);
+        return;
+      }
+      if (
+        event.type !== "system.reset" &&
+        event.type !== "system.connected" &&
+        event.type !== "world.dimensions.changed" &&
+        pendingBranchProjection(
+          dispatch,
+          sessionId,
+          undefined,
+          sessionGeneration,
+        )
+      ) {
+        // 这些事件可能来自新路线。等待完整视图，不把它们叠加到旧路线。
+        invalidateSessionResource(dispatch, ["branch-view", sessionId]);
+        return;
       }
       if (
         event.type === "character.upserted" ||
@@ -795,6 +832,7 @@ export function useSessionSubscription({
 
     return () => {
       closed = true;
+      cancelBranchProjection(dispatch, sessionId, sessionGeneration);
       clearTimeout(historyRetry);
       unregisterRetry();
       sub.close();
