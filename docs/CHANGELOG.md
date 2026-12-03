@@ -43,6 +43,7 @@ The macOS Apple Silicon build has no Developer ID signature or notarization. The
 - **Turn branch groundwork.** Rebuilding state from persisted branch nodes now keeps their messages and applies state deletions correctly. Browser checkpoints no longer carry references to branch nodes they do not contain, and media cleanup protects files still used by a branch.
 - **Cross-branch isolation for recovery, background jobs, and snapshot forks.** Switching branches clears recovery prompts from earlier epochs, scopes `executionSteps` to the active branch path and epoch, and blocks retries of background jobs queued on an earlier branch (`409 runtime_job_branch_mismatch`). Manual snapshots record the active branch's turn, and forking a snapshot captured on an inactive branch copies that branch's chat history, model history, and state. See [Turn Branches](en/reference/api.md#turn-branches).
 - Deleting a route preserves its saved snapshots. An interrupted rewrite restores the parent route on restart. Runtime retries and previous-turn failure summaries now use the selected route, not a sibling’s later turn.
+- Opening character forms now use the standard form action. A model can no longer leave the player stuck at character creation by inventing an action name the session cannot accept.
 
 ### Security
 
