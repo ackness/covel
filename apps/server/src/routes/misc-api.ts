@@ -812,7 +812,11 @@ export function createMiscApiRoutes(
             ok: false,
             latencyMs: Date.now() - startedAt,
             ...(ttfbMs !== null ? { ttfbMs } : {}),
-            error: failure.message,
+            // Source credentials belong to the server. Neither upstream nor
+            // plugin-supplied error text is safe to echo to the probe client.
+            error: preset.source
+              ? `Provider source probe failed (${failure.kind}${failure.statusCode !== undefined ? `, HTTP ${failure.statusCode}` : ""}).`
+              : failure.message,
             errorKind: failure.kind,
             testedTarget,
           });
