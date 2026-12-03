@@ -71,7 +71,7 @@ export function ProviderDetails({
     patch:
       | Partial<ProviderModelProfile>
       | ((profile: ProviderModelProfile) => Partial<ProviderModelProfile>),
-  ) => void;
+  ) => Promise<boolean>;
   onDeleteLocalModel: (modelRef: string) => void;
   onDuplicateLocalModel: (model: ProviderModelEntry) => void;
   onDeleteLocalProvider: () => void;
@@ -130,10 +130,8 @@ export function ProviderDetails({
     filteredServerModels.length + filteredLocalModels.length;
 
   const commitBaseUrl = () => {
-    if (localProfile && !activeSourceId && !baseUrl.conflict) {
-      const next = baseUrl.draft.trim();
-      baseUrl.setDraft(next);
-      if (next !== committedBaseUrl) onPatchLocalProfile({ baseUrl: next });
+    if (localProfile && !activeSourceId) {
+      void baseUrl.commit((next) => onPatchLocalProfile({ baseUrl: next }));
     }
   };
   return (
@@ -596,7 +594,7 @@ function ProviderModelRow({
   onDelete?: () => void;
   reasoningEffort?: ReasoningEffort;
   onReasoningChange?: (value: ReasoningEffort | undefined) => void;
-  onNameChange?: (value: string) => void;
+  onNameChange?: (value: string) => Promise<boolean>;
   onDuplicate?: () => void;
   busy?: boolean;
 }) {
@@ -706,13 +704,7 @@ function ProviderModelRow({
                   maxLength={100}
                   aria-invalid={nameDraft.conflict}
                   onChange={(event) => nameDraft.setDraft(event.target.value)}
-                  onBlur={() => {
-                    if (!nameDraft.conflict) {
-                      const next = nameDraft.draft.trim();
-                      nameDraft.setDraft(next);
-                      if (next !== (name ?? "")) onNameChange(next);
-                    }
-                  }}
+                  onBlur={() => void nameDraft.commit(onNameChange)}
                   onKeyDown={(event) => {
                     if (event.key === "Enter") event.currentTarget.blur();
                   }}

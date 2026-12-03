@@ -406,7 +406,7 @@ describe("LLM settings regressions", () => {
           },
         }}
         onAddModel={() => undefined}
-        onPatchLocalProfile={() => undefined}
+        onPatchLocalProfile={async () => false}
         onDeleteLocalModel={() => undefined}
         onDuplicateLocalModel={() => undefined}
         onDeleteLocalProvider={() => undefined}
@@ -447,7 +447,7 @@ describe("LLM settings regressions", () => {
     };
     const handlers = {
       onAddModel: () => undefined,
-      onPatchLocalProfile: () => undefined,
+      onPatchLocalProfile: async () => false,
       onDeleteLocalModel: () => undefined,
       onDuplicateLocalModel: () => undefined,
       onDeleteLocalProvider: () => undefined,
