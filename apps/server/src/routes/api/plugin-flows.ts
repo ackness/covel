@@ -37,9 +37,7 @@ import {
   packageHttpPermissions,
   pickPluginInstanceSurfaceFields,
 } from "./bootstrap/plugin-entry-api.js";
-import type { ProviderSourceHost } from "./bootstrap/provider-sources.js";
 import {
-  invalidateAndRefreshProviderSources,
   requireDeclaredCapabilities,
   requireInstancePluginAccess,
   resolveInstancePluginEntry,
@@ -54,7 +52,6 @@ export interface PluginFlowRoutesDeps {
   readonly instancePlugins: InstancePluginRegistry;
   readonly permissionService: PermissionService;
   readonly trustedSources: TrustedSourceService;
-  readonly providerSources?: ProviderSourceHost;
 }
 
 const startBodySchema = z
@@ -80,22 +77,7 @@ export function createPluginFlowRoutes(deps: PluginFlowRoutesDeps): Hono {
     instancePlugins,
     permissionService,
     trustedSources,
-    providerSources,
   } = deps;
-
-  async function refreshSourcesIfCompleted(
-    pluginId: string,
-    snapshot: { readonly status: string },
-  ): Promise<void> {
-    if (snapshot.status !== "completed") return;
-    await invalidateAndRefreshProviderSources(
-      providerSources,
-      registry.getCurrent(pluginId),
-      pluginId,
-      "plugin-flows",
-      `flow for "${pluginId}"`,
-    );
-  }
 
   const app = new Hono();
   app.use("*", async (c, next) => {
@@ -319,7 +301,6 @@ export function createPluginFlowRoutes(deps: PluginFlowRoutesDeps): Hono {
           makeContextFactory(pluginId, resolved.entry),
           c.req.raw.signal,
         );
-        await refreshSourcesIfCompleted(pluginId, snapshot);
         return c.json({ ok: true, run: snapshot });
       } catch (error) {
         return mapError(c, error);
@@ -345,7 +326,6 @@ export function createPluginFlowRoutes(deps: PluginFlowRoutesDeps): Hono {
           makeContextFactory(pluginId, resolved.entry),
           c.req.raw.signal,
         );
-        await refreshSourcesIfCompleted(pluginId, snapshot);
         return c.json({ ok: true, run: snapshot });
       } catch (error) {
         return mapError(c, error);
@@ -399,7 +379,6 @@ export function createPluginFlowRoutes(deps: PluginFlowRoutesDeps): Hono {
           makeContextFactory(pluginId, resolved.entry),
           c.req.raw.signal,
         );
-        await refreshSourcesIfCompleted(pluginId, snapshot);
         return c.json({ ok: true, run: snapshot });
       } catch (error) {
         return mapError(c, error);

@@ -321,7 +321,7 @@ export function createConfigFlowEngine(options?: {
             return;
           }
           try {
-            const snapshot = await applyStepLocked(
+            await applyStepLocked(
               run,
               {
                 stepId: run.step.stepId,
@@ -330,15 +330,16 @@ export function createConfigFlowEngine(options?: {
               },
               buildContext,
             );
-            if (snapshot.status === "completed" && onRunCompleted) {
-              await Promise.resolve(onRunCompleted(snapshot)).catch((error) => {
-                console.warn(
-                  "[config-flows] onRunCompleted hook failed:",
-                  error,
-                );
-              });
-            }
           } catch (error) {
+            // A late callback result or plugin failure must not resurrect a
+            // terminal run state (cancelled by reload/close/DELETE, or
+            // expired). `expireIfNeeded` yields, so the status re-read below
+            // is the one that counts, and it shares a synchronous segment
+            // with the failure mutation.
+            await expireIfNeeded(run);
+            if (closed || run.status !== "active") {
+              return;
+            }
             run.status = "failed";
             run.updatedAt = new Date(now()).toISOString();
             run.step = {
@@ -363,6 +364,10 @@ export function createConfigFlowEngine(options?: {
     nextStep: ConfigFlowStep,
     buildContext: ConfigFlowContextFactory,
   ): Promise<ConfigFlowRunSnapshot> => {
+    // The state mutation below must stay in the synchronous prefix of this
+    // function: callers perform their writability check and then invoke this
+    // without yielding, so no terminal transition can interleave. Never move
+    // an `await` above it.
     run.step = nextStep;
     run.status = nextStatusForStep(nextStep);
     run.updatedAt = new Date(now()).toISOString();
@@ -376,7 +381,48 @@ export function createConfigFlowEngine(options?: {
     } else if (run.loopbackSession) {
       attachLoopbackAutoAdvance(run, buildContext);
     }
-    return toSnapshot(run);
+    const snapshot = toSnapshot(run);
+    // Exactly-once completion notification: this mutation is the single
+    // active → completed transition for every entry path (start, step,
+    // device poll, loopback auto-advance), and runs never leave a terminal
+    // status, so the hook fires at most once per run.
+    if (snapshot.status === "completed" && onRunCompleted) {
+      try {
+        await Promise.resolve(onRunCompleted(snapshot));
+      } catch (error) {
+        console.warn("[config-flows] onRunCompleted hook failed:", error);
+      }
+    }
+    return snapshot;
+  };
+
+  /**
+   * Reject an operation whose run can no longer accept a step result. Mirrors
+   * the pre-flight errors so callers see the same 410/409 contract whether
+   * the terminal transition happened before or during the plugin handler.
+   *
+   * Concurrency contract for writable checks: `expireIfNeeded` may hand the
+   * microtask queue to a concurrent reload (`replacePlugin`) or `close()`,
+   * so every caller must re-read `closed` / `run.status` in the same
+   * synchronous segment that performs the write, after its last `await`.
+   * `applyValidatedStep` mutates before its own first `await` — never insert
+   * an `await` between a writable check and that call.
+   */
+  const throwRunNotWritable = (run: InternalFlowRun): never => {
+    if (run.status === "expired") {
+      throw new ConfigFlowError(
+        410,
+        "flow_run_expired",
+        "Configuration flow run has expired",
+      );
+    }
+    throw new ConfigFlowError(
+      409,
+      closed ? "flow_engine_closed" : "flow_run_not_active",
+      closed
+        ? "Configuration flow engine is closed"
+        : `Configuration flow run is already ${run.status}`,
+    );
   };
 
   const applyStepLocked = async (
@@ -385,19 +431,9 @@ export function createConfigFlowEngine(options?: {
     buildContext: ConfigFlowContextFactory,
     requestSignal?: AbortSignal,
   ): Promise<ConfigFlowRunSnapshot> => {
-    if (await expireIfNeeded(run)) {
-      throw new ConfigFlowError(
-        410,
-        "flow_run_expired",
-        "Configuration flow run has expired",
-      );
-    }
-    if (run.status !== "active") {
-      throw new ConfigFlowError(
-        409,
-        "flow_run_not_active",
-        `Configuration flow run is already ${run.status}`,
-      );
+    await expireIfNeeded(run);
+    if (closed || run.status !== "active") {
+      throwRunNotWritable(run);
     }
     if (!("stepId" in run.step) || run.step.stepId !== payload.stepId) {
       throw new ConfigFlowError(
@@ -472,6 +508,14 @@ export function createConfigFlowEngine(options?: {
       },
       ctx,
     );
+    // The plugin handler may outlive the run: a reload (`replacePlugin`),
+    // `close()`, or expiry can cancel it while the handler awaits. A late
+    // result must never resurrect that terminal state. The status check and
+    // the mutation inside `applyValidatedStep` share one synchronous segment.
+    await expireIfNeeded(run);
+    if (closed || run.status !== "active") {
+      throwRunNotWritable(run);
+    }
     const nextStep = validateStep(rawStep);
     return applyValidatedStep(run, nextStep, buildContext);
   };
@@ -634,6 +678,7 @@ export function createConfigFlowEngine(options?: {
           throw error;
         }
 
+        await expireIfNeeded(run);
         if (
           closed ||
           run.status !== "active" ||
@@ -642,13 +687,7 @@ export function createConfigFlowEngine(options?: {
         ) {
           await closeLoopback(run);
           if (runs.get(runId) === run) runs.delete(runId);
-          throw new ConfigFlowError(
-            409,
-            closed ? "flow_engine_closed" : "flow_run_not_active",
-            closed
-              ? "Configuration flow engine is closed"
-              : "Configuration flow run was cancelled while starting",
-          );
+          throwRunNotWritable(run);
         }
 
         return applyValidatedStep(run, firstStep, buildContext);
@@ -674,9 +713,22 @@ export function createConfigFlowEngine(options?: {
         ) {
           const ctx = makeRunContext(run, buildContext, requestSignal);
           const polled = await run.definition.poll(ctx);
-          if (polled !== null && polled !== undefined) {
-            return applyValidatedStep(run, validateStep(polled), buildContext);
+          // Same late-result protection as `step`: reload, shutdown or expiry
+          // may have ended the run while `poll` awaited upstream. Settle the
+          // expiry transition even when `poll` returns `null`, so this read
+          // reports `expired` instead of a stale active snapshot.
+          await expireIfNeeded(run);
+          if (
+            polled === null ||
+            polled === undefined ||
+            closed ||
+            run.status !== "active"
+          ) {
+            return toSnapshot(run);
           }
+          // The status check above and the mutation inside `applyValidatedStep`
+          // share one synchronous segment.
+          return applyValidatedStep(run, validateStep(polled), buildContext);
         }
         return toSnapshot(run);
       });
