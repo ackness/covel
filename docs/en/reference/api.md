@@ -3379,7 +3379,7 @@ Extra rules for fields:
 - **`expectsBackgroundFollower`**: a sync entry runtime that only builds a prompt, and is expected to trigger a background follower, can set this to `true`. The framework queues one durable background job right away and returns `202`. The worker then runs the entry runtime and queues the follower. This lets the interface show the task without waiting for the prompt's LLM call to finish.
 - **`retryFromTurnId`**: the server reads the `turn_results` that were saved for that turn, and treats the runtime outputs recorded there as the upstream results for this run. The target runtime's `io.inputs` / `schedule.needs` are therefore resolved from the original turn's narrative. (In an ordinary manual run, these resolve to empty.)
   - These results are used only as context. This run does not save them again.
-  - If the turn is not found: `404 retry_turn_not_found`.
+  - The server checks the source against the active route under the session lock, before synchronous execution or both at enqueue and before background execution. A missing or off-route turn gives `404 retry_turn_not_found`; it never becomes a source-free run.
   - If the turn was not committed successfully (its `commitStatus` is not `committed`, meaning it was rolled back or not yet settled): `409 retry_source_not_committed`. A successful result from an uncommitted turn cannot satisfy a downstream `needs` condition.
   - This path does not check that the target failed, so it does not hand back the original turn's trigger event, and write services answer `unavailable`. It does not count as a recovery of that source either: its success does not end the target's failure, and its failure does not make the target retriable again. To recover an event-triggered task or the write-service operations it missed, use the [`retry_runtime` / `retry_failed_runtimes`](#limits-of-a-batch-recovery) actions.
 
@@ -3947,7 +3947,7 @@ Instance-capable packages (`scope: instance` or `scope: both`) permitted by L1�
 
 - `POST /api/plugins/:pluginId/actions/:action`: runs a manifest-declared (`contributes.appActions`) registered action handler and returns `{ ok: true, result }`, refreshing any mounted `providerSources` statuses afterwards.
 - `GET /api/plugins/:pluginId/instance-data/:namespace`: lists non-secret instance KV records written through `covel.instanceData` (`_` namespaces rejected with `400 invalid_namespace`), sets `Cache-Control: no-store`, and returns `{ ok: true, entries: [{ key, value, updatedAt }] }`.
-- `POST /api/plugins/:pluginId/flows/:flowId/start`, `GET …/runs/:runId`, `POST …/runs/:runId/step`, `DELETE …/runs/:runId`: start, poll, submit steps for, and cancel declared `contributes.flows` wizards; completion refreshes mounted `providerSources` summaries and notifies browser settings listeners.
+- `POST /api/plugins/:pluginId/flows/:flowId/start`, `GET …/runs/:runId`, `POST …/runs/:runId/step`, `DELETE …/runs/:runId`: start, poll, submit steps for, and cancel declared `contributes.flows` wizards; each run triggers one refresh of its mounted `providerSources` on entering `completed`. Later GETs only read the result. Late form, device-code, and loopback results cannot advance a run after plugin reload or expiry.
 - `GET /api/provider-sources`: returns `{ sources }` summarizing registered `provider.source@1` definitions, supported protocols/modes, auth flows, read-only endpoints, and account summaries (no plaintext secrets; disabled via L1 ceiling on `browser-private` / `hosted`).
 - `GET /api/provider-sources/:pluginId/:sourceId/usage?account=...`: queries usage/quota summaries for a source and optional account, returning `{ usage }` (or `403 capability_denied` when `plugin.providerSource` is disabled).
 
@@ -4986,7 +4986,7 @@ Reads one snapshot by id, including the full `payload`, and returns the `Snapsho
 The response is the player-visible view of the snapshot. The rules are the same as for other read endpoints:
 
 - `payload.pluginData` leaves out hidden namespaces (`_hidden.*`) and the kernel's bookkeeping rows. The other rows are shown in the public form of the plugin data API.
-- `payload.runtimeExports` leaves out the exports of runtimes that declare `io.concealed`.
+- `payload.runtimeExports` includes only revisions marked public at publication whose runtime is not currently marked `io.concealed`. Removing or upgrading a plugin does not reveal old concealed values. Revisions without a visibility marker are hidden, but retained for restore and fork.
 - `payload.suspensions` shows only the same summary fields as `GET /suspensions`. It leaves out the continuation context (the prompt).
 
 Snapshots in storage stay complete. Forking and restoring read storage directly, so this filter does not affect them.
@@ -5102,11 +5102,15 @@ Other rules:
 
 ### Turn Branches
 
-The in-session turn tree (`turn_nodes`) exposes four routes protected by the standard session access guard. Mutations revalidate session ownership, incarnation, and deletion status under the session lock. Switching and deleting check for pending approvals and jobs without holding the lock while waiting for them to finish. A new turn still waits for work that requires settlement before executing under the session lock.
+The in-session turn tree (`turn_nodes`) exposes the following routes protected by the standard session access guard. Mutations revalidate session ownership, incarnation, and deletion status under the session lock. Switching and deleting check for pending approvals and jobs without holding the lock while waiting for them to finish. A new turn still waits for work that requires settlement before executing under the session lock.
 
 #### `GET /api/sessions/:id/branches`
 
 Returns the session's branch topology summary (`SessionBranchSummary`): `activeNodeId`, `branchEpoch`, and `nodes[]` ordered by `(createdAt, id)`. Each node carries `id`, `parentNodeId`, `activeChildId`, `turnId`, `logicalTurn`, `seq`, `checkpointKind`, `createdAt`, `childCount`, plus optional `label` and `inputSummary`.
+
+#### `GET /api/sessions/:id/branches/view`
+
+Returns the branch summary and `view` under the same session lock. `view.session.branchEpoch` matches the summary's `branchEpoch`. A busy session can return `409 session_busy`; retry later rather than combining two independent reads.
 
 #### `POST /api/sessions/:id/branches/switch`
 
@@ -5626,7 +5630,7 @@ interface SseEnvelope {
 
 #### `POST /api/ai/ping`
 
-Tests whether a model works, using one minimal request. It returns the provider, model, and latency that were actually used.
+Tests whether a model works, using one minimal request. It returns the provider, model, and latency that were actually used. For a plugin provider source, a failed call reports the failure kind and HTTP status when available, never the upstream or plugin error text.
 
 **Request**
 

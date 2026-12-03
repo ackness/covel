@@ -3379,7 +3379,7 @@ command 级，JSON-RENDER 的结构化写法（`args` 与 `input` 互斥）：
 - **`expectsBackgroundFollower`**：一个 sync 的入口 runtime 如果只负责生成 prompt，并且预计会触发后台 follower，可以设为 `true`。框架会立即排入一条持久后台任务并返回 `202`，由 worker 执行入口 runtime 并排入 follower。这样界面不用等 prompt 的 LLM 调用结束就能显示任务。
 - **`retryFromTurnId`**：服务端读取该回合已持久化的 `turn_results`，把里面记录的 runtime 输出当作本次执行的上游结果。目标 runtime 的 `io.inputs` / `schedule.needs` 因此按原回合的叙事解析（普通手动运行时这些都解析为空）。
   - 这些结果只当上下文用，不会被本次执行重复保存。
-  - 找不到该回合：`404 retry_turn_not_found`。
+  - 服务端在会话锁内按当前路线校验来源：同步调用在执行前校验，后台调用在入队时和 worker 执行前都校验。找不到该回合或来源不在当前路线：`404 retry_turn_not_found`，不会退回无来源执行。
   - 该回合没有提交成功（`commitStatus` 不是 `committed`，即已回滚或还没结算）：`409 retry_source_not_committed`。没提交的回合里的成功结果不能满足下游的 `needs` 条件。
   - 这条路径不核对目标是否失败，所以不交还原回合的触发事件，写服务也得到 `unavailable`。它也不算这个来源的恢复：它的成功不会结束目标的失败，它的失败也不会让目标重新可重试。要恢复事件触发的任务或补上它的写服务操作，用 action 的 [`retry_runtime` / `retry_failed_runtimes`](#批量恢复的边界)。
 
@@ -3945,7 +3945,7 @@ runtime 报告失败时，它的原始错误保留在 `result.runtimeResults` �
 
 - `POST /api/plugins/:pluginId/actions/:action`：调用清单 `contributes.appActions` 声明且入口注册的实例动作，返回 `{ ok: true, result }`；成功后会自动刷新该插件挂载的 `providerSources` 状态。
 - `GET /api/plugins/:pluginId/instance-data/:namespace`：读取插件经 `covel.instanceData` 保存的非秘密 KV 条目（禁止 `_` 开头命名空间，返回 `400 invalid_namespace`），响应头含 `Cache-Control: no-store`，主体 `{ ok: true, entries: [{ key, value, updatedAt }] }`。
-- `POST /api/plugins/:pluginId/flows/:flowId/start` / `GET …/runs/:runId` / `POST …/runs/:runId/step` / `DELETE …/runs/:runId`：启动、轮询、推进或取消 `contributes.flows` 声明的 Config Flow 多步骤向导，向导完结时自动刷新对应 `providerSources` 状态并可驱动浏览器设置面板重取摘要。
+- `POST /api/plugins/:pluginId/flows/:flowId/start` / `GET …/runs/:runId` / `POST …/runs/:runId/step` / `DELETE …/runs/:runId`：启动、轮询、推进或取消 `contributes.flows` 声明的 Config Flow 多步骤向导，每个 run 首次进入 `completed` 时触发一次对应 `providerSources` 状态刷新，之后的 GET 只读取结果。插件重载或 run 过期后，迟到的表单、设备码和回环结果不会重新推进向导。
 - `GET /api/provider-sources`：返回 `{ sources }`，每项为各 `provider.source@1` 的状态、允许协议/模式、关联认证流、只读端点与账号摘要（不含秘密令牌）；`browser-private` / 托管形态禁用 `plugin.providerSource`。
 - `GET /api/provider-sources/:pluginId/:sourceId/usage?account=...`：按插件源和可选 `account` 查询用量或额度，返回 `{ usage }`；L1 天花板禁用时返回 `403 capability_denied`。
 
@@ -4982,7 +4982,7 @@ agent 恢复沿用已用步数、纠正计数及其准入上限，不把答案�
 返回的是快照的玩家可见视图，规则与其他读取接口相同：
 
 - `payload.pluginData` 不含隐藏命名空间（`_hidden.*`）和内核记账行，其余行按插件数据 API 的公开形态给出。
-- `payload.runtimeExports` 不含声明了 `io.concealed` 的 runtime 的导出。
+- `payload.runtimeExports` 只返回发布时明确公开、且当前未声明 `io.concealed` 的导出修订。卸载或升级插件不会公开过去的隐蔽值。旧快照中没有可见性标记的修订不展示，恢复与分叉仍保留原值。
 - `payload.suspensions` 只给出与 `GET /suspensions` 相同的摘要字段，不含续接上下文（提示词）。
 
 存储里的快照保持完整。分叉和恢复直接读存储，不受这层过滤影响。
@@ -5098,11 +5098,15 @@ runtime 导出的处理：
 
 ### 回合分支
 
-会话内的回合分支树（`turn_nodes`）暴露以下四个端点，使用统一的会话访问守卫；变更端点在会话锁内重新校验会话所有者、化身和删除状态。切换与删除检查待审批项和后台作业，不持锁等待它们完成。实际运行新回合前仍需等待要求结算的工作，再在会话锁内执行。
+会话内的回合分支树（`turn_nodes`）提供以下端点，使用统一的会话访问守卫；变更端点在会话锁内重新校验会话所有者、化身和删除状态。切换与删除检查待审批项和后台作业，不持锁等待它们完成。实际运行新回合前仍需等待要求结算的工作，再在会话锁内执行。
 
 #### `GET /api/sessions/:id/branches`
 
 返回会话的分支拓扑摘要（`SessionBranchSummary`）：`activeNodeId`、`branchEpoch` 和按 `(createdAt, id)` 排序的 `nodes[]`（每项包含 `id`、`parentNodeId`、`activeChildId`、`turnId`、`logicalTurn`、`seq`、`checkpointKind`、`createdAt`、`childCount`，以及可选的 `label` 和 `inputSummary`）。
+
+#### `GET /api/sessions/:id/branches/view`
+
+在同一会话锁内返回分支摘要及 `view`。`view.session.branchEpoch` 与摘要的 `branchEpoch` 一致。其他操作占用会话锁时，服务端可返回 `409 session_busy`；稍后重试，不要用两次独立读取拼接视图。
 
 #### `POST /api/sessions/:id/branches/switch`
 
@@ -5622,7 +5626,7 @@ interface SseEnvelope {
 
 #### `POST /api/ai/ping`
 
-用一次最小的请求测试某个模型能不能用，返回实际用到的服务商、模型和延迟。
+用一次最小的请求测试某个模型能不能用，返回实际用到的服务商、模型和延迟。使用插件供应商源时，失败响应只说明错误类别和可用的 HTTP 状态码，不回传上游或插件的错误文本。
 
 **请求**
 
