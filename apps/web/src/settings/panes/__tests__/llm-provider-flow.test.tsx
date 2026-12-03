@@ -435,9 +435,11 @@ it.each([
     }) as HTMLInputElement;
     fireEvent.change(input, { target: { value: draft } });
     const gate = deferred<void>();
-    vi.mocked(adapter.save).mockImplementationOnce(() => gate.promise);
+    vi.mocked(adapter.save)
+      .mockClear()
+      .mockImplementationOnce(() => gate.promise);
     fireEvent.blur(input);
-    await waitFor(() => expect(adapter.save).toHaveBeenCalled());
+    await waitFor(() => expect(adapter.save).toHaveBeenCalledTimes(1));
     expect(input.matches(":disabled")).toBe(false);
     await act(async () => gate.reject(new Error("synthetic delayed failure")));
     await waitFor(() =>
@@ -472,7 +474,7 @@ it.each([
   { field: "endpoint", draft: "https://edited.example/v1" },
   { field: "model name", draft: "Edited model name" },
 ])(
-  "accepts a normalized $field draft without reporting an external conflict",
+  "keeps a newer $field draft when the previous normalized save finishes",
   async ({ field, draft }) => {
     const profile = {
       ...importedProfile,
@@ -493,22 +495,102 @@ it.each([
         ? { ...profile, baseUrl: value }
         : { ...profile, models: [{ ...profile.models[0], name: value }] },
     ];
+    const gate = deferred<void>();
+    vi.mocked(adapter.save)
+      .mockClear()
+      .mockImplementationOnce(async (entries) => {
+        await gate.promise;
+        persistedEntries = structuredClone(entries);
+      });
     fireEvent.change(input, { target: { value: `  ${draft}  ` } });
     fireEvent.blur(input);
     await waitFor(() =>
-      expect(persistedEntries["llm.providers"]).toEqual(expected(draft)),
+      expect(adapter.save).toHaveBeenCalledWith(
+        expect.objectContaining({ "llm.providers": expected(draft) }),
+      ),
     );
-    await waitFor(() => expect(input.value).toBe(draft));
-    expect(screen.queryByText(i18n.t("settings.draftConflict"))).toBeNull();
+    expect(input.value).toBe(draft);
+    expect(persistedEntries["llm.providers"]).toEqual([profile]);
 
     const next = `${draft}-next`;
     fireEvent.change(input, { target: { value: next } });
-    fireEvent.blur(input);
-    await waitFor(() =>
-      expect(persistedEntries["llm.providers"]).toEqual(expected(next)),
-    );
+    await act(async () => gate.resolve());
+    expect(persistedEntries["llm.providers"]).toEqual(expected(draft));
+    expect(input.value).toBe(next);
+    expect(screen.queryByText(i18n.t("settings.draftConflict"))).toBeNull();
+
+    await act(async () => fireEvent.blur(input));
+    expect(persistedEntries["llm.providers"]).toEqual(expected(next));
   },
 );
+
+it.each(["before", "after"])(
+  "restores the original endpoint when the second blur occurs %s the first save finishes",
+  async (timing) => {
+    await mocks.store.set("llm.providers", [importedProfile]);
+    render(<LlmPresetsPane />);
+    fireEvent.click(screen.getByRole("button", { name: /fixture.*1 model/ }));
+    const input = screen.getByRole("textbox", {
+      name: "API endpoint",
+    }) as HTMLInputElement;
+    const gate = deferred<void>();
+    const save = vi.mocked(adapter.save);
+    save.mockClear().mockImplementationOnce(async (entries) => {
+      await gate.promise;
+      persistedEntries = structuredClone(entries);
+    });
+    const baseUrl = "https://edited.example/v1";
+    fireEvent.change(input, { target: { value: baseUrl } });
+    await act(async () => fireEvent.blur(input));
+    expect(save).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(input, { target: { value: importedProfile.baseUrl } });
+    if (timing === "before") fireEvent.blur(input);
+    expect(save).toHaveBeenCalledTimes(1);
+    await act(async () => gate.resolve());
+
+    expect(input.value).toBe(importedProfile.baseUrl);
+    expect(screen.queryByText(i18n.t("settings.draftConflict"))).toBeNull();
+    if (timing === "after") {
+      expect(persistedEntries["llm.providers"]).toEqual([
+        { ...importedProfile, baseUrl },
+      ]);
+      await act(async () => fireEvent.blur(input));
+    }
+    expect(
+      save.mock.calls.map(([entries]) => entries["llm.providers"]),
+    ).toEqual([[{ ...importedProfile, baseUrl }], [importedProfile]]);
+    expect(persistedEntries["llm.providers"]).toEqual([importedProfile]);
+  },
+);
+
+it("does not mistake an external change for a failed endpoint save", async () => {
+  await mocks.store.set("llm.providers", [importedProfile]);
+  render(<LlmPresetsPane />);
+  fireEvent.click(screen.getByRole("button", { name: /fixture.*1 model/ }));
+  const input = screen.getByRole("textbox", {
+    name: "API endpoint",
+  }) as HTMLInputElement;
+  const external = { ...importedProfile, baseUrl: "https://other.example/v1" };
+  const draft = "https://latest.example/v1";
+  vi.mocked(adapter.save).mockRejectedValueOnce(new Error("synthetic failure"));
+  fireEvent.change(input, { target: { value: external.baseUrl } });
+  await act(async () => fireEvent.blur(input));
+  expect(persistedEntries["llm.providers"]).toEqual([importedProfile]);
+
+  fireEvent.change(input, { target: { value: draft } });
+  await act(async () => mocks.store.set("llm.providers", [external]));
+  expect(screen.getByText(i18n.t("settings.draftConflict"))).toBeTruthy();
+  expect(input.value).toBe(draft);
+  vi.mocked(adapter.save).mockClear();
+  await act(async () => fireEvent.blur(input));
+  expect(adapter.save).not.toHaveBeenCalled();
+  expect(persistedEntries["llm.providers"]).toEqual([external]);
+
+  fireEvent.click(screen.getByRole("button", { name: "Reload saved value" }));
+  expect(input.value).toBe(external.baseUrl);
+  expect(screen.queryByText(i18n.t("settings.draftConflict"))).toBeNull();
+});
 
 it("preserves an edited connection instead of applying an import read from an older base", async () => {
   await mocks.store.set("llm.providers", [importedProfile]);
@@ -694,8 +776,9 @@ it("auto-binds when adding the first text model to an existing provider and guid
   fireEvent.click(dialog.getByRole("button", { name: /Add 1 model/i }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
-  const firstRef = mocks.store.get<ProviderModelProfile[]>("llm.providers")?.[0]
-    ?.models[0]?.ref;
+  const firstRef =
+    mocks.store.get<ProviderModelProfile[]>("llm.providers")?.[0]?.models[0]
+      ?.ref;
   expect(firstRef).toEqual(expect.any(String));
   expect(persistedEntries["llm.slotConfig"]).toEqual({
     story: { modelRef: firstRef },
@@ -714,7 +797,9 @@ it("auto-binds when adding the first text model to an existing provider and guid
   expect(status.textContent).toContain(
     "Model added. Assign it in AI roles to use it for gameplay.",
   );
-  fireEvent.click(within(status).getByRole("button", { name: "Open AI roles" }));
+  fireEvent.click(
+    within(status).getByRole("button", { name: "Open AI roles" }),
+  );
   expect(onOpenAiRoles).toHaveBeenCalledTimes(1);
 });
 
@@ -744,6 +829,8 @@ it("shows a persistent AI roles banner when a configured text model is unassigne
   expect(banner.textContent).toContain(
     "A model you configured still needs an AI role assignment.",
   );
-  fireEvent.click(within(banner).getByRole("button", { name: "Open AI roles" }));
+  fireEvent.click(
+    within(banner).getByRole("button", { name: "Open AI roles" }),
+  );
   expect(onOpenAiRoles).toHaveBeenCalledTimes(1);
 });

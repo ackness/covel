@@ -337,9 +337,9 @@ export function LlmPresetsPane({
       | Partial<ProviderModelProfile>
       | ((profile: ProviderModelProfile) => Partial<ProviderModelProfile>),
   ) => {
-    if (!selectedProvider?.localProfile) return;
+    if (!selectedProvider?.localProfile) return Promise.resolve(false);
     const selectedId = normalizeProviderId(selectedProvider.id);
-    void commit((current) =>
+    return commit((current) =>
       current.map((profile) =>
         normalizeProviderId(profile.id) === selectedId
           ? {
