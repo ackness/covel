@@ -61,8 +61,13 @@ abstract class BaseBoundary extends React.Component<
   protected handleCopy = (): void => {
     const err = this.state.error;
     if (!err) return;
-    const payload = `${err.name}: ${err.message}\n\n${err.stack ?? "(no stack)"}`;
-    void copyToClipboard(payload);
+    const header = `${err.name}: ${err.message}`;
+    const stack = err.stack ?? "(no stack)";
+    const hasHeader =
+      stack === header ||
+      stack.startsWith(`${header}\n`) ||
+      stack.startsWith(`${header}\r\n`);
+    void copyToClipboard(hasHeader ? stack : `${header}\n\n${stack}`);
   };
 
   protected handleReload = (): void => {
