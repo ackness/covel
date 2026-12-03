@@ -75,9 +75,12 @@ export default function ({ tool }, createFormTool) {
     name: "create-character-form",
     description:
       "Create the opening character form. Collect characterName and optional declared string/enum attributes only; retain numeric and compound attribute defaults.",
-    // The validator is set below, not chosen by the model: keep it out of the
-    // LLM contract and drop validation metadata the model passed anyway.
-    parameters: createFormTool.parametersSchema.omit({ validation: true }),
+    // Use the ordinary form action and the name validator below. Neither is
+    // model input: an invented action kind makes the player's answer unsendable.
+    parameters: createFormTool.parametersSchema.omit({
+      actionKind: true,
+      validation: true,
+    }),
     execute: async (params, context) => {
       const schema = context.world.characterSchema;
       const attributes = new Map(

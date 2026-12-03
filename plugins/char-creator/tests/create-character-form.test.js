@@ -61,12 +61,19 @@ const params = {
 };
 
 describe("create-character-form schema boundary", () => {
-  it("sets the name validator itself and ignores a validator the model passed", async () => {
+  it("owns the name validator and leaves submission on the default form action", async () => {
     expect(createCharacterForm.jsonSchema.properties).not.toHaveProperty(
       "validation",
     );
+    expect(createCharacterForm.jsonSchema.properties).not.toHaveProperty(
+      "actionKind",
+    );
     const result = await createCharacterForm.execute(
-      { ...params, validation: { name: "characterName", data: null } },
+      {
+        ...params,
+        actionKind: "character-creation",
+        validation: { name: "characterName", data: null },
+      },
       {
         ...context,
         world: {
@@ -92,6 +99,7 @@ describe("create-character-form schema boundary", () => {
       },
     );
     expect(result).toMatchObject({ created: true, fieldCount: 1 });
+    expect(result.interaction).not.toHaveProperty("actionKind");
     expect(result.interaction.validation).toEqual({
       name: "player-name",
       data: {

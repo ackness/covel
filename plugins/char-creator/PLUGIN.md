@@ -1,6 +1,6 @@
 ---
 kind: core
-version: 0.0.50
+version: 0.0.51
 displayName: Character Creator
 description: >-
   Helps you create your hero and keeps track of the characters you meet in
