@@ -54,6 +54,10 @@ import {
   type CommitFollowUpQueue,
   type QueuedCommitFollowUps,
 } from "../commit-envelope.js";
+import {
+  loadManualRetrySeedResults,
+  ManualRetrySourceError,
+} from "./retry-source.js";
 import { RuntimeJobNoLongerCurrentError } from "./runtime-job-worker.js";
 import type { SettleWaitBudget } from "./settled-session-lock.js";
 
@@ -78,6 +82,8 @@ export async function requireLiveScope(
 }
 
 export function runtimeQueueErrorResponse(c: Context, err: unknown): Response {
+  if (err instanceof ManualRetrySourceError)
+    return c.json(errorBody(err.message, { code: err.code }), err.status);
   if (err instanceof SessionNotActiveError)
     return c.json(errorBody(err.message, { code: "session_not_active" }), 409);
   if (err instanceof SessionApprovalScopeChangedError)
@@ -182,6 +188,8 @@ export interface RunManualTurnArgs extends QueuedRunControl, RunCommitSteps {
    */
   readonly retrySeedResults?: readonly RuntimeResult[];
   readonly sourceTurnId?: string;
+  /** 显式 RPC 来源；在会话锁内校验并读取，不接受请求预读的种子。 */
+  readonly retryFromTurnId?: string;
   /**
    * The player's plugin settings. Every run snapshots them once, as it builds
    * its turn input, so the execution and its hooks read one frozen copy.
@@ -506,6 +514,7 @@ export function createPluginRpcRuntimeTurnRunner(
   readonly expectedBranchEpoch?: number;
       readonly expectedPluginVersion?: string;
       readonly expectedPluginId?: string;
+      readonly prepareInput?: (live: SessionRecord) => Promise<TurnInput>;
       readonly beforeCommit?: (args: {
         readonly backgroundTurnId: string;
         readonly backgroundExecutionId: string;
@@ -583,27 +592,36 @@ export function createPluginRpcRuntimeTurnRunner(
               // Detached work does not hold the main session lock during provider
               // execution. Take it briefly to linearize authorization against a
               // concurrent revoke/disable/delete before spending external work.
-              const executionScope = await withBackgroundSessionLock(
-                ctx.sessionLock,
-                ctx.sessionId,
-                async () => {
-                  const live = await requireLiveApprovedSession(runtimeId);
-                  assertCurrentBranch(live);
-                  if (
-                    opts.expectedSessionIncarnation &&
-                    sessionIncarnationIdentity(live) !==
-                      opts.expectedSessionIncarnation
-                  ) {
-                    throw new SessionApprovalScopeChangedError();
-                  }
-                  assertPluginVersion();
-                  await opts.beforeExecute?.();
-                  executionSignal?.throwIfAborted();
-                  return hookScopeFor(live, turnInput.userSettings);
-                },
-                executionSignal,
-              );
-              const execution = await executeTurn(turnInput, activeRuntimes(), {
+              const { executionInput, executionScope } =
+                await withBackgroundSessionLock(
+                  ctx.sessionLock,
+                  ctx.sessionId,
+                  async () => {
+                    const live = await requireLiveApprovedSession(runtimeId);
+                    assertCurrentBranch(live);
+                    if (
+                      opts.expectedSessionIncarnation &&
+                      sessionIncarnationIdentity(live) !==
+                        opts.expectedSessionIncarnation
+                    ) {
+                      throw new SessionApprovalScopeChangedError();
+                    }
+                    assertPluginVersion();
+                    await opts.beforeExecute?.();
+                    const executionInput =
+                      (await opts.prepareInput?.(live)) ?? turnInput;
+                    executionSignal?.throwIfAborted();
+                    return {
+                      executionInput,
+                      executionScope: hookScopeFor(
+                        live,
+                        executionInput.userSettings,
+                      ),
+                    };
+                  },
+                  executionSignal,
+                );
+              const execution = await executeTurn(executionInput, activeRuntimes(), {
                 ...ctx.deps,
                 hookScope: executionScope,
                 store: ctx.store,
@@ -708,6 +726,16 @@ export function createPluginRpcRuntimeTurnRunner(
       turnId: args.turnId,
       concealedRuntimeIds: concealedRuntimeIds(activeRuntimes()),
     });
+    const manualTrigger: NonNullable<TurnInput["manualTrigger"]> = {
+      runtimeId: args.runtimeId,
+      ...(args.sourceTurnId ? { sourceTurnId: args.sourceTurnId } : {}),
+      ...(args.payload !== undefined && args.payload !== null
+        ? { payload: args.payload as Record<string, unknown> }
+        : {}),
+      ...(args.retrySeedResults?.length
+        ? { retrySeedResults: args.retrySeedResults }
+        : {}),
+    };
     const turnInput: TurnInput = {
       sessionId: ctx.sessionId,
       turnId: args.turnId,
@@ -715,16 +743,7 @@ export function createPluginRpcRuntimeTurnRunner(
       locale: ctx.session.locale,
       // A manual RPC trigger is not a player turn.
       origin: "manual",
-      manualTrigger: {
-        runtimeId: args.runtimeId,
-        ...(args.sourceTurnId ? { sourceTurnId: args.sourceTurnId } : {}),
-        ...(args.payload !== undefined && args.payload !== null
-          ? { payload: args.payload as Record<string, unknown> }
-          : {}),
-        ...(args.retrySeedResults && args.retrySeedResults.length > 0
-          ? { retrySeedResults: args.retrySeedResults }
-          : {}),
-      },
+      manualTrigger,
       ...(ctx.session.runtimeModelOverrides
         ? { runtimeModelOverrides: ctx.session.runtimeModelOverrides }
         : {}),
@@ -732,6 +751,18 @@ export function createPluginRpcRuntimeTurnRunner(
         ? { userSettings: snapshotUserSettings(args.userSettings) }
         : {}),
     };
+
+    const sourceTurnId = args.retryFromTurnId;
+    const prepareInput = sourceTurnId === undefined
+      ? undefined
+      : async (live: SessionRecord): Promise<TurnInput> => ({
+          ...turnInput,
+          manualTrigger: {
+            ...manualTrigger,
+            sourceTurnId,
+            retrySeedResults: await loadManualRetrySeedResults(ctx.store, live, sourceTurnId),
+          },
+        });
 
     // Background mode has already returned 202 to the client and detached from
     // the request, and the only manual runtime that uses it is a media
@@ -744,6 +775,7 @@ export function createPluginRpcRuntimeTurnRunner(
       ? await runDetached(args.runtimeId, turnInput, emitter, {
           executionSignal: args.executionSignal,
           ...queuedRunOptions(args),
+          ...(prepareInput ? { prepareInput } : {}),
           commitSteps: commitStepsOf(args),
           rejectSuspension: true,
         }).then((r) => ({
@@ -756,9 +788,10 @@ export function createPluginRpcRuntimeTurnRunner(
         )(() =>
           withSnapshot(async () => {
             const live = await requireLiveApprovedSession(args.runtimeId);
-            const hookScope = hookScopeFor(live, turnInput.userSettings);
+            const executionInput = (await prepareInput?.(live)) ?? turnInput;
+            const hookScope = hookScopeFor(live, executionInput.userSettings);
             executionSignal?.throwIfAborted();
-            const execution = await executeTurn(turnInput, activeRuntimes(), {
+            const execution = await executeTurn(executionInput, activeRuntimes(), {
               ...ctx.deps,
               hookScope,
               turnControl,

@@ -59,10 +59,8 @@ import {
 
 import { Hono } from "hono";
 import { COMMUNITY_SERVER_CODE_ACTION } from "@covel/approval";
-import { resolveActiveBranchTurnIds } from "@covel/runtime";
 import {
   type RpcCommandInvocation,
-  type RuntimeResult,
   type SessionSlashCommand,
 } from "@covel/shared";
 import { getPluginTrustInfo } from "@covel/plugin-loader";
@@ -85,6 +83,7 @@ import {
   requireLiveScope,
   runtimeQueueErrorResponse,
 } from "./plugin-rpc/runtime-turn.js";
+import { loadManualRetrySeedResults } from "./plugin-rpc/retry-source.js";
 import { commitFailureMessage } from "./plugin-rpc/runtime-response.js";
 import { rateLimiter } from "../../middleware/rate-limit.js";
 import {
@@ -317,44 +316,6 @@ pluginRpcRoutes.post("/:id/plugin-rpc", rateLimiter({ max: 30 }), async (c) => {
     // already-activated community plugins (idempotent).
     await c.get("activatePluginServerCode")?.(body.pluginId, sessionId);
 
-    // Retry mode: load the original turn's persisted artifact so the retried
-    // runtime resolves its inject/needs against the recorded outputs
-    // (narrative etc.) instead of empty manual-trigger context.
-    let retrySeedResults: readonly RuntimeResult[] | undefined;
-    if (body.retryFromTurnId) {
-      const lineage = await resolveActiveBranchTurnIds(store, sessionId);
-      const [row] = lineage && !lineage.has(body.retryFromTurnId)
-        ? []
-        : await store.queryTurnResults(sessionId, {
-            turnId: body.retryFromTurnId,
-            limit: 1,
-          });
-      if (!row) {
-        return c.json(
-          errorBody(
-            `turn "${body.retryFromTurnId}" has no persisted results in session ${sessionId}`,
-            { code: "retry_turn_not_found" },
-          ),
-          404,
-        );
-      }
-      // A rolled-back turn's results were never committed: seeding them would
-      // let the retried runtime pass its upstream gate on writes that no longer
-      // exist.
-      if (row.commitStatus !== "committed") {
-        return c.json(
-          errorBody(
-            `turn "${body.retryFromTurnId}" has not committed; recover the original action first`,
-            { code: "retry_source_not_committed" },
-          ),
-          409,
-        );
-      }
-      retrySeedResults = (
-        Array.isArray(row.runtimeResults) ? row.runtimeResults : []
-      ) as RuntimeResult[];
-    }
-
     const turnId = crypto.randomUUID();
     // Provider services this request hands to the jobs its commit queues,
     // withdrawn if that commit does not land.
@@ -461,8 +422,11 @@ pluginRpcRoutes.post("/:id/plugin-rpc", rateLimiter({ max: 30 }), async (c) => {
       try {
         queued = await sessionLock.withLock(sessionId, async () => {
           const live = await assertLiveTargetAuthorized();
-          return store.withTransaction((tx) =>
-            enqueueActivatedRuntimeJob(tx, {
+          return store.withTransaction(async (tx) => {
+            if (body.retryFromTurnId !== undefined) {
+              await loadManualRetrySeedResults(tx, live, body.retryFromTurnId);
+            }
+            return enqueueActivatedRuntimeJob(tx, {
               sessionId,
               session: live,
               pluginId: body.pluginId,
@@ -477,8 +441,8 @@ pluginRpcRoutes.post("/:id/plugin-rpc", rateLimiter({ max: 30 }), async (c) => {
                 ? { retryFromTurnId: body.retryFromTurnId }
                 : {}),
               ...(expectFollower ? { expectFollower: true } : {}),
-            }),
-          );
+            });
+          });
         });
       } catch (err) {
         return runtimeQueueErrorResponse(c, err);
@@ -514,8 +478,8 @@ pluginRpcRoutes.post("/:id/plugin-rpc", rateLimiter({ max: 30 }), async (c) => {
         runtimeId: body.runtimeId,
         ...(body.payload !== undefined ? { payload: body.payload } : {}),
         ...(userSettingsMap ? { userSettings: userSettingsMap } : {}),
-        ...(retrySeedResults
-          ? { retrySeedResults, sourceTurnId: body.retryFromTurnId }
+        ...(body.retryFromTurnId !== undefined
+          ? { retryFromTurnId: body.retryFromTurnId }
           : {}),
         followUps: async (tx, turnResult, isolation) => {
           const live = await tx.getSession(sessionId);
