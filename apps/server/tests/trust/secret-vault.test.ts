@@ -362,16 +362,22 @@ describe("SecretVault", () => {
     await vault.set("plugin-a", "b", 2);
 
     const events: string[] = [];
+    const entered = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
     const lockedWork = vault.withLock("plugin-a", "a", async () => {
       events.push("lock-start");
-      await new Promise((r) => setTimeout(r, 30));
+      entered.resolve();
+      await resume.promise;
       await vault.set("plugin-a", "a", 2);
+      await expect(vault.get("plugin-a", "b")).rejects.toMatchObject({
+        code: "plugin_removing",
+      });
       events.push("lock-end");
     });
 
     // Start deletePlugin while withLock holds the key; deletePlugin must wait
     // for the in-flight lock to finish before removing the directory.
-    await new Promise((r) => setTimeout(r, 5));
+    await entered.promise;
     const deletePromise = vault.deletePlugin("plugin-a").then((count) => {
       events.push(`deleted-${count}`);
       return count;
@@ -379,7 +385,7 @@ describe("SecretVault", () => {
 
     // A new set() issued after deletePlugin started must wait until deletePlugin
     // finishes so it is not torn down mid-write.
-    await new Promise((r) => setTimeout(r, 5));
+    resume.resolve();
     const postDeleteSet = vault.set("plugin-a", "c", 3).then((entry) => {
       events.push("post-delete-set");
       return entry;

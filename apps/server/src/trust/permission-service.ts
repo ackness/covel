@@ -137,6 +137,8 @@ export function createPermissionService({
   let grantsCache = new Map<string, PluginGrantRecord>();
   let loadedAt = Number.NEGATIVE_INFINITY;
   let refreshing: Promise<void> | null = null;
+  let nextGrantRead = 0;
+  let publishedGrantRead = 0;
   const changeListeners = new Set<(pluginId?: string) => void>();
 
   function notifyChanged(pluginId?: string): void {
@@ -159,7 +161,11 @@ export function createPermissionService({
   }
 
   async function load(): Promise<void> {
+    const read = ++nextGrantRead;
     const records = await store.listPluginGrants();
+    // A write-through reload may have published while this query was in flight.
+    if (read < publishedGrantRead) return;
+    publishedGrantRead = read;
     grantsCache = new Map(records.map((record) => [record.pluginId, record]));
     loadedAt = now();
   }

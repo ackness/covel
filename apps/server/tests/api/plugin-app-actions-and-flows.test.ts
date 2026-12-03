@@ -1193,4 +1193,121 @@ describe("plugin app actions, declarative config flows, loopback & net.authProxy
       },
     });
   });
+  it("invalidates provider sources exactly once when a flow completes, and never again on re-reads", async () => {
+    await writePluginDir(
+      userDir,
+      "flow-source-plugin",
+      {
+        apiVersion: 2,
+        scope: "instance",
+        activationEvents: ["onFlow:quick-auth"],
+        contributes: {
+          flows: ["quick-auth"],
+          providerSources: [
+            {
+              id: "quick-sub",
+              label: "Quick Subscription",
+              baseUrl: "https://device.example/api",
+              auth: { flows: ["quick-auth"] },
+            },
+          ],
+        },
+        entry: "./server.mjs",
+      },
+      {
+        "server.mjs": `
+          export default function (covel) {
+            covel.registerProviderSources([
+              {
+                id: "quick-sub",
+                async resolve() {
+                  throw new Error("no authenticated account");
+                },
+              },
+            ]);
+            covel.registerConfigFlow("quick-auth", {
+              async start() {
+                return {
+                  kind: "confirm",
+                  stepId: "confirm-auth",
+                  title: "Confirm authorization",
+                };
+              },
+              async step() {
+                return { kind: "done", title: "Authorized" };
+              },
+            });
+          }
+        `,
+      },
+    );
+
+    const booted = await bootServer();
+    await grantPlugin(booted, "flow-source-plugin", {
+      "plugin.communityCode": "allow",
+      "plugin.instanceScope": "allow",
+    });
+
+    const invalidateCalls: string[] = [];
+    const originalInvalidate =
+      booted.providerSources.invalidatePlugin.bind(booted.providerSources);
+    booted.providerSources.invalidatePlugin = (pluginId: string) => {
+      invalidateCalls.push(pluginId);
+      originalInvalidate(pluginId);
+    };
+    let refreshCalls = 0;
+    const originalRefresh =
+      booted.providerSources.refreshPluginStatus.bind(booted.providerSources);
+    booted.providerSources.refreshPluginStatus = async (pluginId: string) => {
+      refreshCalls += 1;
+      return originalRefresh(pluginId);
+    };
+
+    const started = (
+      await (
+        await postJson(
+          "/api/plugins/flow-source-plugin/flows/quick-auth/start",
+        )
+      ).json()
+    ).run as { runId: string; step: { stepId: string } };
+
+    const invalidationsBeforeStep = invalidateCalls.filter(
+      (pluginId) => pluginId === "flow-source-plugin",
+    ).length;
+    const refreshesBeforeStep = refreshCalls;
+
+    const stepped = await postJson(
+      `/api/plugins/flow-source-plugin/flows/quick-auth/runs/${started.runId}/step`,
+      { stepId: started.step.stepId, data: { confirmed: true } },
+    );
+    expect(stepped.status).toBe(200);
+    expect(await stepped.json()).toMatchObject({
+      ok: true,
+      run: { status: "completed", step: { kind: "done" } },
+    });
+
+    // The engine's single active → completed transition notifies exactly once.
+    const invalidationsAtCompletion = invalidateCalls.filter(
+      (pluginId) => pluginId === "flow-source-plugin",
+    ).length;
+    expect(invalidationsAtCompletion).toBe(invalidationsBeforeStep + 1);
+    expect(refreshCalls).toBe(refreshesBeforeStep + 1);
+
+    // Re-reading a completed run must not invalidate or refresh again. The
+    // Web client stops polling on a terminal status, but overlapping or
+    // repeated reads used to retrigger the whole refresh pipeline.
+    for (let index = 0; index < 2; index += 1) {
+      const reread = await booted.app.request(
+        `/api/plugins/flow-source-plugin/flows/quick-auth/runs/${started.runId}`,
+      );
+      expect(reread.status).toBe(200);
+      expect((await reread.json()) as { run: { status: string } }).toMatchObject({
+        run: { status: "completed" },
+      });
+    }
+    expect(
+      invalidateCalls.filter((pluginId) => pluginId === "flow-source-plugin"),
+    ).toHaveLength(invalidationsAtCompletion);
+    expect(refreshCalls).toBe(refreshesBeforeStep + 1);
+  });
 });

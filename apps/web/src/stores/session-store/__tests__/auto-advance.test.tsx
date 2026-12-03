@@ -52,7 +52,7 @@ function envelope(
 function harness(workspace: SessionWorkspace) {
   const ds = {} as DataService;
   return renderHook(() => {
-    const [state, dispatch] = useReducer(reducer, { ...initialState, session });
+    const [state, dispatch] = useReducer(reducer, { ...initialState, session, projectedBranchEpoch: 0 });
     const refs = useSessionRuntimeRefs(state);
     const handleSseEvent = createSseEventHandler({ ...refs, dispatch });
     return {
@@ -315,7 +315,7 @@ describe("interrupt then submit", () => {
     act(() => {
       h.result.current.dispatch({
         type: "SET_SESSION",
-        session: { ...session, id: "next" },
+        session: { ...session, id: "next", branchEpoch: 0 },
       });
       h.result.current.dispatch({ type: "SET_EXECUTING", value: true });
       h.result.current.dispatch({

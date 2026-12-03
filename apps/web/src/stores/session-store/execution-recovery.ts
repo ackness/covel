@@ -11,6 +11,11 @@ import {
 } from "./game-state.js";
 import { refreshSessionResource } from "./session-resource-reads.js";
 import {
+  branchingSupported,
+  observeBranchProjection,
+  pendingBranchProjection,
+} from "./branch-projection.js";
+import {
   publishRecoveredMessages,
   readRecoveredSnapshot,
 } from "./recovered-snapshot.js";
@@ -38,12 +43,27 @@ interface RecoveryOptions {
 async function refreshRecoveredExecution(
   sessionId: string,
   status: SessionExecutionStatus,
-  options: Pick<RecoveryOptions, "stateRef" | "dispatch" | "workspace">,
+  options: Omit<RecoveryOptions, "state">,
   isCurrent: () => boolean,
 ): Promise<SessionExecutionStatus> {
   if (!executionMayBeRunning(status))
     await options.workspace.hydrate(sessionId);
   if (!isCurrent()) return status;
+  const canMerge = (snapshot: import("@covel/shared").SessionSnapshot) => {
+    const state = options.stateRef.current;
+    return (
+      !branchingSupported() ||
+      (!pendingBranchProjection(
+        options.dispatch,
+        sessionId,
+        state.projectedBranchEpoch ?? -1,
+        options.sessionGenerationRef.current,
+      ) &&
+        state.pendingBranchEpoch == null &&
+        (state.projectedBranchEpoch ?? undefined) ===
+          snapshot.session.branchEpoch)
+    );
+  };
   let authoritative = status;
   await refreshSessionResource(
     options.dispatch,
@@ -56,10 +76,26 @@ async function refreshRecoveredExecution(
             sessionId,
             options.stateRef.current.messages,
             ownsRead,
+            canMerge,
           ),
           api.getSession(sessionId),
         ]),
       apply: ([snapshot, session]) => {
+        const epoch = snapshot.session.branchEpoch;
+        if (
+          !canMerge(snapshot) ||
+          (epoch !== undefined &&
+            branchingSupported() &&
+            epoch !== (session.branchEpoch ?? 0))
+        ) {
+          if (epoch !== undefined)
+            void observeBranchProjection(
+              options,
+              sessionId,
+              Math.max(epoch, session.branchEpoch ?? 0),
+            );
+          return;
+        }
         authoritative = snapshot.execution ?? status;
         options.dispatch({ type: "SET_SESSION", session });
         publishRecoveredMessages(options.dispatch, snapshot);
@@ -138,6 +174,8 @@ export function useExecutionRecovery(options: RecoveryOptions): void {
             {
               dispatch,
               stateRef,
+              sessionIdRef,
+              sessionGenerationRef,
               workspace,
             },
             isCurrent,

@@ -8,7 +8,6 @@
  */
 import i18n from "i18next";
 import { useCallback } from "react";
-import type { SessionSnapshot } from "@covel/shared";
 import type {
   BranchUnsettledWorkDetails,
   SessionBranchSummary,
@@ -18,9 +17,7 @@ import { ApiError } from "@/services/api/request.js";
 import { emitToast } from "@/lib/toast-channel.js";
 import { sessionCharacters } from "@/lib/session-characters.js";
 import { requestConfirm } from "@/lib/confirm-channel.js";
-import { ignoreError } from "@/lib/ignore-error.js";
-import { recoverUiSlots } from "@/stores/ui-slot-store.js";
-import { branchDeletionImpact, divergedTurnIds } from "@/lib/branch-tree.js";
+import { branchDeletionImpact } from "@/lib/branch-tree.js";
 import { echoContent, echoedActions } from "./composer-actions.js";
 import type { SessionActions } from "./context.js";
 import { errorCodeReason } from "./error-code-reasons.js";
@@ -31,105 +28,15 @@ import type {
   SessionRuntimeRefs,
 } from "./runtime-refs.js";
 import type { SseEventHandler } from "./sse-handler.js";
-import { refreshSessionSideSlices } from "./session-plugin-data-refresh.js";
+import { invalidateSessionResource } from "./session-resource-reads.js";
 import {
-  invalidateSessionResource,
-  refreshSessionResource,
-} from "./session-resource-reads.js";
-import { getStorageMode } from "@/services/data-service.js";
-import type { SessionState, SessionDispatch } from "./types.js";
-
-/** In-session branching needs the authoritative server store; browser-local saves fork instead. */
-export function branchingSupported(): boolean {
-  try {
-    return getStorageMode() === "remote";
-  } catch {
-    return false;
-  }
-}
-
-/** Use the history the player saw, not a separately refreshed session record. */
-export function projectedActionEpoch(state: SessionState): number | undefined {
-  return branchingSupported()
-    ? (state.projectedBranchEpoch ?? undefined)
-    : undefined;
-}
-
-/**
- * The hydrated view branch endpoints return is the same document as
- * `GET /api/sessions/:id/view`, typed `unknown` on the wire contract.
- */
-function isSessionSnapshotView(view: unknown): view is SessionSnapshot {
-  if (!view || typeof view !== "object" || Array.isArray(view)) return false;
-  const candidate = view as Record<string, unknown>;
-  return (
-    Array.isArray(candidate.messages) &&
-    !!candidate.session &&
-    typeof candidate.session === "object" &&
-    typeof (candidate.session as Record<string, unknown>).id === "string"
-  );
-}
-
-export interface BranchStoreDeps {
-  dispatch: SessionDispatch;
-  sessionIdRef: MutableRef<string | null>;
-  stateRef: MutableRef<SessionState>;
-}
-
-/**
- * Replace the projected session with a checked-out tree position, then
- * re-read every side slice the position keys: game state, plugins and their
- * data, action kinds, suspensions and UI slots. Each async step verifies the
- * player is still in this session before publishing.
- */
-export async function applyHydratedBranchSwitch(
-  deps: BranchStoreDeps,
-  sessionId: string,
-  summary: SessionBranchSummary,
-  view: SessionSnapshot,
-  options?: { preserveRequestId?: string; isCurrent?: () => boolean },
-): Promise<void> {
-  const { dispatch, sessionIdRef } = deps;
-  const isCurrent = () =>
-    sessionIdRef.current === sessionId && (options?.isCurrent?.() ?? true);
-  if (
-    !isCurrent() ||
-    view.session.id !== sessionId ||
-    summary.branchEpoch < (deps.stateRef.current.projectedBranchEpoch ?? 0)
-  )
-    return;
-  invalidateSessionResource(dispatch, ["branches", sessionId]);
-  invalidateSessionResource(dispatch, ["ui-specs", sessionId]);
-  api.invalidateUiSpecsCache();
-  dispatch({
-    type: "REPLACE_SESSION_FOR_BRANCH",
-    sessionId,
-    snapshot: view,
-    summary,
-    preserveRequestId: options?.preserveRequestId,
-  });
-  invalidateSessionResource(dispatch, ["game-state", sessionId]);
-  await Promise.all([
-    refreshSessionResource(dispatch, ["branch-session", sessionId], {
-      isCurrent,
-      read: () => api.getSession(sessionId, { silentErrors: true }),
-      apply: (session) => {
-        if (session.branchEpoch !== summary.branchEpoch) return;
-        dispatch({
-          type: "SET_BRANCH_SESSION_RECORD",
-          session,
-          branchEpoch: summary.branchEpoch,
-        });
-      },
-    }).catch(ignoreError("refresh session record after branch checkout")),
-    refreshSessionSideSlices(sessionId, dispatch, isCurrent).catch(
-      ignoreError("refresh side state after branch checkout"),
-    ),
-    recoverUiSlots(sessionId).catch(
-      ignoreError("refresh UI slots after branch checkout"),
-    ),
-  ]);
-}
+  branchingSupported,
+  canSubmitProjectedAction,
+  loadInitialBranches,
+  acceptBranchCheckout,
+  projectedActionEpoch,
+} from "./branch-projection.js";
+import type { SessionDispatch } from "./types.js";
 
 /**
  * Ask the player to discard the background work a checkout would interrupt.
@@ -160,106 +67,6 @@ async function confirmDiscardUnsettledBranchWork(
     cancelLabel: i18n.t("session.branches.unsettledCancel"),
     destructive: true,
   });
-}
-
-/** Announce a completed route switch to the polite live region. */
-function announceBranchSwitch(dispatch: SessionDispatch): void {
-  dispatch({
-    type: "SET_BRANCH_ANNOUNCEMENT",
-    announcement: i18n.t("session.branches.switchedAnnouncement"),
-  });
-}
-
-/** Refresh topology for this visit. A newer topology read supersedes this one. */
-export function loadInitialBranches(
-  dispatch: SessionDispatch,
-  sessionId: string,
-  isCurrent: () => boolean,
-): Promise<void> {
-  if (!branchingSupported()) return Promise.resolve();
-  return refreshSessionResource(dispatch, ["branches", sessionId], {
-    isCurrent,
-    read: () => api.getSessionBranches(sessionId, { silentErrors: true }),
-    apply: (summary) =>
-      dispatch({ type: "SET_BRANCH_TREE", sessionId, summary }),
-  }).catch(ignoreError("refresh branch tree"));
-}
-
-export function refreshBranchesQuietly(
-  deps: BranchStoreDeps,
-  sessionId: string,
-): Promise<void> {
-  return loadInitialBranches(
-    deps.dispatch,
-    sessionId,
-    () => deps.sessionIdRef.current === sessionId,
-  );
-}
-
-/** A checkout on either channel removes the diverged history immediately. */
-export async function handleBranchSwitchedEvent(
-  deps: BranchStoreDeps,
-  sessionId: string,
-  payload: Record<string, unknown>,
-  preserveRequestId?: string,
-  isVisitCurrent: () => boolean = () => deps.sessionIdRef.current === sessionId,
-): Promise<void> {
-  const { activeNodeId, branchEpoch } = payload;
-  if (
-    !branchingSupported() ||
-    !isVisitCurrent() ||
-    typeof activeNodeId !== "string" ||
-    typeof branchEpoch !== "number"
-  )
-    return;
-  const state = deps.stateRef.current;
-  const rollback = payload.reason === "rewrite-rollback";
-  // A slow first hydration can already have read the restored epoch while
-  // preserving the optimistic echo. Reapply the rollback even at that epoch.
-  const projected = state.projectedBranchEpoch ?? -1;
-  if (branchEpoch < projected || (!rollback && branchEpoch === projected))
-    return;
-  if (rollback) preserveRequestId = undefined;
-  invalidateSessionResource(deps.dispatch, ["game-state", sessionId]);
-  deps.dispatch({
-    type: "TRIM_BRANCH_DIVERGED",
-    sessionId,
-    dropTurnIds: divergedTurnIds(state.branchTree, activeNodeId),
-    preserveRequestId,
-  });
-  const isCurrent = () =>
-    isVisitCurrent() && deps.sessionIdRef.current === sessionId;
-  try {
-    let hydrated: Promise<void> | undefined;
-    await refreshSessionResource(deps.dispatch, ["branch-view", sessionId], {
-      isCurrent,
-      read: async () => {
-        const summary = await api.getSessionBranches(sessionId, {
-          silentErrors: true,
-        });
-        const view = await api.getSessionView(sessionId);
-        return { summary, view };
-      },
-      apply: ({ summary, view }) => {
-        if (
-          summary.branchEpoch < branchEpoch ||
-          (!rollback &&
-            !preserveRequestId &&
-            summary.branchEpoch <=
-              (deps.stateRef.current.projectedBranchEpoch ?? -1))
-        )
-          return;
-        hydrated = applyHydratedBranchSwitch(deps, sessionId, summary, view, {
-          preserveRequestId,
-          isCurrent,
-        });
-        announceBranchSwitch(deps.dispatch);
-      },
-    });
-    await hydrated;
-  } catch (error) {
-    ignoreError("resync session view after branch switch")(error);
-  }
 }
 
 /** Coordinate writes for the branch controls; ordinary input shares the lease. */
@@ -319,6 +126,11 @@ export function useBranchActions({
         !branchingSupported() ||
         executing ||
         branchSwitching ||
+        !canSubmitProjectedAction(
+          dispatch,
+          stateRef.current,
+          sessionGenerationRef.current,
+        ) ||
         branchOperation.current === generation ||
         hasPendingInput(generation)
       )
@@ -365,25 +177,22 @@ export function useBranchActions({
   );
 
   const finishCheckout = useCallback(
-    async (
+    (
       id: string,
-      summary: SessionBranchSummary,
+      summary: SessionBranchSummary | undefined,
+      branchEpoch: number,
       view: unknown,
       isCurrent: () => boolean,
-    ) => {
-      invalidateSessionResource(dispatch, ["branch-view", id]);
-      await applyHydratedBranchSwitch(
-        { dispatch, sessionIdRef, stateRef },
+    ) =>
+      acceptBranchCheckout(
+        { dispatch, sessionIdRef, sessionGenerationRef, stateRef },
         id,
         summary,
-        isSessionSnapshotView(view) ? view : await api.getSessionView(id),
-        { isCurrent },
-      );
-      if (!isCurrent()) return false;
-      announceBranchSwitch(dispatch);
-      return true;
-    },
-    [dispatch, sessionIdRef, stateRef],
+        branchEpoch,
+        view,
+        isCurrent,
+      ),
+    [dispatch, sessionIdRef, sessionGenerationRef, stateRef],
   );
 
   const switchBranch = useCallback<SessionActions["switchBranch"]>(
@@ -400,6 +209,7 @@ export function useBranchActions({
         return finishCheckout(
           id,
           { activeNodeId, branchEpoch, nodes },
+          branchEpoch,
           view,
           isCurrent,
         );
@@ -469,11 +279,19 @@ export function useBranchActions({
         );
         if (!response || !isCurrent()) return false;
         const { activeNodeId, branchEpoch, nodes, view, switched } = response;
-        const summary = nodes
+        const responseSummary = nodes
           ? { activeNodeId, branchEpoch, nodes }
-          : await api.getSessionBranches(id);
+          : undefined;
+        if (switched)
+          return finishCheckout(
+            id,
+            responseSummary,
+            branchEpoch,
+            view,
+            isCurrent,
+          );
+        const summary = responseSummary ?? (await api.getSessionBranches(id));
         if (!isCurrent()) return false;
-        if (switched) return finishCheckout(id, summary, view, isCurrent);
         invalidateSessionResource(dispatch, ["branches", id]);
         dispatch({ type: "SET_BRANCH_TREE", sessionId: id, summary });
         return isCurrent();
@@ -488,7 +306,14 @@ export function useBranchActions({
       withBranchOperation(async (session, isCurrent) => {
         const expectedBranchEpoch = projectedActionEpoch(stateRef.current);
         let discardUnsettled = false;
-        while (isCurrent()) {
+        while (
+          isCurrent() &&
+          canSubmitProjectedAction(
+            dispatch,
+            stateRef.current,
+            sessionGenerationRef.current,
+          )
+        ) {
           const owner = claimAction(session.id);
           const inputMessageId = crypto.randomUUID();
           let unsettled: BranchUnsettledWorkDetails | null = null;
@@ -556,7 +381,13 @@ export function useBranchActions({
               {
                 sessionIdRef,
                 isCurrentAction: owner.isCurrent,
-                canDispatch: isCurrent,
+                canDispatch: () =>
+                  isCurrent() &&
+                  canSubmitProjectedAction(
+                    dispatch,
+                    stateRef.current,
+                    sessionGenerationRef.current,
+                  ),
                 ownsInputDraft: true,
                 suppressError: (payload) => {
                   unsettled = api.parseBranchUnsettledError(payload);
@@ -606,6 +437,7 @@ export function useBranchActions({
       refreshBranches,
       resyncSession,
       sessionIdRef,
+      sessionGenerationRef,
       stateRef,
       withBranchOperation,
     ],

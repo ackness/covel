@@ -26,6 +26,8 @@ import type {
   StoryMessageSegment,
   TurnAction,
 } from "@covel/shared";
+import type { DataStore } from "@covel/store";
+import { resolveActiveBranchTurnIds } from "../branch/lineage.js";
 
 /**
  * Restore windows: the snapshot ships the most-recent slice, not the whole
@@ -44,7 +46,7 @@ const SNAPSHOT_TRACE_EVENT_LIMIT = 600;
  *
  * Shape mirrors the authoritative session lifecycle clock.
  */
-export interface SnapshotStore {
+export interface SnapshotStore extends Pick<DataStore, "listTurnNodeLineage"> {
   getSession(id: string): Promise<{
     id: string;
     worldId?: string;
@@ -58,20 +60,6 @@ export interface SnapshotStore {
     activeNodeId?: string | null;
     branchEpoch?: number;
   } | null>;
-  /**
-   * Persisted turn-tree nodes, present on DataStore implementations. When
-   * the session's active node resolves here, execution steps are filtered
-   * to the turns of the active branch lineage. Only the fields needed to
-   * walk the ancestor chain are read.
-   */
-  listTurnNodes?(sessionId: string): Promise<
-    readonly {
-      id: string;
-      parentNodeId?: string | null;
-      turnId: string;
-      turnIds: readonly string[];
-    }[]
-  >;
   listPluginData?(
     sessionId: string,
     pluginId: string,
@@ -134,7 +122,7 @@ export async function buildSessionSnapshot(
   // Parallel queries for all session data. Messages + trace events are
   // windowed to the most-recent slice (see the *_LIMIT constants); older
   // messages load on demand via the cursor endpoint.
-  const [rawMessages, playerInputs, characters, traceEvents, turnNodes] =
+  const [rawMessages, playerInputs, characters, traceEvents, branchTurnIds] =
     await Promise.all([
       store.listMessagesPage(sessionId, { limit: SNAPSHOT_MESSAGE_LIMIT }),
       store.listPlayerInputs(sessionId),
@@ -142,48 +130,26 @@ export async function buildSessionSnapshot(
       store.listTraceEventsPage(sessionId, {
         limit: SNAPSHOT_TRACE_EVENT_LIMIT,
       }),
-      session.activeNodeId && store.listTurnNodes
-        ? store.listTurnNodes(sessionId)
-        : Promise.resolve(undefined),
+      resolveActiveBranchTurnIds(store, sessionId, session),
     ]);
 
-  // The execution timeline belongs to the active branch: turns committed on
-  // sibling branches never replay their steps after a checkout. Walk the
-  // turn-tree ancestors of the active node and collect every turn id they
-  // recorded. Turns that started on the current branch epoch but never
-  // committed (failed or interrupted) stay visible so a retry renders its
-  // timeline. Unbranched sessions keep the full trace window. (/api/traces
-  // is deliberately untouched: /debug keeps the cross-branch history.)
-  let branchFilteredTraceEvents = traceEvents;
-  if (turnNodes && session.activeNodeId) {
-    const byId = new Map(turnNodes.map((node) => [node.id, node] as const));
-    if (byId.has(session.activeNodeId)) {
-      const branchTurnIds = new Set<string>();
-      const seen = new Set<string>();
-      let current = byId.get(session.activeNodeId);
-      while (current && !seen.has(current.id)) {
-        seen.add(current.id);
-        branchTurnIds.add(current.turnId);
-        for (const turnId of current.turnIds) branchTurnIds.add(turnId);
-        const parentId = current.parentNodeId;
-        current = parentId ? byId.get(parentId) : undefined;
+  // 分支只重放选区内的历史。当前 epoch 尚未提交的执行仍可显示重试进度。
+  // /api/traces 继续保留诊断用的跨分支历史。
+  const currentEpochTurnIds = new Set<string>();
+  if (branchTurnIds) {
+    for (const event of traceEvents) {
+      if (event.type !== "turn.started") continue;
+      const payload = event.payload as Record<string, unknown> | undefined;
+      if (payload?.branchEpoch === (session.branchEpoch ?? 0)) {
+        currentEpochTurnIds.add(event.turnId);
       }
-      const currentEpoch = session.branchEpoch ?? 0;
-      const currentEpochTurnIds = new Set<string>();
-      for (const event of traceEvents) {
-        if (event.type !== "turn.started") continue;
-        const payload = event.payload as Record<string, unknown> | undefined;
-        if (payload?.branchEpoch === currentEpoch) {
-          currentEpochTurnIds.add(event.turnId);
-        }
-      }
-      branchFilteredTraceEvents = traceEvents.filter(
-        (event) =>
-          branchTurnIds.has(event.turnId) ||
-          currentEpochTurnIds.has(event.turnId),
-      );
     }
   }
+  const branchFilteredTraceEvents = branchTurnIds
+    ? traceEvents.filter((event) =>
+        branchTurnIds.has(event.turnId) || currentEpochTurnIds.has(event.turnId),
+      )
+    : traceEvents;
 
   // A full window (=== limit) means older messages exist; hand back the oldest
   // returned position as the cursor to fetch them. A short window reaches the
@@ -300,6 +266,7 @@ export async function buildSessionSnapshot(
       completedPlayerTurns: session.completedPlayerTurns,
       setupRuntimes: session.setupRuntimes,
       locale: session.locale,
+      branchEpoch: session.branchEpoch ?? 0,
     },
     messages,
     messagesCursor: messagesCursor ? encodePageCursor(messagesCursor) : null,

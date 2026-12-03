@@ -4,7 +4,7 @@
  * The collection is a `Map` keyed by the record's composite unique key
  * (sessionId, producerRuntimeId, recordAs, revision), so an append is idempotent
  * — a present key returns `false` without overwriting, mirroring the SQL unique
- * index. The record has no optional fields, so there is nothing to canonicalise:
+ * index. A missing `concealed` marker stays missing, and
  * a `value` of top-level `null` is stored (and read) verbatim, matching the SQL
  * backends' nullable-column-read-as-`null` semantics for a required field.
  */

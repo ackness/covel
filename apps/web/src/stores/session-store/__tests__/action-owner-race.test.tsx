@@ -63,6 +63,7 @@ function renderActions(
   return renderHook(() => {
     const [state, dispatch] = useReducer(reducer, {
       ...initialState,
+      projectedBranchEpoch: 0,
       session,
       executionRecovery: recovery,
       world: {

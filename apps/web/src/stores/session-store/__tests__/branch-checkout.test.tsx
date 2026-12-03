@@ -14,8 +14,11 @@ import { subscribeToast } from "@/lib/toast-channel.js";
 import { createSessionWorkspace } from "@/services/data-service/workspace.js";
 import { subscribeConfirm } from "@/lib/confirm-channel.js";
 import * as slots from "@/stores/ui-slot-store.js";
-import { handleBranchSwitchedEvent } from "../branch-actions.js";
-import { createSubscriptionEventHandler } from "../subscription.js";
+import { handleBranchSwitchedEvent } from "../branch-projection.js";
+import {
+  createSubscriptionEventHandler,
+  rehydrateSessionSideState,
+} from "../subscription.js";
 import { createSseEventHandler } from "../sse-handler.js";
 import type { SessionActions } from "../context.js";
 import { useBuildSessionActions } from "../actions.js";
@@ -43,7 +46,7 @@ const summary: SessionBranchSummary = {
   nodes: [],
 };
 const snapshot: SessionSnapshot = {
-  session: { ...session, completedPlayerTurns: 1 },
+  session: { ...session, branchEpoch: 2, completedPlayerTurns: 1 },
   dimensions: {},
   characters: [],
   plugins: [],
@@ -104,6 +107,7 @@ const oldTree = {
 function priorState(): SessionState {
   return {
     ...initialState,
+    projectedBranchEpoch: 0,
     session,
     messages: [oldMessage],
     submittedBlockIds: new Set(["old-form"]),
@@ -122,6 +126,7 @@ function priorState(): SessionState {
 
 afterEach(async () => {
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   setStorageMode("remote");
   await i18n.changeLanguage("zh-CN");
@@ -149,6 +154,31 @@ it("pins the first published epoch before the history loads and ignores later re
     type: "start_session",
     expectedBranchEpoch: 0,
   });
+});
+
+it("cannot send with an unknown remote epoch", async () => {
+  const { actions, dispatch } = setup({ projectedBranchEpoch: null });
+  const send = vi
+    .spyOn(api, "sendAction")
+    .mockImplementation((_request, _event, _error, done) => {
+      done?.();
+      return new AbortController();
+    });
+  vi.spyOn(api, "getSession").mockResolvedValue(session);
+  expect(actions.sendMessage("wait")).toBe(false);
+  expect(send).not.toHaveBeenCalled();
+  dispatch({
+    type: "MARK_BRANCH_PROJECTION_PENDING",
+    sessionId: session.id,
+    branchEpoch: 0,
+  });
+  dispatch({
+    type: "CONFIRM_BRANCH_PROJECTION",
+    sessionId: session.id,
+    branchEpoch: 0,
+  });
+  await act(async () => expect(actions.sendMessage("ready")).toBe(true));
+  expect(send.mock.calls[0]?.[0]).toMatchObject({ expectedBranchEpoch: 0 });
 });
 
 it("replaces messages, answers, execution rows and game state on checkout", () => {
@@ -407,8 +437,10 @@ it("restores the parent without the failed rewrite echo and returns the input as
     projectedBranchEpoch: 2,
     branchTree: summary,
   });
-  vi.spyOn(api, "getSessionBranches").mockResolvedValue(summary);
-  vi.spyOn(api, "getSessionView").mockResolvedValue(snapshot);
+  vi.spyOn(api, "getSessionBranchView").mockResolvedValue({
+    ...summary,
+    view: snapshot,
+  });
   vi.spyOn(api, "getSession").mockResolvedValue(session);
   vi.spyOn(api, "listSessionPlugins").mockResolvedValue({
     items: [],
@@ -708,7 +740,11 @@ it("sends the original confirmed deletion scope on both attempts when the tree g
       })),
     ).toEqual([
       { path: url, method: "DELETE", body },
-      { path: url, method: "DELETE", body: { ...body, discardUnsettled: true } },
+      {
+        path: url,
+        method: "DELETE",
+        body: { ...body, discardUnsettled: true },
+      },
     ]);
   } finally {
     stop();
@@ -793,8 +829,10 @@ it("replaces a stale cross-tab projection even if the session record already nam
     projectedBranchEpoch: 1,
     messages: [openingMessage, { ...oldMessage, requestId: "old-request" }],
   };
-  vi.spyOn(api, "getSessionBranches").mockResolvedValue(newTree);
-  vi.spyOn(api, "getSessionView").mockResolvedValue(snapshot);
+  vi.spyOn(api, "getSessionBranchView").mockResolvedValue({
+    ...newTree,
+    view: snapshot,
+  });
   vi.spyOn(api, "listSessionPlugins").mockResolvedValue({
     items: [],
     commands: [],
@@ -816,7 +854,10 @@ it("replaces a stale cross-tab projection even if the session record already nam
     activeNodeId: opening.id,
     branchEpoch: 2,
   });
-  expect(stateRef.current.messages).toEqual([openingMessage]);
+  expect(stateRef.current.messages).toEqual([
+    openingMessage,
+    { ...oldMessage, requestId: "old-request" },
+  ]);
   await settled;
   expect(stateRef.current.messages.map((message) => message.id)).toEqual([
     "form",
@@ -825,35 +866,174 @@ it("replaces a stale cross-tab projection even if the session record already nam
   expect(stateRef.current.session?.branchEpoch).toBe(2);
 });
 
-it("ignores out-of-band branch.switched while this tab owns a live action stream", () => {
-  const { dispatch, refs, stateRef } = setup();
-  stateRef.current = {
-    ...stateRef.current,
-    executing: true,
-    executionRecovery: null,
+function mockBranchSideReads() {
+  vi.spyOn(api, "listSessionPlugins").mockResolvedValue({
+    items: [],
+    commands: [],
+    unavailable: [],
+  });
+  vi.spyOn(api, "listSessionPluginData").mockResolvedValue([]);
+  vi.spyOn(api, "listSuspensions").mockResolvedValue([]);
+  vi.spyOn(api, "getSessionActionKinds").mockResolvedValue({
+    kinds: [],
+    seats: [],
+  });
+  vi.spyOn(slots, "recoverUiSlots").mockResolvedValue(undefined);
+  vi.spyOn(api, "getSession").mockResolvedValue({ ...session, branchEpoch: 2 });
+}
+
+it("keeps the previous projection and blocks submission until retry succeeds without another event", async () => {
+  vi.useFakeTimers();
+  const { actions, dispatch, refs, stateRef } = setup({
+    branchTree: oldTree,
     projectedBranchEpoch: 1,
-  };
-  const getBranches = vi.spyOn(api, "getSessionBranches");
-  const getView = vi.spyOn(api, "getSessionView");
+    executing: true,
+  });
+  mockBranchSideReads();
+  const read = vi
+    .spyOn(api, "getSessionBranchView")
+    .mockRejectedValueOnce(rejection("session_busy"))
+    .mockResolvedValueOnce({ ...summary, view: snapshot });
+  const send = vi.spyOn(api, "sendAction");
   const onEvent = createSubscriptionEventHandler({
     dispatch,
-    sessionIdRef: refs.sessionIdRef,
-    stateRef,
+    ...refs,
     isCurrent: () => true,
     onReset: vi.fn(),
     onBackgroundJobEnded: vi.fn(),
     getRecoveryGeneration: () => 0,
   });
-  onEvent({
-    id: "evt-1",
-    type: "branch.switched",
-    topic: "session",
-    sessionId: session.id,
-    timestamp,
-    payload: { activeNodeId: "opening", branchEpoch: 2 },
+  await act(async () => {
+    onEvent({
+      id: "other-device",
+      type: "branch.switched",
+      topic: "session",
+      sessionId: session.id,
+      timestamp,
+      payload: { activeNodeId: "opening", branchEpoch: 2 },
+    });
   });
-  expect(getBranches).not.toHaveBeenCalled();
-  expect(getView).not.toHaveBeenCalled();
-  expect(stateRef.current.executing).toBe(true);
+  dispatch({ type: "SET_EXECUTING", value: false });
   expect(stateRef.current.messages).toEqual([oldMessage]);
+  expect(stateRef.current.gameState).toEqual({ previousOnly: true });
+  expect(stateRef.current.projectedBranchEpoch).toBe(1);
+  expect(actions.sendMessage("wait for the projection")).toBe(false);
+  expect(send).not.toHaveBeenCalled();
+  expect(read).toHaveBeenCalledOnce();
+
+  await act(async () => vi.advanceTimersByTimeAsync(1000));
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(stateRef.current.messages.map(({ id }) => id)).toEqual(["form"]);
+  expect(stateRef.current.projectedBranchEpoch).toBe(2);
+  expect(stateRef.current.pendingBranchEpoch).toBeNull();
+});
+
+it("does not replace the projection with a late explicit POST older than an observed SSE", async () => {
+  const { actions, dispatch, refs, stateRef } = setup({
+    projectedBranchEpoch: 1,
+    branchTree: oldTree,
+  });
+  mockBranchSideReads();
+  let finishPost!: (value: api.BranchSwitchResponse) => void;
+  vi.spyOn(api, "switchSessionBranch").mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finishPost = resolve;
+      }),
+  );
+  let finishRead!: (
+    value: Awaited<ReturnType<typeof api.getSessionBranchView>>,
+  ) => void;
+  vi.spyOn(api, "getSessionBranchView").mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finishRead = resolve;
+      }),
+  );
+  const switched = actions.switchBranch(opening.id);
+  const applying = handleBranchSwitchedEvent(
+    { dispatch, ...refs },
+    session.id,
+    {
+      activeNodeId: old.id,
+      branchEpoch: 3,
+    },
+  );
+  finishPost({ ...summary, view: snapshot });
+  expect(await switched).toBe(true);
+  expect(stateRef.current.pendingBranchEpoch).toBe(3);
+  expect(stateRef.current.messages).toEqual([oldMessage]);
+  expect(actions.sendMessage("still blocked")).toBe(false);
+
+  finishRead({
+    ...oldTree,
+    branchEpoch: 3,
+    view: { ...snapshot, session: { ...snapshot.session, branchEpoch: 3 } },
+  });
+  await applying;
+  expect(stateRef.current.projectedBranchEpoch).toBe(3);
+  expect(stateRef.current.pendingBranchEpoch).toBeNull();
+});
+
+it("uses a fresh pair on reconnect instead of merging messages across checkouts", async () => {
+  const { dispatch, refs, stateRef } = setup({
+    projectedBranchEpoch: 1,
+    branchTree: oldTree,
+  });
+  mockBranchSideReads();
+  vi.spyOn(api, "getSessionView").mockResolvedValue(snapshot);
+  const treeOnly = vi.spyOn(api, "getSessionBranches");
+  const newView = {
+    ...snapshot,
+    session: { ...snapshot.session, branchEpoch: 3 },
+  };
+  vi.spyOn(api, "getSessionBranchView").mockResolvedValue({
+    ...oldTree,
+    branchEpoch: 3,
+    view: newView,
+  });
+  await rehydrateSessionSideState(
+    session.id,
+    refs.sessionIdRef,
+    dispatch,
+    () => true,
+    {
+      stateRef,
+      sessionGenerationRef: refs.sessionGenerationRef,
+      activeTurnIdRef: refs.lastBackfilledTurnIdRef,
+    },
+    "state",
+  );
+  expect(treeOnly).not.toHaveBeenCalled();
+  expect(stateRef.current.projectedBranchEpoch).toBe(3);
+  expect(stateRef.current.messages.map(({ id }) => id)).toEqual(["form"]);
+});
+
+it("does not publish a checkout read from an earlier visit to the same session", async () => {
+  const { dispatch, refs, stateRef } = setup({ projectedBranchEpoch: 1 });
+  let finishRead!: (
+    value: Awaited<ReturnType<typeof api.getSessionBranchView>>,
+  ) => void;
+  vi.spyOn(api, "getSessionBranchView").mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finishRead = resolve;
+      }),
+  );
+  const applying = handleBranchSwitchedEvent(
+    { dispatch, ...refs },
+    session.id,
+    {
+      activeNodeId: opening.id,
+      branchEpoch: 2,
+    },
+  );
+  refs.sessionGenerationRef.current += 1;
+  dispatch({ type: "RESET_SESSION" });
+  dispatch({ type: "SET_SESSION", session: { ...session, branchEpoch: 1 } });
+  finishRead({ ...summary, view: snapshot });
+  await applying;
+  expect(stateRef.current.projectedBranchEpoch).toBe(1);
+  expect(stateRef.current.pendingBranchEpoch).toBeNull();
+  expect(stateRef.current.messages).toEqual([]);
 });

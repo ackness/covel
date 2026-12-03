@@ -302,6 +302,8 @@ const runtimeExport = z.looseObject({
   resultId: z.string(),
   value: jsonValue,
   committedAt: timestamp,
+  // Pre-marker snapshots and checkpoints stay restorable, but absence is not public.
+  concealed: z.boolean().optional(),
 });
 
 export const snapshotRecordArrays = {

@@ -236,6 +236,7 @@ export const initialState: SessionState = {
   assetProgressByTurn: new Map<string, readonly AssetProgressEvent[]>(),
   branchTree: null,
   projectedBranchEpoch: null,
+  pendingBranchEpoch: null,
   branchSwitching: false,
   branchAnnouncement: null,
 };
@@ -276,6 +277,7 @@ const SESSION_RESET: Partial<SessionState> = {
   assetProgressByTurn: new Map<string, readonly AssetProgressEvent[]>(),
   branchTree: null,
   projectedBranchEpoch: null,
+  pendingBranchEpoch: null,
   branchSwitching: false,
   branchAnnouncement: null,
 };
@@ -451,6 +453,7 @@ export function reducer(
               // Pin the first published session. A later record refresh isn't
               // proof that the history displayed by this page has changed.
               projectedBranchEpoch: action.session.branchEpoch ?? null,
+              pendingBranchEpoch: null,
               branchSwitching: false,
               branchAnnouncement: null,
             }
@@ -985,27 +988,30 @@ export function reducer(
       return { ...state, branchSwitching: action.value };
     case "SET_BRANCH_ANNOUNCEMENT":
       return { ...state, branchAnnouncement: action.announcement };
-    case "TRIM_BRANCH_DIVERGED": {
-      if (state.session?.id !== action.sessionId) return state;
-      if (action.dropTurnIds.size === 0) return state;
-      const dropped = action.dropTurnIds;
-      const messages = state.messages.filter(
-        (message) =>
-          (action.preserveRequestId !== undefined &&
-            message.requestId === action.preserveRequestId) ||
-          message.turnId === undefined ||
-          !dropped.has(message.turnId),
-      );
-      if (messages.length === state.messages.length) return state;
-      return { ...state, messages };
-    }
+    case "CONFIRM_BRANCH_PROJECTION":
+      if (
+        state.session?.id !== action.sessionId ||
+        action.branchEpoch !== (state.projectedBranchEpoch ?? 0) ||
+        action.branchEpoch !== state.pendingBranchEpoch
+      )
+        return state;
+      return { ...state, pendingBranchEpoch: null, projectedBranchEpoch: action.branchEpoch };
+    case "MARK_BRANCH_PROJECTION_PENDING":
+      if (
+        state.session?.id !== action.sessionId ||
+        action.branchEpoch < (state.projectedBranchEpoch ?? -1) ||
+        action.branchEpoch <= (state.pendingBranchEpoch ?? -1)
+      )
+        return state;
+      return { ...state, pendingBranchEpoch: action.branchEpoch };
     case "REPLACE_SESSION_FOR_BRANCH": {
       if (state.session?.id !== action.sessionId) return state;
       const { snapshot, preserveRequestId } = action;
       if (snapshot.session.id !== action.sessionId) return state;
       if (
-        state.projectedBranchEpoch !== null &&
-        action.summary.branchEpoch < state.projectedBranchEpoch
+        action.summary.branchEpoch < (state.projectedBranchEpoch ?? -1) ||
+        action.summary.branchEpoch < (state.pendingBranchEpoch ?? -1) ||
+        snapshot.session.branchEpoch !== action.summary.branchEpoch
       )
         return state;
       const liveTurnId = preserveRequestId
@@ -1070,10 +1076,11 @@ export function reducer(
           submitted.map((row) => [row.blockId, row.values]),
         ),
         pendingInteractionDrafts: [],
+        messageUiSpecs: [],
+        segmentUiSpecs: [],
         outputDrafts: preserveRequestId ? state.outputDrafts : [],
         executionError: preserveRequestId ? state.executionError : null,
         advance: preserveRequestId ? state.advance : null,
-        restoredInput: null,
         executionSteps: reconcileExecutionSteps(
           liveTurnId
             ? state.executionSteps.filter((step) => step.turnId === liveTurnId)
@@ -1099,6 +1106,8 @@ export function reducer(
             ? state.branchTree
             : action.summary,
         projectedBranchEpoch: action.summary.branchEpoch,
+        pendingBranchEpoch: null,
+        branchAnnouncement: action.announcement ?? state.branchAnnouncement,
         gameState: enrichGameStateFromSnapshot(snapshot),
         assetsByTurn,
         assetProgressByTurn,

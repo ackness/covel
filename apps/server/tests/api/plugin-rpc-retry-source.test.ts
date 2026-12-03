@@ -3,8 +3,15 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { RuntimeResult } from "@covel/shared";
+import type { StoreTransaction } from "@covel/store";
 import { createMemoryStore } from "@covel/store/memory";
 import { makeTurnNode } from "@covel/store/testing";
+import { AsyncLocalStorage } from "node:async_hooks";
+import {
+  createInProcessSessionLock,
+  type SessionLock,
+} from "../../src/lib/session-lock.js";
+import { listRuntimeJobs } from "../../src/routes/api/plugin-rpc/jobs.js";
 import {
   bootstrapApi,
   type ApiBootstrapResult,
@@ -92,6 +99,7 @@ describe("plugin-rpc retry source commit gate", () => {
   let root: string;
   let boot: ApiBootstrapResult | undefined;
   let store: ReturnType<typeof createMemoryStore>;
+  const insideLock = new AsyncLocalStorage<string>();
 
   beforeEach(async () => {
     root = await mkdtemp(join(tmpdir(), "covel-retry-source-"));
@@ -116,7 +124,13 @@ describe("plugin-rpc retry source commit gate", () => {
       createdAt: now,
       updatedAt: now,
     });
+    const lock = createInProcessSessionLock();
+    const sessionLock: SessionLock = {
+      ...lock,
+      withLock: (id, fn) => lock.withLock(id, () => insideLock.run(id, fn)),
+    };
     boot = await bootstrapApi({
+      sessionLock,
       pluginsDir: join(root, "plugins"),
       covelHome: join(root, "home"),
       worldsDirs: [],
@@ -149,7 +163,7 @@ describe("plugin-rpc retry source commit gate", () => {
     });
   }
 
-  const retryConsumer = () =>
+  const retryConsumer = (expectsBackgroundFollower = false) =>
     boot!.app.request(`/api/sessions/${sessionId}/plugin-rpc`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -159,75 +173,140 @@ describe("plugin-rpc retry source commit gate", () => {
         runtimeId: `${pluginId}/consumer`,
         payload: {},
         retryFromTurnId: sourceTurnId,
+        expectsBackgroundFollower,
       }),
     });
 
-  it("refuses to run a downstream retry against a rolled-back source turn", async () => {
-    await seedSource("failed");
+  it.each([false, true])(
+    "refuses a rolled-back source (queue=%s)",
+    async (queue) => {
+      await seedSource("failed");
 
-    const response = await retryConsumer();
+      const response = await retryConsumer(queue);
 
-    expect(response.status, await response.clone().text()).toBe(409);
-    expect(await response.json()).toMatchObject({
-      code: "retry_source_not_committed",
-    });
-    expect(
-      await store.getPluginData(sessionId, pluginId, "results", "ran"),
-    ).toBeNull();
-  });
+      expect(response.status, await response.clone().text()).toBe(409);
+      expect(await response.json()).toMatchObject({
+        code: "retry_source_not_committed",
+      });
+      expect(await listRuntimeJobs(store, { sessionId })).toEqual([]);
+      expect(
+        await store.getPluginData(sessionId, pluginId, "results", "ran"),
+      ).toBeNull();
+    },
+  );
 
   it("runs the downstream retry once the source turn committed", async () => {
     await seedSource("committed");
 
+    const query = store.queryTurnResults.bind(store);
+    const lockedReads: string[] = [];
+    vi.spyOn(store, "queryTurnResults").mockImplementation(
+      async (id, options) => {
+        if (options.turnId === sourceTurnId) {
+          expect(insideLock.getStore()).toBe(sessionId);
+          lockedReads.push(id);
+        }
+        return query(id, options);
+      },
+    );
     const response = await retryConsumer();
 
     expect(response.status, await response.clone().text()).toBe(200);
+    expect(lockedReads).toEqual([sessionId]);
     expect(
       (await store.getPluginData(sessionId, pluginId, "results", "ran"))?.value,
     ).toBe(true);
   });
 
-  it("rejects a sibling-branch retry without reading its source results", async () => {
+  it("queues an explicit committed source with its identity intact", async () => {
     await seedSource("committed");
-    await store.saveTurnNode(
-      makeTurnNode({
-        id: "root",
-        sessionId,
-        turnIds: [],
-        activeChildId: "active",
-        baseNodeId: "root",
-      }),
-    );
-    for (const [seq, id, turnId] of [
-      [0, "active", "active-turn"],
-      [1, "sibling", sourceTurnId],
-    ] as const) {
-      await store.saveTurnNode(
-        makeTurnNode({
-          id,
-          sessionId,
-          turnId,
-          turnIds: [turnId],
-          parentNodeId: "root",
-          checkpointKind: "delta",
-          baseNodeId: "root",
-          depthFromBase: 1,
-          seq,
+    const transaction = store.withTransaction.bind(store);
+    const operations: string[] = [];
+    store.withTransaction = <T>(run: (tx: StoreTransaction) => Promise<T>) =>
+      transaction((tx) =>
+        run({
+          ...tx,
+          queryTurnResults: (id, opts) => {
+            if (opts.turnId === sourceTurnId) {
+              expect(insideLock.getStore()).toBe(sessionId);
+              operations.push("source");
+            }
+            return tx.queryTurnResults(id, opts);
+          },
+          appendJobStatus: (status) => {
+            expect(insideLock.getStore()).toBe(sessionId);
+            operations.push("job");
+            return tx.appendJobStatus(status);
+          },
         }),
       );
-    }
-    await store.updateSession(sessionId, { activeNodeId: "active" });
-    const query = vi.spyOn(store, "queryTurnResults");
+    const response = await retryConsumer(true);
+    expect(response.status, await response.clone().text()).toBe(202);
+    expect(operations).toEqual(["source", "job"]);
+    const { jobId } = await response.json();
+    expect(await listRuntimeJobs(store, { sessionId })).toEqual([
+      expect.objectContaining({
+        jobId,
+        payload: expect.objectContaining({ retryFromTurnId: sourceTurnId }),
+      }),
+    ]);
+  });
 
+  it("does not widen the source lookup when a branched session has no lineage", async () => {
+    await seedSource("committed");
+    await store.updateSession(sessionId, { activeNodeId: "missing-node" });
     const response = await retryConsumer();
-
     expect(response.status, await response.clone().text()).toBe(404);
     expect(await response.json()).toMatchObject({
       code: "retry_turn_not_found",
     });
-    expect(query).not.toHaveBeenCalled();
-    expect(
-      await store.getPluginData(sessionId, pluginId, "results", "ran"),
-    ).toBeNull();
   });
+
+  it.each([false, true])(
+    "rejects a sibling-branch retry before loading results or starting work (queue=%s)",
+    async (queue) => {
+      await seedSource("committed");
+      await store.saveTurnNode(
+        makeTurnNode({
+          id: "root",
+          sessionId,
+          turnIds: [],
+          activeChildId: "active",
+          baseNodeId: "root",
+        }),
+      );
+      for (const [seq, id, turnId] of [
+        [0, "active", "active-turn"],
+        [1, "sibling", sourceTurnId],
+      ] as const) {
+        await store.saveTurnNode(
+          makeTurnNode({
+            id,
+            sessionId,
+            turnId,
+            turnIds: [turnId],
+            parentNodeId: "root",
+            checkpointKind: "delta",
+            baseNodeId: "root",
+            depthFromBase: 1,
+            seq,
+          }),
+        );
+      }
+      await store.updateSession(sessionId, { activeNodeId: "active" });
+      const query = vi.spyOn(store, "queryTurnResults");
+
+      const response = await retryConsumer(queue);
+
+      expect(response.status, await response.clone().text()).toBe(404);
+      expect(await response.json()).toMatchObject({
+        code: "retry_turn_not_found",
+      });
+      expect(query).not.toHaveBeenCalled();
+      expect(await listRuntimeJobs(store, { sessionId })).toEqual([]);
+      expect(
+        await store.getPluginData(sessionId, pluginId, "results", "ran"),
+      ).toBeNull();
+    },
+  );
 });

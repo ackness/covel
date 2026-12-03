@@ -2,6 +2,7 @@
 import { z } from "zod";
 import type { TurnAction } from "@covel/plugin-handlers-utils";
 import { ACTION_ID_PATTERN } from "../schemas/api-contract.js";
+import type { SessionSnapshot } from "../types/protocol.js";
 
 export type TurnNodeCheckpointKind = "base" | "delta";
 
@@ -82,6 +83,11 @@ export const BRANCH_UNSETTLED_WORK_CODE = "branch_unsettled_work";
 export interface BranchUnsettledWorkDetails {
   readonly activeJobs: readonly BranchUnsettledJobSummary[];
   readonly pendingApprovals: number;
+}
+
+/** Topology and hydrated projection observed under the same session lock. */
+export interface SessionBranchView extends SessionBranchSummary {
+  readonly view: SessionSnapshot;
 }
 
 export interface BranchSwitchResponse extends SessionBranchSummary {

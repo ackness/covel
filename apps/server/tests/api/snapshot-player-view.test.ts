@@ -58,11 +58,13 @@ describe("snapshot read endpoint", () => {
           makeRuntimeExport({
             sessionId: "sess-1",
             producerRuntimeId: "planner/plot",
+            concealed: false,
             value: { plan: "CONCEALED-PLAN" },
           }),
           makeRuntimeExport({
             sessionId: "sess-1",
             producerRuntimeId: "world-init/schema-gen",
+            concealed: false,
           }),
         ],
         suspensions: [suspension],

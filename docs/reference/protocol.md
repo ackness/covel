@@ -1052,7 +1052,7 @@ data: {
 
 `submit_actions` 可以通过 `branchFromNodeId` 指定新回合的父节点。若要改写已有子回合，同时把它的 ID 放进 `payload.beforeNodeId`。两者必须是同一会话中的直接父子节点。新路线从原回合开始前的状态出发，不继承父节点后来的修改。
 
-任一动作请求都可以带顶层 `expectedBranchEpoch`，取页面所显示的路线版本。服务端在准入时以及取得执行锁后检查版本；路线已切换时以 `branch_changed` 拒绝，不在新路线上执行旧动作。刷新视图后再提交。
+任一动作请求都可以带顶层 `expectedBranchEpoch`，取页面所显示的路线版本。服务端在准入时以及取得执行锁后检查版本；路线已切换时以 `branch_changed` 拒绝，不在新路线上执行旧动作。收到 `branch.switched` 后，Web 会在一次读取中取得同一版本的分支摘要和视图，再一起替换页面。暂时读不到时保留旧内容并自动重试；确认新视图之前不能提交动作。
 
 - 节点不存在或不属于当前会话时，返回 `error.occurred`，错误码为 `branch_node_not_found`。
 - 需要切换分支且仍有待审批项或后台作业时，返回 `error.occurred`，错误码为 `branch_unsettled_work`，`details` 包含 `activeJobs` 和 `pendingApprovals`。拒绝时不会创建待审批项或写入消息。

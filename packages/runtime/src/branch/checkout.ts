@@ -68,6 +68,18 @@ export function checkoutSessionBranchNode(
       targetNodeId,
       options,
     );
+    const parentTurnCount = nodes.find(
+      (node) => node.id === options?.beforeNodeId,
+    )?.parentTurnCount;
+    if (
+      options?.beforeNodeId !== undefined &&
+      (parentTurnCount == null ||
+        !Number.isSafeInteger(parentTurnCount) ||
+        parentTurnCount < 0 ||
+        parentTurnCount > target.turnIds.length)
+    ) {
+      throw new Error("Branch rewrite has no valid parent turn boundary");
+    }
     const switched =
       previousActiveNodeId !== targetNodeId || parentTailDelta !== undefined;
     const branchEpoch = (session.branchEpoch ?? 0) + Number(switched);
@@ -79,12 +91,13 @@ export function checkoutSessionBranchNode(
           branchEpoch,
         })
       : { writeSeq };
-    if (parentTailDelta !== undefined) {
+    if (parentTurnCount != null) {
       await tx.updateSession(sessionId, {
         metadata: {
           [PENDING_BRANCH_REWRITE_KEY]: {
             activeNodeId: targetNodeId,
             branchEpoch,
+            parentTurnCount,
           },
         },
       });

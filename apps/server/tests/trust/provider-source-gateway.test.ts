@@ -61,6 +61,7 @@ interface FakeServerState {
   quotaAccounts: Set<string>;
   refreshCalls: number;
   refreshDelayMs: number;
+  nextResponsesError?: { status: number; message: string };
   capturedRequests: Array<{
     readonly auth?: string;
     readonly account?: string;
@@ -202,6 +203,13 @@ async function startFakeOAuthAndResponsesServer(): Promise<FakeServerState> {
           ? req.headers["x-fake-account"]
           : undefined;
       state.capturedRequests.push({ auth, account, body: jsonBody });
+      if (state.nextResponsesError) {
+        const { status, message } = state.nextResponsesError;
+        delete state.nextResponsesError;
+        res.writeHead(status, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: { message } }));
+        return;
+      }
 
       const bearerToken = auth?.startsWith("Bearer ")
         ? auth.slice("Bearer ".length)
@@ -862,6 +870,21 @@ baseUrl = "http://127.0.0.1:${port}/backend-api"
       fakeServer.capturedRequests[fakeServer.capturedRequests.length - 1];
     expect(lastCaptured?.account).toBe("acct-healthy");
     fakeServer.quotaAccounts.add("acct-main");
+    // A built-in Responses failure not recognized by the plugin classifier.
+    fakeServer.nextResponsesError = {
+      status: 400,
+      message: "fixture upstream detail",
+    };
+    const failedProbe = await liveBoot.hostApp.request("/api/ai/ping", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ slot: "story" }),
+    });
+    expect(await failedProbe.json()).toMatchObject({
+      ok: false,
+      errorKind: "bad_request",
+      error: "Provider source probe failed (bad_request, HTTP 400).",
+    });
     const poolStart = fakeServer.capturedRequests.length;
     await expect(
       liveBoot.ai.gateway.generateText({

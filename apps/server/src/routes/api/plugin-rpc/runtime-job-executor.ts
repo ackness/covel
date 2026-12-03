@@ -1,7 +1,7 @@
 import { planTurnDetachment } from "@covel/runtime";
 import type { EventBus } from "@covel/events";
 import type { PluginRegistry } from "@covel/plugin-loader";
-import type { RuntimeManifest, RuntimeResult, TurnResult } from "@covel/shared";
+import type { RuntimeManifest, TurnResult } from "@covel/shared";
 import type { DataStore } from "@covel/store";
 import { withRequestLlmOptions } from "../../../request-llm-context.js";
 import {
@@ -181,14 +181,6 @@ export function createRuntimeJobExecutor(deps: {
       ...commitSteps,
       ...(payload.userSettings ? { userSettings: payload.userSettings } : {}),
     };
-    const retrySeedResults = payload.retryFromTurnId
-      ? ((
-          await store.queryTurnResults(job.sessionId, {
-            turnId: payload.retryFromTurnId,
-            limit: 1,
-          })
-        )[0]?.runtimeResults as readonly RuntimeResult[] | undefined)
-      : undefined;
     const run = () =>
       payload.activation === "manual"
         ? runner.runManualTurn({
@@ -197,11 +189,8 @@ export function createRuntimeJobExecutor(deps: {
             runtimeId: job.runtimeId,
             detached: true,
             ...(payload.input !== undefined ? { payload: payload.input } : {}),
-            ...(retrySeedResults
-              ? {
-                  retrySeedResults,
-                  sourceTurnId: payload.retryFromTurnId,
-                }
+            ...(payload.retryFromTurnId !== undefined
+              ? { retryFromTurnId: payload.retryFromTurnId }
               : {}),
           })
         : runner.runDeferredFollowerTurn({

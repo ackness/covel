@@ -301,6 +301,19 @@ export function registerExportStoreSuites(getStore: () => DataStore): void {
       const latest = await store.getLatestRuntimeExport("sess-null", "r", "k");
       expect(latest?.value).toBeNull();
     });
+
+    it("round-trips the publish-time concealed marker in all three states", async () => {
+      const sessionId = "sess-marker";
+      const records = [
+        makeRuntimeExport({ sessionId, revision: 1 }),
+        makeRuntimeExport({ sessionId, revision: 2, concealed: true }),
+        makeRuntimeExport({ sessionId, revision: 3, concealed: false }),
+      ];
+      for (const record of records) {
+        expect(await store.appendRuntimeExport(record)).toBe(true);
+      }
+      expect(await store.listRuntimeExports(sessionId)).toStrictEqual(records);
+    });
   });
 
   describe("RuntimeExports cascade", () => {

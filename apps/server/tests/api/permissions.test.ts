@@ -358,6 +358,38 @@ describe("permissions governance API (/api/permissions/*)", () => {
     ).toBe(202);
   });
 
+  it("keeps a published deny when an older grant read finishes later", async () => {
+    await packageFixture(userDir, {
+      manifest: baselineManifest,
+      files: { "server.js": baselineCode },
+      trusted: false,
+    });
+    const { permissionService } = await bootServer();
+    await permissionService.setPluginGrant(fixtureId, {
+      decisions: { "plugin.communityCode": "allow" },
+    });
+    const before = await store.listPluginGrants();
+    const delayedRead = Promise.withResolvers<typeof before>();
+    vi.spyOn(store, "listPluginGrants").mockImplementationOnce(
+      () => delayedRead.promise,
+    );
+    const pending = permissionService.load();
+    try {
+      await permissionService.setPluginGrant(fixtureId, {
+        decisions: { "plugin.communityCode": "deny" },
+      });
+    } finally {
+      delayedRead.resolve(before);
+      await pending;
+    }
+    expect(
+      permissionService.evaluateCapabilityForPlugin(
+        "plugin.communityCode",
+        fixtureId,
+      ).effective,
+    ).toBe("deny");
+  });
+
   it("keeps sticky L3 deny across trusted-source and file edits, overrides L4 with L2 policy, and clears L4 grants on revoke", async () => {
     vi.stubEnv("COVEL_TRUSTED_SOURCES", "example/plugins");
     await packageFixture(userDir, {

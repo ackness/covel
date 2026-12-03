@@ -33,6 +33,7 @@ const world: WorldRecord = {
 };
 const session: SessionRecord = {
   id: "sess-1",
+  branchEpoch: 0,
   worldId: world.id,
   status: "active",
   phase: "setup",

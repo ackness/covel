@@ -28,6 +28,7 @@ async function branchedRetryFixture() {
         sessionId,
         turnId,
         turnIds: [turnId],
+        parentTurnCount: 1,
         parentNodeId: "root",
         checkpointKind: "delta",
         baseNodeId: "root",
@@ -77,10 +78,32 @@ async function branchedRetryFixture() {
       }),
     );
   };
-  return { retry, advance };
+  const appendToParent = async () => {
+    const root = (await store.getTurnNode("root"))!;
+    await store.saveTurnNode({ ...root, turnIds: [...root.turnIds, "later-parent"] });
+    await store.saveTurnResult(makeTurnResult({
+      sessionId,
+      turnId: "later-parent",
+      commitStatus: "committed",
+      runtimeResults: [{ ...seedResult("a", "failed"), turnId: "later-parent" }],
+      createdAt: "2026-02-01T00:00:02.000Z",
+    }));
+  };
+  return { retry, advance, appendToParent };
 }
 
 describe("committed runtime recovery projection", () => {
+  it("ignores a later parent turn for explicit and default retry selection", async () => {
+    const { retry, appendToParent } = await branchedRetryFixture();
+    await appendToParent();
+    await expect(retry("later-parent")).rejects.toMatchObject({
+      code: "retry_source_not_found",
+    });
+    for (const source of [undefined, "active-player"]) {
+      expect((await retry(source)).scope?.sourceTurnId).toBe("active-player");
+    }
+  });
+
   it.each([
     {
       type: "retry_runtime",

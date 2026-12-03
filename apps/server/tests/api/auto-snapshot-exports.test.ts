@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { Hono } from "hono";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { finalizeExecution, saveAutoSnapshot } from "@covel/runtime";
+import { createPluginRegistry } from "@covel/plugin-loader";
+import type { SnapshotRecord } from "@covel/store";
 import {
   type DataStore,
   exportSessionCheckpoint,
@@ -81,7 +83,10 @@ describe.each(["memory", "sqlite"])(
             metadata: { sessionIncarnationNonce: crypto.randomUUID() },
           }),
         );
-        async function publish(threshold: number, sessionId = "parent") {
+        async function publish(
+          threshold: number,
+          { sessionId = "parent", recordAs = "config", concealed = false } = {},
+        ) {
           const outcome = await finalizeExecution({
             executionContext: {
               executionId: randomUUID(),
@@ -97,7 +102,8 @@ describe.each(["memory", "sqlite"])(
                 description: "Producer runtime",
                 version: "1.0.0",
                 outputKind: "system",
-                output: { recordAs: "config", schema: "./output.json" },
+                concealed,
+                output: { recordAs, schema: "./output.json" },
               },
             ],
             results: [
@@ -121,7 +127,11 @@ describe.each(["memory", "sqlite"])(
           expect(outcome.status).toBe("committed");
         }
         vi.setSystemTime("2026-01-01T00:00:00.010Z");
-        await publish(7);
+        await publish(7, { concealed: true });
+        await publish(8, { recordAs: "public-config" });
+        await store.appendRuntimeExport(
+          makeRuntimeExport({ sessionId: "parent", recordAs: "legacy" }),
+        );
         // Older JavaScript callers can still send this removed option. It must
         // not backdate a post-commit capture to the result production time.
         const options = {
@@ -133,19 +143,65 @@ describe.each(["memory", "sqlite"])(
         };
         const snapshot = await saveAutoSnapshot(options);
         expect(snapshot!.createdAt).toBe("2026-01-01T00:00:00.010Z");
-        expect(snapshot!.payload.runtimeExports).toHaveLength(1);
+        const captured = snapshot!.payload.runtimeExports;
+        expect(captured).toHaveLength(3);
+        expect(captured.find((row) => row.recordAs === "config")).toMatchObject(
+          {
+            revision: 1,
+            value: { threshold: 7 },
+            concealed: true,
+          },
+        );
+        const publicExport = captured.find(
+          (row) => row.recordAs === "public-config",
+        );
+        expect(publicExport).toMatchObject({
+          concealed: false,
+          value: { threshold: 8 },
+        });
         // The next publish shares the timestamp but is outside the capture.
         await publish(9);
+        expect(
+          await store.getLatestRuntimeExport(
+            "parent",
+            "producer/config",
+            "config",
+          ),
+        ).toMatchObject({
+          revision: 2,
+          concealed: false,
+          value: { threshold: 9 },
+        });
+        // No installed producer remains to classify the historical revisions.
+        const pluginRegistry = createPluginRegistry();
         const app = new Hono<{
-          Variables: { store: DataStore; sessionLock: SessionLock };
+          Variables: {
+            store: DataStore;
+            sessionLock: SessionLock;
+            pluginRegistry: typeof pluginRegistry;
+          };
         }>();
         const sessionLock = createInProcessSessionLock();
         app.use("*", async (c, next) => {
           c.set("store", store);
           c.set("sessionLock", sessionLock);
+          c.set("pluginRegistry", pluginRegistry);
           await next();
         });
         app.route("/api/sessions", snapshotRoutes);
+        async function expectPublicSnapshot(
+          sessionId: string,
+          snapshotId: string,
+        ) {
+          const response = await app.request(
+            `/api/sessions/${sessionId}/snapshots/${snapshotId}`,
+          );
+          expect(response.status).toBe(200);
+          const { payload } = (await response.json()) as SnapshotRecord;
+          const { concealed: _marker, ...value } = publicExport!;
+          expect(payload.runtimeExports).toEqual([{ ...value, sessionId }]);
+        }
+        await expectPublicSnapshot("parent", snapshot!.id);
         const response = await app.request("/api/sessions/parent/fork", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -154,20 +210,23 @@ describe.each(["memory", "sqlite"])(
         expect(response.status).toBe(201);
         const child = (await response.json()) as { sessionId: string };
         const exports = await store.listRuntimeExports(child.sessionId);
-        expect(exports).toHaveLength(1);
-        expect(exports[0]).toMatchObject({
-          revision: 1,
-          value: { threshold: 7 },
-        });
-        expect(await store.listRuntimeExports("parent")).toHaveLength(2);
+        expect(exports).toStrictEqual(
+          captured.map((row) => ({ ...row, sessionId: child.sessionId })),
+        );
+        expect(await store.listRuntimeExports("parent")).toHaveLength(4);
         const childSnapshot = (await store.listSnapshots(child.sessionId))[0]!;
+        await expectPublicSnapshot(child.sessionId, childSnapshot.id);
         const checkpoint = await exportSessionCheckpoint(
           store,
           child.sessionId,
           { revision: 1, actionId: "transfer" },
         );
         await replaceSessionFromCheckpoint(store, checkpoint);
-        await publish(11, child.sessionId);
+        expect(await store.listRuntimeExports(child.sessionId)).toStrictEqual(
+          exports,
+        );
+        await expectPublicSnapshot(child.sessionId, childSnapshot.id);
+        await publish(11, { sessionId: child.sessionId });
         const second = await app.request(
           `/api/sessions/${child.sessionId}/fork`,
           {
@@ -177,10 +236,19 @@ describe.each(["memory", "sqlite"])(
           },
         );
         expect(second.status).toBe(201);
-        const grandchild = (await second.json()) as { sessionId: string };
-        expect(await store.listRuntimeExports(grandchild.sessionId)).toEqual([
-          { ...exports[0], sessionId: grandchild.sessionId },
-        ]);
+        const grandchild = (await second.json()) as {
+          sessionId: string;
+          forkSnapshotId: string;
+        };
+        expect(
+          await store.listRuntimeExports(grandchild.sessionId),
+        ).toStrictEqual(
+          exports.map((row) => ({ ...row, sessionId: grandchild.sessionId })),
+        );
+        await expectPublicSnapshot(
+          grandchild.sessionId,
+          grandchild.forkSnapshotId,
+        );
       } finally {
         await store.close();
       }

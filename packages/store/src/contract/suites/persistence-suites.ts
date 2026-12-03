@@ -955,6 +955,7 @@ export function registerPersistenceStoreSuites(
         parentNodeId: "node-a",
         turnId: "turn-2",
         turnIds: ["turn-2"],
+        parentTurnCount: 1,
         logicalTurn: 1,
         seq: 0,
         label: "Branch B",
@@ -1011,6 +1012,7 @@ export function registerPersistenceStoreSuites(
           parentNodeId: null,
           turnId: "turn-1",
           turnIds: ["turn-1"],
+          parentTurnCount: null,
           rootTurnMessageTurnIds: ["opening"],
         },
         {
@@ -1018,6 +1020,7 @@ export function registerPersistenceStoreSuites(
           parentNodeId: "node-a",
           turnId: "turn-2",
           turnIds: ["turn-2"],
+          parentTurnCount: 1,
         },
       ]);
 

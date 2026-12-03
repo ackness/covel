@@ -194,7 +194,6 @@ export async function bootstrapApi(
         instancePlugins,
         permissionService,
         trustedSources,
-        providerSources: host.providerSources,
       }),
     );
     await instancePlugins.activateForEvent("onStartup");

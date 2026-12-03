@@ -67,6 +67,7 @@ it.each(["player say", "host say", "structured action"])(
     function Wrapper({ children }: { children: ReactNode }) {
       const [state, update] = useReducer(reducer, {
         ...initialState,
+        projectedBranchEpoch: 0,
         session,
         executing: true,
         advance: {

@@ -61,7 +61,11 @@ import type {
   SessionDispatch,
   SessionState,
 } from "./types.js";
-import { projectedActionEpoch, useBranchActions } from "./branch-actions.js";
+import { useBranchActions } from "./branch-actions.js";
+import {
+  canSubmitProjectedAction,
+  projectedActionEpoch,
+} from "./branch-projection.js";
 
 interface UseSessionActionsOptions {
   state: SessionState;
@@ -210,6 +214,7 @@ export function useBuildSessionActions({
         dispatch,
         sessionIdRef,
         sessionGenerationRef,
+        stateRef,
         worlds: stateRef.current.worlds,
         session,
       });
@@ -225,6 +230,7 @@ export function useBuildSessionActions({
         dispatch,
         sessionIdRef,
         sessionGenerationRef,
+        stateRef,
         worlds: stateRef.current.worlds,
         sessionId,
       });
@@ -329,6 +335,11 @@ export function useBuildSessionActions({
         state.session.status !== "active" ||
         (admittedInput.current?.sessionId === state.session.id &&
           admittedInput.current.generation === sessionGenerationRef.current) ||
+        !canSubmitProjectedAction(
+          dispatch,
+          state,
+          sessionGenerationRef.current,
+        ) ||
         (!afterAdvance && !canRunSessionAction(state))
       )
         return false;
@@ -353,7 +364,13 @@ export function useBuildSessionActions({
         echoUserMessage: true,
         owner,
         expectedBranchEpoch,
-        canDispatch: isCurrent,
+        canDispatch: () =>
+          (isCurrent?.() ?? true) &&
+          canSubmitProjectedAction(
+            dispatch,
+            stateRef.current,
+            sessionGenerationRef.current,
+          ),
         ...(seats ? { seats } : {}),
       }).finally(() => {
         if (admittedInput.current?.token === token)
@@ -409,6 +426,10 @@ export function useBuildSessionActions({
       )
         return false;
       const state = stateRef.current;
+      if (
+        !canSubmitProjectedAction(dispatch, state, sessionGenerationRef.current)
+      )
+        return false;
       // A deferred send still belongs to the history visible at the click.
       const expectedBranchEpoch = projectedActionEpoch(state);
       // The old stream can finish before its checkpoint does. Keep admission
@@ -544,6 +565,7 @@ export function useBuildSessionActions({
     [
       startActions,
       restoreDraft,
+      dispatch,
       sessionIdRef,
       sessionGenerationRef,
       stateRef,
@@ -615,6 +637,14 @@ export function useBuildSessionActions({
   const loadOlderMessages = useCallback(async () => {
     const sid = sessionIdRef.current;
     const generation = sessionGenerationRef.current;
+    if (
+      !canSubmitProjectedAction(
+        dispatch,
+        stateRef.current,
+        sessionGenerationRef.current,
+      )
+    )
+      return;
     const { olderMessagesCursor: cursor, projectedBranchEpoch } =
       stateRef.current;
     if (!sid || !cursor) return;
@@ -628,7 +658,12 @@ export function useBuildSessionActions({
       sessionIdRef.current !== sid ||
       sessionGenerationRef.current !== generation ||
       stateRef.current.olderMessagesCursor !== cursor ||
-      stateRef.current.projectedBranchEpoch !== projectedBranchEpoch
+      stateRef.current.projectedBranchEpoch !== projectedBranchEpoch ||
+      !canSubmitProjectedAction(
+        dispatch,
+        stateRef.current,
+        sessionGenerationRef.current,
+      )
     )
       return;
     dispatch({
@@ -664,6 +699,7 @@ export function useBuildSessionActions({
           dispatch,
           workspace,
           sessionIdRef,
+          sessionGenerationRef,
           handleSseEvent,
           resyncSession,
           inFlight: submittingInteractions.current,
@@ -689,7 +725,12 @@ export function useBuildSessionActions({
     (request: api.ActionRequest): void => {
       if (
         sessionIdRef.current !== request.sessionId ||
-        branchOperation.current === sessionGenerationRef.current
+        branchOperation.current === sessionGenerationRef.current ||
+        !canSubmitProjectedAction(
+          dispatch,
+          stateRef.current,
+          sessionGenerationRef.current,
+        )
       )
         return;
       const action = {
@@ -703,7 +744,14 @@ export function useBuildSessionActions({
 
       void workspace
         .run(request.sessionId, request.requestId, () => {
-          if (!owner.isCurrent()) {
+          if (
+            !owner.isCurrent() ||
+            !canSubmitProjectedAction(
+              dispatch,
+              stateRef.current,
+              sessionGenerationRef.current,
+            )
+          ) {
             return Promise.reject(
               new Error("Session changed before action start"),
             );
@@ -711,6 +759,12 @@ export function useBuildSessionActions({
           return runActionStream(action, handleSseEvent, dispatch, {
             sessionIdRef,
             isCurrentAction: owner.isCurrent,
+            canDispatch: () =>
+              canSubmitProjectedAction(
+                dispatch,
+                stateRef.current,
+                sessionGenerationRef.current,
+              ),
           });
         })
         .catch((error: unknown) => {

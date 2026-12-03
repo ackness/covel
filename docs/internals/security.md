@@ -112,7 +112,7 @@ browser-private 一列只对访客开放他们用自己的密钥和存档做的�
 - **L3 持久化插件授权（`plugin_grants`）**：社区插件按 `pluginId` 在数据库 `plugin_grants` 表中存储每项能力的 `allow` / `deny` 决策，并与写入时的 `version`、`contentDigest` 以及声明能力快照 `grantedCapabilities` 绑定：
   - 若包文件发生修改（`stale-digest`）、升级后声明了超出授权快照的新能力（`capability-escalated`）或包清单/摘要不可读（`unreadable`），所有先前的 `allow` 决策自动失效，不再免审批放行。
   - 显式记录的 `deny` 决策保持**粘性**：即使包摘要变化或发生能力升级，已有 `deny` 仍持续阻止该能力，并优先覆盖全局 `trust.sources` 的隐式放行，直到管理员显式更新或清除该插件的授权记录。
-  - 写入或清除 L3 授权（包含新增 `deny`、撤销既有 `allow` 或删除记录）时，会同步清除 `RpcApprovalGate` 中该插件已缓存的 L4 会话授权并失效对应的 `provider.source@1` 缓存。
+  - 写入或清除 L3 授权（包含新增 `deny`、撤销既有 `allow` 或删除记录）时，会同步清除 `RpcApprovalGate` 中该插件已缓存的 L4 会话授权并失效对应的 `provider.source@1` 缓存。授权变更返回后，较早发起的数据库读取不能把权限缓存恢复成旧决定。
 - **统一执行面覆盖**：
   - **门控前检查（`RpcApprovalGate`）**：评估需要权限的插件操作时先运行统一策略检查（`evaluateRpcApproval`）：先检查 L1 天花板（`ceiling`）、L2 实例策略（`policy`）与 L3 显式拒绝（`grant`），任一层拒绝即返回 `403`（`capability_disabled`、`capability_denied_by_policy`、`capability_denied_by_grant`）；若均未拒绝，再对服务端代码与 runtime 动作检查有效 L3 持久放行（`persistent-grant`）或可信来源策略（`trusted-source`）；仍未决议时才进入 L4 会话级 / 一次性审批队列（`202 approval-required`）。在共享形态下，`plugin.communityCode: "operator-only"` 同时约束会话插件列表、世界数据投影与编排查询，非运维调用方不会获得社区代码授权。
   - **声明式插件与运行时能力**：`plugin.declarative` 的 L1–L3 策略统一应用于启用、动作预检、插件 RPC、事件派发、浏览器检查点导入、后台任务重试与会话分叉；`net.httpDeclared` 在入口 `covel.http`、function runtime 与 presentation runtime 的全部声明出站请求中实时生效；`plugin.globalAutoEnable` 门控新建会话时声明 `globalSessionDefault: "optional"` 的辅助插件自动加入；`session.bridgeWrite` 门控非框架插件 RPC 与 `plugin-data` 写入；`runtime.highRiskTools` 门控非只读且非幂等的模型工具调用。
@@ -287,11 +287,13 @@ Web 客户端只发送它的请求用得到的供应商的密钥：
 
 文件权限和浏览器的同源策略能挡住其他系统用户和其他网站。它们挡不住以该用户身份运行的代码，其中就包括已批准的社区插件（见 [Community plugin code](#community-plugin-code)）。
 
+历史快照中的 runtime 导出按发布时和读取时两个条件过滤；卸载插件不会取消已经生效的隐藏。详见[快照 API](../reference/api.md)。
+
 ## SecretVault 与实例凭据
 
 面向实例级与 OAuth/多账号供应商源的能力受到更细粒度的宿主凭据边界保护，且在 `browser-private` 与托管形态通过 [L1 天花板](#能力天花板l1) 硬关闭（`plugin.instanceScope`、`plugin.providerSource`、`secrets.own`、`net.loopbackCallback`、`net.authProxy`、`app.scheduler`、`channel.bridge`、`compute.sandboxWorker`、`exec.localBridge`）：
 
-- **`SecretVault` 包私有凭据**：仅声明 `permissions.secrets: true` 且取得 L1–L3 `secrets.own` 授权的插件可以通过 `covel.secrets` 读写宿主加密存储的包私有凭据（`apps/server/src/trust/secret-vault.ts`）。配置 `COVEL_CREDENTIALS_KEY` 时采用每文件随机盐的 `scrypt` 派生密钥与 AES-256-GCM（校验 12 字节 IV 与 16 字节标签），并严格拒绝读取未加密的 `encrypted: false` 文件以防降级攻击。凭据按 `pluginId` 严格隔离，摘要或权限变更不放宽跨包读取，卸载插件时同步清除，值也绝不发送给浏览器或记录到日志与 trace。
+- **`SecretVault` 包私有凭据**：仅声明 `permissions.secrets: true` 且取得 L1–L3 `secrets.own` 授权的插件可以通过 `covel.secrets` 读写宿主加密存储的包私有凭据（`apps/server/src/trust/secret-vault.ts`）。配置 `COVEL_CREDENTIALS_KEY` 时采用每文件随机盐的 `scrypt` 派生密钥与 AES-256-GCM（校验 12 字节 IV 与 16 字节标签），并严格拒绝读取未加密的 `encrypted: false` 文件以防降级攻击。凭据按 `pluginId` 严格隔离，摘要或权限变更不放宽跨包读取，卸载插件时同步清除，值也绝不发送给浏览器或记录到日志与 trace。卸载会等待已进入的密钥操作结束。在 `withLock` 回调中仍可访问同一个 key；若在卸载期间申请另一个 key，调用以 `plugin_removing` 失败，不会卡住卸载。
 - **临时回环回调（`net.loopbackCallback`）**：配置流的 `browser` 步骤需声明 `permissions.loopbackCallback` 并获授权。把 `ctx.startLoopbackCallback()` 返回的 `session.state` 放进授权 URL 的 `state` 参数。回环监听与手工粘贴都检查该值，并在推进流程前重新检查权限。监听器在接收有效回调、取消或超时后关闭。
 - **受限认证代理（`net.authProxy`）**：声明 `permissions.authProxy: true` 且通过 `net.authProxy` 门控后，实例插件的登录/刷新请求方可使用配置好的出站代理通道；当代理模式回退到直连（`direct`）时仍强制使用严格非私有地址 DNS 钉住路径。
 - **`provider.source@1` 来源锁定与零泄露**：供应商源解析返回的 `baseUrl` 在宿主端校验是否命中该插件 `permissions.http` 的声明允许源，自定义请求头严格按 RFC 9110 过滤逐跳与危险头并限制总大小；权限或授权变更会立即失效缓存；解析得到的短期 Bearer token 与自定义请求头仅用于当次服务端模型调用，从不写入 `X-Provider-Keys`、Web 响应、错误详情或执行 trace。

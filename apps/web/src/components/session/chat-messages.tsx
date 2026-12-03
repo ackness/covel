@@ -2,7 +2,7 @@ import {
   buildTurnBranchLookup,
   type TurnNodeBranchInfo,
 } from "@/lib/branch-tree.js";
-import { branchingSupported } from "@/stores/session-store/branch-actions.js";
+import { branchingSupported } from "@/stores/session-store/branch-projection.js";
 import type { SessionActions } from "@/stores/session-store/context.js";
 import type { SessionState } from "@/stores/session-store/types.js";
 import { ActionableErrorNotice } from "@/components/shared/actionable-error-notice.js";
@@ -101,7 +101,9 @@ export const ChatMessages = memo(function ChatMessages(
       dimensions={state.gameState.dimensions}
       loadOlderMessages={loadOlderMessages}
       branchLookup={branchLookup}
-      branchSwitching={state.branchSwitching}
+      branchSwitching={
+        state.branchSwitching || state.pendingBranchEpoch != null
+      }
       onSwitchBranch={switchBranch}
       onBranchWithActions={branchFromNodeWithActions}
     />

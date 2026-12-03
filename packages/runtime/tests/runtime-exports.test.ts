@@ -41,7 +41,12 @@ function successResult(
 }
 
 describe("publishExecutionExports", () => {
-  const decl = { recordAs: "cfg", pluginId: "p", pluginVersion: "1.0.0" };
+  const decl = {
+    recordAs: "cfg",
+    pluginId: "p",
+    pluginVersion: "1.0.0",
+    concealed: false,
+  };
 
   it("rolls back a failed export savepoint while preserving domain writes and later exports", async () => {
     const store = createMemoryStore();
@@ -537,6 +542,7 @@ it("withholds invalid canonical values without growing an existing export revisi
         recordAs: "number",
         pluginId: "p",
         pluginVersion: "1",
+        concealed: false,
       }),
       loadOutputSchema: async () => ({ type: "number" }),
       committedAt: "2026-01-01T00:00:00Z",

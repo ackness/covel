@@ -250,6 +250,50 @@ describe("session branch routes", () => {
     expect(missing.status).toBe(404);
   });
 
+  it("rejects a concurrent checkout while reading a matching branch view and topology", async () => {
+    let release!: () => void;
+    let entered!: () => void;
+    const reading = new Promise<void>((resolve) => { entered = resolve; });
+    const blocked = new Promise<void>((resolve) => { release = resolve; });
+    const listMessagesPage = store.listMessagesPage.bind(store);
+    const read = vi.spyOn(store, "listMessagesPage").mockImplementationOnce(async (...args) => {
+      entered();
+      await blocked;
+      return listMessagesPage(...args);
+    });
+    const branchUrl = `/api/sessions/${sessionId}/branches`;
+    const view = app.request(`${branchUrl}/view`);
+    await reading;
+    const switchTo = () => app.request(`${branchUrl}/switch`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ nodeId: "leaf-b" }),
+    });
+    try {
+      const competing = await switchTo();
+      expect(competing.status).toBe(409);
+      expect(await competing.json()).toMatchObject({ code: "session_busy" });
+    } finally {
+      release();
+      read.mockRestore();
+    }
+    const projection = await view;
+    expect(projection.status).toBe(200);
+    expect(await projection.json()).toMatchObject({
+      activeNodeId: "leaf-a",
+      branchEpoch: 1,
+      view: { session: { id: sessionId, branchEpoch: 1 } },
+    });
+    const switched = await switchTo();
+    expect(switched.status).toBe(200);
+    expect(await switched.json()).toMatchObject({
+      activeNodeId: "leaf-b",
+      branchEpoch: 2,
+      view: { session: { id: sessionId, branchEpoch: 2 } },
+    });
+    expect((await app.request("/api/sessions/missing/branches/view")).status).toBe(404);
+  });
+
   it("renames and clears branch node labels while guarding root nodes, cross-session nodes, and deleting sessions", async () => {
     const rename = await app.request(
       `/api/sessions/${sessionId}/branches/nodes/branch-b`,

@@ -25,7 +25,7 @@ import type {
 import {
   findLatestCommittedBranchTurn,
   resolveActiveBranchTurnIds,
-} from "../branch/materialize.js";
+} from "../branch/lineage.js";
 import { journalOf } from "../execution-journal.js";
 import type { TurnExecutorDeps } from "./turn-executor-types.js";
 import {

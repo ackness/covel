@@ -49,6 +49,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       createSseEventHandler({
         dispatch,
         sessionIdRef: refs.sessionIdRef,
+        sessionGenerationRef: refs.sessionGenerationRef,
         stateRef: refs.stateRef,
         lastBackfilledTurnIdRef: refs.lastBackfilledTurnIdRef,
       }),

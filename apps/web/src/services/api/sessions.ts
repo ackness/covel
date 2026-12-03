@@ -43,6 +43,7 @@ export {
   BRANCH_UNSETTLED_WORK_CODE,
   deleteSessionBranchNode,
   getSessionBranches,
+  getSessionBranchView,
   parseBranchUnsettledError,
   renameSessionBranchNode,
   switchSessionBranch,

@@ -576,6 +576,7 @@ export const turnNodes = sqliteTable(
     activeChildId: text("active_child_id"),
     turnId: text("turn_id").notNull(),
     turnIds: text("turn_ids").notNull(),
+    parentTurnCount: integer("parent_turn_count"),
     logicalTurn: integer("logical_turn").notNull(),
     seq: integer("seq").notNull(),
     label: text("label"),
@@ -730,6 +731,9 @@ export const runtimeExports = sqliteTable(
     resultId: text("result_id").notNull(),
     value: text("value"), // JSON — JsonValue (required field; nullable column)
     committedAt: text("committed_at").notNull(),
+    // 0/1; nullable — rows restored from pre-marker snapshots stay unmarked,
+    // which player-facing reads treat as concealed.
+    concealed: integer("concealed"),
   },
   (table) => [
     uniqueIndex("runtime_exports_unique_idx").on(

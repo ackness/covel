@@ -59,7 +59,11 @@ export type SecretCasResult<T extends SecretJsonValue = SecretJsonValue> =
     };
 
 export type SecretVaultErrorCode =
-  "invalid_key" | "capability_denied" | "decrypt_failed" | "corrupt_entry";
+  | "invalid_key"
+  | "capability_denied"
+  | "decrypt_failed"
+  | "corrupt_entry"
+  | "plugin_removing";
 
 export class SecretVaultError extends Error {
   constructor(
@@ -379,7 +383,8 @@ export function createSecretVault(
           return derived;
         };
 
-  const lockContext = new AsyncLocalStorage<ReadonlySet<string>>();
+  type HeldKey = { pluginId: string; key: string; active: boolean };
+  const lockContext = new AsyncLocalStorage<readonly HeldKey[]>();
   const keyTails = new Map<string, Promise<void>>();
   const pluginDeleteTails = new Map<string, Promise<void>>();
 
@@ -389,11 +394,23 @@ export function createSecretVault(
     fn: () => Promise<TResult>,
   ): Promise<TResult> => {
     const lockId = `${pluginId}\0${key}`;
-    const held = lockContext.getStore();
-    if (held?.has(lockId)) {
+    const held = lockContext.getStore() ?? [];
+    if (
+      held.some(
+        (lock) => lock.active && lock.pluginId === pluginId && lock.key === key,
+      )
+    ) {
       return fn();
     }
     while (pluginDeleteTails.has(pluginId)) {
+      // Removal is draining this callback. Waiting here for removal to
+      // finish would keep its outer key locked indefinitely.
+      if (held.some((lock) => lock.active && lock.pluginId === pluginId)) {
+        throw new SecretVaultError(
+          "plugin_removing",
+          "Plugin secrets are being removed",
+        );
+      }
       await pluginDeleteTails.get(pluginId)?.catch(() => {});
     }
     const previous = keyTails.get(lockId) ?? Promise.resolve();
@@ -407,11 +424,12 @@ export function createSecretVault(
     );
     keyTails.set(lockId, nextTail);
     await previous.catch(() => {});
-    const nextHeld = new Set(held ?? []);
-    nextHeld.add(lockId);
+    const lock = { pluginId, key, active: true };
     try {
-      return await lockContext.run(nextHeld, fn);
+      return await lockContext.run([...held, lock], fn);
     } finally {
+      // Detached async work can outlive the callback that acquired this key.
+      lock.active = false;
       release();
       if (keyTails.get(lockId) === nextTail) {
         keyTails.delete(lockId);

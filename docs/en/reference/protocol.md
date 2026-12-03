@@ -1051,7 +1051,7 @@ Scoped selector retries use host-validated committed public sources; manual call
 
 `submit_actions` can set `branchFromNodeId` to the parent of the new turn. To rewrite an existing child turn, also send its ID in `payload.beforeNodeId`. The two nodes must be direct parent and child in the same session. The new route starts from the state before the original turn, without inheriting later changes to its parent.
 
-Any action request can send the displayed route’s version in the top-level `expectedBranchEpoch` field. The server checks it at admission and again under the execution lock. If the route has changed, it rejects the stale action with `branch_changed` instead of running it on the new route. Refresh the view before resubmitting.
+Any action request can send the displayed route’s version in the top-level `expectedBranchEpoch` field. The server checks it at admission and again under the execution lock. If the route has changed, it rejects the stale action with `branch_changed` instead of running it on the new route. After `branch.switched`, the Web client reads the branch summary and view at one epoch, then replaces them together. A transient failure leaves the old content on screen and retries automatically; actions stay blocked until the new view is confirmed.
 
 - A missing node or a node in another session produces `error.occurred` with `branch_node_not_found`.
 - If checkout is needed and the session has pending approvals or background jobs, `error.occurred` carries `branch_unsettled_work` and includes `activeJobs` and `pendingApprovals` in `details`. A refusal creates no approvals or messages.

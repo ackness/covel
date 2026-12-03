@@ -211,6 +211,14 @@ export function parseActivatedRuntimeJobPayload(
     return undefined;
   }
   if (
+    payload.retryFromTurnId !== undefined &&
+    (payload.activation !== "manual" ||
+      typeof payload.retryFromTurnId !== "string" ||
+      payload.retryFromTurnId.length === 0)
+  ) {
+    return undefined;
+  }
+  if (
     payload.activation === "event" &&
     (!payload.triggerEvent ||
       typeof payload.triggerEvent.topic !== "string" ||

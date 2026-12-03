@@ -2,7 +2,11 @@ import type { Context, Hono } from "hono";
 import { buildSessionSnapshot, createWorldModelView } from "@covel/runtime";
 import { pluginRuntimeManifests } from "@covel/plugin-loader";
 import { sessionWorldContextV1 } from "@covel/shared";
-import { errorBody } from "../../../api-error.js";
+import {
+  errorBody,
+  SESSION_BUSY_CODE,
+  SESSION_BUSY_MESSAGE,
+} from "../../../api-error.js";
 import {
   resolveSessionParam,
   SESSION_NOT_FOUND_CODE,
@@ -18,10 +22,19 @@ export function registerSessionViewRoute(routes: Hono<SessionRouteEnv>): void {
     if (!guard.ok) return guard.response;
     const id = guard.session.id;
     const view = await buildHydratedSessionView(c, id);
-    return view ? c.json(view) : c.json(
-      errorBody(`Session not found: ${id}`, { code: SESSION_NOT_FOUND_CODE }),
-      404,
-    );
+    const live = await c.get("store").getSession(id);
+    if (!view || !live)
+      return c.json(
+        errorBody(`Session not found: ${id}`, { code: SESSION_NOT_FOUND_CODE }),
+        404,
+      );
+    // 普通视图仍可以观察执行中的回合；跨 checkout 的读取不得发布。
+    if (
+      view.session.branchEpoch !== (guard.session.branchEpoch ?? 0) ||
+      view.session.branchEpoch !== (live.branchEpoch ?? 0)
+    )
+      return c.json(errorBody(SESSION_BUSY_MESSAGE, { code: SESSION_BUSY_CODE }), 409);
+    return c.json(view);
   });
 }
 
@@ -96,5 +109,6 @@ export async function buildHydratedSessionView(c: Context, id: string) {
         c.get("pluginFaults")?.latched(id),
       ) : [],
     };
-  return { ...view, characterSchema: await store.getCharacterSchema(id) };
+    const characterSchema = await store.getCharacterSchema(id);
+    return { ...view, characterSchema: characterSchema ? { ...characterSchema } : null };
 }

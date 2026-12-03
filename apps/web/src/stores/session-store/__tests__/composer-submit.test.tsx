@@ -40,6 +40,7 @@ function renderActions(workspace: SessionWorkspace) {
   return renderHook(() => {
     const [state, dispatch] = useReducer(reducer, {
       ...initialState,
+      projectedBranchEpoch: 0,
       session,
       gameState,
     });

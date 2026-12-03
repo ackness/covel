@@ -3,7 +3,8 @@
  * how a queued run settles its job, its writes and the followers it emits.
  */
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { makeTurnNode, makeTurnResult } from "@covel/store/testing";
 import { createMemoryStore } from "@covel/store/memory";
 import type { DataStore } from "@covel/store";
 import { createEventBus } from "@covel/events";
@@ -133,7 +134,7 @@ async function setup(handlers: {
       ? { services: { llmOptions: handlers.llmOptions } }
       : {}),
   });
-  const enqueue = async (expectFollower = false) => {
+  const enqueue = async (expectFollower = false, retryFromTurnId?: string) => {
     const session = (await store.getSession(SESSION_ID))!;
     const queued = await store.withTransaction((tx) =>
       enqueueActivatedRuntimeJob(tx, {
@@ -142,7 +143,8 @@ async function setup(handlers: {
         pluginId: PLUGIN_ID,
         runtimeId: ENTRY,
         activation: "manual",
-        sourceTurnId: "source-turn",
+        sourceTurnId: retryFromTurnId ?? "source-turn",
+        ...(retryFromTurnId ? { retryFromTurnId } : {}),
         locale: session.locale,
         ...(expectFollower ? { expectFollower } : {}),
       }),
@@ -178,6 +180,40 @@ async function setup(handlers: {
 }
 
 describe("activated runtime jobs", () => {
+  it.each(["committed", "missing", "failed", "off-branch"] as const)(
+    "validates a %s explicit source before the handler runs",
+    async (source) => {
+      const entry = vi.fn(async () => ({
+        outcome: "success" as const,
+        value: {},
+      }));
+      const env = await setup({ entry });
+      const sourceTurnId = "retry-turn";
+      if (source !== "missing") {
+        await env.store.saveTurnResult(
+          makeTurnResult({
+            sessionId: SESSION_ID,
+            turnId: sourceTurnId,
+            runtimeResults: [],
+            commitStatus: source === "failed" ? "failed" : "committed",
+          }),
+        );
+      }
+      if (source === "off-branch") {
+        const root = makeTurnNode({ sessionId: SESSION_ID, turnIds: [] });
+        await env.store.saveTurnNode(root);
+        await env.store.updateSession(SESSION_ID, { activeNodeId: root.id });
+      }
+      const job = await env.settle(await env.enqueue(false, sourceTurnId), [
+        "failed",
+        "succeeded",
+        "stale",
+      ]);
+      expect(job.status).toBe(source === "committed" ? "succeeded" : "failed");
+      expect(entry).toHaveBeenCalledTimes(source === "committed" ? 1 : 0);
+    },
+  );
+
   it("commits a reported failure's writes and settles the job failed", async () => {
     const env = await setup({
       entry: async () => ({
