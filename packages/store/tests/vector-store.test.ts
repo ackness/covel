@@ -268,11 +268,18 @@ if (pgVectorAvailable) {
           key: "late",
           embedding: new Float32Array([1, 0, 0]),
         });
+        // Deleting the session can reject the upsert before deleteSession returns.
+        const upsertOutcome = Promise.allSettled([upserting]);
         await new Promise((resolve) => setTimeout(resolve, 30));
         release();
         await blockingTx;
         await deleting;
-        await Promise.allSettled([upserting]);
+        const [upsert] = await upsertOutcome;
+        if (upsert.status === "rejected") {
+          expect(upsert.reason).toEqual(
+            new Error("pg-vector upsertVector: session shared-session not found"),
+          );
+        }
 
         const now = new Date().toISOString();
         await storeB.createSession({
