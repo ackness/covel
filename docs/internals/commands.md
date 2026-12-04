@@ -99,7 +99,7 @@ CLI 和应用内校验共用 `validatePluginPackage` / `validateWorldPackage`；
 
 ## Individual checks
 
-`pnpm check` 会把下面这些全跑一遍。反复修改时可以只跑其中一个。
+下面列出的检查可以单独运行；除了单独说明的几项外，其余都会随 `pnpm check` 一起执行。
 
 ```bash
 pnpm check:i18n       # web + plugin i18n coverage + plugin READMEs; tool definitions are English;
@@ -112,12 +112,13 @@ pnpm prompts:lock     # record an English / *.zh.md pair after both languages ch
 pnpm check:boundaries # public entry points, declared deps, package direction, unused exports,
                       # relative imports from tests into other workspaces
 pnpm deps:check       # Fallow: unused/unlisted deps, unresolved imports, and circular dependencies (.fallowrc.jsonc)
+pnpm deps:audit       # pnpm audit across runtime and dev dependencies (queries the npm registry; outside pnpm check)
 pnpm analyze          # Fallow report: dead code, duplication, complexity; exits non-zero
                       # while findings remain, so it is a report, not a gate
 pnpm check:push --full  # every suite; --base <ref> measures from another branch
 ```
 
-`pnpm analyze` 不在 `pnpm check` 里，它只是一份报告。提示词的写法规则见[提示词风格](../plugins/prompt-style.md)。
+`pnpm deps:audit`、`pnpm analyze` 和 `pnpm check:push --full` 不在 `pnpm check` 里：`deps:audit` 需要访问 npm registry，保持日常静态检查可离线运行；`analyze` 只是一份报告；`check:push --full` 在干净检出里跑全量套件。提示词的写法规则见[提示词风格](../plugins/prompt-style.md)。
 
 `pnpm check` 还包含这几项，同样可以单独运行：
 

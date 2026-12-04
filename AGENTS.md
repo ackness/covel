@@ -42,6 +42,7 @@ pnpm db:up                     # start PostgreSQL before pnpm dev:pg
 pnpm dev:pg                     # PostgreSQL dev mode with preflight
 pnpm stop                      # stop stray dev/turbo processes
 pnpm check                     # full CI static gate, including lint and script tests
+pnpm deps:audit                # pnpm audit across runtime and dev dependencies (online)
 pnpm lint                      # type-check the FULL workspace, including tests
 pnpm test                      # all Vitest suites
 pnpm --filter @covel/runtime test  # example: one package's tests

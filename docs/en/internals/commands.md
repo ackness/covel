@@ -99,7 +99,7 @@ CLI and in-app validation share `validatePluginPackage` / `validateWorldPackage`
 
 ## Individual checks
 
-`pnpm check` runs all of the following. While you are making repeated changes, you can run just one of them.
+Each check below can be run on its own. Except for the standalone commands noted below, all of them also run as part of `pnpm check`.
 
 ```bash
 pnpm check:i18n       # web + plugin i18n coverage + plugin READMEs; tool definitions are English;
@@ -112,12 +112,13 @@ pnpm prompts:lock     # record an English / *.zh.md pair after both languages ch
 pnpm check:boundaries # public entry points, declared deps, package direction, unused exports,
                       # relative imports from tests into other workspaces
 pnpm deps:check       # Fallow: unused/unlisted deps, unresolved imports, and circular dependencies (.fallowrc.jsonc)
+pnpm deps:audit       # pnpm audit across runtime and dev dependencies (queries the npm registry; outside pnpm check)
 pnpm analyze          # Fallow report: dead code, duplication, complexity; exits non-zero
                       # while findings remain, so it is a report, not a gate
 pnpm check:push --full  # every suite; --base <ref> measures from another branch
 ```
 
-`pnpm analyze` is not part of `pnpm check`. It is only a report. For the rules on how to write prompts, see [Prompt style](../plugins/prompt-style.md).
+`pnpm deps:audit`, `pnpm analyze`, and `pnpm check:push --full` are not part of `pnpm check`: `deps:audit` queries the npm registry so offline static checks stay deterministic, `analyze` is only a report, and `check:push --full` runs every suite in a clean checkout. For the rules on how to write prompts, see [Prompt style](../plugins/prompt-style.md).
 
 `pnpm check` also includes the following checks, which you can run on their own too:
 
