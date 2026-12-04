@@ -103,6 +103,7 @@ New features and bug fixes should ship with tests. Each package uses vitest, and
 ```bash
 pnpm check                                 # CI static checks and script regressions
 pnpm deps:check                            # Fallow dependency, import, and circular-dependency checks
+pnpm deps:audit                            # pnpm vulnerability scan across runtime and dev dependencies (online)
 pnpm analyze                               # Fallow dead code, duplication, and complexity report
 pnpm test                                  # everything
 pnpm check:push                            # what the pre-push hook runs, on the committed HEAD

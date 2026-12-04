@@ -103,6 +103,7 @@ README 里的静态截图（`.assets/images/readme/`）取自真实游玩，取�
 ```bash
 pnpm check                                 # CI 静态检查与脚本回归
 pnpm deps:check                            # Fallow 依赖、导入与循环依赖检查
+pnpm deps:audit                            # pnpm 依赖安全漏洞扫描（需联网，含开发依赖）
 pnpm analyze                               # Fallow 死代码、重复代码与复杂度报告
 pnpm test                                  # 全量
 pnpm check:push                            # 对当前已提交的 HEAD 运行 pre-push hook 的检查
