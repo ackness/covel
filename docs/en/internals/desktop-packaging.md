@@ -306,7 +306,7 @@ Follow the steps in order. Finish each step before you start the next one.
 5. **Local checks.** Run `pnpm check`, `pnpm test`, `pnpm test:pg`, `pnpm e2e`, and `pnpm release:preflight` in turn. Fix any known failures before you push.
 6. **Build the desktop resources.** Run `pnpm --filter @covel/desktop build`.
 7. **Player flow check.** Use isolated data and a real model to complete the [player flow check before a release](./e2e-testing.md#player-flow-acceptance-before-a-release). Deterministic tests and startup health checks cannot show that the game can be played.
-8. **Restart smoke test.** In a session that has a desktop environment, run `pnpm --filter @covel/desktop smoke:restart`. Confirm that the version in preload is correct, and that the page moves to the new backend port.
+8. **Restart smoke test.** In a session that has a desktop environment, run `pnpm --filter @covel/desktop smoke:restart`. Confirm that the version in preload is correct and that the page moves to the new backend port. If no sandboxed desktop is available locally, leave the sandbox enabled and verify that the candidate commit passes this same check on macOS in step 11.
 9. **Release notes.** Confirm that release notes state that macOS artifacts have no Developer ID signature or notarization, and Windows artifacts have no publisher certificate signature.
 10. **Push and wait for CI.** After the local checks pass, push the reviewed pull request, and wait for CI and the PostgreSQL integration tests to pass.
 11. **Trial package.** On the candidate branch, run the `Build Desktop` workflow by hand, with `publish_release=false`. Both platform jobs check the staging resources and the startup. Windows also runs a regression test of the package install API.

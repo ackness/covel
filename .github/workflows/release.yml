@@ -201,6 +201,10 @@ jobs:
       - name: Build desktop (web, server and verified Electron runtime)
         run: pnpm --filter @covel/desktop build
 
+      - name: Verify native restart navigation and preload version
+        timeout-minutes: 3
+        run: pnpm --filter @covel/desktop smoke:restart
+
       - name: Package Electron mac
         working-directory: apps/desktop
         shell: bash

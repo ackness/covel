@@ -160,6 +160,7 @@ pnpm release:prepare  # pnpm release:prepare <version> [--dry-run] [--date YYYY-
                       # the root, apps/* and packages/* manifests and both README badges, then runs the
                       # changelog assembly; refuses a lower version or a dirty tree; no commit or tag
 pnpm release:preflight  # static pre-tag gate: lockfile, imports, plugin/world/prompt structure
+pnpm --filter @covel/desktop smoke:restart  # native restart check, also run by the macOS release job
 ```
 
 完整的发版清单在 [`desktop-packaging.md`](./desktop-packaging.md#release-checklist)。

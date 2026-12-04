@@ -301,7 +301,7 @@ Record the results at the end: the model actually used, the build version, the r
 > [!IMPORTANT]
 > Real-model player acceptance requires completing the flow on the page. After release, download the artifacts and check the version, resources and startup result.
 
-For the full release steps, see the [release checklist](./desktop-packaging.md#release-checklist).
+The macOS trial build also tests restart navigation in a native window. It does not replace resuming a saved game as described above. For the full release steps, see the [release checklist](./desktop-packaging.md#release-checklist).
 
 ## Accepting Local Model Relay on Desktop and Deployed Web
 

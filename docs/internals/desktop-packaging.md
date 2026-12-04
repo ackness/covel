@@ -305,7 +305,7 @@ pnpm --filter @covel/desktop test
 5. **本地检查。** 依次运行 `pnpm check`、`pnpm test`、`pnpm test:pg`、`pnpm e2e` 和 `pnpm release:preflight`。已知的失败先修好再推送。
 6. **构建桌面资源。** 运行 `pnpm --filter @covel/desktop build`。
 7. **玩家流程验收。** 用隔离的数据和真实模型完成[发版前的玩家流程验收](./e2e-testing.md#发版前的玩家流程验收)。确定性测试和启动健康检查不能说明游戏能玩。
-8. **重启冒烟。** 在有桌面环境的会话里运行 `pnpm --filter @covel/desktop smoke:restart`，确认 preload 里的版本正确，并且页面能跳到新的后端端口。
+8. **重启冒烟。** 在有桌面环境的会话里运行 `pnpm --filter @covel/desktop smoke:restart`，确认 preload 里的版本正确，并且页面能跳到新的后端端口。本机没有可用的桌面沙箱时，不要关闭沙箱；在第 11 步确认候选提交通过 macOS 上的同一项检查。
 9. **发布说明。** 确认发布说明写明 macOS 产物没有 Developer ID 签名和公证、Windows 产物没有发布者证书签名。
 10. **推送并等 CI。** 本地检查通过后推送评审过的拉取请求，等 CI 和 PostgreSQL 集成测试通过。
 11. **试打包。** 在候选分支上手动运行 `Build Desktop` 工作流，`publish_release=false`。两个平台的任务都会检查 staging 资源和启动；Windows 还会跑一遍包安装 API 的回归测试。
