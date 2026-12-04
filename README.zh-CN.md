@@ -4,7 +4,7 @@
 
 [English](./README.md) · **简体中文**
 
-[![Version](https://img.shields.io/badge/version-v0.0.56-8b5cf6)](./docs/CHANGELOG.md#0056---2026-11-30)
+[![Version](https://img.shields.io/badge/version-v0.0.57-8b5cf6)](./docs/CHANGELOG.md#0057---2026-12-03)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
 [![Stage](https://img.shields.io/badge/stage-early--access-orange)](./docs/CHANGELOG.md)
 [![Ask DeepWiki](https://img.shields.io/badge/Ask-DeepWiki-0b7285?logo=readthedocs&logoColor=white)](https://deepwiki.com/ackness/covel)
@@ -16,10 +16,10 @@
 Covel 既是一套开箱即玩的 AI RPG 工作室，也是一个模块化开源框架：NPC 关系、世界图鉴、任务、背包、故事记忆、舞台调度与多媒体内容都会随回合演进。
 
 > [!WARNING]
-> **当前处于早期预览阶段（v0.0.56）**：API、世界数据格式与插件清单仍在快速演进。
+> **当前处于早期预览阶段（v0.0.57）**：API、世界数据格式与插件清单仍在快速演进。
 > - **桌面端与运行环境**：当前发布未签名测试安装包（macOS Apple Silicon 13.5+ 与 Windows x64，附 `SHA256SUMS.txt` 校验；macOS 构建未公证）。源码与 Docker 部署需 Node 26.13.1。
-> - **升级与兼容提示**：**从 v0.0.55 及更早版本升级均须先备份并重建 SQLite / PostgreSQL 数据库与浏览器私有存档**（为支持回合分支，数据 schema 升至 9、浏览器检查点升至 v3，不提供自动迁移）。未显式设置 `proxy_mode` 的全新桌面端配置现在默认使用 `"system"`。
-> - 详见 [v0.0.56 破坏性变更](./docs/CHANGELOG.md#breaking-changes-in-v0056)、[升级说明](./docs/CHANGELOG.md#upgrade-notes-for-v0056)与[数据、备份与升级](./docs/start/data-and-upgrade.md)。跨多版本升级时请一并对照 [`docs/CHANGELOG.md`](./docs/CHANGELOG.md) 中对应版本的说明（v0.0.42 之前版本见 [v0.0.42 升级指南](./docs/internals/upgrade-0.0.42.md)）。
+> - **从 v0.0.56 或更早版本升级**：先等后台任务结束，再备份 SQLite 或 PostgreSQL 数据库。即使从未创建过剧情分支，新版也必须使用新建的数据库（schema 10），不会迁移旧存档。保留备份，以便用旧版本继续游玩。浏览器私有存档另算：v0.0.56 的 v3 检查点可以继续使用，v0.0.55 及更早版本的存档需要重建。
+> - 详见 [v0.0.57 破坏性变更](./docs/CHANGELOG.md#breaking-changes-in-v0057)、[升级说明](./docs/CHANGELOG.md#upgrade-notes-for-v0057)与[数据、备份与升级](./docs/start/data-and-upgrade.md)。跨多版本升级时请一并对照 [`docs/CHANGELOG.md`](./docs/CHANGELOG.md) 中对应版本的说明（v0.0.42 之前版本见 [v0.0.42 升级指南](./docs/internals/upgrade-0.0.42.md)）。
 
 ## 亮点
 

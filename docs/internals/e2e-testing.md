@@ -301,7 +301,7 @@ CI=true PLAYWRIGHT_HTML_OUTPUT_DIR=tests/e2e/report/extensions-stress flock /tmp
 > [!IMPORTANT]
 > 真实模型的玩家验收需要在页面上走完流程。发布之后，再下载产物核对版本、资源和启动结果。
 
-完整的发版步骤见[发版清单](./desktop-packaging.md#release-checklist)。
+macOS 试打包另跑原生窗口的重启导航检查；它不替代上面的存档续玩验收。完整的发版步骤见[发版清单](./desktop-packaging.md#release-checklist)。
 
 ## 桌面版与部署版的本机模型中继验收
 

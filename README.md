@@ -4,7 +4,7 @@
 
 **English** · [简体中文](./README.zh-CN.md)
 
-[![Version](https://img.shields.io/badge/version-v0.0.56-8b5cf6)](./docs/CHANGELOG.md#0056---2026-11-30)
+[![Version](https://img.shields.io/badge/version-v0.0.57-8b5cf6)](./docs/CHANGELOG.md#0057---2026-12-03)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
 [![Stage](https://img.shields.io/badge/stage-early--access-orange)](./docs/CHANGELOG.md)
 [![Ask DeepWiki](https://img.shields.io/badge/Ask-DeepWiki-0b7285?logo=readthedocs&logoColor=white)](https://deepwiki.com/ackness/covel)
@@ -16,10 +16,10 @@
 Covel is both a playable AI RPG studio and an open-source framework where NPC relationships, almanac lore, quests, bags, story memory, stage direction, and media evolve turn by turn.
 
 > [!WARNING]
-> **Early access (v0.0.56)**: APIs, world data, and plugin manifests may change between releases.
+> **Early access (v0.0.57)**: APIs, world data, and plugin manifests may change between releases.
 > - **Platforms & runtime**: Unsigned desktop builds target macOS Apple Silicon (13.5+) and Windows x64 (`SHA256SUMS.txt` included; macOS builds are not notarized). Source and Docker setups require Node 26.13.1.
-> - **Upgrade & compatibility**: **Upgrading from v0.0.55 or earlier requires backing up and recreating SQLite/PostgreSQL databases and browser-private saves** (data schema version moved to 9 and browser checkpoints moved to v3 for turn branching; no automatic migration is provided). Fresh desktop setups without an explicit `proxy_mode` now default to `"system"`.
-> - See the [v0.0.56 breaking changes](./docs/CHANGELOG.md#breaking-changes-in-v0056), [upgrade notes](./docs/CHANGELOG.md#upgrade-notes-for-v0056), and [Data, backups, and upgrades](./docs/en/start/data-and-upgrade.md). When upgrading across multiple earlier versions, follow the matching sections in [`docs/CHANGELOG.md`](./docs/CHANGELOG.md) (and the [v0.0.42 upgrade guide](./docs/en/internals/upgrade-0.0.42.md) for pre-v0.0.42 data).
+> - **Upgrading from v0.0.56 or earlier**: Let background jobs finish, then back up your SQLite or PostgreSQL database. Even if you never created a story route, this release requires a fresh database (schema 10) and does not migrate old saves. Keep your backup to continue those games with the old version. Browser-private saves from v0.0.56 still use the supported v3 checkpoints; those from v0.0.55 and earlier must be recreated.
+> - See the [v0.0.57 breaking changes](./docs/CHANGELOG.md#breaking-changes-in-v0057), [upgrade notes](./docs/CHANGELOG.md#upgrade-notes-for-v0057), and [Data, backups, and upgrades](./docs/en/start/data-and-upgrade.md). When upgrading across multiple earlier versions, follow the matching sections in [`docs/CHANGELOG.md`](./docs/CHANGELOG.md) (and the [v0.0.42 upgrade guide](./docs/en/internals/upgrade-0.0.42.md) for pre-v0.0.42 data).
 
 ## Highlights
 
