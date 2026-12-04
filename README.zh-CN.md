@@ -18,7 +18,7 @@ Covel 既是一套开箱即玩的 AI RPG 工作室，也是一个模块化开源
 > [!WARNING]
 > **当前处于早期预览阶段（v0.0.57）**：API、世界数据格式与插件清单仍在快速演进。
 > - **桌面端与运行环境**：当前发布未签名测试安装包（macOS Apple Silicon 13.5+ 与 Windows x64，附 `SHA256SUMS.txt` 校验；macOS 构建未公证）。源码与 Docker 部署需 Node 26.13.1。
-> - **从 v0.0.56 或更早版本升级**：先等后台任务结束，再备份 SQLite 或 PostgreSQL 数据库。即使从未创建过剧情分支，新版也必须使用新建的数据库（schema 10），不会迁移旧存档。保留备份，以便用旧版本继续游玩。
+> - **从 v0.0.56 或更早版本升级**：先等后台任务结束，再备份 SQLite 或 PostgreSQL 数据库。即使从未创建过剧情分支，新版也必须使用新建的数据库（schema 10），不会迁移旧存档。保留备份，以便用旧版本继续游玩。浏览器私有存档另算：v0.0.56 的 v3 检查点可以继续使用，v0.0.55 及更早版本的存档需要重建。
 > - 详见 [v0.0.57 破坏性变更](./docs/CHANGELOG.md#breaking-changes-in-v0057)、[升级说明](./docs/CHANGELOG.md#upgrade-notes-for-v0057)与[数据、备份与升级](./docs/start/data-and-upgrade.md)。跨多版本升级时请一并对照 [`docs/CHANGELOG.md`](./docs/CHANGELOG.md) 中对应版本的说明（v0.0.42 之前版本见 [v0.0.42 升级指南](./docs/internals/upgrade-0.0.42.md)）。
 
 ## 亮点
