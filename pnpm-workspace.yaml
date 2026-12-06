@@ -30,13 +30,12 @@ allowBuilds:
   esbuild: true
 
 # Keep tool resolutions inside the seven-day stable window. The Tailwind
-# language service and esbuild-kit still pin vulnerable transitive versions,
-# so scope their overrides to the affected parent and use the tested safe
-# PostCSS patch / current esbuild release until upstream updates its pins.
+# language service still pins a vulnerable transitive version, so scope its
+# override to the affected parent and use the tested safe PostCSS patch until
+# upstream updates its pin.
 overrides:
   tsx: 4.23.15
   "@tailwindcss/language-service>postcss": 8.5.33
-  "@esbuild-kit/core-utils>esbuild": 0.28.2
   # Security patches for Ajv URI parsing and desktop plist serialization.
   "ajv>fast-uri": 3.1.9
   "plist>@xmldom/xmldom": 0.8.15

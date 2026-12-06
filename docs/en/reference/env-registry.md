@@ -214,18 +214,13 @@ Before an upgrade, if the old container already has worlds or plugins installed,
 
 For details, see [API configuration notes](./api.md#installed-resource-storage-and-vector-configuration).
 
-## Database maintenance commands
+<a id="database-maintenance-commands"></a>
 
-Both SQLite and PostgreSQL create the current table structure when the app starts. There is no automatic upgrade for an existing table structure. The repository has no version-controlled migration records, so there is no `db:migrate` command. Newly generated table SQL cannot be applied directly to an existing database.
+## Database schema and maintenance
 
-| Command            | What it does                                                                                                                      |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
-| `pnpm db:generate` | Generates a PostgreSQL table structure snapshot and SQL for development review (written to `apps/server/drizzle/`, not committed) |
-| `pnpm db:studio`   | Opens the PostgreSQL viewer                                                                                                       |
+Both SQLite and PostgreSQL create the current table structure on startup from DDL derived from the Drizzle schemas in `packages/store`. There is no automatic upgrade for an existing table structure. The repository has no version-controlled migration records and no longer carries `drizzle-kit` maintenance scripts.
 
-Both commands run Drizzle directly and read the root `.env`. A `DATABASE_URL` set in the shell takes priority.
-
-Covel supports only the current data contract and provides no migration path for old databases. If the data schema is incompatible, back it up and create a new SQLite file or empty PostgreSQL database; see [schema checks](../internals/storage.md#capabilities-and-migrations). These tools neither migrate data nor bypass the startup version check.
+Covel supports only the current data contract and provides no migration path for old databases. If the data schema is incompatible, back it up and create a new SQLite file or empty PostgreSQL database; see [schema checks](../internals/storage.md#capabilities-and-migrations).
 
 ### Plugin extension development data
 

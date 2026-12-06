@@ -41,8 +41,6 @@
     "docker:pg:down": "docker compose -f docker/docker-compose.yml --env-file .env down",
     "docker:pg:down-all": "docker compose -f docker/docker-compose.yml --env-file .env down -v",
     "docker:pg:logs": "docker compose -f docker/docker-compose.yml --env-file .env logs -f",
-    "db:generate": "pnpm --filter @covel/server db:generate",
-    "db:studio": "pnpm --filter @covel/server db:studio",
     "i18n:add": "node --import tsx ./apps/web/scripts/add-locale.mjs",
     "check:i18n": "pnpm --filter @covel/web check:i18n && pnpm run check:plugins",
     "check:plugins": "node --import tsx ./scripts/check-plugin-i18n.mjs && node ./scripts/check-plugin-readmes.mjs",

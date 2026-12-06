@@ -58,7 +58,7 @@ In the SQLite stack the `appdata` volume is mounted at `/home/node/.covel`: the 
 
 `docker:down` and `docker:pg:down` stop containers and preserve data. **`docker:down-all` deletes the SQLite stack's `appdata` volume, including the database, user worlds, and plugins; `docker:pg:down-all` deletes the PostgreSQL stack's `pgdata18` and `appdata`**; use them only after backing up and choosing to reset the entire environment.
 
-`db:generate` / `db:studio` are PostgreSQL maintenance tools, not automatic database upgrades; see [database maintenance](./en/reference/env-registry.md#database-maintenance-commands).
+Both SQLite and PostgreSQL create the current table structure on startup and do not auto-migrate old databases; see [database maintenance](./en/reference/env-registry.md#database-maintenance-commands).
 
 ### Showcase site demo media
 

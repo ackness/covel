@@ -58,7 +58,7 @@ SQLite 那套的 `appdata` 卷挂载到 `/home/node/.covel`：数据库文件 `d
 
 `docker:down` 和 `docker:pg:down` 停止容器并保留数据。**`docker:down-all` 会删除 SQLite 那套的 `appdata` 卷，包括数据库和用户世界、插件；`docker:pg:down-all` 会删除 PostgreSQL 那套的 `pgdata18` 和 `appdata`**；仅在备份后明确需要清空整套环境时使用。
 
-`db:generate` / `db:studio` 是 PostgreSQL 开发维护工具，不是数据库自动升级命令，见[数据库维护](./reference/env-registry.md#数据库维护命令)。
+SQLite 和 PostgreSQL 都在应用启动时创建当前表结构，没有针对旧库的自动迁移，见[数据库维护](./reference/env-registry.md#数据库维护命令)。
 
 ### 官网演示媒体
 

@@ -82,8 +82,6 @@
         "$TURBO_ROOT$/apps/server/src/**",
         "$TURBO_ROOT$/apps/server/package.json",
         "$TURBO_ROOT$/apps/server/tsconfig.json",
-        "$TURBO_ROOT$/apps/server/drizzle.config.ts",
-        "$TURBO_ROOT$/apps/server/drizzle/**",
         "$TURBO_ROOT$/packages/**",
         "$TURBO_ROOT$/plugins/**",
         "$TURBO_ROOT$/prompts/**",

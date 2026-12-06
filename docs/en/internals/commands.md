@@ -28,8 +28,6 @@ pnpm docker:pg:build  # the same, rebuilding the image first
 pnpm docker:pg:down   # stop the stack, keep the volumes
 pnpm docker:pg:down-all  # stop the stack and DELETE the volumes
 pnpm docker:pg:logs   # follow the stack's logs
-pnpm db:generate      # Drizzle migration generation for the server
-pnpm db:studio        # Drizzle Studio
 ```
 
 > [!CAUTION]
