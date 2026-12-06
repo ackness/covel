@@ -77,8 +77,6 @@ restarts the server.
 See [commands](docs/internals/commands.md) for authoring, packaging, real-model
 harnesses, individual checks, hooks and CI scope. When changing a documented
 command or scaffold, re-run its documented sequence and fix every affected page.
-Run Tailwind diagnostics through `apps/web/scripts/check-tailwind-canonical.mjs`;
-keep `tailwind-lint` read-only (`--fix` can corrupt TypeScript identifiers).
 
 ## Monorepo Structure
 

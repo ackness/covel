@@ -29,13 +29,9 @@ allowBuilds:
   electron-winstaller: false
   esbuild: true
 
-# Keep tool resolutions inside the seven-day stable window. The Tailwind
-# language service still pins a vulnerable transitive version, so scope its
-# override to the affected parent and use the tested safe PostCSS patch until
-# upstream updates its pin.
+# Keep tool resolutions inside the seven-day stable window.
 overrides:
   tsx: 4.23.15
-  "@tailwindcss/language-service>postcss": 8.5.33
   # Security patches for Ajv URI parsing and desktop plist serialization.
   "ajv>fast-uri": 3.1.9
   "plist>@xmldom/xmldom": 0.8.15
@@ -76,16 +72,6 @@ overrides:
   "undici@>=6.0.0 <6.29.1": 6.29.1
   "undici@>=7.0.0 <7.30.1": 7.30.1
   "undici@>=8.0.0 <8.12.2": 8.12.2
-
-# @tailwindcss/language-service currently combines media-query-list-parser
-# 2.0.4 with the csstools v3 parser/tokenizer family. Its transitive peer
-# metadata still requests v2 even though this installed combination is the one
-# selected by the upstream toolchain. Keep the exception exact so it can be
-# removed when that package publishes corrected peer ranges.
-peerDependencyRules:
-  allowedVersions:
-    "@csstools/media-query-list-parser@2.0.4>@csstools/css-parser-algorithms": "3.0.4"
-    "@csstools/media-query-list-parser@2.0.4>@csstools/css-tokenizer": "3.0.3"
 
 patchedDependencies:
   "node-gyp@12.4.0": patches/node-gyp@12.4.0.patch
