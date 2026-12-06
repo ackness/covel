@@ -198,6 +198,23 @@ test("portable dimensions survive editor save, hydration and opening, and an exp
       });
       await expect(startButton).toBeEnabled();
       await openCustomStart(page);
+      if (!clear) {
+        const importButton = page.getByRole("button", {
+          name: "Import world state",
+          exact: true,
+        });
+        await importButton.focus();
+        for (const key of ["Enter", "Space"]) {
+          const [chooser] = await Promise.all([
+            page.waitForEvent("filechooser"),
+            importButton.press(key),
+          ]);
+          expect(await chooser.element().getAttribute("accept")).toBe(
+            ".yaml,.yml,.json",
+          );
+          await expect(importButton).toBeFocused();
+        }
+      }
       const advanced = page.getByTestId("advanced-plugin-settings");
       await advanced.locator("summary").click();
       const dimensionProvider = advanced

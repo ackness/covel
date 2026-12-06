@@ -1,5 +1,4 @@
-import * as React from "react";
-import * as SeparatorPrimitive from "@radix-ui/react-separator";
+import type { ComponentProps } from "react";
 
 import { cn } from "@/lib/utils";
 
@@ -8,11 +7,17 @@ function Separator({
   orientation = "horizontal",
   decorative = true,
   ...props
-}: React.ComponentProps<typeof SeparatorPrimitive.Root>) {
+}: ComponentProps<"div"> & {
+  orientation?: "horizontal" | "vertical";
+  decorative?: boolean;
+}) {
   return (
-    <SeparatorPrimitive.Root
-      decorative={decorative}
-      orientation={orientation}
+    <div
+      data-orientation={orientation}
+      role={decorative ? "none" : "separator"}
+      aria-orientation={
+        !decorative && orientation === "vertical" ? "vertical" : undefined
+      }
       className={cn(
         "shrink-0 bg-border",
         orientation === "horizontal" ? "h-px w-full" : "h-full w-px",

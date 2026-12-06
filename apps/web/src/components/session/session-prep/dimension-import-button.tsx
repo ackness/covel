@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { Upload } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button.js";
@@ -11,6 +11,7 @@ interface DimensionImportButtonProps {
 
 export function DimensionImportButton({ worldId }: DimensionImportButtonProps) {
   const { t } = useTranslation();
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [status, setStatus] = useState<PrepSectionStatus>("idle");
   const [message, setMessage] = useState("");
 
@@ -49,23 +50,25 @@ export function DimensionImportButton({ worldId }: DimensionImportButtonProps) {
   return (
     <div className="flex items-center gap-2">
       <Button
+        type="button"
         variant="outline"
         size="sm"
-        className="h-7 text-xs gap-1.5 relative"
+        className="h-7 text-xs"
         disabled={status === "loading"}
-        asChild
+        onClick={() => fileInputRef.current?.click()}
       >
-        <label>
-          <Upload className="w-3 h-3" />
-          {t("session.importDimensions")}
-          <input
-            type="file"
-            accept=".yaml,.yml,.json"
-            className="sr-only"
-            onChange={handleFileSelect}
-          />
-        </label>
+        <Upload className="size-3" />
+        {t("session.importDimensions")}
       </Button>
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".yaml,.yml,.json"
+        aria-label={t("session.importDimensions")}
+        className="hidden"
+        disabled={status === "loading"}
+        onChange={handleFileSelect}
+      />
       {message && (
         <span
           className={`text-xs ${status === "error" ? "text-destructive" : "text-muted-foreground"}`}
