@@ -242,9 +242,6 @@ importers:
       oxlint:
         specifier: 1.95.0
         version: 1.95.0
-      playwright:
-        specifier: ^1.65.1
-        version: 1.65.1
       prettier:
         specifier: 3.10.1
         version: 3.10.1
@@ -341,9 +338,6 @@ importers:
       '@hono/node-server':
         specifier: ^2.1.11
         version: 2.1.11(hono@4.13.23)
-      '@types/yauzl':
-        specifier: ^3.4.0
-        version: 3.4.0
       ajv:
         specifier: ^8.20.0
         version: 8.20.0
@@ -366,6 +360,9 @@ importers:
         specifier: ^4.6.7
         version: 4.6.7
     devDependencies:
+      '@types/yauzl':
+        specifier: ^3.4.0
+        version: 3.4.0
       '@types/yazl':
         specifier: ^3.3.1
         version: 3.3.1
@@ -463,9 +460,6 @@ importers:
       '@json-render/core':
         specifier: ^0.23.2
         version: 0.23.2(zod@4.6.7)
-      '@json-render/devtools-react':
-        specifier: 0.23.2
-        version: 0.23.2(react@19.3.1)(zod@4.6.7)
       '@json-render/directives':
         specifier: 0.23.2
         version: 0.23.2(zod@4.6.7)
@@ -548,6 +542,9 @@ importers:
       '@covel/runtime':
         specifier: workspace:*
         version: link:../../packages/runtime
+      '@json-render/devtools-react':
+        specifier: 0.23.2
+        version: 0.23.2(react@19.3.1)(zod@4.6.7)
       '@tailwindcss/vite':
         specifier: 4.3.5
         version: 4.3.5(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))

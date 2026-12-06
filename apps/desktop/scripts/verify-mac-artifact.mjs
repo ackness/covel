@@ -47,7 +47,7 @@ async function smoke() {
   assert.equal(process.arch, "arm64", "Official macOS artifacts target arm64");
   const { chromium } = createRequire(
     new URL("../../../package.json", import.meta.url),
-  )("playwright");
+  )("@playwright/test");
   const { version } = JSON.parse(
     await readFile(new URL("../package.json", import.meta.url), "utf8"),
   );

@@ -43,7 +43,6 @@ const declarationPackages = new Set([
   "@hono/node-server",
   "@opentelemetry/api",
   "@types/node",
-  "@types/yauzl",
   "drizzle-orm",
   "esbuild",
   "fast-deep-equal",

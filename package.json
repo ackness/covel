@@ -100,7 +100,6 @@
     "fallow": "3.49.0",
     "oxc-parser": "0.160.0",
     "oxlint": "1.95.0",
-    "playwright": "^1.65.1",
     "prettier": "3.10.1",
     "tsx": "4.23.15",
     "turbo": "2.11.13",
