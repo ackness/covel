@@ -47,9 +47,7 @@ COPY tsconfig.json turbo.json ./
 COPY packages/ packages/
 COPY apps/web/ apps/web/
 RUN pnpm --filter @covel/plugin-handlers-utils build
-# TanStack Router generates routeTree.gen.ts during vite build,
-# but tsc -b runs first and fails without it. Skip tsc in Docker
-# (the dev workflow already catches type errors).
+# The static-assets image only bundles the app; CI checks types separately.
 RUN cd apps/web && pnpm exec vite build
 
 # ── Stage 4: Production runtime ─────────────────────────────────────

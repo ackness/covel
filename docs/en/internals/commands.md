@@ -28,8 +28,6 @@ pnpm docker:pg:build  # the same, rebuilding the image first
 pnpm docker:pg:down   # stop the stack, keep the volumes
 pnpm docker:pg:down-all  # stop the stack and DELETE the volumes
 pnpm docker:pg:logs   # follow the stack's logs
-pnpm db:generate      # Drizzle migration generation for the server
-pnpm db:studio        # Drizzle Studio
 ```
 
 > [!CAUTION]
@@ -239,11 +237,6 @@ Points to keep in mind:
 - Changelog fragments (the files under `docs/changelog.d/`) count as documentation.
 - A package test that reads documentation must be named in the root `test:docs:packages` script. Otherwise `scripts/tests/change-scope.test.mjs` fails.
 
-## Tailwind diagnostics
-
-To check Tailwind class names, run them through `apps/web/scripts/check-tailwind-canonical.mjs`.
-
-> [!WARNING]
-> Do not add `--fix` to `tailwind-lint`. Earlier versions rewrote ordinary TypeScript identifiers as class names and broke the code. The script stays read-only and filters `cssConflict` diagnostics.
+## Tailwind spacing scale
 
 Standard Tailwind utility classes that have numbers depend on the default `--spacing` scale. Before you override this variable globally, check whether any layouts with hard-coded sizes will change with it.

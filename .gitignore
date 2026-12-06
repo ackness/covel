@@ -77,9 +77,6 @@ llm.toml
 # Recorded model answers stay local: they go stale with every prompt change.
 tests/llm-replay/*/recording/
 
-# ── Generated files ─────────────────────────────────────────────
-apps/web/src/routeTree.gen.ts
-
 # ── Drizzle ORM ─────────────────────────────────────────────────
 apps/server/drizzle/
 

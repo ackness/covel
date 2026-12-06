@@ -214,18 +214,13 @@ PostgreSQL 那套：
 
 详见 [API 配置说明](./api.md#installed-resource-storage-and-vector-configuration)。
 
-## 数据库维护命令
+<a id="数据库维护命令"></a>
 
-SQLite 和 PostgreSQL 都在应用启动时创建当前的表结构，没有针对已有表结构的自动升级。仓库里没有受版本控制的迁移记录，所以也没有 `db:migrate` 命令：新生成的建表 SQL 不能直接应用到已有数据库。
+## 数据库表结构与维护
 
-| 命令               | 作用                                                                                  |
-| ------------------ | ------------------------------------------------------------------------------------- |
-| `pnpm db:generate` | 生成 PostgreSQL 表结构快照和 SQL，供开发评审（输出到 `apps/server/drizzle/`，不入库） |
-| `pnpm db:studio`   | 打开 PostgreSQL 查看工具                                                              |
+SQLite 和 PostgreSQL 都在应用启动时由 `packages/store` 的 Drizzle schema 派生 DDL 创建当前表结构，没有针对已有表结构的自动升级。仓库里没有受版本控制的迁移记录，也不再维护 `drizzle-kit` 维护脚本。
 
-两个命令都直接运行 Drizzle，读根 `.env`，shell 里的 `DATABASE_URL` 优先。
-
-Covel 只支持当前数据契约，不提供旧库迁移流程。数据 schema 不兼容时，先备份，再创建新的 SQLite 文件或空 PostgreSQL 数据库，步骤见[存储版本检查](../internals/storage.md#capabilities-and-migrations)。这两个工具既不迁移数据，也不绕过启动时的版本检查。
+Covel 只支持当前数据契约，不提供旧库迁移流程。数据 schema 不兼容时，先备份，再创建新的 SQLite 文件或空 PostgreSQL 数据库，步骤见[存储版本检查](../internals/storage.md#capabilities-and-migrations)。
 
 ### Plugin extension development data
 

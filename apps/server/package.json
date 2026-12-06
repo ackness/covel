@@ -5,8 +5,6 @@
   "type": "module",
   "files": [
     "dist",
-    "drizzle",
-    "drizzle.config.ts",
     "package.json",
     "src",
     "tsconfig.json"
@@ -18,8 +16,6 @@
     "test:watch": "vitest",
     "build": "tsc -b",
     "start": "node dist/index.js",
-    "db:generate": "pnpm exec drizzle-kit generate --config=drizzle.config.ts",
-    "db:studio": "pnpm exec drizzle-kit studio --config=drizzle.config.ts",
     "lint": "tsc --noEmit && tsc -p tsconfig.test.json",
     "clean": "node ../../scripts/remove-paths.mjs dist"
   },
@@ -36,7 +32,6 @@
     "@covel/store": "workspace:*",
     "@covel/tools": "workspace:*",
     "@hono/node-server": "^2.1.11",
-    "@types/yauzl": "^3.4.0",
     "ajv": "^8.20.0",
     "hono": "4.13.23",
     "postgres": "^4.1.1",
@@ -46,8 +41,8 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@types/yauzl": "^3.4.0",
     "@types/yazl": "^3.3.1",
-    "drizzle-kit": "^0.31.11",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2",
     "yazl": "^3.3.1"

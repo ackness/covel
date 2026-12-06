@@ -1,11 +1,11 @@
 @import "tailwindcss";
 @import "./styles/fonts.css";
 @import "./styles/editorial.css";
+@import "./styles/prose.css";
 @import "./styles/narrative.css";
 @import "./styles/ui-components.css";
 @import "./styles/stage.css";
 @import "./styles/layout.css";
-@plugin "@tailwindcss/typography";
 
 @custom-variant dark (&:where(.dark, .dark *));
 
@@ -19,8 +19,7 @@
   --font-sans:
     "Inter", "PingFang SC", "Microsoft YaHei", "Noto Sans SC",
     "Noto Sans CJK SC", ui-sans-serif, system-ui, sans-serif,
-    "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol",
-    "Noto Color Emoji";
+    "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
   --font-display:
     "Fraunces", "Newsreader", "Songti SC", "Noto Serif SC", "Noto Serif CJK SC",
     "Source Han Serif SC", "SimSun", ui-serif, Georgia, serif;

@@ -28,8 +28,6 @@ pnpm docker:pg:build  # the same, rebuilding the image first
 pnpm docker:pg:down   # stop the stack, keep the volumes
 pnpm docker:pg:down-all  # stop the stack and DELETE the volumes
 pnpm docker:pg:logs   # follow the stack's logs
-pnpm db:generate      # Drizzle migration generation for the server
-pnpm db:studio        # Drizzle Studio
 ```
 
 > [!CAUTION]
@@ -239,11 +237,6 @@ Site 用上面的 Turbo 命令并行运行两个独立构建；输入相同时�
 - 变更日志片段（`docs/changelog.d/` 下的文件）算文档。
 - 读取文档的包测试必须写进根目录的 `test:docs:packages` 脚本，否则 `scripts/tests/change-scope.test.mjs` 会失败。
 
-## Tailwind diagnostics
-
-检查 Tailwind 类名时，通过 `apps/web/scripts/check-tailwind-canonical.mjs` 运行。
-
-> [!WARNING]
-> 不要给 `tailwind-lint` 加 `--fix`。早期版本曾把普通的 TypeScript 标识符当成类名改掉，把代码改坏。脚本保持只读，并过滤 `cssConflict` 诊断。
+## Tailwind spacing scale
 
 Tailwind 里带数字的标准工具类依赖默认的 `--spacing` 刻度。想全局覆盖这个变量之前，先检查那些尺寸写死的布局会不会跟着变。

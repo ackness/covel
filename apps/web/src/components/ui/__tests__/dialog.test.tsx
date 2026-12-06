@@ -6,7 +6,16 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../dialog.js";
+import { createRef } from "react";
+import { Button } from "../button.js";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "../dialog.js";
 
 afterEach(cleanup);
 
@@ -32,16 +41,38 @@ describe("Dialog", () => {
     expect(closeButton?.className).toContain("z-10");
   });
 
-  it("lets specialized dialogs place the close action outside the overlay", () => {
-    render(
-      <Dialog open>
+  it("composes a native close button with its ref and cancellable click", async () => {
+    const ref = createRef<HTMLButtonElement>();
+    const dialog = (cancel: boolean) => (
+      <Dialog defaultOpen>
         <DialogContent showCloseButton={false}>
           <DialogTitle>Preview</DialogTitle>
+          <DialogDescription>Image preview</DialogDescription>
+          <DialogClose asChild>
+            <Button
+              ref={ref}
+              onClick={(event) => {
+                if (cancel) event.preventDefault();
+              }}
+            >
+              Close preview
+            </Button>
+          </DialogClose>
         </DialogContent>
-      </Dialog>,
+      </Dialog>
     );
-
+    const view = render(dialog(true));
+    const close = screen.getByRole("button", { name: "Close preview" });
     expect(document.querySelector('[data-slot="dialog-close"]')).toBeNull();
+    expect(screen.getAllByRole("button")).toEqual([close]);
+    expect(ref.current).toBe(close);
+    expect(ref.current?.type).toBe("button");
+    fireEvent.click(close);
+    expect(screen.getByRole("dialog")).toBeTruthy();
+
+    view.rerender(dialog(false));
+    fireEvent.click(close);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
   it("restores pointer access when a consent dialog remounts already open", async () => {

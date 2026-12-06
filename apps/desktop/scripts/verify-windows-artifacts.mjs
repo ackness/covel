@@ -381,7 +381,7 @@ try {
   assert.equal(process.arch, "x64");
   ({ chromium } = createRequire(
     new URL("../../../package.json", import.meta.url),
-  )("playwright"));
+  )("@playwright/test"));
   const { version } = await readJson(path.join(desktop, "package.json"));
   await mkdir(evidenceRoot, { recursive: true });
   const run = await mkdtemp(path.join(evidenceRoot, "run-"));

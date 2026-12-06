@@ -58,7 +58,7 @@ In the SQLite stack the `appdata` volume is mounted at `/home/node/.covel`: the 
 
 `docker:down` and `docker:pg:down` stop containers and preserve data. **`docker:down-all` deletes the SQLite stack's `appdata` volume, including the database, user worlds, and plugins; `docker:pg:down-all` deletes the PostgreSQL stack's `pgdata18` and `appdata`**; use them only after backing up and choosing to reset the entire environment.
 
-`db:generate` / `db:studio` are PostgreSQL maintenance tools, not automatic database upgrades; see [database maintenance](./en/reference/env-registry.md#database-maintenance-commands).
+Both SQLite and PostgreSQL create the current table structure on startup and do not auto-migrate old databases; see [database maintenance](./en/reference/env-registry.md#database-maintenance-commands).
 
 ### Showcase site demo media
 
@@ -126,7 +126,7 @@ Explicit full runs and pushes to `main` or tags run every suite and collect E2E 
 
 This check collects E2E tests but does not run the test suites the push did not change, PostgreSQL integration, full browser, smoke, extension execution, or release/build packaging checks. Run `pnpm test:pg`, `pnpm e2e:smoke`, `pnpm e2e`, `pnpm e2e:extensions`, `pnpm build`, and release checks explicitly when relevant, and rely on CI for the complete gate.
 
-[Fallow](https://github.com/fallow-rs/fallow) is installed as a root dev dependency, replacing Knip. `deps:check` fails on unused dependencies, unlisted dependencies, unresolved imports, and circular module dependencies (`fallow architecture --cycles`). `analyze` provides the full report for reviewed cleanup without gating on every finding. `.fallowrc.jsonc` declares file-based routes, dynamically loaded plugins, and manual scripts; update it when adding such entry points to avoid false positives. The tool version follows the workspace's seven-day minimum release age.
+[Fallow](https://github.com/fallow-rs/fallow) is installed as a root dev dependency, replacing Knip. `deps:check` fails on unused dependencies, unlisted dependencies, unresolved imports, and circular module dependencies (`fallow architecture --cycles`). `analyze` provides the full report for reviewed cleanup without gating on every finding. `.fallowrc.jsonc` declares entry points that cannot be traced through imports, such as dynamically loaded plugins and manually run scripts; update it when adding such entry points to avoid false positives. The tool version follows the workspace's seven-day minimum release age.
 
 `pnpm test:pg` reads `DATABASE_URL` from the environment or root `.env` and requires the five live-PG Store files (`pg-store`, `pg-schema-version`, `vector-store`, `media-store`, `schema-ddl-codegen`) and all Server `tests/integration` to run, without repeating the other Store files. A missing or unreachable database, or missing pgvector extension, fails the command. Ordinary Store and Server tests also receive explicitly supplied database environment variables. These two suites bypass Turbo caching because database state is external to source inputs. Other cached tasks invalidate when shared TypeScript configuration changes, and tests that read framework prompts also track `prompts/**`.
 

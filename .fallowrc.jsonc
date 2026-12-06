@@ -1,8 +1,7 @@
 {
   "$schema": "./node_modules/fallow/schema.json",
-  // File-based routes, Electron entry points, and type assertions.
+  // Electron entry points and type assertions.
   "entry": [
-    "apps/web/src/routes/**/*.{ts,tsx}",
     "apps/desktop/src/{main,preload}.ts",
     "packages/plugin-test-utils/src/sdk-alignment.ts",
   ],
@@ -23,11 +22,7 @@
     "plugins/living-world-rules/server/project-world-ir.js",
     "packages/runtime/tests/test-plugins/evaluation-consumer/{handler,server}.js",
   ],
-  "ignorePatterns": [
-    "templates/**",
-    "apps/desktop/staging/**",
-    "apps/web/src/routeTree.gen.ts",
-  ],
+  "ignorePatterns": ["templates/**", "apps/desktop/staging/**"],
   // Playwright tests run page.evaluate(() => import("/src/...")) against the Vite dev server.
   "ignoreUnresolvedImports": ["/src/**"],
   // Desktop depends on Web to order and stage its build, without a source import.

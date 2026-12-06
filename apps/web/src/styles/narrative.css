@@ -2,8 +2,8 @@
    Prose (for narrative)
    ───────────────────────────────────────────────────────────────── */
 
-/* Typography emits utilities. Keep theme variables outside the cascade layers
-   so both prose and prose-invert use the active theme instead of gray defaults. */
+/* Bind prose typography variables to active theme tokens outside cascade
+   layers so light/dark and custom themes apply automatically. */
 .prose {
   --tw-prose-body: var(--color-foreground);
   --tw-prose-headings: var(--color-foreground);
@@ -17,6 +17,11 @@
   --tw-prose-quote-borders: var(--color-primary);
   --tw-prose-captions: var(--color-muted-foreground);
   --tw-prose-kbd: var(--color-foreground);
+  --tw-prose-kbd-shadows: color-mix(
+    in oklab,
+    var(--color-foreground) 12%,
+    transparent
+  );
   --tw-prose-code: var(--color-primary);
   --tw-prose-pre-code: var(--color-foreground);
   --tw-prose-pre-bg: var(--surface-inset);

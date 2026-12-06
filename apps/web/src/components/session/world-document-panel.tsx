@@ -54,7 +54,7 @@ export function WorldDocumentPanel({ world, locale }: WorldDocumentPanelProps) {
   }
 
   return (
-    <article className="prose prose-sm dark:prose-invert max-w-none text-[12px] leading-relaxed">
+    <article className="prose prose-sm max-w-none text-[12px] leading-relaxed">
       <Markdown>{body}</Markdown>
     </article>
   );
