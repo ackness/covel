@@ -147,6 +147,36 @@
       ]
     },
     {
+      "id": "kamishiro-mio-uniform-thoughtful",
+      "name": "Mio Kamishiro · Quietly Thoughtful",
+      "description": "Mio still hugs her book and papers to her chest, her polite smile set aside for a quieter, slightly troubled look.",
+      "background": "Mio Kamishiro is class president of 2-B and president of the Literature Club. With the club facing a merger review, she is carrying the pressure of the festival special issue, Spring Mint, and of keeping the clubroom.",
+      "storyContext": "For conversations about pressure over keeping the clubroom, private worries, or weighing a difficult choice. What specifically troubles her still comes from the current story.",
+      "visualNotes": [
+        "Her navy sailor uniform, shoulder-length dark hair, violet eyes, book, and papers carry over from her default portrait."
+      ]
+    },
+    {
+      "id": "shiraishi-yuma-uniform-softened",
+      "name": "Yuma Shiraishi · Guard Lowered",
+      "description": "Still in his neat blazer and holding his clipboard, Yuma lets his serious look ease into a quiet, understated smile behind his glasses.",
+      "background": "Yuma Shiraishi is a 2-C student and the Student Council's vice president, in charge of club registration, budget reviews, and the festival schedule. He tends to show he cares through reminders and rules.",
+      "storyContext": "For moments when trust has warmed, paperwork goes smoothly, or he briefly drops his formal tone. The softer look does not mean he has bent any review rule.",
+      "visualNotes": [
+        "His glasses, striped tie, blazer uniform, and clipboard carry over from his default portrait."
+      ]
+    },
+    {
+      "id": "toujou-akane-uniform-warm",
+      "name": "Akane Toujou · Gentle Smile",
+      "description": "Still holding her blue hardcover with the purple flower tucked beside it, Akane lets her distant gaze soften into a warm, quiet smile.",
+      "background": "Akane Toujou is a third-year who chairs the Library Committee, and a regular at Umineko Books. She treasures the old issues and the memories clubs leave behind, and shows she cares by saving seats, lending books, and keeping quiet company.",
+      "storyContext": "For moments after growing familiar in the library, sharing back issues, or keeping quiet company. The warmer expression assumes no special promise.",
+      "visualNotes": [
+        "Her long dark hair, uniform, blue hardcover, and purple flower carry over from her default portrait."
+      ]
+    },
+    {
       "id": "classroom-2b-day",
       "name": "Class 2-B · Day",
       "description": "Windows onto the sea, white curtains, and neat rows of desks fill the picture, with a stack of notebooks in the foreground and the blackboard on the right. Soft daylight fills the room.",

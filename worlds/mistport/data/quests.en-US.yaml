@@ -1,8 +1,8 @@
 - id: find-guildmaster-qi
   name: Where Did Qi Go?
-  description: Qi walked into the Undertow at flood tide, leaving Su Yao with half a letter. Find his way down before following the letter's mention of a Key. Every conclusion needs evidence you can check again.
+  description: Qi left Su Yao half a letter claiming he had gone into the Undertow—at high water, when no path down exists. Trace how he got down before chasing the Key his note warns of—every step needs proof that holds up under scrutiny.
   giver: Su Yao
-  reward: Qi's route and evidence of where he went
+  reward: Qi's true route down, and a destination backed by proof
   objectives:
     - id: examine-half-letter
       text: Examine the half-letter with Su Yao and record its words and the origin of the black tide-salt
@@ -12,8 +12,8 @@
       text: Secure the evidence of Qi's route, then decide whether to go deeper or withdraw
 - id: missing-archive-page
   name: The Missing Page of Report 74
-  description: A page is missing from Appraisal Report 74 and another from that day's visitor ledger, but the lock was never forced. Who took the hinged-tooth grey fragment listed in the catalog? Check the records and who handled it before naming a thief.
-  reward: The fragment's whereabouts and the people who handled the missing pages
+  description: A sheet is gone from Appraisal Report 74 and another from that day's visitor ledger, yet the Sealed Archive lock shows no scratch. Who walked off with the hinged-tooth grey fragment still listed in the catalog? Follow the ink and the hands that touched it before naming a thief.
+  reward: The fragment's trail and the hands behind the missing pages
   objectives:
     - id: inspect-archive-records
       text: Check the catalog for Appraisal Report 74 and the gap in the visitor ledger
@@ -21,11 +21,11 @@
       text: Find independently verifiable testimony or records of where the fragment went, and secure them
 - id: echo-gallery-traces
   name: Three Times in the Echo Gallery
-  description: A tide-sigil, rope marks and a nursery-rhyme copper plate share a corridor, but their timings disagree. Before the flood returns, work out which traces are worth preserving and which conclusions are still guesses.
-  reward: Records that can be compared, and a usable way back
+  description: Qi's tide-sigil, fresh rope marks, and a copper plate stamped with a nursery rhyme share one ebb-bared corridor, yet their timings refuse to square. Before the sea surges back, separate what is worth rubbing and carrying out from guesswork in the dark.
+  reward: Comparable trace records and a clear way back
   deadline:
-    label: Before the deep-ebb flood overwhelms the gallery
-    missed: Surge water floods the Echo Gallery; any uncopied tide-sigils and fresh rope marks wash away before you can match their timings.
+    label: Before the deep-ebb surge drowns the gallery
+    missed: Surge water swallows the Echo Gallery; any uncopied tide-sigils and fresh rope marks dissolve in the silt before their timings can ever be matched.
   objectives:
     - id: compare-tide-lines
       text: Compare the Gallery's tide lines, Qi's tide-sigil, the private unit's rope marks and the nursery-rhyme plate
@@ -33,8 +33,8 @@
       text: Secure a record of the Gallery's traces before the flood, including the contradictions still unexplained
 - id: survivor-first-words
   name: The Survivor's First Words
-  description: Stilltide Asylum holds the only person who came back from the deep-dive team three years ago. He keeps saying, "It woke up down there," but the earliest ward record says something else. Separate that record from hearsay before hearing him yourself.
-  reward: Testimony you can check and a record of the differences still unexplained
+  description: Stilltide Asylum locks away the lone survivor of the deep-dive team lost three years ago. He repeats only, "It woke up down there," yet the earliest admission ledger says otherwise. Pry rumor apart from the original ink before you hear him speak.
+  reward: Verifiable testimony and a record of what changed
   objectives:
     - id: read-first-record
       text: Read the survivor's earliest ward record and check how the account changed

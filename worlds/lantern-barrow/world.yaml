@@ -1,8 +1,8 @@
 # yaml-language-server: $schema=../../packages/shared/schemas/world-manifest.schema.json
 id: lantern-barrow
-name: 提灯古冢・初次远征
+name: 提灯冢：灰苇挽歌
 version: 0.1.3
-summary: 守了百年的古冢之灯熄灭，守灯人失踪，青铜墓门洞开。到灰苇村的酒馆组队、分配点数，掷骰踏上第一次远征。
+summary: 灰苇村的孩子都知道：天黑别上山，灯灭了，要去叫大人。三天前，守灯人提着自己的油灯进了青铜墓门，再没回来。磨坊主的女儿说，这几夜有人在地底唱歌。她听得出，唱的是她过世的祖父的名字。
 defaultLocale: zh-CN
 tags:
   - fantasy
@@ -23,9 +23,9 @@ plugins:
   - plugin:dice-check
   - contract:action-check@1
 pluginPitch:
-  label: 经典跑团
-  description: 开局配点、骰池检定与失败代价时钟、带加成的随身装备、带期限任务与背包、队友好感，以及地城探索与警戒面板。
-  reason: 自己分配属性，按骰子结果行动。地图记录走过的地方，警戒与失败时钟记录时间流逝、寒气与惊动古冢的响动。
+  label: 民俗地城跑团
+  description: 开局自由配点、骰池检定与失败代价时钟，搭配随身装备加成、限期任务与背包、同伴好感，以及地城探索与警戒面板。
+  reason: 自由分配属性，依骰子结果推进险境。地图会记下你走过的每一处石室，警戒与失败时钟则记录地下流逝的时辰、刺骨寒气，以及惊动古冢的声响。
 pluginSettings:
   story-events:
     planner: true

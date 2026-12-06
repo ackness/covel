@@ -338,6 +338,74 @@
       "bytes": 144236
     },
     {
+      "id": "kamishiro-mio-uniform-thoughtful",
+      "kind": "portrait",
+      "filename": "portraits/kamishiro-mio-uniform-thoughtful.webp",
+      "width": 1024,
+      "height": 1536,
+      "name": "神代澪・静思微忧",
+      "description": "澪抱着书册与稿纸，收起礼貌微笑，神情更安静而略有思虑。",
+      "background": "神代澪是二年 B 组班长兼文艺部部长。文艺部面临合并审查，她正为学园祭特刊《春日薄荷》与活动室的存续承担压力。",
+      "storyContext": "适合涉及社团存续压力、私下顾虑或认真商量决定时的对话。担忧的具体内容仍由当前剧情交代。",
+      "visualNotes": [
+        "藏蓝水手服、齐肩黑发、紫色眼睛以及书册稿纸与默认立绘一致。"
+      ],
+      "relatedCharacters": ["npc-kamishiro-mio"],
+      "depiction": "character-portrait",
+      "spoilerLevel": "opening",
+      "sourceRefs": [
+        "WORLD.md",
+        "characters/characters.json",
+        "media/portraits.json"
+      ],
+      "sha256": "b50b1aa64cc1516c018d621112b5b0934bbbd201107c03a0156e398edefc3519",
+      "bytes": 156250
+    },
+    {
+      "id": "shiraishi-yuma-uniform-softened",
+      "kind": "portrait",
+      "filename": "portraits/shiraishi-yuma-uniform-softened.webp",
+      "width": 1024,
+      "height": 1536,
+      "name": "白石悠真・神色微缓",
+      "description": "悠真仍穿整齐校服、手拿夹板，镜片后的眉眼松缓下来，露出一抹克制而少见的浅笑。",
+      "background": "白石悠真是二年 C 组学生、学生会副会长，负责社团登记、预算审核和学园祭流程。他习惯通过提醒与规则表达关心。",
+      "storyContext": "用于信任逐步建立、规程顺利推进或短暂卸下公事口吻的对话。浅笑只表现情绪缓和，不代表已替某社团破例审批。",
+      "visualNotes": ["眼镜、条纹领带、校服西装与夹板沿用默认造型。"],
+      "relatedCharacters": ["npc-shiraishi-yuma"],
+      "depiction": "character-portrait",
+      "spoilerLevel": "opening",
+      "sourceRefs": [
+        "WORLD.md",
+        "characters/characters.json",
+        "media/portraits.json"
+      ],
+      "sha256": "a0615a05e9bce5ccdce9713e25da7d463be1b008a227de2cfeeb50e002d317dc",
+      "bytes": 142190
+    },
+    {
+      "id": "toujou-akane-uniform-warm",
+      "kind": "portrait",
+      "filename": "portraits/toujou-akane-uniform-warm.webp",
+      "width": 1024,
+      "height": 1536,
+      "name": "东条茜・温润浅笑",
+      "description": "茜依然抱着夹有紫色干花的蓝色硬壳书，原先疏离的目光化作温和柔和的笑意。",
+      "background": "东条茜是三年级图书委员长，也是海猫书房常客。她珍视旧刊与社团留下的记忆，习惯用留座、借书和安静陪伴表达关心。",
+      "storyContext": "适合在图书馆熟络之后、交流旧刊或彼此默契陪伴时的对话。表情变化不预设已经达成特殊约定。",
+      "visualNotes": ["深色长直发、制服、蓝色硬壳书与紫色花饰与默认立绘一致。"],
+      "relatedCharacters": ["npc-toujou-akane"],
+      "depiction": "character-portrait",
+      "spoilerLevel": "opening",
+      "sourceRefs": [
+        "WORLD.md",
+        "characters/characters.json",
+        "media/portraits.json"
+      ],
+      "sha256": "1dc746d75597d4254f56cec5503352deaf74f4fec6811dd23a12a305bbd9b405",
+      "bytes": 231120
+    },
+    {
       "id": "classroom-2b-day",
       "kind": "scene",
       "filename": "scenes/classroom-2b-day.webp",

@@ -3,7 +3,6 @@
     "schemaVersion": 1,
     "characterId": "npc-lin-yuanzhou",
     "displayName": "林远舟",
-    "style": "mistport-fog-noir",
     "avatar": {
       "id": "ad8a24c76858d1ccf214bc663dcfcf0be2b46a1c052aaf9dbcc8f5bebb47e9c9",
       "mime": "image/webp",
@@ -35,7 +34,6 @@
     "schemaVersion": 1,
     "characterId": "npc-su-yao",
     "displayName": "苏窈",
-    "style": "mistport-fog-noir",
     "avatar": {
       "id": "c698e0744ff8de7a19e3a9dd82c33b3c4bd902f7696b85aa248f4d654ed202f2",
       "mime": "image/webp",
@@ -51,13 +49,24 @@
       "variants": [
         {
           "id": "default",
-          "outfit": "default",
-          "expression": "neutral",
-          "pose": "default",
+          "outfit": "guild",
+          "expression": "composed",
+          "pose": "mirror",
           "sprite": {
             "id": "c698e0744ff8de7a19e3a9dd82c33b3c4bd902f7696b85aa248f4d654ed202f2",
             "mime": "image/webp",
             "size": 158260
+          }
+        },
+        {
+          "id": "guild-guarded",
+          "outfit": "guild",
+          "expression": "guarded",
+          "pose": "mirror",
+          "sprite": {
+            "id": "b4df669be8ae1c57e52a160f5a5bbec8dd744074ef245c8fa9bcff71617074bd",
+            "mime": "image/webp",
+            "size": 150856
           }
         }
       ]
@@ -67,7 +76,6 @@
     "schemaVersion": 1,
     "characterId": "npc-iron-meg",
     "displayName": "铁姑",
-    "style": "mistport-fog-noir",
     "avatar": {
       "id": "bdeabc070385dcfec7c0da926a5b49bfa080242414ecaf81db4437b9ab352c9e",
       "mime": "image/webp",
@@ -99,7 +107,6 @@
     "schemaVersion": 1,
     "characterId": "npc-chen-yuanshan",
     "displayName": "陈远山",
-    "style": "mistport-fog-noir",
     "avatar": {
       "id": "375692ca74391ad000fbf08dfbbe786ebdd691a3bf198ba552be6cb443eeb7f2",
       "mime": "image/webp",
@@ -131,7 +138,6 @@
     "schemaVersion": 1,
     "characterId": "npc-guildmaster-qi",
     "displayName": "齐老",
-    "style": "mistport-fog-noir",
     "avatar": {
       "id": "38905b4b343d3276ed52af52dd5edd5f2df3470a88126382e3eff4934ec6dfaa",
       "mime": "image/webp",
@@ -163,7 +169,6 @@
     "schemaVersion": 1,
     "characterId": "npc-xiao-shuang",
     "displayName": "小霜",
-    "style": "mistport-fog-noir",
     "avatar": {
       "id": "3887c840b25bf081c442ca68f3ba57ede23b1f612621407a6a9606e8e4f2dc7d",
       "mime": "image/webp",
@@ -195,7 +200,6 @@
     "schemaVersion": 1,
     "characterId": "npc-grey-falcon",
     "displayName": "灰隼",
-    "style": "mistport-fog-noir",
     "avatar": {
       "id": "57af7b53ac21176093e5667482613aa316e243918896bfb228dc75c9f1b00e8d",
       "mime": "image/webp",

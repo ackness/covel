@@ -13,9 +13,9 @@ On the world selection screen, pick one of the built-in worlds. To read the back
 
 For a first game, these are good choices:
 
-- To read a story: **Mistport: The Riftide Chronicle** (雾港・裂潮纪).
-- To see portraits and scenes: **Harukaze Academy · Spring Mint** (遥风学园・春日薄荷).
-- To use dice, quests, and a bag: **Last Train Out** or **Lantern Barrow: The First Delve**.
+- To read a story: **Mistport: Quiet Fog** (雾港：雾静之时).
+- To see portraits and scenes: **Harukaze Academy: Salt Air, April** (遥风学园：海风与四月).
+- To use dice, quests, and a bag: **Last Train Under Calder** or **Lantern Barrow: Elegy of Greyreed**.
 
 > [!NOTE]
 > The interface language and the language of the world content are two different things. The interface language only decides the buttons and labels. The content language of a game is set when the game is created, and it must be a language version that the world already has.

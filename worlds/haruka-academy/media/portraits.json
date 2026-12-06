@@ -19,7 +19,23 @@
       "characterId": "npc-kamishiro-mio",
       "name": "神代澪",
       "filename": "kamishiro-mio.webp",
-      "subject": "a gentle reserved seventeen-year-old girl, the class representative and literature-club president, neat navy Japanese sailor school uniform, tidy shoulder-length dark hair, holding a stack of club papers and a book to her chest, a soft slightly worried but kind smile"
+      "subject": "a gentle reserved seventeen-year-old girl, the class representative and literature-club president, neat navy Japanese sailor school uniform, tidy shoulder-length dark hair, holding a stack of club papers and a book to her chest, a soft slightly worried but kind smile",
+      "visual": {
+        "id": "default",
+        "outfit": "uniform",
+        "expression": "gentle",
+        "pose": "books"
+      },
+      "variants": [
+        {
+          "id": "uniform-thoughtful",
+          "filename": "kamishiro-mio-uniform-thoughtful.webp",
+          "outfit": "uniform",
+          "expression": "thoughtful",
+          "pose": "books",
+          "subject": "the same seventeen-year-old class representative and literature-club president with tidy shoulder-length dark hair, violet eyes, navy sailor uniform, holding the same stack of club papers and blue-bound book to her chest, with a quiet thoughtful slightly worried expression as she pauses to listen carefully"
+        }
+      ]
     },
     {
       "id": "asakura-rin",
@@ -72,7 +88,23 @@
       "characterId": "npc-shiraishi-yuma",
       "name": "白石悠真",
       "filename": "shiraishi-yuma.webp",
-      "subject": "a cool composed teenage boy, the student-council vice-president, a crisp tidy school blazer uniform, neat dark hair, thin-framed glasses, holding a clipboard, a reserved measured calm expression"
+      "subject": "a cool composed teenage boy, the student-council vice-president, a crisp tidy school blazer uniform, neat dark hair, thin-framed glasses, holding a clipboard, a reserved measured calm expression",
+      "visual": {
+        "id": "default",
+        "outfit": "uniform",
+        "expression": "composed",
+        "pose": "clipboard"
+      },
+      "variants": [
+        {
+          "id": "uniform-softened",
+          "filename": "shiraishi-yuma-uniform-softened.webp",
+          "outfit": "uniform",
+          "expression": "softened",
+          "pose": "clipboard",
+          "subject": "the same composed teenage student-council vice-president in his tidy school blazer uniform, striped tie, neat dark hair and thin-framed glasses, holding the same clipboard, with his stern expression gently softened into a quiet rare faintly warm smile"
+        }
+      ]
     },
     {
       "id": "mikoeda-haruka",
@@ -132,7 +164,23 @@
       "characterId": "npc-toujou-akane",
       "name": "东条茜",
       "filename": "toujou-akane.webp",
-      "subject": "a quiet melancholy third-year girl, on the library committee, a neat uniform, long straight dark hair, holding a hardcover book with a small pressed flower as a bookmark, a soft distant gaze and a faint gentle senpai air"
+      "subject": "a quiet melancholy third-year girl, on the library committee, a neat uniform, long straight dark hair, holding a hardcover book with a small pressed flower as a bookmark, a soft distant gaze and a faint gentle senpai air",
+      "visual": {
+        "id": "default",
+        "outfit": "uniform",
+        "expression": "quiet",
+        "pose": "book"
+      },
+      "variants": [
+        {
+          "id": "uniform-warm",
+          "filename": "toujou-akane-uniform-warm.webp",
+          "outfit": "uniform",
+          "expression": "warm",
+          "pose": "book",
+          "subject": "the same quiet third-year library-committee chair with long straight dark hair and neat navy school uniform, holding the same blue hardcover book with the small purple pressed flower bookmark, her distant gaze warmed into a gentle soft welcoming smile"
+        }
+      ]
     }
   ]
 }

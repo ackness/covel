@@ -31,17 +31,14 @@ test("the web proxy serves health and the bundled catalogs", async ({
 test("the root opens the world list and the selected world's preparation", async ({
   page,
 }) => {
-  const mistport = /^(雾港・裂潮纪|Mistport: The Riftide Chronicle)$/i;
+  const mistport = /^(雾港：雾静之时|Mistport: Quiet Fog)$/i;
   await seedAppSettings(page);
   await page.goto("/");
   await expect(page).toHaveURL(/\/session$/);
   await expect(
     page.getByRole("heading", { level: 1, name: "选择一个世界", exact: true }),
   ).toBeVisible();
-  await selectWorldByText(
-    page,
-    /雾港・裂潮纪|Mistport: The Riftide Chronicle/i,
-  );
+  await selectWorldByText(page, /雾港：雾静之时|Mistport: Quiet Fog/i);
   await expect(
     page.getByRole("heading", { level: 1, name: mistport }),
   ).toBeVisible();

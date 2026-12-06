@@ -135,7 +135,7 @@ test("motion stays active, responds to turn state and respects reduced motion", 
 test("the game surface lets the aurora show through and fades the world art", async ({
   page,
 }) => {
-  await selectWorldByText(page, /雾港.*裂潮纪|Mistport/i);
+  await selectWorldByText(page, /雾港：雾静之时|Mistport/i);
   await startGame(
     page,
     page.getByRole("button", { name: /^(start game|开始游戏)$/i }).first(),

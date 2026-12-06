@@ -1,50 +1,50 @@
 - id: find-the-keeper
   name: Find the Lampkeeper
   description:
-    Lampkeeper Ysolde entered the barrow the night the lantern went out. Three days
-    later, she still hasn't returned. The reeve is offering a bounty to bring her back
-    alive.
+    Lampkeeper Ysolde stepped into the barrow the night the watch-lamp died and has
+    not returned in three days. The reeve has posted thirty silver coins to bring her
+    back alive.
   giver: Reeve Aldous Penn
-  reward: Thirty silver coins and the village's gratitude
+  reward: Thirty silver coins and Greyreed's gratitude
   deadline:
     label: Before the Barrow King wakes completely
-    missed: When the Barrow King opens his eyes, the singing stops. Ysolde can no longer walk out untouched; her lantern and voice are drawn into the throne room's cold light.
+    missed: When the Barrow King opens his eyes, the singing below breaks off. Ysolde can no longer walk out untouched; her lamp and voice are drawn into the throne room's cold light.
   objectives:
     - id: keepers-cottage
       text: Visit the Lampkeeper's Cottage and see what she left behind
     - id: enter-the-barrow
-      text: Go through the open bronze tomb doors
+      text: Step through the open bronze tomb doors
     - id: find-ysolde
-      text: Find Ysolde in the barrow
+      text: Find Ysolde beneath the barrow
     - id: bring-ysolde-home
-      text: Bring Ysolde back to the village alive
+      text: Bring Ysolde back to Greyreed alive
 - id: the-lantern-heart
   name: The Missing Lantern Heart
   description:
-    The barrow lantern didn't go out on its own. Someone took the Lantern Heart
-    that lit it. Find out who and why, then decide where it belongs.
+    The hilltop beacon did not go out on its own; someone took the Lantern Heart that
+    fed it. Uncover who took it and why, then decide where it belongs.
   giver: Sister Wren
-  reward: The Order of the Dawn Lantern's recognition, and a barrow that sleeps again
+  reward: The Order of the Dawn Lantern's recognition, and a barrow that sleeps once more
   objectives:
     - id: inspect-the-lantern
-      text: Climb to the summit of the barrow and examine the extinguished lantern
+      text: Climb to the crown of the barrow and inspect the dead beacon
     - id: who-took-it
-      text: Find out who took the Lantern Heart
+      text: Uncover who took the Lantern Heart
     - id: decide-its-fate
-      text: Recover the Lantern Heart and decide where it should go
+      text: Recover the Lantern Heart and decide its fate
       deadline:
         when: { affinity: Sister Wren }
         label: While Sister Wren still trusts you
-        missed: Sister Wren stopped trusting you and stepped off into the dark alone with only her bronze pendant to answer for the Order.
+        missed: Sister Wren lost faith in you and slipped away into the dark alone, gripping only her bronze pendant to answer for the Order.
 - id: the-singing-below
   name: The Singing Below
   description: >-
-    The miller's daughter says she hears voices beneath the ground at night, singing her dead
-    grandfather's name. Mirelle asks you to look into it along the way.
+    The miller's daughter hears voices rising through the floorboards at night, calling her dead
+    grandfather by name. Mirelle asks you to look into it while you are below.
   giver: Mirelle Voss, innkeeper
-  reward: One free night's food and lodging, and a favor from Mirelle
+  reward: A free night's bed and board, and a favor owed by Mirelle
   objectives:
     - id: talk-to-the-millers-daughter
-      text: Talk to the miller's daughter
+      text: Speak with the miller's daughter
     - id: find-the-choir
-      text: Find the source of the singing
+      text: Trace the singing to its source

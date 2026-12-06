@@ -40,6 +40,18 @@
       ]
     },
     {
+      "id": "lampkeepers-cottage",
+      "name": "The Lampkeeper's Cottage",
+      "description": "Inside the low stone cottage at the foot of the barrow, weathered logbooks, oil flasks, and an extinguished bronze lantern rest on a timber table beside an unlocked wooden door standing slightly ajar to the cold marsh dusk.",
+      "background": "Lampkeeper Ysolde lived in this stone house for forty years, keeping lamp oil and dozens of old logbooks within. The door has never had a lock, and the newest logbook stops abruptly three days before the hilltop lantern went out.",
+      "storyContext": "Setting illustration for searching Ysolde's cottage and inspecting her logbooks for clues. The open pages contain no readable text and reveal neither her fate nor the layout of the tomb.",
+      "location": "North of Greyreed · The Lampkeeper's Cottage",
+      "visualNotes": [
+        "The bronze oil lamp on the table is unlit, matching the abandoned opening state after the lantern went dark.",
+        "The ajar wooden door has no lock, opening onto cold late-autumn marsh mist outside."
+      ]
+    },
+    {
       "id": "bronze-tomb-doors",
       "name": "The Open Bronze Doors",
       "description": "Halfway up the hill, the bronze double doors stand wide open, pushed outward. The broken seal lies on the cold, wet stone steps.",
@@ -106,6 +118,16 @@
       "description": "A young scholar from the capital. He took a room at the tavern a month ago and went around asking about the barrow lantern. He checked out the day before it went out. No one saw him leave the village.",
       "background": "Clever, charming, and dangerously self-assured. He believes knowledge is its own justification.",
       "storyContext": "A portrait for character introductions and dialogue. It does not establish that the player has found this person, and it leaves later actions and outcomes open."
+    },
+    {
+      "id": "sister-wren-vigil",
+      "name": "Sister Wren · Quiet Vigil",
+      "description": "Sister Wren hugs her worn inscription study book tighter to her chest, her expression taut and watchful as though murmuring a quiet prayer.",
+      "background": "A nineteen-year-old acolyte of the Order of the Dawn Lantern — sincere, conscientious, and braver than she looks, with a habit of reciting prayers when nervous.",
+      "storyContext": "Portrait variant for tense moments before entering the barrow, examining disturbing signs, or steadying her nerve. It does not decide how her crisis of faith resolves.",
+      "visualNotes": [
+        "Her ivory linen robe, muted ochre wool mantle, bronze lantern pendant, bandage pouch, and study book match her default portrait."
+      ]
     }
   ]
 }

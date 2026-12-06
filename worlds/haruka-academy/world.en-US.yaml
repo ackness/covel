@@ -1,20 +1,21 @@
 # en-US text for world.yaml. Only translated text; structure and ids come from world.yaml.
-name: Harukaze Academy · Spring Mint
-summary: Transfer to a private high school by the sea. With twenty-one days until the school festival, choose a club, keep your promises, and answer the feelings left unspoken.
+name: "Harukaze Academy: Salt Air, April"
+summary: >-
+  From your new desk at Harukaze, you can watch the ferries cross the harbor. Three weeks till the spring festival. Mio offers to show you around after school. Behind her, Rin holds up a reporter’s notebook and mouths one word: Lunch.
 pluginPitch:
-  label: Campus Romance · Visual Novel
-  description: A full-screen stage with character portraits and day and night
-    backdrops, several replies to choose from, and affection, heart routes,
-    quests, promises, rumors and festival prep that shift as you talk.
-  reason: Over the twenty-one-day festival countdown, every festival task,
-    promise you keep or break, and rumor stays on the panels, and the five heart
-    routes move forward only on things that actually happen.
+  label: Coastal School Story
+  description: A full-screen stage with character portraits and day-to-night
+    backdrops, branching dialogue choices, and affection, heart routes, quests,
+    promises, rumors, and festival prep that shift with every conversation.
+  reason: Across the twenty-one-day countdown to the festival, every task,
+    promise kept or broken, and campus rumor stays tracked on the panels—and
+    the five heart routes advance only through moments that truly happen.
 characterSchema:
   attributes:
     - id: persona
       name: Personality
       description: >-
-        Your character's personality, speech habits, and an optional reason for transferring (such as "moved to Seireki for a family job, cautious and quiet when nervous, polite but strong-willed"). The narrative draws on this when writing your actions and dialogue.
+        Your character's temperament, way of speaking, and an optional reason for transferring (for example, "moved to Seireki for a parent's job transfer; cautious and quiet when nervous, polite yet quietly stubborn"). The narrative draws on this when writing your actions and dialogue.
     - id: club
       name: Club
       description: The club they belong to

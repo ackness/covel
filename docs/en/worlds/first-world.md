@@ -87,9 +87,9 @@ Two things are worth noting:
 
 ### Give the world its own default voice
 
-Describe how this world tells its stories in `WORLD.md`. Mistport favors Gothic investigation, Haruka Academy favors restrained dialogue, Last Train Out uses plain, practical language and quiet danger, and Lantern Barrow reads like a brisk game master. The default voice belongs to the world; the worlds do not all need the same tone.
+Describe how this world tells its stories in `WORLD.md`. Mistport favors Gothic investigation, Haruka Academy favors restrained dialogue, Last Train Under Calder uses plain, practical language and quiet danger, and Lantern Barrow reads like a brisk game master. The default voice belongs to the world; the worlds do not all need the same tone.
 
-Some bundled worlds also keep these directions in `tone.initialValue.narrativeStyle` in `data/dimensions.yaml`; Last Train Out puts them in `WORLD.md` and `data/rules/world-rules.yaml`. The author chose the names `tone` and `narrativeStyle`; they are not kernel-reserved fields. See [world dimensions](../reference/world-data.md#dynamic-world-dimensions-dimensions) for definitions and translation markers. Put each character's way of speaking in their profile or `blueprint`, so occupation, relationships, and the immediate situation shape their words.
+Some bundled worlds also keep these directions in `tone.initialValue.narrativeStyle` in `data/dimensions.yaml`; Last Train Under Calder puts them in `WORLD.md` and `data/rules/world-rules.yaml`. The author chose the names `tone` and `narrativeStyle`; they are not kernel-reserved fields. See [world dimensions](../reference/world-data.md#dynamic-world-dimensions-dimensions) for definitions and translation markers. Put each character's way of speaking in their profile or `blueprint`, so occupation, relationships, and the immediate situation shape their words.
 
 Check naturalness together with voice: a character should not know a secret without a reason, an item in a pocket should not return to the table on the next turn, and initial records should not say the player has paid or agreed to something they have not chosen. Check the same facts in both languages. Passing validation establishes structural validity; it does not replace reading and playing consecutive turns.
 

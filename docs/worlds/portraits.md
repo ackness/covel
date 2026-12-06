@@ -311,8 +311,8 @@ pnpm validate:world worlds/tidelamp
 | ------------------------- | -------------------------------------------------------------------- | ------------------------------------------------ | -------------------------------- | ---- |
 | 遥风学园 `haruka-academy` | [`portraits.json`](../../worlds/haruka-academy/media/portraits.json) | 动漫视觉小说立绘，柔和的赛璐珞上色，春日粉彩     | 竖图，头到大腿，透明背景         | 8    |
 | 雾港 `mistport`           | [`portraits.json`](../../worlds/mistport/media/portraits.json)       | 写实绘画感的雾中 noir，冷灰、青、锈色            | 半身像，四分之三侧，灰雾背景     | 7    |
-| 提灯古冢 `lantern-barrow` | [`portraits.json`](../../worlds/lantern-barrow/media/portraits.json) | 写实的皮肤和旧衣料，暖色主光加冷色轮廓光         | 竖图，全身，透明背景             | 6    |
-| 末班地铁 `last-train`     | [`portraits.json`](../../worlds/last-train/media/portraits.json)     | 当代图像小说，墨线加上色，琥珀色应急灯配青绿阴影 | 竖图，半身，四分之三侧，车厢背景 | 5    |
+| 提灯冢 `lantern-barrow` | [`portraits.json`](../../worlds/lantern-barrow/media/portraits.json) | 写实的皮肤和旧衣料，暖色主光加冷色轮廓光         | 竖图，全身，透明背景             | 6    |
+| 十一月的末班车 `last-train`   | [`portraits.json`](../../worlds/last-train/media/portraits.json)     | 当代图像小说，墨线加上色，琥珀色应急灯配青绿阴影 | 竖图，半身，四分之三侧，车厢背景 | 5    |
 
 值得学的两点：
 

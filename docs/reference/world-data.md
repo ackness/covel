@@ -390,8 +390,8 @@ Descriptor 可以修改或关闭这个规范来源，不能在别的路径再定
 | `worlds/lantern-barrow` | 经典跑团地城探索（中英双语）                     | `traditional-story` 玩法包加跑团规则、判定、任务、物品、好感、角色蓝图与 `story-events`；`tabletop-rules` 开局配点（`contract:tabletop-rules.rules.initial@1`）与表单检定、`dice-check` 骰池；任务 / 物品 / 好感的 `.en-US` 变体；演化维度「古冢地图 / 古冢警戒 / 古冢之灯 / 名望」；隐藏遭遇及事件链（含 `.en-US` 变体）                                                                                                         | `world.yaml`、`WORLD.md` / `WORLD.en-US.md`、`data/tabletop-rules.json`、`data/*.en-US.yaml`、`characters/*.en-US.json`                                      |
 
 - 四个世界都没有 descriptor，所有文件都在约定路径上。规则文件放在 `data/rules/` 下，每个文件一组。
-- 提灯古冢的地图预置 8 个地点与双向出口，含山脚小屋、山顶古灯和 6 个墓内地点。维护时只改状态与发现记录，不改通路。警戒按结算后的时钟累计墓内时辰，每满 3 格自然增加 1，最多推到 5，噪音仍可推到 6；墓外回合不累计，撤出再入墓继续计时，重燃古灯后清零。这部分由 `updateRule` 维护，因为它取决于队伍是否在墓内，不能直接用开局以来的时钟读数推导。开局配点由 `data/tabletop-rules.json` 声明，结构化文案里的检定修正和难度引用面板及骰池回执。
-- 四个世界都启用 `story-events`。雾港、末班地铁与提灯古冢另外以 `pluginSettings.story-events.planner: true` 开启剧情策划：在作者预设的隐藏事件之外，它会根据游玩中留下的线索，追加只触发一次的后续事件。遥风学园的恋爱路线由作者逐条编排，不开启剧情策划。
+- 提灯冢的地图预置 8 个地点与双向出口，含山脚小屋、山顶古灯和 6 个墓内地点。维护时只改状态与发现记录，不改通路。警戒按结算后的时钟累计墓内时辰，每满 3 格自然增加 1，最多推到 5，噪音仍可推到 6；墓外回合不累计，撤出再入墓继续计时，重燃古灯后清零。这部分由 `updateRule` 维护，因为它取决于队伍是否在墓内，不能直接用开局以来的时钟读数推导。开局配点由 `data/tabletop-rules.json` 声明，结构化文案里的检定修正和难度引用面板及骰池回执。
+- 四个世界都启用 `story-events`。雾港、十一月的末班车与提灯冢另外以 `pluginSettings.story-events.planner: true` 开启剧情策划：在作者预设的隐藏事件之外，它会根据游玩中留下的线索，追加只触发一次的后续事件。遥风学园的恋爱路线由作者逐条编排，不开启剧情策划。
 - 做新世界时，先复制玩法最接近的那个世界的结构，再按后文各节增减角色、规则或媒体。
 
 遥风学园的学园祭剩余天数由 `festival.daysRemaining` 从 `clock.elapsedSinceStart` 用 `x-derive` 推导：整数字段，开局为 21，每过一个午夜减 1，学园祭当天归 0。`start` 取 21.1527，略低于 20.5 加上从开局 08:20 到午夜的 940/1440 天。这样 23:59 四舍五入仍为 21，00:00 变成 20。筹备进度和节点结果仍按叙事维护。隐藏事件覆盖五条个人路线，凛与悠真各有一条前置事件和一条后续事件，澪路线还带有一条结合确定性门控与语义判断的隐藏选项与设定集奖励；条件读取路线、好感、筹备进度、时钟、语义判断或已揭示事件，不读取角色资料里的信任副本。
@@ -813,7 +813,7 @@ WORLD.en-US.md                 # 正文类文件没有可对齐的 id，整份�
 
 ```yaml
 # world.yaml
-name: 雾港・裂潮纪
+name: 雾港：雾静之时
 characterSchema:
   attributes:
     - id: fogRot
@@ -821,7 +821,7 @@ characterSchema:
       type: number
 
 # world.en-US.yaml —— 只有文本
-name: "Mistport: The Riftide Chronicle"
+name: "Mistport: Quiet Fog"
 characterSchema:
   attributes:
     - id: fogRot

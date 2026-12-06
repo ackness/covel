@@ -343,7 +343,7 @@ describe("world data session importer", () => {
     ).not.toBeNull();
   });
 
-  it("imports Last Train Out's calendar time, which its floodline countdown is counted against", async () => {
+  it("imports Last Train Under Calder's calendar time, which its floodline countdown is counted against", async () => {
     const registry = await builtinPluginRegistry();
     const store = await makeStore(["world-init", "world-time"]);
     const result = await importWorldDataForSession({
@@ -375,7 +375,7 @@ describe("world data session importer", () => {
     });
   });
 
-  it("imports Last Train Out's Chinese affinity seeds under the localized character names", async () => {
+  it("imports Last Train Under Calder's Chinese affinity seeds under the localized character names", async () => {
     const registry = await builtinPluginRegistry();
     const activePlugins = ["world-init", "affinity"];
     const store = await makeStore(activePlugins);

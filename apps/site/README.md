@@ -55,7 +55,7 @@ pnpm --filter @covel/site test
 - The carousel presents four curated play experiences: visual novel, tabletop
   campaign, interactive fiction and survival sandbox. These are examples built
   from plugins and world settings, not four exclusive engine modes. The survival
-  scene uses Last Train Out's flooding tunnel, shared battery and messages; its plugin rack
+  scene uses Last Train Under Calder's flooding tunnel, shared battery and messages; its plugin rack
   follows that world's initial pack, explicit plugins and data receivers. Language support is a shared feature
   in `LanguageFeature.tsx`, outside the play carousel, with text in
   `preview-copy.ts` under `languages`.

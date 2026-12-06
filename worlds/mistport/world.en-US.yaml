@@ -1,10 +1,9 @@
 # en-US text for world.yaml. Only translated text; structure and ids come from world.yaml.
-name: "Mistport: The Riftide Chronicle"
-summary:
-  The tide bell strikes three times. A missing Guildmaster and a shattered
-  Key pull you into a four-way shadow war in a harbor city lost in endless fog.
+name: "Mistport: Quiet Fog"
+summary: >-
+  In Mistport the morning greeting is “Quiet fog.” At dusk on the pier, Su Yao shows you half a letter. The Guildmaster wrote that he was going down to the Undertow. When he left, it was under water. The tide bell strikes three times. The sailors have scarcely turned back to their ropes when it strikes a fourth.
 pluginPitch:
-  label: Mistport Investigation
+  label: Harbor-Noir Mystery
   description:
     Investigate Qi's disappearance, check testimony against physical evidence,
     and preserve leads before the flood takes them. Includes a timed quest log,

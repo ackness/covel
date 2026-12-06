@@ -1,10 +1,9 @@
 # yaml-language-server: $schema=../../packages/shared/schemas/world-manifest.schema.json
 id: last-train
-name: Last Train Out
+name: Last Train Under Calder
 version: 2.2.0
-summary: The city goes dark, the last train stops under the river, and the
-  water is coming in. Control says stay put. The group chat says nobody is
-  coming.
+summary: >-
+  At 23:47 on a Sunday in November, the last Line 4 train stops beneath the river. Control says help is coming from Wharf Street. Kit hands you his phone: a photo from the group chat, dark water up to the ticket gates. You’re off duty, but you’re still wearing the jacket. Half the carriage is looking at you.
 defaultLocale: en-US
 tags:
   - modern
@@ -23,16 +22,15 @@ plugins:
   - pack:traditional-story
   - plugin:dice-check
 pluginPitch:
-  label: Last Train Out
+  label: Urban Blackout Drama
   description: >-
     Read mode with dice checks, failure clocks, quests, the things in your pockets,
     relationships with the other passengers, and live panels for the water,
-    the train battery, the messages coming in, and the three people who
+    the train battery, incoming messages, and the three people who
     walked ahead.
   reason: >-
-    Every choice before the water reaches the battery boxes spends something
-    — minutes, charge, a torch, or someone's trust — and the panels show
-    exactly what is left.
+    Every choice before the water reaches the battery boxes spends something—minutes,
+    charge, a torch, or someone's trust—and the panels show exactly what is left.
 pluginSettings:
   story-events:
     planner: true
@@ -44,7 +42,7 @@ characterSchema:
       category: bio
       description: >-
         Your manner under pressure—for example, "calm until people shout, speaks plainly,
-        double-checks doors twice." The narrative uses this when writing your voice.
+        checks latched doors twice." The narrative uses this when writing your voice.
     - id: shiftReason
       name: Why You Were on the Last Train
       type: string

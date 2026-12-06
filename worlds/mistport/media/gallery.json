@@ -33,6 +33,28 @@
       "bytes": 2858960
     },
     {
+      "id": "main-pier-deep-ebb-bell",
+      "kind": "scene",
+      "filename": "gallery/main-pier-deep-ebb-bell.webp",
+      "width": 1536,
+      "height": 1024,
+      "name": "主栈桥与潮钟雾影",
+      "description": "湿滑的主栈桥木板延伸入灰白海雾，铁栓与缆绳清晰可见，一座遮光铁罩潮石灯透出微弱冷光，远处钟塔轮廓隐约没入雾中。",
+      "background": "中港主栈桥是渡船停靠与各路人马交汇之处。黄昏时分，潮钟塔发出罕见的三连急响，宣告“深退潮预警”降临雾港。",
+      "storyContext": "开局主栈桥的氛围插图，呈现五十步外即隐入浓雾的能见度与钟塔压迫感。画面不固定人物站位，也不展示下潮区内部地形。",
+      "location": "中港・主栈桥",
+      "visualNotes": [
+        "木栈道上的系船柱、绳索与遮光潮石灯清晰可辨，远方钟塔轮廓迅速消融在海雾里。",
+        "潮石灯呈遮蔽冷光，没有明火或强光束。"
+      ],
+      "relatedCharacters": [],
+      "depiction": "setting-illustration",
+      "spoilerLevel": "opening",
+      "sourceRefs": ["WORLD.md"],
+      "sha256": "44b16463392724519cae08904be94c697d4d3fc31f15169b946b5affeeb513e0",
+      "bytes": 323228
+    },
+    {
       "id": "su-yao-appraisal",
       "kind": "still",
       "filename": "gallery/su-yao-appraisal.png",
@@ -222,6 +244,30 @@
       ],
       "sha256": "57af7b53ac21176093e5667482613aa316e243918896bfb228dc75c9f1b00e8d",
       "bytes": 160188
+    },
+    {
+      "id": "su-yao-guarded",
+      "kind": "portrait",
+      "filename": "portraits/su-yao-guarded.webp",
+      "width": 1024,
+      "height": 1536,
+      "name": "苏窈・戒备斜睨",
+      "description": "苏窈将圆形鉴定镜收护在胸前，目光微偏、神情紧绷戒备，仿佛正留意浓雾里的动静。",
+      "background": "苏窈是已出师的验潮师、齐老的助手。齐老在涨潮期反常失踪、议会又收紧封潮令之后，她在港口的每一步交涉都不得不提防旁听与暗算。",
+      "storyContext": "用于调查陷入僵局、觉察跟踪或彼此试探底线时的表情变体。画面不揭示她对玩家的最终信任度。",
+      "visualNotes": [
+        "盘发、带铜金纹饰的深色高领公会服与圆形鉴定镜均延续默认立绘。"
+      ],
+      "relatedCharacters": ["npc-su-yao"],
+      "depiction": "character-portrait",
+      "spoilerLevel": "opening",
+      "sourceRefs": [
+        "WORLD.md",
+        "characters/characters.json",
+        "media/portraits.json"
+      ],
+      "sha256": "b4df669be8ae1c57e52a160f5a5bbec8dd744074ef245c8fa9bcff71617074bd",
+      "bytes": 150856
     },
     {
       "id": "world-cover",

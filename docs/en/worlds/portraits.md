@@ -308,7 +308,7 @@ The four built-in worlds each have their own art style. You can open their manif
 | Harukaze Academy `haruka-academy` | [`portraits.json`](../../../worlds/haruka-academy/media/portraits.json) | Anime visual-novel portraits, soft cel shading, spring pastels                                            | Portrait orientation, head to thigh, transparent background               | 8      |
 | Mistport `mistport`               | [`portraits.json`](../../../worlds/mistport/media/portraits.json)       | Realistic painted noir in fog, cold grey, teal, and rust                                                  | Half body, three-quarter turn, grey fog background                        | 7      |
 | Lantern Barrow `lantern-barrow`   | [`portraits.json`](../../../worlds/lantern-barrow/media/portraits.json) | Realistic skin and worn cloth, warm key light with cool rim light                                         | Portrait orientation, full body, transparent background                   | 6      |
-| Last Train Out `last-train`       | [`portraits.json`](../../../worlds/last-train/media/portraits.json)     | Contemporary graphic novel, ink line art with painted colour, amber emergency light and teal-green shadow | Portrait orientation, half body, three-quarter turn, train-car background | 5      |
+| Last Train Under Calder `last-train`       | [`portraits.json`](../../../worlds/last-train/media/portraits.json)     | Contemporary graphic novel, ink line art with painted colour, amber emergency light and teal-green shadow | Portrait orientation, half body, three-quarter turn, train-car background | 5      |
 
 Two things worth learning from:
 
