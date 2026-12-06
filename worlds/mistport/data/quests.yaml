@@ -1,9 +1,9 @@
 - id: find-guildmaster-qi
   name: 齐老去了哪里
-  description: 齐老在涨潮时走进了下潮区，苏窈只拿到半封信。先查清他从哪里下去，再追问信里提到的钥匙。每一条结论都得有能回头核对的依据。
+  description: 海水尚在满潮，齐老却称已步入下潮区，留给苏窈的只有半笺残信。先查清他从哪条路下去，再追信中提到的那把钥匙——每一寸推论，都得有能回头核对的实据。
   status: active
   giver: 苏窈
-  reward: 齐老走过的路线，以及一个有证据支撑的去向
+  reward: 齐老下潮的真实路线，以及一个经得起对质的去向
   objectives:
     - id: examine-half-letter
       text: 和苏窈查看半封信，记下原话与纸边黑潮盐的来源
@@ -16,9 +16,9 @@
       done: false
 - id: missing-archive-page
   name: 第七十四号报告的缺页
-  description: 第七十四号鉴定报告和同日访客簿各少一页，锁却没有被撬过。目录中的“铰齿状灰色碎片”是谁取走的？先查记录和经手人，不急着指认窃贼。
+  description: 封档库门锁完好无损，第七十四号鉴定报告与同日访客簿却各少了一页。目录上那枚“铰齿状灰色碎片”究竟落进了谁手里？先理清档案与经手人，别急着把贼名按到任何人头上。
   status: active
-  reward: 碎片的下落和缺页背后的经手人
+  reward: 碎片的去向，以及缺页背后的经手人
   objectives:
     - id: inspect-archive-records
       text: 核对第七十四号鉴定报告的目录与访客簿缺页处
@@ -28,13 +28,13 @@
       done: false
 - id: echo-gallery-traces
   name: 回声廊的三个时间
-  description: 潮纹、绳痕和童谣铜片出现在同一条廊道里，时间却对不上。返潮之前，得先弄清哪些痕迹值得带走，哪些只是自己的猜测。
+  description: 齐老的潮纹、私队的新绳痕与一枚童谣铜片撞在同一条环形石廊里，时序却彼此打架。返潮压境之前，先辨清哪些痕迹值得拓印带走，哪些只是雾里的臆测。
   status: active
-  reward: 能互相比对的痕迹记录和一条可用的退路
+  reward: 可互相比对的痕迹记录，以及一条留有余地的退路
   deadline:
     when: { dimension: deepWithdrawal, path: stage, equals: flood }
     label: 在深退潮急涨淹没廊道前
-    missed: 返潮急水灌满回声廊，石壁上未拓印的潮纹与新绳痕一同被海水洗散，再无法原样比对。
+    missed: 返潮急水灌满回声廊，石壁上未及拓印的潮纹与新绳痕随浑水散尽，再无法原样对质。
   objectives:
     - id: compare-tide-lines
       text: 比对回声廊的潮线、齐老的潮纹、私队绳痕与童谣铜片
@@ -44,9 +44,9 @@
       done: false
 - id: survivor-first-words
   name: 幸存者最初说了什么
-  description: 静潮病院关着三年前深潜队唯一回来的那个人。他反复说“它在下面醒了”，可最初的病房记录不是这句话。听到本人说话之前，先把转述和原始记录分开。
+  description: 静潮病院底层锁着三年前深潜队唯一爬回来的人。他对外只肯反复念“它在下面醒了”，可最初的病房记录写的并非这句。听到本人开口之前，先把传闻与原始笔录剥开。
   status: active
-  reward: 一份可以核对的证词，以及仍待解释的差异
+  reward: 一份经得起复核的证词，以及改口背后的疑点
   objectives:
     - id: read-first-record
       text: 查阅幸存者最初的病房记录，核对被改动的说法

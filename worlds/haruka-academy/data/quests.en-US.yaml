@@ -1,59 +1,59 @@
 - id: preserve-literature-club
-  name: Keeping the Literature Club and Spring Mint
-  description: The Literature Club is listed for merger due to low headcount. Finishing the special issue Spring Mint and earning real reader support are Mio's last proof for keeping the old clubroom.
+  name: Saving the Literature Club and Spring Mint
+  description: Short on members, the Literature Club faces a merger. A finished Spring Mint and genuine reader support are Mio's last proof for keeping the old clubroom.
   giver: Mio Kamishiro
   reward: The Literature Club keeps its third-floor room in the Old Club Building, and Mio lowers her guard
   deadline:
-    label: Finish Spring Mint before the 3-day print deadline
-    missed: The 3-day deadline passes without a print-ready issue; turning the old third-floor room into a festival storeroom becomes nearly impossible to block.
+    label: Finish Spring Mint before the 3-day print cutoff
+    missed: The 3-day cutoff passes with no print-ready issue; turning the third-floor clubroom into a festival storeroom becomes all but impossible to stop.
   objectives:
     - id: visit-literature-room
-      text: Visit the Literature Clubroom on the third floor of the Club Building after school and help sort Spring Mint's table of contents
+      text: Drop by the third-floor Literature Clubroom after school and take on the missing pages of Spring Mint's table of contents
     - id: gather-budget-support
-      text: Build readable support, recruits, or archival evidence before the budget review
+      text: Gather reader reactions, extra hands, or archival backing before the budget review
       deadline:
-        label: Prepare retention support before the 14-day budget review
-        missed: The 14-day budget review ends short of solid evidence, pushing the Literature Club closer to merger.
+        label: Prepare retention backing before the 14-day budget review
+        missed: The 14-day budget review closes without enough evidence, nudging the Literature Club closer to merger.
     - id: finalize-spring-mint
-      text: Lock down the final manuscript with Mio and keep the Literature Club standing
+      text: Lock in the final manuscript with Mio and keep the Literature Club standing
 - id: finish-closing-song
   name: The Unfinished Closing Song
-  description: After last year's main-stage mishap, Kaho's new song is still missing its final verse. Keeping the closing-stage slot means clearing the preview milestone together.
+  description: After last year's stumble on the main stage, Kaho's new song still stops short of its final verse. Winning back the closing slot begins with clearing the preview.
   giver: Kaho Shiina
-  reward: The Light Music Club secures the main-stage slot, and Kaho finishes the song that belongs to this spring
+  reward: The Light Music Club keeps the main-stage slot, and Kaho finishes the last song of this spring
   deadline:
-    label: Clear the preview and last verse before the 7-day preview ends
-    missed: The main-stage preview wraps up with Kaho's chorus left hanging; the closing slot goes to another act.
+    label: Clear the preview and final verse before the 7-day milestone ends
+    missed: The main-stage preview ends with Kaho's chorus left hanging; the closing slot is handed to another act.
   objectives:
     - id: hear-guitar-rehearsal
-      text: Listen to Kaho's unfinished arrangement in the practice room or along Sakurazaka Seawall
+      text: Listen to Kaho play through her finished verses in the practice room or along the Sakurazaka Seawall
     - id: complete-final-verse
-      text: Help Kaho find the words for the final verse and work through her fear of slipping again
+      text: Help Kaho find where the final verse belongs and ease her fear of slipping again
     - id: pass-stage-preview
       text: Stand with the Light Music Club through the main-stage preview
 - id: rumor-wall-choice
-  name: Choosing What Goes on the Fact-or-Rumor Wall
-  description: The Newspaper Club is building a Fact-or-Rumor Wall for the festival, and whispers about your transfer and the clubs are starting to circulate. Printing, holding, or debunking them shifts where everyone stands.
+  name: Columns of the Fact-or-Rumor Wall
+  description: The Newspaper Club is assembling its Fact-or-Rumor Wall for the festival, and whispers about your transfer and the clubs are creeping onto the board. What gets printed, held, or debunked will decide where everyone stands.
   giver: Rin Asakura
-  reward: Trace the rumors' origin, earn Rin's trust, or shape the Newspaper Club's exhibit
+  reward: Trace the rumors to their source, earn Rin's trust, or shape the Newspaper Club's exhibit
   deadline:
-    label: Lock the exhibit layout before the 3-day press cutoff
-    missed: The board goes to print at cutoff with unverified gossip frozen in the loudest version going around.
+    label: Set the board layout before the 3-day press cutoff
+    missed: The board goes up in a rush at cutoff, leaving unverified gossip pinned in the loudest version going around.
   objectives:
     - id: trace-rumor-source
-      text: Find out who started the active rumor and where it first spread
+      text: Track down who started the active rumor and where it first caught fire
     - id: choose-editorial-stance
-      text: Agree with Rin on which truths go to print and which private lines stay off the wall
+      text: Decide with Rin which truths belong in print and which private lines stay off the wall
 - id: sea-breeze-post-and-archives
   name: Sea Breeze Post and the Old Issue
-  description: Class 2-B's Sea Breeze Post booth still needs shift planning and postcards, while a seven-year-old festival issue waits on the library shelf for someone to continue it.
+  description: Class 2-B's Sea Breeze Post booth still needs shifts and postcards settled, while a seven-year-old festival issue waits on the library shelf for someone to pick up its thread.
   giver: Yuma Shiraishi & Akane Toujou
-  reward: Sea Breeze Post opens smoothly, revealing both room inside Student Council rules and the Old Clubhouse's past
+  reward: Sea Breeze Post opens smoothly, revealing room inside the Student Council's rules and the Old Clubhouse's past
   deadline:
-    label: Finish booth setup and archive sorting before festival-eve ends
-    missed: Festival-eve setup closes with Sea Breeze Post's postbox and racks unfinished, forcing a scaled-back stall on festival day.
+    label: Finish booth prep and archive sorting before festival-eve ends
+    missed: Festival-eve setup closes with Sea Breeze Post's wooden box and postcard racks unfinished, forcing a scaled-back stall on opening day.
   objectives:
     - id: organize-sea-breeze-post
-      text: Work out Class 2-B's Sea Breeze Post shift schedule and postcard supplies with the Student Council
+      text: Settle Class 2-B's Sea Breeze Post shifts and postcard supplies with the Student Council
     - id: read-old-festival-issue
-      text: Find and read the seven-year-old festival issue with Akane Toujou in the library
+      text: Pull the seven-year-old festival issue from the library shelf with Akane Toujou

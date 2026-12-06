@@ -1,19 +1,17 @@
 # en-US text for world.yaml. Only translated text; structure and ids come from world.yaml.
-name: "Lantern Barrow: The First Delve"
+name: "Lantern Barrow: Elegy of Greyreed"
 summary: >-
-  The lantern that guarded the barrow for a century has gone dark. Its keeper is
-  missing, and the bronze tomb doors stand open. Gather a party at Greyreed's tavern,
-  assign your points, and roll the dice on your first expedition.
+  Every child in Greyreed knows to stay off the hill after dark and fetch a grown-up if the lantern goes out. Three nights ago it did. Its keeper took her own lamp through the bronze doors and never came home. Now the miller’s daughter hears singing under the hill. She knows the name in the song. It was her grandfather’s.
 pluginPitch:
-  label: Classic Tabletop
+  label: Folk-Fantasy Crawl
   description:
     Point-buy character creation, dice-pool checks with failure clocks and item costs,
-    gear with check bonuses, timed quests, Bag, companion affinity, and panels for
-    dungeon exploration, the barrow's alarm, and your renown.
+    gear bonuses, timed quests, Bag, companion affinity, and panels for dungeon
+    exploration, the barrow's alarm, and your renown.
   reason: >-
-    Assign your own attributes and act on the dice results. The map records where
-    you have been; the alarm and clock panels track time spent in the tomb, creeping
-    chill, and disturbances that wake the barrow.
+    Distribute your attributes and let the dice decide the risk. The map charts every
+    chamber you enter; the alarm and failure clocks track the hours below, creeping
+    chill, and any noise that wakes the barrow.
 characterSchema:
   attributes:
     - id: persona
@@ -40,7 +38,7 @@ characterSchema:
       description: Dodging, sneaking, picking locks, and disarming traps.
     - id: endurance
       name: Endurance
-      description: Withstanding poison, cold, exhaustion, and the body giving out under terror.
+      description: Withstanding poison, cold, exhaustion, and panic when the body begins to fail.
     - id: wits
       name: Wits
       description:

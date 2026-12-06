@@ -1,8 +1,8 @@
 # yaml-language-server: $schema=../../packages/shared/schemas/world-manifest.schema.json
 id: mistport
-name: 雾港・裂潮纪
+name: 雾港：雾静之时
 version: 0.4.0
-summary: 潮钟三鸣，失踪的公会长与一把破碎的钥匙，把你卷入永雾港城的四方暗战。
+summary: 在雾港，迎面碰见熟人，不说早，说「雾静」。黄昏的栈桥上，苏窈把半封信递给你。齐老说他去了下潮区，可他走的时候，那里还在水下。报潮的钟一连敲了三下。水手们还没拿起手里的活，第四声又响了。
 defaultLocale: zh-CN
 tags:
   - dark-fantasy
@@ -18,7 +18,7 @@ accentColor: "oklch(72% 0.1 185)"
 plugins:
   - pack:traditional-story
 pluginPitch:
-  label: 雾港调查剧
+  label: 雾海暗黑探案
   description: 追查齐老失踪案，核对证词和物证，在返潮前固定线索。带有任务日志与期限、线索记忆、四方立场面板、世界规则和七名角色的立绘。
   reason: 四条调查任务串起半封信、报告缺页、回声廊和病院证词，回声廊在深退潮急涨前设有限时窗口。案情板记录来源、矛盾与保存情况；四方立场、人物信任与钥匙碎片随叙事变化。
 pluginSettings:

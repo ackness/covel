@@ -40,12 +40,12 @@ The first time you open Covel, a getting-started guide appears. Its first step i
 
 After you close the guide, you see the list of worlds. It has four bundled worlds:
 
-| World                                                | Style                                                                 |
-| ---------------------------------------------------- | --------------------------------------------------------------------- |
-| 雾港・裂潮纪 (Mistport: The Riftide Chronicle)       | A dark-fantasy investigation in Read mode                             |
-| 遥风学园・春日薄荷 (Harukaze Academy · Spring Mint)  | A campus ensemble story in Stage mode                                 |
-| Last Train Out                                       | Modern urban survival, written in English, with a Chinese edition     |
-| 提灯古冢・初次远征 (Lantern Barrow: The First Delve) | A classic tabletop dungeon crawl, with starting stats and dice checks |
+| World                                                          | Style                                                                 |
+| -------------------------------------------------------------- | --------------------------------------------------------------------- |
+| 雾港：雾静之时 (Mistport: Quiet Fog)                 | A dark-fantasy investigation in Read mode                             |
+| 遥风学园：海风与四月 (Harukaze Academy: Salt Air, April)             | A campus ensemble story in Stage mode                                 |
+| Last Train Under Calder                                                 | Modern urban survival, written in English, with a Chinese edition     |
+| 提灯冢：灰苇挽歌 (Lantern Barrow: Elegy of Greyreed) | A classic tabletop dungeon crawl, with starting stats and dice checks |
 
 When you see this list, the installation is complete.
 

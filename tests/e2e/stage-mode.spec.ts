@@ -490,7 +490,7 @@ async function enterFreshHarukaSession(page: Page): Promise<string> {
 
   await selectWorldByText(
     page,
-    /遥风学园・春日薄荷|Harukaze Academy · Spring Mint/i,
+    /遥风学园：海风与四月|Harukaze Academy: Salt Air, April/i,
   );
 
   const startButton = page

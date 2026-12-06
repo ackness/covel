@@ -391,7 +391,7 @@ A world package does not have to use every capability. Let the genre decide the 
 
 - None of the four worlds has a descriptor; every file is at a convention path. Rule files sit under `data/rules/`, one set per file.
 - Lantern Barrow's map starts with 8 locations and reciprocal exits: the cottage, the summit lantern, and 6 locations inside the tomb. Updates change status and discovery notes, keeping passages fixed. The alarm counts phases spent in the tomb using the settled clock. Every 3 phases adds 1 alarm, up to 5; noise can still push it to 6. Turns outside add nothing, re-entry resumes the count, and relighting the ancient lantern resets it. An `updateRule` maintains this because it depends on whether the party is inside, which the clock reading since the opening cannot determine. Point buy is declared in `data/tabletop-rules.json`; structured prose refers to the panel and dice-pool receipts for check modifiers and difficulty.
-- All four worlds enable `story-events`. Mistport, Last Train Out and Lantern Barrow also turn on story planning with `pluginSettings.story-events.planner: true`. Besides the hidden events the author sets up, it adds follow-up events that fire only once, based on clues left during play. Harukaze Academy's romance routes are arranged one by one by the author, and it does not turn on story planning.
+- All four worlds enable `story-events`. Mistport, Last Train Under Calder and Lantern Barrow also turn on story planning with `pluginSettings.story-events.planner: true`. Besides the hidden events the author sets up, it adds follow-up events that fire only once, based on clues left during play. Harukaze Academy's romance routes are arranged one by one by the author, and it does not turn on story planning.
 - When you make a new world, first copy the structure of the world whose gameplay is closest to yours. Then add or remove characters, rules or media by following the sections below.
 
 Harukaze Academy derives `festival.daysRemaining` from `clock.elapsedSinceStart` with `x-derive`: it is an integer that starts at 21, drops by one at each midnight, and reaches zero on festival day. The `start` of 21.1527 is just below 20.5 plus the 940/1440 of a day from the 08:20 opening to midnight. This rounds to 21 at 23:59 and 20 at 00:00. Project progress and milestone results still follow the narrative. Hidden events cover all five routes, with an initial event and a follow-up each for Rin and Yuma, plus a hybrid deterministic + semantic hidden option and lorebook reward on Mio's route. Conditions read routes, affinity, project progress, the clock, semantic checks, or revealed events, rather than a second Trust value in character profiles.
@@ -813,7 +813,7 @@ WORLD.en-US.md                 # lore-type files have no id to line up on, so th
 
 ```yaml
 # world.yaml
-name: 雾港・裂潮纪
+name: 雾港：雾静之时
 characterSchema:
   attributes:
     - id: fogRot
@@ -821,7 +821,7 @@ characterSchema:
       type: number
 
 # world.en-US.yaml —— text only
-name: "Mistport: The Riftide Chronicle"
+name: "Mistport: Quiet Fog"
 characterSchema:
   attributes:
     - id: fogRot

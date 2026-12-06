@@ -20,9 +20,9 @@ for (const [locale, itemName] of [
     });
     await useServerWorlds(page);
     await page.goto("/session");
-    // Last Train Out seeds quests and opening gear, so the summary has content
+    // Last Train Under Calder seeds quests and opening gear, so the summary has content
     // before the first turn.
-    await selectWorldByText(page, /Last Train Out|末班地铁/i);
+    await selectWorldByText(page, /Last Train Under Calder|十一月的末班车/i);
     await startGame(
       page,
       page.getByRole("button", { name: /^(start game|开始游戏)$/i }).first(),

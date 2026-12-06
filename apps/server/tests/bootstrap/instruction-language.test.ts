@@ -59,7 +59,7 @@ describe("English instructions for bundled runtimes", () => {
       },
     );
     if (!loadedWorld)
-      throw new Error("The bundled Last Train Out world did not load");
+      throw new Error("The bundled Last Train Under Calder world did not load");
     const world = instructionFixtureWorld(loadedWorld);
     expect(world.locale).toBe(locale);
     await store.createWorld(world);
@@ -88,7 +88,7 @@ describe("English instructions for bundled runtimes", () => {
         worldId: world.id,
       },
     );
-    expect(sessionContext.world.name).toBe("Last Train Out");
+    expect(sessionContext.world.name).toBe("Last Train Under Calder");
     for (const detail of ["Line 4", "Wharf Street", "the water", "Control"]) {
       expect(sessionContext.world.lore).toContain(detail);
     }

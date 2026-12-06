@@ -124,7 +124,7 @@ const en = {
         visual: "survival",
         word: "survival sandbox.",
         body: "The last train is stopped under the river, and water is rising. Lights, doors and radio share one battery. Decide which message to trust, and how to get everyone out.",
-        alt: "Water, battery and escape decisions in Last Train Out",
+        alt: "Water, battery and escape decisions in Last Train Under Calder",
       },
     ] satisfies Mode[],
     modesLabel: "Ways to play",
@@ -163,7 +163,7 @@ const en = {
       stage: "Harukaze Academy · visual novel",
       tabletop: "Lantern Barrow · classic tabletop",
       story: "Classic Story",
-      survival: "Last Train Out · survival sandbox",
+      survival: "Last Train Under Calder · survival sandbox",
     } satisfies Record<Visual, string>,
     names: {
       narrator: "Storyteller",
@@ -194,31 +194,31 @@ const en = {
     list: [
       {
         id: "mistport",
-        name: "Mistport: The Riftide Chronicle",
-        genre: "Dark fantasy · Investigation",
+        name: "Mistport: Quiet Fog",
+        genre: "Harbor-Noir Mystery",
         summary:
-          "Three strokes of the tide bell. A Guildmaster gone missing, a key in pieces. In a harbour that never sees the fog lift, four factions are waiting to learn whose side you will take.",
+          "In Mistport the morning greeting is “Quiet fog.” At dusk on the pier, Su Yao shows you half a letter. The Guildmaster wrote that he was going down to the Undertow. When he left, it was under water. The tide bell strikes three times. The sailors have scarcely turned back to their ropes when it strikes a fourth.",
       },
       {
         id: "haruka-academy",
-        name: "Harukaze Academy · Spring Mint",
-        genre: "Campus · Visual novel",
+        name: "Harukaze Academy: Salt Air, April",
+        genre: "Coastal School Story",
         summary:
-          "Twenty-one days until the school festival, and you are the new student. Between club rooms and the sea wall, find a place to belong—and the words for what has gone unsaid.",
+          "From your new desk at Harukaze, you can watch the ferries cross the harbor. Three weeks till the spring festival. Mio offers to show you around after school. Behind her, Rin holds up a reporter’s notebook and mouths one word: Lunch.",
       },
       {
         id: "lantern-barrow",
-        name: "Lantern Barrow: The First Delve",
-        genre: "Fantasy · Tabletop",
+        name: "Lantern Barrow: Elegy of Greyreed",
+        genre: "Folk-Fantasy Crawl",
         summary:
-          "For a hundred years, the lantern kept its watch. Now it is dark, and the bronze doors stand open. Gather your party, build your characters, and take the first roll into the depths.",
+          "Every child in Greyreed knows to stay off the hill after dark and fetch a grown-up if the lantern goes out. Three nights ago it did. Its keeper took her own lamp through the bronze doors and never came home. Now the miller’s daughter hears singing under the hill. She knows the name in the song. It was her grandfather’s.",
       },
       {
         id: "last-train",
-        name: "Last Train Out",
-        genre: "Modern city · Survival",
+        name: "Last Train Under Calder",
+        genre: "Urban Blackout Drama",
         summary:
-          "A citywide blackout stops the last train in a flooding river tunnel. Control says stay put. A photo says help cannot get through. One battery powers everything you need.",
+          "At 23:47 on a Sunday in November, the last Line 4 train stops beneath the river. Control says help is coming from Wharf Street. Kit hands you his phone: a photo from the group chat, dark water up to the ticket gates. You’re off duty, but you’re still wearing the jacket. Half the carriage is looking at you.",
       },
     ] satisfies WorldCopy[],
   },
@@ -311,8 +311,8 @@ const zh: Copy = {
       {
         visual: "survival",
         word: "生存沙盒",
-        body: "末班地铁停在河底隧道，水正在上涨。照明、车门和无线电共用一块电池。判断哪条消息可信，带着车里的人寻找出路。",
-        alt: "末班地铁的水位、电池与逃生抉择",
+        body: "末班车停在河底隧道，水正在上涨。照明、车门和无线电共用一块电池。判断哪条消息可信，带着车里的人寻找出路。",
+        alt: "《十一月的末班车》的水位、电池与逃生抉择",
       },
     ],
     modesLabel: "玩法",
@@ -346,9 +346,9 @@ const zh: Copy = {
     label: "世界插件组合 · 节选",
     packs: {
       stage: "遥风学园 · 视觉小说",
-      tabletop: "提灯古冢 · 经典跑团",
+      tabletop: "提灯冢 · 经典跑团",
       story: "经典故事",
-      survival: "末班地铁 · 生存沙盒",
+      survival: "十一月的末班车 · 生存沙盒",
     },
     names: {
       narrator: "讲述者",
@@ -379,31 +379,31 @@ const zh: Copy = {
     list: [
       {
         id: "mistport",
-        name: "雾港・裂潮纪",
-        genre: "暗黑奇幻 · 推理",
+        name: "雾港：雾静之时",
+        genre: "雾海暗黑探案",
         summary:
-          "潮钟三鸣，公会长失踪，钥匙碎裂。在浓雾从未散去的港城，四方势力各藏心事，等你走入这场暗战。",
+          "在雾港，迎面碰见熟人，不说早，说「雾静」。黄昏的栈桥上，苏窈把半封信递给你。齐老说他去了下潮区，可他走的时候，那里还在水下。报潮的钟一连敲了三下。水手们还没拿起手里的活，第四声又响了。",
       },
       {
         id: "haruka-academy",
-        name: "遥风学园・春日薄荷",
-        genre: "校园 · 视觉小说",
+        name: "遥风学园：海风与四月",
+        genre: "海滨青春物语",
         summary:
-          "距离学园祭还有二十一天，你刚转入这所海边高中。在社团教室与放学后的海堤之间，寻找归处，也替未说出口的心意，找到一句回答。",
+          "你转来遥风学园的那天，离学园祭还有二十一天。从新座位望出去，渡轮正慢慢驶过港湾。澪问你放学后要不要一起走走。她身后的凛举了举采访本，用口型说：午休。",
       },
       {
         id: "lantern-barrow",
-        name: "提灯古冢・初次远征",
-        genre: "奇幻 · 跑团",
+        name: "提灯冢：灰苇挽歌",
+        genre: "民俗地城跑团",
         summary:
-          "守望百年的提灯终于熄灭，青铜墓门向黑暗敞开。集结同伴，分配属性，让第一枚骰子带你走进古冢深处。",
+          "灰苇村的孩子都知道：天黑别上山，灯灭了，要去叫大人。三天前，守灯人提着自己的油灯进了青铜墓门，再没回来。磨坊主的女儿说，这几夜有人在地底唱歌。她听得出，唱的是她过世的祖父的名字。",
       },
       {
         id: "last-train",
-        name: "末班地铁",
-        genre: "现代都市 · 生存",
+        name: "十一月的末班车",
+        genre: "暗夜都市群像",
         summary:
-          "全城停电，末班地铁困在涨水的河底隧道。调度让你原地等待，一张照片却说救援过不来。一块电池，撑着车里所有人的需要。",
+          "十一月的一个星期天，23:47。四号线末班车停在河底。调度说救援正从码头街赶来，基特却递来一张群里转发的照片：站厅里，黑水漫到闸机。你早就下班了，可身上还穿着那件反光外套。半车人都在看你。",
       },
     ],
   },

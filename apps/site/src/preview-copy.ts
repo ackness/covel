@@ -45,7 +45,7 @@ export const previewEn = {
     composer: "What will you do next?",
   },
   survival: {
-    title: "Last Train Out",
+    title: "Last Train Under Calder",
     chapter: "Two messages, one way out",
     signalLabel: "Control · 23:51",
     signal:
@@ -94,7 +94,7 @@ export const previewZh: typeof previewEn = {
     choices: ["翻到尚未写完的那页", "问她对学园祭的期待"],
   },
   tabletop: {
-    title: "提灯古冢",
+    title: "提灯冢",
     chapter: "青铜门前",
     narrative:
       "你举起提灯，尘埃从银色铭文间簌簌落下。青铜门的另一边，有什么屏住了呼吸。",
@@ -123,7 +123,7 @@ export const previewZh: typeof previewEn = {
     composer: "接下来，你想做什么？",
   },
   survival: {
-    title: "末班地铁",
+    title: "十一月的末班车",
     chapter: "两条消息，一条出路",
     signalLabel: "调度 · 23:51",
     signal: "“原地等待，不要下车。”基特的照片里，码头街已经淹了。",

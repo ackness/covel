@@ -105,7 +105,7 @@ floodline:
     Set carEmpty to true only when the narrative shows every passenger has left the train. Never set it back to false.
 ```
 
-This example comes from Last Train Out's `data/dimensions.yaml`, with display labels omitted. `minutesRemaining` starts at 150. It goes down by 1 for every minute of world time, and it stops at 0. `stage` uses the same number to pick one of four water-level labels. `carEmpty` has no `x-derive`, so the model maintains it using `updateRule`.
+This example comes from Last Train Under Calder's `data/dimensions.yaml`, with display labels omitted. `minutesRemaining` starts at 150. It goes down by 1 for every minute of world time, and it stops at 0. `stage` uses the same number to pick one of four water-level labels. `carEmpty` has no `x-derive`, so the model maintains it using `updateRule`.
 
 | Field     | Required | Description                                                                                                                                                                                                                                                                       |
 | --------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

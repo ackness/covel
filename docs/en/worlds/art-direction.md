@@ -30,8 +30,8 @@ The table below is the design position set from the genre and the pictures that 
 | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
 | 遥风学园 (Harukaze Academy) | Dialogue, a slow-burning relationship, a group of characters, and the school festival. For people who like visual novels and everyday companionship      | Clean anime line art, soft cel shading. Sea blue, mint green, and cherry pink. At night, blue-violet ambient light with warm lamps              | Portraits with transparent backgrounds, and five fixed-camera scenes for day and night            |
 | 雾港 (Mistport)             | Clues, factions, risk, and the unknown. For people who like mystery investigation, dark fantasy, and exploration                                         | Realistic painted harbor noir. Cold grey, blue-grey, old bronze, and rust. In the fog, near things are clear and far things disappear           | Half-body character cards and one cover of a ruined harbor, with a text narrative                 |
-| 提灯古冢 (Lantern Barrow)   | Classic tabletop adventure and folk fantasy. For people who like tabletop role-playing                                                                   | Realistic skin and worn cloth. Warm oil-lamp key light, cool rim light. Cold, damp late autumn                                                  | Full-body portraits with transparent backgrounds, a landmark diagram, and several scene pictures  |
-| Last Train Out              | A countdown, one shared battery, messages that disagree, and whether to walk or wait. For people who like survival choices and grounded ensemble stories | Contemporary graphic novel: ink line art with painted colour. Amber emergency light, teal-green shadow and charcoal, reflections on a wet floor | Half-body character cards inside the car and one cover of the river tunnel, with a text narrative |
+| 提灯冢 (Lantern Barrow)   | Classic tabletop adventure and folk fantasy. For people who like tabletop role-playing                                                                   | Realistic skin and worn cloth. Warm oil-lamp key light, cool rim light. Cold, damp late autumn                                                  | Full-body portraits with transparent backgrounds, a landmark diagram, and several scene pictures  |
+| Last Train Under Calder              | A countdown, one shared battery, messages that disagree, and whether to walk or wait. For people who like survival choices and grounded ensemble stories | Contemporary graphic novel: ink line art with painted colour. Amber emergency light, teal-green shadow and charcoal, reflections on a wet floor | Half-body character cards inside the car and one cover of the river tunnel, with a text narrative |
 
 Reminder: the names and narrative setting of 雾港 do not mean that the existing faces must be replaced, or that everyone must be changed to period costume.
 
@@ -58,14 +58,18 @@ The archived Cloudmere and Neonridge are not in the current playable worlds. Whe
 - At the start, 小霜's fog-erosion only lets light through occasionally at her fingertips. 齐老's hands are much more translucent. Do not draw everyone as the same glowing mage. The exact degree follows the character card.
 - Use clothing to show identity: the strict guild, the old authority of the council, the practicality and wear of 盐牙, and the plainness of the Fog Walkers. Keep the differences in age and experience. Do not make everyone a generic beauty.
 
-### 提灯古冢
+<a id="提灯古冢"></a>
+
+### Lantern Barrow
 
 - Keep these: the village of 灰苇村, the northern burial mound, the ancient lamp at the mountaintop that has gone out, and the bronze tomb door standing open. A cold, damp late autumn, old bronze, and warm oil lamps are what set it apart from the cool tide-stone glow of 雾港.
 - Keep the age, identity, and personality differences on the six character cards. 伊索德 is a woman in her seventies, 雷恩 is a nineteen-year-old apprentice priest, and 布兰诺克 is a fifty-year-old veteran.
 - Full-body transparent portraits use the same frame size, similar figure size, and light from the same direction. The avatar and the stage portrait come from the same image.
 - The landmark map shows only the rough relations between known places. It does not fix streets, distances, or the layout of the tomb that the source text does not write down. Lighting the lamp gallery is an exploration scene that may happen. It does not mean the lamps are already lit at the start.
 
-### Last Train Out
+<a id="last-train-out"></a>
+
+### Last Train Under Calder
 
 - At the opening the water has only covered the track bed; the wheels are still above it. Deeper water must match a stage the floodline has actually reached; do not use it as opening atmosphere.
 - The main light in the car is the amber emergency lighting on low. Light must agree with the battery: once the battery is flat, the car has no light.
@@ -211,16 +215,16 @@ The gallery manifests of the four built-in worlds have 52 entries in total:
 | World          | Entries | Content                                                                                                                                                |
 | -------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | 遥风学园       | 25      | Twelve character pictures (four of them are variants), ten day and night scenes, a cover, and a new literary-club scene and a still of 澪 proofreading |
-| 提灯古冢       | 11      | Six character pictures, a home-page exterior picture, a diagram of known landmarks, and the tavern, the tomb door, and the lamp gallery                |
+| 提灯冢       | 11      | Six character pictures, a home-page exterior picture, a diagram of known landmarks, and the tavern, the tomb door, and the lamp gallery                |
 | 雾港           | 10      | Seven character pictures, a cover, and a new waterfront passage and a still of 苏窈 appraising                                                         |
-| Last Train Out | 6       | Five character pictures and a cover                                                                                                                    |
+| Last Train Under Calder | 6       | Five character pictures and a cover                                                                                                                    |
 
-In the first three worlds, 31 entries are existing material that was checked picture by picture, and 15 are new; the 6 entries of Last Train Out were all generated with the new world.
+In the first three worlds, 31 entries are existing material that was checked picture by picture, and 15 are new; the 6 entries of Last Train Under Calder were all generated with the new world.
 
 - The existing portraits and scenes refer to their original files directly. They were not copied.
 - The existing covers of 遥风学园 and 雾港 were copied unchanged to each world's `media/gallery/world-cover.webp`, and `world.yaml`'s `cover` points to it. When you change a cover in future, also update the checksum information in the gallery manifest.
-- The cover of Last Train Out was generated directly as `media/gallery/world-cover.webp`; it has no separate `hero` picture.
-- The `cover` of 提灯古冢 points to `media/gallery/lantern-barrow-hero.webp`, which is the WebP version of its `hero` picture.
+- The cover of Last Train Under Calder was generated directly as `media/gallery/world-cover.webp`; it has no separate `hero` picture.
+- The `cover` of 提灯冢 points to `media/gallery/lantern-barrow-hero.webp`, which is the WebP version of its `hero` picture.
 - The new banner pictures are `1536x1024` PNG files, each with a WebP copy.
 - Maps are best shown in full. Scenes and stills should also be shown in full where possible. When cropping, keep the characters and the key props.
 

@@ -201,7 +201,7 @@ export const workbenchZh: typeof workbenchEn = {
   title: "故事走过，留下痕迹。",
   body: "一次掷骰，让冒险有了结果。一句承诺，成了待办的任务。一个陌生人，渐渐值得信赖。亲手试试，让世界跟上故事的这些插件。",
   example: "可交互示例",
-  world: "提灯古冢",
+  world: "提灯冢",
   note: "浏览器中的演示场景，无需账号或模型。",
   tabLabel: "探索插件示例",
   reset: "重置示例",

@@ -90,7 +90,7 @@ Optional. The "Dialogue" gameplay pack includes it.
 | Dialogue ratio | Roughly how much of a reply is character dialogue and inner reactions. Range 30 to 90. | 70                                    |
 | Reply length   | Short, medium or long.                                                                 | Medium                                |
 
-A world can preset these settings. For example, "Harukaze Academy · Spring Mint" (遥风学园·春日薄荷) sets the dialogue ratio to 80 and the reply length to short.
+A world can preset these settings. For example, "Harukaze Academy: Salt Air, April" (遥风学园：海风与四月) sets the dialogue ratio to 80 and the reply length to short.
 
 ### Works with
 
@@ -165,7 +165,7 @@ Updating the memory takes one more model call. It runs in the background, so you
 
 A world can add memory blocks for clues, relics, countdowns and other topics that suit its genre. The four default blocks remain; see [memory extensions](../reference/plugins.md#prompt-and-memory-extensions) for how definitions merge by `label`. The file is `data/memory-blocks.json`. Write one object: `id` is `world`, and the `blocks` list has, for each item, `label`, `displayName` and `extractionHint`. `icon` and `maxChars` are optional. Do not add a block for data that another dimension or plugin already records.
 
-"Mistport: The Riftide Chronicle" (雾港・裂潮纪) includes such a file. For field details, see [World data reference](../reference/world-data.md).
+"Mistport: Quiet Fog" (雾港：雾静之时) includes such a file. For field details, see [World data reference](../reference/world-data.md).
 
 ## Long-Story Memory (`history-compaction`)
 

@@ -1,8 +1,8 @@
 # yaml-language-server: $schema=../../packages/shared/schemas/world-manifest.schema.json
 id: haruka-academy
-name: 遥风学园・春日薄荷
+name: 遥风学园：海风与四月
 version: 0.3.4
-summary: 转入海边私立高中，在二十一天的学园祭倒计时里选择社团、守住约定，也回应那些没能说出口的喜欢。
+summary: 你转来遥风学园的那天，离学园祭还有二十一天。从新座位望出去，渡轮正慢慢驶过港湾。澪问你放学后要不要一起走走。她身后的凛举了举采访本，用口型说：午休。
 defaultLocale: zh-CN
 defaultViewMode: stage
 tags:
@@ -25,9 +25,9 @@ plugins:
   - pack:dialogue-mode
   - plugin:world-ir
 pluginPitch:
-  label: 学园恋爱 · 视觉小说
-  description: 全屏舞台、立绘与日夜场景，多条回复可选，好感度与心之路线、任务、约定、传闻和学园祭筹备随对话实时变化。
-  reason: 二十一天的学园祭倒计时里，每一条筹备任务、守住或失约的承诺、校园传闻都会留在面板上，五条心之路线只靠真实发生的事件推进。
+  label: 海滨青春物语
+  description: 全屏舞台呈现立绘与昼夜光影，提供多分支对话选项；好感度、心之路线、任务、约定、传闻与学园祭筹备随每次交谈实时推进。
+  reason: 二十一天的学园祭倒计时里，每一桩筹备事务、守住或错过的约定、以及校园里的风言风语都会留在面板上；五条心之路线只由真实发生的交集推动。
 pluginSettings:
   chat-mode-narrator:
     dialogueRatio: 80

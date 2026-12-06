@@ -105,7 +105,7 @@ floodline:
     Set carEmpty to true only when the narrative shows every passenger has left the train. Never set it back to false.
 ```
 
-这个例子来自末班地铁的 `data/dimensions.yaml`，省略了显示标签。`minutesRemaining` 从 150 开始，世界时间每过一分钟减 1，减到 0 为止。`stage` 用同一个数换成四个水位标签之一。`carEmpty` 没有 `x-derive`，由模型按 `updateRule` 维护。
+这个例子来自十一月的末班车的 `data/dimensions.yaml`，省略了显示标签。`minutesRemaining` 从 150 开始，世界时间每过一分钟减 1，减到 0 为止。`stage` 用同一个数换成四个水位标签之一。`carEmpty` 没有 `x-derive`，由模型按 `updateRule` 维护。
 
 | 字段      | 必填 | 说明                                                                                                                                                     |
 | --------- | ---- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |

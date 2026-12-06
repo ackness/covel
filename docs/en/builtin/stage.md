@@ -61,7 +61,7 @@ Characters without stored attributes can still be selected; they do not need att
 
 ### When it is on
 
-Optional. The built-in "Dialogue" gameplay pack includes it. The "Campus Romance · Visual Novel" pack for Harukaze Academy also includes it.
+Optional. The built-in "Dialogue" gameplay pack includes it. The "Coastal School Story" pack for Harukaze Academy also includes it.
 
 ### What you can change
 

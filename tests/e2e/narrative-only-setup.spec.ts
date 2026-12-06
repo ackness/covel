@@ -72,7 +72,7 @@ for (const explicitSetup of [false, true]) {
       );
       try {
         await page.goto("/session");
-        await selectWorldByText(page, /Lantern Barrow|提灯古冢/);
+        await selectWorldByText(page, /Lantern Barrow|提灯冢/);
         await openCustomStart(page);
         await page
           .locator("button[aria-pressed]")
