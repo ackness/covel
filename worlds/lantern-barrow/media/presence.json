@@ -49,13 +49,24 @@
       "variants": [
         {
           "id": "default",
-          "outfit": "default",
-          "expression": "neutral",
-          "pose": "default",
+          "outfit": "novice",
+          "expression": "resolute",
+          "pose": "book",
           "sprite": {
             "id": "d82a011e51874679b30aca352c04843bff328072a681bed62fb8d15ebe47b78d",
             "mime": "image/webp",
             "size": 207048
+          }
+        },
+        {
+          "id": "vigil",
+          "outfit": "novice",
+          "expression": "vigil",
+          "pose": "book",
+          "sprite": {
+            "id": "025d739a79d8a9b3f07f6fe83baa6440af80c1b784b97829941d989cb299bca9",
+            "mime": "image/webp",
+            "size": 222510
           }
         }
       ]

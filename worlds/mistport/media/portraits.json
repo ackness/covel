@@ -25,7 +25,23 @@
       "characterId": "npc-su-yao",
       "name": "苏窈",
       "filename": "su-yao.webp",
-      "subject": "a meticulous composed young woman in her twenties, a fully-fledged tide-reader, neat high-collared dark guild uniform, dark hair pinned up, holding a small round polished tide-stone appraisal mirror, pale and quietly worried, controlled tension in her eyes"
+      "subject": "a meticulous composed young woman in her twenties, a fully-fledged tide-reader, neat high-collared dark guild uniform, dark hair pinned up, holding a small round polished tide-stone appraisal mirror, pale and quietly worried, controlled tension in her eyes",
+      "visual": {
+        "id": "default",
+        "outfit": "guild",
+        "expression": "composed",
+        "pose": "mirror"
+      },
+      "variants": [
+        {
+          "id": "guild-guarded",
+          "filename": "su-yao-guarded.webp",
+          "outfit": "guild",
+          "expression": "guarded",
+          "pose": "mirror",
+          "subject": "the same meticulous young woman tide-reader in her twenties with dark hair pinned up, high-collared dark guild uniform with aged-bronze trim, holding her small round polished tide-stone appraisal mirror closer to her chest with a guarded tense sidelong glance in the harbor fog"
+        }
+      ]
     },
     {
       "id": "iron-meg",

@@ -93,6 +93,28 @@
       "bytes": 2513673
     },
     {
+      "id": "lampkeepers-cottage",
+      "kind": "scene",
+      "filename": "gallery/lampkeepers-cottage.webp",
+      "width": 1536,
+      "height": 1024,
+      "name": "守灯人小屋",
+      "description": "古冢山脚的低矮石屋内，木桌散放着敞开的旧日志、油壶与一盏熄灭的青铜油灯，从不上锁的木门微敞，门外是湿冷沼泽暮色。",
+      "background": "守灯人伊索德在这间石屋里住了四十年，屋内存放着灯油与几十本守灯日志。她从不上锁的木门如今无人看守，最近一本日志在古灯熄灭前三天戛然而止。",
+      "storyContext": "用于调查守灯人居所、翻阅旧日志与搜寻出走线索时的场景插图。敞开的书页不含可读文字，不直接揭示失踪真相或墓内布局。",
+      "location": "灰苇村北・守灯人小屋",
+      "visualNotes": [
+        "桌上青铜油灯处于熄灭状态，呼应古灯已灭、居所空置的开局状态。",
+        "半掩的木门无锁具，门外可窥见晚秋湿冷的沼泽与低垂雾气。"
+      ],
+      "relatedCharacters": ["npc-keeper-ysolde"],
+      "depiction": "setting-illustration",
+      "spoilerLevel": "opening",
+      "sourceRefs": ["WORLD.md", "characters/characters.json"],
+      "sha256": "668405ef4e0d2715552f168bb938e937f7ea22123abb27525a60e9a318c96169",
+      "bytes": 527706
+    },
+    {
       "id": "bronze-tomb-doors",
       "kind": "scene",
       "filename": "gallery/bronze-tomb-doors.png",
@@ -273,6 +295,30 @@
       },
       "sha256": "84c6731ccf82448606b98af7481d00beaed5607da7ff800302b4263f6fc34710",
       "bytes": 175186
+    },
+    {
+      "id": "sister-wren-vigil",
+      "kind": "portrait",
+      "filename": "portraits/sister-wren-vigil.webp",
+      "width": 1024,
+      "height": 1536,
+      "name": "雷恩修女・静祷警醒",
+      "description": "雷恩修女将旧铭文书紧抱在胸前，神色绷紧而专注，仿佛在低声默念祷词以稳住心神。",
+      "background": "十九岁的黎明灯修会见习祭司，真诚、认真、比看起来更勇敢，在面对古冢异象或紧张时刻习惯背诵祷词。",
+      "storyContext": "用于进入古冢前夜、辨读铭文压力增大或遭遇不安征兆时的立绘变体。画面不预设她的信念动摇结果或队伍安危。",
+      "visualNotes": [
+        "象牙白亚麻长袍、赭色羊毛肩披、青铜灯坠、腰间绷带袋与旧书均延续默认立绘。"
+      ],
+      "relatedCharacters": ["npc-sister-wren"],
+      "depiction": "character-portrait",
+      "spoilerLevel": "opening",
+      "sourceRefs": [
+        "WORLD.md",
+        "characters/characters.json",
+        "media/portraits.json"
+      ],
+      "sha256": "025d739a79d8a9b3f07f6fe83baa6440af80c1b784b97829941d989cb299bca9",
+      "bytes": 222510
     }
   ]
 }

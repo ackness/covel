@@ -18,13 +18,24 @@
       "variants": [
         {
           "id": "default",
-          "outfit": "default",
-          "expression": "neutral",
-          "pose": "default",
+          "outfit": "operator",
+          "expression": "steady",
+          "pose": "radio",
           "sprite": {
             "id": "90767687f3a8e7b122f96baee6a0a971981471fd7c9eb0043e60c7c385f68ac6",
             "mime": "image/webp",
             "size": 336250
+          }
+        },
+        {
+          "id": "cab-urgent",
+          "outfit": "operator",
+          "expression": "urgent",
+          "pose": "radio",
+          "sprite": {
+            "id": "f011fa8870ee63f762772a0015b22cec510ae0993a5923129ef06aaf1a48a064",
+            "mime": "image/webp",
+            "size": 311142
           }
         }
       ]

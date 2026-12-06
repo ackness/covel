@@ -18,7 +18,23 @@
       "characterId": "npc-dara-quinn",
       "name": "Dara Quinn",
       "filename": "dara-quinn.webp",
-      "subject": "a steady weathered woman of about fifty-four, the train operator, short grey-streaked hair, navy operator's fleece with a small reflective stripe, reading glasses hanging on a cord at her chest, holding a coiled cab radio handset close to her mouth, calm level gaze of someone who has made a decision"
+      "subject": "a steady weathered woman of about fifty-four, the train operator, short grey-streaked hair, navy operator's fleece with a small reflective stripe, reading glasses hanging on a cord at her chest, holding a coiled cab radio handset close to her mouth, calm level gaze of someone who has made a decision",
+      "visual": {
+        "id": "default",
+        "outfit": "operator",
+        "expression": "steady",
+        "pose": "radio"
+      },
+      "variants": [
+        {
+          "id": "cab-urgent",
+          "filename": "dara-quinn-urgent.webp",
+          "outfit": "operator",
+          "expression": "urgent",
+          "pose": "radio",
+          "subject": "the same steady weathered fifty-four-year-old train operator with short grey-streaked hair, navy operator's fleece with reflective stripe, reading glasses on a cord, gripping the coiled cab radio handset closer with tense knit brows and an urgent strained look as she weighs contradictory orders"
+        }
+      ]
     },
     {
       "id": "theo-marsh",

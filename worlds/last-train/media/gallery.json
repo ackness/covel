@@ -26,6 +26,50 @@
       "bytes": 331126
     },
     {
+      "id": "stalled-carriage-interior",
+      "kind": "scene",
+      "filename": "gallery/stalled-carriage-interior.webp",
+      "width": 1536,
+      "height": 1024,
+      "name": "Inside the Stalled Carriage",
+      "description": "Looking down the aisle of the stalled Line 4 carriage toward the closed cab door, lit only by low sodium-amber emergency strips and wet floor reflections.",
+      "background": "The two linked carriages hold around forty passengers on a single under-floor battery. Emergency lights, ventilation, powered doors, the cab radio, and the charging rail all compete for the same failing charge.",
+      "storyContext": "Setting illustration for scenes inside the carriage while passengers argue over what to power and whether to stay aboard. The empty aisle leaves room for characters and does not decide who leaves or stays.",
+      "location": "Line 4 Train · Stalled Carriage",
+      "visualNotes": [
+        "Low amber emergency lighting and darkened side windows reflect the battery-saving state.",
+        "Damp footprints mark the floor, while the interior itself is not yet flooded."
+      ],
+      "relatedCharacters": [],
+      "depiction": "setting-illustration",
+      "spoilerLevel": "opening",
+      "sourceRefs": ["WORLD.md", "data/dimensions.yaml"],
+      "sha256": "dc46403a288233a6c21cc2193f4e5592a77c60817eba71af663f0fd83e49fdba",
+      "bytes": 536406
+    },
+    {
+      "id": "tunnel-walkway-cross-passage",
+      "kind": "scene",
+      "filename": "gallery/tunnel-walkway-cross-passage.webp",
+      "width": 1536,
+      "height": 1024,
+      "name": "Tunnel Walkway and Cross-Passage",
+      "description": "A narrow single-file concrete evacuation ledge runs past a recessed heavy steel cross-passage door above a brick tunnel track bed coated in shallow dark water.",
+      "background": "Along the damp masonry wall beneath the River Calder, the walkway is barely wide enough for one person at a time. Signal maintainers navigate the dark stretch by the numbered steel cross-passage doors leading toward the crossover stair.",
+      "storyContext": "Setting illustration for choosing whether to step out onto the ledge or moving along the tunnel. The closed steel door does not reveal whether the route ahead is clear or blocked.",
+      "location": "River Calder Tunnel · Evacuation Walkway",
+      "visualNotes": [
+        "Shallow dark seepage covers the track bed below, leaving the raised concrete walkway passable.",
+        "The recessed steel cross-passage door is closed and unlabelled in readable text, leaving its status to the story."
+      ],
+      "relatedCharacters": [],
+      "depiction": "setting-illustration",
+      "spoilerLevel": "opening",
+      "sourceRefs": ["WORLD.md", "data/dimensions.yaml"],
+      "sha256": "c8b3ac4d62bd799c499e33b7fce191c72628651c6254d8e69066d5158c8def36",
+      "bytes": 492624
+    },
+    {
       "id": "dara-quinn",
       "kind": "portrait",
       "filename": "portraits/dara-quinn.webp",
@@ -149,6 +193,30 @@
       ],
       "sha256": "32d23ed555a6e90c52715e99a3d5b16dfa5e001dd85cf79b67fd1d4b145a8ba1",
       "bytes": 419966
+    },
+    {
+      "id": "dara-quinn-urgent",
+      "kind": "portrait",
+      "filename": "portraits/dara-quinn-urgent.webp",
+      "width": 1024,
+      "height": 1536,
+      "name": "Dara Quinn · Under Pressure",
+      "description": "Dara grips the cab radio handset tightly with tense brows and an urgent look, still in her navy operator's fleece with reading glasses on a cord.",
+      "background": "Dara Quinn has driven Line 4 for twenty-two years and counts every passenger as her responsibility. When Control's instruction clashes with rising water and passengers' reports, the call falls on her.",
+      "storyContext": "Expression variant for moments when radio contact frays, water rises, or passengers press her to countermand Control. It does not decide what order she gives.",
+      "visualNotes": [
+        "Her navy fleece, reflective stripe, corded glasses, and cab radio handset match her default portrait."
+      ],
+      "relatedCharacters": ["npc-dara-quinn"],
+      "depiction": "character-portrait",
+      "spoilerLevel": "opening",
+      "sourceRefs": [
+        "WORLD.md",
+        "characters/characters.json",
+        "media/portraits.json"
+      ],
+      "sha256": "f011fa8870ee63f762772a0015b22cec510ae0993a5923129ef06aaf1a48a064",
+      "bytes": 311142
     }
   ]
 }

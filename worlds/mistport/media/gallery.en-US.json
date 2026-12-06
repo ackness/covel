@@ -14,6 +14,18 @@
       ]
     },
     {
+      "id": "main-pier-deep-ebb-bell",
+      "name": "Main Pier and the Tide-Bell Silhouette",
+      "description": "Slick timber planks on the Main Pier stretch into grey-white sea fog past iron bollards, wet mooring ropes, and a shuttered cold-light tide-stone lamp, with the bell tower's silhouette barely visible through the mist.",
+      "background": "Mid-Harbor's Main Pier is where ferries tie up and Mistport's factions cross paths. At dusk, three rapid strikes from the tide-bell tower sound the rare Deep Ebb warning across the harbor.",
+      "storyContext": "Atmosphere illustration for the opening scene on the Main Pier, showing fog visibility dropping off within fifty paces and the looming bell tower. It fixes no character positions and reveals no Undertow layout.",
+      "location": "Mid-Harbor · Main Pier",
+      "visualNotes": [
+        "Foreground bollards, ropes, and the shuttered tide-stone lamp are sharp, while the bell tower fades rapidly into dense sea fog.",
+        "The tide-stone lamp emits dim shielded cold light with no open flame or outward beam."
+      ]
+    },
+    {
       "id": "su-yao-appraisal",
       "name": "Appraisal by Lamplight",
       "description": "A mood piece: Su Yao examines an ordinary relic awaiting appraisal, without revealing what it does or anything about the central mystery.",
@@ -94,6 +106,16 @@
       "storyContext": "Use it to show how Council orders press on the harbor and the entrances to the ruins. At the start, his hunt crosses the trail of Qi's disappearance; the portrait does not decide whether he keeps obeying later.",
       "visualNotes": [
         "The metal lamp is recognizable by its shutters and faint cold light; never describe it as a flaming torch."
+      ]
+    },
+    {
+      "id": "su-yao-guarded",
+      "name": "Su Yao · Guarded",
+      "description": "Su Yao holds her round appraisal mirror closer to her chest with a tense, guarded sidelong glance into the harbor fog.",
+      "background": "Su Yao is a full Tide-Reader and Old Qi's assistant. After Qi vanished during flood tide and the Council tightened the Tide-Seal Decree, every conversation on the docks carries the risk of eavesdroppers.",
+      "storyContext": "Expression variant for tense negotiations, sensing pursuit, or testing trust in the fog. It does not establish whether she ultimately confides in the player.",
+      "visualNotes": [
+        "Her pinned-up hair, dark high-collared Guild uniform with bronze-gold trim, and round appraisal mirror match her default portrait."
       ]
     },
     {

@@ -18,13 +18,24 @@
       "variants": [
         {
           "id": "default",
-          "outfit": "default",
-          "expression": "neutral",
-          "pose": "default",
+          "outfit": "uniform",
+          "expression": "gentle",
+          "pose": "books",
           "sprite": {
             "id": "aa4224a86bb477f3ce74bb0eee838a6ace6837b6baa10f84be82db1526e17c4b",
             "mime": "image/webp",
             "size": 141662
+          }
+        },
+        {
+          "id": "uniform-thoughtful",
+          "outfit": "uniform",
+          "expression": "thoughtful",
+          "pose": "books",
+          "sprite": {
+            "id": "b50b1aa64cc1516c018d621112b5b0934bbbd201107c03a0156e398edefc3519",
+            "mime": "image/webp",
+            "size": 156250
           }
         }
       ]
@@ -133,13 +144,24 @@
       "variants": [
         {
           "id": "default",
-          "outfit": "default",
-          "expression": "neutral",
-          "pose": "default",
+          "outfit": "uniform",
+          "expression": "composed",
+          "pose": "clipboard",
           "sprite": {
             "id": "74ce6b82bf137ebdc7b9eef35e92e2de75fb96c2d4ae90c3daaf0a56d44bd3e4",
             "mime": "image/webp",
             "size": 112232
+          }
+        },
+        {
+          "id": "uniform-softened",
+          "outfit": "uniform",
+          "expression": "softened",
+          "pose": "clipboard",
+          "sprite": {
+            "id": "a0615a05e9bce5ccdce9713e25da7d463be1b008a227de2cfeeb50e002d317dc",
+            "mime": "image/webp",
+            "size": 142190
           }
         }
       ]
@@ -279,13 +301,24 @@
       "variants": [
         {
           "id": "default",
-          "outfit": "default",
-          "expression": "neutral",
-          "pose": "default",
+          "outfit": "uniform",
+          "expression": "quiet",
+          "pose": "book",
           "sprite": {
             "id": "f7b87fabc9590239fdca4fb606e210cad63951e224e4fe6836e594704c339d3c",
             "mime": "image/webp",
             "size": 181850
+          }
+        },
+        {
+          "id": "uniform-warm",
+          "outfit": "uniform",
+          "expression": "warm",
+          "pose": "book",
+          "sprite": {
+            "id": "1dc746d75597d4254f56cec5503352deaf74f4fec6811dd23a12a305bbd9b405",
+            "mime": "image/webp",
+            "size": 231120
           }
         }
       ]
