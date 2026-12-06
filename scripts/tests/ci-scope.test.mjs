@@ -13,10 +13,11 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { runInNewContext } from "node:vm";
 import { parse } from "yaml";
+import { selectedJobs } from "../ci-results.mjs";
 import { selectCiScope } from "../ci-scope.mjs";
 import { git } from "./helpers/check-push-fixture.mjs";
+import { evalWorkflowCondition as cacheCondition } from "./helpers/workflow-condition.mjs";
 
 const command = fileURLToPath(new URL("../ci-scope.mjs", import.meta.url));
 
@@ -104,6 +105,163 @@ test("PR scope excludes changes made only on the base branch", (t) => {
   );
 });
 
+test("only known data and unit tests can skip the full PR browser shards", (t) => {
+  const repo = repository(t);
+  const pr = (base, head, options = {}) =>
+    selectCiScope({
+      cwd: repo.cwd,
+      eventName: "pull_request",
+      event: { pull_request: { base: { sha: base }, head: { sha: head } } },
+      ...options,
+    }).scope;
+  const file = "worlds/last-train/data/rules/example.zh-CN.yaml";
+  const world = repo.commit({
+    [file]: "[]",
+    "docs/changelog.d/world.md": "note",
+  });
+  assert.equal(pr(repo.base, world), "focused");
+  const units = repo.commit({
+    "packages/store/tests/vector-store.test.ts": "test()",
+  });
+  assert.equal(pr(world, units), "focused");
+  assert.equal(pr(repo.base, units), "focused");
+  assert.equal(repo.push(units).scope, "full");
+  for (const option of [
+    { release: true },
+    { commit: units },
+    { eventName: "schedule" },
+    { eventName: "workflow_dispatch" },
+  ])
+    assert.equal(pr(repo.base, units, option), "full");
+  rmSync(path.join(repo.cwd, file));
+  const deleted = repo.commit({});
+  assert.equal(pr(units, deleted), "focused");
+  for (const other of [
+    "worlds/last-train/world.yaml",
+    "plugins/a/PLUGIN.md",
+    "packages/a/src/helper.test.ts",
+    "packages/a/tests/fixtures/data.json",
+    "tests/e2e/play.spec.ts",
+    ".github/workflows/ci.yml",
+  ]) {
+    const mixed = repo.commit({ [file]: other, [other]: "changed" });
+    assert.equal(pr(repo.base, mixed), "full", other);
+    rmSync(path.join(repo.cwd, other));
+    const moved = repo.commit({ [file]: "changed" });
+    assert.equal(pr(mixed, moved), "full", `removed ${other}`);
+  }
+});
+
+test("web and api PRs narrow to their own domain while keeping cross-layer paths broad", (t) => {
+  const repo = repository(t);
+  const pr = (base, head, options = {}) =>
+    selectCiScope({
+      cwd: repo.cwd,
+      eventName: "pull_request",
+      event: { pull_request: { base: { sha: base }, head: { sha: head } } },
+      ...options,
+    });
+  const domains = [
+    {
+      scope: "web",
+      narrowFiles: [
+        "apps/web/src/components/Chat.tsx",
+        "apps/web/src/components/session/__tests__/plugin-bridge.test.ts",
+        "apps/web/src/routes/play.tsx",
+        "apps/web/src/hooks/useChat.ts",
+        "apps/web/src/settings/panel.tsx",
+        "apps/web/src/i18n/locales/en-US.json",
+        "apps/web/src/__tests__/chat.test.tsx",
+        "apps/web/src/test/setup.ts",
+      ],
+      sampleFile: "apps/web/src/components/Chat.tsx",
+      docsFile: "docs/changelog.d/ui.md",
+      broadFiles: [
+        "apps/web/src/components/session/plugin-bridge.ts",
+        "apps/web/src/components/session/plugin-webview.tsx",
+        "apps/web/src/components/session/plugin-view-consent.ts",
+        "apps/web/src/components/session/session-bridge.ts",
+        "apps/web/src/components/session/use-session-bridge-actions.ts",
+        "apps/web/src/index.css",
+        "apps/web/src/styles/theme.css",
+        "apps/web/src/lib/catalog.tsx",
+        "apps/web/src/services/api.ts",
+        "apps/web/src/stores/session.ts",
+        "apps/web/src/theme-system/tokens.ts",
+        "apps/web/src/main.tsx",
+        "apps/web/package.json",
+      ],
+    },
+    {
+      scope: "api",
+      narrowFiles: [
+        "apps/server/src/routes/api/health.ts",
+        "apps/server/src/routes/api/characters.ts",
+        "apps/server/src/routes/api/lorebook.ts",
+        "apps/server/src/routes/api/messages.ts",
+        "apps/server/src/routes/api/cursor-params.ts",
+        "apps/server/tests/api/health.test.ts",
+      ],
+      sampleFile: "apps/server/src/routes/api/health.ts",
+      docsFile: "docs/guide.md",
+      broadFiles: [
+        "apps/server/src/routes/api/auth.ts",
+        "apps/server/src/routes/api/actions.ts",
+        "apps/server/src/routes/api/chat.ts",
+        "apps/server/src/routes/api/plugins.ts",
+        "apps/server/src/routes/api/worlds.ts",
+        "apps/server/src/routes/api/sessions.ts",
+        "apps/server/src/routes/api/settings.ts",
+        "apps/server/src/routes/api/media.ts",
+        "apps/server/src/index.ts",
+        "apps/server/src/app.ts",
+      ],
+    },
+  ];
+
+  for (const domain of domains) {
+    const start = git(repo.cwd, "rev-parse", "HEAD");
+    const narrowHead = repo.commit(
+      Object.fromEntries(domain.narrowFiles.map((file) => [file, "changed\n"])),
+    );
+    assert.deepEqual(
+      pr(start, narrowHead),
+      { scope: domain.scope, site_deploy: false },
+      domain.scope,
+    );
+    const withDocs = repo.commit({ [domain.docsFile]: "note\n" });
+    assert.deepEqual(
+      pr(start, withDocs),
+      { scope: `${domain.scope}-docs`, site_deploy: true },
+      `${domain.scope}-docs`,
+    );
+    assert.equal(repo.push(narrowHead, start).scope, "full", domain.scope);
+    for (const option of [
+      { release: true },
+      { commit: narrowHead },
+      { eventName: "schedule" },
+      { eventName: "workflow_dispatch" },
+    ]) {
+      assert.equal(pr(start, narrowHead, option).scope, "full");
+    }
+    for (const broadFile of domain.broadFiles) {
+      const prev = git(repo.cwd, "rev-parse", "HEAD");
+      const changed = repo.commit({ [broadFile]: "changed\n" });
+      assert.equal(pr(prev, changed).scope, "full", broadFile);
+      const mixed = repo.commit({
+        [domain.sampleFile]: `changed:${broadFile}\n`,
+      });
+      assert.equal(pr(prev, mixed).scope, "full", `mixed:${broadFile}`);
+    }
+  }
+  const crossBase = git(repo.cwd, "rev-parse", "HEAD");
+  const crossHead = repo.commit({
+    "apps/web/src/components/Chat.tsx": "export const Chat = () => 'x';\n",
+    "apps/server/src/routes/api/health.ts": "export const ok = 2;\n",
+  });
+  assert.equal(pr(crossBase, crossHead).scope, "full");
+});
+
 test("empty, missing, mismatched and failed diffs cannot opt out of suites", (t) => {
   const repo = repository(t);
   const docs = repo.commit({ "docs/guide.md": "guide\n" });
@@ -160,6 +318,7 @@ test("scope checkout limits blobs and files while retaining the merge-base graph
   const patterns = checkout.with["sparse-checkout"].trim().split("\n");
   assert.deepEqual(patterns, [
     "/scripts/ci-scope.mjs",
+    "/scripts/ci-results.mjs",
     "/scripts/lib/change-scope.mjs",
   ]);
 
@@ -241,13 +400,13 @@ test("scope checkout limits blobs and files while retaining the merge-base graph
       "pull_request",
       { pull_request: { base: { sha: base }, head: { sha: head } } },
       workflowSha,
-      "scope=docs\nsite_deploy=true",
+      `scope=docs\nsite_deploy=true\njobs=${JSON.stringify(selectedJobs("docs", false))}`,
     ],
     [
       "push",
       { before: controls, after: base },
       base,
-      "scope=full\nsite_deploy=false",
+      `scope=full\nsite_deploy=false\njobs=${JSON.stringify(selectedJobs("full", false))}`,
     ],
   ]) {
     writeFileSync(eventFile, JSON.stringify(event));
@@ -273,7 +432,10 @@ test("CI keeps required Site builds and scoped download keys", () => {
   const ci = workflow("ci");
   const site = workflow("site");
   const release = workflow("release");
-  assert.equal(ci.jobs.site.if, "${{ !cancelled() && !inputs.release }}");
+  assert.equal(
+    ci.jobs.site.if,
+    "${{ !cancelled() && !inputs.release && contains(fromJSON(needs.scope.outputs.jobs || '[]'), 'site') }}",
+  );
   assert.ok(ci.jobs.result.needs.includes("site"));
   assert.equal(site.on.pull_request, undefined);
   assert.equal(site.on.push, undefined);
@@ -334,10 +496,39 @@ test("static checks and source suites run independently and both feed Verificati
   const find = (job, name) =>
     jobs[job].steps.find((step) => step.name === name);
   assert.equal(find("verify", "Check").run, "pnpm check");
-  assert.equal(
-    find("verify", "Check").if,
-    "${{ needs.scope.outputs.scope != 'docs' || inputs.release }}",
-  );
+  const checkWeb = find("verify", "Check Web");
+  const checkApi = find("verify", "Check API");
+  assert.ok(checkWeb && checkApi);
+  for (const snippet of [
+    "pnpm exec turbo lint build --filter=@covel/web",
+    "pnpm --filter @covel/web check:i18n",
+    "pnpm exec oxlint --deny-warnings apps/web/src",
+    "node scripts/check-package-boundaries.mjs",
+    "pnpm deps:check",
+    "pnpm check:env",
+    "scripts/tests/ui-literal-baseline.test.mjs",
+    "scripts/tests/session-world-text.test.mjs",
+    "scripts/tests/framework-plugin-parity.test.mjs",
+    "scripts/tests/compat-wording.test.mjs",
+    "scripts/tests/ponytail-ledger.test.mjs",
+    "scripts/tests/test-source-imports.test.mjs",
+  ]) {
+    assert.ok(checkWeb.run.includes(snippet), `Check Web missing ${snippet}`);
+  }
+  for (const snippet of [
+    "pnpm exec turbo lint build --filter=@covel/server",
+    "pnpm exec oxlint --deny-warnings apps/server/src/routes/api apps/server/tests/api",
+    "node scripts/check-package-boundaries.mjs",
+    "pnpm deps:check",
+    "pnpm check:env",
+    "node --import tsx scripts/check-plugin-i18n.mjs",
+    "scripts/tests/test-source-imports.test.mjs",
+    "scripts/tests/framework-plugin-parity.test.mjs",
+    "scripts/tests/compat-wording.test.mjs",
+    "scripts/tests/ponytail-ledger.test.mjs",
+  ]) {
+    assert.ok(checkApi.run.includes(snippet), `Check API missing ${snippet}`);
+  }
   assert.equal(
     find("verify", "Test documentation examples").run,
     "pnpm check:schemas && pnpm check:changelog && pnpm test:docs",
@@ -357,45 +548,101 @@ test("static checks and source suites run independently and both feed Verificati
   );
   assert.equal(find("tests", "Check"), undefined);
   assert.equal(find("verify", "Test"), undefined);
-  for (const scope of ["docs", "full", ""]) {
+  const narrowScopes = new Set(["docs", "web", "web-docs", "api", "api-docs"]);
+  const gatedJobs = [
+    "site",
+    "tests",
+    "web",
+    "server",
+    "runtime",
+    "postgres",
+    "browser",
+    "e2e",
+  ];
+  for (const scope of [
+    "docs",
+    "web",
+    "web-docs",
+    "api",
+    "api-docs",
+    "focused",
+    "full",
+    "",
+  ]) {
     for (const release of [false, true]) {
+      const selected = scope ? selectedJobs(scope, release) : [];
+      const jobsOutput = scope ? JSON.stringify(selected) : "";
       for (const cancelled of [false, true]) {
         const context = {
           inputs: { release },
-          needs: { scope: { outputs: { scope } } },
+          needs: { scope: { outputs: { scope, jobs: jobsOutput } } },
           success: () => true,
           cancelled: () => cancelled,
         };
         assert.equal(cacheCondition(jobs.verify.if, context), !cancelled);
-        const full = scope !== "docs" || release;
-        assert.equal(cacheCondition(find("verify", "Check").if, context), full);
-        assert.equal(
-          cacheCondition(find("verify", "Install actionlint").if, context),
-          full,
-        );
-        assert.equal(
-          cacheCondition(jobs.tests.if, context),
-          !cancelled && full,
-        );
-        assert.equal(cacheCondition(find("tests", "Test").if, context), full);
-        assert.equal(
-          cacheCondition(find("tests", "Build").if, context),
-          !release && scope !== "docs",
-        );
-        assert.equal(
-          cacheCondition(
-            find("verify", "Test documentation examples").if,
-            context,
-          ),
-          scope === "docs" && !release,
-        );
-        assert.equal(
-          cacheCondition(find("verify", "Release preflight").if, context),
-          release,
-        );
+        for (const jobName of gatedJobs) {
+          assert.equal(
+            cacheCondition(jobs[jobName].if, context),
+            !cancelled && selected.includes(jobName),
+            `${jobName} scope=${scope} release=${release} cancelled=${cancelled}`,
+          );
+        }
+        const broadCheck = release || !narrowScopes.has(scope);
+        for (const [jobName, stepName, expected] of [
+          ["verify", "Check", broadCheck],
+          ["verify", "Install actionlint", broadCheck],
+          ["verify", "Verify browser shard coverage", broadCheck],
+          [
+            "verify",
+            "Check Web",
+            !release && (scope === "web" || scope === "web-docs"),
+          ],
+          [
+            "verify",
+            "Check API",
+            !release && (scope === "api" || scope === "api-docs"),
+          ],
+          [
+            "verify",
+            "Test documentation examples",
+            !release &&
+              (scope === "docs" ||
+                scope === "web-docs" ||
+                scope === "api-docs"),
+          ],
+          ["verify", "Release preflight", release],
+          ["tests", "Test", scope !== "docs" || release],
+          ["tests", "Build", !release && scope !== "docs"],
+        ]) {
+          assert.equal(
+            cacheCondition(find(jobName, stepName).if, context),
+            expected,
+            `${jobName}/${stepName} scope=${scope} release=${release} cancelled=${cancelled}`,
+          );
+        }
       }
     }
   }
+  // Defense-in-depth: postgres requires inputs.release and site forbids it even
+  // if the jobs list is forged.
+  assert.equal(
+    cacheCondition(jobs.postgres.if, {
+      inputs: { release: false },
+      needs: { scope: { outputs: { scope: "full", jobs: '["postgres"]' } } },
+      success: () => true,
+      cancelled: () => false,
+    }),
+    false,
+  );
+  assert.equal(
+    cacheCondition(jobs.site.if, {
+      inputs: { release: true },
+      needs: { scope: { outputs: { scope: "full", jobs: '["site"]' } } },
+      success: () => true,
+      cancelled: () => false,
+    }),
+    false,
+  );
 });
 
 test("macOS release verifies the shipped GUI before uploading artifacts and preserves failure evidence", () => {
@@ -415,22 +662,6 @@ test("macOS release verifies the shipped GUI before uploading artifacts and pres
   assert.equal(evidence.if, "always()");
   assert.equal(evidence.with.path, "debugs/mac-artifact-smoke/");
 });
-
-// These cache guards use only boolean operators and string equality, whose
-// semantics match JavaScript for the typed fixture inputs. Bracket access also
-// preserves GitHub's hyphenated step IDs and output names.
-function cacheCondition(condition, context) {
-  if (condition === undefined) return context.success();
-  const expression = condition
-    .replace(/^\$\{\{\s*|\s*\}\}$/g, "")
-    .replace(/\.([a-zA-Z_][\w-]*)/g, "['$1']");
-  const implicitSuccess =
-    /\b(success|failure|cancelled|always)\(/.test(expression) ||
-    (context.success?.() ?? true);
-  return (
-    implicitSuccess && runInNewContext(expression, context, { timeout: 100 })
-  );
-}
 
 const savesCache = (step) => step.uses?.startsWith("actions/cache/save@");
 const restoresCache = (step) => step.uses?.startsWith("actions/cache/restore@");
@@ -512,7 +743,16 @@ test("shared caches restore once and save only authorized successful exact misse
     );
     for (const release of fixture.site ? [false] : [false, true]) {
       for (const commit of ["", "a".repeat(40)]) {
-        for (const scope of ["docs", "full", ""]) {
+        for (const scope of [
+          "docs",
+          "web",
+          "web-docs",
+          "api",
+          "api-docs",
+          "focused",
+          "full",
+          "",
+        ]) {
           for (const status of ["success", "failure", "cancelled"]) {
             for (const hit of ["true", "false", ""]) {
               const context = {
@@ -598,7 +838,10 @@ test("release packaging and explicit-commit Site calls retain read-only cache po
   const ci = workflow("ci");
   const release = workflow("release");
   assert.equal(ci.jobs.site.with.commit, "${{ inputs.commit }}");
-  assert.equal(ci.jobs.site.if, "${{ !cancelled() && !inputs.release }}");
+  assert.equal(
+    ci.jobs.site.if,
+    "${{ !cancelled() && !inputs.release && contains(fromJSON(needs.scope.outputs.jobs || '[]'), 'site') }}",
+  );
   for (const job of Object.values(release.jobs)) {
     for (const step of job.steps ?? []) {
       assert.equal(
@@ -694,17 +937,32 @@ test("the workflow command consumes real event payloads and fails closed on unre
   writeFileSync(payload, JSON.stringify({ before: repo.base, after: head }));
   const docs = run();
   assert.equal(docs.status, 0, docs.stderr);
-  assert.equal(docs.stdout.trim(), "scope=docs\nsite_deploy=true");
+  assert.equal(
+    docs.stdout.trim(),
+    `scope=docs\nsite_deploy=true\njobs=${JSON.stringify(selectedJobs("docs", false))}`,
+  );
   writeFileSync(payload, "not JSON");
   const malformed = run();
   assert.equal(malformed.status, 0, malformed.stderr);
-  assert.equal(malformed.stdout.trim(), "scope=full\nsite_deploy=true");
-  assert.equal(run("true").stdout.trim(), "scope=full\nsite_deploy=false");
+  assert.equal(
+    malformed.stdout.trim(),
+    `scope=full\nsite_deploy=true\njobs=${JSON.stringify(selectedJobs("full", false))}`,
+  );
+  assert.equal(
+    run("true").stdout.trim(),
+    `scope=full\nsite_deploy=false\njobs=${JSON.stringify(selectedJobs("full", true))}`,
+  );
   rmSync(payload);
   const missing = run();
   assert.equal(missing.status, 0, missing.stderr);
-  assert.equal(missing.stdout.trim(), "scope=full\nsite_deploy=true");
-  assert.equal(run("true").stdout.trim(), "scope=full\nsite_deploy=false");
+  assert.equal(
+    missing.stdout.trim(),
+    `scope=full\nsite_deploy=true\njobs=${JSON.stringify(selectedJobs("full", false))}`,
+  );
+  assert.equal(
+    run("true").stdout.trim(),
+    `scope=full\nsite_deploy=false\njobs=${JSON.stringify(selectedJobs("full", true))}`,
+  );
 });
 
 test("nightly and manual runs require full suites even at a docs-only tip", (t) => {

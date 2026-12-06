@@ -1,15 +1,42 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-const fullJobs = [
-  "tests",
-  "web",
-  "server",
-  "runtime",
-  "postgres",
-  "browser",
-  "e2e",
-];
+const sourceJobs = ["tests", "web", "server", "runtime", "browser"];
+const allJobs = ["verify", "site", ...sourceJobs, "e2e", "postgres"];
+
+// Both the scheduler and the required aggregate use this table. Only release
+// verification provisions PostgreSQL; ordinary storage tests still use SQLite.
+export function selectedJobs(scope, release = false) {
+  const required = ["verify"];
+  let jobs;
+  switch (scope) {
+    case "docs":
+      jobs = [...required, "site"];
+      break;
+    case "web":
+      jobs = [...required, "web", "browser"];
+      break;
+    case "api":
+      jobs = [...required, "server"];
+      break;
+    case "web-docs":
+      jobs = [...selectedJobs("web"), "site"];
+      break;
+    case "api-docs":
+      jobs = [...selectedJobs("api"), "site"];
+      break;
+    case "focused":
+      jobs = [...required, "site", ...sourceJobs];
+      break;
+    case "full":
+      jobs = [...required, "site", ...sourceJobs, "e2e"];
+      break;
+    default:
+      throw new Error("scope is missing or unknown");
+  }
+  if (release) return [...required, ...sourceJobs, "e2e", "postgres"];
+  return jobs;
+}
 
 /** Validate native jobs.needs results, including jobs GitHub skipped. */
 export function verificationFailures(needs, release = false) {
@@ -17,19 +44,18 @@ export function verificationFailures(needs, release = false) {
   if (needs?.scope?.result !== "success")
     failures.push("scope did not succeed");
   const scope = needs?.scope?.outputs?.scope;
-  if (scope !== "docs" && scope !== "full")
-    failures.push("scope is missing or unknown");
-  const required = [
-    "verify",
-    ...(release ? [] : ["site"]),
-    ...(scope === "docs" && !release ? [] : fullJobs),
-  ];
+  let required;
+  try {
+    required = selectedJobs(scope, release);
+  } catch (error) {
+    return [...failures, error.message];
+  }
   for (const job of required) {
     if (needs?.[job]?.result !== "success")
       failures.push(`${job} did not succeed`);
   }
   // Even unneeded jobs must not hide a failure or cancellation.
-  for (const job of [...fullJobs, "site"]) {
+  for (const job of allJobs) {
     if (
       !required.includes(job) &&
       !["success", "skipped"].includes(needs?.[job]?.result)

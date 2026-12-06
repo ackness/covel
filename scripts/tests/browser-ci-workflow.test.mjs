@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { runInNewContext } from "node:vm";
 import { parse } from "yaml";
+import { selectedJobs } from "../ci-results.mjs";
+import { evalWorkflowCondition as selected } from "./helpers/workflow-condition.mjs";
 
 const workflow = (name) =>
   parse(
@@ -14,19 +15,6 @@ const workflow = (name) =>
 const ci = workflow("ci");
 const stepWith = (job, command) =>
   job.steps.find((step) => step.run?.includes(command));
-
-// These conditions use only boolean operators, equality and fixture functions.
-function selected(condition, context) {
-  const expression = condition
-    .replace(/^\$\{\{\s*|\s*\}\}$/g, "")
-    .replace(/\.([a-zA-Z_][\w-]*)/g, "['$1']");
-  const implicitSuccess =
-    /\b(success|failure|cancelled|always)\(/.test(expression) ||
-    context.success();
-  return (
-    implicitSuccess && runInNewContext(expression, context, { timeout: 100 })
-  );
-}
 
 test("browser workflow keeps scheduled/manual triggers and PR-only cancellation", () => {
   assert.deepEqual(ci.on.schedule, [{ cron: "17 3 * * *" }]);
@@ -64,20 +52,38 @@ test("every full scope requires all eight isolated browser shards and the native
   assert.equal(workflow("gate").jobs.gate.name, "All checks pass");
   assert.ok(ci.jobs.result.needs.includes("e2e"));
   assert.equal(ci.jobs.result.if, "${{ always() }}");
-  for (const scope of ["docs", "full", "", undefined]) {
+  for (const scope of [
+    "docs",
+    "web",
+    "web-docs",
+    "api",
+    "api-docs",
+    "focused",
+    "full",
+    "",
+    undefined,
+  ]) {
     for (const release of [false, true]) {
+      const jobs = scope ? JSON.stringify(selectedJobs(scope, release)) : scope;
       for (const cancelled of [false, true]) {
         const context = {
-          needs: { scope: { outputs: { scope } } },
+          needs: { scope: { outputs: { scope, jobs } } },
           inputs: { release },
           cancelled: () => cancelled,
           success: () => true,
         };
-        for (const lane of [job, ci.jobs.browser])
-          assert.equal(
-            selected(lane.if, context),
-            !cancelled && (scope !== "docs" || release),
-          );
+        assert.equal(
+          selected(ci.jobs.browser.if, context),
+          !cancelled &&
+            Boolean(scope) &&
+            (release || ["web", "web-docs", "focused", "full"].includes(scope)),
+          `browser ${scope} release=${release} cancelled=${cancelled}`,
+        );
+        assert.equal(
+          selected(job.if, context),
+          !cancelled && Boolean(scope) && (release || scope === "full"),
+          `e2e ${scope} release=${release} cancelled=${cancelled}`,
+        );
       }
     }
   }

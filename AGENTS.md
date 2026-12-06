@@ -59,13 +59,18 @@ pnpm changelog:preview         # preview pending release entries
 ```
 
 Before pushing, run `pnpm check` and tests for changed packages; `pnpm lint`
-alone is insufficient and git hooks omit source suites. Add `pnpm test:pg` for
-store/database changes and `pnpm e2e` plus `pnpm e2e:extensions` for UI flows. Docs-only:
-`pnpm check` + `pnpm test:docs:packages`. `pnpm check:push` covers the static gate
-and changed packages with dependents plus E2E collection in a clean checkout;
-full browser, smoke and extension execution belongs to full-scope CI.
-Documentation-only CI skips source checks but retains documentation verification
-and Site; required aggregates always run, using job-level path selection.
+alone is insufficient and git hooks omit source suites. Local and desktop runs
+default to SQLite, and ordinary storage suites keep SQLite coverage;
+`pnpm test:pg` is optional locally for store/database changes (non-release CI
+never starts PostgreSQL+pgvector, while `release:true` runs mandate it). Add
+`pnpm e2e` plus `pnpm e2e:extensions` for UI flows. Docs-only: `pnpm check` +
+`pnpm test:docs:packages`. `pnpm check:push` covers the static gate and changed
+packages with dependents plus E2E collection in a clean checkout; full browser,
+smoke, and extension execution belongs to CI. Only pull requests narrow CI by
+domain (docs, pure Web, pure ordinary API, and `focused`); cross-layer or
+sensitive paths, `main` pushes, nightly, and manual runs keep broad coverage
+(without PG). See [`scripts/ci-scope.mjs`](scripts/ci-scope.mjs) for exact path
+allowlists and [CI scope](docs/CONTRIBUTING.en.md) for the full job matrix.
 
 The real-model harness accepts `--plugins <ids>` for initial package selection.
 For read-only sanitized submission metrics, see `node scripts/submission-report.mjs --help`
