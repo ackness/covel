@@ -1,9 +1,8 @@
-import type { ComponentType } from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { SessionPage } from "../session.js";
 
 const routeMocks = vi.hoisted(() => ({
-  component: null as ComponentType | null,
   navigate: vi.fn(),
   booted: true,
   sid: undefined as string | undefined,
@@ -24,11 +23,8 @@ const slotMocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@tanstack/react-router", () => ({
-  createFileRoute: () => (options: { component: ComponentType }) => {
-    routeMocks.component = options.component;
-    return { ...options, useSearch: () => ({ sid: routeMocks.sid }) };
-  },
   useNavigate: () => routeMocks.navigate,
+  useSearch: () => ({ sid: routeMocks.sid }),
 }));
 
 vi.mock("@/stores/session-store.js", () => ({
@@ -102,10 +98,6 @@ vi.mock("@/lib/desktop-bridge.js", () => ({
   subscribeServerStatus: () => vi.fn(),
 }));
 
-beforeAll(async () => {
-  await import("../session.js");
-});
-
 afterEach(() => {
   cleanup();
   routeMocks.booted = true;
@@ -119,9 +111,6 @@ afterEach(() => {
 
 describe("session route world-select model summary", () => {
   it("re-reads the configured model after settings closes", () => {
-    const SessionPage = routeMocks.component;
-    if (!SessionPage) throw new Error("Session route was not registered");
-
     render(<SessionPage />);
 
     fireEvent.click(screen.getByRole("button", { name: "open settings" }));
@@ -135,16 +124,11 @@ describe("session route world-select model summary", () => {
 it.each([false, true])("announces session loading when booted=%s", (booted) => {
   routeMocks.booted = booted;
   routeMocks.sid = "restoring-session";
-  const SessionPage = routeMocks.component;
-  if (!SessionPage) throw new Error("Session route was not registered");
   render(<SessionPage />);
   expect(screen.getByRole("status").textContent).toContain("加载中");
 });
 
 it("shows an actionable restore error screen with Back to worlds and Retry instead of spinning forever", () => {
-  const SessionPage = routeMocks.component;
-  if (!SessionPage) throw new Error("Session route was not registered");
-
   const { rerender } = render(<SessionPage />);
   routeMocks.executionRecovery = {
     sessionId: "old-save",

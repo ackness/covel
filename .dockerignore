@@ -57,6 +57,3 @@ worlds/*/media/gallery/*.png
 
 # ── Server-only image doesn't need migrations snapshots ─────────
 apps/server/drizzle
-
-# ── TanStack Router generated route tree (regenerated on build) ─
-apps/web/src/routeTree.gen.ts

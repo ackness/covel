@@ -1,5 +1,11 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useNavigate, useSearch } from "@tanstack/react-router";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactElement,
+} from "react";
 import { lazyWithRetry } from "@/lib/lazy-with-retry.js";
 import { useTranslation } from "react-i18next";
 import { Loader2, AlertCircle } from "lucide-react";
@@ -8,11 +14,7 @@ import { exportPlayerArchive } from "@/lib/player-archive-export.js";
 import { useSlotConfig } from "@/hooks/use-slot-config.js";
 import { useSessionNavigation } from "@/hooks/use-session-navigation.js";
 import { usePrepWorldRestore } from "@/hooks/use-prep-world-restore.js";
-import {
-  emitWorldListRequest,
-  onSettingsRequest,
-  type SessionPanel,
-} from "@/lib/nav-events.js";
+import { emitWorldListRequest, onSettingsRequest } from "@/lib/nav-events.js";
 import { useSettingsDialog } from "@/hooks/use-settings-dialog.js";
 import { worldDisplayText, worldPlayLocale } from "@/lib/world-locale.js";
 import { initDesktopBridge } from "@/lib/desktop-bridge.js";
@@ -37,23 +39,7 @@ const GameView = lazyWithRetry(() =>
   })),
 );
 
-interface SessionSearchParams {
-  sid?: string;
-  panel?: SessionPanel;
-}
-
-export const Route = createFileRoute("/session")({
-  component: SessionPage,
-  validateSearch: (search: Record<string, unknown>): SessionSearchParams => ({
-    sid: typeof search.sid === "string" && search.sid ? search.sid : undefined,
-    panel:
-      search.panel === "plugins" || search.panel === "images"
-        ? search.panel
-        : undefined,
-  }),
-});
-
-function SessionPage() {
+export function SessionPage(): ReactElement {
   return (
     <>
       {/* Above every screen of this route, so a stopped desktop server is
@@ -89,7 +75,7 @@ function SessionScreen() {
   );
   const settings = useSettingsDialog(refreshSlots);
   const [onboardingOpen, setOnboardingOpen] = useState(() => !isOnboarded());
-  const { sid, panel } = Route.useSearch();
+  const { sid, panel } = useSearch({ from: "/session" });
   const navigate = useNavigate();
   const replaceSessionUrl = useCallback(
     (id?: string) => {

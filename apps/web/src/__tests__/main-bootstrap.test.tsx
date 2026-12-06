@@ -16,7 +16,7 @@ vi.mock("@tanstack/react-router", () => ({
   createRouter: () => ({}),
   RouterProvider: () => <div>App ready</div>,
 }));
-vi.mock("../routeTree.gen", () => ({ routeTree: {} }));
+vi.mock("../route-tree.js", () => ({ routeTree: {} }));
 vi.mock("@/components/reload-overlay", () => ({ ReloadOverlay: () => null }));
 vi.mock("@/stores/session-store", () => ({
   SessionProvider: ({ children }: { children: ReactNode }) => children,

@@ -126,7 +126,7 @@ pnpm e2e                                   # Playwright 端到端
 
 该检查只收集 E2E 测试，不执行本次推送未改动的测试套件、PostgreSQL 集成、完整浏览器、smoke、扩展验收或发布/打包验证；按需显式运行 `pnpm test:pg`、`pnpm e2e:smoke`、`pnpm e2e`、`pnpm e2e:extensions`、`pnpm build` 和发布检查，并以 CI 结果为准。
 
-[Fallow](https://github.com/fallow-rs/fallow) 作为根开发依赖安装，替代 Knip。`deps:check` 会阻断未使用依赖、未声明依赖、无法解析的导入与模块循环依赖（`fallow architecture --cycles`）；`analyze` 提供完整报告，供人工核实后清理，不作为全量阻断项。`.fallowrc.jsonc` 声明文件路由、插件动态入口和手动运行的脚本；增加这类入口时同步维护配置，避免误报。工具版本遵循工作区的 7 天发布等待期。
+[Fallow](https://github.com/fallow-rs/fallow) 作为根开发依赖安装，替代 Knip。`deps:check` 会阻断未使用依赖、未声明依赖、无法解析的导入与模块循环依赖（`fallow architecture --cycles`）；`analyze` 提供完整报告，供人工核实后清理，不作为全量阻断项。`.fallowrc.jsonc` 声明无法通过导入关系追踪的入口，例如动态加载的插件和手动运行的脚本；增加这类入口时同步维护配置，避免误报。工具版本遵循工作区的 7 天发布等待期。
 
 `pnpm test:pg` 从环境或根 `.env` 读取 `DATABASE_URL`，强制执行 Store 的五个真实 PG 文件（`pg-store`、`pg-schema-version`、`vector-store`、`media-store`、`schema-ddl-codegen`）和 Server 的全部 `tests/integration`，不再重跑其余 Store 文件。数据库缺失、不可达或缺少 pgvector 都会失败。Store 和 Server 的普通测试也接收显式传入的数据库环境变量，但由于数据库状态不属于源码输入，这两组测试不复用 Turbo 缓存。其余缓存会跟随公共 TypeScript 配置失效，读取框架 prompt 的测试也跟随 `prompts/**` 失效。
 

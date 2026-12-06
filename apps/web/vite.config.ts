@@ -1,7 +1,6 @@
 import { defineConfig, loadEnv, type ProxyOptions } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
-import { TanStackRouterVite } from "@tanstack/router-plugin/vite";
 import { fileURLToPath } from "node:url";
 import { injectPageCsp } from "./src/lib/page-csp.js";
 
@@ -91,10 +90,6 @@ export default defineConfig(({ mode }) => ({
     },
   },
   plugins: [
-    // Split each route into its own chunk. Without it every route — including
-    // the whole world editor and settings surface — lands in the entry chunk
-    // and ships to a visitor who only opens the landing page.
-    TanStackRouterVite({ autoCodeSplitting: true }),
     tailwindcss(),
     react(),
     {
