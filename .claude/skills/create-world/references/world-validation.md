@@ -124,7 +124,7 @@ if (missing.length){
 
 ## 游戏检查 — 真实游戏验证(发布前可选)
 
-把世界包扔进 `worlds/`,启动 `pnpm dev`,在 UI 选这个世界跑 1-2 个 turn,看:
+把世界包放进 `worlds/`，启动 `pnpm dev`（默认使用本地 SQLite，无需配置 PostgreSQL），在 UI 选这个世界跑 1-2 个 turn，看：
 
 1. `world-init/schema-gen` 能否正确识别(或填充)世界维度
 2. `narrator` 第一回合输出是否贴合 `openingScenario`

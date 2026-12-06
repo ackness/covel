@@ -19,7 +19,7 @@ The last two are heavy tasks that read a lot of code. Their instructions say tha
 
 Entry: [`.claude/skills/create-plugin/SKILL.md`](../../../.claude/skills/create-plugin/SKILL.md)
 
-It guides the assistant from a gameplay idea to a plugin that passes validation. The details of how to write fields, how to register tools, and how to test are in `references/` in the same folder. The assistant reads them only when it needs them. The public SDK types `HandlerResult` and `FunctionStoreView` define results and reads; references inside a package use the complete `<pluginId>/<runtimeId>`.
+It guides the assistant from a gameplay idea to a plugin that passes validation. The details of how to write fields, how to register tools, and how to test are in `references/` in the same folder. The assistant reads them only when it needs them. The public SDK types `HandlerResult` and `FunctionStoreView` define results and reads; references inside a package use the complete `<pluginId>/<runtimeId>`. For code plugins, run `pnpm plugin:extract <dir>` after changing the entry to sync declarations, then validate with `pnpm validate:plugin <dir>` and `pnpm test:runtime`.
 
 The official community plugin repository has a separate version that suits developing plugins on their own: [`.agents/skills/create-plugin`](https://github.com/covel-ai/covel-plugins/tree/main/.agents/skills/create-plugin). Its examples and validation commands follow the directory structure of the community repository.
 
@@ -151,7 +151,7 @@ Once you have decided it is a skill:
 3. Create `agents/openai.yaml`, with at least `interface.display_name`, `short_description`, and `default_prompt`.
 4. Check the YAML at the top of `SKILL.md`: it must have `name` and `description`, and `name` must match the folder name. The repository has no tool that checks this automatically.
 5. Add the skill to the table and the folder diagram on this page, and update the Agent Skills section of the root `AGENTS.md`.
-6. Open a pull request.
+6. Run `pnpm check` and `pnpm test:docs` (which covers the example checks in rule 8 below), and open a pull request using the short [PR template](../../../.github/PULL_REQUEST_TEMPLATE.md).
 
 ```markdown
 ---
@@ -190,7 +190,7 @@ Which command to run to confirm the result is correct.
 5. **Write "when to use it" in the `description`.** The body is read only after the skill has been chosen, so writing it in the body means it has no effect. A heavy skill that should run only when the user explicitly asks must also say so in the `description`.
 6. **Do not copy field tables.** Fields, allowed values, and component lists are authoritative in the pages of the [reference](../reference/index.md). The skill should only link to them. A copied table goes out of date without anyone noticing, and the assistant then writes errors by following it. A skill should record only its flow, the validation commands that work, and the pitfalls it has hit.
 7. **Query the current version instead of hard-coding lists.** Anything that changes as plugins are added or removed (which data can be preset, which plugins exist, which settings exist) is printed by `pnpm describe:authoring`. If a skill contains a specific plugin ID, it creates one more place that someone must edit by hand for every new plugin.
-8. **Examples must pass validation.** The full examples in a skill are validated in CI under the official rules (see `apps/server/tests/lib/authoring-describe.test.ts`). An example that fails cannot be merged.
+8. **Examples must pass validation.** The full examples and contract references in a skill are validated in CI under the official rules (see `apps/server/tests/lib/authoring-describe.test.ts` and `packages/plugin-loader/tests/authoring-guide-examples.test.ts`). An example that fails cannot be merged.
 
 ## Related pages
 

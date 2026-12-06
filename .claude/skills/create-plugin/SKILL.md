@@ -26,20 +26,12 @@ change requires new ones.
 
 Choose declarative authoring first when prompts, own datasets, settings,
 world-data receivers, declarative UI and optional service imports meet the need.
-Use the complete, validated example in `docs/plugins/prompt-only.md` and the clean
-distribution in `tests/third-party/declarative-notebook/`. Write `PLUGIN.md` and
-its referenced data/UI files directly; no entry, extraction or dummy function is
-needed. Keep test scripts and build configuration outside the distribution.
-
-The loader derives `declarative`, `code` or `unknown` from actual declarations
-and files, never an authored mode flag. Only exact files in a validated browser
-asset list are exempt from executable-file detection. Declarative runtimes write
-only their own datasets and validated character records through `sync-characters`;
-other plugins' data changes only through their independently admitted write
-services. Normal proposal validation and narrower resume/sub-agent rules apply.
-Explain model use and cadence before enable; there is no cost-consent grant.
-Session-reading sandbox views still need separate consent bound to current
-content, including multi-file asset digests. See `docs/reference/plugin-installation.md`.
+Use the complete example in `docs/plugins/prompt-only.md` and
+`tests/third-party/declarative-notebook/`: write `PLUGIN.md` and its data/UI
+files directly without an entry, extraction, or test/build configs inside the
+distribution. The loader derives `declarative`, `code`, or `unknown` from actual
+files and declarations; see `docs/reference/plugin-installation.md` for
+declarative write boundaries and sandbox consent.
 
 When server code is necessary, start from a maintained template:
 
@@ -49,15 +41,12 @@ node scripts/create-plugin.js <id> -t ./plugins -r foo:function,bar:agent
 node scripts/create-plugin.js <id> --with-tools                 # single runtime + tools/
 ```
 
-Without `-t` (or `--with-tools`) the scaffolder writes to the user plugin
-directory (`~/.covel/plugins`), not the repository. See
-[examples](references/example-plugins.md) for packages that show each pattern.
-
-Every mode starts `PLUGIN.md` at version `0.1.0`; the version lives only there (a `--with-tools` `package.json` has none). The default mode writes no `package.json`: the directory name is the plugin ID, and the loader runs the package's `.js` files as ES modules. Generated runtime case files include `$schema`; `name` and `runtimeId` are required, and unknown case/expectation/artifact fields fail before execution.
-
-The tools scaffold uses stable TypeScript 7.0.2 and Zod 4.6.7 or later compatible versions. Keep its Zod minimum aligned with the host SDK peer dependency; older declarations fail recursive JSON inference under TypeScript 7.1. Runtime dependencies still come from the host. Keep Vitest aligned with the workspace using the current template manifest.
-
-The default analyst runs automatically in `post-turn` and consumes the current narrative binding. Function notes remain manual; generate keys through `ctx.random` and timestamps in code.
+Without `-t` (or `--with-tools`) the scaffolder writes to `~/.covel/plugins`.
+See [examples](references/example-plugins.md) for packages showing each pattern.
+Every mode starts `PLUGIN.md` at `0.1.0` (keep `version` only there). Default mode
+writes no `package.json` and runs `.js` files as ESM; `--with-tools` aligns
+TypeScript/Zod/Vitest with the workspace template. Generated runtime case files
+include `$schema`, `name`, and `runtimeId`.
 
 ### 3. Declare the manifest
 
@@ -149,14 +138,17 @@ syncing declarations is a fixed step after every entry change: run `pnpm plugin:
 pnpm plugin:extract plugins/<id>        # code packages only: sync contributes from the entry
 pnpm validate:plugin plugins/<id>       # manifest + cross-runtime checks
 pnpm --filter <package-name> test       # focused handler/registration tests
+pnpm test:runtime -- <id> --plugins-dir plugins --pretty  # mock runtime cases
 pnpm check:plugins                      # plugin i18n + README gates
 pnpm check:prompts                      # English prompts and their Chinese variants
 ```
 
-Follow [testing](references/plugin-testing.md) for which layers to cover. Verify
-copied release files import without workspace dependencies. The community
-repository also has `pnpm check:covel` for the real loader, registration
-declarations, and generic UI props.
+Follow [testing](references/plugin-testing.md) for which layers to cover (local
+and desktop tests use `MemoryStore` or default SQLite; `pnpm test:pg` is
+optional locally only for store/database changes). Verify copied release files
+import without workspace dependencies. The community repository also has
+`pnpm check:covel` for the real loader, registration declarations, and generic UI
+props.
 
 ### 7. Sync docs
 

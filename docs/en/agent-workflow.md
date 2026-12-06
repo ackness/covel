@@ -34,15 +34,14 @@ This creates a plugin with mock cases in the user plugin directory. When you use
 Write logic must use the public tools or the plugin data interface, and must not call the framework's private store write interface.
 Plain JSON output from the model cannot replace a tool call that needs to be completed.
 
-A world package starts from the [WorldData specification and examples](./reference/world-data.md). First validate the setting without media,
-the characters, and the plugin combination. Then add portraits, scenes, and localization. Do not guess at a CLI that does not exist from the name of a tutorial directory.
+A world package starts from the [WorldData specification and examples](./reference/world-data.md): run `pnpm describe:authoring` first to inspect supported content and plugins, validate the setting without media, the characters, and the plugin combination with `pnpm validate:world worlds/<id>` (or `~/.covel/worlds/<id>` outside the repo), and then add portraits, scenes, and localization. Do not guess at a CLI that does not exist from the name of a tutorial directory.
 
 ## 4. From deterministic checks to player actions
 
 1. Validate the manifest, the data, and the key rules by following the [plugin testing guide](./plugins/testing.md). Cover invalid input and failure paths.
 2. Pack it as a separate community ZIP, and verify installation, reinstallation, authorization, the actual calls, restart, and uninstall. Do not test only the loading of bundled repository content.
 3. When the work involves a model or an interface, complete the [player flow acceptance](./internals/e2e-testing.md#player-flow-acceptance-before-a-release). A real model run should record failures, retries, and the final stored result. Explain any skipped items separately.
-4. Run remote CI or release verification only after the local checks pass. Use an isolated save. Handle real model costs and external publishing according to the task's authorization.
+4. Run the applicable local checks before pushing: `pnpm check` and changed-package tests (`pnpm --filter <pkg> test`) for source changes, `pnpm e2e` plus `pnpm e2e:extensions` for UI flows, `pnpm check` and `pnpm test:docs` for docs-only changes, or `pnpm check:push` for affected suites in a clean checkout. Local and desktop runs default to SQLite and ordinary storage suites keep SQLite coverage; `pnpm test:pg` is optional locally for store/database changes (non-release CI does not start PostgreSQL, and only `release:true` runs mandate it). Use an isolated save. Handle real model costs and external publishing according to the task's authorization.
 
 ## 5. Hand it over to the next user
 
@@ -50,5 +49,6 @@ the characters, and the plugin combination. Then add portraits, scenes, and loca
 - Explain how to observe a successful result, how to reproduce the verification, and which platforms were actually covered and which limits remain.
 - Plugins and world packages can be versioned independently. When a change affects a shared contract, update the reference and note the breaking change in the changelog.
 - Do not put keys, private saves, logs, or the author's machine paths into examples or distribution packages.
+- When opening a PR or filing an issue in this repository, use the short [PR template](../../.github/PULL_REQUEST_TEMPLATE.md) (`Summary` / `Impact & Docs` / `Verification`) and [issue forms](../../.github/ISSUE_TEMPLATE/config.yml).
 
-Later development skills will reuse this workflow and the task-specific tutorials. This page does not change what permissions the in-game agent has.
+The repository's `create-plugin` and `create-world` skills (see [agent skills in the repository](./internals/skills.md)) reuse this workflow and the task-specific tutorials. This page does not change what permissions the in-game agent has.

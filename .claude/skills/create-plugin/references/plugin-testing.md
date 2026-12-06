@@ -13,8 +13,8 @@
 默认规则：
 
 - L1 每次都跑。
-- L2/L3 使用 mock，不需要真实 provider key。
-- L4 mock 可进 CI；L4 live 和 L5 放发布前人工验证。
+- L2/L3 使用 mock（`MemoryStore`），不需要真实 provider key 或 PostgreSQL。
+- L4 mock 可进 CI；L4 live 和 L5 放发布前人工验证。本地与桌面端默认使用 SQLite，`pnpm test:pg` 仅在改存储/数据库时本地按需运行（普通非发布 CI 不启动 PostgreSQL）。
 - 涉及图片/音频/视频时，测试 MediaRef 与 `assetGenerations[]`，不要断言 bytes/base64 写进 plugin-data。
 
 ---

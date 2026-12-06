@@ -35,15 +35,14 @@ pnpm test:runtime -- session-notes --pretty
 `--target` 和测试的 `--plugins-dir`。写入逻辑使用公开工具或插件数据接口，
 不要访问框架私有 store 写接口。模型输出普通 JSON 不能替代需要完成的工具调用。
 
-世界包从 [WorldData 规范和示例](./reference/world-data.md)开始，先验证无媒体的设定、
-角色和插件组合，再加入立绘、场景与本地化。不要凭教程目录名称猜测不存在的 CLI。
+世界包从 [WorldData 规范和示例](./reference/world-data.md)开始：先运行 `pnpm describe:authoring` 查询当前支持的内容与插件，先验证无媒体的设定、角色和插件组合，再用 `pnpm validate:world worlds/<id>`（仓库外传 `~/.covel/worlds/<id>`）校验，然后加入立绘、场景与本地化。不要凭教程目录名称猜测不存在的 CLI。
 
 ## 4. 从确定性验证走到玩家操作
 
 1. 按[插件测试指南](./plugins/testing.md)校验 manifest、数据和关键规则；覆盖非法输入与失败路径。
 2. 打成独立 community ZIP，验证安装、重复安装、授权、实际调用、重启、卸载；不要只测仓库内置加载。
 3. 涉及模型或界面时，完成[玩家流程验收](./internals/e2e-testing.md#发版前的玩家流程验收)。真实模型应记录失败、重试和最终存储结果；跳过项单独说明。
-4. 本地检查通过后再运行远端 CI 或发布验证。使用隔离存档；按任务授权处理真实模型费用和外部发布。
+4. 本地按改动范围运行适用检查后再提交：源码改动跑 `pnpm check` 与对应包测试（`pnpm --filter <pkg> test`），界面流程补 `pnpm e2e` 与 `pnpm e2e:extensions`，仅改文档跑 `pnpm check` 与 `pnpm test:docs`，或用 `pnpm check:push` 在干净检出中验证受影响套件。本地与桌面端默认使用 SQLite，常规存储套件保留 SQLite 覆盖；`pnpm test:pg` 仅在改存储/数据库时本地按需运行（普通非发布 CI 不启动 PostgreSQL，仅 `release:true` 强制）。使用隔离存档；按任务授权处理真实模型费用和外部发布。
 
 ## 5. 交付给下一位使用者
 
@@ -51,5 +50,6 @@ pnpm test:runtime -- session-notes --pretty
 - 说明如何观察成功结果、如何复现验证，以及实际覆盖的平台和仍存在的限制。
 - 插件与世界包可独立版本化；影响公共契约时同步 reference，并在更新日志里写明破坏性变更。
 - 不把密钥、私人存档、日志或作者机器路径放进示例和分发包。
+- 向本仓库提 PR 或反馈问题时，按精简的 [PR 模板](../.github/PULL_REQUEST_TEMPLATE.md)（`Summary` / `Impact & Docs` / `Verification`）与 [Issue 表单](../.github/ISSUE_TEMPLATE/config.yml)填写。
 
-后续开发 skills 将复用本流程及具体任务教程；本文不改变游戏内 Agent 的运行权限。
+仓库自带的 `create-plugin` 与 `create-world` 技能（见[仓库里的 agent 技能](./internals/skills.md)）已复用本流程及具体任务教程；本文不改变游戏内 Agent 的运行权限。
