@@ -170,17 +170,17 @@ pnpm --filter @covel/desktop smoke:restart  # native restart check, also run by 
 
 一次改动会经过三道检查：提交时、推送时、拉取请求上。
 
-| 什么时候               | 跑什么                                                                 | 不跑什么                     |
-| ---------------------- | ---------------------------------------------------------------------- | ---------------------------- |
-| 提交（pre-commit）     | 对改动的文件跑 Prettier 和 Oxlint                                      | 类型检查、测试               |
-| 推送（pre-push，可选） | 在干净检出里安装依赖，跑 `pnpm check`；纯文档另跑文档测试              | 源码的测试套件               |
-| `pnpm check:push`      | 和推送钩子一样，再加上受影响的包的测试和 `pnpm e2e --list`             | 不受影响的包、浏览器执行     |
-| 拉取请求（CI）         | `pnpm check` 和官网/文档站构建；纯文档跑文档测试，其余跑全部测试和构建 | 纯文档不跑完整套件和其他构建 |
+| 什么时候               | 跑什么                                                                                                    | 不跑什么                                                                                       |
+| ---------------------- | --------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| 提交（pre-commit）     | 对改动的文件跑 Prettier 和 Oxlint                                                                         | 类型检查、测试                                                                                 |
+| 推送（pre-push，可选） | 在干净检出里安装依赖，跑 `pnpm check`；纯文档另跑文档测试                                                 | 源码的测试套件                                                                                 |
+| `pnpm check:push`      | 和推送钩子一样，再加上受影响的包的测试和 `pnpm e2e --list`                                                | 不受影响的包、浏览器执行                                                                       |
+| 拉取请求（CI）         | 按路径范围运行静态检查、适用测试与构建；纯文档跑文档验证和 Site，广覆盖跑完整 `pnpm check`、多套件和 Site | 非发布 PR 不启 PostgreSQL；纯文档与不含文档的纯 Web/API 跳过无关套件（纯 Web/API 也跳过 Site） |
 
 ### 提交和推送时
 
 - pre-commit 的配置在 `.pre-commit-config.yaml`。Oxlint 的规则在 `.oxlintrc.jsonc`，和 `pnpm check` 一样带 `--deny-warnings`，一条警告就算失败。它不做类型检查，类型检查由 `pnpm check` 做。
-- `pnpm hooks:install` 安装 pre-push 钩子。它对每个被推送的提交做一次干净检出，安装依赖，再跑 `pnpm check`。源码推送不跑测试套件；纯文档推送另跑下述文档测试。CI 在源码拉取请求上并行跑所有测试，`main` 只接受拉取请求。
+- `pnpm hooks:install` 安装 pre-push 钩子。它对每个被推送的提交做一次干净检出，安装依赖，再跑 `pnpm check`。源码推送不跑测试套件；纯文档推送另跑下述文档测试。CI 在源码拉取请求上并行跑所选测试，`main` 只接受拉取请求。
 - `pnpm check:push` 用同样的方式检查 HEAD，并加上这次改动可能影响到的部分：自远端主分支以来改过的包、依赖它们的包的测试，以及 `pnpm e2e --list`。
 - `COVEL_PUSH_CHECK=affected git push` 让钩子也这样做。
 
@@ -208,13 +208,13 @@ pnpm --filter @covel/desktop smoke:restart  # native restart check, also run by 
 
 ### 拉取请求上
 
-CI（`.github/workflows/ci.yml`）按路径选择源码或纯文档验证。源码、混合改动、未知范围和发布运行完整静态检查及全部套件；纯文档跳过源码检查，保留文档验证和 Site。路径过滤发生在 job 层，工作流与必需 `Verification` 始终存在，避免 PR 门禁 Pending，也避免 GitHub 路径触发器的 300 文件限制漏掉源码改动。静态、其余包测试与构建、Web、两个 server 分片、runtime 覆盖率、PostgreSQL、八个完整浏览器分片及 smoke/扩展验收并行。runtime 只运行一次，下限不变。每次非发布 CI 调用 Site 一次；完整检查的其余构建排除官网和文档站。发布跳过 Site，运行 preflight，再由平台打包任务构建。详见 [`CONTRIBUTING.md`](../CONTRIBUTING.md)。
+CI（`.github/workflows/ci.yml`）按路径选择检查，且**只有 PR 会按域缩减**（具体路径 allowlist 以 [`scripts/ci-scope.mjs`](../../scripts/ci-scope.mjs) 为准，不在此复写正则）：纯 `apps/web/src` 源码变更（排除共享 CSS `index.css`/`styles`、公共 `catalog.tsx` 及插件沙箱/桥接等跨层与安全边界输入）跑 Web lint/build、i18n、依赖/环境与源码静态检查、Web 单测及 Chromium smoke/扩展验收，不跑完整八片、服务端和 PG；普通纯 `apps/server/src/routes/api` 与 `apps/server/tests/api` 变更跑 Server lint/build、依赖/环境与源码静态检查及两片完整 Server 套件，不跑浏览器和 PG；跨层或敏感路径（如 actions、权限及安装、SSE）与未知范围走广覆盖。Web/API 同改文档时仍验证文档并构建 Site；纯域改动不含文档时不构建 Site。`focused` PR（世界数据或单测）只跳过八个完整浏览器分片（另适用 PG 仅发版的全局规则）；纯文档 PR 跳过源码检查，只保留文档验证和 Site。所有非发布 CI（含普通 PR、`main` 推送、定时和手动 CI）均不启动 PostgreSQL+pgvector；仅 `release:true` 的候选/正式发布强制 PG，常规存储套件（`tests`）保留 SQLite 覆盖，本地 `pnpm test:pg` 为可选。路径过滤发生在 job 层，工作流与必需 `Verification` 始终存在，避免 PR 门禁 Pending，也避免 GitHub 路径触发器的 300 文件限制漏掉源码改动。广覆盖中，静态、其余包测试与构建、Web、两个 server 分片、runtime 覆盖率、PostgreSQL（仅 `release:true`）、八个完整浏览器分片及 smoke/扩展验收并行。runtime 只运行一次，下限不变。非发布 CI 在选中文档或广覆盖时调用 Site 一次（纯域无文档不建 Site）；完整检查的其余构建排除官网和文档站。发布跳过 Site，运行 preflight，再由平台打包任务构建。详见 [`CONTRIBUTING.md`](../CONTRIBUTING.md)。
 
 Site 用上面的 Turbo 命令并行运行两个独立构建；输入相同时直接恢复 `dist/`，必需任务仍要成功。输入包括站点配置、`docs/**`、`SITE_BASE`、构建环境文件、lockfile 和工具链；复制文档输出到官网的步骤在缓存之后进行。各任务只恢复一次缓存；Site 的 Actions 缓存键由两个构建任务的输入 hash 生成，相同内容不会按提交重复保存，快照目录限制为 128MB；普通 PR/main 运行在任务成功且精确键未命中时，用恢复步骤返回的原始键保存，PR 缓存保持 GitHub 的 ref 隔离。发布和显式 commit 请求的 Turbo、Electron 和 Chromium 缓存仅恢复，setup-node 的 pnpm 缓存关闭；显式 commit 的 Site 构建也遵守这一规则。桌面后端使用随包 Electron RunAsNode，不再下载或缓存独立 Node。Electron 缓存按 OS、架构和 lockfile 区分；发布未命中时重新下载且不保存。范围选择对发布和显式 commit 请求使用浅检出，因为它们不需要 diff；PR/main 保留比较所需的完整提交与树历史。控制脚本任务使用稀疏检出和 blob 过滤，不展开无关工作树内容。
 
-`main` 只接受拉取请求（`Protect main` 规则集：不能直接推送、强制推送或删除）。CI 的 `Verification` 汇总所选任务，包括非发布 CI 的 Site；必需任务缺失、跳过、失败或取消都不能通过。`.github/workflows/gate.yml` 提供每个拉取请求都有的 `All checks pass`：它要求 `Verification` 成功，也保留其他检查的失败。重跑失败检查之后，也要重跑这一项。
+`main` 只接受拉取请求（`Protect main` 规则集：不能直接推送、强制推送或删除）。CI 的 `Verification` 汇总所选任务，包括本次运行选中的 Site；必需任务缺失、跳过、失败或取消都不能通过。`.github/workflows/gate.yml` 提供每个拉取请求都有的 `All checks pass`：它要求 `Verification` 成功，也保留其他检查的失败。重跑失败检查之后，也要重跑这一项。
 
-混合改动、显式 commit、每日 UTC 03:17 的定时运行及所有手动运行也走完整范围，后两者即使位于纯文档提交也不缩减。手动运行使用所选 ref；定时和手动 CI 不发布 Pages。八个单 worker shard 覆盖两个默认 project，每个最多使用两个允许的 CPU。普通扩展验收始终必需，只有定时和手动运行会把时间敏感沙箱用例重复三次，零重试。每个 shard 上限 40 分钟，smoke/扩展任务 25 分钟，`All checks pass` 65 分钟。具体时限、七天失败产物和本地串行复现见[浏览器测试](./e2e-testing.md#ci-执行与失败证据)。
+合入 `main` 的源码推送、超出 PR 缩减范围的改动、显式 commit、每日 UTC 03:17 的定时运行及所有普通手动运行均走广覆盖（不启 PG），没有公网预览或部署权限变更；定时和手动运行即使位于纯文档提交也不缩减。手动运行使用所选 ref；定时和手动 CI 不发布 Pages。八个单 worker shard 覆盖两个默认 project，每个最多使用两个允许的 CPU。普通扩展验收始终必需，只有定时和手动运行会把时间敏感沙箱用例重复三次，零重试。每个 shard 上限 40 分钟，smoke/扩展任务 25 分钟，`All checks pass` 65 分钟。具体时限、七天失败产物和本地串行复现见[浏览器测试](./e2e-testing.md#ci-执行与失败证据)。
 
 ### Documentation-only changes
 

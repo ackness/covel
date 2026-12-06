@@ -19,7 +19,7 @@
 
 入口：[`.claude/skills/create-plugin/SKILL.md`](../../.claude/skills/create-plugin/SKILL.md)
 
-它带着助手从一个玩法想法走到一个通过校验的插件。字段怎么写、工具怎么注册、怎样测试这些细节放在同目录的 `references/` 里，助手需要时才读。结果和读取接口以公开 SDK 的 `HandlerResult`、`FunctionStoreView` 为准；包内输入引用写完整的 `<pluginId>/<runtimeId>`。
+它带着助手从一个玩法想法走到一个通过校验的插件。字段怎么写、工具怎么注册、怎样测试这些细节放在同目录的 `references/` 里，助手需要时才读。结果和读取接口以公开 SDK 的 `HandlerResult`、`FunctionStoreView` 为准；包内输入引用写完整的 `<pluginId>/<runtimeId>`。代码插件修改入口后先运行 `pnpm plugin:extract <目录>` 同步声明，再跑 `pnpm validate:plugin <目录>` 与 `pnpm test:runtime` 校验。
 
 官方的社区插件仓库另有一份适合独立开发插件的版本：[`.agents/skills/create-plugin`](https://github.com/covel-ai/covel-plugins/tree/main/.agents/skills/create-plugin)。那一份的示例和校验命令按社区仓库的目录结构写。
 
@@ -151,7 +151,7 @@ cat .claude/skills/create-plugin/SKILL.md
 3. 新建 `agents/openai.yaml`，至少写 `interface.display_name`、`short_description` 和 `default_prompt`。
 4. 检查 `SKILL.md` 开头的 YAML：有 `name` 和 `description`，并且 `name` 和目录名相同。仓库里没有自动检查这一条的工具。
 5. 在这一页的表格和目录图里加上它，并更新根目录 `AGENTS.md` 的 Agent Skills 一节。
-6. 提交 pull request。
+6. 运行 `pnpm check` 与 `pnpm test:docs`（覆盖下方第 8 条的示例校验），按精简的 [PR 模板](../../.github/PULL_REQUEST_TEMPLATE.md) 提交 pull request。
 
 ```markdown
 ---
@@ -190,7 +190,7 @@ description: 一句话说明这个技能做什么、什么时候该用
 5. **“什么时候用”写在 `description` 里。** 正文是选中之后才读的，写在正文里等于没写。只该在用户明确要求时运行的重型技能，也要在 `description` 里写明。
 6. **不要抄字段表。** 字段、可选值、组件清单以[参考](../reference/index.md)里的页面为准，技能里只放链接。抄过来的表会悄悄过期，助手照着写就会出错。技能自己只记流程、能运行的校验命令和踩过的坑。
 7. **向当前版本查，而不是把清单写死。** 会随插件增减而变的内容（能预置哪些数据、有哪些插件、有哪些设置项）由 `pnpm describe:authoring` 输出。技能里出现一个具体的插件 ID，就等于给以后每个新插件留了一处要手改的地方。
-8. **示例要能通过校验。** 技能里的完整示例会在 CI 里按正式的规则校验（见 `apps/server/tests/lib/authoring-describe.test.ts`）。通不过的示例不能合入。
+8. **示例要能通过校验。** 技能里的完整示例和契约引用会在 CI 里按正式规则校验（见 `apps/server/tests/lib/authoring-describe.test.ts` 与 `packages/plugin-loader/tests/authoring-guide-examples.test.ts`）。通不过的示例不能合入。
 
 ## 相关页面
 

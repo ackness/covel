@@ -91,7 +91,7 @@ pnpm validate:world worlds/<id>
 
 它校验清单、lore、插件 ID 和契约，并按接收插件的 schema 逐条校验每个数据文件。每条诊断带文件、位置和修法。有 error 就按提示改完重跑，直到通过；warning 逐条判断是否需要处理。
 
-世界写进本仓库时再跑 `pnpm check:plugins`。准备对外发布时，按 `references/world-validation.md` 做引用一致性、lore 覆盖度和真实跑一回合的检查。
+世界写进本仓库时使用 `pnpm validate:world --strict worlds/<id>` 并跑 `pnpm check:plugins`。准备对外发布时，按 `references/world-validation.md` 做引用一致性、lore 覆盖度和真实跑一回合的检查。
 
 ### 6. 展示结果
 

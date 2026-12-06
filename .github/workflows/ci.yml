@@ -4,17 +4,20 @@ name: CI
 #
 # This owns verification. The local pre-push hook runs the static gate, adding
 # docs tests for docs-only pushes; check:push adds affected suites for source.
-# Full-scope CI runs all unit, PostgreSQL and browser suites.
+# Broad non-release CI runs unit, build, runtime, Site and browser suites;
+# PostgreSQL integration runs only on release verification (inputs.release),
+# while ordinary storage suites keep using SQLite.
 #
 # Push is scoped to main deliberately. A `*-dev` branch with an open PR gets
 # two runs of the same commit otherwise — the PR ref and the branch ref hash
 # to different concurrency groups, so neither cancels the other. The PR run
 # covers dev branches; this push trigger is the post-merge guard on main.
 #
-# Source changes run the complete static gate. Documentation-only changes run
-# documentation checks and Site; unknown changes and releases take the full path.
-# Keep the workflow unfiltered: its required Verification check must always exist.
-# Job-level path selection also avoids GitHub trigger filters' 300-file diff limit.
+# Pull requests can narrow by domain (docs, web, api, focused, plus *-docs when
+# docs also change); unknown changes, main, nightly, manual and release runs
+# take the broad path. Keep the workflow unfiltered: its required Verification
+# check must always exist. Job-level path selection also avoids GitHub trigger
+# filters' 300-file diff limit.
 on:
   pull_request:
   push:
@@ -58,6 +61,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       scope: ${{ steps.scope.outputs.scope }}
+      jobs: ${{ steps.scope.outputs.jobs }}
       site_deploy: ${{ steps.scope.outputs.site_deploy }}
     steps:
       # Control scripts belong to the workflow revision, not a requested older
@@ -72,6 +76,7 @@ jobs:
           # commit/tree history for merge-base without unrelated file contents.
           sparse-checkout: |
             /scripts/ci-scope.mjs
+            /scripts/ci-results.mjs
             /scripts/lib/change-scope.mjs
           sparse-checkout-cone-mode: false
           persist-credentials: false
@@ -84,12 +89,12 @@ jobs:
           COMMIT: ${{ inputs.commit }}
         run: node scripts/ci-scope.mjs >> "$GITHUB_OUTPUT"
 
-  # One build owner for docs, full and unknown scope alike. Keep these elevated
-  # permissions on this nonrelease call only; executing release jobs stay read-only.
+  # The site job owns both site builds and Pages permissions. Pure web/api PRs
+  # without docs and releases never select it.
   site:
     name: Site
     needs: scope
-    if: ${{ !cancelled() && !inputs.release }}
+    if: ${{ !cancelled() && !inputs.release && contains(fromJSON(needs.scope.outputs.jobs || '[]'), 'site') }}
     permissions:
       contents: read
       pages: write
@@ -115,7 +120,7 @@ jobs:
 
       # Keep the version in sync with mise.toml, which provides it locally.
       - name: Install actionlint
-        if: ${{ needs.scope.outputs.scope != 'docs' || inputs.release }}
+        if: &broad-check ${{ (needs.scope.outputs.scope != 'docs' && needs.scope.outputs.scope != 'web' && needs.scope.outputs.scope != 'web-docs' && needs.scope.outputs.scope != 'api' && needs.scope.outputs.scope != 'api-docs') || inputs.release }}
         shell: bash
         run: |
           set -euo pipefail
@@ -151,17 +156,39 @@ jobs:
             turbo-check-${{ runner.os }}-
 
       - name: Check
-        if: ${{ needs.scope.outputs.scope != 'docs' || inputs.release }}
+        if: *broad-check
         run: pnpm check
 
       # Validate coverage once, away from the browser critical path. Browser
       # jobs collect again as part of execution, without a redundant --list.
       - name: Verify browser shard coverage
-        if: ${{ needs.scope.outputs.scope != 'docs' || inputs.release }}
+        if: *broad-check
         run: node scripts/check-e2e-shards.mjs
 
+      - name: Check Web
+        if: ${{ (needs.scope.outputs.scope == 'web' || needs.scope.outputs.scope == 'web-docs') && !inputs.release }}
+        run: |
+          pnpm exec turbo lint build --filter=@covel/web
+          pnpm --filter @covel/web check:i18n
+          pnpm exec oxlint --deny-warnings apps/web/src
+          node scripts/check-package-boundaries.mjs
+          pnpm deps:check
+          pnpm check:env
+          node --test scripts/tests/ui-literal-baseline.test.mjs scripts/tests/session-world-text.test.mjs scripts/tests/framework-plugin-parity.test.mjs scripts/tests/compat-wording.test.mjs scripts/tests/ponytail-ledger.test.mjs scripts/tests/test-source-imports.test.mjs
+
+      - name: Check API
+        if: ${{ (needs.scope.outputs.scope == 'api' || needs.scope.outputs.scope == 'api-docs') && !inputs.release }}
+        run: |
+          pnpm exec turbo lint build --filter=@covel/server
+          pnpm exec oxlint --deny-warnings apps/server/src/routes/api apps/server/tests/api
+          node scripts/check-package-boundaries.mjs
+          pnpm deps:check
+          pnpm check:env
+          node --import tsx scripts/check-plugin-i18n.mjs
+          node --test scripts/tests/test-source-imports.test.mjs scripts/tests/framework-plugin-parity.test.mjs scripts/tests/compat-wording.test.mjs scripts/tests/ponytail-ledger.test.mjs
+
       - name: Test documentation examples
-        if: ${{ needs.scope.outputs.scope == 'docs' && !inputs.release }}
+        if: ${{ (needs.scope.outputs.scope == 'docs' || needs.scope.outputs.scope == 'web-docs' || needs.scope.outputs.scope == 'api-docs') && !inputs.release }}
         run: pnpm check:schemas && pnpm check:changelog && pnpm test:docs
 
       - name: Release preflight
@@ -178,7 +205,7 @@ jobs:
   tests:
     name: Tests and build
     needs: scope
-    if: ${{ !cancelled() && (needs.scope.outputs.scope != 'docs' || inputs.release) }}
+    if: ${{ !cancelled() && contains(fromJSON(needs.scope.outputs.jobs || '[]'), 'tests') }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
 
@@ -256,7 +283,7 @@ jobs:
   web:
     name: Web unit tests
     needs: scope
-    if: ${{ !cancelled() && (needs.scope.outputs.scope != 'docs' || inputs.release) }}
+    if: ${{ !cancelled() && contains(fromJSON(needs.scope.outputs.jobs || '[]'), 'web') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -307,7 +334,7 @@ jobs:
   server:
     name: Server unit tests (${{ matrix.shard }}/2)
     needs: scope
-    if: ${{ !cancelled() && (needs.scope.outputs.scope != 'docs' || inputs.release) }}
+    if: ${{ !cancelled() && contains(fromJSON(needs.scope.outputs.jobs || '[]'), 'server') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -345,7 +372,7 @@ jobs:
   runtime:
     name: Runtime coverage floor
     needs: scope
-    if: ${{ !cancelled() && (needs.scope.outputs.scope != 'docs' || inputs.release) }}
+    if: ${{ !cancelled() && contains(fromJSON(needs.scope.outputs.jobs || '[]'), 'runtime') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -378,7 +405,7 @@ jobs:
   postgres:
     name: PostgreSQL integration
     needs: scope
-    if: ${{ !cancelled() && (needs.scope.outputs.scope != 'docs' || inputs.release) }}
+    if: ${{ !cancelled() && inputs.release && contains(fromJSON(needs.scope.outputs.jobs || '[]'), 'postgres') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     services:
@@ -426,7 +453,7 @@ jobs:
   e2e:
     name: Full browser suite (${{ matrix.shard }}/8)
     needs: scope
-    if: ${{ !cancelled() && (needs.scope.outputs.scope != 'docs' || inputs.release) }}
+    if: ${{ !cancelled() && contains(fromJSON(needs.scope.outputs.jobs || '[]'), 'e2e') }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
 
@@ -521,7 +548,7 @@ jobs:
   browser:
     name: Browser ${{ matrix.suite }}
     needs: scope
-    if: ${{ !cancelled() && (needs.scope.outputs.scope != 'docs' || inputs.release) }}
+    if: ${{ !cancelled() && contains(fromJSON(needs.scope.outputs.jobs || '[]'), 'browser') }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
 

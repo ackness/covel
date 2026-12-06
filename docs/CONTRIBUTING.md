@@ -110,7 +110,7 @@ pnpm check:push                            # 对当前已提交的 HEAD 运行 p
 pnpm check:push --full                     # 同上，但运行全部测试套件
 pnpm changelog:preview                     # 按 docs/changelog.d/ 预览待发布的 [Unreleased]
 pnpm --filter @covel/runtime test          # 单包
-pnpm test:pg                               # 必须连接 PostgreSQL 的集成检查
+pnpm test:pg                               # 可选的本地 PostgreSQL 集成检查（需先启动 PostgreSQL）
 pnpm e2e:smoke                             # CI 的确定性 Chromium 核心流程
 pnpm e2e:extensions                        # CI 的社区插件验收（隔离目录里的第三方包）
 pnpm e2e                                   # Playwright 端到端
@@ -118,7 +118,7 @@ pnpm e2e                                   # Playwright 端到端
 
 `pnpm check` 包含 peer 依赖、类型、Oxlint、包边界、依赖声明与循环依赖、环境变量注册（`pnpm check:env`）、插件 manifest、schema 参考页、提示词变体、i18n、changelog 片段、脚本回归和工作流检查。修改作者可见的 schema 字段后运行 `pnpm schemas:generate`，重新生成 `packages/shared/schemas/*.json` 与 `docs/reference/schema/*.md`；每个字段都必须带 `.describe()` 说明，缺失或生成物过期都会让检查失败。工作流检查要求 `actionlint`，版本固定在 `mise.toml`（与 CI 一致），`mise install` 会一并安装。`pnpm lint` 和 `pnpm test` 不再隐式构建 Web 资源；需要打包验证时另跑 `pnpm build`。
 
-安装 hook 后，每次 `git push` 都会检查本次推送中所有不同且未删除的已提交目标，包括与当前 HEAD 不同的 ref。每个目标在一次性干净克隆中运行 `pnpm install --frozen-lockfile` 和 `pnpm check`；任何一步失败都会阻止推送。源码推送的 hook 不跑测试套件：全部套件由 CI 在 PR 上用并行 job 运行，而 `main` 只接受通过 PR 合入的改动。对已提交的 HEAD 运行 `pnpm check:push`，或用 `COVEL_PUSH_CHECK=affected git push` 推送，会加上这次改动可能影响的测试和 `pnpm e2e --list`。这些测试包括：分支自远端 main 分支（`origin/main`，本地从未获取过时会先获取一次）分出以来改动过的包、依赖这些包的包（`turbo test --filter=...<包名>`），以及 `turbo.json` 里 `$TURBO_ROOT$` 输入匹配到改动文件的套件——内置插件的文件会带上 plugin-loader、runtime 和 server 套件，`worlds/**`、`prompts/**` 会带上读取它们的套件。以下情况运行全部套件：改动了所有包都会读取的文件（`pnpm-lock.yaml`、`pnpm-workspace.yaml`、`turbo.json`、`vitest.base.ts`、根目录的 `package.json` 与 `tsconfig.json`、`mise.toml`），改动了规则未覆盖的根目录文件（规则在 `scripts/lib/push-scope.mjs`），推送目标是 `main` 或 tag，或者无法确定远端 main 分支。`COVEL_PUSH_CHECK=full git push` 和 `pnpm check:push --full` 可以要求运行全部套件；`pnpm check:push --base <分支>` 让叠在其他分支上的分支以下层分支为基准。输出的最后两行说明运行了什么、哪些留给 CI。检查不复制工作区的 `.env`、`node_modules` 或 `test-results`，不会使用开发者数据库连接变量 `DATABASE_URL` / `COVEL_REQUIRE_PG_TESTS`。Turbo 读写的是仓库所有 worktree 共用的缓存（主 worktree 的 `.turbo/cache`）：被推送的提交与某次已通过的运行有相同的已跟踪输入时，任务直接回放；回放看不出的是依赖了 Git 忽略文件的结果，这一类由 CI 兜底。在一台负载较高的开发机上、Turbo 缓存为空时实测：`apps/web` 的一行改动耗时 2 分 52 秒，运行全部套件为 4 分 43 秒；其中安装、`pnpm check` 和 E2E 收集约占 85 秒。`packages/shared` 被所有包依赖，改动它会选中全部套件（4 分 22 秒）。缓存已有结果时，未改动的任务直接回放；store 和 server 套件从不缓存，现在只在改动选中它们时运行。一次推送新增的内容全是文档时，hook 跑 `pnpm check` 和 `pnpm test:docs:packages`；文档脚本测试与插件 README 检查已包含在前者，不重复运行。独立的 `pnpm test:docs` 仍包含包测试、文档脚本测试和插件 README 检查。检查历史提交时使用该提交实际提供的文档命令。新分支以远端的 main 分支为基准。文档指 `docs/**`、根目录的 `*.md`、任意位置的 `README.md` / `README.*.md`、嵌套的 `AGENTS.md` / `CLAUDE.md`、`.claude/skills/**`、`.assets/**`、`LICENSE` 以及 issue 与 PR 模板，清单在 `scripts/lib/change-scope.mjs`。由加载器读取的 Markdown（`PLUGIN.md`、`RUNTIME.md`、`WORLD.md`、`prompts/` 下的文件）是源码，走完整流程。需要提前验证当前已提交的 HEAD 时可运行 `pnpm check:push`。
+安装 hook 后，每次 `git push` 都会检查本次推送中所有不同且未删除的已提交目标，包括与当前 HEAD 不同的 ref。每个目标在一次性干净克隆中运行 `pnpm install --frozen-lockfile` 和 `pnpm check`；任何一步失败都会阻止推送。源码推送的 hook 不跑测试套件：CI 在 PR 上并行运行所选套件，而 `main` 只接受通过 PR 合入的改动。对已提交的 HEAD 运行 `pnpm check:push`，或用 `COVEL_PUSH_CHECK=affected git push` 推送，会加上这次改动可能影响的测试和 `pnpm e2e --list`。这些测试包括：分支自远端 main 分支（`origin/main`，本地从未获取过时会先获取一次）分出以来改动过的包、依赖这些包的包（`turbo test --filter=...<包名>`），以及 `turbo.json` 里 `$TURBO_ROOT$` 输入匹配到改动文件的套件——内置插件的文件会带上 plugin-loader、runtime 和 server 套件，`worlds/**`、`prompts/**` 会带上读取它们的套件。以下情况运行全部套件：改动了所有包都会读取的文件（`pnpm-lock.yaml`、`pnpm-workspace.yaml`、`turbo.json`、`vitest.base.ts`、根目录的 `package.json` 与 `tsconfig.json`、`mise.toml`），改动了规则未覆盖的根目录文件（规则在 `scripts/lib/push-scope.mjs`），推送目标是 `main` 或 tag，或者无法确定远端 main 分支。`COVEL_PUSH_CHECK=full git push` 和 `pnpm check:push --full` 可以要求运行全部套件；`pnpm check:push --base <分支>` 让叠在其他分支上的分支以下层分支为基准。输出的最后两行说明运行了什么、哪些留给 CI。检查不复制工作区的 `.env`、`node_modules` 或 `test-results`，不会使用开发者数据库连接变量 `DATABASE_URL` / `COVEL_REQUIRE_PG_TESTS`。Turbo 读写的是仓库所有 worktree 共用的缓存（主 worktree 的 `.turbo/cache`）：被推送的提交与某次已通过的运行有相同的已跟踪输入时，任务直接回放；回放看不出的是依赖了 Git 忽略文件的结果，这一类由 CI 兜底。在一台负载较高的开发机上、Turbo 缓存为空时实测：`apps/web` 的一行改动耗时 2 分 52 秒，运行全部套件为 4 分 43 秒；其中安装、`pnpm check` 和 E2E 收集约占 85 秒。`packages/shared` 被所有包依赖，改动它会选中全部套件（4 分 22 秒）。缓存已有结果时，未改动的任务直接回放；store 和 server 套件从不缓存，现在只在改动选中它们时运行。一次推送新增的内容全是文档时，hook 跑 `pnpm check` 和 `pnpm test:docs:packages`；文档脚本测试与插件 README 检查已包含在前者，不重复运行。独立的 `pnpm test:docs` 仍包含包测试、文档脚本测试和插件 README 检查。检查历史提交时使用该提交实际提供的文档命令。新分支以远端的 main 分支为基准。文档指 `docs/**`、根目录的 `*.md`、任意位置的 `README.md` / `README.*.md`、嵌套的 `AGENTS.md` / `CLAUDE.md`、`.claude/skills/**`、`.assets/**`、`LICENSE` 以及 issue 与 PR 模板，清单在 `scripts/lib/change-scope.mjs`。由加载器读取的 Markdown（`PLUGIN.md`、`RUNTIME.md`、`WORLD.md`、`prompts/` 下的文件）是源码，走完整流程。需要提前验证当前已提交的 HEAD 时可运行 `pnpm check:push`。
 
 显式要求全部测试、推送 `main` 或 tag 时，纯文档也运行全部套件和 E2E 收集。已通过的受影响测试只在提交和实际比较基准都相同时复用；`--base` 缩小范围的检查不能代替从 `origin/main` 起算的检查。受影响测试记录只能替代相同范围或纯静态检查，不能代替纯文档检查；完整测试记录可覆盖所有范围。记录新结果时也按同一覆盖规则淘汰旧结果：同一提交的不同基线和互不覆盖的文档检查可以同时保留。
 
@@ -132,15 +132,15 @@ pnpm e2e                                   # Playwright 端到端
 
 `pnpm test:coverage` 顺序执行两个覆盖率入口：`test:coverage:vitest` 每次重新运行 Vitest 工作区，按各包配置在 `coverage/` 生成报告；`test:coverage:desktop` 运行全部桌面 Node 测试与自检，将各子进程的原始 V8 覆盖率写入 `apps/desktop/coverage/`，供单独分析，不混入 Vitest 百分比。CI（[`ci.yml`](../.github/workflows/ci.yml)）只对 `@covel/runtime` 强制覆盖率下限：`pnpm test:coverage:runtime` 带覆盖率运行它的测试，低于 `packages/runtime/vitest.config.ts` 里的 `thresholds` 即失败；下限比实测值低几个百分点，用来拦截下降，覆盖率上升后应随之调高。其余包的 ≥ 80% 仍是参考目标，未强制。
 
-PR、main 推送、发布、每日 UTC 03:17 的定时运行及手动运行使用 [`ci.yml`](../.github/workflows/ci.yml)。源码、混合改动、未知范围、显式 commit 和发布运行完整静态检查和全部套件。纯文档跳过源码 CI，只运行 schema 引用与变更日志检查、`pnpm test:docs` 和 Site 构建。定时与手动运行即使位于纯文档提交也选择完整范围。工作流保留无条件触发，由 `scripts/lib/change-scope.mjs` 在 job 层过滤路径，避免跳过必需检查导致 PR 一直 Pending，也不受 GitHub 触发器只比较前 300 个文件的限制。手动运行使用所选 ref，不接受命令或路径输入。读取文档的包测试必须列进 `test:docs:packages`，由脚本测试检查。
+PR、main 推送、发布、每日 UTC 03:17 的定时运行及手动运行使用 [`ci.yml`](../.github/workflows/ci.yml)。只有 PR 会按域缩减（具体路径 allowlist 以 [`scripts/ci-scope.mjs`](../scripts/ci-scope.mjs) 为准，不在此复写正则）：纯 `apps/web/src` 源码变更（排除共享 CSS `index.css`/`styles`、公共 `catalog.tsx` 及插件沙箱/桥接等跨层与安全边界输入）跑 Web lint/build、i18n、依赖/环境与源码静态检查、Web 单测及 Chromium smoke/扩展验收，不跑完整八片、服务端和 PG；普通纯 `apps/server/src/routes/api` 与 `apps/server/tests/api` 变更跑 Server lint/build、依赖/环境与源码静态检查及两片完整 Server 套件，不跑浏览器和 PG；跨层或敏感路径（如 actions、权限及安装、SSE）与未知范围走广覆盖。Web/API 同改文档时仍验证文档并构建 Site；纯域改动不含文档时不构建 Site。`focused` PR（世界数据或单测）只跳过八个完整浏览器分片（另适用 PG 仅发版的全局规则）；纯文档 PR 跳过源码 CI，只运行 schema 引用与变更日志检查、`pnpm test:docs` 和 Site 构建。所有非发布 CI（含普通 PR、main 推送、定时和手动 CI）均不启动 PostgreSQL+pgvector；仅 `release:true` 的候选/正式发布强制运行 PostgreSQL+pgvector；桌面与本地默认使用 SQLite，常规存储套件（`tests`）保留 SQLite 覆盖，本地 `pnpm test:pg` 为可选检查。合入 `main` 的源码推送、每日定时与普通手动 CI 走广覆盖（不启 PG），没有公网预览或部署权限变更；定时与手动运行即使位于纯文档提交也走广覆盖。工作流保留无条件触发，由 `scripts/ci-scope.mjs` 在 job 层选择检查，避免跳过必需检查导致 PR 一直 Pending，也不受 GitHub 触发器只比较前 300 个文件的限制。手动运行使用所选 ref，不接受命令或路径输入。读取文档的包测试必须列进 `test:docs:packages`，由脚本测试检查。
 
-完整路径中，`verify` 运行静态检查，与 `tests` 的其余套件及构建并行；两者只等待范围选择，各用独立 Turbo 缓存键，且都必须成功才能通过 `Verification`。纯文档测试和发布 preflight 留在 `verify`。`tests` 运行除 Web、server、runtime 之外的套件；Web 独立运行；server 用两个独立 runner 分片，`runtime` 在另一个 runner 带覆盖率运行一次并执行原下限；PostgreSQL 独立运行。`e2e` 用八个独立 runner 执行完整 `pnpm e2e`，保留两个 project 和一个 worker。分片按实测文件耗时平衡，详见[浏览器测试](./internals/e2e-testing.md#ci-执行与失败证据)。完整清单、八片并集和扩展文件覆盖在静态检查 runner 集中校验，浏览器任务不再额外 `--list`。`browser` 矩阵的两个独立 runner 分别运行一次 smoke 和全部扩展验收，不互相等待或因对方失败而取消，任一失败都阻止通过。Chromium 下载按 Playwright 版本缓存，系统依赖每次安装。两类浏览器任务共用 YAML 锚点定义的准备与保存步骤，仍在各 runner 独立执行。
+完整路径中，`verify` 运行静态检查，与 `tests` 的其余套件及构建并行；两者只等待范围选择，各用独立 Turbo 缓存键，且都必须成功才能通过 `Verification`。纯文档测试和发布 preflight 留在 `verify`。`tests` 运行除 Web、server、runtime 之外的套件；Web 独立运行；server 用两个独立 runner 分片，`runtime` 在另一个 runner 带覆盖率运行一次并执行原下限；PostgreSQL 仅在 `release:true` 时独立运行。`e2e` 用八个独立 runner 执行完整 `pnpm e2e`，保留两个 project 和一个 worker。分片按实测文件耗时平衡，详见[浏览器测试](./internals/e2e-testing.md#ci-执行与失败证据)。完整清单、八片并集和扩展文件覆盖在静态检查 runner 集中校验，浏览器任务不再额外 `--list`。`browser` 矩阵的两个独立 runner 分别运行一次 smoke 和全部扩展验收，不互相等待或因对方失败而取消，任一失败都阻止通过。Chromium 下载按 Playwright 版本缓存，系统依赖每次安装。两类浏览器任务共用 YAML 锚点定义的准备与保存步骤，仍在各 runner 独立执行。
 
 完整 shard、smoke 和扩展验收都通过同一个 `scripts/e2e-cpu-list.mjs` 从允许的 CPU 集合选前两个逻辑 CPU，再用 `taskset` 限制测试、子服务和 Chromium；只有一个时会记录限制，解析失败不能无约束运行。定时与手动运行还把沙箱延迟审批正反例、桌面和移动宽度的独立区域测试各重复三次，一个 worker、零重试，输出单独保存。普通扩展验收始终一个 worker、零重试；完整套件在 CI 可重试两次，报告分别显示 flaky 和重试，不能把重试通过当作压力验证通过。每个 shard 的任务上限 40 分钟，`browser` 25 分钟，合并门禁 65 分钟。测试、expect 和服务启动预算见[浏览器测试](./internals/e2e-testing.md#ci-执行与失败证据)。
 
 失败产物保留七天，包含首次失败 trace、截图和 HTML 报告；在 Actions 运行页的 Artifacts 下载带 shard、run 和 attempt 的产物，普通扩展与压力输出分开。本地所有固定端口浏览器命令用 `flock /tmp/covel-e2e.lock` 顺序运行，不能在同一检出并发跑 shard。工作流、脚本、E2E 或配置改动可不选任何包单元测试，这是本地静态检查与收集覆盖；它们仍属于源码，CI 必须执行完整浏览器和扩展验收。
 
-非发布的完整检查运行 `pnpm build --cache=local:r --filter=!@covel/docs --filter=!@covel/site`，只读取 Turbo 缓存、不写回桌面 staging。Site 用 Turbo 并行构建官网和文档站，纯文档也必须通过；GitHub 缓存键使用这两个任务的输入 hash，相同输入不再为每个提交复制一次缓存。输入包含文档、站点配置、`SITE_BASE`、环境文件、lockfile 和工具链；恢复后仍由 Turbo 校验，最后才组装发布目录。独立 `pnpm build` 仍构建全部目标。本地缓存限制为 7 天、2GB；CI 为 2 天、500MB，Site 进一步限制到 128MB。Turbo 在写入本次产物前淘汰，因此快照还可能增加一份本次产物。不要把不使用的二进制或桌面 staging 放进 Actions 缓存；仓库默认总容量只有 10GB。
+非发布的完整检查运行 `pnpm build --cache=local:r --filter=!@covel/docs --filter=!@covel/site`，只读取 Turbo 缓存、不写回桌面 staging。Site 用 Turbo 并行构建官网和文档站，在纯文档、含文档的 Web/API PR、`main` 推送、定时及非发布手动运行时执行（不含文档的纯域 PR 与发布跳过 Site）；GitHub 缓存键使用这两个任务的输入 hash，相同输入不再为每个提交复制一次缓存。输入包含文档、站点配置、`SITE_BASE`、环境文件、lockfile 和工具链；恢复后仍由 Turbo 校验，最后才组装发布目录。独立 `pnpm build` 仍构建全部目标。本地缓存限制为 7 天、2GB；CI 为 2 天、500MB，Site 进一步限制到 128MB。Turbo 在写入本次产物前淘汰，因此快照还可能增加一份本次产物。不要把不使用的二进制或桌面 staging 放进 Actions 缓存；仓库默认总容量只有 10GB。
 
 main 的每次推送使用独立的 CI 并发组；Site 的所有非 PR 运行（包括部署）也使用独立组，避免同组后续运行替换排队提交。仅设 `cancel-in-progress: false` 不能阻止 GitHub 替换同组的旧 pending 运行。PR 新提交用 `cancel-in-progress` 取消旧运行。定时和手动 CI 只构建 Site，不发布 Pages；CI 部署仍只允许 main 的 push。
 
@@ -154,7 +154,7 @@ Turbo、Electron、Chromium 和 Site 的任务缓存各用一次 restore；普�
 
 macOS 发布任务从实际 ZIP 启动应用，通过真实 preload 验证世界选择、开局准备和刷新，再检查应用及其进程组退出；截图和日志独立上传。它不验证 Gatekeeper、DMG 安装交互或原生窗口可见性。Windows 发布任务运行桌面回归测试，并在含空格和中文的 ZIP 解压路径验证 Electron 后端；记录产物与 ZIP 解压体积。它还启动实际 ZIP 和自解压 EXE，检查原生准备画面、可见应用窗口、世界选择与开局按钮，以及进程树退出。它需要未锁定的交互式 Windows 桌面；无法观察时失败，不能用 API 或渲染器截图替代。原生截图与日志独立上传，不进入发布资产。打包改动的 PR 必须注明实际验证的平台；添加工作流不等于已通过 Windows 验证。
 
-`Verification` 汇总所选任务，包括每次非发布 CI 的 Site 和完整范围的全部浏览器 shard；任一 shard 失败、超时或取消会阻止通过，纯文档 PR/main 跳过源码检查与浏览器任务，仍要求文档验证和 Site 成功。必需任务缺失、跳过、失败或取消都不能通过。`main` 只接受通过 PR 合入的改动；每个 PR 的 [`gate.yml`](../.github/workflows/gate.yml) 提供 `All checks pass`，要求 `Verification` 成功，同时保留其他检查的失败。重跑失败检查后，也要重跑这一项。
+`Verification` 汇总所选任务，包括本次运行选中的 Site 和完整范围的全部浏览器 shard；任一 shard 失败、超时或取消会阻止通过，纯文档 PR/main 跳过源码检查与浏览器任务，仍要求文档验证和 Site 成功。必需任务缺失、跳过、失败或取消都不能通过。`main` 只接受通过 PR 合入的改动；每个 PR 的 [`gate.yml`](../.github/workflows/gate.yml) 提供 `All checks pass`，要求 `Verification` 成功，同时保留其他检查的失败。重跑失败检查后，也要重跑这一项。
 
 ### Dagger 连接验证
 
@@ -190,7 +190,7 @@ macOS 发布任务从实际 ZIP 启动应用，通过真实 preload 验证世界
 
 1. 从 `main` 分出一个 feature branch
 2. 推送后通过 GitHub UI 开 PR，指向 `main`
-3. 推送时等待 pre-push 静态检查通过，再确认 CI 全部绿；涉及数据库或 UI 的变更还需运行相应专项检查
+3. 推送时等待 pre-push 静态检查通过，再确认 CI 全部绿；涉及 UI 的变更还需运行相应专项检查，存储或数据库变更可在本地按需运行可选的 `pnpm test:pg`（常规存储套件保留 SQLite 覆盖）
 4. PR 描述说明「为什么」与「如何验证」
 5. 用户、作者或运维能察觉的改动，新增一个 changelog 片段 `docs/changelog.d/<slug>.md`（[格式](./changelog.d/README.md)，条目用英文）；不要直接修改 `docs/CHANGELOG.md`，它由发布脚本写入
 6. 有破坏性变更时，在正文中标注 `BREAKING CHANGE:`，并在片段里写一条 `### Breaking`
@@ -201,7 +201,7 @@ macOS 发布任务从实际 ZIP 启动应用，通过真实 preload 验证世界
 
 1. 在开发分支准备版本、CHANGELOG 和文档。`pnpm release:prepare <version>`（先加 `--dry-run` 看结果）设置根目录、`apps/*` 与 `packages/*` 的版本和 README 版本徽章，并把 `docs/changelog.d/` 里的片段写入 `docs/CHANGELOG.md` 的该版本小节、删除片段；它要求工作区干净，不提交。版本摘要段落和 README 的升级说明手写。根目录、`apps/*` 与 `packages/*` 的版本匹配目标 tag；插件和世界包可以独立版本化。
 2. 先顺序完成本地 `pnpm check`、`pnpm test`、`pnpm test:pg`、UI/E2E 检查和 `pnpm release:preflight`，再用隔离数据完成[真实模型玩家流程](./internals/e2e-testing.md#发版前的玩家流程验收)。
-3. 本地通过后推送 PR，等待 CI / PostgreSQL 集成，以及候选分支的 `Build Desktop` 试打包（`publish_release=false`）通过。macOS 任务在打包前验证重启后能否切换端口，以及 preload 的版本是否正确。
+3. 本地通过后推送 PR，等待 PR CI 通过，并在候选分支运行 `Build Desktop` 试打包（`publish_release=false`，其 `verify-release` 会强制执行含 PostgreSQL 集成的完整发布验证）且等待全部通过。macOS 任务在打包前验证重启后能否切换端口，以及 preload 的版本是否正确。
 4. 合并 PR，确认 `main` 的检查和准确提交，再在该提交创建并推送 annotated `v*` tag。
 5. [发布工作流](../.github/workflows/release.yml) 校验不可变提交、框架版本和发布说明，构建并验证 macOS arm64 / Windows x64 产物后发布 GitHub Release。下载产物复核版本、摘要、启动和插件生命周期。
 
@@ -211,7 +211,7 @@ macOS 发布任务从实际 ZIP 启动应用，通过真实 preload 验证世界
 
 ### 官网部署
 
-[`site.yml`](../.github/workflows/site.yml) 由每次非发布 CI 调用，不再独立响应 push 或 PR。它构建官网 `apps/site` 和文档站 `apps/docs`（页面在 `docs/`），并把文档站放在官网的 `docs/` 路径下。
+[`site.yml`](../.github/workflows/site.yml) 由非发布 CI 按范围调用（纯文档、含文档的 Web/API PR、广覆盖/`focused` PR、`main` 推送、定时及非发布手动运行调用；不含文档的纯 Web/API PR 与发布跳过），不再独立响应 push 或 PR。它构建官网 `apps/site` 和文档站 `apps/docs`（页面在 `docs/`），并把文档站放在官网的 `docs/` 路径下。
 
 - **发布判定**：PR 只构建，不上传发布产物或部署；`main` 改动站点、文档或相关根构建/安装配置时才发布到 GitHub Pages，无关源码改动只构建。部署选择与测试范围共用一次 git diff（无法确定变更时在 `main` push 保守部署，输入见 `scripts/ci-scope.mjs`）。在 Actions 页面手动运行 Site 时默认部署，关闭 `deploy` 可仅验证构建。
 - **Pages 与路径前缀**：仓库 **Settings → Pages** 的 Source 需选 **GitHub Actions**。站点默认发布在 `https://ackness.github.io/covel/`；PR 使用 `/covel/`，其余构建按 Pages 设置读出路径并作为 `SITE_BASE` 传给 Vite（配置自定义域名后自动改为 `/`）。文档站读取同一变量，路径为 `<SITE_BASE>docs/`，存在失效链接会导致构建失败；`public/` 下的文件在代码中通过 `asset()`（`apps/site/src/links.ts`）引用前缀。

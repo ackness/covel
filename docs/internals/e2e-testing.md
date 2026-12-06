@@ -233,7 +233,7 @@ pnpm docker:pg:down
 
 ### CI 执行与失败证据
 
-`ci.yml` 的每个完整范围都必须执行两个默认 project：非纯文档 PR、main 源码或混合推送、未知范围、显式 commit 和发布。纯文档 PR/main 只保留文档验证与 Site，跳过源码 CI。每日 UTC 03:17 的 `schedule`（默认分支）和 `workflow_dispatch`（所选 ref，无命令或路径输入）始终全量；定时工作流合入默认分支后才能运行。两者只构建 Site，不发布 Pages，部署仍限 main 的 push。
+`ci.yml` 中只有 PR 会按域缩减（具体路径 allowlist 以 [`scripts/ci-scope.mjs`](../../scripts/ci-scope.mjs) 为准）：纯 `apps/web/src`（排除共享 CSS `index.css`/`styles`、公共 `catalog.tsx` 及插件沙箱/桥接等跨层与安全边界输入）与 `focused` PR 仍跑 smoke 和扩展验收，跳过八个完整浏览器分片（纯 Web 域也不跑服务端、PG，且不含文档时不建 Site）；普通纯 `apps/server/src/routes/api` 与 `apps/server/tests/api` PR 跑 Server lint/build、依赖/环境与源码静态检查及两片完整 Server 套件，不跑浏览器和 PG（不含文档时不建 Site）；跨层或敏感路径（如 actions、权限及安装、SSE）、未知范围、合入 `main` 的源码/混合推送、显式 commit、每日 UTC 03:17 的 `schedule`（默认分支）、`workflow_dispatch`（所选 ref，无命令或路径输入）以及发布都必须执行两个默认 project 的八个完整分片与 smoke/扩展验收。纯文档 PR/main 只保留文档验证与 Site，跳过源码 CI；定时与手动运行即使在纯文档提交也不缩减，只构建 Site、不发布 Pages，部署仍限 main 的 push。所有非发布 CI 均不启动 PostgreSQL+pgvector（仅 `release:true` 强制 PG），没有公网预览或部署权限变更。
 
 `e2e` 的八个 shard 各有独立 runner、检出、安装、构建和临时用户目录，运行 `pnpm e2e --shard=<n>/8 --workers=1`，不限定 project 或 grep，且不会因另一 shard 失败而取消。`browser` 矩阵用两个独立 runner，分别运行一次 smoke 和全部扩展验收，包括声明式笔记、可点击地图、社区舞台和沙箱区域；默认 e2e 不包含 `*.acceptance.ts`。两者不互相等待，失败也不取消另一项；任一失败都会阻止 `Verification`，所有 shard 也都是必需的。`All checks pass` 要求汇总成功并保留其他检查的失败。
 

@@ -4,28 +4,42 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
-import { checkRunsState, verificationFailures } from "../ci-results.mjs";
+import {
+  checkRunsState,
+  selectedJobs,
+  verificationFailures,
+} from "../ci-results.mjs";
 
 const command = fileURLToPath(new URL("../ci-results.mjs", import.meta.url));
-const fullJobs = [
+const allJobs = [
+  "verify",
+  "site",
   "tests",
   "web",
   "server",
   "runtime",
-  "postgres",
   "browser",
   "e2e",
+  "postgres",
+];
+const allScopes = [
+  "docs",
+  "web",
+  "web-docs",
+  "api",
+  "api-docs",
+  "focused",
+  "full",
 ];
 
-function results(scope = "full") {
+function results(scope = "full", release = false) {
+  const required = new Set(selectedJobs(scope, release));
   return {
     scope: { result: "success", outputs: { scope } },
-    verify: { result: "success" },
-    site: { result: "success" },
     ...Object.fromEntries(
-      fullJobs.map((job) => [
+      allJobs.map((job) => [
         job,
-        { result: scope === "docs" ? "skipped" : "success" },
+        { result: required.has(job) ? "success" : "skipped" },
       ]),
     ),
   };
@@ -69,72 +83,171 @@ test("result and merge gate check out only their workflow revision's helper", ()
   }
 });
 
-test("full and documentation-only verification require their actual job results", () => {
-  assert.deepEqual(verificationFailures(results()), []);
-  assert.deepEqual(verificationFailures(results("docs")), []);
+test("selectedJobs maps every scope and keeps PostgreSQL release-only", () => {
+  assert.deepEqual(selectedJobs("docs"), ["verify", "site"]);
+  assert.deepEqual(selectedJobs("web"), ["verify", "web", "browser"]);
+  assert.deepEqual(selectedJobs("web-docs"), [
+    "verify",
+    "web",
+    "browser",
+    "site",
+  ]);
+  assert.deepEqual(selectedJobs("api"), ["verify", "server"]);
+  assert.deepEqual(selectedJobs("api-docs"), ["verify", "server", "site"]);
+  assert.deepEqual(selectedJobs("focused"), [
+    "verify",
+    "site",
+    "tests",
+    "web",
+    "server",
+    "runtime",
+    "browser",
+  ]);
+  assert.deepEqual(selectedJobs("full"), [
+    "verify",
+    "site",
+    "tests",
+    "web",
+    "server",
+    "runtime",
+    "browser",
+    "e2e",
+  ]);
+  for (const scope of allScopes) {
+    assert.equal(selectedJobs(scope, false).includes("postgres"), false, scope);
+    assert.deepEqual(selectedJobs(scope, true), [
+      "verify",
+      "tests",
+      "web",
+      "server",
+      "runtime",
+      "browser",
+      "e2e",
+      "postgres",
+    ]);
+  }
+  for (const release of [false, true]) {
+    for (const invalid of [undefined, "", "unknown"]) {
+      assert.throws(
+        () => selectedJobs(invalid, release),
+        /scope is missing or unknown/,
+        `release=${release} scope=${String(invalid)}`,
+      );
+    }
+  }
+});
+
+test("every scope and release mode requires its actual job results", () => {
+  for (const scope of allScopes) {
+    assert.deepEqual(verificationFailures(results(scope)), [], scope);
+    assert.deepEqual(
+      verificationFailures(results(scope, true), true),
+      [],
+      `release:${scope}`,
+    );
+  }
+  const full = results("full");
+  assert.equal(full.postgres.result, "skipped");
+  assert.ok(
+    verificationFailures(full, true).includes("postgres did not succeed"),
+  );
+  const focused = results("focused");
+  assert.equal(focused.e2e.result, "skipped");
+  assert.equal(focused.postgres.result, "skipped");
+  assert.ok(
+    verificationFailures(focused, true).includes("e2e did not succeed"),
+  );
+  assert.ok(
+    verificationFailures(focused, true).includes("postgres did not succeed"),
+  );
+  focused.e2e.result = "cancelled";
+  assert.notDeepEqual(verificationFailures(focused), []);
+  for (const scope of ["web-docs", "api-docs"]) {
+    const needs = results(scope);
+    needs.site.result = "skipped";
+    assert.ok(verificationFailures(needs).includes("site did not succeed"));
+  }
+  for (const scope of ["web", "api"]) {
+    const needs = results(scope);
+    assert.equal(needs.site.result, "skipped");
+    assert.deepEqual(verificationFailures(needs), []);
+  }
   assert.notDeepEqual(verificationFailures(results("docs"), true), []);
-  const release = results();
-  release.site.result = "skipped";
+  const release = results("full", true);
+  assert.equal(release.site.result, "skipped");
   assert.deepEqual(verificationFailures(release, true), []);
   assert.notDeepEqual(verificationFailures(release), []);
 });
 
 test("failure, cancellation, unknown, skipped and missing required jobs never pass", () => {
-  for (const scope of ["docs", "full"]) {
-    const required = [
-      "scope",
-      "verify",
-      "site",
-      ...(scope === "full" ? fullJobs : []),
-    ];
-    for (const job of required) {
-      for (const status of [
-        "failure",
-        "cancelled",
-        "skipped",
-        "unknown",
-        "timed_out",
-        undefined,
-      ]) {
-        const needs = results(scope);
-        if (status === undefined) delete needs[job];
-        else needs[job].result = status;
-        assert.notDeepEqual(
-          verificationFailures(needs),
-          [],
-          `${scope}: ${job} ${status}`,
-        );
+  for (const release of [false, true]) {
+    const scopes = release ? ["docs", "web", "api", "full"] : allScopes;
+    for (const scope of scopes) {
+      const required = ["scope", ...selectedJobs(scope, release)];
+      for (const job of required) {
+        for (const status of [
+          "failure",
+          "cancelled",
+          "skipped",
+          "unknown",
+          "timed_out",
+          undefined,
+        ]) {
+          const needs = results(scope, release);
+          if (status === undefined) delete needs[job];
+          else needs[job].result = status;
+          assert.notDeepEqual(
+            verificationFailures(needs, release),
+            [],
+            `${release ? "release:" : ""}${scope}: ${job} ${status}`,
+          );
+        }
       }
     }
   }
-  for (const scope of [undefined, "", "unknown"]) {
-    const needs = results();
-    needs.scope.outputs.scope = scope;
-    assert.notDeepEqual(verificationFailures(needs), []);
+  for (const release of [false, true]) {
+    for (const scope of [undefined, "", "unknown"]) {
+      const needs = results("full", release);
+      needs.scope.outputs.scope = scope;
+      assert.ok(
+        verificationFailures(needs, release).includes(
+          "scope is missing or unknown",
+        ),
+        `release=${release} scope=${String(scope)}`,
+      );
+    }
+    assert.notDeepEqual(verificationFailures(undefined, release), []);
   }
-  assert.notDeepEqual(verificationFailures(undefined), []);
 });
 
-test("optional docs-path suites may skip but cannot hide a failure or missing result", () => {
-  for (const job of fullJobs) {
-    for (const result of ["failure", "cancelled", "unknown", undefined]) {
-      const needs = results("docs");
-      needs[job].result = result;
-      assert.notDeepEqual(verificationFailures(needs), []);
+test("optional suites may skip for narrowed scopes but cannot hide a failure or missing result", () => {
+  for (const scope of allScopes) {
+    const required = new Set(selectedJobs(scope, false));
+    for (const job of allJobs) {
+      if (required.has(job)) continue;
+      for (const result of ["failure", "cancelled", "unknown", undefined]) {
+        const needs = results(scope);
+        if (result === undefined) delete needs[job];
+        else needs[job].result = result;
+        assert.notDeepEqual(
+          verificationFailures(needs),
+          [],
+          `${scope}: optional ${job} ${result}`,
+        );
+      }
     }
   }
 });
 
 test("release may skip Site but cannot hide its failure, cancellation or missing result", () => {
   for (const result of ["failure", "cancelled", "unknown", undefined]) {
-    const needs = results();
+    const needs = results("full", true);
     if (result === undefined) delete needs.site;
     else needs.site.result = result;
     assert.notDeepEqual(verificationFailures(needs, true), [], String(result));
   }
-  for (const job of ["verify", ...fullJobs]) {
-    const needs = results();
-    needs.site.result = "skipped";
+  for (const job of selectedJobs("full", true)) {
+    const needs = results("full", true);
     needs[job].result = "skipped";
     assert.notDeepEqual(verificationFailures(needs, true), [], job);
   }
@@ -235,6 +348,9 @@ test("workflow entrypoints reject failed native results and consume API payloads
       },
     });
   assert.equal(aggregate(results("docs")).status, 0);
+  assert.equal(aggregate(results("web")).status, 0);
+  assert.equal(aggregate(results("api")).status, 0);
+  assert.equal(aggregate(results("full")).status, 0);
   const skipped = results();
   skipped.verify.result = "skipped";
   assert.equal(aggregate(skipped).status, 1);
@@ -246,9 +362,8 @@ test("workflow entrypoints reject failed native results and consume API payloads
     assert.equal(failed.status, 1, String(result));
     assert.match(failed.stderr, /site did not succeed/);
   }
-  const release = results();
-  release.site.result = "skipped";
-  assert.equal(aggregate(release, true).status, 0);
+  assert.equal(aggregate(results("full", true), true).status, 0);
+  assert.equal(aggregate(results("full", false), true).status, 1);
   const poll = (payload) =>
     spawnSync(process.execPath, [command, "checks"], {
       encoding: "utf8",
@@ -276,8 +391,7 @@ test("full browser matrix results fail closed on full and release paths", () => 
         "timed_out",
         undefined,
       ]) {
-        const needs = results();
-        needs.scope.outputs.scope = scope;
+        const needs = results(scope, release);
         if (result === undefined) delete needs.e2e;
         else needs.e2e.result = result;
         assert.ok(
