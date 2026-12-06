@@ -361,10 +361,9 @@ headings in that directory's README. Never edit `docs/CHANGELOG.md` directly.
 ## Commits & Pull Requests
 
 Use Conventional Commits (`feat`, `fix`, `refactor`, `docs`, `test`, `chore`, `perf`,
-`ci`). Branch from and target `main`; never commit directly on it. Complete
-`.github/PULL_REQUEST_TEMPLATE.md`: rationale, breaking changes and invalidated
-dev data, checks actually run and gaps, context, documentation sync. Mark breaking
-changes with a `BREAKING CHANGE:` footer.
+`ci`). Branch from and target `main`; never commit directly on it. Follow the
+[PR template](.github/PULL_REQUEST_TEMPLATE.md). Mark breaking changes with a
+`BREAKING CHANGE:` footer.
 
 Releases follow [desktop packaging](docs/internals/desktop-packaging.md): root,
 `apps/*` and `packages/*` versions match the `v*` tag; plugins/worlds version
