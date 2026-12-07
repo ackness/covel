@@ -1,7 +1,7 @@
 {
-  "updatedAt": "2026-11-30T12:28:10.000Z",
-  "source": "https://raw.githubusercontent.com/BerriAI/litellm/71186b8b04be47ca2e292eeadf1a84b2f6c0ece5/model_prices_and_context_window.json",
-  "count": 7194,
+  "updatedAt": "2026-12-06T12:06:32.000Z",
+  "source": "https://raw.githubusercontent.com/BerriAI/litellm/9ab2a1fce374eb20faf7ed5532df27e671e244d9/model_prices_and_context_window.json",
+  "count": 7341,
   "models": {
     "azure/gpt-realtime-2.1-2026-07-07": {
       "input": [
@@ -710,6 +710,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.015,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.06,
       "outputPerMToken": 0.24
@@ -735,6 +736,7 @@
       "maxOutputTokens": 64000,
       "mode": "chat",
       "cacheReadPerMToken": 0.075,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.3,
       "outputPerMToken": 2.5
@@ -760,6 +762,7 @@
       "maxOutputTokens": 64000,
       "mode": "chat",
       "cacheReadPerMToken": 0.3125,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 1.25,
       "outputPerMToken": 10,
@@ -786,6 +789,7 @@
       "maxOutputTokens": 64000,
       "mode": "chat",
       "cacheReadPerMToken": 0.099,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.396,
       "outputPerMToken": 3.31
@@ -811,6 +815,7 @@
       "maxOutputTokens": 64000,
       "mode": "chat",
       "cacheReadPerMToken": 0.3438,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 1.38,
       "outputPerMToken": 11,
@@ -837,6 +842,7 @@
       "maxOutputTokens": 64000,
       "mode": "chat",
       "cacheReadPerMToken": 0.1072,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.429,
       "outputPerMToken": 3.6
@@ -862,6 +868,7 @@
       "maxOutputTokens": 64000,
       "mode": "chat",
       "cacheReadPerMToken": 0.3438,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 1.38,
       "outputPerMToken": 11,
@@ -888,6 +895,7 @@
       "maxOutputTokens": 64000,
       "mode": "chat",
       "cacheReadPerMToken": 0.0825,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.33,
       "outputPerMToken": 2.75
@@ -913,6 +921,7 @@
       "maxOutputTokens": 64000,
       "mode": "chat",
       "cacheReadPerMToken": 0.3438,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 1.38,
       "outputPerMToken": 11,
@@ -953,6 +962,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.0088,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.035,
       "outputPerMToken": 0.14
@@ -977,6 +987,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.625,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 2.5,
       "outputPerMToken": 12.5
@@ -1001,6 +1012,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.2,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.8,
       "outputPerMToken": 3.2
@@ -3365,6 +3377,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.0158,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.063,
       "outputPerMToken": 0.252
@@ -3386,6 +3399,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.0092,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.037,
       "outputPerMToken": 0.148
@@ -3410,6 +3424,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.21,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.84,
       "outputPerMToken": 3.36
@@ -4294,6 +4309,58 @@
       "maxOutputTokens": 0,
       "mode": "chat"
     },
+    "azure_ai/gpt-6.2-astra": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "function_calling",
+        "structured_output",
+        "streaming",
+        "reasoning",
+        "vision",
+        "prompt_caching",
+        "computer_use"
+      ],
+      "contextWindow": 922000,
+      "maxOutputTokens": 128000,
+      "mode": "chat",
+      "cacheReadPerMToken": 0.4,
+      "cacheWritePerMToken": 10,
+      "litellmProvider": "azure_ai",
+      "inputPerMToken": 8,
+      "outputPerMToken": 40
+    },
+    "azure_ai/gpt-6.2-sol": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "function_calling",
+        "structured_output",
+        "streaming",
+        "reasoning",
+        "vision",
+        "prompt_caching",
+        "computer_use"
+      ],
+      "contextWindow": 922000,
+      "maxOutputTokens": 128000,
+      "mode": "chat",
+      "cacheReadPerMToken": 0.1,
+      "cacheWritePerMToken": 2.5,
+      "litellmProvider": "azure_ai",
+      "inputPerMToken": 2,
+      "outputPerMToken": 10
+    },
     "azure_ai/gpt-5.6-sol": {
       "input": [
         "text",
@@ -4550,6 +4617,42 @@
       "maxOutputTokens": 0,
       "mode": "audio_transcription",
       "litellmProvider": "azure_ai"
+    },
+    "azure_ai/gpt-image-2.5-flare": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming",
+        "vision"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "cacheReadPerMToken": 1.25,
+      "litellmProvider": "azure_ai",
+      "inputPerMToken": 5
+    },
+    "azure_ai/gpt-image-2.5-sunburst": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming",
+        "vision"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "cacheReadPerMToken": 1.25,
+      "litellmProvider": "azure_ai",
+      "inputPerMToken": 5
     },
     "azure_ai/gpt-5.5-2026-04-23": {
       "input": [
@@ -11410,6 +11513,46 @@
       "inputPerMToken": 0.2,
       "outputPerMToken": 0.5
     },
+    "azure_ai/eu/grok-4-1-fast-non-reasoning": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "function_calling",
+        "structured_output",
+        "streaming",
+        "web_search"
+      ],
+      "contextWindow": 128000,
+      "maxOutputTokens": 128000,
+      "mode": "chat",
+      "litellmProvider": "azure_ai",
+      "inputPerMToken": 0.22,
+      "outputPerMToken": 0.55
+    },
+    "azure_ai/us/grok-4-1-fast-non-reasoning": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "function_calling",
+        "structured_output",
+        "streaming",
+        "web_search"
+      ],
+      "contextWindow": 128000,
+      "maxOutputTokens": 128000,
+      "mode": "chat",
+      "litellmProvider": "azure_ai",
+      "inputPerMToken": 0.22,
+      "outputPerMToken": 0.55
+    },
     "azure_ai/grok-4-1-fast-reasoning": {
       "input": [
         "text"
@@ -11430,6 +11573,48 @@
       "litellmProvider": "azure_ai",
       "inputPerMToken": 0.2,
       "outputPerMToken": 0.5
+    },
+    "azure_ai/eu/grok-4-1-fast-reasoning": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "function_calling",
+        "structured_output",
+        "streaming",
+        "reasoning",
+        "web_search"
+      ],
+      "contextWindow": 128000,
+      "maxOutputTokens": 128000,
+      "mode": "chat",
+      "litellmProvider": "azure_ai",
+      "inputPerMToken": 0.22,
+      "outputPerMToken": 0.55
+    },
+    "azure_ai/us/grok-4-1-fast-reasoning": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "function_calling",
+        "structured_output",
+        "streaming",
+        "reasoning",
+        "web_search"
+      ],
+      "contextWindow": 128000,
+      "maxOutputTokens": 128000,
+      "mode": "chat",
+      "litellmProvider": "azure_ai",
+      "inputPerMToken": 0.22,
+      "outputPerMToken": 0.55
     },
     "azure_ai/grok-code-fast-1": {
       "input": [
@@ -13572,6 +13757,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.24,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock",
       "inputPerMToken": 0.96,
       "outputPerMToken": 3.84
@@ -13762,6 +13948,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.018,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock",
       "inputPerMToken": 0.072,
       "outputPerMToken": 0.288
@@ -13783,6 +13970,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.0105,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock",
       "inputPerMToken": 0.042,
       "outputPerMToken": 0.168
@@ -13807,6 +13995,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.24,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock",
       "inputPerMToken": 0.96,
       "outputPerMToken": 3.84
@@ -13934,7 +14123,7 @@
       "features": [
         "streaming"
       ],
-      "contextWindow": 8000,
+      "contextWindow": 8192,
       "maxOutputTokens": 8192,
       "mode": "chat",
       "litellmProvider": "bedrock",
@@ -13952,7 +14141,7 @@
       "features": [
         "streaming"
       ],
-      "contextWindow": 8000,
+      "contextWindow": 8192,
       "maxOutputTokens": 8192,
       "mode": "chat",
       "litellmProvider": "bedrock",
@@ -15251,11 +15440,11 @@
         "streaming",
         "vision"
       ],
-      "contextWindow": 65536,
+      "contextWindow": 24576,
       "maxOutputTokens": 0,
       "mode": "evaluation",
       "litellmProvider": "cloudflare",
-      "inputPerMToken": 0.09,
+      "inputPerMToken": 0.038,
       "outputPerMToken": 0
     },
     "cloudflare/@cf/cloudflare/clef": {
@@ -15287,11 +15476,11 @@
         "streaming",
         "vision"
       ],
-      "contextWindow": 65536,
+      "contextWindow": 24576,
       "maxOutputTokens": 0,
       "mode": "evaluation",
       "litellmProvider": "cloudflare",
-      "inputPerMToken": 0.09,
+      "inputPerMToken": 0.038,
       "outputPerMToken": 0
     },
     "cloudflare/clairic": {
@@ -21095,11 +21284,11 @@
       "contextWindow": 922000,
       "maxOutputTokens": 128000,
       "mode": "chat",
-      "cacheReadPerMToken": 0.4,
-      "cacheWritePerMToken": 5,
+      "cacheReadPerMToken": 0.5,
+      "cacheWritePerMToken": 6.25,
       "litellmProvider": "databricks",
-      "inputPerMToken": 4,
-      "outputPerMToken": 20
+      "inputPerMToken": 5,
+      "outputPerMToken": 30
     },
     "databricks/databricks-gpt-5-6-terra": {
       "input": [
@@ -21293,11 +21482,11 @@
       "contextWindow": 500000,
       "maxOutputTokens": 0,
       "mode": "chat",
-      "cacheReadPerMToken": 0.625,
-      "cacheWritePerMToken": 2.5,
+      "cacheReadPerMToken": 0.5,
+      "cacheWritePerMToken": 2,
       "litellmProvider": "databricks",
-      "inputPerMToken": 2.5,
-      "outputPerMToken": 7.5
+      "inputPerMToken": 2,
+      "outputPerMToken": 6
     },
     "databricks/databricks-gte-large-en": {
       "input": [
@@ -21382,18 +21571,27 @@
     },
     "databricks/system.ai.kimi-k3": {
       "input": [
-        "text"
+        "text",
+        "image"
       ],
       "output": [
         "text"
       ],
       "features": [
-        "streaming"
+        "function_calling",
+        "streaming",
+        "reasoning",
+        "vision",
+        "prompt_caching"
       ],
-      "contextWindow": 0,
-      "maxOutputTokens": 0,
+      "contextWindow": 1000000,
+      "maxOutputTokens": 1048576,
       "mode": "chat",
-      "litellmProvider": "databricks"
+      "cacheReadPerMToken": 0.3,
+      "cacheWritePerMToken": 3,
+      "litellmProvider": "databricks",
+      "inputPerMToken": 3,
+      "outputPerMToken": 15
     },
     "databricks/databricks-llama-4-maverick": {
       "input": [
@@ -23870,6 +24068,51 @@
       "mode": "search",
       "litellmProvider": "webiq"
     },
+    "seltz/search": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "search",
+      "litellmProvider": "seltz"
+    },
+    "seltz/search-pro": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "search",
+      "litellmProvider": "seltz"
+    },
+    "seltz/search-base": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "search",
+      "litellmProvider": "seltz"
+    },
     "perplexity/search": {
       "input": [
         "text"
@@ -24322,6 +24565,36 @@
       "mode": "audio_transcription",
       "litellmProvider": "gnani"
     },
+    "gnani/timbre-v2.5": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "audio"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "audio_speech",
+      "litellmProvider": "gnani"
+    },
+    "gnani/timbre-v3.0": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "audio"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "audio_speech",
+      "litellmProvider": "gnani"
+    },
     "elevenlabs/scribe_v1": {
       "input": [
         "audio"
@@ -24576,6 +24849,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.0195,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.078,
       "outputPerMToken": 0.312
@@ -24597,6 +24871,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.0115,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.046,
       "outputPerMToken": 0.184
@@ -24621,6 +24896,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.2625,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 1.05,
       "outputPerMToken": 4.2
@@ -28330,6 +28606,786 @@
       "litellmProvider": "fal_ai"
     },
     "fal_ai/fal-ai/trellis-2": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/fal-ai/rife/exr": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/fal-ai/hunyuan3d-v3/text-to-3d": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/fal-ai/hunyuan3d-v3/image-to-3d": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/meshy/v7.1/text-to-3d": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/meshy/v7.1/image-to-3d": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/meshy/v7.1/multi-image-to-3d": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/tripo3d/h3.1/text-to-3d": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/tripo3d/h3.1/image-to-3d": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/tripo3d/h3.1/multiview-to-3d": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/fal-ai/hunyuan-3d/v3.1/pro/image-to-3d": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/fal-ai/hunyuan-3d/v3.1/pro/text-to-3d": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/fal-ai/hunyuan-3d/v3.1/rapid/image-to-3d": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/fal-ai/hunyuan-3d/v3.1/rapid/text-to-3d": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/fal-ai/meshy/rigging": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/fal-ai/meshy/rigging/multi-animation": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/fal-ai/meshy/v6-preview/image-to-3d": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/fal-ai/meshy/v6-preview/text-to-3d": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/fal-ai/meshy/v6/image-to-3d": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/fal-ai/meshy/v6/text-to-3d": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/hitem3d/hi3d/image-to-3d": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/hitem3d/hi3d/multi-view-to-3d": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/hitem3d/hi3d/multicolor": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/hitem3d/hi3d/split": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/hitem3d/hi3d/texture": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/hitem3d/hi3d/v3.0/image-to-3d": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/hitem3d/hi3d/v3.0/multi-view-to-3d": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/hunyuan-3d/v3.6/image-to-3d": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/hunyuan-3d/v3.6/text-to-3d": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/hyper3d/lowpoly/image-to-3d": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/hyper3d/lowpoly/mesh-to-3d": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/hyper3d/lowpoly/text-to-3d": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/hyper3d/rigging": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/meshy/n1/retexture": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/meshy/relief": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/meshy/rigging": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/meshy/rigging/multi-animation": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/meshy/t2.5/image-to-3d": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/meshy/t2.5/text-to-3d": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/meshy/t2/image-to-3d": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/meshy/t2/text-to-3d": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/meshy/v6-lite/retexture": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/meshy/v6/retexture": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/microsoft/moge-2": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/microsoft/moge-3": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/tripo3d/p1/image-to-3d": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/tripo3d/p1/text-to-3d": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/tripo3d/p2/image-to-3d": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/tripo3d/p2/text-to-3d": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/tripo3d/tripo/remesh": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/tripo3d/tripo/segment": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/tripo3d/tripo/v2.5/image-to-3d": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/tripo3d/tripo/v2.5/multiview-to-3d": {
       "input": [
         "text"
       ],
@@ -32319,36 +33375,6 @@
       "inputPerMToken": 0,
       "outputPerMToken": 0
     },
-    "gemini/imagen-3.0-fast-generate-001": {
-      "input": [
-        "text"
-      ],
-      "output": [
-        "image"
-      ],
-      "features": [
-        "streaming"
-      ],
-      "contextWindow": 0,
-      "maxOutputTokens": 0,
-      "mode": "image_generation",
-      "litellmProvider": "gemini"
-    },
-    "gemini/imagen-3.0-generate-001": {
-      "input": [
-        "text"
-      ],
-      "output": [
-        "image"
-      ],
-      "features": [
-        "streaming"
-      ],
-      "contextWindow": 0,
-      "maxOutputTokens": 0,
-      "mode": "image_generation",
-      "litellmProvider": "gemini"
-    },
     "gemini/learnlm-1.5-pro-experimental": {
       "input": [
         "text",
@@ -32494,7 +33520,7 @@
         "reasoning",
         "vision"
       ],
-      "contextWindow": 200000,
+      "contextWindow": 936000,
       "maxOutputTokens": 64000,
       "mode": "chat",
       "cacheReadPerMToken": 1,
@@ -32518,7 +33544,7 @@
         "reasoning",
         "vision"
       ],
-      "contextWindow": 200000,
+      "contextWindow": 936000,
       "maxOutputTokens": 64000,
       "mode": "chat",
       "cacheReadPerMToken": 0.25,
@@ -32579,8 +33605,8 @@
         "reasoning",
         "vision"
       ],
-      "contextWindow": 128000,
-      "maxOutputTokens": 16000,
+      "contextWindow": 936000,
+      "maxOutputTokens": 128000,
       "mode": "chat",
       "cacheReadPerMToken": 0.01,
       "cacheWritePerMToken": 0.125,
@@ -32665,7 +33691,7 @@
         "reasoning",
         "vision"
       ],
-      "contextWindow": 200000,
+      "contextWindow": 936000,
       "maxOutputTokens": 64000,
       "mode": "chat",
       "cacheReadPerMToken": 0.5,
@@ -32689,7 +33715,7 @@
         "reasoning",
         "vision"
       ],
-      "contextWindow": 200000,
+      "contextWindow": 1000000,
       "maxOutputTokens": 128000,
       "mode": "chat",
       "cacheReadPerMToken": 0.2,
@@ -32727,7 +33753,7 @@
         "reasoning",
         "vision"
       ],
-      "contextWindow": 200000,
+      "contextWindow": 936000,
       "maxOutputTokens": 64000,
       "mode": "chat",
       "cacheReadPerMToken": 0.2,
@@ -32751,7 +33777,7 @@
         "reasoning",
         "vision"
       ],
-      "contextWindow": 200000,
+      "contextWindow": 936000,
       "maxOutputTokens": 128000,
       "mode": "chat",
       "cacheReadPerMToken": 0.1,
@@ -32810,7 +33836,7 @@
         "reasoning",
         "vision"
       ],
-      "contextWindow": 200000,
+      "contextWindow": 983040,
       "maxOutputTokens": 65536,
       "mode": "chat",
       "cacheReadPerMToken": 0.075,
@@ -33182,7 +34208,7 @@
         "reasoning",
         "vision"
       ],
-      "contextWindow": 200000,
+      "contextWindow": 922000,
       "maxOutputTokens": 128000,
       "mode": "responses",
       "cacheReadPerMToken": 0.02,
@@ -33206,7 +34232,7 @@
         "reasoning",
         "vision"
       ],
-      "contextWindow": 272000,
+      "contextWindow": 922000,
       "maxOutputTokens": 128000,
       "mode": "responses",
       "cacheReadPerMToken": 0.4,
@@ -33254,7 +34280,7 @@
         "reasoning",
         "vision"
       ],
-      "contextWindow": 922000,
+      "contextWindow": 1050000,
       "maxOutputTokens": 128000,
       "mode": "responses",
       "cacheReadPerMToken": 1,
@@ -33292,7 +34318,7 @@
         "reasoning",
         "vision"
       ],
-      "contextWindow": 922000,
+      "contextWindow": 872000,
       "maxOutputTokens": 128000,
       "mode": "responses",
       "cacheReadPerMToken": 0.01,
@@ -33330,7 +34356,7 @@
         "reasoning",
         "vision"
       ],
-      "contextWindow": 922000,
+      "contextWindow": 872000,
       "maxOutputTokens": 128000,
       "mode": "responses",
       "cacheReadPerMToken": 0.2,
@@ -34639,6 +35665,7 @@
       "maxOutputTokens": 64000,
       "mode": "chat",
       "cacheReadPerMToken": 0.075,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.3,
       "outputPerMToken": 2.5
@@ -35530,6 +36557,21 @@
       "inputPerMToken": 2.5,
       "outputPerMToken": 10,
       "audioInputPerMToken": 6
+    },
+    "openai/Qwen/Qwen3-ASR-1.7B": {
+      "input": [
+        "audio"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "audio_transcription",
+      "litellmProvider": "openai"
     },
     "gpt-image-1.5": {
       "input": [
@@ -36663,11 +37705,11 @@
       "contextWindow": 922000,
       "maxOutputTokens": 128000,
       "mode": "chat",
-      "cacheReadPerMToken": 0.4,
-      "cacheWritePerMToken": 5,
+      "cacheReadPerMToken": 0.5,
+      "cacheWritePerMToken": 6.25,
       "litellmProvider": "openai",
-      "inputPerMToken": 4,
-      "outputPerMToken": 20
+      "inputPerMToken": 5,
+      "outputPerMToken": 30
     },
     "gpt-5.6-sol": {
       "input": [
@@ -36690,11 +37732,11 @@
       "contextWindow": 922000,
       "maxOutputTokens": 128000,
       "mode": "chat",
-      "cacheReadPerMToken": 0.4,
-      "cacheWritePerMToken": 5,
+      "cacheReadPerMToken": 0.5,
+      "cacheWritePerMToken": 6.25,
       "litellmProvider": "openai",
-      "inputPerMToken": 4,
-      "outputPerMToken": 20
+      "inputPerMToken": 5,
+      "outputPerMToken": 30
     },
     "gpt-5.6-terra": {
       "input": [
@@ -36850,11 +37892,11 @@
       "contextWindow": 922000,
       "maxOutputTokens": 128000,
       "mode": "chat",
-      "cacheReadPerMToken": 0.4,
-      "cacheWritePerMToken": 5,
+      "cacheReadPerMToken": 0.5,
+      "cacheWritePerMToken": 6.25,
       "litellmProvider": "openai",
-      "inputPerMToken": 4,
-      "outputPerMToken": 20
+      "inputPerMToken": 5,
+      "outputPerMToken": 30
     },
     "gpt-daybreak-blue-latest": {
       "input": [
@@ -36877,11 +37919,11 @@
       "contextWindow": 922000,
       "maxOutputTokens": 128000,
       "mode": "responses",
-      "cacheReadPerMToken": 0.4,
-      "cacheWritePerMToken": 5,
+      "cacheReadPerMToken": 0.5,
+      "cacheWritePerMToken": 6.25,
       "litellmProvider": "openai",
-      "inputPerMToken": 4,
-      "outputPerMToken": 20
+      "inputPerMToken": 5,
+      "outputPerMToken": 30
     },
     "chat-latest": {
       "input": [
@@ -37599,6 +38641,7 @@
         "function_calling",
         "streaming",
         "reasoning",
+        "vision",
         "prompt_caching"
       ],
       "contextWindow": 128000,
@@ -37625,6 +38668,7 @@
         "function_calling",
         "streaming",
         "reasoning",
+        "vision",
         "prompt_caching"
       ],
       "contextWindow": 128000,
@@ -38180,10 +39224,10 @@
       "contextWindow": 131072,
       "maxOutputTokens": 65536,
       "mode": "chat",
-      "cacheReadPerMToken": 0.075,
+      "cacheReadPerMToken": 0.165,
       "litellmProvider": "groq",
-      "inputPerMToken": 0.15,
-      "outputPerMToken": 0.6
+      "inputPerMToken": 0.33,
+      "outputPerMToken": 0.71
     },
     "groq/openai/gpt-oss-20b": {
       "input": [
@@ -38203,10 +39247,10 @@
       "contextWindow": 131072,
       "maxOutputTokens": 65536,
       "mode": "chat",
-      "cacheReadPerMToken": 0.0375,
+      "cacheReadPerMToken": 0.09,
       "litellmProvider": "groq",
-      "inputPerMToken": 0.075,
-      "outputPerMToken": 0.3
+      "inputPerMToken": 0.17,
+      "outputPerMToken": 0.36
     },
     "groq/openai/gpt-oss-safeguard-20b": {
       "input": [
@@ -38226,10 +39270,10 @@
       "contextWindow": 131072,
       "maxOutputTokens": 65536,
       "mode": "chat",
-      "cacheReadPerMToken": 0.0375,
+      "cacheReadPerMToken": 0.09,
       "litellmProvider": "groq",
-      "inputPerMToken": 0.075,
-      "outputPerMToken": 0.3
+      "inputPerMToken": 0.17,
+      "outputPerMToken": 0.36
     },
     "groq/canopylabs/orpheus-v1-english": {
       "input": [
@@ -38976,6 +40020,23 @@
       "litellmProvider": "ai21",
       "inputPerMToken": 0.2,
       "outputPerMToken": 0.4
+    },
+    "jina-reranker-v3": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 131072,
+      "maxOutputTokens": 0,
+      "mode": "rerank",
+      "litellmProvider": "jina_ai",
+      "inputPerMToken": 0.05,
+      "outputPerMToken": 0
     },
     "jina-reranker-v3.5": {
       "input": [
@@ -42379,7 +43440,7 @@
       "cacheReadPerMToken": 0.01,
       "litellmProvider": "mistral",
       "inputPerMToken": 0.1,
-      "outputPerMToken": 0.4
+      "outputPerMToken": 0.3
     },
     "mistral/voxtral-small-latest": {
       "input": [
@@ -42400,7 +43461,7 @@
       "cacheReadPerMToken": 0.01,
       "litellmProvider": "mistral",
       "inputPerMToken": 0.1,
-      "outputPerMToken": 0.4
+      "outputPerMToken": 0.3
     },
     "mistral/zai-glm-5-2": {
       "input": [
@@ -42494,6 +43555,30 @@
       "inputPerMToken": 0.15,
       "outputPerMToken": 0.5
     },
+    "mistral/zai-glm-5-4": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "function_calling",
+        "structured_output",
+        "streaming",
+        "reasoning",
+        "vision",
+        "prompt_caching"
+      ],
+      "contextWindow": 1048576,
+      "maxOutputTokens": 128000,
+      "mode": "chat",
+      "cacheReadPerMToken": 0.14,
+      "litellmProvider": "mistral",
+      "inputPerMToken": 1.4,
+      "outputPerMToken": 4.4
+    },
     "mistral/zai-glm-5": {
       "input": [
         "text"
@@ -42532,6 +43617,27 @@
       ],
       "contextWindow": 1048576,
       "maxOutputTokens": 131072,
+      "mode": "chat",
+      "cacheReadPerMToken": 0.14,
+      "litellmProvider": "mistral",
+      "inputPerMToken": 1.4,
+      "outputPerMToken": 4.4
+    },
+    "mistral/glm-5-latest": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "function_calling",
+        "structured_output",
+        "streaming",
+        "prompt_caching"
+      ],
+      "contextWindow": 1048576,
+      "maxOutputTokens": 0,
       "mode": "chat",
       "cacheReadPerMToken": 0.14,
       "litellmProvider": "mistral",
@@ -45096,6 +46202,28 @@
       "maxOutputTokens": 1048576,
       "mode": "chat",
       "cacheReadPerMToken": 0.14,
+      "litellmProvider": "nebius",
+      "inputPerMToken": 1.4,
+      "outputPerMToken": 4.4
+    },
+    "nebius/zai-org/GLM-5.4": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "function_calling",
+        "structured_output",
+        "streaming",
+        "reasoning",
+        "prompt_caching"
+      ],
+      "contextWindow": 1048576,
+      "maxOutputTokens": 0,
+      "mode": "chat",
+      "cacheReadPerMToken": 0.26,
       "litellmProvider": "nebius",
       "inputPerMToken": 1.4,
       "outputPerMToken": 4.4
@@ -47835,12 +48963,9 @@
       "features": [
         "streaming"
       ],
-      "contextWindow": 262144,
+      "contextWindow": 0,
       "maxOutputTokens": 0,
-      "mode": "evaluation",
-      "litellmProvider": "perplexity",
-      "inputPerMToken": 0.02,
-      "outputPerMToken": 0
+      "mode": "chat"
     },
     "perplexity/pplx-decider-flash-v1.2": {
       "input": [
@@ -47869,12 +48994,9 @@
       "features": [
         "streaming"
       ],
-      "contextWindow": 262144,
+      "contextWindow": 0,
       "maxOutputTokens": 0,
-      "mode": "evaluation",
-      "litellmProvider": "perplexity",
-      "inputPerMToken": 0.01,
-      "outputPerMToken": 0
+      "mode": "chat"
     },
     "perplexity/sonar": {
       "input": [
@@ -48510,7 +49632,8 @@
       ],
       "features": [
         "function_calling",
-        "streaming"
+        "streaming",
+        "web_search"
       ],
       "contextWindow": 0,
       "maxOutputTokens": 0,
@@ -48796,7 +49919,7 @@
       "maxOutputTokens": 8000,
       "mode": "chat",
       "litellmProvider": "bedrock_converse",
-      "inputPerMToken": 0.15,
+      "inputPerMToken": 0.14,
       "outputPerMToken": 1.2
     },
     "bedrock/ap-northeast-1/qwen.qwen3-next-80b-a3b": {
@@ -50451,17 +51574,21 @@
     },
     "nvidia_nim/minimaxai/minimax-m3.1-flash": {
       "input": [
-        "text"
+        "text",
+        "image"
       ],
       "output": [
         "text"
       ],
       "features": [
         "function_calling",
-        "streaming"
+        "structured_output",
+        "streaming",
+        "reasoning",
+        "vision"
       ],
-      "contextWindow": 0,
-      "maxOutputTokens": 0,
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536,
       "mode": "chat",
       "litellmProvider": "nvidia_nim"
     },
@@ -51207,6 +52334,26 @@
       "mode": "chat",
       "litellmProvider": "nvidia_nim"
     },
+    "nvidia_nim/thinkingmachines/inkling-2-small": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "function_calling",
+        "structured_output",
+        "streaming",
+        "reasoning",
+        "vision"
+      ],
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072,
+      "mode": "chat",
+      "litellmProvider": "nvidia_nim"
+    },
     "nvidia_nim/writer/palmyra-creative-122b": {
       "input": [
         "text"
@@ -51646,6 +52793,29 @@
       "inputPerMToken": 0.98,
       "outputPerMToken": 3.08
     },
+    "scx-ai/GLM-5.4": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "function_calling",
+        "streaming",
+        "reasoning",
+        "vision",
+        "prompt_caching"
+      ],
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072,
+      "mode": "chat",
+      "cacheReadPerMToken": 0.26,
+      "litellmProvider": "scx-ai",
+      "inputPerMToken": 1.4,
+      "outputPerMToken": 4.4
+    },
     "scx-ai/Kimi-K3": {
       "input": [
         "text"
@@ -51655,7 +52825,6 @@
       ],
       "features": [
         "function_calling",
-        "structured_output",
         "streaming",
         "reasoning",
         "prompt_caching"
@@ -51700,7 +52869,6 @@
       ],
       "features": [
         "function_calling",
-        "structured_output",
         "streaming",
         "reasoning",
         "vision",
@@ -54503,7 +55671,7 @@
         "streaming",
         "prompt_caching"
       ],
-      "contextWindow": 1048576,
+      "contextWindow": 1000000,
       "maxOutputTokens": 1048576,
       "mode": "chat",
       "cacheReadPerMToken": 0.006,
@@ -54897,6 +56065,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.015,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.06,
       "outputPerMToken": 0.24
@@ -54918,6 +56087,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.0088,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.035,
       "outputPerMToken": 0.14
@@ -54942,6 +56112,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.2,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.8,
       "outputPerMToken": 3.2
@@ -70199,11 +71370,11 @@
       "contextWindow": 922000,
       "maxOutputTokens": 128000,
       "mode": "responses",
-      "cacheReadPerMToken": 0.44,
-      "cacheWritePerMToken": 5.5,
+      "cacheReadPerMToken": 0.55,
+      "cacheWritePerMToken": 6.88,
       "litellmProvider": "bedrock_mantle",
-      "inputPerMToken": 4.4,
-      "outputPerMToken": 22
+      "inputPerMToken": 5.5,
+      "outputPerMToken": 33
     },
     "bedrock_mantle/openai.gpt-5.6-terra": {
       "input": [
@@ -70326,11 +71497,11 @@
       "contextWindow": 922000,
       "maxOutputTokens": 128000,
       "mode": "chat",
-      "cacheReadPerMToken": 0.44,
-      "cacheWritePerMToken": 5.5,
+      "cacheReadPerMToken": 0.55,
+      "cacheWritePerMToken": 6.88,
       "litellmProvider": "bedrock_converse",
-      "inputPerMToken": 4.4,
-      "outputPerMToken": 22
+      "inputPerMToken": 5.5,
+      "outputPerMToken": 33
     },
     "global.openai.gpt-5.6-sol": {
       "input": [
@@ -70349,11 +71520,11 @@
       "contextWindow": 922000,
       "maxOutputTokens": 128000,
       "mode": "chat",
-      "cacheReadPerMToken": 0.4,
-      "cacheWritePerMToken": 5,
+      "cacheReadPerMToken": 0.5,
+      "cacheWritePerMToken": 6.25,
       "litellmProvider": "bedrock_converse",
-      "inputPerMToken": 4,
-      "outputPerMToken": 20
+      "inputPerMToken": 5,
+      "outputPerMToken": 30
     },
     "us.openai.gpt-daybreak-blue-5.6-sol": {
       "input": [
@@ -70400,6 +71571,148 @@
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 4,
       "outputPerMToken": 20
+    },
+    "bedrock_mantle/openai.gpt-daybreak-blue-6-sol": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "function_calling",
+        "structured_output",
+        "streaming",
+        "reasoning",
+        "vision",
+        "prompt_caching"
+      ],
+      "contextWindow": 922000,
+      "maxOutputTokens": 128000,
+      "mode": "responses",
+      "cacheReadPerMToken": 0.22,
+      "cacheWritePerMToken": 2.75,
+      "litellmProvider": "bedrock_mantle",
+      "inputPerMToken": 2.2,
+      "outputPerMToken": 11
+    },
+    "us.openai.gpt-daybreak-blue-6-sol": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "function_calling",
+        "streaming",
+        "reasoning",
+        "vision"
+      ],
+      "contextWindow": 922000,
+      "maxOutputTokens": 128000,
+      "mode": "chat",
+      "cacheReadPerMToken": 0.22,
+      "cacheWritePerMToken": 2.75,
+      "litellmProvider": "bedrock_converse",
+      "inputPerMToken": 2.2,
+      "outputPerMToken": 11
+    },
+    "global.openai.gpt-daybreak-blue-6-sol": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "function_calling",
+        "streaming",
+        "reasoning",
+        "vision"
+      ],
+      "contextWindow": 922000,
+      "maxOutputTokens": 128000,
+      "mode": "chat",
+      "cacheReadPerMToken": 0.2,
+      "cacheWritePerMToken": 2.5,
+      "litellmProvider": "bedrock_converse",
+      "inputPerMToken": 2,
+      "outputPerMToken": 10
+    },
+    "bedrock_mantle/openai.gpt-daybreak-blue-6-luna": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "function_calling",
+        "structured_output",
+        "streaming",
+        "reasoning",
+        "vision",
+        "prompt_caching"
+      ],
+      "contextWindow": 922000,
+      "maxOutputTokens": 128000,
+      "mode": "responses",
+      "cacheReadPerMToken": 0.011,
+      "cacheWritePerMToken": 0.1375,
+      "litellmProvider": "bedrock_mantle",
+      "inputPerMToken": 0.11,
+      "outputPerMToken": 0.55
+    },
+    "us.openai.gpt-daybreak-blue-6-luna": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "function_calling",
+        "streaming",
+        "reasoning",
+        "vision"
+      ],
+      "contextWindow": 922000,
+      "maxOutputTokens": 128000,
+      "mode": "chat",
+      "cacheReadPerMToken": 0.011,
+      "cacheWritePerMToken": 0.1375,
+      "litellmProvider": "bedrock_converse",
+      "inputPerMToken": 0.11,
+      "outputPerMToken": 0.55
+    },
+    "global.openai.gpt-daybreak-blue-6-luna": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "function_calling",
+        "streaming",
+        "reasoning",
+        "vision"
+      ],
+      "contextWindow": 922000,
+      "maxOutputTokens": 128000,
+      "mode": "chat",
+      "cacheReadPerMToken": 0.01,
+      "cacheWritePerMToken": 0.125,
+      "litellmProvider": "bedrock_converse",
+      "inputPerMToken": 0.1,
+      "outputPerMToken": 0.5
     },
     "us.openai.gpt-5.6-cyber": {
       "input": [
@@ -70487,11 +71800,11 @@
       "contextWindow": 922000,
       "maxOutputTokens": 128000,
       "mode": "chat",
-      "cacheReadPerMToken": 0.264,
-      "cacheWritePerMToken": 3.3,
+      "cacheReadPerMToken": 0.27,
+      "cacheWritePerMToken": 3.38,
       "litellmProvider": "bedrock_converse",
-      "inputPerMToken": 2.64,
-      "outputPerMToken": 15.84
+      "inputPerMToken": 2.7,
+      "outputPerMToken": 16.2
     },
     "global.openai.gpt-5.6-terra": {
       "input": [
@@ -70556,11 +71869,11 @@
       "contextWindow": 922000,
       "maxOutputTokens": 128000,
       "mode": "chat",
-      "cacheReadPerMToken": 0.0264,
-      "cacheWritePerMToken": 0.33,
+      "cacheReadPerMToken": 0.027,
+      "cacheWritePerMToken": 0.3375,
       "litellmProvider": "bedrock_converse",
-      "inputPerMToken": 0.264,
-      "outputPerMToken": 1.58
+      "inputPerMToken": 0.27,
+      "outputPerMToken": 1.62
     },
     "us.openai.gpt-5.4": {
       "input": [
@@ -70601,10 +71914,10 @@
       "contextWindow": 922000,
       "maxOutputTokens": 128000,
       "mode": "chat",
-      "cacheReadPerMToken": 0.33,
+      "cacheReadPerMToken": 0.3375,
       "litellmProvider": "bedrock_converse",
-      "inputPerMToken": 3.3,
-      "outputPerMToken": 19.8
+      "inputPerMToken": 3.38,
+      "outputPerMToken": 20.25
     },
     "global.openai.gpt-5.4": {
       "input": [
@@ -72280,6 +73593,261 @@
       "maxOutputTokens": 0,
       "mode": "audio_transcription",
       "litellmProvider": "soniox"
+    },
+    "zoom_ai/add-on/diarization": {
+      "input": [
+        "audio"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "audio_transcription",
+      "litellmProvider": "zoom_ai"
+    },
+    "zoom_ai/add-on/language_detection": {
+      "input": [
+        "audio"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "audio_transcription",
+      "litellmProvider": "zoom_ai"
+    },
+    "zoom_ai/add-on/text_polishing": {
+      "input": [
+        "audio"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "audio_transcription",
+      "litellmProvider": "zoom_ai"
+    },
+    "zoom_ai/auto": {
+      "input": [
+        "audio"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "audio_transcription",
+      "litellmProvider": "zoom_ai"
+    },
+    "zoom_ai/whisper": {
+      "input": [
+        "audio"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "audio_transcription",
+      "litellmProvider": "zoom_ai"
+    },
+    "zoom_ai/zoom-scribe-ar": {
+      "input": [
+        "audio"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "audio_transcription",
+      "litellmProvider": "zoom_ai"
+    },
+    "zoom_ai/zoom-scribe-de": {
+      "input": [
+        "audio"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "audio_transcription",
+      "litellmProvider": "zoom_ai"
+    },
+    "zoom_ai/zoom-scribe-en": {
+      "input": [
+        "audio"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "audio_transcription",
+      "litellmProvider": "zoom_ai"
+    },
+    "zoom_ai/zoom-scribe-en-pro": {
+      "input": [
+        "audio"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "audio_transcription",
+      "litellmProvider": "zoom_ai"
+    },
+    "zoom_ai/zoom-scribe-es": {
+      "input": [
+        "audio"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "audio_transcription",
+      "litellmProvider": "zoom_ai"
+    },
+    "zoom_ai/zoom-scribe-fr": {
+      "input": [
+        "audio"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "audio_transcription",
+      "litellmProvider": "zoom_ai"
+    },
+    "zoom_ai/zoom-scribe-it": {
+      "input": [
+        "audio"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "audio_transcription",
+      "litellmProvider": "zoom_ai"
+    },
+    "zoom_ai/zoom-scribe-ja": {
+      "input": [
+        "audio"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "audio_transcription",
+      "litellmProvider": "zoom_ai"
+    },
+    "zoom_ai/zoom-scribe-ko": {
+      "input": [
+        "audio"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "audio_transcription",
+      "litellmProvider": "zoom_ai"
+    },
+    "zoom_ai/zoom-scribe-multilingual": {
+      "input": [
+        "audio"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "audio_transcription",
+      "litellmProvider": "zoom_ai"
+    },
+    "zoom_ai/zoom-scribe-pt": {
+      "input": [
+        "audio"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "audio_transcription",
+      "litellmProvider": "zoom_ai"
+    },
+    "zoom_ai/zoom-scribe-zh": {
+      "input": [
+        "audio"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "audio_transcription",
+      "litellmProvider": "zoom_ai"
     },
     "tensormesh/Qwen/Qwen3.5-397B-A17B-FP8": {
       "input": [
@@ -78844,6 +80412,43 @@
       "inputPerMToken": 0.8,
       "outputPerMToken": 4
     },
+    "groq/meta-models/muse-spark-open": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "function_calling",
+        "structured_output",
+        "streaming",
+        "reasoning",
+        "vision"
+      ],
+      "contextWindow": 131072,
+      "maxOutputTokens": 131072,
+      "mode": "chat",
+      "litellmProvider": "groq"
+    },
+    "groq/minimaxai/minimax-m2.7": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "function_calling",
+        "streaming",
+        "reasoning"
+      ],
+      "contextWindow": 196608,
+      "maxOutputTokens": 131072,
+      "mode": "chat",
+      "litellmProvider": "groq"
+    },
     "mistral/mistral-medium-3.5": {
       "input": [
         "text",
@@ -79980,6 +81585,36 @@
       "mode": "audio_transcription",
       "litellmProvider": "elevenlabs"
     },
+    "elevenlabs/scribe_v3_live": {
+      "input": [
+        "audio"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "audio_transcription",
+      "litellmProvider": "elevenlabs"
+    },
+    "elevenlabs/scribe_v3_live/keyterms": {
+      "input": [
+        "audio"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "audio_transcription",
+      "litellmProvider": "elevenlabs"
+    },
     "scaleway/glm-5.2": {
       "input": [
         "text"
@@ -80989,11 +82624,11 @@
       "contextWindow": 922000,
       "maxOutputTokens": 128000,
       "mode": "responses",
-      "cacheReadPerMToken": 0.264,
-      "cacheWritePerMToken": 3.3,
+      "cacheReadPerMToken": 0.27,
+      "cacheWritePerMToken": 3.38,
       "litellmProvider": "bedrock_mantle",
-      "inputPerMToken": 2.64,
-      "outputPerMToken": 15.84
+      "inputPerMToken": 2.7,
+      "outputPerMToken": 16.2
     },
     "bedrock_mantle/us-gov-west-1/openai.gpt-5.6-luna": {
       "input": [
@@ -81015,11 +82650,11 @@
       "contextWindow": 922000,
       "maxOutputTokens": 128000,
       "mode": "responses",
-      "cacheReadPerMToken": 0.0264,
-      "cacheWritePerMToken": 0.33,
+      "cacheReadPerMToken": 0.027,
+      "cacheWritePerMToken": 0.3375,
       "litellmProvider": "bedrock_mantle",
-      "inputPerMToken": 0.264,
-      "outputPerMToken": 1.58
+      "inputPerMToken": 0.27,
+      "outputPerMToken": 1.62
     },
     "bedrock_mantle/us-gov-west-1/openai.gpt-5.4": {
       "input": [
@@ -81041,10 +82676,10 @@
       "contextWindow": 922000,
       "maxOutputTokens": 128000,
       "mode": "responses",
-      "cacheReadPerMToken": 0.33,
+      "cacheReadPerMToken": 0.3375,
       "litellmProvider": "bedrock_mantle",
-      "inputPerMToken": 3.3,
-      "outputPerMToken": 19.8
+      "inputPerMToken": 3.38,
+      "outputPerMToken": 20.25
     },
     "bedrock_mantle/us-gov-west-1/xai.grok-4.3": {
       "input": [
@@ -81269,10 +82904,10 @@
       "contextWindow": 922000,
       "maxOutputTokens": 128000,
       "mode": "responses",
-      "cacheReadPerMToken": 0.33,
+      "cacheReadPerMToken": 0.3375,
       "litellmProvider": "bedrock_mantle",
-      "inputPerMToken": 3.3,
-      "outputPerMToken": 19.8
+      "inputPerMToken": 3.38,
+      "outputPerMToken": 20.25
     },
     "bedrock_mantle/us-gov-east-1/openai.gpt-5.6-terra": {
       "input": [
@@ -81294,11 +82929,11 @@
       "contextWindow": 922000,
       "maxOutputTokens": 128000,
       "mode": "responses",
-      "cacheReadPerMToken": 0.264,
-      "cacheWritePerMToken": 3.3,
+      "cacheReadPerMToken": 0.27,
+      "cacheWritePerMToken": 3.38,
       "litellmProvider": "bedrock_mantle",
-      "inputPerMToken": 2.64,
-      "outputPerMToken": 15.84
+      "inputPerMToken": 2.7,
+      "outputPerMToken": 16.2
     },
     "bedrock_mantle/us-gov-east-1/openai.gpt-5.6-luna": {
       "input": [
@@ -81320,11 +82955,11 @@
       "contextWindow": 922000,
       "maxOutputTokens": 128000,
       "mode": "responses",
-      "cacheReadPerMToken": 0.0264,
-      "cacheWritePerMToken": 0.33,
+      "cacheReadPerMToken": 0.027,
+      "cacheWritePerMToken": 0.3375,
       "litellmProvider": "bedrock_mantle",
-      "inputPerMToken": 0.264,
-      "outputPerMToken": 1.58
+      "inputPerMToken": 0.27,
+      "outputPerMToken": 1.62
     },
     "bedrock_mantle/us-gov-east-1/xai.grok-4.6": {
       "input": [
@@ -82278,7 +83913,7 @@
       "features": [
         "streaming"
       ],
-      "contextWindow": 8191,
+      "contextWindow": 8192,
       "maxOutputTokens": 0,
       "mode": "embedding",
       "litellmProvider": "azure",
@@ -82295,7 +83930,7 @@
       "features": [
         "streaming"
       ],
-      "contextWindow": 8191,
+      "contextWindow": 8192,
       "maxOutputTokens": 0,
       "mode": "embedding",
       "litellmProvider": "azure",
@@ -82516,6 +84151,7 @@
       "maxOutputTokens": 0,
       "mode": "responses",
       "cacheReadPerMToken": 0.4,
+      "cacheWritePerMToken": 5,
       "litellmProvider": "perplexity",
       "inputPerMToken": 4,
       "outputPerMToken": 20
@@ -82536,6 +84172,7 @@
       "maxOutputTokens": 0,
       "mode": "responses",
       "cacheReadPerMToken": 0.2,
+      "cacheWritePerMToken": 2.5,
       "litellmProvider": "perplexity",
       "inputPerMToken": 2,
       "outputPerMToken": 12
@@ -82556,6 +84193,7 @@
       "maxOutputTokens": 0,
       "mode": "responses",
       "cacheReadPerMToken": 0.02,
+      "cacheWritePerMToken": 0.25,
       "litellmProvider": "perplexity",
       "inputPerMToken": 0.2,
       "outputPerMToken": 1.2
@@ -82669,7 +84307,8 @@
       ],
       "features": [
         "function_calling",
-        "streaming"
+        "streaming",
+        "web_search"
       ],
       "contextWindow": 0,
       "maxOutputTokens": 0,
@@ -82688,7 +84327,8 @@
       ],
       "features": [
         "function_calling",
-        "streaming"
+        "streaming",
+        "web_search"
       ],
       "contextWindow": 0,
       "maxOutputTokens": 0,
@@ -82787,15 +84427,16 @@
       ],
       "features": [
         "function_calling",
-        "streaming"
+        "streaming",
+        "web_search"
       ],
       "contextWindow": 0,
       "maxOutputTokens": 0,
       "mode": "responses",
-      "cacheReadPerMToken": 0.1,
+      "cacheReadPerMToken": 0.2,
       "litellmProvider": "perplexity",
-      "inputPerMToken": 2,
-      "outputPerMToken": 10
+      "inputPerMToken": 4,
+      "outputPerMToken": 20
     },
     "perplexity/google/gemini-4-hydrogen": {
       "input": [
@@ -82806,7 +84447,8 @@
       ],
       "features": [
         "function_calling",
-        "streaming"
+        "streaming",
+        "web_search"
       ],
       "contextWindow": 0,
       "maxOutputTokens": 0,
@@ -82825,15 +84467,16 @@
       ],
       "features": [
         "function_calling",
-        "streaming"
+        "streaming",
+        "web_search"
       ],
       "contextWindow": 0,
       "maxOutputTokens": 0,
       "mode": "responses",
-      "cacheReadPerMToken": 0.1,
+      "cacheReadPerMToken": 0.2,
       "litellmProvider": "perplexity",
-      "inputPerMToken": 2,
-      "outputPerMToken": 10
+      "inputPerMToken": 4,
+      "outputPerMToken": 20
     },
     "perplexity/google/gemini-3.6-flash": {
       "input": [
@@ -83065,7 +84708,8 @@
       ],
       "features": [
         "function_calling",
-        "streaming"
+        "streaming",
+        "web_search"
       ],
       "contextWindow": 0,
       "maxOutputTokens": 0,
@@ -83245,6 +84889,7 @@
       "maxOutputTokens": 0,
       "mode": "audio_transcription",
       "litellmProvider": "vertex_ai",
+      "inputPerMToken": 2,
       "outputPerMToken": 12,
       "audioInputPerMToken": 2
     },
@@ -86821,6 +88466,27 @@
       "inputPerMToken": 1,
       "outputPerMToken": 2.5
     },
+    "aiand/deepseek-ai/deepseek-v4-pro-0813": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "function_calling",
+        "streaming",
+        "reasoning",
+        "prompt_caching"
+      ],
+      "contextWindow": 1048576,
+      "maxOutputTokens": 384000,
+      "mode": "chat",
+      "cacheReadPerMToken": 0.25,
+      "litellmProvider": "aiand",
+      "inputPerMToken": 1,
+      "outputPerMToken": 2.5
+    },
     "aiand/deepseek-ai/deepseek-v4.1-flash": {
       "input": [
         "text",
@@ -86958,6 +88624,29 @@
       "litellmProvider": "aiand",
       "inputPerMToken": 3,
       "outputPerMToken": 12.5
+    },
+    "aiand/moonshotai/kimi-k3.1-pro": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "function_calling",
+        "streaming",
+        "reasoning",
+        "vision",
+        "prompt_caching"
+      ],
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072,
+      "mode": "chat",
+      "cacheReadPerMToken": 0.2,
+      "litellmProvider": "aiand",
+      "inputPerMToken": 2,
+      "outputPerMToken": 10
     },
     "aiand/motif-technologies/motif-3": {
       "input": [
@@ -87391,7 +89080,8 @@
         "text"
       ],
       "features": [
-        "streaming"
+        "streaming",
+        "vision"
       ],
       "contextWindow": 65536,
       "maxOutputTokens": 0,
@@ -87408,7 +89098,8 @@
         "text"
       ],
       "features": [
-        "streaming"
+        "streaming",
+        "vision"
       ],
       "contextWindow": 65536,
       "maxOutputTokens": 0,
@@ -87425,7 +89116,8 @@
         "text"
       ],
       "features": [
-        "streaming"
+        "streaming",
+        "vision"
       ],
       "contextWindow": 65536,
       "maxOutputTokens": 0,
@@ -87442,7 +89134,8 @@
         "text"
       ],
       "features": [
-        "streaming"
+        "streaming",
+        "vision"
       ],
       "contextWindow": 65536,
       "maxOutputTokens": 0,
@@ -87505,7 +89198,7 @@
       "cacheReadPerMToken": 0.002,
       "litellmProvider": "wandb",
       "inputPerMToken": 0.13,
-      "outputPerMToken": 0.65
+      "outputPerMToken": 0.59
     },
     "wandb/google/gemma-4-26B-A4B-it": {
       "input": [
@@ -88688,6 +90381,7 @@
       "contextWindow": 0,
       "maxOutputTokens": 0,
       "mode": "chat",
+      "cacheReadPerMToken": 0.0375,
       "litellmProvider": "vertex_ai",
       "inputPerMToken": 0.15,
       "outputPerMToken": 0.6,
@@ -88706,6 +90400,7 @@
       "contextWindow": 0,
       "maxOutputTokens": 0,
       "mode": "chat",
+      "cacheReadPerMToken": 0.0187,
       "litellmProvider": "vertex_ai",
       "inputPerMToken": 0.075,
       "outputPerMToken": 0.3,
@@ -89621,6 +91316,7 @@
       "maxOutputTokens": 0,
       "mode": "responses",
       "cacheReadPerMToken": 0.1,
+      "cacheWritePerMToken": 2.5,
       "litellmProvider": "perplexity",
       "inputPerMToken": 2,
       "outputPerMToken": 10
@@ -89634,12 +91330,14 @@
       ],
       "features": [
         "function_calling",
-        "streaming"
+        "streaming",
+        "web_search"
       ],
       "contextWindow": 0,
       "maxOutputTokens": 0,
       "mode": "responses",
       "cacheReadPerMToken": 0.2,
+      "cacheWritePerMToken": 10,
       "litellmProvider": "perplexity",
       "inputPerMToken": 8,
       "outputPerMToken": 40
@@ -89653,7 +91351,8 @@
       ],
       "features": [
         "function_calling",
-        "streaming"
+        "streaming",
+        "web_search"
       ],
       "contextWindow": 0,
       "maxOutputTokens": 0,
@@ -89672,12 +91371,14 @@
       ],
       "features": [
         "function_calling",
-        "streaming"
+        "streaming",
+        "web_search"
       ],
       "contextWindow": 0,
       "maxOutputTokens": 0,
       "mode": "responses",
       "cacheReadPerMToken": 0.2,
+      "cacheWritePerMToken": 5,
       "litellmProvider": "perplexity",
       "inputPerMToken": 4,
       "outputPerMToken": 20
@@ -89691,7 +91392,8 @@
       ],
       "features": [
         "function_calling",
-        "streaming"
+        "streaming",
+        "web_search"
       ],
       "contextWindow": 0,
       "maxOutputTokens": 0,
@@ -89711,7 +91413,8 @@
       ],
       "features": [
         "function_calling",
-        "streaming"
+        "streaming",
+        "web_search"
       ],
       "contextWindow": 0,
       "maxOutputTokens": 0,
@@ -89731,7 +91434,8 @@
       ],
       "features": [
         "function_calling",
-        "streaming"
+        "streaming",
+        "web_search"
       ],
       "contextWindow": 0,
       "maxOutputTokens": 0,
@@ -89751,12 +91455,14 @@
       ],
       "features": [
         "function_calling",
-        "streaming"
+        "streaming",
+        "web_search"
       ],
       "contextWindow": 0,
       "maxOutputTokens": 0,
       "mode": "responses",
       "cacheReadPerMToken": 0.1,
+      "cacheWritePerMToken": 2.5,
       "litellmProvider": "perplexity",
       "inputPerMToken": 2,
       "outputPerMToken": 10
@@ -89770,12 +91476,14 @@
       ],
       "features": [
         "function_calling",
-        "streaming"
+        "streaming",
+        "web_search"
       ],
       "contextWindow": 0,
       "maxOutputTokens": 0,
       "mode": "responses",
       "cacheReadPerMToken": 0.2,
+      "cacheWritePerMToken": 2.5,
       "litellmProvider": "perplexity",
       "inputPerMToken": 2,
       "outputPerMToken": 10
@@ -89789,7 +91497,8 @@
       ],
       "features": [
         "function_calling",
-        "streaming"
+        "streaming",
+        "web_search"
       ],
       "contextWindow": 0,
       "maxOutputTokens": 0,
@@ -89809,12 +91518,14 @@
       ],
       "features": [
         "function_calling",
-        "streaming"
+        "streaming",
+        "web_search"
       ],
       "contextWindow": 0,
       "maxOutputTokens": 0,
       "mode": "responses",
       "cacheReadPerMToken": 0.01,
+      "cacheWritePerMToken": 0.125,
       "litellmProvider": "perplexity",
       "inputPerMToken": 0.1,
       "outputPerMToken": 0.5
@@ -89828,7 +91539,8 @@
       ],
       "features": [
         "function_calling",
-        "streaming"
+        "streaming",
+        "web_search"
       ],
       "contextWindow": 0,
       "maxOutputTokens": 0,
@@ -89837,6 +91549,26 @@
       "litellmProvider": "perplexity",
       "inputPerMToken": 0.75,
       "outputPerMToken": 3.75
+    },
+    "perplexity/google/gemini-4-neon": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "function_calling",
+        "streaming",
+        "web_search"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "responses",
+      "cacheReadPerMToken": 0.15,
+      "litellmProvider": "perplexity",
+      "inputPerMToken": 3,
+      "outputPerMToken": 15
     },
     "perplexity/xai/grok-4.7": {
       "input": [
@@ -89847,7 +91579,8 @@
       ],
       "features": [
         "function_calling",
-        "streaming"
+        "streaming",
+        "web_search"
       ],
       "contextWindow": 0,
       "maxOutputTokens": 0,
@@ -90721,6 +92454,42 @@
       "litellmProvider": "perplexity_orchestrator",
       "inputPerMToken": 0.05,
       "outputPerMToken": 0.4
+    },
+    "perplexity_orchestrator/google/gemini-4-neon": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536,
+      "mode": "chat",
+      "cacheReadPerMToken": 0.15,
+      "litellmProvider": "perplexity_orchestrator",
+      "inputPerMToken": 3,
+      "outputPerMToken": 15
+    },
+    "perplexity_orchestrator/google/gemini-4-hydrogen": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536,
+      "mode": "chat",
+      "cacheReadPerMToken": 0.075,
+      "litellmProvider": "perplexity_orchestrator",
+      "inputPerMToken": 1.5,
+      "outputPerMToken": 7.5
     },
     "perplexity_orchestrator/google/gemini-3.8-flash": {
       "input": [
@@ -92185,6 +93954,7 @@
       "maxOutputTokens": 0,
       "mode": "responses",
       "cacheReadPerMToken": 0.01,
+      "cacheWritePerMToken": 0.125,
       "litellmProvider": "perplexity",
       "inputPerMToken": 0.1,
       "outputPerMToken": 0.5
@@ -92628,10 +94398,10 @@
       "contextWindow": 1048576,
       "maxOutputTokens": 1048576,
       "mode": "chat",
-      "cacheReadPerMToken": 0.1,
+      "cacheReadPerMToken": 0.2,
       "litellmProvider": "gemini",
-      "inputPerMToken": 2,
-      "outputPerMToken": 10
+      "inputPerMToken": 4,
+      "outputPerMToken": 20
     },
     "vertex_ai/gemini-4-argon": {
       "input": [
@@ -92656,11 +94426,11 @@
       "contextWindow": 1048576,
       "maxOutputTokens": 1048576,
       "mode": "chat",
-      "cacheReadPerMToken": 0.1,
+      "cacheReadPerMToken": 0.2,
       "litellmProvider": "vertex_ai",
-      "inputPerMToken": 2,
-      "outputPerMToken": 10,
-      "audioInputPerMToken": 2
+      "inputPerMToken": 4,
+      "outputPerMToken": 20,
+      "audioInputPerMToken": 4
     },
     "vertex_ai/gemini-4-argon-cyber-permissive": {
       "input": [
@@ -92704,13 +94474,13 @@
         "reasoning",
         "vision"
       ],
-      "contextWindow": 200000,
+      "contextWindow": 983040,
       "maxOutputTokens": 65536,
       "mode": "chat",
-      "cacheReadPerMToken": 0.1,
+      "cacheReadPerMToken": 0.2,
       "litellmProvider": "github_copilot",
-      "inputPerMToken": 2,
-      "outputPerMToken": 10
+      "inputPerMToken": 4,
+      "outputPerMToken": 20
     },
     "openinfer/@oi/GLM-5.3-Flash": {
       "input": [
@@ -92868,6 +94638,7 @@
       "maxOutputTokens": 64000,
       "mode": "chat",
       "cacheReadPerMToken": 0.099,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.396,
       "outputPerMToken": 3.31
@@ -92889,7 +94660,7 @@
         "prompt_caching"
       ],
       "contextWindow": 1048576,
-      "maxOutputTokens": 1048576,
+      "maxOutputTokens": 393216,
       "mode": "chat",
       "cacheReadPerMToken": 0.03,
       "litellmProvider": "vertex_ai-deepseek_models",
@@ -93301,7 +95072,7 @@
         "vision",
         "prompt_caching"
       ],
-      "contextWindow": 1048576,
+      "contextWindow": 1000000,
       "maxOutputTokens": 1048576,
       "mode": "chat",
       "cacheReadPerMToken": 0.006,
@@ -93590,10 +95361,10 @@
       "contextWindow": 1048576,
       "maxOutputTokens": 65536,
       "mode": "chat",
-      "cacheReadPerMToken": 0.1,
+      "cacheReadPerMToken": 0.2,
       "litellmProvider": "opencode_go",
-      "inputPerMToken": 2,
-      "outputPerMToken": 10
+      "inputPerMToken": 4,
+      "outputPerMToken": 20
     },
     "opencode_go/glm-5.3-flash": {
       "input": [
@@ -97115,7 +98886,8 @@
     },
     "databricks/databricks-claude-sonnet-5-5": {
       "input": [
-        "text"
+        "text",
+        "image"
       ],
       "output": [
         "text"
@@ -97124,6 +98896,7 @@
         "function_calling",
         "streaming",
         "reasoning",
+        "vision",
         "prompt_caching"
       ],
       "contextWindow": 1000000,
@@ -97266,11 +99039,11 @@
       "contextWindow": 1048576,
       "maxOutputTokens": 1048576,
       "mode": "chat",
-      "cacheReadPerMToken": 0.125,
-      "cacheWritePerMToken": 2.5,
+      "cacheReadPerMToken": 0.25,
+      "cacheWritePerMToken": 5,
       "litellmProvider": "databricks",
-      "inputPerMToken": 2.5,
-      "outputPerMToken": 12.5
+      "inputPerMToken": 5,
+      "outputPerMToken": 25
     },
     "databricks/databricks-gpt-5-4-pro": {
       "input": [
@@ -97565,11 +99338,11 @@
       "contextWindow": 500000,
       "maxOutputTokens": 500000,
       "mode": "chat",
-      "cacheReadPerMToken": 0.625,
-      "cacheWritePerMToken": 2.5,
+      "cacheReadPerMToken": 0.5,
+      "cacheWritePerMToken": 2,
       "litellmProvider": "databricks",
-      "inputPerMToken": 2.5,
-      "outputPerMToken": 7.5
+      "inputPerMToken": 2,
+      "outputPerMToken": 6
     },
     "databricks/grok-latest": {
       "input": [
@@ -97650,10 +99423,10 @@
       "contextWindow": 1048576,
       "maxOutputTokens": 131072,
       "mode": "chat",
-      "cacheReadPerMToken": 0.21,
+      "cacheReadPerMToken": 0.15,
       "litellmProvider": "fireworks_ai",
-      "inputPerMToken": 2.1,
-      "outputPerMToken": 10.5
+      "inputPerMToken": 1.5,
+      "outputPerMToken": 7.5
     },
     "fireworks_ai/accounts/fireworks/routers/glm-5p3-spot": {
       "input": [
@@ -98022,6 +99795,28 @@
       "litellmProvider": "nebius",
       "inputPerMToken": 0.3,
       "outputPerMToken": 1.2
+    },
+    "nebius/deepseek-ai/DeepSeek-V4.1-Flash-1017-fast": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "function_calling",
+        "streaming",
+        "reasoning",
+        "vision"
+      ],
+      "contextWindow": 1048576,
+      "maxOutputTokens": 0,
+      "mode": "chat",
+      "cacheReadPerMToken": 0.012,
+      "litellmProvider": "nebius",
+      "inputPerMToken": 0.6,
+      "outputPerMToken": 2.4
     },
     "nebius/meta-models/muse-spark-open": {
       "input": [
@@ -102394,6 +104189,24 @@
       "inputPerMToken": 0.417,
       "outputPerMToken": 1.25
     },
+    "gmi/tencent/hy4-flash": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 1000000,
+      "maxOutputTokens": 0,
+      "mode": "chat",
+      "cacheReadPerMToken": 0.003,
+      "litellmProvider": "gmi",
+      "inputPerMToken": 0.07,
+      "outputPerMToken": 0.281
+    },
     "gmi/tencent/hy4-preview": {
       "input": [
         "text"
@@ -103717,8 +105530,8 @@
         "reasoning",
         "vision"
       ],
-      "contextWindow": 200000,
-      "maxOutputTokens": 64000,
+      "contextWindow": 1000000,
+      "maxOutputTokens": 128000,
       "mode": "chat",
       "cacheReadPerMToken": 0.2,
       "cacheWritePerMToken": 10,
@@ -103729,7 +105542,8 @@
     "together_ai/elorian-labs/glimpse-1.0": {
       "input": [
         "text",
-        "image"
+        "image",
+        "video"
       ],
       "output": [
         "text"
@@ -103773,10 +105587,10 @@
       "contextWindow": 1048576,
       "maxOutputTokens": 1048576,
       "mode": "chat",
-      "cacheReadPerMToken": 0.1,
+      "cacheReadPerMToken": 0.2,
       "litellmProvider": "gemini",
-      "inputPerMToken": 2,
-      "outputPerMToken": 10
+      "inputPerMToken": 4,
+      "outputPerMToken": 20
     },
     "vertex_ai/gemini-4-carbon": {
       "input": [
@@ -103801,11 +105615,11 @@
       "contextWindow": 1048576,
       "maxOutputTokens": 1048576,
       "mode": "chat",
-      "cacheReadPerMToken": 0.1,
+      "cacheReadPerMToken": 0.2,
       "litellmProvider": "vertex_ai",
-      "inputPerMToken": 2,
-      "outputPerMToken": 10,
-      "audioInputPerMToken": 2
+      "inputPerMToken": 4,
+      "outputPerMToken": 20,
+      "audioInputPerMToken": 4
     },
     "vertex_ai/gemini-4-carbon-cyber-permissive": {
       "input": [
@@ -103852,10 +105666,10 @@
       "contextWindow": 200000,
       "maxOutputTokens": 65536,
       "mode": "chat",
-      "cacheReadPerMToken": 0.1,
+      "cacheReadPerMToken": 0.2,
       "litellmProvider": "github_copilot",
-      "inputPerMToken": 2,
-      "outputPerMToken": 10
+      "inputPerMToken": 4,
+      "outputPerMToken": 20
     },
     "fal_ai/alibaba/happy-horse/reference-to-video": {
       "input": [
@@ -119342,8 +121156,8 @@
       "maxOutputTokens": 65535,
       "mode": "chat",
       "litellmProvider": "replicate",
-      "inputPerMToken": 2,
-      "outputPerMToken": 10
+      "inputPerMToken": 4,
+      "outputPerMToken": 20
     },
     "azure_ai/mistral-large-4-latest": {
       "input": [
@@ -119363,6 +121177,7 @@
       "contextWindow": 1048576,
       "maxOutputTokens": 1048576,
       "mode": "chat",
+      "cacheReadPerMToken": 0.07,
       "litellmProvider": "azure_ai",
       "inputPerMToken": 0.7,
       "outputPerMToken": 2.1
@@ -119759,11 +121574,11 @@
       "contextWindow": 1048576,
       "maxOutputTokens": 1048576,
       "mode": "chat",
-      "cacheReadPerMToken": 0.125,
-      "cacheWritePerMToken": 2.5,
+      "cacheReadPerMToken": 0.25,
+      "cacheWritePerMToken": 5,
       "litellmProvider": "databricks",
-      "inputPerMToken": 2.5,
-      "outputPerMToken": 12.5
+      "inputPerMToken": 5,
+      "outputPerMToken": 25
     },
     "databricks/system.ai.gemini-4-carbon": {
       "input": [
@@ -119785,11 +121600,11 @@
       "contextWindow": 1048576,
       "maxOutputTokens": 1048576,
       "mode": "chat",
-      "cacheReadPerMToken": 0.125,
-      "cacheWritePerMToken": 2.5,
+      "cacheReadPerMToken": 0.25,
+      "cacheWritePerMToken": 5,
       "litellmProvider": "databricks",
-      "inputPerMToken": 2.5,
-      "outputPerMToken": 12.5
+      "inputPerMToken": 5,
+      "outputPerMToken": 25
     },
     "runwayml/kling2.5_turbo_pro": {
       "input": [
@@ -121511,7 +123326,7 @@
       "maxOutputTokens": 65536,
       "mode": "chat",
       "cacheReadPerMToken": 0.0937,
-      "cacheWritePerMToken": 2.34,
+      "cacheWritePerMToken": 1.88,
       "litellmProvider": "databricks",
       "inputPerMToken": 1.88,
       "outputPerMToken": 9.38
@@ -121913,6 +123728,107 @@
       "inputPerMToken": 0.042,
       "outputPerMToken": 0
     },
+    "azure_ai/apac/Microsoft-Decision-1.1": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 32768,
+      "maxOutputTokens": 0,
+      "mode": "decisions",
+      "litellmProvider": "azure_ai",
+      "inputPerMToken": 0.05,
+      "outputPerMToken": 0
+    },
+    "azure_ai/eu/Microsoft-Decision-1.1": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 32768,
+      "maxOutputTokens": 0,
+      "mode": "decisions",
+      "litellmProvider": "azure_ai",
+      "inputPerMToken": 0.05,
+      "outputPerMToken": 0
+    },
+    "azure_ai/us/Microsoft-Decision-1.1": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 32768,
+      "maxOutputTokens": 0,
+      "mode": "decisions",
+      "litellmProvider": "azure_ai",
+      "inputPerMToken": 0.046,
+      "outputPerMToken": 0
+    },
+    "azure_ai/MAI-Code-2-Flash": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "chat",
+      "cacheReadPerMToken": 0.005,
+      "litellmProvider": "azure_ai",
+      "inputPerMToken": 0.05,
+      "outputPerMToken": 0.25
+    },
+    "azure_ai/MAI-Image-2.7": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "azure_ai",
+      "inputPerMToken": 5
+    },
+    "azure_ai/MAI-Image-2.7-Flash": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "azure_ai",
+      "inputPerMToken": 1.75
+    },
     "fal_ai/kling/v4/text-to-image": {
       "input": [
         "text"
@@ -122274,7 +124190,7 @@
         "reasoning",
         "vision"
       ],
-      "contextWindow": 128000,
+      "contextWindow": 922000,
       "maxOutputTokens": 128000,
       "mode": "responses",
       "cacheReadPerMToken": 0.025,
@@ -122297,7 +124213,7 @@
         "reasoning",
         "vision"
       ],
-      "contextWindow": 128000,
+      "contextWindow": 922000,
       "maxOutputTokens": 128000,
       "mode": "responses",
       "cacheReadPerMToken": 0.005,
@@ -122776,6 +124692,7 @@
       "contextWindow": 1000000,
       "maxOutputTokens": 64000,
       "mode": "chat",
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.36,
       "outputPerMToken": 3.01
@@ -122867,6 +124784,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.018,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.072,
       "outputPerMToken": 0.288
@@ -122888,6 +124806,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.0105,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.042,
       "outputPerMToken": 0.168
@@ -122912,6 +124831,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.24,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.96,
       "outputPerMToken": 3.84
@@ -122936,6 +124856,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.018,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.072,
       "outputPerMToken": 0.288
@@ -122960,6 +124881,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.24,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.96,
       "outputPerMToken": 3.84
@@ -123003,6 +124925,7 @@
       "contextWindow": 1000000,
       "maxOutputTokens": 64000,
       "mode": "chat",
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.36,
       "outputPerMToken": 3.01
@@ -123566,6 +125489,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.0177,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.071,
       "outputPerMToken": 0.284
@@ -123587,6 +125511,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.0103,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.041,
       "outputPerMToken": 0.164
@@ -123611,6 +125536,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.2375,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.95,
       "outputPerMToken": 3.8
@@ -123635,6 +125561,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.0177,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.071,
       "outputPerMToken": 0.284
@@ -123659,6 +125586,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.2375,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.95,
       "outputPerMToken": 3.8
@@ -123683,6 +125611,7 @@
       "contextWindow": 1000000,
       "maxOutputTokens": 64000,
       "mode": "chat",
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.36,
       "outputPerMToken": 2.96
@@ -123707,6 +125636,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.0177,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.071,
       "outputPerMToken": 0.284
@@ -123728,6 +125658,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.0103,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.041,
       "outputPerMToken": 0.164
@@ -123752,6 +125683,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.235,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.94,
       "outputPerMToken": 3.76
@@ -123776,6 +125708,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.0177,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.071,
       "outputPerMToken": 0.284
@@ -123800,6 +125733,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.235,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.94,
       "outputPerMToken": 3.76
@@ -123843,6 +125777,7 @@
       "contextWindow": 1000000,
       "maxOutputTokens": 64000,
       "mode": "chat",
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.35,
       "outputPerMToken": 2.95
@@ -124494,6 +126429,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.0203,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.081,
       "outputPerMToken": 0.324
@@ -124515,6 +126451,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.0118,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.047,
       "outputPerMToken": 0.188
@@ -124539,6 +126476,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.27,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 1.08,
       "outputPerMToken": 4.32
@@ -124563,6 +126501,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.0203,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.081,
       "outputPerMToken": 0.324
@@ -124587,6 +126526,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.27,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 1.08,
       "outputPerMToken": 4.32
@@ -124611,6 +126551,7 @@
       "contextWindow": 1000000,
       "maxOutputTokens": 64000,
       "mode": "chat",
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.41,
       "outputPerMToken": 3.39
@@ -124635,6 +126576,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.0158,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.063,
       "outputPerMToken": 0.252
@@ -124656,6 +126598,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.0092,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.037,
       "outputPerMToken": 0.148
@@ -124680,6 +126623,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.21,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.84,
       "outputPerMToken": 3.36
@@ -124724,6 +126668,7 @@
       "contextWindow": 1000000,
       "maxOutputTokens": 64000,
       "mode": "chat",
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.32,
       "outputPerMToken": 2.63
@@ -124997,6 +126942,7 @@
       "contextWindow": 1000000,
       "maxOutputTokens": 64000,
       "mode": "chat",
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.32,
       "outputPerMToken": 2.64
@@ -125311,6 +127257,7 @@
       "contextWindow": 1000000,
       "maxOutputTokens": 64000,
       "mode": "chat",
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.33,
       "outputPerMToken": 2.71
@@ -125335,6 +127282,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.018,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.072,
       "outputPerMToken": 0.288
@@ -125359,6 +127307,7 @@
       "contextWindow": 1000000,
       "maxOutputTokens": 64000,
       "mode": "chat",
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.41,
       "outputPerMToken": 3.39
@@ -125383,6 +127332,7 @@
       "contextWindow": 1000000,
       "maxOutputTokens": 64000,
       "mode": "chat",
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.32,
       "outputPerMToken": 2.63
@@ -125432,6 +127382,7 @@
       "contextWindow": 1000000,
       "maxOutputTokens": 64000,
       "mode": "chat",
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.41,
       "outputPerMToken": 3.39
@@ -125507,6 +127458,7 @@
       "contextWindow": 1000000,
       "maxOutputTokens": 64000,
       "mode": "chat",
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.32,
       "outputPerMToken": 2.67
@@ -125609,6 +127561,7 @@
       "contextWindow": 1000000,
       "maxOutputTokens": 64000,
       "mode": "chat",
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.34,
       "outputPerMToken": 2.81
@@ -125659,6 +127612,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.0195,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.078,
       "outputPerMToken": 0.312
@@ -125680,6 +127634,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.0115,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.046,
       "outputPerMToken": 0.184
@@ -125704,6 +127659,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.2625,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 1.05,
       "outputPerMToken": 4.2
@@ -125748,6 +127704,7 @@
       "contextWindow": 1000000,
       "maxOutputTokens": 64000,
       "mode": "chat",
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.39,
       "outputPerMToken": 3.27
@@ -126093,6 +128050,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.0163,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.065,
       "outputPerMToken": 0.26
@@ -126114,6 +128072,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.0095,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.038,
       "outputPerMToken": 0.152
@@ -126138,6 +128097,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.2175,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.87,
       "outputPerMToken": 3.48
@@ -126188,6 +128148,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.0163,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.065,
       "outputPerMToken": 0.26
@@ -126209,6 +128170,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.0095,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.038,
       "outputPerMToken": 0.152
@@ -126233,6 +128195,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.2175,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.87,
       "outputPerMToken": 3.48
@@ -126257,6 +128220,7 @@
       "contextWindow": 1000000,
       "maxOutputTokens": 64000,
       "mode": "chat",
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.33,
       "outputPerMToken": 2.72
@@ -126444,6 +128408,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.024,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.096,
       "outputPerMToken": 0.384
@@ -126465,6 +128430,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.014,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.056,
       "outputPerMToken": 0.224
@@ -126489,6 +128455,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.32,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 1.28,
       "outputPerMToken": 5.21
@@ -126559,6 +128526,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.024,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.096,
       "outputPerMToken": 0.384
@@ -126580,6 +128548,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.014,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.056,
       "outputPerMToken": 0.224
@@ -126604,6 +128573,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.32,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 1.28,
       "outputPerMToken": 5.21
@@ -126628,6 +128598,7 @@
       "contextWindow": 1000000,
       "maxOutputTokens": 64000,
       "mode": "chat",
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.481,
       "outputPerMToken": 4.1
@@ -127215,6 +129186,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.0165,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.066,
       "outputPerMToken": 0.264
@@ -127236,6 +129208,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.0097,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.039,
       "outputPerMToken": 0.156
@@ -127260,6 +129233,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.22,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.88,
       "outputPerMToken": 3.52
@@ -127310,6 +129284,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.0165,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.066,
       "outputPerMToken": 0.264
@@ -127331,6 +129306,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.0097,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.039,
       "outputPerMToken": 0.156
@@ -127355,6 +129331,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.22,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.88,
       "outputPerMToken": 3.52
@@ -127379,6 +129356,7 @@
       "contextWindow": 1000000,
       "maxOutputTokens": 64000,
       "mode": "chat",
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.33,
       "outputPerMToken": 2.75
@@ -127429,6 +129407,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.0172,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.069,
       "outputPerMToken": 0.276
@@ -127450,6 +129429,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.01,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.04,
       "outputPerMToken": 0.16
@@ -127474,6 +129454,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.23,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.92,
       "outputPerMToken": 3.68
@@ -127544,6 +129525,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.0172,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.069,
       "outputPerMToken": 0.276
@@ -127565,6 +129547,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.01,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.04,
       "outputPerMToken": 0.16
@@ -127589,6 +129572,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.23,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.92,
       "outputPerMToken": 3.68
@@ -127649,6 +129633,7 @@
       "contextWindow": 1000000,
       "maxOutputTokens": 64000,
       "mode": "chat",
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.34,
       "outputPerMToken": 2.87
@@ -128278,6 +130263,7 @@
       "contextWindow": 300000,
       "maxOutputTokens": 10000,
       "mode": "chat",
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.084,
       "outputPerMToken": 0.336
@@ -128298,6 +130284,7 @@
       "contextWindow": 128000,
       "maxOutputTokens": 10000,
       "mode": "chat",
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.049,
       "outputPerMToken": 0.196
@@ -128321,6 +130308,7 @@
       "contextWindow": 300000,
       "maxOutputTokens": 10000,
       "mode": "chat",
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 1.13,
       "outputPerMToken": 4.52
@@ -128384,6 +130372,7 @@
       "contextWindow": 1000000,
       "maxOutputTokens": 64000,
       "mode": "chat",
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.42,
       "outputPerMToken": 3.52
@@ -128986,6 +130975,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.022,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.088,
       "outputPerMToken": 0.352
@@ -129007,6 +130997,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.013,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.052,
       "outputPerMToken": 0.208
@@ -129031,6 +131022,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.295,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 1.18,
       "outputPerMToken": 4.72
@@ -129081,6 +131073,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.022,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.088,
       "outputPerMToken": 0.352
@@ -129102,6 +131095,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.013,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.052,
       "outputPerMToken": 0.208
@@ -129126,6 +131120,7 @@
       "maxOutputTokens": 10000,
       "mode": "chat",
       "cacheReadPerMToken": 0.295,
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 1.18,
       "outputPerMToken": 4.72
@@ -129168,6 +131163,7 @@
       "contextWindow": 1000000,
       "maxOutputTokens": 64000,
       "mode": "chat",
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.44,
       "outputPerMToken": 3.69
@@ -129350,6 +131346,7 @@
       "contextWindow": 1000000,
       "maxOutputTokens": 64000,
       "mode": "chat",
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.38,
       "outputPerMToken": 3.13
@@ -130281,6 +132278,7 @@
       "contextWindow": 300000,
       "maxOutputTokens": 10000,
       "mode": "chat",
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.077,
       "outputPerMToken": 0.308
@@ -130304,6 +132302,7 @@
       "contextWindow": 300000,
       "maxOutputTokens": 10000,
       "mode": "chat",
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 1.03,
       "outputPerMToken": 4.12
@@ -130328,6 +132327,7 @@
       "contextWindow": 1000000,
       "maxOutputTokens": 64000,
       "mode": "chat",
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.39,
       "outputPerMToken": 3.21
@@ -130377,6 +132377,7 @@
       "contextWindow": 300000,
       "maxOutputTokens": 10000,
       "mode": "chat",
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 0.077,
       "outputPerMToken": 0.308
@@ -130400,6 +132401,7 @@
       "contextWindow": 300000,
       "maxOutputTokens": 10000,
       "mode": "chat",
+      "cacheWritePerMToken": 0,
       "litellmProvider": "bedrock_converse",
       "inputPerMToken": 1.03,
       "outputPerMToken": 4.12
@@ -138008,6 +140010,40 @@
       "outputPerMToken": 7.5,
       "audioInputPerMToken": 1.5
     },
+    "jina-embeddings-v3": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "embedding"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 8192,
+      "maxOutputTokens": 0,
+      "mode": "embedding",
+      "litellmProvider": "jina_ai",
+      "inputPerMToken": 0.05,
+      "outputPerMToken": 0
+    },
+    "jina-clip-v2": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "embedding"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 8192,
+      "maxOutputTokens": 0,
+      "mode": "embedding",
+      "litellmProvider": "jina_ai",
+      "inputPerMToken": 0.05,
+      "outputPerMToken": 0
+    },
     "jina-embeddings-v5-text-small": {
       "input": [
         "text"
@@ -138086,7 +140122,7 @@
       "features": [
         "streaming"
       ],
-      "contextWindow": 0,
+      "contextWindow": 262144,
       "maxOutputTokens": 0,
       "mode": "evaluation",
       "litellmProvider": "perplexity",
@@ -138103,7 +140139,7 @@
       "features": [
         "streaming"
       ],
-      "contextWindow": 0,
+      "contextWindow": 262144,
       "maxOutputTokens": 0,
       "mode": "evaluation",
       "litellmProvider": "perplexity",
@@ -138214,7 +140250,7 @@
         "streaming",
         "vision"
       ],
-      "contextWindow": 32768,
+      "contextWindow": 135168,
       "maxOutputTokens": 0,
       "mode": "decisions",
       "litellmProvider": "baseten",
@@ -138325,7 +140361,7 @@
         "vision",
         "prompt_caching"
       ],
-      "contextWindow": 1048576,
+      "contextWindow": 1000000,
       "maxOutputTokens": 1048576,
       "mode": "chat",
       "cacheReadPerMToken": 0.012,
@@ -138554,6 +140590,7 @@
       ],
       "features": [
         "function_calling",
+        "structured_output",
         "streaming",
         "reasoning",
         "vision",
@@ -138589,6 +140626,314 @@
       "litellmProvider": "huawei_maas",
       "inputPerMToken": 0.3,
       "outputPerMToken": 1.2
+    },
+    "lyceum/z-ai/glm-5.3": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "function_calling",
+        "streaming",
+        "reasoning",
+        "prompt_caching"
+      ],
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536,
+      "mode": "chat",
+      "cacheReadPerMToken": 0.26,
+      "litellmProvider": "lyceum",
+      "inputPerMToken": 1.4,
+      "outputPerMToken": 4.4
+    },
+    "lyceum/z-ai/glm-5.3-instant": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "function_calling",
+        "streaming",
+        "reasoning",
+        "prompt_caching"
+      ],
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536,
+      "mode": "chat",
+      "cacheReadPerMToken": 0.26,
+      "litellmProvider": "lyceum",
+      "inputPerMToken": 1.4,
+      "outputPerMToken": 4.4
+    },
+    "lyceum/z-ai/glm-5.3-flash": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "function_calling",
+        "streaming",
+        "reasoning",
+        "vision",
+        "prompt_caching"
+      ],
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536,
+      "mode": "chat",
+      "cacheReadPerMToken": 0.05,
+      "litellmProvider": "lyceum",
+      "inputPerMToken": 0.2,
+      "outputPerMToken": 0.5
+    },
+    "lyceum/z-ai/glm-5.3-flash-instant": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "function_calling",
+        "streaming",
+        "reasoning",
+        "vision",
+        "prompt_caching"
+      ],
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536,
+      "mode": "chat",
+      "cacheReadPerMToken": 0.05,
+      "litellmProvider": "lyceum",
+      "inputPerMToken": 0.2,
+      "outputPerMToken": 0.5
+    },
+    "lyceum/moonshotai/kimi-k3.1-pro": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "function_calling",
+        "streaming",
+        "reasoning",
+        "vision",
+        "prompt_caching"
+      ],
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536,
+      "mode": "chat",
+      "cacheReadPerMToken": 0.2,
+      "litellmProvider": "lyceum",
+      "inputPerMToken": 2,
+      "outputPerMToken": 10
+    },
+    "lyceum/moonshotai/kimi-k2.7-code": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "function_calling",
+        "streaming",
+        "reasoning",
+        "vision",
+        "prompt_caching"
+      ],
+      "contextWindow": 262144,
+      "maxOutputTokens": 65536,
+      "mode": "chat",
+      "cacheReadPerMToken": 0.31,
+      "litellmProvider": "lyceum",
+      "inputPerMToken": 1.25,
+      "outputPerMToken": 4.5
+    },
+    "lyceum/deepseek/deepseek-v4.1-flash-1017": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "function_calling",
+        "streaming",
+        "reasoning",
+        "vision",
+        "prompt_caching"
+      ],
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072,
+      "mode": "chat",
+      "cacheReadPerMToken": 0.033,
+      "litellmProvider": "lyceum",
+      "inputPerMToken": 0.33,
+      "outputPerMToken": 1.3
+    },
+    "lyceum/deepseek/deepseek-v4.1-flash": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "function_calling",
+        "streaming",
+        "reasoning",
+        "vision",
+        "prompt_caching"
+      ],
+      "contextWindow": 1048576,
+      "maxOutputTokens": 131072,
+      "mode": "chat",
+      "cacheReadPerMToken": 0.033,
+      "litellmProvider": "lyceum",
+      "inputPerMToken": 0.33,
+      "outputPerMToken": 1.3
+    },
+    "lyceum/deepseek/deepseek-v4-flash-0731": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "function_calling",
+        "streaming",
+        "reasoning",
+        "prompt_caching"
+      ],
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536,
+      "mode": "chat",
+      "cacheReadPerMToken": 0.06,
+      "litellmProvider": "lyceum",
+      "inputPerMToken": 0.25,
+      "outputPerMToken": 0.3
+    },
+    "lyceum/minimax/minimax-m3.1-flash": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "function_calling",
+        "streaming",
+        "reasoning",
+        "vision",
+        "prompt_caching"
+      ],
+      "contextWindow": 1048576,
+      "maxOutputTokens": 65536,
+      "mode": "chat",
+      "cacheReadPerMToken": 0.075,
+      "litellmProvider": "lyceum",
+      "inputPerMToken": 0.3,
+      "outputPerMToken": 1.2
+    },
+    "lyceum/qwen/qwen3.8-27b": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "function_calling",
+        "streaming",
+        "reasoning",
+        "vision",
+        "prompt_caching"
+      ],
+      "contextWindow": 262144,
+      "maxOutputTokens": 65536,
+      "mode": "chat",
+      "cacheReadPerMToken": 0.1,
+      "litellmProvider": "lyceum",
+      "inputPerMToken": 0.4,
+      "outputPerMToken": 2.4
+    },
+    "lyceum/qwen/qwen3.8-27b-instant": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "function_calling",
+        "streaming",
+        "reasoning",
+        "vision",
+        "prompt_caching"
+      ],
+      "contextWindow": 262144,
+      "maxOutputTokens": 65536,
+      "mode": "chat",
+      "cacheReadPerMToken": 0.1,
+      "litellmProvider": "lyceum",
+      "inputPerMToken": 0.4,
+      "outputPerMToken": 2.4
+    },
+    "lyceum/qwen/qwen3.8-2.4t-a95b": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "function_calling",
+        "streaming",
+        "reasoning",
+        "prompt_caching"
+      ],
+      "contextWindow": 262144,
+      "maxOutputTokens": 65536,
+      "mode": "chat",
+      "cacheReadPerMToken": 0.63,
+      "litellmProvider": "lyceum",
+      "inputPerMToken": 2.5,
+      "outputPerMToken": 6
+    },
+    "lyceum/qwen/qwen3-embedding-8b": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "embedding"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 32768,
+      "maxOutputTokens": 0,
+      "mode": "embedding",
+      "litellmProvider": "lyceum",
+      "inputPerMToken": 0.02,
+      "outputPerMToken": 0
     },
     "us-gov.openai.gpt-5.6-cyber": {
       "input": [
@@ -138852,11 +141197,11 @@
       "contextWindow": 1048576,
       "maxOutputTokens": 1048576,
       "mode": "chat",
-      "cacheReadPerMToken": 0.15,
-      "cacheWritePerMToken": 3,
+      "cacheReadPerMToken": 0.1875,
+      "cacheWritePerMToken": 3.75,
       "litellmProvider": "databricks",
-      "inputPerMToken": 3,
-      "outputPerMToken": 15
+      "inputPerMToken": 3.75,
+      "outputPerMToken": 18.75
     },
     "databricks/databricks-kimi-k3-1-pro-fast": {
       "input": [
@@ -138905,6 +141250,410 @@
       "litellmProvider": "fireworks_ai",
       "inputPerMToken": 0.15,
       "outputPerMToken": 0.5
+    },
+    "fal_ai/bytedance/seed-audio-1.5/video-translation": {
+      "input": [
+        "text",
+        "video"
+      ],
+      "output": [
+        "video"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "video_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "replicate/prunaai/p-video-2-pro-lipsync": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "video"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "video_generation",
+      "litellmProvider": "replicate"
+    },
+    "fal_ai/bria/upscale/image/exact": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming",
+        "vision"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "global.amazon.ergo-1.0": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "function_calling",
+        "structured_output",
+        "streaming",
+        "reasoning",
+        "prompt_caching"
+      ],
+      "contextWindow": 868928,
+      "maxOutputTokens": 131072,
+      "mode": "chat",
+      "cacheReadPerMToken": 0.03,
+      "cacheWritePerMToken": 1.25,
+      "litellmProvider": "bedrock_converse",
+      "inputPerMToken": 1,
+      "outputPerMToken": 3
+    },
+    "us.amazon.ergo-1.0": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "function_calling",
+        "structured_output",
+        "streaming",
+        "reasoning",
+        "prompt_caching"
+      ],
+      "contextWindow": 868928,
+      "maxOutputTokens": 131072,
+      "mode": "chat",
+      "cacheReadPerMToken": 0.033,
+      "cacheWritePerMToken": 1.38,
+      "litellmProvider": "bedrock_converse",
+      "inputPerMToken": 1.1,
+      "outputPerMToken": 3.3
+    },
+    "us.openai.gpt-6-cyber": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "function_calling",
+        "streaming",
+        "reasoning",
+        "vision"
+      ],
+      "contextWindow": 922000,
+      "maxOutputTokens": 128000,
+      "mode": "chat",
+      "cacheReadPerMToken": 2.2,
+      "cacheWritePerMToken": 27.5,
+      "litellmProvider": "bedrock_converse",
+      "inputPerMToken": 22,
+      "outputPerMToken": 110
+    },
+    "global.openai.gpt-6-cyber": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "function_calling",
+        "streaming",
+        "reasoning",
+        "vision"
+      ],
+      "contextWindow": 922000,
+      "maxOutputTokens": 128000,
+      "mode": "chat",
+      "cacheReadPerMToken": 2,
+      "cacheWritePerMToken": 25,
+      "litellmProvider": "bedrock_converse",
+      "inputPerMToken": 20,
+      "outputPerMToken": 100
+    },
+    "bedrock_mantle/openai.gpt-6-cyber": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "function_calling",
+        "structured_output",
+        "streaming",
+        "reasoning",
+        "vision",
+        "prompt_caching"
+      ],
+      "contextWindow": 922000,
+      "maxOutputTokens": 128000,
+      "mode": "responses",
+      "cacheReadPerMToken": 2.2,
+      "cacheWritePerMToken": 27.5,
+      "litellmProvider": "bedrock_mantle",
+      "inputPerMToken": 22,
+      "outputPerMToken": 110
+    },
+    "baseten/zai-org/GLM-5.4": {
+      "input": [
+        "text",
+        "image",
+        "video"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "function_calling",
+        "structured_output",
+        "streaming",
+        "reasoning",
+        "vision",
+        "prompt_caching"
+      ],
+      "contextWindow": 1048576,
+      "maxOutputTokens": 262144,
+      "mode": "chat",
+      "cacheReadPerMToken": 0.18,
+      "litellmProvider": "baseten",
+      "inputPerMToken": 1.4,
+      "outputPerMToken": 4.4
+    },
+    "vertex_ai/deepseek-ai/deepseek-v4.1-flash-1017-maas": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "function_calling",
+        "structured_output",
+        "streaming",
+        "reasoning",
+        "vision",
+        "prompt_caching"
+      ],
+      "contextWindow": 1048576,
+      "maxOutputTokens": 393216,
+      "mode": "chat",
+      "cacheReadPerMToken": 0.006,
+      "litellmProvider": "vertex_ai-deepseek_models",
+      "inputPerMToken": 0.3,
+      "outputPerMToken": 1.2
+    },
+    "gemini/gemini-4-live": {
+      "input": [
+        "text",
+        "image",
+        "audio",
+        "video"
+      ],
+      "output": [
+        "text",
+        "audio"
+      ],
+      "features": [
+        "function_calling",
+        "streaming",
+        "reasoning",
+        "vision",
+        "web_search"
+      ],
+      "contextWindow": 131072,
+      "maxOutputTokens": 65536,
+      "mode": "realtime",
+      "litellmProvider": "gemini",
+      "inputPerMToken": 0.75,
+      "outputPerMToken": 4.5,
+      "audioInputPerMToken": 3,
+      "audioOutputPerMToken": 12
+    },
+    "gemini/gemini-4-live-translate": {
+      "input": [
+        "audio"
+      ],
+      "output": [
+        "audio",
+        "text"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 16384,
+      "maxOutputTokens": 32768,
+      "mode": "realtime",
+      "litellmProvider": "gemini",
+      "audioInputPerMToken": 3.5,
+      "audioOutputPerMToken": 21
+    },
+    "runwayml/eleven_v4_turbo": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "audio"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "audio_speech",
+      "litellmProvider": "runwayml"
+    },
+    "together_ai/stepfun-ai/Step-5": {
+      "input": [
+        "text",
+        "image"
+      ],
+      "output": [
+        "text"
+      ],
+      "features": [
+        "function_calling",
+        "structured_output",
+        "streaming",
+        "reasoning",
+        "vision",
+        "prompt_caching"
+      ],
+      "contextWindow": 1048576,
+      "maxOutputTokens": 1048576,
+      "mode": "chat",
+      "cacheReadPerMToken": 0.1,
+      "litellmProvider": "together_ai",
+      "inputPerMToken": 1,
+      "outputPerMToken": 2.7
+    },
+    "fal_ai/blackforestlabs/flux-3.1/text-to-image": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/blackforestlabs/flux-3.1/edit-image": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming",
+        "vision"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/blackforestlabs/flux-3.1/fast/text-to-image": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/blackforestlabs/flux-3.1/fast/edit-image": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming",
+        "vision"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/baidu/unlimited-svg": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/kandinsky/image-sr/v2": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
+    },
+    "fal_ai/kandinsky/video-sr/v2": {
+      "input": [
+        "text"
+      ],
+      "output": [
+        "image"
+      ],
+      "features": [
+        "streaming"
+      ],
+      "contextWindow": 0,
+      "maxOutputTokens": 0,
+      "mode": "image_generation",
+      "litellmProvider": "fal_ai"
     }
   }
 }

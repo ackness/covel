@@ -1,4 +1,4 @@
-# 7328 models; levels: provider-default disabled automatic none minimal low medium high xhigh max
+# 7475 models; levels: provider-default disabled automatic none minimal low medium high xhigh max
 
 # Offered levels and the fields each level sends, per provider and protocol
 
@@ -3082,7 +3082,7 @@ provider custom,openai,anthropic,deepseek,google,xai,dashscope:
     runtime default off: disabled
     provider-default,disabled,automatic,none,minimal,low,medium,high,xhigh,max: {}
 
-## fields 292f9743 (83 models, e.g. DeepSeek-V4-Flash)
+## fields 292f9743 (85 models, e.g. DeepSeek-V4-Flash)
 provider custom,openai,anthropic,deepseek,google,xai,dashscope:
   (no protocol)
     profile: deepseek default=high [disabled low high max]
@@ -4559,7 +4559,7 @@ provider custom,openai,anthropic,deepseek,google,xai,dashscope:
     runtime default off: low (<model> cannot disable thinking; using its lowest supported setting (low).)
     provider-default,disabled,automatic,none,minimal,low,medium,high,xhigh,max: {}
 
-## fields 40163ab7 (38 models, e.g. azure_ai/DeepSeek-V4-Flash-0731)
+## fields 40163ab7 (39 models, e.g. azure_ai/DeepSeek-V4-Flash-0731)
 provider custom,openai,anthropic,deepseek,google,xai,dashscope:
   (no protocol)
     profile: deepseek default=high [none low high max]
@@ -6002,7 +6002,7 @@ provider custom,openai,anthropic,deepseek,google,xai,dashscope:
     runtime default off: automatic (<model> cannot disable thinking; using its lowest supported setting (automatic).)
     provider-default,disabled,automatic,none,minimal,low,medium,high,xhigh,max: {}
 
-## fields 70282732 (36 models, e.g. aiand/qwen/qwen3.8-27b)
+## fields 70282732 (38 models, e.g. aiand/qwen/qwen3.8-27b)
 provider custom,openai,anthropic,deepseek,google,xai,dashscope:
   (no protocol)
     profile: qwen default=xhigh [disabled automatic low medium xhigh]
@@ -7110,7 +7110,7 @@ provider custom,openai,anthropic,deepseek,google,xai,dashscope:
     runtime default off: high (<model> cannot disable thinking; using its lowest supported setting (high).)
     provider-default,disabled,automatic,none,minimal,low,medium,high,xhigh,max: {}
 
-## fields 7af22a68 (395 models, e.g. aihubmix/claude-haiku-4-5)
+## fields 7af22a68 (398 models, e.g. aihubmix/claude-haiku-4-5)
 provider custom,openai,anthropic,deepseek,google,xai,dashscope:
   (no protocol)
     profile: none
@@ -7438,7 +7438,7 @@ provider dashscope:
     runtime default off: none
     provider-default,disabled,automatic,none,minimal,low,medium,high,xhigh,max: {}
 
-## fields 7cd6eaf6 (116 models, e.g. azure_ai/FW-DeepSeek-V4-Flash)
+## fields 7cd6eaf6 (119 models, e.g. aiand/deepseek-ai/deepseek-v4-pro-0813)
 provider custom,openai,anthropic,deepseek,google,xai,dashscope:
   (no protocol)
     profile: deepseek default=high [disabled high max]
@@ -7484,7 +7484,7 @@ provider custom,openai,anthropic,deepseek,google,xai,dashscope:
     runtime default off: disabled
     provider-default,disabled,automatic,none,minimal,low,medium,high,xhigh,max: {}
 
-## fields 7d4c23ed (3359 models, e.g. 1024-x-1024/50-steps/bedrock/amazon.nova-canvas-v1:0)
+## fields 7d4c23ed (3469 models, e.g. 1024-x-1024/50-steps/bedrock/amazon.nova-canvas-v1:0)
 provider custom:
   (no protocol)
     profile: none
@@ -8661,7 +8661,7 @@ provider dashscope:
     runtime default off: none
     provider-default,disabled,automatic,none,minimal,low,medium,high,xhigh,max: {}
 
-## fields 8a7ba322 (39 models, e.g. aihubmix/grok-4-20-non-reasoning)
+## fields 8a7ba322 (43 models, e.g. aihubmix/grok-4-20-non-reasoning)
 provider custom,openai,anthropic,deepseek,google,xai,dashscope:
   (no protocol)
     profile: xai default=high [low medium high]
@@ -8707,7 +8707,7 @@ provider custom,openai,anthropic,deepseek,google,xai,dashscope:
     runtime default off: low (<model> cannot disable thinking; using its lowest supported setting (low).)
     provider-default,disabled,automatic,none,minimal,low,medium,high,xhigh,max: {}
 
-## fields 8dda78e5 (76 models, e.g. aiand/moonshotai/kimi-k3)
+## fields 8dda78e5 (80 models, e.g. aiand/moonshotai/kimi-k3)
 provider custom:
   (no protocol)
     profile: compatible default=max [low high max]
@@ -9114,7 +9114,7 @@ provider custom,openai,anthropic,deepseek,google,xai,dashscope:
     runtime default off: disabled
     provider-default,disabled,automatic,none,minimal,low,medium,high,xhigh,max: {}
 
-## fields 92eae6cd (6 models, e.g. aihubmix/qwen3.8-2.4t-a95b)
+## fields 92eae6cd (7 models, e.g. aihubmix/qwen3.8-2.4t-a95b)
 provider custom,openai,anthropic,deepseek,google,xai,dashscope:
   (no protocol)
     profile: qwen default=xhigh [automatic low medium xhigh]
@@ -9158,7 +9158,7 @@ provider custom,openai,anthropic,deepseek,google,xai,dashscope:
     runtime default off: automatic (<model> cannot disable thinking; using its lowest supported setting (automatic).)
     provider-default,disabled,automatic,none,minimal,low,medium,high,xhigh,max: {}
 
-## fields 94a111ce (337 models, e.g. aiand/qwen/qwen3.6-27b)
+## fields 94a111ce (339 models, e.g. aiand/qwen/qwen3.6-27b)
 provider custom,openai,anthropic,deepseek,google,xai,dashscope:
   (no protocol)
     profile: qwen default=- [disabled automatic]
@@ -9891,7 +9891,7 @@ provider dashscope:
     runtime default off: disabled
     provider-default,disabled,automatic,none,minimal,low,medium,high,xhigh,max: {}
 
-## fields 9a276813 (520 models, e.g. 1024-x-1024/gpt-image-1.5)
+## fields 9a276813 (528 models, e.g. 1024-x-1024/gpt-image-1.5)
 provider custom,openai,anthropic,deepseek,google,xai,dashscope:
   (no protocol)
     profile: none
@@ -12792,7 +12792,7 @@ provider custom,openai,anthropic,deepseek,google,xai,dashscope:
     runtime default off: none
     provider-default,disabled,automatic,none,minimal,low,medium,high,xhigh,max: {}
 
-## fields d94fe1b6 (3 models, e.g. aiand/meta/muse-spark-open)
+## fields d94fe1b6 (4 models, e.g. aiand/meta/muse-spark-open)
 provider custom:
   (no protocol)
     profile: compatible default=- [disabled low medium high max]
@@ -14548,7 +14548,7 @@ provider custom,openai,anthropic,deepseek,google,xai,dashscope:
     runtime default off: disabled
     provider-default,disabled,automatic,none,minimal,low,medium,high,xhigh,max: {}
 
-## fields eeeb3b91 (8 models, e.g. gmi/MiniMaxAI/MiniMax-M3.1-Flash)
+## fields eeeb3b91 (9 models, e.g. gmi/MiniMaxAI/MiniMax-M3.1-Flash)
 provider custom:
   (no protocol)
     profile: compatible default=max [low medium high xhigh max]
@@ -14909,7 +14909,7 @@ provider dashscope:
     runtime default off: low (<model> cannot disable thinking; using its lowest supported setting (low).)
     provider-default,disabled,automatic,none,minimal,low,medium,high,xhigh,max: {}
 
-## fields ef6e238b (50 models, e.g. azure/apac/gpt-6.2-astra)
+## fields ef6e238b (55 models, e.g. azure/apac/gpt-6.2-astra)
 provider custom,openai,anthropic,deepseek,google,xai,dashscope:
   (no protocol)
     profile: openai default=- [none low medium high xhigh max]
@@ -16216,7 +16216,7 @@ provider custom,openai,anthropic,deepseek,google,xai,dashscope:
   google-generative-ai-v1
     runtime default off,provider-default,disabled,automatic,none,minimal,low,medium,high,xhigh,max: no request
 
-## bodies 1e06d0f2 (28 models, e.g. aiand/moonshotai/kimi-k3)
+## bodies 1e06d0f2 (30 models, e.g. aiand/moonshotai/kimi-k3)
   openai-chat-v1
     runtime default off,low: {"max_tokens":1000,"reasoning_effort":"low","tool_choice":"required"}
     provider-default: {"max_tokens":1000,"tool_choice":"auto"}
@@ -16256,7 +16256,7 @@ provider custom,openai,anthropic,deepseek,google,xai,dashscope:
   google-generative-ai-v1
     runtime default off,provider-default,disabled,automatic,none,minimal,low,medium,high,xhigh,max: no request
 
-## bodies 1edb4060 (951 models, e.g. aihubmix/claude-haiku-4-5)
+## bodies 1edb4060 (956 models, e.g. aihubmix/claude-haiku-4-5)
   openai-chat-v1
     runtime default off,disabled,automatic,none,minimal,low,medium,high,xhigh,max: {"max_tokens":1000,"temperature":0.7,"tool_choice":"required","top_p":0.9}
     provider-default: {"max_tokens":1000,"temperature":0.7,"tool_choice":"auto","top_p":0.9}
@@ -16499,7 +16499,7 @@ provider custom,openai,anthropic,deepseek,google,xai,dashscope:
   google-generative-ai-v1
     runtime default off,provider-default,disabled,automatic,none,minimal,low,medium,high,xhigh,max: no request
 
-## bodies 29b7b224 (199 models, e.g. aiand/openai/gpt-oss-120b)
+## bodies 29b7b224 (203 models, e.g. aiand/openai/gpt-oss-120b)
   openai-chat-v1
     runtime default off,low: {"max_tokens":1000,"reasoning_effort":"low","temperature":0.7,"tool_choice":"required","top_p":0.9}
     provider-default: {"max_tokens":1000,"temperature":0.7,"tool_choice":"auto","top_p":0.9}
@@ -16615,7 +16615,7 @@ provider custom,openai,anthropic,deepseek,google,xai,dashscope:
   google-generative-ai-v1
     runtime default off,provider-default,disabled,automatic,none,minimal,low,medium,high,xhigh,max: no request
 
-## bodies 2cb3ce58 (146 models, e.g. ai21.j2-mid-v1)
+## bodies 2cb3ce58 (151 models, e.g. ai21.j2-mid-v1)
   openai-chat-v1
     runtime default off,automatic: {"max_tokens":1000,"temperature":0.7,"tool_choice":"required","top_p":0.9}
     provider-default: {"max_tokens":1000,"temperature":0.7,"tool_choice":"auto","top_p":0.9}
@@ -16723,7 +16723,7 @@ provider custom,openai,anthropic,deepseek,google,xai,dashscope:
     runtime default off,disabled,automatic,none,minimal,low,medium,high,xhigh,max: {"generationConfig":{"maxOutputTokens":1000,"temperature":0.7,"topK":40,"topP":0.9},"toolConfig":{"functionCallingConfig":{"mode":"ANY"}}}
     provider-default: {"generationConfig":{"maxOutputTokens":1000,"temperature":0.7,"topK":40,"topP":0.9},"toolConfig":{"functionCallingConfig":{"mode":"AUTO"}}}
 
-## bodies 32814560 (47 models, e.g. aiand/zai-org/glm-5.3)
+## bodies 32814560 (49 models, e.g. aiand/zai-org/glm-5.3)
   openai-chat-v1
     runtime default off,low: {"max_tokens":1000,"reasoning_effort":"low","temperature":0.7,"tool_choice":"auto","top_p":0.9}
     provider-default,disabled,automatic,none,minimal,medium,xhigh: {"max_tokens":1000,"temperature":0.7,"tool_choice":"auto","top_p":0.9}
@@ -16988,7 +16988,7 @@ provider custom,openai,anthropic,deepseek,google,xai,dashscope:
     runtime default off,disabled,automatic,none,minimal,low,medium,high,xhigh,max: {"generationConfig":{"maxOutputTokens":1000,"temperature":0.7,"topK":40,"topP":0.9},"toolConfig":{"functionCallingConfig":{"mode":"ANY"}}}
     provider-default: {"generationConfig":{"maxOutputTokens":1000,"temperature":0.7,"topK":40,"topP":0.9},"toolConfig":{"functionCallingConfig":{"mode":"AUTO"}}}
 
-## bodies 3e88aa0e (112 models, e.g. azure_ai/FW-DeepSeek-V4-Flash)
+## bodies 3e88aa0e (115 models, e.g. aiand/deepseek-ai/deepseek-v4-pro-0813)
   openai-chat-v1
     runtime default off,disabled: {"max_tokens":1000,"temperature":0.7,"thinking":{"type":"disabled"},"tool_choice":"required","top_p":0.9}
     provider-default: {"max_tokens":1000,"temperature":0.7,"tool_choice":"auto","top_p":0.9}
@@ -17228,7 +17228,7 @@ provider custom,openai,anthropic,deepseek,google,xai,dashscope:
   google-generative-ai-v1
     runtime default off,provider-default,disabled,automatic,none,minimal,low,medium,high,xhigh,max: no request
 
-## bodies 48429573 (344 models, e.g. aiand/qwen/qwen3.6-27b)
+## bodies 48429573 (345 models, e.g. aiand/qwen/qwen3.6-27b)
   openai-chat-v1
     runtime default off,disabled: {"enable_thinking":false,"max_tokens":1000,"temperature":0.7,"tool_choice":"required","top_p":0.9}
     provider-default: {"max_tokens":1000,"temperature":0.7,"tool_choice":"auto","top_p":0.9}
@@ -17488,7 +17488,7 @@ provider custom,openai,anthropic,deepseek,google,xai,dashscope:
   google-generative-ai-v1
     runtime default off,provider-default,disabled,automatic,none,minimal,low,medium,high,xhigh,max: no request
 
-## bodies 552da0e2 (23 models, e.g. azure/apac/gpt-6.2-astra)
+## bodies 552da0e2 (25 models, e.g. azure/apac/gpt-6.2-astra)
   openai-chat-v1
     runtime default off,disabled,automatic,none,minimal,low,medium,high,xhigh,max: {"max_completion_tokens":1000,"reasoning_effort":"none","temperature":0.7,"tool_choice":"required","top_p":0.9}
     provider-default: {"max_completion_tokens":1000,"reasoning_effort":"none","temperature":0.7,"tool_choice":"auto","top_p":0.9}
@@ -17592,7 +17592,7 @@ provider custom,openai,anthropic,deepseek,google,xai,dashscope:
     runtime default off,disabled,automatic,none,minimal,low,medium,high,xhigh,max: {"generationConfig":{"maxOutputTokens":1000,"temperature":0.7,"topK":40,"topP":0.9},"toolConfig":{"functionCallingConfig":{"mode":"ANY"}}}
     provider-default: {"generationConfig":{"maxOutputTokens":1000,"temperature":0.7,"topK":40,"topP":0.9},"toolConfig":{"functionCallingConfig":{"mode":"AUTO"}}}
 
-## bodies 5a777f4a (6 models, e.g. global.openai.gpt-6.2-astra)
+## bodies 5a777f4a (8 models, e.g. global.openai.gpt-6-cyber)
   openai-chat-v1
     runtime default off,disabled,automatic,none,minimal,low,medium,high,xhigh,max: {"max_tokens":1000,"reasoning_effort":"none","temperature":0.7,"tool_choice":"required","top_p":0.9}
     provider-default: {"max_tokens":1000,"reasoning_effort":"none","temperature":0.7,"tool_choice":"auto","top_p":0.9}
@@ -17784,7 +17784,7 @@ provider custom,openai,anthropic,deepseek,google,xai,dashscope:
   google-generative-ai-v1
     runtime default off,provider-default,disabled,automatic,none,minimal,low,medium,high,xhigh,max: no request
 
-## bodies 60f187a5 (57 models, e.g. aiand/deepseek-ai/deepseek-v4-flash)
+## bodies 60f187a5 (58 models, e.g. aiand/deepseek-ai/deepseek-v4-flash)
   openai-chat-v1
     runtime default off,disabled: {"max_tokens":1000,"temperature":0.7,"thinking":{"type":"disabled"},"tool_choice":"required","top_p":0.9}
     provider-default,automatic,none,minimal,medium,xhigh: {"max_tokens":1000,"temperature":0.7,"tool_choice":"auto","top_p":0.9}
@@ -18108,7 +18108,7 @@ provider custom,openai,anthropic,deepseek,google,xai,dashscope:
   google-generative-ai-v1
     runtime default off,provider-default,disabled,automatic,none,minimal,low,medium,high,xhigh,max: no request
 
-## bodies 6eacf031 (45 models, e.g. amazon-nova/nova-lite-v1)
+## bodies 6eacf031 (46 models, e.g. amazon-nova/nova-lite-v1)
   openai-chat-v1
     runtime default off,automatic: {"max_tokens":1000,"tool_choice":"required","top_p":0.9}
     provider-default: {"max_tokens":1000,"tool_choice":"auto","top_p":0.9}
@@ -18254,7 +18254,7 @@ provider custom,openai,anthropic,deepseek,google,xai,dashscope:
   google-generative-ai-v1
     runtime default off,provider-default,disabled,automatic,none,minimal,low,medium,high,xhigh,max: no request
 
-## bodies 70c23fe0 (28 models, e.g. aiand/qwen/qwen3.8-27b)
+## bodies 70c23fe0 (29 models, e.g. aiand/qwen/qwen3.8-27b)
   openai-chat-v1
     runtime default off,disabled: {"enable_thinking":false,"max_tokens":1000,"reasoning_effort":"none","temperature":0.7,"tool_choice":"required","top_p":0.9}
     provider-default,none,minimal,high,max: {"max_tokens":1000,"temperature":0.7,"tool_choice":"auto","top_p":0.9}
@@ -18593,7 +18593,7 @@ provider custom,openai,anthropic,deepseek,google,xai,dashscope:
   google-generative-ai-v1
     runtime default off,provider-default,disabled,automatic,none,minimal,low,medium,high,xhigh,max: no request
 
-## bodies 83ae2dde (21 models, e.g. aiand/deepseek-ai/deepseek-v4.1-flash)
+## bodies 83ae2dde (22 models, e.g. aiand/deepseek-ai/deepseek-v4.1-flash)
   openai-chat-v1
     runtime default off,disabled: {"max_tokens":1000,"temperature":0.7,"thinking":{"type":"disabled"},"tool_choice":"required","top_p":0.9}
     provider-default: {"max_tokens":1000,"temperature":0.7,"tool_choice":"auto","top_p":0.9}
@@ -18711,7 +18711,7 @@ provider custom,openai,anthropic,deepseek,google,xai,dashscope:
   google-generative-ai-v1
     runtime default off,provider-default,disabled,automatic,none,minimal,low,medium,high,xhigh,max: no request
 
-## bodies 87c5ce34 (147 models, e.g. 1024-x-1024/gpt-image-1.5)
+## bodies 87c5ce34 (149 models, e.g. 1024-x-1024/gpt-image-1.5)
   openai-chat-v1
     runtime default off,disabled,automatic,none,minimal,low,medium,high,xhigh,max: {"max_tokens":1000,"tool_choice":"required"}
     provider-default: {"max_tokens":1000,"tool_choice":"auto"}
@@ -18842,7 +18842,7 @@ provider custom,openai,anthropic,deepseek,google,xai,dashscope:
     runtime default off,disabled,automatic,none,minimal,low,medium,high,xhigh,max: {"generationConfig":{"maxOutputTokens":1000,"temperature":0.7,"topK":40,"topP":0.9},"toolConfig":{"functionCallingConfig":{"mode":"ANY"}}}
     provider-default: {"generationConfig":{"maxOutputTokens":1000,"temperature":0.7,"topK":40,"topP":0.9},"toolConfig":{"functionCallingConfig":{"mode":"AUTO"}}}
 
-## bodies 8e102126 (3042 models, e.g. 1024-x-1024/50-steps/bedrock/amazon.nova-canvas-v1:0)
+## bodies 8e102126 (3145 models, e.g. 1024-x-1024/50-steps/bedrock/amazon.nova-canvas-v1:0)
   openai-chat-v1
     runtime default off,automatic: {"max_tokens":1000,"temperature":0.7,"tool_choice":"required","top_p":0.9}
     provider-default: {"max_tokens":1000,"temperature":0.7,"tool_choice":"auto","top_p":0.9}
@@ -19252,7 +19252,7 @@ provider custom,openai,anthropic,deepseek,google,xai,dashscope:
     runtime default off,disabled,automatic,none,minimal,low,medium,high,xhigh,max: {"generationConfig":{"maxOutputTokens":1000,"temperature":0.7,"topK":40,"topP":0.9},"toolConfig":{"functionCallingConfig":{"mode":"ANY"}}}
     provider-default: {"generationConfig":{"maxOutputTokens":1000,"temperature":0.7,"topK":40,"topP":0.9},"toolConfig":{"functionCallingConfig":{"mode":"AUTO"}}}
 
-## bodies a6b734c3 (38 models, e.g. azure_ai/DeepSeek-V4-Flash-0731)
+## bodies a6b734c3 (39 models, e.g. azure_ai/DeepSeek-V4-Flash-0731)
   openai-chat-v1
     runtime default off,none: {"max_tokens":1000,"temperature":0.7,"thinking":{"type":"disabled"},"tool_choice":"required","top_p":0.9}
     provider-default: {"max_tokens":1000,"temperature":0.7,"tool_choice":"auto","top_p":0.9}
@@ -19358,7 +19358,7 @@ provider custom,openai,anthropic,deepseek,google,xai,dashscope:
     medium: {"generationConfig":{"maxOutputTokens":1000,"temperature":0.7,"thinkingConfig":{"thinkingLevel":"medium"},"topK":40,"topP":0.9},"toolConfig":{"functionCallingConfig":{"mode":"ANY"}}}
     high: {"generationConfig":{"maxOutputTokens":1000,"temperature":0.7,"thinkingConfig":{"thinkingLevel":"high"},"topK":40,"topP":0.9},"toolConfig":{"functionCallingConfig":{"mode":"ANY"}}}
 
-## bodies ae2de969 (5 models, e.g. aiand/meta/muse-spark-open)
+## bodies ae2de969 (6 models, e.g. aiand/meta/muse-spark-open)
   openai-chat-v1
     runtime default off,disabled: {"max_tokens":1000,"reasoning_effort":"none","temperature":0.7,"tool_choice":"required","top_p":0.9}
     provider-default: {"max_tokens":1000,"temperature":0.7,"tool_choice":"auto","top_p":0.9}
@@ -19541,7 +19541,7 @@ provider custom,openai,anthropic,deepseek,google,xai,dashscope:
     medium: {"generationConfig":{"maxOutputTokens":1000,"temperature":0.7,"thinkingConfig":{"thinkingLevel":"medium"},"topK":40,"topP":0.9},"toolConfig":{"functionCallingConfig":{"mode":"ANY"}}}
     high: {"generationConfig":{"maxOutputTokens":1000,"temperature":0.7,"thinkingConfig":{"thinkingLevel":"high"},"topK":40,"topP":0.9},"toolConfig":{"functionCallingConfig":{"mode":"ANY"}}}
 
-## bodies bc3938d3 (97 models, e.g. aiand/moonshotai/kimi-k2.7-code)
+## bodies bc3938d3 (98 models, e.g. aiand/moonshotai/kimi-k2.7-code)
   openai-chat-v1
     runtime default off,automatic: {"max_tokens":1000,"tool_choice":"required"}
     provider-default: {"max_tokens":1000,"tool_choice":"auto"}
@@ -19588,7 +19588,7 @@ provider custom,openai,anthropic,deepseek,google,xai,dashscope:
   google-generative-ai-v1
     runtime default off,provider-default,disabled,automatic,none,minimal,low,medium,high,xhigh,max: no request
 
-## bodies bda9263a (128 models, e.g. anthropic.claude-instant-v1)
+## bodies bda9263a (132 models, e.g. anthropic.claude-instant-v1)
   openai-chat-v1
     runtime default off,disabled,automatic,none,minimal,low,medium,high,xhigh,max: {"max_tokens":1000,"temperature":0.7,"tool_choice":"required","top_p":0.9}
     provider-default: {"max_tokens":1000,"temperature":0.7,"tool_choice":"auto","top_p":0.9}
@@ -20025,7 +20025,7 @@ provider custom,openai,anthropic,deepseek,google,xai,dashscope:
     runtime default off,disabled,automatic,none,minimal,low,medium,high,xhigh,max: {"generationConfig":{"maxOutputTokens":1000,"temperature":0.7,"topK":40,"topP":0.9},"toolConfig":{"functionCallingConfig":{"mode":"ANY"}}}
     provider-default: {"generationConfig":{"maxOutputTokens":1000,"temperature":0.7,"topK":40,"topP":0.9},"toolConfig":{"functionCallingConfig":{"mode":"AUTO"}}}
 
-## bodies d3bf0b20 (9 models, e.g. bedrock_mantle/openai.gpt-6.2-astra)
+## bodies d3bf0b20 (10 models, e.g. bedrock_mantle/openai.gpt-6-cyber)
   openai-chat-v1
     runtime default off,disabled,automatic,none,minimal,low,medium,high,xhigh,max: {"max_tokens":1000,"reasoning_effort":"none","temperature":0.7,"tool_choice":"required","top_p":0.9}
     provider-default: {"max_tokens":1000,"reasoning_effort":"none","temperature":0.7,"tool_choice":"auto","top_p":0.9}
@@ -20249,7 +20249,7 @@ provider custom,openai,anthropic,deepseek,google,xai,dashscope:
   google-generative-ai-v1
     runtime default off,provider-default,disabled,automatic,none,minimal,low,medium,high,xhigh,max: no request
 
-## bodies e12fe8e9 (8 models, e.g. gmi/MiniMaxAI/MiniMax-M3.1-Flash)
+## bodies e12fe8e9 (9 models, e.g. gmi/MiniMaxAI/MiniMax-M3.1-Flash)
   openai-chat-v1
     runtime default off,low: {"max_tokens":1000,"reasoning_effort":"low","temperature":0.7,"tool_choice":"auto","top_p":0.9}
     provider-default,disabled,automatic,none,minimal: {"max_tokens":1000,"temperature":0.7,"tool_choice":"auto","top_p":0.9}
@@ -20345,7 +20345,7 @@ provider custom,openai,anthropic,deepseek,google,xai,dashscope:
     runtime default off,disabled,automatic,none,minimal,low,medium,high,xhigh,max: {"generationConfig":{"maxOutputTokens":1000,"temperature":0.7,"topK":40,"topP":0.9},"toolConfig":{"functionCallingConfig":{"mode":"ANY"}}}
     provider-default: {"generationConfig":{"maxOutputTokens":1000,"temperature":0.7,"topK":40,"topP":0.9},"toolConfig":{"functionCallingConfig":{"mode":"AUTO"}}}
 
-## bodies e543bd67 (2 models, e.g. groq/qwen/qwen3.8-27b)
+## bodies e543bd67 (3 models, e.g. groq/qwen/qwen3.8-27b)
   openai-chat-v1
     runtime default off,disabled: {"enable_thinking":false,"max_tokens":1000,"reasoning_effort":"none","temperature":0.7,"tool_choice":"required","top_p":0.9}
     provider-default: {"max_tokens":1000,"temperature":0.7,"tool_choice":"auto","top_p":0.9}
@@ -20488,7 +20488,7 @@ provider custom,openai,anthropic,deepseek,google,xai,dashscope:
     runtime default off,disabled,automatic,none,minimal,low,medium,high,xhigh,max: {"generationConfig":{"maxOutputTokens":1000,"temperature":0.7,"topK":40,"topP":0.9},"toolConfig":{"functionCallingConfig":{"mode":"ANY"}}}
     provider-default: {"generationConfig":{"maxOutputTokens":1000,"temperature":0.7,"topK":40,"topP":0.9},"toolConfig":{"functionCallingConfig":{"mode":"AUTO"}}}
 
-## bodies e811cdaf (4 models, e.g. aihubmix/qwen3.8-2.4t-a95b)
+## bodies e811cdaf (5 models, e.g. aihubmix/qwen3.8-2.4t-a95b)
   openai-chat-v1
     runtime default off,disabled,automatic,none,minimal,high,max: {"enable_thinking":true,"max_tokens":1000,"temperature":0.7,"tool_choice":"auto","top_p":0.9}
     provider-default: {"max_tokens":1000,"temperature":0.7,"tool_choice":"auto","top_p":0.9}
@@ -20596,7 +20596,7 @@ provider custom,openai,anthropic,deepseek,google,xai,dashscope:
     medium: {"generationConfig":{"maxOutputTokens":1000,"temperature":0.7,"thinkingConfig":{"thinkingLevel":"medium"},"topK":40,"topP":0.9},"toolConfig":{"functionCallingConfig":{"mode":"ANY"}}}
     high: {"generationConfig":{"maxOutputTokens":1000,"temperature":0.7,"thinkingConfig":{"thinkingLevel":"high"},"topK":40,"topP":0.9},"toolConfig":{"functionCallingConfig":{"mode":"ANY"}}}
 
-## bodies f1520b39 (6 models, e.g. fireworks_ai/accounts/fireworks/models/qwen3-embedding-4b)
+## bodies f1520b39 (7 models, e.g. fireworks_ai/accounts/fireworks/models/qwen3-embedding-4b)
   openai-chat-v1
     runtime default off,disabled: {"enable_thinking":false,"max_tokens":1000,"tool_choice":"required"}
     provider-default: {"max_tokens":1000,"tool_choice":"auto"}
@@ -20889,12 +20889,14 @@ ai21.jamba-1-5-mini-v1:0	7d4c23ed	8e102126
 ai21.jamba-instruct-v1:0	7d4c23ed	8e102126
 aiand/deepseek-ai/deepseek-v4-flash	292f9743	60f187a5
 aiand/deepseek-ai/deepseek-v4-pro	292f9743	60f187a5
+aiand/deepseek-ai/deepseek-v4-pro-0813	7cd6eaf6	3e88aa0e
 aiand/deepseek-ai/deepseek-v4.1-flash	292f9743	83ae2dde
 aiand/deepseek-ai/deepseek-v4.1-flash-1017	292f9743	60f187a5
 aiand/google/gemma-4-31b-it	7dc075a1	cd1a0e5f
 aiand/meta/muse-spark-open	d94fe1b6	ae2de969
 aiand/moonshotai/kimi-k2.7-code	7d4c23ed	bc3938d3
 aiand/moonshotai/kimi-k3	8dda78e5	1e06d0f2
+aiand/moonshotai/kimi-k3.1-pro	8dda78e5	1e06d0f2
 aiand/motif-technologies/motif-3	7d4c23ed	8e102126
 aiand/openai/gpt-oss-120b	50665211	29b7b224
 aiand/qwen/qwen3.6-27b	94a111ce	48429573
@@ -21489,6 +21491,7 @@ azure_ai/Llama-3.3-70B-Instruct	7d4c23ed	8e102126
 azure_ai/Llama-4-Maverick-17B-128E-Instruct-FP8	7d4c23ed	8e102126
 azure_ai/Llama-4-Scout-17B-16E-Instruct	7d4c23ed	8e102126
 azure_ai/MAI-Code-1.1-Flash	374a63ed	41c78f27
+azure_ai/MAI-Code-2-Flash	7d4c23ed	8e102126
 azure_ai/MAI-Cyber-1-Flash	7d4c23ed	8e102126
 azure_ai/MAI-DS-R1	7d4c23ed	8e102126
 azure_ai/MAI-Image-2.5	7d4c23ed	8e102126
@@ -21496,6 +21499,8 @@ azure_ai/MAI-Image-2.5-Flash	7d4c23ed	8e102126
 azure_ai/MAI-Image-2.5-Pro	7d4c23ed	8e102126
 azure_ai/MAI-Image-2.6	7d4c23ed	8e102126
 azure_ai/MAI-Image-2.6-Flash	7d4c23ed	8e102126
+azure_ai/MAI-Image-2.7	7d4c23ed	8e102126
+azure_ai/MAI-Image-2.7-Flash	7d4c23ed	8e102126
 azure_ai/MAI-Thinking-1	7d4c23ed	8e102126
 azure_ai/Microsoft-Decision-1	7d4c23ed	8e102126
 azure_ai/Microsoft-Decision-1.1	7d4c23ed	8e102126
@@ -21504,6 +21509,7 @@ azure_ai/Phi-4-mini-instruct	7d4c23ed	8e102126
 azure_ai/Phi-4-mini-reasoning	7d4c23ed	8e102126
 azure_ai/Phi-4-multimodal-instruct	7d4c23ed	8e102126
 azure_ai/Phi-4-reasoning	7d4c23ed	8e102126
+azure_ai/apac/Microsoft-Decision-1.1	7d4c23ed	8e102126
 azure_ai/claude-fable-5	7d8e3822	17fa4568
 azure_ai/claude-fable-5-1	7d8e3822	a70e0255
 azure_ai/claude-fable-5-2	7d8e3822	2c52eb91
@@ -21549,6 +21555,9 @@ azure_ai/doc-intelligence/prebuilt-document	7d4c23ed	8e102126
 azure_ai/doc-intelligence/prebuilt-layout	7d4c23ed	8e102126
 azure_ai/doc-intelligence/prebuilt-read	7d4c23ed	8e102126
 azure_ai/embed-v-4-0	7d4c23ed	8e102126
+azure_ai/eu/Microsoft-Decision-1.1	7d4c23ed	8e102126
+azure_ai/eu/grok-4-1-fast-non-reasoning	8a7ba322	29b7b224
+azure_ai/eu/grok-4-1-fast-reasoning	8a7ba322	29b7b224
 azure_ai/flux.2-pro	7d4c23ed	8e102126
 azure_ai/glm-flash-latest	c454043e	29b3dc77
 azure_ai/glm-latest	c454043e	69abcd9d
@@ -21574,9 +21583,13 @@ azure_ai/gpt-6-luna	fee21a4b	a71f371e
 azure_ai/gpt-6-sol	fee21a4b	a71f371e
 azure_ai/gpt-6.1-sol	d2bd8e78	2c14bfab
 azure_ai/gpt-6.1-terra	fee21a4b	a71f371e
+azure_ai/gpt-6.2-astra	ef6e238b	552da0e2
+azure_ai/gpt-6.2-sol	ef6e238b	552da0e2
 azure_ai/gpt-astra-latest	9a276813	1edb4060
 azure_ai/gpt-chat-latest	2c151ce5	7444fd5a
 azure_ai/gpt-image-2	9a276813	87c5ce34
+azure_ai/gpt-image-2.5-flare	9a276813	87c5ce34
+azure_ai/gpt-image-2.5-sunburst	9a276813	87c5ce34
 azure_ai/gpt-luna-latest	9a276813	1edb4060
 azure_ai/gpt-mini-latest	9a276813	1edb4060
 azure_ai/gpt-oss-120b	50665211	29b7b224
@@ -21618,6 +21631,9 @@ azure_ai/mistral-ocr-4-0	7d4c23ed	8e102126
 azure_ai/mistral-small-2503	7d4c23ed	6eacf031
 azure_ai/model-router	7d4c23ed	8e102126
 azure_ai/model_router	7d4c23ed	8e102126
+azure_ai/us/Microsoft-Decision-1.1	7d4c23ed	8e102126
+azure_ai/us/grok-4-1-fast-non-reasoning	8a7ba322	29b7b224
+azure_ai/us/grok-4-1-fast-reasoning	8a7ba322	29b7b224
 azure_ai/whisper	7d4c23ed	8e102126
 babbage-002	7d4c23ed	2cb3ce58
 baseten/MiniMaxAI/MiniMax-M2.5	7d4c23ed	8e102126
@@ -21663,6 +21679,7 @@ baseten/zai-org/GLM-5.2-Fast	842edcd7	e6ada834
 baseten/zai-org/GLM-5.3	8dda78e5	32814560
 baseten/zai-org/GLM-5.3-Fast	7d4c23ed	8e102126
 baseten/zai-org/GLM-5.3-Flash	8dda78e5	32814560
+baseten/zai-org/GLM-5.4	7d4c23ed	8e102126
 bedrock/*/1-month-commitment/cohere.command-light-text-v14	7d4c23ed	8e102126
 bedrock/*/1-month-commitment/cohere.command-text-v14	7d4c23ed	8e102126
 bedrock/*/6-month-commitment/cohere.command-light-text-v14	7d4c23ed	8e102126
@@ -22620,6 +22637,7 @@ bedrock_mantle/openai.gpt-5.6-luna	8a110220	54a71cc0
 bedrock_mantle/openai.gpt-5.6-sol	8a110220	54a71cc0
 bedrock_mantle/openai.gpt-5.6-terra	8a110220	54a71cc0
 bedrock_mantle/openai.gpt-6-astra	d2bd8e78	71573a70
+bedrock_mantle/openai.gpt-6-cyber	ef6e238b	d3bf0b20
 bedrock_mantle/openai.gpt-6-luna	fee21a4b	5bb45785
 bedrock_mantle/openai.gpt-6-sol	fee21a4b	5bb45785
 bedrock_mantle/openai.gpt-6.1-sol	d2bd8e78	71573a70
@@ -22627,6 +22645,8 @@ bedrock_mantle/openai.gpt-6.1-terra	fee21a4b	5bb45785
 bedrock_mantle/openai.gpt-6.2-astra	ef6e238b	d3bf0b20
 bedrock_mantle/openai.gpt-6.2-sol	ef6e238b	d3bf0b20
 bedrock_mantle/openai.gpt-daybreak-blue-5.6-sol	9a276813	1edb4060
+bedrock_mantle/openai.gpt-daybreak-blue-6-luna	9a276813	1edb4060
+bedrock_mantle/openai.gpt-daybreak-blue-6-sol	9a276813	1edb4060
 bedrock_mantle/openai.gpt-oss-120b	50665211	29b7b224
 bedrock_mantle/openai.gpt-oss-20b	50665211	29b7b224
 bedrock_mantle/openai.gpt-oss-safeguard-120b	50665211	29b7b224
@@ -23333,6 +23353,8 @@ elevenlabs/scribe_v1_experimental	7d4c23ed	8e102126
 elevenlabs/scribe_v2	7d4c23ed	8e102126
 elevenlabs/scribe_v2_realtime	7d4c23ed	8e102126
 elevenlabs/scribe_v2_realtime/keyterms	7d4c23ed	8e102126
+elevenlabs/scribe_v3_live	7d4c23ed	8e102126
+elevenlabs/scribe_v3_live/keyterms	7d4c23ed	8e102126
 embed-english-light-v3.0	7d4c23ed	8fe82389
 embed-english-v3.0	7d4c23ed	8fe82389
 embed-multilingual-light-v3.0	7d4c23ed	8fe82389
@@ -23485,9 +23507,14 @@ fal_ai/alibaba/wan-3.0-prime/text-to-video	12053068	1edb4060
 fal_ai/alibaba/wan-3.0/image-to-video	12053068	1edb4060
 fal_ai/alibaba/wan-3.0/reference-to-video	12053068	1edb4060
 fal_ai/alibaba/wan-3.0/text-to-video	12053068	1edb4060
+fal_ai/baidu/unlimited-svg	7d4c23ed	8e102126
 fal_ai/blackforestlabs/flux-3-max/image-to-video	7d4c23ed	8e102126
 fal_ai/blackforestlabs/flux-3-max/keyframes-to-video	7d4c23ed	8e102126
 fal_ai/blackforestlabs/flux-3-max/text-to-video	7d4c23ed	8e102126
+fal_ai/blackforestlabs/flux-3.1/edit-image	7d4c23ed	8e102126
+fal_ai/blackforestlabs/flux-3.1/fast/edit-image	7d4c23ed	8e102126
+fal_ai/blackforestlabs/flux-3.1/fast/text-to-image	7d4c23ed	8e102126
+fal_ai/blackforestlabs/flux-3.1/text-to-image	7d4c23ed	8e102126
 fal_ai/blackforestlabs/flux-3/draft-enhance	7d4c23ed	8e102126
 fal_ai/blackforestlabs/flux-3/edit-image	7d4c23ed	8e102126
 fal_ai/blackforestlabs/flux-3/edit-video	7d4c23ed	8e102126
@@ -23544,6 +23571,7 @@ fal_ai/bria/replace-background	7d4c23ed	8e102126
 fal_ai/bria/rmbg-3	7d4c23ed	8e102126
 fal_ai/bria/text-to-image/3.2	7d4c23ed	8e102126
 fal_ai/bria/upscale/creative	7d4c23ed	8e102126
+fal_ai/bria/upscale/image/exact	7d4c23ed	8e102126
 fal_ai/bria/video/background-removal	7d4c23ed	8e102126
 fal_ai/bria/video/background-removal/green-screen-despill	7d4c23ed	8e102126
 fal_ai/bria/video/background-removal/realtime	7d4c23ed	8e102126
@@ -23553,6 +23581,7 @@ fal_ai/bria/video/erase/mask	7d4c23ed	8e102126
 fal_ai/bria/video/erase/prompt	7d4c23ed	8e102126
 fal_ai/bria/video/increase-resolution	7d4c23ed	8e102126
 fal_ai/bytedance/omnihuman/v2	7d4c23ed	8e102126
+fal_ai/bytedance/seed-audio-1.5/video-translation	7d4c23ed	8e102126
 fal_ai/bytedance/seedance-2.0/fast/image-to-video	7d4c23ed	8e102126
 fal_ai/bytedance/seedance-2.0/fast/reference-to-video	7d4c23ed	8e102126
 fal_ai/bytedance/seedance-2.0/fast/text-to-video	7d4c23ed	8e102126
@@ -23776,6 +23805,10 @@ fal_ai/fal-ai/hidream-o1-image	50665211	29b7b224
 fal_ai/fal-ai/hidream-o1-image/dev	50665211	29b7b224
 fal_ai/fal-ai/hidream-o1-image/dev/edit	50665211	29b7b224
 fal_ai/fal-ai/hidream-o1-image/edit	50665211	29b7b224
+fal_ai/fal-ai/hunyuan-3d/v3.1/pro/image-to-3d	7d4c23ed	8e102126
+fal_ai/fal-ai/hunyuan-3d/v3.1/pro/text-to-3d	7d4c23ed	8e102126
+fal_ai/fal-ai/hunyuan-3d/v3.1/rapid/image-to-3d	7d4c23ed	8e102126
+fal_ai/fal-ai/hunyuan-3d/v3.1/rapid/text-to-3d	7d4c23ed	8e102126
 fal_ai/fal-ai/hunyuan-image/v2.1/text-to-image	7d4c23ed	8e102126
 fal_ai/fal-ai/hunyuan-image/v3/instruct/edit	7d4c23ed	8e102126
 fal_ai/fal-ai/hunyuan-image/v3/instruct/text-to-image	7d4c23ed	8e102126
@@ -23784,6 +23817,8 @@ fal_ai/fal-ai/hunyuan-video	7d4c23ed	8e102126
 fal_ai/fal-ai/hunyuan-video-image-to-video	7d4c23ed	8e102126
 fal_ai/fal-ai/hunyuan-video-v1.5/image-to-video	7d4c23ed	8e102126
 fal_ai/fal-ai/hunyuan-video-v1.5/text-to-video	7d4c23ed	8e102126
+fal_ai/fal-ai/hunyuan3d-v3/image-to-3d	7d4c23ed	8e102126
+fal_ai/fal-ai/hunyuan3d-v3/text-to-3d	7d4c23ed	8e102126
 fal_ai/fal-ai/hunyuan_world	7d4c23ed	8e102126
 fal_ai/fal-ai/iclight-v2	7d4c23ed	8e102126
 fal_ai/fal-ai/id-v2v	7d4c23ed	8e102126
@@ -23941,6 +23976,12 @@ fal_ai/fal-ai/ltxv-13b-098-distilled/image-to-video	7d4c23ed	8e102126
 fal_ai/fal-ai/ltxv-13b-098-distilled/multiconditioning	7d4c23ed	8e102126
 fal_ai/fal-ai/lumina-image/v2	7d4c23ed	8e102126
 fal_ai/fal-ai/marigold-v2	7d4c23ed	8e102126
+fal_ai/fal-ai/meshy/rigging	7d4c23ed	8e102126
+fal_ai/fal-ai/meshy/rigging/multi-animation	7d4c23ed	8e102126
+fal_ai/fal-ai/meshy/v6-preview/image-to-3d	7d4c23ed	8e102126
+fal_ai/fal-ai/meshy/v6-preview/text-to-3d	7d4c23ed	8e102126
+fal_ai/fal-ai/meshy/v6/image-to-3d	7d4c23ed	8e102126
+fal_ai/fal-ai/meshy/v6/text-to-3d	7d4c23ed	8e102126
 fal_ai/fal-ai/minimax/hailuo-02-fast/image-to-video	7d4c23ed	8e102126
 fal_ai/fal-ai/minimax/hailuo-02/pro/image-to-video	7d4c23ed	8e102126
 fal_ai/fal-ai/minimax/hailuo-02/pro/text-to-video	7d4c23ed	8e102126
@@ -24068,6 +24109,7 @@ fal_ai/fal-ai/recraft/v4/pro/text-to-vector	7d4c23ed	8e102126
 fal_ai/fal-ai/recraft/v4/text-to-image	7d4c23ed	8e102126
 fal_ai/fal-ai/recraft/v4/text-to-vector	7d4c23ed	8e102126
 fal_ai/fal-ai/recraft/vectorize	7d4c23ed	8e102126
+fal_ai/fal-ai/rife/exr	7d4c23ed	8e102126
 fal_ai/fal-ai/sana	7d4c23ed	8e102126
 fal_ai/fal-ai/sana/sprint	7d4c23ed	8e102126
 fal_ai/fal-ai/sana/v1.5/1.6b	7d4c23ed	8e102126
@@ -24231,6 +24273,19 @@ fal_ai/high/3840-x-2160/openai/gpt-image-2.5/flare/text-to-image	9a276813	1edb40
 fal_ai/high/3840-x-2160/openai/gpt-image-2.5/sunburst/edit	9a276813	1edb4060
 fal_ai/high/3840-x-2160/openai/gpt-image-2.5/sunburst/text-to-image	9a276813	1edb4060
 fal_ai/high/3840-x-2160/openai/gpt-image-2/edit	9a276813	1edb4060
+fal_ai/hitem3d/hi3d/image-to-3d	7d4c23ed	8e102126
+fal_ai/hitem3d/hi3d/multi-view-to-3d	7d4c23ed	8e102126
+fal_ai/hitem3d/hi3d/multicolor	7d4c23ed	8e102126
+fal_ai/hitem3d/hi3d/split	7d4c23ed	8e102126
+fal_ai/hitem3d/hi3d/texture	7d4c23ed	8e102126
+fal_ai/hitem3d/hi3d/v3.0/image-to-3d	7d4c23ed	8e102126
+fal_ai/hitem3d/hi3d/v3.0/multi-view-to-3d	7d4c23ed	8e102126
+fal_ai/hunyuan-3d/v3.6/image-to-3d	7d4c23ed	8e102126
+fal_ai/hunyuan-3d/v3.6/text-to-3d	7d4c23ed	8e102126
+fal_ai/hyper3d/lowpoly/image-to-3d	7d4c23ed	8e102126
+fal_ai/hyper3d/lowpoly/mesh-to-3d	7d4c23ed	8e102126
+fal_ai/hyper3d/lowpoly/text-to-3d	7d4c23ed	8e102126
+fal_ai/hyper3d/rigging	7d4c23ed	8e102126
 fal_ai/ideogram/v4.5	7d4c23ed	8e102126
 fal_ai/ideogram/v4.5/edit	7d4c23ed	8e102126
 fal_ai/ideogram/v4.6	7d4c23ed	8e102126
@@ -24238,6 +24293,8 @@ fal_ai/ideogram/v4.6/edit	7d4c23ed	8e102126
 fal_ai/ideogram/v4/instant	7d4c23ed	8e102126
 fal_ai/ideogram/v4/tiling	7d4c23ed	8e102126
 fal_ai/ideogram/v4/tiling/lora	7d4c23ed	8e102126
+fal_ai/kandinsky/image-sr/v2	7d4c23ed	8e102126
+fal_ai/kandinsky/video-sr/v2	7d4c23ed	8e102126
 fal_ai/kling/v4/flash/image-to-video	7d4c23ed	8e102126
 fal_ai/kling/v4/flash/reference-to-video	7d4c23ed	8e102126
 fal_ai/kling/v4/flash/text-to-video	7d4c23ed	8e102126
@@ -24373,12 +24430,27 @@ fal_ai/medium/3840-x-2160/openai/gpt-image-2.5/flare/text-to-image	9a276813	1edb
 fal_ai/medium/3840-x-2160/openai/gpt-image-2.5/sunburst/edit	9a276813	1edb4060
 fal_ai/medium/3840-x-2160/openai/gpt-image-2.5/sunburst/text-to-image	9a276813	1edb4060
 fal_ai/medium/3840-x-2160/openai/gpt-image-2/edit	9a276813	1edb4060
+fal_ai/meshy/n1/retexture	7d4c23ed	8e102126
+fal_ai/meshy/relief	7d4c23ed	8e102126
+fal_ai/meshy/rigging	7d4c23ed	8e102126
+fal_ai/meshy/rigging/multi-animation	7d4c23ed	8e102126
+fal_ai/meshy/t2.5/image-to-3d	7d4c23ed	8e102126
+fal_ai/meshy/t2.5/text-to-3d	7d4c23ed	8e102126
+fal_ai/meshy/t2/image-to-3d	7d4c23ed	8e102126
+fal_ai/meshy/t2/text-to-3d	7d4c23ed	8e102126
+fal_ai/meshy/v6-lite/retexture	7d4c23ed	8e102126
+fal_ai/meshy/v6/retexture	7d4c23ed	8e102126
+fal_ai/meshy/v7.1/image-to-3d	7d4c23ed	8e102126
+fal_ai/meshy/v7.1/multi-image-to-3d	7d4c23ed	8e102126
+fal_ai/meshy/v7.1/text-to-3d	7d4c23ed	8e102126
 fal_ai/meta/muse-image/edit	7d4c23ed	8e102126
 fal_ai/meta/muse-image/text-to-image	7d4c23ed	8e102126
 fal_ai/microsoft/mai-image-2.7/edit	7d4c23ed	8e102126
 fal_ai/microsoft/mai-image-2.7/flash/edit	7d4c23ed	8e102126
 fal_ai/microsoft/mai-image-2.7/flash/text-to-image	7d4c23ed	8e102126
 fal_ai/microsoft/mai-image-2.7/text-to-image	7d4c23ed	8e102126
+fal_ai/microsoft/moge-2	7d4c23ed	8e102126
+fal_ai/microsoft/moge-3	7d4c23ed	8e102126
 fal_ai/minimax/h3-max-turbo/extend-video	7d4c23ed	8e102126
 fal_ai/minimax/h3-max-turbo/image-to-video	7d4c23ed	8e102126
 fal_ai/minimax/h3-max-turbo/reference-to-video	7d4c23ed	8e102126
@@ -24446,6 +24518,17 @@ fal_ai/speridlabs/iris-z/small/text-to-rgbd	7d4c23ed	8e102126
 fal_ai/speridlabs/iris-z/text-to-image	7d4c23ed	8e102126
 fal_ai/speridlabs/iris-z/text-to-rgbd	7d4c23ed	8e102126
 fal_ai/tbc/mischief-1/image-to-video	7d4c23ed	8e102126
+fal_ai/tripo3d/h3.1/image-to-3d	7d4c23ed	8e102126
+fal_ai/tripo3d/h3.1/multiview-to-3d	7d4c23ed	8e102126
+fal_ai/tripo3d/h3.1/text-to-3d	7d4c23ed	8e102126
+fal_ai/tripo3d/p1/image-to-3d	7d4c23ed	8e102126
+fal_ai/tripo3d/p1/text-to-3d	7d4c23ed	8e102126
+fal_ai/tripo3d/p2/image-to-3d	7d4c23ed	8e102126
+fal_ai/tripo3d/p2/text-to-3d	7d4c23ed	8e102126
+fal_ai/tripo3d/tripo/remesh	7d4c23ed	8e102126
+fal_ai/tripo3d/tripo/segment	7d4c23ed	8e102126
+fal_ai/tripo3d/tripo/v2.5/image-to-3d	7d4c23ed	8e102126
+fal_ai/tripo3d/tripo/v2.5/multiview-to-3d	7d4c23ed	8e102126
 fal_ai/vast/eden-live-14b-video	7d4c23ed	8e102126
 fal_ai/vast/eden-live-5b-video	7d4c23ed	8e102126
 fal_ai/veed/fabric-1.0	7d4c23ed	8e102126
@@ -24995,6 +25078,8 @@ gemini/gemini-3.8-live-extended-thinking	ecd991f9	29b7b224
 gemini/gemini-4-argon	ecd991f9	41c78f27
 gemini/gemini-4-carbon	7af22a68	1edb4060
 gemini/gemini-4-hydrogen	7af22a68	1edb4060
+gemini/gemini-4-live	7af22a68	1edb4060
+gemini/gemini-4-live-translate	7af22a68	1edb4060
 gemini/gemini-4-neon	7af22a68	1edb4060
 gemini/gemini-decision-1	7af22a68	1edb4060
 gemini/gemini-embedding-001	7af22a68	87c5ce34
@@ -25018,8 +25103,6 @@ gemini/gemma-3-27b-it	7af22a68	bd9069f3
 gemini/gemma-4-26b-a4b-it	62f25eb7	1edb4060
 gemini/gemma-4-31b-it	7dc075a1	cd1a0e5f
 gemini/genie-4	7af22a68	1edb4060
-gemini/imagen-3.0-fast-generate-001	7af22a68	1edb4060
-gemini/imagen-3.0-generate-001	7af22a68	1edb4060
 gemini/learnlm-1.5-pro-experimental	7af22a68	1edb4060
 gemini/lyria-3-clip-preview	7af22a68	1edb4060
 gemini/lyria-3-pro-preview	7af22a68	1edb4060
@@ -25111,6 +25194,7 @@ github_copilot/text-embedding-3-small-inference	7d4c23ed	8e102126
 github_copilot/text-embedding-ada-002	7d4c23ed	6eacf031
 glm-4-7-251222	7d4c23ed	2cb3ce58
 glm-5.2	0f922369	d5555892
+global.amazon.ergo-1.0	7d4c23ed	2cb3ce58
 global.amazon.nova-2-lite-v1:0	94bbb5ab	ccbf4d97
 global.anthropic.claude-fable-5	7d8e3822	32d35b3b
 global.anthropic.claude-fable-5-1	7d8e3822	e409a03e
@@ -25140,6 +25224,7 @@ global.openai.gpt-5.6-luna	8a110220	4ec4b1e7
 global.openai.gpt-5.6-sol	8a110220	4ec4b1e7
 global.openai.gpt-5.6-terra	8a110220	4ec4b1e7
 global.openai.gpt-6-astra	d2bd8e78	f89a7049
+global.openai.gpt-6-cyber	ef6e238b	5a777f4a
 global.openai.gpt-6-luna	fee21a4b	9957369a
 global.openai.gpt-6-sol	fee21a4b	9957369a
 global.openai.gpt-6.1-sol	d2bd8e78	f89a7049
@@ -25147,6 +25232,8 @@ global.openai.gpt-6.1-terra	fee21a4b	9957369a
 global.openai.gpt-6.2-astra	ef6e238b	5a777f4a
 global.openai.gpt-6.2-sol	ef6e238b	5a777f4a
 global.openai.gpt-daybreak-blue-5.6-sol	9a276813	bda9263a
+global.openai.gpt-daybreak-blue-6-luna	9a276813	bda9263a
+global.openai.gpt-daybreak-blue-6-sol	9a276813	bda9263a
 global.twelvelabs.pegasus-1-2-v1:0	7d4c23ed	8e102126
 global.twelvelabs.pegasus-1-5-v1:0	7d4c23ed	8e102126
 global.xai.grok-4.6	3e731a43	2bf23fc8
@@ -25260,6 +25347,7 @@ gmi/tencent/HunyuanOCR	7d4c23ed	8e102126
 gmi/tencent/Hy3	70600c84	31fe7b7b
 gmi/tencent/hy3-preview	94bbb5ab	ccbf4d97
 gmi/tencent/hy4	7d4c23ed	8e102126
+gmi/tencent/hy4-flash	7d4c23ed	8e102126
 gmi/tencent/hy4-preview	8a49d307	1e23948e
 gmi/x-ai/grok-4.5	3e731a43	75cb9506
 gmi/xai/grok4.6	9f8e939c	1edb4060
@@ -25276,6 +25364,8 @@ gmi/zai-org/GLM-5.3	8dda78e5	32814560
 gmi/zai-org/GLM-5.3-Flash	8dda78e5	32814560
 gnani/prisma-v2.5	7d4c23ed	8e102126
 gnani/prisma-v3.0	7d4c23ed	8e102126
+gnani/timbre-v2.5	7d4c23ed	8e102126
+gnani/timbre-v3.0	7d4c23ed	8e102126
 google.gemma-3-12b-it	7d4c23ed	2cb3ce58
 google.gemma-3-27b-it	7d4c23ed	2cb3ce58
 google.gemma-3-4b-it	7d4c23ed	2cb3ce58
@@ -25456,6 +25546,8 @@ groq/llama-3.1-8b-instant	7d4c23ed	8e102126
 groq/llama-3.3-70b-versatile	7d4c23ed	8e102126
 groq/meta-llama/llama-prompt-guard-2-22m	7d4c23ed	bc3938d3
 groq/meta-llama/llama-prompt-guard-2-86m	7d4c23ed	bc3938d3
+groq/meta-models/muse-spark-open	d94fe1b6	ae2de969
+groq/minimaxai/minimax-m2.7	7d4c23ed	8e102126
 groq/openai/gpt-oss-120b	50665211	29b7b224
 groq/openai/gpt-oss-20b	50665211	29b7b224
 groq/openai/gpt-oss-safeguard-20b	50665211	29b7b224
@@ -25562,12 +25654,15 @@ jamba-mini-1.7	7d4c23ed	2cb3ce58
 jev-1.13.0	7d4c23ed	2cb3ce58
 jev-latest	7d4c23ed	2cb3ce58
 jev-preview	7d4c23ed	2cb3ce58
+jina-clip-v2	7d4c23ed	2cb3ce58
+jina-embeddings-v3	7d4c23ed	2cb3ce58
 jina-embeddings-v5-omni-nano	7d4c23ed	2cb3ce58
 jina-embeddings-v5-omni-small	7d4c23ed	2cb3ce58
 jina-embeddings-v5-text-nano	7d4c23ed	2cb3ce58
 jina-embeddings-v5-text-small	7d4c23ed	2cb3ce58
 jina-reranker-m0	7d4c23ed	2cb3ce58
 jina-reranker-v2-base-multilingual	7d4c23ed	2cb3ce58
+jina-reranker-v3	7d4c23ed	2cb3ce58
 jina-reranker-v3.5	7d4c23ed	2cb3ce58
 jp.amazon.nova-2-lite-v1:0	94bbb5ab	ccbf4d97
 jp.anthropic.claude-haiku-4-5-20251001-v1:0	a23e2c66	cd1a0e5f
@@ -25737,6 +25832,20 @@ low/1536-x-1024/gpt-image-1	9a276813	87c5ce34
 low/1536-x-1024/gpt-image-1-mini	9a276813	bd9069f3
 low/1536-x-1024/gpt-image-1.5	9a276813	87c5ce34
 low/1536-x-1024/gpt-image-1.5-2025-12-16	9a276813	87c5ce34
+lyceum/deepseek/deepseek-v4-flash-0731	40163ab7	a6b734c3
+lyceum/deepseek/deepseek-v4.1-flash	292f9743	83ae2dde
+lyceum/deepseek/deepseek-v4.1-flash-1017	292f9743	60f187a5
+lyceum/minimax/minimax-m3.1-flash	eeeb3b91	e12fe8e9
+lyceum/moonshotai/kimi-k2.7-code	7d4c23ed	bc3938d3
+lyceum/moonshotai/kimi-k3.1-pro	8dda78e5	1e06d0f2
+lyceum/qwen/qwen3-embedding-8b	94a111ce	f1520b39
+lyceum/qwen/qwen3.8-2.4t-a95b	92eae6cd	e811cdaf
+lyceum/qwen/qwen3.8-27b	70282732	70c23fe0
+lyceum/qwen/qwen3.8-27b-instant	70282732	e543bd67
+lyceum/z-ai/glm-5.3	8dda78e5	32814560
+lyceum/z-ai/glm-5.3-flash	8dda78e5	32814560
+lyceum/z-ai/glm-5.3-flash-instant	7d4c23ed	8e102126
+lyceum/z-ai/glm-5.3-instant	7d4c23ed	8e102126
 max-x-max/50-steps/stability.stable-diffusion-xl-v0	7d4c23ed	8e102126
 max-x-max/max-steps/stability.stable-diffusion-xl-v0	7d4c23ed	8e102126
 medium/1024-x-1024/gpt-image-1	9a276813	87c5ce34
@@ -25832,6 +25941,7 @@ mistral/devstral-latest	842edcd7	e6ada834
 mistral/devstral-medium-latest	7d4c23ed	8e102126
 mistral/devstral-small-latest	7d4c23ed	8e102126
 mistral/glm-5-2	d214b2e0	fe38f870
+mistral/glm-5-latest	7d4c23ed	8e102126
 mistral/labs-leanstral-1-5	7d4c23ed	8e102126
 mistral/labs-leanstral-1-5-1	8a49d307	1e23948e
 mistral/magistral-medium-latest	7d4c23ed	8e102126
@@ -25902,6 +26012,7 @@ mistral/zai-glm-5	7d4c23ed	8e102126
 mistral/zai-glm-5-2	100a6ab8	86f26855
 mistral/zai-glm-5-3	c454043e	29b3dc77
 mistral/zai-glm-5-3-flash	c454043e	29b3dc77
+mistral/zai-glm-5-4	7d4c23ed	8e102126
 mistral/zai-glm-latest	7d4c23ed	8e102126
 models/gemini-2.5-flash	5fcc95b5	61da6925
 moonshot.kimi-k2-thinking	7d4c23ed	2cb3ce58
@@ -25980,6 +26091,7 @@ nebius/deepseek-ai/DeepSeek-V4-Pro	292f9743	60f187a5
 nebius/deepseek-ai/DeepSeek-V4-Pro-0813	40163ab7	a6b734c3
 nebius/deepseek-ai/DeepSeek-V4.1-Flash	40163ab7	a6b734c3
 nebius/deepseek-ai/DeepSeek-V4.1-Flash-1017	40163ab7	a6b734c3
+nebius/deepseek-ai/DeepSeek-V4.1-Flash-1017-fast	7cd6eaf6	3e88aa0e
 nebius/google/gemma-3-27b-it	7af22a68	bd9069f3
 nebius/intfloat/e5-mistral-7b-instruct	7d4c23ed	8e102126
 nebius/meta-llama/Llama-3.3-70B-Instruct	7d4c23ed	8e102126
@@ -26011,6 +26123,7 @@ nebius/zai-org/GLM-5.1	08b51db5	88b30671
 nebius/zai-org/GLM-5.2	0f922369	09d01540
 nebius/zai-org/GLM-5.3	8dda78e5	32814560
 nebius/zai-org/GLM-5.3-Flash	8dda78e5	32814560
+nebius/zai-org/GLM-5.4	7d4c23ed	8e102126
 nimble/search	7d4c23ed	8e102126
 nomic-embed-text	7d4c23ed	b30b9f13
 nomic-embed-text-v2-moe	7d4c23ed	2cb3ce58
@@ -26254,6 +26367,7 @@ nvidia_nim/poolside/laguna-xs-2.1	7d4c23ed	8e102126
 nvidia_nim/ranking/nvidia/llama-3.2-nv-rerankqa-1b-v2	7d4c23ed	8e102126
 nvidia_nim/snowflake/arctic-embed-l	7d4c23ed	8e102126
 nvidia_nim/stepfun-ai/step-5-preview	374a63ed	29b7b224
+nvidia_nim/thinkingmachines/inkling-2-small	7d4c23ed	8e102126
 nvidia_nim/writer/palmyra-creative-122b	7d4c23ed	8e102126
 nvidia_nim/writer/palmyra-fin-70b-32k	7d4c23ed	8e102126
 nvidia_nim/writer/palmyra-med-70b	7d4c23ed	8e102126
@@ -26368,6 +26482,7 @@ openai.gpt-oss-120b-1:0	50665211	29b7b224
 openai.gpt-oss-20b-1:0	50665211	29b7b224
 openai.gpt-oss-safeguard-120b	50665211	0b2308d5
 openai.gpt-oss-safeguard-20b	50665211	0b2308d5
+openai/Qwen/Qwen3-ASR-1.7B	94a111ce	48429573
 openai/container	9a276813	1edb4060
 openai/gpt-5.6-sol	8a110220	e100688d
 openai/o3	50665211	6589f9d8
@@ -26480,6 +26595,7 @@ perplexity/google/gemini-3.8-flash	d0fa1e3c	b0a532b9
 perplexity/google/gemini-4-argon	d0fa1e3c	9220eeb2
 perplexity/google/gemini-4-carbon	7af22a68	1edb4060
 perplexity/google/gemini-4-hydrogen	7af22a68	1edb4060
+perplexity/google/gemini-4-neon	7af22a68	1edb4060
 perplexity/llama-2-70b-chat	7d4c23ed	8e102126
 perplexity/llama-3.1-70b-instruct	7d4c23ed	8e102126
 perplexity/llama-3.1-8b-instruct	7d4c23ed	8e102126
@@ -26576,6 +26692,8 @@ perplexity_orchestrator/google/gemini-3.5-flash-lite	e6790487	e66c5443
 perplexity_orchestrator/google/gemini-3.6-flash	d08f0d07	e66c5443
 perplexity_orchestrator/google/gemini-3.7-flash	d0fa1e3c	29b7b224
 perplexity_orchestrator/google/gemini-3.8-flash	d0fa1e3c	b0a532b9
+perplexity_orchestrator/google/gemini-4-hydrogen	7af22a68	1edb4060
+perplexity_orchestrator/google/gemini-4-neon	7af22a68	1edb4060
 perplexity_orchestrator/openai/gpt-5	48046c0e	f764ee3a
 perplexity_orchestrator/openai/gpt-5-mini	48046c0e	f764ee3a
 perplexity_orchestrator/openai/gpt-5-nano	48046c0e	f764ee3a
@@ -27021,6 +27139,7 @@ replicate/prunaai/p-image-edit	7d4c23ed	8e102126
 replicate/prunaai/p-image-edit-lora	7d4c23ed	8e102126
 replicate/prunaai/p-image-lora	7d4c23ed	8e102126
 replicate/prunaai/p-video-2-pro-avatar	7d4c23ed	8e102126
+replicate/prunaai/p-video-2-pro-lipsync	7d4c23ed	8e102126
 replicate/prunaai/p-video-2-pro-replace	7d4c23ed	8e102126
 replicate/prunaai/p-video-animate	7d4c23ed	8e102126
 replicate/prunaai/p-video-avatar	7d4c23ed	8e102126
@@ -27132,6 +27251,7 @@ runwayml/bria_fibo_edit_1_5	7d4c23ed	8e102126
 runwayml/eleven_multilingual_v2	7d4c23ed	8e102126
 runwayml/eleven_v3	7d4c23ed	8e102126
 runwayml/eleven_v4	7d4c23ed	8e102126
+runwayml/eleven_v4_turbo	7d4c23ed	8e102126
 runwayml/gemini_2.5_flash	7af22a68	1edb4060
 runwayml/gemini_image3.1_flash_lite	7af22a68	1edb4060
 runwayml/gemini_omni_flash	7af22a68	1edb4060
@@ -27225,9 +27345,13 @@ scaleway/qwen/qwen3.6-35b-a3b	94a111ce	48429573
 scx-ai/DeepSeek-V4.1-flash	292f9743	83ae2dde
 scx-ai/GLM-5.2	0f922369	09d01540
 scx-ai/GLM-5.3	8dda78e5	32814560
+scx-ai/GLM-5.4	7d4c23ed	8e102126
 scx-ai/Kimi-K3	8dda78e5	1e06d0f2
 scx-ai/Qwen3.8-Max	70282732	70c23fe0
 searxng/search	7d4c23ed	8e102126
+seltz/search	7d4c23ed	8e102126
+seltz/search-base	7d4c23ed	8e102126
+seltz/search-pro	7d4c23ed	8e102126
 serper/search	7d4c23ed	8e102126
 snowflake/claude-3-5-sonnet	7af22a68	1edb4060
 snowflake/claude-3-7-sonnet	7af22a68	1edb4060
@@ -27527,6 +27651,7 @@ together_ai/qwen-flash-latest	12053068	1edb4060
 together_ai/reflection/Beam-1.0-501B-A23B	7339b065	78e41205
 together_ai/ricursive-ai/Ripple-65B-Preview	7d4c23ed	8e102126
 together_ai/stabilityai/stable-diffusion-xl-base-1.0	7d4c23ed	8e102126
+together_ai/stepfun-ai/Step-5	7d4c23ed	8e102126
 together_ai/tencent/Hy4	7d4c23ed	8e102126
 together_ai/thinkingmachines/Inkling	f9d47486	5d5f7689
 together_ai/thinkingmachines/Inkling-2-Small	7d4c23ed	8e102126
@@ -27577,6 +27702,7 @@ us-gov.openai.gpt-oss-120b-1:0	50665211	29b7b224
 us-gov.openai.gpt-oss-20b-1:0	50665211	29b7b224
 us-gov.xai.grok-4.6	8a7ba322	0b2308d5
 us-gov.xai.grok-4.7	8a7ba322	0b2308d5
+us.amazon.ergo-1.0	7d4c23ed	2cb3ce58
 us.amazon.nova-2-lite-v1:0	94bbb5ab	ccbf4d97
 us.amazon.nova-2-pro-preview-20251202-v1:0	7d4c23ed	8e102126
 us.amazon.nova-canvas-v1:0	7d4c23ed	8e102126
@@ -27634,6 +27760,7 @@ us.openai.gpt-5.6-luna	8a110220	4ec4b1e7
 us.openai.gpt-5.6-sol	8a110220	4ec4b1e7
 us.openai.gpt-5.6-terra	8a110220	4ec4b1e7
 us.openai.gpt-6-astra	d2bd8e78	f89a7049
+us.openai.gpt-6-cyber	ef6e238b	5a777f4a
 us.openai.gpt-6-luna	fee21a4b	9957369a
 us.openai.gpt-6-sol	fee21a4b	9957369a
 us.openai.gpt-6.1-sol	d2bd8e78	f89a7049
@@ -27641,6 +27768,8 @@ us.openai.gpt-6.1-terra	fee21a4b	9957369a
 us.openai.gpt-6.2-astra	ef6e238b	5a777f4a
 us.openai.gpt-6.2-sol	ef6e238b	5a777f4a
 us.openai.gpt-daybreak-blue-5.6-sol	9a276813	bda9263a
+us.openai.gpt-daybreak-blue-6-luna	9a276813	bda9263a
+us.openai.gpt-daybreak-blue-6-sol	9a276813	bda9263a
 us.stability.stable-conservative-upscale-v1:0	7d4c23ed	8e102126
 us.stability.stable-creative-upscale-v1:0	7d4c23ed	8e102126
 us.stability.stable-fast-upscale-v1:0	7d4c23ed	8e102126
@@ -27827,6 +27956,7 @@ vertex_ai/deepseek-ai/deepseek-ocr-maas	e7f5c7af	1edb4060
 vertex_ai/deepseek-ai/deepseek-r1-0528-maas	7cd6eaf6	3e88aa0e
 vertex_ai/deepseek-ai/deepseek-v3.1-maas	e7f5c7af	1edb4060
 vertex_ai/deepseek-ai/deepseek-v3.2-maas	e7f5c7af	1edb4060
+vertex_ai/deepseek-ai/deepseek-v4.1-flash-1017-maas	7cd6eaf6	3e88aa0e
 vertex_ai/deepseek-ai/deepseek-v4.1-flash-maas	7cd6eaf6	3e88aa0e
 vertex_ai/gemini-2.0-flash	7af22a68	1edb4060
 vertex_ai/gemini-2.0-flash-lite	7af22a68	1edb4060
@@ -28193,3 +28323,20 @@ zerogpu/llama-3.1-8b-instruct-fast	7d4c23ed	8e102126
 zerogpu/llama-3.2-3b-instruct-fast	7d4c23ed	8e102126
 zerogpu/qwen3-30b-a3b-fp8	94a111ce	48429573
 zerogpu/qwen3.6-35b-a3b	94a111ce	48429573
+zoom_ai/add-on/diarization	7d4c23ed	8e102126
+zoom_ai/add-on/language_detection	7d4c23ed	8e102126
+zoom_ai/add-on/text_polishing	7d4c23ed	8e102126
+zoom_ai/auto	7d4c23ed	6eacf031
+zoom_ai/whisper	7d4c23ed	8e102126
+zoom_ai/zoom-scribe-ar	7d4c23ed	8e102126
+zoom_ai/zoom-scribe-de	7d4c23ed	8e102126
+zoom_ai/zoom-scribe-en	7d4c23ed	8e102126
+zoom_ai/zoom-scribe-en-pro	7d4c23ed	8e102126
+zoom_ai/zoom-scribe-es	7d4c23ed	8e102126
+zoom_ai/zoom-scribe-fr	7d4c23ed	8e102126
+zoom_ai/zoom-scribe-it	7d4c23ed	8e102126
+zoom_ai/zoom-scribe-ja	7d4c23ed	8e102126
+zoom_ai/zoom-scribe-ko	7d4c23ed	8e102126
+zoom_ai/zoom-scribe-multilingual	7d4c23ed	8e102126
+zoom_ai/zoom-scribe-pt	7d4c23ed	8e102126
+zoom_ai/zoom-scribe-zh	7d4c23ed	8e102126
