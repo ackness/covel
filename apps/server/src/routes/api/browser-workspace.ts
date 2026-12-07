@@ -229,17 +229,35 @@ export function createBrowserWorkspaceRoutes(
     if (wrongProfile) return wrongProfile;
     const guard = await resolveSessionParam(c);
     if (!guard.ok) return guard.response;
-    const parsed = await readJsonBody<{ checkpoint?: unknown }>(c);
+    const parsed = await readJsonBody<{
+      checkpoint?: unknown;
+      revision?: unknown;
+      actionId?: unknown;
+    }>(c);
     if (parsed instanceof Response) return parsed;
-
-    let checkpoint;
+    const { revision, actionId } = parsed.body;
+    const probe = !("checkpoint" in parsed.body);
+    let incoming: BrowserCheckpoint | undefined;
     try {
-      const validated = validateBrowserCheckpoint(parsed.body.checkpoint);
-      checkpoint = canonicalizeCheckpointLocales(validated);
-      if (!checkpoint) {
-        throw new BrowserSyncValidationError(
-          "checkpoint session locale must be a valid BCP 47 locale",
+      if (probe) {
+        if (
+          typeof revision !== "number" ||
+          !Number.isSafeInteger(revision) ||
+          revision < 1 ||
+          typeof actionId !== "string" ||
+          !actionId.trim()
+        )
+          throw new BrowserSyncValidationError(
+            "Expected a positive revision and non-empty actionId",
+          );
+      } else {
+        incoming = canonicalizeCheckpointLocales(
+          validateBrowserCheckpoint(parsed.body.checkpoint),
         );
+        if (!incoming)
+          throw new BrowserSyncValidationError(
+            "checkpoint session locale must be a valid BCP 47 locale",
+          );
       }
     } catch (error) {
       const message =
@@ -248,8 +266,9 @@ export function createBrowserWorkspaceRoutes(
     }
     const sessionId = c.req.param("id");
     if (
-      checkpoint.sessionId !== sessionId ||
-      checkpoint.profile !== "browser-private"
+      incoming &&
+      (incoming.sessionId !== sessionId ||
+        incoming.profile !== "browser-private")
     ) {
       return c.json(
         errorBody("Checkpoint session/profile does not match this route", {
@@ -268,7 +287,7 @@ export function createBrowserWorkspaceRoutes(
       mutate: async (live) => {
         const worldIds = [
           ...new Set(
-            [live.worldId, checkpoint.session.worldId].filter(
+            [live.worldId, incoming?.session.worldId].filter(
               (id): id is string => id !== undefined,
             ),
           ),
@@ -298,20 +317,22 @@ export function createBrowserWorkspaceRoutes(
             }
             const incarnation = sessionIncarnationIdentity(live);
             const head = cache.get(sessionId, incarnation);
-            if (head && checkpoint.revision < head.revision) {
+            const requestedRevision = incoming?.revision ?? Number(revision);
+            if (head && requestedRevision < head.revision) {
               return c.json(
                 errorBody("Browser checkpoint revision is stale", {
                   code: "revision_conflict",
                   details: {
                     expectedRevision: head.revision,
-                    actualRevision: checkpoint.revision,
+                    actualRevision: requestedRevision,
                   },
                 }),
                 409,
               );
             }
-            if (head?.revision === checkpoint.revision) {
-              if (head.actionId !== checkpoint.actionId) {
+            const requestedAction = incoming?.actionId ?? actionId;
+            if (head?.revision === requestedRevision) {
+              if (head.actionId !== requestedAction) {
                 return c.json(
                   errorBody(
                     "Browser checkpoint revision already has another head",
@@ -319,7 +340,7 @@ export function createBrowserWorkspaceRoutes(
                       code: "revision_conflict",
                       details: {
                         expectedActionId: head.actionId,
-                        actualActionId: checkpoint.actionId,
+                        actualActionId: requestedAction,
                       },
                     },
                   ),
@@ -328,6 +349,15 @@ export function createBrowserWorkspaceRoutes(
               }
             }
 
+            const checkpoint = incoming ?? head?.checkpoint;
+            if (
+              !checkpoint ||
+              (probe &&
+                (requestedRevision !== head?.revision ||
+                  checkpoint.session.worldId !== live.worldId))
+            ) {
+              return c.json({ uploadRequired: true });
+            }
             if (
               hasDurableJobs(checkpoint) &&
               (!head || !hasDurableJobs(head.checkpoint))
@@ -386,6 +416,22 @@ export function createBrowserWorkspaceRoutes(
                 404,
               );
             }
+            const reconcileJobs =
+              head &&
+              (hasDurableJobs(checkpoint) ||
+                (
+                  await c
+                    .get("store")
+                    .listPluginDataByNamespace(sessionId, "_runtime_jobs")
+                ).length > 0);
+            if (probe && reconcileJobs) return c.json({ uploadRequired: true });
+            if (!reconcileJobs && head?.revision === requestedRevision) {
+              return c.json({
+                ok: true,
+                revision: head.revision,
+                unchanged: true,
+              });
+            }
             const admittedCheckpoint = {
               ...checkpoint,
               world: checkpoint.world
@@ -406,13 +452,7 @@ export function createBrowserWorkspaceRoutes(
                   ) as BrowserCheckpoint["world"])
                 : null,
             };
-            if (
-              head &&
-              (hasDurableJobs(checkpoint) ||
-                (
-                  await c.get("store").listPluginDataSessionScope(sessionId)
-                ).some((row) => row.namespace === "_runtime_jobs"))
-            ) {
+            if (reconcileJobs && head) {
               if (!supportsBrowserDelta(head.checkpoint, checkpoint)) {
                 return c.json(
                   errorBody(
@@ -485,13 +525,6 @@ export function createBrowserWorkspaceRoutes(
                 revision: head.revision,
                 unchanged,
                 reconcileRequired: true,
-              });
-            }
-            if (head?.revision === checkpoint.revision) {
-              return c.json({
-                ok: true,
-                revision: head.revision,
-                unchanged: true,
               });
             }
             try {

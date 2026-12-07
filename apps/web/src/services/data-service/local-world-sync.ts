@@ -7,6 +7,12 @@ import type { WorldRecord } from "@covel/store/browser-sync";
 import i18n from "i18next";
 import * as api from "../api.js";
 import { ApiError, isNotFound } from "../api/request.js";
+import { getSharedServerInfo } from "../api/health.js";
+import { getOperatorToken } from "../session-credentials.js";
+
+export function usesReadOnlyCatalog(): boolean {
+  return getSharedServerInfo() !== null && !getOperatorToken();
+}
 
 export const BROWSER_WORLD_STORAGE = {
   scope: "browser",
@@ -87,6 +93,7 @@ export async function syncWorldToServer(world: WorldRecord): Promise<void> {
     return;
   }
 
+  if (usesReadOnlyCatalog()) return;
   try {
     await api.updateWorld(world.id, serverWorldPatch(world), {
       silentStatuses: [401],

@@ -24,6 +24,7 @@ const api = vi.hoisted(() => ({
   createWorld: vi.fn(),
   updateWorld: vi.fn(),
   getSession: vi.fn(),
+  probeBrowserCheckpoint: vi.fn(),
   createSession: vi.fn(),
   forkSessionFromSnapshot: vi.fn(),
   deleteSession: vi.fn(),
@@ -707,6 +708,36 @@ describe("LocalDataService browser-authoritative sync", () => {
 
     expect(api.createWorld).not.toHaveBeenCalled();
     expect(api.uploadBrowserCheckpoint).not.toHaveBeenCalled();
+  });
+
+  it("probes a shared mirror and uploads the browser save only on a miss", async () => {
+    const service = await serviceWithWorld();
+    const session = await createSave(service, "world-1", "sess-1", [], "en-US");
+    const shared = vi
+      .spyOn(await import("../api/health.js"), "getSharedServerInfo")
+      .mockReturnValue({});
+    try {
+      const workspace = createSessionWorkspace(service, "local");
+      api.probeBrowserCheckpoint.mockResolvedValueOnce({ unchanged: true });
+      await workspace.hydrate(session.id);
+      expect(api.probeBrowserCheckpoint).toHaveBeenCalledWith(
+        session.id,
+        1,
+        `local:create:${session.id}`,
+      );
+      expect(api.updateWorld).not.toHaveBeenCalled();
+      expect(api.uploadBrowserCheckpoint).not.toHaveBeenCalled();
+      api.probeBrowserCheckpoint.mockResolvedValueOnce({
+        uploadRequired: true,
+      });
+      await workspace.hydrate(session.id);
+      expect(api.uploadBrowserCheckpoint).toHaveBeenCalledWith(
+        session.id,
+        expect.objectContaining({ world: null, revision: 1 }),
+      );
+    } finally {
+      shared.mockRestore();
+    }
   });
 
   it.each(["existing", "recreated"])(

@@ -720,6 +720,7 @@ When forking from a snapshot, the client requests that same first export from th
 | PUT    | `/api/sessions/:id/browser-checkpoint` | Body `{ checkpoint }`. Replaces the temporary MemoryStore workspace in one transaction |
 | POST   | `/api/sessions/:id/browser-commit`     | Body `{ actionId, baseRevision, forkSnapshotId? }`. Exports the next full checkpoint   |
 
+- On the public trial, the browser can first send just `{ revision, actionId }` to `browser-checkpoint`. The server verifies session ownership and the current revision. `unchanged: true` means no upload is needed; `uploadRequired: true` means the browser must send `{ checkpoint }` because the mirror is missing or background work needs reconciliation. If a restart removed the session, the browser recreates it before uploading the save. Ordinary players send `world: null` to reference the existing world without rewriting the shared catalog.
 - `browser-checkpoint` rejects an outdated revision. It also rejects a fork where the revision is the same but the head is different.
 - A full replacement takes session metadata from the browser save, including the player's plugin selection (`pluginSelection`). The server keeps only its own credentials and capability generations, such as the owner token hash and the session incarnation.
 - `browser-commit` is idempotent for a repeated `actionId`, and returns the same commit.

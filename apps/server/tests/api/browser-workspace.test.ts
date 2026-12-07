@@ -53,6 +53,13 @@ async function upload(checkpoint: unknown): Promise<Response> {
   });
 }
 
+async function probe(revision: number, actionId: string): Promise<Response> {
+  return app.request(`/api/sessions/${SESSION_ID}/browser-checkpoint`, {
+    method: "PUT",
+    body: JSON.stringify({ revision, actionId }),
+  });
+}
+
 async function commit(
   actionId: string,
   baseRevision: number,
@@ -123,6 +130,15 @@ describe("browser-private workspace exchange", () => {
     );
     // A lost reply retries with the same action and gets the same commit.
     expect(await (await requestFirst()).json()).toEqual(first);
+    expect(await (await probe(1, first.actionId)).json()).toEqual({
+      ok: true,
+      revision: 1,
+      unchanged: true,
+    });
+    expect(await (await probe(2, "edited")).json()).toEqual({
+      uploadRequired: true,
+    });
+    expect((await probe(1, "another-head")).status).toBe(409);
     // Uploading that save back is the same head, not a replacement.
     expect(await (await upload(first.checkpoint)).json()).toMatchObject({
       ok: true,
@@ -222,6 +238,9 @@ describe("browser-private workspace exchange", () => {
     "preserves a %s job, detached output and browser edits during the next upload",
     async (status) => {
       const checkpoint = await queuedCheckpoint();
+      expect(
+        await (await probe(checkpoint.revision, checkpoint.actionId)).json(),
+      ).toEqual({ uploadRequired: true });
       const job = (await store.listPluginDataSessionScope(SESSION_ID))[0]!;
       await store.setPluginData({
         ...job,
