@@ -49,7 +49,7 @@ export function SessionHistoryCard({
   if (sessions.length === 0 && status === "success") return null;
 
   return (
-    <Card>
+    <Card className="ui-prep-card">
       <CollapsibleCardHeader
         expanded={expanded}
         onToggle={onToggle}
@@ -60,10 +60,13 @@ export function SessionHistoryCard({
             : undefined
         }
       >
-        <History className="w-4 h-4" />
+        <History className="h-4 w-4 text-(--accent-primary)" aria-hidden />
         {t("session.history", "Saved games")}
         {status === "success" && (
-          <Badge variant="secondary" className="text-xs ml-1">
+          <Badge
+            variant="outline"
+            className="ml-0.5 border-(--rule-color) bg-(--surface-inset)/65 px-2 py-0.5 text-[11px] font-medium tabular-nums text-muted-foreground"
+          >
             {sessions.length}
           </Badge>
         )}
@@ -71,7 +74,7 @@ export function SessionHistoryCard({
       {(expanded || status !== "success") && (
         <CardContent
           id="session-history-content"
-          className="space-y-2 px-4 pb-4"
+          className="space-y-2 px-4 pb-5 pt-1 sm:px-5"
         >
           {status === "loading" && (
             <p role="status" className="text-sm text-muted-foreground">
@@ -92,7 +95,7 @@ export function SessionHistoryCard({
             <div
               key={session.id}
               style={{ marginInlineStart: `${Math.min(depth, 4)}rem` }}
-              className="flex flex-wrap items-center justify-between gap-2 border border-border px-4 py-3 hover:bg-muted/50 transition-colors"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-(--radius-control) border border-(--rule-color) bg-(--surface-inset)/35 px-4 py-3 transition-colors hover:bg-(--surface-inset)/70"
             >
               <div className="flex min-w-0 flex-auto items-center gap-3">
                 <div

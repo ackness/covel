@@ -15,10 +15,10 @@ export function DimensionActions({ worldId, enabled }: DimensionActionsProps) {
   if (!enabled) return null;
 
   return (
-    <div className="flex items-center gap-2 px-1">
+    <div className="flex flex-wrap items-center gap-2 pt-1">
       <a href={api.exportDimensionsUrl(worldId)} download>
-        <Button variant="outline" size="sm" className="h-7 text-xs gap-1.5">
-          <Download className="w-3 h-3" />
+        <Button variant="outline" size="sm" className="h-7 gap-1.5 text-xs">
+          <Download className="h-3 w-3" aria-hidden />
           {t("session.exportDimensions")}
         </Button>
       </a>

@@ -22,7 +22,7 @@ export function ExecutionFlowPreview({
   if (selectedFlowSteps.length === 0) return null;
 
   return (
-    <div className="space-y-2 pt-2 border-t border-dashed border-border">
+    <div className="space-y-2.5 border-t border-dashed border-(--rule-color) pt-4">
       <div className="space-y-0.5">
         <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-widest flex items-center gap-1.5">
           <Zap className="w-3 h-3" />
@@ -63,17 +63,17 @@ export function ExecutionFlowPreview({
                   return (
                     <div
                       key={step.runtimeId}
-                      className="inline-flex items-center gap-1.5 bg-muted/40 border border-border px-2 py-1 text-xs"
+                      className="inline-flex items-center gap-1.5 rounded-(--radius-control) border border-(--rule-color) bg-(--surface-inset)/55 px-2.5 py-1 text-xs"
                       title={`${step.runtimeId} — ${step.trigger.type}`}
                     >
-                      <span className="font-medium truncate max-w-30">
+                      <span className="max-w-30 truncate font-medium">
                         {step.label}
                       </span>
                       <RuntimeFeatureBadges runtime={step} />
                       {bindingEntry?.slotName && (
                         <Badge
                           variant="outline"
-                          className="text-[8px] px-1 py-0 h-3"
+                          className="h-4.5 px-1.5 py-0 text-[10px] leading-none"
                         >
                           {bindingEntry.slotName}
                         </Badge>

@@ -1,4 +1,8 @@
-import { worldAccentColorSchema } from "@covel/shared";
+import {
+  pluginPitchSchema,
+  resolveI18nText,
+  worldAccentColorSchema,
+} from "@covel/shared";
 import type { WorldRecord } from "@/services/api.js";
 import type { SyntheticEvent } from "react";
 
@@ -67,4 +71,18 @@ export function worldVisual(
     image: worldCoverRef(world)?.url ?? DEFAULT_IMAGE,
     accent,
   };
+}
+
+/**
+ * The world's optional short genre/mode tagline (`pluginPitch.label`), resolved
+ * in the played locale. Returns `undefined` when the world declares none.
+ */
+export function worldPitchLabel(
+  world: Pick<WorldRecord, "metadata"> | null | undefined,
+  locale?: string,
+): string | undefined {
+  const parsed = pluginPitchSchema.safeParse(world?.metadata?.pluginPitch);
+  if (!parsed.success || !parsed.data.label) return undefined;
+  const resolved = resolveI18nText(parsed.data.label, locale)?.trim();
+  return resolved || undefined;
 }

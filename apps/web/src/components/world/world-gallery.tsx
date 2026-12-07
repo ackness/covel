@@ -38,11 +38,13 @@ function useWorldGalleryAnswer(
     let cancelled = false;
     let pending = galleryRequests.get(key);
     if (!pending) {
-      pending = getWorldGallery(worldId).catch(() => {
-        // Not kept: the next visit asks again.
-        galleryRequests.delete(key);
-        return NO_GALLERY;
-      });
+      pending = Promise.resolve()
+        .then(() => getWorldGallery(worldId))
+        .catch(() => {
+          // Not kept: the next visit asks again.
+          galleryRequests.delete(key);
+          return NO_GALLERY;
+        });
       galleryRequests.set(key, pending);
     }
     void pending.then((gallery) => {
@@ -166,11 +168,14 @@ export function ShowcaseBackdrop({
   slides,
   index,
   loading,
+  imgClassName = "",
 }: {
   readonly slides: readonly string[];
   readonly index: number;
   /** `lazy` for a cover that may sit far down a list. */
   readonly loading?: "eager" | "lazy";
+  /** Extra classes applied to the backdrop images (e.g. subtle hover scale). */
+  readonly imgClassName?: string;
 }) {
   const current = slides[index] ?? slides[0]!;
   const [settled, setSettled] = useState(current);
@@ -192,7 +197,7 @@ export function ShowcaseBackdrop({
           onError={applyFallbackWorldImage}
           alt=""
           aria-hidden="true"
-          className="absolute inset-0 h-full w-full object-cover"
+          className={`absolute inset-0 h-full w-full object-cover ${imgClassName}`}
           draggable={false}
         />
       )}
@@ -205,7 +210,7 @@ export function ShowcaseBackdrop({
         width={1536}
         height={1024}
         loading={loading}
-        className="ui-stage-crossfade absolute inset-0 h-full w-full object-cover"
+        className={`ui-stage-crossfade absolute inset-0 h-full w-full object-cover ${imgClassName}`}
         draggable={false}
         onAnimationEnd={() => setSettled(current)}
       />
@@ -228,9 +233,9 @@ export function SlideIndicator({
 }) {
   if (count < 2) return null;
   return (
-    <div className="ui-world-glass flex h-9 max-w-full items-center gap-1 rounded-(--radius-control) border px-1.5">
+    <div className="ui-world-glass flex h-9 max-w-full items-center gap-1 rounded-(--radius-control) border px-2">
       {label && (
-        <span className="max-w-56 truncate pl-1.5 pr-1 text-xs text-white/85">
+        <span className="max-w-52 truncate pl-1 pr-1.5 text-xs font-medium text-white/88">
           {label}
         </span>
       )}
@@ -241,7 +246,7 @@ export function SlideIndicator({
           slideshow.playing ? "world.slidesPause" : "world.slidesPlay",
         )}
         title={t(slideshow.playing ? "world.slidesPause" : "world.slidesPlay")}
-        className="flex size-7 items-center justify-center rounded-(--radius-control) hover:bg-white/15"
+        className="flex size-7 items-center justify-center rounded-(--radius-control) text-white/85 transition-colors hover:bg-white/15 hover:text-white"
       >
         {slideshow.playing ? (
           <Pause className="h-3.5 w-3.5" />
@@ -251,7 +256,7 @@ export function SlideIndicator({
       </button>
       {/* Past a dozen slides the dots are too small to aim at. */}
       {count <= 12 ? (
-        <div className="flex items-center">
+        <div className="flex items-center pr-0.5">
           {Array.from({ length: count }, (_, slide) => (
             <button
               key={slide}
@@ -262,10 +267,10 @@ export function SlideIndicator({
               className="group flex h-7 w-4 items-center justify-center"
             >
               <span
-                className={`block h-1.5 rounded-full transition-all ${
+                className={`block h-1.5 rounded-full transition-all duration-200 ${
                   slide === slideshow.index
-                    ? "w-3 bg-(--accent-primary)"
-                    : "w-1.5 bg-white/45 group-hover:bg-white/80"
+                    ? "w-4 bg-(--accent-primary)"
+                    : "w-1.5 bg-white/40 group-hover:bg-white/80"
                 }`}
               />
             </button>
@@ -304,6 +309,7 @@ function GalleryThumb({
   position,
   total,
   className,
+  eager = false,
   onOpen,
   t,
 }: {
@@ -311,6 +317,7 @@ function GalleryThumb({
   readonly position: number;
   readonly total: number;
   readonly className: string;
+  readonly eager?: boolean;
   readonly onOpen: () => void;
   readonly t: TFunction;
 }) {
@@ -322,7 +329,7 @@ function GalleryThumb({
       onClick={onOpen}
       aria-label={name ? `${name} — ${label}` : label}
       title={name || undefined}
-      className={`shrink-0 cursor-zoom-in overflow-hidden rounded-(--radius-control) ${className}`}
+      className={`group/thumb relative shrink-0 cursor-zoom-in overflow-hidden rounded-(--radius-control) ${className}`}
       style={{
         aspectRatio: item.width >= item.height * 1.2 ? "3 / 2" : "3 / 4",
       }}
@@ -330,10 +337,10 @@ function GalleryThumb({
       <img
         src={item.url}
         alt=""
-        loading="lazy"
+        loading={eager ? "eager" : "lazy"}
         decoding="async"
         // A portrait is cut at the knees, not at the face.
-        className="h-full w-full object-cover object-top"
+        className="h-full w-full object-cover object-top motion-safe:transition-transform motion-safe:duration-300 motion-safe:group-hover/thumb:scale-105"
         draggable={false}
       />
     </button>
@@ -345,6 +352,8 @@ export function WorldGalleryStrip({
   items,
   limit,
   surface = false,
+  eager = true,
+  size = "md",
   onOpen,
   t,
 }: {
@@ -352,12 +361,23 @@ export function WorldGalleryStrip({
   readonly limit: number;
   /** On a plain surface in the theme's colours, not over a darkened image. */
   readonly surface?: boolean;
+  /** Strips above the fold load eagerly so thumbnails do not flash blank. */
+  readonly eager?: boolean;
+  readonly size?: "sm" | "md";
   readonly onOpen: (index: number) => void;
   readonly t: TFunction;
 }) {
   if (items.length === 0) return null;
   const shown = items.slice(0, limit);
   const hidden = items.length - shown.length;
+  const thumbHeight =
+    size === "sm" ? "h-14" : surface ? "h-15 sm:h-16" : "h-17 sm:h-19";
+  const moreSize =
+    size === "sm"
+      ? "h-14 w-11 text-xs"
+      : surface
+        ? "h-15 w-11 text-xs sm:h-16 sm:w-12 sm:text-sm"
+        : "h-17 w-12 text-xs sm:h-19 sm:w-14 sm:text-sm";
   return (
     <div
       role="group"
@@ -370,10 +390,11 @@ export function WorldGalleryStrip({
           item={item}
           position={index}
           total={items.length}
-          className={`border transition-colors ${
+          eager={eager}
+          className={`border transition-all duration-200 ${thumbHeight} ${
             surface
-              ? "h-16 border-border bg-secondary hover:border-(--rule-strong-color)"
-              : "h-20 border-white/22 bg-white/8 hover:border-white/60"
+              ? "border-border/80 bg-secondary shadow-xs hover:border-(--rule-strong-color) motion-safe:hover:-translate-y-0.5"
+              : "border-white/20 bg-white/10 shadow-sm hover:border-white/65 motion-safe:hover:-translate-y-0.5"
           }`}
           onOpen={() => onOpen(index)}
           t={t}
@@ -385,10 +406,10 @@ export function WorldGalleryStrip({
           onClick={() => onOpen(shown.length)}
           aria-label={t("world.galleryAll", { total: items.length })}
           title={t("world.galleryAll", { total: items.length })}
-          className={`flex shrink-0 items-center justify-center rounded-(--radius-control) border text-sm tabular-nums ${
+          className={`flex shrink-0 items-center justify-center rounded-(--radius-control) border font-medium tabular-nums transition-all duration-200 ${moreSize} ${
             surface
-              ? "h-16 w-12 border-border bg-secondary text-muted-foreground hover:text-foreground"
-              : "ui-world-glass h-20 w-14"
+              ? "border-border/80 bg-secondary/80 text-muted-foreground hover:border-(--rule-strong-color) hover:bg-secondary hover:text-foreground"
+              : "ui-world-glass hover:border-white/50"
           }`}
         >
           +{hidden}
@@ -566,6 +587,7 @@ export function WorldCardCover({
   cover,
   eager,
   className,
+  compact = false,
   children,
   t,
 }: {
@@ -576,6 +598,8 @@ export function WorldCardCover({
   /** Among the first covers of the list, which load at once. */
   readonly eager: boolean;
   readonly className: string;
+  /** Smaller portrait cluster for inline list plates. */
+  readonly compact?: boolean;
   readonly children?: ReactNode;
   readonly t: TFunction;
 }) {
@@ -591,10 +615,11 @@ export function WorldCardCover({
     resting ? slides.length : 1,
     CARD_SLIDE_INTERVAL_MS,
   );
+  const maxFaces = compact ? 2 : 3;
   return (
     <div
       ref={ref}
-      className={`relative overflow-hidden ${className}`}
+      className={`relative overflow-hidden bg-muted ${className}`}
       onPointerEnter={() => setResting(true)}
       onPointerLeave={() => setResting(false)}
     >
@@ -602,29 +627,41 @@ export function WorldCardCover({
         slides={slides}
         index={slideshow.index}
         loading={eager ? "eager" : "lazy"}
+        imgClassName="motion-safe:transition-transform motion-safe:duration-500 motion-safe:group-hover:scale-[1.03]"
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-linear-to-t from-black/68 via-black/22 to-transparent"
       />
       {children}
       {pictures.length > 0 && (
         <button
           type="button"
-          onClick={() => setOpen(0)}
+          onClick={(event) => {
+            event.stopPropagation();
+            setOpen(0);
+          }}
           aria-label={t("world.galleryAll", { total: pictures.length })}
           title={t("world.galleryAll", { total: pictures.length })}
-          className="absolute bottom-2.5 left-3 flex cursor-zoom-in items-center"
+          className={`group/gal absolute flex cursor-zoom-in items-center ${
+            compact ? "bottom-2 left-2.5" : "bottom-2.5 left-3"
+          }`}
         >
-          {figures.slice(0, 3).map((item) => (
+          {figures.slice(0, maxFaces).map((item) => (
             <img
               key={item.id}
               src={item.url}
               alt=""
               loading="lazy"
               decoding="async"
-              className="-ml-2 size-9 rounded-full border-2 border-white/85 bg-black/40 object-cover object-top first:ml-0"
+              className={`-ml-2 rounded-full border-[1.5px] border-black/55 bg-black/45 object-cover object-top shadow-sm ring-1 ring-white/40 transition-transform duration-200 first:ml-0 motion-safe:group-hover/gal:scale-105 ${
+                compact ? "size-7" : "size-8.5"
+              }`}
               draggable={false}
             />
           ))}
-          <span className="ml-1.5 inline-flex items-center gap-1 rounded-full bg-black/55 px-2 py-0.5 text-xs tabular-nums text-white backdrop-blur-sm">
-            <Images className="h-3 w-3" aria-hidden />
+          <span className="ml-1.5 inline-flex items-center gap-1 rounded-full border border-white/18 bg-black/55 px-2 py-0.5 text-[11px] font-medium tabular-nums text-white/95 backdrop-blur-md transition-colors group-hover/gal:bg-black/75">
+            <Images className="h-3 w-3 opacity-85" aria-hidden />
             {pictures.length}
           </span>
         </button>

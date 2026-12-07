@@ -416,6 +416,13 @@ describe("session prep edition and saves", () => {
           name: { "en-US": "English world" },
           description: { "en-US": "English description" },
         },
+        pluginPitch: {
+          label: { "zh-CN": "默认玩法", "en-US": "English mode" },
+          description: {
+            "zh-CN": "默认玩法说明",
+            "en-US": "English mode overview",
+          },
+        },
       },
     };
     render(<SessionPrepScreen {...props({ world: translated })} />);
@@ -423,12 +430,12 @@ describe("session prep edition and saves", () => {
     await act(async () => {});
     expect(screen.queryByText("默认世界")).toBeNull();
     expect(screen.queryByText("默认简介")).toBeNull();
+    expect(screen.queryByText("默认玩法说明")).toBeNull();
     expect(screen.getAllByText("English world").length).toBeGreaterThanOrEqual(
       3,
     );
-    expect(
-      screen.getAllByText("English description").length,
-    ).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText("English description")).toHaveLength(1);
+    expect(screen.getByText("English mode overview")).toBeTruthy();
   });
 
   it("shows a save-list failure and retries without blocking a new game", async () => {

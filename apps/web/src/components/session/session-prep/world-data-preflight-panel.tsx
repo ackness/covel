@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { AlertTriangle, Database, Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge.js";
@@ -14,6 +15,7 @@ interface WorldDataPreflightPanelProps {
   status: PrepSectionStatus;
   error: string | null;
   onRetry: () => void;
+  actions?: ReactNode;
 }
 
 export function WorldDataPreflightPanel({
@@ -21,6 +23,7 @@ export function WorldDataPreflightPanel({
   status,
   error,
   onRetry,
+  actions,
 }: WorldDataPreflightPanelProps) {
   const { t } = useTranslation();
   const diagnostics = result?.diagnostics ?? [];
@@ -59,7 +62,7 @@ export function WorldDataPreflightPanel({
                 });
 
   return (
-    <div className="space-y-2 border-t border-dashed border-border pt-3">
+    <div className="space-y-2.5 border-t border-dashed border-(--rule-color) pt-4">
       <div className="flex items-center gap-2">
         <Database className="w-3.5 h-3.5 text-muted-foreground" />
         <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-widest">
@@ -67,11 +70,13 @@ export function WorldDataPreflightPanel({
         </h4>
         <Badge
           variant={
-            errors.length > 0 || status === "error"
-              ? "destructive"
-              : "secondary"
+            errors.length > 0 || status === "error" ? "destructive" : "outline"
           }
-          className="text-xs ml-auto"
+          className={
+            errors.length > 0 || status === "error"
+              ? "ml-auto text-xs"
+              : "ml-auto border-(--rule-color) bg-(--surface-inset)/60 px-2 py-0.5 text-[11px] font-medium text-muted-foreground"
+          }
         >
           {status === "loading" && (
             <Loader2 className="w-2.5 h-2.5 mr-1 animate-spin" />
@@ -132,6 +137,8 @@ export function WorldDataPreflightPanel({
           ))}
         </div>
       )}
+
+      {actions}
     </div>
   );
 }

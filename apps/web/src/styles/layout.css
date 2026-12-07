@@ -248,6 +248,63 @@
   }
 
   /* ── world list ─────────────────────────────────────────────── */
+  .ui-world-header {
+    border-bottom: var(--rule-thickness, 1px) var(--rule-style, solid)
+      color-mix(in oklab, var(--rule-color) 72%, transparent);
+  }
+
+  .ui-world-studio-card {
+    background: color-mix(in oklab, var(--surface-elevated) 88%, transparent);
+    box-shadow: var(--shadow-card);
+    transition:
+      border-color 160ms ease,
+      box-shadow 180ms ease;
+  }
+
+  .ui-world-studio-card:hover {
+    border-color: var(--rule-strong-color);
+  }
+
+  .ui-world-search {
+    background: var(--surface-elevated);
+  }
+
+  .ui-world-search:focus-within {
+    border-color: var(--accent-primary);
+    box-shadow: 0 0 0 2px
+      color-mix(in oklab, var(--accent-primary) 18%, transparent);
+  }
+
+  .ui-world-filter-chip {
+    display: inline-flex;
+    align-items: center;
+    height: 1.75rem;
+    padding: 0 0.625rem;
+    border-radius: var(--radius-control);
+    border: 1px solid var(--rule-color);
+    background: transparent;
+    color: var(--color-muted-foreground);
+    font-size: 0.75rem;
+    line-height: 1;
+    cursor: pointer;
+    transition:
+      border-color 140ms ease,
+      background-color 140ms ease,
+      color 140ms ease;
+  }
+
+  .ui-world-filter-chip:hover {
+    border-color: var(--rule-strong-color);
+    color: var(--color-foreground);
+  }
+
+  .ui-world-filter-chip[aria-pressed="true"] {
+    border-color: var(--accent-primary);
+    background: color-mix(in oklab, var(--accent-primary) 14%, transparent);
+    color: var(--color-foreground);
+    font-weight: 500;
+  }
+
   .ui-world-enter {
     background: var(--color-primary);
     border-color: transparent;
@@ -262,71 +319,357 @@
     );
   }
 
+  .ui-world-accent-bar {
+    background: linear-gradient(
+      90deg,
+      var(--world-accent, var(--accent-primary)) 0%,
+      color-mix(
+          in oklab,
+          var(--world-accent, var(--accent-primary)) 35%,
+          transparent
+        )
+        60%,
+      transparent 100%
+    );
+  }
+
   .ui-world-tag {
     display: inline-flex;
     align-items: center;
-    padding: 0.0625rem 0.5rem;
+    padding: 0.125rem 0.5rem;
     border-radius: var(--radius-sm);
     background: var(--color-secondary);
     color: var(--color-muted-foreground);
     font-size: 0.75rem;
+    line-height: 1.35;
   }
 
-  /* Showcase: always light text over a darkened cover, like the cover cards. */
+  /* High-contrast dark glass pill over cover photography in light & dark schemes. */
+  .ui-world-cover-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.125rem 0.45rem;
+    border: 1px solid rgb(255 255 255 / 0.22);
+    border-radius: var(--radius-sm);
+    background: rgb(8 11 16 / 0.56);
+    color: rgb(255 255 255 / 0.92);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    font-family: var(--type-meta);
+    font-size: 0.6875rem;
+    font-weight: 500;
+    letter-spacing: 0.08em;
+    line-height: 1.35;
+    text-transform: uppercase;
+  }
+
+  .ui-world-tile {
+    box-shadow: var(--shadow-card);
+    transition:
+      transform 200ms cubic-bezier(0.16, 1, 0.3, 1),
+      border-color 180ms ease,
+      box-shadow 200ms ease;
+  }
+
+  .ui-world-tile:hover {
+    transform: translateY(-2px);
+    border-color: color-mix(
+      in oklab,
+      var(--world-accent, var(--accent-primary)) 40%,
+      var(--rule-strong-color)
+    );
+    box-shadow:
+      0 14px 32px -20px rgb(0 0 0 / 0.32),
+      0 0 0 1px
+        color-mix(
+          in oklab,
+          var(--world-accent, var(--accent-primary)) 16%,
+          transparent
+        );
+  }
+
+  .ui-world-plate {
+    background: var(--surface-elevated);
+    box-shadow: var(--shadow-card);
+    transition:
+      transform 220ms cubic-bezier(0.16, 1, 0.3, 1),
+      border-color 180ms ease,
+      box-shadow 220ms ease;
+  }
+
+  .ui-world-plate:hover {
+    transform: translateY(-2px);
+    border-color: color-mix(
+      in oklab,
+      var(--world-accent, var(--accent-primary)) 55%,
+      var(--rule-strong-color)
+    );
+    box-shadow: 0 18px 42px -22px rgb(0 0 0 / 0.45);
+  }
+
+  /* Cover art scrims live in CSS so each theme can tint dark veils
+     harmoniously (e.g. luminous indigo in Aurora, warm sepia in Paper). */
+  .ui-world-plate-scrim {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background:
+      linear-gradient(
+        180deg,
+        rgb(8 11 18 / 0.3) 0%,
+        rgb(8 11 18 / 0.18) 30%,
+        rgb(8 11 18 / 0.62) 64%,
+        rgb(8 11 18 / 0.88) 100%
+      ),
+      linear-gradient(
+        90deg,
+        rgb(8 11 18 / 0.52) 0%,
+        rgb(8 11 18 / 0.16) 60%,
+        rgb(8 11 18 / 0.06) 100%
+      );
+  }
+
+  .ui-prep-hero {
+    background: var(--surface-elevated);
+    box-shadow: var(--shadow-card);
+  }
+
+  .ui-prep-hero-scrim {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background:
+      linear-gradient(
+        180deg,
+        rgb(8 11 18 / 0.32) 0%,
+        rgb(8 11 18 / 0.14) 32%,
+        rgb(8 11 18 / 0.72) 100%
+      ),
+      linear-gradient(
+        90deg,
+        rgb(8 11 18 / 0.82) 0%,
+        rgb(8 11 18 / 0.5) 52%,
+        rgb(8 11 18 / 0.14) 100%
+      );
+  }
+
+  .ui-world-row {
+    border-radius: var(--radius-card);
+    transition: background-color 160ms ease;
+  }
+
+  .ui-world-row:hover {
+    background: color-mix(in oklab, var(--color-foreground) 3%, transparent);
+  }
+
+  .ui-world-row-rule {
+    background: color-mix(
+      in oklab,
+      var(--world-accent, var(--accent-primary)) 72%,
+      transparent
+    );
+  }
+
+  .ui-world-continue-spotlight {
+    box-shadow: var(--shadow-card);
+    background: radial-gradient(
+      ellipse 70% 120% at 38% 50%,
+      color-mix(
+        in oklab,
+        var(--world-accent, var(--accent-primary)) 8%,
+        var(--color-card)
+      ),
+      var(--color-card) 72%
+    );
+  }
+
+  .ui-world-continue-blend {
+    background: linear-gradient(
+      180deg,
+      transparent 48%,
+      color-mix(in oklab, var(--color-card) 84%, transparent) 85%,
+      var(--color-card) 100%
+    );
+  }
+
+  @container (min-width: 42rem) {
+    .ui-world-continue-blend {
+      background: linear-gradient(
+        90deg,
+        transparent 66%,
+        color-mix(in oklab, var(--color-card) 74%, transparent) 90%,
+        var(--color-card) 100%
+      );
+    }
+  }
+
+  .ui-world-continue-bookmark {
+    border-left: 3px solid var(--world-accent, var(--accent-primary));
+    background: linear-gradient(
+      90deg,
+      color-mix(
+        in oklab,
+        var(--world-accent, var(--accent-primary)) 8%,
+        transparent
+      ),
+      transparent 48%
+    );
+  }
+
+  .ui-world-continue-bar {
+    box-shadow: var(--shadow-card);
+    border-left: 3px solid var(--world-accent, var(--accent-primary));
+    background: linear-gradient(
+      90deg,
+      color-mix(
+        in oklab,
+        var(--world-accent, var(--accent-primary)) 8%,
+        var(--surface-elevated)
+      ),
+      var(--surface-elevated) 44%
+    );
+  }
+
+  /* Showcase: multi-layer protective scrims keep copy crisp over dark or bright worlds. */
   .ui-world-showcase-scrim {
     position: absolute;
     inset: 0;
+    pointer-events: none;
     background:
-      linear-gradient(0deg, rgb(0 0 0 / 0.82) 0%, rgb(0 0 0 / 0) 46%),
+      linear-gradient(180deg, rgb(5 8 12 / 0.44) 0%, rgb(5 8 12 / 0) 22%),
+      linear-gradient(
+        0deg,
+        rgb(5 8 12 / 0.92) 0%,
+        rgb(5 8 12 / 0.58) 32%,
+        rgb(5 8 12 / 0) 64%
+      ),
       linear-gradient(
         90deg,
-        rgb(0 0 0 / 0.86) 0%,
-        rgb(0 0 0 / 0.5) 40%,
-        rgb(0 0 0 / 0.12) 72%,
-        rgb(0 0 0 / 0.3) 100%
+        rgb(5 8 12 / 0.84) 0%,
+        rgb(5 8 12 / 0.46) 40%,
+        rgb(5 8 12 / 0.1) 70%,
+        rgb(5 8 12 / 0.24) 100%
       );
   }
 
   /* Stacked on a phone, the copy runs the full width: darken evenly. */
   @media (max-width: 63.99rem) {
     .ui-world-showcase-scrim {
-      background: linear-gradient(
-        0deg,
-        rgb(0 0 0 / 0.88) 0%,
-        rgb(0 0 0 / 0.5) 100%
-      );
+      background:
+        linear-gradient(180deg, rgb(5 8 12 / 0.5) 0%, rgb(5 8 12 / 0) 24%),
+        linear-gradient(0deg, rgb(5 8 12 / 0.94) 0%, rgb(5 8 12 / 0.54) 100%);
     }
   }
 
+  .ui-world-showcase-aura {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: radial-gradient(
+      ellipse 52% 44% at 14% 92%,
+      color-mix(
+        in oklab,
+        var(--world-accent, var(--accent-primary)) 18%,
+        transparent
+      ),
+      transparent 70%
+    );
+  }
+
+  @keyframes ui-world-hero-in {
+    from {
+      opacity: 0;
+      transform: translateY(0.5rem);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  .ui-world-hero-enter {
+    animation: ui-world-hero-in 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
   .ui-world-glass {
-    border-color: rgb(255 255 255 / 0.28);
-    background: rgb(0 0 0 / 0.42);
-    color: #fff;
-    backdrop-filter: blur(8px);
+    border-color: rgb(255 255 255 / 0.2);
+    background: rgb(8 11 16 / 0.52);
+    color: rgb(255 255 255 / 0.94);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
   }
 
   .ui-world-glass:hover {
+    border-color: rgb(255 255 255 / 0.38);
     background: rgb(255 255 255 / 0.16);
+    color: #fff;
   }
 
   .ui-world-chip {
     padding: 0.1875rem 0.625rem;
-    border: 1px solid rgb(255 255 255 / 0.26);
+    border: 1px solid rgb(255 255 255 / 0.18);
     border-radius: var(--radius-sm);
-    color: rgb(255 255 255 / 0.9);
-    font-size: 0.78125rem;
+    background: rgb(8 11 16 / 0.44);
+    color: rgb(255 255 255 / 0.88);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    font-size: 0.75rem;
+    line-height: 1.35;
   }
 
   .ui-world-thumb {
-    border: 2px solid rgb(255 255 255 / 0.2);
+    border: 1.5px solid rgb(255 255 255 / 0.2);
+    background: #090c11;
+    transition:
+      border-color 180ms ease,
+      transform 200ms cubic-bezier(0.16, 1, 0.3, 1),
+      box-shadow 200ms ease;
+  }
+
+  .ui-world-thumb-img {
+    filter: brightness(0.76) saturate(0.88);
+  }
+
+  .ui-world-thumb-bar {
+    opacity: 0;
+    background: var(--world-accent, var(--accent-primary));
+    transition: opacity 180ms ease;
   }
 
   .ui-world-thumb:hover {
-    border-color: rgb(255 255 255 / 0.5);
+    border-color: rgb(255 255 255 / 0.52);
+    transform: translateY(-2px);
+  }
+
+  .ui-world-thumb:hover .ui-world-thumb-img {
+    filter: brightness(0.96) saturate(1);
+    transform: scale(1.03);
   }
 
   .ui-world-thumb[aria-pressed="true"] {
-    border-color: var(--accent-primary);
+    border-color: var(--world-accent, var(--accent-primary));
+    box-shadow:
+      0 10px 28px -10px
+        color-mix(
+          in oklab,
+          var(--world-accent, var(--accent-primary)) 65%,
+          transparent
+        ),
+      0 0 0 1px
+        color-mix(
+          in oklab,
+          var(--world-accent, var(--accent-primary)) 35%,
+          transparent
+        );
+  }
+
+  .ui-world-thumb[aria-pressed="true"] .ui-world-thumb-img {
+    filter: brightness(1) saturate(1.04);
+    transform: scale(1.05);
+  }
+
+  .ui-world-thumb[aria-pressed="true"] .ui-world-thumb-bar {
+    opacity: 1;
   }
 
   .ui-world-thumb:focus-visible {

@@ -53,6 +53,7 @@ export interface UsePluginSelectionResult {
   pluginGroups: ReturnType<typeof groupPlugins>;
   setPluginSearch: (value: string) => void;
   togglePluginTag: (tag: string) => void;
+  clearPluginFilters: () => void;
   applyPack: (packId: string) => void;
   /**
    * Back to the smallest set that still tells a story: the narrative plugins
@@ -328,6 +329,11 @@ export function usePluginSelection(
     });
   }, []);
 
+  const clearPluginFilters = useCallback(() => {
+    setPluginSearch("");
+    setActivePluginTags(new Set());
+  }, []);
+
   const applyPack = useCallback(
     (packId: string) => {
       const pack = pluginPacks.find((item) => item.id === packId);
@@ -517,6 +523,7 @@ export function usePluginSelection(
     pluginGroups,
     setPluginSearch,
     togglePluginTag,
+    clearPluginFilters,
     applyPack,
     resetToMinimal,
     togglePlugin,

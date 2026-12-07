@@ -10,6 +10,8 @@ interface SessionBreadcrumbProps {
   onGoWorldSelect?: () => void;
   onGoPrep?: () => void;
   disabled?: boolean;
+  /** Light-on-dark typography when placed over cover photography. */
+  onDarkSurface?: boolean;
 }
 
 export function SessionBreadcrumb({
@@ -19,6 +21,7 @@ export function SessionBreadcrumb({
   onGoWorldSelect,
   onGoPrep,
   disabled,
+  onDarkSurface = false,
 }: SessionBreadcrumbProps) {
   const { t } = useTranslation();
 
@@ -56,7 +59,11 @@ export function SessionBreadcrumb({
   // both the wrapping nav AND each cell must enforce nowrap or CJK content
   // wraps character-by-character into a vertical column.
   return (
-    <nav className="flex items-center gap-1.5 text-xs text-muted-foreground min-w-0 max-w-full overflow-hidden whitespace-nowrap">
+    <nav
+      className={`flex items-center gap-1.5 text-xs min-w-0 max-w-full overflow-hidden whitespace-nowrap ${
+        onDarkSurface ? "text-white/68" : "text-muted-foreground"
+      }`}
+    >
       {items.map((item, i) => {
         const isLast = i === items.length - 1;
         // At narrow widths, hide all intermediate steps so the active node
@@ -78,7 +85,9 @@ export function SessionBreadcrumb({
             )}
             {item.onClick ? (
               <button
-                className="hover:text-primary transition-colors underline-offset-2 hover:underline truncate max-w-56"
+                className={`${
+                  onDarkSurface ? "hover:text-white" : "hover:text-primary"
+                } transition-colors underline-offset-2 hover:underline truncate max-w-56`}
                 onClick={item.onClick}
               >
                 {item.label}
@@ -86,7 +95,11 @@ export function SessionBreadcrumb({
             ) : (
               <span
                 className={`truncate max-w-56 ${
-                  item.active ? "text-foreground font-medium" : ""
+                  item.active
+                    ? onDarkSurface
+                      ? "text-white/95 font-medium"
+                      : "text-foreground font-medium"
+                    : ""
                 }`}
               >
                 {item.label}

@@ -413,14 +413,75 @@ html[data-theme="book"] .ui-world-heading {
   line-height: 1.15;
 }
 
+html[data-theme="book"] .ui-world-header {
+  border-bottom-color: var(--rule-color);
+}
+
+html[data-theme="book"] .ui-world-studio-card {
+  background: transparent;
+  box-shadow: none;
+}
+
+html[data-theme="book"] .ui-world-search {
+  border: 0;
+  border-bottom: 1px solid var(--rule-color);
+  border-radius: 0;
+  background: transparent;
+  padding-inline: 0.25rem;
+}
+
+html[data-theme="book"] .ui-world-search:focus-within {
+  border-bottom-color: var(--accent-primary);
+  box-shadow: none;
+}
+
+html[data-theme="book"] .ui-world-tag {
+  border: 1px solid var(--rule-color);
+  background: transparent;
+}
+
+/* Calm ink-tinted anthology button at rest; fills decisively on hover. */
 html[data-theme="book"] .ui-world-enter {
-  background: var(--color-foreground);
-  color: var(--surface-page);
+  border-color: color-mix(
+    in oklab,
+    var(--accent-primary) 52%,
+    var(--rule-color)
+  );
+  background: color-mix(in oklab, var(--accent-primary) 14%, transparent);
+  color: var(--color-foreground);
 }
 
 html[data-theme="book"] .ui-world-enter:hover {
+  border-color: transparent;
   background: var(--accent-primary);
   color: var(--color-primary-foreground);
+}
+
+/* The bookmark banner's single primary resume action takes full accent ink. */
+html[data-theme="book"] .ui-world-continue-bookmark .ui-world-enter {
+  border-color: transparent;
+  background: var(--accent-primary);
+  color: var(--color-primary-foreground);
+}
+
+html[data-theme="book"] .ui-world-continue-bookmark .ui-world-enter:hover {
+  background: color-mix(
+    in oklab,
+    var(--accent-primary) 86%,
+    var(--color-foreground)
+  );
+}
+
+/* Session prep: quiet editorial colophon panel & rice-paper sticky rules. */
+html[data-theme="book"] .ui-prep-panel {
+  border-inline: 0;
+  border-radius: 0;
+  background: color-mix(in oklab, var(--surface-elevated) 55%, transparent);
+  box-shadow: none;
+}
+
+html[data-theme="book"] .prep-sticky-header {
+  background: color-mix(in oklab, var(--surface-page) 95%, transparent);
 }
 
 /* ── Session toolbar: text switches, like the panel tabs ─────── */

@@ -31,4 +31,5 @@ export interface CollapsibleCardHeaderProps {
   contentId: string;
   children: ReactNode;
   summary?: ReactNode;
+  className?: string;
 }
