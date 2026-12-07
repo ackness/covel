@@ -46,6 +46,7 @@ import {
   isBrowserWorldMirror,
   serverCheckpointWorld,
   syncWorldToServer,
+  usesReadOnlyCatalog,
 } from "./local-world-sync.js";
 import type {
   DataService,
@@ -917,14 +918,31 @@ export class LocalDataService implements DataService {
 
     // Keep the transient mirror current as well as present. Plugin planning and
     // world-data preflight run before session creation and depend on metadata.
-    await syncWorldToServer(world);
+    const readOnlyCatalog = usesReadOnlyCatalog();
+    if (!readOnlyCatalog) await syncWorldToServer(world);
 
-    // Ensure session exists on server (pass local ID so server uses the same ID)
+    // A shared catalog already owns the world. Check the mirror under lock
+    // instead of uploading a save the host just exported to this browser.
+    const probeHead = readOnlyCatalog && !hasEphemeralServerJobRows(checkpoint);
     let createdServerSession = false;
     try {
-      await api.getSession(serverSessionId, { silentErrors: true });
+      if (probeHead) {
+        const probe = await api.probeBrowserCheckpoint(
+          serverSessionId,
+          checkpoint.revision,
+          checkpoint.actionId,
+        );
+        if (probe.unchanged) return;
+      } else {
+        await api.getSession(serverSessionId, { silentErrors: true });
+      }
     } catch (err) {
-      if (!isNotFound(err)) throw err;
+      if (
+        !isNotFound(err) ||
+        (probeHead &&
+          !(err instanceof ApiError && err.code === "session_not_found"))
+      )
+        throw err;
       await api.createSession(
         serverWorldId,
         serverSessionId,
@@ -967,7 +985,9 @@ export class LocalDataService implements DataService {
 
     // Every save starts from the server's first export, so the upload restores
     // it whole; a retained input delta asks the browser to reconcile.
-    const checkpointWorld = serverCheckpointWorld(world);
+    const checkpointWorld = readOnlyCatalog
+      ? null
+      : serverCheckpointWorld(world);
     const hasStaleJobs = hasEphemeralServerJobRows(checkpoint);
     let uploaded;
     try {

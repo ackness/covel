@@ -460,6 +460,22 @@ export function warnWhenCheckpointNearLimit(
   );
 }
 
+/** A missing mirror returns 404; an evicted or different head needs the full upload. */
+export function probeBrowserCheckpoint(
+  sessionId: string,
+  revision: number,
+  actionId: string,
+): Promise<{ unchanged?: boolean; uploadRequired?: boolean }> {
+  return request(
+    `/api/sessions/${encodeURIComponent(sessionId)}/browser-checkpoint`,
+    {
+      method: "PUT",
+      body: JSON.stringify({ revision, actionId }),
+      silentStatuses: [404],
+    },
+  );
+}
+
 /** Hydrate the server's transient MemoryStore from the browser authority. */
 export async function uploadBrowserCheckpoint(
   sessionId: string,

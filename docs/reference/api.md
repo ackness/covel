@@ -720,6 +720,7 @@ curl -X DELETE http://localhost:3001/api/sessions/<sessionId>
 | PUT  | `/api/sessions/:id/browser-checkpoint` | body `{ checkpoint }`；事务性地替换临时 MemoryStore 工作区                    |
 | POST | `/api/sessions/:id/browser-commit`     | body `{ actionId, baseRevision, forkSnapshotId? }`，导出下一版完整 checkpoint |
 
+- 公开体验站的浏览器可以先向 `browser-checkpoint` 只发送 `{ revision, actionId }`。服务端检查会话归属和当前版本；返回 `unchanged: true` 时无需重传。返回 `uploadRequired: true`（没有匹配的副本或需要核对后台任务）时，再发送 `{ checkpoint }`。服务重启导致会话不存在时，浏览器先重建会话，再上传存档。普通玩家的上传用 `world: null` 引用服务端已有的世界，不改写共享目录。
 - `browser-checkpoint` 拒绝过期的 revision，也拒绝 revision 相同但 head 不同的分叉。
 - 整体替换时，会话元数据以浏览器存档为准（包括玩家的插件选择 `pluginSelection`）；服务端只保留自己的凭据和能力代次，例如 owner token 哈希与会话 incarnation。
 - `browser-commit` 对重复的 `actionId` 是幂等的，返回同一个 commit。
