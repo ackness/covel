@@ -12,4 +12,32 @@
     // Path and URL validation matches control characters to reject them.
     "no-control-regex": "off",
   },
+  "overrides": [
+    {
+      // Enforce no bare `any` in production TypeScript source files.
+      "files": [
+        "apps/*/src/**/*.ts",
+        "apps/*/src/**/*.tsx",
+        "packages/*/src/**/*.ts",
+        "packages/*/src/**/*.tsx",
+      ],
+      "rules": {
+        "typescript/no-explicit-any": "error",
+      },
+    },
+    {
+      "files": [
+        "**/*.test.ts",
+        "**/*.test.tsx",
+        "**/*.spec.ts",
+        "**/*.spec.tsx",
+        "**/*.selfcheck.ts",
+        "**/__tests__/**/*.ts",
+        "**/__tests__/**/*.tsx",
+      ],
+      "rules": {
+        "typescript/no-explicit-any": "off",
+      },
+    },
+  ],
 }

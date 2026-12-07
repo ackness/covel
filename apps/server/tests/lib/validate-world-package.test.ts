@@ -1224,5 +1224,54 @@ describe("world validation catalogue ownership", () => {
       await rm(parent, { recursive: true, force: true });
     }
   });
+
+  it("rejects dangling faction relation targetIds in data/dimensions.yaml and accepts valid ones", async () => {
+    const makeDims = (targetId: string) => `factions:
+  name: Factions
+  schema:
+    type: array
+    items:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        relations:
+          type: array
+          items:
+            type: object
+            properties:
+              targetId: { type: string }
+              stance: { type: string }
+            required: [targetId, stance]
+      required: [id, name]
+  initialValue:
+    - id: guild
+      name: Guild
+      relations:
+        - targetId: ${targetId}
+          stance: rival
+    - id: watch
+      name: Watch
+      relations: []
+`;
+    const bad = await validate(
+      await makeWorld({ "data/dimensions.yaml": makeDims("ghost-order") }),
+    );
+    expect(bad).toContainEqual(
+      expect.objectContaining({
+        level: "error",
+        code: "dimension-reference",
+        file: "data/dimensions.yaml",
+        pointer: "factions.initialValue[0].relations[0].targetId",
+        message: expect.stringContaining("ghost-order"),
+        hint: expect.stringContaining("watch"),
+      }),
+    );
+
+    const good = await validate(
+      await makeWorld({ "data/dimensions.yaml": makeDims("watch") }),
+    );
+    expect(good.filter((item) => item.level === "error")).toEqual([]);
+  });
 });
 

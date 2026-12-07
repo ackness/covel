@@ -4,8 +4,8 @@
 
 | 层 | 检查什么 | 怎么跑 | 必做? |
 |---|---|---|---|
-| **静态校验** | `world.yaml`(Zod strict)、lore 文件、插件 ID 与契约、worldData descriptor、**每条种子记录**(按接收插件的契约 schema)、各语言变体 | `pnpm validate:world worlds/<id>` | ✓ 必须 |
-| **引用一致性** | faction.relations.targetId 指向的 id 真实存在 | 一行 node 脚本 | 当 factions 含 relations 时必须 |
+| **静态校验** | `world.yaml`(Zod strict)、lore 文件、插件 ID 与契约、worldData descriptor、**每条种子记录**(按接收插件的契约 schema)、`factions.initialValue[].relations[].targetId` 引用、各语言变体 | `pnpm validate:world worlds/<id>` | ✓ 必须 |
+| **其他跨项引用** | `history[].era`、`socialStructure.classes[].rank` 等自定义维度跨字段一致性 | 按需用脚本检查 | 视自定义维度结构而定 |
 | **内容完整度** | WORLD.md 是否引用了 yaml 里的关键 region/faction/事件 | 人工肉眼或 grep | 准备发布时建议 |
 
 ---
@@ -30,6 +30,7 @@ pnpm validate:world worlds/<id>
 - descriptor、source 顺序(`after` 指向不存在的 source 会报错)、文件读取。
 - 每个 `contract:` source 的每条记录,按接收插件公开的 schema 校验;每个语言版本各校验一遍,因为不同语言会选到不同的变体文件。
 - 语言变体文件与默认文件的 `key` 集合一致,缺记录或多记录给 warning。
+- 若 `data/dimensions.yaml` 中声明了 `factions.initialValue[].relations[].targetId`，`pnpm validate:world` 会自动校验每个 `targetId` 都指向已声明的势力 `id`（缺失时报告 `dimension-reference` 错误）。
 
 选项:
 
@@ -53,34 +54,11 @@ pnpm validate:world worlds/<id>
 
 ---
 
-## 引用检查 — 引用一致性(有 relations 就跑)
+## 引用检查 — 跨字段引用一致性(按需)
 
-如果 `factions` 维度的 `initialValue[].relations[]` 用到了 `targetId`,必须确保它指向真实存在的 faction id。框架不解析这类引用,但叙事会读到这份当前值,悬空 id 会让模型编出不存在的势力。维度只在 `data/dimensions.yaml` 编写，下面的脚本读取这张表。
+`factions.initialValue[].relations[].targetId` 的引用一致性现已由 `pnpm validate:world` 自动校验（会检查所有 `targetId` 是否指向 `data/dimensions.yaml` 中已声明的势力 `id`）。
 
-```bash
-node --input-type=module -e "
-import { parse } from 'yaml';
-import { readFileSync } from 'fs';
-import { existsSync } from 'fs';
-const ext = 'worlds/<id>/data/dimensions.yaml';
-const dims = existsSync(ext) ? parse(readFileSync(ext,'utf-8')) : {};
-const factions = dims.factions?.initialValue ?? [];
-const ids = new Set(factions.map(f => f.id));
-const broken = [];
-for (const f of factions) {
-  for (const r of f.relations ?? []) {
-    if (!ids.has(r.targetId)) broken.push(\`\${f.id} → \${r.targetId}\`);
-  }
-}
-if (broken.length){
-  console.error('Dangling faction relations:', broken);
-  process.exit(1);
-}
-console.log('refs OK');
-"
-```
-
-> 同样的检查思路适用于:`history[].era`、`socialStructure.classes[].rank` 之间是否单调,等等。这些都是内容一致性检查;dimension 只按声明的 schema 校验,框架不解析跨项引用。
+对于其他自定义维度内部的跨条目约束（例如 `history[].era` 是否存在、`socialStructure.classes[].rank` 是否单调等），维度校验仍只检查声明的 schema，作者需自行编写内容一致性脚本核对，避免悬空引用或逻辑矛盾进入叙事上下文。
 
 ---
 
@@ -139,8 +117,7 @@ if (missing.length){
 
 ```
 写完 world.yaml + WORLD.md
-└─ pnpm validate:world(必做,含 worldData 与种子记录)
-   ├─ factions 有 relations? → 引用检查
+└─ pnpm validate:world(必做,含 worldData、种子记录与 factions.relations 引用校验)
    └─ 准备发布?
       ├─ 是 → lore 覆盖度 grep + 真实游戏跑一回合
       └─ 否(本地测试用) → 跳过内容和游戏检查

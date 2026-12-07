@@ -889,6 +889,44 @@ function receiversOf(catalogue: PluginCatalogue, contract: string): string[] {
     .sort(compareText);
 }
 
+function factionRelationDiagnostics(
+  dimensions: WorldDimensions,
+): WorldPackageDiagnostic[] {
+  const factions = dimensions.factions?.initialValue;
+  if (!Array.isArray(factions)) return [];
+  const ids = new Set<string>();
+  for (const entry of factions) {
+    if (isRecord(entry) && typeof entry.id === "string" && entry.id.trim())
+      ids.add(entry.id);
+  }
+  if (ids.size === 0) return [];
+  const validIds = [...ids].sort(compareText);
+  const diagnostics: WorldPackageDiagnostic[] = [];
+  for (let i = 0; i < factions.length; i++) {
+    const faction = factions[i];
+    if (!isRecord(faction) || !Array.isArray(faction.relations)) continue;
+    const sourceId =
+      typeof faction.id === "string" && faction.id.trim()
+        ? faction.id
+        : `factions[${i}]`;
+    for (let j = 0; j < faction.relations.length; j++) {
+      const relation = faction.relations[j];
+      if (!isRecord(relation) || typeof relation.targetId !== "string") continue;
+      if (!ids.has(relation.targetId)) {
+        diagnostics.push({
+          level: "error",
+          code: "dimension-reference",
+          file: "data/dimensions.yaml",
+          pointer: `factions.initialValue[${i}].relations[${j}].targetId`,
+          message: `Faction "${sourceId}" relation references unknown faction targetId "${relation.targetId}".`,
+          hint: `Use one of the declared faction ids in data/dimensions.yaml: ${validIds.join(", ")}.`,
+        });
+      }
+    }
+  }
+  return diagnostics;
+}
+
 async function checkWorldData(
   worldDir: string,
   manifest: WorldManifestView,
@@ -910,6 +948,7 @@ async function checkWorldData(
       sources: descriptor.sources,
     });
     declaredDimensions = dimensions;
+    diagnostics.push(...factionRelationDiagnostics(dimensions));
     const size = Object.values(dimensions).reduce(
       (total, dimension) =>
         total + estimateTokens(JSON.stringify(dimension.initialValue)),
