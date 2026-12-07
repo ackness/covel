@@ -421,7 +421,21 @@
  */
   .prep-plugin-row {
     content-visibility: auto;
-    contain-intrinsic-size: auto 90px;
+    contain-intrinsic-size: auto 130px;
+  }
+
+  .ui-prep-panel {
+    border: var(--rule-thickness, 1px) var(--rule-style, solid)
+      var(--rule-color);
+    border-radius: var(--radius-card);
+    background: var(--surface-elevated);
+    box-shadow: var(--shadow-card);
+  }
+
+  .prep-sticky-header {
+    background: color-mix(in oklab, var(--surface-page) 94%, transparent);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
   }
 
   .debug-pane {

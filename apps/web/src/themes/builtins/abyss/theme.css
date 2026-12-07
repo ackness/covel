@@ -132,3 +132,67 @@ html[data-theme="abyss"] .ui-band::before {
   box-shadow: 0 0 18px 0 var(--accent-primary);
   opacity: 0.85;
 }
+
+html[data-theme="abyss"] .ui-world-studio-card,
+html[data-theme="abyss"] .ui-world-continue-bar,
+html[data-theme="abyss"] .ui-prep-panel {
+  border-color: color-mix(
+    in oklab,
+    var(--accent-primary) 26%,
+    var(--rule-color)
+  );
+}
+
+html[data-theme="abyss"] .ui-prep-card {
+  border: 1px solid
+    color-mix(in oklab, var(--accent-primary) 18%, var(--rule-color));
+  background: color-mix(in oklab, var(--surface-elevated) 72%, transparent);
+}
+
+html[data-theme="abyss"] .prep-sticky-header {
+  background: color-mix(in oklab, var(--surface-elevated) 92%, transparent);
+}
+
+html[data-theme="abyss"] .ui-world-plate-scrim {
+  background:
+    linear-gradient(
+      180deg,
+      oklch(12% 0.03 272 / 0.28) 0%,
+      oklch(12% 0.03 272 / 0.16) 30%,
+      oklch(11% 0.032 272 / 0.62) 64%,
+      oklch(10% 0.032 272 / 0.88) 100%
+    ),
+    linear-gradient(
+      90deg,
+      oklch(11% 0.032 272 / 0.5) 0%,
+      oklch(12% 0.03 272 / 0.16) 58%,
+      transparent 100%
+    );
+}
+
+html[data-theme="abyss"] .ui-prep-hero-scrim {
+  background:
+    linear-gradient(
+      180deg,
+      oklch(12% 0.03 272 / 0.3) 0%,
+      oklch(12% 0.03 272 / 0.14) 32%,
+      oklch(10% 0.032 272 / 0.72) 100%
+    ),
+    linear-gradient(
+      90deg,
+      oklch(10% 0.032 272 / 0.82) 0%,
+      oklch(11% 0.03 272 / 0.48) 52%,
+      oklch(12% 0.028 272 / 0.14) 100%
+    );
+}
+
+html[data-theme="abyss"] .ui-world-plate:hover {
+  box-shadow:
+    var(--shadow-card),
+    0 0 26px -10px
+      color-mix(
+        in oklab,
+        var(--world-accent, var(--accent-primary)) 45%,
+        transparent
+      );
+}

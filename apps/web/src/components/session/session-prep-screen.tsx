@@ -53,7 +53,7 @@ import { formatList } from "@/lib/i18n-text.js";
 import { emitToast } from "@/lib/toast-channel.js";
 import type { SessionPrepScreenProps } from "./session-prep/types.js";
 import { worldDisplayText, worldPlayLocale } from "@/lib/world-locale.js";
-import { worldVisual } from "@/lib/world-visuals.js";
+import { worldPitchLabel, worldVisual } from "@/lib/world-visuals.js";
 import { usePluginSelection } from "./session-prep/use-plugin-selection.js";
 import { useWorldDataPreflight } from "./session-prep/use-world-data-preflight.js";
 import { usePrepRuntimeBindings } from "./session-prep/use-prep-runtime-bindings.js";
@@ -138,6 +138,7 @@ export function SessionPrepScreen({
     pluginGroups,
     setPluginSearch,
     togglePluginTag,
+    clearPluginFilters,
     applyPack,
     resetToMinimal,
     togglePlugin,
@@ -251,6 +252,7 @@ export function SessionPrepScreen({
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const displayText = worldDisplayText(world, playLocale);
+  const pitchLabel = worldPitchLabel(world, playLocale);
 
   const handleRequestDelete = useCallback(
     async (target: api.SessionRecord) => {
@@ -495,7 +497,7 @@ export function SessionPrepScreen({
       <div className="h-full w-full overflow-y-auto overscroll-contain">
         <div className="mx-auto max-w-6xl px-4 sm:px-6 pb-24 pt-5 md:px-10 md:py-8">
           <header
-            className="relative mb-6 overflow-hidden rounded-(--radius-card) border border-border bg-card"
+            className="ui-prep-hero relative mb-6 overflow-hidden rounded-(--radius-card) border border-(--rule-color)"
             style={{ "--world-accent": visual.accent } as CSSProperties}
           >
             <img
@@ -509,49 +511,53 @@ export function SessionPrepScreen({
               className="absolute inset-0 h-full w-full object-cover"
               draggable={false}
             />
+            <div aria-hidden="true" className="ui-prep-hero-scrim" />
             <div
               aria-hidden="true"
-              className="absolute inset-0"
-              style={{
-                background:
-                  "linear-gradient(90deg, rgba(0,0,0,.82) 0%, rgba(0,0,0,.58) 48%, rgba(0,0,0,.22) 100%)",
-              }}
+              className="ui-world-accent-bar pointer-events-none absolute inset-x-0 top-0 h-0.5"
             />
-            <div
-              aria-hidden="true"
-              className="absolute left-0 top-0 h-1 w-28"
-              style={{ background: "var(--world-accent)" }}
-            />
-            <div className="relative z-10 flex min-h-59 md:min-h-63 flex-col justify-between gap-6 p-6 md:p-8 text-white">
-              <div className="flex items-center justify-between gap-4">
+            <div className="relative z-10 flex min-h-56 flex-col justify-between gap-7 p-5 text-white sm:p-6 md:min-h-62 md:p-8">
+              <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2">
                 <Button
                   variant="ghost"
                   size="sm"
-                  className="h-9 gap-2 border border-white/18 bg-black/28 px-4 has-[>svg]:px-4 text-white/85 hover:bg-white/12 hover:text-white"
+                  className="ui-world-glass h-8.5 gap-2 rounded-(--radius-control) border px-3.5 has-[>svg]:px-3.5"
                   onClick={onBack}
                 >
-                  <ArrowLeft className="w-4 h-4" />
+                  <ArrowLeft className="h-3.5 w-3.5" aria-hidden />
                   {t("session.breadcrumbWorldSelect", "Select World")}
                 </Button>
-              </div>
-
-              <div className="max-w-2xl space-y-4">
                 <SessionBreadcrumb
                   step="prep"
                   worldName={displayText.name ?? ""}
                   onGoWorldSelect={onBack}
+                  onDarkSurface
                 />
-                <div>
-                  <p className="ui-eyebrow mb-3 text-white/58">
+              </div>
+
+              <div className="max-w-2xl space-y-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="ui-eyebrow text-white/70">
                     {t("session.preparation", "Getting ready")}
                   </p>
-                  <h1 className="ui-title text-3xl sm:text-4xl md:text-6xl leading-[1.12] text-white">
-                    {displayText.name ?? ""}
-                  </h1>
-                  <p className="mt-4 max-w-xl text-sm md:text-base leading-relaxed text-white/72">
+                  {pitchLabel && (
+                    <span className="ui-world-cover-badge inline-flex items-center gap-1.5 normal-case tracking-normal">
+                      <span
+                        aria-hidden="true"
+                        className="size-1.5 rounded-full bg-(--world-accent)"
+                      />
+                      {pitchLabel}
+                    </span>
+                  )}
+                </div>
+                <h1 className="ui-title text-3xl leading-[1.12] tracking-tight text-white [text-shadow:0_2px_20px_rgb(0_0_0/0.5)] sm:text-4xl md:text-[2.75rem]">
+                  {displayText.name ?? ""}
+                </h1>
+                {displayText.description && (
+                  <p className="max-w-xl text-sm leading-relaxed text-white/82 [text-shadow:0_1px_10px_rgb(0_0_0/0.4)] md:text-[15px]">
                     {displayText.description}
                   </p>
-                </div>
+                )}
               </div>
             </div>
           </header>
@@ -800,75 +806,77 @@ export function SessionPrepScreen({
               id="custom-start-content"
               data-testid="custom-start"
               aria-label={t("session.customStart")}
-              className="mt-5 space-y-4"
+              className="mt-6 space-y-4"
             >
-              <h2 className="ui-title text-lg">{t("session.customStart")}</h2>
-              <div className="grid gap-5 lg:grid-cols-[minmax(0,0.86fr)_minmax(0,1.14fr)] lg:items-start">
-                <div className="min-w-0 space-y-4">
-                  <WorldLoreCard
-                    expanded={loreExpanded}
-                    onToggle={() => setLoreExpanded(!loreExpanded)}
-                    loreValue={visibleLore}
-                    originalLore={visibleOriginalLore}
-                    isModified={recordReady && lore.value !== originalLore}
-                    locked={!recordReady}
-                    onLoreChange={changeVisibleLore}
-                    onResetLore={lore.reset}
-                    draftStatus={loreStatus}
-                    onRetry={retryLore}
-                  />
+              <div className="flex items-baseline justify-between gap-3">
+                <h2 className="ui-title text-lg tracking-tight">
+                  {t("session.customStart")}
+                </h2>
+              </div>
+              <div className="space-y-4">
+                <WorldLoreCard
+                  expanded={loreExpanded}
+                  onToggle={() => setLoreExpanded(!loreExpanded)}
+                  loreValue={visibleLore}
+                  originalLore={visibleOriginalLore}
+                  isModified={recordReady && lore.value !== originalLore}
+                  locked={!recordReady}
+                  onLoreChange={changeVisibleLore}
+                  onResetLore={lore.reset}
+                  draftStatus={loreStatus}
+                  onRetry={retryLore}
+                />
 
-                  <DimensionActions
-                    worldId={world.id}
-                    enabled={Boolean(record.world?.dimensions)}
-                  />
-                </div>
-
-                <div className="min-w-0 space-y-4">
-                  <PluginSelectionCard
-                    worldPluginSettings={
-                      worldPluginSettings.success
-                        ? worldPluginSettings.data
-                        : undefined
-                    }
-                    pluginPlan={pluginPlan}
-                    pluginPlanLoading={pluginPlanLoading}
-                    plugins={plugins}
-                    enabledPluginIds={enabledPluginIds}
-                    selectedPluginIdSet={selectedPluginIdSet}
-                    enabledPluginSummaries={enabledPluginSummaries}
-                    expanded={pluginSectionExpanded}
-                    onToggleExpanded={() =>
-                      setPluginSectionExpanded(!pluginSectionExpanded)
-                    }
-                    pluginPacks={pluginPacks}
-                    activePluginPack={activePluginPack}
-                    activePluginTags={activePluginTags}
-                    availablePluginTags={availablePluginTags}
-                    pluginSearch={pluginSearch}
-                    onPluginSearchChange={setPluginSearch}
-                    onTogglePluginTag={togglePluginTag}
-                    onApplyPack={applyPack}
-                    onResetToMinimal={resetToMinimal}
-                    pluginGroups={pluginGroups}
-                    corePluginIds={corePluginIds}
-                    lockedPluginIds={lockedPluginIds}
-                    bindingState={bindingState}
-                    resolvedSlots={resolvedSlots}
-                    isMissingDeclaredSlot={isSelectedDeclaredSlotMissing}
-                    onTogglePlugin={togglePlugin}
-                    onOpenPluginSettings={(pluginId) =>
-                      openSettingsAt(`plugin.${pluginId}`)
-                    }
-                    developerMode={developerMode === true}
-                    worldDataPreflight={worldDataPreflight}
-                    worldDataPreflightStatus={worldDataPreflightStatus}
-                    worldDataPreflightError={worldDataPreflightError}
-                    onRetryWorldDataPreflight={runWorldDataPreflight}
-                    flowData={flowData}
-                    selectedFlowSteps={selectedFlowSteps}
-                  />
-                </div>
+                <PluginSelectionCard
+                  worldPluginSettings={
+                    worldPluginSettings.success
+                      ? worldPluginSettings.data
+                      : undefined
+                  }
+                  pluginPlan={pluginPlan}
+                  pluginPlanLoading={pluginPlanLoading}
+                  plugins={plugins}
+                  enabledPluginIds={enabledPluginIds}
+                  selectedPluginIdSet={selectedPluginIdSet}
+                  enabledPluginSummaries={enabledPluginSummaries}
+                  expanded={pluginSectionExpanded}
+                  onToggleExpanded={() =>
+                    setPluginSectionExpanded(!pluginSectionExpanded)
+                  }
+                  pluginPacks={pluginPacks}
+                  activePluginPack={activePluginPack}
+                  activePluginTags={activePluginTags}
+                  availablePluginTags={availablePluginTags}
+                  pluginSearch={pluginSearch}
+                  onPluginSearchChange={setPluginSearch}
+                  onTogglePluginTag={togglePluginTag}
+                  onClearPluginFilters={clearPluginFilters}
+                  onApplyPack={applyPack}
+                  onResetToMinimal={resetToMinimal}
+                  pluginGroups={pluginGroups}
+                  corePluginIds={corePluginIds}
+                  lockedPluginIds={lockedPluginIds}
+                  bindingState={bindingState}
+                  resolvedSlots={resolvedSlots}
+                  isMissingDeclaredSlot={isSelectedDeclaredSlotMissing}
+                  onTogglePlugin={togglePlugin}
+                  onOpenPluginSettings={(pluginId) =>
+                    openSettingsAt(`plugin.${pluginId}`)
+                  }
+                  developerMode={developerMode === true}
+                  worldDataPreflight={worldDataPreflight}
+                  worldDataPreflightStatus={worldDataPreflightStatus}
+                  worldDataPreflightError={worldDataPreflightError}
+                  onRetryWorldDataPreflight={runWorldDataPreflight}
+                  worldStateActions={
+                    <DimensionActions
+                      worldId={world.id}
+                      enabled={Boolean(record.world?.dimensions)}
+                    />
+                  }
+                  flowData={flowData}
+                  selectedFlowSteps={selectedFlowSteps}
+                />
               </div>
             </section>
           )}

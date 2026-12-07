@@ -144,6 +144,57 @@ html[data-theme="paper"] .ui-rule {
   border-top-style: dashed;
 }
 
+html[data-theme="paper"] .ui-world-header {
+  border-bottom-style: dashed;
+}
+
+html[data-theme="paper"] .ui-world-studio-card {
+  background: var(--surface-elevated);
+}
+
+/* Archival sepia-charcoal cover scrims harmonize with warm cream paper. */
+html[data-theme="paper"] .ui-world-plate-scrim {
+  background:
+    linear-gradient(
+      180deg,
+      oklch(17% 0.02 55 / 0.28) 0%,
+      oklch(17% 0.02 55 / 0.14) 30%,
+      oklch(16% 0.02 55 / 0.58) 64%,
+      oklch(14% 0.018 55 / 0.85) 100%
+    ),
+    linear-gradient(
+      90deg,
+      oklch(15% 0.02 55 / 0.48) 0%,
+      oklch(16% 0.018 55 / 0.14) 58%,
+      transparent 100%
+    );
+}
+
+html[data-theme="paper"] .ui-prep-hero-scrim {
+  background:
+    linear-gradient(
+      180deg,
+      oklch(16% 0.02 55 / 0.28) 0%,
+      oklch(16% 0.02 55 / 0.12) 32%,
+      oklch(14% 0.018 55 / 0.72) 100%
+    ),
+    linear-gradient(
+      90deg,
+      oklch(14% 0.018 55 / 0.8) 0%,
+      oklch(15% 0.018 55 / 0.46) 52%,
+      oklch(16% 0.016 55 / 0.12) 100%
+    );
+}
+
+html[data-theme="paper"] .ui-prep-card {
+  border-color: var(--rule-color);
+  background: color-mix(in oklab, var(--surface-elevated) 65%, transparent);
+}
+
+html[data-theme="paper"] .prep-sticky-header {
+  background: color-mix(in oklab, var(--surface-elevated) 92%, transparent);
+}
+
 /* ── Dark scheme ─────────────────────────────────────────────── */
 html.dark[data-theme="paper"],
 html[data-theme="paper"].dark {

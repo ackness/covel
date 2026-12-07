@@ -9,7 +9,8 @@ import {
 import { WorldShowcase } from "../world-showcase.js";
 import { WorldTileCard, WorldRowItem } from "../world-list-variants.js";
 import { WorldCard } from "../world-card.js";
-import type { WorldListViewProps } from "../world-list-view.js";
+import { WorldListView, type WorldListViewProps } from "../world-list-view.js";
+import { getSettings, initSettings } from "@/settings/store.js";
 
 vi.mock("@/services/api.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/services/api.js")>()),
@@ -445,4 +446,182 @@ describe("world card", () => {
     expect(onEnter).toHaveBeenCalledWith("mistport");
     expect(onResume).not.toHaveBeenCalled();
   });
+
+  it("offers resume and localized pitch label on classic cover cards", async () => {
+    const onResume = vi.fn();
+    const session = {
+      id: "mistport-1",
+      worldId: "mistport",
+      completedPlayerTurns: 4,
+    } as SessionRecord;
+    const pitched: WorldRecord = {
+      ...world("mistport", "雾港"),
+      metadata: {
+        pluginPitch: {
+          label: { "zh-CN": "雾海暗黑探案", "en-US": "Fog Noir" },
+        },
+      },
+    };
+    render(
+      <WorldCard
+        world={pitched}
+        index={0}
+        isEntering={false}
+        dimmed={false}
+        storageLabel="Built-in"
+        interfaceLocale="zh-CN"
+        t={i18n.t}
+        onEnter={() => {}}
+        onViewDetails={() => {}}
+        onDelete={() => {}}
+        recentSession={session}
+        onResume={onResume}
+      />,
+    );
+    await settle();
+    expect(screen.getByText(/雾海暗黑探案/)).toBeTruthy();
+    expect(screen.queryByText(/mistport/)).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: i18n.t("session.continueTurn", { count: 4 }),
+      }),
+    );
+    expect(onResume).toHaveBeenCalledWith(session);
+  });
+});
+
+describe("world showcase navigation and eager gallery", () => {
+  beforeEach(() => {
+    vi.mocked(getWorldGallery).mockResolvedValue({ items: GALLERY });
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("loads above-the-fold gallery strip thumbnails eagerly and switches worlds with arrow keys", async () => {
+    const onOpenOnboarding = vi.fn();
+    const props: WorldListViewProps = {
+      worlds: [
+        world("ash-harbor", "Ash Harbor"),
+        world("dusk-fen", "Dusk Fen"),
+      ],
+      t: i18n.t,
+      primarySlotLabel: "model",
+      enabledPluginCount: 1,
+      enteringWorldId: null,
+      storageLabel: () => "",
+      interfaceLocale: "zh-CN",
+      onOpenGenerator: () => {},
+      onOpenSettings: () => {},
+      onOpenOnboarding,
+      onEnterWorld: () => {},
+      onViewDetails: () => {},
+      onDeleteWorld: () => {},
+    };
+    render(<WorldShowcase {...props} />);
+    await settle();
+
+    const strip = screen.getByRole("group", { name: i18n.t("world.gallery") });
+    const firstThumbImg = strip.querySelector("img");
+    expect(firstThumbImg?.getAttribute("loading")).toBe("eager");
+
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
+      "Dusk Fen",
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: i18n.t("onboarding.guide") }),
+    );
+    expect(onOpenOnboarding).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("world list view toolbar and continue banners", () => {
+  beforeEach(() => {
+    vi.mocked(getWorldGallery).mockResolvedValue({ items: [] });
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    { appearance: "panel", label: "cards" },
+    { appearance: "book", label: "list" },
+    { appearance: "paper", label: "covers" },
+  ] as const)(
+    "shows continue spotlight, filtered counts, and one-click search reset in $label",
+    async ({ appearance }) => {
+      await initSettings();
+      await getSettings().set("ui.appearance", appearance);
+      const onResume = vi.fn();
+      const first: WorldRecord = {
+        ...world("w1", "雾港"),
+        tags: ["mystery", "noir"],
+      };
+      const second: WorldRecord = {
+        ...world("w2", "提灯冢"),
+        tags: ["mystery", "fantasy"],
+      };
+      const session = {
+        id: "s1",
+        worldId: "w1",
+        locale: "zh-CN",
+        completedPlayerTurns: 2,
+        status: "active",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        updatedAt: "2026-01-02T00:00:00.000Z",
+      } as SessionRecord;
+
+      render(
+        <WorldListView
+          worlds={[first, second]}
+          t={i18n.t}
+          primarySlotLabel="model"
+          enabledPluginCount={2}
+          enteringWorldId={null}
+          storageLabel={() => "Built-in"}
+          interfaceLocale="zh-CN"
+          onOpenGenerator={() => {}}
+          onOpenSettings={() => {}}
+          onEnterWorld={() => {}}
+          recentSessions={new Map([["w1", session]])}
+          onResumeSession={onResume}
+          onViewDetails={() => {}}
+          onDeleteWorld={() => {}}
+        />,
+      );
+      await settle();
+
+      expect(
+        screen.getByRole("region", { name: i18n.t("session.continueLatest") }),
+      ).toBeTruthy();
+
+      // Shared tag filter ("mystery" is shared by both worlds) appears cleanly.
+      const tagFilter = screen.getByRole("group", {
+        name: i18n.t("session.filterByTag"),
+      });
+      expect(
+        within(tagFilter).getByRole("button", { name: "mystery" }),
+      ).toBeTruthy();
+
+      const search = screen.getByRole("searchbox");
+      fireEvent.change(search, { target: { value: "does-not-exist" } });
+      expect(
+        screen.getByText(i18n.t("session.searchWorldsEmpty")),
+      ).toBeTruthy();
+      expect(
+        screen.getByText(
+          i18n.t("session.showingWorldsCount", { shown: 0, total: 2 }),
+        ),
+      ).toBeTruthy();
+
+      // Clicking clear restores all worlds.
+      const clearButtons = screen.getAllByRole("button", {
+        name: i18n.t("session.clearSearch"),
+      });
+      fireEvent.click(clearButtons[clearButtons.length - 1]!);
+      expect(screen.getAllByRole("article")).toHaveLength(2);
+    },
+  );
 });

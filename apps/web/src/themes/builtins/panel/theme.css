@@ -363,11 +363,52 @@ html[data-theme="panel"] .ui-composer-submit:not(:disabled):hover {
 }
 
 /* ── World select ────────────────────────────────────────────── */
+html[data-theme="panel"] .ui-world-select {
+  background-image: radial-gradient(
+    ellipse 68% 42% at 50% -14%,
+    color-mix(in oklab, var(--accent-primary) 9%, transparent),
+    transparent 72%
+  );
+}
+
 html[data-theme="panel"] .ui-world-heading {
-  font-size: 1.75rem;
+  font-size: clamp(1.75rem, 3.2vw, 2.35rem);
   font-weight: 600;
-  letter-spacing: -0.01em;
-  line-height: 1.25;
+  letter-spacing: -0.02em;
+  line-height: 1.18;
+}
+
+html[data-theme="panel"] .ui-world-studio-card {
+  background: linear-gradient(
+    135deg,
+    color-mix(in oklab, var(--accent-primary) 7%, var(--color-card)),
+    var(--color-card) 65%
+  );
+}
+
+html[data-theme="panel"] .ui-world-search {
+  background: var(--surface-elevated);
+}
+
+html[data-theme="panel"] .ui-world-enter {
+  box-shadow: 0 6px 18px -10px
+    color-mix(in oklab, var(--color-primary) 72%, transparent);
+}
+
+/* Session prep: crisp enclosed rounded cards matching the Panel shell. */
+html[data-theme="panel"] .ui-prep-card {
+  border: 1px solid var(--rule-color);
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-card);
+}
+
+html[data-theme="panel"] .prep-sticky-header {
+  background: color-mix(in oklab, var(--surface-elevated) 94%, transparent);
+}
+
+html[data-theme="panel"] .ui-prep-start-btn {
+  box-shadow: 0 8px 20px -10px
+    color-mix(in oklab, var(--color-primary) 68%, transparent);
 }
 
 /* ── Session toolbar ─────────────────────────────────────────── */

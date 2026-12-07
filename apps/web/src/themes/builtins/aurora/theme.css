@@ -48,38 +48,38 @@
 html[data-theme="aurora"] {
   --color-background: oklch(14% 0.03 265);
   --color-foreground: oklch(94% 0.012 250);
-  --color-card: oklch(20% 0.04 265);
-  --color-card-foreground: oklch(94% 0.012 250);
-  --color-popover: oklch(19% 0.04 265);
-  --color-popover-foreground: oklch(94% 0.012 250);
+  --color-card: oklch(23% 0.052 268 / 0.44);
+  --color-card-foreground: oklch(95% 0.012 250);
+  --color-popover: oklch(19% 0.045 268 / 0.94);
+  --color-popover-foreground: oklch(95% 0.012 250);
   --color-primary: oklch(80% 0.14 185);
   --color-primary-foreground: oklch(15% 0.03 265);
-  --color-secondary: oklch(24% 0.045 270);
-  --color-secondary-foreground: oklch(90% 0.015 250);
-  --color-muted: oklch(24% 0.04 268);
-  --color-muted-foreground: oklch(72% 0.03 255);
+  --color-secondary: oklch(34% 0.06 266 / 0.48);
+  --color-secondary-foreground: oklch(92% 0.014 250);
+  --color-muted: oklch(30% 0.055 268 / 0.4);
+  --color-muted-foreground: oklch(78% 0.025 250);
   --color-accent: oklch(72% 0.16 305);
   --color-accent-foreground: oklch(15% 0.03 265);
-  --color-destructive: oklch(70% 0.2 25);
+  --color-destructive: oklch(72% 0.19 24);
   --color-destructive-foreground: oklch(15% 0.03 265);
-  --color-border: oklch(40% 0.05 268);
-  --color-input: oklch(40% 0.05 268);
+  --color-border: oklch(80% 0.06 245 / 0.22);
+  --color-input: oklch(80% 0.06 245 / 0.28);
   --color-ring: oklch(80% 0.14 185 / 0.55);
 
   /* Translucent surfaces — required for backdrop-filter to read as glass. */
   --surface-page: oklch(12% 0.028 265);
   --surface-session: color-mix(in oklab, var(--surface-page) 30%, transparent);
-  --surface-rail: color-mix(in oklab, oklch(22% 0.045 268) 72%, transparent);
-  --surface-inset: color-mix(in oklab, oklch(18% 0.04 265) 82%, transparent);
-  --surface-elevated: color-mix(in oklab, oklch(25% 0.05 270) 72%, transparent);
-  --surface-dialog: color-mix(in oklab, oklch(20% 0.045 268) 90%, transparent);
+  --surface-rail: oklch(20% 0.05 268 / 0.48);
+  --surface-inset: oklch(18% 0.048 268 / 0.42);
+  --surface-elevated: oklch(24% 0.054 268 / 0.44);
+  --surface-dialog: oklch(19% 0.048 268 / 0.88);
   --surface-player: color-mix(in oklab, oklch(80% 0.14 185) 12%, transparent);
 
-  --surface-empty: color-mix(in oklab, oklch(22% 0.04 268) 45%, transparent);
-  --border-subtle: color-mix(in oklab, var(--color-border) 55%, transparent);
+  --surface-empty: oklch(26% 0.048 268 / 0.36);
+  --border-subtle: oklch(80% 0.06 245 / 0.18);
 
-  --rule-color: color-mix(in oklab, oklch(70% 0.08 250) 30%, transparent);
-  --rule-strong-color: oklch(70% 0.1 250);
+  --rule-color: oklch(82% 0.065 245 / 0.24);
+  --rule-strong-color: oklch(84% 0.08 235 / 0.5);
   --rule-style: solid;
   --rule-thickness: 1px;
 
@@ -129,9 +129,11 @@ html[data-theme="aurora"] {
   --story-line-height: 1.8;
   --story-letter-spacing: 0.004em;
 
-  --shadow-card: 0 12px 40px -24px oklch(5% 0.05 265 / 0.9);
-  --shadow-dialog: 0 32px 90px -40px oklch(3% 0.05 265 / 0.95);
-  --shadow-pop: 0 12px 34px -22px oklch(5% 0.05 265 / 0.8);
+  --shadow-card:
+    0 12px 34px -20px oklch(10% 0.06 268 / 0.42),
+    inset 0 1px 0 oklch(96% 0.03 230 / 0.12);
+  --shadow-dialog: 0 32px 90px -40px oklch(6% 0.05 265 / 0.85);
+  --shadow-pop: 0 12px 34px -22px oklch(8% 0.05 265 / 0.65);
 }
 
 /* ── Animated aurora layer ───────────────────────────────────────
@@ -272,4 +274,120 @@ html[data-theme="aurora"][data-turn="executing"] body::after {
     background-clip: text;
     color: transparent;
   }
+}
+
+/* ── World select & session prep: translucent frosted glass ────────
+   Unlayered so theme glass overrides utility `bg-transparent` / `border-y`
+   surfaces cleanly without introducing opaque dark edges. */
+html[data-theme="aurora"] .ui-world-studio-card,
+html[data-theme="aurora"] .ui-world-continue,
+html[data-theme="aurora"] .ui-world-search,
+html[data-theme="aurora"] .ui-prep-panel {
+  background: var(--surface-elevated);
+  border-color: var(--rule-color);
+  box-shadow: var(--shadow-card);
+  backdrop-filter: blur(22px) saturate(1.45);
+  -webkit-backdrop-filter: blur(22px) saturate(1.45);
+}
+
+html[data-theme="aurora"] .ui-world-continue-bar {
+  background: linear-gradient(
+    90deg,
+    color-mix(
+      in oklab,
+      var(--world-accent, var(--accent-primary)) 14%,
+      var(--surface-elevated)
+    ),
+    var(--surface-elevated) 48%
+  );
+}
+
+html[data-theme="aurora"] .ui-prep-card {
+  border: 1px solid var(--rule-color);
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-card);
+  backdrop-filter: blur(22px) saturate(1.45);
+  -webkit-backdrop-filter: blur(22px) saturate(1.45);
+}
+
+/* Tall setup panels should stay grounded rather than shifting on hover. */
+html[data-theme="aurora"] .ui-prep-card:hover {
+  transform: none;
+  border-color: var(--rule-color);
+  box-shadow: var(--shadow-card);
+}
+
+html[data-theme="aurora"] .prep-sticky-header {
+  background: oklch(24% 0.055 268 / 0.64);
+  border-bottom-color: var(--rule-color);
+  backdrop-filter: blur(24px) saturate(1.5);
+  -webkit-backdrop-filter: blur(24px) saturate(1.5);
+}
+
+/* Tinted deep-indigo cover scrims avoid flat black frames on luminous glass. */
+html[data-theme="aurora"] .ui-world-plate {
+  border-color: oklch(84% 0.06 240 / 0.26);
+  box-shadow:
+    0 14px 36px -22px oklch(10% 0.06 268 / 0.55),
+    inset 0 1px 0 oklch(96% 0.03 230 / 0.16);
+}
+
+html[data-theme="aurora"] .ui-world-plate-scrim {
+  background:
+    linear-gradient(
+      180deg,
+      oklch(17% 0.048 268 / 0.24) 0%,
+      oklch(17% 0.048 268 / 0.12) 32%,
+      oklch(15% 0.05 268 / 0.54) 66%,
+      oklch(14% 0.052 268 / 0.8) 100%
+    ),
+    linear-gradient(
+      90deg,
+      oklch(15% 0.05 268 / 0.42) 0%,
+      oklch(15% 0.05 268 / 0.14) 58%,
+      transparent 100%
+    );
+}
+
+html[data-theme="aurora"] .ui-prep-hero {
+  border-color: oklch(84% 0.06 240 / 0.26);
+  box-shadow: var(--shadow-card);
+}
+
+html[data-theme="aurora"] .ui-prep-hero-scrim {
+  background:
+    linear-gradient(
+      180deg,
+      oklch(16% 0.048 268 / 0.24) 0%,
+      oklch(16% 0.048 268 / 0.12) 34%,
+      oklch(14% 0.052 268 / 0.66) 100%
+    ),
+    linear-gradient(
+      90deg,
+      oklch(14% 0.052 268 / 0.76) 0%,
+      oklch(15% 0.048 268 / 0.42) 54%,
+      oklch(16% 0.045 268 / 0.1) 100%
+    );
+}
+
+html[data-theme="aurora"] .ui-world-cover-badge,
+html[data-theme="aurora"] .ui-world-glass {
+  border-color: oklch(90% 0.04 235 / 0.24);
+  background: oklch(18% 0.055 268 / 0.54);
+}
+
+html[data-theme="aurora"] .ui-world-plate:hover {
+  border-color: color-mix(
+    in oklab,
+    var(--world-accent, var(--accent-primary)) 58%,
+    oklch(88% 0.04 240 / 0.35)
+  );
+  box-shadow:
+    0 18px 42px -20px oklch(10% 0.06 268 / 0.62),
+    0 0 28px -8px
+      color-mix(
+        in oklab,
+        var(--world-accent, var(--accent-primary)) 48%,
+        transparent
+      );
 }

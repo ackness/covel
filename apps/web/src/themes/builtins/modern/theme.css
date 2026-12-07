@@ -131,6 +131,20 @@ html[data-theme="modern"] .ui-message-player {
   padding: 0.25rem 0 0.25rem 0.875rem;
 }
 
+html[data-theme="modern"] .ui-world-studio-card,
+html[data-theme="modern"] .ui-prep-panel {
+  border-top: 2px solid var(--accent-primary);
+}
+
+html[data-theme="modern"] .ui-prep-card {
+  border: 1px solid var(--rule-color);
+  background: var(--surface-elevated);
+}
+
+html[data-theme="modern"] .prep-sticky-header {
+  background: color-mix(in oklab, var(--surface-elevated) 94%, transparent);
+}
+
 /* ── Dark scheme ─────────────────────────────────────────────── */
 html.dark[data-theme="modern"],
 html[data-theme="modern"].dark {

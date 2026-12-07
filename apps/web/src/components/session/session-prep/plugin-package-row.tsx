@@ -93,13 +93,13 @@ export function PluginPackageRow({
   return (
     <div
       data-plugin-id={pkg.id}
-      className={`prep-plugin-row border px-3 py-2.5 transition-colors ${
+      className={`prep-plugin-row h-full rounded-(--radius-card) border px-3.5 py-3 transition-colors ${
         isSelected
-          ? "border-primary/40 bg-primary/5"
-          : "border-border bg-muted/15"
+          ? "border-(--accent-primary)/42 bg-(--accent-primary)/7"
+          : "border-(--rule-color) bg-(--surface-inset)/35"
       }`}
     >
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+      <div className="flex items-center gap-2">
         <button
           type="button"
           role="switch"
@@ -119,8 +119,10 @@ export function PluginPackageRow({
           />
         </button>
 
-        {/* Keep room for the name: the badges wrap to the next line first. */}
-        <span className="min-w-28 flex-1 truncate text-xs font-medium">
+        <span
+          className="min-w-0 flex-1 truncate text-sm font-medium"
+          title={displayName}
+        >
           {displayName}
         </span>
         {isCore && (
@@ -131,10 +133,6 @@ export function PluginPackageRow({
             {t("plugin.defaultEnabled")}
           </span>
         )}
-        <RuntimeStageBadges runtimes={runtimes} />
-        {runtimes.length > 0 && (
-          <RuntimeCollectionFeatureBadges runtimes={runtimes} />
-        )}
         {tools.length > 0 && (
           <span className="flex shrink-0 items-center gap-0.5 text-xs text-muted-foreground">
             <Wrench className="w-2.5 h-2.5" />
@@ -143,29 +141,38 @@ export function PluginPackageRow({
         )}
       </div>
       {description && (
-        <p className="text-xs text-muted-foreground mt-1.5 ml-9 line-clamp-2">
+        <p className="text-xs text-muted-foreground mt-1.5 ml-11 line-clamp-2">
           {description}
         </p>
       )}
+      {runtimes.length > 0 && (
+        <div className="mt-2 ml-11 flex flex-wrap items-center gap-1.5">
+          <RuntimeStageBadges
+            runtimes={runtimes}
+            badgeClassName="h-5 shrink-0 rounded-(--radius-sm) border-(--rule-color) bg-(--surface-inset)/65 px-1.5 text-[10.5px] font-medium leading-none text-muted-foreground"
+          />
+          <RuntimeCollectionFeatureBadges runtimes={runtimes} />
+        </div>
+      )}
       {pkg.executionMode === "declarative" && (
-        <p className="mt-1.5 ml-9 text-xs text-muted-foreground">
+        <p className="mt-1.5 ml-11 text-xs text-muted-foreground">
           {t("plugin.declarative")}
         </p>
       )}
       <PluginModelNotice
         runtimes={pkg.runtimes}
-        className="mt-1.5 ml-9 text-xs text-muted-foreground"
+        className="mt-1.5 ml-11 text-xs text-muted-foreground"
       />
       <PluginLoadWarnings diagnostics={pkg} />
       <PackageCredits
         info={pluginPackageInfo(pkg)}
         packageName={displayName}
         compact
-        className="mt-1.5 ml-9"
+        className="mt-1.5 ml-11"
       />
-      <div className="mt-1.5 ml-9 flex flex-wrap gap-1">
+      <div className="mt-1.5 ml-11 flex flex-wrap gap-1">
         {reason && (
-          <Badge variant="secondary" className="text-xs px-1.5 py-0 h-4">
+          <Badge variant="secondary" className="h-5 px-1.5 py-0 text-[11px]">
             {reason}
           </Badge>
         )}
@@ -175,7 +182,7 @@ export function PluginPackageRow({
           <Badge
             key={tag}
             variant="outline"
-            className="text-xs px-1.5 py-0 h-4 text-muted-foreground"
+            className="h-5 px-1.5 py-0 text-[11px] text-muted-foreground"
           >
             {pluginTagLabel(tag, t)}
           </Badge>
@@ -183,7 +190,7 @@ export function PluginPackageRow({
         {!pluginHasTextIn(pkg.languages, i18n.language) && (
           <Badge
             variant="outline"
-            className="text-xs px-1.5 py-0 h-4 text-muted-foreground"
+            className="h-5 px-1.5 py-0 text-[11px] text-muted-foreground"
             title={t(
               "plugin.untranslatedHint",
               "This plugin has no text in your language. Its panels show English.",
@@ -205,7 +212,7 @@ export function PluginPackageRow({
           />
         ))}
       {isSelected && developerMode && pluginBindings.length > 0 && (
-        <div className="mt-2.5 ml-9 space-y-2">
+        <div className="mt-2.5 ml-11 space-y-2">
           {pluginBindings.map((binding) => {
             const declared = binding.defaultSlot;
             // A declared slot that is not set up runs on the first text slot.
@@ -255,7 +262,7 @@ export function PluginPackageRow({
                       event.target.value,
                     )
                   }
-                  className="ml-auto w-full min-w-0 max-w-70 rounded border border-border bg-background px-2 py-1 text-xs"
+                  className="ml-auto w-full min-w-0 max-w-full rounded-(--radius-control) border border-border bg-background px-2 py-1 text-xs sm:max-w-70"
                 >
                   <option value="">
                     {effectiveSlotModel(configuredDefault)
@@ -287,7 +294,7 @@ export function PluginPackageRow({
         <FunctionRuntimeModels
           runtimes={runtimes}
           resolvedSlots={resolvedSlots}
-          className="mt-2.5 ml-9 space-y-2"
+          className="mt-2.5 ml-11 space-y-2"
         />
       )}
     </div>

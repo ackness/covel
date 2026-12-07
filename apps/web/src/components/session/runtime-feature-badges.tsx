@@ -125,7 +125,8 @@ export function deriveRuntimeFeatures(
 }
 
 const TONE_CLASSES: Record<RuntimeFeature["tone"], string> = {
-  neutral: "border-border/70 bg-muted/30 text-muted-foreground",
+  neutral:
+    "border-(--rule-color) bg-(--surface-inset)/60 text-muted-foreground",
   blue: "border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300",
   amber:
     "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300",
@@ -142,11 +143,11 @@ function FeatureBadge({ feature: item }: { feature: RuntimeFeature }) {
   return (
     <Badge
       variant="outline"
-      className={`ui-chip h-4 max-w-full shrink-0 gap-0.5 px-1.5 text-[9px] font-medium ${TONE_CLASSES[item.tone]}`}
+      className={`h-5 max-w-full shrink-0 gap-1 rounded-(--radius-sm) px-1.5 text-[10.5px] font-medium leading-none ${TONE_CLASSES[item.tone]}`}
       title={title}
       aria-label={title}
     >
-      <Icon className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+      <Icon className="h-3 w-3 shrink-0" aria-hidden="true" />
       <span className="truncate">{t(item.labelKey)}</span>
     </Badge>
   );
