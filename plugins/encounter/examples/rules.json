@@ -1,0 +1,6 @@
+{
+  "id": "rules",
+  "attackAttributes": ["might", "agility"],
+  "armorAttribute": "agility",
+  "downed": "You fall senseless; your companions drag you out of the fight."
+}

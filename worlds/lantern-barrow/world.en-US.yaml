@@ -5,7 +5,7 @@ summary: >-
 pluginPitch:
   label: Folk-Fantasy Crawl
   description:
-    D&D-style point-buy character creation, d20 checks with advantage, failure clocks and item costs,
+    D&D-style point-buy character creation, d20 checks with advantage, dice-decided fights, failure clocks and item costs,
     gear bonuses, timed quests, Bag, companion affinity, and panels for dungeon
     exploration, the barrow's alarm, and your renown.
   reason: >-

@@ -41,6 +41,17 @@
               "not": { "const": 0 }
             }
           }
+        },
+        "damage": {
+          "type": "string",
+          "pattern": "^\\d*[dD]\\d+([+-]\\d+)?$",
+          "description": "A weapon's damage dice, such as 1d6 or 1d8+1, for plugins that resolve attacks."
+        },
+        "armor": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10,
+          "description": "What the item adds to its wearer's armour class, for plugins that resolve attacks."
         }
       }
     }

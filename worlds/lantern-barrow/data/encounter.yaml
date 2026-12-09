@@ -1,0 +1,5 @@
+# How fights work in Lantern Barrow (encounter, encounter.rules@1).
+id: rules
+attackAttributes: [might, agility]
+armorAttribute: agility
+downed: 你眼前一黑倒在地上，战斗就此结束。同伴在场就会把你拖出险地；若无人在旁，醒来时火把已灭，身上少了些东西。

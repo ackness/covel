@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "A foe the story can fight",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "name", "hp", "armorClass", "attack", "damage"],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]*$",
+      "maxLength": 64,
+      "description": "The id the story names the foe by, such as barrow-hound."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80
+    },
+    "description": {
+      "type": "string",
+      "maxLength": 400,
+      "description": "What the story should know to describe it."
+    },
+    "hp": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1000,
+      "description": "Hit points."
+    },
+    "armorClass": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 40,
+      "description": "Armor class: an attack hits when the d20 plus its bonus reaches it."
+    },
+    "attack": {
+      "type": "integer",
+      "minimum": -10,
+      "maximum": 30,
+      "description": "Attack bonus added to the foe's d20."
+    },
+    "damage": {
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^\\d*[dD]\\d+([+-]\\d+)?$"
+        },
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000
+        }
+      ],
+      "description": "Damage of a hit: dice such as 1d6+2, or a number."
+    },
+    "morale": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1000,
+      "description": "The foe flees once a hit leaves it at this many hit points or fewer."
+    }
+  }
+}

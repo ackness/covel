@@ -1,17 +1,18 @@
 # RPG Mechanics
 
-This page covers six built-in plugins that make the story feel more like a game: Dice Check, point buy at the start, quests, inventory, affinity, and hidden story events. Each plugin section explains what you will see, when it is on, what you can change, and what world authors can preset.
+This page covers seven built-in plugins that make the story feel more like a game: Dice Check, point buy at the start, fights, quests, inventory, affinity, and hidden story events. Each plugin section explains what you will see, when it is on, what you can change, and what world authors can preset.
 
 | Plugin                              | In short                                                                                         |
 | ----------------------------------- | ------------------------------------------------------------------------------------------------ |
 | Dice Check (`dice-check`)           | Risky actions roll dice first, and the story is then written to match the result.                |
 | Ability Checks (`tabletop-rules`)   | Assigns attribute points to the player character at the start, and lets the player start checks. |
+| Encounter (`encounter`)             | Fights decided by dice under D&D rules: attacks, damage and hit points.                          |
 | Quest Log (`core-quest`)            | Records quests, objectives and rewards automatically.                                            |
 | Bag (`inventory`)                   | Records items gained, lost and equipped automatically.                                           |
 | Affinity (`affinity`)               | Records how close you are with each NPC.                                                         |
 | Hidden Plot Events (`story-events`) | Story plots set up by the world author. They happen when their conditions are met.               |
 
-All six are optional. Gameplay requests select checks; matching seed data infers receivers under the [receiver rules](../reference/world-data.md#data-receivers). Players can still turn them off during preparation. For which worlds include them by default, see [the overview at the end of this page](#overview-of-when-they-are-on).
+All seven are optional. Gameplay requests select checks; matching seed data infers receivers under the [receiver rules](../reference/world-data.md#data-receivers). Players can still turn them off during preparation. For which worlds include them by default, see [the overview at the end of this page](#overview-of-when-they-are-on).
 
 If a concurrent change makes an affinity or clock calculation stale, that derived update is skipped while an independent successful story survives. A later explicit retry reads and recalculates it; see [read-baseline conflicts](../reference/transactions.md#read-baselines).
 
@@ -174,6 +175,46 @@ If this file is missing, the plugin uses every numeric attribute in the world (c
 
 Each attribute `id` must match the one defined in `world.yaml`. `pnpm validate:world` identifies attributes that do not meet these requirements; session import also checks them. For how to write and check the rules, see [Point buy and dice checks](../recipes/point-buy.md). For how data gets into a world package, see [World data](../reference/world-data.md).
 
+## Encounter (`encounter`)
+
+When blows start, dice decide, by D&D rules: an attack rolls a d20 plus the attack bonus against the target's armor class (AC). A natural 20 always hits and is a critical hit that rolls the damage dice twice; a natural 1 always misses. The narrative does not decide who is hurt or how badly.
+
+### What you will see
+
+- In a world with foes, once the story really turns into a fight, a "The fight begins" block in the message lists the foes. Blows are exchanged from the next turn.
+- After that each turn is a round: your attack first, then each foe still standing attacks you once. The fight block in the message shows the sum of each blow, for example `15 + 5 = 20 vs AC 12`, and your hit points.
+- Your attack bonus is the ability modifier, (score − 10) ÷ 2 rounded down, plus a proficiency bonus of 2; damage is your equipped weapon's dice plus the same modifier, at least 1 on a hit. Your AC is 10 plus the modifier of the attribute the world names, plus your equipped armor. High ground, surprise or a blindfold can give your attack advantage or disadvantage in the story.
+- A foe at 0 hit points falls; one beaten below its morale flees. At 0 hit points you are downed and the fight ends. Getting away or talking the fight to a stop also ends it; when you get away the foes still strike first, and in a parley they do not.
+- The Encounter panel on the right shows the current or last fight: the round, your hit point bar, and each foe's hit point bar and status.
+- Your hit points are written to your character sheet.
+
+The first version runs one fight at a time, with no initiative order, rests or spells.
+
+### When it is on
+
+Optional; a world with foe data (`data/foes.yaml`) infers it under the [receiver rules](../reference/world-data.md#data-receivers), and players can still turn it off during preparation.
+
+| World            | How it is included  |
+| ---------------- | ------------------- |
+| `lantern-barrow` | Selected by default |
+
+The player character needs a number attribute for hit points with a maximum (`hp` by default); without one the plugin does nothing.
+
+There is nothing to change.
+
+### What world authors can preset
+
+| Data        | File                  | Notes                                                                                                                                 |
+| ----------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Foes        | `data/foes.yaml`      | Each foe's `id`, name, description, hit points `hp`, armor class `armorClass`, attack bonus `attack`, `damage`, and optional `morale` |
+| Fight rules | `data/encounter.yaml` | Which attributes attack, which one adds to AC, the hit point attribute, what happens when you are downed, and so on                   |
+
+Weapons and armor come from the bag: the `effects.damage` (damage dice) and `effects.armor` (AC bonus) of equipped items. See [world data · encounter](../reference/world-data.md#encounter) for the fields.
+
+### Works with
+
+It needs a narrative that reads `story-context@1`, such as `narrator`, which hands the fight note and the receipt rules to the story. The Bag (`inventory`) provides weapons and armor; without it hits do unarmed damage and AC has no armor.
+
 ## Quest Log (`core-quest`)
 
 When the story clearly gives a commission or an objective, it is logged as a quest automatically. When objectives are completed, or a quest ends in success or failure, it is updated automatically. You do not need to record anything yourself.
@@ -261,9 +302,9 @@ It has no settings you can change.
 
 Seeded items must pass the dataset’s `set` and record-schema checks. Sync may delete seeded items removed from their authoritative source.
 
-| Data           | File              | Notes                                                                                                                                                                                                                                                                                                                 |
-| -------------- | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Starting items | `data/items.yaml` | Things the player starts with. `quantity` is a number. Players see the tags, so write them in the world's language, and give currency a tag that says so. Worn items get `equipped: true`. An item that helps one kind of check gets `effects: { check: { attribute: <attribute id>, modifier: 2 } }` (from -5 to 5). |
+| Data           | File              | Notes                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| -------------- | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Starting items | `data/items.yaml` | Things the player starts with. `quantity` is a number. Players see the tags, so write them in the world's language, and give currency a tag that says so. Worn items get `equipped: true`. An item that helps one kind of check gets `effects: { check: { attribute: <attribute id>, modifier: 2 } }` (from -5 to 5). For Encounter, a weapon gets `effects.damage` (such as `1d6`) and armor `effects.armor` (an AC bonus). |
 
 Keep the list short. Items gained during play are recorded automatically. For how to write them, see [Starting content](../recipes/starting-content.md).
 
@@ -273,7 +314,7 @@ Both Storyteller (`narrator`) and Chat Storyteller (`chat-mode-narrator`) use th
 
 Bag adds the story's other item changes from the facts that "Story Notes" (`world-ir`) sorts out. Without Story Notes it adds none, and the bag changes only through the storyteller's bag tools and actions in the panel.
 
-Dice Check (`dice-check`) reads an item's `effects.check` through the paginated read service `inventory.bag@2`; see [How items and relationships change a check](#how-items-and-relationships-change-a-check).
+Dice Check (`dice-check`) reads an item's `effects.check` through the paginated read service `inventory.bag@2`; see [How items and relationships change a check](#how-items-and-relationships-change-a-check). Encounter (`encounter`) reads `effects.damage` and `effects.armor`.
 
 ## Affinity (`affinity`)
 
@@ -392,12 +433,13 @@ A misspelled dimension ID, an invalid path inside a dimension, a candidate in `e
 | ---------------- | ---------------- | ------------ | ---------- | ---------------- |
 | `dice-check`     | Yes              | Yes          |            |                  |
 | `tabletop-rules` | Yes              |              |            |                  |
+| `encounter`      | Yes              |              |            |                  |
 | `core-quest`     | Yes              | Yes          | Yes        | Yes              |
 | `inventory`      | Yes              | Yes          |            |                  |
 | `affinity`       | Yes              | Yes          |            | Yes              |
 | `story-events`   | Yes              | Yes          | Yes        | Yes              |
 
-The three general gameplay packs (Classic Story, Dialogue, Budget) do not themselves request these six plugins. Actual data can infer receivers; gameplay without seed data uses explicit world `plugins` requests or preparation choices.
+The three general gameplay packs (Classic Story, Dialogue, Budget) do not themselves request these seven plugins. Actual data can infer receivers; gameplay without seed data uses explicit world `plugins` requests or preparation choices.
 
 ## Next
 

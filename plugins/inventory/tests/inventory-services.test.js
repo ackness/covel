@@ -146,6 +146,28 @@ describe("inventory bag service", () => {
       }),
     ]);
   });
+
+  it("reports weapon damage and armour, and drops malformed ones", async () => {
+    const { call } = await fixture([
+      {
+        id: "item-sword",
+        name: "Sword",
+        quantity: 1,
+        effects: { damage: " 1d8+1 ", armor: 0 },
+      },
+      {
+        id: "item-mail",
+        name: "Mail",
+        quantity: 1,
+        effects: { armor: 2, damage: "a lot" },
+      },
+    ]);
+    const { output } = await call("bag", {});
+    expect(output.items.map(({ name, effects }) => [name, effects])).toEqual([
+      ["Mail", { armor: 2 }],
+      ["Sword", { damage: "1d8+1" }],
+    ]);
+  });
 });
 
 describe("inventory change service", () => {

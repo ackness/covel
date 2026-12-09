@@ -543,6 +543,8 @@ describe("world data session importer", () => {
       "dice-check/clocks",
       "dice-check/consequences",
       "dice-check/system",
+      "encounter/combat",
+      "encounter/foes",
       "inventory/items",
       "living-world-rules/rules",
       "memory/blocks",

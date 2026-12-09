@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "How fights work in this world",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "const": "rules"
+    },
+    "hp": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The id of the number attribute that holds hit points, with a maximum. Default hp."
+    },
+    "attackAttributes": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 12,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "The ids of the attributes an attack may use. Default: every attribute of the abilities category."
+    },
+    "armorAttribute": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The id of the attribute whose modifier adds to armor class, such as a dexterity."
+    },
+    "armorClass": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 40,
+      "description": "Armor class before the attribute and armor. Default 10."
+    },
+    "proficiency": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 20,
+      "description": "Added to every attack of the player. Default 2."
+    },
+    "rating": {
+      "enum": ["score", "value"],
+      "description": "score: an attribute is an ability score, (score - 10) / 2 rounded down; value: the value itself is the modifier. Default score."
+    },
+    "unarmed": {
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^\\d*[dD]\\d+([+-]\\d+)?$"
+        },
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000
+        }
+      ],
+      "description": "Damage without an equipped weapon. Default 1."
+    },
+    "downed": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 400,
+      "description": "What happens to the player at 0 hit points, for the story."
+    }
+  }
+}

@@ -1,0 +1,118 @@
+{
+  "id": "encounter-panel",
+  "label": "Encounter",
+  "icon": "swords",
+  "dataSource": {
+    "namespace": "encounter"
+  },
+  "emptyState": {
+    "message": "No fight yet. When the story turns to blows, the foes and their hit points appear here."
+  },
+  "view": {
+    "component": "Stack",
+    "props": {
+      "gap": "sm"
+    },
+    "children": [
+      {
+        "component": "Card",
+        "repeat": {
+          "statePath": "/entries",
+          "key": "key"
+        },
+        "children": [
+          {
+            "component": "Row",
+            "props": {
+              "gap": "sm",
+              "align": "center"
+            },
+            "children": [
+              {
+                "component": "Icon",
+                "props": {
+                  "name": "swords",
+                  "size": "sm"
+                }
+              },
+              {
+                "component": "Text",
+                "props": {
+                  "content": {
+                    "$item": "value/title"
+                  },
+                  "weight": "bold",
+                  "size": "sm"
+                }
+              },
+              {
+                "component": "Badge",
+                "visible": {
+                  "$item": "value/resultText"
+                },
+                "props": {
+                  "label": {
+                    "$item": "value/resultText"
+                  },
+                  "color": "purple"
+                }
+              }
+            ]
+          },
+          {
+            "component": "StatBar",
+            "props": {
+              "label": "Your hit points",
+              "value": {
+                "$item": "value/player/hp"
+              },
+              "max": {
+                "$item": "value/player/maxHp"
+              }
+            }
+          },
+          {
+            "component": "Row",
+            "repeat": {
+              "statePath": {
+                "$item": "value/foes"
+              },
+              "key": "key"
+            },
+            "props": {
+              "gap": "sm",
+              "align": "center"
+            },
+            "children": [
+              {
+                "component": "StatBar",
+                "props": {
+                  "label": {
+                    "$item": "name"
+                  },
+                  "value": {
+                    "$item": "hp"
+                  },
+                  "max": {
+                    "$item": "maxHp"
+                  }
+                }
+              },
+              {
+                "component": "Badge",
+                "props": {
+                  "label": {
+                    "$item": "statusLabel"
+                  },
+                  "color": {
+                    "$item": "statusColor"
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

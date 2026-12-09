@@ -1,0 +1,19 @@
+# en-US text for foes.yaml. Only translated text; numbers come from foes.yaml.
+- id: bog-hound
+  name: Bog hound
+  description: A starved grey hound that prowls the marsh fog and the tomb mouths in packs; it bites, and runs when the fight turns.
+- id: grave-robber
+  name: Grave robber
+  description: A desperate soul who followed the rumours into the barrow with a crowbar and a knife. Here for loot; runs when beaten.
+- id: ossuary-dead
+  name: Ossuary dead
+  description: The bones of the old village, crawling out of their niches to snatch at firelight. They feel no pain and never flee.
+- id: choir-wight
+  name: Choir wight
+  description: A withered corpse that sings on and on in the Choir Gallery; bright light or shouting sends it lunging for the throat.
+- id: drowned-warden
+  name: Drowned warden
+  description: A bloated tomb guard in rusted mail who rises from the black water of the flooded vault, dragging its chains.
+- id: barrow-king
+  name: The Barrow King
+  description: The undying king on the throne who bargained with the marsh. Awake, he would rather bargain first; in a fight, one stroke splits a pillar.

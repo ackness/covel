@@ -32,7 +32,7 @@ The first three packs also include Get Ready, World State, and Character Creator
 
 The "Back to the minimal set" button on the getting-ready screen selects this combination in one click: only narrative plugins and any plugins they or the world require.
 
-A world can declare extra capabilities in `plugins` (`pack:`, `plugin:`, `contract:`), pull in generic plugins automatically through conventional files under `data/` (such as Quest Log, Bag, Affinity, or Ability Checks), and give that combined setup a name. For example, Lantern Barrow explicitly requests `dice-check` and `action-check@1` on top of Classic Story and draws in Ability Checks, Quest Log, Bag, and Affinity from its data files under the name “Folk-Fantasy Crawl”. This does not create another pack available globally. After you pick a pack, you can still add or remove plugins under "Customize plugins and advanced settings" on the getting-ready screen.
+A world can declare extra capabilities in `plugins` (`pack:`, `plugin:`, `contract:`), pull in generic plugins automatically through conventional files under `data/` (such as Quest Log, Bag, Affinity, or Ability Checks), and give that combined setup a name. For example, Lantern Barrow explicitly requests `dice-check` and `action-check@1` on top of Classic Story and draws in Ability Checks, Encounter, Quest Log, Bag, and Affinity from its data files under the name “Folk-Fantasy Crawl”. This does not create another pack available globally. After you pick a pack, you can still add or remove plugins under "Customize plugins and advanced settings" on the getting-ready screen.
 
 ## All built-in plugins
 
@@ -64,6 +64,7 @@ A session may have several player characters. The two narrator plugins follow th
 | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
 | [Dice Check](./rpg.md) `dice-check`           | Pre-rolled dice decide risky actions; carried items add to modifiers, and a failure loses an item or advances a clock from world data |               |
 | [Ability Checks](./rpg.md) `tabletop-rules`   | Assigns attribute points at the start, and lets the player start attribute checks                                                     |               |
+| [Encounter](./rpg.md) `encounter`             | Fights decided by dice under D&D rules: attacks, damage, foes falling and the player's hit points                                     |               |
 | [Quest Log](./rpg.md) `core-quest`            | Records quests and objectives; a quest or objective past its deadline fails on its own                                                |               |
 | [Bag](./rpg.md) `inventory`                   | Looks up carried items, settles trades, and records item changes; an item can help one kind of check                                  |               |
 | [Affinity](./rpg.md) `affinity`               | Tracks numeric player–NPC affinity and supplies it to narration; NPCs who have gone cold will not cooperate with checks               |               |
@@ -103,7 +104,7 @@ Mistport, Harukaze Academy, and Lantern Barrow each show one play style: Mistpor
 | Mistport: Quiet Fog (雾港：雾静之时) `mistport`                       | A dark-fantasy investigation in Read mode | Four investigations with tide deadlines, Case Board with sources & contradictions, evidence preservation, nine hidden events & hidden options |
 | Harukaze Academy: Salt Air, April (遥风学园：海风与四月) `haruka-academy`             | A campus ensemble in Stage mode           | Campus timetable, dialogue narration, day/night scenes, transparent portraits, and festival quests                                            |
 | Last Train Under Calder (十一月的末班车) `last-train`                                        | Modern urban survival, written in English | Floodline countdown, a shared battery, message checking, ensemble cast threads, character-card customization; Chinese edition                 |
-| Lantern Barrow: Elegy of Greyreed (提灯冢：灰苇挽歌) `lantern-barrow` | Classic tabletop dungeon exploration      | Point buy at the start, failure clocks & item costs, gear check modifiers, dungeon map & Barrow Alarm panel                                   |
+| Lantern Barrow: Elegy of Greyreed (提灯冢：灰苇挽歌) `lantern-barrow` | Classic tabletop dungeon exploration      | D&D-style point buy and d20 checks, encounters, failure clocks & item costs, dungeon map & Barrow Alarm panel                                   |
 
 To build your own world based on these, the files are in the repository's [`worlds/`](../../../worlds) directory.
 

@@ -39,6 +39,11 @@
   description: A plain, handy shortsword for fighting in tight passages or prying jammed bolts.
   tags:
     - weapon
+- id: leather-jerkin
+  name: Old leather jerkin
+  description: A patched jerkin of hardened leather that turns a hound's teeth and a knife's edge. Adds 1 to armor class.
+  tags:
+    - armor
 - id: chalk
   name: Chalk
   description: Two sticks of white chalk for marking return turns in the stone passages or rubbing faint lantern inscriptions.

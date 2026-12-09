@@ -1,0 +1,45 @@
+# Russian text of the encounter plugin.
+# A section named after a manifest file translates its labels, under the same keys.
+# messages translates the UI: English text, then its translation.
+PLUGIN.md:
+  displayName: "Схватка"
+  description: "Бои решают кости, в духе D&D: броски атаки против класса доспеха, урон, хиты, а противники падают или бегут."
+  contributes:
+    data:
+      foes:
+        authoring:
+          title: "Противники"
+          summary: "Позволяет истории начинать бои, которые решают кости."
+      combat:
+        authoring:
+          title: "Правила боя"
+          summary: "Задаёт, какими характеристиками сражаются и что бывает при 0 хитов."
+    events:
+      - description: "Условие отправки: только так, как велит заметка о бое на этот ход. Когда боя нет, отправьте один раз только start, если история перешла в бой с противниками из списка заметки. Пока идёт бой, отправляйте событие ровно один раз за ход до текста: attack, когда герой атакует (цель, характеристика, преимущество или помеха и hit из таблицы заметки), и end, только если герой ушёл или бой остановлен переговорами. Не указывайте урон и хиты: их применяет система."
+runtimes/recorder/RUNTIME.md:
+  description: "Применяет раунд, о котором сообщила история: удары, хиты и исход боя."
+runtimes/tactician/RUNTIME.md:
+  description: "Бросает кости раунда до хода истории или сообщает истории, с кем можно сражаться."
+messages:
+  "Encounter": "Схватка"
+  "No fight yet. When the story turns to blows, the foes and their hit points appear here.": "Боя пока нет. Когда дело дойдёт до драки, здесь появятся противники и их хиты."
+  "Your hit points": "Ваши хиты"
+  "Standing": "В строю"
+  "Defeated": "Повержен"
+  "Fled": "Бежал"
+  "The fight is won.": "Бой выигран."
+  "You get away.": "Вам удалось уйти."
+  "The fighting stops.": "Бой прекращён."
+  "You are down.": "Вы без сознания."
+  "A fight begins: {foes}.": "Начинается бой: {foes}."
+  "You miss {foe} ({roll}).": "Вы промахиваетесь по цели {foe} ({roll})."
+  "Critical hit on {foe} for {damage} ({roll}).": "Критическое попадание по цели {foe}: {damage} урона ({roll})."
+  "You hit {foe} for {damage} ({roll}).": "Вы попадаете по цели {foe}: {damage} урона ({roll})."
+  "{foe} falls.": "{foe} падает."
+  "{foe} flees.": "{foe} бежит."
+  "{foe} misses you ({roll}).": "{foe} промахивается по вам ({roll})."
+  "{foe} lands a critical hit on you for {damage} ({roll}).": "{foe} наносит вам критическое попадание: {damage} урона ({roll})."
+  "{foe} hits you for {damage} ({roll}).": "{foe} попадает по вам: {damage} урона ({roll})."
+  "Your hit points: {before} → {after}.": "Ваши хиты: {before} → {after}."
+  "The fight begins": "Бой начинается"
+  "Round {round}": "Раунд {round}"

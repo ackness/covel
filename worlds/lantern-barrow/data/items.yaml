@@ -45,6 +45,16 @@
     - 武器
   effects:
     check: { attribute: might, modifier: 2 }
+    damage: 1d6
+- id: leather-jerkin
+  name: 旧皮甲
+  quantity: 1
+  equipped: true
+  description: 打过补丁的硬皮短甲，挡得住犬牙和刀口，护甲等级加 1。
+  tags:
+    - 护甲
+  effects:
+    armor: 1
 - id: chalk
   name: 石膏粉笔
   quantity: 2

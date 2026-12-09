@@ -24,7 +24,7 @@ plugins:
   - contract:action-check@1
 pluginPitch:
   label: 民俗地城跑团
-  description: D&D 式购点建卡、d20 检定（含优势与劣势）与失败代价时钟，搭配随身装备加成、限期任务与背包、同伴好感，以及地城探索与警戒面板。
+  description: D&D 式购点建卡、d20 检定（含优势与劣势）、掷骰决定的遭遇战与失败代价时钟，搭配随身装备加成、限期任务与背包、同伴好感，以及地城探索与警戒面板。
   reason: 自由分配属性，依骰子结果推进险境。地图会记下你走过的每一处石室，警戒与失败时钟则记录地下流逝的时辰、刺骨寒气，以及惊动古冢的声响。
 pluginSettings:
   story-events:
