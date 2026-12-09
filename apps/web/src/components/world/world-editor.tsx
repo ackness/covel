@@ -28,7 +28,7 @@ import {
   TabsList,
   TabsTrigger,
 } from "@/components/ui/tabs.js";
-import type { WorldDimensions } from "@covel/shared";
+import { worldDimensionsSchema, type WorldDimensions } from "@covel/shared";
 import {
   dimensionProblems,
   mergeDimensionDrafts,
@@ -193,6 +193,7 @@ export function WorldEditor({
   const [jsonDrafts, setJsonDrafts] = useState<
     Record<string, { value: string; original: string }>
   >({});
+  const [jsonErrors, setJsonErrors] = useState<Record<string, string>>({});
   const dirty =
     snapshot !== savedSnapshot ||
     Object.values(jsonDrafts).some(({ value, original }) => value !== original);
@@ -239,22 +240,39 @@ export function WorldEditor({
       ? t("world.fixMarkedFields", "Fix the marked fields before saving.")
       : problems.other[0]);
 
+  function mergeAppliedJson(
+    baseDrafts: DimensionsState,
+    next: WorldDimensions,
+    comparedAgainst: WorldDimensions,
+  ): { dimensions: WorldDimensions; drafts: DimensionsState } {
+    const untouched = Object.entries(baseDrafts).filter(
+      ([id]) =>
+        JSON.stringify(next[id]?.initialValue) ===
+        JSON.stringify(comparedAgainst[id]?.initialValue),
+    );
+    return {
+      dimensions: next,
+      drafts: {
+        ...projectDimensionTemplates(next),
+        ...Object.fromEntries(untouched),
+      },
+    };
+  }
+
   // The JSON editor replaced the definitions, which is a new load: the tabs
   // get their drafts from it again. A dimension whose value the player left
   // as it was keeps its draft, which can hold more than the JSON shows (a
   // list that still needs its first entry, two resources with one name).
   function applyDefinitions(next: WorldDimensions) {
-    const untouched = Object.entries(drafts).filter(
-      ([id]) =>
-        JSON.stringify(next[id]?.initialValue) ===
-        JSON.stringify(merged[id]?.initialValue),
-    );
-    setDimensions(next);
-    setDrafts({
-      ...projectDimensionTemplates(next),
-      ...Object.fromEntries(untouched),
-    });
+    const applied = mergeAppliedJson(drafts, next, merged);
+    setDimensions(applied.dimensions);
+    setDrafts(applied.drafts);
     setJsonDrafts((current) =>
+      Object.fromEntries(
+        Object.entries(current).filter(([id]) => id !== activeTab),
+      ),
+    );
+    setJsonErrors((current) =>
       Object.fromEntries(
         Object.entries(current).filter(([id]) => id !== activeTab),
       ),
@@ -273,7 +291,60 @@ export function WorldEditor({
   };
 
   async function handleSave() {
-    const found = dimensionProblems(merged, drafts, t);
+    let nextDimensions = dimensions;
+    let nextDrafts = drafts;
+    const nextJsonErrors: Record<string, string> = {};
+    let firstJsonErrorTab: string | undefined;
+    const appliedTabs = new Set<string>();
+
+    for (const tab of TABS) {
+      const entry = jsonDrafts[tab.id];
+      if (!entry || entry.value === entry.original) continue;
+      try {
+        const parsed = worldDimensionsSchema.parse(JSON.parse(entry.value));
+        let originalParsed: WorldDimensions = {};
+        try {
+          originalParsed = JSON.parse(entry.original) as WorldDimensions;
+        } catch {
+          originalParsed = {};
+        }
+        const applied = mergeAppliedJson(nextDrafts, parsed, originalParsed);
+        nextDimensions = applied.dimensions;
+        nextDrafts = applied.drafts;
+        appliedTabs.add(tab.id);
+      } catch (cause) {
+        const message = cause instanceof Error ? cause.message : String(cause);
+        nextJsonErrors[tab.id] = message;
+        firstJsonErrorTab ??= tab.id;
+      }
+    }
+
+    if (firstJsonErrorTab) {
+      setJsonErrors(nextJsonErrors);
+      const targetTab = nextJsonErrors[activeTab]
+        ? activeTab
+        : firstJsonErrorTab;
+      setActiveTab(targetTab);
+      setError(nextJsonErrors[targetTab] ?? null);
+      return;
+    }
+
+    const nextMerged =
+      appliedTabs.size > 0
+        ? mergeDimensionDrafts(nextDimensions, nextDrafts, t)
+        : merged;
+    if (appliedTabs.size > 0) {
+      setDimensions(nextDimensions);
+      setDrafts(nextDrafts);
+      setJsonDrafts((current) =>
+        Object.fromEntries(
+          Object.entries(current).filter(([id]) => !appliedTabs.has(id)),
+        ),
+      );
+      setJsonErrors({});
+    }
+
+    const found = dimensionProblems(nextMerged, nextDrafts, t);
     const problemTab = TABS.find((tab) => found.tabs[tab.id]);
     if (problemTab || found.other.length > 0) {
       setChecking(true);
@@ -282,13 +353,17 @@ export function WorldEditor({
       if (problemTab && !found.tabs[activeTab]) setActiveTab(problemTab.id);
       return;
     }
+    const nextSnapshot = JSON.stringify({
+      dimensions: nextDimensions,
+      drafts: nextDrafts,
+    });
     setSaving(true);
     setError(null);
     try {
       const updated = await getDataService().updateWorld(world.id, {
-        dimensions: merged,
+        dimensions: nextMerged,
       });
-      setSavedSnapshot(snapshot);
+      setSavedSnapshot(nextSnapshot);
       onSave(updated);
     } catch (err: unknown) {
       const message =
@@ -345,9 +420,9 @@ export function WorldEditor({
         <CardHeader className="sticky top-0 z-10 flex-row flex-wrap items-center justify-between gap-3 space-y-0 border-b border-border bg-card pb-4">
           <CardTitle>{t("world.dimensions")}</CardTitle>
           <div className="flex items-center gap-2">
-            {(blocked || error) && (
+            {(error || blocked) && (
               <span role="alert" className="text-sm text-destructive">
-                {blocked || error}
+                {error || blocked}
               </span>
             )}
             <Button
@@ -378,26 +453,64 @@ export function WorldEditor({
               className="flex flex-col h-full"
             >
               <TabsList className="h-auto w-full justify-start gap-1 overflow-x-auto overscroll-x-contain">
-                {TABS.map((tab) => (
-                  <TabsTrigger
-                    key={tab.id}
-                    value={tab.id}
-                    aria-label={t(tab.labelKey)}
-                    className="shrink-0 gap-1.5"
-                  >
-                    {tab.icon}
-                    <span aria-hidden="true" className="hidden sm:inline">
-                      {t(tab.labelKey)}
-                    </span>
-                    {problems?.tabs[tab.id] && (
-                      <span
-                        aria-hidden="true"
-                        className="size-1.5 rounded-full bg-destructive"
-                      />
-                    )}
-                  </TabsTrigger>
-                ))}
+                {TABS.map((tab) => {
+                  const tabProblems = problems?.tabs[tab.id];
+                  const errorCount =
+                    (tabProblems ? Object.keys(tabProblems).length : 0) +
+                    (jsonErrors[tab.id] ? 1 : 0);
+                  const tabLabel = t(tab.labelKey);
+                  return (
+                    <TabsTrigger
+                      key={tab.id}
+                      value={tab.id}
+                      aria-label={
+                        errorCount > 0
+                          ? t("world.tabWithErrors", {
+                              label: tabLabel,
+                              count: errorCount,
+                            })
+                          : tabLabel
+                      }
+                      className="shrink-0 gap-1.5"
+                    >
+                      {tab.icon}
+                      <span aria-hidden="true" className="text-xs sm:text-sm">
+                        {tabLabel}
+                      </span>
+                      {errorCount > 0 && (
+                        <>
+                          <span
+                            aria-hidden="true"
+                            className="size-1.5 rounded-full bg-destructive"
+                          />
+                          <span
+                            aria-hidden="true"
+                            className="text-[11px] font-semibold text-destructive"
+                          >
+                            {errorCount}
+                          </span>
+                        </>
+                      )}
+                    </TabsTrigger>
+                  );
+                })}
               </TabsList>
+
+              {(() => {
+                const activeTabDef =
+                  TABS.find((tab) => tab.id === activeTab) ?? TABS[0];
+                if (!activeTabDef) return null;
+                return (
+                  <div className="mt-3 flex items-center gap-2 border-b border-border pb-2 text-sm font-medium text-foreground sm:hidden">
+                    <span aria-hidden="true" className="shrink-0">
+                      {activeTabDef.icon}
+                    </span>
+                    <h2 data-testid="world-editor-mobile-tab-heading">
+                      {t(activeTabDef.labelKey)}
+                    </h2>
+                  </div>
+                );
+              })()}
 
               <div className="mt-4 min-h-0 flex-1 overflow-y-auto overscroll-contain">
                 {TABS.map((tab) => {
@@ -425,11 +538,17 @@ export function WorldEditor({
                         <DimensionsJsonEditor
                           dimensions={merged}
                           onChange={applyDefinitions}
+                          externalError={jsonErrors[tab.id] ?? null}
+                          hasUnappliedChanges={Boolean(
+                            jsonDrafts[tab.id] &&
+                            jsonDrafts[tab.id]!.value !==
+                              jsonDrafts[tab.id]!.original,
+                          )}
                           draft={
                             jsonDrafts[tab.id]?.value ??
                             JSON.stringify(merged, null, 2)
                           }
-                          onDraftChange={(value) =>
+                          onDraftChange={(value) => {
                             setJsonDrafts((current) => ({
                               ...current,
                               [tab.id]: {
@@ -438,8 +557,18 @@ export function WorldEditor({
                                   current[tab.id]?.original ??
                                   JSON.stringify(merged, null, 2),
                               },
-                            }))
-                          }
+                            }));
+                            if (jsonErrors[tab.id]) {
+                              setJsonErrors((current) =>
+                                Object.fromEntries(
+                                  Object.entries(current).filter(
+                                    ([id]) => id !== tab.id,
+                                  ),
+                                ),
+                              );
+                              setError(null);
+                            }
+                          }}
                         />
                       )}
                     </TabsContent>

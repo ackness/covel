@@ -100,7 +100,7 @@ export function SessionDataView({
               {traceDiscovery ? (
                 <FrameworkDiscoveryPanel framework={traceDiscovery.framework} />
               ) : (
-                <p className="text-xs text-muted-foreground italic">
+                <p className="text-xs text-muted-foreground">
                   {t("debugger.noFrameworkCapabilities")}
                 </p>
               )}
@@ -114,7 +114,7 @@ export function SessionDataView({
               {traceDiscovery && traceDiscovery.plugins.length > 0 ? (
                 <PluginContractsPanel plugins={traceDiscovery.plugins} />
               ) : (
-                <p className="text-xs text-muted-foreground italic">
+                <p className="text-xs text-muted-foreground">
                   {t("debugger.noPluginContracts")}
                 </p>
               )}
@@ -131,7 +131,7 @@ export function SessionDataView({
               ) ? (
                 <PluginDataIndexPanel pluginData={traceDiscovery.pluginData} />
               ) : (
-                <p className="text-xs text-muted-foreground italic">
+                <p className="text-xs text-muted-foreground">
                   {t("debugger.noPluginDataIndex")}
                 </p>
               )}
@@ -143,7 +143,7 @@ export function SessionDataView({
               defaultExpanded={false}
             >
               {snapshotData.characters.length === 0 ? (
-                <p className="text-xs text-muted-foreground italic">
+                <p className="text-xs text-muted-foreground">
                   {t("debugger.noCharactersCreated")}
                 </p>
               ) : (
@@ -177,7 +177,7 @@ export function SessionDataView({
               defaultExpanded={false}
             >
               {snapshotData.messages.length === 0 ? (
-                <p className="text-xs text-muted-foreground italic">
+                <p className="text-xs text-muted-foreground">
                   {t("debugger.noMessages")}
                 </p>
               ) : (
@@ -229,7 +229,7 @@ export function SessionDataView({
               defaultExpanded={false}
             >
               {snapshotData.executionSteps.length === 0 ? (
-                <p className="text-xs text-muted-foreground italic">
+                <p className="text-xs text-muted-foreground">
                   {t("debugger.noExecutionTraces")}
                 </p>
               ) : (

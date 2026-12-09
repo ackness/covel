@@ -171,13 +171,12 @@ export function registerCoreSettings(store: SettingsStoreApi): void {
     schema: z.number().int().min(0).max(100),
     default: 60,
     group: "general",
-    widget: "number",
+    widget: "slider",
     min: 0,
     max: 100,
     step: 5,
     label: "Music volume",
-    description:
-      "From 0 to 100. The music lowers itself while a narrated line plays.",
+    description: "The music lowers itself while a narrated line plays.",
   });
 
   store.register({

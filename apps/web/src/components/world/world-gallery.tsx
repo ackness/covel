@@ -1,7 +1,19 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { TFunction } from "i18next";
-import { ChevronLeft, ChevronRight, Images, Pause, Play } from "lucide-react";
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog.js";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Images,
+  Pause,
+  Play,
+  X,
+} from "lucide-react";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogTitle,
+} from "@/components/ui/dialog.js";
 import {
   getWorldGallery,
   type WorldGallery,
@@ -264,7 +276,7 @@ export function SlideIndicator({
               onClick={() => slideshow.show(slide)}
               aria-label={t("world.slideShow", { index: slide + 1 })}
               aria-current={slide === slideshow.index}
-              className="group flex h-7 w-4 items-center justify-center"
+              className="group flex h-7 w-6 items-center justify-center"
             >
               <span
                 className={`block h-1.5 rounded-full transition-all duration-200 ${
@@ -382,7 +394,7 @@ export function WorldGalleryStrip({
     <div
       role="group"
       aria-label={t("world.gallery")}
-      className="flex items-center gap-2"
+      className="flex max-w-full items-center gap-2 overflow-x-auto overscroll-x-contain pb-0.5"
     >
       {shown.map((item, index) => (
         <GalleryThumb
@@ -452,12 +464,19 @@ export function WorldGalleryLightbox({
     >
       <DialogContent
         aria-describedby={undefined}
+        showCloseButton={false}
         className="flex w-auto max-w-[96vw] flex-col items-center gap-0 border-white/15 bg-black p-0 text-white"
         onKeyDown={(event) => {
           if (event.key === "ArrowLeft") step(-1);
           if (event.key === "ArrowRight") step(1);
         }}
       >
+        <DialogClose
+          aria-label={t("common.close", "Close")}
+          className="ui-btn ui-world-glass absolute right-3 top-3 z-10 flex size-10 items-center justify-center rounded-full p-0 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-white/50 sm:right-4 sm:top-4 sm:size-8"
+        >
+          <X className="h-4 w-4" aria-hidden />
+        </DialogClose>
         <DialogTitle className="sr-only">
           {name ? `${name} — ${title}` : `${title} — ${t("world.gallery")}`}
         </DialogTitle>
@@ -465,7 +484,7 @@ export function WorldGalleryLightbox({
           <img
             key={item.id}
             src={item.url}
-            alt=""
+            alt={name ? `${name} — ${title}` : title}
             width={item.width}
             height={item.height}
             className={`w-auto max-w-[96vw] object-contain ${

@@ -176,7 +176,9 @@ describe("WorldEditor", () => {
     expect(screen.getByLabelText(i18n.t("world.significance"))).toBeTruthy();
     expect(screen.getByLabelText(i18n.t("world.description"))).toBeTruthy();
     expect(
-      screen.getByLabelText(i18n.t("world.remove"), { selector: "button" }),
+      screen.getByLabelText(i18n.t("world.removeItem", { name: "Arrival" }), {
+        selector: "button",
+      }),
     ).toBeTruthy();
 
     const historyGrid = screen

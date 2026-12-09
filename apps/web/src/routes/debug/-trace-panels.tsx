@@ -4,8 +4,10 @@ import type { SessionExecutionStatus } from "@covel/shared";
 import {
   Activity,
   AlertTriangle,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Loader2,
   Wrench,
   XCircle,
   Zap,
@@ -135,25 +137,32 @@ export function TurnCard({
       className={`debug-card debug-turn-card ${hasError ? "border-destructive/40" : ""}`}
     >
       <button
+        type="button"
         onClick={onToggle}
         aria-expanded={expanded}
-        className="flex min-h-11 w-full flex-wrap items-center gap-3 rounded-(--radius-card) px-3 py-2 text-left transition-colors hover:bg-muted/50 @2xl:flex-nowrap"
+        className="flex min-h-11 w-full flex-wrap items-center gap-3 rounded-(--radius-card) px-3 py-2 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset @2xl:flex-nowrap"
       >
         {expanded ? (
-          <ChevronDown className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+          <ChevronDown
+            aria-hidden="true"
+            className="w-3.5 h-3.5 text-muted-foreground shrink-0"
+          />
         ) : (
-          <ChevronRight className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+          <ChevronRight
+            aria-hidden="true"
+            className="w-3.5 h-3.5 text-muted-foreground shrink-0"
+          />
         )}
 
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 min-w-0">
             {manualTrigger ? (
               <>
-                <span className="font-display font-bold text-xs uppercase tracking-wider shrink-0 text-violet-500">
+                <span className="ui-title text-xs uppercase tracking-wider shrink-0 text-violet-700 dark:text-violet-400">
                   {t("debugger.pluginInvocation")}
                 </span>
                 <span
-                  className="min-w-0 truncate font-mono text-xs text-violet-500/80"
+                  className="min-w-0 truncate font-mono text-xs text-violet-700/90 dark:text-violet-400/90"
                   title={manualTrigger.runtimeId}
                 >
                   {manualTrigger.runtimeId}
@@ -167,7 +176,7 @@ export function TurnCard({
               </>
             ) : (
               <>
-                <span className="font-display font-bold text-xs uppercase tracking-wider shrink-0">
+                <span className="ui-title text-xs uppercase tracking-wider shrink-0">
                   {t("debugger.turn", { count: turnIndex })}
                 </span>
                 <span
@@ -181,7 +190,7 @@ export function TurnCard({
           </div>
           {firstErrorEvent && firstError && (
             <div
-              className={`mt-1 flex items-center gap-1.5 min-w-0 text-xs ${hasError ? "text-destructive" : "text-amber-500"}`}
+              className={`mt-1 flex items-center gap-1.5 min-w-0 text-xs ${hasError ? "text-destructive" : "text-amber-800 dark:text-amber-400"}`}
             >
               <XCircle className="w-3 h-3 shrink-0" />
               <span className="font-mono shrink-0">
@@ -211,7 +220,7 @@ export function TurnCard({
           )}
 
           {promptCount > 0 && (
-            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-xs border border-amber-500/20 bg-amber-500/5 text-amber-500">
+            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-xs border border-amber-500/20 bg-amber-500/5 text-amber-800 dark:text-amber-400">
               <Zap className="w-2.5 h-2.5" />
               {t("debugger.promptCount", { count: promptCount })}
             </span>
@@ -239,7 +248,7 @@ export function TurnCard({
       </button>
 
       {interrupted && (
-        <p className="px-3 pb-2 text-xs text-amber-500">
+        <p className="px-3 pb-2 text-xs text-amber-800 dark:text-amber-400">
           {t("debugger.interruptedHint", {
             defaultValue:
               "The server reports this execution was interrupted. The trace is preserved and may have no terminal event.",
@@ -291,7 +300,7 @@ export function TurnCard({
             </div>
           )}
           {orphanEvents.length === 0 && filteredRuntimes.length === 0 && (
-            <div className="px-3 py-4 text-center text-xs text-muted-foreground italic">
+            <div className="px-3 py-4 text-center text-xs text-muted-foreground">
               {t("debugger.noEventsMatchingFilter")}
             </div>
           )}
@@ -379,75 +388,103 @@ function RuntimeRow({
       }`}
     >
       <button
+        type="button"
         onClick={onToggle}
         aria-expanded={expanded}
-        className="w-full px-2.5 py-1.5 flex items-center gap-2 text-left hover:bg-muted/10 transition-colors"
+        className="w-full rounded-(--radius-control) px-2.5 py-1.5 flex items-center gap-2 text-left hover:bg-muted/10 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
       >
         {expanded ? (
-          <ChevronDown className="w-3 h-3 text-muted-foreground" />
+          <ChevronDown
+            aria-hidden="true"
+            className="w-3 h-3 text-muted-foreground"
+          />
         ) : (
-          <ChevronRight className="w-3 h-3 text-muted-foreground" />
+          <ChevronRight
+            aria-hidden="true"
+            className="w-3 h-3 text-muted-foreground"
+          />
         )}
 
-        <span
-          className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-            runtime.status === "completed"
-              ? "bg-emerald-500"
-              : runtime.status === "failed"
-                ? "bg-destructive"
-                : runtime.status === "interrupted"
-                  ? "bg-amber-500"
-                  : "bg-blue-500 animate-pulse"
-          }`}
-        />
+        {runtime.status === "completed" ? (
+          <CheckCircle2
+            aria-hidden="true"
+            className="w-3 h-3 shrink-0 text-emerald-600 dark:text-emerald-400"
+          />
+        ) : runtime.status === "failed" ? (
+          <XCircle
+            aria-hidden="true"
+            className="w-3 h-3 shrink-0 text-destructive"
+          />
+        ) : runtime.status === "interrupted" ? (
+          <AlertTriangle
+            aria-hidden="true"
+            className="w-3 h-3 shrink-0 text-amber-600 dark:text-amber-400"
+          />
+        ) : (
+          <Loader2
+            aria-hidden="true"
+            className="w-3 h-3 shrink-0 text-blue-600 dark:text-blue-400 animate-spin"
+          />
+        )}
+        <span className="sr-only">
+          {t("debugger.runtimeStatusLabel", {
+            status: t(`debugger.runtimeStatus.${runtime.status}`),
+          })}
+        </span>
 
-        <div className="flex-1 min-w-0">
-          <div className="font-mono text-xs font-medium truncate">
+        <span className="block flex-1 min-w-0">
+          <span className="block font-mono text-xs font-medium truncate">
             {runtime.label}
-          </div>
+          </span>
           {(runtime.pluginId !== runtime.runtimeId || runtime.stage) && (
-            <div className="mt-0.5 font-mono text-xs text-muted-foreground truncate">
+            <span className="mt-0.5 block font-mono text-xs text-muted-foreground truncate">
               {[runtime.pluginId, runtime.stage].filter(Boolean).join(" · ")}
-            </div>
+            </span>
           )}
           {toolNames.length > 0 && (
-            <div className="mt-0.5 font-mono text-xs text-violet-500/80 truncate">
+            <span className="mt-0.5 block font-mono text-xs text-violet-700/90 dark:text-violet-400/90 truncate">
               {toolNames.map((name) => `${name}()`).join(" · ")}
-            </div>
+            </span>
           )}
           {errors[0] && (
-            <div
-              className={`mt-0.5 text-xs truncate ${runtime.status === "failed" ? "text-destructive" : "text-amber-500"}`}
+            <span
+              className={`mt-0.5 block text-xs truncate ${runtime.status === "failed" ? "text-destructive" : "text-amber-800 dark:text-amber-400"}`}
             >
               {getDisplayType(errors[0].event)}: {errors[0].error.message}
-            </div>
+            </span>
           )}
-        </div>
+        </span>
 
-        <div className="flex items-center gap-2 text-xs text-muted-foreground shrink-0">
+        <span className="flex items-center gap-2 text-xs text-muted-foreground shrink-0">
           {llmCalls > 0 && (
             <span className="flex items-center gap-0.5">
-              <Zap className="w-2.5 h-2.5 text-amber-500" />
+              <Zap
+                aria-hidden="true"
+                className="w-2.5 h-2.5 text-amber-800 dark:text-amber-400"
+              />
               {llmCalls}
             </span>
           )}
           {toolCalls > 0 && (
             <span className="flex items-center gap-0.5">
-              <Wrench className="w-2.5 h-2.5 text-violet-500" />
+              <Wrench
+                aria-hidden="true"
+                className="w-2.5 h-2.5 text-violet-700 dark:text-violet-400"
+              />
               {toolCalls}
             </span>
           )}
           {slowWarnings > 0 && (
             <span
-              className="flex items-center gap-0.5 text-amber-500"
+              className="flex items-center gap-0.5 text-amber-800 dark:text-amber-400"
               title={t("debugger.slowCalls", { count: slowWarnings })}
             >
-              <AlertTriangle className="w-2.5 h-2.5" />
+              <AlertTriangle aria-hidden="true" className="w-2.5 h-2.5" />
               {slowWarnings}
             </span>
           )}
           <span className="font-mono">{duration}</span>
-        </div>
+        </span>
       </button>
 
       {expanded && filteredRuntimeEvents.length > 0 && (
@@ -493,8 +530,10 @@ function EventRow({
 
   return (
     <button
+      type="button"
       onClick={onClick}
-      className={`w-full text-left flex items-center gap-2 transition-colors ${
+      aria-current={selected ? "true" : undefined}
+      className={`w-full text-left flex items-center gap-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset ${
         compact ? "px-2.5 py-1" : "px-3 py-1.5"
       } ${
         selected
@@ -503,15 +542,24 @@ function EventRow({
       }`}
     >
       {error ? (
-        <XCircle className="w-3 h-3 shrink-0 text-destructive" />
+        <XCircle
+          aria-hidden="true"
+          className="w-3 h-3 shrink-0 text-destructive"
+        />
       ) : warning ? (
-        <AlertTriangle className="w-3 h-3 shrink-0 text-amber-500" />
+        <AlertTriangle
+          aria-hidden="true"
+          className="w-3 h-3 shrink-0 text-amber-800 dark:text-amber-400"
+        />
       ) : (
-        <Icon className={`w-3 h-3 shrink-0 ${style.color}`} />
+        <Icon
+          aria-hidden="true"
+          className={`w-3 h-3 shrink-0 ${style.color}`}
+        />
       )}
 
       <span
-        className={`font-mono text-xs ${error ? "text-destructive" : warning ? "text-amber-500" : style.color} shrink-0 min-w-30`}
+        className={`font-mono text-xs ${error ? "text-destructive" : warning ? "text-amber-800 dark:text-amber-400" : style.color} shrink-0 min-w-30`}
       >
         {displayType}
       </span>

@@ -657,6 +657,8 @@
     "menuPreferences": "偏好",
     "musicAllGames": "背景音乐（所有游戏）",
     "musicVolume": "音量",
+    "stagePendingSetup": "开局准备完成后将自动进入舞台视图 — 请先点击下方的「开始冒险」或提交开场表单。",
+    "breadcrumb": "页面路径",
     "menuSettings": "设置…",
     "menuDeveloper": "开发者",
     "sidePanel": "侧栏",
@@ -828,7 +830,7 @@
     "aiPartChars": "已写 {{chars}} 字",
     "aiPartAttempt": "第 {{attempt}} 次尝试",
     "aiPartFailed": "未能生成",
-    "aiIdleTimeoutHint": "模型在等待时间内一直没有输出。可以在「设置 → {{group}}」里调大「世界创作：等待模型的时间」。",
+    "aiIdleTimeoutHint": "模型在等待时间内一直没有输出。可以在「设置 → {{group}} → {{pane}}」里调大「世界创作：等待模型的时间」。",
     "aiWarningsTitle": "世界已创建，但有以下不足：",
     "aiPackageTitle": "世界包编排",
     "aiPackageDesc": "选择 Agent 需要创作并长期保持一致的内容。",
@@ -874,6 +876,7 @@
       "skipped": "明确跳过本次结算"
     },
     "dimensionDefinitions": "世界状态定义（JSON）",
+    "unappliedJsonEdits": "有未应用的编辑",
     "applyDimensions": "应用定义",
     "reviseTitle": "修改这个世界",
     "reviseHint": "用你自己的话说要改什么。只重写相关的部分；已经开始的存档仍然使用它们开始时的世界。",
@@ -918,6 +921,8 @@
     "numberTooSmall": "请输入不小于 {{minimum}} 的数值。",
     "wholeNumberNeeded": "请输入整数。",
     "fixMarkedFields": "请修正标记的字段后再保存。",
+    "removeItem": "移除 {{name}}",
+    "tabWithErrors": "{{label}}（{{count}} 个问题）",
     "unnamedCurrency": "货币 {{number}}",
     "numberedResource": "资源 {{number}}",
     "unnamedFaction": "势力 {{number}}",
@@ -1105,7 +1110,7 @@
       },
       "musicVolume": {
         "label": "音乐音量",
-        "description": "0 到 100。播放旁白语音时音乐会自动压低。"
+        "description": "播放旁白语音时音乐会自动压低。"
       },
       "instantText": {
         "label": "立即显示整段文字",
@@ -1367,6 +1372,13 @@
       "shared": "保存在服务器上：使用这台服务器的每个浏览器都是同一个值。"
     },
     "valueRange": "取值范围 {{min}}–{{max}}。",
+    "numberRequired": "请输入数字。",
+    "numberInvalid": "请输入有效的数字。",
+    "numberWhole": "请输入整数。",
+    "numberMin": "不能小于 {{min}}。",
+    "numberMax": "不能大于 {{max}}。",
+    "sliderNumericLabel": "{{label}}数值",
+    "requiredFieldsHint": "带 * 的字段为必填项。",
     "rawConfigNavLabel": "配置文件",
     "mediaLibraryNavLabel": "已存储的媒体",
     "paneRawConfigDescription": "直接查看和修改原始配置。保存前会检查内容，改动前的版本会留一份。",
@@ -1387,6 +1399,9 @@
     "rawConfigSecretKeys": "API 密钥不在这里保存，请去掉：{{keys}}",
     "rawConfigChanged": "文件在读取之后被改动过。请重新读取，再做修改。",
     "rawConfigReloadFailed": "已保存，但重新加载失败：{{error}}",
+    "rawConfigDiscardTitle": "放弃未保存的修改？",
+    "rawConfigDiscardMessage": "当前配置标签页的修改尚未保存。要放弃这些修改并切换标签页吗？",
+    "rawConfigDiscardConfirm": "放弃修改",
     "slotNotesSummary": "llm.toml 与这里的选择如何配合",
     "slotFilterPlaceholder": "筛选分工…",
     "slotFilterUnboundOnly": "仅看未绑定 ({{count}})",
@@ -1980,6 +1995,10 @@
     "paneAdvancedDescription": "给作者和排错用的选项。大多数玩家不需要改这里。"
   },
   "appearance": {
+    "colorInvalid": "请输入有效的 CSS 颜色（例如 #1a2b3c 或 oklch(60% 0.1 240)）。",
+    "colorPickerAria": "{{label}} — 取色器",
+    "sliderAria": "{{label}} — 滑块",
+    "presetAria": "{{label}} — 预设",
     "showAllStyles": "显示全部 {{count}} 种风格",
     "showFewerStyles": "收起风格列表",
     "styleTitle": "风格方案",
@@ -2258,12 +2277,6 @@
             "deep-drop": "强投影"
           }
         },
-        "--rail-width-left": {
-          "label": "左侧栏宽度"
-        },
-        "--rail-width-right": {
-          "label": "右侧栏宽度"
-        },
         "--session-column-max-width": {
           "label": "故事栏宽度"
         },
@@ -2326,6 +2339,8 @@
       "body": "正文",
       "muted": "次要文字",
       "button": "按钮文字",
+      "accent": "悬停文本",
+      "destructive": "危险按钮文字",
       "low": "{{scheme}} · {{pair}}：{{ratio}}:1（建议至少 {{minimum}}:1）。",
       "unknown": "{{scheme}} · {{pair}}：无法测量对比度。"
     }
@@ -2571,6 +2586,7 @@
     "playTitle": "接下来这样开始",
     "playDesc": "引导结束后会回到世界列表。先选一个感兴趣的内置世界，跟随开局准备开始。",
     "browseOnlyHint": "还没有选好文本模型，可以先浏览世界；开始游戏前请完成模型设置。",
+    "stepCompleted": "已完成",
     "chooseWorldTitle": "选世界，进入开局准备",
     "chooseWorldDesc": "在世界卡片上点击“进入”。可以先查看详情了解背景；界面语言与世界内容语言可能不同。",
     "prepareTitle": "确认玩法，再开始游戏",
@@ -2700,6 +2716,7 @@
     },
     "boundary": {
       "copyError": "复制错误",
+      "copied": "已复制错误",
       "unexpectedError": "意外错误",
       "appTitle": "渲染此视图时发生错误。",
       "appDescription": "请尝试下方操作。如果问题仍然存在，请复制错误并提交 issue。",
@@ -2726,6 +2743,7 @@
     "empty": "这一幕还没有角色登场。"
   },
   "stage": {
+    "readerNavigation": "剧情翻页导航",
     "historyLabel": "履历",
     "historyTitle": "对话履历",
     "formTitle": "填写表单",
@@ -2750,6 +2768,9 @@
     "readerShowAll": "显示全文"
   },
   "common": {
+    "search": "搜索",
+    "expand": "展开",
+    "collapse": "收起",
     "preview": "预览",
     "loading": "加载中...",
     "error": "出错了",
@@ -2765,6 +2786,7 @@
     "yes": "是",
     "no": "否",
     "copy": "复制",
+    "copied": "已复制",
     "new": "新增",
     "newUpper": "新增",
     "active": "生效中",
@@ -2947,6 +2969,13 @@
     "snapshotRefreshFailed": "存档数据刷新失败，当前数据可能已过期，请点击刷新重试。",
     "snapshotUpdatedAt": "数据更新于 {{time}}",
     "interrupted": "已中断",
+    "runtimeStatus": {
+      "running": "运行中",
+      "completed": "已完成",
+      "failed": "失败",
+      "interrupted": "已中断"
+    },
+    "runtimeStatusLabel": "状态：{{status}}",
     "interruptedHint": "服务端确认此执行已中断。原始追踪已保留，可能没有终止事件。",
     "requestView": "请求视图",
     "providerRequest": "实际 Provider 请求",
@@ -2984,6 +3013,11 @@
     "audio": "音频",
     "audioUnavailable": "音频不可用",
     "audioUnavailableAria": "{{label}} 不可用",
+    "enlargeImage": "放大图片",
+    "imagePlaceholder": "图片占位符",
+    "noImage": "暂无图片",
+    "mediaPlaceholder": "媒体占位符",
+    "noMedia": "暂无媒体",
     "play": "播放",
     "pause": "暂停",
     "seek": "拖动进度",
@@ -3155,6 +3189,8 @@
     "fieldRequired": "请填写 {{field}}",
     "fieldInvalidNumber": "{{field}} 必须是有效数字",
     "flowSubmit": "继续",
+    "importFileLabel": "导入文件",
+    "importContentLabel": "导入内容",
     "openInBrowser": "在浏览器中打开授权页",
     "waitingCallback": "正在等待授权回调...",
     "pasteCallbackUrl": "或粘贴跳转后的回调 URL",
@@ -3171,6 +3207,7 @@
     "commandWorldsDesc": "浏览并启动世界观",
     "commandSettingsDesc": "打开应用设置",
     "commandPaletteTitle": "命令面板",
+    "commandPaletteDescription": "搜索并执行应用或插件命令",
     "commandPalettePlaceholder": "输入命令或跳转目标...",
     "commandPaletteEmpty": "没有匹配的命令",
     "confirmAction": "确认",

@@ -119,7 +119,7 @@ export function StageDialog({
   }, [autoPlay, index, message.id, navigationCount]);
   return (
     <section
-      className="ui-stage-panel relative w-full rounded-(--radius-card) p-4"
+      className="relative w-full border-b border-border/50 p-4 last:border-b-0"
       data-testid="stage-dialog"
     >
       <div

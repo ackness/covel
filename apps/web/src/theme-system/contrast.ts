@@ -1,6 +1,21 @@
 import { contrastRatio } from "./color.js";
 import type { ThemeDefinition, ThemeScheme } from "./types.js";
 
+// Keep opaque sRGB hex equivalents of index.css @theme defaults so contrast
+// evaluation resolves missing custom-theme tokens consistently in both browsers
+// and headless DOM test environments without a 2D canvas implementation.
+export const BASE_FALLBACK_CSS = `:root {
+  --color-background: #f7f5ef;
+  --color-foreground: #1c140e;
+  --color-primary: #8b3722;
+  --color-primary-foreground: #faf8f5;
+  --color-muted-foreground: #60564e;
+  --color-accent: #e5ddd1;
+  --color-accent-foreground: #1c140e;
+  --color-destructive: #c13234;
+  --color-destructive-foreground: #faf8f5;
+}`;
+
 export const CONTRAST_PAIRS = [
   {
     id: "body",
@@ -12,12 +27,24 @@ export const CONTRAST_PAIRS = [
     id: "muted",
     foreground: "--color-muted-foreground",
     background: "--color-background",
-    minimum: 3,
+    minimum: 4.5,
   },
   {
     id: "button",
     foreground: "--color-primary-foreground",
     background: "--color-primary",
+    minimum: 4.5,
+  },
+  {
+    id: "accent",
+    foreground: "--color-accent-foreground",
+    background: "--color-accent",
+    minimum: 4.5,
+  },
+  {
+    id: "destructive",
+    foreground: "--color-destructive-foreground",
+    background: "--color-destructive",
     minimum: 4.5,
   },
 ] as const;
@@ -58,6 +85,9 @@ export function checkThemeContrast(
     const win = frame.contentWindow;
     if (!doc || !win)
       return theme.schemes.flatMap((scheme) => checkContrastTokens({}, scheme));
+    const baseStyle = doc.createElement("style");
+    baseStyle.textContent = BASE_FALLBACK_CSS;
+    doc.head.append(baseStyle);
     const style = doc.createElement("style");
     style.textContent = theme.cssText;
     doc.head.append(style);

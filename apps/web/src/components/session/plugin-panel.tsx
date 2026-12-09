@@ -826,7 +826,7 @@ function PluginPanelView({
               "could not render `view`",
             );
     return (
-      <p className="text-xs text-muted-foreground italic">
+      <p className="text-xs text-muted-foreground">
         {t("plugin.invalidPanelSpecDetail", { label: specLabel, reason })}
       </p>
     );
@@ -842,7 +842,7 @@ function PluginPanelView({
     const emptyMsg = customMsg || t("plugin.emptyPlaceholder", { label });
     return (
       <div className={fill ? "h-full overflow-y-auto px-4 pt-6" : "px-4 pt-6"}>
-        <p className="text-xs text-muted-foreground italic leading-relaxed text-center wrap-break-word max-w-prose mx-auto">
+        <p className="text-xs text-muted-foreground leading-relaxed text-center wrap-break-word max-w-prose mx-auto">
           {emptyMsg}
         </p>
       </div>
@@ -859,7 +859,10 @@ function PluginPanelView({
       inert={interactionLocked}
     >
       {namespace !== "_jobs" && failedJobs.length > 0 && (
-        <div className="mb-3 rounded-md border border-destructive/35 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+        <div
+          role="alert"
+          className="mb-3 rounded-md border border-destructive/35 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+        >
           <div className="flex items-center justify-between gap-2">
             <div className="font-medium">
               {t("plugin.runtimeErrors.title", {
@@ -871,7 +874,7 @@ function PluginPanelView({
               type="button"
               variant="ghost"
               size="sm"
-              className="h-5 w-5 p-0 text-destructive hover:bg-destructive/10"
+              className="h-6 w-6 p-0 text-destructive hover:bg-destructive/10"
               aria-label={t(
                 "plugin.runtimeErrors.dismiss",
                 "Dismiss plugin error",
@@ -891,7 +894,7 @@ function PluginPanelView({
           <div className="mt-1 space-y-1">
             {failedJobs.map((job) => (
               <details key={job.jobId} className="leading-relaxed">
-                <summary className="cursor-pointer">
+                <summary className="cursor-pointer rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50">
                   {t("plugin.runtimeErrors.summary", {
                     defaultValue:
                       "A background task of this plugin failed. Show details",

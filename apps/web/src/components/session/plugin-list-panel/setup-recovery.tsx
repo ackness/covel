@@ -51,7 +51,7 @@ export function SetupRecovery({
   }
   if (isWaived) {
     return (
-      <span className="w-full px-2.5 pb-2 text-xs text-muted-foreground italic">
+      <span className="w-full px-2.5 pb-2 text-xs text-muted-foreground">
         {t("plugin.setupWaived", "Running with limited features")}
       </span>
     );

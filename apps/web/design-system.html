@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN" data-theme="paper" data-scheme="light">
+<html lang="zh-CN" data-theme="stage" data-scheme="dark" class="dark">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
@@ -8,257 +8,68 @@
     <link rel="stylesheet" href="/src/styles/editorial.css" />
 
     <style>
-      /* ── Base tokens (paper light fallback) ─────────────────────────── */
+      /* ── Base tokens (stage dark fallback before builtin styles mount) ─ */
       :root {
-        --color-background: oklch(96.5% 0.012 80);
-        --color-foreground: oklch(20% 0.018 60);
-        --color-card: oklch(98.2% 0.008 80);
-        --color-muted: oklch(93% 0.012 80);
-        --color-muted-foreground: oklch(46% 0.018 60);
-        --color-border: oklch(85% 0.014 75);
+        --color-background: #070a0e;
+        --color-foreground: #e9eef0;
+        --color-card: #0f141a;
+        --color-muted: #171d24;
+        --color-muted-foreground: #a9b4ba;
+        --color-border: #262f37;
 
-        --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
-        --font-display: "Fraunces", "Newsreader", Georgia, serif;
+        --font-sans:
+          "PingFang SC", "Microsoft YaHei", "Noto Sans SC", "Noto Sans CJK SC",
+          ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji",
+          "Segoe UI Emoji";
+        --font-display:
+          "ZCOOL XiaoWei", "Songti SC", "Noto Serif SC", "Noto Serif CJK SC",
+          "Source Han Serif SC", "SimSun", ui-serif, Georgia, serif;
+        --font-serif:
+          "Newsreader", "Songti SC", "Noto Serif SC", "Noto Serif CJK SC",
+          "Source Han Serif SC", "SimSun", ui-serif, Georgia, serif;
         --font-mono:
           "Geist Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 
         --type-display: var(--font-display);
         --type-body: var(--font-sans);
         --type-mono: var(--font-mono);
-        --type-meta: var(--font-mono);
+        --type-meta: var(--font-sans);
 
         --surface-page: var(--color-background);
-        --surface-rail: oklch(94.5% 0.014 80);
-        --surface-inset: oklch(91.5% 0.018 80);
-        --surface-elevated: var(--color-card);
+        --surface-rail: #0a0e13;
+        --surface-inset: #121820;
+        --surface-elevated: #0f141a;
+        --surface-dialog: #10161c;
+        --surface-story: rgb(9 12 17 / 0.78);
 
-        --rule-color: oklch(82% 0.018 75);
-        --rule-strong-color: oklch(35% 0.024 60);
+        --rule-color: #262f37;
+        --rule-strong-color: #56636d;
         --rule-style: solid;
 
-        --accent-primary: oklch(45% 0.13 35);
-        --accent-secondary: oklch(38% 0.08 220);
-        --accent-warning: oklch(65% 0.14 75);
-        --accent-danger: oklch(54% 0.18 25);
-        --accent-success: oklch(48% 0.11 145);
+        --accent-primary: #8fd3dc;
+        --accent-secondary: #c6a5f2;
+        --accent-warning: #e8b45e;
+        --accent-danger: #f08a7a;
+        --accent-success: #9ed8a6;
 
-        --ambience-image:
-          radial-gradient(
-            ellipse at 80% -10%,
-            oklch(82% 0.085 60 / 0.18),
-            transparent 60%
-          ),
-          radial-gradient(
-            ellipse at -10% 110%,
-            oklch(85% 0.05 220 / 0.12),
-            transparent 55%
-          );
+        --ambience-image: none;
+        --ambience-blend: normal;
+        --ambience-opacity: 1;
         --noise-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0   0 0 0 0 0   0 0 0 0 0   0 0 0 0.55 0'/></filter><rect width='100%25' height='100%25' filter='url(%23n)' opacity='1'/></svg>");
-        --noise-opacity: 0.04;
+        --noise-opacity: 0;
 
-        --radius-card: 0.1875rem;
-        --radius-control: 0.125rem;
-        --radius-dialog: 0.25rem;
+        --radius-sm: 0.25rem;
+        --radius-md: 0.375rem;
+        --radius-lg: 0.5rem;
+        --radius-xl: 0.625rem;
+        --radius-card: 0.5rem;
+        --radius-control: 0.5rem;
+        --radius-dialog: 0.625rem;
         --radius-chip: 999px;
 
-        --eyebrow-letter-spacing: 0.18em;
-      }
-
-      @layer showcase-fallback {
-        /* ─────────────────────── PAPER ─────────────────────── */
-        html[data-theme="paper"][data-scheme="light"] {
-          --color-background: oklch(96.5% 0.012 80);
-          --color-foreground: oklch(20% 0.018 60);
-          --color-card: oklch(98.2% 0.008 80);
-          --color-muted: oklch(93% 0.012 80);
-          --color-muted-foreground: oklch(46% 0.018 60);
-          --color-border: oklch(85% 0.014 75);
-
-          --type-display: "Fraunces", Georgia, serif;
-          --type-body: "Inter", system-ui, sans-serif;
-
-          --surface-page: oklch(96.5% 0.012 80);
-          --surface-rail: oklch(94.5% 0.014 80);
-          --surface-inset: oklch(91.5% 0.018 80);
-          --surface-elevated: oklch(98.2% 0.008 80);
-
-          --rule-color: oklch(82% 0.018 75);
-          --rule-strong-color: oklch(35% 0.024 60);
-
-          --accent-primary: oklch(45% 0.13 35);
-          --accent-secondary: oklch(38% 0.08 220);
-          --accent-warning: oklch(65% 0.14 75);
-          --accent-danger: oklch(54% 0.18 25);
-          --accent-success: oklch(48% 0.11 145);
-
-          --ambience-image:
-            radial-gradient(
-              ellipse at 80% -10%,
-              oklch(82% 0.085 60 / 0.18),
-              transparent 60%
-            ),
-            radial-gradient(
-              ellipse at -10% 110%,
-              oklch(85% 0.05 220 / 0.12),
-              transparent 55%
-            );
-          --noise-opacity: 0.04;
-        }
-
-        html[data-theme="paper"][data-scheme="dark"] {
-          --color-background: oklch(13% 0.01 60);
-          --color-foreground: oklch(91% 0.012 80);
-          --color-card: oklch(17% 0.014 60);
-          --color-muted: oklch(20% 0.016 60);
-          --color-muted-foreground: oklch(58% 0.018 60);
-          --color-border: oklch(25% 0.018 60);
-
-          --surface-page: oklch(13% 0.01 60);
-          --surface-rail: oklch(15% 0.012 60);
-          --surface-inset: oklch(18% 0.014 60);
-          --surface-elevated: oklch(20% 0.016 60);
-
-          --rule-color: oklch(28% 0.018 60);
-          --rule-strong-color: oklch(60% 0.02 60);
-
-          --accent-primary: oklch(72% 0.12 75);
-          --accent-secondary: oklch(70% 0.1 220);
-          --accent-warning: oklch(78% 0.16 80);
-          --accent-success: oklch(70% 0.13 145);
-
-          --ambience-image:
-            radial-gradient(
-              ellipse at 80% -10%,
-              oklch(72% 0.12 75 / 0.08),
-              transparent 55%
-            ),
-            radial-gradient(
-              ellipse at -10% 110%,
-              oklch(40% 0.08 220 / 0.08),
-              transparent 55%
-            );
-          --noise-opacity: 0.05;
-        }
-
-        /* ─────────────────────── MODERN ─────────────────────── */
-        html[data-theme="modern"][data-scheme="light"] {
-          --color-background: oklch(98% 0.004 240);
-          --color-foreground: oklch(18% 0.014 240);
-          --color-card: oklch(99.4% 0.002 240);
-          --color-muted: oklch(94% 0.006 240);
-          --color-muted-foreground: oklch(46% 0.016 240);
-          --color-border: oklch(88% 0.008 240);
-
-          --type-display: "Inter", system-ui, sans-serif;
-          --type-body: "Inter", system-ui, sans-serif;
-
-          --surface-page: oklch(98% 0.004 240);
-          --surface-rail: oklch(96% 0.005 240);
-          --surface-inset: oklch(94.5% 0.007 240);
-          --surface-elevated: oklch(99.4% 0.002 240);
-
-          --rule-color: oklch(86% 0.01 240);
-          --rule-strong-color: oklch(28% 0.02 240);
-
-          --accent-primary: oklch(48% 0.13 240);
-          --accent-secondary: oklch(64% 0.13 200);
-          --accent-warning: oklch(70% 0.16 75);
-          --accent-success: oklch(58% 0.15 155);
-
-          --ambience-image:
-            radial-gradient(
-              ellipse at 78% -10%,
-              oklch(70% 0.13 200 / 0.16),
-              transparent 55%
-            ),
-            radial-gradient(
-              ellipse at 5% 110%,
-              oklch(50% 0.13 250 / 0.1),
-              transparent 50%
-            );
-          --noise-opacity: 0.018;
-        }
-
-        html[data-theme="modern"][data-scheme="dark"] {
-          --color-background: oklch(13% 0.016 240);
-          --color-foreground: oklch(94% 0.006 240);
-          --color-card: oklch(17% 0.02 240);
-          --color-muted: oklch(20% 0.022 240);
-          --color-muted-foreground: oklch(62% 0.018 240);
-          --color-border: oklch(26% 0.022 240);
-
-          --surface-page: oklch(13% 0.016 240);
-          --surface-rail: oklch(15% 0.018 240);
-          --surface-inset: oklch(18% 0.02 240);
-          --surface-elevated: oklch(20% 0.022 240);
-
-          --rule-color: oklch(28% 0.022 240);
-          --rule-strong-color: oklch(64% 0.018 240);
-
-          --accent-primary: oklch(72% 0.13 200);
-          --accent-secondary: oklch(80% 0.1 200);
-          --accent-warning: oklch(78% 0.16 80);
-          --accent-success: oklch(68% 0.14 155);
-
-          --ambience-image:
-            radial-gradient(
-              ellipse at 78% -10%,
-              oklch(72% 0.13 200 / 0.1),
-              transparent 55%
-            ),
-            radial-gradient(
-              ellipse at 5% 110%,
-              oklch(60% 0.16 250 / 0.08),
-              transparent 50%
-            );
-          --noise-opacity: 0.04;
-        }
-
-        /* ─────────────────────── ABYSS ─────────────────────── */
-        html[data-theme="abyss"][data-scheme="light"],
-        html[data-theme="abyss"][data-scheme="dark"] {
-          --color-background: oklch(11% 0.022 270);
-          --color-foreground: oklch(89% 0.014 80);
-          --color-card: oklch(13% 0.024 270);
-          --color-muted: oklch(16% 0.024 270);
-          --color-muted-foreground: oklch(60% 0.024 270);
-          --color-border: oklch(24% 0.026 270 / 0.6);
-
-          --type-display: "Fraunces", Georgia, serif;
-          --type-body: "Inter", system-ui, sans-serif;
-
-          --surface-page: oklch(11% 0.022 270);
-          --surface-rail: oklch(13% 0.025 270);
-          --surface-inset: oklch(15% 0.026 270);
-          --surface-elevated: oklch(17% 0.028 270);
-
-          --rule-color: oklch(24% 0.026 270);
-          --rule-strong-color: oklch(58% 0.04 270);
-
-          --accent-primary: oklch(72% 0.16 300);
-          --accent-secondary: oklch(70% 0.14 230);
-          --accent-warning: oklch(75% 0.16 75);
-          --accent-success: oklch(72% 0.13 155);
-
-          --ambience-image:
-            radial-gradient(
-              ellipse at 80% 0%,
-              oklch(58% 0.18 300 / 0.16),
-              transparent 55%
-            ),
-            radial-gradient(
-              ellipse at 0% 100%,
-              oklch(50% 0.14 230 / 0.14),
-              transparent 55%
-            );
-          --noise-opacity: 0.06;
-        }
-      }
-
-      /* Italic display headings only in serif themes */
-      html[data-theme="abyss"] h1,
-      html[data-theme="abyss"] h2 {
-        font-style: italic;
+        --story-max-width: 34rem;
+        --session-column-max-width: 38rem;
+        --eyebrow-letter-spacing: 0.14em;
       }
 
       /* ─────────────────────── BASE ─────────────────────── */
@@ -285,9 +96,25 @@
       body {
         font-size: 0.875rem;
         background-color: var(--surface-page);
-        background-image: var(--ambience-image);
+        background-image:
+          linear-gradient(
+            color-mix(
+              in oklab,
+              var(--surface-page) calc((1 - var(--ambience-opacity)) * 100%),
+              transparent
+            ),
+            color-mix(
+              in oklab,
+              var(--surface-page) calc((1 - var(--ambience-opacity)) * 100%),
+              transparent
+            )
+          ),
+          var(--ambience-image);
         background-size: cover;
         background-attachment: fixed;
+        background-blend-mode:
+          normal, var(--ambience-blend), var(--ambience-blend),
+          var(--ambience-blend), var(--ambience-blend);
         min-height: 100vh;
         position: relative;
       }
@@ -440,6 +267,10 @@
         background: var(--color-foreground);
         color: var(--surface-page);
         border-color: var(--color-foreground);
+      }
+      :lang(zh) :is(.ui-eyebrow, .ui-meta, .ui-tag) {
+        font-family: var(--type-body);
+        letter-spacing: 0.04em;
       }
 
       .ui-chip {
@@ -1401,7 +1232,7 @@
         font-size: 0.8125rem;
         flex: 1;
         min-width: 0;
-        truncate: ellipsis;
+        text-overflow: ellipsis;
         overflow: hidden;
         white-space: nowrap;
       }
@@ -1580,274 +1411,6 @@
         color: var(--color-muted-foreground);
       }
 
-      /* ── Theme overview tiles ──
-     Each tile is its own scope of CSS variables, so all 3 themes are
-     visible side-by-side at once. The designer can read the whole system
-     in one glance without clicking through the topbar switcher. */
-      .overview-grid {
-        display: grid;
-        grid-template-columns: repeat(3, 1fr);
-        gap: 1rem;
-        margin-top: 2rem;
-      }
-      @media (max-width: 900px) {
-        .overview-grid {
-          grid-template-columns: 1fr;
-        }
-      }
-      .overview-tile {
-        background: var(--ot-page);
-        color: var(--ot-fg);
-        border: 1px solid var(--ot-rule);
-        border-radius: var(--radius-card);
-        padding: 1.25rem 1.25rem 1.5rem;
-        position: relative;
-        overflow: hidden;
-        isolation: isolate;
-        min-height: 28rem;
-        display: flex;
-        flex-direction: column;
-        gap: 1rem;
-        background-image: var(--ot-ambience);
-      }
-      .overview-tile-noise {
-        position: absolute;
-        inset: 0;
-        pointer-events: none;
-        background-image: var(--noise-image);
-        opacity: var(--ot-noise);
-        mix-blend-mode: multiply;
-      }
-      .overview-tile > * {
-        position: relative;
-        z-index: 1;
-      }
-      .overview-tile-head {
-        display: flex;
-        align-items: baseline;
-        gap: 0.625rem;
-      }
-      .overview-tile-name {
-        font-family: var(--ot-display);
-        font-style: var(--ot-display-italic, normal);
-        font-weight: 600;
-        font-size: 1.5rem;
-        letter-spacing: -0.005em;
-        color: var(--ot-fg);
-      }
-      .overview-tile-tag {
-        margin-left: auto;
-        font-family: var(--font-mono);
-        font-size: 0.625rem;
-        letter-spacing: 0.18em;
-        text-transform: uppercase;
-        color: var(--ot-muted);
-      }
-      .overview-tile-blurb {
-        font-family: var(--ot-body);
-        font-size: 0.8125rem;
-        line-height: 1.55;
-        color: var(--ot-muted);
-      }
-      .overview-swatches {
-        display: grid;
-        grid-template-columns: repeat(4, 1fr);
-        gap: 0.375rem;
-      }
-      .overview-swatch {
-        height: 32px;
-        border-radius: 2px;
-        border: 1px solid var(--ot-rule);
-      }
-      .overview-mini-plate {
-        border-top: 1px solid var(--ot-rule-strong);
-        padding-top: 1rem;
-        position: relative;
-      }
-      .overview-mini-plate::before {
-        content: "";
-        position: absolute;
-        top: -1px;
-        left: 0;
-        height: 2px;
-        width: 3rem;
-        background: var(--ot-accent);
-      }
-      .overview-mini-plate-num {
-        font-family: var(--font-mono);
-        font-size: 0.6rem;
-        letter-spacing: 0.18em;
-        text-transform: uppercase;
-        color: var(--ot-muted);
-      }
-      .overview-mini-plate-title {
-        font-family: var(--ot-display);
-        font-style: var(--ot-display-italic, normal);
-        font-weight: 600;
-        font-size: 1.0625rem;
-        line-height: 1.15;
-        margin: 0.25rem 0 0.375rem;
-        color: var(--ot-fg);
-      }
-      .overview-mini-band {
-        border-left: 3px solid var(--ot-accent);
-        padding: 0.5rem 0.75rem;
-        background: transparent;
-      }
-      .overview-mini-band-eyebrow {
-        font-family: var(--font-mono);
-        font-size: 0.625rem;
-        letter-spacing: 0.16em;
-        text-transform: uppercase;
-        color: var(--ot-accent);
-        margin-bottom: 0.125rem;
-      }
-      .overview-mini-band-text {
-        font-family: var(--ot-body);
-        font-size: 0.8125rem;
-        color: var(--ot-fg);
-        line-height: 1.5;
-      }
-      .overview-mini-tags {
-        display: flex;
-        gap: 0.25rem;
-        flex-wrap: wrap;
-      }
-      .overview-mini-tag {
-        font-family: var(--font-mono);
-        font-size: 0.5625rem;
-        letter-spacing: 0.12em;
-        text-transform: uppercase;
-        padding: 0.0625rem 0.4rem;
-        border: 1px solid var(--ot-rule);
-        border-radius: 2px;
-        color: var(--ot-muted);
-      }
-      .overview-mini-typeline {
-        display: flex;
-        align-items: baseline;
-        gap: 0.625rem;
-      }
-      .overview-mini-typeline-label {
-        font-family: var(--font-mono);
-        font-size: 0.5625rem;
-        letter-spacing: 0.16em;
-        text-transform: uppercase;
-        color: var(--ot-muted);
-        flex-shrink: 0;
-        width: 3rem;
-      }
-      .overview-mini-typeline-sample {
-        font-size: 0.875rem;
-        color: var(--ot-fg);
-      }
-      .overview-mini-typeline-sample.serif {
-        font-family: var(--ot-display);
-        font-style: var(--ot-display-italic, normal);
-        font-weight: 600;
-      }
-      .overview-mini-typeline-sample.sans {
-        font-family: var(--ot-body);
-      }
-      .overview-mini-typeline-sample.mono {
-        font-family: var(--font-mono);
-        font-size: 0.75rem;
-      }
-      .overview-tile-foot {
-        margin-top: auto;
-        padding-top: 0.625rem;
-        border-top: 1px dashed var(--ot-rule);
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        font-family: var(--font-mono);
-        font-size: 0.625rem;
-        letter-spacing: 0.16em;
-        text-transform: uppercase;
-        color: var(--ot-muted);
-      }
-
-      /* Per-tile token scopes — these mirror the production theme overrides
-     but as local custom-prop assignments so all 3 render simultaneously. */
-      .ot-paper {
-        --ot-page: oklch(96.5% 0.012 80);
-        --ot-fg: oklch(20% 0.018 60);
-        --ot-muted: oklch(46% 0.018 60);
-        --ot-rule: oklch(82% 0.018 75);
-        --ot-rule-strong: oklch(35% 0.024 60);
-        --ot-accent: oklch(45% 0.13 35);
-        --ot-secondary: oklch(38% 0.08 220);
-        --ot-warning: oklch(65% 0.14 75);
-        --ot-success: oklch(48% 0.11 145);
-        --ot-display: "Fraunces", Georgia, serif;
-        --ot-body: "Inter", system-ui, sans-serif;
-        --ot-display-italic: normal;
-        --ot-noise: 0.04;
-        --ot-ambience:
-          radial-gradient(
-            ellipse at 80% -10%,
-            oklch(82% 0.085 60 / 0.18),
-            transparent 60%
-          ),
-          radial-gradient(
-            ellipse at -10% 110%,
-            oklch(85% 0.05 220 / 0.12),
-            transparent 55%
-          );
-      }
-      .ot-modern {
-        --ot-page: oklch(98% 0.004 240);
-        --ot-fg: oklch(18% 0.014 240);
-        --ot-muted: oklch(46% 0.016 240);
-        --ot-rule: oklch(86% 0.01 240);
-        --ot-rule-strong: oklch(28% 0.02 240);
-        --ot-accent: oklch(48% 0.13 240);
-        --ot-secondary: oklch(64% 0.13 200);
-        --ot-warning: oklch(70% 0.16 75);
-        --ot-success: oklch(58% 0.15 155);
-        --ot-display: "Inter", system-ui, sans-serif;
-        --ot-body: "Inter", system-ui, sans-serif;
-        --ot-display-italic: normal;
-        --ot-noise: 0.018;
-        --ot-ambience:
-          radial-gradient(
-            ellipse at 78% -10%,
-            oklch(70% 0.13 200 / 0.16),
-            transparent 55%
-          ),
-          radial-gradient(
-            ellipse at 5% 110%,
-            oklch(50% 0.13 250 / 0.1),
-            transparent 50%
-          );
-      }
-      .ot-abyss {
-        --ot-page: oklch(11% 0.022 270);
-        --ot-fg: oklch(89% 0.014 80);
-        --ot-muted: oklch(60% 0.024 270);
-        --ot-rule: oklch(24% 0.026 270);
-        --ot-rule-strong: oklch(58% 0.04 270);
-        --ot-accent: oklch(72% 0.16 300);
-        --ot-secondary: oklch(70% 0.14 230);
-        --ot-warning: oklch(75% 0.16 75);
-        --ot-success: oklch(72% 0.13 155);
-        --ot-display: "Fraunces", Georgia, serif;
-        --ot-body: "Inter", system-ui, sans-serif;
-        --ot-display-italic: italic;
-        --ot-noise: 0.06;
-        --ot-ambience:
-          radial-gradient(
-            ellipse at 80% 0%,
-            oklch(58% 0.18 300 / 0.16),
-            transparent 55%
-          ),
-          radial-gradient(
-            ellipse at 0% 100%,
-            oklch(50% 0.14 230 / 0.14),
-            transparent 55%
-          );
-      }
-
       /* Helpers */
       .grid-cards {
         display: grid;
@@ -2016,9 +1579,8 @@
           >
         </h1>
         <p class="cover-lede" data-copy="intro">
-          A type-led, instrument-grade interface for building plugin-driven RPG
-          worlds. Three coordinated themes, one shared atomic vocabulary —
-          surfaces, rules, markers, plates. No flashy cards.
+          Preview the typography, colors, and layout rules used in Covel. Switch
+          themes and languages to see how the same components respond.
         </p>
       </section>
 
@@ -2962,60 +2524,9 @@
 
                   <div
                     class="stack"
+                    id="showcase-theme-list"
                     style="gap: 0; margin-top: var(--ui-gap-group)"
-                  >
-                    <div class="ui-band">
-                      <div class="row" style="justify-content: space-between">
-                        <div class="row">
-                          <span class="ui-section-title small">Paper</span>
-                          <span class="ui-tag" data-copy="builtIn">内置</span>
-                        </div>
-                        <button class="ui-btn" data-apply-theme="paper">
-                          应用
-                        </button>
-                      </div>
-                      <div
-                        class="ui-meta"
-                        style="margin-top: 0.25rem; font-size: 0.6rem"
-                      >
-                        paper
-                      </div>
-                    </div>
-                    <div class="ui-band" data-tone="muted">
-                      <div class="row" style="justify-content: space-between">
-                        <div class="row">
-                          <span class="ui-section-title small">Modern</span>
-                          <span class="ui-tag" data-copy="builtIn">内置</span>
-                        </div>
-                        <button class="ui-btn" data-apply-theme="modern">
-                          应用
-                        </button>
-                      </div>
-                      <div
-                        class="ui-meta"
-                        style="margin-top: 0.25rem; font-size: 0.6rem"
-                      >
-                        modern
-                      </div>
-                    </div>
-                    <div class="ui-band" data-tone="muted">
-                      <div class="row" style="justify-content: space-between">
-                        <div class="row">
-                          <span class="ui-section-title small">深渊 Abyss</span>
-                          <span class="ui-tag" data-copy="builtIn">内置</span>
-                        </div>
-                        <button class="ui-btn" data-apply-theme="abyss">
-                          应用
-                        </button>
-                      </div>
-                      <div
-                        class="ui-meta"
-                        style="margin-top: 0.25rem; font-size: 0.6rem"
-                      >
-                        abyss
-                      </div>
-                    </div>
-                  </div>
+                  ></div>
                 </div>
               </div>
             </div>

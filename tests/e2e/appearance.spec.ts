@@ -117,7 +117,7 @@ for (const { theme, scheme, size, lineHeight } of themes) {
     expect(contrast.ratio).toBeGreaterThanOrEqual(4.5);
     await expect(
       page
-        .getByLabel("Body color", { exact: true })
+        .getByLabel("Body color — color picker", { exact: true })
         .and(page.locator('input[type="color"]')),
     ).toHaveValue(contrast.swatch);
 

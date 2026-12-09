@@ -8,8 +8,9 @@ import { useWorldThemeMusic } from "./world-music.js";
 import { useTranslation } from "react-i18next";
 import { useSetting } from "@/settings/use-settings.js";
 import type { CSSProperties } from "react";
-import { ArrowLeft, Trash2 } from "lucide-react";
-import type { WorldRecord, WorldSummary } from "@/services/api.js";
+import { ArrowLeft, ArrowRight, Play, Trash2 } from "lucide-react";
+import type { SessionRecord, WorldRecord, WorldSummary } from "@/services/api.js";
+import { sessionContinueLabel } from "@/lib/session-display.js";
 import { useWorldRecord } from "@/services/world-records.js";
 import { Badge } from "@/components/ui/badge.js";
 import { Button } from "@/components/ui/button.js";
@@ -38,6 +39,11 @@ import {
 export interface WorldDetailViewProps {
   /** The list's summary: it paints the header while the full record loads. */
   world: WorldSummary;
+  recentSession?: SessionRecord;
+  entering?: boolean;
+  busy?: boolean;
+  onEnter?: (worldId: string) => void;
+  onResume?: (session: SessionRecord) => void;
   onClose: () => void;
   onEdit?: () => void;
   onDelete?: () => void;
@@ -47,6 +53,11 @@ export interface WorldDetailViewProps {
 
 export function WorldDetailView({
   world,
+  recentSession,
+  entering = false,
+  busy = false,
+  onEnter,
+  onResume,
   onClose,
   onEdit,
   onDelete,
@@ -108,16 +119,15 @@ export function WorldDetailView({
           <div className="absolute inset-0 bg-linear-to-r from-black/85 via-black/62 to-black/24" />
           <div className="relative z-10 flex min-h-64 flex-col justify-between gap-8 p-5 text-white sm:p-7">
             <div className="flex flex-wrap items-center gap-2">
-              <Button
-                variant="ghost"
-                size="sm"
+              <button
+                type="button"
                 onClick={onClose}
                 aria-label={t("world.backToList")}
-                className="h-10 border border-white/18 bg-black/28 px-3 text-white hover:bg-white/12 hover:text-white"
+                className="ui-btn ui-world-glass h-10 px-3 text-sm font-medium whitespace-nowrap focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-white/40"
               >
-                <ArrowLeft className="h-4 w-4" />
+                <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden />
                 <span>{t("world.backToList")}</span>
-              </Button>
+              </button>
               <div className="flex-1" />
               {languageBadge && languageName && (
                 <Badge
@@ -132,14 +142,13 @@ export function WorldDetailView({
                 </Badge>
               )}
               {onEdit && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="h-10 border-white/25 bg-black/24 text-white hover:bg-white/12 hover:text-white"
+                <button
+                  type="button"
+                  className="ui-btn ui-world-glass h-10 px-3 text-sm font-medium whitespace-nowrap focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-white/40"
                   onClick={onEdit}
                 >
                   {t("common.edit")}
-                </Button>
+                </button>
               )}
               {onDelete && (
                 <Button
@@ -151,6 +160,48 @@ export function WorldDetailView({
                   <Trash2 className="mr-1.5 h-3.5 w-3.5" />
                   {t("world.delete", "Delete world")}
                 </Button>
+              )}
+              {recentSession && onResume ? (
+                <>
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={busy}
+                    aria-busy={entering || undefined}
+                    onClick={() => onResume(recentSession)}
+                    className="h-10 gap-1.5 px-4 text-sm font-medium"
+                  >
+                    <Play className="h-3.5 w-3.5" aria-hidden />
+                    {sessionContinueLabel(
+                      t,
+                      recentSession.completedPlayerTurns,
+                    )}
+                  </Button>
+                  {onEnter && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => onEnter(world.id)}
+                      className="ui-btn ui-world-glass h-10 px-3.5 text-sm font-medium whitespace-nowrap focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-white/40"
+                    >
+                      {t("session.enter", "Enter")}
+                    </button>
+                  )}
+                </>
+              ) : (
+                onEnter && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={busy}
+                    aria-busy={entering || undefined}
+                    onClick={() => onEnter(world.id)}
+                    className="h-10 gap-1.5 px-4 text-sm font-medium"
+                  >
+                    {t("session.enter", "Enter")}
+                    <ArrowRight className="h-3.5 w-3.5" aria-hidden />
+                  </Button>
+                )
               )}
             </div>
             <div className="max-w-3xl space-y-4">
@@ -243,8 +294,15 @@ export function WorldDetailView({
                   {resolveDisplayText(
                     definition.name,
                     playLocale ?? interfaceLocale,
-                  )}{" "}
-                  <span className="text-xs text-muted-foreground">{id}</span>
+                  )}
+                  {developerMode && (
+                    <>
+                      {" "}
+                      <span className="text-xs text-muted-foreground">
+                        {id}
+                      </span>
+                    </>
+                  )}
                 </h2>
                 {definition.description && (
                   <p className="text-sm text-muted-foreground">

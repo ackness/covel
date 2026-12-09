@@ -42,49 +42,49 @@ export const CATEGORY_STYLES: Record<
   { color: string; bg: string; border: string; icon: LucideIcon }
 > = {
   flow: {
-    color: "text-zinc-400",
+    color: "text-zinc-600 dark:text-zinc-400",
     bg: "bg-zinc-500/10",
     border: "border-zinc-500/20",
     icon: Layers,
   },
   runtime: {
-    color: "text-blue-500",
+    color: "text-blue-700 dark:text-blue-400",
     bg: "bg-blue-500/10",
     border: "border-blue-500/20",
     icon: Activity,
   },
   llm: {
-    color: "text-amber-500",
+    color: "text-amber-800 dark:text-amber-400",
     bg: "bg-amber-500/10",
     border: "border-amber-500/20",
     icon: Zap,
   },
   tool: {
-    color: "text-violet-500",
+    color: "text-violet-700 dark:text-violet-400",
     bg: "bg-violet-500/10",
     border: "border-violet-500/20",
     icon: Wrench,
   },
   message: {
-    color: "text-cyan-500",
+    color: "text-cyan-800 dark:text-cyan-400",
     bg: "bg-cyan-500/10",
     border: "border-cyan-500/20",
     icon: MessageSquare,
   },
   block: {
-    color: "text-indigo-500",
+    color: "text-indigo-700 dark:text-indigo-400",
     bg: "bg-indigo-500/10",
     border: "border-indigo-500/20",
     icon: Box,
   },
   state: {
-    color: "text-orange-500",
+    color: "text-orange-800 dark:text-orange-400",
     bg: "bg-orange-500/10",
     border: "border-orange-500/20",
     icon: Database,
   },
   hook: {
-    color: "text-rose-500",
+    color: "text-rose-700 dark:text-rose-400",
     bg: "bg-rose-500/10",
     border: "border-rose-500/20",
     icon: Shield,

@@ -238,6 +238,12 @@ describe("StageExecutionStatus", () => {
       />,
     );
     expect(screen.getByTestId("stage-execution-status")).toBeTruthy();
+    const container = screen.getByTestId("stage-execution-status");
+    expect(container.className).toContain("bottom-[60%]");
+    expect(container.className).toContain("md:bottom-[65%]");
+    expect(container.firstElementChild?.className).toContain(
+      "max-h-[min(100%,calc(40vh-4rem))]",
+    );
     expect(
       screen.queryByRole("button", { name: /Retry this task/ }),
     ).toBeNull();

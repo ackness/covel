@@ -16,7 +16,7 @@ html[data-theme="modern"] {
   --color-secondary-foreground: oklch(20% 0.018 240);
   --color-muted: oklch(94% 0.006 240);
   --color-muted-foreground: oklch(42% 0.016 240);
-  --color-accent: oklch(70% 0.13 200);
+  --color-accent: oklch(91% 0.014 225);
   --color-accent-foreground: oklch(18% 0.014 240);
   --color-destructive: oklch(56% 0.2 25);
   --color-destructive-foreground: oklch(99% 0.002 240);
@@ -57,10 +57,10 @@ html[data-theme="modern"] {
   --rule-style: solid;
 
   --accent-primary: oklch(48% 0.13 240);
-  --accent-secondary: oklch(64% 0.13 200);
-  --accent-warning: oklch(70% 0.16 75);
+  --accent-secondary: oklch(47% 0.11 215);
+  --accent-warning: oklch(48% 0.14 70);
   --accent-danger: oklch(56% 0.2 25);
-  --accent-success: oklch(58% 0.15 155);
+  --accent-success: oklch(47% 0.13 155);
 
   /* Cool ambience — soft cyan glow at top */
   --ambience-image:
@@ -84,8 +84,8 @@ html[data-theme="modern"] {
   --panel-header-height: 2.875rem;
   --panel-section-padding-x: 1rem;
   --panel-section-padding-y: 0.875rem;
-  --composer-max-width: 56rem;
-  --session-column-max-width: 56rem;
+  --composer-max-width: 48rem;
+  --session-column-max-width: 48rem;
 
   --eyebrow-font-family: var(--font-mono);
   --eyebrow-font-size: 0.75rem;
@@ -104,7 +104,7 @@ html[data-theme="modern"] {
   --story-line-height: 1.8;
   --story-font-weight: 400;
   --story-letter-spacing: 0;
-  --story-max-width: 54rem;
+  --story-max-width: 48rem;
 
   --shadow-card: 0 1px 0 var(--color-border);
   --shadow-dialog: 0 24px 70px -32px oklch(20% 0.02 240 / 0.4);
@@ -148,7 +148,7 @@ html[data-theme="modern"] .prep-sticky-header {
 /* ── Dark scheme ─────────────────────────────────────────────── */
 html.dark[data-theme="modern"],
 html[data-theme="modern"].dark {
-  --color-background: oklch(15% 0.018 240);
+  --color-background: oklch(13% 0.016 240);
   --color-foreground: oklch(94% 0.006 240);
   --color-card: oklch(17% 0.02 240);
   --color-card-foreground: oklch(94% 0.006 240);
@@ -160,15 +160,15 @@ html[data-theme="modern"].dark {
   --color-secondary-foreground: oklch(92% 0.008 240);
   --color-muted: oklch(20% 0.022 240);
   --color-muted-foreground: oklch(68% 0.018 240);
-  --color-accent: oklch(72% 0.13 200);
-  --color-accent-foreground: oklch(15% 0.018 240);
+  --color-accent: oklch(25% 0.026 225);
+  --color-accent-foreground: oklch(94% 0.006 240);
   --color-destructive: oklch(68% 0.2 25);
   --color-destructive-foreground: oklch(15% 0.018 240);
   --color-border: oklch(31% 0.022 240);
   --color-input: oklch(31% 0.022 240);
   --color-ring: oklch(72% 0.13 200 / 0.5);
 
-  --surface-page: oklch(13% 0.016 240);
+  --surface-page: var(--color-background);
   --surface-rail: oklch(15% 0.018 240);
   --surface-inset: oklch(18% 0.02 240);
   --surface-elevated: oklch(20% 0.022 240);
@@ -185,6 +185,7 @@ html[data-theme="modern"].dark {
   --accent-primary: oklch(72% 0.13 200);
   --accent-secondary: oklch(80% 0.1 200);
   --accent-warning: oklch(78% 0.16 80);
+  --accent-danger: oklch(68% 0.2 25);
   --accent-success: oklch(68% 0.14 155);
 
   --ambience-image:
@@ -202,4 +203,5 @@ html[data-theme="modern"].dark {
 
   --shadow-card: 0 1px 0 var(--color-border);
   --shadow-dialog: 0 28px 80px -36px rgb(0 0 0 / 0.65);
+  --shadow-pop: 0 12px 32px -16px rgb(0 0 0 / 0.6);
 }

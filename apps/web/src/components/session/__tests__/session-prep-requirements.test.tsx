@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { UnmetWorldRequirement, WorldPluginPlan } from "@covel/shared";
 import i18n from "@/i18n/index.js";
 import * as api from "@/services/api.js";
@@ -150,6 +150,9 @@ beforeEach(async () => {
   await i18n.changeLanguage("en-US");
   vi.mocked(api.getWorldOverlay).mockResolvedValue(null);
 });
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 const textSlot = (
   slotId: string,
@@ -195,6 +198,28 @@ describe("starting without model credentials", () => {
   it.each([0, 1])(
     "confirms from start button %s and still lets the player start",
     async (index) => {
+      if (index === 1) {
+        vi.stubGlobal(
+          "IntersectionObserver",
+          class {
+            readonly #cb: IntersectionObserverCallback;
+            constructor(cb: IntersectionObserverCallback) {
+              this.#cb = cb;
+            }
+            observe() {
+              this.#cb(
+                [{ isIntersecting: false } as IntersectionObserverEntry],
+                this as unknown as IntersectionObserver,
+              );
+            }
+            disconnect() {}
+            unobserve() {}
+            takeRecords() {
+              return [];
+            }
+          },
+        );
+      }
       useTextModels("story", "plugin");
       prep.slots = [textSlot("story", false)];
       const onStart = vi.fn();
@@ -284,7 +309,17 @@ describe("starting without model credentials", () => {
         "No API key is configured for OpenAI. Plugin tasks may fail.",
       ),
     ).toBeTruthy();
-    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    const dialog = screen.getByRole("dialog");
+    const buttons = [...dialog.querySelectorAll("button")].filter(
+      (btn) => btn.textContent?.trim() !== "Close",
+    );
+    expect(buttons.map((btn) => btn.textContent?.trim())).toEqual([
+      "Start anyway",
+      "Add API key",
+    ]);
+    expect(buttons[0]?.getAttribute("data-variant")).toBe("outline");
+    expect(buttons[1]?.getAttribute("data-variant")).toBe("default");
+    fireEvent.keyDown(dialog, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(initial.onStart).not.toHaveBeenCalled();
   });

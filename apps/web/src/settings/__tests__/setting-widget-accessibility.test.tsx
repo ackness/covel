@@ -2,6 +2,10 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SettingEntry, WidgetKind } from "@covel/settings";
 import i18n from "@/i18n";
+import {
+  MUSIC_VOLUME_SETTING,
+  registerCoreSettings,
+} from "../registry/core.js";
 import { SettingWidget } from "../widgets/index.js";
 
 vi.mock("../use-settings-save.js", () => ({ useSettingsWritable: () => true }));
@@ -79,10 +83,11 @@ describe("SettingWidget accessible labels", () => {
     );
   });
 
-  it("gives both slider controls the setting label", () => {
+  it("gives slider controls distinct accessible labels and wires aria-describedby", () => {
     render(
       <SettingWidget
         entry={entry("demo.slider", "Slider setting", "slider", {
+          description: "Helpful slider description",
           default: 0.5,
           min: 0,
           max: 1,
@@ -91,16 +96,18 @@ describe("SettingWidget accessible labels", () => {
       />,
     );
 
-    const controls = screen.getAllByLabelText("Slider setting");
-    expect(controls).toHaveLength(2);
-    expect(controls.map((control) => control.getAttribute("type"))).toEqual([
-      "range",
-      "number",
-    ]);
-    expect(controls.map((control) => control.id)).toEqual([
-      "setting-demo.slider",
-      "setting-demo.slider-number",
-    ]);
+    const range = screen.getByLabelText("Slider setting");
+    const numeric = screen.getByLabelText("Slider setting value");
+    expect(range.getAttribute("type")).toBe("range");
+    expect(range.id).toBe("setting-demo.slider");
+    expect(numeric.getAttribute("type")).toBe("number");
+    expect(numeric.id).toBe("setting-demo.slider-number");
+    expect(range.getAttribute("aria-describedby")).toBe(
+      "setting-demo.slider-desc",
+    );
+    expect(numeric.getAttribute("aria-describedby")).toBe(
+      "setting-demo.slider-desc",
+    );
   });
 
   it("uses catalog text for framework settings and preserves plugin I18nText", async () => {
@@ -166,5 +173,29 @@ describe("SettingWidget accessible labels", () => {
     expect(screen.getByLabelText("Размер окна сообщений")).toBeTruthy();
     expect(screen.getByLabelText("Метка плагина")).toBeTruthy();
     expect(screen.getByRole("option", { name: "История" })).toBeTruthy();
+  });
+
+  it("registers audio.musicVolume as a slider without duplicating the value range in its description", async () => {
+    await i18n.changeLanguage("en-US");
+    const registered: SettingEntry[] = [];
+    registerCoreSettings({
+      register: (def: SettingEntry) => registered.push(def),
+    } as never);
+    const musicVolume = registered.find((e) => e.key === MUSIC_VOLUME_SETTING);
+    expect(musicVolume?.widget).toBe("slider");
+    expect(musicVolume?.min).toBe(0);
+    expect(musicVolume?.max).toBe(100);
+    expect(musicVolume?.description).not.toContain("From 0 to 100");
+
+    render(<SettingWidget entry={musicVolume!} />);
+    const range = screen.getByLabelText("Music volume");
+    const number = screen.getByLabelText("Music volume value");
+    expect(range.getAttribute("type")).toBe("range");
+    expect(number.getAttribute("type")).toBe("number");
+    expect(
+      screen.getByText(
+        "The music lowers itself while a narrated line plays. Range: 0–100.",
+      ),
+    ).toBeTruthy();
   });
 });

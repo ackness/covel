@@ -1,8 +1,10 @@
+import { useEffect, useRef, useState } from "react";
 import { ReasoningDisclosure } from "@/components/reasoning-disclosure.js";
 import { useTranslation } from "react-i18next";
 import type { TranslateFn } from "@/i18n";
 import {
   AlertTriangle,
+  Check,
   Copy,
   FileJson,
   MessageSquare,
@@ -83,7 +85,7 @@ export function EventDetail({
 
       {!error && diagnostic?.warning?.code === "slow" && (
         <section className="border border-amber-500/30 bg-amber-500/5 p-3 space-y-1">
-          <h4 className="text-xs font-semibold uppercase tracking-widest text-amber-500 flex items-center gap-1">
+          <h4 className="text-xs font-semibold uppercase tracking-widest text-amber-800 dark:text-amber-400 flex items-center gap-1">
             <AlertTriangle className="w-3 h-3" />
             {t("debugger.slowWarning")}
           </h4>
@@ -205,7 +207,7 @@ export function EventDetail({
             label={t("common.copy")}
             className="absolute right-2 top-2"
           />
-          <CodeBlock value={event.payload} className="max-h-120 pr-16" />
+          <CodeBlock value={event.payload} className="max-h-120 pr-24" />
         </div>
       </details>
     </div>
@@ -301,7 +303,7 @@ function renderStructuredData(
   if (type === "gateway.calling") {
     return (
       <section className="border border-amber-500/20 bg-amber-500/5 p-3 space-y-1">
-        <h4 className="text-xs font-semibold uppercase tracking-widest text-amber-500">
+        <h4 className="text-xs font-semibold uppercase tracking-widest text-amber-800 dark:text-amber-400">
           {t("debugger.promptSummary")}
         </h4>
         <p className="text-xs text-muted-foreground">
@@ -475,13 +477,13 @@ function ToolInvocationDetail({
     invocation.status === "failed"
       ? "text-destructive"
       : invocation.status === "succeeded"
-        ? "text-emerald-500"
-        : "text-amber-500";
+        ? "text-emerald-700 dark:text-emerald-400"
+        : "text-amber-800 dark:text-amber-400";
   return (
     <section className="border border-violet-500/25 bg-violet-500/5 p-3 space-y-3">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <div className="text-xs font-semibold uppercase tracking-widest text-violet-500">
+          <div className="text-xs font-semibold uppercase tracking-widest text-violet-700 dark:text-violet-400">
             {t("debugger.toolInvocation")}
           </div>
           <div className="mt-1 font-mono text-xs font-semibold break-all">
@@ -608,18 +610,52 @@ function CopyButton({
   label: string;
   className?: string;
 }) {
+  const { t } = useTranslation();
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<number | undefined>(undefined);
+  useEffect(
+    () => () => {
+      if (timerRef.current !== undefined) {
+        window.clearTimeout(timerRef.current);
+      }
+    },
+    [],
+  );
+
   return (
     <button
       type="button"
       title={label}
       aria-label={label}
-      className={`inline-flex items-center gap-1 border border-border bg-background/80 px-1.5 py-0.5 text-xs text-muted-foreground hover:text-foreground ${className}`}
+      className={`inline-flex min-h-6 items-center gap-1 rounded-(--radius-control) border border-border bg-background/80 px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${className}`}
       onClick={() => {
-        void navigator.clipboard?.writeText(value).catch(() => undefined);
+        const write = navigator.clipboard?.writeText(value);
+        if (!write) return;
+        void write
+          .then(() => {
+            if (timerRef.current !== undefined) {
+              window.clearTimeout(timerRef.current);
+            }
+            setCopied(true);
+            timerRef.current = window.setTimeout(() => {
+              setCopied(false);
+              timerRef.current = undefined;
+            }, 1500);
+          })
+          .catch(() => undefined);
       }}
     >
-      <Copy className="h-2.5 w-2.5" />
-      {label}
+      {copied ? (
+        <Check aria-hidden="true" className="h-3 w-3" />
+      ) : (
+        <Copy aria-hidden="true" className="h-3 w-3" />
+      )}
+      {copied ? t("common.copied") : label}
+      {copied && (
+        <span role="status" className="sr-only">
+          {t("common.copied")}
+        </span>
+      )}
     </button>
   );
 }

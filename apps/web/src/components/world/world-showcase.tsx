@@ -89,7 +89,7 @@ function AllWorldsDialog({
               type="button"
               onClick={() => setQuery("")}
               aria-label={t("session.clearSearch", "Clear search")}
-              className="flex size-5 shrink-0 items-center justify-center rounded-(--radius-sm) text-muted-foreground hover:bg-muted hover:text-foreground"
+              className="flex size-6 shrink-0 items-center justify-center rounded-(--radius-sm) text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
             >
               <X className="h-3.5 w-3.5" aria-hidden />
             </button>
@@ -294,7 +294,7 @@ function WorldRail({
                 aria-pressed={active}
                 disabled={busy}
                 style={accentStyle(visual.accent)}
-                className="ui-world-thumb group relative h-22 w-34 shrink-0 overflow-hidden rounded-(--radius-card) text-left sm:h-27 sm:w-44 xl:h-30 xl:w-48"
+                className="ui-world-thumb group relative h-22 w-34 shrink-0 overflow-hidden rounded-(--radius-card) text-left sm:h-25 sm:w-38 xl:h-26 xl:w-40"
               >
                 <img
                   src={visual.image}
@@ -501,7 +501,7 @@ export function WorldShowcase({
               <button
                 type="button"
                 onClick={onOpenSettings}
-                className="ui-btn ui-world-glass h-9.5 border-(--accent-warning)/50 px-3.5 text-[13px] text-(--accent-warning)"
+                className="ui-btn h-9.5 border-amber-300/90 bg-amber-400 px-3.5 text-[13px] font-semibold text-zinc-950 shadow-[0_8px_24px_-8px_rgb(251_191_36/0.6)] hover:bg-amber-300"
               >
                 <Plug className="h-3.5 w-3.5" aria-hidden />
                 {t("session.setupAiTitle")}
@@ -512,7 +512,7 @@ export function WorldShowcase({
 
         <div className="min-h-10 flex-1" />
 
-        <div className="grid items-end gap-x-8 gap-y-6 px-4 pb-6 sm:px-6 md:px-10 md:pb-10 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
+        <div className="grid items-end gap-x-8 gap-y-6 px-4 pb-6 sm:px-6 md:px-10 md:pb-10 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
           <div
             key={selected.id}
             className="ui-world-hero-enter min-w-0 max-w-xl space-y-3.5"
@@ -545,7 +545,7 @@ export function WorldShowcase({
               <WorldUpdateBadge world={selected} t={t} />
             </div>
 
-            <h1 className="ui-title text-3xl leading-[1.08] tracking-tight [text-shadow:0_2px_28px_rgb(0_0_0/0.65)] wrap-anywhere sm:text-5xl xl:text-[3.5rem]">
+            <h1 className="ui-title text-3xl leading-[1.08] [text-shadow:0_2px_28px_rgb(0_0_0/0.65)] wrap-anywhere sm:text-5xl xl:text-[3.5rem]">
               {shown.name}
             </h1>
 

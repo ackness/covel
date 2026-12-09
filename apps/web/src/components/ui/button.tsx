@@ -7,9 +7,9 @@ const variants = {
   destructive:
     "bg-destructive text-destructive-foreground hover:bg-destructive/90 focus-visible:ring-destructive/20 dark:focus-visible:ring-destructive/40",
   outline:
-    "border bg-background shadow-xs hover:bg-accent hover:text-accent-foreground dark:border-input dark:bg-input/30 dark:hover:bg-input/50",
+    "border bg-background shadow-xs hover:bg-accent hover:text-accent-foreground dark:border-input dark:bg-input/30 dark:hover:bg-input/50 dark:hover:text-foreground",
   secondary: "bg-secondary text-secondary-foreground hover:bg-secondary/80",
-  ghost: "hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent/50",
+  ghost: "hover:bg-accent hover:text-accent-foreground",
   link: "whitespace-normal text-left text-primary underline-offset-4 hover:underline",
 };
 
@@ -28,6 +28,7 @@ function Button({
   className,
   variant = "default",
   size = "default",
+  type = "button",
   ...props
 }: ComponentProps<"button"> & {
   variant?: keyof typeof variants;
@@ -35,6 +36,7 @@ function Button({
 }) {
   return (
     <button
+      type={type}
       data-slot="button"
       data-variant={variant}
       data-size={size}

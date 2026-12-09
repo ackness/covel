@@ -152,7 +152,9 @@ describe("getting started guide", () => {
     render(<Harness />);
     fireEvent.click(screen.getByRole("button", { name: "继续" }));
     fireEvent.click(screen.getByRole("button", { name: "开始引导" }));
-    expect(screen.getByRole("status").textContent).toContain("还没有选好文本模型");
+    expect(screen.getByRole("status").textContent).toContain(
+      "还没有选好文本模型",
+    );
     fireEvent.click(screen.getByRole("button", { name: "配置服务商与模型" }));
     expect(screen.queryByRole("dialog")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "llm.providers" }));
@@ -203,5 +205,33 @@ describe("getting started guide", () => {
     expect(settings.clear).toHaveBeenCalledExactlyOnceWith(
       "ui.onboardedVersion",
     );
+  });
+
+  it("focuses the step heading, resets scroll, and marks completed steps on advance", () => {
+    render(<Harness />);
+    const continueBtn = screen.getByRole("button", { name: "继续" });
+    const browseBtn = screen.getByRole("button", { name: "先浏览世界" });
+    expect(continueBtn.getAttribute("type")).toBe("button");
+    expect(browseBtn.getAttribute("type")).toBe("button");
+
+    const dialog = screen.getByRole("dialog");
+    const scrollArea = dialog.querySelector(
+      "div.overflow-y-auto",
+    ) as HTMLElement | null;
+    expect(scrollArea).toBeTruthy();
+    scrollArea!.scrollTop = 120;
+
+    fireEvent.click(continueBtn);
+
+    const welcomeHeading = screen.getByRole("heading", {
+      name: "欢迎来到 Covel",
+    });
+    expect(document.activeElement).toBe(welcomeHeading);
+    expect(scrollArea!.scrollTop).toBe(0);
+
+    const steps = screen.getAllByRole("listitem");
+    expect(steps[0]?.textContent).toContain("已完成");
+    expect(steps[0]?.getAttribute("aria-current")).toBeNull();
+    expect(steps[1]?.getAttribute("aria-current")).toBe("step");
   });
 });

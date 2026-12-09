@@ -2,9 +2,15 @@ import type { ReactNode } from "react";
 import type { FieldProblems } from "../editor-helpers.js";
 
 /** One problem, under its field. It takes a whole row inside a field grid. */
-export function ProblemText({ children }: { children: ReactNode }) {
+export function ProblemText({
+  id,
+  children,
+}: {
+  id?: string;
+  children: ReactNode;
+}) {
   return (
-    <p role="alert" className="col-span-full text-xs text-destructive">
+    <p id={id} className="col-span-full text-xs text-destructive">
       {children}
     </p>
   );
@@ -17,15 +23,37 @@ export function ProblemText({ children }: { children: ReactNode }) {
  * took, each with its path, so a tab calls it after all its fields: a problem
  * is then never without a place on screen.
  */
-export function fieldProblems(problems: FieldProblems | undefined) {
+export function fieldProblems(
+  problems: FieldProblems | undefined,
+  scope = "field",
+) {
   const placed = new Set<string>();
+  const problemId = (path: string) =>
+    `world-${scope}-problem-${path.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
   return {
+    idFor(path: string): string | undefined {
+      return problems?.[path] ? problemId(path) : undefined;
+    },
+    inputProps(
+      path: string,
+      extraDescribedBy?: string,
+    ): { "aria-invalid"?: true; "aria-describedby"?: string } {
+      const id = problems?.[path] ? problemId(path) : undefined;
+      const describedBy =
+        [id, extraDescribedBy].filter(Boolean).join(" ") || undefined;
+      return {
+        ...(id || extraDescribedBy ? { "aria-invalid": true as const } : {}),
+        ...(describedBy ? { "aria-describedby": describedBy } : {}),
+      };
+    },
     at(path: string, label?: string): ReactNode {
       const message = problems?.[path];
       if (!message) return null;
       placed.add(path);
       return (
-        <ProblemText>{label ? `${label}: ${message}` : message}</ProblemText>
+        <ProblemText id={problemId(path)}>
+          {label ? `${label}: ${message}` : message}
+        </ProblemText>
       );
     },
     rest(): ReactNode {
@@ -34,7 +62,7 @@ export function fieldProblems(problems: FieldProblems | undefined) {
       );
       if (left.length === 0) return null;
       return (
-        <ul role="alert" className="space-y-1 text-xs text-destructive">
+        <ul className="space-y-1 text-xs text-destructive">
           {left.map(([path, message]) => (
             <li key={path}>{path ? `${path}: ${message}` : message}</li>
           ))}

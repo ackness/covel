@@ -12,7 +12,7 @@ import { fieldProblems } from "./field-problems.js";
 
 export function GeographyTab({ dimensions, onChange, t, problems }: TabProps) {
   const geo: WorldGeography = dimensions.geography ?? { regions: [] };
-  const problem = fieldProblems(problems);
+  const problem = fieldProblems(problems, "geography");
 
   function setGeo(next: WorldGeography) {
     onChange({ ...dimensions, geography: next });
@@ -80,6 +80,7 @@ export function GeographyTab({ dimensions, onChange, t, problems }: TabProps) {
           id="world-geography-overview"
           className={textareaCls}
           value={text(geo.overview)}
+          {...problem.inputProps("overview")}
           onChange={(e) => setGeo({ ...geo, overview: e.target.value })}
         />
         {problem.at("overview")}
@@ -96,124 +97,143 @@ export function GeographyTab({ dimensions, onChange, t, problems }: TabProps) {
         </div>
         {problem.at("regions")}
 
-        {geo.regions.map((region, ri) => (
-          <div key={ri} className="border border-border p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-sm font-medium">
-                {text(region.name) || `${t("world.regions")} #${ri + 1}`}
-              </span>
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label={t("world.remove")}
-                onClick={() => removeRegion(ri)}
-              >
-                <Trash2 className="h-4 w-4" />
-              </Button>
-            </div>
-
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div className="space-y-1">
-                <Label htmlFor={`world-region-${ri}-name`}>
-                  {t("world.name")}
-                </Label>
-                <input
-                  id={`world-region-${ri}-name`}
-                  className={inputCls}
-                  value={text(region.name)}
-                  onChange={(e) => updateRegion(ri, { name: e.target.value })}
-                />
-                {problem.at(`regions.${ri}.name`)}
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor={`world-region-${ri}-climate`}>
-                  {t("world.climate")}
-                </Label>
-                <input
-                  id={`world-region-${ri}-climate`}
-                  className={inputCls}
-                  value={text(region.climate)}
-                  onChange={(e) =>
-                    updateRegion(ri, { climate: e.target.value })
-                  }
-                />
-                {problem.at(`regions.${ri}.climate`)}
-              </div>
-            </div>
-
-            <div className="space-y-1">
-              <Label htmlFor={`world-region-${ri}-description`}>
-                {t("world.description")}
-              </Label>
-              <textarea
-                id={`world-region-${ri}-description`}
-                className={textareaCls}
-                value={text(region.description)}
-                onChange={(e) =>
-                  updateRegion(ri, { description: e.target.value })
-                }
-              />
-              {problem.at(`regions.${ri}.description`)}
-            </div>
-
-            {/* Landmarks */}
-            <div className="space-y-2">
+        {geo.regions.map((region, ri) => {
+          const regionTitle =
+            text(region.name) || `${t("world.regions")} #${ri + 1}`;
+          return (
+            <div key={ri} className="border border-border p-4 space-y-3">
               <div className="flex items-center justify-between">
-                <Label>{t("world.landmarks")}</Label>
+                <span className="text-sm font-medium">{regionTitle}</span>
                 <Button
                   variant="ghost"
-                  size="sm"
-                  onClick={() => addLandmark(ri)}
+                  size="icon"
+                  aria-label={t("world.removeItem", "Remove {{name}}", {
+                    name: regionTitle,
+                  })}
+                  onClick={() => removeRegion(ri)}
                 >
-                  <Plus className="mr-1 h-3 w-3" />
-                  {t("world.addLandmark")}
+                  <Trash2 className="h-4 w-4" />
                 </Button>
               </div>
-              {(region.landmarks ?? []).map((lm, li) => (
-                <div key={li} className="flex items-start gap-2">
-                  <div className="grid min-w-0 flex-1 grid-cols-1 gap-2 sm:grid-cols-2">
-                    <input
-                      aria-label={`${t("world.name")} ${li + 1}`}
-                      className={inputCls}
-                      placeholder={t("world.name")}
-                      value={text(lm.name)}
-                      onChange={(e) =>
-                        updateLandmark(ri, li, { name: e.target.value })
-                      }
-                    />
-                    <input
-                      aria-label={`${t("world.description")} ${li + 1}`}
-                      className={inputCls}
-                      placeholder={t("world.description")}
-                      value={text(lm.description)}
-                      onChange={(e) =>
-                        updateLandmark(ri, li, {
-                          description: e.target.value,
-                        })
-                      }
-                    />
-                    {problem.at(
-                      `regions.${ri}.landmarks.${li}.name`,
-                      t("world.name"),
-                    )}
-                    {problem.at(
-                      `regions.${ri}.landmarks.${li}.description`,
-                      t("world.description"),
-                    )}
-                  </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <Label htmlFor={`world-region-${ri}-name`}>
+                    {t("world.name")}
+                  </Label>
+                  <input
+                    id={`world-region-${ri}-name`}
+                    className={inputCls}
+                    value={text(region.name)}
+                    {...problem.inputProps(`regions.${ri}.name`)}
+                    onChange={(e) => updateRegion(ri, { name: e.target.value })}
+                  />
+                  {problem.at(`regions.${ri}.name`)}
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor={`world-region-${ri}-climate`}>
+                    {t("world.climate")}
+                  </Label>
+                  <input
+                    id={`world-region-${ri}-climate`}
+                    className={inputCls}
+                    value={text(region.climate)}
+                    {...problem.inputProps(`regions.${ri}.climate`)}
+                    onChange={(e) =>
+                      updateRegion(ri, { climate: e.target.value })
+                    }
+                  />
+                  {problem.at(`regions.${ri}.climate`)}
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <Label htmlFor={`world-region-${ri}-description`}>
+                  {t("world.description")}
+                </Label>
+                <textarea
+                  id={`world-region-${ri}-description`}
+                  className={textareaCls}
+                  value={text(region.description)}
+                  {...problem.inputProps(`regions.${ri}.description`)}
+                  onChange={(e) =>
+                    updateRegion(ri, { description: e.target.value })
+                  }
+                />
+                {problem.at(`regions.${ri}.description`)}
+              </div>
+
+              {/* Landmarks */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <Label>{t("world.landmarks")}</Label>
                   <Button
                     variant="ghost"
-                    size="icon"
-                    aria-label={t("world.remove")}
-                    onClick={() => removeLandmark(ri, li)}
+                    size="sm"
+                    onClick={() => addLandmark(ri)}
                   >
-                    <Trash2 className="h-4 w-4" />
+                    <Plus className="mr-1 h-3 w-3" />
+                    {t("world.addLandmark")}
                   </Button>
                 </div>
-              ))}
+                {(region.landmarks ?? []).map((lm, li) => {
+                  const landmarkTitle =
+                    text(lm.name) || `${t("world.landmarks")} ${li + 1}`;
+                  return (
+                    <div key={li} className="flex items-start gap-2">
+                      <div className="grid min-w-0 flex-1 grid-cols-1 gap-2 sm:grid-cols-2">
+                        <input
+                          aria-label={`${t("world.name")} ${li + 1}`}
+                          className={inputCls}
+                          placeholder={t("world.name")}
+                          value={text(lm.name)}
+                          {...problem.inputProps(
+                            `regions.${ri}.landmarks.${li}.name`,
+                          )}
+                          onChange={(e) =>
+                            updateLandmark(ri, li, { name: e.target.value })
+                          }
+                        />
+                        <input
+                          aria-label={`${t("world.description")} ${li + 1}`}
+                          className={inputCls}
+                          placeholder={t("world.description")}
+                          value={text(lm.description)}
+                          {...problem.inputProps(
+                            `regions.${ri}.landmarks.${li}.description`,
+                          )}
+                          onChange={(e) =>
+                            updateLandmark(ri, li, {
+                              description: e.target.value,
+                            })
+                          }
+                        />
+                        {problem.at(
+                          `regions.${ri}.landmarks.${li}.name`,
+                          t("world.name"),
+                        )}
+                        {problem.at(
+                          `regions.${ri}.landmarks.${li}.description`,
+                          t("world.description"),
+                        )}
+                      </div>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        aria-label={t("world.removeItem", "Remove {{name}}", {
+                          name: landmarkTitle,
+                        })}
+                        onClick={() => removeLandmark(ri, li)}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
       {problem.rest()}
     </div>

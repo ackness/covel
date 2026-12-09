@@ -40,7 +40,7 @@ export function ConnectionStatus() {
       {!isConnecting && (
         <button
           type="button"
-          className="ml-1 underline"
+          className="ml-0.5 inline-flex min-h-6 items-center rounded-sm px-1.5 underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
           onClick={retryConnection}
         >
           {t("common.retry")}

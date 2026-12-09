@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button.js";
 import {
@@ -43,6 +43,24 @@ export function OnboardingWizard({
   const [step, setStep] = useState<OnboardingStep>(0);
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const prevStepRef = useRef<OnboardingStep>(step);
+  const visible = open && !settingsOpen;
+
+  useEffect(() => {
+    if (!visible) {
+      prevStepRef.current = step;
+      return;
+    }
+    if (prevStepRef.current !== step) {
+      prevStepRef.current = step;
+      if (bodyRef.current) {
+        bodyRef.current.scrollTop = 0;
+      }
+      titleRef.current?.focus();
+    }
+  }, [step, visible]);
   const slots = boundTextSlots(resolvedSlots);
   const dismiss = async () => {
     if (savingRef.current) return;
@@ -105,14 +123,20 @@ export function OnboardingWizard({
         showCloseButton={!saving}
         onPointerDownOutside={(event) => event.preventDefault()}
       >
-        <DialogHeader className="shrink-0 gap-3 text-left">
+        <DialogHeader className="shrink-0 gap-3 pr-11 text-left sm:pr-10">
           <StepIndicator step={step} />
-          <DialogTitle>{t(`onboarding.${stepTitles[step]}`)}</DialogTitle>
+          <DialogTitle
+            ref={titleRef}
+            tabIndex={-1}
+            className="focus:outline-none"
+          >
+            {t(`onboarding.${stepTitles[step]}`)}
+          </DialogTitle>
           <DialogDescription>
             {t(`onboarding.${stepDescriptions[step]}`)}
           </DialogDescription>
         </DialogHeader>
-        <div className="min-h-0 overflow-y-auto space-y-4 pr-1">
+        <div ref={bodyRef} className="min-h-0 overflow-y-auto space-y-4 pr-1">
           {step === 0 && <LanguageStep />}
           {step === 1 && <WelcomeStep />}
           {step === 2 && (
@@ -127,11 +151,17 @@ export function OnboardingWizard({
         </div>
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border pt-4">
           {step === 0 ? (
-            <Button variant="ghost" onClick={dismiss} disabled={saving}>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={dismiss}
+              disabled={saving}
+            >
               {t("onboarding.browseFirst")}
             </Button>
           ) : (
             <Button
+              type="button"
               variant="ghost"
               disabled={saving}
               onClick={() => setStep((step - 1) as OnboardingStep)}
@@ -140,6 +170,7 @@ export function OnboardingWizard({
             </Button>
           )}
           <Button
+            type="button"
             disabled={saving}
             onClick={() => {
               if (step === lastStep) dismiss();

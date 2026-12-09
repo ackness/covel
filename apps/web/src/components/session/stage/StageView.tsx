@@ -41,7 +41,11 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog.js";
 import { useMediaQuery } from "@/hooks/use-media-query.js";
-import type { StreamMessage, ExecutionStep } from "@/stores/session-store.js";
+import type {
+  ExecutionStep,
+  PendingInteractionDraft,
+  StreamMessage,
+} from "@/stores/session-store.js";
 import type {
   SessionRecord,
   WorldRecord,
@@ -61,6 +65,7 @@ import { StageChoices } from "./StageChoices.js";
 import type { ComposerModes } from "../game-view/use-composer-modes.js";
 import { StageExecutionStatus } from "./StageExecutionStatus.js";
 import type { SetupProgressController } from "../setup-progress-notice.js";
+import { PendingDraftsBar } from "../game-view/pending-drafts-bar.js";
 import {
   SessionWidthHandle,
   useSessionWidth,
@@ -86,6 +91,11 @@ export interface StageViewProps {
   readonly messages: StreamMessage[];
   readonly executing: boolean;
   readonly advancing?: boolean;
+  readonly stoppable?: boolean;
+  readonly onAbort?: () => void;
+  readonly pendingDrafts?: PendingInteractionDraft[];
+  readonly onConfirmDrafts?: () => void;
+  readonly onRemoveDraft?: (id: string) => void;
   readonly executionError: string | null;
   readonly executionSteps: ExecutionStep[];
   readonly recoveryTurnId?: string;
@@ -371,6 +381,8 @@ export function StageView(props: StageViewProps): ReactElement {
           locale={locale}
           autoPlay={autoPlay}
           immersive={immersive}
+          stoppable={props.stoppable ?? (executing || advancing)}
+          onAbort={props.onAbort}
           onOpenHistory={() => setHistoryOpen(true)}
           onToggleAutoPlay={() => setAutoPlay((v) => !v)}
           onToggleImmersive={onToggleImmersive}
@@ -431,6 +443,19 @@ export function StageView(props: StageViewProps): ReactElement {
 
         <StageExecutionStatus {...props} />
       </div>
+
+      {props.pendingDrafts &&
+        props.pendingDrafts.length > 0 &&
+        props.onConfirmDrafts &&
+        props.onRemoveDraft && (
+          <PendingDraftsBar
+            t={t}
+            pendingDrafts={props.pendingDrafts}
+            executing={executing}
+            onConfirmDrafts={props.onConfirmDrafts}
+            onRemoveDraft={props.onRemoveDraft}
+          />
+        )}
 
       {storyMsg &&
         projectStoryOperationFailures(storyMsg).operationFailures && (

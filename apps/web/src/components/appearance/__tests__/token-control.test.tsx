@@ -6,7 +6,7 @@ import type { TokenSpec } from "@/theme-system/token-schema.js";
 
 vi.mock("@/theme-system/color.js", () => ({
   toSwatchHex: (value: string) => value,
-  isValidCssColor: () => true,
+  isValidCssColor: (value: string) => /^#[\da-f]{6}$/i.test(value.trim()),
 }));
 
 const spec: TokenSpec = {
@@ -163,5 +163,95 @@ it("downloads a remote backdrop before committing or previewing it", async () =>
   } finally {
     cleanup();
     download.mockRestore();
+  }
+});
+
+it("exposes aria-invalid, described error text, and distinct paired input names", () => {
+  const commit = vi.fn();
+  const colorView = render(
+    <TokenControl
+      spec={spec}
+      scheme="dark"
+      themeDefault="#eeeeee"
+      override={null}
+      onCommit={commit}
+      onReset={() => undefined}
+    />,
+  );
+  try {
+    const colorText = colorView.getByRole("textbox", { name: "Story colour" });
+    const colorPicker = colorView.container.querySelector(
+      'input[type="color"]',
+    ) as HTMLInputElement;
+    expect(colorPicker.getAttribute("aria-label")).toContain("Story colour");
+    expect(colorPicker.getAttribute("aria-label")).not.toBe("Story colour");
+    expect(colorText.hasAttribute("aria-invalid")).toBe(false);
+
+    fireEvent.change(colorText, { target: { value: "not-a-color" } });
+    expect(colorText.getAttribute("aria-invalid")).toBe("true");
+    const error = colorView.getByRole("alert");
+    expect(colorText.getAttribute("aria-describedby")).toBe(error.id);
+    expect(error.textContent).toBeTruthy();
+
+    fireEvent.change(colorText, { target: { value: "#112233" } });
+    expect(colorText.hasAttribute("aria-invalid")).toBe(false);
+    expect(colorView.queryByRole("alert")).toBeNull();
+  } finally {
+    cleanup();
+  }
+
+  const lengthView = render(
+    <TokenControl
+      spec={{
+        name: "--story-font-size",
+        label: "Font size",
+        control: "length",
+        unit: "rem",
+        min: 0.875,
+        max: 1.5,
+        step: 0.0625,
+      }}
+      scheme="dark"
+      themeDefault="1rem"
+      override={null}
+      onCommit={commit}
+      onReset={() => undefined}
+    />,
+  );
+  try {
+    const slider = lengthView.getByRole("slider");
+    const textInput = lengthView.getByRole("textbox", { name: "Font size" });
+    expect(slider.getAttribute("aria-label")).toContain("Font size");
+    expect(slider.getAttribute("aria-label")).not.toBe("Font size");
+    expect(textInput).toBeTruthy();
+  } finally {
+    cleanup();
+  }
+
+  const presetView = render(
+    <TokenControl
+      spec={{
+        name: "--story-font-family",
+        label: "Body typeface",
+        control: "font",
+        options: [{ value: "monospace", label: "Monospace" }],
+      }}
+      scheme="dark"
+      themeDefault="serif"
+      override={null}
+      onCommit={commit}
+      onReset={() => undefined}
+    />,
+  );
+  try {
+    const presetSelect = presetView.getByRole("combobox");
+    const presetText = presetView.getByRole("textbox", {
+      name: "Body typeface",
+    });
+    expect(presetSelect.getAttribute("aria-label")).toContain("Body typeface");
+    expect(presetSelect.getAttribute("aria-label")).not.toBe("Body typeface");
+    expect(presetText).toBeTruthy();
+  } finally {
+    cleanup();
   }
 });

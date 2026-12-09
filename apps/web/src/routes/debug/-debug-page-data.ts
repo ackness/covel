@@ -1,6 +1,6 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { PageCursor } from "@covel/shared";
+import type { I18nText, PageCursor } from "@covel/shared";
 import type * as api from "@/services/api.js";
 import * as apiClient from "@/services/api.js";
 import type { EventCategory } from "./-debug-helpers.js";
@@ -24,6 +24,7 @@ export function useDebugPageData(
 ) {
   const navigate = useNavigate();
   const [sessions, setSessions] = useState<api.SessionRecord[]>([]);
+  const [worldNames, setWorldNames] = useState<Record<string, I18nText>>({});
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(
     sid ?? null,
   );
@@ -92,12 +93,15 @@ export function useDebugPageData(
   const loadSessions = useCallback(async () => {
     try {
       const worlds = await apiClient.listWorlds();
+      const nextWorldNames: Record<string, I18nText> = {};
       const allSessions: api.SessionRecord[] = [];
       for (const world of worlds) {
+        if (world.name !== undefined) nextWorldNames[world.id] = world.name;
         const worldSessions = await apiClient.listSessions(world.id);
         allSessions.push(...worldSessions);
       }
       allSessions.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      setWorldNames(nextWorldNames);
       setSessions(allSessions);
       const newest = allSessions[0];
       if (!currentSession.current && newest) {
@@ -319,6 +323,7 @@ export function useDebugPageData(
 
   return {
     sessions,
+    worldNames,
     selectedSessionId,
     turns,
     visibleTurns,

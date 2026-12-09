@@ -58,23 +58,40 @@ describe("SettingWidget editing", () => {
     expect(settings.set).toHaveBeenCalledExactlyOnceWith(300);
   });
 
-  it("brings a value outside the range to the nearest allowed value", () => {
+  it("marks out-of-range values as aria-invalid with inline validation instead of silently clamping", () => {
     render(<SettingWidget entry={wait} />);
-    const input = screen.getByLabelText("Wait");
+    const input = screen.getByLabelText("Wait") as HTMLInputElement;
     fireEvent.change(input, { target: { value: "5" } });
     fireEvent.blur(input);
+    expect(input.value).toBe("5");
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByRole("alert").textContent).toContain("15");
+    expect(settings.set).not.toHaveBeenCalled();
+
     fireEvent.change(input, { target: { value: "99999.6" } });
     fireEvent.blur(input);
-    expect(settings.set.mock.calls).toEqual([[15], [1800]]);
-    expect(screen.getByText(/Range: 15–1,800\./)).toBeTruthy();
+    expect(input.value).toBe("99999.6");
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByRole("alert").textContent).toContain("1,800");
+    expect(settings.set).not.toHaveBeenCalled();
+
+    fireEvent.change(input, { target: { value: "60" } });
+    expect(input.getAttribute("aria-invalid")).toBeNull();
+    fireEvent.blur(input);
+    expect(settings.set).toHaveBeenCalledExactlyOnceWith(60);
   });
 
-  it("keeps the stored value when the field is left empty or unchanged", () => {
+  it("shows inline validation when left empty and preserves unchanged values", () => {
     render(<SettingWidget entry={wait} />);
     const input = screen.getByLabelText("Wait") as HTMLInputElement;
     fireEvent.change(input, { target: { value: "" } });
     fireEvent.blur(input);
-    expect(input.value).toBe("120");
+    expect(input.value).toBe("");
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByRole("alert").textContent).toBe(
+      i18n.t("settings.numberRequired"),
+    );
+
     fireEvent.change(input, { target: { value: "120" } });
     fireEvent.blur(input);
     expect(settings.set).not.toHaveBeenCalled();

@@ -185,7 +185,7 @@ export const CandidateList: ComponentRenderer = ({ element }) => {
                     {sendLabel}
                   </button>
                   {details && (
-                    <span className="font-mono text-[9px] text-muted-foreground/60">
+                    <span className="font-mono text-[10px] text-muted-foreground">
                       {details}
                     </span>
                   )}

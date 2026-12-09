@@ -38,7 +38,7 @@ export const Button: ComponentRenderer = ({ element, emit }) => {
       data-selected={isSelected ? "true" : undefined}
       data-pending={isPending ? "true" : undefined}
       className={clsx(
-        "font-medium rounded-(--radius-control) transition-all text-left relative inline-flex items-center gap-1.5",
+        "font-medium rounded-(--radius-control) transition-all text-left relative inline-flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         size === "compact"
           ? "px-2.5 py-1 text-[11px]"
           : "px-3.5 py-1.5 text-xs",
@@ -53,7 +53,7 @@ export const Button: ComponentRenderer = ({ element, emit }) => {
           "bg-transparent text-muted-foreground border border-dashed border-border hover:border-foreground/40 hover:text-foreground",
         !isSelected &&
           variant === "danger" &&
-          "bg-(--accent-danger) text-white hover:opacity-90",
+          "bg-destructive text-destructive-foreground hover:bg-destructive/90",
         isSelected &&
           "bg-[color-mix(in_oklab,var(--accent-primary)_8%,transparent)] text-(--accent-primary) border border-(--accent-primary)",
         isPending && "opacity-70 cursor-progress",

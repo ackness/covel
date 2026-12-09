@@ -1,4 +1,4 @@
-import { ChevronRight } from "lucide-react";
+import { ArrowLeft, ChevronRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 type SessionStep = "world_select" | "prep" | "game";
@@ -60,6 +60,7 @@ export function SessionBreadcrumb({
   // wraps character-by-character into a vertical column.
   return (
     <nav
+      aria-label={t("session.breadcrumb")}
       className={`flex items-center gap-1.5 text-xs min-w-0 max-w-full overflow-hidden whitespace-nowrap ${
         onDarkSurface ? "text-white/68" : "text-muted-foreground"
       }`}
@@ -85,15 +86,22 @@ export function SessionBreadcrumb({
             )}
             {item.onClick ? (
               <button
-                className={`${
-                  onDarkSurface ? "hover:text-white" : "hover:text-primary"
-                } transition-colors underline-offset-2 hover:underline truncate max-w-56`}
+                type="button"
+                className={
+                  onDarkSurface
+                    ? "ui-btn ui-world-glass h-8.5 gap-2 px-3.5 text-sm font-medium whitespace-nowrap focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-white/40"
+                    : "hover:text-primary transition-colors underline-offset-2 hover:underline truncate max-w-56"
+                }
                 onClick={item.onClick}
               >
+                {onDarkSurface && i === 0 && (
+                  <ArrowLeft className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                )}
                 {item.label}
               </button>
             ) : (
               <span
+                aria-current={item.active ? "page" : undefined}
                 className={`truncate max-w-56 ${
                   item.active
                     ? onDarkSurface

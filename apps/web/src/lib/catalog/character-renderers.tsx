@@ -55,7 +55,7 @@ function EntryRows({ props }: { props: EntryListProps }) {
                 </span>
               </div>
               {date ? (
-                <span className="text-[9px] text-muted-foreground">
+                <span className="text-[10px] text-muted-foreground">
                   {formatDateTime(text(date))}
                 </span>
               ) : null}
@@ -70,7 +70,7 @@ function EntryRows({ props }: { props: EntryListProps }) {
                 {badges.map((badge, i) => (
                   <span
                     key={i}
-                    className="ui-chip border border-border bg-muted px-1.5 py-0.5 text-[9px] text-muted-foreground"
+                    className="ui-chip border border-border bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground"
                   >
                     {text(badge)}
                   </span>
@@ -90,7 +90,7 @@ function EntryRows({ props }: { props: EntryListProps }) {
               );
             })}
             {props.footerField ? (
-              <div className="text-[9px] text-muted-foreground truncate">
+              <div className="text-[10px] text-muted-foreground truncate">
                 {text(resolvePath(entry, props.footerField))}
               </div>
             ) : null}
@@ -205,7 +205,7 @@ export const SceneCastList: ComponentRenderer = () => {
                 {name}
               </span>
               {speaker.type ? (
-                <span className="ui-chip px-1.5 py-0.5 text-[9px] border border-border">
+                <span className="ui-chip px-1.5 py-0.5 text-[10px] border border-border">
                   {t(`character.type.${speaker.type}`, speaker.type)}
                 </span>
               ) : null}

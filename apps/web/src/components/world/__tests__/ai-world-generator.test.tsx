@@ -356,7 +356,38 @@ describe("AiWorldGenerator", () => {
       code: "model_idle_timeout",
     });
     expect(screen.getAllByRole("listitem")).toHaveLength(4);
+    expect(screen.getByRole("alert").textContent).toContain(
+      "设置 → 高级 → 选项",
+    );
     expect(screen.getByText(/世界创作：等待模型的时间/)).toBeTruthy();
+  });
+
+  it("hides dialog close button while generating and exposes status role on completion", async () => {
+    const send = await startGeneration();
+    // While working, dialog close X button is hidden (only footer Cancel button shows).
+    expect(screen.queryByRole("button", { name: "关闭" })).toBeNull();
+
+    const world = {
+      id: "generated-world",
+      name: "Generated World",
+      description: "",
+    } as WorldRecord;
+    dataService.saveGeneratedWorld.mockResolvedValue(world);
+    send({
+      type: "done",
+      world,
+      warnings: ["minor gap"],
+    });
+
+    await waitFor(() => {
+      const statuses = screen.getAllByRole("status");
+      expect(
+        statuses.some((el) => el.textContent?.includes("世界创建完成")),
+      ).toBe(true);
+    });
+    expect(
+      screen.getAllByRole("button", { name: "关闭" }).length,
+    ).toBeGreaterThanOrEqual(1);
   });
 
   it("keeps a world that falls short of the brief on screen until the player closes it", async () => {

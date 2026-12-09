@@ -27,6 +27,7 @@ import { requestConfirm } from "@/lib/confirm-channel.js";
 import { exportPlayerArchive } from "@/lib/player-archive-export.js";
 import { useSetting } from "@/settings/use-settings.js";
 import { useCallback, useMemo, useState, useRef, useEffect } from "react";
+import { Info } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "@tanstack/react-router";
 import { usePanelCollapse } from "./game-view/use-panel-collapse.js";
@@ -813,10 +814,10 @@ export function GameView({
               viewport. Fades back in on exit (rails snap; chrome fades). */}
           {immersive && viewMode === "stage" && (
             // The header is gone, so its status chips (such as stopping
-            // auto-advance) float over the stage instead.
+            // auto-advance) float cleanly below the stage HUD row instead.
             <div
               data-covel-host-controls=""
-              className="absolute left-3 top-3 z-40 flex gap-1 empty:hidden"
+              className="absolute left-3 top-14 z-40 flex max-w-[calc(100%-1.5rem)] flex-wrap gap-1 empty:hidden md:left-4 md:top-16"
             >
               <NoticeStatusChips scope={session.id} />
             </div>
@@ -825,7 +826,7 @@ export function GameView({
             // Host menus must open above the notice cards (z 30).
             <div
               data-testid="session-header"
-              className="relative animate-in fade-in-0 duration-200"
+              className="ui-fade-in relative"
               style={{ zIndex: 40 }}
             >
               <GameViewHeader
@@ -873,6 +874,7 @@ export function GameView({
                   (!!state.advance && state.advance.phase !== "stopped")
                 }
                 onStop={() => void abortActiveTurn()}
+                hideSceneLabel={stageActive}
                 viewMode={viewMode}
                 pluginViews={pluginViews.views}
                 isRightCollapsed={rightCollapsed}
@@ -932,10 +934,13 @@ export function GameView({
             sessionId={session.id}
             refreshKey={settings.open}
           />
-          <SetupProgressNotice
-            controller={setupRetry}
-            onOpenSettings={settings.openWithKey}
-          />
+          {(Boolean(activePluginView && parsePluginViewMode(viewMode)) ||
+            currentSetupProgress?.kind !== "failed") && (
+            <SetupProgressNotice
+              controller={setupRetry}
+              onOpenSettings={settings.openWithKey}
+            />
+          )}
           {consentEntry && (
             <Dialog
               open={viewConsent.ready(consentEntry)}
@@ -1063,6 +1068,14 @@ export function GameView({
             <StageView
               routePill={routePill}
               advancing={!!state.advance && state.advance.phase !== "stopped"}
+              stoppable={
+                executing ||
+                (!!state.advance && state.advance.phase !== "stopped")
+              }
+              onAbort={handleAbort}
+              pendingDrafts={pendingDrafts}
+              onConfirmDrafts={handleConfirmDrafts}
+              onRemoveDraft={removeInteractionDraft}
               recoveryTurnId={recoveryTurnId}
               composerDraft={{ value: inputValue, onChange: setInputValue }}
               composerModes={composerModes}
@@ -1108,6 +1121,21 @@ export function GameView({
                   className="ui-session-theme-plane"
                   {...decorativePart}
                 />
+                {viewMode === "stage" && !stageReady && (
+                  <div className="ui-workspace-content shrink-0 pt-3">
+                    <div
+                      role="status"
+                      data-testid="stage-pending-setup-notice"
+                      className="mx-auto flex max-w-4xl items-center gap-2 rounded-(--radius-control) border border-(--rule-color) bg-(--surface-inset)/65 px-3.5 py-2 text-xs text-muted-foreground"
+                    >
+                      <Info
+                        className="h-3.5 w-3.5 shrink-0 text-(--accent-primary)"
+                        aria-hidden="true"
+                      />
+                      <span>{t("session.stagePendingSetup")}</span>
+                    </div>
+                  </div>
+                )}
                 {renderMessages()}
               </div>
 

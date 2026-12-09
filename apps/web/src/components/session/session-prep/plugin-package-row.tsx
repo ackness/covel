@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { pluginTagLabel } from "@/lib/session-plugin-selection.js";
 import { pluginHasTextIn } from "@covel/shared";
 import { Badge } from "@/components/ui/badge.js";
+import { Switch } from "@/components/ui/switch.js";
 import { text } from "@/components/world/editor-helpers.js";
 import { RuntimeStageBadges } from "../runtime-stage-badges.js";
 import type { ResolvedSlot } from "@/hooks/use-slot-config.js";
@@ -100,24 +101,15 @@ export function PluginPackageRow({
       }`}
     >
       <div className="flex items-center gap-2">
-        <button
-          type="button"
-          role="switch"
+        <Switch
           aria-label={displayName}
-          aria-checked={isSelected}
+          checked={isSelected}
           disabled={isLocked}
           title={isLocked ? t("plugin.locked") : undefined}
-          className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border-2 border-transparent transition-colors after:absolute after:-inset-2.5 after:content-[''] ${
-            isSelected ? "bg-primary" : "bg-input"
-          } ${isLocked ? "opacity-50 cursor-not-allowed" : "cursor-pointer"}`}
-          onClick={() => !isLocked && onTogglePlugin(pkg.id)}
-        >
-          <span
-            className={`pointer-events-none inline-block h-3.5 w-3.5 rounded-full bg-background shadow-sm transition ${
-              isSelected ? "translate-x-4" : "translate-x-0"
-            }`}
-          />
-        </button>
+          onCheckedChange={() => {
+            if (!isLocked) onTogglePlugin(pkg.id);
+          }}
+        />
 
         <span
           className="min-w-0 flex-1 truncate text-sm font-medium"

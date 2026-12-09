@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ChevronRight, Link, Lock, Puzzle, Wrench, Zap } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge.js";
+import { Switch } from "@/components/ui/switch.js";
 import { PluginLoadWarnings } from "@/components/shared/plugin-load-warnings.js";
 import { text } from "@/components/world/editor-helpers.js";
 import { RuntimeStageBadges } from "../runtime-stage-badges.js";
@@ -44,6 +45,7 @@ export function PluginItem({
       <div className="flex items-center gap-0 hover:bg-muted/50 transition-colors">
         <button
           type="button"
+          aria-expanded={expanded}
           className="flex-1 flex items-center gap-2 px-2.5 py-2 text-left min-w-0"
           onClick={() => setExpanded((v) => !v)}
         >
@@ -83,34 +85,20 @@ export function PluginItem({
           )}
         </button>
         {hasSessionScope && onToggle && !isLocked && (
-          <button
-            type="button"
-            role="switch"
-            aria-checked={isActive}
+          <Switch
+            size="sm"
+            checked={isActive}
             aria-label={`${displayName}: ${
               isActive
                 ? t("plugin.disable", "Disable plugin")
                 : t("plugin.enable", "Enable plugin")
             }`}
             disabled={toggleDisabled}
-            className={[
-              "relative inline-flex h-4 w-7 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent mr-2.5",
-              "transition-colors duration-200 ease-in-out focus-visible:outline-none focus-visible:ring-2",
-              "focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
-              isActive ? "bg-primary" : "bg-input",
-              toggleDisabled ? "opacity-50 cursor-not-allowed" : "",
-            ].join(" ")}
-            onClick={() => {
-              if (!toggleDisabled) onToggle(pkg.id, !isActive);
+            className="mr-2.5"
+            onCheckedChange={(checked) => {
+              if (!toggleDisabled) onToggle(pkg.id, checked);
             }}
-          >
-            <span
-              className={[
-                "pointer-events-none inline-block h-3 w-3 rounded-full bg-background shadow-lg ring-0 transition duration-200 ease-in-out",
-                isActive ? "translate-x-3" : "translate-x-0",
-              ].join(" ")}
-            />
-          </button>
+          />
         )}
       </div>
 

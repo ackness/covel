@@ -61,6 +61,30 @@ it("searches custom pane entries and excludes the internal onboarding revision f
   ).not.toContain("ui.onboardedVersion");
 });
 
+it("preserves original section order when search matches across multiple groups", () => {
+  const store = new SettingsStore({
+    load: async () => ({}),
+    save: async () => undefined,
+    loadSecrets: async () => ({}),
+    saveSecrets: async () => undefined,
+  });
+  registerCoreSettings(store);
+  registerLlmSettings(store);
+  const customTree = buildNavTree(store, {
+    locale: "en-US",
+    includeDesktop: true,
+  });
+  // "ui." matches entries in General (Preferences + Appearance) and Advanced (Options).
+  const filtered = filterNav(customTree, "ui.", "en-US").map((n) => n.id);
+  expect(filtered).toEqual([
+    "group.general",
+    "general",
+    "appearance",
+    "group.advanced",
+    "advanced",
+  ]);
+});
+
 it("F-079 does not offer custom widgets as inert General settings", () => {
   const general = navigation().find((node) => node.id === "general");
   expect(general?.children.length).toBeGreaterThan(0);

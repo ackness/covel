@@ -1,5 +1,6 @@
 import type { ComponentRenderer } from "@json-render/react";
 import { useId } from "react";
+import { useTranslation } from "react-i18next";
 import { clsx } from "clsx";
 import { Search } from "lucide-react";
 import { useI18nResolver } from "./helpers.js";
@@ -83,6 +84,7 @@ export const Textarea: ComponentRenderer = ({ element, bindings }) => {
 };
 
 export const SearchInput: ComponentRenderer = ({ element, bindings }) => {
+  const { t } = useTranslation();
   const resolve = useI18nResolver();
   const placeholder = resolve(element.props?.placeholder);
   const { value, onChange } = useFormInputBinding(
@@ -94,11 +96,15 @@ export const SearchInput: ComponentRenderer = ({ element, bindings }) => {
 
   return (
     <div className="relative">
-      <SearchIcon className="absolute left-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
+      <SearchIcon
+        aria-hidden="true"
+        className="absolute left-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground"
+      />
       <input
         type="text"
         value={value}
         placeholder={placeholder}
+        aria-label={placeholder || t("common.search", "Search")}
         onChange={(e) => onChange(e.target.value)}
         className={clsx(inputBase, "pl-7 pr-3")}
       />

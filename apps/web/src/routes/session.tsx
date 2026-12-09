@@ -26,7 +26,6 @@ import { isOnboarded } from "@/components/onboarding-wizard/persistence.js";
 import { ExecutionRecoveryNotice } from "@/components/session/execution-recovery-notice.js";
 import { SessionRecoveryBoundary } from "@/components/session/session-recovery-boundary.js";
 import { SettingsDialog } from "@/settings/SettingsDialog.js";
-import { ServerStatusOverlay } from "@/components/desktop/server-status-overlay.js";
 
 // Lazy-load the in-game surface (chat + stage + json-render panels + plugin
 // UI) — the single heaviest component tree in the app, but only reachable once
@@ -40,14 +39,7 @@ const GameView = lazyWithRetry(() =>
 );
 
 export function SessionPage(): ReactElement {
-  return (
-    <>
-      {/* Above every screen of this route, so a stopped desktop server is
-          reported whichever one the player is on. */}
-      <ServerStatusOverlay />
-      <SessionScreen />
-    </>
-  );
+  return <SessionScreen />;
 }
 
 function SessionScreen() {
@@ -187,14 +179,14 @@ function SessionScreen() {
             <button
               type="button"
               onClick={returnToWorldSelect}
-              className="border border-primary bg-primary px-3 py-2 text-sm text-primary-foreground hover:bg-primary/90"
+              className="border border-primary bg-primary px-3 py-2 text-sm text-primary-foreground hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
             >
               {t("session.backToWorlds")}
             </button>
             <button
               type="button"
               onClick={navigation.retry}
-              className="border border-border px-3 py-2 text-sm hover:bg-muted"
+              className="border border-border px-3 py-2 text-sm hover:bg-muted focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
             >
               {t("error.boot.retry")}
             </button>
@@ -232,14 +224,14 @@ function SessionScreen() {
               <button
                 type="button"
                 onClick={returnToWorldSelect}
-                className="px-3 py-2 text-xs uppercase tracking-widest border border-primary bg-primary text-primary-foreground hover:bg-primary/90"
+                className="px-3 py-2 text-xs uppercase tracking-widest border border-primary bg-primary text-primary-foreground hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
               >
                 {t("session.backToWorlds")}
               </button>
               <button
                 type="button"
                 onClick={refreshExecutionRecovery}
-                className="px-3 py-2 text-xs uppercase tracking-widest border border-border hover:bg-muted"
+                className="px-3 py-2 text-xs uppercase tracking-widest border border-border hover:bg-muted focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
               >
                 {t("error.boot.retry")}
               </button>
@@ -292,7 +284,10 @@ function SessionScreen() {
   if (state.bootError) {
     return (
       <div className="flex items-center justify-center h-full w-full p-6">
-        <div className="max-w-md w-full border border-border p-6 space-y-4">
+        <div
+          role="alert"
+          className="max-w-md w-full border border-border p-6 space-y-4"
+        >
           <div className="flex items-center gap-2 text-destructive">
             <AlertCircle className="w-5 h-5 shrink-0" />
             <span className="text-sm font-medium">
@@ -306,14 +301,14 @@ function SessionScreen() {
             <button
               type="button"
               onClick={() => void boot()}
-              className="px-3 py-2 text-xs uppercase tracking-widest border border-primary bg-primary text-primary-foreground hover:bg-primary/90"
+              className="px-3 py-2 text-xs uppercase tracking-widest border border-primary bg-primary text-primary-foreground hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
             >
               {t("error.boot.retry", "Retry")}
             </button>
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="px-3 py-2 text-xs uppercase tracking-widest border border-border hover:bg-muted"
+              className="px-3 py-2 text-xs uppercase tracking-widest border border-border hover:bg-muted focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
             >
               {t("error.boot.reload", "Reload app")}
             </button>

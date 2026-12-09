@@ -54,6 +54,7 @@ export function SessionHistoryCard({
         expanded={expanded}
         onToggle={onToggle}
         contentId="session-history-content"
+        level={2}
         summary={
           status === "success"
             ? t("session.historySummary", { count: sessions.length })

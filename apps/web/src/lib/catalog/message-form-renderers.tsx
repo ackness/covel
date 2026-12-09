@@ -93,7 +93,9 @@ function computeBudgetUsage(
   const prefix = budget.statePrefix ?? "/form/";
   let spent = 0;
   for (const field of budget.fields) {
-    const path = field.name.startsWith("/") ? field.name : `${prefix}${field.name}`;
+    const path = field.name.startsWith("/")
+      ? field.name
+      : `${prefix}${field.name}`;
     const raw = get(path);
     const numeric =
       typeof raw === "number" && Number.isFinite(raw) ? raw : (field.base ?? 0);
@@ -245,7 +247,11 @@ export const Alert: ComponentRenderer = ({ element }) => {
   };
 
   return (
-    <div className="ui-band text-sm" data-tone={toneMap[level]}>
+    <div
+      role={level === "error" || level === "warning" ? "alert" : "status"}
+      className="ui-band text-sm"
+      data-tone={toneMap[level]}
+    >
       {title && (
         <div
           className={clsx(
@@ -276,7 +282,7 @@ export const FormField: ComponentRenderer = ({ element, bindings }) => {
   const placeholder = resolve(element.props?.placeholder);
   const required = element.props?.required as boolean;
   const options = element.props?.options as
-    Array<{ value: string; label: string }> | undefined;
+    Array<{ value: string; label: unknown }> | undefined;
   const rawValue = element.props?.value;
   const value =
     typeof rawValue === "string" || typeof rawValue === "number"
@@ -298,10 +304,7 @@ export const FormField: ComponentRenderer = ({ element, bindings }) => {
       ? element.props.step
       : undefined;
   const explicitControl = element.props?.control as
-    | "input"
-    | "stepper"
-    | "slider"
-    | undefined;
+    "input" | "stepper" | "slider" | undefined;
   const fieldName =
     typeof element.props?.fieldName === "string"
       ? element.props.fieldName
@@ -313,6 +316,7 @@ export const FormField: ComponentRenderer = ({ element, bindings }) => {
       ? element.props.error
       : undefined;
   const errorId = `${fieldId}-error`;
+  const descId = `${fieldId}-desc`;
   const { get, set } = useStateStore();
   const bindPath = bindings?.value;
 
@@ -320,7 +324,7 @@ export const FormField: ComponentRenderer = ({ element, bindings }) => {
   const numericValue =
     typeof rawValue === "number" && Number.isFinite(rawValue)
       ? rawValue
-      : min ?? 0;
+      : (min ?? 0);
   const numberControl: "input" | "stepper" | "slider" =
     explicitControl ??
     (fieldType === "number" &&
@@ -338,7 +342,9 @@ export const FormField: ComponentRenderer = ({ element, bindings }) => {
       ? budget.fields.find((entry) => entry.name === fieldName)
       : undefined;
   const budgetRemaining =
-    budget && budgetFieldEntry ? computeBudgetUsage(budget, get).remaining : undefined;
+    budget && budgetFieldEntry
+      ? computeBudgetUsage(budget, get).remaining
+      : undefined;
   const nextCost = budgetFieldEntry
     ? fieldCost(budgetFieldEntry, numericValue + effectiveStep) -
       fieldCost(budgetFieldEntry, numericValue)
@@ -364,9 +370,14 @@ export const FormField: ComponentRenderer = ({ element, bindings }) => {
     "ui-input-shell w-full bg-background border px-3 py-2 text-sm outline-none focus:ring-1 focus:ring-ring disabled:opacity-50 text-foreground placeholder:text-muted-foreground",
     error ? "border-destructive" : "border-border",
   );
+  const describedBy =
+    [description ? descId : undefined, error ? errorId : undefined]
+      .filter(Boolean)
+      .join(" ") || undefined;
   const errorProps = {
     "aria-invalid": error ? true : undefined,
-    "aria-describedby": error ? errorId : undefined,
+    "aria-required": required || undefined,
+    "aria-describedby": describedBy,
   };
 
   return (
@@ -390,7 +401,7 @@ export const FormField: ComponentRenderer = ({ element, bindings }) => {
         )}
       </span>
       {description && (
-        <p className="text-xs leading-snug text-muted-foreground">
+        <p id={descId} className="text-xs leading-snug text-muted-foreground">
           {description}
         </p>
       )}
@@ -409,7 +420,7 @@ export const FormField: ComponentRenderer = ({ element, bindings }) => {
           </option>
           {options.map((opt) => (
             <option key={opt.value} value={opt.value}>
-              {opt.label}
+              {resolve(opt.label) || opt.value}
             </option>
           ))}
         </select>
@@ -425,14 +436,17 @@ export const FormField: ComponentRenderer = ({ element, bindings }) => {
           {...errorProps}
         />
       ) : fieldType === "checkbox" ? (
-        <input
-          id={fieldId}
-          type="checkbox"
-          checked={rawValue === true || rawValue === "true"}
-          disabled={disabled}
-          onChange={(e) => bindPath && set(bindPath, e.target.checked)}
-          {...errorProps}
-        />
+        <span className="inline-flex min-h-6 min-w-6 items-center">
+          <input
+            id={fieldId}
+            type="checkbox"
+            checked={rawValue === true || rawValue === "true"}
+            disabled={disabled}
+            onChange={(e) => bindPath && set(bindPath, e.target.checked)}
+            className="h-4 w-4 rounded-(--radius-control) border border-border accent-(--accent-primary) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+            {...errorProps}
+          />
+        </span>
       ) : fieldType === "number" && numberControl === "stepper" && !disabled ? (
         <div className="flex items-center gap-2">
           <button
@@ -440,7 +454,7 @@ export const FormField: ComponentRenderer = ({ element, bindings }) => {
             aria-label={t("form.decrease", { label })}
             disabled={!canDecrement}
             onClick={() => adjustNumber(-effectiveStep)}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-(--radius-control) border border-border bg-background text-foreground transition-colors hover:bg-muted disabled:opacity-40 disabled:cursor-not-allowed touch-manipulation"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-(--radius-control) border border-border bg-background text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40 disabled:cursor-not-allowed touch-manipulation"
           >
             <Minus className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -469,7 +483,7 @@ export const FormField: ComponentRenderer = ({ element, bindings }) => {
             aria-label={t("form.increase", { label })}
             disabled={!canIncrement}
             onClick={() => adjustNumber(effectiveStep)}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-(--radius-control) border border-border bg-background text-foreground transition-colors hover:bg-muted disabled:opacity-40 disabled:cursor-not-allowed touch-manipulation"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-(--radius-control) border border-border bg-background text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40 disabled:cursor-not-allowed touch-manipulation"
           >
             <Plus className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -477,20 +491,21 @@ export const FormField: ComponentRenderer = ({ element, bindings }) => {
       ) : fieldType === "number" && numberControl === "slider" && !disabled ? (
         <div className="flex items-center gap-3">
           <input
+            id={fieldId}
             type="range"
-            aria-label={label}
             min={min}
             max={max}
             step={effectiveStep}
             value={numericValue}
-            onChange={(e) =>
-              bindPath && set(bindPath, e.target.valueAsNumber)
-            }
-            className="flex-1 accent-(--accent-primary)"
+            onChange={(e) => bindPath && set(bindPath, e.target.valueAsNumber)}
+            className="flex-1 accent-(--accent-primary) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            {...errorProps}
           />
           <input
-            id={fieldId}
             type="number"
+            aria-label={t("settings.sliderNumericLabel", "{{label}} value", {
+              label,
+            })}
             min={min}
             max={max}
             step={step}
@@ -557,7 +572,7 @@ export const SubmitButton: ComponentRenderer = ({ element, emit }) => {
       onClick={() => emit("click")}
       disabled={disabled}
       className={clsx(
-        "w-full py-3 text-sm font-medium rounded-(--radius-control) transition-colors tracking-[0.04em]",
+        "w-full py-3 text-sm font-medium rounded-(--radius-control) transition-colors tracking-[0.04em] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
         disabled
           ? "bg-muted text-muted-foreground cursor-not-allowed"
           : "bg-foreground text-(--surface-page) hover:opacity-90",

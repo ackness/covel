@@ -141,7 +141,7 @@ html[data-theme="source"] {
   });
 });
 
-it("ships only current surface token names", () => {
+it("ships only current surface token names and derives cleanly for every builtin theme", () => {
   const root = new URL("../../themes/builtins/", import.meta.url);
   const styles = [
     new URL("../../index.css", import.meta.url),
@@ -151,4 +151,8 @@ it("ships only current surface token names", () => {
     expect(readFileSync(file, "utf-8")).not.toMatch(
       /--surface-(?:app|panel|panel-strong)\s*:/,
     );
+  for (const id of readdirSync(root)) {
+    const css = readFileSync(new URL(`${id}/theme.css`, root), "utf-8");
+    expect(() => deriveThemeCss(css, id, `${id}-copy`)).not.toThrow();
+  }
 });

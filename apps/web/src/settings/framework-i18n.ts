@@ -123,7 +123,7 @@ function frameworkSettingText(
       label: t("settings.frameworkEntries.musicVolume.label", "Music volume"),
       description: t(
         "settings.frameworkEntries.musicVolume.description",
-        "From 0 to 100. The music lowers itself while a narrated line plays.",
+        "The music lowers itself while a narrated line plays.",
       ),
     },
     "world.authoringIdleTimeoutSeconds": {

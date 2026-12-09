@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import type { TraceEvent } from "@/services/api.js";
 import { llmAttempts } from "../-llm-attempts.js";
 import { LLMRequestInspector } from "../-llm-request-inspector.js";
@@ -111,5 +117,58 @@ describe("provider request inspection", () => {
     fireEvent.click(screen.getAllByRole("tab")[1]!);
     expect(screen.getByText("Logical prompt")).toBeTruthy();
     expect(screen.queryByText(/Synthetic provider body/)).toBeNull();
+  });
+
+  it("navigates inspector tabs with Arrow/Home/End keys and reports copied status", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    try {
+      render(
+        <LLMRequestInspector
+          event={event("llm.calling", 1, {
+            providerRequests: [
+              {
+                body: { model: "actual-model", messages: [] },
+                provider: "fixture",
+                protocol: "chat",
+                statusCode: 200,
+                complete: true,
+              },
+            ],
+          })}
+          logical={<p>Logical prompt</p>}
+        />,
+      );
+
+      const [providerTab, logicalTab] = screen.getAllByRole("tab") as [
+        HTMLButtonElement,
+        HTMLButtonElement,
+      ];
+      expect(providerTab.tabIndex).toBe(0);
+      expect(logicalTab.tabIndex).toBe(-1);
+
+      providerTab.focus();
+      fireEvent.keyDown(providerTab, { key: "ArrowRight" });
+      expect(document.activeElement).toBe(logicalTab);
+      expect(screen.getByText("Logical prompt")).toBeTruthy();
+      expect(logicalTab.tabIndex).toBe(0);
+
+      fireEvent.keyDown(logicalTab, { key: "Home" });
+      expect(document.activeElement).toBe(providerTab);
+      expect(screen.queryByText("Logical prompt")).toBeNull();
+
+      await act(async () => {
+        fireEvent.click(
+          screen.getByRole("button", {
+            name: i18n.t("debugger.copyProviderBody"),
+          }),
+        );
+      });
+      expect(screen.getByRole("status").textContent).toBe(
+        i18n.t("common.copied"),
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

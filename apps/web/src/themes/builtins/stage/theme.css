@@ -45,7 +45,7 @@ html[data-theme="stage"].dark {
     "Newsreader", "Songti SC", "Noto Serif SC", "Noto Serif CJK SC",
     "Source Han Serif SC", "SimSun", ui-serif, Georgia, serif;
 
-  --surface-page: #070a0e;
+  --surface-page: var(--color-background);
   --surface-rail: #0a0e13;
   --surface-inset: #121820;
   --surface-elevated: #0f141a;
@@ -194,6 +194,7 @@ html[data-theme="stage"]
 
 html[data-theme="stage"] .ui-message-row[data-role="user"] {
   flex-direction: row;
+  flex-wrap: wrap;
   align-items: baseline;
   gap: 0.625rem;
   width: fit-content;
@@ -204,6 +205,15 @@ html[data-theme="stage"] .ui-message-row[data-role="user"] {
   border: 1px solid rgb(255 255 255 / 0.16);
   border-radius: 0.375rem;
   background: var(--surface-player);
+}
+
+html[data-theme="stage"] .ui-message-row[data-role="user"]:has(> form) {
+  width: 100%;
+}
+
+html[data-theme="stage"] .ui-message-row[data-role="user"] > form {
+  flex: 1 0 100%;
+  max-width: none;
 }
 
 html[data-theme="stage"] .ui-message-row[data-role="user"] > .ui-message-role {
@@ -234,7 +244,7 @@ html[data-theme="stage"] .ui-choice {
   background: rgb(255 255 255 / 0.05);
 }
 
-html[data-theme="stage"] .ui-choice:hover {
+html[data-theme="stage"] .ui-choice:hover:not(:disabled) {
   border-color: rgb(255 255 255 / 0.3);
   background: rgb(255 255 255 / 0.11);
 }
@@ -365,17 +375,37 @@ html[data-theme="stage"] .ui-view-switch > button[data-state="on"] {
 }
 
 /* Round glass buttons: they sit on the scene art, not on a bar. */
-html[data-theme="stage"] .ui-session-action {
-  border: 1px solid rgb(255 255 255 / 0.16);
-  border-radius: 999px;
-  background: rgb(9 12 17 / 0.5);
-  color: rgb(255 255 255 / 0.9);
-  backdrop-filter: blur(10px);
+@layer components {
+  html[data-theme="stage"] .ui-session-action {
+    border: 1px solid rgb(255 255 255 / 0.16);
+    border-radius: 999px;
+    background: rgb(9 12 17 / 0.5);
+    color: rgb(255 255 255 / 0.9);
+    backdrop-filter: blur(10px);
+  }
+
+  html[data-theme="stage"] .ui-session-action:hover {
+    background: rgb(9 12 17 / 0.72);
+    color: #fff;
+  }
 }
 
-html[data-theme="stage"] .ui-session-action:hover {
-  background: rgb(9 12 17 / 0.72);
+html[data-theme="stage"]
+  .ui-session-action:is(
+    [data-state="on"],
+    [aria-pressed="true"],
+    [aria-expanded="true"],
+    .bg-accent
+  ) {
+  border-color: color-mix(in oklab, var(--accent-primary) 75%, transparent);
+  background: color-mix(
+    in oklab,
+    var(--accent-primary) 24%,
+    rgb(9 12 17 / 0.84)
+  );
   color: #fff;
+  box-shadow: 0 0 0 1px
+    color-mix(in oklab, var(--accent-primary) 25%, transparent);
 }
 
 html[data-theme="stage"] .ui-session-back {
