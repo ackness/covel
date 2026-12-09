@@ -9,7 +9,8 @@
  * server from here. In a browser no status ever arrives and nothing renders.
  */
 
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { AlertCircle, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -19,10 +20,15 @@ import {
   type ServerStatus,
 } from "@/lib/desktop-bridge.js";
 
+const FOCUSABLE_SELECTOR =
+  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"]):not([disabled])';
+
 export function ServerStatusOverlay() {
   const { t } = useTranslation();
   const titleId = useId();
   const hintId = useId();
+  const overlayRef = useRef<HTMLDivElement>(null);
+  const restartButtonRef = useRef<HTMLButtonElement>(null);
   const [state, setState] = useState<ServerStatus["state"]>("up");
   const [restartRequested, setRestartRequested] = useState(false);
   const [restartError, setRestartError] = useState<string | null>(null);
@@ -38,7 +44,107 @@ export function ServerStatusOverlay() {
   );
 
   // `degraded` means the server answers, with an error: the page still works.
-  if (state === "up" || state === "degraded") return null;
+  const visible = state !== "up" && state !== "degraded";
+
+  // Keep background DOM inert and trap keyboard focus inside this overlay
+  // whenever the desktop sidecar is down or restarting.
+  useEffect(() => {
+    if (!visible || typeof document === "undefined") return;
+    const overlay = overlayRef.current;
+    if (!overlay) return;
+
+    const previousFocus =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+
+    const inerted: HTMLElement[] = [];
+    for (const child of Array.from(document.body.children)) {
+      if (
+        child instanceof HTMLElement &&
+        child !== overlay &&
+        !child.hasAttribute("data-global-overlay") &&
+        !child.inert
+      ) {
+        child.inert = true;
+        inerted.push(child);
+      }
+    }
+
+    const focusWithinOverlay = () => {
+      const btn = restartButtonRef.current;
+      if (btn && !btn.disabled) {
+        btn.focus();
+      } else {
+        overlay.focus();
+      }
+    };
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const focusable = Array.from(
+        overlay.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
+      );
+      if (focusable.length === 0) {
+        event.preventDefault();
+        overlay.focus();
+        return;
+      }
+      const first = focusable[0]!;
+      const last = focusable[focusable.length - 1]!;
+      const active = document.activeElement;
+      if (!overlay.contains(active)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      } else if (event.shiftKey && (active === first || active === overlay)) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    const onFocusIn = (event: FocusEvent) => {
+      const target = event.target;
+      if (
+        target instanceof Node &&
+        !overlay.contains(target) &&
+        !(target instanceof Element && target.closest("[data-global-overlay]"))
+      ) {
+        focusWithinOverlay();
+      }
+    };
+
+    document.addEventListener("keydown", onKeyDown, true);
+    document.addEventListener("focusin", onFocusIn, true);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown, true);
+      document.removeEventListener("focusin", onFocusIn, true);
+      for (const el of inerted) {
+        el.inert = false;
+      }
+      if (previousFocus && previousFocus.isConnected && !previousFocus.inert) {
+        previousFocus.focus();
+      }
+    };
+  }, [visible]);
+
+  useEffect(() => {
+    if (!visible) return;
+    if (state === "down" && restartButtonRef.current && !restartRequested) {
+      restartButtonRef.current.focus();
+    } else {
+      overlayRef.current?.focus();
+    }
+  }, [visible, state, restartRequested]);
+
+  if (!visible || typeof document === "undefined") return null;
 
   const restart = async () => {
     setRestartRequested(true);
@@ -53,14 +159,17 @@ export function ServerStatusOverlay() {
     }
   };
 
-  return (
+  return createPortal(
     <div
+      ref={overlayRef}
+      tabIndex={-1}
+      data-global-overlay=""
       role="alertdialog"
       aria-modal="true"
       aria-labelledby={titleId}
       aria-describedby={hintId}
       data-server-state={state}
-      className="fixed inset-0 z-150 flex items-center justify-center bg-background/80 p-6 backdrop-blur-sm"
+      className="fixed inset-0 z-150 flex items-center justify-center bg-background/80 p-6 backdrop-blur-sm outline-none"
     >
       {state === "restarting" ? (
         <div className="flex flex-col items-center gap-3 text-center">
@@ -106,8 +215,8 @@ export function ServerStatusOverlay() {
             </div>
           )}
           <Button
+            ref={restartButtonRef}
             type="button"
-            autoFocus
             disabled={restartRequested}
             onClick={() => void restart()}
           >
@@ -116,6 +225,7 @@ export function ServerStatusOverlay() {
           </Button>
         </div>
       )}
-    </div>
+    </div>,
+    document.body,
   );
 }

@@ -84,3 +84,26 @@ it.each([
   expect(button.disabled).toBe(false);
   expect(button.getAttribute("aria-busy")).toBeNull();
 });
+
+it("uses destructive theme tokens on danger buttons for contrast across themes", () => {
+  const registry = { Button };
+  const spec: Spec = {
+    root: "danger-btn",
+    elements: {
+      "danger-btn": {
+        type: "Button",
+        props: { label: "Delete", variant: "danger" },
+      },
+    },
+  };
+  render(
+    <JSONUIProvider registry={registry}>
+      <Renderer spec={spec} registry={registry} />
+    </JSONUIProvider>,
+  );
+  const button = screen.getByRole("button", { name: "Delete" });
+  expect(button.className).toContain("bg-destructive");
+  expect(button.className).toContain("text-destructive-foreground");
+  expect(button.className).toContain("hover:bg-destructive/90");
+  expect(button.className).not.toContain("bg-(--accent-danger)");
+});

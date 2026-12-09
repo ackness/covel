@@ -29,6 +29,7 @@ export interface CollapsibleCardHeaderProps {
   expanded: boolean;
   onToggle: () => void;
   contentId: string;
+  level?: 2 | 3;
   children: ReactNode;
   summary?: ReactNode;
   className?: string;

@@ -93,6 +93,114 @@ export function compactTabLabel(label: string): string {
   return chars.slice(0, 4).join("");
 }
 
+function railLabelCandidates(
+  item: { readonly label: string; readonly shortLabel?: string },
+  base: string,
+): string[] {
+  const candidates: string[] = [];
+  const full = item.label.trim();
+  const short = item.shortLabel?.trim();
+  for (const source of [full, short].filter((v): v is string => Boolean(v))) {
+    const chars = Array.from(source);
+    const hanChars = chars.filter((char) => /\p{Script=Han}/u.test(char));
+    if (hanChars.length === 3) {
+      candidates.push(hanChars.join(""));
+    }
+    if (hanChars.length >= 2) {
+      candidates.push(hanChars.slice(-2).join(""));
+      if (hanChars.length > 3) candidates.push(hanChars.slice(0, 3).join(""));
+      candidates.push(`${hanChars[0]}${hanChars.at(-1)}`);
+    }
+    const words = source.split(/\s+/).filter(Boolean);
+    if (words.length > 1) {
+      const first = words[0]!;
+      const last = words.at(-1)!;
+      candidates.push(Array.from(last).slice(0, 4).join(""));
+      candidates.push(
+        `${Array.from(first)[0]?.toUpperCase() ?? ""}${Array.from(last).slice(0, 3).join("")}`,
+      );
+      candidates.push(
+        words
+          .map((word) => Array.from(word)[0]?.toUpperCase() ?? "")
+          .join("")
+          .slice(0, 4),
+      );
+    }
+    const compact = Array.from(source.replace(/\s+/g, ""));
+    if (compact.length > 4) {
+      candidates.push(compact.slice(0, 4).join(""));
+      candidates.push(
+        `${compact.slice(0, 3).join("")}${compact.at(-1)}`,
+      );
+    } else if (compact.length > 0) {
+      candidates.push(compact.join(""));
+    }
+  }
+  const seen = new Set<string>();
+  return candidates.filter((candidate) => {
+    const normalized = candidate.trim();
+    if (!normalized || normalized.toLowerCase() === base.toLowerCase()) {
+      return false;
+    }
+    const key = normalized.toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+/**
+ * Compact labels for the narrow vertical rail, deduplicated across sibling
+ * tabs so two tabs never share an identical short label (e.g. duplicate "时间")
+ * and multi-character shortLabels (e.g. "故事记忆") are safely compacted.
+ */
+export function resolveRailTabLabels(
+  items: readonly { readonly label: string; readonly shortLabel?: string }[],
+): string[] {
+  const bases = items.map((item) =>
+    compactTabLabel(item.shortLabel?.trim() || item.label),
+  );
+  const resolved = Array.from<string>({ length: items.length });
+  const used = new Set<string>();
+
+  // Give tabs whose full label already matches their compact label first pick.
+  const order = items
+    .map((item, index) => ({
+      index,
+      exact: item.label.trim().toLowerCase() === bases[index]!.toLowerCase(),
+    }))
+    .sort((a, b) => Number(b.exact) - Number(a.exact) || a.index - b.index);
+
+  for (const { index } of order) {
+    const base = bases[index]!;
+    if (!used.has(base.toLowerCase())) {
+      resolved[index] = base;
+      used.add(base.toLowerCase());
+      continue;
+    }
+
+    const match = railLabelCandidates(items[index]!, base).find(
+      (candidate) => !used.has(candidate.toLowerCase()),
+    );
+    if (match) {
+      resolved[index] = match;
+      used.add(match.toLowerCase());
+      continue;
+    }
+
+    let suffix = 2;
+    const prefix = Array.from(base).slice(0, 3).join("") || "T";
+    while (used.has(`${prefix}${suffix}`.toLowerCase())) {
+      suffix += 1;
+    }
+    const numbered = `${prefix}${suffix}`;
+    resolved[index] = numbered;
+    used.add(numbered.toLowerCase());
+  }
+
+  return resolved;
+}
+
 export function groupShortLabel(
   group: PluginPanelTabGroup,
 ): string | undefined {

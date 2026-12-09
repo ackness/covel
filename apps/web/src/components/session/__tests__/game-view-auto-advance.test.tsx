@@ -153,6 +153,11 @@ it.each(["chat", "stage", "immersive stage"])(
     }
     const chip = () => screen.getByTestId("notice-status-auto-advance");
     expect(chip().textContent).toContain("1 / 2");
+    if (mode === "immersive stage") {
+      const hostControls = chip().closest("[data-covel-host-controls]");
+      expect(hostControls?.className).toContain("top-14");
+      expect(hostControls?.className).not.toContain("top-3");
+    }
     await act(async () => {
       fireEvent.click(chip());
     });

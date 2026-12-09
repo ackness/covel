@@ -57,12 +57,24 @@
     );
   }
 
-  html[data-backdrop="scene"] .ui-session-header {
+  html:root[data-backdrop="scene"] .ui-session-header {
     /* no-repeat: a repeating gradient would paint its dark start into the
        transparent bottom border as a stray line. */
     background: linear-gradient(180deg, rgb(0 0 0 / 0.6), rgb(0 0 0 / 0))
       no-repeat;
     border-bottom-color: transparent;
+    color: rgb(255 255 255 / 0.94);
+    text-shadow: 0 1px 2px rgb(0 0 0 / 0.45);
+  }
+
+  html[data-backdrop="scene"]
+    .ui-session-header
+    :is(.ui-dialog-shell, .ui-chip) {
+    text-shadow: none;
+  }
+
+  html[data-backdrop="scene"] .ui-session-header .ui-dialog-shell {
+    color: var(--color-foreground);
   }
 
   html[data-backdrop="scene"] .ui-story-surface {
@@ -143,10 +155,30 @@
   .ui-scene-card {
     border: 1px solid rgb(255 255 255 / 0.14);
     border-radius: var(--radius-card);
-    background: var(--surface-story, rgb(9 12 17 / 0.72));
+    background: var(--surface-scene-card, rgb(9 12 17 / 0.78));
     color: #fff;
     backdrop-filter: blur(14px);
     box-shadow: 0 8px 24px -8px rgb(0 0 0 / 0.45);
+  }
+
+  html:not(.dark) .ui-scene-card .ui-meter-fill {
+    background: color-mix(in oklab, var(--color-primary) 40%, white);
+  }
+
+  html:not(.dark) .ui-scene-card .ui-summary-value[data-tone="warning"] {
+    color: color-mix(in oklab, var(--accent-warning) 40%, white);
+  }
+
+  html:not(.dark) .ui-scene-card .ui-summary-value[data-tone="danger"] {
+    color: color-mix(in oklab, var(--accent-danger) 40%, white);
+  }
+
+  html:not(.dark) .ui-scene-card .ui-summary-value[data-tone="success"] {
+    color: color-mix(in oklab, var(--accent-success) 40%, white);
+  }
+
+  html:not(.dark) .ui-scene-card .ui-summary-value[data-tone="info"] {
+    color: color-mix(in oklab, var(--accent-secondary) 40%, white);
   }
 
   .ui-scene-card .ui-meter-track {
@@ -293,9 +325,19 @@
       color 140ms ease;
   }
 
-  .ui-world-filter-chip:hover {
+  .ui-world-filter-chip:hover:not(:disabled) {
     border-color: var(--rule-strong-color);
     color: var(--color-foreground);
+  }
+
+  .ui-world-filter-chip:focus-visible {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: 2px;
+  }
+
+  .ui-world-filter-chip:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
   }
 
   .ui-world-filter-chip[aria-pressed="true"] {
@@ -311,12 +353,22 @@
     color: var(--color-primary-foreground);
   }
 
-  .ui-world-enter:hover {
+  .ui-world-enter:hover:not(:disabled) {
     background: color-mix(
       in oklab,
       var(--color-primary) 86%,
       var(--color-foreground)
     );
+  }
+
+  .ui-world-enter:focus-visible {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: 2px;
+  }
+
+  .ui-world-enter:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
   }
 
   .ui-world-accent-bar {
@@ -599,10 +651,20 @@
     -webkit-backdrop-filter: blur(12px);
   }
 
-  .ui-world-glass:hover {
+  .ui-world-glass:hover:not(:disabled) {
     border-color: rgb(255 255 255 / 0.38);
     background: rgb(255 255 255 / 0.16);
     color: #fff;
+  }
+
+  .ui-world-glass:focus-visible {
+    outline: 2px solid rgb(255 255 255 / 0.92);
+    outline-offset: 2px;
+  }
+
+  .ui-world-glass:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
   }
 
   .ui-world-chip {
@@ -724,4 +786,23 @@
   pointer-events: none;
   contain: strict;
   overflow: clip;
+}
+
+@layer utilities {
+  html[data-backdrop="scene"]
+    .ui-session-header
+    :is(
+      .ui-session-back,
+      .ui-session-turn,
+      .ui-session-heading > p,
+      .ui-session-action:not(.ui-chip):not(.bg-accent):not(:hover)
+    ) {
+    color: rgb(255 255 255 / 0.9);
+  }
+
+  html[data-backdrop="scene"]
+    .ui-session-header
+    :is(.ui-session-back, .ui-session-action:not(.ui-chip)):hover {
+    color: var(--color-accent-foreground);
+  }
 }

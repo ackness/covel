@@ -20,7 +20,7 @@ html[data-theme="panel"] {
   --color-muted-foreground: #5d6472;
   --color-accent: #e4e6ec;
   --color-accent-foreground: #16181d;
-  --color-destructive: #c8433c;
+  --color-destructive: #c23e37;
   --color-destructive-foreground: #ffffff;
   --color-border: #dfe2e8;
   --color-input: #d3d7df;
@@ -59,8 +59,8 @@ html[data-theme="panel"] {
 
   --accent-primary: #6a55d8;
   --accent-secondary: #2f6fc0;
-  --accent-warning: #a8650e;
-  --accent-danger: #c8433c;
+  --accent-warning: #854c04;
+  --accent-danger: #c23e37;
   --accent-success: #2c7d57;
 
   --ambience-image: none;
@@ -131,7 +131,7 @@ html[data-theme="panel"].dark {
   --color-input: #2a2e37;
   --color-ring: rgb(155 135 245 / 0.5);
 
-  --surface-page: #0d0e12;
+  --surface-page: var(--color-background);
   --surface-rail: #0f1115;
   --surface-inset: #16181d;
   --surface-elevated: #15171c;
@@ -157,8 +157,10 @@ html[data-theme="panel"] .ui-nav-rail {
   background: var(--surface-page);
 }
 
-html[data-theme="panel"] .ui-session-header {
-  background: var(--surface-page);
+@layer components {
+  html[data-theme="panel"] .ui-session-header {
+    background: var(--surface-page);
+  }
 }
 
 html[data-theme="panel"] .ui-session-thumb {
@@ -175,20 +177,23 @@ html[data-theme="panel"] .ui-rail {
 }
 
 /* ── Labels: plain words, not small caps ─────────────────────── */
-html[data-theme="panel"] .ui-tag {
-  padding: 0.0625rem 0.5rem;
-  border-color: transparent;
-  border-radius: var(--radius-sm);
-  background: var(--color-secondary);
-  font-family: var(--font-sans);
-  font-size: 0.75rem;
-  letter-spacing: 0;
-  text-transform: none;
-}
+@layer components {
+  html[data-theme="panel"] .ui-tag {
+    padding: 0.0625rem 0.5rem;
+    border-color: transparent;
+    border-radius: var(--radius-sm);
+    background: var(--color-secondary);
+    color: var(--color-secondary-foreground);
+    font-family: var(--font-sans);
+    font-size: 0.75rem;
+    letter-spacing: 0;
+    text-transform: none;
+  }
 
-html[data-theme="panel"] .ui-tag-solid {
-  background: var(--color-foreground);
-  color: var(--surface-page);
+  html[data-theme="panel"] .ui-tag-solid {
+    background: var(--color-foreground);
+    color: var(--surface-page);
+  }
 }
 
 html[data-theme="panel"] .ui-folio {
@@ -272,7 +277,7 @@ html[data-theme="panel"] .ui-choice {
   background: var(--surface-elevated);
 }
 
-html[data-theme="panel"] .ui-choice:hover {
+html[data-theme="panel"] .ui-choice:hover:not(:disabled) {
   border-color: var(--rule-strong-color);
   background: var(--surface-inset);
 }
@@ -418,6 +423,8 @@ html[data-theme="panel"] .ui-view-switch {
   border: 0;
   border-radius: 0.625rem;
   background: var(--surface-inset);
+  color: var(--color-foreground);
+  text-shadow: none;
 }
 
 html[data-theme="panel"] .ui-view-switch > button {

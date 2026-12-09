@@ -16,8 +16,8 @@ html[data-theme="abyss"] {
   --color-secondary-foreground: oklch(85% 0.015 80);
   --color-muted: oklch(16% 0.024 270);
   --color-muted-foreground: oklch(68% 0.024 270);
-  --color-accent: oklch(70% 0.13 300);
-  --color-accent-foreground: oklch(14% 0.022 270);
+  --color-accent: oklch(23% 0.035 280);
+  --color-accent-foreground: oklch(91% 0.012 80);
   --color-destructive: oklch(68% 0.18 25);
   --color-destructive-foreground: oklch(14% 0.022 270);
   --color-border: oklch(32% 0.026 270 / 0.75);

@@ -187,28 +187,12 @@
       :where([class~="not-prose"], [class~="not-prose"] *)
     ) {
     font-weight: 500;
-    font-style: italic;
     color: var(--tw-prose-quotes);
     border-inline-start-width: 0.25rem;
     border-inline-start-color: var(--tw-prose-quote-borders);
-    quotes: "\201C" "\201D" "\2018" "\2019";
     margin-top: 1.6em;
     margin-bottom: 1.6em;
     padding-inline-start: 1em;
-  }
-
-  .prose
-    :where(blockquote p:first-of-type):not(
-      :where([class~="not-prose"], [class~="not-prose"] *)
-    )::before {
-    content: open-quote;
-  }
-
-  .prose
-    :where(blockquote p:last-of-type):not(
-      :where([class~="not-prose"], [class~="not-prose"] *)
-    )::after {
-    content: close-quote;
   }
 
   .prose :where(h1):not(:where([class~="not-prose"], [class~="not-prose"] *)) {
@@ -324,19 +308,15 @@
   .prose
     :where(code):not(:where([class~="not-prose"], [class~="not-prose"] *)) {
     color: var(--tw-prose-code);
-    font-weight: 600;
+    background-color: color-mix(
+      in oklab,
+      var(--surface-inset, var(--color-muted)) 85%,
+      transparent
+    );
+    border-radius: var(--radius-control, 0.25rem);
+    padding: 0.125em 0.35em;
+    font-weight: 500;
     font-size: 0.875em;
-  }
-
-  .prose
-    :where(code):not(
-      :where([class~="not-prose"], [class~="not-prose"] *)
-    )::before,
-  .prose
-    :where(code):not(
-      :where([class~="not-prose"], [class~="not-prose"] *)
-    )::after {
-    content: "`";
   }
 
   .prose
@@ -389,17 +369,6 @@
     font-size: inherit;
     font-family: inherit;
     line-height: inherit;
-  }
-
-  .prose
-    :where(pre code):not(
-      :where([class~="not-prose"], [class~="not-prose"] *)
-    )::before,
-  .prose
-    :where(pre code):not(
-      :where([class~="not-prose"], [class~="not-prose"] *)
-    )::after {
-    content: none;
   }
 
   .prose

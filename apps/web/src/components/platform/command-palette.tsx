@@ -1,13 +1,15 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Globe2, Search, Settings, Terminal } from "lucide-react";
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog.js";
 import { resolveDisplayText } from "@/lib/i18n-text.js";
+import { isImeComposing } from "@/lib/ime-composition.js";
 import { emitSettingsRequest, emitWorldListRequest } from "@/lib/nav-events.js";
 import {
   closeCommandPalette,
@@ -33,16 +35,23 @@ interface PaletteItem {
 export function CommandPalette({
   appCommands,
   onNavigateWorlds,
+  onOpenSettings,
 }: {
   readonly appCommands: readonly AppCommandEntry[];
   readonly onNavigateWorlds?: () => void;
+  readonly onOpenSettings?: () => void;
 }) {
   const { commandPaletteOpen, activeSessionId, activeSessionCommands } =
     usePlatformUiState();
   const { t, i18n } = useTranslation();
   const locale = i18n.resolvedLanguage ?? i18n.language;
+  const baseId = useId();
+  const listboxId = `${baseId}-listbox`;
+  const optionId = (idx: number) => `${baseId}-option-${idx}`;
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const [keyboardNavSeq, setKeyboardNavSeq] = useState(0);
+  const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   // Global Cmd+K / Ctrl+K shortcut
   useEffect(() => {
@@ -60,6 +69,7 @@ export function CommandPalette({
     if (commandPaletteOpen) {
       setQuery("");
       setSelectedIndex(0);
+      setKeyboardNavSeq(0);
     }
   }, [commandPaletteOpen]);
 
@@ -85,7 +95,11 @@ export function CommandPalette({
           "Open application settings",
         ),
         run: () => {
-          emitSettingsRequest();
+          if (onOpenSettings) {
+            onOpenSettings();
+          } else {
+            emitSettingsRequest();
+          }
         },
       },
     ];
@@ -146,6 +160,7 @@ export function CommandPalette({
     activeSessionCommands,
     locale,
     onNavigateWorlds,
+    onOpenSettings,
     t,
   ]);
 
@@ -163,6 +178,13 @@ export function CommandPalette({
   const effectiveSelectedIndex =
     filtered.length === 0 ? 0 : Math.min(selectedIndex, filtered.length - 1);
 
+  useEffect(() => {
+    if (!commandPaletteOpen || keyboardNavSeq === 0) return;
+    optionRefs.current[effectiveSelectedIndex]?.scrollIntoView?.({
+      block: "nearest",
+    });
+  }, [commandPaletteOpen, effectiveSelectedIndex, keyboardNavSeq]);
+
   const execute = (item: PaletteItem | undefined) => {
     if (!item) return;
     closeCommandPalette();
@@ -173,6 +195,12 @@ export function CommandPalette({
 
   if (!commandPaletteOpen) return null;
 
+  optionRefs.current.length = filtered.length;
+  const hasResults = filtered.length > 0;
+  const activeOptionId = hasResults
+    ? optionId(effectiveSelectedIndex)
+    : undefined;
+
   return (
     <Dialog
       open
@@ -180,23 +208,42 @@ export function CommandPalette({
         if (!open) closeCommandPalette();
       }}
     >
-      <DialogContent className="gap-0 overflow-hidden p-0 sm:max-w-lg">
+      <DialogContent
+        showCloseButton={false}
+        className="gap-0 overflow-hidden p-0 sm:max-w-lg"
+      >
         <DialogHeader className="sr-only">
           <DialogTitle>
             {t("platform.commandPaletteTitle", "Command palette")}
           </DialogTitle>
+          <DialogDescription className="sr-only">
+            {t(
+              "platform.commandPaletteDescription",
+              "Search and run application or plugin commands",
+            )}
+          </DialogDescription>
         </DialogHeader>
         <div className="flex items-center gap-2 border-b border-border px-3 py-2.5">
-          <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
+          <Search
+            aria-hidden="true"
+            className="h-4 w-4 shrink-0 text-muted-foreground"
+          />
           <input
             type="text"
             autoFocus
+            role="combobox"
+            aria-label={t("platform.commandPaletteTitle", "Command palette")}
+            aria-autocomplete="list"
+            aria-expanded={hasResults}
+            aria-controls={hasResults ? listboxId : undefined}
+            aria-activedescendant={activeOptionId}
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
               setSelectedIndex(0);
             }}
             onKeyDown={(e) => {
+              if (isImeComposing(e)) return;
               if (e.key === "ArrowDown") {
                 e.preventDefault();
                 setSelectedIndex(
@@ -204,6 +251,7 @@ export function CommandPalette({
                     ? 0
                     : (effectiveSelectedIndex + 1) % filtered.length,
                 );
+                setKeyboardNavSeq((n) => n + 1);
               } else if (e.key === "ArrowUp") {
                 e.preventDefault();
                 setSelectedIndex(
@@ -212,6 +260,7 @@ export function CommandPalette({
                     : (effectiveSelectedIndex - 1 + filtered.length) %
                         filtered.length,
                 );
+                setKeyboardNavSeq((n) => n + 1);
               } else if (e.key === "Enter") {
                 e.preventDefault();
                 execute(filtered[effectiveSelectedIndex]);
@@ -225,55 +274,76 @@ export function CommandPalette({
           />
         </div>
         <div className="max-h-80 overflow-y-auto p-1.5">
-          {filtered.length === 0 ? (
-            <p className="px-3 py-6 text-center text-xs text-muted-foreground">
+          {!hasResults ? (
+            <p
+              role="status"
+              className="px-3 py-6 text-center text-xs text-muted-foreground"
+            >
               {t("platform.commandPaletteEmpty", "No matching commands")}
             </p>
           ) : (
-            filtered.map((item, idx) => {
-              const Icon =
-                item.id === "builtin:worlds"
-                  ? Globe2
-                  : item.id === "builtin:settings"
-                    ? Settings
-                    : Terminal;
-              const selected = idx === effectiveSelectedIndex;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onMouseEnter={() => setSelectedIndex(idx)}
-                  onClick={() => execute(item)}
-                  className={`flex w-full items-center justify-between gap-3 rounded-(--radius-control) px-2.5 py-2 text-left text-sm transition-colors ${
-                    selected ? "bg-muted text-foreground" : "hover:bg-muted/60"
-                  }`}
-                >
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    <Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
-                    <div className="min-w-0">
-                      <div className="truncate font-medium">{item.label}</div>
-                      {item.description && (
-                        <div className="truncate text-xs text-muted-foreground">
-                          {item.description}
-                        </div>
+            <div
+              id={listboxId}
+              role="listbox"
+              aria-label={t("platform.commandPaletteTitle", "Command palette")}
+            >
+              {filtered.map((item, idx) => {
+                const Icon =
+                  item.id === "builtin:worlds"
+                    ? Globe2
+                    : item.id === "builtin:settings"
+                      ? Settings
+                      : Terminal;
+                const selected = idx === effectiveSelectedIndex;
+                return (
+                  <button
+                    key={item.id}
+                    ref={(el) => {
+                      optionRefs.current[idx] = el;
+                    }}
+                    id={optionId(idx)}
+                    type="button"
+                    role="option"
+                    aria-selected={selected}
+                    tabIndex={-1}
+                    onMouseEnter={() => setSelectedIndex(idx)}
+                    onClick={() => execute(item)}
+                    className={`flex w-full items-center justify-between gap-3 rounded-(--radius-control) px-2.5 py-2 text-left text-sm transition-colors ${
+                      selected
+                        ? "bg-muted text-foreground"
+                        : "hover:bg-muted/60"
+                    }`}
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <Icon
+                        aria-hidden="true"
+                        className="h-4 w-4 shrink-0 text-muted-foreground"
+                      />
+                      <div className="min-w-0">
+                        <div className="truncate font-medium">{item.label}</div>
+                        {item.description && (
+                          <div className="truncate text-xs text-muted-foreground">
+                            {item.description}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {item.sourceLabel && (
+                        <span className="text-[11px] text-muted-foreground">
+                          {item.sourceLabel}
+                        </span>
+                      )}
+                      {item.shortcutHint && (
+                        <kbd className="rounded border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                          {item.shortcutHint}
+                        </kbd>
                       )}
                     </div>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    {item.sourceLabel && (
-                      <span className="text-[11px] text-muted-foreground">
-                        {item.sourceLabel}
-                      </span>
-                    )}
-                    {item.shortcutHint && (
-                      <kbd className="rounded border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                        {item.shortcutHint}
-                      </kbd>
-                    )}
-                  </div>
-                </button>
-              );
-            })
+                  </button>
+                );
+              })}
+            </div>
           )}
         </div>
       </DialogContent>

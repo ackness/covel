@@ -345,12 +345,30 @@ export function WorldSelectScreen({
     </Dialog>
   );
 
+  const settingsDialog = (
+    <SettingsDialog
+      open={settingsOpen}
+      onOpenChange={(open) => {
+        if (!open) setSettingsTarget(undefined);
+        onSettingsOpenChange(open);
+      }}
+      initialKey={settingsTarget ?? settingsInitialKey}
+      plugins={plugins}
+    />
+  );
+
   if (mode === "detail" && selectedWorld) {
     return (
       <>
+        {settingsDialog}
         {localeMismatchDialog}
         <WorldDetailView
           world={selectedWorld}
+          recentSession={recentSessions.get(selectedWorld.id)}
+          entering={enteringWorldId === selectedWorld.id}
+          busy={enteringWorldId !== null}
+          onEnter={handleEnterWorld}
+          onResume={onResumeSession}
           onClose={handleBack}
           onEdit={handleEditFromDetail}
           onRevised={onWorldUpdated}
@@ -366,27 +384,22 @@ export function WorldSelectScreen({
 
   if (mode === "edit" && selectedWorld) {
     return (
-      <WorldEditorLoader
-        world={selectedWorld}
-        onSave={handleSave}
-        onCancel={() => setMode("detail")}
-        onExit={handleBack}
-      />
+      <>
+        {settingsDialog}
+        <WorldEditorLoader
+          world={selectedWorld}
+          onSave={handleSave}
+          onCancel={() => setMode("detail")}
+          onExit={handleBack}
+        />
+      </>
     );
   }
 
   return (
     <div className="flex h-full w-full overflow-hidden">
       {localeMismatchDialog}
-      <SettingsDialog
-        open={settingsOpen}
-        onOpenChange={(open) => {
-          if (!open) setSettingsTarget(undefined);
-          onSettingsOpenChange(open);
-        }}
-        initialKey={settingsTarget ?? settingsInitialKey}
-        plugins={plugins}
-      />
+      {settingsDialog}
       <AiWorldGenerator
         open={generatorOpen}
         onOpenChange={setGeneratorOpen}

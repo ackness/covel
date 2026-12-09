@@ -28,6 +28,17 @@ import {
 } from "@/theme-system/overrides.js";
 
 vi.mock("@/lib/confirm-channel.js", () => ({ requestConfirm: vi.fn() }));
+vi.mock("@/theme-system/color.js", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@/theme-system/color.js")>();
+  return {
+    ...actual,
+    isValidCssColor: (value: string) =>
+      /^(#[\da-f]{3,8}|(oklch|oklab|rgb|rgba|hsl|hsla|color-mix|color)\()/i.test(
+        value.trim(),
+      ),
+  };
+});
 
 const context = vi.hoisted(() => ({ store: null as SettingsStore | null }));
 vi.mock("@/settings/store.js", () => ({ getSettings: () => context.store }));
@@ -251,7 +262,24 @@ describe("AppearancePane truthful persistence", () => {
     expect(loadOverrides(store)).toEqual({ shared: {}, light: {}, dark: {} });
     expect(name).toHaveProperty("value", "");
     expect(adapter.attempts).toHaveLength(3);
-    // jsdom cannot measure the source colours; save-as reports unknown rather than skipping the check.
+    // Clean built-in `stage` resolves all contrast pairs via theme CSS + BASE_FALLBACK_CSS.
+    expect(view.queryByText(i18n.t("appearance.contrast.advisory"))).toBeNull();
+  });
+
+  it("reports low contrast after save-as when saved overrides fail contrast", async () => {
+    const { store } = await setup();
+    await setTokenOverride(store, "--color-foreground", "#eeeeee", "dark");
+    const view = render(<AppearancePane />);
+    const name = view.getByRole("textbox", {
+      name: i18n.t("appearance.saveAsThemeTitle"),
+    });
+    fireEvent.change(name, { target: { value: "Low contrast synthetic" } });
+    fireEvent.click(
+      view.getByRole("button", {
+        name: i18n.t("appearance.saveAsTheme"),
+      }),
+    );
+    await settle();
     expect(view.getByText(i18n.t("appearance.contrast.advisory"))).toBeTruthy();
   });
 

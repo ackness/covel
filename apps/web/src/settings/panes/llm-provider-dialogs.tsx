@@ -81,6 +81,10 @@ export function ProviderDialog({
     ? `${PLUGIN_SOURCE_PREFIX}${draft.source}`
     : knownProviderId;
 
+  const canSubmit =
+    draft.providerId.trim().length > 0 &&
+    parseModelIds(draft.modelIds).length > 0;
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="ui-scroll max-h-[90dvh] max-w-3xl overflow-y-auto p-4 sm:p-6">
@@ -93,229 +97,249 @@ export function ProviderDialog({
             )}
           </DialogDescription>
         </DialogHeader>
-        <fieldset disabled={busy} className="min-w-0 space-y-3">
-          <label className="block space-y-1 text-xs">
-            <span>{t("settings.providerPreset")}</span>
-            <select
-              value={selectedPresetValue}
-              onChange={(event) => {
-                const value = event.target.value;
-                if (value.startsWith(PLUGIN_SOURCE_PREFIX)) {
-                  const sourceId = value.slice(PLUGIN_SOURCE_PREFIX.length);
-                  const src = providerSources.find(
-                    (item) => item.id === sourceId,
-                  );
-                  if (!src) return;
-                  const defaultAccount =
-                    src.accounts.find((acc) => acc.isDefault)?.id ??
-                    src.accounts[0]?.id;
-                  const prevWasPresetOrSource =
-                    !draft.providerId.trim() ||
-                    Boolean(draft.source) ||
-                    Boolean(knownProviderId);
+        <form
+          className="min-w-0"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!busy && canSubmit) onSubmit();
+          }}
+        >
+          <fieldset disabled={busy} className="min-w-0 space-y-3">
+            <label className="block space-y-1 text-xs">
+              <span>{t("settings.providerPreset")}</span>
+              <select
+                value={selectedPresetValue}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  if (value.startsWith(PLUGIN_SOURCE_PREFIX)) {
+                    const sourceId = value.slice(PLUGIN_SOURCE_PREFIX.length);
+                    const src = providerSources.find(
+                      (item) => item.id === sourceId,
+                    );
+                    if (!src) return;
+                    const defaultAccount =
+                      src.accounts.find((acc) => acc.isDefault)?.id ??
+                      src.accounts[0]?.id;
+                    const prevWasPresetOrSource =
+                      !draft.providerId.trim() ||
+                      Boolean(draft.source) ||
+                      Boolean(knownProviderId);
+                    onDraftChange({
+                      ...draft,
+                      source: src.id,
+                      ...(defaultAccount
+                        ? { account: defaultAccount }
+                        : { account: undefined }),
+                      providerId: prevWasPresetOrSource
+                        ? normalizeProviderId(src.sourceId) || src.sourceId
+                        : draft.providerId,
+                      baseUrl: src.baseUrl,
+                      protocol: src.protocol,
+                    });
+                    return;
+                  }
+                  const {
+                    source: _removedSource,
+                    account: _removedAccount,
+                    ...rest
+                  } = draft;
+                  const connection = getBuiltinProviderConnection(value);
                   onDraftChange({
-                    ...draft,
-                    source: src.id,
-                    ...(defaultAccount
-                      ? { account: defaultAccount }
-                      : { account: undefined }),
-                    providerId: prevWasPresetOrSource
-                      ? normalizeProviderId(src.sourceId) || src.sourceId
-                      : draft.providerId,
-                    baseUrl: src.baseUrl,
-                    protocol: src.protocol,
+                    ...rest,
+                    providerId: value,
+                    baseUrl: connection?.baseUrl ?? "",
+                    protocol: "",
                   });
-                  return;
-                }
-                const {
-                  source: _removedSource,
-                  account: _removedAccount,
-                  ...rest
-                } = draft;
-                const connection = getBuiltinProviderConnection(value);
-                onDraftChange({
-                  ...rest,
-                  providerId: value,
-                  baseUrl: connection?.baseUrl ?? "",
-                  protocol: "",
-                });
-              }}
-              className="w-full rounded-md border border-border bg-background px-2.5 py-2 text-xs outline-none focus:ring-1 focus:ring-primary"
-            >
-              <option value="">{t("settings.providerPresetCustom")}</option>
-              {providerSources.length > 0 && (
-                <optgroup
-                  label={t(
-                    "settings.providerPresetPlugin",
-                    "Plugin providers",
-                  )}
-                >
-                  {providerSources.map((src) => (
-                    <option
-                      key={src.id}
-                      value={`${PLUGIN_SOURCE_PREFIX}${src.id}`}
-                    >
-                      {resolveDisplayText(src.label, locale)} (
-                      {providerSourceStatusLabel(src, t)})
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-              {(["cloud", "local"] as const).map((kind) => (
-                <optgroup
-                  key={kind}
-                  label={t(
-                    kind === "local"
-                      ? "settings.providerPresetLocal"
-                      : "settings.providerPresetCloud",
-                  )}
-                >
-                  {listBuiltinProviderConnections()
-                    .filter(
-                      (connection) =>
-                        (connection.local === true) === (kind === "local"),
-                    )
-                    .map((connection) => (
-                      <option key={connection.id} value={connection.id}>
-                        {connection.label}
+                }}
+                className="w-full rounded-md border border-border bg-background px-2.5 py-2 text-xs outline-none focus:ring-1 focus:ring-primary"
+              >
+                <option value="">{t("settings.providerPresetCustom")}</option>
+                {providerSources.length > 0 && (
+                  <optgroup
+                    label={t(
+                      "settings.providerPresetPlugin",
+                      "Plugin providers",
+                    )}
+                  >
+                    {providerSources.map((src) => (
+                      <option
+                        key={src.id}
+                        value={`${PLUGIN_SOURCE_PREFIX}${src.id}`}
+                      >
+                        {resolveDisplayText(src.label, locale)} (
+                        {providerSourceStatusLabel(src, t)})
                       </option>
                     ))}
-                </optgroup>
-              ))}
-            </select>
-          </label>
-          {selectedSource && !selectedSource.ready && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/30 px-3 py-2 text-xs">
-              <div className="flex min-w-0 items-start gap-2">
-                <ShieldAlert className="mt-0.5 size-3.5 shrink-0 text-amber-500" />
-                <p className="text-muted-foreground leading-relaxed">
-                  {selectedSource.reason === "capability_denied"
-                    ? t("settings.providerSourcePermissionHint", {
-                        plugin: selectedSource.pluginId,
-                        defaultValue:
-                          "Plugin {{plugin}} does not yet have instance-scope and provider-source permissions. Approve its requested capabilities in Permissions & Security first.",
-                      })
-                    : t("settings.providerSourceSignInHint", {
-                        defaultValue:
-                          "This provider source requires authentication before its credentials can be used.",
-                      })}
-                </p>
-              </div>
-              {selectedSource.reason === "capability_denied" &&
-                onOpenPermissions && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={onOpenPermissions}
-                  >
-                    {t(
-                      "settings.providerSourceOpenPermissions",
-                      "Open Permissions & Security",
+                  </optgroup>
+                )}
+                {(["cloud", "local"] as const).map((kind) => (
+                  <optgroup
+                    key={kind}
+                    label={t(
+                      kind === "local"
+                        ? "settings.providerPresetLocal"
+                        : "settings.providerPresetCloud",
                     )}
-                  </Button>
-                )}
-              {selectedSource.reason !== "capability_denied" &&
-                selectedSource.authFlows.length > 0 && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() =>
-                      openPluginConfigFlow(
-                        selectedSource.pluginId,
-                        selectedSource.authFlows[0]!,
-                      )
-                    }
                   >
-                    {t("settings.providerSourceSignIn")}
-                  </Button>
-                )}
-            </div>
-          )}
-          {selectedSource && selectedSource.accounts.length > 0 && (
-            <ProviderSourceAccountSelect
-              accounts={selectedSource.accounts}
-              value={draft.account ?? ""}
-              onChange={(account) => onDraftChange({ ...draft, account })}
-            />
-          )}
-          <label className="block space-y-1 text-xs">
-            <span>{t("settings.providerIdLabel")}</span>
-            <input
-              value={draft.providerId}
-              onChange={(event) =>
-                onDraftChange({ ...draft, providerId: event.target.value })
-              }
-              placeholder={t("settings.providerIdExample")}
-              className="w-full border border-border bg-background px-3 py-2 font-mono text-sm outline-none focus:ring-1 focus:ring-primary"
-            />
-          </label>
-          <label className="block space-y-1 text-xs">
-            <span>{t("settings.baseUrl")}</span>
-            <input
-              value={draft.baseUrl}
-              readOnly={Boolean(draft.source)}
-              onChange={(event) =>
-                onDraftChange({ ...draft, baseUrl: event.target.value })
-              }
-              placeholder={t("settings.baseUrlPlaceholder")}
-              className="w-full border border-border bg-background px-3 py-2 font-mono text-sm outline-none read-only:text-muted-foreground focus:ring-1 focus:ring-primary"
-            />
-          </label>
-          <ProtocolSelect
-            provider={draft.providerId}
-            inheritLabel={t("settings.providerProtocolDefault")}
-            value={draft.protocol}
-            onChange={(protocol) => onDraftChange({ ...draft, protocol })}
-          />
-          {draft.source ? (
-            <p className="text-[11px] text-muted-foreground">
-              {t("settings.providerSourceManagedCredentials", {
-                source: draft.source,
-              })}
-            </p>
-          ) : (
-            <LocalModelEndpointNote
-              baseUrl={
-                draft.baseUrl.trim() ||
-                getBuiltinProviderConnection(typedProviderId)?.baseUrl ||
-                ""
-              }
-              provider={typedProviderId}
-            />
-          )}
-          <ModelIdsTextarea
-            value={draft.modelIds}
-            onChange={(modelIds) => onDraftChange({ ...draft, modelIds })}
-            listTarget={modelListTarget(
-              draft.providerId,
-              draft.baseUrl,
-              draft.protocol,
-              draft.source,
-              draft.account,
+                    {listBuiltinProviderConnections()
+                      .filter(
+                        (connection) =>
+                          (connection.local === true) === (kind === "local"),
+                      )
+                      .map((connection) => (
+                        <option key={connection.id} value={connection.id}>
+                          {connection.label}
+                        </option>
+                      ))}
+                  </optgroup>
+                ))}
+              </select>
+            </label>
+            {selectedSource && !selectedSource.ready && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/30 px-3 py-2 text-xs">
+                <div className="flex min-w-0 items-start gap-2">
+                  <ShieldAlert className="mt-0.5 size-3.5 shrink-0 text-amber-500" />
+                  <p className="text-muted-foreground leading-relaxed">
+                    {selectedSource.reason === "capability_denied"
+                      ? t("settings.providerSourcePermissionHint", {
+                          plugin: selectedSource.pluginId,
+                          defaultValue:
+                            "Plugin {{plugin}} does not yet have instance-scope and provider-source permissions. Approve its requested capabilities in Permissions & Security first.",
+                        })
+                      : t("settings.providerSourceSignInHint", {
+                          defaultValue:
+                            "This provider source requires authentication before its credentials can be used.",
+                        })}
+                  </p>
+                </div>
+                {selectedSource.reason === "capability_denied" &&
+                  onOpenPermissions && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={onOpenPermissions}
+                    >
+                      {t(
+                        "settings.providerSourceOpenPermissions",
+                        "Open Permissions & Security",
+                      )}
+                    </Button>
+                  )}
+                {selectedSource.reason !== "capability_denied" &&
+                  selectedSource.authFlows.length > 0 && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() =>
+                        openPluginConfigFlow(
+                          selectedSource.pluginId,
+                          selectedSource.authFlows[0]!,
+                        )
+                      }
+                    >
+                      {t("settings.providerSourceSignIn")}
+                    </Button>
+                  )}
+              </div>
             )}
-          />
-          <ImportedModelReasoning
-            modelIds={draft.modelIds}
-            provider={draft.providerId}
-            protocol={draft.protocol}
-            values={draft.reasoningDefaults ?? {}}
-            onChange={(reasoningDefaults) =>
-              onDraftChange({ ...draft, reasoningDefaults })
-            }
-          />
-          <Button
-            onClick={onSubmit}
-            disabled={
-              !draft.providerId.trim() ||
-              parseModelIds(draft.modelIds).length === 0
-            }
-          >
-            <Plus className="h-3.5 w-3.5" />
-            {t("settings.addProvider", "Add provider")}
-          </Button>
-        </fieldset>
+            {selectedSource && selectedSource.accounts.length > 0 && (
+              <ProviderSourceAccountSelect
+                accounts={selectedSource.accounts}
+                value={draft.account ?? ""}
+                onChange={(account) => onDraftChange({ ...draft, account })}
+              />
+            )}
+            <label className="block space-y-1 text-xs">
+              <span>
+                {t("settings.providerIdLabel")}
+                <span className="ml-1 text-destructive" aria-hidden="true">
+                  *
+                </span>
+              </span>
+              <input
+                required
+                aria-required="true"
+                value={draft.providerId}
+                onChange={(event) =>
+                  onDraftChange({ ...draft, providerId: event.target.value })
+                }
+                placeholder={t("settings.providerIdExample")}
+                className="w-full border border-border bg-background px-3 py-2 font-mono text-sm outline-none focus:ring-1 focus:ring-primary"
+              />
+            </label>
+            <label className="block space-y-1 text-xs">
+              <span>{t("settings.baseUrl")}</span>
+              <input
+                value={draft.baseUrl}
+                readOnly={Boolean(draft.source)}
+                onChange={(event) =>
+                  onDraftChange({ ...draft, baseUrl: event.target.value })
+                }
+                placeholder={t("settings.baseUrlPlaceholder")}
+                className="w-full border border-border bg-background px-3 py-2 font-mono text-sm outline-none read-only:text-muted-foreground focus:ring-1 focus:ring-primary"
+              />
+            </label>
+            <ProtocolSelect
+              provider={draft.providerId}
+              inheritLabel={t("settings.providerProtocolDefault")}
+              value={draft.protocol}
+              onChange={(protocol) => onDraftChange({ ...draft, protocol })}
+            />
+            {draft.source ? (
+              <p className="text-[11px] text-muted-foreground">
+                {t("settings.providerSourceManagedCredentials", {
+                  source: draft.source,
+                })}
+              </p>
+            ) : (
+              <LocalModelEndpointNote
+                baseUrl={
+                  draft.baseUrl.trim() ||
+                  getBuiltinProviderConnection(typedProviderId)?.baseUrl ||
+                  ""
+                }
+                provider={typedProviderId}
+              />
+            )}
+            <ModelIdsTextarea
+              required
+              value={draft.modelIds}
+              onChange={(modelIds) => onDraftChange({ ...draft, modelIds })}
+              listTarget={modelListTarget(
+                draft.providerId,
+                draft.baseUrl,
+                draft.protocol,
+                draft.source,
+                draft.account,
+              )}
+            />
+            <ImportedModelReasoning
+              modelIds={draft.modelIds}
+              provider={draft.providerId}
+              protocol={draft.protocol}
+              values={draft.reasoningDefaults ?? {}}
+              onChange={(reasoningDefaults) =>
+                onDraftChange({ ...draft, reasoningDefaults })
+              }
+            />
+            <div className="flex flex-wrap items-center gap-3">
+              <Button type="submit" disabled={!canSubmit}>
+                <Plus className="h-3.5 w-3.5" />
+                {t("settings.addProvider", "Add provider")}
+              </Button>
+              {!canSubmit && (
+                <span className="text-[11px] text-muted-foreground">
+                  {t(
+                    "settings.requiredFieldsHint",
+                    "Fields marked with * are required.",
+                  )}
+                </span>
+              )}
+            </div>
+          </fieldset>
+        </form>
         {error && (
           <p role="alert" className="text-xs text-destructive">
             {error}
@@ -380,40 +404,59 @@ export function ModelDialog({
             })}
           </DialogDescription>
         </DialogHeader>
-        <fieldset disabled={busy} className="min-w-0 space-y-3">
-          <ModelIdsTextarea
-            value={value}
-            onChange={onChange}
-            listTarget={modelListTarget(
-              providerId,
-              baseUrl,
-              modelProtocol || protocol,
-              source,
-              account,
-            )}
-          />
-          <ProtocolSelect
-            provider={provider ?? providerId}
-            inheritedProtocol={protocol}
-            value={modelProtocol}
-            onChange={onProtocolChange}
-            inheritLabel={t("settings.inheritProviderProtocol")}
-          />
-          <ImportedModelReasoning
-            modelIds={value}
-            provider={providerId}
-            protocol={modelProtocol || protocol}
-            values={reasoningDefaults}
-            onChange={onReasoningChange}
-          />
-          <Button onClick={onSubmit} disabled={count === 0}>
-            <Plus className="h-3.5 w-3.5" />
-            {t("settings.addModelsCount", {
-              count,
-              defaultValue: "Add {{count}} models",
-            })}
-          </Button>
-        </fieldset>
+        <form
+          className="min-w-0"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!busy && count > 0) onSubmit();
+          }}
+        >
+          <fieldset disabled={busy} className="min-w-0 space-y-3">
+            <ModelIdsTextarea
+              required
+              value={value}
+              onChange={onChange}
+              listTarget={modelListTarget(
+                providerId,
+                baseUrl,
+                modelProtocol || protocol,
+                source,
+                account,
+              )}
+            />
+            <ProtocolSelect
+              provider={provider ?? providerId}
+              inheritedProtocol={protocol}
+              value={modelProtocol}
+              onChange={onProtocolChange}
+              inheritLabel={t("settings.inheritProviderProtocol")}
+            />
+            <ImportedModelReasoning
+              modelIds={value}
+              provider={providerId}
+              protocol={modelProtocol || protocol}
+              values={reasoningDefaults}
+              onChange={onReasoningChange}
+            />
+            <div className="flex flex-wrap items-center gap-3">
+              <Button type="submit" disabled={count === 0}>
+                <Plus className="h-3.5 w-3.5" />
+                {t("settings.addModelsCount", {
+                  count,
+                  defaultValue: "Add {{count}} models",
+                })}
+              </Button>
+              {count === 0 && (
+                <span className="text-[11px] text-muted-foreground">
+                  {t(
+                    "settings.requiredFieldsHint",
+                    "Fields marked with * are required.",
+                  )}
+                </span>
+              )}
+            </div>
+          </fieldset>
+        </form>
         {error && (
           <p role="alert" className="text-xs text-destructive">
             {error}
@@ -428,6 +471,7 @@ function ModelIdsTextarea({
   value,
   onChange,
   listTarget,
+  required = false,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -439,6 +483,7 @@ function ModelIdsTextarea({
     baseUrl?: string;
     protocol?: string;
   };
+  required?: boolean;
 }) {
   const { t } = useTranslation();
   const targetKey = JSON.stringify(listTarget);
@@ -456,8 +501,15 @@ function ModelIdsTextarea({
       <label className="block space-y-1.5">
         <span className="text-xs font-medium">
           {t("settings.modelIds", "Model IDs")}
+          {required && (
+            <span className="ml-1 text-destructive" aria-hidden="true">
+              *
+            </span>
+          )}
         </span>
         <textarea
+          required={required}
+          aria-required={required || undefined}
           value={value}
           onChange={(event) => {
             const remaining = new Set(parseModelIds(event.target.value));

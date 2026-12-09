@@ -346,8 +346,12 @@ export function filterNav(
 ): NavNode[] {
   const q = query.trim().toLowerCase();
   if (!q) return nodes;
-  // Keep parent nodes whose subgroups match; keep children that match.
-  const result = nodes.filter((node) => {
+  const labelById = new Map(nodes.map((node) => [node.id, node.label]));
+  const matchedIds = new Set<string>();
+  const neededParentIds = new Set<string>();
+
+  // Keep parent headers directly above their matching children in tree order.
+  for (const node of nodes) {
     const labelHit = `${node.id} ${node.label}`.toLowerCase().includes(q);
     const childHit = node.children.some((e) =>
       (
@@ -362,22 +366,15 @@ export function filterNav(
     );
     // Also surface children of siblings when searching.
     const parentHit = node.parentId
-      ? (nodes
-          .find((n) => n.id === node.parentId)
-          ?.label.toLowerCase()
-          .includes(q) ?? false)
+      ? (labelById.get(node.parentId)?.toLowerCase().includes(q) ?? false)
       : false;
-    return labelHit || childHit || parentHit;
-  });
-  // If any subgroup matched, keep its parent too for orientation.
-  const parents = new Set(
-    result.filter((n) => n.parentId).map((n) => n.parentId!),
-  );
-  for (const parentId of parents) {
-    if (!result.find((n) => n.id === parentId)) {
-      const parentNode = nodes.find((n) => n.id === parentId);
-      if (parentNode) result.unshift(parentNode);
+    if (labelHit || childHit || parentHit) {
+      matchedIds.add(node.id);
+      if (node.parentId) neededParentIds.add(node.parentId);
     }
   }
-  return result;
+
+  return nodes.filter(
+    (node) => matchedIds.has(node.id) || neededParentIds.has(node.id),
+  );
 }

@@ -13,13 +13,14 @@ interface ErrorBoundaryProps {
 interface ErrorBoundaryState {
   hasError: boolean;
   error?: Error;
+  copied?: boolean;
 }
 
-const copyToClipboard = async (text: string): Promise<void> => {
+const copyToClipboard = async (text: string): Promise<boolean> => {
   if (navigator.clipboard?.writeText) {
     try {
       await navigator.clipboard.writeText(text);
-      return;
+      return true;
     } catch {
       // Try document copying when clipboard permissions reject the write.
     }
@@ -31,7 +32,11 @@ const copyToClipboard = async (text: string): Promise<void> => {
   document.body.appendChild(ta);
   ta.select();
   try {
-    document.execCommand("copy");
+    return typeof document.execCommand === "function"
+      ? document.execCommand("copy")
+      : false;
+  } catch {
+    return false;
   } finally {
     document.body.removeChild(ta);
   }
@@ -41,10 +46,28 @@ abstract class BaseBoundary extends React.Component<
   ErrorBoundaryProps,
   ErrorBoundaryState
 > {
-  override state: ErrorBoundaryState = { hasError: false, error: undefined };
+  override state: ErrorBoundaryState = {
+    hasError: false,
+    error: undefined,
+    copied: false,
+  };
+  private mounted = false;
+  private copiedTimer: number | undefined;
+
+  override componentDidMount(): void {
+    this.mounted = true;
+  }
+
+  override componentWillUnmount(): void {
+    this.mounted = false;
+    if (this.copiedTimer !== undefined) {
+      window.clearTimeout(this.copiedTimer);
+      this.copiedTimer = undefined;
+    }
+  }
 
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
-    return { hasError: true, error };
+    return { hasError: true, error, copied: false };
   }
 
   override componentDidCatch(error: Error, info: React.ErrorInfo): void {
@@ -54,7 +77,11 @@ abstract class BaseBoundary extends React.Component<
   }
 
   protected handleReset = (): void => {
-    this.setState({ hasError: false, error: undefined });
+    if (this.copiedTimer !== undefined) {
+      window.clearTimeout(this.copiedTimer);
+      this.copiedTimer = undefined;
+    }
+    this.setState({ hasError: false, error: undefined, copied: false });
     this.props.onReset?.();
   };
 
@@ -67,7 +94,19 @@ abstract class BaseBoundary extends React.Component<
       stack === header ||
       stack.startsWith(`${header}\n`) ||
       stack.startsWith(`${header}\r\n`);
-    void copyToClipboard(hasHeader ? stack : `${header}\n\n${stack}`);
+    void copyToClipboard(hasHeader ? stack : `${header}\n\n${stack}`).then(
+      (ok) => {
+        if (!ok || !this.mounted) return;
+        if (this.copiedTimer !== undefined) {
+          window.clearTimeout(this.copiedTimer);
+        }
+        this.setState({ copied: true });
+        this.copiedTimer = window.setTimeout(() => {
+          this.copiedTimer = undefined;
+          if (this.mounted) this.setState({ copied: false });
+        }, 2000);
+      },
+    );
   };
 
   protected handleReload = (): void => {
@@ -98,7 +137,10 @@ export class PluginSurfaceBoundary extends BaseBoundary {
     if (!this.state.hasError) return this.props.children;
     const label = this.props.surfaceLabel;
     return (
-      <div className="border border-destructive/35 bg-destructive/10 px-3 py-2 text-xs text-destructive space-y-1">
+      <div
+        role="alert"
+        className="border border-destructive/35 bg-destructive/10 px-3 py-2 text-xs text-destructive space-y-1"
+      >
         <p className="leading-relaxed wrap-break-word">
           {label
             ? i18n.t("error.boundary.pluginSurfaceNamed", {
@@ -109,19 +151,26 @@ export class PluginSurfaceBoundary extends BaseBoundary {
                 defaultValue: "This plugin panel failed to render.",
               })}
         </p>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
+            type="button"
             onClick={this.handleReset}
-            className="underline underline-offset-2 hover:no-underline"
+            className="inline-flex min-h-6 items-center rounded-xs underline underline-offset-2 hover:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {i18n.t("error.boundary.tryAgain", { defaultValue: "Try again" })}
           </button>
           <button
+            type="button"
             onClick={this.handleCopy}
-            className="underline underline-offset-2 hover:no-underline"
+            className="inline-flex min-h-6 items-center rounded-xs underline underline-offset-2 hover:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {i18n.t("error.boundary.copyError", { defaultValue: "Copy error" })}
           </button>
+          {this.state.copied && (
+            <span role="status" className="text-xs text-muted-foreground">
+              {i18n.t("error.boundary.copied")}
+            </span>
+          )}
         </div>
       </div>
     );
@@ -137,15 +186,18 @@ export class AppErrorBoundary extends BaseBoundary {
     if (this.state.hasError) {
       const err = this.state.error;
       return (
-        <div className="flex items-center justify-center min-h-screen w-full p-6 bg-background text-foreground">
-          <div className="max-w-lg w-full border border-border p-8 space-y-6">
+        <div
+          role="alert"
+          className="flex min-h-full w-full overflow-y-auto bg-background p-6 text-foreground"
+        >
+          <div className="my-auto mx-auto max-w-lg w-full border border-border p-8 space-y-6">
             <div className="space-y-2">
               <div className="text-[11px] font-mono uppercase tracking-widest text-destructive">
                 {i18n.t("error.boundary.unexpectedError", {
                   defaultValue: "Unexpected error",
                 })}
               </div>
-              <h1 className="text-xl font-display font-bold">
+              <h1 className="text-xl ui-title">
                 {i18n.t("error.boundary.appTitle", {
                   defaultValue: "Something broke while rendering this view.",
                 })}
@@ -164,29 +216,37 @@ export class AppErrorBoundary extends BaseBoundary {
             )}
             <div className="flex flex-wrap items-center gap-2">
               <button
+                type="button"
                 onClick={this.handleReset}
-                className="px-3 py-2 text-xs uppercase tracking-widest border border-primary bg-primary text-primary-foreground hover:bg-primary/90"
+                className="rounded-(--radius-control) border border-primary bg-primary px-3 py-2 text-xs uppercase tracking-widest text-primary-foreground hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
               >
                 {i18n.t("error.boundary.tryAgain", {
                   defaultValue: "Try again",
                 })}
               </button>
               <button
+                type="button"
                 onClick={this.handleReload}
-                className="px-3 py-2 text-xs uppercase tracking-widest border border-border hover:bg-muted"
+                className="rounded-(--radius-control) border border-border px-3 py-2 text-xs uppercase tracking-widest hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
               >
                 {i18n.t("error.boundary.reloadApp", {
                   defaultValue: "Reload app",
                 })}
               </button>
               <button
+                type="button"
                 onClick={this.handleCopy}
-                className="px-3 py-2 text-xs uppercase tracking-widest border border-border hover:bg-muted"
+                className="rounded-(--radius-control) border border-border px-3 py-2 text-xs uppercase tracking-widest hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
               >
                 {i18n.t("error.boundary.copyError", {
                   defaultValue: "Copy error",
                 })}
               </button>
+              {this.state.copied && (
+                <span role="status" className="text-xs text-muted-foreground">
+                  {i18n.t("error.boundary.copied")}
+                </span>
+              )}
             </div>
           </div>
         </div>

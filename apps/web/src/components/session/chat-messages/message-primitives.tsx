@@ -81,10 +81,8 @@ export function SubmittedSelectionFooter({
   const label = values?._label;
   if (typeof label !== "string" || !label.trim()) return null;
   return (
-    <div className="flex items-start gap-1.5 text-[11px] text-muted-foreground italic pl-0.5">
-      <span className="font-semibold not-italic">
-        {t("interaction.playerSelected")}
-      </span>
+    <div className="flex items-start gap-1.5 text-[11px] text-muted-foreground pl-0.5">
+      <span className="font-semibold">{t("interaction.playerSelected")}</span>
       <span className="whitespace-pre-wrap wrap-break-word">{label}</span>
     </div>
   );
@@ -124,9 +122,7 @@ export function SystemMessageLine({ msg }: { msg: StreamMessage }) {
             <span className="opacity-60 mr-1.5">[{msg.runtimeId}]</span>
           )}
           {summary || (
-            <span className="italic opacity-60">
-              {t("session.system", "system")}
-            </span>
+            <span className="opacity-60">{t("session.system", "system")}</span>
           )}
         </span>
       </button>
@@ -165,7 +161,7 @@ export function RawJsonBlock({ content }: { content: string }) {
     <div className="relative group border border-border bg-muted/10">
       <button
         onClick={handleCopy}
-        className="absolute top-2 right-2 p-1 border border-border bg-background/80 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity"
+        className="absolute top-2 right-2 inline-flex size-6 items-center justify-center border border-border bg-background/80 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 [@media(hover:none)]:opacity-100 transition-opacity"
         type="button"
         aria-label={t("common.copy", "Copy")}
         title={t("common.copy", "Copy")}

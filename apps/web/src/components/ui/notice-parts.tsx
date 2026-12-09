@@ -24,16 +24,16 @@ export const NOTICE_ICONS: Record<
 
 export const NOTICE_ICON_CLASS: Record<NoticeTone, string> = {
   info: "text-primary",
-  success: "text-emerald-500",
-  warning: "text-amber-500",
-  error: "text-destructive",
+  success: "text-(--accent-success)",
+  warning: "text-(--accent-warning)",
+  error: "text-(--accent-danger)",
 };
 
 const ACCENT_CLASS: Record<NoticeTone, string> = {
   info: "border-l-primary",
-  success: "border-l-emerald-500",
-  warning: "border-l-amber-500",
-  error: "border-l-destructive",
+  success: "border-l-(--accent-success)",
+  warning: "border-l-(--accent-warning)",
+  error: "border-l-(--accent-danger)",
 };
 
 export async function copyText(text: string): Promise<void> {
@@ -88,8 +88,7 @@ export function NoticeView({
       aria-label={notice.title}
       {...handlers}
       className={cn(
-        "pointer-events-auto flex items-start gap-3 rounded-md border border-l-4 bg-background/90 px-3 py-2.5 text-foreground shadow-lg backdrop-blur-md",
-        "animate-in fade-in slide-in-from-top-2",
+        "ui-notice-enter pointer-events-auto flex items-start gap-3 rounded-(--radius-card) border border-l-4 bg-(--surface-dialog)/92 px-3 py-2.5 text-foreground shadow-(--shadow-pop) backdrop-blur-md",
         ACCENT_CLASS[notice.tone],
         className,
       )}

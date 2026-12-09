@@ -37,6 +37,7 @@ export function DebugRoutePage({
   const [pluginRefreshSignal, setPluginRefreshSignal] = useState(0);
   const {
     sessions,
+    worldNames,
     selectedSessionId,
     visibleTurns,
     loading,
@@ -216,7 +217,7 @@ export function DebugRoutePage({
             </span>
             {isPartial && (
               <span
-                className="inline-flex items-center gap-1.5 text-amber-500/80"
+                className="inline-flex items-center gap-1.5 text-amber-800 dark:text-amber-400"
                 title={t(
                   "debugger.windowedHint",
                   "Only the most recent trace window is loaded — counts are partial.",
@@ -240,6 +241,7 @@ export function DebugRoutePage({
         {(sessions.length > 0 || !selectedSessionId) && (
           <SessionSidebar
             sessions={sessions}
+            worldNames={worldNames}
             selectedSessionId={selectedSessionId}
             onSelectSession={selectSession}
           />
@@ -249,6 +251,7 @@ export function DebugRoutePage({
           <DebugToolbar
             debugView={debugView}
             filterCategory={filterCategory}
+            hasSession={Boolean(selectedSessionId)}
             onDebugViewChange={changeView}
             onFilterCategoryChange={setFilterCategory}
           />

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 import type { ComponentRenderer } from "@json-render/react";
 import { clsx } from "clsx";
 import { Media as MediaComponent } from "@/components/Media.js";
@@ -55,6 +56,7 @@ function extractMediaRef(
 }
 
 export const ImageComponent: ComponentRenderer = ({ element }) => {
+  const { t } = useTranslation();
   const sessionId = useActiveSessionId();
   const [zoomed, setZoomed] = useState(false);
   const props = element.props ?? {};
@@ -96,7 +98,7 @@ export const ImageComponent: ComponentRenderer = ({ element }) => {
           type="button"
           onClick={() => setZoomed(true)}
           className={clsx("block w-full cursor-zoom-in", frameCls || undefined)}
-          aria-label={alt || "enlarge image"}
+          aria-label={alt || t("media.enlargeImage", "enlarge image")}
         >
           {media}
         </button>
@@ -119,10 +121,10 @@ export const ImageComponent: ComponentRenderer = ({ element }) => {
         radiusCls,
       )}
       style={{ aspectRatio }}
-      aria-label={alt || "image placeholder"}
+      aria-label={alt || t("media.imagePlaceholder", "image placeholder")}
     >
-      <span className="text-[10px] text-muted-foreground/70 font-mono">
-        no image
+      <span className="text-[10px] text-muted-foreground font-mono">
+        {t("media.noImage", "no image")}
       </span>
     </div>
   );
@@ -136,6 +138,7 @@ export const ImageComponent: ComponentRenderer = ({ element }) => {
  * never break the layout.
  */
 export const MediaCatalogComponent: ComponentRenderer = ({ element }) => {
+  const { t } = useTranslation();
   const sessionId = useActiveSessionId();
   const props = element.props ?? {};
   const ref = extractMediaRef(props);
@@ -161,10 +164,10 @@ export const MediaCatalogComponent: ComponentRenderer = ({ element }) => {
           imageRadiusCls(rounded),
         )}
         style={{ aspectRatio }}
-        aria-label={alt || "media placeholder"}
+        aria-label={alt || t("media.mediaPlaceholder", "media placeholder")}
       >
-        <span className="text-[10px] text-muted-foreground/70 font-mono">
-          no media
+        <span className="text-[10px] text-muted-foreground font-mono">
+          {t("media.noMedia", "no media")}
         </span>
       </div>
     );
@@ -194,6 +197,7 @@ export const MediaCatalogComponent: ComponentRenderer = ({ element }) => {
  * yet renders harmlessly instead of an oversized empty block.
  */
 export const AudioPlayerCatalogComponent: ComponentRenderer = ({ element }) => {
+  const { t } = useTranslation();
   const sessionId = useActiveSessionId();
   const props = element.props ?? {};
   const ref = extractMediaRef(props);
@@ -211,10 +215,16 @@ export const AudioPlayerCatalogComponent: ComponentRenderer = ({ element }) => {
       <div
         className="flex items-center gap-2 px-3 py-2 border border-border rounded-(--radius-card) bg-muted/40 w-full"
         role="status"
-        aria-label={alt ? `${alt} unavailable` : "audio unavailable"}
+        aria-label={
+          alt
+            ? t("media.audioUnavailableAria", "{{label}} unavailable", {
+                label: alt,
+              })
+            : t("media.audioUnavailable", "audio unavailable")
+        }
       >
         <span className="text-xs font-mono text-muted-foreground">
-          audio unavailable
+          {t("media.audioUnavailable", "audio unavailable")}
         </span>
       </div>
     );
@@ -251,7 +261,7 @@ export const PortraitGallery: ComponentRenderer = ({ element }) => {
 export const Source: ComponentRenderer = ({ element }) => {
   const label = (element.props?.label as string) ?? "";
   return (
-    <span className="text-[9px] text-muted-foreground/70 block mt-1 font-mono tracking-[0.04em]">
+    <span className="text-[10px] text-muted-foreground block mt-1 font-mono tracking-[0.04em]">
       {label}
     </span>
   );

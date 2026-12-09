@@ -73,9 +73,12 @@ describe("committed stage reader", () => {
     fireEvent.click(screen.getByRole("button", { name: "下一段" }));
     expect(screen.getByText("The wind quiets.")).toBeDefined();
   });
-  it("renders plain restored content instantly without a speaker map", () => {
+  it("renders plain restored content instantly without a speaker map or nested panel shell", () => {
     render(<StageDialog {...baseProps} />);
     expect(screen.queryByTestId("stage-dialog-speaker")).toBeNull();
     expect(document.querySelector('[data-reveal-hidden="true"]')).toBeNull();
+    expect(screen.getByTestId("stage-dialog").className).not.toContain(
+      "ui-stage-panel",
+    );
   });
 });

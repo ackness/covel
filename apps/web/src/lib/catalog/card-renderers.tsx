@@ -19,6 +19,7 @@ import { useCollapsible } from "./use-collapsible.js";
 import { categoryIconColors, badgeColorMap } from "./catalog-constants.js";
 
 export const Card: ComponentRenderer = ({ element, children }) => {
+  const { t } = useTranslation();
   const variant = element.props?.variant as string;
   const collapsible = (element.props?.collapsible as boolean) ?? false;
   const defaultExpanded = (element.props?.defaultExpanded as boolean) ?? false;
@@ -32,23 +33,20 @@ export const Card: ComponentRenderer = ({ element, children }) => {
     const Chevron = expanded ? ChevronDown : ChevronRight;
     body = (
       <>
-        <div
-          className="flex items-center gap-2 cursor-pointer select-none"
-          onClick={toggle}
-          role="button"
-          tabIndex={0}
-          aria-expanded={expanded}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
-              toggle();
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={toggle}
+            aria-expanded={expanded}
+            aria-label={
+              expanded
+                ? t("common.collapse", "Collapse")
+                : t("common.expand", "Expand")
             }
-          }}
-        >
-          <Chevron
-            className="w-3 h-3 shrink-0 text-muted-foreground"
-            aria-hidden="true"
-          />
+            className="inline-flex size-6 shrink-0 items-center justify-center rounded-(--radius-control) text-muted-foreground hover:bg-muted/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <Chevron className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
           <div className="flex-1 min-w-0">{head}</div>
         </div>
         {expanded && rest}
@@ -137,71 +135,68 @@ export const EntryCard: ComponentRenderer = ({ element }) => {
   const ActiveIcon = CircleCheck ?? Check;
 
   const showBody = !collapsible || expanded;
-  const titleRowClass = clsx(
-    "flex items-center gap-2",
-    collapsible && "cursor-pointer select-none",
+  const headerContent = (
+    <>
+      {collapsible && (
+        <Chevron
+          className="w-3 h-3 shrink-0 text-muted-foreground"
+          aria-hidden="true"
+        />
+      )}
+      {CategoryIcon && (
+        <CategoryIcon
+          aria-hidden="true"
+          className={clsx("w-3.5 h-3.5 shrink-0", iconColorClass)}
+        />
+      )}
+      <span className="ui-entry-title text-[13px] font-medium flex-1 truncate text-foreground">
+        {title}
+      </span>
+      {isActive && (
+        <span className="ui-chip inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-500/10 border border-emerald-500/30">
+          {ActiveIcon && (
+            <ActiveIcon aria-hidden="true" className="w-2.5 h-2.5" />
+          )}
+          {t("common.active", "Active")}
+        </span>
+      )}
+      {isNew && (
+        <span
+          className="ui-chip inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] font-semibold tracking-wider uppercase text-purple-700 dark:text-purple-300 bg-purple-500/10 border border-purple-500/30"
+          aria-label={t("common.new", "new")}
+        >
+          <SparkleIcon aria-hidden="true" className="w-2.5 h-2.5" />
+          {t("common.newUpper", "NEW")}
+        </span>
+      )}
+      {category && (
+        <span
+          className={clsx(
+            "ui-chip inline-flex items-center px-1.5 py-0.5 text-[10px] border",
+            badgeColorMap[badgeColor] ??
+              "bg-muted text-muted-foreground border-border",
+          )}
+        >
+          {categoryLabel}
+        </span>
+      )}
+    </>
   );
 
   return (
     <div className="ui-band space-y-2" data-tone={tone}>
-      <div
-        className={titleRowClass}
-        onClick={collapsible ? toggle : undefined}
-        role={collapsible ? "button" : undefined}
-        tabIndex={collapsible ? 0 : undefined}
-        aria-expanded={collapsible ? expanded : undefined}
-        onKeyDown={
-          collapsible
-            ? (e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  toggle();
-                }
-              }
-            : undefined
-        }
-      >
-        {collapsible && (
-          <Chevron
-            className="w-3 h-3 shrink-0 text-muted-foreground"
-            aria-hidden="true"
-          />
-        )}
-        {CategoryIcon && (
-          <CategoryIcon
-            className={clsx("w-3.5 h-3.5 shrink-0", iconColorClass)}
-          />
-        )}
-        <span className="ui-entry-title text-[13px] font-medium flex-1 truncate text-foreground">
-          {title}
-        </span>
-        {isActive && (
-          <span className="ui-chip inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-600 dark:text-emerald-300 bg-emerald-500/10 border border-emerald-500/30">
-            {ActiveIcon && <ActiveIcon className="w-2.5 h-2.5" />}
-            {t("common.active", "Active")}
-          </span>
-        )}
-        {isNew && (
-          <span
-            className="ui-chip inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[9px] font-semibold tracking-wider uppercase text-purple-600 dark:text-purple-300 bg-purple-500/10 border border-purple-500/30"
-            aria-label={t("common.new", "new")}
-          >
-            <SparkleIcon className="w-2.5 h-2.5" />
-            {t("common.newUpper", "NEW")}
-          </span>
-        )}
-        {category && (
-          <span
-            className={clsx(
-              "ui-chip inline-flex items-center px-1.5 py-0.5 text-[10px] border",
-              badgeColorMap[badgeColor] ??
-                "bg-muted text-muted-foreground border-border",
-            )}
-          >
-            {categoryLabel}
-          </span>
-        )}
-      </div>
+      {collapsible ? (
+        <button
+          type="button"
+          onClick={toggle}
+          aria-expanded={expanded}
+          className="flex w-full items-center gap-2 rounded-(--radius-control) text-left cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {headerContent}
+        </button>
+      ) : (
+        <div className="flex items-center gap-2">{headerContent}</div>
+      )}
       {showBody && content && (
         <p className="text-[12.5px] text-muted-foreground leading-[1.6]">
           {content}
@@ -212,7 +207,7 @@ export const EntryCard: ComponentRenderer = ({ element }) => {
           {tags.map((tag) => (
             <span
               key={tag}
-              className="ui-chip text-[9px] px-1.5 py-0.5 bg-muted text-muted-foreground"
+              className="ui-chip text-[10px] px-1.5 py-0.5 bg-muted text-muted-foreground"
             >
               {tag}
             </span>

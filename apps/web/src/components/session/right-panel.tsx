@@ -32,11 +32,11 @@ import { DatabasePanel } from "./database-panel.js";
 import type { WorldRecord } from "@/services/api.js";
 import type { ServerStoreBackend } from "@/services/data-service.js";
 import {
-  compactTabLabel,
   groupShortLabel,
   pluginShortLabel,
   planPluginPanelProviders,
   pluginPanelKey,
+  resolveRailTabLabels,
   selectedPluginPanelIndex,
 } from "@/lib/plugin-panel-tabs.js";
 import {
@@ -220,6 +220,10 @@ function SessionRightPanel({
     [pluginTabGroups, developerView, t],
   );
 
+  const railTabLabels = useMemo(
+    () => resolveRailTabLabels(tabItems),
+    [tabItems],
+  );
   const storageStatus = resolveStorageStatus(storageData);
 
   // The asynchronous storage footer can shrink the rail after a tab was
@@ -358,10 +362,10 @@ function SessionRightPanel({
                         aria-hidden
                         className="absolute left-0 top-1 bottom-1 w-0.5 bg-transparent transition-colors group-data-[state=active]:bg-(--accent-primary)"
                       />
-                      <span className="flex h-full w-full flex-col items-center justify-center gap-0.5 overflow-hidden px-1">
+                      <span className="flex h-full w-full flex-col items-center justify-center gap-0.5 overflow-hidden px-0.5">
                         <ItemIcon className="w-4 h-4 shrink-0" />
                         <span className="block w-full max-w-full truncate text-center text-[11px] leading-tight whitespace-nowrap">
-                          {item.shortLabel ?? compactTabLabel(item.label)}
+                          {railTabLabels[idx]}
                         </span>
                       </span>
                     </TabsTrigger>
@@ -376,196 +380,241 @@ function SessionRightPanel({
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           {showPanelStatus && <PanelStatus sessionId={sessionId} />}
           <div className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain">
-          <TabsContent value="world" className="p-4 m-0 max-w-full">
-            {!barTabs && (
-              <div className="mb-4 flex min-w-0 items-center gap-2 border-b border-(--rule-color) pb-3">
-                <BookOpen className="w-4 h-4 shrink-0 text-muted-foreground" />
-                <h3 className="ui-title text-sm font-semibold tracking-tight truncate">
-                  {t("session.worldTab")}
-                </h3>
-              </div>
-            )}
-            <WorldDocumentPanel
-              world={world}
-              locale={sessionState.session?.locale}
-            />
-          </TabsContent>
-          {developerView && (
-            <TabsContent value="database" className="p-4 m-0 max-w-full">
+            <TabsContent value="world" className="p-4 m-0 max-w-full">
               {!barTabs && (
                 <div className="mb-4 flex min-w-0 items-center gap-2 border-b border-(--rule-color) pb-3">
-                  <Database className="w-4 h-4 shrink-0 text-muted-foreground" />
-                  <h3 className="ui-title text-sm font-semibold tracking-tight truncate">
-                    {t("session.database")}
-                  </h3>
+                  <BookOpen className="w-4 h-4 shrink-0 text-muted-foreground" />
+                  <h2 className="ui-title text-sm truncate">
+                    {t("session.worldTab")}
+                  </h2>
                 </div>
               )}
-              <DatabasePanel sessionId={sessionId} />
+              <WorldDocumentPanel
+                world={world}
+                locale={sessionState.session?.locale}
+              />
             </TabsContent>
-          )}
-
-          {/* Dynamic plugin panel content (memory, codex, npc-graph, etc.) */}
-          {pluginTabGroups.map((group) => {
-            const subIdx = selectedPluginPanelIndex(
-              group,
-              activePluginSubTab[group.id],
-            );
-            const currentSub = group.subPanels[subIdx];
-            const providerPlan = planPluginPanelProviders(group, subIdx);
-            const GroupIcon = resolvePluginIcon(group.icon);
-
-            return (
-              <TabsContent
-                key={`plugin-content-${group.id}`}
-                value={`plugin-${group.id}`}
-                className="p-4 m-0 max-w-full"
-              >
-                <div
-                  className={`ui-panel-title mb-3 flex min-w-0 items-center gap-2 ${barTabs ? "" : "border-b border-(--rule-color) pb-3"}`}
-                >
-                  {!barTabs && (
-                    <GroupIcon className="w-4 h-4 shrink-0 text-muted-foreground" />
-                  )}
-                  <h3
-                    className={`ui-title font-semibold tracking-tight truncate ${barTabs ? "text-base" : "text-sm"}`}
-                  >
-                    {group.label}
-                  </h3>
-                </div>
-
-                {/* Provider switcher — only when 2+ plugins share the group */}
-                {providerPlan.multiProvider && (
-                  <div className="flex items-center gap-2 mb-2 ui-meta text-[10px] text-muted-foreground">
-                    <span>{t("session.provider", "provider")}</span>
-                    <div className="flex items-center border border-(--rule-color) rounded-(--radius-control) overflow-hidden">
-                      {providerPlan.providers.map((p) => {
-                        const isActive =
-                          p.pluginId === providerPlan.activeProviderId;
-                        return (
-                          <button
-                            key={p.pluginId}
-                            type="button"
-                            onClick={() => {
-                              // jump to first sub-panel of this provider
-                              const firstIdx = p.subs[0]?.idx;
-                              if (typeof firstIdx === "number") {
-                                selectPluginSubTab(
-                                  group.id,
-                                  pluginPanelKey(group.subPanels[firstIdx]!),
-                                );
-                              }
-                            }}
-                            className={`px-2 py-0.5 text-[10px] font-medium tracking-wider transition-colors max-w-40 truncate ${
-                              isActive
-                                ? "bg-foreground text-(--surface-page)"
-                                : "text-muted-foreground hover:text-foreground"
-                            }`}
-                            title={p.pluginId}
-                          >
-                            {pluginShortLabel(
-                              p.pluginId,
-                              sessionState.sessionPlugins,
-                              i18n.language,
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
+            {developerView && (
+              <TabsContent value="database" className="p-4 m-0 max-w-full">
+                {!barTabs && (
+                  <div className="mb-4 flex min-w-0 items-center gap-2 border-b border-(--rule-color) pb-3">
+                    <Database className="w-4 h-4 shrink-0 text-muted-foreground" />
+                    <h2 className="ui-title text-sm truncate">
+                      {t("session.database")}
+                    </h2>
                   </div>
                 )}
+                <DatabasePanel sessionId={sessionId} />
+              </TabsContent>
+            )}
 
-                {/* Sub-panel chips (filtered to active provider) */}
-                {(providerPlan.activeProviderSubs.length > 1 ||
-                  (!providerPlan.multiProvider &&
-                    group.subPanels.length > 1)) && (
-                  <div className="flex items-center gap-2 mb-3 border-b border-(--rule-color) pb-2 flex-wrap">
-                    {(providerPlan.multiProvider
-                      ? providerPlan.activeProviderSubs
-                      : group.subPanels.map((sub, idx) => ({ sub, idx }))
-                    ).map(({ sub, idx }) => {
-                      const SubIcon = resolvePluginIcon(sub.icon);
-                      const isActive = idx === subIdx;
+            {/* Dynamic plugin panel content (memory, codex, npc-graph, etc.) */}
+            {pluginTabGroups.map((group) => {
+              const subIdx = selectedPluginPanelIndex(
+                group,
+                activePluginSubTab[group.id],
+              );
+              const currentSub = group.subPanels[subIdx];
+              const providerPlan = planPluginPanelProviders(group, subIdx);
+              const GroupIcon = resolvePluginIcon(group.icon);
+
+              return (
+                <TabsContent
+                  key={`plugin-content-${group.id}`}
+                  value={`plugin-${group.id}`}
+                  className="p-4 m-0 max-w-full"
+                >
+                  <div
+                    className={`ui-panel-title mb-3 flex min-w-0 items-center gap-2 ${barTabs ? "" : "border-b border-(--rule-color) pb-3"}`}
+                  >
+                    {!barTabs && (
+                      <GroupIcon className="w-4 h-4 shrink-0 text-muted-foreground" />
+                    )}
+                    <h2
+                      className={`ui-title truncate ${barTabs ? "text-base" : "text-sm"}`}
+                    >
+                      {group.label}
+                    </h2>
+                  </div>
+
+                  {/* Provider switcher — only when 2+ plugins share the group */}
+                  {providerPlan.multiProvider && (
+                    <div className="flex items-center gap-2 mb-2 ui-meta text-[10px] text-muted-foreground">
+                      <span>{t("session.provider", "provider")}</span>
+                      <div
+                        role="group"
+                        aria-label={t("session.provider", "provider")}
+                        className="flex items-center border border-(--rule-color) rounded-(--radius-control) overflow-hidden"
+                      >
+                        {providerPlan.providers.map((p) => {
+                          const isActive =
+                            p.pluginId === providerPlan.activeProviderId;
+                          return (
+                            <button
+                              key={p.pluginId}
+                              type="button"
+                              aria-pressed={isActive}
+                              onClick={() => {
+                                // jump to first sub-panel of this provider
+                                const firstIdx = p.subs[0]?.idx;
+                                if (typeof firstIdx === "number") {
+                                  selectPluginSubTab(
+                                    group.id,
+                                    pluginPanelKey(group.subPanels[firstIdx]!),
+                                  );
+                                }
+                              }}
+                              className={`min-h-6 px-2 py-0.5 text-[10px] font-medium tracking-wider transition-colors max-w-40 truncate ${
+                                isActive
+                                  ? "bg-foreground text-(--surface-page)"
+                                  : "text-muted-foreground hover:text-foreground"
+                              }`}
+                              title={p.pluginId}
+                            >
+                              {pluginShortLabel(
+                                p.pluginId,
+                                sessionState.sessionPlugins,
+                                i18n.language,
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Sub-panel chips (filtered to active provider) */}
+                  {(providerPlan.activeProviderSubs.length > 1 ||
+                    (!providerPlan.multiProvider &&
+                      group.subPanels.length > 1)) &&
+                    (() => {
+                      const subItems = providerPlan.multiProvider
+                        ? providerPlan.activeProviderSubs
+                        : group.subPanels.map((sub, idx) => ({ sub, idx }));
                       return (
+                        <div
+                          role="tablist"
+                          aria-label={group.label}
+                          className="flex items-center gap-2 mb-3 border-b border-(--rule-color) pb-2 flex-wrap"
+                        >
+                          {subItems.map(({ sub, idx }, pos) => {
+                            const SubIcon = resolvePluginIcon(sub.icon);
+                            const isActive = idx === subIdx;
+                            return (
+                              <button
+                                key={pluginPanelKey(sub)}
+                                type="button"
+                                role="tab"
+                                aria-selected={isActive}
+                                tabIndex={isActive ? 0 : -1}
+                                onClick={() =>
+                                  selectPluginSubTab(
+                                    group.id,
+                                    pluginPanelKey(sub),
+                                  )
+                                }
+                                onKeyDown={(event) => {
+                                  const nextIndex =
+                                    event.key === "ArrowRight"
+                                      ? (pos + 1) % subItems.length
+                                      : event.key === "ArrowLeft"
+                                        ? (pos - 1 + subItems.length) %
+                                          subItems.length
+                                        : event.key === "Home"
+                                          ? 0
+                                          : event.key === "End"
+                                            ? subItems.length - 1
+                                            : -1;
+                                  if (nextIndex < 0) return;
+                                  event.preventDefault();
+                                  const target = subItems[nextIndex]!;
+                                  selectPluginSubTab(
+                                    group.id,
+                                    pluginPanelKey(target.sub),
+                                  );
+                                  const tabs =
+                                    event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>(
+                                      '[role="tab"]',
+                                    );
+                                  tabs?.[nextIndex]?.focus();
+                                }}
+                                className={`flex min-h-7 items-center gap-1.5 px-2 py-1 text-[11px] font-medium border-b-2 -mb-px transition-colors ${
+                                  isActive
+                                    ? "border-(--accent-primary) text-foreground"
+                                    : "border-transparent text-muted-foreground hover:text-foreground"
+                                }`}
+                              >
+                                <SubIcon className="w-3 h-3" aria-hidden />
+                                <span className="truncate max-w-32">
+                                  {sub.label}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      );
+                    })()}
+
+                  {currentSub && (
+                    <>
+                      <div className="mb-1 flex justify-end">
                         <button
-                          key={pluginPanelKey(sub)}
                           type="button"
                           onClick={() =>
-                            selectPluginSubTab(group.id, pluginPanelKey(sub))
+                            setExpandedPanelKey(pluginPanelKey(currentSub))
                           }
-                          className={`flex items-center gap-1.5 px-2 py-1 text-[11px] font-medium border-b-2 -mb-px transition-colors ${
-                            isActive
-                              ? "border-(--accent-primary) text-foreground"
-                              : "border-transparent text-muted-foreground hover:text-foreground"
-                          }`}
+                          aria-label={t("session.expandPanel")}
+                          title={t("session.expandPanel")}
+                          className="ui-btn ui-btn-quiet h-7 w-7 p-0 text-muted-foreground"
                         >
-                          <SubIcon className="w-3 h-3" />
-                          <span className="truncate max-w-32">{sub.label}</span>
+                          <Maximize2 className="h-3.5 w-3.5" />
                         </button>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {currentSub && (
-                  <>
-                    <div className="mb-1 flex justify-end">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setExpandedPanelKey(pluginPanelKey(currentSub))
-                        }
-                        aria-label={t("session.expandPanel")}
-                        title={t("session.expandPanel")}
-                        className="ui-btn ui-btn-quiet h-7 w-7 p-0 text-muted-foreground"
-                      >
-                        <Maximize2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                    {/* One instance at a time: while the panel is in the large
+                      </div>
+                      {/* One instance at a time: while the panel is in the large
                         dialog, the column only says so. */}
-                    {expandedPanelKey === pluginPanelKey(currentSub) ? (
-                      <p className="py-6 text-center text-xs text-muted-foreground">
-                        {t("session.panelExpanded")}
-                      </p>
-                    ) : (
-                      <PluginPanel
-                        key={pluginPanelKey(currentSub)}
-                        panelId={currentSub.id}
-                        pluginId={currentSub.pluginId}
-                        spec={currentSub.spec}
-                        stateCache={panelStateCache}
-                        handlers={panelHandlers}
-                        enableDevtools={import.meta.env.DEV}
-                      />
-                    )}
-                    <Dialog
-                      open={expandedPanelKey === pluginPanelKey(currentSub)}
-                      onOpenChange={(open) => {
-                        if (!open) setExpandedPanelKey(null);
-                      }}
-                    >
-                      <DialogContent className="ui-panel-dialog flex max-h-[90dvh] max-w-7xl flex-col overflow-hidden p-4 sm:p-6">
-                        <DialogHeader>
-                          <DialogTitle>{currentSub.label}</DialogTitle>
-                        </DialogHeader>
-                        <div className="ui-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain">
-                          <PluginPanel
-                            key={pluginPanelKey(currentSub)}
-                            panelId={currentSub.id}
-                            pluginId={currentSub.pluginId}
-                            spec={currentSub.spec}
-                            stateCache={panelStateCache}
-                            handlers={panelHandlers}
-                            expanded
-                          />
-                        </div>
-                      </DialogContent>
-                    </Dialog>
-                  </>
-                )}
-              </TabsContent>
-            );
-          })}
+                      {expandedPanelKey === pluginPanelKey(currentSub) ? (
+                        <p className="py-6 text-center text-xs text-muted-foreground">
+                          {t("session.panelExpanded")}
+                        </p>
+                      ) : (
+                        <PluginPanel
+                          key={pluginPanelKey(currentSub)}
+                          panelId={currentSub.id}
+                          pluginId={currentSub.pluginId}
+                          spec={currentSub.spec}
+                          stateCache={panelStateCache}
+                          handlers={panelHandlers}
+                          enableDevtools={import.meta.env.DEV}
+                        />
+                      )}
+                      <Dialog
+                        open={expandedPanelKey === pluginPanelKey(currentSub)}
+                        onOpenChange={(open) => {
+                          if (!open) setExpandedPanelKey(null);
+                        }}
+                      >
+                        <DialogContent className="ui-panel-dialog flex max-h-[90dvh] max-w-7xl flex-col overflow-hidden p-4 sm:p-6">
+                          <DialogHeader>
+                            <DialogTitle>{currentSub.label}</DialogTitle>
+                          </DialogHeader>
+                          <div className="ui-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain">
+                            <PluginPanel
+                              key={pluginPanelKey(currentSub)}
+                              panelId={currentSub.id}
+                              pluginId={currentSub.pluginId}
+                              spec={currentSub.spec}
+                              stateCache={panelStateCache}
+                              handlers={panelHandlers}
+                              expanded
+                            />
+                          </div>
+                        </DialogContent>
+                      </Dialog>
+                    </>
+                  )}
+                </TabsContent>
+              );
+            })}
           </div>
         </div>
       </Tabs>

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { resolveProviderRequestBody } from "@covel/shared";
 import type { TraceEvent } from "@/services/api.js";
@@ -17,7 +17,42 @@ export function LLMRequestInspector({
   logical: ReactNode;
 }) {
   const { t } = useTranslation();
+  const baseId = useId();
   const [mode, setMode] = useState<"provider" | "logical">("provider");
+  const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
+  const tabRefs = useRef<
+    Partial<Record<"provider" | "logical", HTMLButtonElement | null>>
+  >({});
+  const copiedTimerRef = useRef<number | undefined>(undefined);
+  useEffect(
+    () => () => {
+      if (copiedTimerRef.current !== undefined) {
+        window.clearTimeout(copiedTimerRef.current);
+      }
+    },
+    [],
+  );
+  const tabs = ["provider", "logical"] as const;
+  const handleTabKeyDown = (
+    keyboardEvent: React.KeyboardEvent<HTMLButtonElement>,
+    currentIndex: number,
+  ) => {
+    let nextIndex: number | null = null;
+    if (keyboardEvent.key === "ArrowRight") {
+      nextIndex = (currentIndex + 1) % tabs.length;
+    } else if (keyboardEvent.key === "ArrowLeft") {
+      nextIndex = (currentIndex - 1 + tabs.length) % tabs.length;
+    } else if (keyboardEvent.key === "Home") {
+      nextIndex = 0;
+    } else if (keyboardEvent.key === "End") {
+      nextIndex = tabs.length - 1;
+    }
+    if (nextIndex === null) return;
+    keyboardEvent.preventDefault();
+    const nextValue = tabs[nextIndex]!;
+    setMode(nextValue);
+    tabRefs.current[nextValue]?.focus();
+  };
   const data = getTraceData(event.payload);
   const requests = Array.isArray(data.providerRequests)
     ? data.providerRequests
@@ -29,20 +64,33 @@ export function LLMRequestInspector({
         role="tablist"
         aria-label={t("debugger.requestView")}
       >
-        {(["provider", "logical"] as const).map((value) => (
+        {tabs.map((value, index) => (
           <button
             key={value}
+            ref={(node) => {
+              tabRefs.current[value] = node;
+            }}
+            id={`${baseId}-tab-${value}`}
             type="button"
             role="tab"
+            tabIndex={mode === value ? 0 : -1}
             aria-selected={mode === value}
+            aria-controls={`${baseId}-panel-${value}`}
             onClick={() => setMode(value)}
-            className="rounded border px-3 py-2 text-xs aria-selected:bg-primary/15"
+            onKeyDown={(keyboardEvent) =>
+              handleTabKeyDown(keyboardEvent, index)
+            }
+            className="rounded border px-3 py-2 text-xs aria-selected:bg-primary/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {t(`debugger.${value}Request`)}
           </button>
         ))}
       </div>
-      <div role="tabpanel">
+      <div
+        role="tabpanel"
+        id={`${baseId}-panel-${mode}`}
+        aria-labelledby={`${baseId}-tab-${mode}`}
+      >
         {mode === "logical" ? (
           logical
         ) : (
@@ -78,7 +126,7 @@ export function LLMRequestInspector({
                       : "—"}
                   </p>
                   {request.complete !== true && (
-                    <p className="text-xs text-amber-600">
+                    <p className="text-xs text-amber-800 dark:text-amber-400">
                       {t("debugger.requestOmitted", {
                         count:
                           typeof request.omittedFieldCount === "number"
@@ -87,18 +135,41 @@ export function LLMRequestInspector({
                       })}
                     </p>
                   )}
-                  <button
-                    type="button"
-                    disabled={!body}
-                    className="rounded border px-2 py-1 text-xs"
-                    onClick={() => {
-                      void navigator.clipboard
-                        ?.writeText(JSON.stringify(body, null, 2))
-                        .catch(() => undefined);
-                    }}
-                  >
-                    {t("debugger.copyProviderBody")}
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={!body}
+                      className="min-h-6 rounded border px-2 py-1 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      onClick={() => {
+                        const write = navigator.clipboard?.writeText(
+                          JSON.stringify(body, null, 2),
+                        );
+                        if (!write) return;
+                        void write
+                          .then(() => {
+                            if (copiedTimerRef.current !== undefined) {
+                              window.clearTimeout(copiedTimerRef.current);
+                            }
+                            setCopiedIndex(index);
+                            copiedTimerRef.current = window.setTimeout(() => {
+                              setCopiedIndex(null);
+                              copiedTimerRef.current = undefined;
+                            }, 1500);
+                          })
+                          .catch(() => undefined);
+                      }}
+                    >
+                      {t("debugger.copyProviderBody")}
+                    </button>
+                    {copiedIndex === index && (
+                      <span
+                        role="status"
+                        className="text-xs text-muted-foreground"
+                      >
+                        {t("common.copied")}
+                      </span>
+                    )}
+                  </div>
                   <pre className="max-h-120 overflow-auto whitespace-pre-wrap wrap-break-word border bg-muted/20 p-2 text-xs select-text">
                     {body
                       ? JSON.stringify(body, null, 2)
@@ -139,7 +210,11 @@ export function RuntimeAttemptHistory({
                 "modelDuration",
                 "attemptOutcome",
               ].map((key) => (
-                <th key={key} className="p-2 font-medium text-muted-foreground">
+                <th
+                  key={key}
+                  scope="col"
+                  className="p-2 font-medium text-muted-foreground"
+                >
                   {t(`debugger.${key}`)}
                 </th>
               ))}
@@ -167,7 +242,7 @@ export function RuntimeAttemptHistory({
                     {typeof duration === "number" ? `${duration} ms` : "—"}
                   </td>
                   <td
-                    className={`p-2 ${item.status === "failed" ? "text-destructive" : item.status === "recovered" ? "text-amber-600" : ""}`}
+                    className={`p-2 ${item.status === "failed" ? "text-destructive" : item.status === "recovered" ? "text-amber-800 dark:text-amber-400" : ""}`}
                   >
                     {t(`debugger.attemptStatus.${item.status}`)}
                   </td>

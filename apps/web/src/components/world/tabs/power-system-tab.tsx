@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
 import { Label } from "@/components/ui/label.js";
@@ -36,7 +37,8 @@ export function PowerSystemTab({
     description: "",
     rules: [],
   };
-  const problem = fieldProblems(problems);
+  const problem = fieldProblems(problems, "powerSystem");
+  const [rankDrafts, setRankDrafts] = useState<Record<number, string>>({});
 
   function setPs(next: WorldPowerSystem) {
     onChange({ ...dimensions, powerSystem: next });
@@ -55,6 +57,7 @@ export function PowerSystemTab({
   }
 
   function addTier() {
+    setRankDrafts({});
     const tiers: PowerTier[] = [
       ...(ps.tiers ?? []),
       { name: "", rank: (ps.tiers?.length ?? 0) + 1 },
@@ -63,6 +66,7 @@ export function PowerSystemTab({
   }
 
   function removeTier(index: number) {
+    setRankDrafts({});
     setPs({ ...ps, tiers: (ps.tiers ?? []).filter((_, i) => i !== index) });
   }
 
@@ -82,6 +86,7 @@ export function PowerSystemTab({
             id="world-power-system-name"
             className={inputCls}
             value={text(ps.name)}
+            {...problem.inputProps("name")}
             onChange={(e) => setPs({ ...ps, name: e.target.value })}
           />
           {problem.at("name")}
@@ -94,6 +99,7 @@ export function PowerSystemTab({
             id="world-power-system-type"
             className={`${selectCls} w-full`}
             value={ps.type}
+            {...problem.inputProps("type")}
             onChange={(e) =>
               setPs({ ...ps, type: e.target.value as PowerSystemType })
             }
@@ -118,6 +124,7 @@ export function PowerSystemTab({
           id="world-power-system-description"
           className={textareaCls}
           value={text(ps.description)}
+          {...problem.inputProps("description")}
           onChange={(e) => setPs({ ...ps, description: e.target.value })}
         />
         {problem.at("description")}
@@ -133,27 +140,33 @@ export function PowerSystemTab({
           </Button>
         </div>
         {problem.at("rules")}
-        {ps.rules.map((rule, ri) => (
-          <div key={ri} className="flex items-center gap-2">
-            <div className="min-w-0 flex-1 space-y-1">
-              <input
-                aria-label={`${t("world.rules")} ${ri + 1}`}
-                className={inputCls}
-                value={text(rule)}
-                onChange={(e) => updateRule(ri, e.target.value)}
-              />
-              {problem.at(`rules.${ri}`)}
+        {ps.rules.map((rule, ri) => {
+          const ruleLabel = `${t("world.rules")} ${ri + 1}`;
+          return (
+            <div key={ri} className="flex items-center gap-2">
+              <div className="min-w-0 flex-1 space-y-1">
+                <input
+                  aria-label={ruleLabel}
+                  className={inputCls}
+                  value={text(rule)}
+                  {...problem.inputProps(`rules.${ri}`)}
+                  onChange={(e) => updateRule(ri, e.target.value)}
+                />
+                {problem.at(`rules.${ri}`)}
+              </div>
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label={t("world.removeItem", "Remove {{name}}", {
+                  name: text(rule).trim() || ruleLabel,
+                })}
+                onClick={() => removeRule(ri)}
+              >
+                <Trash2 className="h-4 w-4" />
+              </Button>
             </div>
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label={t("world.remove")}
-              onClick={() => removeRule(ri)}
-            >
-              <Trash2 className="h-4 w-4" />
-            </Button>
-          </div>
-        ))}
+          );
+        })}
       </div>
 
       {/* Tiers */}
@@ -166,39 +179,52 @@ export function PowerSystemTab({
           </Button>
         </div>
         {problem.at("tiers")}
-        {(ps.tiers ?? []).map((tier, ti) => (
-          <div key={ti} className="flex items-start gap-2">
-            <div className="grid min-w-0 flex-1 grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_6rem]">
-              <input
-                aria-label={`${t("world.name")} ${ti + 1}`}
-                className={inputCls}
-                placeholder={t("world.name")}
-                value={text(tier.name)}
-                onChange={(e) => updateTier(ti, { name: e.target.value })}
-              />
-              <input
-                aria-label={`${t("world.rank")} ${ti + 1}`}
-                className="w-full border border-border bg-background px-3 py-2 text-sm"
-                type="number"
-                placeholder={t("world.rank")}
-                value={tier.rank}
-                onChange={(e) =>
-                  updateTier(ti, { rank: Number(e.target.value) || 0 })
-                }
-              />
-              {problem.at(`tiers.${ti}.name`, t("world.name"))}
-              {problem.at(`tiers.${ti}.rank`, t("world.rank"))}
+        {(ps.tiers ?? []).map((tier, ti) => {
+          const tierLabel = text(tier.name) || `${t("world.tiers")} ${ti + 1}`;
+          const rankValue = rankDrafts[ti] ?? String(tier.rank);
+          return (
+            <div key={ti} className="flex items-start gap-2">
+              <div className="grid min-w-0 flex-1 grid-cols-1 gap-2 sm:grid-cols-[minmax(0,1fr)_6rem]">
+                <input
+                  aria-label={`${t("world.name")} ${ti + 1}`}
+                  className={inputCls}
+                  placeholder={t("world.name")}
+                  value={text(tier.name)}
+                  {...problem.inputProps(`tiers.${ti}.name`)}
+                  onChange={(e) => updateTier(ti, { name: e.target.value })}
+                />
+                <input
+                  aria-label={`${t("world.rank")} ${ti + 1}`}
+                  className="w-full border border-border bg-background px-3 py-2 text-sm"
+                  type="number"
+                  placeholder={t("world.rank")}
+                  value={rankValue}
+                  {...problem.inputProps(`tiers.${ti}.rank`)}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    setRankDrafts((prev) => ({ ...prev, [ti]: raw }));
+                    const parsed = Number(raw);
+                    if (raw.trim() !== "" && Number.isFinite(parsed)) {
+                      updateTier(ti, { rank: parsed });
+                    }
+                  }}
+                />
+                {problem.at(`tiers.${ti}.name`, t("world.name"))}
+                {problem.at(`tiers.${ti}.rank`, t("world.rank"))}
+              </div>
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label={t("world.removeItem", "Remove {{name}}", {
+                  name: tierLabel,
+                })}
+                onClick={() => removeTier(ti)}
+              >
+                <Trash2 className="h-4 w-4" />
+              </Button>
             </div>
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label={t("world.remove")}
-              onClick={() => removeTier(ti)}
-            >
-              <Trash2 className="h-4 w-4" />
-            </Button>
-          </div>
-        ))}
+          );
+        })}
       </div>
       {problem.rest()}
     </div>

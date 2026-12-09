@@ -8,7 +8,11 @@ import {
   within,
   waitFor,
 } from "@testing-library/react";
-import { buildLinks, buildNodes } from "../graph-canvas-model.js";
+import {
+  buildLinks,
+  buildNodes,
+  drawNodeLabel,
+} from "../graph-canvas-model.js";
 import { createGraphDataPools, syncGraphData } from "../graph-canvas-sync.js";
 import {
   GraphRelationships,
@@ -425,4 +429,83 @@ describe("relationship graph", () => {
       );
     },
   );
+
+  it("picks high-contrast node text and theme-safe selection ring", () => {
+    const strokes: string[] = [];
+    const fills: string[] = [];
+    let currentStroke = "";
+    let currentFill = "";
+    const ctx = {
+      save: vi.fn(),
+      restore: vi.fn(),
+      beginPath: vi.fn(),
+      arc: vi.fn(),
+      fill: vi.fn(() => {
+        fills.push(currentFill);
+      }),
+      stroke: vi.fn(() => {
+        strokes.push(currentStroke);
+      }),
+      fillText: vi.fn(() => {
+        fills.push(currentFill);
+      }),
+      set fillStyle(value: string) {
+        currentFill = value;
+      },
+      get fillStyle() {
+        return currentFill;
+      },
+      set strokeStyle(value: string) {
+        currentStroke = value;
+      },
+      get strokeStyle() {
+        return currentStroke;
+      },
+      lineWidth: 1,
+      font: "",
+      textAlign: "center",
+      textBaseline: "middle",
+    } as unknown as CanvasRenderingContext2D;
+
+    drawNodeLabel(
+      ctx,
+      {
+        id: "bright",
+        name: "Sun",
+        type: "place",
+        labels: [],
+        summary: "",
+        color: "#facc15",
+        radius: 24,
+      },
+      0,
+      0,
+      1,
+      true,
+      { selectedStroke: "#0f766e" },
+    );
+    expect(strokes).toContain("#0f766e");
+    expect(fills).toContain("#0f172a");
+
+    strokes.length = 0;
+    fills.length = 0;
+    drawNodeLabel(
+      ctx,
+      {
+        id: "dark",
+        name: "Night",
+        type: "place",
+        labels: [],
+        summary: "",
+        color: "#1e293b",
+        radius: 24,
+      },
+      0,
+      0,
+      1,
+      true,
+    );
+    expect(strokes[0]).not.toBe("#f8fafc");
+    expect(fills).toContain("#f8fafc");
+  });
 });

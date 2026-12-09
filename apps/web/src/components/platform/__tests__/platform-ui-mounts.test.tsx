@@ -36,7 +36,13 @@ const mocks = vi.hoisted(() => ({
   openExternalUrl: vi.fn(async () => true),
   isDesktopApp: vi.fn(() => false),
   setDesktopProxyConfig: vi.fn(),
+  emitSettingsRequest: vi.fn(),
   toast: vi.fn(),
+}));
+
+vi.mock("@/lib/nav-events.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/nav-events.js")>()),
+  emitSettingsRequest: mocks.emitSettingsRequest,
 }));
 
 vi.mock("@/lib/desktop-bridge.js", () => ({
@@ -964,5 +970,232 @@ describe("Platform v2 Web UI mounts", () => {
     });
     expect(await screen.findByText("WXYZ-1234")).toBeTruthy();
     mocks.isDesktopApp.mockReturnValue(false);
+  });
+
+  it("clamps FloatingWindowHost in narrow viewports, caps z-index below 45, focuses on focus, closes on Escape, and sizes buttons >= 24px", () => {
+    const originalWidth = window.innerWidth;
+    const originalHeight = window.innerHeight;
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      writable: true,
+      value: 375,
+    });
+    Object.defineProperty(window, "innerHeight", {
+      configurable: true,
+      writable: true,
+      value: 667,
+    });
+
+    try {
+      render(<FloatingWindowHost scope="instance" entries={WINDOW_ENTRIES} />);
+      act(() => {
+        openPluginWindow("demo-platform", "inst-win");
+      });
+
+      const win = screen.getByTestId("floating-window-demo-platform:inst-win");
+      expect(Number(win.style.left.replace("px", ""))).toBe(12);
+      const z = Number(win.style.zIndex);
+      expect(z).toBeGreaterThanOrEqual(35);
+      expect(z).toBeLessThanOrEqual(44);
+
+      const minBtn = screen.getByRole("button", { name: "Minimize" });
+      const closeBtn = screen.getByRole("button", { name: "Close" });
+      for (const btn of [minBtn, closeBtn]) {
+        expect(btn.className).toContain("min-h-6");
+        expect(btn.className).toContain("min-w-6");
+        expect(btn.className).toContain("focus-visible:");
+      }
+
+      // Resize narrower and verify re-clamp still leaves >= 12px margin.
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        writable: true,
+        value: 320,
+      });
+      fireEvent(window, new Event("resize"));
+      expect(Number(win.style.left.replace("px", ""))).toBe(12);
+
+      // Escape closes the focused floating window.
+      fireEvent.focus(win);
+      fireEvent.keyDown(win, { key: "Escape" });
+      expect(
+        screen.queryByTestId("floating-window-demo-platform:inst-win"),
+      ).toBeNull();
+    } finally {
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        writable: true,
+        value: originalWidth,
+      });
+      Object.defineProperty(window, "innerHeight", {
+        configurable: true,
+        writable: true,
+        value: originalHeight,
+      });
+    }
+  });
+
+  it("exposes combobox/listbox ARIA on CommandPalette, skips IME Enter, scrolls on ArrowDown, and delegates Settings", () => {
+    const onOpenSettings = vi.fn();
+    render(
+      <CommandPalette
+        appCommands={[
+          {
+            id: "demo-platform:a",
+            pluginId: "demo-platform",
+            source: "plugin",
+            sourceLabel: "Demo",
+            name: "alpha",
+            description: "Alpha",
+            scope: "instance",
+            palette: true,
+            appAction: "alpha",
+          },
+        ]}
+        onOpenSettings={onOpenSettings}
+      />,
+    );
+
+    act(() => openCommandPalette());
+    expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
+    const combo = screen.getByRole("combobox");
+    const listbox = screen.getByRole("listbox");
+    expect(combo.getAttribute("aria-expanded")).toBe("true");
+    expect(combo.getAttribute("aria-controls")).toBe(listbox.id);
+
+    const options = screen.getAllByRole("option");
+    expect(options[0]?.getAttribute("aria-selected")).toBe("true");
+    expect(combo.getAttribute("aria-activedescendant")).toBe(options[0]?.id);
+
+    const scrollSpy = vi.fn();
+    options[1]!.scrollIntoView = scrollSpy;
+    fireEvent.keyDown(combo, { key: "ArrowDown" });
+    expect(options[1]?.getAttribute("aria-selected")).toBe("true");
+    expect(combo.getAttribute("aria-activedescendant")).toBe(options[1]?.id);
+    expect(scrollSpy).toHaveBeenCalledWith({ block: "nearest" });
+
+    // IME composing Enter does not execute the selected Settings command.
+    fireEvent.keyDown(combo, { key: "Enter", isComposing: true, keyCode: 229 });
+    expect(onOpenSettings).not.toHaveBeenCalled();
+
+    // Real Enter executes Settings via onOpenSettings.
+    fireEvent.keyDown(combo, { key: "Enter" });
+    expect(onOpenSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it("triggers emitSettingsRequest('desktop') and wraps long confirm values in ConfigFlowDialog", async () => {
+    mocks.isDesktopApp.mockReturnValue(true);
+    try {
+      const networkErr = new ApiError(
+        502,
+        "/api/plugins/demo-platform/flows/connect/start",
+        JSON.stringify({
+          error: "Upstream network request failed (ECONNRESET)",
+          code: "outbound_network_error",
+          details: {
+            transportCode: "ECONNRESET",
+            proxyMode: "direct",
+            proxyEffective: "direct",
+            systemProxyAvailable: false,
+          },
+        }),
+      );
+      mocks.startPluginConfigFlow
+        .mockRejectedValueOnce(networkErr)
+        .mockResolvedValueOnce({
+          ok: true,
+          run: makeSnapshot({
+            kind: "confirm",
+            stepId: "s-confirm",
+            title: "Confirm",
+            details: [
+              {
+                label: "Token",
+                value: "very_long_unbroken_token_value_without_spaces",
+              },
+            ],
+          }),
+        });
+
+      render(<ConfigFlowDialog />);
+      act(() => openPluginConfigFlow("demo-platform", "connect"));
+
+      await screen.findByText("ECONNRESET");
+      const dialog = screen.getByRole("dialog");
+      expect(dialog.className).toContain("max-h-[90dvh]");
+      expect(dialog.className).toContain("overflow-y-auto");
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "Network proxy settings" }),
+      );
+      expect(mocks.emitSettingsRequest).toHaveBeenCalledWith("desktop");
+
+      act(() => openPluginConfigFlow("demo-platform", "connect"));
+      const dd = await screen.findByText(
+        "very_long_unbroken_token_value_without_spaces",
+      );
+      expect(dd.className).toContain("min-w-0");
+      expect(dd.className).toContain("break-all");
+    } finally {
+      mocks.isDesktopApp.mockReturnValue(false);
+    }
+  });
+
+  it("wires ConfigFlowDialog inline validation, SecretInput toggle, and ImportStepView labels", async () => {
+    mocks.startPluginConfigFlow.mockResolvedValueOnce({
+      ok: true,
+      run: makeSnapshot({
+        kind: "form",
+        stepId: "s-secret",
+        title: "Credentials",
+        fields: [
+          {
+            name: "apiKey",
+            label: "API Key",
+            type: "secret",
+            required: true,
+          },
+        ],
+      }),
+    });
+    mocks.stepPluginConfigFlow.mockResolvedValueOnce({
+      ok: true,
+      run: makeSnapshot({
+        kind: "import",
+        stepId: "s-import-inline",
+        title: "Import Token",
+        maxBytes: 4,
+      }),
+    });
+
+    render(<ConfigFlowDialog />);
+    act(() => openPluginConfigFlow("demo-platform", "connect"));
+
+    const secretInput = (await screen.findByLabelText(
+      /API Key/,
+    )) as HTMLInputElement;
+    expect(secretInput.type).toBe("password");
+    fireEvent.click(screen.getByRole("button", { name: "Show" }));
+    expect(secretInput.type).toBe("text");
+
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(secretInput.getAttribute("aria-invalid")).toBe("true");
+    expect(document.activeElement).toBe(secretInput);
+    const errorId = secretInput.getAttribute("aria-describedby");
+    expect(errorId).toBeTruthy();
+    expect(document.getElementById(errorId!)?.getAttribute("role")).toBe(
+      "alert",
+    );
+    expect(mocks.stepPluginConfigFlow).not.toHaveBeenCalled();
+
+    fireEvent.change(secretInput, { target: { value: "secret-123" } });
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+
+    await screen.findByText("Import Token");
+    expect(screen.getByLabelText("Import file")).toBeTruthy();
+    const contentArea = screen.getByLabelText("Import content");
+    fireEvent.change(contentArea, { target: { value: "too-long-payload" } });
+    fireEvent.click(screen.getByRole("button", { name: "Import" }));
+    expect(await screen.findByRole("alert")).toBeTruthy();
   });
 });

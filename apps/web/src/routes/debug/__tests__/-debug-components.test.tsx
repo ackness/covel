@@ -1,4 +1,4 @@
-import { getTraceData } from "../-debug-helpers.js";
+import { getTraceData, traceEventIdentity } from "../-debug-helpers.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   cleanup,
@@ -496,5 +496,123 @@ describe("debug route components", () => {
     expect(screen.getByText(/north-door/)).toBeDefined();
     expect(screen.getAllByText(/locked/).length).toBeGreaterThan(0);
     expect(screen.getByText(/成功 · 1250ms/)).toBeDefined();
+  });
+
+  it("hides trace category filter pills when no session is selected or view is not traces", () => {
+    const onDebugViewChange = vi.fn();
+    const onFilterCategoryChange = vi.fn();
+    const { rerender } = render(
+      <DebugToolbar
+        debugView="traces"
+        filterCategory={null}
+        hasSession={false}
+        onDebugViewChange={onDebugViewChange}
+        onFilterCategoryChange={onFilterCategoryChange}
+      />,
+    );
+    expect(screen.queryByTestId("debug-trace-filters")).toBeNull();
+
+    rerender(
+      <DebugToolbar
+        debugView="data"
+        filterCategory={null}
+        hasSession={true}
+        onDebugViewChange={onDebugViewChange}
+        onFilterCategoryChange={onFilterCategoryChange}
+      />,
+    );
+    expect(screen.queryByTestId("debug-trace-filters")).toBeNull();
+
+    rerender(
+      <DebugToolbar
+        debugView="traces"
+        filterCategory={null}
+        hasSession={true}
+        onDebugViewChange={onDebugViewChange}
+        onFilterCategoryChange={onFilterCategoryChange}
+      />,
+    );
+    expect(screen.getByTestId("debug-trace-filters")).toBeDefined();
+  });
+
+  it("displays resolved world name and save title above session id in the sidebar", () => {
+    render(
+      <SessionSidebar
+        sessions={[
+          {
+            id: "session-xyz",
+            worldId: "world-lantern",
+            saveName: "Harbor Run",
+            status: "paused",
+            locale: "zh-CN",
+            activePlugins: [],
+            createdAt: "2026-05-11T00:00:00.000Z",
+            updatedAt: "2026-05-11T00:00:00.000Z",
+            phase: "playing",
+            autoAdvanceLimit: 3,
+            completedPlayerTurns: 4,
+            setupRuntimes: {},
+            seats: [
+              {
+                id: "main",
+                controller: "human",
+                role: "player",
+                characters: "auto",
+              },
+            ],
+          },
+        ]}
+        worldNames={{
+          "world-lantern": {
+            "en-US": "Lantern Island",
+            "zh-CN": "提灯岛",
+          },
+        }}
+        selectedSessionId="session-xyz"
+        onSelectSession={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("提灯岛 · Harbor Run")).toBeDefined();
+    expect(screen.getByText("session-xyz")).toBeDefined();
+  });
+
+  it("marks selected trace event aria-current, renders sr-only runtime status, and closes EventDetailPanel on Escape", () => {
+    const failedRuntime = turn("turn-err", [
+      traceEvent("runtime.started", { runtimeId: "story/narrator" }, 1),
+      traceEvent(
+        "runtime.failed",
+        { runtimeId: "story/narrator", error: "boom" },
+        2,
+      ),
+    ]);
+    const selectedId = traceEventIdentity(failedRuntime.events[0]!);
+
+    render(
+      <TraceTimeline
+        selectedSessionId="session-a"
+        turns={getVisibleTurns([failedRuntime])}
+        loading={false}
+        expandedTurns={new Set(["turn-err"])}
+        expandedRuntimes={new Set(["turn-err:story/narrator"])}
+        filterCategory={null}
+        selectedEventId={selectedId}
+        onToggleTurn={vi.fn()}
+        onToggleRuntime={vi.fn()}
+        onSelectEvent={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("状态：失败")).toBeDefined();
+    const selectedBtn = screen.getByText("runtime.started").closest("button");
+    expect(selectedBtn?.getAttribute("aria-current")).toBe("true");
+    expect(selectedBtn?.getAttribute("type")).toBe("button");
+
+    const onClose = vi.fn();
+    render(
+      <EventDetailPanel event={failedRuntime.events[1]!} onClose={onClose} />,
+    );
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledOnce();
   });
 });

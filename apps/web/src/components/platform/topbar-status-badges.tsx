@@ -55,9 +55,11 @@ function parseLiveBadgeStatus(
 function TopbarStatusBadgeItem({
   pluginId,
   spec,
+  compact = false,
 }: {
   readonly pluginId: string;
   readonly spec: UISlotSpec;
+  readonly compact?: boolean;
 }) {
   const { i18n } = useTranslation();
   const locale = i18n.resolvedLanguage ?? i18n.language;
@@ -190,33 +192,66 @@ function TopbarStatusBadgeItem({
   const dotClass = TONE_DOT_CLASS[active.tone] ?? TONE_DOT_CLASS.idle;
   const clickable = Boolean(spec.statusAction);
 
+  const titleText = resolveDisplayText(spec.label, locale) || labelText;
+
   return (
     <button
       type="button"
       disabled={!clickable || busy}
       onClick={() => void handleClick()}
       data-testid={`topbar-status-${pluginId}-${spec.id ?? "default"}`}
-      title={resolveDisplayText(spec.label, locale) || labelText}
-      className={`inline-flex items-center gap-1.5 rounded-full border border-border/70 bg-background/70 px-2.5 py-1 text-xs text-foreground transition-colors ${
-        clickable
-          ? "hover:bg-muted/60 cursor-pointer"
-          : "cursor-default opacity-85"
-      }`}
+      title={titleText}
+      className={
+        compact
+          ? `inline-flex w-14 min-h-6 flex-col items-center justify-center gap-0.5 rounded-(--radius-control) border border-border/70 bg-background/70 px-1 py-1 text-[10px] leading-tight text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+              clickable
+                ? "hover:bg-muted/60 cursor-pointer"
+                : "cursor-default opacity-85"
+            }`
+          : `inline-flex items-center gap-1.5 rounded-full border border-border/70 bg-background/70 px-2.5 py-1 text-xs text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+              clickable
+                ? "hover:bg-muted/60 cursor-pointer"
+                : "cursor-default opacity-85"
+            }`
+      }
     >
-      <span
-        aria-hidden="true"
-        className={`h-2 w-2 shrink-0 rounded-full ${dotClass}`}
-      />
-      <Icon aria-hidden="true" className="h-3.5 w-3.5 shrink-0 opacity-75" />
-      <span className="max-w-36 truncate">{labelText}</span>
+      {compact ? (
+        <>
+          <span className="flex items-center gap-1">
+            <span
+              aria-hidden="true"
+              className={`h-2 w-2 shrink-0 rounded-full ${dotClass}`}
+            />
+            <Icon
+              aria-hidden="true"
+              className="h-3.5 w-3.5 shrink-0 opacity-75"
+            />
+          </span>
+          <span className="w-full truncate text-center">{labelText}</span>
+        </>
+      ) : (
+        <>
+          <span
+            aria-hidden="true"
+            className={`h-2 w-2 shrink-0 rounded-full ${dotClass}`}
+          />
+          <Icon
+            aria-hidden="true"
+            className="h-3.5 w-3.5 shrink-0 opacity-75"
+          />
+          <span className="max-w-36 truncate">{labelText}</span>
+        </>
+      )}
     </button>
   );
 }
 
 export function TopbarStatusBadges({
   entries,
+  compact = false,
 }: {
   readonly entries: readonly UISlotEntry[];
+  readonly compact?: boolean;
 }) {
   if (entries.length === 0) return null;
   const items = entries.flatMap((entry) =>
@@ -227,12 +262,20 @@ export function TopbarStatusBadges({
   if (items.length === 0) return null;
 
   return (
-    <div className="flex items-center gap-1.5" role="status">
+    <div
+      className={
+        compact
+          ? "flex w-full flex-col items-center gap-1.5 px-1"
+          : "flex items-center gap-1.5"
+      }
+      role="status"
+    >
       {items.map(({ pluginId, spec }) => (
         <TopbarStatusBadgeItem
           key={`${pluginId}:${spec.id}`}
           pluginId={pluginId}
           spec={spec}
+          compact={compact}
         />
       ))}
     </div>

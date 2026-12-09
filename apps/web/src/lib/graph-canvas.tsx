@@ -24,7 +24,12 @@ import {
   linkTouches,
   connectedNodeIds,
 } from "./graph-relationships.js";
-import { buildNodes, buildLinks, drawNodeLabel } from "./graph-canvas-model.js";
+import {
+  buildNodes,
+  buildLinks,
+  drawNodeLabel,
+  type GraphNodePalette,
+} from "./graph-canvas-model.js";
 import { useI18nResolver } from "./catalog/helpers.js";
 import { useTranslation } from "react-i18next";
 import type { ComponentRenderer } from "@json-render/react";
@@ -74,6 +79,34 @@ const Inner = ({
   );
   const containerRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(320);
+  const paletteRef = useRef<GraphNodePalette | undefined>(undefined);
+
+  useEffect(() => {
+    if (
+      typeof window === "undefined" ||
+      typeof getComputedStyle !== "function"
+    ) {
+      return;
+    }
+    const readPalette = () => {
+      const target = containerRef.current ?? document.documentElement;
+      const styles = getComputedStyle(target);
+      const selectedStroke = styles.getPropertyValue("--accent-primary").trim();
+      const borderStroke = styles.getPropertyValue("--rule-color").trim();
+      paletteRef.current = {
+        selectedStroke: selectedStroke || undefined,
+        borderStroke: borderStroke || undefined,
+      };
+    };
+    readPalette();
+    if (typeof MutationObserver === "undefined") return;
+    const observer = new MutationObserver(readPalette);
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class", "data-scheme", "data-theme", "style"],
+    });
+    return () => observer.disconnect();
+  }, []);
 
   // Reuse node objects and pins; publish a new graph only when topology changes.
   const poolsRef = useRef(createGraphDataPools());
@@ -163,7 +196,7 @@ const Inner = ({
   if (graphData.nodes.length === 0) {
     return (
       <div ref={containerCallbackRef} className="w-full">
-        <div className="text-xs text-zinc-400 italic px-3 py-6 text-center">
+        <div className="text-xs text-muted-foreground px-3 py-6 text-center">
           {resolve(emptyText) || t("graph.empty")}
         </div>
       </div>
@@ -172,7 +205,7 @@ const Inner = ({
 
   return (
     <div className="space-y-2 w-full" ref={containerCallbackRef}>
-      <div className="text-[10px] text-zinc-500 px-1 flex justify-between">
+      <div className="text-[10px] text-muted-foreground px-1 flex justify-between">
         <span>
           {t("graph.stats", {
             nodes: graphData.nodes.length,
@@ -183,7 +216,7 @@ const Inner = ({
           <button
             type="button"
             onClick={() => setSelectedId(undefined)}
-            className="text-blue-500 hover:underline"
+            className="text-(--accent-primary) hover:underline"
           >
             {t("graph.clearSelection")}
           </button>
@@ -224,11 +257,11 @@ const Inner = ({
           <Minus className="h-4 w-4" />
         </button>
       </div>
-      <div className="border border-zinc-200 dark:border-zinc-800 rounded-md overflow-hidden bg-zinc-50 dark:bg-zinc-900/40">
+      <div className="border border-border rounded-md overflow-hidden bg-muted/30">
         <Suspense
           fallback={
             <div
-              className="flex items-center justify-center text-xs text-zinc-400"
+              className="flex items-center justify-center text-xs text-muted-foreground"
               style={{ height }}
             >
               {t("graph.loading")}
@@ -259,6 +292,7 @@ const Inner = ({
                 forceNode.y ?? 0,
                 globalScale,
                 selected?.id === forceNode.id,
+                paletteRef.current,
               );
               ctx.restore();
             }}
@@ -330,14 +364,14 @@ const Inner = ({
         onSelect={handleNodeClick}
       />
       {selected && (
-        <div className="border border-zinc-200 dark:border-zinc-800 rounded-md p-2.5 text-xs space-y-1">
+        <div className="border border-border rounded-md bg-card p-2.5 text-xs space-y-1">
           <div className="flex items-center gap-2">
             <span
               className="w-2 h-2 rounded-full"
               style={{ backgroundColor: selected.color }}
             />
             <span className="font-semibold">{selected.name}</span>
-            <span className="text-[10px] text-zinc-500 uppercase">
+            <span className="text-[10px] text-muted-foreground uppercase">
               {selected.type}
             </span>
           </div>
@@ -346,14 +380,14 @@ const Inner = ({
               {selected.labels.map((label) => (
                 <span
                   key={label}
-                  className="text-[9px] px-1 py-0.5 rounded-sm bg-zinc-100 dark:bg-zinc-800 text-zinc-500"
+                  className="text-[9px] px-1 py-0.5 rounded-sm bg-muted text-muted-foreground"
                 >
                   {label}
                 </span>
               ))}
             </div>
           )}
-          <p className="text-[11px] text-zinc-600 dark:text-zinc-400 leading-relaxed">
+          <p className="text-[11px] text-muted-foreground leading-relaxed">
             {selected.summary}
           </p>
         </div>

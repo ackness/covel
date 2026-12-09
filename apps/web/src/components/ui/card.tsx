@@ -32,10 +32,7 @@ function CardHeader({ className, ...props }: React.ComponentProps<"div">) {
 function CardTitle({ className, ...props }: React.ComponentProps<"h3">) {
   return (
     <h3
-      className={cn(
-        "ui-title font-semibold leading-snug tracking-tight",
-        className,
-      )}
+      className={cn("ui-title leading-snug", className)}
       {...props}
     />
   );

@@ -174,7 +174,7 @@ export function SessionSettingsDrawer({
                 {t("session.savesTitle")}
               </p>
               {otherSessions.length === 0 ? (
-                <p className="text-xs italic text-muted-foreground">
+                <p className="text-xs text-muted-foreground">
                   {t("session.noOtherSaves")}
                 </p>
               ) : (

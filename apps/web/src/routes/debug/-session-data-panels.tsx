@@ -285,7 +285,7 @@ function DiscoveryMetric({
       </div>
       <div className="flex flex-wrap gap-1">
         {values.length === 0 ? (
-          <span className="text-xs text-muted-foreground italic">
+          <span className="text-xs text-muted-foreground">
             {t("debugger.discovery.empty", "empty")}
           </span>
         ) : (

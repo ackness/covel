@@ -30,7 +30,7 @@ export function JobListPanel({
   const items = catalogItems(props.items);
   if (!items.length)
     return (
-      <p className="text-xs text-muted-foreground italic text-center px-4 pt-6">
+      <p className="text-xs text-muted-foreground text-center px-4 pt-6">
         {resolve(input.emptyText) || t("catalog.jobList.empty")}
       </p>
     );

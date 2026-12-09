@@ -272,10 +272,21 @@ describe("stage decision lifecycle", () => {
       ],
     };
     view.rerender(<StageView {...props} messages={[previousStory, message]} />);
-    const line = () => screen.getByTestId("stage-reader-line").textContent;
+    const lineNode = () => screen.getByTestId("stage-reader-line");
+    const line = () => lineNode().textContent;
     const readerBox = () =>
-      screen.getByTestId("stage-reader-line").closest('[role="button"]');
+      lineNode().closest('[data-testid="stage-reader-box"]');
     expect(line()).toBe("雨停了。");
+    expect(lineNode().hasAttribute("aria-live")).toBe(false);
+    expect(lineNode().closest('[aria-live="polite"]')).not.toBeNull();
+    expect(lineNode().closest("button")).toBeNull();
+    expect(screen.getByTestId("stage-reader-advance").tagName).toBe("BUTTON");
+    expect(
+      screen
+        .getByTestId("stage-reader")
+        .querySelector("nav")
+        ?.getAttribute("aria-label"),
+    ).toBeTruthy();
     expect(screen.queryByTestId("stage-reader-speaker")).toBeNull();
     expect(readerBox()?.getAttribute("data-speaking")).toBeNull();
     expect(screen.getByTestId("stage-reader-progress").textContent).toBe(
@@ -566,5 +577,66 @@ describe("stage story drafts", () => {
       ]),
     );
     expect(line()).toBe("The rain stopped.");
+  });
+
+  it("renders PendingDraftsBar in stage mode and forwards confirm and remove actions", () => {
+    const onConfirmDrafts = vi.fn();
+    const onRemoveDraft = vi.fn();
+    render(
+      <StageView
+        {...fixture()}
+        pendingDrafts={[
+          {
+            id: "draft-1",
+            turnId: "panel",
+            interactionId: "draft-1",
+            type: "suggestion",
+            label: "Inspect the pier",
+            values: { text: "Inspect the pier" },
+          },
+        ]}
+        onConfirmDrafts={onConfirmDrafts}
+        onRemoveDraft={onRemoveDraft}
+      />,
+    );
+    const bar = screen.getByTestId("pending-drafts");
+    expect(bar.textContent).toContain("Inspect the pier");
+    fireEvent.click(bar.querySelector("button:not([aria-label])")!);
+    expect(onConfirmDrafts).toHaveBeenCalledOnce();
+    fireEvent.click(bar.querySelector("button[aria-label]")!);
+    expect(onRemoveDraft).toHaveBeenCalledWith("draft-1");
+  });
+
+  it("keeps markdown links outside button controls so clicking a link does not advance the page", async () => {
+    const props = fixture();
+    const view = render(<StageView {...props} />);
+    view.rerender(
+      <StageView
+        {...props}
+        messages={[
+          previousStory,
+          {
+            ...previousStory,
+            id: "story-with-link",
+            turnId: "story-with-link",
+            content: "See [map](https://example.com) first.\n\nSecond line.",
+            segments: [
+              {
+                kind: "narration",
+                text: "See [map](https://example.com) first.",
+              },
+              { kind: "narration", text: "Second line." },
+            ],
+          },
+        ]}
+      />,
+    );
+    const link = await screen.findByRole("link", { name: "map" });
+    expect(link.closest("button")).toBeNull();
+    expect(link.closest('[role="button"]')).toBeNull();
+    fireEvent.click(link);
+    expect(screen.getByTestId("stage-reader-progress").textContent).toBe(
+      "1 / 2",
+    );
   });
 });

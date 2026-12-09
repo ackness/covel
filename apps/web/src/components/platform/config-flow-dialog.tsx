@@ -6,8 +6,16 @@ import type {
   ConfigFlowRunSnapshot,
   ConfigFlowStep,
 } from "@covel/shared/platform";
-import { Copy, ExternalLink, Loader2, RefreshCw } from "lucide-react";
+import {
+  Copy,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  Loader2,
+  RefreshCw,
+} from "lucide-react";
 import { Button } from "@/components/ui/button.js";
+import { SecretInput } from "@/components/ui/secret-input.js";
 import { OutboundNetworkErrorBanner } from "@/components/shared/outbound-network-error-banner.js";
 import {
   Dialog,
@@ -18,6 +26,7 @@ import {
 } from "@/components/ui/dialog.js";
 import { resolveDisplayText } from "@/lib/i18n-text.js";
 import { openExternalUrl } from "@/lib/desktop-bridge.js";
+import { emitSettingsRequest } from "@/lib/nav-events.js";
 import {
   parseOutboundNetworkError,
   type OutboundNetworkErrorInfo,
@@ -102,48 +111,67 @@ function FormStepView({
   readonly onDismiss: () => void;
 }) {
   const { t } = useTranslation();
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [visibleSecrets, setVisibleSecrets] = useState<Record<string, boolean>>(
+    {},
+  );
+
+  const clearFieldError = (name: string) => {
+    setFieldErrors((prev) => {
+      if (!prev[name]) return prev;
+      const next = { ...prev };
+      delete next[name];
+      return next;
+    });
+  };
+
   return (
     <form
       noValidate
       className="space-y-4"
       onSubmit={(e) => {
         e.preventDefault();
-        for (const field of step.fields) {
-          if (!field.required) continue;
-          const val = formValues[field.name];
-          if (
-            val === undefined ||
-            val === null ||
-            (typeof val === "string" && val.trim().length === 0)
-          ) {
-            setErrorMessage(
-              t("platform.fieldRequired", {
-                field: resolveDisplayText(field.label, locale) || field.name,
-                defaultValue: "{{field}} is required",
-              }),
-            );
-            return;
-          }
-        }
+        setErrorMessage(null);
+        const nextErrors: Record<string, string> = {};
         const normalized: Record<string, unknown> = {};
         for (const field of step.fields) {
-          const raw = formValues[field.name];
-          if (field.type === "number" && raw !== "" && raw !== undefined) {
-            const parsed = Number(raw);
+          const val = formValues[field.name];
+          const label = resolveDisplayText(field.label, locale) || field.name;
+          if (
+            field.required &&
+            (val === undefined ||
+              val === null ||
+              (typeof val === "string" && val.trim().length === 0))
+          ) {
+            nextErrors[field.name] = t("platform.fieldRequired", {
+              field: label,
+              defaultValue: "{{field}} is required",
+            });
+            continue;
+          }
+          if (field.type === "number" && val !== "" && val !== undefined) {
+            const parsed = Number(val);
             if (!Number.isFinite(parsed)) {
-              setErrorMessage(
-                t("platform.fieldInvalidNumber", {
-                  field: resolveDisplayText(field.label, locale) || field.name,
-                  defaultValue: "{{field}} must be a valid number",
-                }),
-              );
-              return;
+              nextErrors[field.name] = t("platform.fieldInvalidNumber", {
+                field: label,
+                defaultValue: "{{field}} must be a valid number",
+              });
+              continue;
             }
             normalized[field.name] = parsed;
           } else {
-            normalized[field.name] = raw;
+            normalized[field.name] = val;
           }
         }
+        if (Object.keys(nextErrors).length > 0) {
+          setFieldErrors(nextErrors);
+          const firstBad = step.fields.find((field) => nextErrors[field.name]);
+          if (firstBad) {
+            document.getElementById(`flow-field-${firstBad.name}`)?.focus();
+          }
+          return;
+        }
+        setFieldErrors({});
         void onSubmitStep({ stepId: step.stepId, data: normalized });
       }}
     >
@@ -158,6 +186,14 @@ function FormStepView({
             ? resolveDisplayText(field.placeholder, locale)
             : undefined;
         const inputId = `flow-field-${field.name}`;
+        const helpId = `${inputId}-help`;
+        const errorId = `${inputId}-error`;
+        const fieldError = fieldErrors[field.name];
+        const describedBy =
+          [help ? helpId : undefined, fieldError ? errorId : undefined]
+            .filter(Boolean)
+            .join(" ") || undefined;
+        const isSecretVisible = Boolean(visibleSecrets[field.name]);
         return (
           <div key={field.name} className="space-y-1.5">
             {field.type === "boolean" ? (
@@ -168,13 +204,16 @@ function FormStepView({
                 <input
                   id={inputId}
                   type="checkbox"
+                  aria-invalid={Boolean(fieldError) || undefined}
+                  aria-describedby={describedBy}
                   checked={Boolean(formValues[field.name])}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    clearFieldError(field.name);
                     setFormValues((prev) => ({
                       ...prev,
                       [field.name]: e.target.checked,
-                    }))
-                  }
+                    }));
+                  }}
                 />
                 <span>{label}</span>
               </label>
@@ -189,14 +228,20 @@ function FormStepView({
                 {field.type === "select" ? (
                   <select
                     id={inputId}
+                    aria-invalid={Boolean(fieldError) || undefined}
+                    aria-required={field.required || undefined}
+                    aria-describedby={describedBy}
                     value={String(formValues[field.name] ?? "")}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      clearFieldError(field.name);
                       setFormValues((prev) => ({
                         ...prev,
                         [field.name]: e.target.value,
-                      }))
-                    }
-                    className="w-full rounded-(--radius-control) border border-input bg-background px-3 py-1.5 text-sm"
+                      }));
+                    }}
+                    className={`w-full rounded-(--radius-control) border bg-background px-3 py-1.5 text-sm ${
+                      fieldError ? "border-destructive" : "border-input"
+                    }`}
                   >
                     {(field.options ?? []).map((opt) => (
                       <option key={opt.value} value={opt.value}>
@@ -204,33 +249,93 @@ function FormStepView({
                       </option>
                     ))}
                   </select>
+                ) : field.type === "secret" ? (
+                  <div className="flex gap-1.5">
+                    <SecretInput
+                      id={inputId}
+                      type={isSecretVisible ? "text" : "password"}
+                      value={String(formValues[field.name] ?? "")}
+                      placeholder={placeholder}
+                      required={field.required}
+                      aria-invalid={Boolean(fieldError) || undefined}
+                      aria-required={field.required || undefined}
+                      aria-describedby={describedBy}
+                      onChange={(e) => {
+                        clearFieldError(field.name);
+                        setFormValues((prev) => ({
+                          ...prev,
+                          [field.name]: e.target.value,
+                        }));
+                      }}
+                      className={`min-w-0 flex-1 rounded-(--radius-control) border bg-background px-3 py-1.5 font-mono text-sm ${
+                        fieldError ? "border-destructive" : "border-input"
+                      }`}
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon"
+                      className="shrink-0"
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() =>
+                        setVisibleSecrets((prev) => ({
+                          ...prev,
+                          [field.name]: !prev[field.name],
+                        }))
+                      }
+                      aria-label={
+                        isSecretVisible
+                          ? t("settings.hide", "Hide")
+                          : t("settings.show", "Show")
+                      }
+                    >
+                      {isSecretVisible ? (
+                        <EyeOff className="h-3.5 w-3.5" />
+                      ) : (
+                        <Eye className="h-3.5 w-3.5" />
+                      )}
+                    </Button>
+                  </div>
                 ) : (
                   <input
                     id={inputId}
                     type={
-                      field.type === "secret"
-                        ? "password"
-                        : field.type === "url"
-                          ? "url"
-                          : field.type === "number"
-                            ? "number"
-                            : "text"
+                      field.type === "url"
+                        ? "url"
+                        : field.type === "number"
+                          ? "number"
+                          : "text"
                     }
                     value={String(formValues[field.name] ?? "")}
                     placeholder={placeholder}
                     required={field.required}
-                    onChange={(e) =>
+                    aria-invalid={Boolean(fieldError) || undefined}
+                    aria-required={field.required || undefined}
+                    aria-describedby={describedBy}
+                    onChange={(e) => {
+                      clearFieldError(field.name);
                       setFormValues((prev) => ({
                         ...prev,
                         [field.name]: e.target.value,
-                      }))
-                    }
-                    className="w-full rounded-(--radius-control) border border-input bg-background px-3 py-1.5 text-sm"
+                      }));
+                    }}
+                    className={`w-full rounded-(--radius-control) border bg-background px-3 py-1.5 text-sm ${
+                      fieldError ? "border-destructive" : "border-input"
+                    }`}
                   />
                 )}
               </>
             )}
-            {help && <p className="text-xs text-muted-foreground">{help}</p>}
+            {help && (
+              <p id={helpId} className="text-xs text-muted-foreground">
+                {help}
+              </p>
+            )}
+            {fieldError && (
+              <p id={errorId} role="alert" className="text-xs text-destructive">
+                {fieldError}
+              </p>
+            )}
           </div>
         );
       })}
@@ -479,13 +584,15 @@ function ImportStepView({
   readonly onDismiss: () => void;
 }) {
   const { t } = useTranslation();
+  const [importError, setImportError] = useState<string | null>(null);
+
   const reportTooLarge = () => {
-    setErrorMessage(
-      t("platform.importTooLarge", {
-        maxBytes: step.maxBytes,
-        defaultValue: "Content exceeds {{maxBytes}} bytes",
-      }),
-    );
+    const msg = t("platform.importTooLarge", {
+      maxBytes: step.maxBytes,
+      defaultValue: "Content exceeds {{maxBytes}} bytes",
+    });
+    setImportError(msg);
+    setErrorMessage(null);
   };
   return (
     <form
@@ -501,6 +608,8 @@ function ImportStepView({
           reportTooLarge();
           return;
         }
+        setImportError(null);
+        setErrorMessage(null);
         void onSubmitStep({
           stepId: step.stepId,
           data: {
@@ -510,33 +619,65 @@ function ImportStepView({
         });
       }}
     >
-      <input
-        type="file"
-        accept={step.accept}
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          if (!file) return;
-          if (step.maxBytes !== undefined && file.size > step.maxBytes) {
-            reportTooLarge();
-            return;
+      <div className="space-y-1">
+        <label htmlFor="flow-import-file" className="block text-xs font-medium">
+          {t("platform.importFileLabel", "Import file")}
+        </label>
+        <input
+          id="flow-import-file"
+          type="file"
+          accept={step.accept}
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (!file) return;
+            if (step.maxBytes !== undefined && file.size > step.maxBytes) {
+              reportTooLarge();
+              return;
+            }
+            setImportError(null);
+            setErrorMessage(null);
+            setImportFilename(file.name);
+            void file.text().then((text) => setImportContent(text));
+          }}
+          className="block w-full text-xs text-muted-foreground"
+        />
+      </div>
+      <div className="space-y-1">
+        <label
+          htmlFor="flow-import-content"
+          className="block text-xs font-medium"
+        >
+          {t("platform.importContentLabel", "Import content")}
+        </label>
+        <textarea
+          id="flow-import-content"
+          rows={5}
+          value={importContent}
+          aria-invalid={Boolean(importError) || undefined}
+          aria-describedby={importError ? "flow-import-error" : undefined}
+          onChange={(e) => {
+            setImportError(null);
+            setImportContent(e.target.value);
+          }}
+          placeholder={
+            step.placeholder !== undefined
+              ? resolveDisplayText(step.placeholder, locale)
+              : undefined
           }
-          setErrorMessage(null);
-          setImportFilename(file.name);
-          void file.text().then((text) => setImportContent(text));
-        }}
-        className="block w-full text-xs text-muted-foreground"
-      />
-      <textarea
-        rows={5}
-        value={importContent}
-        onChange={(e) => setImportContent(e.target.value)}
-        placeholder={
-          step.placeholder !== undefined
-            ? resolveDisplayText(step.placeholder, locale)
-            : undefined
-        }
-        className="w-full rounded-(--radius-control) border border-input bg-background p-2.5 text-xs font-mono"
-      />
+          className={`w-full rounded-(--radius-control) border bg-background p-2.5 font-mono text-xs ${
+            importError ? "border-destructive" : "border-input"
+          }`}
+        />
+        {importError && (
+          <p
+            id="flow-import-error"
+            role="alert"
+            className="text-xs text-destructive"
+          >
+            {importError}
+          </p>
+        )}
+      </div>
       <CancelFooter
         onDismiss={onDismiss}
         cancelLabel={t("common.cancel", "Cancel")}
@@ -572,7 +713,7 @@ function ConfirmStepView({
               <dt className="text-muted-foreground">
                 {resolveDisplayText(row.label, locale)}
               </dt>
-              <dd className="font-mono">{row.value}</dd>
+              <dd className="min-w-0 break-all font-mono">{row.value}</dd>
             </div>
           ))}
         </dl>
@@ -881,7 +1022,7 @@ export function ConfigFlowDialog() {
       }}
     >
       {/* A fixed column stops long links or step content from widening the dialog. */}
-      <DialogContent className="grid-cols-[minmax(0,1fr)] sm:max-w-lg">
+      <DialogContent className="max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           {description ? (
@@ -910,6 +1051,7 @@ export function ConfigFlowDialog() {
             onOpenProxySettings={() => {
               void dismiss();
               requestSettingsNavigation("desktop");
+              emitSettingsRequest("desktop");
             }}
           />
         )}
@@ -988,7 +1130,9 @@ export function ConfigFlowDialog() {
                 {Object.entries(step.summary).map(([key, value]) => (
                   <div key={key} className="flex justify-between gap-4">
                     <dt className="text-muted-foreground">{key}</dt>
-                    <dd className="font-mono">{String(value)}</dd>
+                    <dd className="min-w-0 break-all font-mono">
+                      {String(value)}
+                    </dd>
                   </div>
                 ))}
               </dl>

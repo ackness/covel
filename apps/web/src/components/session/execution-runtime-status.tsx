@@ -192,7 +192,7 @@ export function RuntimeChip({
             : rt.status === "failed"
               ? "border-destructive/30 bg-destructive/5 text-destructive"
               : rt.status === "skipped"
-                ? "border-border/40 bg-muted/20 text-muted-foreground/70 italic"
+                ? "border-border/40 bg-muted/20 text-muted-foreground/70"
                 : rt.status === "suspended"
                   ? "border-amber-500/40 bg-amber-500/5 text-amber-700 dark:text-amber-400"
                   : "border-border/50 bg-muted/30 text-muted-foreground")
@@ -234,7 +234,7 @@ export function RuntimeChip({
         </span>
       )}
       {rt.detail === "[cached]" && (
-        <span className="text-[10px] text-muted-foreground/60 italic">
+        <span className="text-[10px] text-muted-foreground/60">
           {t("session.cached")}
         </span>
       )}
@@ -249,7 +249,7 @@ export function RuntimeChip({
             e.stopPropagation();
             onRetry(rt.runtimeId);
           }}
-          className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity ml-0.5 p-0.5 hover:text-primary"
+          className="ml-0.5 inline-flex size-6 items-center justify-center rounded-sm opacity-0 transition-opacity hover:text-primary focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 group-hover:opacity-100 [@media(hover:none)]:opacity-100"
           type="button"
           aria-label={retryFromLabel}
           title={retryFromLabel}

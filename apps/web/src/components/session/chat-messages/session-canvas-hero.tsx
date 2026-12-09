@@ -6,6 +6,7 @@ import { resolveI18n } from "@/lib/catalog/helpers.js";
 import { worldVisual } from "@/lib/world-visuals.js";
 import { worldDisplayText } from "@/lib/world-locale.js";
 import type { WorldRecord } from "@/services/api.js";
+import { contrastRatio } from "@/theme-system/color.js";
 
 interface SessionCanvasHeroProps {
   world: WorldRecord | null;
@@ -14,6 +15,20 @@ interface SessionCanvasHeroProps {
   onBegin: () => void;
   beginLabel: string;
   hintLabel: string;
+}
+
+function resolveHeroButtonColors(
+  accent: string,
+): { background: string; color: string } | null {
+  const trimmed = accent.trim();
+  if (!trimmed || trimmed.startsWith("var(")) return null;
+  const darkContrast = contrastRatio("#0b0e14", trimmed);
+  const lightContrast = contrastRatio("#ffffff", trimmed);
+  if (darkContrast === null || lightContrast === null) return null;
+  return {
+    background: trimmed,
+    color: darkContrast >= lightContrast ? "#0b0e14" : "#ffffff",
+  };
 }
 
 export function SessionCanvasHero({
@@ -53,6 +68,7 @@ export function SessionCanvasHero({
   })();
   const summary = displayText?.description ?? "";
   const visual = worldVisual(world);
+  const buttonColors = resolveHeroButtonColors(visual.accent);
 
   return (
     <div
@@ -89,7 +105,7 @@ export function SessionCanvasHero({
           {chips.map((chip, i) => (
             <span
               key={`${chip}-${i}`}
-              className="ui-tag border-white/16 bg-black/20 text-white/70 backdrop-blur-sm"
+              className="ui-world-cover-badge text-white/90"
             >
               {chip}
             </span>
@@ -98,7 +114,7 @@ export function SessionCanvasHero({
 
         <div className="max-w-2xl">
           <h2
-            className="ui-title text-3xl leading-tight tracking-tight text-white md:text-[2.65rem]"
+            className="ui-title text-3xl leading-tight text-white md:text-[2.65rem]"
             style={{ textWrap: "balance" } as React.CSSProperties}
           >
             {hook || hintLabel}
@@ -111,9 +127,14 @@ export function SessionCanvasHero({
           )}
 
           <Button
+            type="button"
             size="lg"
-            className="mt-7 px-7 py-5 text-sm font-bold uppercase tracking-widest"
-            style={{ background: "var(--world-accent)", color: "black" }}
+            className={
+              buttonColors
+                ? "mt-7 px-7 py-5 text-sm font-bold uppercase tracking-widest hover:opacity-90"
+                : "mt-7 px-7 py-5 text-sm font-bold uppercase tracking-widest"
+            }
+            style={buttonColors ?? undefined}
             onClick={onBegin}
           >
             <Flame className="w-4 h-4 mr-2" />

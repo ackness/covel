@@ -245,7 +245,7 @@ export function InstancePluginPanel({
 
   if (forbidWebview && spec.webview) {
     return (
-      <p className="text-xs text-muted-foreground italic">
+      <p className="text-xs text-muted-foreground">
         {t(
           "platform.webviewNotAllowed",
           "Webviews are not permitted in this slot.",

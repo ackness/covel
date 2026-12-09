@@ -1,5 +1,5 @@
 import { useDismissibleMenu } from "@/hooks/use-dismissible-menu.js";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { LayoutGrid, type LucideIcon } from "lucide-react";
 
 export interface PanelTabMenuItem {
@@ -25,13 +25,32 @@ export function PanelTabMenu({
   readonly onSelect: (value: string) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const { containerRef } = useDismissibleMenu(open, setOpen);
+  const { containerRef, triggerRef } = useDismissibleMenu(open, setOpen, true);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const menu = menuRef.current;
+    if (!menu) return;
+    const target =
+      menu.querySelector<HTMLButtonElement>(
+        '[role="menuitemradio"][aria-checked="true"]',
+      ) ?? menu.querySelector<HTMLButtonElement>('[role="menuitemradio"]');
+    target?.focus();
+  }, [open]);
 
   return (
     <div ref={containerRef} className="shrink-0">
       <button
+        ref={triggerRef}
         type="button"
         onClick={() => setOpen((value) => !value)}
+        onKeyDown={(event) => {
+          if (!open && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+            event.preventDefault();
+            setOpen(true);
+          }
+        }}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={label}
@@ -44,8 +63,34 @@ export function PanelTabMenu({
       </button>
       {open && (
         <div
+          ref={menuRef}
           role="menu"
           aria-label={label}
+          onKeyDown={(event) => {
+            const buttons = Array.from(
+              event.currentTarget.querySelectorAll<HTMLButtonElement>(
+                '[role="menuitemradio"]',
+              ),
+            );
+            if (buttons.length === 0) return;
+            const current = buttons.findIndex(
+              (button) => button === document.activeElement,
+            );
+            const nextIndex =
+              event.key === "ArrowDown" || event.key === "ArrowRight"
+                ? ((current < 0 ? -1 : current) + 1) % buttons.length
+                : event.key === "ArrowUp" || event.key === "ArrowLeft"
+                  ? ((current <= 0 ? buttons.length : current) - 1) %
+                    buttons.length
+                  : event.key === "Home"
+                    ? 0
+                    : event.key === "End"
+                      ? buttons.length - 1
+                      : -1;
+            if (nextIndex < 0) return;
+            event.preventDefault();
+            buttons[nextIndex]?.focus();
+          }}
           className="ui-dialog-shell absolute inset-x-2 top-full z-30 mt-1 grid max-h-[60vh] grid-cols-[repeat(auto-fill,minmax(8.5rem,1fr))] gap-1 overflow-y-auto overscroll-contain p-1.5"
         >
           {items.map((item) => {

@@ -13,13 +13,7 @@ import {
   playerVisibleLore,
   withNarratorOnlyLore,
 } from "@covel/shared";
-import {
-  AlertCircle,
-  AlertTriangle,
-  Play,
-  ArrowLeft,
-  Loader2,
-} from "lucide-react";
+import { AlertCircle, AlertTriangle, Play, Loader2 } from "lucide-react";
 import * as api from "@/services/api.js";
 import { Button } from "@/components/ui/button.js";
 import { SettingsDialog } from "@/settings/SettingsDialog.js";
@@ -388,6 +382,27 @@ export function SessionPrepScreen({
   const [isStarting, setIsStarting] = useState(false);
   const [resumingId, setResumingId] = useState<string | null>(null);
   const [saveName, setSaveName] = useState("");
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const startButtonRef = useRef<HTMLButtonElement>(null);
+  const [primaryStartVisible, setPrimaryStartVisible] = useState(true);
+
+  useEffect(() => {
+    const button = startButtonRef.current;
+    const root = scrollContainerRef.current;
+    if (!button || typeof IntersectionObserver === "undefined") {
+      setPrimaryStartVisible(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (entry) setPrimaryStartVisible(entry.isIntersecting);
+      },
+      { root, threshold: 0 },
+    );
+    observer.observe(button);
+    return () => observer.disconnect();
+  }, []);
 
   const handleStart = useCallback(
     async (allowMissingCredentials = false) => {
@@ -494,7 +509,10 @@ export function SessionPrepScreen({
         }}
         onStart={() => void handleStart(true)}
       />
-      <div className="h-full w-full overflow-y-auto overscroll-contain">
+      <div
+        ref={scrollContainerRef}
+        className="h-full w-full overflow-y-auto overscroll-contain"
+      >
         <div className="mx-auto max-w-6xl px-4 sm:px-6 pb-24 pt-5 md:px-10 md:py-8">
           <header
             className="ui-prep-hero relative mb-6 overflow-hidden rounded-(--radius-card) border border-(--rule-color)"
@@ -518,15 +536,6 @@ export function SessionPrepScreen({
             />
             <div className="relative z-10 flex min-h-56 flex-col justify-between gap-7 p-5 text-white sm:p-6 md:min-h-62 md:p-8">
               <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="ui-world-glass h-8.5 gap-2 rounded-(--radius-control) border px-3.5 has-[>svg]:px-3.5"
-                  onClick={onBack}
-                >
-                  <ArrowLeft className="h-3.5 w-3.5" aria-hidden />
-                  {t("session.breadcrumbWorldSelect", "Select World")}
-                </Button>
                 <SessionBreadcrumb
                   step="prep"
                   worldName={displayText.name ?? ""}
@@ -550,7 +559,7 @@ export function SessionPrepScreen({
                     </span>
                   )}
                 </div>
-                <h1 className="ui-title text-3xl leading-[1.12] tracking-tight text-white [text-shadow:0_2px_20px_rgb(0_0_0/0.5)] sm:text-4xl md:text-[2.75rem]">
+                <h1 className="ui-title text-3xl leading-[1.12] text-white [text-shadow:0_2px_20px_rgb(0_0_0/0.5)] sm:text-4xl md:text-[2.75rem]">
                   {displayText.name ?? ""}
                 </h1>
                 {displayText.description && (
@@ -566,6 +575,7 @@ export function SessionPrepScreen({
             isStarting={isStarting}
             canStart={canStart}
             onStart={() => void handleStart()}
+            startButtonRef={startButtonRef}
             saveName={saveName}
             onSaveNameChange={setSaveName}
             roles={SEAT_ROLES}
@@ -809,9 +819,7 @@ export function SessionPrepScreen({
               className="mt-6 space-y-4"
             >
               <div className="flex items-baseline justify-between gap-3">
-                <h2 className="ui-title text-lg tracking-tight">
-                  {t("session.customStart")}
-                </h2>
+                <h2 className="ui-title text-lg">{t("session.customStart")}</h2>
               </div>
               <div className="space-y-4">
                 <WorldLoreCard
@@ -915,22 +923,28 @@ export function SessionPrepScreen({
         </div>
       </div>
 
-      <div className="absolute inset-x-0 bottom-0 z-30 border-t border-border bg-background/92 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur-xl md:hidden">
-        <Button
-          className="h-12 w-full font-semibold shadow-(--shadow-pop)"
-          disabled={!canStart}
-          onClick={() => void handleStart()}
+      {!primaryStartVisible && (
+        <div
+          data-testid="mobile-start-bar"
+          className="absolute inset-x-0 bottom-0 z-30 border-t border-border bg-background/92 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur-xl md:hidden"
         >
-          {isStarting ? (
-            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-          ) : (
-            <Play className="mr-2 h-4 w-4" />
-          )}
-          {isStarting
-            ? t("session.startingGame", "Creating…")
-            : t("session.startGame", "Start Game")}
-        </Button>
-      </div>
+          <Button
+            type="button"
+            className="h-12 w-full font-semibold shadow-(--shadow-pop)"
+            disabled={!canStart}
+            onClick={() => void handleStart()}
+          >
+            {isStarting ? (
+              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+            ) : (
+              <Play className="mr-2 h-4 w-4" />
+            )}
+            {isStarting
+              ? t("session.startingGame", "Creating…")
+              : t("session.startGame", "Start Game")}
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

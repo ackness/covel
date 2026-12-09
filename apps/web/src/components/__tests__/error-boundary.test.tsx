@@ -1,7 +1,13 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
-import { AppErrorBoundary } from "../error-boundary.js";
+import { AppErrorBoundary, PluginSurfaceBoundary } from "../error-boundary.js";
 
 const message =
   "Failed to fetch dynamically imported module: /assets/game-view.js";
@@ -44,3 +50,41 @@ it.each([
     expect(writeText).toHaveBeenCalledExactlyOnceWith(expected);
   },
 );
+
+it("exposes accessible alerts, scroll safety, explicit button types, and copied status", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  const error = new TypeError(message);
+
+  const { unmount } = render(
+    <AppErrorBoundary>
+      <Throw error={error} />
+    </AppErrorBoundary>,
+  );
+  const appAlert = screen.getByRole("alert");
+  expect(appAlert.className).toContain("min-h-full");
+  expect(appAlert.className).toContain("overflow-y-auto");
+  for (const btn of screen.getAllByRole("button")) {
+    expect(btn.getAttribute("type")).toBe("button");
+  }
+  await act(async () => {
+    fireEvent.click(
+      screen.getByRole("button", { name: i18n.t("error.boundary.copyError") }),
+    );
+  });
+  expect(screen.getByRole("status").textContent).toBe(
+    i18n.t("error.boundary.copied"),
+  );
+  unmount();
+
+  render(
+    <PluginSurfaceBoundary surfaceLabel="Notes">
+      <Throw error={error} />
+    </PluginSurfaceBoundary>,
+  );
+  expect(screen.getByRole("alert")).toBeTruthy();
+  for (const btn of screen.getAllByRole("button")) {
+    expect(btn.getAttribute("type")).toBe("button");
+  }
+});

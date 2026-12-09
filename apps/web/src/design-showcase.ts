@@ -2,6 +2,10 @@ import { resolveI18nText } from "@covel/shared";
 import i18n, { i18nReady } from "@/i18n";
 import { localeRegistry } from "@/i18n/catalog-registry.js";
 import { applyAppearance, applyColorScheme } from "@/lib/appearance.js";
+import {
+  applyThemeLayout,
+  resolveThemeLayout,
+} from "@/theme-system/layout.js";
 import { getBuiltinThemes } from "@/theme-system/builtins.js";
 import { syncThemeStyles } from "@/theme-system/runtime.js";
 import { resolveThemeSelection } from "@/theme-system/selection.js";
@@ -15,8 +19,7 @@ const sampleLocale =
 const schemeButtons =
   document.querySelectorAll<HTMLButtonElement>("[data-scheme-btn]");
 const schemeHint = document.querySelector<HTMLElement>("#scheme-locked-hint")!;
-const themeExamples =
-  document.querySelectorAll<HTMLButtonElement>("[data-apply-theme]");
+const themeList = document.querySelector<HTMLElement>("#showcase-theme-list")!;
 const swatches = document.querySelector<HTMLElement>("#swatch-grid")!;
 const tokenList = document.querySelector<HTMLElement>("#token-list")!;
 const root = document.documentElement;
@@ -63,6 +66,7 @@ const swatchTokens = [
   "--surface-rail",
   "--surface-inset",
   "--surface-elevated",
+  "--surface-dialog",
   "--color-foreground",
   "--color-muted-foreground",
   "--rule-color",
@@ -75,15 +79,24 @@ const swatchTokens = [
 ];
 const referenceTokens = [
   ...swatchTokens,
+  "--surface-story",
   "--rule-style",
   "--type-display",
   "--type-body",
   "--type-mono",
   "--ambience-image",
+  "--ambience-opacity",
+  "--ambience-blend",
   "--noise-opacity",
+  "--radius-sm",
+  "--radius-md",
+  "--radius-lg",
+  "--radius-xl",
   "--radius-card",
   "--radius-control",
   "--radius-dialog",
+  "--story-max-width",
+  "--session-column-max-width",
   "--ui-gap-label",
   "--ui-gap-inline",
   "--ui-gap-field",
@@ -120,6 +133,7 @@ function applyTheme(id: string, requestedScheme: string | null) {
     requestedScheme,
   );
   if (!theme) return;
+  applyThemeLayout(resolveThemeLayout(theme.layout));
   applyAppearance(theme.id);
   applyColorScheme(scheme);
   themeSelect.value = theme.id;
@@ -132,7 +146,9 @@ function applyTheme(id: string, requestedScheme: string | null) {
       String(button.dataset.schemeBtn === scheme),
     );
   }
-  for (const button of themeExamples) {
+  for (const button of themeList.querySelectorAll<HTMLButtonElement>(
+    "[data-apply-theme]",
+  )) {
     const selected = button.dataset.applyTheme === theme.id;
     button.setAttribute("aria-pressed", String(selected));
     button.textContent = translate(selected ? "current" : "apply");
@@ -145,6 +161,49 @@ function applyTheme(id: string, requestedScheme: string | null) {
     theme.schemes.length === 1 ? translate(`${scheme}Only`) : "";
   savePreference("theme", theme.id);
   savePreference("scheme", scheme);
+}
+
+function renderThemeList(locale: string) {
+  themeList.replaceChildren(
+    ...getBuiltinThemes().map((theme) => {
+      const row = document.createElement("div");
+      row.className = "ui-band";
+      row.dataset.tone = "muted";
+
+      const top = document.createElement("div");
+      top.className = "row";
+      top.style.justifyContent = "space-between";
+
+      const info = document.createElement("div");
+      info.className = "row";
+
+      const name = document.createElement("span");
+      name.className = "ui-section-title small";
+      name.textContent = resolveI18nText(theme.label, locale) ?? theme.id;
+
+      const badge = document.createElement("span");
+      badge.className = "ui-tag";
+      badge.dataset.copy = "builtIn";
+      badge.textContent = translate("builtIn");
+
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "ui-btn";
+      button.dataset.applyTheme = theme.id;
+
+      info.append(name, badge);
+      top.append(info, button);
+
+      const meta = document.createElement("div");
+      meta.className = "ui-meta";
+      meta.style.marginTop = "0.25rem";
+      meta.style.fontSize = "0.6875rem";
+      meta.textContent = theme.id;
+
+      row.append(top, meta);
+      return row;
+    }),
+  );
 }
 
 function updateTokenValues() {
@@ -169,6 +228,7 @@ function renderLocale(locale: string) {
       ({ id, label }) => new Option(resolveI18nText(label, locale) ?? id, id),
     ),
   );
+  renderThemeList(locale);
   for (const element of document.querySelectorAll<HTMLElement>("[data-copy]")) {
     element.textContent = translate(element.dataset.copy!);
   }
@@ -219,7 +279,7 @@ await i18nReady;
 const savedLocale = localeRegistry.match(readPreference("locale") ?? "")?.code;
 if (savedLocale) await i18n.changeLanguage(savedLocale);
 syncThemeStyles(getBuiltinThemes());
-applyTheme(readPreference("theme") ?? "paper", readPreference("scheme"));
+applyTheme(readPreference("theme") ?? "stage", readPreference("scheme"));
 renderLocale(i18n.language);
 i18n.on("languageChanged", renderLocale);
 
@@ -233,9 +293,11 @@ for (const button of schemeButtons) {
     updateTokenValues();
   });
 }
-for (const button of themeExamples) {
-  button.addEventListener("click", () => {
-    applyTheme(button.dataset.applyTheme!, root.dataset.scheme!);
-    updateTokenValues();
-  });
-}
+themeList.addEventListener("click", (event) => {
+  const button = (
+    event.target as Element | null
+  )?.closest<HTMLButtonElement>("[data-apply-theme]");
+  if (!button) return;
+  applyTheme(button.dataset.applyTheme!, root.dataset.scheme!);
+  updateTokenValues();
+});

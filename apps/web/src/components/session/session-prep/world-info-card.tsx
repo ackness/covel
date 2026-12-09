@@ -70,6 +70,7 @@ export function WorldInfoCard({
         expanded={expanded}
         onToggle={onToggle}
         contentId="world-info-card-content"
+        level={2}
         summary={summaryParts.join(" · ") || undefined}
       >
         <MapIcon

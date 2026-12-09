@@ -325,13 +325,14 @@ export function AiWorldGenerator({
   return (
     <Dialog open={open} onOpenChange={handleClose}>
       <DialogContent
-        className="max-h-[92dvh] w-[calc(100%-1rem)] overflow-hidden p-0 sm:max-w-5xl"
+        showCloseButton={!isWorking}
+        className="flex max-h-[92dvh] w-[calc(100%-1rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-5xl"
         onPointerDownOutside={(event) => {
           // A press beside the dialog is a slip, not a request to close it.
           event.preventDefault();
         }}
       >
-        <div className="flex items-center justify-between border-b border-border bg-muted/25 py-3 pr-14 pl-5">
+        <div className="flex shrink-0 items-center justify-between border-b border-border bg-muted/25 py-3 pr-14 pl-5">
           <div className="flex min-w-0 items-center gap-3">
             <span className="relative flex h-9 w-9 items-center justify-center rounded-full bg-primary/12 text-primary">
               <Bot className="h-4 w-4" />
@@ -356,7 +357,7 @@ export function AiWorldGenerator({
           </span>
         </div>
 
-        <div className="max-h-[calc(92dvh-64px)] overflow-y-auto overscroll-contain px-5 pt-5 pb-24 sm:px-6 sm:pb-6">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-5 sm:px-6">
           <DialogHeader className="space-y-2 text-left">
             <DialogTitle className="font-display text-2xl leading-tight font-bold tracking-tight md:text-3xl">
               {t(
@@ -471,49 +472,49 @@ export function AiWorldGenerator({
               onAdditionalInstructionsChange={setAdditionalInstructions}
             />
           </div>
+        </div>
 
-          <div className="sticky bottom-0 z-10 -mx-5 -mb-20 mt-5 flex items-center justify-between gap-3 border-t border-border bg-background/95 px-5 pt-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur sm:-mx-6 sm:-mb-2 sm:px-6">
-            <p className="hidden max-w-xl text-[11px] leading-relaxed text-muted-foreground sm:block">
-              {t(
-                "world.aiPortableHint",
-                "Text content such as characters, rules, and lore stays available in file, database, and browser-local worlds.",
-              )}
-            </p>
-            <div className="ml-auto flex items-center gap-2">
-              {isWorking ? (
-                <Button variant="outline" size="sm" onClick={handleCancel}>
-                  {t("common.cancel", "Cancel")}
-                </Button>
-              ) : warnings.length > 0 ? (
-                <Button size="sm" onClick={() => handleClose(false)}>
-                  {t("common.close", "Close")}
-                </Button>
-              ) : (
-                <>
-                  {phase === "error" && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => {
-                        setPhase("idle");
-                        setError(null);
-                      }}
-                    >
-                      {t("world.aiRetry", "Retry")}
-                    </Button>
-                  )}
+        <div className="flex shrink-0 items-center justify-between gap-3 border-t border-border bg-background/95 px-5 pt-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur sm:px-6">
+          <p className="hidden max-w-xl text-[11px] leading-relaxed text-muted-foreground sm:block">
+            {t(
+              "world.aiPortableHint",
+              "Text content such as characters, rules, and lore stays available in file, database, and browser-local worlds.",
+            )}
+          </p>
+          <div className="ml-auto flex items-center gap-2">
+            {isWorking ? (
+              <Button variant="outline" size="sm" onClick={handleCancel}>
+                {t("common.cancel", "Cancel")}
+              </Button>
+            ) : warnings.length > 0 ? (
+              <Button size="sm" onClick={() => handleClose(false)}>
+                {t("common.close", "Close")}
+              </Button>
+            ) : (
+              <>
+                {phase === "error" && (
                   <Button
+                    variant="outline"
                     size="sm"
-                    onClick={handleGenerate}
-                    disabled={!prompt.trim() || phase === "done"}
-                    className="px-5"
+                    onClick={() => {
+                      setPhase("idle");
+                      setError(null);
+                    }}
                   >
-                    <Sparkles className="mr-1.5 h-4 w-4" />
-                    {t("world.aiGenerate", "Start Building")}
+                    {t("world.aiRetry", "Retry")}
                   </Button>
-                </>
-              )}
-            </div>
+                )}
+                <Button
+                  size="sm"
+                  onClick={handleGenerate}
+                  disabled={!prompt.trim() || phase === "done"}
+                  className="px-5"
+                >
+                  <Sparkles className="mr-1.5 h-4 w-4" />
+                  {t("world.aiGenerate", "Start Building")}
+                </Button>
+              </>
+            )}
           </div>
         </div>
       </DialogContent>

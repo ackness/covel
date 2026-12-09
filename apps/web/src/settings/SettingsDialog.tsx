@@ -265,7 +265,17 @@ export function SettingsDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="settings-workspace flex h-[calc(100dvh-1rem)] max-w-7xl flex-col gap-0 overflow-hidden p-0 md:h-[min(92dvh,64rem)]">
+      <DialogContent
+        className="settings-workspace flex h-[calc(100dvh-1rem)] max-w-7xl flex-col gap-0 overflow-hidden p-0 md:h-[min(92dvh,64rem)]"
+        onOpenAutoFocus={(event) => {
+          if (
+            typeof window !== "undefined" &&
+            window.matchMedia?.("(pointer: coarse)")?.matches
+          ) {
+            event.preventDefault();
+          }
+        }}
+      >
         <DialogHeader className="ui-workspace-rule ui-workspace-content flex min-h-16 justify-center text-left">
           <DialogTitle className="ui-title text-lg">
             {t("settings.title")}
@@ -328,51 +338,59 @@ export function SettingsDialog({
                   ))}
               </select>
             </div>
-            <nav
-              aria-label={t("settings.title")}
-              className="ui-scroll hidden min-h-0 flex-1 flex-col overflow-y-auto pb-4 md:flex"
-            >
-              {filtered.map((node) => {
-                const isHeader = node.kind === "header";
-                const isSelected = selected === node.id;
-                if (isHeader) {
+            <div className="relative hidden min-h-0 flex-1 flex-col md:flex">
+              <nav
+                aria-label={t("settings.title")}
+                className="ui-scroll flex min-h-0 flex-1 flex-col overflow-y-auto pb-8"
+              >
+                {filtered.map((node) => {
+                  const isHeader = node.kind === "header";
+                  const isSelected = selected === node.id;
+                  if (isHeader) {
+                    return (
+                      <h3
+                        key={node.id}
+                        className="px-4 pt-4 pb-1 text-xs font-medium text-muted-foreground"
+                      >
+                        {node.label}
+                      </h3>
+                    );
+                  }
+                  const Icon = navIcon(node);
                   return (
-                    <h3
+                    <button
                       key={node.id}
-                      className="px-4 pt-4 pb-1 text-xs font-medium text-muted-foreground"
+                      type="button"
+                      onClick={() => setSelected(node.id)}
+                      aria-current={isSelected ? "page" : undefined}
+                      className="ui-rail-item flex w-full items-center gap-2 px-4 py-1.5 text-left text-sm transition-colors aria-[current=page]:font-medium"
                     >
-                      {node.label}
-                    </h3>
+                      <Icon
+                        aria-hidden
+                        className={
+                          "size-3.5 shrink-0 " +
+                          (isSelected
+                            ? "text-(--accent-primary)"
+                            : "opacity-70")
+                        }
+                      />
+                      <span className="min-w-0 wrap-break-word leading-snug">
+                        {node.label}
+                      </span>
+                    </button>
                   );
-                }
-                const Icon = navIcon(node);
-                return (
-                  <button
-                    key={node.id}
-                    type="button"
-                    onClick={() => setSelected(node.id)}
-                    aria-current={isSelected ? "page" : undefined}
-                    className="ui-rail-item flex w-full items-center gap-2 px-4 py-1.5 text-left text-sm transition-colors aria-[current=page]:font-medium"
-                  >
-                    <Icon
-                      aria-hidden
-                      className={
-                        "size-3.5 shrink-0 " +
-                        (isSelected ? "text-(--accent-primary)" : "opacity-70")
-                      }
-                    />
-                    <span className="min-w-0 wrap-break-word leading-snug">
-                      {node.label}
-                    </span>
-                  </button>
-                );
-              })}
-              {filtered.length === 0 && (
-                <div className="px-4 py-2 text-xs text-muted-foreground">
-                  {t("settings.noResults", { query })}
-                </div>
-              )}
-            </nav>
+                })}
+                {filtered.length === 0 && (
+                  <div className="px-4 py-2 text-xs text-muted-foreground">
+                    {t("settings.noResults", { query })}
+                  </div>
+                )}
+              </nav>
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-linear-to-t from-(--surface-rail) to-transparent"
+              />
+            </div>
           </aside>
           <section
             ref={contentRef}
@@ -452,6 +470,7 @@ function renderPane(
     return (
       <>
         <SettingsPaneHeader
+          className="max-w-2xl"
           title={node.label}
           description={t("settings.paneDataDescription")}
         />
@@ -485,7 +504,12 @@ function renderPane(
   )
     return (
       <>
-        <SettingsPaneHeader title={node.label} />
+        <SettingsPaneHeader
+          className={
+            node.id === OPERATOR_ACCESS_NODE_ID ? "max-w-2xl" : undefined
+          }
+          title={node.label}
+        />
         {node.id === "desktop" ? (
           <DesktopPane />
         ) : node.id === APPEARANCE_NODE_ID ? (
@@ -499,6 +523,7 @@ function renderPane(
     return (
       <>
         <SettingsPaneHeader
+          className="max-w-4xl"
           title={node.label}
           description={t("settings.panePermissionsDescription")}
         />
@@ -509,13 +534,13 @@ function renderPane(
     return <PackagesPane onNavigate={onNavigate} />;
   if (node.kind === "plugin")
     return (
-      <>
+      <div className="max-w-3xl">
         <SettingsPaneHeader
           title={node.label}
           description={t("settings.panePluginDescription")}
         />
         <PluginSettingsPane entries={node.children} />
-      </>
+      </div>
     );
 
   if (node.id === GENERAL_NODE_ID || node.id === ADVANCED_NODE_ID) {
@@ -529,14 +554,14 @@ function renderPane(
     );
   }
   return (
-    <>
+    <div className="max-w-3xl">
       <SettingsPaneHeader title={node.label} />
       <SettingFieldList>
         {node.children.map((entry) => (
           <SettingWidget key={entry.key} entry={entry} />
         ))}
       </SettingFieldList>
-    </>
+    </div>
   );
 }
 
@@ -548,7 +573,7 @@ function EntryPane({ node, t }: { node: NavNode; t: TranslateFn }) {
   const reading = node.children.filter((entry) => READING_KEYS.has(entry.key));
   const rest = node.children.filter((entry) => !READING_KEYS.has(entry.key));
   return (
-    <>
+    <div className="max-w-3xl">
       <SettingsPaneHeader
         title={node.label}
         description={t(
@@ -563,7 +588,7 @@ function EntryPane({ node, t }: { node: NavNode; t: TranslateFn }) {
         ))}
       </SettingFieldList>
       {reading.length > 0 && (
-        <section className="mt-6 max-w-2xl space-y-3">
+        <section className="mt-6 space-y-3">
           <h3 className="settings-section-title">
             {t("settings.readingHeading")}
           </h3>
@@ -574,6 +599,6 @@ function EntryPane({ node, t }: { node: NavNode; t: TranslateFn }) {
           </SettingFieldList>
         </section>
       )}
-    </>
+    </div>
   );
 }
