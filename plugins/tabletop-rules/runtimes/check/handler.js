@@ -118,10 +118,12 @@ export default async function (ctx) {
  * narrative prompts name them in both languages; the rest is an instruction.
  */
 function settled(receipt, locale) {
-  // The model reads the check, not the rows it is stored under.
+  // The model reads the check, not the rows it is stored under or whose
+  // character it is.
   const {
     submissionId: _submission,
     resolvedTurnId: _turn,
+    characterId: _character,
     ...check
   } = receipt ?? {};
   return {

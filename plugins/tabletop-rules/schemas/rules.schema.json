@@ -9,7 +9,7 @@
     "costs": {
       "type": "array",
       "minItems": 2,
-      "maxItems": 10001,
+      "maxItems": 1000,
       "description": "Optional point cost table shared by every attribute: costs[i] is the total cost of base + i, starting at 0 (D&D point buy: [0, 1, 2, 3, 4, 5, 7, 9]). Without it each point costs 1.",
       "items": { "type": "integer", "minimum": 0, "maximum": 10000 }
     },

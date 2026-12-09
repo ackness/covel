@@ -1,6 +1,6 @@
 ### Added
 
-- **Point buy can price higher values more.** A form budget field takes a `costs` table, where `costs[i]` is the total cost of the value `base + i`, and Ability Checks reads the same `costs` from `data/tabletop-rules.json`. The creation form lists the price of each value and its steppers charge by the table, so D&D point buy (27 points, 8 to 15, a 15 costs 9) works. See [point buy and dice checks](../en/recipes/point-buy.md).
+- **Point buy can price higher values more.** A form budget field takes a `costs` table, where `costs[i]` is the total cost of the value `base + i`, and Ability Checks reads the same `costs` from `data/tabletop-rules.json`. The creation form lists the price of each value and its steppers charge by the table, so D&D point buy (27 points, 8 to 15, a 15 costs 9) works. A table has at most 1000 entries, and rules whose budget no allocation spends exactly are refused. See [point buy and dice checks](../en/recipes/point-buy.md).
 
 ### Changed
 

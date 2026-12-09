@@ -109,7 +109,7 @@ function validateRules(rules) {
     if (
       !Array.isArray(rules.costs) ||
       rules.costs.length <= longest ||
-      rules.costs.length > 10001 ||
+      rules.costs.length > MAX_COSTS ||
       rules.costs[0] !== 0 ||
       rules.costs.some(
         (cost, index) =>
@@ -128,6 +128,31 @@ function validateRules(rules) {
     )
   )
     return "Point budget exceeds attribute capacity";
+  if (rules.costs && !budgetReachable(rules))
+    return "No allocation spends the point budget exactly";
+}
+
+// The form takes at most this many costs per field.
+const MAX_COSTS = 1000;
+
+/**
+ * Whether some allocation spends exactly the budget under the cost table.
+ * Bit n of `reach` says n points can be spent by the attributes so far; each
+ * attribute shifts it by every cost it can take.
+ */
+function budgetReachable(rules) {
+  const mask = (1n << BigInt(rules.budget + 1)) - 1n;
+  let reach = 1n;
+  for (const attribute of rules.attributes) {
+    const costs = new Set(
+      rules.costs.slice(0, attribute.max - attribute.base + 1),
+    );
+    let next = 0n;
+    for (const cost of costs)
+      if (cost <= rules.budget) next |= (reach << BigInt(cost)) & mask;
+    reach = next;
+  }
+  return ((reach >> BigInt(rules.budget)) & 1n) === 1n;
 }
 
 /**

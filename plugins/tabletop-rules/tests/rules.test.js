@@ -149,6 +149,43 @@ describe("validateAllocation", () => {
       expect(validateAllocation({}, { ...pointBuy, costs })).toBe(
         "Invalid point cost table",
       );
+    // Longer than the form takes.
+    expect(
+      validateAllocation(
+        {},
+        { ...pointBuy, costs: Array.from({ length: 1001 }, (_, i) => i) },
+      ),
+    ).toBe("Invalid point cost table");
+  });
+
+  it("refuses a budget no allocation spends exactly", () => {
+    const one = (costs, budget) => ({
+      budget,
+      costs,
+      attributes: [{ id: "str", label: "str", base: 8, max: 9 }],
+    });
+    // Each choice costs 0 or 2: 1 cannot be spent.
+    expect(validateAllocation({ str: 8 }, one([0, 2], 1))).toBe(
+      "No allocation spends the point budget exactly",
+    );
+    expect(validateAllocation({ str: 9 }, one([0, 2], 2))).toBe(undefined);
+    // The standard 27 points over six abilities can be spent.
+    const standard = {
+      budget: 27,
+      costs: [0, 1, 2, 3, 4, 5, 7, 9],
+      attributes: ["str", "dex", "con", "int", "wis", "cha"].map((id) => ({
+        id,
+        label: id,
+        base: 8,
+        max: 15,
+      })),
+    };
+    expect(
+      validateAllocation(
+        { str: 15, dex: 14, con: 13, int: 12, wis: 10, cha: 8 },
+        standard,
+      ),
+    ).toBe(undefined);
   });
 
   it("answers in the session's language when given its translations", () => {

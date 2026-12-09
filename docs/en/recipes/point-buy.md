@@ -89,14 +89,18 @@ To set your own point total and limits, create `data/tabletop-rules.json`:
 | `max`    | The most this attribute can be raised to at the start                     |
 | `costs`  | An optional point cost table, see below                                   |
 
-Each point added costs 1 point of budget. To make high values cost more, add `costs`: entry i is the total number of points a value of `base + i` costs. It starts at 0, never goes down, and must reach the largest `max`. This is D&D point buy: six attributes start at 8, 27 points, at most 15 each, and a 14 or 15 costs 7 or 9 points in total.
+Each point added costs 1 point of budget. To make high values cost more, add `costs`: entry i is the total number of points a value of `base + i` costs. It starts at 0, never goes down, and must reach the largest `max`. This one makes Tidelamp's attributes cost more as they rise: a 3 costs 2 points in total and a 4 costs 4, so a budget of 5 can be one 4 and one 2. D&D point buy is written the same way: six attributes start at 8, 27 points, at most 15 each, with `costs` `[0, 1, 2, 3, 4, 5, 7, 9]`. Some allocation must spend the budget exactly, or the check reports an error.
 
 ```json
 {
   "id": "creation",
-  "budget": 27,
-  "costs": [0, 1, 2, 3, 4, 5, 7, 9],
-  "attributes": [{ "id": "resolve", "label": "胆识", "base": 8, "max": 15 }]
+  "budget": 5,
+  "costs": [0, 1, 2, 4],
+  "attributes": [
+    { "id": "resolve", "label": "胆识", "base": 1, "max": 4 },
+    { "id": "footing", "label": "脚力", "base": 1, "max": 4 },
+    { "id": "insight", "label": "眼力", "base": 1, "max": 4 }
+  ]
 }
 ```
 
