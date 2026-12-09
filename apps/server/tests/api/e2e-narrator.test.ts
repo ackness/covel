@@ -250,6 +250,7 @@ describe("E2E: Narrator game flow", () => {
     await markPreGameComplete(sessionId);
 
     // 2. Execute a turn over /api/actions (drain the SSE stream to completion).
+    const beforeMessages = mockLLM.allMessages.length;
     const turnRes = await app.request("/api/actions", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -284,9 +285,13 @@ describe("E2E: Narrator game flow", () => {
 
     // 3. Verify LLM was called with correct context
     expect(mockLLM.callCount).toBeGreaterThanOrEqual(1);
-    const narratorMessages = mockLLM.allMessages.find((messages) =>
-      messages.some((m) => m.role === "system" && m.content.includes("叙述者")),
-    );
+    const narratorMessages = mockLLM.allMessages
+      .slice(beforeMessages)
+      .find((messages) =>
+        messages.some(
+          (m) => m.role === "system" && m.content.includes("叙述者"),
+        ),
+      );
     const systemMsg = narratorMessages?.find((m) => m.role === "system");
     expect(systemMsg).toBeDefined();
     // System prompt carries the PLUGIN.md template; the player message rides

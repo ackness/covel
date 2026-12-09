@@ -7,7 +7,15 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import YAML from "yaml";
 import type { Hono } from "hono";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import type {
   LLMAdapter,
   LLMResponse,
@@ -84,6 +92,17 @@ class ChatModeMockLLM implements LLMAdapter {
     readonly tools: readonly string[];
     readonly messages: readonly LLMMessage[];
   }> = [];
+
+  reset(): void {
+    this.narratorCalls = 0;
+    this.scenePromptCalls = 0;
+    this.memoryCalls = 0;
+    this.trackerCalls = 0;
+    this.factCalls = 0;
+    this.timeCalls = 0;
+    this.dimensionCalls = 0;
+    this.calls.length = 0;
+  }
 
   async generate(params: {
     readonly messages: readonly LLMMessage[];
@@ -308,6 +327,10 @@ describe("HTTP API e2e: haruka academy chat mode", () => {
   afterAll(async () => {
     await closeTestApi(boot);
     await store?.close();
+  });
+
+  beforeEach(() => {
+    mockLLM.reset();
   });
 
   beforeAll(async () => {
@@ -714,6 +737,14 @@ describe("HTTP API e2e: haruka academy chat mode", () => {
     ).toMatchObject({ payload: { committed: true } });
     expect((await store.getSession(sessionId))?.completedPlayerTurns).toBe(
       turnsBefore + 1,
+    );
+    await vi.waitFor(
+      async () => {
+        const jobs = await listRuntimeJobs(store, { sessionId });
+        expect(jobs.length).toBeGreaterThanOrEqual(1);
+        expect(jobs.every((job) => job.status === "succeeded")).toBe(true);
+      },
+      { timeout: 15_000 },
     );
   });
 });

@@ -175,23 +175,32 @@ describe("session prep narrator-only lore", () => {
     fireEvent.click(screen.getAllByRole("button", { name: "Start Game" })[0]!);
     await waitFor(() => expect(onStart).toHaveBeenCalled());
     expect(onStart.mock.calls[0]![1]).toBeUndefined();
-    fireEvent.change(input, { target: { value: "My lore" } });
+    await act(async () => {
+      fireEvent.change(input, { target: { value: "My lore" } });
+    });
     fireEvent.click(screen.getAllByRole("button", { name: "Start Game" })[0]!);
+    await waitFor(() => expect(onStart).toHaveBeenCalledTimes(2));
     expect(onStart.mock.calls[1]![1]).toBe("My lore");
+    await act(async () => {});
   });
 
   it("keeps the narrator-only blocks in the draft of an edited lore", async () => {
     primeWorldRecord({ ...fullWorld, lore: marked });
     render(<SessionPrepScreen {...props()} />);
     const input = openLore() as HTMLTextAreaElement;
-    fireEvent.change(input, { target: { value: "A town." } });
+    await act(async () => {});
+    await act(async () => {
+      fireEvent.change(input, { target: { value: "A town." } });
+    });
     expect(input.value).toBe("A town.");
     const saved = vi.mocked(api.setWorldOverlay).mock.calls.at(-1)![1].lore;
     expect(saved).toContain("A town.");
     expect(saved).toContain("The keeper put the lamp out.");
     expect(saved).toContain("<!-- narrator-only -->");
     // Typing the visible lore back is the original again, not a draft.
-    fireEvent.change(input, { target: { value: "A village.\n\nRain." } });
+    await act(async () => {
+      fireEvent.change(input, { target: { value: "A village.\n\nRain." } });
+    });
     expect(api.removeWorldOverlay).toHaveBeenCalledWith("world-a");
   });
 });
@@ -204,6 +213,7 @@ describe("session prep full record", () => {
       vi.mocked(api.getWorldOverlay).mockReturnValueOnce(read.promise);
       const onStart = vi.fn();
       render(<SessionPrepScreen {...props({ onStart })} />);
+      await act(async () => {});
       fireEvent.click(screen.getByRole("radio", { name: ROLE_LABELS[role] }));
       const start = screen.getAllByRole("button", { name: "Start Game" })[0]!;
       expect(screen.getByText("Loading saved draft...")).toBeTruthy();
@@ -217,12 +227,14 @@ describe("session prep full record", () => {
       );
       expect((openLore() as HTMLTextAreaElement).value).toBe("Original A");
       fireEvent.click(start);
+      await waitFor(() => expect(onStart).toHaveBeenCalled());
       expect(onStart).toHaveBeenCalledWith(
         ["fixture-plugin"],
         undefined,
         [],
         role,
       );
+      await act(async () => {});
     },
   );
 
@@ -232,6 +244,7 @@ describe("session prep full record", () => {
     getWorld.mockReturnValueOnce(read.promise);
     const onStart = vi.fn();
     render(<SessionPrepScreen {...props({ onStart })} />);
+    await act(async () => {});
     // The header paints from the summary at once.
     expect(screen.getAllByText("World A").length).toBeGreaterThan(0);
     fireEvent.click(screen.getAllByRole("button", { name: "Start Game" })[0]!);
@@ -241,12 +254,14 @@ describe("session prep full record", () => {
       expect((openLore() as HTMLTextAreaElement).value).toBe("Original A"),
     );
     fireEvent.click(screen.getAllByRole("button", { name: "Start Game" })[0]!);
+    await waitFor(() => expect(onStart).toHaveBeenCalled());
     expect(onStart).toHaveBeenCalledWith(
       ["fixture-plugin"],
       undefined,
       [],
       "player",
     );
+    await act(async () => {});
   });
 });
 
@@ -270,6 +285,7 @@ describe("session prep lore ownership", () => {
     vi.mocked(api.getWorldOverlay).mockReturnValueOnce(read.promise);
     const onStart = vi.fn();
     render(<SessionPrepScreen {...props({ onStart })} />);
+    await act(async () => {});
     const start = screen.getAllByRole("button", {
       name: "Start Game",
     })[0]!;
@@ -288,6 +304,7 @@ describe("session prep lore ownership", () => {
       fireEvent.click(screen.getByRole("button", { name: "Retry" })),
     );
     fireEvent.click(start);
+    await waitFor(() => expect(onStart).toHaveBeenCalled());
     expect(onStart).toHaveBeenCalledWith(
       ["fixture-plugin"],
       "Recovered draft",
@@ -296,6 +313,7 @@ describe("session prep lore ownership", () => {
     );
     expect(JSON.stringify(warn.mock.calls)).not.toContain("Sensitive");
     warn.mockRestore();
+    await act(async () => {});
   });
 
   it("keeps failed draft writes retryable while starting with the displayed text", async () => {

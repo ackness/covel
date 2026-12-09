@@ -17,7 +17,15 @@ import {
  *   makes a check that needs them harder, read through `inventory.bag@2` and
  *   `affinity.tier@1`; the receipt is held to both.
  */
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import path from "node:path";
 import type { LLMAdapter, LLMResponse } from "@covel/runtime";
 import type { Proposal, RuntimeResult } from "@covel/shared";
@@ -187,6 +195,16 @@ describe("gameplay chains in a turn", () => {
     vi.unstubAllEnvs();
     await closeTestApi(boot);
     await store.close();
+  });
+
+  beforeEach(() => {
+    narrator.dice = [];
+    narrator.submissions = 0;
+    narrator.corrected = false;
+    narrator.storyPrompts = [];
+    narrator.receipt = wadeOn;
+    narrator.facts = {};
+    failRecorder = undefined;
   });
 
   /** A session in play with these plugins and stamina and wayfinding abilities. */

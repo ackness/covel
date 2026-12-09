@@ -1,6 +1,7 @@
 import { getSettings, initSettings } from "@/settings/store.js";
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -49,6 +50,7 @@ function worldTitles(): string[] {
 
 describe("world select — locale preference", () => {
   afterEach(async () => {
+    cleanup();
     await i18n.changeLanguage("zh-CN");
   });
 

@@ -1,13 +1,20 @@
 // @vitest-environment node
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { subscribeToast, type ToastEvent } from "@/lib/toast-channel";
 import { warnWhenCheckpointNearLimit } from "../sessions.js";
 
 describe("checkpoint size warning", () => {
   const toasts: ToastEvent[] = [];
-  const unsubscribe = subscribeToast((event) => toasts.push(event));
-  afterEach(() => {
+  let unsubscribe: (() => void) | undefined;
+
+  beforeEach(() => {
     toasts.length = 0;
+    unsubscribe = subscribeToast((event) => toasts.push(event));
+  });
+
+  afterEach(() => {
+    unsubscribe?.();
+    unsubscribe = undefined;
   });
 
   it("tells the player once when a checkpoint reaches 80% of the upload limit", () => {
@@ -30,6 +37,5 @@ describe("checkpoint size warning", () => {
     warnWhenCheckpointNearLimit("cjk", "界".repeat(30), 100);
     expect(toasts).toHaveLength(1);
     expect(toasts[0]!.message).toContain("90%");
-    unsubscribe();
   });
 });

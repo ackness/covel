@@ -68,7 +68,7 @@ it("projects only a matching session's safe palette and identity while the no-se
     tokens: { dark: { "--accent-primary": "#abcdef" } },
   };
   source.replace([{ theme, owner: "Author" }], "ready");
-  const { result } = renderHook(() => ({
+  const { result, unmount } = renderHook(() => ({
     session: useThemeSnapshot("session-one"),
     other: useThemeSnapshot("session-two"),
     base: useThemeSnapshot(),
@@ -91,6 +91,7 @@ it("projects only a matching session's safe palette and identity while the no-se
     });
     expect(result.current.session).toEqual(result.current.base);
   } finally {
+    unmount();
     source.dispose();
     vi.unstubAllGlobals();
   }

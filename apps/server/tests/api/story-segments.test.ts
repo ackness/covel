@@ -104,6 +104,7 @@ describe("segmented stories through the API", () => {
   let sessionId: string;
   let firstTurn: Frame[];
   let rejectCommit = false;
+  let recordingFirstTurn = false;
   const committedReadbacks: Promise<boolean>[] = [];
   const hooks = createHookPipeline();
   hooks.register({
@@ -115,14 +116,18 @@ describe("segmented stories through the API", () => {
         : { action: "continue" },
   });
 
-  const turn = async (requestId: string, words: string) => {
+  const turn = async (
+    requestId: string,
+    words: string,
+    targetSessionId = sessionId,
+  ) => {
     const res = await app.request("/api/actions", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         requestId,
         type: "submit_actions",
-        sessionId,
+        sessionId: targetSessionId,
         payload: { actions: [{ kind: "say", text: words }] },
       }),
     });
@@ -130,22 +135,7 @@ describe("segmented stories through the API", () => {
     return frames(res);
   };
 
-  beforeAll(async () => {
-    llm = new SegmentedNarrator();
-    boot = await bootstrapApi({
-      pluginsDir: PLUGINS_DIR,
-      llmAdapter: llm,
-      store: createMemoryStore(),
-      storeBackend: "memory",
-      perRequestMiddleware: [
-        async (c, next) => {
-          c.set("hookPipeline", hooks);
-          await next();
-        },
-      ],
-    });
-    app = boot.app;
-    boot.registry.syncSessionActivations("__global__", ["narrator"]);
+  async function createPlayingSession(): Promise<string> {
     const created = await app.request("/api/sessions", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -160,12 +150,12 @@ describe("segmented stories through the API", () => {
       }),
     });
     expect(created.status).toBe(201);
-    sessionId = ((await created.json()) as { id: string }).id;
-    const session = (await boot.store.getSession(sessionId))!;
+    const createdId = ((await created.json()) as { id: string }).id;
+    const session = (await boot.store.getSession(createdId))!;
     expect(session.activePlugins).toEqual(["narrator"]);
     const now = new Date().toISOString();
     await boot.store.upsertCharacterSchema({
-      sessionId,
+      sessionId: createdId,
       version: 1,
       types: ["npc", "companion"],
       attributes: [],
@@ -174,7 +164,7 @@ describe("segmented stories through the API", () => {
     });
     await boot.store.upsertCharacter({
       id: AYA_ID,
-      sessionId,
+      sessionId: createdId,
       name: "阿雅",
       aliases: ["小雅"],
       type: "npc",
@@ -182,7 +172,7 @@ describe("segmented stories through the API", () => {
       createdAt: now,
       updatedAt: now,
     });
-    await boot.store.updateSession(sessionId, {
+    await boot.store.updateSession(createdId, {
       phase: "playing",
       completedPlayerTurns: 0,
       setupRuntimes: Object.fromEntries(
@@ -200,8 +190,32 @@ describe("segmented stories through the API", () => {
       ),
       updatedAt: now,
     });
+    return createdId;
+  }
+
+  beforeAll(async () => {
+    llm = new SegmentedNarrator();
+    boot = await bootstrapApi({
+      pluginsDir: PLUGINS_DIR,
+      llmAdapter: llm,
+      store: createMemoryStore(),
+      storeBackend: "memory",
+      perRequestMiddleware: [
+        async (c, next) => {
+          c.set("hookPipeline", hooks);
+          await next();
+        },
+      ],
+    });
+    app = boot.app;
+    boot.registry.syncSessionActivations("__global__", ["narrator"]);
+    sessionId = await createPlayingSession();
     boot.eventBus.onEmit((event) => {
-      if (event.type === "narrative.completed" && event.sessionId === sessionId)
+      if (
+        recordingFirstTurn &&
+        event.type === "narrative.completed" &&
+        event.sessionId === sessionId
+      )
         committedReadbacks.push(
           boot.store
             .listMessages(sessionId)
@@ -214,7 +228,12 @@ describe("segmented stories through the API", () => {
             ),
         );
     });
-    firstTurn = await turn("req-story-1", "跟上阿雅");
+    recordingFirstTurn = true;
+    try {
+      firstTurn = await turn("req-story-1", "跟上阿雅");
+    } finally {
+      recordingFirstTurn = false;
+    }
   });
 
   afterAll(async () => {
@@ -328,7 +347,9 @@ describe("segmented stories through the API", () => {
   });
 
   it("puts only the joined text in the next turn's history", async () => {
-    await turn("req-story-2", "上船");
+    const sid = await createPlayingSession();
+    await turn("req-story-2a", "跟上阿雅", sid);
+    await turn("req-story-2b", "上船", sid);
     const history = llm.requests.at(-1)!;
     const replayed = history.filter(
       (message) => message.role === "assistant" && message.content === JOINED,
@@ -345,8 +366,9 @@ describe("segmented stories through the API", () => {
   });
 
   it("reports a safe rejection note, retracts its draft, then publishes only the accepted story", async () => {
+    const sid = await createPlayingSession();
     llm.rejectNext = true;
-    const events = await turn("req-story-revise", "看海");
+    const events = await turn("req-story-revise", "看海", sid);
     const rejection = events.find((frame) => frame.type === "step.completed");
     expect(rejection?.payload.notes).toEqual([
       { kind: "output-rejected", reason: "invalid-output", attempt: 1 },
@@ -370,10 +392,11 @@ describe("segmented stories through the API", () => {
   });
 
   it("withholds accepted output when the real commit is rejected", async () => {
+    const sid = await createPlayingSession();
     rejectCommit = true;
-    const before = await boot.store.listMessages(sessionId);
+    const before = await boot.store.listMessages(sid);
     try {
-      const events = await turn("req-story-rollback", "上岸");
+      const events = await turn("req-story-rollback", "上岸", sid);
       // The runtime accepted the story, but only a commit makes it one; the
       // client drops drafts when the execution ends uncommitted.
       expect(events.some((frame) => frame.type === "output.accepted")).toBe(
@@ -386,7 +409,7 @@ describe("segmented stories through the API", () => {
         events.find((frame) => frame.type === "execution.completed")?.payload
           .committed,
       ).toBe(false);
-      expect(await boot.store.listMessages(sessionId)).toEqual(before);
+      expect(await boot.store.listMessages(sid)).toEqual(before);
     } finally {
       rejectCommit = false;
     }

@@ -4,7 +4,6 @@ import {
   openKeysEnv,
   openLlmToml,
   pickDataDir,
-  probeDesktopMode,
 } from "../desktop-bridge.js";
 
 const originalIpc = window.covelIpc;
@@ -126,6 +125,8 @@ describe("desktop bridge REST helpers", () => {
   });
 
   it("adds the desktop REST token after probing IPC info", async () => {
+    vi.resetModules();
+    const bridge = await import("../desktop-bridge.js");
     const invoke = vi.fn(async () => ({ restToken: "secret-token" }));
     window.covelIpc = {
       isDesktop: true,
@@ -139,8 +140,8 @@ describe("desktop bridge REST helpers", () => {
     };
     const fetchMock = mockFetch(new Response("{}", { status: 200 }));
 
-    await expect(probeDesktopMode()).resolves.toBe("desktop");
-    await openLlmToml();
+    await expect(bridge.probeDesktopMode()).resolves.toBe("desktop");
+    await bridge.openLlmToml();
 
     expect(invoke).toHaveBeenCalledWith("covel:get-info");
     expect(fetchMock).toHaveBeenCalledWith(
