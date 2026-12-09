@@ -422,9 +422,9 @@ describe("gameplay chains in a turn", () => {
       expect.objectContaining({ modifier: 8, bonusText: "Pocket torch +2" }),
       expect.objectContaining({
         difficulty: "hard",
-        dc: 16,
+        target: 16,
         harderText: "Graham Pike (Cold)",
-        harderDetail: "DC 12 → 16",
+        harderDetail: "DC 12 → DC 16",
       }),
     ]);
   });
