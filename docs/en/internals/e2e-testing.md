@@ -57,7 +57,7 @@ The specs are split into two projects. The configuration sorts each file automat
 
 - The built page is the version players actually run, and it loads much faster. The dev server is a single process that has to serve several hundred modules for each new browser context, so adding workers does not help; they still queue.
 - The `expect` timeout for `chromium-dev` is 20 seconds; production uses 5 seconds locally and 10 in CI. The dev server transforms modules only when they are first requested, so first-screen time varies with machine load.
-- To run only one project, use `--project=chromium` or `--project=chromium-dev`.
+- To run only one project, use `--project=chromium` or `--project=chromium-dev`. When `--project` or positional spec filters narrow the run to a single frontend, `scripts/lib/e2e-webserver-selection.mjs` skips starting the unused Vite dev server (`:5181`) or production preview server (`:5183`); unfiltered, `--shard`, and unrecognized CLI forms fail open and start both.
 
 The built page carries a content security policy, and the dev server does not. `tests/e2e/page-policy.spec.ts` checks that the main pages, and a session with plugin panels, produce no policy violations. A new spec that wants the same check calls `watchPolicyViolations(page)` (`tests/e2e/helpers/page-policy.ts`) before the first navigation, and asserts at the end that the returned list is empty.
 
@@ -240,6 +240,8 @@ Each of the eight `e2e` shards owns its runner, checkout, install, build and tem
 `node scripts/check-e2e-shards.mjs` centrally validates the full collection, the eight-shard ID union and all extension files on the static-check runner. Browser runners collect tests during actual execution instead of starting another `--list` process first; execution logs still record test counts and names.
 
 The public Playwright `preprocess`, `skipSharding` and `exclude` APIs in `scripts/e2e-sharding.mjs` assign complete files, preserving serial suites and file hooks. `tests/e2e/shard-durations.json` records test durations per file from a successful full run on two logical CPUs with one worker and zero retries. Weights scale with the current test count. A new development test has three times the default weight of a production test. The longest files go to the lightest runner. Use `--list` to verify that each test ID appears in exactly one shard.
+
+The same reporter also acts as Playwright Flaky Radar across full `e2e` shards and `browser` smoke runs (staying silent in `--list` mode), writing per-run retry-passed counts to `GITHUB_STEP_SUMMARY` and emitting `::warning` annotations in GitHub Actions whenever a test passes only after a retry.
 
 The production test bundle is cached by `@covel/web#build:e2e` in `dist/web-e2e`. Each startup still validates source, Vite configuration, root environment files and `VITE_*` inputs; directory existence never establishes freshness. Repeated previews reuse identical content on the same runner. Smoke and extensions have separate runners; extensions and their subsequent stress run share the build cache. Turbo transit tasks hash dependencies without rebuilding the SDK while Vite serves development modules, preventing reads of partially written files. Installation and server startup still prepare the SDK. Preview API ports affect only the startup proxy, allowing 3101/3102 to reuse the bundle. Builds and temporary user homes remain isolated across runners.
 
