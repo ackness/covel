@@ -72,6 +72,20 @@ describe("encounter rules", () => {
     expect(startFoes({}, ["ghost"])).toBeNull();
   });
 
+  it("keeps numbered foes apart from a foe whose id looks numbered", () => {
+    const wolf = { ...hound, id: "wolf", name: "Wolf" };
+    const big = { ...hound, id: "wolf-2", name: "Big wolf" };
+    const keys = startFoes({ wolf, "wolf-2": big }, [
+      "wolf",
+      "wolf",
+      "wolf-2",
+    ]).map(({ key }) => key);
+    expect(new Set(keys).size).toBe(3);
+    expect(keys).toEqual(
+      expect.arrayContaining(["wolf-1", "wolf-2", "wolf-2-2"]),
+    );
+  });
+
   it("refuses receipts that do not fit the fight", () => {
     const idle = { ...fightPlan(), active: false, foes: [] };
     expect(receiptProblem(idle, { start: ["ghost"] })).toMatch(
@@ -293,7 +307,7 @@ describe("encounter rules", () => {
     });
   });
 
-  it("rests: a short rest spends hit dice until full, a long rest restores all", () => {
+  it("rests: a short rest spends hit dice until full, a long rest restores half of them", () => {
     const idle = (hp, left = 2) => ({
       ...fightPlan({ hp, player: { hitDice: { die: "1d8", max: 2, left } } }),
       active: false,
@@ -313,11 +327,21 @@ describe("encounter rules", () => {
       hp: 6,
       hitDice: { after: 0 },
     });
+    // SRD 5.1: half the hit dice (at least one) come back, not all.
     expect(restOf(idle(0, 0), "long")).toMatchObject({
       cameTo: true,
       hp: 12,
-      hitDice: { before: 0, after: 2 },
+      hitDice: { before: 0, after: 1 },
     });
+    const five = (left) => ({
+      ...idle(4),
+      player: {
+        ...idle(4).player,
+        hitDice: { die: "1d8", max: 5, left },
+      },
+    });
+    expect(restOf(five(0), "long").hitDice.after).toBe(2);
+    expect(restOf(five(4), "long").hitDice.after).toBe(5);
     expect(resolveRound(idle(4), { rest: "short" })).toMatchObject({
       kind: "rest",
       player: { before: 4, after: 12 },

@@ -6,7 +6,9 @@
 
 - `runtimes/tactician/`：pre-turn function runtime。读取世界的敌人（`encounter.foes@1`）、战斗规则（`encounter.rules@1`）、进行中的战斗、剩下的生命骰、行动角色的属性，以及 `inventory.bag@2` 里已装备的武器（`effects.damage`）、护甲（`effects.armor`）和带着的治疗物品（`effects.heal`）。用 `ctx.random` 预掷骰子：没有战斗时掷先攻、短休的生命骰和治疗骰，通过 `story-context@1` 告诉故事可以和哪些敌人开打、休息和治疗物品能恢复多少；战斗中掷这一轮（主角两颗 d20 供优势/劣势、伤害骰和暴击骰，每个站着的敌人两颗 d20、伤害骰和一颗豁免骰，以及治疗骰），按先攻顺序把每种可能的结果列给故事。私有输出 `plan` 给本包的 recorder，进程内另留一份给守卫。
 - `hooks/verify-round.js`：`PreToolUse` 守卫。故事发出 `combat.round` 时对照计划，回执不合法或 `hit` 与骰子不符就退回并给出正确结果。
-- `runtimes/recorder/`：event function runtime，订阅 `combat.round`。按先攻顺序结算一轮：先攻高的敌人、主角的行动（攻击或经 `inventory.change@1` 扣掉的治疗物品）、其余敌人（`end: parley` 时不再攻击）。不在战斗中时结算休息或治疗。写入 `plugin_data[encounter][current]`（右侧「遭遇战」面板）、`plugin_data[vigor][current]`（剩下的生命骰）、`plugin_data[message]`（本回合消息里的块），并以 `character.upsert` 补丁写主角的生命值（带 tactician 读到的版本）。回执与计划不符，或治疗物品扣不掉时，什么都不写。
+- `hooks/round-result.js`：`PostToolUse`。回执记录后，在工具结果里附上这一轮的实际结算（谁倒下、谁逃跑、后面哪些敌人还出手、最终生命），故事照着写。
+- `hooks/require-round.js`：`ReviewAgentOutput`。正在战斗而故事没发 `combat.round` 时退回一次要求补发；第二次仍没有就接受，这一轮不结算，下回合重新给出。
+- `runtimes/recorder/`：event function runtime，订阅 `combat.round`。按先攻顺序结算一轮：先攻高的敌人、主角的行动（攻击或经 `inventory.change@1` 扣掉的治疗物品；`operations@1` 显示本回合已经扣过同名物品时不再扣）、其余敌人（`end: parley` 时不再攻击）。不在战斗中时结算休息或治疗。写入 `plugin_data[encounter][current]`（右侧「遭遇战」面板）、`plugin_data[vigor][<角色 id>]`（剩下的生命骰）、`plugin_data[message]`（本回合消息里的块），并以 `character.upsert` 补丁写主角的生命值（带 tactician 读到的版本）。回执与计划不符，或治疗物品扣不掉时，什么都不写。输出契约 `combat-settlement@1`，背包记账排在它之后。
 - `lib/rules.js`：纯函数规则：属性调整值、先攻、攻击、伤害、豁免与状态、休息、治疗、掷骰、结算回执。tactician、守卫和 recorder 共用。
 
 ## 回执

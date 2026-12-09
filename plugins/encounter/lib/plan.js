@@ -14,7 +14,6 @@ import {
   RULES_NAMESPACE,
   STATE_KEY,
   STATE_NAMESPACE,
-  VIGOR_KEY,
   VIGOR_NAMESPACE,
 } from "./rules.js";
 
@@ -25,23 +24,34 @@ async function list(ctx, namespace) {
   return (await ctx.pluginData.list(namespace)).map(({ value }) => value);
 }
 
+// A bag is read a page at a time; this many pages is far past any real bag.
+const MAX_BAG_PAGES = 20;
+
 /**
  * What the player character carries, from the single provider of
- * `inventory.bag@2`; empty without one. Equipped items come first in the
- * bag, so the first page holds them.
+ * `inventory.bag@2`; empty without one. The bag answers a page at a time
+ * with the full count, so it is read page by page up to that count.
  */
 async function carriedItems(ctx) {
   try {
     if (!ctx.services) return [];
     const providers = await ctx.services.discover(BAG_CONTRACT);
     if (providers.length !== 1) return [];
-    const answer = await ctx.services.call(
-      { ...providers[0], input: {} },
-      { signal: ctx.signal },
-    );
-    return (Array.isArray(answer?.items) ? answer.items : []).filter(
-      (item) => item && item.quantity > 0,
-    );
+    const items = [];
+    for (let page = 0; page < MAX_BAG_PAGES; page += 1) {
+      const answer = await ctx.services.call(
+        {
+          ...providers[0],
+          input: items.length ? { offset: items.length } : {},
+        },
+        { signal: ctx.signal },
+      );
+      const batch = Array.isArray(answer?.items) ? answer.items : [];
+      items.push(...batch);
+      const total = Number.isSafeInteger(answer?.total) ? answer.total : 0;
+      if (batch.length === 0 || items.length >= total) break;
+    }
+    return items.filter((item) => item && item.quantity > 0);
   } catch {
     ctx.signal?.throwIfAborted();
     return [];
@@ -60,10 +70,11 @@ function numberOf(fields, attribute) {
  * each attack attribute, the damage of the best equipped weapon (or the
  * rules' unarmed damage), the maximum hit points (the character's own
  * `maxHpAttribute` when the world has one), the modifiers of initiative, saving throws and
- * hit dice, the hit dice left (`vigor`) and the healing items carried. Null
- * without a player character or a numeric hit point attribute with a maximum.
+ * hit dice, the hit dice left (kept per character in `vigor`) and the
+ * healing items carried. Null without a player character or a numeric hit
+ * point attribute with a maximum.
  */
-export async function fighterOf(ctx, rules, vigor) {
+export async function fighterOf(ctx, rules) {
   const world = ctx.world;
   const player = actingCharacterOf(
     ctx.playerActions ?? [],
@@ -80,6 +91,9 @@ export async function fighterOf(ctx, rules, vigor) {
     return null;
   const fields =
     player.fields && typeof player.fields === "object" ? player.fields : {};
+  const vigor = ctx.pluginData?.get
+    ? await ctx.pluginData.get(VIGOR_NAMESPACE, player.id)
+    : null;
   // The character's own maximum when the world keeps one, else the attribute's.
   const maxAttribute = attributes.find(
     (attribute) =>
@@ -195,14 +209,11 @@ export async function loadPlan(ctx) {
   const state = await get(STATE_KEY);
   const active = state?.active === true && Array.isArray(state.foes);
   if (!active && Object.keys(available).length === 0) return null;
-  const player = await fighterOf(
-    ctx,
-    rules,
-    ctx.pluginData?.get
-      ? await ctx.pluginData.get(VIGOR_NAMESPACE, VIGOR_KEY)
-      : null,
-  );
+  const player = await fighterOf(ctx, rules);
   if (!player) return null;
+  // A fight is the character's who started it; another character acting
+  // this turn neither fights it nor starts another over it.
+  if (active && state.playerId !== player.id) return null;
   if (active) {
     player.initiative = Number.isSafeInteger(state.initiative)
       ? state.initiative

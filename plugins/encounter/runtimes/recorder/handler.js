@@ -10,7 +10,6 @@ import {
   resolveRound,
   STATE_KEY,
   STATE_NAMESPACE,
-  VIGOR_KEY,
   VIGOR_NAMESPACE,
 } from "../../lib/rules.js";
 
@@ -151,7 +150,8 @@ function messageLines(ctx, result) {
     line(
       translate(ctx, "You use {item} and heal {amount}.", {
         item: use.item,
-        amount: use.amount,
+        // What it gave: a full heal past the maximum gives less than rolled.
+        amount: use.after - use.before,
       }),
     );
   if (result.kind === "round")
@@ -168,6 +168,7 @@ function stateRecord(ctx, plan, result, turn) {
   const conditions = result.kind === "round" ? result.conditions : [];
   return {
     active: !ended,
+    playerId: plan.player.id,
     round: result.kind === "start" ? 0 : result.round,
     initiative:
       result.kind === "start" ? result.initiative : plan.player.initiative,
@@ -196,6 +197,30 @@ function stateRecord(ctx, plan, result, turn) {
       statusColor: STATUS_COLORS[foe.status],
     })),
   };
+}
+
+/**
+ * Whether a bag operation of this turn already took `item` away: the story
+ * may have removed it itself with an inventory tool before it sent the
+ * receipt. The same item is then not taken twice.
+ */
+function alreadyRemoved(operations, item) {
+  const wanted = item.trim().toLowerCase();
+  return (Array.isArray(operations) ? operations : []).some((operation) => {
+    if (operation?.contract !== CHANGE_CONTRACT) return false;
+    const handled = Array.isArray(operation.request?.changes)
+      ? operation.request.changes
+      : operation.result?.results;
+    return (
+      Array.isArray(handled) &&
+      handled.some(
+        (change) =>
+          change?.op === "remove" &&
+          typeof change.item === "string" &&
+          change.item.trim().toLowerCase() === wanted,
+      )
+    );
+  });
 }
 
 /** Take one healing item from the player; false when it cannot be taken. */
@@ -252,7 +277,11 @@ export default async function handler(ctx) {
   }
   const result = resolveRound(plan, receipt);
   const used = result.use?.item;
-  if (used && !(await useUp(ctx, used)))
+  if (
+    used &&
+    !alreadyRemoved(ctx.inputs?.operations?.value?.operations, used) &&
+    !(await useUp(ctx, used))
+  )
     return {
       outcome: "failed",
       error: `combat.round was not recorded: ${used} could not be taken from the bag.`,
@@ -266,7 +295,7 @@ export default async function handler(ctx) {
   if (result.kind === "rest")
     writes.push({
       namespace: VIGOR_NAMESPACE,
-      key: VIGOR_KEY,
+      key: plan.player.id,
       value: { hitDice: result.rest.hitDice.after },
     });
   const title = state?.title ?? titleOf(ctx, result);

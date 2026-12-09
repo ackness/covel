@@ -1,5 +1,6 @@
 import { pickLocaleText } from "@covel/plugin-handlers-utils";
 import {
+  attackRoll,
   EDGES,
   foeAttack,
   healOf,
@@ -29,21 +30,46 @@ function conditionName(name, t) {
   return t(zh, en);
 }
 
+// The note lists this many kinds of healing item; a bag can hold more.
+const MAX_HEALS = 3;
+// Past this many characters the round note drops its table of every target
+// for the attack rolls, which are the same against every foe.
+const TABLE_BUDGET = 4500;
+
+/** The healing items the note lists. */
+function healsOf(plan) {
+  return (plan.player.heals ?? []).slice(0, MAX_HEALS);
+}
+
+/** Who owns a healing item that `use` takes. */
+function useRule(t) {
+  return t(
+    "`use` 由本插件从背包里扣掉那件物品；不要再用物品工具移除它。",
+    "`use` takes the item from the bag; do not also remove it with an inventory tool.",
+  );
+}
+
 function healLines(plan, t) {
-  return (plan.player.heals ?? []).map((item) => {
-    const heal = healOf(plan, item.name);
-    const after = Math.min(plan.player.maxHp, plan.player.hp + heal.amount);
-    return t(
-      `- \`use: "${item.name}"\`（剩 ${item.quantity}）：恢复 ${heal.amount} 点，生命 ${plan.player.hp} → ${after}`,
-      `- \`use: "${item.name}"\` (${item.quantity} left): heals ${heal.amount}, hit points ${plan.player.hp} → ${after}`,
-    );
-  });
+  const heals = healsOf(plan);
+  if (heals.length === 0) return [];
+  return [
+    ...heals.map((item) => {
+      const heal = healOf(plan, item.name);
+      const after = Math.min(plan.player.maxHp, plan.player.hp + heal.amount);
+      return t(
+        `- \`use: "${item.name}"\`（剩 ${item.quantity}）：恢复 ${after - plan.player.hp} 点，生命 ${plan.player.hp} → ${after}`,
+        `- \`use: "${item.name}"\` (${item.quantity} left): heals ${after - plan.player.hp}, hit points ${plan.player.hp} → ${after}`,
+      );
+    }),
+    useRule(t),
+  ];
 }
 
 function idleNote(plan, t) {
   const { player } = plan;
   const dice = player.hitDice;
   const short = restOf(plan, "short");
+  const long = restOf(plan, "long");
   const lines = [
     t("## 战斗", "## Fights"),
     t(
@@ -79,8 +105,8 @@ function idleNote(plan, t) {
       `- \`rest: "short"\` (a short rest, about an hour): ${short.spent.length ? `spends ${short.spent.length} hit dice, ` : ""}hit points ${player.hp} → ${short.hp}`,
     ),
     t(
-      `- \`rest: "long"\`（长休，睡一整夜）：生命回满 ${player.maxHp}，生命骰回满 ${dice.max}`,
-      `- \`rest: "long"\` (a long rest, a full night's sleep): hit points back to ${player.maxHp}, hit dice back to ${dice.max}`,
+      `- \`rest: "long"\`（长休，睡一整夜）：生命回满 ${player.maxHp}，生命骰 ${dice.left} → ${long.hitDice.after}`,
+      `- \`rest: "long"\` (a long rest, a full night's sleep): hit points back to ${player.maxHp}, hit dice ${dice.left} → ${long.hitDice.after}`,
     ),
     ...healLines(plan, t),
   );
@@ -112,6 +138,20 @@ function cell(plan, foe, attack, edge, t) {
       );
 }
 
+/** One attack roll before a target is chosen, for the short form of the note. */
+function rollCell(roll, t) {
+  if (roll.natural === 1) return t("天然 1，未命中", "natural 1, misses");
+  return roll.critical
+    ? t(
+        `天然 20，暴击，${roll.damage} 点伤害`,
+        `natural 20, critical hit for ${roll.damage}`,
+      )
+    : t(
+        `总值 ${roll.total} (${roll.text})，命中则 ${roll.damage} 点伤害`,
+        `total ${roll.total} (${roll.text}), ${roll.damage} damage on a hit`,
+      );
+}
+
 function blowLine(blow, t) {
   const edge = blow.edge
     ? t("（你倒地，它有优势）", " (you are prone: advantage)")
@@ -136,6 +176,63 @@ function blowLine(blow, t) {
         `- ${blow.name}：未命中${edge} (${blow.text})`,
         `- ${blow.name}: misses${edge} (${blow.text})`,
       );
+}
+
+const END_TEXT = {
+  victory: ["战斗胜利。", "The fight is won."],
+  fled: ["你逃脱了。", "You get away."],
+  parley: ["战斗停止。", "The fighting stops."],
+  downed: ["你倒下了，战斗结束。", "You are down and the fight ends."],
+};
+
+/**
+ * What a recorded `combat.round` comes to, for the story to write: the
+ * blows in order, the player's attack and what became of its target, the
+ * healing, the hit points at the end and how the fight ends.
+ */
+export function resolutionLines(result, t) {
+  if (result.kind !== "round") return [];
+  const lines = result.opening.map((blow) => blowLine(blow, t));
+  if (result.stood) lines.push(t("- 你从地上爬起来。", "- You get up."));
+  const attack = result.attack;
+  if (attack) {
+    const fate =
+      attack.status === "defeated"
+        ? t("，它倒下了", ", and it falls")
+        : attack.status === "fled"
+          ? t("，它逃跑了", ", and it flees")
+          : "";
+    lines.push(
+      attack.hit
+        ? t(
+            `- 你${attack.critical ? "暴击" : "命中"}${attack.name}，${attack.damage} 点伤害 (${attack.text})，它的生命 ${attack.before} → ${attack.after}${fate}`,
+            `- You ${attack.critical ? "land a critical hit on" : "hit"} ${attack.name} for ${attack.damage} (${attack.text}), its hit points ${attack.before} → ${attack.after}${fate}`,
+          )
+        : t(
+            `- 你没有命中${attack.name} (${attack.text})`,
+            `- You miss ${attack.name} (${attack.text})`,
+          ),
+    );
+  }
+  if (result.use)
+    lines.push(
+      t(
+        `- 你用了${result.use.item}，生命 ${result.use.before} → ${result.use.after}`,
+        `- You use ${result.use.item}, hit points ${result.use.before} → ${result.use.after}`,
+      ),
+    );
+  lines.push(...result.foeAttacks.map((blow) => blowLine(blow, t)));
+  lines.push(
+    t(
+      `你的生命：${result.player.before} → ${result.player.after}。`,
+      `Your hit points: ${result.player.before} → ${result.player.after}.`,
+    ),
+  );
+  if (result.end) {
+    const [zh, en] = END_TEXT[result.end];
+    lines.push(t(zh, en));
+  }
+  return lines;
 }
 
 function roundNote(plan, t) {
@@ -165,8 +262,8 @@ function roundNote(plan, t) {
   const lines = [
     t(`## 战斗：第 ${plan.round} 轮`, `## Fight: round ${plan.round}`),
     t(
-      "正在战斗。本回合在写正文之前发送且只发送一次 `combat.round`，即使主角不行动也要发。骰子已经掷好：按下面的结果写正文，不要自己编造命中、伤害、状态或死亡。",
-      "A fight is on. This turn, before the prose, emit `combat.round` exactly once, even when the player does not act. The dice are rolled: write the prose to the results below and never invent hits, damage, conditions or deaths.",
+      "正在战斗。本回合在写正文之前发送且只发送一次 `combat.round`，即使主角不行动也要发。骰子已经掷好：按下面的结果写正文，不要自己编造命中、伤害、状态或死亡。主角在战斗中的攻击只在这里结算，不要再为它做检定。",
+      "A fight is on. This turn, before the prose, emit `combat.round` exactly once, even when the player does not act. The dice are rolled: write the prose to the results below and never invent hits, damage, conditions or deaths. The player's attacks in this fight are settled only here, never as dice checks.",
     ),
     t(
       `你：生命 ${player.hp}/${player.maxHp}，AC ${player.armorClass}，武器 ${weapon}${conditions.length ? `，状态：${conditions.join("、")}` : ""}。`,
@@ -214,51 +311,73 @@ function roundNote(plan, t) {
         "Your action (one this round: an attack, or a healing item). For an attack the story chooses the target, the attribute and any advantage or disadvantage from the fiction:",
       ),
     );
+    const edgeName = (edge) =>
+      edge === "advantage" ? t("优势", "advantage") : t("劣势", "disadvantage");
+    // Every target with every attribute, when it fits the note.
+    const table = [];
     for (const foe of standing)
       for (const attack of player.attacks) {
         const cells = [
           cell(plan, foe, attack, undefined, t),
           ...EDGES.map(
-            (edge) =>
-              `${edge === "advantage" ? t("优势", "advantage") : t("劣势", "disadvantage")}: ${cell(plan, foe, attack, edge, t)}`,
+            (edge) => `${edgeName(edge)}: ${cell(plan, foe, attack, edge, t)}`,
           ),
         ];
-        lines.push(
+        table.push(
           `- \`${foe.key}\` + \`${attack.id}\` (${attack.label} ${sign(attack.bonus)}): ${cells.join(" | ")}`,
         );
       }
+    // Else the rolls of each attribute, which are the same against any foe.
+    const rolls = [
+      ...player.attacks.map((attack) => {
+        const cells = [undefined, ...EDGES].map((edge) => {
+          const text = rollCell(attackRoll(plan, attack.id, edge), t);
+          return edge ? `${edgeName(edge)}: ${text}` : text;
+        });
+        return `- \`${attack.id}\` (${attack.label} ${sign(attack.bonus)}): ${cells.join(" | ")}`;
+      }),
+      t(
+        "总值达到目标的 AC 即命中 (hit: true)；天然 20 必中且暴击，天然 1 必不中。目标生命降到 0 倒下，降到它的士气值及以下就逃跑。",
+        "The attack hits (hit: true) when the total reaches the target's AC; a natural 20 always hits as a critical and a natural 1 always misses. A foe at 0 hit points is defeated; one left at or below its morale flees.",
+      ),
+    ];
     const later = standing.filter(
       (foe) => !opening.blows.some((blow) => blow.key === foe.key),
     );
     // The other foes' attacks from the hit points the player's action leaves.
-    const laterBlows = (hp) => {
+    const laterFrom = (hp) => {
       const state = { ...opening.state, hp };
       const blows = [];
       for (const foe of later) {
         if (state.hp === 0) break;
         blows.push(blowLine(foeAttack(plan, foe, state), t));
       }
-      return blows;
+      return { blows, hp: state.hp };
     };
+    const rest = [];
     if (later.length)
-      lines.push(
+      rest.push(
         t(
-          "然后其余还站着的敌人按顺序攻击你（被你击倒或吓跑的敌人不攻击；以停战结束时都不攻击）：",
-          "Then the other foes still standing attack you in this order (one you defeat or rout does not; none does when the fight ends by parley):",
+          "然后其余还站着的敌人按顺序攻击你（被你击倒或吓跑的敌人不攻击；以停战结束时都不攻击）。发出回执后会告诉你这一轮的确切结果：",
+          "Then the other foes still standing attack you in this order (one you defeat or rout does not; none does when the fight ends by parley). Once the receipt is sent you are told the round's exact result:",
         ),
-        ...laterBlows(opening.state.hp),
+        ...laterFrom(opening.state.hp).blows,
       );
-    for (const item of player.heals ?? []) {
+    for (const item of healsOf(plan)) {
       const heal = healOf(plan, item.name);
       const hp = Math.min(player.maxHp, opening.state.hp + heal.amount);
-      lines.push(
+      const end = laterFrom(hp).hp;
+      rest.push(
         t(
-          `改用 \`use: "${item.name}"\`（剩 ${item.quantity}）代替攻击：恢复 ${heal.amount} 点，生命 ${opening.state.hp} → ${hp}${later.length ? "，之后：" : "。"}`,
-          `Instead of attacking, \`use: "${item.name}"\` (${item.quantity} left): heals ${heal.amount}, hit points ${opening.state.hp} → ${hp}${later.length ? ", then:" : "."}`,
+          `改用 \`use: "${item.name}"\`（剩 ${item.quantity}）代替攻击：恢复 ${hp - opening.state.hp} 点，生命 ${opening.state.hp} → ${hp}${later.length ? `；上面的敌人攻击之后剩 ${end}` : ""}。`,
+          `Instead of attacking, \`use: "${item.name}"\` (${item.quantity} left): heals ${hp - opening.state.hp}, hit points ${opening.state.hp} → ${hp}${later.length ? `; ${end} after the attacks above` : ""}.`,
         ),
-        ...laterBlows(hp).map((line) => `  ${line}`),
       );
     }
+    if (healsOf(plan).length) rest.push(useRule(t));
+    const full = [...table, ...rest];
+    const size = [...lines, ...full].join("\n").length;
+    lines.push(...(size <= TABLE_BUDGET ? full : [...rolls, ...rest]));
   }
   lines.push(
     t(

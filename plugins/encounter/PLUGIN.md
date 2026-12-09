@@ -8,6 +8,9 @@ author:
   name: Covel Contributors
   url: https://github.com/ackness/covel
 license: MIT
+contracts:
+  combat-settlement@1:
+    schema: ./schemas/combat-settlement.schema.json
 contributes:
   data:
     foes:
@@ -96,6 +99,8 @@ contributes:
         damage, conditions or hit points: the system applies them.
   hooks:
     - PreToolUse
+    - PostToolUse
+    - ReviewAgentOutput
   ui:
     message:
       - ./runtimes/recorder/ui/round-message.json

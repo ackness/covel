@@ -17,7 +17,12 @@ function record(plan, data, extra = {}) {
     turnId: "turn-9",
     logicalTurn: 4,
     locale: "en-US",
-    inputs: { plan: { value: plan } },
+    inputs: {
+      plan: { value: plan },
+      ...(extra.operations
+        ? { operations: { value: { operations: extra.operations } } }
+        : {}),
+    },
     triggerEvent: { topic: "combat.round", data },
   });
 }
@@ -137,7 +142,7 @@ describe("encounter recorder", () => {
     const [vigor, message] = writes(result);
     expect(vigor).toEqual({
       namespace: "vigor",
-      key: "current",
+      key: "p1",
       value: { hitDice: 0 },
     });
     expect(message.value).toMatchObject({ title: "Short rest" });
@@ -187,6 +192,27 @@ describe("encounter recorder", () => {
     );
     expect(refused).toMatchObject({ outcome: "failed" });
     expect(refused.effects).toBeUndefined();
+
+    // The story already took it with an inventory tool this turn: not twice.
+    calls.length = 0;
+    const paid = await record(
+      plan,
+      { use: "Potion" },
+      {
+        services: services(true),
+        operations: [
+          {
+            contract: "inventory.change@1",
+            summary: "",
+            request: { changes: [{ op: "remove", item: "potion" }] },
+          },
+        ],
+      },
+    );
+    expect(writes(paid)[0].value.lines[0].text).toBe(
+      "You use Potion and heal 5.",
+    );
+    expect(calls).toEqual([]);
   });
 
   it("writes nothing for a receipt the dice or the fight do not support", async () => {

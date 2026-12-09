@@ -88,7 +88,7 @@ The narrator still reads one table: one row for each check (two more with advant
 
 ### How items and relationships change a check
 
-- **Carried items**: an item in the bag with `effects.check` adds to that attribute's modifier while the player character carries it (the best item for each attribute). The modifier list shows it as `Wayfinding 3/5 → +8 (+6, Pocket torch +2)`, and the total stays within ±10. Once the item is gone, the next turn no longer adds it.
+- **Carried items**: an item in the bag with `effects.check` adds to that attribute's modifier while the player character carries it (the best item for each attribute). The modifier list shows it as `Wayfinding 3/5 → +8 (+6, Pocket torch +2)`, and the total stays within the check system's rating limit (±10 in the default system). Once the item is gone, the next turn no longer adds it.
 - **People who will not cooperate**: an NPC whose affinity tier is below "Neutral" does not want to help the player character. When an action needs that person's help or agreement, the narrator puts the name in `with` in the receipt, and the check is one step harder for each tier below neutral ("Cold" one step, "Hostile" two), up to extreme.
 - **Full clocks**: a clock with `raises` makes checks of those attributes one step harder once it is full.
 
@@ -177,7 +177,7 @@ Each attribute `id` must match the one defined in `world.yaml`. `pnpm validate:w
 
 ## Encounter (`encounter`)
 
-When blows start, dice decide, by D&D rules: an attack rolls a d20 plus the attack bonus against the target's armor class (AC). A natural 20 always hits and is a critical hit that rolls the damage dice twice; a natural 1 always misses. The narrative does not decide who is hurt or how badly.
+When blows start, dice decide, by a simplified version of the D&D 5e SRD rules (no death saving throws or stabilizing: at 0 hit points you are down): an attack rolls a d20 plus the attack bonus against the target's armor class (AC). A natural 20 always hits and is a critical hit that rolls the damage dice twice; a natural 1 always misses. The narrative does not decide who is hurt or how badly.
 
 ### What you will see
 
@@ -188,7 +188,8 @@ When blows start, dice decide, by D&D rules: an attack rolls a d20 plus the atta
 - A foe at 0 hit points falls; one a hit leaves at or below its morale flees. At 0 hit points you are downed and the fight ends. Getting away or talking the fight to a stop also ends it; when you get away every foe still strikes that round, and in a parley only the foes faster than you, who strike before you act, do.
 - The Encounter panel on the right shows the current or last fight: the round, your hit point bar and conditions, and each foe's hit point bar and status.
 - Your hit points are written to your character sheet.
-- Outside a fight you can recover. At 0 hit points a rest or a healing item first brings you to with 1. A short rest of about an hour somewhere safe spends hit dice one at a time until you are full or have none left (each is the hit die plus the modifier of the attribute the world names, at least 1); a long rest, a full night's sleep, restores all hit points and hit dice. Healing items work outside a fight too. The "Short rest", "Long rest" and "Healing" blocks in the message show the rolls and your hit points.
+- Outside a fight you can recover. At 0 hit points a rest first brings you to with 1 and then heals as usual; a healing item adds its healing directly. A short rest of about an hour somewhere safe spends hit dice one at a time until you are full or have none left (each is the hit die plus the modifier of the attribute the world names, at least 1); a long rest, a full night's sleep, restores all hit points and, as in the SRD, half your hit dice (at least one). Healing items work outside a fight too. The "Short rest", "Long rest" and "Healing" blocks in the message show what you actually regain and your hit points. Hit dice are kept per character.
+- Each round is recorded from the fight receipt the story sends. A story that leaves it out is sent back once to send it; when it still has none, the round does not count and the next turn plays it again. A fight belongs to the character who started it: when another character acts, it does not go on.
 
 It runs one fight at a time, with no companions, spells or distances.
 
@@ -211,7 +212,7 @@ There is nothing to change.
 | Foes        | `data/foes.yaml`      | Each foe's `id`, name, description, hit points `hp`, armor class `armorClass`, attack bonus `attack`, `damage`, and optional `morale`, initiative bonus `initiative` and on-hit condition `onHit` |
 | Fight rules | `data/encounter.yaml` | Which attributes attack, which one adds to AC and initiative, the hit point attribute, hit dice, what happens when you are downed, and so on                                                      |
 
-Weapons and armor come from the bag: the `effects.damage` (damage dice) and `effects.armor` (AC bonus) of equipped items; a carried item with `effects.heal` (such as `2d4+2`) is a healing item, and using one takes it from the bag. See [world data · encounter](../reference/world-data.md#encounter) for the fields.
+Weapons and armor come from the bag: the `effects.damage` (damage dice) and `effects.armor` (AC bonus) of equipped items; a carried item with `effects.heal` (such as `2d4+2`) is a healing item, and using one takes it from the bag through this plugin, so the narrative does not take it again. See [world data · encounter](../reference/world-data.md#encounter) for the fields.
 
 ### Works with
 

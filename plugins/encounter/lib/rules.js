@@ -25,7 +25,6 @@ export const STATE_NAMESPACE = "encounter";
 export const STATE_KEY = "current";
 /** The player's hit dice left between long rests, apart from the fight the panel shows. */
 export const VIGOR_NAMESPACE = "vigor";
-export const VIGOR_KEY = "current";
 export const EDGES = ["advantage", "disadvantage"];
 export const ENDS = ["fled", "parley"];
 export const RESTS = ["short", "long"];
@@ -178,6 +177,16 @@ export function startFoes(available, ids, rolls = []) {
   const counts = new Map();
   for (const id of ids) counts.set(id, (counts.get(id) ?? 0) + 1);
   const seen = new Map();
+  // A numbered key skips the ids of the world's foes and the keys already
+  // given, so `wolf` twice next to a foe with the id `wolf-2` stays apart.
+  const taken = new Set([...Object.keys(available), ...ids]);
+  const keyOf = (id, number) => {
+    let key = `${id}-${number}`;
+    for (let extra = number; taken.has(key); extra += 1)
+      key = `${id}-${number}-${extra}`;
+    taken.add(key);
+    return key;
+  };
   const foes = [];
   for (const [index, id] of ids.entries()) {
     const foe = available[id];
@@ -186,7 +195,7 @@ export function startFoes(available, ids, rolls = []) {
     seen.set(id, number);
     const several = counts.get(id) > 1;
     foes.push({
-      key: several ? `${id}-${number}` : id,
+      key: several ? keyOf(id, number) : id,
       id,
       name: several ? `${foe.name} ${number}` : foe.name,
       hp: foe.hp,
@@ -394,6 +403,49 @@ export function openingOf(plan) {
   return { state, blows, downed: state.hp === 0, stood };
 }
 
+/** The edge the player's attack keeps: the fiction's and a hindering condition's. */
+function keptEdge(plan, edge) {
+  const { state } = openingOf(plan);
+  const hindered = state.conditions.some((name) => HINDERING.includes(name));
+  return combineEdges([
+    ...(edge ? [edge] : []),
+    ...(hindered ? ["disadvantage"] : []),
+  ]);
+}
+
+/**
+ * The player's attack roll with `attribute` before any target is chosen:
+ * the d20 kept, the total, and the damage of a hit. It hits a foe whose
+ * armor class the total reaches; a natural 20 always hits (critical) and a
+ * natural 1 always misses. Null for an attribute that is not listed.
+ */
+export function attackRoll(plan, attribute, edge) {
+  const attack = plan.player.attacks.find((entry) => entry.id === attribute);
+  if (!attack || (edge !== undefined && !EDGES.includes(edge))) return null;
+  const kept = keptEdge(plan, edge);
+  const natural = keptD20(plan.dice.attack, kept);
+  // Armor class 1 reaches every total that hits at all, so `damage` is the
+  // damage of a hit; a natural 1 still misses.
+  const result = attackResult({
+    natural,
+    bonus: attack.bonus,
+    armorClass: 1,
+    damage: plan.player.damage,
+    damageBonus: attack.modifier,
+    rolls: plan.dice.damage,
+    critRolls: plan.dice.crit,
+  });
+  return {
+    attack,
+    ...(kept ? { edge: kept } : {}),
+    natural,
+    total: result.total,
+    critical: result.critical,
+    damage: result.damage,
+    text: `${natural} ${signed(attack.bonus)} = ${result.total}`,
+  };
+}
+
 /**
  * The player's attack on `target` with `attribute`, or null when invalid.
  * `edge` is what the fiction gives; a hindering condition adds disadvantage.
@@ -405,12 +457,7 @@ export function playerAttack(plan, { target, attribute, edge }) {
   const attack = plan.player.attacks.find((entry) => entry.id === attribute);
   if (!foe || !attack || (edge !== undefined && !EDGES.includes(edge)))
     return null;
-  const { state } = openingOf(plan);
-  const hindered = state.conditions.some((name) => HINDERING.includes(name));
-  const kept = combineEdges([
-    ...(edge ? [edge] : []),
-    ...(hindered ? ["disadvantage"] : []),
-  ]);
+  const kept = keptEdge(plan, edge);
   return {
     foe,
     attack,
@@ -451,14 +498,19 @@ export function restOf(plan, kind) {
   const cameTo = player.hp === 0;
   let hp = Math.max(1, player.hp);
   const left = player.hitDice?.left ?? 0;
-  if (kind === "long")
+  if (kind === "long") {
+    // SRD 5.1: a long rest gives back spent hit dice up to half the total
+    // (at least one).
+    const max = player.hitDice?.max ?? 0;
+    const regained = max > 0 ? Math.max(1, Math.floor(max / 2)) : 0;
     return {
       kind,
       cameTo,
       hp: player.maxHp,
-      hitDice: { before: left, after: player.hitDice?.max ?? 0 },
+      hitDice: { before: left, after: Math.min(max, left + regained) },
       spent: [],
     };
+  }
   const die = parseDamage(player.hitDice?.die) ?? NO_DICE;
   const spent = [];
   for (const roll of (plan.dice.hitDice ?? []).slice(0, left)) {
@@ -556,13 +608,11 @@ function resolveIdle(plan, receipt) {
   }
   if (receipt.use) {
     const heal = healOf(plan, receipt.use);
+    const after = Math.min(plan.player.maxHp, before + heal.amount);
     return {
       kind: "use",
-      use: heal,
-      player: {
-        before,
-        after: Math.min(plan.player.maxHp, before + heal.amount),
-      },
+      use: { ...heal, before, after },
+      player: { before, after },
     };
   }
   const rolls = plan.dice?.initiative ?? [];

@@ -31,7 +31,12 @@ describe("encounter tactician", () => {
         foes: { "barrow-hound": hound },
         combat: { rules },
         encounter: {
-          current: { active: true, round: 2, foes: fightPlan().foes },
+          current: {
+            active: true,
+            playerId: "p1",
+            round: 2,
+            foes: fightPlan().foes,
+          },
         },
       },
       items: [
@@ -84,7 +89,12 @@ describe("encounter tactician", () => {
       locale: "zh-CN",
       data: {
         encounter: {
-          current: { active: true, round: 0, foes: fightPlan().foes },
+          current: {
+            active: true,
+            playerId: "p1",
+            round: 0,
+            foes: fightPlan().foes,
+          },
         },
       },
     });
@@ -99,7 +109,7 @@ describe("encounter tactician", () => {
       data: {
         foes: { "barrow-hound": hound },
         combat: { rules: { ...rules, restAttribute: "might", hitDice: 3 } },
-        vigor: { current: { hitDice: 1 } },
+        vigor: { p1: { hitDice: 1 } },
       },
       items: [
         {
@@ -145,6 +155,48 @@ describe("encounter tactician", () => {
     expect(storyContext).toContain("hit points back to 8");
   });
 
+  it("leaves a fight to the character who fights it", async () => {
+    const ctx = makeCtx({
+      data: {
+        foes: { "barrow-hound": hound },
+        encounter: {
+          current: {
+            active: true,
+            playerId: "someone-else",
+            round: 1,
+            foes: fightPlan().foes,
+          },
+        },
+      },
+    });
+    expect((await handler(ctx)).value.plan).toBeNull();
+  });
+
+  it("reads every page of the bag", async () => {
+    const potion = (n) => ({
+      name: `Potion ${n}`,
+      quantity: 1,
+      effects: { heal: "1d4" },
+    });
+    const ctx = makeCtx({
+      data: { foes: { "barrow-hound": hound } },
+      items: [],
+    });
+    const offsets = [];
+    ctx.services.call = async ({ input }) => {
+      offsets.push(input.offset ?? 0);
+      return input.offset
+        ? { items: [potion(2)], total: 2 }
+        : { items: [potion(1)], total: 2 };
+    };
+    const { plan } = (await handler(ctx)).value;
+    expect(offsets).toEqual([0, 1]);
+    expect(plan.player.heals.map(({ name }) => name)).toEqual([
+      "Potion 1",
+      "Potion 2",
+    ]);
+  });
+
   it("tells a downed player to recover before fighting", async () => {
     const ctx = makeCtx({
       fields: { hp: 0 },
@@ -161,6 +213,7 @@ describe("encounter tactician", () => {
         encounter: {
           current: {
             active: true,
+            playerId: "p1",
             round: 1,
             initiative: 12,
             conditions: ["frightened"],
