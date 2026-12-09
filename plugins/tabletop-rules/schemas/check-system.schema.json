@@ -1,0 +1,226 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "How checks are rolled and read in this world",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["resolution", "targets"],
+  "properties": {
+    "id": {
+      "const": "system"
+    },
+    "rating": {
+      "enum": ["range", "score", "value"],
+      "description": "How an attribute value becomes the rating a check uses: range scales the declared range to 0..limit (the default for total), score is an ability score, (score - 10) / 2 rounded down, value is the value itself (the default for under and pool)."
+    },
+    "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1000,
+      "description": "The largest rating (and, for total, the lowest is its negative). Default 10; 100 for under. For pool it is also the most dice a check rolls (at most 100)."
+    },
+    "edge": {
+      "type": "boolean",
+      "description": "Whether a check may have advantage or disadvantage: it is rolled twice and keeps the better or the worse result."
+    },
+    "resolution": {
+      "enum": ["total", "under", "pool"],
+      "description": "total: dice plus the rating against a target number. under: roll at or under a target made from the rating. pool: roll one die per point of rating and count successes."
+    },
+    "dice": {
+      "type": "string",
+      "pattern": "^\\d*[dD]\\d+([kK][hHlL]\\d+)?([+-]\\d+)?$",
+      "description": "What a check rolls, such as 1d20 or 2d6."
+    },
+    "partial": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "total: a total this much below the target or less is a partial success. pool: this many successes short or fewer (with at least one success). Not used by under."
+    },
+    "sides": {
+      "type": "integer",
+      "minimum": 2,
+      "maximum": 1000,
+      "description": "Sides of each die."
+    },
+    "success": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "A die showing this or more is a success."
+    },
+    "targets": {
+      "type": "object",
+      "description": "One entry for each of easy, normal, hard and extreme. total: the target number (DC); under: { percent, shift } of the rating; pool: successes needed."
+    },
+    "critical": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "success": {
+          "type": "integer"
+        },
+        "failure": {
+          "type": "integer"
+        }
+      },
+      "description": "total: a natural roll (without the rating) at or above success is a critical success, at or below failure a critical failure. under: a roll at or below success / at or above failure. pool: at least success successes / no successes and at least failure ones."
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "resolution": {
+            "const": "total"
+          }
+        }
+      },
+      "then": {
+        "required": ["dice"],
+        "properties": {
+          "targets": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["easy", "normal", "hard", "extreme"],
+            "properties": {
+              "easy": {
+                "type": "integer"
+              },
+              "normal": {
+                "type": "integer"
+              },
+              "hard": {
+                "type": "integer"
+              },
+              "extreme": {
+                "type": "integer"
+              }
+            },
+            "description": "The target number (DC) at each difficulty."
+          },
+          "sides": false,
+          "success": false
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "resolution": {
+            "const": "under"
+          }
+        }
+      },
+      "then": {
+        "required": ["dice"],
+        "properties": {
+          "targets": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["easy", "normal", "hard", "extreme"],
+            "properties": {
+              "easy": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "percent": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000
+                  },
+                  "shift": {
+                    "type": "integer"
+                  }
+                }
+              },
+              "normal": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "percent": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000
+                  },
+                  "shift": {
+                    "type": "integer"
+                  }
+                }
+              },
+              "hard": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "percent": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000
+                  },
+                  "shift": {
+                    "type": "integer"
+                  }
+                }
+              },
+              "extreme": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "percent": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 1000
+                  },
+                  "shift": {
+                    "type": "integer"
+                  }
+                }
+              }
+            },
+            "description": "The target at each difficulty: percent of the rating (default 100), then shift added (default 0)."
+          },
+          "partial": false,
+          "sides": false,
+          "success": false
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "resolution": {
+            "const": "pool"
+          }
+        }
+      },
+      "then": {
+        "required": ["sides", "success"],
+        "properties": {
+          "targets": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["easy", "normal", "hard", "extreme"],
+            "properties": {
+              "easy": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "normal": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "hard": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "extreme": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "description": "Successes needed at each difficulty."
+          },
+          "dice": false
+        }
+      }
+    }
+  ]
+}

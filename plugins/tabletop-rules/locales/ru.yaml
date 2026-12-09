@@ -6,6 +6,10 @@ PLUGIN.md:
   description: В начале игры вы распределяете стартовые очки по характеристикам героя, а позже кубики решают исход проверок. Результаты сохраняются.
   contributes:
     data:
+      system:
+        authoring:
+          title: Система проверок
+          summary: Выбирает кубики и правила, по которым идёт каждая проверка в этом мире.
       rules:
         authoring:
           title: Стартовые очки характеристик
@@ -34,3 +38,7 @@ messages:
   Starting ability points chosen.: Стартовые очки характеристик выбраны.
   "{label}: enter a whole number from {min} to {max}": "{label}: введите целое число от {min} до {max}"
   Spend exactly {budget} points. You have spent {spent}.: Нужно потратить ровно {budget}. Сейчас потрачено {spent}.
+  Advantage: Преимущество
+  Neither: Ни то, ни другое
+  "Advantage: roll twice, keep the better": "Преимущество: бросить дважды, взять лучший результат"
+  "Disadvantage: roll twice, keep the worse": "Помеха: бросить дважды, взять худший результат"

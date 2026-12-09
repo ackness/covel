@@ -64,7 +64,7 @@ it("settles the check for the action's actor without a character tool lookup", a
       formId: "tabletop-rules-check-turn",
       values: {
         attribute: "combat",
-        difficulty: "12",
+        difficulty: "normal",
         action: "Open the gate",
       },
     },
@@ -86,4 +86,73 @@ it("requires a bound character before rolling", async () => {
     "Create a player character before rolling",
   );
   expect(ctx.tools.call).not.toHaveBeenCalled();
+});
+
+it("rolls by the world's check system, with advantage when it has one", async () => {
+  const ctx = context("en-US");
+  ctx.world.characters = [
+    { id: "hero", type: "player", fields: { combat: 15 } },
+  ];
+  ctx.world.characterSchema = {
+    attributes: [{ id: "combat", type: "number", min: 3, max: 20 }],
+  };
+  ctx.pluginData.list = async (namespace) =>
+    namespace === "system"
+      ? [
+          {
+            key: "system",
+            value: {
+              id: "system",
+              resolution: "total",
+              dice: "1d20",
+              rating: "score",
+              targets: { easy: 10, normal: 15, hard: 20, extreme: 25 },
+              edge: true,
+            },
+          },
+        ]
+      : [];
+  ctx.store.listPlayerInputs = async () => [
+    {
+      id: "answer",
+      formId: "tabletop-rules-check-turn",
+      values: {
+        attribute: "combat",
+        difficulty: "normal",
+        edge: "advantage",
+        action: "Shoulder the door",
+      },
+    },
+  ];
+  const dice = [6, 14];
+  ctx.random = { int: () => dice.shift() };
+  const result = await handler(ctx);
+  expect(result.value.receipt).toMatchObject({
+    modifier: 2,
+    difficulty: "normal",
+    edge: "advantage",
+    dice: [14],
+    target: 15,
+    total: 16,
+    outcome: "success",
+  });
+});
+
+it("offers the advantage choice only in a world whose checks have one", async () => {
+  const ctx = context("en-US");
+  ctx.manualPayload = { openForm: true };
+  ctx.tools.call = vi.fn(async (_name, form) => ({ interaction: form }));
+  await handler(ctx);
+  const fields = ctx.tools.call.mock.calls[0][1].fields;
+  expect(fields.map((field) => field.name)).toEqual([
+    "action",
+    "attribute",
+    "difficulty",
+  ]);
+  expect(fields[2].options.map((option) => option.value)).toEqual([
+    "easy",
+    "normal",
+    "hard",
+    "extreme",
+  ]);
 });

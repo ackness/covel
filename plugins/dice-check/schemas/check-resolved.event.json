@@ -8,7 +8,7 @@
       "type": "array",
       "minItems": 1,
       "maxItems": 3,
-      "description": "All checks resolved this turn, in the order the turn's checks were used, batched into a single emission (emit-event dedupes by topic per turn, so one event must carry every check). The d20, the DC and the total are not reported: the system takes the dice in order and calculates them.",
+      "description": "All checks resolved this turn, in the order the turn's checks were used, batched into a single emission (emit-event dedupes by topic per turn, so one event must carry every check). The dice, the target and the total are not reported: the system takes the dice in order and calculates them.",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -25,13 +25,13 @@
           },
           "modifier": {
             "type": "integer",
-            "minimum": -10,
-            "maximum": 10,
-            "description": "The modifier of the attribute from the turn's modifier list, including the item listed with it."
+            "minimum": -1000,
+            "maximum": 1000,
+            "description": "The rating of the attribute from the turn's list (a modifier, a skill value or a number of dice, by the world's check system), including the item listed with it."
           },
           "difficulty": {
             "enum": ["easy", "normal", "hard", "extreme"],
-            "description": "Difficulty chosen from the fiction: easy (DC 8), normal (DC 12), hard (DC 16), extreme (DC 20). Report the chosen one; the system makes it harder when the turn's check rules say so."
+            "description": "Difficulty chosen from the fiction: easy, normal, hard or extreme; the turn's check rules give each one's target. Report the chosen one; the system makes it harder when the turn's check rules say so."
           },
           "with": {
             "type": "string",
@@ -39,9 +39,14 @@
             "maxLength": 80,
             "description": "The person whose help or agreement the action needs, by name. Only for a person the turn's harder checks list."
           },
+          "edge": {
+            "enum": ["advantage", "disadvantage"],
+            "description": "Only when the world's checks have advantage and disadvantage and the fiction gives one: the row of the check table that was read."
+          },
           "outcome": {
             "enum": [
               "success",
+              "partial-success",
               "failure",
               "critical-success",
               "critical-failure"

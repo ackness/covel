@@ -1518,6 +1518,73 @@ Three built-in RPG plugins accept data preset by a world package. For a step-by-
 - Preset items are the starting inventory. An item's `effects.check` adds to checks of one attribute while the player character carries it; `attribute` is the `id` of a numeric attribute in `characterSchema`, and `pnpm validate:world` reports a wrong one. For how it is used, see [built-in plugins · how items and relationships change a check](../builtin/rpg.md#how-items-and-relationships-change-a-check).
 - Preset affinity gives key NPCs a non-zero starting point. It can be positive or negative.
 
+<a id="check-system"></a>
+
+#### Check system (`check.system@1`, plugins `dice-check` and `tabletop-rules`)
+
+How a world's checks are rolled and read. Both plugins receive the same data and use the same rules (the SDK's `@covel/plugin-handlers-utils/dice`). Without it, a check is `1d20` plus a modifier scaled from the attribute's range to 0..10, against DC 8 / 12 / 16 / 20, with a natural 20 and 1 as critical success and failure. For what players see, see [built-in plugins · another set of check rules](../builtin/rpg.md#another-set-of-check-rules).
+
+The conventional path is `data/check-system.yaml`: one object whose `id` is `system`.
+
+| Field              | Used by          | Meaning                                                                                                                                                                                                                                                                                                                                                                              |
+| ------------------ | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `resolution`       | all              | `total`: dice plus the rating, reaching the target succeeds; `under`: rolling at or under the target succeeds; `pool`: roll as many dice as the rating and count successes                                                                                                                                                                                                           |
+| `dice`             | `total`, `under` | Dice notation such as `1d20`, `2d6`, `1d100` or `3d6`; `kh` / `kl` and a bonus are allowed                                                                                                                                                                                                                                                                                           |
+| `sides`, `success` | `pool`           | Sides of each die; a die of `success` or more is one success                                                                                                                                                                                                                                                                                                                         |
+| `targets`          | all              | All four of `easy`, `normal`, `hard` and `extreme`. `total`: the target number; `pool`: successes needed; `under`: `{ percent?, shift? }`, target = ⌊rating × percent ÷ 100⌋ + shift, defaults 100 and 0                                                                                                                                                                             |
+| `rating`           | all              | How an attribute value becomes the rating: `range` scales the attribute's range to 0..`limit` (default for `total`); `score` is a D&D-style ability score, ⌊(value − 10) ÷ 2⌋; `value` uses the value itself (default for `under` and `pool`)                                                                                                                                        |
+| `limit`            | all              | Largest rating, default 10, 100 for `under`. For `total` the lowest is its negative, otherwise 0. `pool` rolls at most this many dice (no more than 100)                                                                                                                                                                                                                             |
+| `edge`             | all              | `true` gives advantage and disadvantage: the check is rolled twice and keeps the better or the worse result                                                                                                                                                                                                                                                                          |
+| `partial`          | `total`, `pool`  | Falling short by this much or less is a partial success (`pool` needs at least one success)                                                                                                                                                                                                                                                                                          |
+| `critical`         | all              | `{ success?, failure? }`. `total`: a natural roll (without the rating) of at least `success` is a critical success, at most `failure` a critical failure; `under`: a roll of at most `success` is a critical success, at least `failure` a critical failure; `pool`: at least `success` successes is a critical success, no successes and at least `failure` ones a critical failure |
+
+Common shapes:
+
+```yaml
+# D&D style: ability-score modifiers, DC 10/15/20/25, advantage and disadvantage, no criticals on ability checks
+id: system
+resolution: total
+dice: 1d20
+rating: score
+targets: { easy: 10, normal: 15, hard: 20, extreme: 25 }
+edge: true
+```
+
+```yaml
+# 2d6 plus a stat: 10 or more succeeds, 7-9 is a partial success
+id: system
+resolution: total
+dice: 2d6
+rating: value
+limit: 3
+targets: { easy: 8, normal: 10, hard: 12, extreme: 14 }
+partial: 3
+```
+
+```yaml
+# d100 against a skill percentage: hard is half, extreme a fifth
+id: system
+resolution: under
+dice: 1d100
+targets:
+  { easy: {}, normal: {}, hard: { percent: 50 }, extreme: { percent: 20 } }
+critical: { success: 1, failure: 100 }
+```
+
+```yaml
+# d10 pool: each die of 8 or more is one success
+id: system
+resolution: pool
+sides: 10
+success: 8
+targets: { easy: 1, normal: 2, hard: 3, extreme: 4 }
+critical: { failure: 1 }
+```
+
+- Put the attributes in the `abilities` category of `characterSchema` with `min` and `max`. `score` and `value` need them too: the plugins find check attributes by them.
+- An item's `effects.check.modifier` adds to the rating, held to `limit` as well. In a pool it adds dice.
+- `pnpm validate:world` reports data that does not match the schema; data a session cannot read falls back to the default rules and does not stop the game.
+
 <a id="check-consequences"></a>
 
 #### Costs of failure (`check.consequences@1` / `check.clocks@1`, plugin `dice-check`)

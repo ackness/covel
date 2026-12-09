@@ -6,6 +6,10 @@ PLUGIN.md:
   description: Бросает кубики, когда действие рискованно, и показывает результат в чате.
   contributes:
     data:
+      system:
+        authoring:
+          title: Система проверок
+          summary: Выбирает кубики и правила, по которым идёт каждая проверка в этом мире.
       consequences:
         authoring:
           title: Цена неудачи
@@ -33,9 +37,12 @@ messages:
   Roll 2d6: Бросить 2d6
   Dice count must be between 1 and 100.: Количество кубиков должно быть от 1 до 100.
   Die sides must be between 2 and 1000.: Число граней должно быть от 2 до 1000.
-  "Enter dice like 2d6: number of dice, then d, then number of sides.": "Введите кубики в виде 2d6: сколько кубиков, затем буква d, затем сколько граней."
+  "Enter dice like 2d6, 2d20kh1 or 3d6+2: number of dice, d, number of sides, then optionally kh or kl and how many dice to keep, and a bonus.": "Введите кубики в виде 2d6, 2d20kh1 или 3d6+2: сколько кубиков, буква d, сколько граней, затем при желании kh или kl и сколько кубиков оставить, и бонус."
+  Keep at least one die and no more than you roll.: Оставьте хотя бы один кубик и не больше, чем брошено.
+  The bonus must be between -10000 and 10000.: Бонус должен быть от -10000 до 10000.
   "{notation}: {rolls} (total {total})": "{notation}: {rolls} (сумма {total})"
   Success: Успех
+  Partial success: Частичный успех
   Failure: Неудача
   Critical success: Критический успех
   Critical failure: Критическая неудача

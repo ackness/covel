@@ -1,6 +1,11 @@
 import { pickLocaleText } from "@covel/plugin-handlers-utils";
+import {
+  attributeRating,
+  clampRating,
+  resolveSystemCheck,
+} from "@covel/plugin-handlers-utils/dice";
 import { attributeName, checkAttributes, namesOf } from "./attributes.js";
-import { DIFFICULTY_DCS, MODIFIER_LIMIT, resolveCheck } from "./check-rules.js";
+import { DIFFICULTIES, ratingText } from "./check-rules.js";
 
 /**
  * What changes a check this turn besides the die: the modifier of each check
@@ -19,8 +24,6 @@ import { DIFFICULTY_DCS, MODIFIER_LIMIT, resolveCheck } from "./check-rules.js";
 
 const BAG_CONTRACT = "inventory.bag@2";
 const TIER_CONTRACT = "affinity.tier@1";
-const DIFFICULTIES = Object.keys(DIFFICULTY_DCS);
-
 function signed(value) {
   return value > 0 ? `+${value}` : `${value}`;
 }
@@ -135,9 +138,9 @@ export function attributeIds(world) {
  * The check plan of this turn.
  *
  * @param {import("@covel/plugin-handlers-utils").PluginFunctionContext} ctx
- * @param {{ player: any, bag: Awaited<ReturnType<typeof readBag>>, clocks?: Record<string, any> }} sources
+ * @param {{ player: any, bag: Awaited<ReturnType<typeof readBag>>, clocks?: Record<string, any>, system: import("@covel/plugin-handlers-utils/dice").CheckSystem }} sources
  */
-export async function loadCheckPlan(ctx, { player, bag, clocks = {} }) {
+export async function loadCheckPlan(ctx, { player, bag, clocks = {}, system }) {
   const attributes = attributeIds(ctx.world);
   // The best item for each attribute; the bag lists equipped items first.
   const items = {};
@@ -154,19 +157,10 @@ export async function loadCheckPlan(ctx, { player, bag, clocks = {} }) {
     names[attribute.id] = attributeName(attribute, ctx.locale);
     const value = player?.fields?.[attribute.id];
     if (typeof value !== "number") continue;
-    const min = typeof attribute.min === "number" ? attribute.min : 0;
-    // `tabletop-rules` converts the same way (`checkModifier` in its
-    // `lib/rules.js`); change both together.
-    const base = Math.round(
-      ((Math.min(Math.max(value, min), attribute.max) - min) /
-        (attribute.max - min)) *
-        MODIFIER_LIMIT,
-    );
+    // `tabletop-rules` converts with the same SDK function and system.
+    const base = attributeRating(system, value, attribute);
     const item = items[attribute.id];
-    const total = Math.max(
-      -MODIFIER_LIMIT,
-      Math.min(MODIFIER_LIMIT, base + (item?.modifier ?? 0)),
-    );
+    const total = clampRating(system, base + (item?.modifier ?? 0));
     modifiers[attribute.id] = {
       name: names[attribute.id],
       value,
@@ -195,14 +189,20 @@ export async function loadCheckPlan(ctx, { player, bag, clocks = {} }) {
 
 /**
  * An attribute must be one of the turn's listed modifiers. Without available
- * modifiers the receipt must leave out the attribute and use zero.
+ * modifiers the receipt must leave out the attribute and use zero. An edge
+ * needs a system that rolls a check twice.
  *
- * @param {number} roll
- * @param {{ attribute?: unknown, modifier: number, difficulty: string, with?: unknown }} check
+ * @param {import("@covel/plugin-handlers-utils/dice").CheckDice} dice The dice of this check.
+ * @param {{ attribute?: unknown, modifier: number, difficulty: string, with?: unknown, edge?: import("@covel/plugin-handlers-utils/dice").CheckEdge }} check
  * @param {any} plan The check plan, or null.
+ * @param {import("@covel/plugin-handlers-utils/dice").CheckSystem} system
  */
-export function judgeCheck(roll, check, plan) {
+export function judgeCheck(dice, check, plan, system) {
   if (!plan) return { problem: "this turn has no check plan" };
+  if (check.edge !== undefined && !system.edge)
+    return {
+      problem: "this world has no advantage or disadvantage, so omit edge",
+    };
   const id =
     typeof check.attribute === "string"
       ? plan.attributes[check.attribute.trim().toLowerCase()]
@@ -238,9 +238,16 @@ export function judgeCheck(roll, check, plan) {
   const chosen = DIFFICULTIES.indexOf(check.difficulty);
   const difficulty =
     DIFFICULTIES[Math.min(chosen + steps, DIFFICULTIES.length - 1)];
-  const modifier = listed?.total ?? 0;
+  const rating = listed?.total ?? 0;
+  const resolved = resolveSystemCheck(
+    system,
+    dice,
+    rating,
+    difficulty,
+    check.edge,
+  );
   return {
-    result: resolveCheck(roll, modifier, difficulty),
+    result: { ...resolved, modifier: resolved.rating },
     ...(listed?.item ? { item: listed.item } : {}),
     ...(difficulty !== check.difficulty
       ? { chosen: check.difficulty, reasons }
@@ -254,13 +261,13 @@ export function itemText(item) {
 }
 
 /** The modifier list line of one attribute, with the item it includes. */
-export function modifierLine(entry, locale) {
-  const head = `- ${entry.name} ${entry.value}/${entry.max} → ${signed(entry.total)}`;
+export function modifierLine(entry, locale, system) {
+  const head = `- ${entry.name} ${entry.value}/${entry.max} → ${ratingText(system, entry.total)}`;
   if (!entry.item) return head;
   return pickLocaleText(
     locale,
-    `${head}（${signed(entry.base)}，${itemText(entry.item)}）`,
-    `${head} (${signed(entry.base)}, ${itemText(entry.item)})`,
+    `${head}（${ratingText(system, entry.base)}，${itemText(entry.item)}）`,
+    `${head} (${ratingText(system, entry.base)}, ${itemText(entry.item)})`,
   );
 }
 

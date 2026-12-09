@@ -1,5 +1,5 @@
 ---
-version: 0.0.39
+version: 0.1.0
 displayName: Ability Checks
 description: >-
   Lets you spend starting points on your hero's abilities, then rolls dice for
@@ -16,6 +16,23 @@ contributes:
     right:
       - ./runtimes/check/ui/check-panel.json
   data:
+    system:
+      schema: ./schemas/check-system.schema.json
+      description: >-
+        How checks are rolled and read in this world. The ability check panel
+        uses the same system as Dice Check.
+      accepts:
+        - check.system@1
+      authoring:
+        title: Check system
+        summary: Chooses the dice and the rules every check of this world uses.
+        hint: >-
+          The same file Dice Check reads: one object with `id: system`, a
+          `resolution` (`total`, `under` or `pool`) and its fields. See
+          Dice Check's hint for the fields.
+        example: ./examples/check-system.json
+        source:
+          path: data/check-system.yaml
     rules:
       schema: ./schemas/rules.schema.json
       description: How many starting points a player spends on abilities, and which ones.
@@ -42,4 +59,4 @@ contributes:
     - point-buy
 ---
 
-Optional deterministic tabletop rules, using the public third-party plugin API.
+Optional deterministic tabletop rules, using the public third-party plugin API. The ability check panel rolls and resolves by the world's check system (`check.system@1`) through `@covel/plugin-handlers-utils/dice`, the same rules as Dice Check; without one it rolls 1d20 plus a modifier scaled to 0..10 against DC 8/12/16/20. A system with `edge` adds an advantage/disadvantage choice to the form.

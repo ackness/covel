@@ -1,11 +1,13 @@
 import { labelText } from "@covel/plugin-handlers-utils";
 import { attributeLabel } from "../../lib/attributes.js";
 import { itemText, judgeCheck } from "../../lib/check-plan.js";
+import { isCheckDice } from "@covel/plugin-handlers-utils/dice";
 import {
-  DIFFICULTY_DCS,
   isDifficulty,
+  isEdge,
   isModifier,
-  rollText,
+  loadSystem,
+  targetText,
 } from "../../lib/check-rules.js";
 import {
   costDetail,
@@ -31,6 +33,10 @@ const OUTCOME_PRESENTATION = {
     color: "green",
     critical: false,
   },
+  "partial-success": {
+    color: "blue",
+    critical: false,
+  },
   failure: {
     color: "red",
     critical: false,
@@ -53,6 +59,7 @@ function outcomeLabel(ctx, outcome) {
   // Each text is a literal: the validator reads them from the source.
   const labels = {
     success: labelText(ctx, "Success"),
+    "partial-success": labelText(ctx, "Partial success"),
     failure: labelText(ctx, "Failure"),
     "critical-success": labelText(ctx, "Critical success"),
     "critical-failure": labelText(ctx, "Critical failure"),
@@ -108,14 +115,16 @@ export default async function handler(ctx) {
     return { outcome: "skipped", skipReason: "No checks array to record" };
   }
   const previousChecks = await readTurnChecks(ctx);
-  const dice = await readDicePool(ctx);
+  // The system the roller told the story, or the world's when it is missing.
+  const system = ctx.inputs?.system?.value ?? (await loadSystem(ctx));
+  const dice = await readDicePool(ctx, system);
   const checkPlan = ctx.inputs?.checkPlan?.value ?? null;
   const records = [];
   let skipped = 0;
   for (const raw of rawChecks) {
-    const expectedRoll = dice[previousChecks.length + records.length + skipped];
-    if (expectedRoll === undefined) break;
-    const record = parseCheck(raw, expectedRoll, checkPlan);
+    const checkDice = dice[previousChecks.length + records.length + skipped];
+    if (checkDice === undefined) break;
+    const record = parseCheck(raw, checkDice, checkPlan, system);
     // A die is used by its check even when the receipt is wrong, so that
     // the checks after it keep their own dice.
     if (record === null) skipped += 1;
@@ -158,7 +167,6 @@ export default async function handler(ctx) {
       outcomeLabel: outcomeLabel(ctx, record.outcome),
       outcomeColor: presentation.color,
       critical: presentation.critical,
-      rollText: rollText(record),
     };
   });
   return {
@@ -290,10 +298,11 @@ async function takeItem(ctx, cost) {
  * harder checks make it.
  *
  * @param {unknown} data
- * @param {number} roll The die of this check, from the pre-rolled pool.
+ * @param {import("@covel/plugin-handlers-utils/dice").CheckDice} dice The dice of this check, from the pre-rolled pool.
  * @param {any} checkPlan The roller's check plan, or null.
+ * @param {import("@covel/plugin-handlers-utils/dice").CheckSystem} system
  */
-function parseCheck(data, roll, checkPlan) {
+function parseCheck(data, dice, checkPlan, system) {
   if (!data || typeof data !== "object") return null;
   const payload = /** @type {Record<string, any>} */ (data);
 
@@ -301,19 +310,22 @@ function parseCheck(data, roll, checkPlan) {
     typeof payload.action === "string" ? payload.action.trim() : "";
   if (
     !action ||
-    !isModifier(payload.modifier) ||
-    !isDifficulty(payload.difficulty)
+    !isModifier(system, payload.modifier) ||
+    !isDifficulty(payload.difficulty) ||
+    !isEdge(payload.edge)
   )
     return null;
   const { result, item, chosen, reasons } = judgeCheck(
-    roll,
+    dice,
     payload,
     checkPlan,
+    system,
   );
   if (!result || payload.modifier !== result.modifier) return null;
   if (payload.outcome !== result.outcome) return null;
 
-  const record = { action, ...result };
+  const { text, rating: _rating, ...rest } = result;
+  const record = { action, ...rest, rollText: text };
   if (typeof payload.attribute === "string" && payload.attribute.trim()) {
     record.attribute = payload.attribute.trim();
   }
@@ -322,7 +334,7 @@ function parseCheck(data, roll, checkPlan) {
   if (item) record.bonusText = itemText(item);
   if (chosen) {
     record.harderText = reasons.map((reason) => reason.text).join(", ");
-    record.harderDetail = `DC ${DIFFICULTY_DCS[chosen]} → ${result.dc}`;
+    record.harderDetail = `${targetText(system, chosen)} → ${targetText(system, result.difficulty)}`;
   }
   return record;
 }
@@ -343,22 +355,21 @@ async function readTurnChecks(ctx) {
 /**
  * Read the immutable pool pre-rolled by dice-check/roller for this turn.
  * Missing or malformed audit data fails closed: a receipt cannot prove which
- * die it consumed without the original pool.
+ * dice it consumed without the original pool.
  *
  * @param {RecorderContext} ctx
- * @returns {Promise<ReadonlyArray<number>>}
+ * @param {import("@covel/plugin-handlers-utils/dice").CheckSystem} system
+ * @returns {Promise<ReadonlyArray<import("@covel/plugin-handlers-utils/dice").CheckDice>>}
  */
-async function readDicePool(ctx) {
+async function readDicePool(ctx, system) {
   const inputDice = ctx.inputs?.dicePool?.value;
-  if (Array.isArray(inputDice)) return validDice(inputDice);
-  if (!ctx.pluginData?.get) return [];
-  const row = await ctx.pluginData.get("rolls", ctx.turnId);
-  return Array.isArray(row?.dice) ? validDice(row.dice) : [];
-}
-
-/** @param {ReadonlyArray<unknown>} dice */
-function validDice(dice) {
-  return dice.every((die) => Number.isInteger(die) && die >= 1 && die <= 20)
-    ? dice
+  const stored = Array.isArray(inputDice)
+    ? inputDice
+    : ctx.pluginData?.get
+      ? (await ctx.pluginData.get("rolls", ctx.turnId))?.dice
+      : undefined;
+  return Array.isArray(stored) &&
+    stored.every((checkDice) => isCheckDice(system, checkDice))
+    ? stored
     : [];
 }

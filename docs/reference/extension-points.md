@@ -250,6 +250,7 @@ export default function (covel) {
 | 表单工具、角色字段校验              | SDK 根入口                                                                                                                                                        |
 | `world.dimensions@1` 提供者用的类型 | `@covel/plugin-handlers-utils/dimensions` 的 schema 与 materializer                                                                                               |
 | 条件路径读取与叶子比较              | `@covel/plugin-handlers-utils/conditions`，见下文                                                                                                                 |
+| 骰式、掷骰与判定系统                | `@covel/plugin-handlers-utils/dice`，见下文                                                                                                                       |
 | 加载插件自己的提示词模板（Node）    | `@covel/plugin-handlers-utils/prompts` 的 `createPromptLoader(root)`，只读 English 的 `<name>.md` 和简体中文的 `<name>.zh.md`。这个子入口不进入浏览器用的根模块。 |
 
 Hook 的返回规则见 [Hooks](./hooks.md#how-an-event-runs)：不返回值表示继续；可以拦截的事件上 handler 出故障算作拒绝；其他事件上出故障的 handler 被跳过，之前成功的改写保留。
@@ -287,6 +288,24 @@ const met =
     leaf[operator],
   ); // true
 ```
+
+<a id="dice-helpers"></a>
+
+### 骰子与判定系统
+
+从 `@covel/plugin-handlers-utils/dice` 导入。函数都是纯函数，自己不取随机数：掷骰时传入 `ctx.random.int`。这样预先掷骰的 runtime、核对回执的 hook 和落库的 runtime 用同一份骰子得到同一个结果。
+
+| 导出                                                          | 用途                                                                                                        |
+| ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `parseDice(notation)` / `formatDice(spec)`                    | 读写 `NdM`、`kh` / `kl` 和加值，如 `2d20kh1`、`3d6+2`；1 到 100 颗、2 到 1000 面                            |
+| `rollDice(spec, int)`                                         | 掷一次，返回每颗骰、保留的骰和合计                                                                          |
+| `readCheckSystem(raw)` / `DEFAULT_CHECK_SYSTEM`               | 读取世界的[判定系统](./world-data.md#check-system)，读不懂时返回给作者看的错误；没有数据时是默认的 d20 规则 |
+| `attributeRating(system, value, declared?)`                   | 把属性值换成评级（`range`、`score`、`value`），并限制在系统的范围内                                         |
+| `rollCheck(system, int)` / `isCheckDice(system, value)`       | 预掷一次判定要用的骰子（系统有优势时掷两组）；检查存下来的骰子形状                                          |
+| `resolveSystemCheck(system, dice, rating, difficulty, edge?)` | 结算：结果、用到的骰子、得分、目标值和一段说明文字                                                          |
+| `outcomeRuns(system, dice, difficulty, edge?)`                | 一次预掷的判定在每个评级下是什么结果，按连续区间给出，用来生成给叙事看的结果表                              |
+
+结果是 `critical-failure`、`failure`、`partial-success`、`success`、`critical-success` 之一，系统没开的那几种不会出现。
 
 ## 角色编排示例
 

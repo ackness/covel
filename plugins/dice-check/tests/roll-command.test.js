@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { readFile } from "node:fs/promises";
-import { parseDiceNotation, rollDice } from "../rpc/dice.js";
+import { parseDiceNotation } from "../rpc/dice.js";
 import roll from "../rpc/roll.js";
 import registerDiceCheck from "../server/index.js";
 import { loadPluginMessages, makeRandom } from "@covel/plugin-test-utils";
@@ -50,43 +50,20 @@ describe("dice-check roll command", () => {
     expect(on).toHaveBeenCalledWith("PreToolUse", expect.any(Function));
   });
 
-  it("parses the default and bounded NdM notation", () => {
+  it("rolls 1d20 by default and reads the SDK's bounded notation", () => {
     expect(parseDiceNotation(undefined)).toMatchObject({
       ok: true,
       notation: "1d20",
-      count: 1,
-      sides: 20,
+      spec: { count: 1, sides: 20 },
     });
-    expect(parseDiceNotation(" 2D6 ")).toMatchObject({
+    expect(parseDiceNotation(" 2D20KH1 ")).toMatchObject({
       ok: true,
-      notation: "2d6",
-      count: 2,
-      sides: 6,
+      notation: "2d20kh1",
     });
     expect(parseDiceNotation("101d6")).toEqual({
       ok: false,
       code: "invalid-count",
     });
-    expect(parseDiceNotation("1d1001")).toEqual({
-      ok: false,
-      code: "invalid-sides",
-    });
-    expect(parseDiceNotation("coin")).toEqual({
-      ok: false,
-      code: "invalid-notation",
-    });
-  });
-
-  it("uses the injected half-open RNG and totals every die", () => {
-    const randomInteger = vi.fn(() => 4);
-    const result = rollDice(
-      { notation: "3d6", count: 3, sides: 6 },
-      randomInteger,
-    );
-
-    expect(result).toEqual({ notation: "3d6", rolls: [4, 4, 4], total: 12 });
-    expect(randomInteger).toHaveBeenCalledTimes(3);
-    expect(randomInteger).toHaveBeenCalledWith(1, 7);
   });
 
   it("reads notation from command args and returns a host-safe result", async () => {

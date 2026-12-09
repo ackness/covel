@@ -50,6 +50,9 @@ import { makeProposal, optionalNumber, pickLocaleText, createNarrativeReview, wi
 import { runImageGeneration } from "@covel/plugin-handlers-utils/image-generation";
 import { compareCondition, readConditionPath, conditionOperatorOf } from "@covel/plugin-handlers-utils/conditions";
 assert.equal(compareCondition(conditionOperatorOf({ gte: 3 }), readConditionPath({ scores: [4] }, ["scores", 0]), 3), true);
+import { DEFAULT_CHECK_SYSTEM, parseDice, resolveSystemCheck } from "@covel/plugin-handlers-utils/dice";
+assert.equal(parseDice("2d20kh1").ok, true);
+assert.equal(resolveSystemCheck(DEFAULT_CHECK_SYSTEM, { rolls: [20] }, 0, "extreme").outcome, "critical-success");
 assert.equal(optionalNumber("42"), 42);
 assert.equal(pickLocaleText("ZH_cn", "zh", "en"), "zh");
 assert.equal(makeProposal({ pluginId: "sample", turnId: "t", sessionId: "s" }, "now", "plugin.data", { namespace: "notes", key: "current", value: 1 }).type, "plugin.data");

@@ -24,7 +24,7 @@ Both plugins involve dice, but they do different jobs. You can use one, or both 
 | What it handles                       | Risky actions during play                                                                  | Point buy at the start, and checks the player starts |
 | Who triggers it                       | The story has the player character do something risky, and the model decides automatically | The player clicks a button in the right-hand panel   |
 | Who sets the attribute and difficulty | The model                                                                                  | The player                                           |
-| Dice                                  | Three d20s are rolled before each turn. The model can only use them in order               | Settled on the spot after the player submits         |
+| Dice                                  | Three checks are rolled before each turn. The model can only use them in order             | Settled on the spot after the player submits         |
 | Has a start-of-game form?             | No                                                                                         | Yes, a point-buy form                                |
 
 When used together:
@@ -46,15 +46,15 @@ Check modifiers use the action’s actor’s attributes, falling back to the pri
 - A check block in the story text: the action, the calculation, and the result, for example `14 + 4 = 18 vs DC 12`. Critical successes and critical failures are highlighted.
 - A "Check Log" panel on the right, listing every check with its turn number and the attribute used (by the world's name for it). The panel has two quick buttons, "Roll d20" and "Roll 2d6".
 - When the world sets costs for failure, a failed check gets one more line in its check block and in the "Check Log": the cost, for example "The water gets inside your clothes, and the cold bites deeper." with "Cold and wet +1 (2/4)". In the turn a clock fills, the check block also states the consequence that holds from then on.
-- When a carried item adds to the check's modifier, the check block and the "Check Log" show a green badge, for example "Pocket torch +2". When a check is harder because someone will not cooperate or a clock is full, they show one more line with the reason and a red badge, for example "Graham Pike (Cold)" and "DC 12 → 16".
+- When a carried item adds to the check's modifier, the check block and the "Check Log" show a green badge, for example "Pocket torch +2". When a check is harder because someone will not cooperate or a clock is full, they show one more line with the reason and a red badge, for example "Graham Pike (Cold)" and "DC 12 → DC 16".
 - When the world has failure clocks, a "Clocks" panel appears on the right with one progress bar per clock. A full clock shows its consequence.
-- You can roll dice yourself by typing `/roll` in the input box. `/roll 2d6` rolls two six-sided dice. If you do not write a dice expression, it rolls `1d20`. `/r` is a short form. Dice are written as `NdM`: 1 to 100 dice at a time, each with 2 to 1000 sides.
+- You can roll dice yourself by typing `/roll` in the input box. `/roll 2d6` rolls two six-sided dice. If you do not write a dice expression, it rolls `1d20`. `/r` is a short form. Dice are written as `NdM`: 1 to 100 dice at a time, each with 2 to 1000 sides. Add `kh` or `kl` and a number to keep only the highest or lowest dice (`2d20kh1`), and a bonus (`3d6+2`).
 
 Dice you roll yourself are shown as a result only. They do not change the checks in the story.
 
 ### Difficulty
 
-The model picks one of four difficulty levels. Each one has a target number (DC):
+The model picks one of four difficulty levels. When the world names no check system, each one has this target number (DC):
 
 | Difficulty | Target number |
 | ---------- | ------------- |
@@ -66,6 +66,24 @@ The model picks one of four difficulty levels. Each one has a target number (DC)
 If the d20 plus the attribute modifier reaches the target, the check succeeds. A natural 20 is a critical success. A natural 1 is a critical failure.
 
 If a numeric attribute of the player character is in the `abilities` category and has minimum and maximum values, the plugin scales it to a modifier from 0 to +10 and lists it for the narrator. Values such as health or trust (`stats`, `social`) are not used for checks. So put the attributes checks use in `abilities` and give them proper `min` and `max` values. If no ranged ability is available or character data is missing, checks still roll with modifier 0 and show no attribute label.
+
+### Another set of check rules
+
+A world can replace the default rules above with `data/check-system.yaml`. There are three ways to resolve a check:
+
+| Resolution | How it works                                                                                                    | Example                                                          |
+| ---------- | --------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| `total`    | Dice plus the modifier; reaching the target succeeds                                                            | D&D-style `1d20` plus an ability-score modifier, 2d6 plus a stat |
+| `under`    | Rolling at or under a target made from the attribute succeeds                                                   | `1d100` against a skill percentage, `3d6` against an attribute   |
+| `pool`     | Roll as many dice as the attribute; each die at the threshold or above is one success; enough successes succeed | each `d10` of 8 or more is a success                             |
+
+A world can also turn these on:
+
+- **Advantage and disadvantage**: when the fiction clearly favours the action, the check is rolled twice and keeps the better result; when it clearly hinders it, the worse one. The check block shows `(advantage; other roll …)`, so the other roll is visible too.
+- **Partial success**: when the check falls just short, the action works, but at a cost or with a choice. The check block shows a blue "Partial success". A partial success pays no cost of failure.
+- **Critical success and failure**: the world says which rolls count. By D&D rules ability checks have no criticals, so a D&D-style world leaves this out.
+
+The narrator still reads one table: one row for each check (two more with advantage), one column for each difficulty, with the outcome or "success if the modifier is at least …" written in. For the fields, see [world data · check system](../reference/world-data.md#check-system).
 
 ### How items and relationships change a check
 
@@ -113,7 +131,7 @@ Write at least one cost without `attribute` or `outcome`, so every failure has s
 
 ### Works with
 
-- To use a different check system, such as d100, you can replace this plugin with another plugin that provides the same kind of function. Most players do not need to think about this.
+- To use other check rules, such as d100 or a dice pool, the world writes a [check system](#another-set-of-check-rules). For rules that differ more, you can also replace this plugin with another plugin that provides the same kind of function. Most players do not need to think about this.
 - The narrative plugin in the gameplay pack (such as `narrator`) reads the check results. Without a narrative plugin, the checks have no effect.
 
 ## Ability Checks (`tabletop-rules`)
@@ -125,7 +143,7 @@ Point allocation and checks follow the action’s actor, falling back to the pri
 ### What you will see
 
 - After you create a character, an "Opening point allocation: distribute N points" form appears. Each attribute that can be adjusted has a starting value and a maximum. You must use up all the points exactly, then click "Finish allocation". If you enter something wrong, the form tells you what is wrong, and you can change it.
-- An "Attribute checks" panel on the right. Click "Request an attribute check", fill in "Attempted action", choose "Attribute" and "Difficulty", then click "Resolve check". The result comes with a dice record, and retrying or restarting does not roll the dice again.
+- An "Attribute checks" panel on the right. Click "Request an attribute check", fill in "Attempted action", choose "Attribute" and "Difficulty", then click "Resolve check". When the world's check system has advantage and disadvantage, the form also has an "Advantage" choice. The result comes with a dice record, and retrying or restarting does not roll the dice again. The check is resolved by the world's check system, the same rules as Dice Check.
 - Ordinary turns do not show this check form.
 
 If the world has no attributes to assign points to (for example, a dialogue-only world), the point-buy step is skipped. The button in the panel tells you that this world cannot run checks.
@@ -147,9 +165,10 @@ It has no settings you can change.
 
 ### What world authors can preset
 
-| Data            | File                       | Notes                                                                                         |
-| --------------- | -------------------------- | --------------------------------------------------------------------------------------------- |
-| Point-buy rules | `data/tabletop-rules.json` | The total points `budget`, and for each attribute a starting value `base` and a maximum `max` |
+| Data            | File                       | Notes                                                                                                                                                    |
+| --------------- | -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Point-buy rules | `data/tabletop-rules.json` | The total points `budget`, and for each attribute a starting value `base` and a maximum `max`                                                            |
+| Check system    | `data/check-system.yaml`   | The same file Dice Check reads; see [another set of check rules](#another-set-of-check-rules). With advantage, the check form gets an "Advantage" choice |
 
 If this file is missing, the plugin uses every numeric attribute in the world (category `abilities`, with `min` and `max`) for point buy, and adds 4 extra points. Resources such as health and stamina are not included automatically.
 

@@ -6,6 +6,10 @@ PLUGIN.md:
   description: 开局时让你把初始点数分配到主角的属性上，之后遇到判定就掷骰子并保存结果。
   contributes:
     data:
+      system:
+        authoring:
+          title: 判定系统
+          summary: 选择这个世界每次检定使用的骰子和规则。
       rules:
         authoring:
           title: 初始属性点
@@ -34,3 +38,7 @@ messages:
   Starting ability points chosen.: 已选好初始属性点。
   "{label}: enter a whole number from {min} to {max}": "{label}：请填写 {min} 到 {max} 之间的整数"
   Spend exactly {budget} points. You have spent {spent}.: 需要正好分配 {budget} 点，你已分配 {spent} 点。
+  Advantage: 优势
+  Neither: 都没有
+  "Advantage: roll twice, keep the better": 优势：掷两次，取较好的结果
+  "Disadvantage: roll twice, keep the worse": 劣势：掷两次，取较差的结果
