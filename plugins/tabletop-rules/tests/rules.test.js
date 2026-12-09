@@ -123,6 +123,34 @@ describe("validateAllocation", () => {
     });
   });
 
+  it("charges D&D point buy by the cost table", () => {
+    const pointBuy = {
+      budget: 27,
+      costs: [0, 1, 2, 3, 4, 5, 7, 9],
+      attributes: ["str", "dex", "con"].map((id) => ({
+        id,
+        label: id,
+        base: 8,
+        max: 15,
+      })),
+    };
+    expect(validateAllocation({ str: 15, dex: 15, con: 15 }, pointBuy)).toBe(
+      undefined,
+    );
+    // 9 + 7 + 9 = 25 of 27.
+    expect(validateAllocation({ str: 15, dex: 14, con: 15 }, pointBuy)).toMatch(
+      /exactly 27 points. You have spent 25/,
+    );
+    for (const costs of [
+      [0, 1, 2],
+      [1, 2, 3, 4, 5, 6, 7, 8],
+      [0, 2, 1, 3, 4, 5, 7, 9],
+    ])
+      expect(validateAllocation({}, { ...pointBuy, costs })).toBe(
+        "Invalid point cost table",
+      );
+  });
+
   it("answers in the session's language when given its translations", () => {
     const ctx = {
       messages: {

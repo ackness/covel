@@ -87,8 +87,20 @@ plugins:
 | `budget` | 玩家一共能分配多少点。必须全部用完 |
 | `base`   | 这个属性的起始值                   |
 | `max`    | 这个属性开局最多能加到多少         |
+| `costs`  | 可选的点数价格表，见下文           |
 
-每加 1 点花 1 点预算。
+每加 1 点花 1 点预算。想让高的属性值更贵，就写 `costs`：第 i 项是属性值达到 `base + i` 一共要花的点数，从 0 开始，不能变少，长度要覆盖到最大的 `max`。下面是 D&D 的购点法：六项从 8 起，27 点，单项至多 15，14 和 15 分别一共要 7 点和 9 点。
+
+```json
+{
+  "id": "creation",
+  "budget": 27,
+  "costs": [0, 1, 2, 3, 4, 5, 7, 9],
+  "attributes": [{ "id": "resolve", "label": "胆识", "base": 8, "max": 15 }]
+}
+```
+
+表单会列出每个数值的总花费，步进按钮按价格表扣点。
 
 > [!NOTE]
 > 这里的属性 `id` 必须和第 1 步里定义的一模一样，`base` 和 `max` 也要落在该属性的 `min` 和 `max` 之内。写错了，下一步的校验会指出是哪个属性、哪里不符合要求。
@@ -132,4 +144,4 @@ pnpm validate:world ~/.covel/worlds/tidelamp
 
 ## 看一个完整的例子
 
-仓库里的 [`worlds/lantern-barrow`](../../worlds/lantern-barrow/world.yaml) 是一个完整的跑团世界：六个属性、配点规则、预置的队友和地城。
+仓库里的 [`worlds/lantern-barrow`](../../worlds/lantern-barrow/world.yaml) 是一个完整的跑团世界：六个属性、D&D 购点、d20 检定规则（`data/check-system.yaml`）、预置的队友和地城。

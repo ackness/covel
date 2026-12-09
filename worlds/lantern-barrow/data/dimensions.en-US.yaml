@@ -251,7 +251,7 @@ mechanics:
       customRules:
         title: House rules
   initialValue:
-    skillSystem: Use the opening form to assign points. Follow the Attribute Check panel and dice-pool receipts for modifiers, difficulties, and results.
+    skillSystem: Use the opening form to assign points. Follow the Attribute Check panel and check receipts for modifiers, difficulties, and results.
     customRules:
       - At 0 hit points, you collapse rather than die immediately. Companions can drag you
         back.

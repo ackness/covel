@@ -186,7 +186,14 @@ export interface FormBudgetDefinition {
   total: number;
   mode?: "exact" | "max";
   label?: string;
-  fields: Array<{ name: string; base?: number; weight?: number }>;
+  fields: Array<FormBudgetFieldDefinition>;
+}
+
+interface FormBudgetFieldDefinition {
+  name: string;
+  base?: number;
+  weight?: number;
+  costs?: number[];
 }
 
 function readFormBudget(raw: unknown): FormBudgetDefinition | undefined {
@@ -201,7 +208,7 @@ function readFormBudget(raw: unknown): FormBudgetDefinition | undefined {
   ) {
     return undefined;
   }
-  const fields: Array<{ name: string; base?: number; weight?: number }> = [];
+  const fields: FormBudgetFieldDefinition[] = [];
   for (const item of record.fields) {
     if (!item || typeof item !== "object" || Array.isArray(item)) {
       return undefined;
@@ -218,6 +225,7 @@ function readFormBudget(raw: unknown): FormBudgetDefinition | undefined {
       entry.weight > 0
         ? { weight: entry.weight }
         : {}),
+      ...(isCostTable(entry.costs) ? { costs: entry.costs } : {}),
     });
   }
   return {
@@ -230,6 +238,16 @@ function readFormBudget(raw: unknown): FormBudgetDefinition | undefined {
       : {}),
     fields,
   };
+}
+
+function isCostTable(value: unknown): value is number[] {
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.every(
+      (cost) => typeof cost === "number" && Number.isFinite(cost) && cost >= 0,
+    )
+  );
 }
 
 /**

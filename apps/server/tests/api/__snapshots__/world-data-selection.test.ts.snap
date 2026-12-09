@@ -71,6 +71,7 @@ exports[`inferred world data through host admission > imports lantern-barrow con
     "character.affinity@1",
     "character.portraits@1",
     "quests@1",
+    "check.system@1",
     "check.consequences@1",
     "check.clocks@1",
     "inventory.items@1",

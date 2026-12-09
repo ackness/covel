@@ -3,7 +3,7 @@
   content: >-
     Call for a check only when the outcome is uncertain and failure has a cost.
     Before picking a lock, climbing a wall, or persuading a guard, state the attribute
-    and difficulty. Follow the Attribute Check panel and dice-pool receipts for numbers
+    and difficulty. Follow the Attribute Check panel and check receipts for numbers
     and results. On failure, cost the party time, torches, hit points, position, or trust
     while letting events move on. Never leave them stuck repeating the same action.
 - id: lantern-party

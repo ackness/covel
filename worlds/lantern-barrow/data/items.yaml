@@ -13,7 +13,7 @@
     - 照明
     - 补给
   effects:
-    check: { attribute: insight, modifier: 1 }
+    check: { attribute: insight, modifier: 2 }
 - id: rope
   name: 麻绳（十五米）
   quantity: 1
@@ -21,7 +21,7 @@
   tags:
     - 工具
   effects:
-    check: { attribute: agility, modifier: 1 }
+    check: { attribute: agility, modifier: 2 }
 - id: healing-draught
   name: 治疗药水
   quantity: 2
@@ -44,7 +44,7 @@
   tags:
     - 武器
   effects:
-    check: { attribute: might, modifier: 1 }
+    check: { attribute: might, modifier: 2 }
 - id: chalk
   name: 石膏粉笔
   quantity: 2
@@ -53,4 +53,4 @@
     - 工具
     - 标记
   effects:
-    check: { attribute: wits, modifier: 1 }
+    check: { attribute: wits, modifier: 2 }

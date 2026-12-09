@@ -42,7 +42,8 @@ contributes:
         title: Starting ability points
         hint: >-
           Write one object with `id: creation`, a point `budget` and the
-          `attributes` the player may raise. Each attribute `id` must be a
+          `attributes` the player may raise, and optionally a `costs` table
+          (entry i is the total cost of base + i, as in D&D point buy). Each attribute `id` must be a
           bounded integer attribute with `category: abilities` in the world's
           `characterSchema`. `base` is the starting value and `max` the cap.
           `label` is a plain string; supply other languages as a locale variant

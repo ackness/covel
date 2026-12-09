@@ -28,6 +28,7 @@ const formBudget = z.object({
         name: z.string().min(1).max(128),
         base: z.number().finite().optional(),
         weight: z.number().finite().positive().optional(),
+        costs: z.array(z.number().finite().min(0)).min(1).max(1000).optional(),
       }),
     )
     .min(1)

@@ -1,0 +1,8 @@
+# D&D-style checks: d20 + ability modifier, (score - 10) / 2 rounded down,
+# against DC 10 / 15 / 20 / 25. Ability checks have no critical results.
+id: system
+resolution: total
+dice: 1d20
+rating: score
+edge: true
+targets: { easy: 10, normal: 15, hard: 20, extreme: 25 }

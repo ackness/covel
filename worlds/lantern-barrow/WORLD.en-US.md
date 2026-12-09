@@ -40,8 +40,8 @@ The barrow sleeps, but lightly. Brawling, forcing doors, raising your voice, fla
 
 ## Rules at a Glance
 
-- **Point-buy**: Might, Agility, Endurance, Wits, Insight, and Presence each start at 1. Distribute 6 additional points among them, to a maximum of 4 in any attribute.
-- **Checks**: trigger a check from the Attribute checks panel on the right, or type `/roll` at any time. The panel and dice-pool receipt govern modifiers, difficulty, and outcomes.
+- **Point-buy**: D&D point buy. Might, Agility, Endurance, Wits, Insight, and Presence each start at 8; spend 27 points to raise them, to at most 15. A 14 or 15 costs more: 7 and 9 points in total. An ability modifier is (score − 10) ÷ 2, rounded down.
+- **Checks**: roll a d20 and add the ability modifier against a difficulty class (easy DC 10, normal 15, hard 20, extreme 25). High ground or a blindfold gives advantage or disadvantage: roll twice and keep the higher or the lower. Trigger a check from the Attribute checks panel on the right, or type `/roll` at any time (for example `/roll 2d20kh1+3`). The panel and check receipt govern modifiers, difficulty, and outcomes.
 - **Hit points**: dropping to 0 knocks you down rather than killing you outright; companions can still drag you clear.
 - **Supplies and gear bonuses**: a torch burns for roughly one phase of the day. Without light, you cannot read the way ahead or spot traps. Your Bag tracks rations, healing draughts, silver coins, and tools; carrying a torch, rope, shortsword, or chalk bolsters fitting checks, while failed rolls can cost torches or chalk or advance failure clocks like Barrow Chill and Unquiet Dead.
 - **Panels**: Quests, Bag, companion affinity, failure clocks, Delve Map, Barrow Alarm, The Barrow Lantern, and Renown all update as the story unfolds.

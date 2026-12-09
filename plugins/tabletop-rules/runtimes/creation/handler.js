@@ -174,18 +174,34 @@ async function allocationForm(ctx, formId, rules, earlier) {
         "Each attribute starts at its base value (minimum) with {budget} extra points to spend. Raising an attribute uses remaining points; lowering it refunds them. Spend all {budget} points to continue.",
         { budget: rules.budget },
       );
+  // A cost table needs listing: the stepper alone hides why a point costs two.
+  const costs = rules.costs
+    ? translate(
+        ctx,
+        "Higher values cost more. Total cost of each value: {table}.",
+        {
+          table: rules.costs
+            .map(
+              (cost, steps) =>
+                `${uniformBase ? firstBase + steps : `+${steps}`} = ${cost}`,
+            )
+            .join(", "),
+        },
+      )
+    : "";
   const result = await ctx.tools.call("create-form", {
     formId,
     title: translate(ctx, "Starting ability points: spread {budget} points", {
       budget: rules.budget,
     }),
-    description,
+    description: costs ? `${description} ${costs}` : description,
     budget: {
       total: rules.budget,
       mode: "exact",
       fields: rules.attributes.map((attribute) => ({
         name: attribute.id,
         base: attribute.base,
+        ...(rules.costs ? { costs: rules.costs } : {}),
       })),
     },
     fields: rules.attributes.map((attribute) => {

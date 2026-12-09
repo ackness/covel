@@ -87,8 +87,20 @@ To set your own point total and limits, create `data/tabletop-rules.json`:
 | `budget` | The total number of points the player can spend. All of them must be used |
 | `base`   | The starting value of this attribute                                      |
 | `max`    | The most this attribute can be raised to at the start                     |
+| `costs`  | An optional point cost table, see below                                   |
 
-Each point added costs 1 point of budget.
+Each point added costs 1 point of budget. To make high values cost more, add `costs`: entry i is the total number of points a value of `base + i` costs. It starts at 0, never goes down, and must reach the largest `max`. This is D&D point buy: six attributes start at 8, 27 points, at most 15 each, and a 14 or 15 costs 7 or 9 points in total.
+
+```json
+{
+  "id": "creation",
+  "budget": 27,
+  "costs": [0, 1, 2, 3, 4, 5, 7, 9],
+  "attributes": [{ "id": "resolve", "label": "胆识", "base": 8, "max": 15 }]
+}
+```
+
+The form lists the total cost of each value, and the stepper buttons charge by the table.
 
 > [!NOTE]
 > The attribute `id`s here must match exactly the ones you defined in step 1, and `base` and `max` must lie inside the `min` and `max` of that attribute. If you get one wrong, the next step identifies the attribute and explains what must be corrected.
@@ -132,4 +144,4 @@ If you want only one of these, turn on only the matching plugin.
 
 ## See a complete example
 
-The [`worlds/lantern-barrow`](../../../worlds/lantern-barrow/world.yaml) in the repository is a complete tabletop world. It has six attributes, point-buy rules, and preset companions and a dungeon.
+The [`worlds/lantern-barrow`](../../../worlds/lantern-barrow/world.yaml) in the repository is a complete tabletop world. It has six attributes, D&D point buy, d20 check rules (`data/check-system.yaml`), and preset companions and a dungeon.

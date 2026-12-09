@@ -167,7 +167,7 @@ It has no settings you can change.
 
 | Data            | File                       | Notes                                                                                                                                                    |
 | --------------- | -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Point-buy rules | `data/tabletop-rules.json` | The total points `budget`, and for each attribute a starting value `base` and a maximum `max`                                                            |
+| Point-buy rules | `data/tabletop-rules.json` | The total points `budget`, for each attribute a starting value `base` and a maximum `max`, and an optional cost table `costs` (D&D point buy)            |
 | Check system    | `data/check-system.yaml`   | The same file Dice Check reads; see [another set of check rules](#another-set-of-check-rules). With advantage, the check form gets an "Advantage" choice |
 
 If this file is missing, the plugin uses every numeric attribute in the world (category `abilities`, with `min` and `max`) for point buy, and adds 4 extra points. Resources such as health and stamina are not included automatically.

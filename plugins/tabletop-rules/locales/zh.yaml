@@ -38,6 +38,7 @@ messages:
   Starting ability points chosen.: 已选好初始属性点。
   "{label}: enter a whole number from {min} to {max}": "{label}：请填写 {min} 到 {max} 之间的整数"
   Spend exactly {budget} points. You have spent {spent}.: 需要正好分配 {budget} 点，你已分配 {spent} 点。
+  "Higher values cost more. Total cost of each value: {table}.": 数值越高越贵。各数值的总花费：{table}。
   Advantage: 优势
   Neither: 都没有
   "Advantage: roll twice, keep the better": 优势：掷两次，取较好的结果

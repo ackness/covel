@@ -38,6 +38,7 @@ messages:
   Starting ability points chosen.: Стартовые очки характеристик выбраны.
   "{label}: enter a whole number from {min} to {max}": "{label}: введите целое число от {min} до {max}"
   Spend exactly {budget} points. You have spent {spent}.: Нужно потратить ровно {budget}. Сейчас потрачено {spent}.
+  "Higher values cost more. Total cost of each value: {table}.": "Высокие значения стоят дороже. Полная стоимость каждого значения: {table}."
   Advantage: Преимущество
   Neither: Ни то, ни другое
   "Advantage: roll twice, keep the better": "Преимущество: бросить дважды, взять лучший результат"

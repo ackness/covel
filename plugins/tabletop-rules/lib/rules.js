@@ -102,14 +102,41 @@ function validateRules(rules) {
       return "Invalid allocatable attribute";
     ids.add(attribute.id);
   }
+  if (rules.costs !== undefined) {
+    const longest = Math.max(
+      ...rules.attributes.map((attribute) => attribute.max - attribute.base),
+    );
+    if (
+      !Array.isArray(rules.costs) ||
+      rules.costs.length <= longest ||
+      rules.costs.length > 10001 ||
+      rules.costs[0] !== 0 ||
+      rules.costs.some(
+        (cost, index) =>
+          !Number.isSafeInteger(cost) ||
+          cost > 10000 ||
+          (index > 0 && cost < rules.costs[index - 1]),
+      )
+    )
+      return "Invalid point cost table";
+  }
   if (
     rules.budget >
     rules.attributes.reduce(
-      (sum, attribute) => sum + attribute.max - attribute.base,
+      (sum, attribute) => sum + pointCost(rules, attribute, attribute.max),
       0,
     )
   )
     return "Point budget exceeds attribute capacity";
+}
+
+/**
+ * Points an attribute at `value` uses: one per point above its base, or the
+ * world's cost table (the total cost of base + i), as in D&D point buy.
+ */
+export function pointCost(rules, attribute, value) {
+  const steps = value - attribute.base;
+  return rules.costs ? rules.costs[steps] : steps;
 }
 
 /**
@@ -141,7 +168,7 @@ export function validateAllocation(values, rules, ctx) {
           { label: attribute.label, min: attribute.base, max: attribute.max },
         ),
       };
-    spent += value - attribute.base;
+    spent += pointCost(rules, attribute, value);
   }
   if (spent !== rules.budget)
     return translate(
