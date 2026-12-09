@@ -79,7 +79,7 @@ export function StartPanel(props: StartPanelProps) {
                   return (
                     <label
                       key={role}
-                      className={`inline-flex min-h-9 cursor-pointer items-center gap-2 rounded-(--radius-control) border px-3 py-1.5 text-[13px] leading-none transition-colors has-[:focus-visible]:ring-[3px] has-[:focus-visible]:ring-ring/50 ${
+                      className={`relative inline-flex min-h-9 cursor-pointer items-center gap-2 rounded-(--radius-control) border px-3 py-1.5 text-[13px] leading-none transition-colors has-[:focus-visible]:ring-[3px] has-[:focus-visible]:ring-ring/50 ${
                         selected
                           ? "border-primary/60 bg-primary/10 font-medium text-foreground"
                           : "border-(--rule-color) bg-(--surface-inset)/50 text-muted-foreground hover:border-(--rule-strong-color) hover:text-foreground"
@@ -91,11 +91,11 @@ export function StartPanel(props: StartPanelProps) {
                         value={role}
                         checked={selected}
                         onChange={() => props.onSeatRoleChange(role)}
-                        className="peer sr-only"
+                        className="peer absolute inset-0 z-10 m-0 h-full w-full cursor-pointer opacity-0"
                       />
                       <span
                         aria-hidden="true"
-                        className={`flex size-4 shrink-0 items-center justify-center rounded-full border transition-colors ${
+                        className={`pointer-events-none flex size-4 shrink-0 items-center justify-center rounded-full border transition-colors ${
                           selected
                             ? "border-primary bg-primary"
                             : "border-muted-foreground/55 bg-background"

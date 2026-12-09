@@ -47,9 +47,6 @@ export function NoticeBell({ sessionId }: { readonly sessionId?: string }) {
     const wasOpen = wasOpenRef.current;
     wasOpenRef.current = open;
     if (!open) return;
-    if (!wasOpen) {
-      (closeButtonRef.current ?? dialogRef.current)?.focus();
-    }
     const container = containerRef.current;
     const dialog = dialogRef.current;
     if (!container || !dialog) return;
@@ -82,6 +79,11 @@ export function NoticeBell({ sessionId }: { readonly sessionId?: string }) {
     };
 
     updatePosition();
+    if (!wasOpen) {
+      (closeButtonRef.current ?? dialogRef.current)?.focus({
+        preventScroll: true,
+      });
+    }
     window.addEventListener("resize", updatePosition);
     viewport?.addEventListener("resize", updatePosition);
     viewport?.addEventListener("scroll", updatePosition);

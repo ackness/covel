@@ -79,12 +79,15 @@ test("bundled graph and codex keep their right panels on committed data, and onl
     await page
       .getByRole("tab", { name: "Relationships", exact: true })
       .click();
-    await page
-      .getByRole("tabpanel")
+    const relationshipsPanel = page.getByRole("tabpanel", {
+      name: "Relationships",
+      exact: true,
+    });
+    await relationshipsPanel
       .getByRole("button", { name: "Mara", exact: true })
       .first()
       .click();
-    await expect(page.getByRole("tabpanel")).toContainText("Public navigator");
+    await expect(relationshipsPanel).toContainText("Public navigator");
     await put("codex", "entries", "map", {
       title: "Moon map",
       category: "item",
@@ -93,13 +96,12 @@ test("bundled graph and codex keep their right panels on committed data, and onl
       rarity: "rare",
     });
     await page.getByRole("tab", { name: "Almanac", exact: true }).click();
-    await page
-      .getByRole("tabpanel")
-      .getByText("Moon map", { exact: true })
-      .click();
-    await expect(page.getByRole("tabpanel")).toContainText(
-      "The complete northern chart.",
-    );
+    const almanacPanel = page.getByRole("tabpanel", {
+      name: "Almanac",
+      exact: true,
+    });
+    await almanacPanel.getByText("Moon map", { exact: true }).click();
+    await expect(almanacPanel).toContainText("The complete northern chart.");
     const callsBeforeNavigation = f.provider.requests.length;
     await page.setViewportSize({ width: 390, height: 844 });
     await page

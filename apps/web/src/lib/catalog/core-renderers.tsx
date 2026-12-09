@@ -60,11 +60,11 @@ export const Grid: ComponentRenderer = ({ element, children }) => {
   return (
     <div className="@container min-w-0">
       <div
-        className={clsx("grid gap-3", {
+        className={clsx("grid gap-3 *:min-w-0", {
           "grid-cols-1": cols === 1,
-          "grid-cols-1 @xs:grid-cols-2": cols === 2,
-          "grid-cols-1 @xs:grid-cols-2 @md:grid-cols-3": cols === 3,
-          "grid-cols-1 @xs:grid-cols-2 @lg:grid-cols-4": cols === 4,
+          "grid-cols-2": cols === 2,
+          "grid-cols-2 @xs:grid-cols-3": cols === 3,
+          "grid-cols-2 @xs:grid-cols-3 @md:grid-cols-4": cols === 4,
         })}
       >
         {children}

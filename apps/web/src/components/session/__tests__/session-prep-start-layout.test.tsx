@@ -301,7 +301,8 @@ describe("StartPanel", () => {
     expect(group).toBeTruthy();
     const radios = screen.getAllByRole("radio");
     expect(radios).toHaveLength(2);
-    expect(radios[0]!.className).toContain("sr-only");
+    expect(radios[0]!.className).toContain("opacity-0");
+    expect(radios[0]!.className).toContain("inset-0");
     expect(radios[0]!.closest("label")?.className).toContain("min-h-9");
   });
 
