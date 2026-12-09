@@ -26,7 +26,8 @@ export function NoticeStatusChips({ scope }: { readonly scope?: string }) {
         const className = cn(
           "ui-chip inline-flex text-[10px]",
           TONE_CLASS[status.tone],
-          action && "cursor-pointer hover:bg-muted/60",
+          action &&
+            "min-h-6 cursor-pointer hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
         );
         const content = (
           <>

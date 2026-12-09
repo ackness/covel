@@ -166,7 +166,7 @@ export function ExecutionRecoveryNotice({
                   />
                 )}
                 {stopError && (
-                  <p className="text-xs text-destructive">
+                  <p role="alert" className="text-xs text-destructive">
                     {t("session.recoveryStopFailed")}
                   </p>
                 )}

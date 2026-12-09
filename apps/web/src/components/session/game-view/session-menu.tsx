@@ -8,7 +8,7 @@ import {
   GitFork,
   GitBranch,
   ListTree,
-  Menu,
+  MoreHorizontal,
   RotateCcw,
   Settings,
   SlidersHorizontal,
@@ -66,7 +66,7 @@ export function SessionMenu({
     <HeaderMenu
       label={t("session.menu")}
       text={t("session.menu")}
-      icon={Menu}
+      icon={MoreHorizontal}
       active={false}
     >
       <MenuHeading>{t("session.menuThisGame")}</MenuHeading>

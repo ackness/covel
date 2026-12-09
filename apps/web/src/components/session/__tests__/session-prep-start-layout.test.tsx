@@ -1,6 +1,12 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { useState } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n/index.js";
 import * as api from "@/services/api.js";
 import {
@@ -8,6 +14,7 @@ import {
   primeWorldRecord,
 } from "@/services/world-records.js";
 import { SessionPrepScreen } from "../session-prep-screen.js";
+import { CollapsibleCardHeader } from "../session-prep/collapsible-card-header.js";
 import { StartPanel } from "../session-prep/start-panel.js";
 import { worldPluginPlanFixture } from "./session-prep-fixtures.js";
 
@@ -119,6 +126,9 @@ beforeEach(async () => {
   await i18n.changeLanguage("en-US");
   vi.mocked(api.getWorldOverlay).mockResolvedValue(null);
 });
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 describe("session prep start screen", () => {
   it("leads with Start and keeps the custom start folded away", () => {
@@ -209,6 +219,60 @@ describe("session prep start screen", () => {
     expect(screen.queryByText(/Active Models/i)).toBeNull();
     expect(screen.queryByRole("combobox")).toBeNull();
   });
+
+  it("shows the bottom sticky Start bar only when StartPanel's primary button scrolls out of view", () => {
+    let notify: IntersectionObserverCallback | undefined;
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(cb: IntersectionObserverCallback) {
+          notify = cb;
+        }
+        observe() {}
+        disconnect() {}
+        unobserve() {}
+        takeRecords() {
+          return [];
+        }
+      },
+    );
+    render(<Screen />);
+    expect(screen.getAllByRole("button", { name: "Start Game" })).toHaveLength(
+      1,
+    );
+    expect(screen.queryByTestId("mobile-start-bar")).toBeNull();
+
+    act(() => {
+      notify?.(
+        [{ isIntersecting: false } as IntersectionObserverEntry],
+        {} as IntersectionObserver,
+      );
+    });
+    expect(screen.getByTestId("mobile-start-bar")).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "Start Game" })).toHaveLength(
+      2,
+    );
+
+    act(() => {
+      notify?.(
+        [{ isIntersecting: true } as IntersectionObserverEntry],
+        {} as IntersectionObserver,
+      );
+    });
+    expect(screen.queryByTestId("mobile-start-bar")).toBeNull();
+    expect(screen.getAllByRole("button", { name: "Start Game" })).toHaveLength(
+      1,
+    );
+  });
+
+  it("styles the single hero back button inside the breadcrumb with ui-btn ui-world-glass", () => {
+    render(<Screen />);
+    const backButtons = screen.getAllByRole("button", { name: "Select World" });
+    expect(backButtons).toHaveLength(1);
+    expect(backButtons[0]!.className).toContain("ui-btn");
+    expect(backButtons[0]!.className).toContain("ui-world-glass");
+    expect(backButtons[0]!.className).not.toContain("dark:hover:bg-accent/50");
+  });
 });
 
 describe("StartPanel", () => {
@@ -233,6 +297,47 @@ describe("StartPanel", () => {
 
   it("shows the choice when there are several", () => {
     render(<StartPanel {...base} roles={["player", "host"]} />);
-    expect(screen.getByTestId("seat-role")).toBeTruthy();
+    const group = screen.getByTestId("seat-role");
+    expect(group).toBeTruthy();
+    const radios = screen.getAllByRole("radio");
+    expect(radios).toHaveLength(2);
+    expect(radios[0]!.className).toContain("sr-only");
+    expect(radios[0]!.closest("label")?.className).toContain("min-h-9");
+  });
+
+  it("nests the toggle button inside a heading in CollapsibleCardHeader", () => {
+    render(
+      <CollapsibleCardHeader
+        expanded={false}
+        onToggle={vi.fn()}
+        contentId="panel-id"
+        level={2}
+      >
+        World overview
+      </CollapsibleCardHeader>,
+    );
+    const heading = screen.getByRole("heading", {
+      level: 2,
+      name: "World overview",
+    });
+    const toggle = screen.getByRole("button", { name: "World overview" });
+    expect(heading.contains(toggle)).toBe(true);
+    expect(toggle.contains(heading)).toBe(false);
+    expect(toggle.className).toContain("min-h-6");
+    expect(heading.className).toContain("ui-title");
+    expect(heading.className).not.toContain("font-semibold");
+  });
+
+  it("keeps the status dot aligned beside wrapping warning text instead of wrapping above it", () => {
+    render(
+      <StartPanel {...base} roles={["player"]} model={{ kind: "no-key" }} />,
+    );
+    const line = screen.getByTestId("model-line");
+    expect(line.className).toContain("items-start");
+    expect(line.className).not.toContain("flex-wrap");
+    const [dot, textSpan] = [...line.children];
+    expect(dot?.className).toContain("mt-1.5");
+    expect(textSpan?.className).toContain("min-w-0");
+    expect(textSpan?.className).toContain("flex-1");
   });
 });

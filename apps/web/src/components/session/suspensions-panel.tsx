@@ -270,7 +270,9 @@ function SuspensionCard({
       )}
 
       {error && (
-        <p className="text-xs text-destructive wrap-break-word">{error}</p>
+        <p role="alert" className="text-xs text-destructive wrap-break-word">
+          {error}
+        </p>
       )}
 
       <div className="flex gap-2 justify-end">
@@ -317,10 +319,7 @@ function renderSchemaHint(schema: unknown): string {
 }
 
 /** Coarse "Xm ago" / "Xh ago" formatter; keeps zero external deps. */
-function formatRelativeTime(
-  iso: string,
-  t: TranslateFn,
-): string {
+function formatRelativeTime(iso: string, t: TranslateFn): string {
   const then = Date.parse(iso);
   if (Number.isNaN(then)) return "";
   const delta = Math.max(0, Date.now() - then);

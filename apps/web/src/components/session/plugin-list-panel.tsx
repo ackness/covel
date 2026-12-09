@@ -26,7 +26,7 @@ export function PluginListPanel({
   if (plugins.length === 0 && loadErrors.length === 0 && !hasSessionPlugins) {
     return (
       <div className="space-y-1.5">
-        <p className="text-xs text-muted-foreground italic">
+        <p className="text-xs text-muted-foreground">
           {t("session.noPluginsLoaded")}
         </p>
       </div>

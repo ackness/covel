@@ -1,3 +1,4 @@
+import type { Ref } from "react";
 import { Loader2, Play } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { SeatRole } from "@covel/shared";
@@ -14,6 +15,7 @@ interface StartPanelProps {
   readonly isStarting: boolean;
   readonly canStart: boolean;
   readonly onStart: () => void;
+  readonly startButtonRef?: Ref<HTMLButtonElement>;
   /** Optional note name the player gives the save they are about to start. */
   readonly saveName: string;
   readonly onSaveNameChange: (value: string) => void;
@@ -48,6 +50,8 @@ export function StartPanel(props: StartPanelProps) {
       <div className="flex flex-col gap-4 px-4 py-4 sm:px-5 sm:py-5 lg:flex-row lg:items-start lg:justify-between lg:gap-6">
         <div className="flex min-w-0 flex-1 flex-col gap-3.5 sm:flex-row sm:items-start sm:gap-5">
           <Button
+            ref={props.startButtonRef}
+            type="button"
             size="lg"
             className="ui-prep-start-btn h-11 shrink-0 rounded-(--radius-control) px-7 text-[15px] font-semibold"
             disabled={!props.canStart}
@@ -75,9 +79,9 @@ export function StartPanel(props: StartPanelProps) {
                   return (
                     <label
                       key={role}
-                      className={`inline-flex cursor-pointer items-center gap-1.5 rounded-(--radius-control) border px-3 py-1.5 text-[13px] leading-none transition-colors ${
+                      className={`inline-flex min-h-9 cursor-pointer items-center gap-2 rounded-(--radius-control) border px-3 py-1.5 text-[13px] leading-none transition-colors has-[:focus-visible]:ring-[3px] has-[:focus-visible]:ring-ring/50 ${
                         selected
-                          ? "border-(--accent-primary)/50 bg-(--accent-primary)/12 font-medium text-foreground"
+                          ? "border-primary/60 bg-primary/10 font-medium text-foreground"
                           : "border-(--rule-color) bg-(--surface-inset)/50 text-muted-foreground hover:border-(--rule-strong-color) hover:text-foreground"
                       }`}
                     >
@@ -87,8 +91,22 @@ export function StartPanel(props: StartPanelProps) {
                         value={role}
                         checked={selected}
                         onChange={() => props.onSeatRoleChange(role)}
-                        className="accent-(--accent-primary)"
+                        className="peer sr-only"
                       />
+                      <span
+                        aria-hidden="true"
+                        className={`flex size-4 shrink-0 items-center justify-center rounded-full border transition-colors ${
+                          selected
+                            ? "border-primary bg-primary"
+                            : "border-muted-foreground/55 bg-background"
+                        }`}
+                      >
+                        <span
+                          className={`size-1.5 rounded-full bg-primary-foreground transition-transform ${
+                            selected ? "scale-100" : "scale-0"
+                          }`}
+                        />
+                      </span>
                       {t(`session.role${ROLE_KEYS[role]}`)}
                     </label>
                   );
@@ -117,7 +135,7 @@ export function StartPanel(props: StartPanelProps) {
 
       <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-t border-(--rule-color) bg-(--surface-inset)/35 px-4 py-3 sm:px-5">
         <p
-          className={`flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px] leading-relaxed ${
+          className={`flex min-w-0 items-start gap-2 text-[13px] leading-relaxed ${
             modelReady ? "text-muted-foreground" : "text-destructive"
           }`}
           role={modelReady ? undefined : "status"}
@@ -125,11 +143,11 @@ export function StartPanel(props: StartPanelProps) {
         >
           <span
             aria-hidden="true"
-            className={`size-1.5 shrink-0 rounded-full ${
+            className={`mt-1.5 size-1.5 shrink-0 rounded-full ${
               modelReady ? "bg-(--accent-success)" : "bg-(--accent-danger)"
             }`}
           />
-          <span>
+          <span className="min-w-0 flex-1">
             {props.model.kind === "ready"
               ? t("session.modelLineUsing", { model: props.model.model })
               : props.model.kind === "unassigned"

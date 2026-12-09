@@ -282,6 +282,7 @@ export function ExecutionTimeline({
             {/* Turn header */}
             <div className="flex flex-wrap items-center gap-2">
               <button
+                type="button"
                 onClick={() => toggleTurn(group.turnId, isCollapsed)}
                 aria-expanded={!isCollapsed}
                 className="flex items-center gap-1 text-[10px] text-muted-foreground hover:text-foreground transition-colors"

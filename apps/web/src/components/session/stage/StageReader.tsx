@@ -79,6 +79,7 @@ export function StageReader({
   // Asking for the next line while it is still being written shows it as
   // soon as it arrives.
   const [asked, setAsked] = useState(false);
+  const advanceButtonRef = useRef<HTMLButtonElement>(null);
 
   // Handlers read the latest position without re-subscribing every page.
   const latest = useRef({ index, last, pending, onFinish, setIndex });
@@ -163,53 +164,64 @@ export function StageReader({
           </span>
         )}
         <div
-          role="button"
-          tabIndex={0}
+          data-testid="stage-reader-box"
           data-speaking={Boolean(unit?.speaker) || undefined}
-          aria-label={
-            last && !pending
-              ? t("stage.readerShowAll")
-              : t("stage.nextParagraph")
-          }
-          onClick={next}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" || event.key === " ") {
-              event.preventDefault();
-              next();
+          onClick={(event) => {
+            if (
+              event.target === advanceButtonRef.current ||
+              ownsKeys(event.target) ||
+              window.getSelection()?.toString()
+            ) {
+              return;
             }
+            next();
           }}
-          className="ui-stage-reader-box relative min-h-24 cursor-pointer rounded-(--radius-card) px-4 pt-5 pb-6 text-left"
+          className="ui-stage-reader-box relative min-h-24 cursor-pointer rounded-(--radius-card) px-4 pt-5 pb-6 text-left has-[>button:focus-visible]:outline-2 has-[>button:focus-visible]:outline-offset-2 has-[>button:focus-visible]:outline-(--accent-primary)"
         >
-          {!unit && (
-            <p className="ui-eyebrow animate-pulse text-sm text-muted-foreground">
-              {status}
-            </p>
-          )}
-          {unit && (
-            <div
-              key={index}
-              aria-live="polite"
-              data-testid="stage-reader-line"
-              data-narration={unit.narration || undefined}
-              className={clsx(
-                "ui-stage-reader-text",
-                unit.narration && "text-muted-foreground",
-                !reducedMotion && "ui-stage-line",
-              )}
-            >
-              <Markdown themeSessionId={sessionId} themePart="dialogue">
-                {unit.text}
-              </Markdown>
-            </div>
-          )}
+          <button
+            ref={advanceButtonRef}
+            type="button"
+            data-testid="stage-reader-advance"
+            aria-label={
+              last && !pending
+                ? t("stage.readerShowAll")
+                : t("stage.nextParagraph")
+            }
+            onClick={next}
+            className="absolute inset-0 z-0 cursor-pointer rounded-(--radius-card) focus-visible:outline-none"
+          />
+          <div aria-live="polite" className="relative z-1">
+            {!unit && (
+              <p className="ui-eyebrow animate-pulse text-sm text-muted-foreground">
+                {status}
+              </p>
+            )}
+            {unit && (
+              <div
+                key={index}
+                data-testid="stage-reader-line"
+                data-narration={unit.narration || undefined}
+                className={clsx(
+                  "ui-stage-reader-text",
+                  unit.narration && "text-muted-foreground",
+                  !reducedMotion && "ui-stage-line",
+                )}
+              >
+                <Markdown themeSessionId={sessionId} themePart="dialogue">
+                  {unit.text}
+                </Markdown>
+              </div>
+            )}
+          </div>
           {unit && !last && (
             <ChevronDown
               aria-hidden="true"
-              className="ui-stage-next-hint absolute right-4 bottom-3 h-4 w-4 text-(--accent-primary)"
+              className="ui-stage-next-hint pointer-events-none absolute right-4 bottom-3 z-1 h-4 w-4 text-(--accent-primary)"
             />
           )}
         </div>
         <nav
+          aria-label={t("stage.readerNavigation", "Story navigation")}
           data-covel-host-controls=""
           className="mt-2 flex items-center justify-between gap-2 px-0.5 text-xs text-muted-foreground"
         >

@@ -70,7 +70,7 @@ export function PortraitGalleryPanel({
 
   if (entries.length === 0) {
     return (
-      <p className="px-4 pt-6 text-center text-xs italic leading-relaxed text-muted-foreground">
+      <p className="px-4 pt-6 text-center text-xs leading-relaxed text-muted-foreground">
         {t(
           "characterPresence.empty",
           "This world ships no character portraits yet.",

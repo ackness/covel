@@ -3,6 +3,7 @@ import type { TFunction } from "i18next";
 import { Eye, Images, Trash2 } from "lucide-react";
 import type { SessionRecord, WorldRecord } from "@/services/api.js";
 import { useInView } from "@/hooks/use-in-view.js";
+import { useSetting } from "@/settings/use-settings.js";
 import { worldPitchLabel, worldVisual } from "@/lib/world-visuals.js";
 import { packageByline, worldPackageInfo } from "@/lib/package-info.js";
 import {
@@ -67,6 +68,7 @@ export function WorldCard({
   const languageBadge = worldLanguageBadge(shown.playLocale);
   const languageName = worldLanguageName(shown.playLocale, interfaceLocale);
   const byline = packageByline(worldPackageInfo(world), t);
+  const [developerView] = useSetting<boolean>("ui.developerView");
 
   const [ref, inView] = useInView<HTMLElement>({ rootMargin: "200px" });
   const { slides, figures, pictures } = useWorldArt(
@@ -142,7 +144,7 @@ export function WorldCard({
                 {languageBadge}
               </span>
             )}
-            {storageLabel && (
+            {developerView && storageLabel && (
               <span
                 className="ui-world-cover-badge text-white/82"
                 title={t("session.worldStorage", "World storage")}
@@ -156,7 +158,7 @@ export function WorldCard({
         <div className="space-y-3.5 pt-8">
           <div className="max-w-124 space-y-2">
             <h2
-              className="ui-title text-2xl leading-[1.15] tracking-tight text-white [text-shadow:0_2px_16px_rgb(0_0_0/0.55)] wrap-anywhere transition-colors sm:text-3xl md:text-[2.1rem]"
+              className="ui-title text-2xl leading-[1.15] text-white [text-shadow:0_2px_16px_rgb(0_0_0/0.55)] wrap-anywhere transition-colors sm:text-3xl md:text-[2.1rem]"
               style={isEntering ? { color: "var(--world-accent)" } : undefined}
             >
               {shown.name}
@@ -221,22 +223,25 @@ export function WorldCard({
           )}
 
           <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-white/14 pt-3.5">
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={(e) => onViewDetails(e, world.id)}
                 aria-label={t("world.viewDetails", "View Details")}
                 title={t("world.viewDetails", "View Details")}
-                className="ui-btn ui-world-glass h-9 w-9 p-0 md:h-8.5 md:w-8.5"
+                className="ui-btn ui-world-glass h-9 gap-1.5 px-2.5 md:h-8.5"
               >
                 <Eye className="h-3.5 w-3.5" aria-hidden />
+                <span className="text-xs">
+                  {t("world.viewDetails", "View Details")}
+                </span>
               </button>
               {isWorldDeletable(world) && (
                 <button
                   type="button"
                   onClick={(e) => onDelete(e, world.id)}
                   aria-label={t("world.delete", "Delete world")}
-                  className="ui-btn ui-world-glass h-9 gap-1.5 px-2.5 hover:text-(--accent-danger) md:h-8.5"
+                  className="ui-btn ui-world-glass h-9 gap-1.5 px-2.5 text-white/72 hover:text-(--accent-danger) md:h-8.5"
                 >
                   <Trash2 className="h-3.5 w-3.5" aria-hidden />
                   <span className="text-xs">
