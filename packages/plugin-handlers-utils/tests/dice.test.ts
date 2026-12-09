@@ -95,6 +95,21 @@ describe("check systems", () => {
     );
   });
 
+  it("rounds a fractional value rating down to a whole number", () => {
+    const percent = system({
+      resolution: "under",
+      dice: "1d100",
+      rating: "value",
+      targets: {
+        easy: { percent: 100 },
+        normal: { percent: 100 },
+        hard: { percent: 50 },
+        extreme: { percent: 20 },
+      },
+    });
+    expect(attributeRating(percent, 12.5)).toBe(12);
+  });
+
   const dnd = system({
     resolution: "total",
     dice: "1d20",
@@ -251,6 +266,36 @@ describe("check systems", () => {
     [
       { resolution: "pool", sides: 10, success: 8, critical: { failure: 0 } },
       "critical.failure must be a positive integer",
+    ],
+    [
+      {
+        resolution: "total",
+        dice: "1d20",
+        targets: { easy: 20, normal: 10, hard: 15, extreme: 25 },
+      },
+      "targets.normal makes a check easier than targets.easy; each difficulty must be at least as hard as the one before",
+    ],
+    [
+      {
+        resolution: "pool",
+        sides: 10,
+        success: 8,
+        targets: { easy: 1, normal: 2, hard: 3, extreme: 2 },
+      },
+      "targets.extreme makes a check easier than targets.hard; each difficulty must be at least as hard as the one before",
+    ],
+    [
+      {
+        resolution: "under",
+        dice: "1d100",
+        targets: {
+          easy: { percent: 100 },
+          normal: { percent: 100 },
+          hard: { percent: 50, shift: 5 },
+          extreme: { percent: 20 },
+        },
+      },
+      "targets.hard makes a check easier than targets.normal; each difficulty must be at least as hard as the one before",
     ],
   ])("tells the author what is wrong with %j", (raw, error) => {
     expect(readCheckSystem(raw)).toEqual({ ok: false, error });

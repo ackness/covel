@@ -149,7 +149,7 @@ export function keepAndTotal(
  * - `range`: scaled over the attribute's declared range to 0..limit
  *   (`round((value - min) / (max - min) × limit)`);
  * - `score`: an ability score, `floor((value - 10) / 2)`;
- * - `value`: the value itself (a percentage skill, a dice pool).
+ * - `value`: the value itself, rounded down (a percentage skill, a dice pool).
  */
 export type RatingRule = "range" | "score" | "value";
 
@@ -240,6 +240,24 @@ function targetsOf<T>(
   return out;
 }
 
+/**
+ * The first difficulty whose target makes a check easier than the one
+ * before it, or undefined. `harder` says whether `next` is at least as
+ * hard as `previous`.
+ */
+function easierStep<T>(
+  targets: Record<Difficulty, T>,
+  harder: (previous: T, next: T) => boolean,
+): string | undefined {
+  for (let index = 1; index < DIFFICULTIES.length; index += 1) {
+    const previous = DIFFICULTIES[index - 1]!;
+    const next = DIFFICULTIES[index]!;
+    if (!harder(targets[previous], targets[next]))
+      return `targets.${next} makes a check easier than targets.${previous}; each difficulty must be at least as hard as the one before`;
+  }
+  return undefined;
+}
+
 function criticalOf(
   raw: unknown,
 ): { success?: number; failure?: number } | undefined | string {
@@ -297,6 +315,8 @@ export function readCheckSystem(
         isInt(value) ? value : undefined,
       );
       if (typeof targets === "string") return fail(targets);
+      const inverted = easierStep(targets, (a, b) => b >= a);
+      if (inverted) return fail(inverted);
       return {
         ok: true,
         system: {
@@ -320,6 +340,13 @@ export function readCheckSystem(
         : undefined;
     });
     if (typeof targets === "string") return fail(targets);
+    // Rolling under: a harder check keeps less of the rating and shifts it
+    // down no less.
+    const inverted = easierStep(
+      targets,
+      (a, b) => b.percent <= a.percent && b.shift <= a.shift,
+    );
+    if (inverted) return fail(inverted);
     return {
       ok: true,
       system: {
@@ -341,6 +368,8 @@ export function readCheckSystem(
       isInt(value) && value >= 1 ? value : undefined,
     );
     if (typeof targets === "string") return fail(targets);
+    const inverted = easierStep(targets, (a, b) => b >= a);
+    if (inverted) return fail(inverted);
     return {
       ok: true,
       system: {
@@ -384,7 +413,9 @@ export function attributeRating(
   value: number,
   declared?: { readonly min?: unknown; readonly max?: unknown },
 ): number {
-  let rating = value;
+  // Ratings are whole numbers: a fractional value rounds down, so the
+  // modifier a receipt reports is always an integer.
+  let rating = Math.floor(value);
   if (system.rating === "score") rating = Math.floor((value - 10) / 2);
   else if (system.rating === "range") {
     const min = typeof declared?.min === "number" ? declared.min : 0;
