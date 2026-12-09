@@ -205,7 +205,7 @@
   }
 
   .ui-stage-width {
-    max-width: 48rem;
+    max-width: var(--session-column-max-width, 48rem);
   }
 
   .ui-stage-width:has(> .ui-session-width-handle) {
@@ -277,9 +277,29 @@
   }
 
   .ui-stage-reader-text {
+    color: var(--story-color);
     font-family: var(--story-font-family);
     font-size: var(--story-font-size);
     line-height: var(--story-line-height);
+    font-weight: var(--story-font-weight);
+    letter-spacing: var(--story-letter-spacing);
+    --tw-prose-body: currentColor;
+    --tw-prose-headings: currentColor;
+    --tw-prose-bold: currentColor;
+    --tw-prose-quotes: currentColor;
+  }
+
+  .ui-stage-reader-text .prose,
+  .ui-stage-reader-text .prose p:not(.not-prose p),
+  .ui-stage-dialog-entry .prose,
+  .ui-stage-dialog-entry .prose p:not(.not-prose p) {
+    font-family: inherit;
+    font-size: inherit;
+    line-height: inherit;
+    font-weight: inherit;
+    letter-spacing: inherit;
+    color: inherit;
+    max-width: none;
   }
 
   .ui-stage-reader-text p {
@@ -294,9 +314,16 @@
     border-left: 2px solid transparent;
     border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
     padding: 0.45rem 0.625rem 0.45rem 0.75rem;
+    color: var(--story-color);
     font-family: var(--story-font-family);
     font-size: calc(var(--story-font-size) * 0.94);
     line-height: var(--story-line-height);
+    font-weight: var(--story-font-weight);
+    letter-spacing: var(--story-letter-spacing);
+    --tw-prose-body: var(--story-color);
+    --tw-prose-headings: var(--story-color);
+    --tw-prose-bold: var(--story-color);
+    --tw-prose-quotes: var(--story-color);
     transition:
       border-color 160ms ease,
       background-color 160ms ease;
@@ -388,7 +415,8 @@
   }
 
   .ui-stage-choice-item:focus-visible {
-    outline: none;
+    outline: 2px solid var(--accent-primary);
+    outline-offset: -2px;
     border-color: var(--accent-primary);
     box-shadow: 0 0 0 3px
       color-mix(in oklab, var(--accent-primary) 40%, transparent);

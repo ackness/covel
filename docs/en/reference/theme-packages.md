@@ -311,8 +311,6 @@ Use only the token names above. Replace `--surface-app`, `--surface-panel`, and 
 - `--panel-header-height`
 - `--panel-section-padding-x`
 - `--panel-section-padding-y`
-- `--rail-width-left`
-- `--rail-width-right`
 - `--composer-max-width`
 - `--session-column-max-width`
 - `--ambience-image`

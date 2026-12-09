@@ -241,6 +241,7 @@ export function TokenControl({
         <TokenInput
           spec={spec}
           value={value}
+          label={label}
           labelId={labelId}
           onPreview={preview}
           onReset={resetToken}
@@ -263,6 +264,7 @@ export function TokenControl({
 interface TokenInputProps {
   readonly spec: TokenSpec;
   readonly value: string;
+  readonly label: string;
   readonly labelId: string;
   readonly onPreview: (value: string) => void;
   readonly onReset: () => void;
@@ -271,6 +273,7 @@ interface TokenInputProps {
 function TokenInput({
   spec,
   value,
+  label,
   labelId,
   onPreview,
   onReset,
@@ -278,13 +281,19 @@ function TokenInput({
   switch (spec.control) {
     case "color":
       return (
-        <ColorInput value={value} labelId={labelId} onPreview={onPreview} />
+        <ColorInput
+          value={value}
+          label={label}
+          labelId={labelId}
+          onPreview={onPreview}
+        />
       );
     case "length":
       return (
         <LengthInput
           spec={spec}
           value={value}
+          label={label}
           labelId={labelId}
           onPreview={onPreview}
         />
@@ -302,6 +311,7 @@ function TokenInput({
       return (
         <PresetInput
           value={value}
+          label={label}
           labelId={labelId}
           onPreview={onPreview}
           onReset={onReset}
@@ -313,6 +323,7 @@ function TokenInput({
       return (
         <PresetInput
           value={value}
+          label={label}
           labelId={labelId}
           onPreview={onPreview}
           onReset={onReset}
@@ -337,40 +348,63 @@ const FIELD_CLASS =
 
 function ColorInput({
   value,
+  label,
   labelId,
   onPreview,
 }: {
   value: string;
+  label: string;
   labelId: string;
   onPreview: (value: string) => void;
 }) {
+  const { t } = useTranslation();
+  const errorId = useId();
   const [text, setText] = useState(value);
   useEffect(() => setText(value), [value]);
   const swatch = toSwatchHex(value) ?? "#000000";
   const valid = !text.trim() || isValidCssColor(text);
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-      <input
-        type="color"
-        value={swatch}
-        onChange={(event) => onPreview(event.target.value)}
-        aria-labelledby={labelId}
-        className="h-6 w-8 cursor-pointer border border-(--rule-color) bg-transparent p-0.5 rounded-(--radius-control)"
-      />
-      <input
-        type="text"
-        value={text}
-        aria-labelledby={labelId}
-        spellCheck={false}
-        onChange={(event) => {
-          setText(event.target.value);
-          // Only push valid colours through; an in-progress "oklch(" must not
-          // wipe the live value mid-keystroke.
-          if (isValidCssColor(event.target.value))
-            onPreview(event.target.value);
-        }}
-        className={`${FIELD_CLASS} w-40 ${valid ? "" : "text-(--accent-danger)"}`}
-      />
+    <div className="flex min-w-0 flex-col items-end gap-1">
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+        <input
+          type="color"
+          value={swatch}
+          onChange={(event) => onPreview(event.target.value)}
+          aria-label={t("appearance.colorPickerAria", {
+            label,
+            defaultValue: "{{label}} — color picker",
+          })}
+          className="h-6 w-8 cursor-pointer rounded-(--radius-control) border border-(--rule-color) bg-transparent p-0.5 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-(--accent-primary)"
+        />
+        <input
+          type="text"
+          value={text}
+          aria-labelledby={labelId}
+          aria-invalid={valid ? undefined : true}
+          aria-describedby={valid ? undefined : errorId}
+          spellCheck={false}
+          onChange={(event) => {
+            setText(event.target.value);
+            // Only push valid colours through; an in-progress "oklch(" must not
+            // wipe the live value mid-keystroke.
+            if (isValidCssColor(event.target.value))
+              onPreview(event.target.value);
+          }}
+          className={`${FIELD_CLASS} w-40 ${valid ? "" : "border-(--accent-danger) text-(--accent-danger) focus:ring-(--accent-danger)"}`}
+        />
+      </div>
+      {!valid && (
+        <p
+          id={errorId}
+          role="alert"
+          className="text-right text-[11px] leading-snug text-(--accent-danger)"
+        >
+          {t(
+            "appearance.colorInvalid",
+            "Enter a valid CSS color (e.g. #1a2b3c or oklch(60% 0.1 240)).",
+          )}
+        </p>
+      )}
     </div>
   );
 }
@@ -378,14 +412,17 @@ function ColorInput({
 function LengthInput({
   spec,
   value,
+  label,
   labelId,
   onPreview,
 }: {
   spec: TokenSpec;
   value: string;
+  label: string;
   labelId: string;
   onPreview: (value: string) => void;
 }) {
+  const { t } = useTranslation();
   const unit = spec.unit ?? "rem";
   const min = spec.min ?? 0;
   const max = spec.max ?? 1;
@@ -403,7 +440,10 @@ function LengthInput({
         max={max}
         step={step}
         value={amount}
-        aria-labelledby={labelId}
+        aria-label={t("appearance.sliderAria", {
+          label,
+          defaultValue: "{{label}} — slider",
+        })}
         disabled={parsed === null}
         onChange={(event) =>
           onPreview(formatLength(Number(event.target.value), unit))
@@ -502,6 +542,7 @@ function SelectInput({
  */
 function PresetInput({
   value,
+  label,
   labelId,
   onPreview,
   onReset,
@@ -509,6 +550,7 @@ function PresetInput({
   previewFont = false,
 }: {
   value: string;
+  label: string;
   labelId: string;
   onPreview: (value: string) => void;
   onReset: () => void;
@@ -523,7 +565,10 @@ function PresetInput({
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-1.5">
       <select
-        aria-labelledby={labelId}
+        aria-label={t("appearance.presetAria", {
+          label,
+          defaultValue: "{{label}} — preset",
+        })}
         value={matched?.value ?? ""}
         onChange={(event) => {
           if (!event.target.value) {

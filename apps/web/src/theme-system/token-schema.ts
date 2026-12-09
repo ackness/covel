@@ -57,17 +57,20 @@ export interface TokenGroup {
 export const FONT_STACKS: readonly TokenOption[] = [
   {
     id: "sans",
-    value: "Inter, ui-sans-serif, system-ui, sans-serif",
+    value:
+      'Inter, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", "Noto Sans CJK SC", ui-sans-serif, system-ui, sans-serif',
     label: { "zh-CN": "无衬线", "en-US": "Sans" },
   },
   {
     id: "serif-display",
-    value: "Fraunces, Newsreader, ui-serif, Georgia, serif",
+    value:
+      'Fraunces, Newsreader, "Songti SC", "Noto Serif SC", "Noto Serif CJK SC", "Source Han Serif SC", "SimSun", ui-serif, Georgia, serif',
     label: { "zh-CN": "衬线 / 展示体", "en-US": "Serif / Display" },
   },
   {
     id: "monospace",
-    value: '"Geist Mono", ui-monospace, Menlo, Consolas, monospace',
+    value:
+      '"Geist Mono", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", ui-monospace, Menlo, Consolas, monospace',
     label: { "zh-CN": "等宽", "en-US": "Monospace" },
   },
   {
@@ -93,7 +96,8 @@ export const FONT_STACKS: readonly TokenOption[] = [
   },
   {
     id: "system-ui",
-    value: "ui-sans-serif, system-ui, -apple-system, sans-serif",
+    value:
+      'ui-sans-serif, system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", "Noto Sans SC", "Noto Sans CJK SC", sans-serif',
     label: { "zh-CN": "系统界面字体", "en-US": "System UI" },
   },
 ];
@@ -626,24 +630,6 @@ export const TOKEN_GROUPS: readonly TokenGroup[] = [
       "en-US": "Width, height and padding of each panel.",
     },
     tokens: [
-      {
-        name: "--rail-width-left",
-        label: { "zh-CN": "左侧栏宽度", "en-US": "Left rail width" },
-        control: "length",
-        min: 12,
-        max: 30,
-        step: 0.5,
-        unit: "rem",
-      },
-      {
-        name: "--rail-width-right",
-        label: { "zh-CN": "右侧栏宽度", "en-US": "Right rail width" },
-        control: "length",
-        min: 16,
-        max: 44,
-        step: 0.5,
-        unit: "rem",
-      },
       {
         name: "--session-column-max-width",
         label: { "zh-CN": "会话栏宽度", "en-US": "Session column width" },

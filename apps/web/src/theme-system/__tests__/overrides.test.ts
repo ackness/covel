@@ -222,13 +222,13 @@ describe("appearance token overrides", () => {
   it("clears one group without touching the others", async () => {
     const store = await createStore("dark");
     await setTokenOverride(store, "--story-font-size", "1.25rem");
-    await setTokenOverride(store, "--rail-width-left", "20rem");
+    await setTokenOverride(store, "--panel-header-height", "3rem");
 
     await clearOverrides(store, ["--story-font-size"]);
 
     const overrides = loadOverrides(store);
     expect(overrides.shared["--story-font-size"]).toBeUndefined();
-    expect(overrides.shared["--rail-width-left"]).toBe("20rem");
+    expect(overrides.shared["--panel-header-height"]).toBe("3rem");
   });
 
   it("clears everything and counts across all buckets", async () => {

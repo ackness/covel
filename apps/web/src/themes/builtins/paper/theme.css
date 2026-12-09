@@ -16,8 +16,8 @@ html[data-theme="paper"] {
   --color-secondary-foreground: oklch(25% 0.02 60);
   --color-muted: oklch(93% 0.012 80);
   --color-muted-foreground: oklch(42% 0.018 60);
-  --color-accent: oklch(82% 0.085 60);
-  --color-accent-foreground: oklch(22% 0.04 35);
+  --color-accent: oklch(90% 0.018 75);
+  --color-accent-foreground: oklch(20% 0.018 60);
   --color-destructive: oklch(54% 0.18 25);
   --color-destructive-foreground: oklch(98% 0.005 90);
   --color-border: oklch(83% 0.014 75);
@@ -65,7 +65,7 @@ html[data-theme="paper"] {
   /* Marker accents */
   --accent-primary: oklch(45% 0.13 35);
   --accent-secondary: oklch(38% 0.08 220);
-  --accent-warning: oklch(65% 0.14 75);
+  --accent-warning: oklch(46% 0.13 70);
   --accent-danger: oklch(54% 0.18 25);
   --accent-success: oklch(48% 0.11 145);
 
@@ -91,8 +91,8 @@ html[data-theme="paper"] {
   --panel-header-height: 2.875rem;
   --panel-section-padding-x: 1rem;
   --panel-section-padding-y: 0.875rem;
-  --composer-max-width: 56rem;
-  --session-column-max-width: 56rem;
+  --composer-max-width: 50rem;
+  --session-column-max-width: 50rem;
 
   --eyebrow-font-family: var(--font-mono);
   --eyebrow-font-size: 0.75rem;
@@ -198,7 +198,7 @@ html[data-theme="paper"] .prep-sticky-header {
 /* ── Dark scheme ─────────────────────────────────────────────── */
 html.dark[data-theme="paper"],
 html[data-theme="paper"].dark {
-  --color-background: oklch(15% 0.012 60);
+  --color-background: oklch(13% 0.01 60);
   --color-foreground: oklch(91% 0.012 80);
   --color-card: oklch(17% 0.014 60);
   --color-card-foreground: oklch(91% 0.012 80);
@@ -210,15 +210,15 @@ html[data-theme="paper"].dark {
   --color-secondary-foreground: oklch(85% 0.012 80);
   --color-muted: oklch(20% 0.016 60);
   --color-muted-foreground: oklch(66% 0.018 60);
-  --color-accent: oklch(72% 0.12 75);
-  --color-accent-foreground: oklch(15% 0.012 60);
+  --color-accent: oklch(24% 0.02 65);
+  --color-accent-foreground: oklch(91% 0.012 80);
   --color-destructive: oklch(66% 0.18 25);
   --color-destructive-foreground: oklch(15% 0.012 60);
   --color-border: oklch(30% 0.018 60);
   --color-input: oklch(30% 0.018 60);
   --color-ring: oklch(72% 0.12 75 / 0.5);
 
-  --surface-page: oklch(13% 0.01 60);
+  --surface-page: var(--color-background);
   --surface-rail: oklch(15% 0.012 60);
   --surface-inset: oklch(18% 0.014 60);
   --surface-elevated: oklch(20% 0.016 60);
@@ -231,6 +231,7 @@ html[data-theme="paper"].dark {
   --accent-primary: oklch(72% 0.12 75);
   --accent-secondary: oklch(70% 0.1 220);
   --accent-warning: oklch(78% 0.16 80);
+  --accent-danger: oklch(66% 0.18 25);
   --accent-success: oklch(70% 0.13 145);
 
   --ambience-image:
@@ -248,4 +249,5 @@ html[data-theme="paper"].dark {
 
   --shadow-card: 0 1px 0 var(--color-border);
   --shadow-dialog: 0 24px 70px -30px oklch(0% 0 0 / 0.6);
+  --shadow-pop: 0 12px 32px -16px oklch(0% 0 0 / 0.55);
 }

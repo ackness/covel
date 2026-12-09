@@ -57,9 +57,9 @@ export function PackageCredits({
                 type="button"
                 title={author.url}
                 onClick={() => open(author.url!)}
-                className="truncate font-medium text-foreground underline-offset-2 hover:text-primary hover:underline"
+                className="inline-flex min-h-6 max-w-full min-w-0 items-center rounded-(--radius-sm) font-medium text-foreground underline-offset-2 hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
-                {author.name}
+                <span className="truncate">{author.name}</span>
               </button>
             ) : (
               <span className="truncate font-medium text-foreground">
@@ -95,7 +95,7 @@ export function PackageCredits({
               type="button"
               title={link.url}
               onClick={() => open(link.url)}
-              className="inline-flex max-w-full items-center gap-1 rounded-(--radius-sm) border border-border px-2 py-0.5 text-foreground transition-colors hover:border-primary/60 hover:text-primary"
+              className="inline-flex min-h-6 max-w-full items-center gap-1 rounded-(--radius-sm) border border-border px-2 py-0.5 text-foreground transition-colors hover:border-primary/60 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <ExternalLink className="h-3 w-3 shrink-0" aria-hidden />
               <span className="truncate">{link.label}</span>

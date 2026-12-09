@@ -27,9 +27,9 @@
 
   .settings-group {
     min-width: 0;
-    border: 1px solid var(--color-border);
-    border-radius: max(0.5rem, var(--radius-control));
-    background: var(--color-card);
+    border: 1px solid var(--rule-color);
+    border-radius: var(--radius-card);
+    background: var(--surface-elevated);
     padding: 1rem;
   }
 
@@ -265,6 +265,11 @@
     border-color: var(--color-foreground);
   }
 
+  :lang(zh) :is(.ui-eyebrow, .ui-meta, .ui-folio, .ui-tag) {
+    font-family: var(--type-body);
+    letter-spacing: 0.04em;
+  }
+
   /* Buttons */
   .ui-btn {
     display: inline-flex;
@@ -286,7 +291,7 @@
     cursor: pointer;
   }
 
-  .ui-btn:hover {
+  .ui-btn:hover:not(:disabled) {
     background: color-mix(in oklab, var(--color-foreground) 7%, transparent);
   }
 
@@ -294,8 +299,20 @@
     border-color: transparent;
   }
 
-  .ui-btn-quiet:hover {
+  .ui-btn-quiet:hover:not(:disabled) {
     background: color-mix(in oklab, var(--color-foreground) 5%, transparent);
+  }
+
+  .ui-btn:focus-visible,
+  .ui-btn-quiet:focus-visible {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: 2px;
+  }
+
+  .ui-btn:disabled,
+  .ui-btn-quiet:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
   }
 
   /* Empty state */
@@ -360,6 +377,12 @@
     cursor: pointer;
     list-style: none;
     user-select: none;
+  }
+
+  .ui-disclosure > summary:focus-visible {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: 2px;
+    border-radius: var(--radius-control);
   }
 
   .ui-disclosure > summary::-webkit-details-marker {
@@ -600,9 +623,14 @@
     padding: 0.25rem 0 0.5rem 1.125rem;
   }
 
-  .ui-choice:hover {
+  .ui-choice:hover:not(:disabled) {
     border-left-color: var(--accent-primary);
     background: color-mix(in oklab, var(--accent-primary) 4%, transparent);
+  }
+
+  .ui-choice:focus-visible {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: -2px;
   }
 
   .ui-choice:disabled {
@@ -743,6 +771,53 @@
     to {
       opacity: 0;
     }
+  }
+
+  @keyframes ui-fade-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  @keyframes ui-dialog-in {
+    from {
+      opacity: 0;
+      transform: translateY(4px) scale(0.97);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+
+  @keyframes ui-notice-in {
+    from {
+      opacity: 0;
+      transform: translateY(-8px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  .ui-fade-in {
+    animation: ui-fade-in 200ms ease-out both;
+  }
+
+  .ui-dialog-overlay[data-state="open"] {
+    animation: ui-fade-in 180ms ease-out both;
+  }
+
+  .ui-dialog-shell[data-state="open"] {
+    animation: ui-dialog-in 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+
+  .ui-notice-enter {
+    animation: ui-notice-in 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
   }
 
   @media (prefers-reduced-motion: reduce) {
