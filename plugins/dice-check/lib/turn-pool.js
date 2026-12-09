@@ -22,10 +22,10 @@ function keyOf(sessionId, turnId) {
 /**
  * @param {string} sessionId
  * @param {string} turnId
- * @param {ReadonlyArray<number>} dice
- * @param {{ costPlan?: unknown, checkPlan?: unknown }} [plans]
+ * @param {ReadonlyArray<import("@covel/plugin-handlers-utils/dice").CheckDice>} dice
+ * @param {{ costPlan?: unknown, checkPlan?: unknown, system: import("@covel/plugin-handlers-utils/dice").CheckSystem }} plans
  */
-export function rememberPool(sessionId, turnId, dice, plans = {}) {
+export function rememberPool(sessionId, turnId, dice, plans) {
   if (!sessionId || !turnId) return;
   const key = keyOf(sessionId, turnId);
   turns.delete(key);
@@ -33,6 +33,7 @@ export function rememberPool(sessionId, turnId, dice, plans = {}) {
     dice: [...dice],
     plan: plans.costPlan ?? null,
     checkPlan: plans.checkPlan ?? null,
+    system: plans.system,
   });
   // Turns end; the oldest entries are of turns that are over.
   while (turns.size > LIMIT) turns.delete(turns.keys().next().value);
@@ -73,12 +74,12 @@ function selectedReceipt(entry) {
  * against, or undefined when the turn is not known here or a receipt of the
  * runtime was already recorded.
  *
- * @returns {{ dice: ReadonlyArray<number>, checkPlan: any } | undefined}
+ * @returns {{ dice: ReadonlyArray<import("@covel/plugin-handlers-utils/dice").CheckDice>, checkPlan: any, system: import("@covel/plugin-handlers-utils/dice").CheckSystem } | undefined}
  */
 export function poolOf(sessionId, turnId, runtimeId) {
   const turn = turns.get(keyOf(sessionId, turnId));
   return turn && !selectedReceipt(turn.receipts?.get(runtimeId))
-    ? { dice: turn.dice, checkPlan: turn.checkPlan }
+    ? { dice: turn.dice, checkPlan: turn.checkPlan, system: turn.system }
     : undefined;
 }
 
@@ -112,6 +113,7 @@ export function reviewOf(sessionId, turnId, runtimeId) {
     plan: turn.plan,
     checkPlan: turn.checkPlan,
     dice: turn.dice,
+    system: turn.system,
     receipt,
   };
 }

@@ -382,15 +382,15 @@ Revisions reconstruct dimensions in the package-content section and preserve pac
 
 A world package does not have to use every capability. Let the genre decide the plugin mix and the data. The four worlds in the repository show different mixes:
 
-| Example                 | Player experience                                                                                              | Main capabilities                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | Files to look at                                                                                                                                             |
-| ----------------------- | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `worlds/mistport`       | A dark fantasy investigation, for players who want a heavy story                                               | The `traditional-story` pack; 4 quests infer their receiver through `quests@1`. The Case Board records sources, contradictions and evidence preservation. Faction Standing, Deep Ebb and Key Fragments evolve from the narrative. Nine hidden events (including a hybrid deterministic + semantic hidden option and lorebook reward example); eight static setting sections move to the lorebook, leaving four evolving dimensions and the opening. Chinese and English characters, rules and portraits.                                                                                                                                         | `data/dimensions.yaml`, `data/quests.yaml`, `data/lorebook.yaml`, `data/hidden/story-events.yaml`, `data/rules/`, `characters/`, `media/`                    |
-| `worlds/haruka-academy` | Campus romance with a group of characters (GalGame), with a dialogue and visual novel stage                    | The `dialogue-mode` pack (stage, multiple replies) plus affinity and `story-events`. `defaultViewMode: stage`. Affinity seeds and evolving dimensions 心之路线 (heart routes), 学园祭筹备 (festival preparation), 文艺部存续审查 (club review), 约定 (promises) and 校园传闻 (campus rumors). Hidden personal-route events, unlockable hidden options and rewards, and their follow-ups. Transparent portraits, and a day and night scene registry.                                                                                                                                                                                              | `world.yaml`, `WORLD.md`, `data/dimensions.yaml`, `data/affinity.yaml`, `data/rules/`, `characters/`, `media/scenes.registry.json`                           |
-| `worlds/last-train`     | Modern urban survival, showing how one world carries several languages (English first, with a Chinese edition) | The `traditional-story` pack and `dice-check`; data contracts automatically select receivers for quests, items, affinity and other data. Seeds for 3 quests (three deadlines among them), 6 item types and affinity with 5 characters. 7 costs of failure and two failure clocks, "Panic in the car" and "Cold and wet". Four live dimensions: Floodline, Train Battery, Messages and Theo's Group. The water countdown derives from `clock.elapsedSinceStart` using `x-derive`; the battery tracks reserves and powered systems. Hidden events and event chains; `claims` and `promises` memory blocks; a cover and 5 character-card portraits. | `data/dimensions.yaml`, `data/quests.yaml`, `data/items.yaml`, `data/affinity.yaml`, `data/check-consequences.yaml`, `data/check-clocks.yaml`, `characters/` |
-| `worlds/lantern-barrow` | Classic tabletop dungeon exploration (Chinese and English)                                                     | The `traditional-story` pack plus tabletop rules, checks, quests, items, affinity, character blueprints and `story-events`. Starting point buy from `tabletop-rules` (`contract:tabletop-rules.rules.initial@1`), form checks and the `dice-check` dice pool. `.en-US` variants of quests, items and affinity. Evolving dimensions 古冢地图 (tomb map), 古冢警戒 (tomb alert), 古冢之灯 (tomb lantern) and 名望 (renown). Hidden encounters and event chains (including `.en-US` variants).                                                                                                                                                      | `world.yaml`, `WORLD.md` / `WORLD.en-US.md`, `data/tabletop-rules.json`, `data/*.en-US.yaml`, `characters/*.en-US.json`                                      |
+| Example                 | Player experience                                                                                              | Main capabilities                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | Files to look at                                                                                                                                             |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `worlds/mistport`       | A dark fantasy investigation, for players who want a heavy story                                               | The `traditional-story` pack; 4 quests infer their receiver through `quests@1`. The Case Board records sources, contradictions and evidence preservation. Faction Standing, Deep Ebb and Key Fragments evolve from the narrative. Nine hidden events (including a hybrid deterministic + semantic hidden option and lorebook reward example); eight static setting sections move to the lorebook, leaving four evolving dimensions and the opening. Chinese and English characters, rules and portraits.                                                                                                                                                  | `data/dimensions.yaml`, `data/quests.yaml`, `data/lorebook.yaml`, `data/hidden/story-events.yaml`, `data/rules/`, `characters/`, `media/`                    |
+| `worlds/haruka-academy` | Campus romance with a group of characters (GalGame), with a dialogue and visual novel stage                    | The `dialogue-mode` pack (stage, multiple replies) plus affinity and `story-events`. `defaultViewMode: stage`. Affinity seeds and evolving dimensions 心之路线 (heart routes), 学园祭筹备 (festival preparation), 文艺部存续审查 (club review), 约定 (promises) and 校园传闻 (campus rumors). Hidden personal-route events, unlockable hidden options and rewards, and their follow-ups. Transparent portraits, and a day and night scene registry.                                                                                                                                                                                                       | `world.yaml`, `WORLD.md`, `data/dimensions.yaml`, `data/affinity.yaml`, `data/rules/`, `characters/`, `media/scenes.registry.json`                           |
+| `worlds/last-train`     | Modern urban survival, showing how one world carries several languages (English first, with a Chinese edition) | The `traditional-story` pack and `dice-check`; data contracts automatically select receivers for quests, items, affinity and other data. Seeds for 3 quests (three deadlines among them), 6 item types and affinity with 5 characters. 7 costs of failure and two failure clocks, "Panic in the car" and "Cold and wet". Four live dimensions: Floodline, Train Battery, Messages and Theo's Group. The water countdown derives from `clock.elapsedSinceStart` using `x-derive`; the battery tracks reserves and powered systems. Hidden events and event chains; `claims` and `promises` memory blocks; a cover and 5 character-card portraits.          | `data/dimensions.yaml`, `data/quests.yaml`, `data/items.yaml`, `data/affinity.yaml`, `data/check-consequences.yaml`, `data/check-clocks.yaml`, `characters/` |
+| `worlds/lantern-barrow` | Classic tabletop dungeon exploration (Chinese and English)                                                     | The `traditional-story` pack plus tabletop rules, checks, quests, items, affinity, character blueprints and `story-events`. Starting point buy from `tabletop-rules` (`contract:tabletop-rules.rules.initial@1`), form checks and `dice-check` d20 checks (`data/check-system.yaml`: ability scores, DC 10/15/20/25, advantage and disadvantage). `encounter` fights (six foes in `data/foes.yaml`, `data/encounter.yaml`). `.en-US` variants of quests, items and affinity. Evolving dimensions 古冢地图 (tomb map), 古冢警戒 (tomb alert), 古冢之灯 (tomb lantern) and 名望 (renown). Hidden encounters and event chains (including `.en-US` variants). | `world.yaml`, `WORLD.md` / `WORLD.en-US.md`, `data/tabletop-rules.json`, `data/*.en-US.yaml`, `characters/*.en-US.json`                                      |
 
 - None of the four worlds has a descriptor; every file is at a convention path. Rule files sit under `data/rules/`, one set per file.
-- Lantern Barrow's map starts with 8 locations and reciprocal exits: the cottage, the summit lantern, and 6 locations inside the tomb. Updates change status and discovery notes, keeping passages fixed. The alarm counts phases spent in the tomb using the settled clock. Every 3 phases adds 1 alarm, up to 5; noise can still push it to 6. Turns outside add nothing, re-entry resumes the count, and relighting the ancient lantern resets it. An `updateRule` maintains this because it depends on whether the party is inside, which the clock reading since the opening cannot determine. Point buy is declared in `data/tabletop-rules.json`; structured prose refers to the panel and dice-pool receipts for check modifiers and difficulty.
+- Lantern Barrow's map starts with 8 locations and reciprocal exits: the cottage, the summit lantern, and 6 locations inside the tomb. Updates change status and discovery notes, keeping passages fixed. The alarm counts phases spent in the tomb using the settled clock. Every 3 phases adds 1 alarm, up to 5; noise can still push it to 6. Turns outside add nothing, re-entry resumes the count, and relighting the ancient lantern resets it. An `updateRule` maintains this because it depends on whether the party is inside, which the clock reading since the opening cannot determine. Point buy is declared in `data/tabletop-rules.json`; structured prose refers to the panel and check receipts for check modifiers and difficulty.
 - All four worlds enable `story-events`. Mistport, Last Train Under Calder and Lantern Barrow also turn on story planning with `pluginSettings.story-events.planner: true`. Besides the hidden events the author sets up, it adds follow-up events that fire only once, based on clues left during play. Harukaze Academy's romance routes are arranged one by one by the author, and it does not turn on story planning.
 - When you make a new world, first copy the structure of the world whose gameplay is closest to yours. Then add or remove characters, rules or media by following the sections below.
 
@@ -1506,17 +1506,127 @@ sources:
 
 Three built-in RPG plugins accept data preset by a world package. For a step-by-step guide, see [starting content](../recipes/starting-content.md). For a finished example, see `worlds/last-train/data/`.
 
-| Plugin       | Schema URI                      | to                              | Record shape                                                                                                                        |
-| ------------ | ------------------------------- | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `core-quest` | `contract:quests@1`             | `contract:quests@1`             | `{ id, name, description, status?, deadline?, objectives?: [{id?, text, done?, deadline?}], giver?, reward? }`                      |
-| `inventory`  | `contract:inventory.items@1`    | `contract:inventory.items@1`    | `{ id, name, quantity, description?, tags?: string[], equipped?: boolean, effects?: { check?: { attribute, modifier (-5..5) } } }`  |
-| `affinity`   | `contract:character.affinity@1` | `contract:character.affinity@1` | `{ id, name, score (int -100..100), notes? }` (derived fields such as tier and history are filled in when a tool first writes them) |
+| Plugin       | Schema URI                      | to                              | Record shape                                                                                                                                               |
+| ------------ | ------------------------------- | ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `core-quest` | `contract:quests@1`             | `contract:quests@1`             | `{ id, name, description, status?, deadline?, objectives?: [{id?, text, done?, deadline?}], giver?, reward? }`                                             |
+| `inventory`  | `contract:inventory.items@1`    | `contract:inventory.items@1`    | `{ id, name, quantity, description?, tags?: string[], equipped?: boolean, effects?: { check?: { attribute, modifier (-5..5) }, damage?, armor?, heal? } }` |
+| `affinity`   | `contract:character.affinity@1` | `contract:character.affinity@1` | `{ id, name, score (int -100..100), notes? }` (derived fields such as tier and history are filled in when a tool first writes them)                        |
 
 - All three use `key: id`. Their convention paths are `data/quests.yaml`, `data/items.yaml` and `data/affinity.yaml`.
 - A preset quest is only advanced by `core-quest`, never rebuilt. It is best to give each quest objective an `id` that is stable within the quest. Later, even if `text` is slightly rewritten, the advance still ticks the same objective.
 - The `deadline` of a quest or objective is `{ when, label, missed? }`. `when` is one condition: `{ dimension, path?, <operator> }`, `{ time, <operator> }` (reads a number from `world-time-context@1`, such as `elapsedSinceStart`), `{ affinity, path?, <operator> }` (reads `{ score, tier }` by name from `affinity.tier@1`) or `{ turnGte }`, with the same operators as hidden plot conditions. `pnpm validate:world` checks the dimension ID, path and candidate values in `when`. For how deadlines are judged, see [built-in plugins · quest deadlines](../builtin/rpg.md#quest-deadlines).
-- Preset items are the starting inventory. An item's `effects.check` adds to checks of one attribute while the player character carries it; `attribute` is the `id` of a numeric attribute in `characterSchema`, and `pnpm validate:world` reports a wrong one. For how it is used, see [built-in plugins · how items and relationships change a check](../builtin/rpg.md#how-items-and-relationships-change-a-check).
+- Preset items are the starting inventory. An item's `effects.check` adds to checks of one attribute while the player character carries it; `attribute` is the `id` of a numeric attribute in `characterSchema`, and `pnpm validate:world` reports a wrong one. For how it is used, see [built-in plugins · how items and relationships change a check](../builtin/rpg.md#how-items-and-relationships-change-a-check). A weapon's `effects.damage` (such as `1d6`), armor's `effects.armor` (an AC bonus, 1 to 10) and a healing consumable's `effects.heal` (such as `2d4+2`) are for [encounters](#encounter).
 - Preset affinity gives key NPCs a non-zero starting point. It can be positive or negative.
+
+<a id="check-system"></a>
+
+#### Check system (`check.system@1`, plugins `dice-check` and `tabletop-rules`)
+
+How a world's checks are rolled and read. Both plugins receive the same data and use the same rules (the SDK's `@covel/plugin-handlers-utils/dice`). Without it, a check is `1d20` plus a modifier scaled from the attribute's range to 0..10, against DC 8 / 12 / 16 / 20, with a natural 20 and 1 as critical success and failure. For what players see, see [built-in plugins · another set of check rules](../builtin/rpg.md#another-set-of-check-rules).
+
+The conventional path is `data/check-system.yaml`: one object whose `id` is `system`.
+
+| Field              | Used by          | Meaning                                                                                                                                                                                                                                                                                                                                                                                                          |
+| ------------------ | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `resolution`       | all              | `total`: dice plus the rating, reaching the target succeeds; `under`: rolling at or under the target succeeds; `pool`: roll as many dice as the rating and count successes                                                                                                                                                                                                                                       |
+| `dice`             | `total`, `under` | Dice notation such as `1d20`, `2d6`, `1d100` or `3d6`; `kh` / `kl` and a bonus are allowed                                                                                                                                                                                                                                                                                                                       |
+| `sides`, `success` | `pool`           | Sides of each die; a die of `success` or more is one success                                                                                                                                                                                                                                                                                                                                                     |
+| `targets`          | all              | All four of `easy`, `normal`, `hard` and `extreme`, each at least as hard as the one before. `total`: the target number; `pool`: successes needed; `under`: `{ percent?, shift? }`, target = ⌊rating × percent ÷ 100⌋ + shift, defaults 100 and 0                                                                                                                                                                |
+| `rating`           | all              | How an attribute value becomes the rating: `range` scales the attribute's range to 0..`limit` (default for `total`); `score` is a D&D-style ability score, ⌊(value − 10) ÷ 2⌋; `value` uses the value itself, rounded down (default for `under` and `pool`)                                                                                                                                                      |
+| `limit`            | all              | Largest rating, default 10, 100 for `under`. For `total` the lowest is its negative, otherwise 0. `pool` rolls at most this many dice (no more than 100)                                                                                                                                                                                                                                                         |
+| `edge`             | all              | `true` gives advantage and disadvantage: the check is rolled twice and keeps the better or the worse result                                                                                                                                                                                                                                                                                                      |
+| `partial`          | `total`, `pool`  | Falling short by this much or less is a partial success (`pool` needs at least one success)                                                                                                                                                                                                                                                                                                                      |
+| `critical`         | all              | `{ success?, failure? }`. `total`: a natural roll (without the rating) of at least `success` is a critical success, at most `failure` a critical failure; `under`: a roll of at most `success` is a critical success, at least `failure` a critical failure; `pool`: meeting the difficulty with at least `success` successes is a critical success, no successes and at least `failure` ones a critical failure |
+
+Common shapes:
+
+```yaml
+# D&D style: ability-score modifiers, DC 10/15/20/25, advantage and disadvantage, no criticals on ability checks
+id: system
+resolution: total
+dice: 1d20
+rating: score
+targets: { easy: 10, normal: 15, hard: 20, extreme: 25 }
+edge: true
+```
+
+```yaml
+# 2d6 plus a stat: 10 or more succeeds, 7-9 is a partial success
+id: system
+resolution: total
+dice: 2d6
+rating: value
+limit: 3
+targets: { easy: 8, normal: 10, hard: 12, extreme: 14 }
+partial: 3
+```
+
+```yaml
+# d100 against a skill percentage: hard is half, extreme a fifth
+id: system
+resolution: under
+dice: 1d100
+targets:
+  { easy: {}, normal: {}, hard: { percent: 50 }, extreme: { percent: 20 } }
+critical: { success: 1, failure: 100 }
+```
+
+```yaml
+# d10 pool: each die of 8 or more is one success
+id: system
+resolution: pool
+sides: 10
+success: 8
+targets: { easy: 1, normal: 2, hard: 3, extreme: 4 }
+critical: { failure: 1 }
+```
+
+- Put the attributes in the `abilities` category of `characterSchema` with `min` and `max`. `score` and `value` need them too: the plugins find check attributes by them.
+- An item's `effects.check.modifier` adds to the rating, held to `limit` as well. In a pool it adds dice.
+- `pnpm validate:world` reports data that does not match the schema; data a session cannot read falls back to the default rules and does not stop the game.
+
+<a id="encounter"></a>
+
+#### Encounter (`encounter.foes@1` / `encounter.rules@1`, plugin `encounter`)
+
+The foes a fight can have, and how this world fights. For the rules and what the player sees, see [built-in plugins · encounter](../builtin/rpg.md#encounter-encounter).
+
+Foes go in `data/foes.yaml`, a list with one foe each:
+
+| Field         | Meaning                                                                                                                                                                                              |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`          | The id the story names it by: lower-case letters, digits and hyphens, such as `bog-hound`                                                                                                            |
+| `name`        | The name the player sees                                                                                                                                                                             |
+| `description` | Optional; what the story should know to describe it                                                                                                                                                  |
+| `hp`          | Hit points, 1 to 1000                                                                                                                                                                                |
+| `armorClass`  | Armor class (AC): an attack hits when its d20 plus the attack bonus reaches it                                                                                                                       |
+| `attack`      | Its attack bonus, added to its d20                                                                                                                                                                   |
+| `damage`      | Damage of a hit: dice such as `1d6+2`, or a whole number                                                                                                                                             |
+| `morale`      | Optional. When a hit leaves it at this many hit points or fewer, it flees                                                                                                                            |
+| `initiative`  | Optional. Added to its initiative d20 when a fight starts; default 0                                                                                                                                 |
+| `onHit`       | Optional. `{ condition, save, dc }`: when it hits, the player character rolls a d20 plus the modifier of the `save` attribute, and below `dc` gets `condition` (`poisoned`, `frightened` or `prone`) |
+
+Fight rules go in `data/encounter.yaml`, one object with `id: rules`; every field is optional:
+
+| Field                 | Default                        | Meaning                                                                                                   |
+| --------------------- | ------------------------------ | --------------------------------------------------------------------------------------------------------- |
+| `attackAttributes`    | Every attribute of `abilities` | The attribute ids an attack may use                                                                       |
+| `armorAttribute`      | None                           | The attribute id whose modifier adds to AC, such as a dexterity                                           |
+| `initiativeAttribute` | `armorAttribute`               | The attribute id whose modifier adds to the player character's initiative                                 |
+| `restAttribute`       | None                           | The attribute id whose modifier adds to each hit die a short rest spends, such as a constitution          |
+| `hitDie`              | `1d8`                          | The hit die a short rest spends, written `1dN`                                                            |
+| `hitDice`             | 2                              | How many hit dice the player character has between long rests, 0 to 20                                    |
+| `armorClass`          | 10                             | AC before the attribute and armor                                                                         |
+| `proficiency`         | 2                              | Added to every attack of the player character                                                             |
+| `hp`                  | `hp`                           | The number attribute id that holds hit points; it needs a `max`                                           |
+| `maxHpAttribute`      | None                           | The number attribute id that holds each character's own maximum hit points; without it, the `max` of `hp` |
+| `rating`              | `score`                        | `score`: attributes are ability scores, (score − 10) ÷ 2 rounded down; `value`: the value is the modifier |
+| `unarmed`             | 1                              | Damage without an equipped weapon                                                                         |
+| `downed`              | None                           | What happens to the player character at 0 hit points, for the story                                       |
+
+- Attribute ids (a foe's `onHit.save` too) must be number attributes of `characterSchema`; `pnpm validate:world` reports a wrong one.
+- Weapons and armor come from equipped items in the bag: `effects.damage` is the damage dice (the item with the best mean damage) and `effects.armor` an AC bonus (the best one). A carried item with `effects.heal` can be used to heal.
+- The fight on and the hit dice left are kept in the plugin's own `encounter` and `vigor` data, so syncing world data again does not interrupt them.
 
 <a id="check-consequences"></a>
 

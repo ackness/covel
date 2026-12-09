@@ -6,7 +6,7 @@
 
 - `PLUGIN.md`：插件级元信息，本身不是可执行 runtime。
 - `runtimes/vocabulary/`：pre-turn function runtime，把背包里的物品名作为 `world-ir.vocabulary@1` 发布给事实抽取，让它沿用同一名称。
-- `runtimes/reconcile/` 在 post-turn 发出记账信号；`runtimes/ledger/` 在同一事件层的 `check-settlement@1` 之后读取 WorldIR 与 `operations@1`，跳过服务已处理的变化，再补记其余变化。没有检定也照常记账。
+- `runtimes/reconcile/` 在 post-turn 发出记账信号；`runtimes/ledger/` 在同一事件层的 `check-settlement@1` 和 `combat-settlement@1` 之后读取 WorldIR 与 `operations@1`，跳过服务已处理的变化，再补记其余变化。没有检定也照常记账。
 - `runtimes/item-op/`：manual function runtime，处理面板的装备、卸下和丢弃操作，经过 proposal 校验后随执行事务提交。
 - `lib/world-ir.js`：把主角持有的物品事件映射为台账变化（`gain` → add、`lose` → remove、`equip` / `unequip`）。
 - `lib/update-inventory.js`：批量提交物品变化（add / remove / set / equip / unequip）的台账逻辑。

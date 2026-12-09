@@ -1,17 +1,18 @@
 # RPG Mechanics
 
-This page covers six built-in plugins that make the story feel more like a game: Dice Check, point buy at the start, quests, inventory, affinity, and hidden story events. Each plugin section explains what you will see, when it is on, what you can change, and what world authors can preset.
+This page covers seven built-in plugins that make the story feel more like a game: Dice Check, point buy at the start, fights, quests, inventory, affinity, and hidden story events. Each plugin section explains what you will see, when it is on, what you can change, and what world authors can preset.
 
 | Plugin                              | In short                                                                                         |
 | ----------------------------------- | ------------------------------------------------------------------------------------------------ |
 | Dice Check (`dice-check`)           | Risky actions roll dice first, and the story is then written to match the result.                |
 | Ability Checks (`tabletop-rules`)   | Assigns attribute points to the player character at the start, and lets the player start checks. |
+| Encounter (`encounter`)             | Fights decided by dice under D&D rules: attacks, damage and hit points.                          |
 | Quest Log (`core-quest`)            | Records quests, objectives and rewards automatically.                                            |
 | Bag (`inventory`)                   | Records items gained, lost and equipped automatically.                                           |
 | Affinity (`affinity`)               | Records how close you are with each NPC.                                                         |
 | Hidden Plot Events (`story-events`) | Story plots set up by the world author. They happen when their conditions are met.               |
 
-All six are optional. Gameplay requests select checks; matching seed data infers receivers under the [receiver rules](../reference/world-data.md#data-receivers). Players can still turn them off during preparation. For which worlds include them by default, see [the overview at the end of this page](#overview-of-when-they-are-on).
+All seven are optional. Gameplay requests select checks; matching seed data infers receivers under the [receiver rules](../reference/world-data.md#data-receivers). Players can still turn them off during preparation. For which worlds include them by default, see [the overview at the end of this page](#overview-of-when-they-are-on).
 
 If a concurrent change makes an affinity or clock calculation stale, that derived update is skipped while an independent successful story survives. A later explicit retry reads and recalculates it; see [read-baseline conflicts](../reference/transactions.md#read-baselines).
 
@@ -24,7 +25,7 @@ Both plugins involve dice, but they do different jobs. You can use one, or both 
 | What it handles                       | Risky actions during play                                                                  | Point buy at the start, and checks the player starts |
 | Who triggers it                       | The story has the player character do something risky, and the model decides automatically | The player clicks a button in the right-hand panel   |
 | Who sets the attribute and difficulty | The model                                                                                  | The player                                           |
-| Dice                                  | Three d20s are rolled before each turn. The model can only use them in order               | Settled on the spot after the player submits         |
+| Dice                                  | Three checks are rolled before each turn. The model can only use them in order             | Settled on the spot after the player submits         |
 | Has a start-of-game form?             | No                                                                                         | Yes, a point-buy form                                |
 
 When used together:
@@ -46,15 +47,15 @@ Check modifiers use the action’s actor’s attributes, falling back to the pri
 - A check block in the story text: the action, the calculation, and the result, for example `14 + 4 = 18 vs DC 12`. Critical successes and critical failures are highlighted.
 - A "Check Log" panel on the right, listing every check with its turn number and the attribute used (by the world's name for it). The panel has two quick buttons, "Roll d20" and "Roll 2d6".
 - When the world sets costs for failure, a failed check gets one more line in its check block and in the "Check Log": the cost, for example "The water gets inside your clothes, and the cold bites deeper." with "Cold and wet +1 (2/4)". In the turn a clock fills, the check block also states the consequence that holds from then on.
-- When a carried item adds to the check's modifier, the check block and the "Check Log" show a green badge, for example "Pocket torch +2". When a check is harder because someone will not cooperate or a clock is full, they show one more line with the reason and a red badge, for example "Graham Pike (Cold)" and "DC 12 → 16".
+- When a carried item adds to the check's modifier, the check block and the "Check Log" show a green badge, for example "Pocket torch +2". When a check is harder because someone will not cooperate or a clock is full, they show one more line with the reason and a red badge, for example "Graham Pike (Cold)" and "DC 12 → DC 16".
 - When the world has failure clocks, a "Clocks" panel appears on the right with one progress bar per clock. A full clock shows its consequence.
-- You can roll dice yourself by typing `/roll` in the input box. `/roll 2d6` rolls two six-sided dice. If you do not write a dice expression, it rolls `1d20`. `/r` is a short form. Dice are written as `NdM`: 1 to 100 dice at a time, each with 2 to 1000 sides.
+- You can roll dice yourself by typing `/roll` in the input box. `/roll 2d6` rolls two six-sided dice. If you do not write a dice expression, it rolls `1d20`. `/r` is a short form. Dice are written as `NdM`: 1 to 100 dice at a time, each with 2 to 1000 sides. Add `kh` or `kl` and a number to keep only the highest or lowest dice (`2d20kh1`), and a bonus (`3d6+2`).
 
 Dice you roll yourself are shown as a result only. They do not change the checks in the story.
 
 ### Difficulty
 
-The model picks one of four difficulty levels. Each one has a target number (DC):
+The model picks one of four difficulty levels. When the world names no check system, each one has this target number (DC):
 
 | Difficulty | Target number |
 | ---------- | ------------- |
@@ -67,9 +68,27 @@ If the d20 plus the attribute modifier reaches the target, the check succeeds. A
 
 If a numeric attribute of the player character is in the `abilities` category and has minimum and maximum values, the plugin scales it to a modifier from 0 to +10 and lists it for the narrator. Values such as health or trust (`stats`, `social`) are not used for checks. So put the attributes checks use in `abilities` and give them proper `min` and `max` values. If no ranged ability is available or character data is missing, checks still roll with modifier 0 and show no attribute label.
 
+### Another set of check rules
+
+A world can replace the default rules above with `data/check-system.yaml`. There are three ways to resolve a check:
+
+| Resolution | How it works                                                                                                    | Example                                                          |
+| ---------- | --------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| `total`    | Dice plus the modifier; reaching the target succeeds                                                            | D&D-style `1d20` plus an ability-score modifier, 2d6 plus a stat |
+| `under`    | Rolling at or under a target made from the attribute succeeds                                                   | `1d100` against a skill percentage, `3d6` against an attribute   |
+| `pool`     | Roll as many dice as the attribute; each die at the threshold or above is one success; enough successes succeed | each `d10` of 8 or more is a success                             |
+
+A world can also turn these on:
+
+- **Advantage and disadvantage**: when the fiction clearly favours the action, the check is rolled twice and keeps the better result; when it clearly hinders it, the worse one. The check block shows `(advantage; other roll …)`, so the other roll is visible too.
+- **Partial success**: when the check falls just short, the action works, but at a cost or with a choice. The check block shows a blue "Partial success". A partial success pays no cost of failure.
+- **Critical success and failure**: the world says which rolls count. By D&D rules ability checks have no criticals, so a D&D-style world leaves this out.
+
+The narrator still reads one table: one row for each check (two more with advantage), one column for each difficulty, with the outcome or "success if the modifier is at least …" written in. For the fields, see [world data · check system](../reference/world-data.md#check-system).
+
 ### How items and relationships change a check
 
-- **Carried items**: an item in the bag with `effects.check` adds to that attribute's modifier while the player character carries it (the best item for each attribute). The modifier list shows it as `Wayfinding 3/5 → +8 (+6, Pocket torch +2)`, and the total stays within ±10. Once the item is gone, the next turn no longer adds it.
+- **Carried items**: an item in the bag with `effects.check` adds to that attribute's modifier while the player character carries it (the best item for each attribute). The modifier list shows it as `Wayfinding 3/5 → +8 (+6, Pocket torch +2)`, and the total stays within the check system's rating limit (±10 in the default system). Once the item is gone, the next turn no longer adds it.
 - **People who will not cooperate**: an NPC whose affinity tier is below "Neutral" does not want to help the player character. When an action needs that person's help or agreement, the narrator puts the name in `with` in the receipt, and the check is one step harder for each tier below neutral ("Cold" one step, "Hostile" two), up to extreme.
 - **Full clocks**: a clock with `raises` makes checks of those attributes one step harder once it is full.
 
@@ -113,7 +132,7 @@ Write at least one cost without `attribute` or `outcome`, so every failure has s
 
 ### Works with
 
-- To use a different check system, such as d100, you can replace this plugin with another plugin that provides the same kind of function. Most players do not need to think about this.
+- To use other check rules, such as d100 or a dice pool, the world writes a [check system](#another-set-of-check-rules). For rules that differ more, you can also replace this plugin with another plugin that provides the same kind of function. Most players do not need to think about this.
 - The narrative plugin in the gameplay pack (such as `narrator`) reads the check results. Without a narrative plugin, the checks have no effect.
 
 ## Ability Checks (`tabletop-rules`)
@@ -125,7 +144,7 @@ Point allocation and checks follow the action’s actor, falling back to the pri
 ### What you will see
 
 - After you create a character, an "Opening point allocation: distribute N points" form appears. Each attribute that can be adjusted has a starting value and a maximum. You must use up all the points exactly, then click "Finish allocation". If you enter something wrong, the form tells you what is wrong, and you can change it.
-- An "Attribute checks" panel on the right. Click "Request an attribute check", fill in "Attempted action", choose "Attribute" and "Difficulty", then click "Resolve check". The result comes with a dice record, and retrying or restarting does not roll the dice again.
+- An "Attribute checks" panel on the right. Click "Request an attribute check", fill in "Attempted action", choose "Attribute" and "Difficulty", then click "Resolve check". When the world's check system has advantage and disadvantage, the form also has an "Advantage" choice. The result comes with a dice record, and retrying or restarting does not roll the dice again. The check is resolved by the world's check system, the same rules as Dice Check.
 - Ordinary turns do not show this check form.
 
 If the world has no attributes to assign points to (for example, a dialogue-only world), the point-buy step is skipped. The button in the panel tells you that this world cannot run checks.
@@ -147,13 +166,57 @@ It has no settings you can change.
 
 ### What world authors can preset
 
-| Data            | File                       | Notes                                                                                         |
-| --------------- | -------------------------- | --------------------------------------------------------------------------------------------- |
-| Point-buy rules | `data/tabletop-rules.json` | The total points `budget`, and for each attribute a starting value `base` and a maximum `max` |
+| Data            | File                       | Notes                                                                                                                                                    |
+| --------------- | -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Point-buy rules | `data/tabletop-rules.json` | The total points `budget`, for each attribute a starting value `base` and a maximum `max`, and an optional cost table `costs` (D&D point buy)            |
+| Check system    | `data/check-system.yaml`   | The same file Dice Check reads; see [another set of check rules](#another-set-of-check-rules). With advantage, the check form gets an "Advantage" choice |
 
 If this file is missing, the plugin uses every numeric attribute in the world (category `abilities`, with `min` and `max`) for point buy, and adds 4 extra points. Resources such as health and stamina are not included automatically.
 
 Each attribute `id` must match the one defined in `world.yaml`. `pnpm validate:world` identifies attributes that do not meet these requirements; session import also checks them. For how to write and check the rules, see [Point buy and dice checks](../recipes/point-buy.md). For how data gets into a world package, see [World data](../reference/world-data.md).
+
+## Encounter (`encounter`)
+
+When blows start, dice decide, by a simplified version of the D&D 5e SRD rules (no death saving throws or stabilizing: at 0 hit points you are down): an attack rolls a d20 plus the attack bonus against the target's armor class (AC). A natural 20 always hits and is a critical hit that rolls the damage dice twice; a natural 1 always misses. The narrative does not decide who is hurt or how badly.
+
+### What you will see
+
+- In a world with foes, once the story really turns into a fight, a "The fight begins" block in the message lists the foes and the initiative: each side rolls a d20 plus an initiative modifier (yours from the attribute the world names, a foe's from its own initiative bonus). Blows are exchanged from the next turn.
+- After that each turn is a round in initiative order: the foes with a higher initiative than yours attack you first, then you act, then each other foe still standing attacks you once; on a tie you go first. Your action is an attack or a healing item (such as a healing draught), not both. The fight block in the message shows the sum of each blow, for example `15 + 5 = 20 vs AC 12`, and your hit points.
+- Your attack bonus is the ability modifier, (score − 10) ÷ 2 rounded down, plus a proficiency bonus of 2; damage is your equipped weapon's dice plus the same modifier, at least 1 on a hit. Your AC is 10 plus the modifier of the attribute the world names, plus your equipped armor. High ground, surprise or a blindfold can give your attack advantage or disadvantage in the story; when both apply they cancel.
+- Some foes call for a saving throw when they hit you: a d20 plus the modifier of the attribute the world names, against the foe's DC; below it, you get a condition. Poisoned or frightened gives your attacks disadvantage until the fight ends; prone gives the foes' attacks advantage against you, and you get up first when your action comes.
+- A foe at 0 hit points falls; one a hit leaves at or below its morale flees. At 0 hit points you are downed and the fight ends. Getting away or talking the fight to a stop also ends it; when you get away every foe still strikes that round, and in a parley only the foes faster than you, who strike before you act, do.
+- The Encounter panel on the right shows the current or last fight: the round, your hit point bar and conditions, and each foe's hit point bar and status.
+- Your hit points are written to your character sheet.
+- Outside a fight you can recover. At 0 hit points a rest first brings you to with 1 and then heals as usual; a healing item adds its healing directly. A short rest of about an hour somewhere safe spends hit dice one at a time until you are full or have none left (each is the hit die plus the modifier of the attribute the world names, at least 1); a long rest, a full night's sleep, restores all hit points and, as in the SRD, half your hit dice (at least one). Healing items work outside a fight too. The "Short rest", "Long rest" and "Healing" blocks in the message show what you actually regain and your hit points. Hit dice are kept per character.
+- Each round is recorded from the fight receipt the story sends. A story that leaves it out is sent back once to send it; when it still has none, the round does not count and the next turn plays it again. A fight belongs to the character who started it: when another character acts, it does not go on.
+
+It runs one fight at a time, with no companions, spells or distances.
+
+### When it is on
+
+Optional; a world with foe data (`data/foes.yaml`) infers it under the [receiver rules](../reference/world-data.md#data-receivers), and players can still turn it off during preparation.
+
+| World            | How it is included  |
+| ---------------- | ------------------- |
+| `lantern-barrow` | Selected by default |
+
+The player character needs a number attribute for hit points with a maximum (`hp` by default); without one the plugin does nothing.
+
+There is nothing to change.
+
+### What world authors can preset
+
+| Data        | File                  | Notes                                                                                                                                                                                             |
+| ----------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Foes        | `data/foes.yaml`      | Each foe's `id`, name, description, hit points `hp`, armor class `armorClass`, attack bonus `attack`, `damage`, and optional `morale`, initiative bonus `initiative` and on-hit condition `onHit` |
+| Fight rules | `data/encounter.yaml` | Which attributes attack, which one adds to AC and initiative, the hit point attribute, hit dice, what happens when you are downed, and so on                                                      |
+
+Weapons and armor come from the bag: the `effects.damage` (damage dice) and `effects.armor` (AC bonus) of equipped items; a carried item with `effects.heal` (such as `2d4+2`) is a healing item, and using one takes it from the bag through this plugin, so the narrative does not take it again. See [world data · encounter](../reference/world-data.md#encounter) for the fields.
+
+### Works with
+
+It needs a narrative that reads `story-context@1`, such as `narrator`, which hands the fight note and the receipt rules to the story. The Bag (`inventory`) provides weapons, armor and healing items, and takes a used healing item away; without it hits do unarmed damage, AC has no armor and only rests heal.
 
 ## Quest Log (`core-quest`)
 
@@ -242,9 +305,9 @@ It has no settings you can change.
 
 Seeded items must pass the dataset’s `set` and record-schema checks. Sync may delete seeded items removed from their authoritative source.
 
-| Data           | File              | Notes                                                                                                                                                                                                                                                                                                                 |
-| -------------- | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Starting items | `data/items.yaml` | Things the player starts with. `quantity` is a number. Players see the tags, so write them in the world's language, and give currency a tag that says so. Worn items get `equipped: true`. An item that helps one kind of check gets `effects: { check: { attribute: <attribute id>, modifier: 2 } }` (from -5 to 5). |
+| Data           | File              | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| -------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Starting items | `data/items.yaml` | Things the player starts with. `quantity` is a number. Players see the tags, so write them in the world's language, and give currency a tag that says so. Worn items get `equipped: true`. An item that helps one kind of check gets `effects: { check: { attribute: <attribute id>, modifier: 2 } }` (from -5 to 5). For Encounter, a weapon gets `effects.damage` (such as `1d6`), armor `effects.armor` (an AC bonus) and a healing consumable `effects.heal` (such as `2d4+2`). |
 
 Keep the list short. Items gained during play are recorded automatically. For how to write them, see [Starting content](../recipes/starting-content.md).
 
@@ -254,7 +317,7 @@ Both Storyteller (`narrator`) and Chat Storyteller (`chat-mode-narrator`) use th
 
 Bag adds the story's other item changes from the facts that "Story Notes" (`world-ir`) sorts out. Without Story Notes it adds none, and the bag changes only through the storyteller's bag tools and actions in the panel.
 
-Dice Check (`dice-check`) reads an item's `effects.check` through the paginated read service `inventory.bag@2`; see [How items and relationships change a check](#how-items-and-relationships-change-a-check).
+Dice Check (`dice-check`) reads an item's `effects.check` through the paginated read service `inventory.bag@2`; see [How items and relationships change a check](#how-items-and-relationships-change-a-check). Encounter (`encounter`) reads `effects.damage`, `effects.armor` and `effects.heal`.
 
 ## Affinity (`affinity`)
 
@@ -373,12 +436,13 @@ A misspelled dimension ID, an invalid path inside a dimension, a candidate in `e
 | ---------------- | ---------------- | ------------ | ---------- | ---------------- |
 | `dice-check`     | Yes              | Yes          |            |                  |
 | `tabletop-rules` | Yes              |              |            |                  |
+| `encounter`      | Yes              |              |            |                  |
 | `core-quest`     | Yes              | Yes          | Yes        | Yes              |
 | `inventory`      | Yes              | Yes          |            |                  |
 | `affinity`       | Yes              | Yes          |            | Yes              |
 | `story-events`   | Yes              | Yes          | Yes        | Yes              |
 
-The three general gameplay packs (Classic Story, Dialogue, Budget) do not themselves request these six plugins. Actual data can infer receivers; gameplay without seed data uses explicit world `plugins` requests or preparation choices.
+The three general gameplay packs (Classic Story, Dialogue, Budget) do not themselves request these seven plugins. Actual data can infer receivers; gameplay without seed data uses explicit world `plugins` requests or preparation choices.
 
 ## Next
 

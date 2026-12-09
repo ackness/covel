@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { pool } from "./dice-pool.js";
 import { loadPluginMessages, makeRandom } from "@covel/plugin-test-utils";
 import roller from "../runtimes/roller/handler.js";
 import recorder from "../runtimes/recorder/handler.js";
@@ -192,7 +193,7 @@ afterEach(() => forgetPool(base.sessionId, base.turnId));
 describe("dice-check items and harder checks", () => {
   it("tells the narrative the best item in a modifier and why checks are harder", async () => {
     const result = await rollTurn();
-    expect(result.value.dice).toEqual([5, 8, 11]);
+    expect(result.value.dice).toEqual(pool(5, 8, 11));
     const context = result.value.checkContext;
     expect(context).toContain("- Wayfinding 3/5 → +8 (+6, Pocket torch +2)");
     expect(context).toContain("- Rapport 2/5 → +4\n");
@@ -246,7 +247,7 @@ describe("dice-check items and harder checks", () => {
     expect(withoutTorch.reason).toContain(
       "check 1 reports modifier 6 and the modifier list gives 8 for wayfinding",
     );
-    expect(withoutTorch.reason).toContain("d20 5 + 8 = 13 vs DC 12 -> success");
+    expect(withoutTorch.reason).toContain("5 + 8 = 13 vs DC 12 -> success");
 
     const notRaised = guard([
       torchCheck,
@@ -254,7 +255,7 @@ describe("dice-check items and harder checks", () => {
     ]);
     expect(notRaised.action).toBe("abort");
     expect(notRaised.reason).toContain(
-      "check 2 (hard (normal made hard by Graham Pike (Cold))): d20 8 + 4 = 12 vs DC 16 -> failure",
+      "check 2 (hard (normal made hard by Graham Pike (Cold))): 8 + 4 = 12 vs DC 16 -> failure",
     );
     // A person who is not on the list changes nothing.
     expect(
@@ -293,14 +294,14 @@ describe("dice-check items and harder checks", () => {
     expect(checks[1]).toMatchObject({
       difficulty: "hard",
       harderText: "Graham Pike (Cold)",
-      harderDetail: "DC 12 → 16",
+      harderDetail: "DC 12 → DC 16",
       outcome: "failure",
       costDetail: "Panic +1 (1/4)",
     });
     expect(checks[1].bonusText).toBeUndefined();
     expect(checks[2]).toMatchObject({
       harderText: "Cold and wet",
-      harderDetail: "DC 12 → 16",
+      harderDetail: "DC 12 → DC 16",
       costDetail: "Panic +1 (2/4)",
     });
   });

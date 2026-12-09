@@ -409,3 +409,21 @@ it("includes budget metadata, stepper controls, and clear rules description in t
     control: "stepper",
   });
 });
+
+it("hands a world's point cost table to the form and lists it", async () => {
+  const { ctx, calls } = makeCtx({
+    phase: "setup",
+    characters: [{ id: "player", type: "player", fields: {} }],
+    pluginData: new Map([
+      ["rules/creation", { ...rules, budget: 3, costs: [0, 1, 2, 4, 6] }],
+    ]),
+  });
+  await handler(ctx);
+  const form = calls.forms[0];
+  expect(form.budget.fields[0]).toEqual({
+    name: "tideReading",
+    base: 1,
+    costs: [0, 1, 2, 4, 6],
+  });
+  expect(form.description).toContain("1 = 0, 2 = 1, 3 = 2, 4 = 4, 5 = 6");
+});

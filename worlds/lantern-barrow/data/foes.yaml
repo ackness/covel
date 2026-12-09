@@ -1,0 +1,59 @@
+# Foes the story can fight in Lantern Barrow (encounter, encounter.foes@1).
+# D&D-like numbers: armorClass is AC, attack the bonus on the foe's d20,
+# initiative the bonus on its initiative d20; onHit is a saving throw the
+# player makes against a condition when it hits.
+- id: bog-hound
+  name: 沼地野犬
+  description: 饿得皮包骨的灰犬，成群在沼泽雾里和墓道口游荡，扑咬后见势不妙就逃。
+  hp: 9
+  armorClass: 12
+  attack: 4
+  damage: 1d6+2
+  morale: 3
+  initiative: 2
+  onHit: { condition: prone, save: might, dc: 11 }
+- id: grave-robber
+  name: 盗墓贼
+  description: 跟着传闻摸进古冢的亡命徒，带着撬棍和抹了毒的短刀，只图财，打不过就跑。
+  hp: 11
+  armorClass: 12
+  attack: 3
+  damage: 1d6+1
+  morale: 4
+  initiative: 2
+  onHit: { condition: poisoned, save: endurance, dc: 10 }
+- id: ossuary-dead
+  name: 骸骨堂亡者
+  description: 百年前旧村人的骨殖，从壁龛里爬出来抢夺火光，不知疼也不会逃。
+  hp: 13
+  armorClass: 13
+  attack: 3
+  damage: 1d6+1
+  initiative: 2
+- id: choir-wight
+  name: 唱诗尸
+  description: 合唱廊里低唱不止的干尸，被强光和怒吼惊动时扑上来掐人咽喉。
+  hp: 16
+  armorClass: 12
+  attack: 4
+  damage: 1d8+2
+  initiative: 1
+  onHit: { condition: frightened, save: insight, dc: 12 }
+- id: drowned-warden
+  name: 溺尸守卫
+  description: 水淹墓室里泡胀的守墓人，披着锈甲，拖着铁链从黑水里站起来。
+  hp: 22
+  armorClass: 14
+  attack: 5
+  damage: 1d10+3
+  initiative: -1
+  onHit: { condition: prone, save: might, dc: 13 }
+- id: barrow-king
+  name: 古冢之王
+  description: 王座厅里与沼泽立约的不死之王。清醒时更愿意先谈条件；真动起手来，一剑能劈开石柱。
+  hp: 45
+  armorClass: 16
+  attack: 6
+  damage: 2d6+4
+  initiative: 1
+  onHit: { condition: frightened, save: insight, dc: 14 }

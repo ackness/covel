@@ -10,6 +10,8 @@ export interface FormBudgetFieldSpec {
   readonly name: string;
   readonly base?: number;
   readonly weight?: number;
+  /** costs[i] is the total cost of the value base + i; overrides weight. */
+  readonly costs?: readonly number[];
 }
 
 export interface FormBudgetSpec {
@@ -47,7 +49,15 @@ function parseBudgetSpec(raw: unknown): FormBudgetSpec | null {
       entry.weight > 0
         ? entry.weight
         : 1;
-    fields.push({ name: entry.name, base, weight });
+    const costs =
+      Array.isArray(entry.costs) &&
+      entry.costs.length > 0 &&
+      entry.costs.every(
+        (cost) => typeof cost === "number" && Number.isFinite(cost) && cost >= 0,
+      )
+        ? (entry.costs as number[])
+        : undefined;
+    fields.push({ name: entry.name, base, weight, ...(costs ? { costs } : {}) });
   }
   return {
     total: record.total,
@@ -57,6 +67,23 @@ function parseBudgetSpec(raw: unknown): FormBudgetSpec | null {
     statePrefix:
       typeof record.statePrefix === "string" ? record.statePrefix : "/form/",
   };
+}
+
+/**
+ * Points a field holding `value` uses. A cost table is read at the nearest
+ * entry (values outside it cost what its first or last entry does, since the
+ * field's own min and max keep values in range); otherwise the cost is linear.
+ */
+function fieldCost(field: FormBudgetFieldSpec, value: number): number {
+  const base = field.base ?? 0;
+  if (field.costs) {
+    const index = Math.min(
+      field.costs.length - 1,
+      Math.max(0, Math.round(value - base)),
+    );
+    return field.costs[index] ?? 0;
+  }
+  return (value - base) * (field.weight ?? 1);
 }
 
 function computeBudgetUsage(
@@ -70,11 +97,9 @@ function computeBudgetUsage(
       ? field.name
       : `${prefix}${field.name}`;
     const raw = get(path);
-    const base = field.base ?? 0;
-    const weight = field.weight ?? 1;
     const numeric =
-      typeof raw === "number" && Number.isFinite(raw) ? raw : base;
-    spent += (numeric - base) * weight;
+      typeof raw === "number" && Number.isFinite(raw) ? raw : (field.base ?? 0);
+    spent += fieldCost(field, numeric);
   }
   const roundedSpent = Math.round(spent * 1e6) / 1e6;
   const remaining = Math.round((budget.total - roundedSpent) * 1e6) / 1e6;
@@ -320,7 +345,10 @@ export const FormField: ComponentRenderer = ({ element, bindings }) => {
     budget && budgetFieldEntry
       ? computeBudgetUsage(budget, get).remaining
       : undefined;
-  const fieldWeight = budgetFieldEntry?.weight ?? 1;
+  const nextCost = budgetFieldEntry
+    ? fieldCost(budgetFieldEntry, numericValue + effectiveStep) -
+      fieldCost(budgetFieldEntry, numericValue)
+    : 0;
 
   const canDecrement =
     !disabled && (min === undefined || numericValue - effectiveStep >= min);
@@ -328,7 +356,7 @@ export const FormField: ComponentRenderer = ({ element, bindings }) => {
     !disabled &&
     (max === undefined || numericValue + effectiveStep <= max) &&
     (budgetRemaining === undefined ||
-      budgetRemaining + 1e-9 >= effectiveStep * fieldWeight);
+      budgetRemaining + 1e-9 >= nextCost);
 
   const adjustNumber = (delta: number) => {
     if (!bindPath || disabled) return;

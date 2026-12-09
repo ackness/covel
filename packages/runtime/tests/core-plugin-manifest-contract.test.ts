@@ -232,7 +232,10 @@ describe("core plugin manifest contract", () => {
       type: "event",
       topic: "inventory.reconcile",
     });
-    expect(ledger.after).toEqual([{ capability: "check-settlement@1" }]);
+    expect(ledger.after).toEqual([
+      { capability: "check-settlement@1" },
+      { capability: "combat-settlement@1" },
+    ]);
 
     // Character tracking consumes attributed segments from any @2 provider.
     for (const downstream of rawDownstreams) {

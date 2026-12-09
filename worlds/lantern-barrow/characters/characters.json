@@ -7,13 +7,14 @@
     "description": "五十岁的退役老兵，在歪角鹿酒馆的角落里喝了三天闷酒。他说只是路过，却一直盯着古冢的方向。剑很旧，保养得很好。",
     "fields": {
       "calling": "佣兵",
-      "might": 4,
-      "agility": 2,
-      "endurance": 4,
-      "wits": 1,
-      "insight": 2,
-      "presence": 2,
-      "hp": 16
+      "might": 16,
+      "agility": 12,
+      "endurance": 16,
+      "wits": 10,
+      "insight": 12,
+      "presence": 12,
+      "hp": 16,
+      "maxHp": 16
     },
     "blueprint": {
       "tags": ["companion", "veteran", "sellsword"],
@@ -34,13 +35,14 @@
     "description": "十九岁的黎明灯修会见习祭司，奉命检查灰苇村的古冢之灯，却晚到了三天。她能治伤、读古灯铭文，对信仰有个没说出口的疑问。",
     "fields": {
       "calling": "见习祭司",
-      "might": 1,
-      "agility": 2,
-      "endurance": 2,
-      "wits": 3,
-      "insight": 3,
-      "presence": 3,
-      "hp": 10
+      "might": 10,
+      "agility": 12,
+      "endurance": 12,
+      "wits": 14,
+      "insight": 14,
+      "presence": 14,
+      "hp": 10,
+      "maxHp": 10
     },
     "blueprint": {
       "tags": ["companion", "acolyte", "healer"],
@@ -61,13 +63,14 @@
     "description": "歪角鹿酒馆的老板娘，四十出头，记性好、嘴巴紧、账算得清。村里所有的传闻都会先经过她的吧台。",
     "fields": {
       "calling": "酒馆老板",
-      "might": 2,
-      "agility": 1,
-      "endurance": 2,
-      "wits": 3,
-      "insight": 4,
-      "presence": 3,
-      "hp": 10
+      "might": 12,
+      "agility": 10,
+      "endurance": 12,
+      "wits": 14,
+      "insight": 16,
+      "presence": 14,
+      "hp": 10,
+      "maxHp": 10
     },
     "blueprint": {
       "tags": ["tavern", "rumors", "village"],
@@ -88,13 +91,14 @@
     "description": "灰苇村的村长，在酒馆贴出了赏金告示。他急着把事情解决，却对守灯人失踪前的那几天含糊其辞。",
     "fields": {
       "calling": "村长",
-      "might": 1,
-      "agility": 1,
-      "endurance": 2,
-      "wits": 2,
-      "insight": 2,
-      "presence": 3,
-      "hp": 9
+      "might": 10,
+      "agility": 10,
+      "endurance": 12,
+      "wits": 12,
+      "insight": 12,
+      "presence": 14,
+      "hp": 9,
+      "maxHp": 9
     },
     "blueprint": {
       "tags": ["village", "authority", "secret"],
@@ -115,13 +119,14 @@
     "description": "七十多岁的守灯人，守了古冢之灯四十年。三天前灯灭的那晚，她独自走进了洞开的青铜墓门，再没出来。",
     "fields": {
       "calling": "守灯人",
-      "might": 0,
-      "agility": 1,
-      "endurance": 2,
-      "wits": 4,
-      "insight": 4,
-      "presence": 3,
-      "hp": 6
+      "might": 8,
+      "agility": 10,
+      "endurance": 12,
+      "wits": 16,
+      "insight": 16,
+      "presence": 14,
+      "hp": 6,
+      "maxHp": 6
     },
     "blueprint": {
       "tags": ["missing", "keeper", "lore"],
@@ -142,13 +147,14 @@
     "description": "从王都来的年轻学者，一个月前住进酒馆，四处打听古冢之灯。灯灭前一天他退了房。没人看见他离开村子。",
     "fields": {
       "calling": "学者",
-      "might": 1,
-      "agility": 2,
-      "endurance": 1,
-      "wits": 5,
-      "insight": 3,
-      "presence": 3,
-      "hp": 8
+      "might": 10,
+      "agility": 12,
+      "endurance": 10,
+      "wits": 18,
+      "insight": 14,
+      "presence": 14,
+      "hp": 8,
+      "maxHp": 8
     },
     "blueprint": {
       "tags": ["rival", "scholar", "antagonist"],

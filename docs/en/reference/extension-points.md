@@ -250,6 +250,7 @@ Plugin code depends only on the SDK (`@covel/plugin-handlers-utils`). It does no
 | Form tools, character field validation        | The SDK root entry point                                                                                                                                                                                                             |
 | Types used by a `world.dimensions@1` provider | The schema and materializer from `@covel/plugin-handlers-utils/dimensions`                                                                                                                                                           |
 | Read condition paths and compare leaves       | `@covel/plugin-handlers-utils/conditions`, described below                                                                                                                                                                           |
+| Dice notation, rolling and check systems      | `@covel/plugin-handlers-utils/dice`, described below                                                                                                                                                                                 |
 | Load the plugin's own prompt templates (Node) | `createPromptLoader(root)` from `@covel/plugin-handlers-utils/prompts`, which reads only the English `<name>.md` and the Simplified Chinese `<name>.zh.md`. This sub-entry point is not part of the root module used in the browser. |
 
 For the return rules of hooks, see [Hooks](./hooks.md#how-an-event-runs). No return value means continue. On an event that can be intercepted, a handler that fails counts as a rejection. On other events, a handler that fails is skipped, and rewrites that succeeded before it are kept.
@@ -287,6 +288,24 @@ const met =
     leaf[operator],
   ); // true
 ```
+
+<a id="dice-helpers"></a>
+
+### Dice and check systems
+
+Import from `@covel/plugin-handlers-utils/dice`. The functions are pure and draw no random numbers themselves: pass `ctx.random.int` when rolling. So the runtime that rolls in advance, the hook that checks a receipt and the runtime that records it reach the same result from the same dice.
+
+| Export                                                        | Use                                                                                                                                         |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `parseDice(notation)` / `formatDice(spec)`                    | Read and write `NdM`, `kh` / `kl` and a bonus, such as `2d20kh1` or `3d6+2`; 1 to 100 dice, 2 to 1000 sides                                 |
+| `rollDice(spec, int)`                                         | Roll once; returns every die, the kept dice and the total                                                                                   |
+| `readCheckSystem(raw)` / `DEFAULT_CHECK_SYSTEM`               | Read a world's [check system](./world-data.md#check-system), or an error for the author when it cannot; without data, the default d20 rules |
+| `attributeRating(system, value, declared?)`                   | Turn an attribute value into a rating (`range`, `score`, `value`), held to the system's bounds                                              |
+| `rollCheck(system, int)` / `isCheckDice(system, value)`       | Roll the dice of one check in advance (two sets when the system has advantage); check the shape of stored dice                              |
+| `resolveSystemCheck(system, dice, rating, difficulty, edge?)` | Resolve: the outcome, the dice used, the score, the target and a short text                                                                 |
+| `outcomeRuns(system, dice, difficulty, edge?)`                | What one pre-rolled check gives at every rating, as runs of equal outcomes, to build the table the narrator reads                           |
+
+The outcome is one of `critical-failure`, `failure`, `partial-success`, `success` and `critical-success`; those the system does not turn on never occur.
 
 ## Character composition example
 

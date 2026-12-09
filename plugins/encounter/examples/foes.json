@@ -1,0 +1,18 @@
+[
+  {
+    "id": "barrow-hound",
+    "name": "Barrow hound",
+    "description": "A starved grey hound that hunts in the dark of the tombs.",
+    "hp": 11,
+    "armorClass": 12,
+    "attack": 4,
+    "damage": "1d6+2",
+    "morale": 3,
+    "initiative": 2,
+    "onHit": {
+      "condition": "prone",
+      "save": "might",
+      "dc": 11
+    }
+  }
+]

@@ -23,6 +23,10 @@
       "types": "./dist/conditions.d.ts",
       "import": "./dist/conditions.js"
     },
+    "./dice": {
+      "types": "./dist/dice.d.ts",
+      "import": "./dist/dice.js"
+    },
     "./dimensions": {
       "types": "./dist/dimensions.d.ts",
       "import": "./dist/dimensions.js"

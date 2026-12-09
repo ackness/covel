@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { DEFAULT_CHECK_SYSTEM } from "@covel/plugin-handlers-utils/dice";
+import { pool } from "./dice-pool.js";
 import verifyCheckReceipt, {
   acceptRecordedReceipt,
 } from "../hooks/verify-check-receipt.js";
@@ -39,11 +41,15 @@ const check = (patch = {}) => ({
 describe("dice-check receipt guard", () => {
   beforeEach(() => {
     // Check 1 is a 7, check 2 a natural 20, check 3 a natural 1.
-    rememberPool(ctx.sessionId, ctx.turnId, [7, 20, 1], { checkPlan });
+    rememberPool(ctx.sessionId, ctx.turnId, pool(7, 20, 1), {
+      system: DEFAULT_CHECK_SYSTEM,
+      checkPlan,
+    });
   });
 
   it("requires zero modifier and no attribute when there are no listed abilities", () => {
-    rememberPool(ctx.sessionId, ctx.turnId, [7], {
+    rememberPool(ctx.sessionId, ctx.turnId, pool(7), {
+      system: DEFAULT_CHECK_SYSTEM,
       checkPlan: { attributes: {}, modifiers: {} },
     });
     expect(
@@ -134,7 +140,7 @@ describe("dice-check receipt guard", () => {
       'check 1 reports "success" and the dice give "failure"',
     );
     expect(result.reason).toContain(
-      "check 1 (normal): d20 7 + 2 = 9 vs DC 12 -> failure",
+      "check 1 (normal): 7 + 2 = 9 vs DC 12 -> failure",
     );
     expect(result.reason).toContain("Send check.resolved again");
   });

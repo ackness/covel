@@ -17,7 +17,7 @@
 
 `creation` 从执行视图 `ctx.world.characterSchema` 读取属性结构，写入通过 `sync-characters` 的 `updates` 提交。执行视图包含已提交的 schema，以及同一执行里成功完成的上游 `character.schema.set` proposal；世界初始化 guard 采用作者 schema 后也能配点。
 
-世界可通过 world-data 导入声明 `schema: contract:tabletop-rules.rules.initial@1`、`to: contract:tabletop-rules.rules.initial@1`、`key: id`，提供 `{ "id": "creation", "budget": 4, "attributes": [{ "id": "combat", "label": "格斗", "base": 1, "max": 5 }] }`。`key` 是 JSON 对象中的字段名。所选属性必须符合世界角色 schema。表单首次显示时冻结规则，避免后续改配置改变已展示表单的含义。
+世界可通过 world-data 导入声明 `schema: contract:tabletop-rules.rules.initial@1`、`to: contract:tabletop-rules.rules.initial@1`、`key: id`，提供 `{ "id": "creation", "budget": 4, "attributes": [{ "id": "combat", "label": "格斗", "base": 1, "max": 5 }] }`。可选的 `costs` 是点数价格表：第 i 项是属性值达到 `base + i` 的总花费，例如 D&D 购点法的 `[0, 1, 2, 3, 4, 5, 7, 9]`。`key` 是 JSON 对象中的字段名。所选属性必须符合世界角色 schema。表单首次显示时冻结规则，避免后续改配置改变已展示表单的含义。
 
 表单先执行类型、范围、步长和插件配点校验，再接受输入。错误用会话语言告诉玩家哪里不对，可以在原表单上修改；已接受输入不可篡改。已接受的配点如果仍不符合规则（校验器本应拦下），`creation` 不会反复失败：它把这份提交作废，重新发出配点表单，仍在范围内的旧值已填好，原因写在表单的 `notice` 里。角色字段写入、规则记录和检定回执使用执行事务。检定按提交 ID 去重，重启或重试已提交成功的执行不会重掷。执行失败且没有提交回执时，重试会重新结算；失败结果不会作为已确认事实使用。
 

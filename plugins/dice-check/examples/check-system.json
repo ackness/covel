@@ -1,0 +1,13 @@
+{
+  "id": "system",
+  "resolution": "total",
+  "dice": "1d20",
+  "rating": "score",
+  "targets": {
+    "easy": 10,
+    "normal": 15,
+    "hard": 20,
+    "extreme": 25
+  },
+  "edge": true
+}

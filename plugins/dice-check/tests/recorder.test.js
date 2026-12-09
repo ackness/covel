@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { pool } from "./dice-pool.js";
 import handler from "../runtimes/recorder/handler.js";
 import { loadPluginMessages } from "@covel/plugin-test-utils";
 
@@ -29,7 +30,7 @@ function makeCtx({
   noTriggerEvent = false,
   existingCheckRows = [],
   existingMessage = null,
-  dice = [14, 6, 20],
+  dice = pool(14, 6, 20),
   tabletopReceipt = undefined,
   logicalTurn = undefined,
   world = undefined,
@@ -87,7 +88,7 @@ describe("dice-check recorder handler", () => {
           },
         ],
       },
-      dice: [18, 12, 20],
+      dice: pool(18, 12, 20),
       tabletopReceipt: {
         resolvedTurnId: "turn-7",
         die: 12,
@@ -114,7 +115,7 @@ describe("dice-check recorder handler", () => {
     expect(result.outcome).toBe("success");
     expect(
       result.effects.pluginData.find((row) => row.namespace === "checks").value
-        .roll,
+        .dice[0],
     ).toBe(14);
   });
 
@@ -128,7 +129,7 @@ describe("dice-check recorder handler", () => {
     expect(result.outcome).toBe("success");
     expect(
       result.effects.pluginData.find((row) => row.namespace === "checks").value
-        .roll,
+        .dice[0],
     ).toBe(14);
   });
 
@@ -147,11 +148,11 @@ describe("dice-check recorder handler", () => {
     expect(checksRow.value).toMatchObject({
       action: "撬开地窖的铜锁",
       attribute: "敏捷",
-      roll: 14,
+      dice: [14],
       modifier: 3,
-      dc: 12,
+      target: 12,
       difficulty: "normal",
-      total: 17,
+      score: 17,
       outcome: "success",
       turnId: "turn-7",
       seq: 1,
@@ -277,8 +278,8 @@ describe("dice-check recorder handler", () => {
     expect(check).toMatchObject({
       action: "撬开地窖的铜锁",
       modifier: 0,
-      roll: 14,
-      total: 14,
+      dice: [14],
+      score: 14,
       outcome: "success",
     });
     expect(check).not.toHaveProperty("attribute");
@@ -352,7 +353,7 @@ describe("dice-check recorder handler", () => {
         { key: "turn-3-1", value: {} },
       ],
       existingMessage: { __turnId: "turn-7", checks: [earlier] },
-      dice: [3, 14, 20],
+      dice: pool(3, 14, 20),
     });
 
     // Act
@@ -376,7 +377,7 @@ describe("dice-check recorder handler", () => {
       data: {
         checks: [{ ...VALID_CHECK, outcome: "critical-success" }],
       },
-      dice: [20, 6, 8],
+      dice: pool(20, 6, 8),
     });
 
     // Act
@@ -407,8 +408,8 @@ describe("dice-check recorder handler", () => {
     expect(checkRows).toHaveLength(1);
     expect(checkRows[0].value).toMatchObject({
       action: "缒链下降",
-      roll: 6,
-      total: 9,
+      dice: [6],
+      score: 9,
       outcome: "failure",
     });
     expect(
@@ -420,14 +421,14 @@ describe("dice-check recorder handler", () => {
   it("takes the die from the pool, whatever a receipt says about it", async () => {
     // A receipt cannot choose its die: the first check uses the first die.
     const ctx = makeCtx({
-      data: { checks: [{ ...VALID_CHECK, roll: 20, dc: 8, total: 23 }] },
+      data: { checks: [{ ...VALID_CHECK, dice: [20], target: 8, score: 23 }] },
     });
 
     const result = await handler(ctx);
 
     expect(
       result.effects.pluginData.find((r) => r.namespace === "checks").value,
-    ).toMatchObject({ roll: 14, dc: 12, total: 17, outcome: "success" });
+    ).toMatchObject({ dice: [14], target: 12, score: 17, outcome: "success" });
   });
 
   it("reports failure when every batch item misses a required field", async () => {
@@ -478,13 +479,13 @@ describe("dice-check recorder handler", () => {
   it("ignores wrapped plugin-data reads while accepting the stored value directly", async () => {
     const wrapped = makeCtx({ data: { checks: [VALID_CHECK] }, dice: null });
     wrapped.pluginData.get.mockImplementation(async () => ({
-      value: { dice: [14] },
+      value: { dice: pool(14) },
     }));
     expect((await handler(wrapped)).outcome).toBe("failed");
     const direct = makeCtx({ data: { checks: [VALID_CHECK] }, dice: null });
     direct.pluginData.get.mockImplementation(async (namespace) =>
       namespace === "rolls"
-        ? { dice: [14] }
+        ? { dice: pool(14) }
         : { value: { checks: [VALID_CHECK] } },
     );
     const result = await handler(direct);
@@ -559,7 +560,7 @@ describe("dice-check recorder handler", () => {
   it("fails closed without shifting positions when the dice pool is malformed", async () => {
     const ctx = makeCtx({
       data: { checks: [VALID_CHECK] },
-      dice: [99, 14],
+      dice: pool(99, 14),
     });
     const result = await handler(ctx);
     expect(result.outcome).toBe("failed");

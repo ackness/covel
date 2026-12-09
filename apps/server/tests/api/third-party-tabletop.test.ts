@@ -652,7 +652,7 @@ export default async function (ctx) {
       formSubmissionAction(sessionId, check, {
         action: "Read the tide",
         attribute: "tideReading",
-        difficulty: "12",
+        difficulty: "normal",
       }).payload,
     );
     const receipts = await store.listPluginData(sessionId, pluginId, "checks");
@@ -663,11 +663,13 @@ export default async function (ctx) {
       // A 4 on the world's 0-5 scale.
       score: 4,
       modifier: 8,
-      difficulty: 12,
+      difficulty: "normal",
+      target: 12,
     });
-    expect(receipt.die).toBeGreaterThanOrEqual(1);
-    expect(receipt.die).toBeLessThanOrEqual(20);
-    expect(receipt.total).toBe(Number(receipt.die) + 8);
+    const [die] = receipt.dice as number[];
+    expect(die).toBeGreaterThanOrEqual(1);
+    expect(die).toBeLessThanOrEqual(20);
+    expect(receipt.total).toBe(Number(die) + 8);
     expect(
       JSON.stringify(
         generate.mock.calls.filter(([request]) =>
@@ -765,9 +767,9 @@ export default async function (ctx) {
         ? (JSON.parse(tabletop[1]!) as {
             action: string;
             attribute: string;
-            die: number;
+            dice: number[];
             modifier: number;
-            difficulty: number;
+            target: number;
             total: number;
             outcome: string;
           })
@@ -775,12 +777,12 @@ export default async function (ctx) {
       expect(Boolean(receipt)).toBe(expectTabletopReceipt);
       // The first row of the turn's check table: `| 1 | <d20> | ...`.
       const pool = slots["check-results"]?.value?.match(/\| 1 \| (\d+) \|/);
-      const roll = receipt?.die ?? Number(pool?.[1]);
+      const roll = receipt?.dice[0] ?? Number(pool?.[1]);
       expect(Number.isInteger(roll)).toBe(true);
       // The attribute's modifier as the turn's modifier list gives it.
       const listed = slots["check-results"]?.value?.match(/→ ([+-]?\d+)/);
       const modifier = receipt?.modifier ?? Number(listed?.[1] ?? 0);
-      const dc = receipt?.difficulty ?? 12;
+      const dc = receipt?.target ?? 12;
       const outcome =
         receipt?.outcome ??
         (roll === 20
@@ -823,7 +825,7 @@ export default async function (ctx) {
       formSubmissionAction(sessionId, check, {
         action: "Check the receiver wiring for a loose connection",
         attribute: "tideReading",
-        difficulty: "12",
+        difficulty: "normal",
       }).payload,
     );
     expect(settled.runtimeResults).toEqual(

@@ -542,6 +542,9 @@ describe("world data session importer", () => {
       "core-quest/quests",
       "dice-check/clocks",
       "dice-check/consequences",
+      "dice-check/system",
+      "encounter/combat",
+      "encounter/foes",
       "inventory/items",
       "living-world-rules/rules",
       "memory/blocks",
@@ -553,6 +556,7 @@ describe("world data session importer", () => {
       "soundtrack/tracks",
       "story-events/events",
       "tabletop-rules/rules",
+      "tabletop-rules/system",
       "world-time/definitions",
     ]);
   });
@@ -3762,4 +3766,3 @@ describe("syncWorldDataForSession dimensionOnly and deferMediaFinalize", () => {
     }
   });
 });
-

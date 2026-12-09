@@ -1,0 +1,18 @@
+{
+  "$id": "contract:combat-settlement@1",
+  "type": "object",
+  "properties": {
+    "kind": {
+      "enum": ["start", "round", "rest", "use"]
+    },
+    "round": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "end": {
+      "enum": ["victory", "fled", "parley", "downed"]
+    }
+  },
+  "required": ["kind"],
+  "additionalProperties": false
+}

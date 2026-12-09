@@ -382,15 +382,15 @@ Descriptor 可以修改或关闭这个规范来源，不能在别的路径再定
 
 世界包不必用上所有能力，让题材决定插件组合和数据。仓库里的四个世界展示了不同的组合：
 
-| 示例                    | 玩家体验                                         | 主要能力                                                                                                                                                                                                                                                                                                                                                                                                                          | 适合参考的文件                                                                                                                                               |
-| ----------------------- | ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `worlds/mistport`       | 黑暗奇幻调查，面向重剧情玩家                     | `traditional-story` 玩法包；4 条任务由 `quests@1` 推导接收者；案情板记录来源、矛盾与证据固定；四方立场、深退潮、钥匙碎片随叙事维护；9 条隐藏事件（含确定性门控 + 语义判断的隐藏选项与设定集奖励示例）；8 项静态设定移到 lorebook，维度仅保留 4 项演化数据与开局；中英角色、规则与立绘                                                                                                                                             | `data/dimensions.yaml`、`data/quests.yaml`、`data/lorebook.yaml`、`data/hidden/story-events.yaml`、`data/rules/`、`characters/`、`media/`                    |
-| `worlds/haruka-academy` | 校园群像恋爱（GalGame），对话与视觉小说舞台      | `dialogue-mode` 玩法包（舞台、多回复）加好感与 `story-events`；`defaultViewMode: stage`；好感种子与演化维度「心之路线 / 学园祭筹备 / 文艺部存续审查 / 约定 / 校园传闻」；隐藏个人线事件、隐藏选项与奖励及其后续；透明立绘与日 / 夜场景注册表                                                                                                                                                                                      | `world.yaml`、`WORLD.md`、`data/dimensions.yaml`、`data/affinity.yaml`、`data/rules/`、`characters/`、`media/scenes.registry.json`                           |
-| `worlds/last-train`     | 现代都市求生，示范多语言（英文为主，另有中文版） | `traditional-story` 玩法包与 `dice-check`；数据契约自动选入任务、物品、好感等接收插件；3 个任务（其中三处带期限）、6 种物品与 5 位角色的好感种子；7 项失败代价与「车厢恐慌 / 又冷又湿」两个失败时钟；「Floodline / Train Battery / Messages / Theo's Group」四个实时维度，水位倒计时从 `clock.elapsedSinceStart` 用 `x-derive` 推导，电池追踪储备与供电状态；隐藏事件及事件链；`claims`、`promises` 记忆块；封面与 5 张人物卡立绘 | `data/dimensions.yaml`、`data/quests.yaml`、`data/items.yaml`、`data/affinity.yaml`、`data/check-consequences.yaml`、`data/check-clocks.yaml`、`characters/` |
-| `worlds/lantern-barrow` | 经典跑团地城探索（中英双语）                     | `traditional-story` 玩法包加跑团规则、判定、任务、物品、好感、角色蓝图与 `story-events`；`tabletop-rules` 开局配点（`contract:tabletop-rules.rules.initial@1`）与表单检定、`dice-check` 骰池；任务 / 物品 / 好感的 `.en-US` 变体；演化维度「古冢地图 / 古冢警戒 / 古冢之灯 / 名望」；隐藏遭遇及事件链（含 `.en-US` 变体）                                                                                                         | `world.yaml`、`WORLD.md` / `WORLD.en-US.md`、`data/tabletop-rules.json`、`data/*.en-US.yaml`、`characters/*.en-US.json`                                      |
+| 示例                    | 玩家体验                                         | 主要能力                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | 适合参考的文件                                                                                                                                               |
+| ----------------------- | ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `worlds/mistport`       | 黑暗奇幻调查，面向重剧情玩家                     | `traditional-story` 玩法包；4 条任务由 `quests@1` 推导接收者；案情板记录来源、矛盾与证据固定；四方立场、深退潮、钥匙碎片随叙事维护；9 条隐藏事件（含确定性门控 + 语义判断的隐藏选项与设定集奖励示例）；8 项静态设定移到 lorebook，维度仅保留 4 项演化数据与开局；中英角色、规则与立绘                                                                                                                                                                                             | `data/dimensions.yaml`、`data/quests.yaml`、`data/lorebook.yaml`、`data/hidden/story-events.yaml`、`data/rules/`、`characters/`、`media/`                    |
+| `worlds/haruka-academy` | 校园群像恋爱（GalGame），对话与视觉小说舞台      | `dialogue-mode` 玩法包（舞台、多回复）加好感与 `story-events`；`defaultViewMode: stage`；好感种子与演化维度「心之路线 / 学园祭筹备 / 文艺部存续审查 / 约定 / 校园传闻」；隐藏个人线事件、隐藏选项与奖励及其后续；透明立绘与日 / 夜场景注册表                                                                                                                                                                                                                                      | `world.yaml`、`WORLD.md`、`data/dimensions.yaml`、`data/affinity.yaml`、`data/rules/`、`characters/`、`media/scenes.registry.json`                           |
+| `worlds/last-train`     | 现代都市求生，示范多语言（英文为主，另有中文版） | `traditional-story` 玩法包与 `dice-check`；数据契约自动选入任务、物品、好感等接收插件；3 个任务（其中三处带期限）、6 种物品与 5 位角色的好感种子；7 项失败代价与「车厢恐慌 / 又冷又湿」两个失败时钟；「Floodline / Train Battery / Messages / Theo's Group」四个实时维度，水位倒计时从 `clock.elapsedSinceStart` 用 `x-derive` 推导，电池追踪储备与供电状态；隐藏事件及事件链；`claims`、`promises` 记忆块；封面与 5 张人物卡立绘                                                 | `data/dimensions.yaml`、`data/quests.yaml`、`data/items.yaml`、`data/affinity.yaml`、`data/check-consequences.yaml`、`data/check-clocks.yaml`、`characters/` |
+| `worlds/lantern-barrow` | 经典跑团地城探索（中英双语）                     | `traditional-story` 玩法包加跑团规则、判定、任务、物品、好感、角色蓝图与 `story-events`；`tabletop-rules` 开局配点（`contract:tabletop-rules.rules.initial@1`）（D&D 购点）与表单检定、`dice-check` d20 检定（`data/check-system.yaml`：能力值、DC 10/15/20/25、优势与劣势）；`encounter` 遭遇战（`data/foes.yaml` 六种敌人、`data/encounter.yaml`）；任务 / 物品 / 好感的 `.en-US` 变体；演化维度「古冢地图 / 古冢警戒 / 古冢之灯 / 名望」；隐藏遭遇及事件链（含 `.en-US` 变体） | `world.yaml`、`WORLD.md` / `WORLD.en-US.md`、`data/tabletop-rules.json`、`data/*.en-US.yaml`、`characters/*.en-US.json`                                      |
 
 - 四个世界都没有 descriptor，所有文件都在约定路径上。规则文件放在 `data/rules/` 下，每个文件一组。
-- 提灯冢的地图预置 8 个地点与双向出口，含山脚小屋、山顶古灯和 6 个墓内地点。维护时只改状态与发现记录，不改通路。警戒按结算后的时钟累计墓内时辰，每满 3 格自然增加 1，最多推到 5，噪音仍可推到 6；墓外回合不累计，撤出再入墓继续计时，重燃古灯后清零。这部分由 `updateRule` 维护，因为它取决于队伍是否在墓内，不能直接用开局以来的时钟读数推导。开局配点由 `data/tabletop-rules.json` 声明，结构化文案里的检定修正和难度引用面板及骰池回执。
+- 提灯冢的地图预置 8 个地点与双向出口，含山脚小屋、山顶古灯和 6 个墓内地点。维护时只改状态与发现记录，不改通路。警戒按结算后的时钟累计墓内时辰，每满 3 格自然增加 1，最多推到 5，噪音仍可推到 6；墓外回合不累计，撤出再入墓继续计时，重燃古灯后清零。这部分由 `updateRule` 维护，因为它取决于队伍是否在墓内，不能直接用开局以来的时钟读数推导。开局配点由 `data/tabletop-rules.json` 声明，结构化文案里的检定修正和难度引用面板及检定回执。
 - 四个世界都启用 `story-events`。雾港、十一月的末班车与提灯冢另外以 `pluginSettings.story-events.planner: true` 开启剧情策划：在作者预设的隐藏事件之外，它会根据游玩中留下的线索，追加只触发一次的后续事件。遥风学园的恋爱路线由作者逐条编排，不开启剧情策划。
 - 做新世界时，先复制玩法最接近的那个世界的结构，再按后文各节增减角色、规则或媒体。
 
@@ -1506,17 +1506,127 @@ sources:
 
 三个内置 RPG 插件接受世界包预置的数据。手把手的做法见[预置开局内容](../recipes/starting-content.md)，完整的成品见 `worlds/last-train/data/`。
 
-| 插件         | schema URI                      | to                              | 记录形状                                                                                                                           |
-| ------------ | ------------------------------- | ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `core-quest` | `contract:quests@1`             | `contract:quests@1`             | `{ id, name, description, status?, deadline?, objectives?: [{id?, text, done?, deadline?}], giver?, reward? }`                     |
-| `inventory`  | `contract:inventory.items@1`    | `contract:inventory.items@1`    | `{ id, name, quantity, description?, tags?: string[], equipped?: boolean, effects?: { check?: { attribute, modifier (-5..5) } } }` |
-| `affinity`   | `contract:character.affinity@1` | `contract:character.affinity@1` | `{ id, name, score (int -100..100), notes? }`（tier/history 等派生字段由工具首次写入时补齐）                                       |
+| 插件         | schema URI                      | to                              | 记录形状                                                                                                                                                   |
+| ------------ | ------------------------------- | ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `core-quest` | `contract:quests@1`             | `contract:quests@1`             | `{ id, name, description, status?, deadline?, objectives?: [{id?, text, done?, deadline?}], giver?, reward? }`                                             |
+| `inventory`  | `contract:inventory.items@1`    | `contract:inventory.items@1`    | `{ id, name, quantity, description?, tags?: string[], equipped?: boolean, effects?: { check?: { attribute, modifier (-5..5) }, damage?, armor?, heal? } }` |
+| `affinity`   | `contract:character.affinity@1` | `contract:character.affinity@1` | `{ id, name, score (int -100..100), notes? }`（tier/history 等派生字段由工具首次写入时补齐）                                                               |
 
 - 三者都用 `key: id`。约定路径分别是 `data/quests.yaml`、`data/items.yaml`、`data/affinity.yaml`。
 - 预置的任务由 `core-quest` 只推进、不重建。建议给每个任务目标写一个任务内稳定的 `id`：之后推进时即使 `text` 被略微改写，也能勾到同一个目标。
 - 任务和目标的 `deadline` 是 `{ when, label, missed? }`。`when` 是一个条件：`{ dimension, path?, <运算符> }`、`{ time, <运算符> }`（读 `world-time-context@1` 的一个数，例如 `elapsedSinceStart`）、`{ affinity, path?, <运算符> }`（按名字读 `affinity.tier@1` 返回的 `{ score, tier }`）或 `{ turnGte }`，运算符同隐藏剧情条件。`when` 里的维度 ID、路径和候选值由 `pnpm validate:world` 检查。期限怎样判定见[内置插件 · 任务期限](../builtin/rpg.md#任务期限)。
-- 预置的物品就是开局行囊。物品的 `effects.check` 让主角带着它时给某个属性的检定加修正；`attribute` 是 `characterSchema` 里一个数值属性的 `id`，写错时 `pnpm validate:world` 报错。用法见[内置插件 · 物品和关系怎样影响检定](../builtin/rpg.md#物品和关系怎样影响检定)。
+- 预置的物品就是开局行囊。物品的 `effects.check` 让主角带着它时给某个属性的检定加修正；`attribute` 是 `characterSchema` 里一个数值属性的 `id`，写错时 `pnpm validate:world` 报错。用法见[内置插件 · 物品和关系怎样影响检定](../builtin/rpg.md#物品和关系怎样影响检定)。武器的 `effects.damage`（如 `1d6`）、护甲的 `effects.armor`（AC 加值，1 到 10）和治疗消耗品的 `effects.heal`（如 `2d4+2`）供[遭遇战](#encounter)使用。
 - 预置的好感给关键 NPC 一个非零的起点，正负都可以。
+
+<a id="check-system"></a>
+
+#### 判定系统（`check.system@1`，插件 `dice-check`、`tabletop-rules`）
+
+一个世界的检定怎样掷、怎样算。两个插件接收同一份数据，用同一套规则（SDK 的 `@covel/plugin-handlers-utils/dice`）。没有这份数据时，检定是 `1d20` 加按量程换算到 0..10 的修正，对 DC 8 / 12 / 16 / 20，自然 20 和 1 是大成功和大失败。玩家看到什么见[内置插件 · 换一套判定规则](../builtin/rpg.md#换一套判定规则)。
+
+约定路径是 `data/check-system.yaml`，写一个对象，`id` 写 `system`。
+
+| 字段               | 用于             | 含义                                                                                                                                                                                                                                                                              |
+| ------------------ | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `resolution`       | 全部             | `total`：骰子加评级，达到目标值成功；`under`：掷出值不超过目标值成功；`pool`：评级是几就掷几颗，数成功                                                                                                                                                                            |
+| `dice`             | `total`、`under` | 骰式，如 `1d20`、`2d6`、`1d100`、`3d6`；可带 `kh` / `kl` 和加值                                                                                                                                                                                                                   |
+| `sides`、`success` | `pool`           | 每颗骰的面数；掷出 `success` 或更高算一个成功                                                                                                                                                                                                                                     |
+| `targets`          | 全部             | `easy`、`normal`、`hard`、`extreme` 四档都要写，后一档不能比前一档容易。`total`：目标值；`pool`：需要的成功数；`under`：`{ percent?, shift? }`，目标值 = ⌊评级 × percent ÷ 100⌋ + shift，默认 100 和 0                                                                            |
+| `rating`           | 全部             | 属性值怎样变成评级：`range` 按属性量程换算到 0..`limit`（`total` 的默认）；`score` 是 D&D 式属性值，⌊(值 − 10) ÷ 2⌋；`value` 直接用属性值，小数向下取整（`under`、`pool` 的默认）                                                                                                 |
+| `limit`            | 全部             | 评级上限，默认 10，`under` 默认 100。`total` 的下限是它的相反数，其余是 0。`pool` 一次最多掷这么多颗（不超过 100）                                                                                                                                                                |
+| `edge`             | 全部             | `true` 时有优势和劣势：判定掷两遍，取较好或较差的结果                                                                                                                                                                                                                             |
+| `partial`          | `total`、`pool`  | 差这么多以内算部分成功（`pool` 至少要有一个成功）                                                                                                                                                                                                                                 |
+| `critical`         | 全部             | `{ success?, failure? }`。`total`：不加评级的骰值不小于 `success` 是大成功，不大于 `failure` 是大失败；`under`：骰值不大于 `success` 是大成功，不小于 `failure` 是大失败；`pool`：成功数达到本档难度且不少于 `success` 是大成功，没有成功且掷出 1 的个数不少于 `failure` 是大失败 |
+
+几种常见写法：
+
+```yaml
+# D&D 风格：属性值修正，DC 10/15/20/25，有优势和劣势，属性检定没有大成功
+id: system
+resolution: total
+dice: 1d20
+rating: score
+targets: { easy: 10, normal: 15, hard: 20, extreme: 25 }
+edge: true
+```
+
+```yaml
+# 2d6 加属性，10 以上成功，7-9 部分成功
+id: system
+resolution: total
+dice: 2d6
+rating: value
+limit: 3
+targets: { easy: 8, normal: 10, hard: 12, extreme: 14 }
+partial: 3
+```
+
+```yaml
+# d100 对技能百分比，困难取一半，极难取五分之一
+id: system
+resolution: under
+dice: 1d100
+targets:
+  { easy: {}, normal: {}, hard: { percent: 50 }, extreme: { percent: 20 } }
+critical: { success: 1, failure: 100 }
+```
+
+```yaml
+# d10 骰池，8 以上算一个成功
+id: system
+resolution: pool
+sides: 10
+success: 8
+targets: { easy: 1, normal: 2, hard: 3, extreme: 4 }
+critical: { failure: 1 }
+```
+
+- 属性要放在 `characterSchema` 的 `abilities` 分类，写好 `min` 和 `max`。`score` 和 `value` 也需要这两个值，插件靠它们找出检定属性。
+- 物品的 `effects.check.modifier` 直接加到评级上，同样受 `limit` 限制。在骰池里，它加的是骰子数。
+- 数据不合 schema 时 `pnpm validate:world` 报错；会话里读不懂的数据按默认规则处理，不中断游戏。
+
+<a id="encounter"></a>
+
+#### 遭遇战（`encounter.foes@1` / `encounter.rules@1`，插件 `encounter`）
+
+战斗中能遇到的敌人，以及这个世界怎样打。规则和玩家看到什么见[内置插件 · 遭遇战](../builtin/rpg.md#遭遇战encounter)。
+
+敌人的约定路径是 `data/foes.yaml`，写一个列表，每项一个敌人：
+
+| 字段          | 含义                                                                                                                                                              |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`          | 故事用来指代它的 id，小写字母、数字和连字符，例如 `bog-hound`                                                                                                     |
+| `name`        | 玩家看到的名字                                                                                                                                                    |
+| `description` | 可选，给故事看的描述                                                                                                                                              |
+| `hp`          | 生命值，1 到 1000                                                                                                                                                 |
+| `armorClass`  | 护甲等级（AC）：攻击的 d20 加攻击加值达到它就命中                                                                                                                 |
+| `attack`      | 它的攻击加值，加到它的 d20 上                                                                                                                                     |
+| `damage`      | 命中的伤害：骰式（如 `1d6+2`）或整数                                                                                                                              |
+| `morale`      | 可选。一次命中把它打到这么多生命或更少时，它会逃跑                                                                                                                |
+| `initiative`  | 可选。开战时加到它的先攻 d20 上，默认 0                                                                                                                           |
+| `onHit`       | 可选。`{ condition, save, dc }`：它命中时，主角掷 d20 加 `save` 属性的调整值，没达到 `dc` 就陷入 `condition`（`poisoned` 中毒、`frightened` 恐惧或 `prone` 倒地） |
+
+战斗规则的约定路径是 `data/encounter.yaml`，写一个对象，`id` 写 `rules`，字段都可选：
+
+| 字段                  | 默认                        | 含义                                                                              |
+| --------------------- | --------------------------- | --------------------------------------------------------------------------------- |
+| `attackAttributes`    | 所有 `abilities` 分类的属性 | 攻击可以用的属性 id                                                               |
+| `armorAttribute`      | 无                          | 调整值加到 AC 上的属性 id，例如敏捷                                               |
+| `initiativeAttribute` | `armorAttribute`            | 调整值加到主角先攻上的属性 id                                                     |
+| `restAttribute`       | 无                          | 调整值加到短休每颗生命骰上的属性 id，例如体质                                     |
+| `hitDie`              | `1d8`                       | 短休花的生命骰，写成 `1dN`                                                        |
+| `hitDice`             | 2                           | 两次长休之间主角有几颗生命骰，0 到 20                                             |
+| `armorClass`          | 10                          | 加属性和护甲之前的 AC                                                             |
+| `proficiency`         | 2                           | 主角每次攻击都加的熟练加值                                                        |
+| `hp`                  | `hp`                        | 存生命值的数值属性 id，要有 `max`                                                 |
+| `maxHpAttribute`      | 无                          | 存每个角色自己生命上限的数值属性 id；没有时用 `hp` 属性的 `max`                   |
+| `rating`              | `score`                     | `score`：属性是能力值，调整值为（值 − 10）÷ 2 向下取整；`value`：属性值就是调整值 |
+| `unarmed`             | 1                           | 没有装备武器时的伤害                                                              |
+| `downed`              | 无                          | 主角生命归零时会怎样，写给故事看                                                  |
+
+- 属性 id（包括敌人 `onHit.save`）必须是 `characterSchema` 里的数值属性，写错时 `pnpm validate:world` 报错。
+- 武器和护甲来自背包里装备中的物品：`effects.damage` 是伤害骰（取平均伤害最高的一件），`effects.armor` 是 AC 加值（取最高的一件）。带着的物品有 `effects.heal` 就能用来治疗。
+- 进行中的战斗和剩下的生命骰存在插件自己的 `encounter` 与 `vigor` 数据里，重新同步世界数据不会打断它们。
 
 <a id="check-consequences"></a>
 

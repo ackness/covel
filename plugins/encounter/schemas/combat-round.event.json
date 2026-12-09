@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "start": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 6,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128
+      },
+      "description": "Only when no fight is on and the story turns into one: the ids of the foes that fight, from the turn's list. Repeat an id for several foes of one kind. Nothing else is reported with it."
+    },
+    "rest": {
+      "enum": ["short", "long"],
+      "description": "Only when no fight is on and the player rests somewhere safe: short (about an hour) or long (a full night). Nothing else is reported with it."
+    },
+    "use": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "The name of a healing item the player uses, from the turn's list. In a fight it is the round's action, instead of an attack."
+    },
+    "attack": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["target", "attribute", "hit"],
+      "description": "The player's attack this round, when there is one.",
+      "properties": {
+        "target": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "The id of a standing foe."
+        },
+        "attribute": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "The id of the attribute the attack uses, from the turn's list."
+        },
+        "edge": {
+          "enum": ["advantage", "disadvantage"],
+          "description": "Only when the fiction gives the attack advantage or disadvantage."
+        },
+        "hit": {
+          "type": "boolean",
+          "description": "Whether the attack hits, as the turn's table gives it. It is checked against the dice."
+        }
+      }
+    },
+    "end": {
+      "enum": ["fled", "parley"],
+      "description": "Only when the player gets away (fled) or talk stops the fight (parley)."
+    }
+  }
+}

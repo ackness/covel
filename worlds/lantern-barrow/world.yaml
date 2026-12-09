@@ -24,7 +24,7 @@ plugins:
   - contract:action-check@1
 pluginPitch:
   label: 民俗地城跑团
-  description: 开局自由配点、骰池检定与失败代价时钟，搭配随身装备加成、限期任务与背包、同伴好感，以及地城探索与警戒面板。
+  description: D&D 式购点建卡、d20 检定（含优势与劣势）、掷骰决定的遭遇战与失败代价时钟，搭配随身装备加成、限期任务与背包、同伴好感，以及地城探索与警戒面板。
   reason: 自由分配属性，依骰子结果推进险境。地图会记下你走过的每一处石室，警戒与失败时钟则记录地下流逝的时辰、刺骨寒气，以及惊动古冢的声响。
 pluginSettings:
   story-events:
@@ -49,49 +49,49 @@ characterSchema:
     - id: might
       name: 力量
       type: number
-      min: 0
-      max: 5
-      defaultValue: 1
+      min: 1
+      max: 20
+      defaultValue: 10
       category: abilities
       description: 搏斗、破门、攀爬与负重。
     - id: agility
       name: 敏捷
       type: number
-      min: 0
-      max: 5
-      defaultValue: 1
+      min: 1
+      max: 20
+      defaultValue: 10
       category: abilities
       description: 闪避、潜行、开锁与解除机关。
     - id: endurance
       name: 体魄
       type: number
-      min: 0
-      max: 5
-      defaultValue: 1
+      min: 1
+      max: 20
+      defaultValue: 10
       category: abilities
       description: 抵抗毒、寒冷、疲惫与恐惧带来的身体崩溃。
     - id: wits
       name: 智识
       type: number
-      min: 0
-      max: 5
-      defaultValue: 1
+      min: 1
+      max: 20
+      defaultValue: 10
       category: abilities
       description: 辨认符文、回忆传说、推理谜题与识破陷阱的原理。
     - id: insight
       name: 感知
       type: number
-      min: 0
-      max: 5
-      defaultValue: 1
+      min: 1
+      max: 20
+      defaultValue: 10
       category: abilities
       description: 察觉埋伏、听出谎言、发现暗门与追踪痕迹。
     - id: presence
       name: 魅力
       type: number
-      min: 0
-      max: 5
-      defaultValue: 1
+      min: 1
+      max: 20
+      defaultValue: 10
       category: abilities
       description: 说服、威吓、安抚与谈判——包括和不该被叫醒的东西谈判。
     - id: hp
@@ -102,6 +102,14 @@ characterSchema:
       defaultValue: 12
       category: stats
       description: 受伤时下降，休息与治疗时恢复。降到 0 会倒下，而不是立刻死亡。
+    - id: maxHp
+      name: 生命上限
+      type: number
+      min: 1
+      max: 20
+      defaultValue: 12
+      category: stats
+      description: 生命最多能恢复到多少。休息和治疗都不会超过它。
     - id: condition
       name: 状态
       type: string

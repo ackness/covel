@@ -5,7 +5,7 @@ summary: >-
 pluginPitch:
   label: Folk-Fantasy Crawl
   description:
-    Point-buy character creation, dice-pool checks with failure clocks and item costs,
+    D&D-style point-buy character creation, d20 checks with advantage, dice-decided fights, failure clocks and item costs,
     gear bonuses, timed quests, Bag, companion affinity, and panels for dungeon
     exploration, the barrow's alarm, and your renown.
   reason: >-
@@ -57,6 +57,9 @@ characterSchema:
       description:
         Lost when you are hurt; restored by rest and healing. At 0, you collapse
         rather than die immediately.
+    - id: maxHp
+      name: Max Hit Points
+      description: The most hit points you can recover to. Rest and healing never go above it.
     - id: condition
       name: Condition
       description: Current, visible conditions such as injury, poisoning, or fear.

@@ -1,6 +1,6 @@
 import { pickLocaleText } from "@covel/plugin-handlers-utils";
 import { judgeCheck } from "../lib/check-plan.js";
-import { isDifficulty, isModifier } from "../lib/check-rules.js";
+import { isDifficulty, isEdge, isModifier } from "../lib/check-rules.js";
 import { newLedger, resolveCost } from "../lib/consequences.js";
 import { markReviewed, reviewOf } from "../lib/turn-pool.js";
 
@@ -58,16 +58,17 @@ export default function reviewCostProse(ctx, payload) {
   review.receipt.checks.forEach((check, index) => {
     // Only the checks the recorder records pay a cost: those that agree
     // with the turn's dice and plan.
-    const roll = review.dice[index];
+    const dice = review.dice[index];
     if (
-      roll === undefined ||
+      dice === undefined ||
       !check ||
       typeof check !== "object" ||
-      !isModifier(check.modifier) ||
-      !isDifficulty(check.difficulty)
+      !isModifier(review.system, check.modifier) ||
+      !isDifficulty(check.difficulty) ||
+      !isEdge(check.edge)
     )
       return;
-    const { result } = judgeCheck(roll, check, review.checkPlan);
+    const { result } = judgeCheck(dice, check, review.checkPlan, review.system);
     if (result?.modifier !== check.modifier || result.outcome !== check.outcome)
       return;
     const entry = resolveCost(review.plan, check, ledger);

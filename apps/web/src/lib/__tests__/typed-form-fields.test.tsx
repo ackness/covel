@@ -362,3 +362,56 @@ it("renders FormBudget, description, and budget-aware number steppers", () => {
   expect(screen.getByTestId("form-budget-remaining").textContent).toBe("1 / 2");
   expect(incMight.disabled).toBe(false);
 });
+
+it("charges a budget field by its cost table", () => {
+  const block = {
+    type: "interactive_form",
+    interactionId: "point-buy-costs",
+    title: "Ability scores",
+    budget: {
+      total: 3,
+      fields: [{ name: "might", base: 8, costs: [0, 1, 2, 4] }],
+    },
+    fields: [
+      {
+        type: "number",
+        name: "might",
+        label: "Might",
+        min: 8,
+        max: 11,
+        step: 1,
+        control: "stepper" as const,
+        defaultValue: 8,
+      },
+    ],
+  };
+  const message = {
+    id: "cost-form",
+    role: "assistant",
+    content: "",
+    block,
+  } as unknown as StreamMessage;
+  render(
+    <JSONUIProvider
+      registry={covelRegistry}
+      initialState={buildInitialFormState(block, false)}
+      handlers={{}}
+    >
+      <Renderer
+        spec={nestedToFlat(messageToSpec(message)!)}
+        registry={covelRegistry}
+      />
+    </JSONUIProvider>,
+  );
+  const remaining = () =>
+    screen.getByTestId("form-budget-remaining").textContent;
+  const increase = screen.getByRole("button", {
+    name: i18n.t("form.increase", { label: "Might" }),
+  }) as HTMLButtonElement;
+
+  fireEvent.click(increase);
+  fireEvent.click(increase);
+  expect(remaining()).toBe("1 / 3");
+  // 10 -> 11 costs 2 more points than are left.
+  expect(increase.disabled).toBe(true);
+});

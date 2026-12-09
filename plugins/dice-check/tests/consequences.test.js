@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { pool } from "./dice-pool.js";
 import { loadPluginMessages, makeRandom } from "@covel/plugin-test-utils";
 import roller from "../runtimes/roller/handler.js";
 import recorder from "../runtimes/recorder/handler.js";
@@ -275,7 +276,7 @@ describe("dice-check costs of failure", () => {
       {
         plan: value.costPlan,
         checkPlan: value.checkPlan,
-        dice: [5, 6, 15],
+        dice: pool(5, 6, 15),
         services,
       },
     );
@@ -339,7 +340,7 @@ describe("dice-check costs of failure", () => {
         ...plan,
         clocks: { ...plan.clocks, panic: { ...plan.clocks.panic, filled: 3 } },
       },
-      dice: [5, 6],
+      dice: pool(5, 6),
       pluginData,
       services,
     });
@@ -368,7 +369,7 @@ describe("dice-check costs of failure", () => {
       {
         plan: value.costPlan,
         checkPlan: value.checkPlan,
-        dice: [5],
+        dice: pool(5),
         services,
       },
     );

@@ -1,9 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  checkModifier,
-  creationRules,
-  validateAllocation,
-} from "../lib/rules.js";
+import { creationRules, validateAllocation } from "../lib/rules.js";
 
 const mistportAbilities = [
   {
@@ -127,6 +123,71 @@ describe("validateAllocation", () => {
     });
   });
 
+  it("charges D&D point buy by the cost table", () => {
+    const pointBuy = {
+      budget: 27,
+      costs: [0, 1, 2, 3, 4, 5, 7, 9],
+      attributes: ["str", "dex", "con"].map((id) => ({
+        id,
+        label: id,
+        base: 8,
+        max: 15,
+      })),
+    };
+    expect(validateAllocation({ str: 15, dex: 15, con: 15 }, pointBuy)).toBe(
+      undefined,
+    );
+    // 9 + 7 + 9 = 25 of 27.
+    expect(validateAllocation({ str: 15, dex: 14, con: 15 }, pointBuy)).toMatch(
+      /exactly 27 points. You have spent 25/,
+    );
+    for (const costs of [
+      [0, 1, 2],
+      [1, 2, 3, 4, 5, 6, 7, 8],
+      [0, 2, 1, 3, 4, 5, 7, 9],
+    ])
+      expect(validateAllocation({}, { ...pointBuy, costs })).toBe(
+        "Invalid point cost table",
+      );
+    // Longer than the form takes.
+    expect(
+      validateAllocation(
+        {},
+        { ...pointBuy, costs: Array.from({ length: 1001 }, (_, i) => i) },
+      ),
+    ).toBe("Invalid point cost table");
+  });
+
+  it("refuses a budget no allocation spends exactly", () => {
+    const one = (costs, budget) => ({
+      budget,
+      costs,
+      attributes: [{ id: "str", label: "str", base: 8, max: 9 }],
+    });
+    // Each choice costs 0 or 2: 1 cannot be spent.
+    expect(validateAllocation({ str: 8 }, one([0, 2], 1))).toBe(
+      "No allocation spends the point budget exactly",
+    );
+    expect(validateAllocation({ str: 9 }, one([0, 2], 2))).toBe(undefined);
+    // The standard 27 points over six abilities can be spent.
+    const standard = {
+      budget: 27,
+      costs: [0, 1, 2, 3, 4, 5, 7, 9],
+      attributes: ["str", "dex", "con", "int", "wis", "cha"].map((id) => ({
+        id,
+        label: id,
+        base: 8,
+        max: 15,
+      })),
+    };
+    expect(
+      validateAllocation(
+        { str: 15, dex: 14, con: 13, int: 12, wis: 10, cha: 8 },
+        standard,
+      ),
+    ).toBe(undefined);
+  });
+
   it("answers in the session's language when given its translations", () => {
     const ctx = {
       messages: {
@@ -139,22 +200,5 @@ describe("validateAllocation", () => {
     expect(validateAllocation({ tideReading: 4, combat: 4 }, rules, ctx)).toBe(
       "需要正好分配 4 点，你已分配 6 点",
     );
-  });
-});
-
-describe("checkModifier", () => {
-  it("converts a value over its declared range, as dice-check does", () => {
-    expect(checkModifier(2, { min: 0, max: 5 })).toBe(4);
-    expect(checkModifier(5, { min: 0, max: 5 })).toBe(10);
-    // On a 3-18 scale the raw value would pass a normal check on any die.
-    expect(checkModifier(3, { min: 3, max: 18 })).toBe(0);
-    expect(checkModifier(18, { min: 3, max: 18 })).toBe(10);
-    expect(checkModifier(40, { min: 3, max: 18 })).toBe(10);
-  });
-
-  it("uses the value itself, held to the limit, when no range is declared", () => {
-    expect(checkModifier(3, undefined)).toBe(3);
-    expect(checkModifier(25, { min: 0 })).toBe(10);
-    expect(checkModifier(-25, {})).toBe(-10);
   });
 });

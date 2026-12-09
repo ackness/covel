@@ -10,24 +10,35 @@ import {
 } from "./update-inventory.js";
 import { claimProseLosses, PROSE_LOSSES_NAMESPACE } from "./prose-losses.js";
 
+const DAMAGE = /^\d*d\d+([+-]\d+)?$/i;
+
 /**
- * The `effects` of an item as the bag reports them: only a well-formed check
- * modifier (`effects.check` in the items schema).
+ * The `effects` of an item as the bag reports them: only the well-formed
+ * ones of the items schema, a check modifier (`effects.check`), a weapon's
+ * damage dice (`effects.damage`) and an armour bonus (`effects.armor`).
  */
 function effectsOf(item) {
-  const effect = item.effects?.check;
+  const effects = {};
+  const check = item.effects?.check;
   if (
-    typeof effect?.attribute !== "string" ||
-    !effect.attribute.trim() ||
-    !Number.isInteger(effect.modifier) ||
-    effect.modifier === 0
+    typeof check?.attribute === "string" &&
+    check.attribute.trim() &&
+    Number.isInteger(check.modifier) &&
+    check.modifier !== 0
   )
-    return {};
-  return {
-    effects: {
-      check: { attribute: effect.attribute.trim(), modifier: effect.modifier },
-    },
-  };
+    effects.check = {
+      attribute: check.attribute.trim(),
+      modifier: check.modifier,
+    };
+  const damage = item.effects?.damage;
+  if (typeof damage === "string" && DAMAGE.test(damage.trim()))
+    effects.damage = damage.trim();
+  const armor = item.effects?.armor;
+  if (Number.isInteger(armor) && armor > 0) effects.armor = armor;
+  const heal = item.effects?.heal;
+  if (typeof heal === "string" && DAMAGE.test(heal.trim()))
+    effects.heal = heal.trim();
+  return Object.keys(effects).length > 0 ? { effects } : {};
 }
 
 export async function bag({ query, offset = 0 }, ctx) {

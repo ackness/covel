@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { DEFAULT_CHECK_SYSTEM } from "@covel/plugin-handlers-utils/dice";
+import { pool } from "./dice-pool.js";
 import { makeRandom } from "@covel/plugin-test-utils";
 import handler from "../runtimes/roller/handler.js";
 import { poolOf } from "../lib/turn-pool.js";
@@ -66,11 +68,15 @@ describe("dice-check roller handler", () => {
         const context = result.value.checkContext;
         if (instructionLocale === "zh") {
           expect(context).toContain("## 本回合判定");
-          expect(context).toContain("修正取 0，回执中省略 attribute");
+          expect(context).toContain(
+            "修正取 0，回执中 modifier 填 0 并省略 attribute",
+          );
           expect(context).toContain("仅在使用属性时填写 `attribute`");
         } else {
           expect(context).toContain("## Dice checks for this turn");
-          expect(context).toContain("Use modifier 0 and omit attribute");
+          expect(context).toContain(
+            "Use modifier 0: put 0 in modifier and omit attribute",
+          );
           expect(context).toContain(
             "Include `attribute` only when an attribute is used",
           );
@@ -120,8 +126,8 @@ describe("dice-check roller handler", () => {
       expect(result.value.checkContext).toContain(`${attributeName} 2/5 → +4`);
       expect(result.value.checkContext).toContain(
         instructionLocale === "zh"
-          ? "2. 从下方修正表选出这个行动用到的属性"
-          : "2. Choose the attribute in the modifier list below",
+          ? "2. 从下方列表选出这个行动用到的属性"
+          : "2. Choose the attribute in the list below",
       );
     },
   );
@@ -138,7 +144,7 @@ describe("dice-check roller handler", () => {
 
     const result = await handler(makeCtx({ random }));
 
-    expect(result.value.dice).toEqual([17, 2, 20]);
+    expect(result.value.dice).toEqual(pool(17, 2, 20));
     expect(ranges).toEqual([
       [1, 21],
       [1, 21],
@@ -159,7 +165,11 @@ describe("dice-check roller handler", () => {
     // Assert
     for (const dice of rolls) {
       expect(dice).toHaveLength(3);
-      for (const value of dice) {
+      for (const {
+        rolls: [value],
+        second,
+      } of dice) {
+        expect(second).toBeUndefined();
         expect(Number.isInteger(value)).toBe(true);
         expect(value).toBeGreaterThanOrEqual(1);
         expect(value).toBeLessThanOrEqual(20);
@@ -180,7 +190,7 @@ describe("dice-check roller handler", () => {
       .split("\n")
       .filter((line) => /^\| \d \|/.test(line));
     expect(rows).toHaveLength(3);
-    dice.forEach((value, index) => {
+    dice.forEach(({ rolls: [value] }, index) => {
       const cells = rows[index].split("|").map((cell) => cell.trim());
       expect(cells.slice(1, 3)).toEqual([`${index + 1}`, `${value}`]);
       // easy, normal, hard, extreme: the narrative reads, it does not add.
@@ -281,6 +291,7 @@ describe("dice-check roller handler", () => {
     expect(poolOf("sess-1", "turn-guard")).toEqual({
       dice: result.effects.pluginData[0].value.dice,
       checkPlan: result.value.checkPlan,
+      system: DEFAULT_CHECK_SYSTEM,
     });
   });
 

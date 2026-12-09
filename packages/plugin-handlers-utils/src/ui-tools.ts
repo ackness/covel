@@ -175,6 +175,14 @@ const formBudgetFieldSchema = z.object({
   name: z.string().min(1),
   base: z.number().finite().optional(),
   weight: z.number().finite().positive().optional(),
+  costs: z
+    .array(z.number().finite().min(0))
+    .min(1)
+    .max(1000)
+    .optional()
+    .describe(
+      "Point cost table: costs[i] is the total cost of the value base + i (so costs[0] is usually 0). Overrides weight; use it for non-linear point buy.",
+    ),
 });
 
 const formBudgetSchema = z.object({

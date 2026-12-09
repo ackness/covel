@@ -34,7 +34,7 @@ export default function (covel) {
     contract: "inventory.bag@2",
     modelFacing: true,
     description:
-      "Look up what the player character carries now. Optionally filter by a name or tag; equipped items come first. Returns at most 50 items from the requested offset and the full matching count. An item with `effects.check` gives checks of that attribute its modifier while it is carried.",
+      "Look up what the player character carries now. Optionally filter by a name or tag; equipped items come first. Returns at most 50 items from the requested offset and the full matching count. An item with `effects.check` gives checks of that attribute its modifier while it is carried; `effects.damage` is a weapon's damage dice, `effects.armor` an armour class bonus and `effects.heal` the hit points a consumable gives.",
     input: z.object({
       query: z.string().max(80).optional(),
       offset: z.number().int().nonnegative().optional(),
@@ -49,10 +49,15 @@ export default function (covel) {
           description: z.string().optional(),
           effects: z
             .object({
-              check: z.object({
-                attribute: z.string(),
-                modifier: z.number().int(),
-              }),
+              check: z
+                .object({
+                  attribute: z.string(),
+                  modifier: z.number().int(),
+                })
+                .optional(),
+              damage: z.string().optional(),
+              armor: z.number().int().optional(),
+              heal: z.string().optional(),
             })
             .optional(),
         }),

@@ -1,9 +1,9 @@
 import { judgeCheck } from "../lib/check-plan.js";
 import {
   isDifficulty,
+  isEdge,
   isModifier,
   OUTCOMES,
-  rollText,
 } from "../lib/check-rules.js";
 import { acceptReceipt, poolOf } from "../lib/turn-pool.js";
 
@@ -34,14 +34,15 @@ export default function verifyCheckReceipt(ctx, payload) {
   // its own message: let it through.
   if (!pool || !Array.isArray(checks) || checks.length === 0)
     return { action: "continue" };
-  const { dice, checkPlan } = pool;
+  const { dice, checkPlan, system } = pool;
   if (
     checks.some(
       (check) =>
         !check ||
         typeof check !== "object" ||
-        !isModifier(check.modifier) ||
+        !isModifier(system, check.modifier) ||
         !isDifficulty(check.difficulty) ||
+        !isEdge(check.edge) ||
         !OUTCOMES.includes(check.outcome),
     )
   )
@@ -54,7 +55,7 @@ export default function verifyCheckReceipt(ctx, payload) {
     };
 
   const judged = checks.map((check, index) =>
-    judgeCheck(dice[index], check, checkPlan),
+    judgeCheck(dice[index], check, checkPlan, system),
   );
   const invalidAttributes = judged.flatMap(({ problem }, index) =>
     problem ? [`check ${index + 1}: ${problem}`] : [],
@@ -88,14 +89,14 @@ export default function verifyCheckReceipt(ctx, payload) {
     const harder = chosen
       ? ` (${chosen} made ${result.difficulty} by ${reasons.map((reason) => reason.text).join(", ")})`
       : "";
-    return `check ${index + 1} (${result.difficulty}${harder}): d20 ${rollText(result)} -> ${result.outcome}`;
+    return `check ${index + 1} (${result.difficulty}${harder}): ${result.text} -> ${result.outcome}`;
   };
   return {
     action: "abort",
     reason: [
       `check.resolved was not sent: ${wrong.map(problem).join("; ")}.`,
       `The results of this turn are: ${judged.map((_, index) => line(index)).join("; ")}.`,
-      "Send check.resolved again with these modifiers and outcomes and the same actions, difficulties and people. Then write the prose to match these outcomes.",
+      "Send check.resolved again with these modifiers and outcomes and the same actions, difficulties, edges and people. Then write the prose to match these outcomes.",
     ].join(" "),
   };
 }

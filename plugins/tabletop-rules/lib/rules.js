@@ -68,31 +68,6 @@ export function creationRules(schema, configured, locale) {
   return rules;
 }
 
-/** The largest modifier an attribute gives; a check adds it to a d20. */
-const MODIFIER_LIMIT = 10;
-
-/**
- * The modifier that an attribute value gives a check:
- * `round((value - min) / (max - min) * MODIFIER_LIMIT)` over the range the
- * world schema declares, so a 2 on a 0-5 scale is +4. This is the conversion
- * of `dice-check` (`runtimes/roller/handler.js`); a world that runs both
- * plugins gets the same modifier from both. Keep the two in step. An
- * attribute without a declared range gives its own value, held to the limit.
- *
- * @param {number} value
- * @param {{ min?: unknown, max?: unknown } | undefined} declared
- */
-export function checkModifier(value, declared) {
-  const min = typeof declared?.min === "number" ? declared.min : 0;
-  const max = declared?.max;
-  if (typeof max !== "number" || max <= min)
-    return Math.min(Math.max(value, -MODIFIER_LIMIT), MODIFIER_LIMIT);
-  return Math.round(
-    ((Math.min(Math.max(value, min), max) - min) / (max - min)) *
-      MODIFIER_LIMIT,
-  );
-}
-
 function validateRules(rules) {
   if (
     !rules ||
@@ -127,14 +102,66 @@ function validateRules(rules) {
       return "Invalid allocatable attribute";
     ids.add(attribute.id);
   }
+  if (rules.costs !== undefined) {
+    const longest = Math.max(
+      ...rules.attributes.map((attribute) => attribute.max - attribute.base),
+    );
+    if (
+      !Array.isArray(rules.costs) ||
+      rules.costs.length <= longest ||
+      rules.costs.length > MAX_COSTS ||
+      rules.costs[0] !== 0 ||
+      rules.costs.some(
+        (cost, index) =>
+          !Number.isSafeInteger(cost) ||
+          cost > 10000 ||
+          (index > 0 && cost < rules.costs[index - 1]),
+      )
+    )
+      return "Invalid point cost table";
+  }
   if (
     rules.budget >
     rules.attributes.reduce(
-      (sum, attribute) => sum + attribute.max - attribute.base,
+      (sum, attribute) => sum + pointCost(rules, attribute, attribute.max),
       0,
     )
   )
     return "Point budget exceeds attribute capacity";
+  if (rules.costs && !budgetReachable(rules))
+    return "No allocation spends the point budget exactly";
+}
+
+// The form takes at most this many costs per field.
+const MAX_COSTS = 1000;
+
+/**
+ * Whether some allocation spends exactly the budget under the cost table.
+ * Bit n of `reach` says n points can be spent by the attributes so far; each
+ * attribute shifts it by every cost it can take.
+ */
+function budgetReachable(rules) {
+  const mask = (1n << BigInt(rules.budget + 1)) - 1n;
+  let reach = 1n;
+  for (const attribute of rules.attributes) {
+    const costs = new Set(
+      rules.costs.slice(0, attribute.max - attribute.base + 1),
+    );
+    let next = 0n;
+    for (const cost of costs)
+      if (cost <= rules.budget) next |= (reach << BigInt(cost)) & mask;
+    reach = next;
+  }
+  return ((reach >> BigInt(rules.budget)) & 1n) === 1n;
+}
+
+/**
+ * Points an attribute at `value` uses: one per point above its base, or the
+ * world's cost table (the total cost of base + i), as in D&D point buy.
+ */
+export function pointCost(rules, attribute, value) {
+  const steps = value - attribute.base;
+  return rules.costs ? rules.costs[steps] : steps;
 }
 
 /**
@@ -166,7 +193,7 @@ export function validateAllocation(values, rules, ctx) {
           { label: attribute.label, min: attribute.base, max: attribute.max },
         ),
       };
-    spent += value - attribute.base;
+    spent += pointCost(rules, attribute, value);
   }
   if (spent !== rules.budget)
     return translate(

@@ -1,0 +1,53 @@
+{
+  "id": "encounter-round",
+  "dataSource": {
+    "namespace": "message"
+  },
+  "view": {
+    "component": "Card",
+    "props": {
+      "variant": "subtle"
+    },
+    "children": [
+      {
+        "component": "Row",
+        "props": {
+          "gap": "sm",
+          "align": "center"
+        },
+        "children": [
+          {
+            "component": "Icon",
+            "props": {
+              "name": "swords",
+              "size": "sm"
+            }
+          },
+          {
+            "component": "Text",
+            "props": {
+              "content": {
+                "$state": "/title"
+              },
+              "weight": "bold",
+              "size": "sm"
+            }
+          }
+        ]
+      },
+      {
+        "component": "Text",
+        "repeat": {
+          "statePath": "/lines",
+          "key": "seq"
+        },
+        "props": {
+          "content": {
+            "$item": "text"
+          },
+          "size": "xs"
+        }
+      }
+    ]
+  }
+}

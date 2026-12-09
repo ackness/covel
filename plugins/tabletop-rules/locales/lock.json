@@ -3,6 +3,8 @@
   "labels": {
     "ru": {
       "PLUGIN.md#contributes.data.rules.authoring.title": "e4fd015ca108c39d",
+      "PLUGIN.md#contributes.data.system.authoring.summary": "d242b825c840e9c9",
+      "PLUGIN.md#contributes.data.system.authoring.title": "91a29d0e8ac643af",
       "PLUGIN.md#description": "30b3e8f04fa80793",
       "PLUGIN.md#displayName": "889ed5cd9fcd6467",
       "runtimes/check/RUNTIME.md#description": "25869b136b0b418f",
@@ -10,6 +12,8 @@
     },
     "zh": {
       "PLUGIN.md#contributes.data.rules.authoring.title": "e4fd015ca108c39d",
+      "PLUGIN.md#contributes.data.system.authoring.summary": "d242b825c840e9c9",
+      "PLUGIN.md#contributes.data.system.authoring.title": "91a29d0e8ac643af",
       "PLUGIN.md#description": "30b3e8f04fa80793",
       "PLUGIN.md#displayName": "889ed5cd9fcd6467",
       "runtimes/check/RUNTIME.md#description": "25869b136b0b418f",
