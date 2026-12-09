@@ -157,9 +157,12 @@ export function DatabasePanel({ sessionId }: DatabasePanelProps) {
       </header>
 
       {error && (
-        <div className="text-[11px] border border-destructive/40 bg-destructive/5 text-destructive p-2 space-y-1.5">
+        <div
+          role="alert"
+          className="text-[11px] border border-destructive/40 bg-destructive/5 text-destructive p-2 space-y-1.5"
+        >
           <div className="flex items-start justify-between gap-2">
-            <span className="italic break-all">
+            <span className="break-all">
               {t("session.dbLoadErrorDetail", { error })}
             </span>
             <Button
@@ -333,7 +336,7 @@ function SchemaList({ fields }: { fields: StateTableEntry["fields"] }) {
               </span>
             )}
             {f.description && (
-              <span className="text-muted-foreground italic truncate flex-1 min-w-0">
+              <span className="text-muted-foreground truncate flex-1 min-w-0">
                 — {f.description}
               </span>
             )}

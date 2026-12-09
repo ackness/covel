@@ -12,6 +12,7 @@ import {
   Moon,
   Pause,
   Play,
+  Square,
   Sun,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -26,6 +27,8 @@ export interface StageHudProps {
   readonly locale: string;
   readonly autoPlay: boolean;
   readonly immersive: boolean;
+  readonly stoppable?: boolean;
+  readonly onAbort?: () => void;
   readonly routePill?: { label: string; onOpenRoutes: () => void };
   readonly onOpenHistory: () => void;
   readonly onToggleAutoPlay: () => void;
@@ -38,6 +41,8 @@ export function StageHud({
   locale,
   autoPlay,
   immersive,
+  stoppable = false,
+  onAbort,
   onOpenHistory,
   routePill,
   onToggleAutoPlay,
@@ -50,26 +55,26 @@ export function StageHud({
 
   return (
     <div
-      className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start justify-between gap-2 p-3 md:p-4"
+      className="pointer-events-none absolute inset-x-0 top-0 z-20 flex flex-wrap items-start justify-between gap-2 p-3 md:p-4"
       data-testid="stage-hud"
     >
       {/* Always render both flex children (even empty) so `justify-between`
           keeps the button group pinned to the right when there's no badge. */}
-      <div>
+      <div className="min-w-0 flex-1">
         {sceneCurrent?.name && (
           <div
             className={clsx(
-              "ui-stage-panel pointer-events-auto flex items-center gap-1.5 rounded-(--radius-control) px-2.5 py-1.5 text-xs",
+              "ui-stage-panel pointer-events-auto inline-flex max-w-full items-center gap-1.5 rounded-(--radius-control) px-2.5 py-1.5 text-xs",
             )}
           >
             {isNight ? (
-              <Moon className="h-3.5 w-3.5" />
+              <Moon className="h-3.5 w-3.5 shrink-0" />
             ) : (
-              <Sun className="h-3.5 w-3.5" />
+              <Sun className="h-3.5 w-3.5 shrink-0" />
             )}
-            <span className="font-medium">{sceneCurrent.name}</span>
+            <span className="truncate font-medium">{sceneCurrent.name}</span>
             {sourceLabel != null && (
-              <span className="text-muted-foreground">
+              <span className="shrink-0 text-muted-foreground">
                 {resolveI18n(sourceLabel, locale)}
               </span>
             )}
@@ -77,8 +82,23 @@ export function StageHud({
         )}
       </div>
 
-      <div className="ui-stage-panel pointer-events-auto flex min-w-0 items-center gap-1 rounded-(--radius-control) p-1">
-        {routePill && (
+      <div className="ui-stage-panel pointer-events-auto flex max-w-full min-w-0 shrink-0 items-center gap-1 rounded-(--radius-control) p-1">
+        {stoppable && onAbort && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={onAbort}
+            aria-label={t("session.abortTurn", "Stop the current turn")}
+            title={t("session.abortTurn", "Stop the current turn")}
+            data-testid="stage-abort-button"
+            className="h-7 gap-1 px-2 text-xs text-destructive hover:text-destructive"
+          >
+            <Square className="h-3 w-3 fill-current" aria-hidden="true" />
+            <span>{t("session.stopTurn", "Stop")}</span>
+          </Button>
+        )}
+        {immersive && routePill && (
           <Button
             type="button"
             variant="ghost"
@@ -92,6 +112,7 @@ export function StageHud({
           </Button>
         )}
         <Button
+          type="button"
           variant="ghost"
           size="icon-sm"
           onClick={onOpenHistory}
@@ -101,6 +122,7 @@ export function StageHud({
           <BookOpen className="h-3.5 w-3.5" />
         </Button>
         <Button
+          type="button"
           variant="ghost"
           size="icon-sm"
           onClick={onToggleAutoPlay}
@@ -123,6 +145,7 @@ export function StageHud({
           )}
         </Button>
         <Button
+          type="button"
           variant="ghost"
           size="icon-sm"
           onClick={onToggleImmersive}
@@ -142,15 +165,18 @@ export function StageHud({
             <Maximize2 className="h-3.5 w-3.5" />
           )}
         </Button>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          onClick={onExit}
-          aria-label={t("stage.exitLabel")}
-          title={t("stage.exitLabel")}
-        >
-          <MessagesSquare className="h-3.5 w-3.5" />
-        </Button>
+        {immersive && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            onClick={onExit}
+            aria-label={t("stage.exitLabel")}
+            title={t("stage.exitLabel")}
+          >
+            <MessagesSquare className="h-3.5 w-3.5" />
+          </Button>
+        )}
       </div>
     </div>
   );

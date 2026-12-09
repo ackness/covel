@@ -19,6 +19,10 @@ const mocks = vi.hoisted(() => ({
   read: vi.fn(),
   save: vi.fn(),
   boot: vi.fn(),
+  requestConfirm: vi.fn(async () => true),
+}));
+vi.mock("@/lib/confirm-channel.js", () => ({
+  requestConfirm: mocks.requestConfirm,
 }));
 vi.mock("../../use-settings.js", () => ({
   useSettingsStore: () => mocks.store,
@@ -41,6 +45,7 @@ beforeEach(async () => {
   mocks.read.mockReset();
   mocks.save.mockReset();
   mocks.boot.mockReset().mockResolvedValue(undefined);
+  mocks.requestConfirm.mockReset().mockResolvedValue(true);
   let entries: Record<string, unknown> = { "ui.scheme": "dark", extra: 1 };
   mocks.store = new SettingsStore({
     load: async () => ({ ...entries }),
@@ -265,4 +270,47 @@ it("preserves a conflicting file draft and its baseline until explicitly reloade
       "current-digest",
     ),
   );
+});
+
+it("confirms via requestConfirm before switching tabs with unsaved edits", async () => {
+  mocks.files = [
+    {
+      name: "llm.toml",
+      path: "/etc/llm.toml",
+      exists: true,
+      applies: "reload",
+    },
+  ];
+  mocks.read.mockResolvedValue({
+    name: "llm.toml",
+    path: "/etc/llm.toml",
+    exists: true,
+    applies: "reload",
+    content: "[covel.story]\n",
+    digest: "digest-1",
+  });
+  render(<RawConfigPane />);
+  const area = await editor("Settings (JSON)");
+  fireEvent.change(area, {
+    target: { value: JSON.stringify({ "ui.scheme": "light" }) },
+  });
+
+  // Declining confirmation keeps the current tab and unsaved text.
+  mocks.requestConfirm.mockResolvedValueOnce(false);
+  fireEvent.click(await screen.findByRole("button", { name: "llm.toml" }));
+  await waitFor(() => expect(mocks.requestConfirm).toHaveBeenCalledTimes(1));
+  expect(
+    screen.getByRole("button", { name: "Settings (JSON)", pressed: true }),
+  ).toBeTruthy();
+  expect(mocks.read).not.toHaveBeenCalled();
+  expect(area.value).toBe(JSON.stringify({ "ui.scheme": "light" }));
+
+  // Confirming switches tabs and loads the target file.
+  mocks.requestConfirm.mockResolvedValueOnce(true);
+  fireEvent.click(screen.getByRole("button", { name: "llm.toml" }));
+  await waitFor(() => expect(mocks.requestConfirm).toHaveBeenCalledTimes(2));
+  await editor("llm.toml");
+  expect(
+    screen.getByRole("button", { name: "llm.toml", pressed: true }),
+  ).toBeTruthy();
 });

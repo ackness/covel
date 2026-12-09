@@ -41,8 +41,8 @@
   --color-secondary-foreground: oklch(25% 0.02 60);
   --color-muted: oklch(94% 0.01 90);
   --color-muted-foreground: oklch(46% 0.018 60);
-  --color-accent: oklch(82% 0.08 60);
-  --color-accent-foreground: oklch(22% 0.04 35);
+  --color-accent: oklch(90% 0.018 75);
+  --color-accent-foreground: oklch(20% 0.018 60);
   --color-destructive: oklch(54% 0.18 25);
   --color-destructive-foreground: oklch(98% 0.005 90);
   --color-border: oklch(86% 0.012 75);
@@ -88,10 +88,10 @@
 
   /* ── Marker accents (for ribbons, callouts, type underlines) ── */
   --accent-primary: var(--color-primary);
-  --accent-secondary: oklch(58% 0.13 200);
-  --accent-warning: oklch(72% 0.16 75);
+  --accent-secondary: oklch(46% 0.11 210);
+  --accent-warning: oklch(48% 0.14 75);
   --accent-danger: var(--color-destructive);
-  --accent-success: oklch(62% 0.14 145);
+  --accent-success: oklch(46% 0.12 145);
 
   /* ── Ambience (replaceable per theme — flat by default) ────── */
   --ambience-image: none;
@@ -110,10 +110,8 @@
   --panel-header-height: 2.875rem;
   --panel-section-padding-x: 1rem;
   --panel-section-padding-y: 0.875rem;
-  --rail-width-left: clamp(15rem, 17vw, 18rem);
-  --rail-width-right: clamp(20rem, 26vw, 28rem);
-  --composer-max-width: 56rem;
-  --session-column-max-width: 56rem;
+  --composer-max-width: 48rem;
+  --session-column-max-width: 48rem;
 
   /* ── Typography ──────────────────────────────────────────── */
   --type-display: var(--font-display);
@@ -139,7 +137,7 @@
   --story-line-height: 1.8;
   --story-font-weight: 400;
   --story-letter-spacing: 0;
-  --story-max-width: 54rem;
+  --story-max-width: 48rem;
 
   --meta-font-family: var(--type-meta);
   --meta-font-size: 0.75rem;
@@ -174,9 +172,25 @@
     background-color: var(--surface-page);
     color: var(--color-foreground);
     margin: 0;
-    background-image: var(--ambience-image);
+    background-image:
+      linear-gradient(
+        color-mix(
+          in oklab,
+          var(--surface-page) calc((1 - var(--ambience-opacity)) * 100%),
+          transparent
+        ),
+        color-mix(
+          in oklab,
+          var(--surface-page) calc((1 - var(--ambience-opacity)) * 100%),
+          transparent
+        )
+      ),
+      var(--ambience-image);
     background-size: cover;
     background-attachment: fixed;
+    background-blend-mode:
+      normal, var(--ambience-blend), var(--ambience-blend),
+      var(--ambience-blend), var(--ambience-blend);
   }
 
   /* Page-wide noise texture (optional — disabled when --noise-opacity is 0) */

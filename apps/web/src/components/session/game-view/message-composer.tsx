@@ -1,5 +1,5 @@
 import { Loader2, Send, Square } from "lucide-react";
-import { useEffect, useRef, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, type KeyboardEvent } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import type { SessionSlashCommand } from "@covel/shared";
@@ -74,6 +74,7 @@ export function MessageComposer({
   const { i18n } = useTranslation();
   const locale = i18n.resolvedLanguage ?? i18n.language;
   const selectedCommandRef = useRef<HTMLButtonElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const isPlaying = session.status === "active" && session.phase === "playing";
   const isEnded = session.status === "ended";
   const mode = composerModes?.mode;
@@ -96,6 +97,15 @@ export function MessageComposer({
     selectedCommandRef.current?.scrollIntoView?.({ block: "nearest" });
   }, [commandMenuOpen, selectedCommandIndex]);
 
+  useLayoutEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    if (el.scrollHeight > 0) {
+      el.style.height = `${el.scrollHeight}px`;
+    }
+  }, [inputValue, awaitingBegin, textless]);
+
   return (
     // `data-executing` / `data-blocked` are orthogonal: a turn can be running
     // (composer still usable — submitting steers it) while nothing blocks it.
@@ -104,7 +114,9 @@ export function MessageComposer({
       data-testid="game-composer"
       data-executing={executing}
       data-blocked={composerBlocked}
-      className="ui-composer ui-workspace-content shrink-0 border-t border-(--rule-color) bg-(--surface-page) py-(--ui-gap-group)"
+      className={`ui-composer ui-workspace-content shrink-0 border-t border-(--rule-color) bg-(--surface-page) ${
+        awaitingBegin ? "py-2 opacity-75" : "py-(--ui-gap-group)"
+      }`}
     >
       {isEnded ? (
         <p className="ui-empty-copy mx-auto text-center text-sm">
@@ -209,9 +221,10 @@ export function MessageComposer({
                 {mode.placeholder ?? mode.label}
               </span>
             ) : (
-              <input
+              <textarea
+                ref={textareaRef}
+                rows={1}
                 data-testid="game-composer-input"
-                type="text"
                 value={inputValue}
                 onChange={(e) => onInputValueChange(e.target.value)}
                 onKeyDown={onKeyDown}
@@ -250,7 +263,9 @@ export function MessageComposer({
                               )
                 }
                 disabled={composerDisabled || commandExecuting}
-                className="ui-composer-field disabled:opacity-50"
+                className={`ui-composer-field max-h-40 resize-none overflow-y-auto border-0 bg-transparent outline-none disabled:opacity-50 ${
+                  awaitingBegin ? "py-1.5 text-xs" : ""
+                }`}
               />
             )}
             {executing && onAbort && (
@@ -330,7 +345,7 @@ export function MessageComposer({
             <p className="ui-meta text-xs text-muted-foreground/80 px-1 mt-1.5">
               {t("session.composerBlockedHint")}
             </p>
-          ) : (
+          ) : awaitingBegin ? null : (
             <div className="ui-meta mt-1.5 hidden select-none items-center justify-end gap-1.5 pr-1 text-xs text-muted-foreground md:flex">
               <kbd className="ui-tag px-1.5 py-0">{"\u23CE"}</kbd>
               <span>{t("session.inputKbdHint", "to send")}</span>

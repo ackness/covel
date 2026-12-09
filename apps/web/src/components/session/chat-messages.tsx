@@ -404,7 +404,11 @@ const ChatMessagesContent = memo(function ChatMessagesContent({
           data-testid="chat-scroll-viewport"
           className="ui-workspace-content min-h-0 flex-1 overflow-y-auto overscroll-contain"
         >
-          <div className="ui-session-column mx-auto flex w-full flex-col gap-(--ui-gap-section) py-(--ui-gap-section)">
+          <div
+            role="log"
+            aria-live="polite"
+            className="ui-session-column mx-auto flex w-full flex-col gap-(--ui-gap-section) py-(--ui-gap-section)"
+          >
             {/* Zero-height top sentinel inside the scroll container to trigger cursor
                 pagination without distorting scrollHeight compensation. */}
             <div ref={topSentinelRef} aria-hidden="true" />
@@ -461,7 +465,10 @@ const ChatMessagesContent = memo(function ChatMessagesContent({
               (() => {
                 const resolved = resolveI18nSentinel(executionError, t);
                 return (
-                  <div className="flex items-start gap-2 border border-destructive/50 bg-destructive/5 p-4 text-sm">
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2 border border-destructive/50 bg-destructive/5 p-4 text-sm"
+                  >
                     <AlertCircle className="w-4 h-4 text-destructive shrink-0 mt-0.5" />
                     <div>
                       <p className="font-medium text-destructive">
@@ -486,7 +493,11 @@ const ChatMessagesContent = memo(function ChatMessagesContent({
         {/* Floating indicator positioned outside scroll flow so toggling it does
             not alter scrollHeight compensation calculations. */}
         {loadingOlder && (
-          <div className="pointer-events-none absolute top-2 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-background/90 px-3 py-1 text-xs text-muted-foreground shadow-sm">
+          <div
+            role="status"
+            aria-live="polite"
+            className="pointer-events-none absolute top-2 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-background/90 px-3 py-1 text-xs text-muted-foreground shadow-sm"
+          >
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
             {t("session.loadingOlder", "Loading earlier messages…")}
           </div>

@@ -44,6 +44,7 @@ import { FloatingWindowHost } from "@/components/platform/floating-window-host.j
 import { TopbarStatusBadges } from "@/components/platform/topbar-status-badges.js";
 import { usePlatformUiSpecs } from "@/components/platform/use-session-platform-specs.js";
 import { AppErrorBoundary } from "@/components/error-boundary";
+import { ServerStatusOverlay } from "@/components/desktop/server-status-overlay.js";
 import { useSharedServerNotice } from "@/components/shared-server-notice";
 import { useWindowControlsColors } from "@/hooks/use-window-controls-colors.js";
 import { getCovelIpc } from "@/lib/desktop-bridge";
@@ -233,6 +234,7 @@ function RootLayout() {
 
   return (
     <>
+      <ServerStatusOverlay />
       <NoticeHost />
       <ConfirmHost />
       <ConfigFlowDialog />
@@ -241,6 +243,7 @@ function RootLayout() {
       <CommandPalette
         appCommands={platformSpecs.appCommands}
         onNavigateWorlds={goWorld}
+        onOpenSettings={goSettings}
       />
       <div className="ui-app-shell h-dvh w-full bg-transparent text-foreground font-sans selection:bg-primary selection:text-primary-foreground flex overflow-hidden">
         {/* Icon rail — the `nav: "rail"` layout. Desktop widths only; phones
@@ -291,9 +294,13 @@ function RootLayout() {
               })}
             </nav>
             <div
-              className="flex flex-col items-center gap-1"
+              className="flex flex-col items-center gap-1.5"
               style={isElectron ? noDragStyle : undefined}
             >
+              <TopbarStatusBadges
+                entries={platformSpecs.topbarStatus}
+                compact
+              />
               <NoticeBell {...(activeSid ? { sessionId: activeSid } : {})} />
             </div>
           </aside>
@@ -373,25 +380,29 @@ function RootLayout() {
           <DialogHeader>
             <DialogTitle>{t("nav.primary", "Primary")}</DialogTitle>
           </DialogHeader>
-          <nav className="flex flex-col">
-            {navItems.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                aria-current={activeNav === item.id ? "page" : undefined}
-                onClick={() => {
-                  setMobileNavOpen(false);
-                  item.onClick();
-                }}
-                className={`h-11 px-2 text-left text-sm transition-colors rounded-(--radius-control) ${
-                  activeNav === item.id
-                    ? "text-foreground font-medium"
-                    : "text-muted-foreground hover:text-foreground hover:bg-muted/40"
-                }`}
-              >
-                {item.label}
-              </button>
-            ))}
+          <nav className="flex flex-col gap-1">
+            {navItems.map((item) => {
+              const isActive = activeNav === item.id;
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-current={isActive ? "page" : undefined}
+                  onClick={() => {
+                    setMobileNavOpen(false);
+                    item.onClick();
+                  }}
+                  className="ui-nav-item ui-rail-item relative flex h-11 w-full items-center gap-3 overflow-hidden rounded-(--radius-control) px-3 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-[current=page]:font-medium"
+                >
+                  <Icon
+                    aria-hidden="true"
+                    className={`h-4 w-4 shrink-0 ${isActive ? "text-(--accent-primary)" : ""}`}
+                  />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
           </nav>
         </DialogContent>
       </Dialog>

@@ -29,7 +29,7 @@ export function ToneTab({ dimensions, onChange, t, problems }: TabProps) {
     genres: [],
     contentRating: "teen",
   };
-  const problem = fieldProblems(problems);
+  const problem = fieldProblems(problems, "tone");
   // The two lists as the player types them. A field that showed the list
   // built from its text would drop a comma, or a space after a word, on the
   // key press that types it: neither is part of an entry yet.
@@ -51,6 +51,7 @@ export function ToneTab({ dimensions, onChange, t, problems }: TabProps) {
           id="world-tone-genres"
           className={inputCls}
           value={genresText}
+          {...problem.inputProps("genres")}
           onChange={(e) => {
             setGenresText(e.target.value);
             setTone({ ...tone, genres: splitList(e.target.value) });
@@ -68,6 +69,7 @@ export function ToneTab({ dimensions, onChange, t, problems }: TabProps) {
           id="world-tone-content-rating"
           className={`${selectCls} w-full`}
           value={tone.contentRating}
+          {...problem.inputProps("contentRating")}
           onChange={(e) =>
             setTone({
               ...tone,
@@ -95,6 +97,7 @@ export function ToneTab({ dimensions, onChange, t, problems }: TabProps) {
           value={
             typeof tone.narrativeStyle === "string" ? tone.narrativeStyle : ""
           }
+          {...problem.inputProps("narrativeStyle")}
           onChange={(e) => setTone({ ...tone, narrativeStyle: e.target.value })}
         />
         {problem.at("narrativeStyle")}
@@ -107,6 +110,7 @@ export function ToneTab({ dimensions, onChange, t, problems }: TabProps) {
           id="world-tone-themes"
           className={inputCls}
           value={themesText}
+          {...problem.inputProps("themes")}
           onChange={(e) => {
             setThemesText(e.target.value);
             setTone({ ...tone, themes: splitList(e.target.value) });

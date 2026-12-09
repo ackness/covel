@@ -13,6 +13,7 @@
  */
 
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { Loader2 } from "lucide-react";
 
@@ -50,10 +51,11 @@ export function ReloadOverlay() {
     };
   }, []);
 
-  if (!state.visible) return null;
+  if (!state.visible || typeof document === "undefined") return null;
 
-  return (
+  return createPortal(
     <div
+      data-global-overlay=""
       className="fixed inset-0 z-200 flex flex-col items-center justify-center gap-3 bg-background/80 backdrop-blur-sm"
       role="alert"
       aria-live="assertive"
@@ -65,6 +67,7 @@ export function ReloadOverlay() {
       <div className="text-xs text-muted-foreground">
         {t("reload.reloadingHint", "Usually takes a few seconds.")}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

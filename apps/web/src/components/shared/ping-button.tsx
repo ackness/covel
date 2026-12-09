@@ -238,7 +238,9 @@ export function PingButton({
       variant="outline"
       size="sm"
       className={`${buttonHeight} shrink-0 ${
-        result?.ok ? "text-green-600 border-green-500/50" : ""
+        result?.ok
+          ? "text-emerald-700 dark:text-emerald-400 border-emerald-600/50 dark:border-emerald-400/50"
+          : ""
       } ${result && !result.ok ? "text-destructive border-destructive/50" : ""} ${className ?? ""}`}
       disabled={testing}
       onClick={handleClick}
@@ -302,11 +304,13 @@ export function PingButton({
         {button}
         {result?.ok && !testing && (
           <span className="inline-flex min-w-0 items-center gap-1 text-xs">
-            <CheckCircle2 className="size-3 text-green-500" />
-            <span className="font-mono text-green-600">{latencyDisplay}ms</span>
+            <CheckCircle2 className="size-3 text-emerald-700 dark:text-emerald-400" />
+            <span className="font-mono text-emerald-700 dark:text-emerald-400">
+              {latencyDisplay}ms
+            </span>
             {fellThrough && (
               <span
-                className="text-[10px] text-amber-500"
+                className="text-[10px] text-amber-700 dark:text-amber-400"
                 title={t("settings.pingSlotFallbackTitle", {
                   resolvedVia,
                   defaultValue:

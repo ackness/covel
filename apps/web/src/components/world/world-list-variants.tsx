@@ -219,22 +219,25 @@ export function WorldTileCard({
           )}
 
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/65 pt-3">
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={(e) => onViewDetails(e, world.id)}
                 aria-label={t("world.viewDetails", "View Details")}
                 title={t("world.viewDetails", "View Details")}
-                className="ui-btn ui-btn-quiet h-9 w-9 p-0 text-muted-foreground hover:text-foreground md:h-8 md:w-8"
+                className="ui-btn ui-btn-quiet h-9 gap-1.5 px-2.5 text-foreground/85 hover:text-foreground md:h-8"
               >
                 <Eye className="h-3.5 w-3.5" aria-hidden />
+                <span className="text-xs">
+                  {t("world.viewDetails", "View Details")}
+                </span>
               </button>
               {isWorldDeletable(world) && (
                 <button
                   type="button"
                   onClick={(e) => onDelete(e, world.id)}
                   aria-label={t("world.delete", "Delete world")}
-                  className="ui-btn ui-btn-quiet h-9 gap-1.5 px-2.5 text-muted-foreground hover:text-(--accent-danger) md:h-8"
+                  className="ui-btn ui-btn-quiet h-9 gap-1.5 px-2.5 text-muted-foreground/80 hover:text-(--accent-danger) md:h-8"
                 >
                   <Trash2 className="h-3.5 w-3.5" aria-hidden />
                   <span className="text-xs">

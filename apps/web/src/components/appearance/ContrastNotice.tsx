@@ -1,6 +1,11 @@
 import { useTranslation } from "react-i18next";
 import type { ThemeContrastResult } from "@/theme-system/contrast.js";
 
+const PAIR_DEFAULTS: Partial<Record<ThemeContrastResult["pair"], string>> = {
+  accent: "Hover text",
+  destructive: "Destructive button text",
+};
+
 /** Advisory only: missing/complex colours are unknown, and a low ratio never blocks use. */
 export function ContrastNotice({
   results,
@@ -27,7 +32,9 @@ export function ContrastNotice({
                 : "appearance.contrast.low",
               {
                 scheme: t(`settings.themeScheme.${result.scheme}`),
-                pair: t(`appearance.contrast.${result.pair}`),
+                pair: t(`appearance.contrast.${result.pair}`, {
+                  defaultValue: PAIR_DEFAULTS[result.pair],
+                }),
                 ratio: result.ratio?.toLocaleString(i18n.language, {
                   maximumFractionDigits: 2,
                 }),

@@ -31,7 +31,7 @@ export function PanelStatus({ sessionId }: { readonly sessionId: string }) {
     >
       <div className="flex flex-col gap-2.5">
         <div className="flex items-baseline justify-between gap-3">
-          <span className="ui-title ui-panel-status-name min-w-0 truncate text-sm font-semibold">
+          <span className="ui-title ui-panel-status-name min-w-0 truncate text-sm">
             {status?.name}
           </span>
           {/* A heading only some themes set, e.g. a notebook's title. */}

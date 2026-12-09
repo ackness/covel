@@ -58,7 +58,7 @@ html[data-theme="book"] {
 
   --accent-primary: #2a5b60;
   --accent-secondary: #2f4a7a;
-  --accent-warning: #8f6212;
+  --accent-warning: #734c08;
   --accent-danger: #b23a2b;
   --accent-success: #2f6b4a;
 
@@ -131,7 +131,7 @@ html[data-theme="book"].dark {
   --color-input: #343c44;
   --color-ring: rgb(134 188 193 / 0.5);
 
-  --surface-page: #14181c;
+  --surface-page: var(--color-background);
   --surface-rail: #171b20;
   --surface-inset: #1c2126;
   --surface-elevated: #1a1f24;
@@ -166,8 +166,10 @@ html[data-theme="book"] .ui-app-header .ui-nav-item[aria-current="page"] {
   font-weight: 700;
 }
 
-html[data-theme="book"] .ui-session-header {
-  background: var(--surface-page);
+@layer components {
+  html[data-theme="book"] .ui-session-header {
+    background: var(--surface-page);
+  }
 }
 
 /* ── Labels ──────────────────────────────────────────────────── */
@@ -282,11 +284,16 @@ html[data-theme="book"]
 /* The player's own line: set apart by rules, marked with a short label. */
 html[data-theme="book"] .ui-message-row[data-role="user"] {
   flex-direction: row;
+  flex-wrap: wrap;
   align-items: baseline;
   gap: 0.875rem;
   padding: 0.75rem 0;
   border-top: 1px solid var(--rule-color);
   border-bottom: 1px solid var(--rule-color);
+}
+
+html[data-theme="book"] .ui-message-row[data-role="user"] > form {
+  flex: 1 0 100%;
 }
 
 html[data-theme="book"] .ui-message-row[data-role="user"] > .ui-message-role {
@@ -318,7 +325,7 @@ html[data-theme="book"] .ui-choice:last-child {
   border-bottom: 1px solid var(--rule-color);
 }
 
-html[data-theme="book"] .ui-choice:hover,
+html[data-theme="book"] .ui-choice:hover:not(:disabled),
 html[data-theme="book"] .ui-choice[aria-selected="true"],
 html[data-theme="book"] .ui-choice[data-selected="true"] {
   border-left: 0;
@@ -372,7 +379,7 @@ html[data-theme="book"] .ui-composer-input:focus-within {
   border-bottom-color: var(--accent-primary);
 }
 
-html[data-theme="book"] .ui-composer-input input {
+html[data-theme="book"] .ui-composer-input :is(input, textarea) {
   padding-inline: 0.125rem;
   font-family: var(--font-serif);
   font-size: 1rem;
@@ -451,7 +458,7 @@ html[data-theme="book"] .ui-world-enter {
   color: var(--color-foreground);
 }
 
-html[data-theme="book"] .ui-world-enter:hover {
+html[data-theme="book"] .ui-world-enter:hover:not(:disabled) {
   border-color: transparent;
   background: var(--accent-primary);
   color: var(--color-primary-foreground);
@@ -464,7 +471,7 @@ html[data-theme="book"] .ui-world-continue-bookmark .ui-world-enter {
   color: var(--color-primary-foreground);
 }
 
-html[data-theme="book"] .ui-world-continue-bookmark .ui-world-enter:hover {
+html[data-theme="book"] .ui-world-continue-bookmark .ui-world-enter:hover:not(:disabled) {
   background: color-mix(
     in oklab,
     var(--accent-primary) 86%,

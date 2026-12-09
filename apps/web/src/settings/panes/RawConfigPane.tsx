@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { RotateCw, Save, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button.js";
+import { requestConfirm } from "@/lib/confirm-channel.js";
 import { ApiError } from "@/services/api/request.js";
 import {
   listRawConfigFiles,
@@ -46,9 +47,12 @@ export function RawConfigPane() {
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const mountedRef = useRef(true);
   const loadRequest = useRef(0);
   useEffect(
     () => () => {
+      mountedRef.current = false;
       loadRequest.current += 1;
     },
     [],
@@ -247,6 +251,36 @@ export function RawConfigPane() {
     ...files.map((item) => ({ id: item.name, label: item.name })),
   ];
 
+  async function switchSource(nextSource: string) {
+    if (nextSource === source || saving || confirming) return;
+    if (dirty) {
+      setConfirming(true);
+      try {
+        const discard = await requestConfirm({
+          title: t(
+            "settings.rawConfigDiscardTitle",
+            "Discard unsaved changes?",
+          ),
+          message: t(
+            "settings.rawConfigDiscardMessage",
+            "Your edits in this configuration tab have not been saved. Discard them and switch tabs?",
+          ),
+          subject: tabs.find((item) => item.id === source)?.label,
+          confirmLabel: t(
+            "settings.rawConfigDiscardConfirm",
+            "Discard changes",
+          ),
+          cancelLabel: t("common.cancel", "Cancel"),
+          destructive: true,
+        });
+        if (!mountedRef.current || !discard) return;
+      } finally {
+        if (mountedRef.current) setConfirming(false);
+      }
+    }
+    setSource(nextSource);
+  }
+
   return (
     <div className="space-y-3">
       <div
@@ -259,8 +293,8 @@ export function RawConfigPane() {
             key={tab.id}
             type="button"
             aria-pressed={source === tab.id}
-            disabled={saving}
-            onClick={() => setSource(tab.id)}
+            disabled={saving || confirming}
+            onClick={() => void switchSource(tab.id)}
             className={
               "px-3 py-1.5 font-mono text-xs transition-colors " +
               (source === tab.id

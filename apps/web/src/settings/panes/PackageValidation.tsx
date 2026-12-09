@@ -62,7 +62,7 @@ function ValidationPanel({ report }: { report: PackageValidationReport }) {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           {report.ok ? (
-            <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+            <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-700 dark:text-emerald-400" />
           ) : (
             <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-destructive" />
           )}
@@ -150,7 +150,10 @@ function ValidationPanel({ report }: { report: PackageValidationReport }) {
       )}
 
       {copied && (
-        <p role="status" className="text-[11px] text-emerald-500">
+        <p
+          role="status"
+          className="text-[11px] text-emerald-700 dark:text-emerald-400"
+        >
           {t("settings.validate.copied")}
         </p>
       )}

@@ -549,4 +549,114 @@ describe("WorldEditor unsaved changes", () => {
     await act(async () => answer(true));
     expect(onCancel).not.toHaveBeenCalled();
   });
+
+  it("shows unapplied indicator and applies valid pending JSON edits on save", async () => {
+    const alarm = {
+      name: "Harbor alarm",
+      schema: { type: "integer" as const, minimum: 0 },
+      initialValue: 42,
+    };
+    const { onSave } = openEditor();
+    const input = screen.getByLabelText(i18n.t("world.dimensionDefinitions"), {
+      selector: "textarea",
+    }) as HTMLTextAreaElement;
+    expect(screen.queryByText(i18n.t("world.unappliedJsonEdits"))).toBeNull();
+
+    fireEvent.change(input, {
+      target: { value: JSON.stringify({ alarm }) },
+    });
+    expect(screen.getByText(i18n.t("world.unappliedJsonEdits"))).toBeTruthy();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: i18n.t("common.save") }),
+    );
+    await waitFor(() => expect(onSave).toHaveBeenCalledOnce());
+    expect(mocks.updateWorld).toHaveBeenCalledWith(world.id, {
+      dimensions: { alarm },
+    });
+    expect(unload()).toBe(false);
+  });
+
+  it("blocks save and switches back to the JSON tab when pending JSON has an error", async () => {
+    const { onSave } = openEditor();
+    const input = screen.getByLabelText(i18n.t("world.dimensionDefinitions"), {
+      selector: "textarea",
+    }) as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: "{ invalid json" } });
+
+    // Switch to another tab before clicking Save.
+    selectStartingConditions();
+    expect(
+      screen
+        .getByRole("tab", { name: i18n.t("world.startingConditions") })
+        .getAttribute("data-state"),
+    ).toBe("active");
+
+    fireEvent.click(
+      screen.getByRole("button", { name: i18n.t("common.save") }),
+    );
+
+    await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
+    expect(mocks.updateWorld).not.toHaveBeenCalled();
+    expect(onSave).not.toHaveBeenCalled();
+    expect(
+      screen
+        .getByRole("tab", {
+          name: i18n.t("world.tabWithErrors", {
+            label: i18n.t("world.dimensionDefinitions"),
+            count: 1,
+          }),
+        })
+        .getAttribute("data-state"),
+    ).toBe("active");
+    expect(
+      screen
+        .getByLabelText(i18n.t("world.dimensionDefinitions"), {
+          selector: "textarea",
+        })
+        .getAttribute("aria-invalid"),
+    ).toBe("true");
+  });
+
+  it("keeps cleared starting resource values empty without snapping to 0 and uses contextual remove labels", () => {
+    openEditor();
+    selectStartingConditions();
+    fireEvent.click(
+      screen.getByRole("button", { name: i18n.t("world.addResource_kv") }),
+    );
+    const valueInput = screen.getByLabelText(
+      `${i18n.t("world.value")} 2`,
+    ) as HTMLInputElement;
+    expect(valueInput.value).toBe("0");
+    fireEvent.change(valueInput, { target: { value: "" } });
+    expect(valueInput.value).toBe("");
+    fireEvent.change(valueInput, { target: { value: "25" } });
+    expect(valueInput.value).toBe("25");
+
+    const keyInput = screen.getByLabelText(
+      `${i18n.t("world.key")} 2`,
+    ) as HTMLInputElement;
+    fireEvent.change(keyInput, { target: { value: "mana" } });
+    expect(
+      screen.getByRole("button", {
+        name: i18n.t("world.removeItem", { name: "mana" }),
+      }),
+    ).toBeTruthy();
+  });
+
+  it("shows readable tab labels and mobile active tab heading on small screens", () => {
+    openEditor();
+    const defTab = screen.getByRole("tab", {
+      name: i18n.t("world.dimensionDefinitions"),
+    });
+    const labelSpan = defTab.querySelector("span");
+    expect(labelSpan?.textContent).toBe(i18n.t("world.dimensionDefinitions"));
+    expect(labelSpan?.className).not.toContain("hidden");
+
+    const heading = screen.getByTestId("world-editor-mobile-tab-heading");
+    expect(heading.textContent).toBe(i18n.t("world.dimensionDefinitions"));
+
+    selectStartingConditions();
+    expect(heading.textContent).toBe(i18n.t("world.startingConditions"));
+  });
 });

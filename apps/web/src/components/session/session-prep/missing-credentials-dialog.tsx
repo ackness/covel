@@ -63,23 +63,24 @@ export function MissingCredentialsDialog({
             {t("session.providerFailure.unassignedModel")}
           </p>
         )}
-        <div className="flex shrink-0 flex-col gap-2 sm:flex-row sm:justify-end">
-          {hasReadyAlternative && onOpenAiRoles && (
-            <Button onClick={onOpenAiRoles}>
-              {t("session.recoveryAiRoles")}
-            </Button>
-          )}
-          <Button
-            variant={
-              hasReadyAlternative && onOpenAiRoles ? "outline" : "default"
-            }
-            onClick={onConfigure}
-          >
-            {t("session.missingCredentials.configure")}
-          </Button>
-          <Button variant="outline" onClick={onStart}>
+        <div className="flex shrink-0 flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <Button type="button" variant="outline" onClick={onStart}>
             {t("session.missingCredentials.startAnyway")}
           </Button>
+          {hasReadyAlternative && onOpenAiRoles ? (
+            <>
+              <Button type="button" variant="outline" onClick={onConfigure}>
+                {t("session.missingCredentials.configure")}
+              </Button>
+              <Button type="button" onClick={onOpenAiRoles}>
+                {t("session.recoveryAiRoles")}
+              </Button>
+            </>
+          ) : (
+            <Button type="button" onClick={onConfigure}>
+              {t("session.missingCredentials.configure")}
+            </Button>
+          )}
         </div>
       </DialogContent>
     </Dialog>

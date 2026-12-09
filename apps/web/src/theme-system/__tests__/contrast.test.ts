@@ -2,26 +2,51 @@ import { resolve as resolvePath } from "node:path";
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import { contrastRatio, relativeLuminance } from "../color.js";
-import { checkThemeContrast, CONTRAST_PAIRS } from "../contrast.js";
+import {
+  BASE_FALLBACK_CSS,
+  checkThemeContrast,
+  CONTRAST_PAIRS,
+} from "../contrast.js";
 import { getBuiltinThemes } from "../builtins.js";
 import { splitSelectorList } from "../validate.js";
 
-it("F-200 measures opaque pairs and reports unknown rather than passing missing colours", () => {
+it("F-200 measures opaque pairs, inherits base fallbacks, and reports unknown for non-opaque colours", () => {
   expect(contrastRatio("#000000", "#ffffff")).toBe(21);
   expect(contrastRatio("#888888", "#888888")).toBe(1);
-  const results = checkThemeContrast({
+  const partial = checkThemeContrast({
     id: "low",
     schemes: ["light", "dark"],
     cssText:
       'html[data-theme="low"] { --color-background: #ffffff; --color-foreground: #eeeeee; } html[data-theme="low"].dark { --color-background: #000000; --color-foreground: #ffffff; }',
   });
   expect(
-    results.find((r) => r.scheme === "light" && r.pair === "body")?.ratio,
+    partial.find((r) => r.scheme === "light" && r.pair === "body")?.ratio,
   ).toBeLessThan(4.5);
   expect(
-    results.find((r) => r.scheme === "dark" && r.pair === "body")?.ratio,
+    partial.find((r) => r.scheme === "dark" && r.pair === "body")?.ratio,
   ).toBe(21);
-  expect(results.find((r) => r.pair === "muted")?.ratio).toBeNull();
+  expect(
+    partial.find((r) => r.scheme === "light" && r.pair === "muted")?.ratio,
+  ).toBeGreaterThanOrEqual(4.5);
+  expect(
+    partial.find((r) => r.scheme === "light" && r.pair === "accent")?.ratio,
+  ).toBeGreaterThanOrEqual(4.5);
+  expect(
+    partial.find((r) => r.scheme === "light" && r.pair === "destructive")
+      ?.ratio,
+  ).toBeGreaterThanOrEqual(4.5);
+  expect(
+    partial.find((r) => r.scheme === "dark" && r.pair === "muted")?.ratio,
+  ).toBeLessThan(4.5);
+
+  const translucent = checkThemeContrast({
+    id: "translucent",
+    schemes: ["light"],
+    cssText:
+      'html[data-theme="translucent"] { --color-background: rgb(255 255 255 / 0.5); --color-foreground: #111111; }',
+  });
+  expect(translucent.find((r) => r.pair === "body")?.ratio).toBeNull();
+  expect(translucent.find((r) => r.pair === "muted")?.ratio).toBeNull();
   expect(document.querySelector("iframe")).toBeNull();
 });
 
@@ -50,38 +75,79 @@ function luminance(value: string): number {
   );
 }
 
+const EXTRA_BUILTIN_PAIRS = [
+  {
+    id: "accent-primary",
+    foreground: "--accent-primary",
+    background: "--color-background",
+    minimum: 4.5,
+  },
+  {
+    id: "accent-secondary",
+    foreground: "--accent-secondary",
+    background: "--color-background",
+    minimum: 4.5,
+  },
+  {
+    id: "accent-warning",
+    foreground: "--accent-warning",
+    background: "--color-background",
+    minimum: 4.5,
+  },
+  {
+    id: "accent-danger",
+    foreground: "--accent-danger",
+    background: "--color-background",
+    minimum: 4.5,
+  },
+  {
+    id: "accent-success",
+    foreground: "--accent-success",
+    background: "--color-background",
+    minimum: 4.5,
+  },
+] as const;
+
+function readBuiltinSchemeTokens(
+  themeId: string,
+  scheme: string,
+): Record<string, string> {
+  const css = readFileSync(
+    resolvePath(process.cwd(), "src/themes/builtins", themeId, "theme.css"),
+    "utf8",
+  ).replace(/\/\*[\s\S]*?\*\//g, "");
+  const tokens: Record<string, string> = {};
+  for (const [, selectors, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    if (
+      !splitSelectorList(selectors!).some((selector) => {
+        const root = `html[data-theme="${themeId}"]`;
+        return (
+          selector.trim() === root ||
+          (scheme === "dark" && selector.trim() === `${root}.dark`)
+        );
+      })
+    )
+      continue;
+    for (const [, name, value] of body!.matchAll(
+      /(--[\w-]+)\s*:\s*([^;]+);/g,
+    ))
+      tokens[name!] = value!.trim();
+  }
+  return tokens;
+}
+
 it.each(getBuiltinThemes())(
   "F-200 keeps builtin $id token pairs readable in every supported scheme",
   (theme) => {
-    const css = readFileSync(
-      resolvePath(process.cwd(), "src/themes/builtins", theme.id, "theme.css"),
-      "utf8",
-    ).replace(/\/\*[\s\S]*?\*\//g, "");
     for (const scheme of theme.schemes) {
-      const tokens: Record<string, string> = {};
-      for (const [, selectors, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-        if (
-          !splitSelectorList(selectors!).some((selector) => {
-            const root = `html[data-theme="${theme.id}"]`;
-            return (
-              selector.trim() === root ||
-              (scheme === "dark" && selector.trim() === `${root}.dark`)
-            );
-          })
-        )
-          continue;
-        for (const [, name, value] of body!.matchAll(
-          /(--[\w-]+)\s*:\s*([^;]+);/g,
-        ))
-          tokens[name!] = value!.trim();
-      }
+      const tokens = readBuiltinSchemeTokens(theme.id, scheme);
       const resolve = (name: string): string => {
         const value = tokens[name];
         if (!value) throw new Error(`Missing builtin token ${name}`);
         const variable = /^var\((--[\w-]+)\)$/.exec(value);
         return variable ? resolve(variable[1]!) : value;
       };
-      for (const pair of CONTRAST_PAIRS) {
+      for (const pair of [...CONTRAST_PAIRS, ...EXTRA_BUILTIN_PAIRS]) {
         const a = luminance(resolve(pair.foreground)),
           b = luminance(resolve(pair.background));
         expect(
@@ -92,3 +158,26 @@ it.each(getBuiltinThemes())(
     }
   },
 );
+
+it("keeps BASE_FALLBACK_CSS aligned with index.css @theme defaults", () => {
+  const indexCss = readFileSync(
+    resolvePath(process.cwd(), "src/index.css"),
+    "utf8",
+  );
+  const fallbackTokens = Object.fromEntries(
+    Array.from(
+      BASE_FALLBACK_CSS.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g),
+      (m) => [m[1]!, m[2]!.trim()],
+    ),
+  );
+  for (const [token, hex] of Object.entries(fallbackTokens)) {
+    const match = indexCss.match(
+      new RegExp(`${token}\\s*:\\s*([^;]+);`),
+    );
+    expect(match?.[1], token).toBeTruthy();
+    expect(
+      Math.abs(relativeLuminance(hex) - luminance(match![1]!.trim())),
+      token,
+    ).toBeLessThan(0.005);
+  }
+});

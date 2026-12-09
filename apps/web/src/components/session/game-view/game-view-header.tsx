@@ -56,6 +56,8 @@ interface GameViewHeaderProps {
   /** A turn or auto-advance run is actually in progress. */
   stoppable?: boolean;
   onStop?: () => void;
+  /** Omit scene name when StageHud directly below renders it. */
+  hideSceneLabel?: boolean;
   isRightCollapsed: boolean;
   onViewModeChange: (mode: GameViewMode) => void;
   onToggleRightPanel: () => void;
@@ -86,6 +88,7 @@ export function GameViewHeader({
   composerHidden = false,
   stoppable = false,
   onStop,
+  hideSceneLabel = false,
   isRightCollapsed,
   onViewModeChange,
   onToggleRightPanel,
@@ -108,7 +111,9 @@ export function GameViewHeader({
       : sessionTurnLabel(t, turnCount);
   // Over full-bleed scene art the place is the headline; the world and turn
   // step back to a line above it.
-  const sceneFirst = useThemeLayout().backdrop === "scene" && sceneLabel !== "";
+  const backdropMode = useThemeLayout().backdrop;
+  const sceneFirst =
+    !hideSceneLabel && backdropMode === "scene" && sceneLabel !== "";
   const busy =
     executing ||
     (executionState !== undefined &&
@@ -170,13 +175,13 @@ export function GameViewHeader({
           </div>
         ) : (
           <>
-            <h1 className="ui-session-title ui-title min-w-0 truncate text-[15px] font-semibold">
+            <h1 className="ui-session-title ui-title min-w-0 truncate text-[15px]">
               {worldName}
             </h1>
             <span className="ui-session-turn hidden shrink-0 text-xs text-muted-foreground sm:inline">
               {turnLabel}
             </span>
-            {sceneLabel && (
+            {!hideSceneLabel && sceneLabel && (
               <span className="ui-chip ui-session-scene-chip hidden max-w-64 text-xs lg:inline-flex">
                 <MapPin className="h-3 w-3 shrink-0" />
                 <span className="truncate">{sceneLabel}</span>
@@ -190,7 +195,7 @@ export function GameViewHeader({
             data-testid="header-branch-pill"
             aria-haspopup="dialog"
             onClick={routePill.onOpenRoutes}
-            className="ui-chip ui-session-action min-h-6 max-w-36 gap-1 text-xs pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+            className="ui-chip ui-session-action min-h-6 min-w-6 max-w-36 gap-1 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 pointer-coarse:min-h-11 pointer-coarse:min-w-11"
           >
             <GitBranch className="size-3 shrink-0" aria-hidden="true" />
             <span className="truncate">{routePill.label}</span>
@@ -214,7 +219,7 @@ export function GameViewHeader({
         {suspensionsCount > 0 && (
           <button
             type="button"
-            className="ui-chip shrink-0 text-[11px] text-(--accent-warning)"
+            className="ui-chip min-h-6 min-w-6 shrink-0 text-[11px] text-(--accent-warning) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
             onClick={onOpenSuspensions}
             aria-haspopup="dialog"
             title={t("session.suspensionsTitle")}

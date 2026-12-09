@@ -154,7 +154,7 @@ describe("provider-owned entry presentation", () => {
         rarityOptions: [{ value: "priority-1", tone: "danger", color: "red" }],
       });
       const badge = screen.getByText(locale === "zh-CN" ? "紧急" : "Urgent");
-      expect(badge.className).toContain("text-red-600");
+      expect(badge.className).toContain("text-red-700");
       expect(
         container.querySelector(".ui-band")?.getAttribute("data-tone"),
       ).toBe("danger");
@@ -191,6 +191,6 @@ describe("provider-owned entry presentation", () => {
     });
     expect(
       container.querySelector("svg.lucide-gem")?.getAttribute("class"),
-    ).toContain("text-red-500");
+    ).toContain("text-red-600");
   });
 });

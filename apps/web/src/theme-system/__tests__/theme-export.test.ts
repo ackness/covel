@@ -118,15 +118,27 @@ describe("buildThemeCss", () => {
     expect(buildThemeCss(store, "my-theme").schemes).toEqual(["light"]);
   });
 
-  it("preserves a theme's translucent session surface in the snapshot", async () => {
+  it("preserves a theme's translucent session surface and radius/story tokens in the snapshot", async () => {
     const store = await createStore();
     const surface = "rgb(8 12 20 / 0.3)";
     const style = document.createElement("style");
-    style.textContent = `:root { --surface-session: ${surface}; }`;
+    style.textContent = `:root {
+      --surface-session: ${surface};
+      --surface-story: #fefefe;
+      --radius-sm: 0.25rem;
+      --radius-md: 0.5rem;
+      --radius-lg: 0.75rem;
+      --radius-xl: 1rem;
+    }`;
     document.head.append(style);
     try {
       const { cssText } = buildThemeCss(store, "my-theme");
       expect(cssText).toMatch(/--surface-session: rgb\(8 12 20\s*\/\s*0\.3\);/);
+      expect(cssText).toContain("--surface-story: #fefefe;");
+      expect(cssText).toContain("--radius-sm: 0.25rem;");
+      expect(cssText).toContain("--radius-md: 0.5rem;");
+      expect(cssText).toContain("--radius-lg: 0.75rem;");
+      expect(cssText).toContain("--radius-xl: 1rem;");
     } finally {
       style.remove();
     }

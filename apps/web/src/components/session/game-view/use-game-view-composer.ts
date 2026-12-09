@@ -21,6 +21,7 @@ import {
 import { requestConfirm } from "@/lib/confirm-channel.js";
 import { resolveDisplayText } from "@/lib/i18n-text.js";
 import { isPendingInteractionMessage } from "./interaction-blocks.js";
+import { isImeComposing } from "@/lib/ime-composition.js";
 import { useComposerModes } from "./use-composer-modes.js";
 import {
   commandAcceptsTypedName,
@@ -416,7 +417,7 @@ export function useGameViewComposer({
 
   const handleKeyDown = useCallback(
     (e: KeyboardEvent) => {
-      if (e.nativeEvent.isComposing) return;
+      if (isImeComposing(e)) return;
       if (commandMenuOpen) {
         if (e.key === "ArrowDown" || e.key === "ArrowUp") {
           e.preventDefault();

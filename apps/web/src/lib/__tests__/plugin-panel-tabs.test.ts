@@ -6,6 +6,7 @@ import {
   planPluginPanelProviders,
   pluginShortLabel,
   resolvePluginPanelTarget,
+  resolveRailTabLabels,
 } from "../plugin-panel-tabs.js";
 
 describe("plugin-panel tab helpers", () => {
@@ -139,6 +140,23 @@ describe("plugin-panel tab helpers", () => {
     expect(compactTabLabel("NPC Graph Index")).toBe("NGI");
     expect(compactTabLabel("图像工作台")).toBe("图像");
     expect(compactTabLabel("Codex")).toBe("Code");
+  });
+
+  it("compacts multi-character shortLabels and deduplicates colliding sibling rail labels", () => {
+    expect(
+      resolveRailTabLabels([
+        { label: "故事记忆", shortLabel: "故事记忆" },
+        { label: "世界" },
+        { label: "世界时间" },
+        { label: "时间流" },
+      ]),
+    ).toEqual(["故事", "世界", "时间", "时间流"]);
+
+    const english = resolveRailTabLabels([
+      { label: "World State", shortLabel: "World State" },
+      { label: "World Settings", shortLabel: "World Settings" },
+    ]);
+    expect(new Set(english).size).toBe(2);
   });
 
   it("plans provider groups and active sub-panels", () => {

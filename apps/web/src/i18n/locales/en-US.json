@@ -701,6 +701,8 @@
     "menuPreferences": "Preferences",
     "musicAllGames": "Background music (all games)",
     "musicVolume": "Volume",
+    "stagePendingSetup": "Stage view will open automatically once setup finishes — click Begin Adventure or submit the opening form below.",
+    "breadcrumb": "Breadcrumb",
     "menuSettings": "Settings…",
     "menuDeveloper": "Developer",
     "sidePanel": "Side panel",
@@ -872,7 +874,7 @@
     "aiPartChars": "{{chars}} characters written",
     "aiPartAttempt": "attempt {{attempt}}",
     "aiPartFailed": "not generated",
-    "aiIdleTimeoutHint": "The model sent nothing for the whole wait. You can set a longer wait in Settings → {{group}}: \"World authoring: wait for the model\".",
+    "aiIdleTimeoutHint": "The model sent nothing for the whole wait. You can set a longer wait in Settings → {{group}} → {{pane}}: \"World authoring: wait for the model\".",
     "aiWarningsTitle": "The world is created, with these gaps:",
     "aiPackageTitle": "World Package Plan",
     "aiPackageDesc": "Choose what the agent should author and keep consistent.",
@@ -918,6 +920,7 @@
       "skipped": "Skip this settlement"
     },
     "dimensionDefinitions": "World state definitions (JSON)",
+    "unappliedJsonEdits": "Unapplied edits",
     "applyDimensions": "Apply definitions",
     "reviseTitle": "Revise this world",
     "reviseHint": "Say what to change in your own words. Only that part is rewritten; games you already started keep the world they began with.",
@@ -962,6 +965,10 @@
     "numberTooSmall": "Enter {{minimum}} or more.",
     "wholeNumberNeeded": "Enter a whole number.",
     "fixMarkedFields": "Fix the marked fields before saving.",
+    "removeItem": "Remove {{name}}",
+    "tabWithErrors": "{{label}} ({{count}} issues)",
+    "tabWithErrors_one": "{{label}} ({{count}} issue)",
+    "tabWithErrors_other": "{{label}} ({{count}} issues)",
     "unnamedCurrency": "Currency #{{number}}",
     "numberedResource": "Resource {{number}}",
     "unnamedFaction": "Faction #{{number}}",
@@ -1149,7 +1156,7 @@
       },
       "musicVolume": {
         "label": "Music volume",
-        "description": "From 0 to 100. The music lowers itself while a narrated line plays."
+        "description": "The music lowers itself while a narrated line plays."
       },
       "instantText": {
         "label": "Show text all at once",
@@ -1415,6 +1422,13 @@
       "shared": "Saved on the server: every browser that uses it gets the same value."
     },
     "valueRange": "Range: {{min}}–{{max}}.",
+    "numberRequired": "Enter a number.",
+    "numberInvalid": "Enter a valid number.",
+    "numberWhole": "Enter a whole number.",
+    "numberMin": "Must be at least {{min}}.",
+    "numberMax": "Must be at most {{max}}.",
+    "sliderNumericLabel": "{{label}} value",
+    "requiredFieldsHint": "Fields marked with * are required.",
     "rawConfigNavLabel": "Configuration file",
     "mediaLibraryNavLabel": "Stored media",
     "paneRawConfigDescription": "View and edit the raw configuration. The content is checked before saving, and a copy of the previous version is kept.",
@@ -1435,6 +1449,9 @@
     "rawConfigSecretKeys": "API keys are not saved here. Remove: {{keys}}",
     "rawConfigChanged": "The file changed after it was read. Read it again, then make your change.",
     "rawConfigReloadFailed": "Saved, but the reload failed: {{error}}",
+    "rawConfigDiscardTitle": "Discard unsaved changes?",
+    "rawConfigDiscardMessage": "Your edits in this configuration tab have not been saved. Discard them and switch tabs?",
+    "rawConfigDiscardConfirm": "Discard changes",
     "slotNotesSummary": "How llm.toml and the choices here work together",
     "slotFilterPlaceholder": "Filter roles…",
     "slotFilterUnboundOnly": "Unbound only ({{count}})",
@@ -2042,6 +2059,10 @@
     "paneAdvancedDescription": "Options for authors and troubleshooting. Most players never need to change these."
   },
   "appearance": {
+    "colorInvalid": "Enter a valid CSS color (e.g. #1a2b3c or oklch(60% 0.1 240)).",
+    "colorPickerAria": "{{label}} — color picker",
+    "sliderAria": "{{label}} — slider",
+    "presetAria": "{{label}} — preset",
     "showAllStyles": "Show all {{count}} styles",
     "showFewerStyles": "Show fewer styles",
     "styleTitle": "Style",
@@ -2320,12 +2341,6 @@
             "deep-drop": "Deep drop"
           }
         },
-        "--rail-width-left": {
-          "label": "Left rail width"
-        },
-        "--rail-width-right": {
-          "label": "Right rail width"
-        },
         "--session-column-max-width": {
           "label": "Story column width"
         },
@@ -2388,6 +2403,8 @@
       "body": "Text",
       "muted": "Secondary text",
       "button": "Button text",
+      "accent": "Hover text",
+      "destructive": "Destructive button text",
       "low": "{{scheme}} · {{pair}}: {{ratio}}:1 (recommended at least {{minimum}}:1).",
       "unknown": "{{scheme}} · {{pair}}: contrast could not be measured."
     }
@@ -2636,6 +2653,7 @@
     "playTitle": "Start your first story",
     "playDesc": "After the guide you return to the world list. Pick a bundled world you like and follow Getting ready.",
     "browseOnlyHint": "No text model chosen yet. You can browse worlds now, but finish model setup before starting a game.",
+    "stepCompleted": "Completed",
     "chooseWorldTitle": "Pick a world and get ready",
     "chooseWorldDesc": "Click Enter on a world card. View its details for background; world content may use a different language from the interface.",
     "prepareTitle": "Confirm your mode, then start",
@@ -2767,6 +2785,7 @@
     },
     "boundary": {
       "copyError": "Copy error",
+      "copied": "Error copied",
       "unexpectedError": "Unexpected error",
       "appTitle": "Something broke while rendering this view.",
       "appDescription": "Try the actions below. If the problem persists, copy the error and open an issue.",
@@ -2793,6 +2812,7 @@
     "empty": "No characters are on stage in this scene yet."
   },
   "stage": {
+    "readerNavigation": "Story navigation",
     "historyLabel": "History",
     "historyTitle": "Conversation history",
     "formTitle": "Fill out form",
@@ -2817,6 +2837,9 @@
     "readerShowAll": "Show all"
   },
   "common": {
+    "search": "Search",
+    "expand": "Expand",
+    "collapse": "Collapse",
     "preview": "Preview",
     "loading": "Loading...",
     "error": "Something went wrong",
@@ -2832,6 +2855,7 @@
     "yes": "Yes",
     "no": "No",
     "copy": "Copy",
+    "copied": "Copied",
     "new": "new",
     "newUpper": "NEW",
     "active": "Active",
@@ -3038,6 +3062,13 @@
     "snapshotRefreshFailed": "Could not refresh save data. Displayed data may be outdated; use Refresh to retry.",
     "snapshotUpdatedAt": "Data updated at {{time}}",
     "interrupted": "Interrupted",
+    "runtimeStatus": {
+      "running": "Running",
+      "completed": "Completed",
+      "failed": "Failed",
+      "interrupted": "Interrupted"
+    },
+    "runtimeStatusLabel": "Status: {{status}}",
     "interruptedHint": "The server reports this execution was interrupted. The trace is preserved and may have no terminal event.",
     "requestView": "Request view",
     "providerRequest": "Actual provider request",
@@ -3090,6 +3121,11 @@
     "audio": "audio",
     "audioUnavailable": "audio unavailable",
     "audioUnavailableAria": "{{label}} unavailable",
+    "enlargeImage": "enlarge image",
+    "imagePlaceholder": "image placeholder",
+    "noImage": "no image",
+    "mediaPlaceholder": "media placeholder",
+    "noMedia": "no media",
     "play": "Play",
     "pause": "Pause",
     "seek": "Seek",
@@ -3262,6 +3298,8 @@
     "fieldRequired": "{{field}} is required",
     "fieldInvalidNumber": "{{field}} must be a valid number",
     "flowSubmit": "Continue",
+    "importFileLabel": "Import file",
+    "importContentLabel": "Import content",
     "openInBrowser": "Open authorization page",
     "waitingCallback": "Waiting for authorization callback...",
     "pasteCallbackUrl": "Or paste the redirected callback URL",
@@ -3278,6 +3316,7 @@
     "commandWorldsDesc": "Browse and launch worlds",
     "commandSettingsDesc": "Open application settings",
     "commandPaletteTitle": "Command palette",
+    "commandPaletteDescription": "Search and run application or plugin commands",
     "commandPalettePlaceholder": "Type a command or destination...",
     "commandPaletteEmpty": "No matching commands",
     "confirmAction": "Confirm",

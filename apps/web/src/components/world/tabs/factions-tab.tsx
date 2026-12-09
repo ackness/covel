@@ -27,7 +27,7 @@ let factionCounter = 0;
 
 export function FactionsTab({ dimensions, onChange, t, problems }: TabProps) {
   const factions: WorldFaction[] = [...(dimensions.factions ?? [])];
-  const problem = fieldProblems(problems);
+  const problem = fieldProblems(problems, "factions");
 
   function setFactions(next: WorldFaction[]) {
     onChange({ ...dimensions, factions: next });
@@ -65,129 +65,140 @@ export function FactionsTab({ dimensions, onChange, t, problems }: TabProps) {
         </Button>
       </div>
 
-      {factions.map((faction, fi) => (
-        <div key={faction.id} className="border border-border p-4 space-y-3">
-          <div className="flex items-center justify-between">
-            <span className="text-sm font-medium">
-              {text(faction.name) ||
-                t("world.unnamedFaction", { number: fi + 1 })}
-            </span>
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label={t("world.remove")}
-              onClick={() => removeFaction(fi)}
-            >
-              <Trash2 className="h-4 w-4" />
-            </Button>
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="space-y-1">
-              <Label htmlFor={`world-faction-${fi}-name`}>
-                {t("world.name")}
-              </Label>
-              <input
-                id={`world-faction-${fi}-name`}
-                className={inputCls}
-                value={text(faction.name)}
-                onChange={(e) => updateFaction(fi, { name: e.target.value })}
-              />
-              {problem.at(`${fi}.name`)}
-            </div>
-            <div className="space-y-1">
-              <Label htmlFor={`world-faction-${fi}-type`}>
-                {t("world.factionType")}
-              </Label>
-              <select
-                id={`world-faction-${fi}-type`}
-                className={`${selectCls} w-full`}
-                value={faction.type}
-                onChange={(e) =>
-                  updateFaction(fi, { type: e.target.value as FactionType })
-                }
+      {factions.map((faction, fi) => {
+        const factionTitle =
+          text(faction.name) || t("world.unnamedFaction", { number: fi + 1 });
+        return (
+          <div key={faction.id} className="border border-border p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-sm font-medium">{factionTitle}</span>
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label={t("world.removeItem", "Remove {{name}}", {
+                  name: factionTitle,
+                })}
+                onClick={() => removeFaction(fi)}
               >
-                {FACTION_TYPES.map((ft) => (
-                  <option key={ft} value={ft}>
-                    {t(
-                      `world.factionType${ft.charAt(0).toUpperCase()}${ft.slice(1)}`,
-                    )}
-                  </option>
-                ))}
-              </select>
-              {problem.at(`${fi}.type`)}
+                <Trash2 className="h-4 w-4" />
+              </Button>
             </div>
-          </div>
 
-          <div className="space-y-1">
-            <Label htmlFor={`world-faction-${fi}-description`}>
-              {t("world.description")}
-            </Label>
-            <textarea
-              id={`world-faction-${fi}-description`}
-              className={textareaCls}
-              value={text(faction.description)}
-              onChange={(e) =>
-                updateFaction(fi, { description: e.target.value })
-              }
-            />
-            {problem.at(`${fi}.description`)}
-          </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-1">
+                <Label htmlFor={`world-faction-${fi}-name`}>
+                  {t("world.name")}
+                </Label>
+                <input
+                  id={`world-faction-${fi}-name`}
+                  className={inputCls}
+                  value={text(faction.name)}
+                  {...problem.inputProps(`${fi}.name`)}
+                  onChange={(e) => updateFaction(fi, { name: e.target.value })}
+                />
+                {problem.at(`${fi}.name`)}
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor={`world-faction-${fi}-type`}>
+                  {t("world.factionType")}
+                </Label>
+                <select
+                  id={`world-faction-${fi}-type`}
+                  className={`${selectCls} w-full`}
+                  value={faction.type}
+                  {...problem.inputProps(`${fi}.type`)}
+                  onChange={(e) =>
+                    updateFaction(fi, { type: e.target.value as FactionType })
+                  }
+                >
+                  {FACTION_TYPES.map((ft) => (
+                    <option key={ft} value={ft}>
+                      {t(
+                        `world.factionType${ft.charAt(0).toUpperCase()}${ft.slice(1)}`,
+                      )}
+                    </option>
+                  ))}
+                </select>
+                {problem.at(`${fi}.type`)}
+              </div>
+            </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div className="space-y-1">
-              <Label htmlFor={`world-faction-${fi}-influence`}>
-                {t("world.influence")}
+              <Label htmlFor={`world-faction-${fi}-description`}>
+                {t("world.description")}
               </Label>
-              <select
-                id={`world-faction-${fi}-influence`}
-                className={`${selectCls} w-full`}
-                value={faction.influence}
+              <textarea
+                id={`world-faction-${fi}-description`}
+                className={textareaCls}
+                value={text(faction.description)}
+                {...problem.inputProps(`${fi}.description`)}
                 onChange={(e) =>
-                  updateFaction(fi, {
-                    influence: e.target.value as InfluenceLevel,
-                  })
-                }
-              >
-                {INFLUENCE_LEVELS.map((il) => (
-                  <option key={il} value={il}>
-                    {t(
-                      `world.influence${il.charAt(0).toUpperCase()}${il.slice(1)}`,
-                    )}
-                  </option>
-                ))}
-              </select>
-              {problem.at(`${fi}.influence`)}
-            </div>
-            <div className="space-y-1">
-              <Label htmlFor={`world-faction-${fi}-leader`}>
-                {t("world.leader")}
-              </Label>
-              <input
-                id={`world-faction-${fi}-leader`}
-                className={inputCls}
-                value={text(faction.leader)}
-                onChange={(e) => updateFaction(fi, { leader: e.target.value })}
-              />
-              {problem.at(`${fi}.leader`)}
-            </div>
-            <div className="space-y-1">
-              <Label htmlFor={`world-faction-${fi}-headquarters`}>
-                {t("world.headquarters")}
-              </Label>
-              <input
-                id={`world-faction-${fi}-headquarters`}
-                className={inputCls}
-                value={text(faction.headquarters)}
-                onChange={(e) =>
-                  updateFaction(fi, { headquarters: e.target.value })
+                  updateFaction(fi, { description: e.target.value })
                 }
               />
-              {problem.at(`${fi}.headquarters`)}
+              {problem.at(`${fi}.description`)}
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="space-y-1">
+                <Label htmlFor={`world-faction-${fi}-influence`}>
+                  {t("world.influence")}
+                </Label>
+                <select
+                  id={`world-faction-${fi}-influence`}
+                  className={`${selectCls} w-full`}
+                  value={faction.influence}
+                  {...problem.inputProps(`${fi}.influence`)}
+                  onChange={(e) =>
+                    updateFaction(fi, {
+                      influence: e.target.value as InfluenceLevel,
+                    })
+                  }
+                >
+                  {INFLUENCE_LEVELS.map((il) => (
+                    <option key={il} value={il}>
+                      {t(
+                        `world.influence${il.charAt(0).toUpperCase()}${il.slice(1)}`,
+                      )}
+                    </option>
+                  ))}
+                </select>
+                {problem.at(`${fi}.influence`)}
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor={`world-faction-${fi}-leader`}>
+                  {t("world.leader")}
+                </Label>
+                <input
+                  id={`world-faction-${fi}-leader`}
+                  className={inputCls}
+                  value={text(faction.leader)}
+                  {...problem.inputProps(`${fi}.leader`)}
+                  onChange={(e) =>
+                    updateFaction(fi, { leader: e.target.value })
+                  }
+                />
+                {problem.at(`${fi}.leader`)}
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor={`world-faction-${fi}-headquarters`}>
+                  {t("world.headquarters")}
+                </Label>
+                <input
+                  id={`world-faction-${fi}-headquarters`}
+                  className={inputCls}
+                  value={text(faction.headquarters)}
+                  {...problem.inputProps(`${fi}.headquarters`)}
+                  onChange={(e) =>
+                    updateFaction(fi, { headquarters: e.target.value })
+                  }
+                />
+                {problem.at(`${fi}.headquarters`)}
+              </div>
             </div>
           </div>
-        </div>
-      ))}
+        );
+      })}
       {problem.rest()}
     </div>
   );

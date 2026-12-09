@@ -32,7 +32,7 @@ export function ComposerModeBar({
           aria-label={t("session.composerMode", "Input mode")}
           className="flex min-w-0 flex-wrap items-center gap-0.5 rounded-(--radius-control) bg-(--surface-inset) p-0.5"
         >
-          {modes.map((candidate) => {
+          {modes.map((candidate, idx) => {
             const Icon = resolveIcon(candidate.icon);
             const selected = candidate.kind === mode.kind;
             return (
@@ -41,8 +41,29 @@ export function ComposerModeBar({
                 type="button"
                 role="radio"
                 aria-checked={selected}
+                tabIndex={selected ? 0 : -1}
                 data-testid={`composer-mode-${candidate.kind}`}
                 onClick={() => selectKind(candidate.kind)}
+                onKeyDown={(event) => {
+                  const nextIndex =
+                    event.key === "ArrowRight" || event.key === "ArrowDown"
+                      ? (idx + 1) % modes.length
+                      : event.key === "ArrowLeft" || event.key === "ArrowUp"
+                        ? (idx - 1 + modes.length) % modes.length
+                        : event.key === "Home"
+                          ? 0
+                          : event.key === "End"
+                            ? modes.length - 1
+                            : -1;
+                  if (nextIndex < 0) return;
+                  event.preventDefault();
+                  selectKind(modes[nextIndex]!.kind);
+                  const radios =
+                    event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>(
+                      '[role="radio"]',
+                    );
+                  radios?.[nextIndex]?.focus();
+                }}
                 className={`inline-flex min-h-8 items-center gap-1.5 rounded-sm px-2.5 text-xs font-medium transition-colors ${
                   selected
                     ? "bg-[color-mix(in_oklab,var(--accent-primary)_14%,transparent)] text-(--accent-primary)"

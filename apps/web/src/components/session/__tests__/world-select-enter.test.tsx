@@ -88,4 +88,46 @@ describe("world select — entering a world", () => {
 
     expect(container.querySelector('article[aria-busy="true"]')).toBeNull();
   });
+
+  it("lets players enter a world directly from WorldDetailView", () => {
+    suspendAnimationFrames();
+    const onSelectWorld = vi.fn();
+    renderScreen(onSelectWorld);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: i18n.t("world.viewDetails") }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: i18n.t("session.enter") }),
+    );
+
+    expect(onSelectWorld).toHaveBeenCalledWith("haruka-academy");
+  });
+
+  it("mounts SettingsDialog when open in world detail mode", () => {
+    const view = render(
+      <WorldSelectScreen
+        worlds={WORLDS}
+        plugins={[]}
+        resolvedSlots={[]}
+        settingsOpen={false}
+        onSettingsOpenChange={() => {}}
+        onSelectWorld={() => {}}
+      />,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: i18n.t("world.viewDetails") }),
+    );
+    view.rerender(
+      <WorldSelectScreen
+        worlds={WORLDS}
+        plugins={[]}
+        resolvedSlots={[]}
+        settingsOpen
+        onSettingsOpenChange={() => {}}
+        onSelectWorld={() => {}}
+      />,
+    );
+    expect(screen.getByRole("dialog")).toBeTruthy();
+  });
 });

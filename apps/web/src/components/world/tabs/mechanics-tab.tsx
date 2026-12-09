@@ -40,7 +40,7 @@ const DIFFICULTY_KEYS: Record<DifficultyLevel, string> = {
 
 export function MechanicsTab({ dimensions, onChange, t, problems }: TabProps) {
   const mech: WorldMechanics = dimensions.mechanics ?? {};
-  const problem = fieldProblems(problems);
+  const problem = fieldProblems(problems, "mechanics");
 
   function setMech(next: WorldMechanics) {
     onChange({ ...dimensions, mechanics: next });
@@ -80,6 +80,7 @@ export function MechanicsTab({ dimensions, onChange, t, problems }: TabProps) {
             id="world-mechanics-combat-style"
             className={`${selectCls} w-full`}
             value={mech.combatStyle ?? "narrative"}
+            {...problem.inputProps("combatStyle")}
             onChange={(e) =>
               setMech({ ...mech, combatStyle: e.target.value as CombatStyle })
             }
@@ -100,6 +101,7 @@ export function MechanicsTab({ dimensions, onChange, t, problems }: TabProps) {
             id="world-mechanics-difficulty"
             className={`${selectCls} w-full`}
             value={mech.difficulty ?? "normal"}
+            {...problem.inputProps("difficulty")}
             onChange={(e) =>
               setMech({
                 ...mech,
@@ -125,6 +127,7 @@ export function MechanicsTab({ dimensions, onChange, t, problems }: TabProps) {
           id="world-mechanics-skill-system"
           className={textareaCls}
           value={text(mech.skillSystem)}
+          {...problem.inputProps("skillSystem")}
           onChange={(e) => setMech({ ...mech, skillSystem: e.target.value })}
         />
         {problem.at("skillSystem")}
@@ -140,27 +143,33 @@ export function MechanicsTab({ dimensions, onChange, t, problems }: TabProps) {
           </Button>
         </div>
         {problem.at("customRules")}
-        {(mech.customRules ?? []).map((rule, ri) => (
-          <div key={ri} className="flex items-center gap-2">
-            <div className="min-w-0 flex-1 space-y-1">
-              <input
-                aria-label={`${t("world.customRules")} ${ri + 1}`}
-                className={inputCls}
-                value={text(rule)}
-                onChange={(e) => updateCustomRule(ri, e.target.value)}
-              />
-              {problem.at(`customRules.${ri}`)}
+        {(mech.customRules ?? []).map((rule, ri) => {
+          const ruleLabel = `${t("world.customRules")} ${ri + 1}`;
+          return (
+            <div key={ri} className="flex items-center gap-2">
+              <div className="min-w-0 flex-1 space-y-1">
+                <input
+                  aria-label={ruleLabel}
+                  className={inputCls}
+                  value={text(rule)}
+                  {...problem.inputProps(`customRules.${ri}`)}
+                  onChange={(e) => updateCustomRule(ri, e.target.value)}
+                />
+                {problem.at(`customRules.${ri}`)}
+              </div>
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label={t("world.removeItem", "Remove {{name}}", {
+                  name: text(rule).trim() || ruleLabel,
+                })}
+                onClick={() => removeCustomRule(ri)}
+              >
+                <Trash2 className="h-4 w-4" />
+              </Button>
             </div>
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label={t("world.remove")}
-              onClick={() => removeCustomRule(ri)}
-            >
-              <Trash2 className="h-4 w-4" />
-            </Button>
-          </div>
-        ))}
+          );
+        })}
       </div>
       {problem.rest()}
     </div>

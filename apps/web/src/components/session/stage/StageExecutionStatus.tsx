@@ -54,15 +54,16 @@ export function StageExecutionStatus({
   const canRetry = !executing && !!turn?.turnId && !!onRetryRuntime;
   return (
     <div
-      className="pointer-events-none absolute inset-x-0 top-14 z-50 flex justify-center px-4"
+      className="pointer-events-none absolute inset-x-0 top-14 bottom-[60%] z-30 flex items-start justify-center px-4 pb-2 md:bottom-[65%]"
       data-testid="stage-execution-status"
       data-turn-id={turn?.turnId}
     >
-      <div className="ui-stage-panel pointer-events-auto max-h-[45vh] w-full max-w-2xl overflow-y-auto rounded-(--radius-card) px-4 py-3 text-sm">
+      <div className="ui-stage-panel pointer-events-auto max-h-[min(100%,calc(40vh-4rem))] w-full max-w-2xl overflow-y-auto rounded-(--radius-card) px-4 py-3 text-sm">
         {/* One surface: the progress line heads the task list instead of
             sitting under it. */}
         {executing && (
           <div
+            role="status"
             className="flex items-center gap-2 text-xs text-muted-foreground"
             data-testid="stage-thinking"
             aria-live="polite"
@@ -96,7 +97,11 @@ export function StageExecutionStatus({
           </div>
         )}
         {executionError && (
-          <div className="flex items-start gap-2" data-testid="stage-error">
+          <div
+            role="alert"
+            className="flex items-start gap-2"
+            data-testid="stage-error"
+          >
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
             <div className="min-w-0 flex-1">
               <p className="font-medium text-destructive">

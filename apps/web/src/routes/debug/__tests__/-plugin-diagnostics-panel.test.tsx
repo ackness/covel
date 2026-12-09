@@ -96,6 +96,14 @@ describe("plugin diagnostics panel", () => {
     expect(screen.getByText("lookup (map.lookup.v1)")).toBeDefined();
     expect(screen.getByText(/\/map → show/)).toBeDefined();
     expect(screen.getByText("call-1", { exact: false })).toBeDefined();
+    for (const th of screen.getAllByRole("columnheader")) {
+      expect(th.getAttribute("scope")).toBe("col");
+    }
+    const timestampCell = document.querySelector(
+      'td[title="2026-09-26T00:00:00Z"]',
+    );
+    expect(timestampCell).toBeTruthy();
+    expect(timestampCell?.textContent).not.toBe("2026-09-26T00:00:00Z");
     fireEvent.click(screen.getByRole("button", { name: /Filter|筛选/ }));
     expect(initial.onPluginFilterChange).toHaveBeenCalledWith("map");
 

@@ -112,3 +112,35 @@ it("shows everything when no game is open", () => {
   expect(screen.getByText("Anywhere")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "This game" })).toBeNull();
 });
+
+it("moves focus into the popover on open, restores it on close, and keeps interactive controls accessible", () => {
+  act(() =>
+    pushNotice({
+      key: "focus-item",
+      kind: "toast",
+      tone: "info",
+      title: "Focus item",
+      detail: "stack",
+      scope: "s1",
+    }),
+  );
+  render(<NoticeBell sessionId="s1" />);
+  const trigger = screen.getByRole("button", { name: "Notifications" });
+  trigger.focus();
+  fireEvent.click(trigger);
+
+  const dialog = screen.getByRole("dialog", { name: "Notifications" });
+  expect(dialog.contains(document.activeElement)).toBe(true);
+
+  const closeBtn = screen.getByRole("button", { name: "Close" });
+  const copyBtn = screen.getByRole("button", { name: "Copy detail" });
+  const allBtn = screen.getByRole("button", { name: "All" });
+  for (const btn of [closeBtn, copyBtn, allBtn]) {
+    expect(btn.className).toContain("min-h-6");
+    expect(btn.className).toContain("focus-visible:");
+  }
+
+  fireEvent.click(closeBtn);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+});

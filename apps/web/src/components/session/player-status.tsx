@@ -160,10 +160,9 @@ export function PlayerStatusMeters({
   }
   return (
     <div
-      className="ui-status-meters grid gap-4"
-      style={{
-        gridTemplateColumns: `repeat(${status.meters.length}, minmax(0, 1fr))`,
-      }}
+      className={`ui-status-meters grid gap-x-4 gap-y-2.5 ${
+        status.meters.length === 1 ? "grid-cols-1" : "grid-cols-2"
+      }`}
     >
       {status.meters.map((meter) => (
         <div key={meter.id} className="flex min-w-0 flex-col gap-1.5">

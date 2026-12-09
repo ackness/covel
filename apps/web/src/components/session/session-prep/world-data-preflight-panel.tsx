@@ -86,7 +86,10 @@ export function WorldDataPreflightPanel({
       </div>
 
       {status === "error" && (
-        <div className="flex items-center justify-between gap-3 text-xs text-destructive">
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-3 text-xs text-destructive"
+        >
           <span className="truncate">{error}</span>
           <Button
             variant="ghost"

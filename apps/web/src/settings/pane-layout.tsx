@@ -7,13 +7,17 @@ export function SettingsPaneHeader({
   title,
   description,
   actions,
+  className,
 }: {
   title: string;
   description?: string;
   actions?: ReactNode;
+  className?: string;
 }) {
   return (
-    <header className="ui-workspace-heading mb-4">
+    <header
+      className={`ui-workspace-heading mb-4${className ? ` ${className}` : ""}`}
+    >
       <div className="min-w-0">
         <h2 className="wrap-break-word text-xl font-semibold tracking-tight @lg:text-2xl">
           {title}

@@ -940,3 +940,70 @@ describe("action catalogue readiness", () => {
     expect(result.current.commandFeedback?.message).toBeTruthy();
   });
 });
+
+describe("MessageComposer textarea and pre-adventure polish", () => {
+  it("renders an auto-growing textarea that submits on Enter, preserves Shift+Enter, ignores IME, and compacts while awaitingBegin", () => {
+    const onInputValueChange = vi.fn();
+    const onSubmit = vi.fn();
+    const onKeyDown = vi.fn();
+    const { rerender } = render(
+      createElement(MessageComposer, {
+        t: ((_key: string, fallback?: string) =>
+          fallback ?? _key) as unknown as TFunction,
+        session: sessionRecord("playing"),
+        executing: false,
+        inputValue: "Line 1",
+        composerBlocked: false,
+        composerDisabled: false,
+        awaitingBegin: false,
+        onInputValueChange,
+        onSubmit,
+        onKeyDown,
+      }),
+    );
+
+    const field = screen.getByTestId("game-composer-input");
+    expect(field.tagName).toBe("TEXTAREA");
+    expect(field.getAttribute("rows")).toBe("1");
+    expect(field.className).toContain("max-h-40");
+    expect(field.className).toContain("resize-none");
+    expect(screen.getByText("to send")).toBeTruthy();
+
+    fireEvent.keyDown(field, { key: "Enter", shiftKey: true });
+    expect(onKeyDown).toHaveBeenCalledOnce();
+
+    rerender(
+      createElement(MessageComposer, {
+        t: ((_key: string, fallback?: string) =>
+          fallback ?? _key) as unknown as TFunction,
+        session: sessionRecord("setup"),
+        executing: false,
+        inputValue: "",
+        composerBlocked: false,
+        composerDisabled: true,
+        awaitingBegin: true,
+        onInputValueChange,
+        onSubmit,
+        onKeyDown,
+      }),
+    );
+    const root = screen.getByTestId("game-composer");
+    expect(root.className).toContain("py-2");
+    expect(root.className).toContain("opacity-75");
+    expect(screen.queryByText("to send")).toBeNull();
+  });
+
+  it("ignores Safari post-composition keyCode 229 Enter presses in handleKeyDown", () => {
+    const { result, onSendMessage } = setup([]);
+    act(() => result.current.setInputValue("nihao"));
+    act(() =>
+      result.current.handleKeyDown({
+        key: "Enter",
+        shiftKey: false,
+        preventDefault: vi.fn(),
+        nativeEvent: { isComposing: false, keyCode: 229 },
+      } as unknown as React.KeyboardEvent),
+    );
+    expect(onSendMessage).not.toHaveBeenCalled();
+  });
+});

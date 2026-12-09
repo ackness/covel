@@ -12,6 +12,14 @@ const mocks = vi.hoisted(() => ({
   hasExecutionRecovery: false,
   navLayout: "bar" as "bar" | "rail",
   developer: false,
+  topbarStatus: [] as Array<{
+    pluginId: string;
+    specs: Array<{
+      id: string;
+      label: string;
+      defaultStatus?: { tone: "idle" | "ok"; text: string };
+    }>;
+  }>,
   emitSettings: vi.fn(),
   emitWorldList: vi.fn(),
   backToWorldSelect: vi.fn(),
@@ -86,7 +94,24 @@ vi.mock("@/components/shared-server-notice", () => ({
 vi.mock("@/hooks/use-window-controls-colors.js", () => ({
   useWindowControlsColors: () => {},
 }));
-vi.mock("@/lib/desktop-bridge", () => ({ getCovelIpc: () => null }));
+vi.mock("@/lib/desktop-bridge", () => ({
+  getCovelIpc: () => null,
+}));
+vi.mock("@/lib/desktop-bridge.js", () => ({
+  getCovelIpc: () => null,
+  reloadServerAndWait: vi.fn(),
+  subscribeServerStatus: () => () => {},
+  openExternalUrl: vi.fn(async () => true),
+}));
+vi.mock("@/components/platform/use-session-platform-specs.js", () => ({
+  usePlatformUiSpecs: () => ({
+    settingsSection: [],
+    appPage: [],
+    topbarStatus: mocks.topbarStatus,
+    window: [],
+    appCommands: [],
+  }),
+}));
 vi.mock("@/theme-system/use-theme-layout.js", () => ({
   useThemeLayout: () => ({ nav: mocks.navLayout }),
 }));
@@ -105,6 +130,7 @@ beforeEach(() => {
   mocks.hasExecutionRecovery = false;
   mocks.navLayout = "bar";
   mocks.developer = false;
+  mocks.topbarStatus = [];
   vi.clearAllMocks();
 });
 afterEach(cleanup);
@@ -200,4 +226,58 @@ it("clears world prep and stalled hydration recovery from the World nav button e
   expect(mocks.backToWorldSelect).toHaveBeenCalledTimes(1);
   expect(mocks.navigate).toHaveBeenCalledWith({ to: "/session", search: {} });
   expect(mocks.emitWorldList).toHaveBeenCalledTimes(1);
+});
+
+it("renders TopbarStatusBadges in rail layout and routes CommandPalette Settings from /debug", () => {
+  mocks.navLayout = "rail";
+  mocks.pathname = "/debug";
+  mocks.search = { sid: "s1" };
+  mocks.topbarStatus = [
+    {
+      pluginId: "demo-plugin",
+      specs: [
+        {
+          id: "sync",
+          label: "Sync",
+          defaultStatus: { tone: "ok", text: "Synced" },
+        },
+      ],
+    },
+  ];
+  const Layout = mocks.component!;
+  render(<Layout />);
+
+  const aside = document.querySelector("aside.ui-nav-rail");
+  expect(aside).toBeTruthy();
+  expect(
+    aside?.querySelector('[data-testid="topbar-status-demo-plugin-sync"]'),
+  ).toBeTruthy();
+
+  // Open CommandPalette via Cmd+K and run builtin Settings while on /debug.
+  fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+  fireEvent.click(screen.getByRole("option", { name: /Settings/i }));
+  expect(mocks.emitSettings).toHaveBeenCalledTimes(1);
+  expect(mocks.navigate).toHaveBeenCalledWith({
+    to: "/session",
+    search: { sid: "s1" },
+  });
+});
+
+it("renders icons, active rail styling, and focus-visible ring in the mobile nav dialog", () => {
+  mocks.pathname = "/session";
+  mocks.sessionId = "s1";
+  const Layout = mocks.component!;
+  render(<Layout />);
+
+  fireEvent.click(screen.getByRole("button", { name: "Primary" }));
+
+  const dialog = screen.getByRole("dialog");
+  const gamesBtn = [...dialog.querySelectorAll("button")].find(
+    (b) => b.textContent === "Games",
+  );
+  expect(gamesBtn).toBeTruthy();
+  expect(gamesBtn?.getAttribute("aria-current")).toBe("page");
+  expect(gamesBtn?.className).toContain("ui-rail-item");
+  expect(gamesBtn?.className).toContain("focus-visible:");
+  expect(gamesBtn?.querySelector("svg")).toBeTruthy();
 });

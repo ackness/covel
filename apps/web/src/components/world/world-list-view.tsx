@@ -229,7 +229,7 @@ export function WorldListView(props: WorldListViewProps) {
                 },
               )}
             </p>
-            <h1 className="ui-world-heading ui-title leading-[1.12] tracking-tight text-[clamp(2rem,4.6vw,3.5rem)]">
+            <h1 className="ui-world-heading ui-title leading-[1.12] text-[clamp(2rem,4.6vw,3.5rem)]">
               {t("session.selectWorld", "Choose a world")}
             </h1>
             <p className="mt-3 max-w-xl text-sm leading-relaxed text-muted-foreground sm:text-[15px]">
@@ -364,7 +364,7 @@ export function WorldListView(props: WorldListViewProps) {
                   type="button"
                   onClick={() => setQuery("")}
                   aria-label={t("session.clearSearch", "Clear search")}
-                  className="flex size-5 shrink-0 items-center justify-center rounded-(--radius-sm) text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                  className="flex size-6 shrink-0 items-center justify-center rounded-(--radius-sm) text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
                 >
                   <X className="h-3.5 w-3.5" aria-hidden />
                 </button>

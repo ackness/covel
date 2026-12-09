@@ -23,14 +23,14 @@ const ALL_OUTPUT_MODALITY_IDS = [...OUTPUT_MODALITIES];
 const ALL_FEATURE_IDS = [...MODEL_FEATURES];
 
 const MODALITY_COLORS: Record<string, string> = {
-  "in:image": "bg-violet-500/15 text-violet-600",
-  "in:audio": "bg-amber-500/15 text-amber-600",
-  "in:video": "bg-rose-500/15 text-rose-600",
-  "in:file": "bg-slate-500/15 text-slate-600",
-  "out:image": "bg-violet-500/15 text-violet-600",
-  "out:audio": "bg-amber-500/15 text-amber-600",
-  "out:embedding": "bg-teal-500/15 text-teal-600",
-  "out:evaluation": "bg-cyan-500/15 text-cyan-600",
+  "in:image": "bg-violet-500/15 text-violet-700 dark:text-violet-300",
+  "in:audio": "bg-amber-500/15 text-amber-800 dark:text-amber-300",
+  "in:video": "bg-rose-500/15 text-rose-700 dark:text-rose-300",
+  "in:file": "bg-slate-500/15 text-slate-700 dark:text-slate-300",
+  "out:image": "bg-violet-500/15 text-violet-700 dark:text-violet-300",
+  "out:audio": "bg-amber-500/15 text-amber-800 dark:text-amber-300",
+  "out:embedding": "bg-teal-500/15 text-teal-800 dark:text-teal-300",
+  "out:evaluation": "bg-cyan-500/15 text-cyan-800 dark:text-cyan-300",
 };
 
 const MODALITY_LABEL_KEYS: Record<string, string> = {

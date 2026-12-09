@@ -71,6 +71,7 @@ export function DimensionImportButton({ worldId }: DimensionImportButtonProps) {
       />
       {message && (
         <span
+          role={status === "error" ? "alert" : "status"}
           className={`text-xs ${status === "error" ? "text-destructive" : "text-muted-foreground"}`}
         >
           {message}
