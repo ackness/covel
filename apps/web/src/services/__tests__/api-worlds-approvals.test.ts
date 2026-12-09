@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { clearSessionCredentialFixtures } from "../../test/session-credentials.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { subscribeToast } from "../../lib/toast-channel.js";

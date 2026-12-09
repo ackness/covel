@@ -1,3 +1,4 @@
+// @vitest-environment node
 import "fake-indexeddb/auto";
 import { afterEach, expect, it, vi } from "vitest";
 import { APP_KV_STORE_WORLD_OVERLAYS } from "@covel/store/idb-schema";

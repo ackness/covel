@@ -47,10 +47,13 @@ interface Row {
 describe("player actions on restored messages", () => {
   let boot: Awaited<ReturnType<typeof bootstrapApi>>;
   let app: Hono;
-  let sessionId: string;
-  let seatId: string;
 
-  const turn = async (requestId: string, kind: string, words: string) => {
+  const turn = async (
+    sessionId: string,
+    requestId: string,
+    kind: string,
+    words: string,
+  ) => {
     const res = await app.request("/api/actions", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -65,22 +68,17 @@ describe("player actions on restored messages", () => {
     await drain(res);
   };
 
-  const viewUserRows = async (): Promise<Row[]> => {
+  const viewUserRows = async (sessionId: string): Promise<Row[]> => {
     const view = (await (
       await app.request(`/api/sessions/${sessionId}/view`)
     ).json()) as { messages: Row[] };
     return view.messages.filter((message) => message.role === "user");
   };
 
-  beforeAll(async () => {
-    boot = await bootstrapApi({
-      pluginsDir: PLUGINS_DIR,
-      llmAdapter: new QuietNarrator(),
-      store: createMemoryStore(),
-      storeBackend: "memory",
-    });
-    app = boot.app;
-    boot.registry.syncSessionActivations("__global__", ["narrator"]);
+  async function createPlayingSession(): Promise<{
+    sessionId: string;
+    seatId: string;
+  }> {
     const created = await app.request("/api/sessions", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -93,9 +91,9 @@ describe("player actions on restored messages", () => {
       }),
     });
     expect(created.status).toBe(201);
-    sessionId = ((await created.json()) as { id: string }).id;
+    const sessionId = ((await created.json()) as { id: string }).id;
     const session = (await boot.store.getSession(sessionId))!;
-    seatId = session.seats.find((seat) => seat.role === "player")!.id;
+    const seatId = session.seats.find((seat) => seat.role === "player")!.id;
     const now = new Date().toISOString();
     await boot.store.upsertCharacterSchema({
       sessionId,
@@ -136,6 +134,34 @@ describe("player actions on restored messages", () => {
       ),
       updatedAt: now,
     });
+    return { sessionId, seatId };
+  }
+
+  async function switchSeat(
+    sessionId: string,
+    seatId: string,
+    characterId: string,
+  ): Promise<void> {
+    const switched = await app.request(
+      `/api/sessions/${sessionId}/seats/${seatId}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ currentCharacterId: characterId }),
+      },
+    );
+    expect(switched.status).toBe(200);
+  }
+
+  beforeAll(async () => {
+    boot = await bootstrapApi({
+      pluginsDir: PLUGINS_DIR,
+      llmAdapter: new QuietNarrator(),
+      store: createMemoryStore(),
+      storeBackend: "memory",
+    });
+    app = boot.app;
+    boot.registry.syncSessionActivations("__global__", ["narrator"]);
   });
 
   afterAll(async () => {
@@ -144,8 +170,9 @@ describe("player actions on restored messages", () => {
   });
 
   it("returns the resolved actions of a submitted act on /view", async () => {
-    await turn("req-act-1", "act", "拔出剑");
-    const [row] = await viewUserRows();
+    const { sessionId, seatId } = await createPlayingSession();
+    await turn(sessionId, "req-act-1", "act", "拔出剑");
+    const [row] = await viewUserRows(sessionId);
     expect(row?.content).toBe("拔出剑");
     expect(row?.actions).toEqual([
       {
@@ -159,17 +186,11 @@ describe("player actions on restored messages", () => {
   });
 
   it("attributes the next say to the character the seat was switched to", async () => {
-    const switched = await app.request(
-      `/api/sessions/${sessionId}/seats/${seatId}`,
-      {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ currentCharacterId: BO_ID }),
-      },
-    );
-    expect(switched.status).toBe(200);
-    await turn("req-say-2", "say", "我来了");
-    const rows = await viewUserRows();
+    const { sessionId, seatId } = await createPlayingSession();
+    await turn(sessionId, "req-act-1", "act", "拔出剑");
+    await switchSeat(sessionId, seatId, BO_ID);
+    await turn(sessionId, "req-say-2", "say", "我来了");
+    const rows = await viewUserRows(sessionId);
     expect(rows.at(-1)?.actions?.[0]).toMatchObject({
       kind: "say",
       actorId: BO_ID,
@@ -179,6 +200,10 @@ describe("player actions on restored messages", () => {
   });
 
   it("returns the same actions on /messages", async () => {
+    const { sessionId, seatId } = await createPlayingSession();
+    await turn(sessionId, "req-act-1", "act", "拔出剑");
+    await switchSeat(sessionId, seatId, BO_ID);
+    await turn(sessionId, "req-say-2", "say", "我来了");
     const { items } = (await (
       await app.request(`/api/sessions/${sessionId}/messages`)
     ).json()) as { items: Row[] };

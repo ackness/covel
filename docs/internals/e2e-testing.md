@@ -57,7 +57,7 @@ spec 分在两个 project 里。配置按文件内容自动归类，你不用手
 
 - 打包后的页面是玩家实际运行的版本，加载也快得多。开发服务器只有一个进程，要为每个新的浏览器上下文单独提供几百个模块，worker 再多也得排队。
 - `chromium-dev` 的 `expect` 超时是 20 秒；生产 project 本地 5 秒、CI 10 秒。开发服务器在第一次请求时才转换模块，首屏耗时随机器负载变化。
-- 只跑一个 project 时用 `--project=chromium` 或 `--project=chromium-dev`。
+- 只跑一个 project 时用 `--project=chromium` 或 `--project=chromium-dev`。通过 `--project` 或位置 spec 参数把运行范围缩到单一前端时，`scripts/lib/e2e-webserver-selection.mjs` 会跳过未用到的 `:5181` Vite 开发服务或 `:5183` 生产预览服务；全量、`--shard` 及无法确定缩窄的参数仍启动全部服务。
 
 打包后的页面带内容安全策略，开发服务器没有。`tests/e2e/page-policy.spec.ts` 在主要页面和带插件面板的会话上检查没有任何策略违规。新 spec 想做同样的检查时，在第一次导航前调用 `watchPolicyViolations(page)`（`tests/e2e/helpers/page-policy.ts`），结束时断言返回的列表为空。
 
@@ -240,6 +240,8 @@ pnpm docker:pg:down
 `node scripts/check-e2e-shards.mjs` 在静态检查 runner 集中校验完整清单、八片 ID 并集和所有扩展文件。浏览器 runner 随实际执行收集测试，不再在执行前额外启动一次 `--list`；测试数和名称仍保留在运行日志中。
 
 分片由 `scripts/e2e-sharding.mjs` 使用 Playwright 的公开 `preprocess` / `skipSharding` / `exclude` API 分配。分配以完整文件为单位，保留 serial suite 和文件级 hook。`tests/e2e/shard-durations.json` 记录一次双逻辑 CPU、单 worker、零重试的成功全量运行中各文件的用例耗时。权重按当前测试数缩放，新开发文件的默认单条权重是生产用例的三倍。最长文件优先分到当前负载最小的 runner。用 `--list` 核对所有分片的测试 ID，确保每条用例都恰好出现一次。
+
+同一 reporter 同时在完整 `e2e` 与 `browser` smoke 运行结束时统计 flaky 用例（忽略 `--list`），向 `GITHUB_STEP_SUMMARY` 写入摘要并在存在重试通过时在 GitHub Actions 中发出 `::warning` 注解。
 
 生产测试包由 `@covel/web#build:e2e` 通过 Turbo 缓存到 `dist/web-e2e`。每次启动仍校验源码、Vite 配置、根环境文件和 `VITE_*` 输入，不能按目录存在跳过；同一 runner 上重复预览会复用相同内容；smoke 与扩展使用独立 runner，扩展与其后压力验证共享构建缓存。依赖用 Turbo transit 任务参与 hash，但不在 Vite 开发服务运行时重新构建 SDK，避免读取写入中的模块；SDK 仍由安装和服务端启动准备。预览 API 端口只影响启动时代理，不进入 bundle 内容，3101/3102 可以复用；runner 之间仍隔离构建和临时用户目录。
 

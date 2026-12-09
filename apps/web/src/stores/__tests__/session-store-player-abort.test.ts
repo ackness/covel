@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, it, expect } from "vitest";
 import { PLAYER_ABORT_REASON } from "@covel/shared";
 import type { SseEnvelope } from "@/services/api.js";

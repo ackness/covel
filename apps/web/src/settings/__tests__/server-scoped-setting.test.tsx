@@ -4,6 +4,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SettingsStore, type SettingsBackendAdapter } from "@covel/settings";
@@ -113,7 +114,7 @@ describe("a setting the server holds", () => {
     expect(screen.getByText(/Asking the server/)).toBeTruthy();
 
     await act(async () => answer(reports("90", "setting", true)));
-    await vi.waitFor(() => expect(select().disabled).toBe(false));
+    await waitFor(() => expect(select().disabled).toBe(false));
     expect(select().value).toBe("90");
     expect(screen.getByText(/Saved on the server/)).toBeTruthy();
   });
@@ -124,15 +125,15 @@ describe("a setting the server holds", () => {
       reports("keep", "setting", true),
     );
     const { adapter } = await mount(fetchImpl);
-    await vi.waitFor(() => expect(select().disabled).toBe(false));
+    await waitFor(() => expect(select().disabled).toBe(false));
 
     fireEvent.change(select(), { target: { value: "keep" } });
-    await vi.waitFor(() => expect(requests).toHaveLength(2));
+    await waitFor(() => expect(requests).toHaveLength(2));
     expect(requests[1]).toMatchObject({
       method: "PUT",
       body: { entries: { [KEY]: "keep" } },
     });
-    await vi.waitFor(() => expect(select().value).toBe("keep"));
+    await waitFor(() => expect(select().value).toBe("keep"));
     expect(adapter.entries).toEqual({});
     expect(mocks.toast).not.toHaveBeenCalled();
   });
@@ -166,10 +167,10 @@ describe("a setting the server holds", () => {
       ),
     );
     await mount(fetchImpl);
-    await vi.waitFor(() => expect(select().value).toBe("7"));
+    await waitFor(() => expect(select().value).toBe("7"));
 
     fireEvent.change(select(), { target: { value: "90" } });
-    await vi.waitFor(() => expect(mocks.toast).toHaveBeenCalled());
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalled());
     expect(mocks.toast).toHaveBeenCalledWith(
       "error",
       "Could not save setting",
@@ -190,8 +191,10 @@ describe("a setting the server holds", () => {
     expect(select().value).toBe("30");
 
     const stop = synchronizeSettings(store);
-    window.dispatchEvent(new Event("focus"));
-    await vi.waitFor(() => expect(select().disabled).toBe(false));
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await waitFor(() => expect(select().disabled).toBe(false));
     expect(select().value).toBe("7");
     stop();
   });

@@ -1,26 +1,52 @@
-// Vitest setup for apps/web unit tests.
-//
-// The i18n bootstrap (`src/i18n/index.ts`) resolves the initial locale from
-// localStorage → navigator.language → default. jsdom reports navigator.language
-// as "en-US", which would flip every I18nText-dependent snapshot test to
-// English. Tests that need a specific locale should set it explicitly; we
-// default to zh-CN so historical Chinese assertions keep working.
-import i18n, { i18nReady } from "@/i18n";
-import { locks } from "node:worker_threads";
 import "fake-indexeddb/auto";
-import { afterEach } from "vitest";
+import { locks } from "node:worker_threads";
+import { afterEach, vi } from "vitest";
 
-// jsdom lacks Web Locks. Use the configured Node runtime's real LockManager.
-Object.defineProperty(navigator, "locks", {
-  configurable: true,
-  get: () => locks,
+const noticeResetters = new Set<() => void>();
+Reflect.set(
+  globalThis,
+  Symbol.for("covel.test.register-notice-reset"),
+  (reset: () => void) => {
+    noticeResetters.add(reset);
+  },
+);
+
+if (typeof navigator !== "undefined") {
+  // jsdom lacks Web Locks; Node >=26 provides navigator without locks.
+  Object.defineProperty(navigator, "locks", {
+    configurable: true,
+    get: () => locks,
+  });
+}
+
+if (typeof document !== "undefined") {
+  // jsdom reports navigator.language as "en-US", which would cause i18n to
+  // load en-US.json before switching to zh-CN.json. Temporarily override
+  // navigator.language only while @/i18n bootstraps, then restore it so
+  // settings defaults like ui.locale still observe jsdom's navigator.language.
+  const prevLanguage = Object.getOwnPropertyDescriptor(navigator, "language");
+  Object.defineProperty(navigator, "language", {
+    configurable: true,
+    value: "zh-CN",
+  });
+  let i18n: typeof import("@/i18n").default;
+  let i18nReady: Promise<unknown>;
+  try {
+    ({ default: i18n, i18nReady } = await import("@/i18n"));
+  } finally {
+    if (prevLanguage) {
+      Object.defineProperty(navigator, "language", prevLanguage);
+    } else {
+      Reflect.deleteProperty(navigator, "language");
+    }
+  }
+  await i18nReady;
+  if (i18n.language !== "zh-CN") {
+    await i18n.changeLanguage("zh-CN");
+  }
+}
+
+afterEach(() => {
+  for (const reset of noticeResetters) reset();
+  if (vi.isFakeTimers()) vi.useRealTimers();
 });
-
-// Force i18n back to zh-CN in case i18n/index.ts already ran (which is likely,
-// because vitest may load the module graph before setupFiles execute).
-await i18nReady;
-await i18n.changeLanguage("zh-CN");
-
-// The notice center is module state; start every test with an empty one.
-const { resetNoticeCenter } = await import("@/lib/notice-center.js");
-afterEach(() => resetNoticeCenter());

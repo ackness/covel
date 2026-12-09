@@ -85,12 +85,15 @@ function subscribe(listener: () => void): () => void {
       subtree: true,
       characterData: true,
     });
+    refresh();
   }
   return () => {
     listeners.delete(listener);
     if (listeners.size === 0) {
       observer?.disconnect();
       observer = undefined;
+      snapshot = undefined;
+      serialized = "";
     }
   };
 }

@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * Live-append message window cap (`ui.chatMessageWindow`).
  *

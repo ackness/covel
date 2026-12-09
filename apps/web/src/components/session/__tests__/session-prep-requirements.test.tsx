@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { UnmetWorldRequirement, WorldPluginPlan } from "@covel/shared";
 import i18n from "@/i18n/index.js";
@@ -187,11 +193,19 @@ function useTextModels(...models: string[]) {
   ];
 }
 
+async function renderScreen(overrides: Partial<SessionPrepScreenProps> = {}) {
+  const view = render(<SessionPrepScreen {...props()} {...overrides} />);
+  await act(async () => {});
+  return view;
+}
+
 async function clickStart(index = 0) {
   const button = screen.getAllByRole("button", { name: "Start Game" })[index];
   expect(button).toBeDefined();
   await waitFor(() => expect(button).toHaveProperty("disabled", false));
-  fireEvent.click(button!);
+  await act(async () => {
+    fireEvent.click(button!);
+  });
 }
 
 describe("starting without model credentials", () => {
@@ -223,7 +237,7 @@ describe("starting without model credentials", () => {
       useTextModels("story", "plugin");
       prep.slots = [textSlot("story", false)];
       const onStart = vi.fn();
-      render(<SessionPrepScreen {...props(onStart)} />);
+      await renderScreen({ onStart });
       await clickStart(index);
       expect(screen.getByRole("dialog").textContent).toContain(
         "No API key is configured for DeepSeek. Story and Plugin tasks may fail.",
@@ -254,7 +268,7 @@ describe("starting without model credentials", () => {
         prep.bindings = { "fixture/story": "local" };
       }
       const onStart = vi.fn();
-      render(<SessionPrepScreen {...props(onStart)} />);
+      await renderScreen({ onStart });
       await clickStart();
       await waitFor(() => expect(onStart).toHaveBeenCalledTimes(1));
       expect(screen.queryByRole("dialog")).toBeNull();
@@ -265,7 +279,7 @@ describe("starting without model credentials", () => {
     useTextModels("story");
     prep.slots = [textSlot("story", false)];
     const initial = props();
-    const view = render(<SessionPrepScreen {...initial} />);
+    const view = await renderScreen(initial);
     await clickStart();
     fireEvent.click(screen.getByRole("button", { name: "Add API key" }));
     expect(initial.onSettingsOpenChange).toHaveBeenCalledWith(true);
@@ -297,7 +311,7 @@ describe("starting without model credentials", () => {
       textSlot("plugin", false, "openai"),
     ];
     const initial = props();
-    render(<SessionPrepScreen {...initial} />);
+    await renderScreen(initial);
     await clickStart();
     expect(
       screen.getByText(
@@ -329,7 +343,7 @@ describe("session prep when the world relies on something missing", () => {
   it("keeps preparation usable when a partial plan snapshot omits diagnostics", async () => {
     prep.omitPlanDiagnostics = true;
     const onStart = vi.fn();
-    render(<SessionPrepScreen {...props(onStart)} />);
+    await renderScreen({ onStart });
     expect(screen.queryByTestId("unavailable-world-packs")).toBeNull();
     await clickStart();
     await waitFor(() => expect(onStart).toHaveBeenCalledTimes(1));
@@ -346,7 +360,7 @@ describe("session prep when the world relies on something missing", () => {
       },
     ];
     const onStart = vi.fn();
-    render(<SessionPrepScreen {...props(onStart)} />);
+    await renderScreen({ onStart });
     const notice = screen.getByTestId("unavailable-world-packs");
     expect(notice.getAttribute("role")).toBe("status");
     expect(notice.textContent).toContain(
@@ -362,7 +376,7 @@ describe("session prep when the world relies on something missing", () => {
       { contract: "action-check@1", code: "missing-provider" },
     ];
     const onStart = vi.fn();
-    render(<SessionPrepScreen {...props(onStart)} />);
+    await renderScreen({ onStart });
 
     const notice = screen.getByTestId("unmet-world-requirements");
     expect(notice.getAttribute("role")).toBe("status");
@@ -381,7 +395,7 @@ describe("session prep when the world relies on something missing", () => {
     await waitFor(() => expect(onStart).toHaveBeenCalled());
   });
 
-  it("says the world's dimensions are left out when no plugin keeps them", () => {
+  it("says the world's dimensions are left out when no plugin keeps them", async () => {
     prep.preflight = {
       imported: true,
       planned: 0,
@@ -394,7 +408,7 @@ describe("session prep when the world relies on something missing", () => {
         },
       ],
     };
-    render(<SessionPrepScreen {...props()} />);
+    await renderScreen();
 
     expect(
       screen.getByTestId("unmet-world-requirements").textContent,
@@ -404,7 +418,7 @@ describe("session prep when the world relies on something missing", () => {
   it("asks the player to keep one of several dimension providers before starting", async () => {
     const startButtons = () =>
       screen.getAllByRole("button", { name: "Start Game" });
-    const { rerender } = render(<SessionPrepScreen {...props()} />);
+    const { rerender } = await renderScreen();
     await waitFor(() =>
       expect(startButtons()[0]).toHaveProperty("disabled", false),
     );

@@ -108,6 +108,7 @@ describe("world showcase", () => {
           onDelete={() => {}}
         />,
       );
+      await settle();
       expect(screen.getAllByText("Mistport").length).toBeGreaterThan(0);
       expect(screen.queryByText("雾港")).toBeNull();
     },
@@ -349,6 +350,7 @@ describe("world showcase", () => {
       "Cinder Vale",
     ]);
     fireEvent.click(matches[0]!);
+    await settle();
 
     expect(screen.queryByRole("dialog")).toBe(null);
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
@@ -526,6 +528,7 @@ describe("world showcase navigation and eager gallery", () => {
     expect(firstThumbImg?.getAttribute("loading")).toBe("eager");
 
     fireEvent.keyDown(window, { key: "ArrowRight" });
+    await settle();
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
       "Dusk Fen",
     );
@@ -621,6 +624,7 @@ describe("world list view toolbar and continue banners", () => {
         name: i18n.t("session.clearSearch"),
       });
       fireEvent.click(clearButtons[clearButtons.length - 1]!);
+      await settle();
       expect(screen.getAllByRole("article")).toHaveLength(2);
     },
   );

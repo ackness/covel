@@ -109,13 +109,14 @@ describe("useSlotConfig", () => {
         baseUrl: "http://127.0.0.1:8080/v1",
       },
     ];
-    const { result, rerender } = renderHook(() => useSlotConfig([]));
+    const { result, rerender, unmount } = renderHook(() => useSlotConfig([]));
     expect(result.current.hasUnassignedTextModel).toBe(true);
 
     modelSettings.slotConfig = { story: { modelRef: "model-b" } };
     modelSettings.values.set("llm.slotConfig", modelSettings.slotConfig);
     rerender();
     expect(result.current.hasUnassignedTextModel).toBe(false);
+    unmount();
   });
 
   it("does not advertise server defaults for an unresolved explicit local model", () => {
@@ -128,7 +129,7 @@ describe("useSlotConfig", () => {
       isDefault: true,
       scope: "server",
     };
-    const { result } = renderHook(() =>
+    const { result, unmount } = renderHook(() =>
       useSlotConfig([server], {
         configured: true,
         providers: ["server"],
@@ -148,6 +149,7 @@ describe("useSlotConfig", () => {
     expect(slot.serverProvider).toBeUndefined();
     expect(slot.reasoningEffort).toBeUndefined();
     expect(result.current.slotConfig.story).toEqual({ modelRef: "missing" });
+    unmount();
   });
 
   it("resolves same-named local and server choices using their explicit namespace", () => {
@@ -163,10 +165,11 @@ describe("useSlotConfig", () => {
       isDefault: true,
       scope: "server",
     };
-    const { result } = renderHook(() => useSlotConfig([server]));
+    const { result, unmount } = renderHook(() => useSlotConfig([server]));
     expect(
       result.current.resolvedSlots.map((slot) => slot.preset?.model),
     ).toEqual(["local-model", "server-model"]);
+    unmount();
   });
 
   it("labels shared model variants and reacts to role overrides without changing the API ID", () => {
@@ -177,7 +180,7 @@ describe("useSlotConfig", () => {
         reasoningEffort: "automatic",
       },
     ];
-    const { result, rerender } = renderHook(() => useSlotConfig([]));
+    const { result, rerender, unmount } = renderHook(() => useSlotConfig([]));
     expect(formatSlotBindingLabel(result.current.resolvedSlots[0]!)).toBe(
       "default · Story · Thinking on",
     );
@@ -192,6 +195,7 @@ describe("useSlotConfig", () => {
       "fixture · Story · Thinking off",
     );
     expect(result.current.allPresets[0]!.reasoningEffort).toBe("automatic");
+    unmount();
   });
 
   it("uses the client override in runtime-binding labels", () => {
@@ -215,7 +219,7 @@ describe("useSlotConfig", () => {
   });
 
   it("updates a displayed provider/model when provider settings change", () => {
-    const { result, rerender } = renderHook(() => useSlotConfig([]));
+    const { result, rerender, unmount } = renderHook(() => useSlotConfig([]));
     expect(formatSlotLabel(result.current.resolvedSlots[0])).toBe(
       "openai · gpt-old",
     );
@@ -227,6 +231,7 @@ describe("useSlotConfig", () => {
     expect(formatSlotLabel(result.current.resolvedSlots[0])).toBe(
       "openai · gpt-new",
     );
+    unmount();
   });
 
   it("updates the displayed model when a slot binding changes", () => {
@@ -234,7 +239,7 @@ describe("useSlotConfig", () => {
       preset("model-a", "openai", "gpt-old"),
       preset("model-b", "anthropic", "claude-new"),
     ];
-    const { result, rerender } = renderHook(() => useSlotConfig([]));
+    const { result, rerender, unmount } = renderHook(() => useSlotConfig([]));
     expect(formatSlotLabel(result.current.resolvedSlots[0])).toBe(
       "openai · gpt-old",
     );
@@ -246,6 +251,7 @@ describe("useSlotConfig", () => {
     expect(formatSlotLabel(result.current.resolvedSlots[0])).toBe(
       "anthropic · claude-new",
     );
+    unmount();
   });
 });
 
@@ -262,7 +268,7 @@ describe("role capability classification", () => {
       },
     ];
     modelSettings.values.set("llm.slotConfig", modelSettings.slotConfig);
-    const { result } = renderHook(() => useSlotConfig([]));
+    const { result, unmount } = renderHook(() => useSlotConfig([]));
     expect(result.current.resolvedSlots).toEqual([
       expect.objectContaining({
         slotId: "npc-choice",
@@ -275,5 +281,6 @@ describe("role capability classification", () => {
         isAvailable: false,
       }),
     ]);
+    unmount();
   });
 });

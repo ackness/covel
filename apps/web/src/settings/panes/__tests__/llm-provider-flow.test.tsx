@@ -294,8 +294,9 @@ describe("provider configuration flow", () => {
     expect(screen.queryByText("Model limits unknown")).toBeNull();
   });
 
-  it("switches between a full-width provider list and details on narrow screens", () => {
+  it("switches between a full-width provider list and details on narrow screens", async () => {
     const { container } = render(<LlmPresetsPane />);
+    await act(async () => {});
     const aside = container.querySelector("aside")!;
     const main = screen.getByRole("region", {
       name: i18n.t("settings.providerConnections"),
@@ -331,6 +332,7 @@ it("searches a large provider model list by display name without changing saved 
   render(<LlmPresetsPane />);
   fireEvent.click(screen.getByRole("button", { name: /fixture.*7 models/ }));
   openModels();
+  await act(async () => {});
   const search = screen.getByRole("searchbox", {
     name: /Search models by name/,
   });
@@ -338,6 +340,7 @@ it("searches a large provider model list by display name without changing saved 
   expect(screen.getByText("Test model 6")).toBeTruthy();
   expect(screen.queryByText("Test model 0")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: /^Clear$/ }));
+  await act(async () => {});
   expect(screen.getByText("Test model 0")).toBeTruthy();
   expect(mocks.store.get<ProviderModelProfile[]>("llm.providers")).toEqual([
     profile,

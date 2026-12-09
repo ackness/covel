@@ -116,11 +116,6 @@ function FormStepView({
     {},
   );
 
-  useEffect(() => {
-    setFieldErrors({});
-    setVisibleSecrets({});
-  }, [step.stepId]);
-
   const clearFieldError = (name: string) => {
     setFieldErrors((prev) => {
       if (!prev[name]) return prev;
@@ -590,10 +585,6 @@ function ImportStepView({
 }) {
   const { t } = useTranslation();
   const [importError, setImportError] = useState<string | null>(null);
-
-  useEffect(() => {
-    setImportError(null);
-  }, [step.stepId]);
 
   const reportTooLarge = () => {
     const msg = t("platform.importTooLarge", {
@@ -1073,6 +1064,7 @@ export function ConfigFlowDialog() {
 
         {!loading && run && step?.kind === "form" && (
           <FormStepView
+            key={`${run.runId}:${step.stepId}`}
             step={step}
             locale={locale}
             submitting={submitting}
@@ -1086,6 +1078,7 @@ export function ConfigFlowDialog() {
 
         {!loading && run && step?.kind === "browser" && (
           <BrowserStepView
+            key={`${run.runId}:${step.stepId}`}
             step={step}
             submitting={submitting}
             callbackInput={callbackInput}
@@ -1096,11 +1089,16 @@ export function ConfigFlowDialog() {
         )}
 
         {!loading && run && step?.kind === "device" && (
-          <DeviceStepView step={step} onDismiss={() => void dismiss()} />
+          <DeviceStepView
+            key={`${run.runId}:${step.stepId}`}
+            step={step}
+            onDismiss={() => void dismiss()}
+          />
         )}
 
         {!loading && run && step?.kind === "import" && (
           <ImportStepView
+            key={`${run.runId}:${step.stepId}`}
             step={step}
             locale={locale}
             submitting={submitting}
@@ -1116,6 +1114,7 @@ export function ConfigFlowDialog() {
 
         {!loading && run && step?.kind === "confirm" && (
           <ConfirmStepView
+            key={`${run.runId}:${step.stepId}`}
             step={step}
             locale={locale}
             submitting={submitting}

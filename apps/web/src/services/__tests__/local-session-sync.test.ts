@@ -1,6 +1,16 @@
+// @vitest-environment node
 import "fake-indexeddb/auto";
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+import i18n, { i18nReady } from "@/i18n";
 import { BrowserVault } from "../storage/browser-vault.js";
 import {
   fakeSessionServer,
@@ -66,6 +76,11 @@ async function serviceWithWorld(
   });
   return new LocalDataService(vault);
 }
+
+beforeAll(async () => {
+  await i18nReady;
+  await i18n.changeLanguage("zh-CN");
+});
 
 beforeEach(() => {
   vi.clearAllMocks();

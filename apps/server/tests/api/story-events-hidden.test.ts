@@ -5,7 +5,7 @@ import {
 import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   DIMENSION_DATA_NAMESPACE,
   dimensionRecordSchema,
@@ -250,6 +250,10 @@ describe("hidden world data and story events", () => {
 
   afterAll(async () => {
     await closeTestApi(boot);
+  });
+
+  beforeEach(() => {
+    llm.calls.length = 0;
   });
 
   async function createPlayingSession(

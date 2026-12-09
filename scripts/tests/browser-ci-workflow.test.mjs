@@ -249,3 +249,55 @@ test("failure uploads retain each lane and shard with unique attempt names", () 
     );
   }
 });
+
+test("isolated vitest runners cap workers below vCPU count and probe test shuffle only nightly or manually", () => {
+  const webTest = stepWith(ci.jobs.web, "pnpm test --filter=@covel/web");
+  const webProbe = stepWith(ci.jobs.web, "--sequence.shuffle");
+  const webSave = ci.jobs.web.steps.find(
+    (step) => step.name === "Save CI task cache",
+  );
+  const serverTest = stepWith(
+    ci.jobs.server,
+    "pnpm --filter @covel/server test --shard=",
+  );
+  const serverProbe = stepWith(ci.jobs.server, "--sequence.shuffle");
+  const runtimeTest = stepWith(ci.jobs.runtime, "pnpm test:coverage:runtime");
+
+  assert.equal(webTest.env.VITEST_MAX_WORKERS, "3");
+  assert.equal(webProbe.env.VITEST_MAX_WORKERS, "3");
+  assert.equal(serverTest.env.VITEST_MAX_WORKERS, "3");
+  assert.equal(serverProbe.env.VITEST_MAX_WORKERS, "3");
+  assert.equal(runtimeTest.env.VITEST_MAX_WORKERS, "3");
+
+  assert.match(
+    webProbe.run,
+    /--filter @covel\/web exec vitest run --sequence\.shuffle --retry=0$/,
+  );
+  assert.match(
+    serverProbe.run,
+    /--filter @covel\/server exec vitest run --shard=\$\{\{ matrix\.shard \}\}\/2 --sequence\.shuffle --retry=0$/,
+  );
+  assert.ok(
+    ci.jobs.web.steps.indexOf(webProbe) < ci.jobs.web.steps.indexOf(webSave),
+    "web shuffle probe must run before saving the job cache",
+  );
+  assert.ok(
+    ci.jobs.server.steps.indexOf(serverProbe) >
+      ci.jobs.server.steps.indexOf(serverTest),
+  );
+
+  for (const probe of [webProbe, serverProbe]) {
+    for (const event of [
+      "pull_request",
+      "push",
+      "workflow_call",
+      "schedule",
+      "workflow_dispatch",
+    ]) {
+      assert.equal(
+        selected(probe.if, { github: { event_name: event } }),
+        event === "schedule" || event === "workflow_dispatch",
+      );
+    }
+  }
+});

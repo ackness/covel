@@ -130,9 +130,15 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+async function renderScreen(onStart = vi.fn()) {
+  render(<Screen onStart={onStart} />);
+  await act(async () => {});
+  return onStart;
+}
+
 describe("session prep start screen", () => {
-  it("leads with Start and keeps the custom start folded away", () => {
-    render(<Screen />);
+  it("leads with Start and keeps the custom start folded away", async () => {
+    await renderScreen();
     const start = screen.getByTestId("start-panel");
     expect(start.querySelector("button")?.textContent).toContain("Start Game");
     expect(screen.queryByTestId("custom-start")).toBeNull();
@@ -143,8 +149,7 @@ describe("session prep start screen", () => {
 
   it("passes the optional save name when the player starts", async () => {
     prep.slots = [usable];
-    const onStart = vi.fn();
-    render(<Screen onStart={onStart} />);
+    const onStart = await renderScreen();
     fireEvent.change(screen.getByRole("textbox", { name: "Save name" }), {
       target: { value: "  First chapter  " },
     });
@@ -157,7 +162,7 @@ describe("session prep start screen", () => {
   });
 
   it("opens the world document, world state, plugin picker and checks in one section", async () => {
-    render(<Screen />);
+    await renderScreen();
     fireEvent.click(
       screen.getByRole("button", { name: "Customize the start" }),
     );
@@ -168,8 +173,8 @@ describe("session prep start screen", () => {
     expect(screen.queryByTestId("custom-start")).toBeNull();
   });
 
-  it("shows the role choice with a hint for each", () => {
-    render(<Screen />);
+  it("shows the role choice with a hint for each", async () => {
+    await renderScreen();
     expect(screen.getByRole("radio", { name: "Player" })).toBeTruthy();
     expect(screen.getByText(/You play the main character/)).toBeTruthy();
     fireEvent.click(screen.getByRole("radio", { name: "Spectator" }));
@@ -178,7 +183,7 @@ describe("session prep start screen", () => {
 
   it("names the model in one line and opens Settings → Models to change it", async () => {
     prep.slots = [usable];
-    render(<Screen />);
+    await renderScreen();
     expect(screen.getByTestId("model-line").textContent).toContain(
       "Using: label:story",
     );
@@ -190,7 +195,7 @@ describe("session prep start screen", () => {
 
   it("says what is missing and links to the provider settings", async () => {
     prep.slots = [{ ...usable, hasCredentials: false }];
-    render(<Screen />);
+    await renderScreen();
     expect(screen.getByTestId("model-line").textContent).toContain(
       "no key yet",
     );
@@ -203,7 +208,7 @@ describe("session prep start screen", () => {
   it("points straight to AI roles when another configured model is ready", async () => {
     prep.slots = [{ ...usable, hasCredentials: false }];
     prep.hasUnassignedTextModel = true;
-    render(<Screen />);
+    await renderScreen();
     expect(screen.getByTestId("model-line").textContent).toContain(
       "still needs an AI role assignment",
     );
@@ -213,14 +218,14 @@ describe("session prep start screen", () => {
     );
   });
 
-  it("has no models card or model editor of its own", () => {
+  it("has no models card or model editor of its own", async () => {
     prep.slots = [usable];
-    render(<Screen />);
+    await renderScreen();
     expect(screen.queryByText(/Active Models/i)).toBeNull();
     expect(screen.queryByRole("combobox")).toBeNull();
   });
 
-  it("shows the bottom sticky Start bar only when StartPanel's primary button scrolls out of view", () => {
+  it("shows the bottom sticky Start bar only when StartPanel's primary button scrolls out of view", async () => {
     let notify: IntersectionObserverCallback | undefined;
     vi.stubGlobal(
       "IntersectionObserver",
@@ -236,7 +241,7 @@ describe("session prep start screen", () => {
         }
       },
     );
-    render(<Screen />);
+    await renderScreen();
     expect(screen.getAllByRole("button", { name: "Start Game" })).toHaveLength(
       1,
     );
@@ -265,8 +270,8 @@ describe("session prep start screen", () => {
     );
   });
 
-  it("styles the single hero back button inside the breadcrumb with ui-btn ui-world-glass", () => {
-    render(<Screen />);
+  it("styles the single hero back button inside the breadcrumb with ui-btn ui-world-glass", async () => {
+    await renderScreen();
     const backButtons = screen.getAllByRole("button", { name: "Select World" });
     expect(backButtons).toHaveLength(1);
     expect(backButtons[0]!.className).toContain("ui-btn");

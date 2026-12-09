@@ -438,3 +438,9 @@ export function resetNoticeCenter(): void {
   snapshot = { toasts: [], cards: [], statuses: [], history: [] };
   for (const listener of [...listeners]) listener();
 }
+
+const registerReset = Reflect.get(
+  globalThis,
+  Symbol.for("covel.test.register-notice-reset"),
+);
+if (typeof registerReset === "function") registerReset(resetNoticeCenter);
