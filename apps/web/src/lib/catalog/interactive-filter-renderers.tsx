@@ -2,6 +2,7 @@ import type { ComponentRenderer } from "@json-render/react";
 import { useId } from "react";
 import { useStateStore } from "@json-render/react";
 import { clsx } from "clsx";
+import { Switch as UiSwitch } from "@/components/ui/switch.js";
 import { asOptionArray, resolveIcon, useI18nResolver } from "./helpers.js";
 import { inputBase } from "./interactive-input-renderers.js";
 
@@ -53,24 +54,12 @@ export const Switch: ComponentRenderer = ({ element, bindings }) => {
 
   return (
     <label htmlFor={id} className="flex items-center gap-2 cursor-pointer">
-      <button
+      <UiSwitch
         id={id}
-        type="button"
-        role="switch"
-        aria-checked={checked}
-        onClick={() => bindPath && set(bindPath, !checked)}
-        className={clsx(
-          "w-8 h-4.5 rounded-full transition-colors relative",
-          checked ? "bg-primary" : "bg-muted",
-        )}
-      >
-        <div
-          className={clsx(
-            "w-3.5 h-3.5 bg-background rounded-full absolute top-0.5 transition-transform shadow-sm",
-            checked ? "translate-x-4" : "translate-x-0.5",
-          )}
-        />
-      </button>
+        size="sm"
+        checked={checked}
+        onCheckedChange={(next) => bindPath && set(bindPath, next)}
+      />
       <span className="text-xs text-foreground">{label}</span>
     </label>
   );
@@ -96,16 +85,17 @@ export const FilterBar: ComponentRenderer = ({ element, bindings }) => {
           <button
             key={opt.value}
             type="button"
+            aria-pressed={active}
             onClick={() => bindPath && set(bindPath, opt.value)}
             className={clsx(
-              "inline-flex items-center gap-1 px-2 py-0.5 text-[10px] uppercase tracking-wider border rounded-sm transition-colors",
+              "inline-flex items-center gap-1 px-2 py-0.5 text-[10px] uppercase tracking-wider border rounded-(--radius-chip) transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               "ui-chip",
               active
                 ? "bg-primary text-primary-foreground border-primary"
                 : "bg-transparent text-muted-foreground border-border hover:border-foreground/40 hover:text-foreground",
             )}
           >
-            {OptIcon && <OptIcon className="w-3 h-3" />}
+            {OptIcon && <OptIcon aria-hidden="true" className="w-3 h-3" />}
             {resolve(opt.label)}
           </button>
         );

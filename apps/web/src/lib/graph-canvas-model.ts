@@ -114,6 +114,28 @@ function splitNodeLabel(name: string): string[] {
   return [glyphs.slice(0, middle).join(""), glyphs.slice(middle).join("")];
 }
 
+export interface GraphNodePalette {
+  selectedStroke?: string;
+  borderStroke?: string;
+}
+
+function parseHexLuminance(color: string): number | null {
+  const match = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.exec(color.trim());
+  if (!match) return null;
+  const raw = match[1]!;
+  const full =
+    raw.length === 3
+      ? `${raw[0]}${raw[0]}${raw[1]}${raw[1]}${raw[2]}${raw[2]}`
+      : raw;
+  const channels = [0, 2, 4].map((offset) => {
+    const channel = Number.parseInt(full.slice(offset, offset + 2), 16) / 255;
+    return channel <= 0.03928
+      ? channel / 12.92
+      : ((channel + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * channels[0]! + 0.7152 * channels[1]! + 0.0722 * channels[2]!;
+}
+
 export function drawNodeLabel(
   ctx: CanvasRenderingContext2D,
   node: ForceNode,
@@ -121,6 +143,7 @@ export function drawNodeLabel(
   y: number,
   _globalScale: number,
   selected: boolean,
+  palette?: GraphNodePalette,
 ): void {
   const lines = splitNodeLabel(node.name);
   const fontSize = Math.max(
@@ -140,10 +163,13 @@ export function drawNodeLabel(
   ctx.fill();
 
   ctx.lineWidth = selected ? 2.5 : 1.25;
-  ctx.strokeStyle = selected ? "#f8fafc" : "rgba(255,255,255,0.32)";
+  ctx.strokeStyle = selected
+    ? (palette?.selectedStroke ?? "#1d4ed8")
+    : (palette?.borderStroke ?? "rgba(100,116,139,0.5)");
   ctx.stroke();
 
-  ctx.fillStyle = "#f8fafc";
+  const lum = parseHexLuminance(node.color);
+  ctx.fillStyle = lum !== null && lum > 0.179 ? "#0f172a" : "#f8fafc";
   ctx.font = `${fontSize}px sans-serif`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";

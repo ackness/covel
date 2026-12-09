@@ -42,7 +42,14 @@ export const Row: ComponentRenderer = ({ element, children }) => {
   const alignClass = alignClasses[align] ?? "items-center";
   const justifyClass = justify ? (justifyClasses[justify] ?? "") : "";
   return (
-    <div className={clsx("flex flex-row", gapClass, alignClass, justifyClass)}>
+    <div
+      className={clsx(
+        "flex flex-row flex-wrap min-w-0",
+        gapClass,
+        alignClass,
+        justifyClass,
+      )}
+    >
       {children}
     </div>
   );
@@ -51,15 +58,17 @@ export const Row: ComponentRenderer = ({ element, children }) => {
 export const Grid: ComponentRenderer = ({ element, children }) => {
   const cols = (element.props?.cols as number) ?? 2;
   return (
-    <div
-      className={clsx("grid gap-3", {
-        "grid-cols-1": cols === 1,
-        "grid-cols-2": cols === 2,
-        "grid-cols-3": cols === 3,
-        "grid-cols-4": cols === 4,
-      })}
-    >
-      {children}
+    <div className="@container min-w-0">
+      <div
+        className={clsx("grid gap-3", {
+          "grid-cols-1": cols === 1,
+          "grid-cols-1 @xs:grid-cols-2": cols === 2,
+          "grid-cols-1 @xs:grid-cols-2 @md:grid-cols-3": cols === 3,
+          "grid-cols-1 @xs:grid-cols-2 @lg:grid-cols-4": cols === 4,
+        })}
+      >
+        {children}
+      </div>
     </div>
   );
 };
@@ -135,7 +144,7 @@ export const TagList: ComponentRenderer = ({ element }) => {
       {tags.map((tag) => (
         <span
           key={tag}
-          className="ui-chip text-[9px] px-1.5 py-0.5 bg-muted text-muted-foreground"
+          className="ui-chip text-[10px] px-1.5 py-0.5 bg-muted text-muted-foreground"
         >
           {tag}
         </span>
@@ -151,7 +160,7 @@ export const StatBar: ComponentRenderer = ({ element }) => {
   const label = resolve(element.props?.label);
   const value = (element.props?.value as number) ?? 0;
   const max = (element.props?.max as number) ?? 100;
-  const pct = Math.min(100, Math.max(0, (value / max) * 100));
+  const pct = max > 0 ? Math.min(100, Math.max(0, (value / max) * 100)) : 0;
 
   return (
     <div className="space-y-1">
@@ -161,7 +170,14 @@ export const StatBar: ComponentRenderer = ({ element }) => {
           {value}/{max}
         </span>
       </div>
-      <div className="ui-meter-track h-1.5 bg-muted rounded-full overflow-hidden">
+      <div
+        role="progressbar"
+        aria-label={label || undefined}
+        aria-valuenow={value}
+        aria-valuemin={0}
+        aria-valuemax={max}
+        className="ui-meter-track h-1.5 bg-muted rounded-full overflow-hidden"
+      >
         <div
           className="ui-meter-fill h-full bg-primary rounded-full transition-all"
           style={{ width: `${pct}%` }}
@@ -176,7 +192,7 @@ export const Progress: ComponentRenderer = ({ element }) => {
   const value = (element.props?.value as number) ?? 0;
   const max = (element.props?.max as number) ?? 100;
   const label = resolve(element.props?.label);
-  const pct = Math.min(100, Math.max(0, (value / max) * 100));
+  const pct = max > 0 ? Math.min(100, Math.max(0, (value / max) * 100)) : 0;
 
   return (
     <div className="space-y-1">
@@ -185,9 +201,16 @@ export const Progress: ComponentRenderer = ({ element }) => {
           {label}
         </span>
       )}
-      <div className="ui-meter-track h-2 bg-muted rounded-full overflow-hidden">
+      <div
+        role="progressbar"
+        aria-label={label || undefined}
+        aria-valuenow={value}
+        aria-valuemin={0}
+        aria-valuemax={max}
+        className="ui-meter-track h-2 bg-muted rounded-full overflow-hidden"
+      >
         <div
-          className="ui-meter-fill h-full bg-emerald-500 rounded-full transition-all"
+          className="ui-meter-fill h-full bg-primary rounded-full transition-all"
           style={{ width: `${pct}%` }}
         />
       </div>
@@ -224,15 +247,18 @@ export const Section: ComponentRenderer = ({ element, children }) => {
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className="ui-eyebrow flex w-full items-center gap-1.5 py-1 text-[11px] text-muted-foreground hover:text-foreground transition-colors"
+        className="ui-eyebrow flex w-full items-center gap-1.5 rounded-(--radius-control) py-1 text-[11px] text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors"
       >
         <Chevron
+          aria-hidden="true"
           className={clsx(
             "w-3 h-3 transition-transform shrink-0",
             open && "rotate-90",
           )}
         />
-        {SectionIcon && <SectionIcon className="w-3 h-3 shrink-0" />}
+        {SectionIcon && (
+          <SectionIcon aria-hidden="true" className="w-3 h-3 shrink-0" />
+        )}
         <span className="truncate text-left">{title}</span>
       </button>
       {open && (
@@ -297,7 +323,7 @@ export function renderJsonValue(value: unknown, depth: number): ReactNode {
           {value.map((v, i) => (
             <span
               key={i}
-              className="ui-chip text-[9px] px-1.5 py-0.5 bg-muted text-muted-foreground"
+              className="ui-chip text-[10px] px-1.5 py-0.5 bg-muted text-muted-foreground"
             >
               {String(v)}
             </span>

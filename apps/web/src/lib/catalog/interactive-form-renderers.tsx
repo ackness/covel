@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { ComponentRenderer } from "@json-render/react";
 import { RepeatScopeProvider, useStateStore } from "@json-render/react";
@@ -17,12 +17,15 @@ import {
 // ── Color accents shared by Tabs ────────────────────────────────────────────
 
 const tabColorAccents: Record<string, string> = {
-  red: "border-red-500 text-red-600 dark:text-red-400",
-  amber: "border-amber-500 text-amber-600 dark:text-amber-400",
-  blue: "border-blue-500 text-blue-600 dark:text-blue-400",
-  green: "border-green-500 text-green-600 dark:text-green-400",
-  purple: "border-purple-500 text-purple-600 dark:text-purple-400",
-  cyan: "border-cyan-500 text-cyan-600 dark:text-cyan-400",
+  red: "border-red-600 text-red-700 dark:border-red-400 dark:text-red-300",
+  amber:
+    "border-amber-600 text-amber-800 dark:border-amber-400 dark:text-amber-300",
+  blue: "border-blue-600 text-blue-700 dark:border-blue-400 dark:text-blue-300",
+  green:
+    "border-green-600 text-green-800 dark:border-green-400 dark:text-green-300",
+  purple:
+    "border-purple-600 text-purple-700 dark:border-purple-400 dark:text-purple-300",
+  cyan: "border-cyan-600 text-cyan-800 dark:border-cyan-400 dark:text-cyan-300",
 };
 
 /**
@@ -36,6 +39,7 @@ const tabColorAccents: Record<string, string> = {
  */
 export const Tabs: ComponentRenderer = ({ element, bindings }) => {
   const resolve = useI18nResolver();
+  const fallbackPrefix = useId();
   const tabs = asOptionArray(element.props?.tabs) as unknown as FilterTab[];
   const value = (element.props?.value as string) ?? tabs[0]?.value ?? "";
   const counts = element.props?.counts as Record<string, number> | undefined;
@@ -43,13 +47,24 @@ export const Tabs: ComponentRenderer = ({ element, bindings }) => {
   const bindPath = bindings?.value;
   const onChange = element.props?.__onChange as
     ((next: string) => void) | undefined;
+  const tabPrefix =
+    (element.props?.__tabPrefix as string | undefined) ?? fallbackPrefix;
+  const panelId = element.props?.__panelId as string | undefined;
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const activeIdx = tabs.findIndex((tab) => tab.value === value);
+  const rovingIdx = activeIdx >= 0 ? activeIdx : 0;
+
+  const activateTab = (tabValue: string) => {
+    if (onChange) onChange(tabValue);
+    else if (bindPath) set(bindPath, tabValue);
+  };
 
   return (
     <div
       role="tablist"
       className="flex flex-wrap gap-2 border-b border-border pb-1"
     >
-      {tabs.map((tab) => {
+      {tabs.map((tab, index) => {
         const active = value === tab.value;
         const TabIcon = resolveIcon(tab.icon);
         const accent = active && tab.color ? tabColorAccents[tab.color] : "";
@@ -57,25 +72,42 @@ export const Tabs: ComponentRenderer = ({ element, bindings }) => {
         return (
           <button
             key={tab.value}
+            ref={(el) => {
+              tabRefs.current[index] = el;
+            }}
+            id={`${tabPrefix}-tab-${index}`}
             type="button"
             role="tab"
             aria-selected={active}
-            onClick={() => {
-              if (onChange) onChange(tab.value);
-              else if (bindPath) set(bindPath, tab.value);
+            aria-controls={panelId}
+            tabIndex={index === rovingIdx ? 0 : -1}
+            onClick={() => activateTab(tab.value)}
+            onKeyDown={(e) => {
+              if (tabs.length === 0) return;
+              let nextIndex: number | null = null;
+              if (e.key === "ArrowRight") nextIndex = (index + 1) % tabs.length;
+              else if (e.key === "ArrowLeft")
+                nextIndex = (index - 1 + tabs.length) % tabs.length;
+              else if (e.key === "Home") nextIndex = 0;
+              else if (e.key === "End") nextIndex = tabs.length - 1;
+              if (nextIndex === null) return;
+              e.preventDefault();
+              const nextTab = tabs[nextIndex];
+              if (!nextTab) return;
+              activateTab(nextTab.value);
+              tabRefs.current[nextIndex]?.focus();
             }}
             className={clsx(
-              "inline-flex items-center gap-1 px-2 py-1 text-[11px] border-b-2 -mb-1.25 transition-colors",
-              "ui-eyebrow px-2.5 py-1 border-b-[1.5px]",
+              "inline-flex items-center gap-1 ui-eyebrow px-2.5 py-1 text-[11px] border-b-2 -mb-1.25 rounded-t-(--radius-control) transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               active
                 ? clsx("text-foreground", accent || "border-foreground")
                 : "border-transparent text-muted-foreground hover:text-foreground",
             )}
           >
-            {TabIcon && <TabIcon className="w-3 h-3" />}
+            {TabIcon && <TabIcon className="w-3 h-3" aria-hidden="true" />}
             {resolve(tab.label)}
             {count !== undefined && (
-              <span className="text-[10px] text-muted-foreground/70 ml-0.5 font-mono">
+              <span className="text-[10px] text-muted-foreground ml-0.5 font-mono">
                 ({count})
               </span>
             )}
@@ -101,6 +133,9 @@ export function createFilterContainer(
   }) => {
     const { t } = useTranslation();
     const resolve = useI18nResolver();
+    const containerId = useId();
+    const tabPrefix = `${containerId}-tabs`;
+    const panelId = `${containerId}-panel`;
     // Same unvalidated-spec rules as every other renderer. These three deserve
     // the guard more than most: they are only touched on interaction (the first
     // search keystroke, a tab click), so a bad shape renders fine and then
@@ -171,18 +206,28 @@ export function createFilterContainer(
 
     const fallbackEmpty =
       filterField || searchQuery ? t("common.noMatch") : t("common.noData");
+    const activeTabIndex = Math.max(
+      0,
+      filterTabs.findIndex((tab) => tab.value === activeFilter),
+    );
+    const activeTabId = showTabs
+      ? `${tabPrefix}-tab-${activeTabIndex}`
+      : undefined;
 
     return (
       <div className="flex flex-col gap-2">
         {showSearch && (
           <div className="relative">
-            <SearchIcon className="absolute left-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
+            <SearchIcon
+              aria-hidden="true"
+              className="absolute left-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground"
+            />
             <input
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={searchPlaceholder}
-              aria-label={searchPlaceholder || "search"}
+              aria-label={searchPlaceholder || t("common.search", "Search")}
               className="ui-input-shell w-full bg-background border border-border pl-7 pr-3 py-1.5 text-xs outline-none focus:ring-1 focus:ring-ring text-foreground placeholder:text-muted-foreground"
             />
           </div>
@@ -195,6 +240,8 @@ export function createFilterContainer(
                 tabs: filterTabs,
                 value: activeFilter,
                 __onChange: setActiveFilter,
+                __tabPrefix: tabPrefix,
+                __panelId: panelId,
                 counts: tabCounts,
               },
             }}
@@ -206,9 +253,14 @@ export function createFilterContainer(
             })}
           />
         )}
-        <div className="flex flex-col gap-2">
+        <div
+          id={showTabs ? panelId : undefined}
+          role={showTabs ? "tabpanel" : undefined}
+          aria-labelledby={activeTabId}
+          className="flex flex-col gap-2"
+        >
           {filtered.length === 0 && (
-            <p className="ui-empty-copy text-xs italic text-center py-4 mx-auto">
+            <p className="ui-empty-copy text-xs text-center py-4 mx-auto">
               {emptyMessage || fallbackEmpty}
             </p>
           )}
@@ -264,7 +316,7 @@ export function createFilterContainer(
         const Component = getRenderer(componentName);
         if (!Component) {
           return (
-            <p className="text-xs text-red-500 italic">
+            <p className="text-xs text-destructive">
               FilterContainer footer: component &quot;{componentName}&quot; not
               found
             </p>

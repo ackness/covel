@@ -41,12 +41,15 @@ export const iconSizeClasses: Record<string, string> = {
  * (background + text + border).
  */
 export const badgeColorMap: Record<string, string> = {
-  red: "bg-red-500/10 text-red-600 border-red-500/30",
-  amber: "bg-amber-500/10 text-amber-600 border-amber-500/30",
-  blue: "bg-blue-500/10 text-blue-600 border-blue-500/30",
-  green: "bg-green-500/10 text-green-600 border-green-500/30",
-  purple: "bg-purple-500/10 text-purple-600 border-purple-500/30",
-  cyan: "bg-cyan-500/10 text-cyan-600 border-cyan-500/30",
+  red: "bg-red-500/10 text-red-700 dark:text-red-300 border-red-500/30",
+  amber:
+    "bg-amber-500/10 text-amber-800 dark:text-amber-300 border-amber-500/30",
+  blue: "bg-blue-500/10 text-blue-700 dark:text-blue-300 border-blue-500/30",
+  green:
+    "bg-green-500/10 text-green-800 dark:text-green-300 border-green-500/30",
+  purple:
+    "bg-purple-500/10 text-purple-700 dark:text-purple-300 border-purple-500/30",
+  cyan: "bg-cyan-500/10 text-cyan-800 dark:text-cyan-300 border-cyan-500/30",
 };
 
 /**
@@ -54,10 +57,10 @@ export const badgeColorMap: Record<string, string> = {
  * in EntryCard.
  */
 export const categoryIconColors: Record<string, string> = {
-  red: "text-red-500 dark:text-red-400",
-  amber: "text-amber-500 dark:text-amber-400",
-  blue: "text-blue-500 dark:text-blue-400",
-  green: "text-green-500 dark:text-green-400",
-  purple: "text-purple-500 dark:text-purple-400",
-  cyan: "text-cyan-500 dark:text-cyan-400",
+  red: "text-red-600 dark:text-red-400",
+  amber: "text-amber-700 dark:text-amber-400",
+  blue: "text-blue-600 dark:text-blue-400",
+  green: "text-green-700 dark:text-green-400",
+  purple: "text-purple-600 dark:text-purple-400",
+  cyan: "text-cyan-700 dark:text-cyan-400",
 };

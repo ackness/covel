@@ -37,11 +37,11 @@ const CATEGORY_ORDER: readonly CatId[] = [
 ];
 
 const CATEGORY_META: Record<CatId, { icon: string; tone: string }> = {
-  stats: { icon: "heart", tone: "text-red-500 dark:text-red-400" },
-  bio: { icon: "book-user", tone: "text-blue-500 dark:text-blue-400" },
-  abilities: { icon: "swords", tone: "text-amber-500 dark:text-amber-400" },
-  equipment: { icon: "backpack", tone: "text-green-500 dark:text-green-400" },
-  social: { icon: "users", tone: "text-purple-500 dark:text-purple-400" },
+  stats: { icon: "heart", tone: "text-red-600 dark:text-red-400" },
+  bio: { icon: "book-user", tone: "text-blue-600 dark:text-blue-400" },
+  abilities: { icon: "swords", tone: "text-amber-700 dark:text-amber-400" },
+  equipment: { icon: "backpack", tone: "text-green-700 dark:text-green-400" },
+  social: { icon: "users", tone: "text-purple-600 dark:text-purple-400" },
 };
 
 function AttributeProgressBar({
@@ -179,7 +179,11 @@ function AttributeRow({ attr, value }: { attr: AttrDefLite; value: unknown }) {
       <div className="flex items-center justify-between gap-2 text-[11px]">
         <span className="text-muted-foreground">{label}</span>
         <span
-          className={value ? "text-emerald-500" : "text-muted-foreground/60"}
+          className={
+            value
+              ? "text-emerald-700 dark:text-emerald-400"
+              : "text-muted-foreground/60"
+          }
         >
           {value ? "✓" : "—"}
         </span>
@@ -316,7 +320,7 @@ export const CharacterFieldsView: ComponentRenderer = ({ element }) => {
           <div key={cat} className="space-y-1">
             <div className={clsx("flex items-center gap-1.5", meta.tone)}>
               {Icon && <Icon className="h-3 w-3" />}
-              <span className="text-[9px] font-semibold uppercase tracking-widest">
+              <span className="text-[10px] font-semibold uppercase tracking-widest">
                 {t(`character.categories.${cat}`, cat)}
               </span>
             </div>
@@ -332,7 +336,7 @@ export const CharacterFieldsView: ComponentRenderer = ({ element }) => {
 
       {unknownKeys.length > 0 && (
         <div className="space-y-1 pt-1 border-t border-dashed border-border/40">
-          <div className="text-[9px] font-semibold uppercase tracking-widest text-muted-foreground">
+          <div className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">
             {t("character.categories.custom", "Other")}
           </div>
           <div className="space-y-0.5">

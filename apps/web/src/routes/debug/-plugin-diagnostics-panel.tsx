@@ -6,6 +6,7 @@ import type {
 } from "@covel/shared";
 import { Button } from "@/components/ui/button.js";
 import { getPluginDiagnostics } from "@/services/api.js";
+import { fmtTime } from "./-debug-helpers.js";
 
 interface LoadedSnapshot {
   key: string;
@@ -199,10 +200,10 @@ export function PluginDiagnosticsPanel({
             <table className="w-full text-left text-xs">
               <thead>
                 <tr>
-                  <th className="p-2">
+                  <th scope="col" className="p-2">
                     {t("debugger.plugins.providerPoint", "Provider / point")}
                   </th>
-                  <th className="p-2">
+                  <th scope="col" className="p-2">
                     {t(
                       "debugger.plugins.callCounts",
                       "Total / success / error / timeout / cancelled",
@@ -240,22 +241,22 @@ export function PluginDiagnosticsPanel({
               <table className="min-w-190 w-full text-left text-xs">
                 <thead className="bg-(--surface-inset) text-muted-foreground">
                   <tr>
-                    <th className="p-2">
+                    <th scope="col" className="p-2">
                       {t("debugger.plugins.completed", "Completed")}
                     </th>
-                    <th className="p-2">
+                    <th scope="col" className="p-2">
                       {t("debugger.plugins.caller", "Caller → provider")}
                     </th>
-                    <th className="p-2">
+                    <th scope="col" className="p-2">
                       {t("debugger.plugins.service", "Service")}
                     </th>
-                    <th className="p-2">
+                    <th scope="col" className="p-2">
                       {t("debugger.plugins.outcome", "Outcome")}
                     </th>
-                    <th className="p-2">
+                    <th scope="col" className="p-2">
                       {t("debugger.plugins.duration", "Duration")}
                     </th>
-                    <th className="p-2">
+                    <th scope="col" className="p-2">
                       {t("debugger.plugins.context", "Call / parent / turn")}
                     </th>
                   </tr>
@@ -266,8 +267,14 @@ export function PluginDiagnosticsPanel({
                       key={call.callId}
                       className="border-t border-(--rule-color) align-top"
                     >
-                      <td className="p-2 whitespace-nowrap">
-                        {call.completedAt}
+                      <td
+                        className="p-2 whitespace-nowrap"
+                        title={call.completedAt}
+                      >
+                        {fmtTime(call.completedAt, {
+                          withMillis: false,
+                          alwaysDate: true,
+                        })}
                       </td>
                       <td className="p-2 font-mono break-all">
                         {call.callerPluginId} → {call.providerPluginId}
