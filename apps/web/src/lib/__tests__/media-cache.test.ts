@@ -1,3 +1,4 @@
+// @vitest-environment node
 import "fake-indexeddb/auto";
 import { Blob as NativeBlob } from "node:buffer";
 import {

@@ -1,5 +1,6 @@
 // @vitest-environment node
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import i18n, { i18nReady } from "@/i18n";
 import type { SessionWorkspace } from "@/services/data-service.js";
 import type { SessionRecord } from "@/services/api";
 import { ApiError } from "@/services/api/request.js";
@@ -87,6 +88,11 @@ function fixture() {
     inWorkspace: () => inWorkspace,
   };
 }
+
+beforeAll(async () => {
+  await i18nReady;
+  await i18n.changeLanguage("zh-CN");
+});
 
 beforeEach(() => {
   vi.resetAllMocks();

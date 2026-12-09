@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearSessionCredentialFixtures } from "../../test/session-credentials.js";
 import Dexie from "dexie";

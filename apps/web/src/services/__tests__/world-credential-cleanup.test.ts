@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { clearSessionCredentialFixtures } from "../../test/session-credentials.js";
 import { serializeLogged } from "../../test/serialize-logged.js";

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, expect, it, vi } from "vitest";
 import { getSessionExecution } from "../api/sessions.js";
 import { ApiError } from "../api/request.js";

@@ -1,7 +1,7 @@
 // @vitest-environment node
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { SettingsStoreApi } from "@covel/settings";
-import i18n from "@/i18n";
+import i18n, { i18nReady } from "@/i18n";
 import {
   buildNavTree,
   filterNav,
@@ -13,6 +13,11 @@ const emptyStore = {
 } as unknown as SettingsStoreApi;
 
 describe("operator access settings navigation", () => {
+  beforeAll(async () => {
+    await i18nReady;
+    await i18n.changeLanguage("zh-CN");
+  });
+
   afterEach(async () => {
     await i18n.changeLanguage("zh-CN");
   });

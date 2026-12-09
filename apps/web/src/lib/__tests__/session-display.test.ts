@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { beforeAll, expect, it } from "vitest";
 import i18n from "@/i18n/index.js";
 import { orderedSaveHistory, suggestForkName } from "../session-display.js";

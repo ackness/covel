@@ -1,3 +1,4 @@
+// @vitest-environment node
 import "fake-indexeddb/auto";
 import { expect, it, vi } from "vitest";
 import { LocalDataService } from "../data-service/local.js";
