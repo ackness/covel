@@ -179,8 +179,12 @@ test("selectWebServerModes narrows frontend web servers safely and fails open", 
     needProd: false,
     needDev: true,
   });
-  // Production-only vs dev-only spec filters (including line numbers and mixed filters)
+  // Production-only vs dev-only spec filters (including leading ./, line numbers, and mixed filters)
   assert.deepEqual(pw(["tests/e2e/onboarding.spec.ts:31"]), {
+    needProd: true,
+    needDev: false,
+  });
+  assert.deepEqual(pw(["./tests/e2e/onboarding.spec.ts:31"]), {
     needProd: true,
     needDev: false,
   });
@@ -202,6 +206,15 @@ test("selectWebServerModes narrows frontend web servers safely and fails open", 
     needDev: true,
   });
   assert.deepEqual(pw(["tests/e2e/does-not-exist.spec.ts"]), {
+    needProd: true,
+    needDev: true,
+  });
+  // Regex-like filters fail open without building dynamic regular expressions
+  assert.deepEqual(pw(["onboarding|notice-bell"]), {
+    needProd: true,
+    needDev: true,
+  });
+  assert.deepEqual(pw(["(a+)+$"]), {
     needProd: true,
     needDev: true,
   });

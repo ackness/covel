@@ -170,18 +170,21 @@ export function selectWebServerModes(argv, specs, sourceSpecs) {
   let specProd = true;
   let specDev = true;
   if (positional.length > 0) {
-    const patterns = [];
+    const needles = [];
     for (const raw of positional) {
-      const cleaned = raw.replaceAll("\\", "/").replace(/:\d+(?::\d+)?$/, "");
-      try {
-        patterns.push(new RegExp(cleaned, "i"));
-      } catch {
+      const cleaned = raw
+        .replaceAll("\\", "/")
+        .replace(/^(?:\.\/)+/, "")
+        .replace(/:\d+(?::\d+)?$/, "");
+      if (!cleaned || !/^[a-zA-Z0-9._/@-]+$/.test(cleaned)) {
         return { ...ALL_MODES };
       }
+      needles.push(cleaned.toLowerCase());
     }
-    const matched = specs.filter((spec) =>
-      patterns.some((pattern) => pattern.test(`tests/e2e/${spec}`)),
-    );
+    const matched = specs.filter((spec) => {
+      const candidate = `tests/e2e/${spec}`.toLowerCase();
+      return needles.some((needle) => candidate.includes(needle));
+    });
     if (matched.length === 0) return { ...ALL_MODES };
     specProd = matched.some((spec) => !sourceSpecs.has(spec));
     specDev = matched.some((spec) => sourceSpecs.has(spec));
