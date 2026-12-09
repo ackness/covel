@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig, devices } from "@playwright/test";
+import { selectWebServerModes } from "./scripts/lib/e2e-webserver-selection.mjs";
 
 // Keep the default E2E stack isolated from `pnpm dev`: reusing a long-running
 // Vite process can retain a stale dependency-optimization failure, and the
@@ -30,6 +31,11 @@ const sourceSpecs = new Set(
   specs.filter((name) =>
     /["'`]\/src\//.test(readFileSync(new URL(name, specsDir), "utf8")),
   ),
+);
+const { needProd, needDev } = selectWebServerModes(
+  process.argv,
+  specs,
+  sourceSpecs,
 );
 const ignore = (names: string[]) => names.map((name) => `**/${name}`);
 const testHome = process.env.E2E_BASE_URL
@@ -118,23 +124,31 @@ export default defineConfig({
           gracefulShutdown: { signal: "SIGTERM", timeout: 5_000 },
           timeout: process.env.CI ? 120_000 : 60_000,
         },
-        {
-          command:
-            "pnpm --filter @covel/web dev --host 127.0.0.1 --port 5181 --strictPort",
-          env: { RUNTIME_PORT: "3101" },
-          url: e2eWebOrigin,
-          reuseExistingServer: false,
-          gracefulShutdown: { signal: "SIGTERM", timeout: 5_000 },
-          timeout: process.env.CI ? 120_000 : 60_000,
-        },
-        {
-          command:
-            "pnpm --filter @covel/web e2e:serve --host 127.0.0.1 --port 5183",
-          env: { RUNTIME_PORT: "3101" },
-          url: e2eBuildOrigin,
-          reuseExistingServer: false,
-          gracefulShutdown: { signal: "SIGTERM", timeout: 5_000 },
-          timeout: process.env.CI ? 180_000 : 120_000,
-        },
+        ...(needDev
+          ? [
+              {
+                command:
+                  "pnpm --filter @covel/web dev --host 127.0.0.1 --port 5181 --strictPort",
+                env: { RUNTIME_PORT: "3101" },
+                url: e2eWebOrigin,
+                reuseExistingServer: false,
+                gracefulShutdown: { signal: "SIGTERM", timeout: 5_000 },
+                timeout: process.env.CI ? 120_000 : 60_000,
+              },
+            ]
+          : []),
+        ...(needProd
+          ? [
+              {
+                command:
+                  "pnpm --filter @covel/web e2e:serve --host 127.0.0.1 --port 5183",
+                env: { RUNTIME_PORT: "3101" },
+                url: e2eBuildOrigin,
+                reuseExistingServer: false,
+                gracefulShutdown: { signal: "SIGTERM", timeout: 5_000 },
+                timeout: process.env.CI ? 180_000 : 120_000,
+              },
+            ]
+          : []),
       ],
 });

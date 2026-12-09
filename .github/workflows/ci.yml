@@ -318,11 +318,17 @@ jobs:
             turbo-web-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
             turbo-web-${{ runner.os }}-
 
-      # The only task in this job gets every runner core.
+      # Leave one core for OS/Node runtime headroom on 4-vCPU runners.
       - name: Test
         env:
-          VITEST_MAX_WORKERS: "4"
+          VITEST_MAX_WORKERS: "3"
         run: pnpm test --filter=@covel/web
+
+      - name: Probe web test order independence
+        if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+        env:
+          VITEST_MAX_WORKERS: "3"
+        run: pnpm --filter @covel/web exec vitest run --sequence.shuffle --retry=0
 
       - name: Save CI task cache
         if: ${{ success() && !inputs.release && inputs.commit == '' && steps.turbo-cache.outputs.cache-hit != 'true' }}
@@ -366,8 +372,14 @@ jobs:
       # Both shards execute directly; database/external state is not cached.
       - name: Test server
         env:
-          VITEST_MAX_WORKERS: "4"
+          VITEST_MAX_WORKERS: "3"
         run: pnpm --filter @covel/server test --shard=${{ matrix.shard }}/2
+
+      - name: Probe server test order independence
+        if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+        env:
+          VITEST_MAX_WORKERS: "3"
+        run: pnpm --filter @covel/server exec vitest run --shard=${{ matrix.shard }}/2 --sequence.shuffle --retry=0
 
   runtime:
     name: Runtime coverage floor
@@ -399,7 +411,7 @@ jobs:
       # This is the only runtime run; coverage thresholds remain enforced.
       - name: Runtime coverage floor
         env:
-          VITEST_MAX_WORKERS: "4"
+          VITEST_MAX_WORKERS: "3"
         run: pnpm test:coverage:runtime
 
   postgres:

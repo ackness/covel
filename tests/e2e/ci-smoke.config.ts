@@ -20,6 +20,7 @@ export default defineConfig({
   ],
   grep: /first visit starts|saved custom roles remain|debugger navigation opens|browser world edits and cascading deletion|AI world generation with a fake provider/,
   reporter: [
+    [fileURLToPath(new URL("../../scripts/e2e-sharding.mjs", import.meta.url))],
     ["list"],
     [
       "html",

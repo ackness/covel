@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { selectWebServerModes } from "../lib/e2e-webserver-selection.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 
@@ -139,4 +140,69 @@ test("extension config covers all acceptance files serially with first-failure e
     assert.equal(value.webServer[0].env.SERVER_PORT, "3102");
     assert.match(value.webServer[1].command, /--port 5182$/);
   }
+});
+
+test("selectWebServerModes narrows frontend web servers safely and fails open", () => {
+  const specs = [
+    "onboarding.spec.ts",
+    "notice-bell.spec.ts",
+    "settings-panels.spec.ts",
+  ];
+  const sourceSpecs = new Set(["notice-bell.spec.ts"]);
+  const pw = (args) =>
+    selectWebServerModes(
+      ["node", "/repo/node_modules/.bin/playwright", "test", ...args],
+      specs,
+      sourceSpecs,
+    );
+
+  // Outside playwright CLI -> both servers
+  assert.deepEqual(
+    selectWebServerModes(
+      ["node", "--eval", "import('./playwright.config.ts')"],
+      specs,
+      sourceSpecs,
+    ),
+    { needProd: true, needDev: true },
+  );
+  // Sharded or unfiltered runs -> both servers
+  assert.deepEqual(pw(["--shard=1/8", "--workers=1"]), {
+    needProd: true,
+    needDev: true,
+  });
+  // Single project selection
+  assert.deepEqual(pw(["--project=chromium"]), {
+    needProd: true,
+    needDev: false,
+  });
+  assert.deepEqual(pw(["--project", "chromium-dev"]), {
+    needProd: false,
+    needDev: true,
+  });
+  // Production-only vs dev-only spec filters (including line numbers and mixed filters)
+  assert.deepEqual(pw(["tests/e2e/onboarding.spec.ts:31"]), {
+    needProd: true,
+    needDev: false,
+  });
+  assert.deepEqual(pw(["tests/e2e/notice-bell.spec.ts"]), {
+    needProd: false,
+    needDev: true,
+  });
+  assert.deepEqual(pw(["onboarding.spec.ts", "notice-bell.spec.ts"]), {
+    needProd: true,
+    needDev: true,
+  });
+  // Unknown project, unknown flag, or unmatched filter -> fail open
+  assert.deepEqual(pw(["--project=chromium*"]), {
+    needProd: true,
+    needDev: true,
+  });
+  assert.deepEqual(pw(["--future-flag", "tests/e2e/onboarding.spec.ts"]), {
+    needProd: true,
+    needDev: true,
+  });
+  assert.deepEqual(pw(["tests/e2e/does-not-exist.spec.ts"]), {
+    needProd: true,
+    needDev: true,
+  });
 });
