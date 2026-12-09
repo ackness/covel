@@ -51,6 +51,7 @@ export function MediaPreviewDialog({
     >
       <DialogContent
         showCloseButton={false}
+        aria-describedby={undefined}
         className="flex w-auto max-w-[95vw] max-h-[92vh] flex-col gap-0 overflow-hidden p-0"
       >
         {mediaRef ? (

@@ -225,3 +225,30 @@ it("keeps a visible focus ring around the settings search", () => {
   });
   expect(search.parentElement?.className).toContain("focus-within:ring-1");
 });
+
+it("avoids auto-focusing the search box on coarse-pointer devices and shows sidebar scroll fade", () => {
+  const originalMatchMedia = window.matchMedia;
+  window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+    matches: query === "(pointer: coarse)",
+    media: query,
+    onchange: null,
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  }));
+  try {
+    render(<SettingsDialog open onOpenChange={vi.fn()} />);
+    const search = screen.getByRole("textbox", {
+      name: i18n.t("settings.searchPlaceholder"),
+    });
+    expect(document.activeElement).not.toBe(search);
+    const nav = screen.getByRole("navigation", {
+      name: i18n.t("settings.title"),
+    });
+    expect(nav.parentElement?.querySelector(".bg-linear-to-t")).toBeTruthy();
+  } finally {
+    window.matchMedia = originalMatchMedia;
+  }
+});

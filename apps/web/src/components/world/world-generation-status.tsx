@@ -79,11 +79,11 @@ function PartList({
             className="flex items-center gap-2 text-xs"
           >
             {part.state === "done" ? (
-              <Check className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+              <Check className="h-3.5 w-3.5 shrink-0 text-emerald-700 dark:text-emerald-400" />
             ) : part.state === "active" ? (
               <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" />
             ) : part.state === "failed" ? (
-              <AlertCircle className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+              <AlertCircle className="h-3.5 w-3.5 shrink-0 text-amber-700 dark:text-amber-400" />
             ) : (
               <Circle className="h-3.5 w-3.5 shrink-0 text-muted-foreground/40" />
             )}
@@ -122,7 +122,10 @@ export function WorldGenerationStatus({
   if (phase === "error") {
     if (!error) return null;
     return (
-      <div className="flex items-start gap-3 rounded-(--radius-control) border border-destructive/30 bg-destructive/10 p-4">
+      <div
+        role="alert"
+        className="flex items-start gap-3 rounded-(--radius-control) border border-destructive/30 bg-destructive/10 p-4"
+      >
         <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
         <div className="min-w-0 flex-1">
           <p className="text-sm font-medium text-destructive">
@@ -135,8 +138,11 @@ export function WorldGenerationStatus({
             <p className="mt-2 text-xs leading-relaxed text-foreground/80">
               {t(
                 "world.aiIdleTimeoutHint",
-                'The model sent nothing for the whole wait. You can set a longer wait in Settings → {{group}}: "World authoring: wait for the model".',
-                { group: t("settings.groupGeneral", "General") },
+                'The model sent nothing for the whole wait. You can set a longer wait in Settings → {{group}} → {{pane}}: "World authoring: wait for the model".',
+                {
+                  group: t("settings.groupAdvanced", "Advanced"),
+                  pane: t("settings.advancedNavLabel", "Options"),
+                },
               )}
             </p>
           )}
@@ -157,9 +163,12 @@ export function WorldGenerationStatus({
 
   if (phase === "done") {
     return (
-      <div className="flex items-center gap-3 rounded-(--radius-control) border border-emerald-500/30 bg-emerald-500/10 p-4">
-        <Check className="h-4 w-4 shrink-0 text-emerald-500" />
-        <p className="text-sm font-medium text-emerald-500">
+      <div
+        role="status"
+        className="flex items-center gap-3 rounded-(--radius-control) border border-emerald-600/30 bg-emerald-500/10 p-4 dark:border-emerald-400/30"
+      >
+        <Check className="h-4 w-4 shrink-0 text-emerald-700 dark:text-emerald-400" />
+        <p className="text-sm font-medium text-emerald-700 dark:text-emerald-400">
           {doneLabel ?? t("world.aiDone", "World created successfully!")}
         </p>
       </div>

@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Bell, Copy } from "lucide-react";
+import { Bell, Copy, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   NOTICE_ICONS,
@@ -41,10 +41,18 @@ export function NoticeBell({ sessionId }: { readonly sessionId?: string }) {
   const [group, setGroup] = useState<Group>(sessionId ? "session" : "all");
   const { containerRef, triggerRef } = useDismissibleMenu(open, setOpen, true);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const wasOpenRef = useRef(false);
   useLayoutEffect(() => {
+    const wasOpen = wasOpenRef.current;
+    wasOpenRef.current = open;
+    if (!open) return;
+    if (!wasOpen) {
+      (closeButtonRef.current ?? dialogRef.current)?.focus();
+    }
     const container = containerRef.current;
     const dialog = dialogRef.current;
-    if (!open || !container || !dialog) return;
+    if (!container || !dialog) return;
 
     const viewport = window.visualViewport;
     const updatePosition = () => {
@@ -117,7 +125,7 @@ export function NoticeBell({ sessionId }: { readonly sessionId?: string }) {
       aria-pressed={effective === value}
       onClick={() => setGroup(value)}
       className={cn(
-        "rounded px-2 py-0.5 text-xs",
+        "min-h-6 rounded-(--radius-control) px-2.5 py-0.5 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         effective === value
           ? "bg-accent text-accent-foreground"
           : "text-muted-foreground hover:bg-muted/60",
@@ -159,10 +167,29 @@ export function NoticeBell({ sessionId }: { readonly sessionId?: string }) {
       {open && (
         <div
           ref={dialogRef}
+          tabIndex={-1}
           role="dialog"
           aria-label={t("notice.bell.title")}
           className="ui-dialog-shell absolute z-60 flex max-h-[min(32rem,70dvh,var(--notice-bell-space))] w-96 flex-col gap-2 overflow-y-auto p-3 text-sm"
         >
+          <div className="flex items-center justify-between gap-2 border-b border-border pb-1.5">
+            <span className="text-xs font-medium">
+              {t("notice.bell.title")}
+            </span>
+            <button
+              ref={closeButtonRef}
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                triggerRef.current?.focus();
+              }}
+              aria-label={t("common.close")}
+              title={t("common.close")}
+              className="inline-flex min-h-6 min-w-6 items-center justify-center rounded-(--radius-control) text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <X aria-hidden="true" className="size-3.5" />
+            </button>
+          </div>
           {cards.length > 0 && (
             <section aria-label={t("notice.bell.open")}>
               <h2 className="mb-1 text-xs font-medium text-muted-foreground">
@@ -176,7 +203,7 @@ export function NoticeBell({ sessionId }: { readonly sessionId?: string }) {
                       <button
                         type="button"
                         onClick={() => openCard(notice.key)}
-                        className="flex w-full items-start gap-2 rounded-(--radius-control) px-2 py-1.5 text-left hover:bg-muted/60"
+                        className="flex w-full items-start gap-2 rounded-(--radius-control) px-2 py-1.5 text-left hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       >
                         <Icon
                           aria-hidden="true"
@@ -276,9 +303,9 @@ function HistoryRow({
           onClick={() => void copyText(item.detail!)}
           title={copyLabel}
           aria-label={copyLabel}
-          className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+          className="inline-flex min-h-6 min-w-6 items-center justify-center rounded-(--radius-control) p-1 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <Copy className="size-3.5" />
+          <Copy aria-hidden="true" className="size-3.5" />
         </button>
       )}
     </li>
