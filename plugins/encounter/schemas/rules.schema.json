@@ -12,6 +12,11 @@
       "minLength": 1,
       "description": "The id of the number attribute that holds hit points, with a maximum. Default hp."
     },
+    "maxHpAttribute": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The id of a number attribute that holds each character's own maximum hit points. Default: the hit point attribute's max."
+    },
     "attackAttributes": {
       "type": "array",
       "minItems": 1,

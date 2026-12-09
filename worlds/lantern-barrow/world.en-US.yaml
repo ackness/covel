@@ -57,6 +57,9 @@ characterSchema:
       description:
         Lost when you are hurt; restored by rest and healing. At 0, you collapse
         rather than die immediately.
+    - id: maxHp
+      name: Max Hit Points
+      description: The most hit points you can recover to. Rest and healing never go above it.
     - id: condition
       name: Condition
       description: Current, visible conditions such as injury, poisoning, or fear.

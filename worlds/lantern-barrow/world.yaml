@@ -102,6 +102,14 @@ characterSchema:
       defaultValue: 12
       category: stats
       description: 受伤时下降，休息与治疗时恢复。降到 0 会倒下，而不是立刻死亡。
+    - id: maxHp
+      name: 生命上限
+      type: number
+      min: 1
+      max: 20
+      defaultValue: 12
+      category: stats
+      description: 生命最多能恢复到多少。休息和治疗都不会超过它。
     - id: condition
       name: 状态
       type: string

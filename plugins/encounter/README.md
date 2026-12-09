@@ -6,7 +6,7 @@
 
 - `runtimes/tactician/`：pre-turn function runtime。读取世界的敌人（`encounter.foes@1`）、战斗规则（`encounter.rules@1`）、进行中的战斗、剩下的生命骰、行动角色的属性，以及 `inventory.bag@2` 里已装备的武器（`effects.damage`）、护甲（`effects.armor`）和带着的治疗物品（`effects.heal`）。用 `ctx.random` 预掷骰子：没有战斗时掷先攻、短休的生命骰和治疗骰，通过 `story-context@1` 告诉故事可以和哪些敌人开打、休息和治疗物品能恢复多少；战斗中掷这一轮（主角两颗 d20 供优势/劣势、伤害骰和暴击骰，每个站着的敌人两颗 d20、伤害骰和一颗豁免骰，以及治疗骰），按先攻顺序把每种可能的结果列给故事。私有输出 `plan` 给本包的 recorder，进程内另留一份给守卫。
 - `hooks/verify-round.js`：`PreToolUse` 守卫。故事发出 `combat.round` 时对照计划，回执不合法或 `hit` 与骰子不符就退回并给出正确结果。
-- `runtimes/recorder/`：event function runtime，订阅 `combat.round`。按先攻顺序结算一轮：先攻高的敌人、主角的行动（攻击或经 `inventory.change@1` 扣掉的治疗物品）、其余敌人（`end: parley` 时不再攻击）。不在战斗中时结算休息或治疗。写入 `plugin_data[encounter][current]`（右侧「遭遇战」面板）、`plugin_data[encounter][vigor]`（剩下的生命骰）、`plugin_data[message]`（本回合消息里的块），并以 `character.upsert` 补丁写主角的生命值（带 tactician 读到的版本）。回执与计划不符，或治疗物品扣不掉时，什么都不写。
+- `runtimes/recorder/`：event function runtime，订阅 `combat.round`。按先攻顺序结算一轮：先攻高的敌人、主角的行动（攻击或经 `inventory.change@1` 扣掉的治疗物品）、其余敌人（`end: parley` 时不再攻击）。不在战斗中时结算休息或治疗。写入 `plugin_data[encounter][current]`（右侧「遭遇战」面板）、`plugin_data[vigor][current]`（剩下的生命骰）、`plugin_data[message]`（本回合消息里的块），并以 `character.upsert` 补丁写主角的生命值（带 tactician 读到的版本）。回执与计划不符，或治疗物品扣不掉时，什么都不写。
 - `lib/rules.js`：纯函数规则：属性调整值、先攻、攻击、伤害、豁免与状态、休息、治疗、掷骰、结算回执。tactician、守卫和 recorder 共用。
 
 ## 回执
@@ -23,6 +23,6 @@
 ## 世界数据
 
 - `data/foes.yaml`：敌人列表，每项 `id`、`name`、`description`、`hp`、`armorClass`、`attack`、`damage`（如 `1d6+2` 或整数），可选 `morale`、`initiative`、`onHit`（`{ condition, save, dc }`）。
-- `data/encounter.yaml`：可选的战斗规则（`id: rules`），`attackAttributes`、`armorAttribute`、`initiativeAttribute`（默认同 `armorAttribute`）、`restAttribute`、`hitDie`（默认 `1d8`）、`hitDice`（默认 2）、`armorClass`（默认 10）、`proficiency`（默认 2）、`hp`（默认 `hp`）、`rating`（`score` 或 `value`）、`unarmed`（默认 1）、`downed`。
+- `data/encounter.yaml`：可选的战斗规则（`id: rules`），`attackAttributes`、`armorAttribute`、`initiativeAttribute`（默认同 `armorAttribute`）、`restAttribute`、`hitDie`（默认 `1d8`）、`hitDice`（默认 2）、`armorClass`（默认 10）、`proficiency`（默认 2）、`hp`（默认 `hp`）、`maxHpAttribute`（每个角色自己的生命上限，默认用 `hp` 属性的 `max`）、`rating`（`score` 或 `value`）、`unarmed`（默认 1）、`downed`。
 
 每次只打一场战斗，没有同伴、法术和距离。

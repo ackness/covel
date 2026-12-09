@@ -248,6 +248,10 @@ describe("check systems", () => {
       { resolution: "under", dice: "1d100", partial: 2, targets: {} },
       "partial is not used by under checks",
     ],
+    [
+      { resolution: "pool", sides: 10, success: 8, critical: { failure: 0 } },
+      "critical.failure must be a positive integer",
+    ],
   ])("tells the author what is wrong with %j", (raw, error) => {
     expect(readCheckSystem(raw)).toEqual({ ok: false, error });
   });

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { storyContextContributionSchema } from "@covel/plugin-handlers-utils";
 import handler from "../runtimes/tactician/handler.js";
 import { planOf } from "../lib/turn-pool.js";
-import { fightPlan, hound, makeCtx, rules } from "./fixtures.js";
+import { fightPlan, hound, makeCtx, rules, schema } from "./fixtures.js";
 
 describe("encounter tactician", () => {
   it("says nothing without foes and without a fight", async () => {
@@ -99,7 +99,7 @@ describe("encounter tactician", () => {
       data: {
         foes: { "barrow-hound": hound },
         combat: { rules: { ...rules, restAttribute: "might", hitDice: 3 } },
-        encounter: { vigor: { hitDice: 1 } },
+        vigor: { current: { hitDice: 1 } },
       },
       items: [
         {
@@ -122,6 +122,27 @@ describe("encounter tactician", () => {
     expect(plan.dice.heals.Potion).toHaveLength(2);
     expect(storyContext).toContain("hit dice left 1/3 (1d8)");
     expect(storyContext).toContain('`use: "Potion"` (2 left)');
+  });
+
+  it("caps hit points at the character's own maximum when the world keeps one", async () => {
+    const withMax = {
+      ...schema,
+      attributes: [
+        ...schema.attributes,
+        { id: "maxHp", name: "Max", type: "number", min: 1, max: 12 },
+      ],
+    };
+    const ctx = makeCtx({
+      fields: { hp: 4, maxHp: 8 },
+      data: {
+        foes: { "barrow-hound": hound },
+        combat: { rules: { ...rules, maxHpAttribute: "maxHp" } },
+      },
+    });
+    ctx.world.characterSchema = withMax;
+    const { plan, storyContext } = (await handler(ctx)).value;
+    expect(plan.player).toMatchObject({ hp: 4, maxHp: 8 });
+    expect(storyContext).toContain("hit points back to 8");
   });
 
   it("tells a downed player to recover before fighting", async () => {

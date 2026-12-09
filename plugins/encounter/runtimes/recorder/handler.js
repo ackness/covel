@@ -11,6 +11,7 @@ import {
   STATE_KEY,
   STATE_NAMESPACE,
   VIGOR_KEY,
+  VIGOR_NAMESPACE,
 } from "../../lib/rules.js";
 
 const MESSAGE_NAMESPACE = "message";
@@ -264,7 +265,7 @@ export default async function handler(ctx) {
     writes.push({ namespace: STATE_NAMESPACE, key: STATE_KEY, value: state });
   if (result.kind === "rest")
     writes.push({
-      namespace: STATE_NAMESPACE,
+      namespace: VIGOR_NAMESPACE,
       key: VIGOR_KEY,
       value: { hitDice: result.rest.hitDice.after },
     });

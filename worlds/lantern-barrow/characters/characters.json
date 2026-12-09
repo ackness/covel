@@ -13,7 +13,8 @@
       "wits": 10,
       "insight": 12,
       "presence": 12,
-      "hp": 16
+      "hp": 16,
+      "maxHp": 16
     },
     "blueprint": {
       "tags": ["companion", "veteran", "sellsword"],
@@ -40,7 +41,8 @@
       "wits": 14,
       "insight": 14,
       "presence": 14,
-      "hp": 10
+      "hp": 10,
+      "maxHp": 10
     },
     "blueprint": {
       "tags": ["companion", "acolyte", "healer"],
@@ -67,7 +69,8 @@
       "wits": 14,
       "insight": 16,
       "presence": 14,
-      "hp": 10
+      "hp": 10,
+      "maxHp": 10
     },
     "blueprint": {
       "tags": ["tavern", "rumors", "village"],
@@ -94,7 +97,8 @@
       "wits": 12,
       "insight": 12,
       "presence": 14,
-      "hp": 9
+      "hp": 9,
+      "maxHp": 9
     },
     "blueprint": {
       "tags": ["village", "authority", "secret"],
@@ -121,7 +125,8 @@
       "wits": 16,
       "insight": 16,
       "presence": 14,
-      "hp": 6
+      "hp": 6,
+      "maxHp": 6
     },
     "blueprint": {
       "tags": ["missing", "keeper", "lore"],
@@ -148,7 +153,8 @@
       "wits": 18,
       "insight": 14,
       "presence": 14,
-      "hp": 8
+      "hp": 8,
+      "maxHp": 8
     },
     "blueprint": {
       "tags": ["rival", "scholar", "antagonist"],

@@ -56,10 +56,12 @@
       "additionalProperties": false,
       "properties": {
         "success": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 1
         },
         "failure": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 1
         }
       },
       "description": "total: a natural roll (without the rating) at or above success is a critical success, at or below failure a critical failure. under: a roll at or below success / at or above failure. pool: at least success successes / no successes and at least failure ones."

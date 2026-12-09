@@ -29,13 +29,13 @@ function conditionName(name, t) {
   return t(zh, en);
 }
 
-function healLines(plan, t, inFight) {
+function healLines(plan, t) {
   return (plan.player.heals ?? []).map((item) => {
     const heal = healOf(plan, item.name);
     const after = Math.min(plan.player.maxHp, plan.player.hp + heal.amount);
     return t(
-      `- \`use: "${item.name}"\`（剩 ${item.quantity}）：恢复 ${heal.amount} 点，生命 ${plan.player.hp} → ${after}${inFight ? "；这是本轮的行动，不能再攻击" : ""}`,
-      `- \`use: "${item.name}"\` (${item.quantity} left): heals ${heal.amount}, hit points ${plan.player.hp} → ${after}${inFight ? "; it is this round's action, with no attack" : ""}`,
+      `- \`use: "${item.name}"\`（剩 ${item.quantity}）：恢复 ${heal.amount} 点，生命 ${plan.player.hp} → ${after}`,
+      `- \`use: "${item.name}"\` (${item.quantity} left): heals ${heal.amount}, hit points ${plan.player.hp} → ${after}`,
     );
   });
 }
@@ -82,7 +82,7 @@ function idleNote(plan, t) {
       `- \`rest: "long"\`（长休，睡一整夜）：生命回满 ${player.maxHp}，生命骰回满 ${dice.max}`,
       `- \`rest: "long"\` (a long rest, a full night's sleep): hit points back to ${player.maxHp}, hit dice back to ${dice.max}`,
     ),
-    ...healLines(plan, t, false),
+    ...healLines(plan, t),
   );
   return lines.join("\n");
 }
@@ -227,28 +227,37 @@ function roundNote(plan, t) {
           `- \`${foe.key}\` + \`${attack.id}\` (${attack.label} ${sign(attack.bonus)}): ${cells.join(" | ")}`,
         );
       }
-    lines.push(
-      ...healLines(
-        { ...plan, player: { ...player, hp: opening.state.hp } },
-        t,
-        true,
-      ),
-    );
     const later = standing.filter(
       (foe) => !opening.blows.some((blow) => blow.key === foe.key),
     );
-    if (later.length) {
-      lines.push(
-        t(
-          "然后其余还站着的敌人按顺序攻击你（被你击倒或吓跑的敌人不攻击；以停战结束时都不攻击；下面的生命按你不喝药计算）：",
-          "Then the other foes still standing attack you in this order (one you defeat or rout does not; none does when the fight ends by parley; hit points below assume you drink nothing):",
-        ),
-      );
-      const state = { ...opening.state };
+    // The other foes' attacks from the hit points the player's action leaves.
+    const laterBlows = (hp) => {
+      const state = { ...opening.state, hp };
+      const blows = [];
       for (const foe of later) {
         if (state.hp === 0) break;
-        lines.push(blowLine(foeAttack(plan, foe, state), t));
+        blows.push(blowLine(foeAttack(plan, foe, state), t));
       }
+      return blows;
+    };
+    if (later.length)
+      lines.push(
+        t(
+          "然后其余还站着的敌人按顺序攻击你（被你击倒或吓跑的敌人不攻击；以停战结束时都不攻击）：",
+          "Then the other foes still standing attack you in this order (one you defeat or rout does not; none does when the fight ends by parley):",
+        ),
+        ...laterBlows(opening.state.hp),
+      );
+    for (const item of player.heals ?? []) {
+      const heal = healOf(plan, item.name);
+      const hp = Math.min(player.maxHp, opening.state.hp + heal.amount);
+      lines.push(
+        t(
+          `改用 \`use: "${item.name}"\`（剩 ${item.quantity}）代替攻击：恢复 ${heal.amount} 点，生命 ${opening.state.hp} → ${hp}${later.length ? "，之后：" : "。"}`,
+          `Instead of attacking, \`use: "${item.name}"\` (${item.quantity} left): heals ${heal.amount}, hit points ${opening.state.hp} → ${hp}${later.length ? ", then:" : "."}`,
+        ),
+        ...laterBlows(hp).map((line) => `  ${line}`),
+      );
     }
   }
   lines.push(

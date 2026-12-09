@@ -15,6 +15,7 @@ import {
   STATE_KEY,
   STATE_NAMESPACE,
   VIGOR_KEY,
+  VIGOR_NAMESPACE,
 } from "./rules.js";
 
 const BAG_CONTRACT = "inventory.bag@2";
@@ -57,7 +58,8 @@ function numberOf(fields, attribute) {
 /**
  * The player character as a fighter: hit points, armour class, an attack for
  * each attack attribute, the damage of the best equipped weapon (or the
- * rules' unarmed damage), the modifiers of initiative, saving throws and
+ * rules' unarmed damage), the maximum hit points (the character's own
+ * `maxHpAttribute` when the world has one), the modifiers of initiative, saving throws and
  * hit dice, the hit dice left (`vigor`) and the healing items carried. Null
  * without a player character or a numeric hit point attribute with a maximum.
  */
@@ -78,9 +80,19 @@ export async function fighterOf(ctx, rules, vigor) {
     return null;
   const fields =
     player.fields && typeof player.fields === "object" ? player.fields : {};
+  // The character's own maximum when the world keeps one, else the attribute's.
+  const maxAttribute = attributes.find(
+    (attribute) =>
+      attribute.id === rules.maxHpAttribute && attribute.type === "number",
+  );
+  const ownMax = maxAttribute && numberOf(fields, maxAttribute);
+  const maxHp =
+    typeof ownMax === "number" && ownMax >= 1
+      ? Math.min(hpAttribute.max, Math.trunc(ownMax))
+      : hpAttribute.max;
   const hp = Math.max(
     0,
-    Math.min(hpAttribute.max, numberOf(fields, hpAttribute) ?? hpAttribute.max),
+    Math.min(maxHp, numberOf(fields, hpAttribute) ?? maxHp),
   );
   const byId = new Map(
     attributes.map((attribute) => [attribute.id, attribute]),
@@ -142,7 +154,7 @@ export async function fighterOf(ctx, rules, vigor) {
     version: player.version,
     hpAttribute: hpAttribute.id,
     hp,
-    maxHp: hpAttribute.max,
+    maxHp,
     armorClass:
       rules.armorClass + modifierOf(rules.armorAttribute) + (armor?.bonus ?? 0),
     ...(armor ? { armor: armor.name } : {}),
@@ -183,7 +195,13 @@ export async function loadPlan(ctx) {
   const state = await get(STATE_KEY);
   const active = state?.active === true && Array.isArray(state.foes);
   if (!active && Object.keys(available).length === 0) return null;
-  const player = await fighterOf(ctx, rules, await get(VIGOR_KEY));
+  const player = await fighterOf(
+    ctx,
+    rules,
+    ctx.pluginData?.get
+      ? await ctx.pluginData.get(VIGOR_NAMESPACE, VIGOR_KEY)
+      : null,
+  );
   if (!player) return null;
   if (active) {
     player.initiative = Number.isSafeInteger(state.initiative)

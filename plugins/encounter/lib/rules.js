@@ -23,8 +23,9 @@ export const FOES_NAMESPACE = "foes";
 export const RULES_NAMESPACE = "combat";
 export const STATE_NAMESPACE = "encounter";
 export const STATE_KEY = "current";
-/** The player's hit dice left between long rests. */
-export const VIGOR_KEY = "vigor";
+/** The player's hit dice left between long rests, apart from the fight the panel shows. */
+export const VIGOR_NAMESPACE = "vigor";
+export const VIGOR_KEY = "current";
 export const EDGES = ["advantage", "disadvantage"];
 export const ENDS = ["fled", "parley"];
 export const RESTS = ["short", "long"];
@@ -100,7 +101,12 @@ export function readRules(raw) {
   if (typeof raw.hp === "string" && raw.hp) rules.hp = raw.hp;
   if (raw.rating === "score" || raw.rating === "value")
     rules.rating = raw.rating;
-  for (const key of ["armorAttribute", "initiativeAttribute", "restAttribute"])
+  for (const key of [
+    "armorAttribute",
+    "initiativeAttribute",
+    "restAttribute",
+    "maxHpAttribute",
+  ])
     if (attributeId(raw[key])) rules[key] = raw[key];
   if (Array.isArray(raw.attackAttributes))
     rules.attackAttributes = raw.attackAttributes.filter(attributeId);

@@ -248,7 +248,8 @@ function criticalOf(
   const out: { success?: number; failure?: number } = {};
   for (const key of ["success", "failure"] as const) {
     if (raw[key] === undefined) continue;
-    if (!isInt(raw[key])) return `critical.${key} must be an integer`;
+    if (!isInt(raw[key]) || (raw[key] as number) < 1)
+      return `critical.${key} must be a positive integer`;
     out[key] = raw[key] as number;
   }
   return out;

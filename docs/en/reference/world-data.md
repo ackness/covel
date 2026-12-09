@@ -1621,13 +1621,14 @@ Fight rules go in `data/encounter.yaml`, one object with `id: rules`; every fiel
 | `armorClass`          | 10                             | AC before the attribute and armor                                                                         |
 | `proficiency`         | 2                              | Added to every attack of the player character                                                             |
 | `hp`                  | `hp`                           | The number attribute id that holds hit points; it needs a `max`                                           |
+| `maxHpAttribute`      | None                           | The number attribute id that holds each character's own maximum hit points; without it, the `max` of `hp` |
 | `rating`              | `score`                        | `score`: attributes are ability scores, (score − 10) ÷ 2 rounded down; `value`: the value is the modifier |
 | `unarmed`             | 1                              | Damage without an equipped weapon                                                                         |
 | `downed`              | None                           | What happens to the player character at 0 hit points, for the story                                       |
 
 - Attribute ids (a foe's `onHit.save` too) must be number attributes of `characterSchema`; `pnpm validate:world` reports a wrong one.
 - Weapons and armor come from equipped items in the bag: `effects.damage` is the damage dice (the item with the best mean damage) and `effects.armor` an AC bonus (the best one). A carried item with `effects.heal` can be used to heal.
-- The fight on and the hit dice left are kept in the plugin's own `encounter` data, so syncing world data again does not interrupt them.
+- The fight on and the hit dice left are kept in the plugin's own `encounter` and `vigor` data, so syncing world data again does not interrupt them.
 
 #### Costs of failure (`check.consequences@1` / `check.clocks@1`, plugin `dice-check`)
 

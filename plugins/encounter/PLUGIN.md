@@ -49,7 +49,9 @@ contributes:
           attribute ids an attack may use and `armorAttribute` the one that
           adds to armor class, which starts at `armorClass` (10), and to
           initiative unless `initiativeAttribute` names another. `hp` is
-          the hit point attribute (default hp). A short rest spends hit dice:
+          the hit point attribute (default hp), and its `max` the most hit
+          points unless `maxHpAttribute` names an attribute that holds each
+          character's own maximum. A short rest spends hit dice:
           `hitDice` (2) dice of `hitDie` (1d8) between long rests, each plus
           the modifier of `restAttribute`. Attributes are ability scores
           ((score - 10) / 2 rounded down) unless `rating: value`. The player
@@ -71,6 +73,9 @@ contributes:
             to: character-attribute
             type: number
           - path: restAttribute
+            to: character-attribute
+            type: number
+          - path: maxHpAttribute
             to: character-attribute
             type: number
           - path: hp
@@ -102,4 +107,4 @@ Encounter decides fights with dice instead of the narrative model, D&D style. Be
 
 An attack is a d20 plus the attack bonus (the attribute's modifier plus proficiency for the player, the foe's `attack` for a foe) against armor class; a natural 20 always hits and rolls the damage dice twice, and a natural 1 always misses. The player's damage adds the attribute's modifier, and a hit does at least 1. A fight opens with initiative, a d20 plus the initiative modifier on each side; the foes that beat the player (ties go to the player) attack before the player's action every round, and the others after it. A foe's `onHit` calls for a saving throw, a d20 plus the save attribute's modifier against its `dc`; a failure leaves the player poisoned or frightened (disadvantage on attacks until the fight ends) or prone (the foes' attacks have advantage until the player stands up at its next action). Advantage and disadvantage cancel.
 
-The story sends one `combat.round` receipt; a `PreToolUse` guard sends back a receipt whose `hit` is not what the dice give. The `recorder` resolves it. A round is the faster foes' attacks, the player's action (an attack, or a healing item taken from the bag through `inventory.change@1`), then the other standing foes' attacks. A foe at 0 hit points is defeated and one at or below its `morale` flees. The fight ends when no foe stands, when the player is downed at 0 hit points, or by the receipt's `end` (fled, after the foes' attacks; parley, without the later ones). With no fight on, a rest or a healing item restores hit points: a player at 0 comes to with 1, a short rest spends hit dice until hit points are full, and a long rest restores all hit points and hit dice. It keeps the fight in its `encounter` data and the hit dice left under `encounter/vigor`, writes the player's hit points as a `character.upsert` patch, and shows the turn in the chat and the Encounter panel.
+The story sends one `combat.round` receipt; a `PreToolUse` guard sends back a receipt whose `hit` is not what the dice give. The `recorder` resolves it. A round is the faster foes' attacks, the player's action (an attack, or a healing item taken from the bag through `inventory.change@1`), then the other standing foes' attacks. A foe at 0 hit points is defeated and one at or below its `morale` flees. The fight ends when no foe stands, when the player is downed at 0 hit points, or by the receipt's `end` (fled, after the foes' attacks; parley, without the later ones). With no fight on, a rest or a healing item restores hit points: a player at 0 comes to with 1, a short rest spends hit dice until hit points are full, and a long rest restores all hit points and hit dice. It keeps the fight in its `encounter` data and the hit dice left in its `vigor` data, writes the player's hit points as a `character.upsert` patch, and shows the turn in the chat and the Encounter panel.

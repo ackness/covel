@@ -136,8 +136,8 @@ describe("encounter recorder", () => {
     const result = await record(plan, { rest: "short" });
     const [vigor, message] = writes(result);
     expect(vigor).toEqual({
-      namespace: "encounter",
-      key: "vigor",
+      namespace: "vigor",
+      key: "current",
       value: { hitDice: 0 },
     });
     expect(message.value).toMatchObject({ title: "Short rest" });

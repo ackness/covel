@@ -1621,13 +1621,14 @@ critical: { failure: 1 }
 | `armorClass`          | 10                          | 加属性和护甲之前的 AC                                                             |
 | `proficiency`         | 2                           | 主角每次攻击都加的熟练加值                                                        |
 | `hp`                  | `hp`                        | 存生命值的数值属性 id，要有 `max`                                                 |
+| `maxHpAttribute`      | 无                          | 存每个角色自己生命上限的数值属性 id；没有时用 `hp` 属性的 `max`                   |
 | `rating`              | `score`                     | `score`：属性是能力值，调整值为（值 − 10）÷ 2 向下取整；`value`：属性值就是调整值 |
 | `unarmed`             | 1                           | 没有装备武器时的伤害                                                              |
 | `downed`              | 无                          | 主角生命归零时会怎样，写给故事看                                                  |
 
 - 属性 id（包括敌人 `onHit.save`）必须是 `characterSchema` 里的数值属性，写错时 `pnpm validate:world` 报错。
 - 武器和护甲来自背包里装备中的物品：`effects.damage` 是伤害骰（取平均伤害最高的一件），`effects.armor` 是 AC 加值（取最高的一件）。带着的物品有 `effects.heal` 就能用来治疗。
-- 进行中的战斗和剩下的生命骰存在插件自己的 `encounter` 数据里，重新同步世界数据不会打断它们。
+- 进行中的战斗和剩下的生命骰存在插件自己的 `encounter` 与 `vigor` 数据里，重新同步世界数据不会打断它们。
 
 #### 失败的代价（`check.consequences@1` / `check.clocks@1`，插件 `dice-check`）
 

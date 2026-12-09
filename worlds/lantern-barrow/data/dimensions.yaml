@@ -318,7 +318,7 @@ mechanics:
   initialValue:
     combatStyle: turn-based
     difficulty: normal
-    # Point buy: data/tabletop-rules.json. Dice rules: plugins/dice-check/lib/check-rules.js.
+    # Point buy: data/tabletop-rules.json. Dice rules: data/check-system.yaml.
     skillSystem: 配点按开局表单填写；属性修正、难度与检定结果以“属性检定”面板及检定回执为准。
     customRules:
       - 生命降到 0 会倒下而不是立刻死亡；队友可以把你拖回来。
