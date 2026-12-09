@@ -181,14 +181,16 @@ When blows start, dice decide, by D&D rules: an attack rolls a d20 plus the atta
 
 ### What you will see
 
-- In a world with foes, once the story really turns into a fight, a "The fight begins" block in the message lists the foes. Blows are exchanged from the next turn.
-- After that each turn is a round: your attack first, then each foe still standing attacks you once. The fight block in the message shows the sum of each blow, for example `15 + 5 = 20 vs AC 12`, and your hit points.
-- Your attack bonus is the ability modifier, (score − 10) ÷ 2 rounded down, plus a proficiency bonus of 2; damage is your equipped weapon's dice plus the same modifier, at least 1 on a hit. Your AC is 10 plus the modifier of the attribute the world names, plus your equipped armor. High ground, surprise or a blindfold can give your attack advantage or disadvantage in the story.
+- In a world with foes, once the story really turns into a fight, a "The fight begins" block in the message lists the foes and the initiative: each side rolls a d20 plus an initiative modifier (yours from the attribute the world names, a foe's from its own initiative bonus). Blows are exchanged from the next turn.
+- After that each turn is a round in initiative order: the foes with a higher initiative than yours attack you first, then you act, then each other foe still standing attacks you once; on a tie you go first. Your action is an attack or a healing item (such as a healing draught), not both. The fight block in the message shows the sum of each blow, for example `15 + 5 = 20 vs AC 12`, and your hit points.
+- Your attack bonus is the ability modifier, (score − 10) ÷ 2 rounded down, plus a proficiency bonus of 2; damage is your equipped weapon's dice plus the same modifier, at least 1 on a hit. Your AC is 10 plus the modifier of the attribute the world names, plus your equipped armor. High ground, surprise or a blindfold can give your attack advantage or disadvantage in the story; when both apply they cancel.
+- Some foes call for a saving throw when they hit you: a d20 plus the modifier of the attribute the world names, against the foe's DC; below it, you get a condition. Poisoned or frightened gives your attacks disadvantage until the fight ends; prone gives the foes' attacks advantage against you, and you get up first when your action comes.
 - A foe at 0 hit points falls; one beaten below its morale flees. At 0 hit points you are downed and the fight ends. Getting away or talking the fight to a stop also ends it; when you get away the foes still strike first, and in a parley they do not.
-- The Encounter panel on the right shows the current or last fight: the round, your hit point bar, and each foe's hit point bar and status.
+- The Encounter panel on the right shows the current or last fight: the round, your hit point bar and conditions, and each foe's hit point bar and status.
 - Your hit points are written to your character sheet.
+- Outside a fight you can recover. At 0 hit points a rest or a healing item first brings you to with 1. A short rest of about an hour somewhere safe spends hit dice one at a time until you are full or have none left (each is the hit die plus the modifier of the attribute the world names, at least 1); a long rest, a full night's sleep, restores all hit points and hit dice. Healing items work outside a fight too. The "Short rest", "Long rest" and "Healing" blocks in the message show the rolls and your hit points.
 
-The first version runs one fight at a time, with no initiative order, rests or spells.
+It runs one fight at a time, with no companions, spells or distances.
 
 ### When it is on
 
@@ -204,16 +206,16 @@ There is nothing to change.
 
 ### What world authors can preset
 
-| Data        | File                  | Notes                                                                                                                                 |
-| ----------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| Foes        | `data/foes.yaml`      | Each foe's `id`, name, description, hit points `hp`, armor class `armorClass`, attack bonus `attack`, `damage`, and optional `morale` |
-| Fight rules | `data/encounter.yaml` | Which attributes attack, which one adds to AC, the hit point attribute, what happens when you are downed, and so on                   |
+| Data        | File                  | Notes                                                                                                                                                                                             |
+| ----------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Foes        | `data/foes.yaml`      | Each foe's `id`, name, description, hit points `hp`, armor class `armorClass`, attack bonus `attack`, `damage`, and optional `morale`, initiative bonus `initiative` and on-hit condition `onHit` |
+| Fight rules | `data/encounter.yaml` | Which attributes attack, which one adds to AC and initiative, the hit point attribute, hit dice, what happens when you are downed, and so on                                                      |
 
-Weapons and armor come from the bag: the `effects.damage` (damage dice) and `effects.armor` (AC bonus) of equipped items. See [world data · encounter](../reference/world-data.md#encounter) for the fields.
+Weapons and armor come from the bag: the `effects.damage` (damage dice) and `effects.armor` (AC bonus) of equipped items; a carried item with `effects.heal` (such as `2d4+2`) is a healing item, and using one takes it from the bag. See [world data · encounter](../reference/world-data.md#encounter) for the fields.
 
 ### Works with
 
-It needs a narrative that reads `story-context@1`, such as `narrator`, which hands the fight note and the receipt rules to the story. The Bag (`inventory`) provides weapons and armor; without it hits do unarmed damage and AC has no armor.
+It needs a narrative that reads `story-context@1`, such as `narrator`, which hands the fight note and the receipt rules to the story. The Bag (`inventory`) provides weapons, armor and healing items, and takes a used healing item away; without it hits do unarmed damage, AC has no armor and only rests heal.
 
 ## Quest Log (`core-quest`)
 
@@ -302,9 +304,9 @@ It has no settings you can change.
 
 Seeded items must pass the dataset’s `set` and record-schema checks. Sync may delete seeded items removed from their authoritative source.
 
-| Data           | File              | Notes                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| -------------- | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Starting items | `data/items.yaml` | Things the player starts with. `quantity` is a number. Players see the tags, so write them in the world's language, and give currency a tag that says so. Worn items get `equipped: true`. An item that helps one kind of check gets `effects: { check: { attribute: <attribute id>, modifier: 2 } }` (from -5 to 5). For Encounter, a weapon gets `effects.damage` (such as `1d6`) and armor `effects.armor` (an AC bonus). |
+| Data           | File              | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| -------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Starting items | `data/items.yaml` | Things the player starts with. `quantity` is a number. Players see the tags, so write them in the world's language, and give currency a tag that says so. Worn items get `equipped: true`. An item that helps one kind of check gets `effects: { check: { attribute: <attribute id>, modifier: 2 } }` (from -5 to 5). For Encounter, a weapon gets `effects.damage` (such as `1d6`), armor `effects.armor` (an AC bonus) and a healing consumable `effects.heal` (such as `2d4+2`). |
 
 Keep the list short. Items gained during play are recorded automatically. For how to write them, see [Starting content](../recipes/starting-content.md).
 
@@ -314,7 +316,7 @@ Both Storyteller (`narrator`) and Chat Storyteller (`chat-mode-narrator`) use th
 
 Bag adds the story's other item changes from the facts that "Story Notes" (`world-ir`) sorts out. Without Story Notes it adds none, and the bag changes only through the storyteller's bag tools and actions in the panel.
 
-Dice Check (`dice-check`) reads an item's `effects.check` through the paginated read service `inventory.bag@2`; see [How items and relationships change a check](#how-items-and-relationships-change-a-check). Encounter (`encounter`) reads `effects.damage` and `effects.armor`.
+Dice Check (`dice-check`) reads an item's `effects.check` through the paginated read service `inventory.bag@2`; see [How items and relationships change a check](#how-items-and-relationships-change-a-check). Encounter (`encounter`) reads `effects.damage`, `effects.armor` and `effects.heal`.
 
 ## Affinity (`affinity`)
 

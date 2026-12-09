@@ -15,11 +15,11 @@ PLUGIN.md:
           title: "战斗规则"
           summary: "规定用哪些属性战斗，以及生命值归零时会怎样。"
     events:
-      - description: "发射条件：只按本回合的战斗说明发射。没有战斗时，故事打起来、对手是说明里列出的敌人，才发射一次，只写 start。战斗进行中，每回合在写正文之前发射且只发射一次：主角攻击时写 attack（目标、属性、优势或劣势，以及说明表里的 hit），只在主角逃走或谈和停战时写 end。不要填伤害和生命值，由系统结算。"
+      - description: "发射条件：只按本回合的战斗说明发射。没有战斗时，故事打起来、对手是说明里列出的敌人，才发射一次，只写 start；主角在安全处休息时只写 rest；用治疗物品时只写 use。战斗进行中，每回合在写正文之前发射且只发射一次：主角攻击时写 attack（目标、属性、优势或劣势，以及说明表里的 hit），或改用治疗物品写 use；只在主角逃走或谈和停战时写 end。不要填伤害、状态和生命值，由系统结算。"
 runtimes/recorder/RUNTIME.md:
-  description: "结算故事报告的这一轮：攻击、生命值，以及战斗如何结束。"
+  description: "结算故事报告的内容：战斗的一轮、休息或治疗物品，以及生命值和战斗如何结束。"
 runtimes/tactician/RUNTIME.md:
-  description: "在故事之前掷好这一轮战斗的骰子，或告诉故事可以和哪些敌人战斗。"
+  description: "在故事之前掷好这一轮战斗的骰子，或告诉故事可以和哪些敌人战斗、休息和治疗物品能恢复多少。"
 messages:
   "Encounter": "遭遇战"
   "No fight yet. When the story turns to blows, the foes and their hit points appear here.": "还没有战斗。故事里一动起手来，敌人和他们的生命值会出现在这里。"
@@ -43,3 +43,18 @@ messages:
   "Your hit points: {before} → {after}.": "你的生命值：{before} → {after}。"
   "The fight begins": "战斗开始"
   "Round {round}": "第 {round} 轮"
+  "Poisoned": "中毒"
+  "Frightened": "恐惧"
+  "Prone": "倒地"
+  "You resist being {condition} ({roll}).": "你顶住了，没有陷入{condition}（{roll}）。"
+  "You are {condition} ({roll}).": "你陷入{condition}（{roll}）。"
+  "Initiative: you {you}, {foes}.": "先攻：你 {you}，{foes}。"
+  "You come to.": "你醒了过来。"
+  "You take a long rest.": "你好好睡了一整夜。"
+  "You take a short rest and spend {count} hit dice ({rolls}).": "你短暂休息，花掉 {count} 颗生命骰（{rolls}）。"
+  "You take a short rest.": "你短暂休息了一阵。"
+  "You get up.": "你从地上爬了起来。"
+  "You use {item} and heal {amount}.": "你用了{item}，恢复 {amount} 点生命。"
+  "Long rest": "长休"
+  "Short rest": "短休"
+  "Healing": "治疗"

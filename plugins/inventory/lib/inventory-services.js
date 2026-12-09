@@ -35,6 +35,9 @@ function effectsOf(item) {
     effects.damage = damage.trim();
   const armor = item.effects?.armor;
   if (Number.isInteger(armor) && armor > 0) effects.armor = armor;
+  const heal = item.effects?.heal;
+  if (typeof heal === "string" && DAMAGE.test(heal.trim()))
+    effects.heal = heal.trim();
   return Object.keys(effects).length > 0 ? { effects } : {};
 }
 

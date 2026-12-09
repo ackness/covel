@@ -8,8 +8,9 @@ import verifyRound from "../hooks/verify-round.js";
 import { rememberPlan } from "../lib/turn-pool.js";
 import { fightPlan } from "./fixtures.js";
 
-function record(plan, data) {
+function record(plan, data, extra = {}) {
   return handler({
+    ...extra,
     pluginId: "encounter",
     runtimeId: "encounter/recorder",
     sessionId: "sess-1",
@@ -46,9 +47,12 @@ describe("encounter recorder", () => {
       ["barrow-hound-1", expect.anything()],
       ["barrow-hound-2", expect.anything()],
     ]);
-    expect(message.value.lines[0].text).toBe(
+    expect(message.value.lines.map(({ text }) => text)).toEqual([
       "A fight begins: Barrow hound 1, Barrow hound 2.",
-    );
+      // Without initiative dice everyone rolls 10; the player adds 2.
+      "Initiative: you 12, Barrow hound 1 10, Barrow hound 2 10.",
+    ]);
+    expect(state.value.initiative).toBe(12);
     expect(getPendingProposals(result)).toEqual([]);
   });
 
@@ -96,6 +100,93 @@ describe("encounter recorder", () => {
       resultText: "The fight is won.",
     });
     expect(getPendingProposals(result)).toEqual([]);
+  });
+
+  it("keeps the player's conditions in the fight and clears them when it ends", async () => {
+    const biter = {
+      ...fightPlan().foes[0],
+      onHit: { condition: "poisoned", save: "might", dc: 14 },
+    };
+    const result = await record(fightPlan({ standing: [biter] }), {});
+    const [state, message] = writes(result);
+    expect(state.value).toMatchObject({
+      conditions: ["poisoned"],
+      conditionsText: "Poisoned",
+    });
+    expect(message.value.lines.map(({ text }) => text)).toContain(
+      "You are Poisoned (10 + 3 = 13 vs DC 14).",
+    );
+    const fled = await record(
+      fightPlan({ player: { conditions: ["poisoned"] } }),
+      { end: "fled" },
+    );
+    expect(writes(fled)[0].value).toMatchObject({
+      active: false,
+      conditions: [],
+    });
+  });
+
+  it("rests out of a fight: hit points and the hit dice left", async () => {
+    const plan = {
+      ...fightPlan({ hp: 0 }),
+      active: false,
+      foes: [],
+      dice: { hitDice: [5, 6], heals: {} },
+    };
+    const result = await record(plan, { rest: "short" });
+    const [vigor, message] = writes(result);
+    expect(vigor).toEqual({
+      namespace: "encounter",
+      key: "vigor",
+      value: { hitDice: 0 },
+    });
+    expect(message.value).toMatchObject({ title: "Short rest" });
+    expect(message.value.lines.map(({ text }) => text)).toEqual([
+      "You come to.",
+      "You take a short rest and spend 2 hit dice (5, 6).",
+      "Your hit points: 0 → 12.",
+    ]);
+    expect(getPendingProposals(result)[0].payload.fields).toEqual({ hp: 12 });
+  });
+
+  it("takes a used healing item from the bag, and records nothing when it cannot", async () => {
+    const plan = {
+      ...fightPlan({
+        hp: 3,
+        player: { heals: [{ name: "Potion", heal: "2d4+2", quantity: 1 }] },
+        heals: { Potion: [1, 2] },
+      }),
+      active: false,
+      foes: [],
+    };
+    const calls = [];
+    const services = (ok) => ({
+      call: async (request) => {
+        calls.push(request);
+        if (!ok) throw new Error("not enough");
+        return { results: [] };
+      },
+    });
+    const result = await record(
+      plan,
+      { use: "Potion" },
+      { services: services(true) },
+    );
+    expect(calls[0]).toMatchObject({
+      contract: "inventory.change@1",
+      input: { changes: [{ op: "remove", item: "Potion", quantity: 1 }] },
+    });
+    expect(writes(result)[0].value.lines.map(({ text }) => text)).toEqual([
+      "You use Potion and heal 5.",
+      "Your hit points: 3 → 8.",
+    ]);
+    const refused = await record(
+      plan,
+      { use: "Potion" },
+      { services: services(false) },
+    );
+    expect(refused).toMatchObject({ outcome: "failed" });
+    expect(refused.effects).toBeUndefined();
   });
 
   it("writes nothing for a receipt the dice or the fight do not support", async () => {

@@ -147,7 +147,7 @@ describe("inventory bag service", () => {
     ]);
   });
 
-  it("reports weapon damage and armour, and drops malformed ones", async () => {
+  it("reports weapon damage, armour and healing, and drops malformed ones", async () => {
     const { call } = await fixture([
       {
         id: "item-sword",
@@ -161,10 +161,17 @@ describe("inventory bag service", () => {
         quantity: 1,
         effects: { armor: 2, damage: "a lot" },
       },
+      {
+        id: "item-potion",
+        name: "Potion",
+        quantity: 2,
+        effects: { heal: "2d4+2", armor: "thick" },
+      },
     ]);
     const { output } = await call("bag", {});
     expect(output.items.map(({ name, effects }) => [name, effects])).toEqual([
       ["Mail", { armor: 2 }],
+      ["Potion", { heal: "2d4+2" }],
       ["Sword", { damage: "1d8+1" }],
     ]);
   });

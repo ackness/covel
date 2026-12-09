@@ -29,6 +29,8 @@
   tags:
     - 消耗品
     - 治疗
+  effects:
+    heal: 2d4+2
 - id: rations
   name: 干粮
   quantity: 3

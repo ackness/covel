@@ -17,6 +17,9 @@ describe("encounter tactician", () => {
     expect(result.value.plan.active).toBe(false);
     expect(result.value.storyContext).toContain("`barrow-hound` Barrow hound");
     expect(result.value.storyContext).toContain("with `start` alone");
+    expect(result.value.storyContext).toContain('`rest: "long"`');
+    // Initiative for the player and each foe the story may name.
+    expect(result.value.plan.dice.initiative).toHaveLength(7);
     expect(
       storyContextContributionSchema.parse(result.value.storyContext),
     ).toBeTruthy();
@@ -87,6 +90,78 @@ describe("encounter tactician", () => {
     });
     expect((await handler(ctx)).value.storyContext).toContain(
       "## 战斗：第 1 轮",
+    );
+  });
+
+  it("reads the hit dice left and the healing items carried, equipped or not", async () => {
+    const ctx = makeCtx({
+      fields: { hp: 5 },
+      data: {
+        foes: { "barrow-hound": hound },
+        combat: { rules: { ...rules, restAttribute: "might", hitDice: 3 } },
+        encounter: { vigor: { hitDice: 1 } },
+      },
+      items: [
+        {
+          name: "Potion",
+          quantity: 2,
+          equipped: false,
+          effects: { heal: "2d4+2" },
+        },
+      ],
+    });
+    const { plan, storyContext } = (await handler(ctx)).value;
+    expect(plan.player).toMatchObject({
+      hp: 5,
+      restModifier: 3,
+      initiativeBonus: 2,
+      hitDice: { die: "1d8", max: 3, left: 1 },
+      heals: [{ name: "Potion", heal: "2d4+2", quantity: 2 }],
+    });
+    expect(plan.dice.hitDice).toHaveLength(1);
+    expect(plan.dice.heals.Potion).toHaveLength(2);
+    expect(storyContext).toContain("hit dice left 1/3 (1d8)");
+    expect(storyContext).toContain('`use: "Potion"` (2 left)');
+  });
+
+  it("tells a downed player to recover before fighting", async () => {
+    const ctx = makeCtx({
+      fields: { hp: 0 },
+      data: { foes: { "barrow-hound": hound } },
+    });
+    const { storyContext } = (await handler(ctx)).value;
+    expect(storyContext).toContain("cannot start a fight");
+    expect(storyContext).not.toContain("with `start` alone");
+  });
+
+  it("gives the initiative order and the player's conditions in a fight", async () => {
+    const ctx = makeCtx({
+      data: {
+        encounter: {
+          current: {
+            active: true,
+            round: 1,
+            initiative: 12,
+            conditions: ["frightened"],
+            foes: [{ ...fightPlan().foes[0], initiative: 15 }],
+          },
+        },
+      },
+    });
+    const { plan, storyContext } = (await handler(ctx)).value;
+    expect(plan.player).toMatchObject({
+      initiative: 12,
+      conditions: ["frightened"],
+    });
+    expect(storyContext).toContain("conditions: frightened");
+    expect(storyContext).toContain(
+      "Initiative order: Barrow hound 15 → you 12.",
+    );
+    expect(storyContext).toContain(
+      "The foes faster than you attack you first:",
+    );
+    expect(storyContext).toContain(
+      "Your condition gives your attacks disadvantage",
     );
   });
 });

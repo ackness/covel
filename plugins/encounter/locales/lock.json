@@ -8,8 +8,8 @@
       "PLUGIN.md#contributes.data.foes.authoring.title": "5fef5168c410b8df",
       "PLUGIN.md#description": "f7bcfa8fabe469da",
       "PLUGIN.md#displayName": "71fd53f4a18f3d01",
-      "runtimes/recorder/RUNTIME.md#description": "f6ec94f6df469553",
-      "runtimes/tactician/RUNTIME.md#description": "47a3023021a27b6d"
+      "runtimes/recorder/RUNTIME.md#description": "6a91c8fd88594be8",
+      "runtimes/tactician/RUNTIME.md#description": "ce134945d2ac8e5b"
     },
     "zh": {
       "PLUGIN.md#contributes.data.combat.authoring.summary": "d15c1b3b31fba2cb",
@@ -18,8 +18,8 @@
       "PLUGIN.md#contributes.data.foes.authoring.title": "5fef5168c410b8df",
       "PLUGIN.md#description": "f7bcfa8fabe469da",
       "PLUGIN.md#displayName": "71fd53f4a18f3d01",
-      "runtimes/recorder/RUNTIME.md#description": "f6ec94f6df469553",
-      "runtimes/tactician/RUNTIME.md#description": "47a3023021a27b6d"
+      "runtimes/recorder/RUNTIME.md#description": "6a91c8fd88594be8",
+      "runtimes/tactician/RUNTIME.md#description": "ce134945d2ac8e5b"
     }
   }
 }

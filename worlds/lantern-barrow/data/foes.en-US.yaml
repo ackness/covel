@@ -4,7 +4,7 @@
   description: A starved grey hound that prowls the marsh fog and the tomb mouths in packs; it bites, and runs when the fight turns.
 - id: grave-robber
   name: Grave robber
-  description: A desperate soul who followed the rumours into the barrow with a crowbar and a knife. Here for loot; runs when beaten.
+  description: A desperate soul who followed the rumours into the barrow with a crowbar and a poisoned knife. Here for loot; runs when beaten.
 - id: ossuary-dead
   name: Ossuary dead
   description: The bones of the old village, crawling out of their niches to snatch at firelight. They feel no pain and never flee.

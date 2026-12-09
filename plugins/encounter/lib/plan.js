@@ -9,10 +9,12 @@ import {
   parseDamage,
   readFoe,
   readRules,
+  rollIdle,
   rollRound,
   RULES_NAMESPACE,
   STATE_KEY,
   STATE_NAMESPACE,
+  VIGOR_KEY,
 } from "./rules.js";
 
 const BAG_CONTRACT = "inventory.bag@2";
@@ -23,11 +25,11 @@ async function list(ctx, namespace) {
 }
 
 /**
- * What the player character has equipped, from the single provider of
+ * What the player character carries, from the single provider of
  * `inventory.bag@2`; empty without one. Equipped items come first in the
  * bag, so the first page holds them.
  */
-async function equippedItems(ctx) {
+async function carriedItems(ctx) {
   try {
     if (!ctx.services) return [];
     const providers = await ctx.services.discover(BAG_CONTRACT);
@@ -37,7 +39,7 @@ async function equippedItems(ctx) {
       { signal: ctx.signal },
     );
     return (Array.isArray(answer?.items) ? answer.items : []).filter(
-      (item) => item?.equipped === true && item.quantity > 0,
+      (item) => item && item.quantity > 0,
     );
   } catch {
     ctx.signal?.throwIfAborted();
@@ -54,11 +56,12 @@ function numberOf(fields, attribute) {
 
 /**
  * The player character as a fighter: hit points, armour class, an attack for
- * each attack attribute, and the damage of the best equipped weapon (or the
- * rules' unarmed damage). Null without a player character or a numeric hit
- * point attribute with a maximum.
+ * each attack attribute, the damage of the best equipped weapon (or the
+ * rules' unarmed damage), the modifiers of initiative, saving throws and
+ * hit dice, the hit dice left (`vigor`) and the healing items carried. Null
+ * without a player character or a numeric hit point attribute with a maximum.
  */
-export async function fighterOf(ctx, rules) {
+export async function fighterOf(ctx, rules, vigor) {
   const world = ctx.world;
   const player = actingCharacterOf(
     ctx.playerActions ?? [],
@@ -100,21 +103,39 @@ export async function fighterOf(ctx, rules) {
       },
     ];
   });
-  const items = await equippedItems(ctx);
+  const modifierOf = (id) => {
+    const attribute = id && byId.get(id);
+    return attribute?.type === "number"
+      ? abilityModifier(rules, numberOf(fields, attribute))
+      : 0;
+  };
+  const saves = Object.fromEntries(
+    attributes
+      .filter((attribute) => attribute.type === "number")
+      .map((attribute) => [attribute.id, modifierOf(attribute.id)]),
+  );
+  const items = await carriedItems(ctx);
+  const equipped = items.filter((item) => item.equipped === true);
+  const heals = items
+    .filter((item) => parseDamage(item.effects?.heal))
+    .map((item) => ({
+      name: item.name,
+      heal: item.effects.heal,
+      quantity: item.quantity,
+    }));
   let weapon;
-  for (const item of items) {
+  for (const item of equipped) {
     const spec = parseDamage(item.effects?.damage);
     if (spec && (!weapon || meanDamage(spec) > meanDamage(weapon.spec)))
       weapon = { name: item.name, damage: item.effects.damage, spec };
   }
   let armor;
-  for (const item of items)
+  for (const item of equipped)
     if (
       Number.isSafeInteger(item.effects?.armor) &&
       item.effects.armor > (armor?.bonus ?? 0)
     )
       armor = { name: item.name, bonus: item.effects.armor };
-  const armorAttribute = rules.armorAttribute && byId.get(rules.armorAttribute);
   return {
     id: player.id,
     name: player.name,
@@ -123,21 +144,31 @@ export async function fighterOf(ctx, rules) {
     hp,
     maxHp: hpAttribute.max,
     armorClass:
-      rules.armorClass +
-      (armorAttribute?.type === "number"
-        ? abilityModifier(rules, numberOf(fields, armorAttribute))
-        : 0) +
-      (armor?.bonus ?? 0),
+      rules.armorClass + modifierOf(rules.armorAttribute) + (armor?.bonus ?? 0),
     ...(armor ? { armor: armor.name } : {}),
     attacks,
     damage: weapon?.damage ?? rules.unarmed,
     ...(weapon ? { weapon: weapon.name } : {}),
+    initiativeBonus: modifierOf(
+      rules.initiativeAttribute ?? rules.armorAttribute,
+    ),
+    saves,
+    restModifier: modifierOf(rules.restAttribute),
+    hitDice: {
+      die: rules.hitDie,
+      max: rules.hitDice,
+      left: Number.isSafeInteger(vigor?.hitDice)
+        ? Math.max(0, Math.min(rules.hitDice, vigor.hitDice))
+        : rules.hitDice,
+    },
+    heals,
   };
 }
 
 /**
  * The plan of this turn: the foes the world offers, the fight that is on (if
- * any) with this round's dice, and the player as a fighter. Null when the
+ * any), the player as a fighter, and the dice of this round, or of a fight
+ * start, a rest and the healing items when no fight is on. Null when the
  * world offers no foes and no fight is on, or there is no fighter.
  */
 export async function loadPlan(ctx) {
@@ -147,13 +178,19 @@ export async function loadPlan(ctx) {
     const foe = readFoe(raw);
     if (foe) available[foe.id] = foe;
   }
-  const state = ctx.pluginData?.get
-    ? await ctx.pluginData.get(STATE_NAMESPACE, STATE_KEY)
-    : null;
+  const get = (key) =>
+    ctx.pluginData?.get ? ctx.pluginData.get(STATE_NAMESPACE, key) : null;
+  const state = await get(STATE_KEY);
   const active = state?.active === true && Array.isArray(state.foes);
   if (!active && Object.keys(available).length === 0) return null;
-  const player = await fighterOf(ctx, rules);
+  const player = await fighterOf(ctx, rules, await get(VIGOR_KEY));
   if (!player) return null;
+  if (active) {
+    player.initiative = Number.isSafeInteger(state.initiative)
+      ? state.initiative
+      : 0;
+    player.conditions = Array.isArray(state.conditions) ? state.conditions : [];
+  }
   const plan = {
     active,
     round: active ? (state.round ?? 0) + 1 : 0,
@@ -162,7 +199,7 @@ export async function loadPlan(ctx) {
     player,
     ...(rules.downed ? { downed: rules.downed } : {}),
   };
-  if (active)
-    plan.dice = rollRound(plan, (min, max) => ctx.random.int(min, max));
+  const int = (min, max) => ctx.random.int(min, max);
+  plan.dice = active ? rollRound(plan, int) : rollIdle(plan, int);
   return plan;
 }

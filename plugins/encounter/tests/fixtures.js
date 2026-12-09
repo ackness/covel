@@ -111,7 +111,9 @@ export function makeCtx({
 
 /**
  * A fight plan with chosen dice: the player's two d20, the weapon dice
- * (1d6) and their critical set, and each foe's d20 and damage dice.
+ * (1d6) and their critical set, each foe's two d20, damage dice and saving
+ * throw, and the healing dice. The player has initiative 10, ahead of a foe
+ * without one.
  */
 export function fightPlan({
   attack = [15, 4],
@@ -120,6 +122,8 @@ export function fightPlan({
   foes = {},
   hp = 12,
   standing,
+  player = {},
+  heals = {},
 } = {}) {
   const foeList = standing ?? [
     {
@@ -154,15 +158,24 @@ export function fightPlan({
       ],
       damage: "1d6",
       weapon: "Sword",
+      initiative: 10,
+      initiativeBonus: 2,
+      conditions: [],
+      saves: { might: 3, agility: 2, hp: 0 },
+      restModifier: 0,
+      hitDice: { die: "1d8", max: 2, left: 2 },
+      heals: [],
+      ...player,
     },
     dice: {
       attack,
       damage,
       crit,
+      heals,
       foes: Object.fromEntries(
         foeList.map((foe) => [
           foe.key,
-          foes[foe.key] ?? { d20: 10, damage: [3], crit: [5] },
+          { d20: [10, 10], damage: [3], crit: [5], save: 10, ...foes[foe.key] },
         ]),
       ),
     },

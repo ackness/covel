@@ -14,6 +14,16 @@
       },
       "description": "Only when no fight is on and the story turns into one: the ids of the foes that fight, from the turn's list. Repeat an id for several foes of one kind. Nothing else is reported with it."
     },
+    "rest": {
+      "enum": ["short", "long"],
+      "description": "Only when no fight is on and the player rests somewhere safe: short (about an hour) or long (a full night). Nothing else is reported with it."
+    },
+    "use": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "The name of a healing item the player uses, from the turn's list. In a fight it is the round's action, instead of an attack."
+    },
     "attack": {
       "type": "object",
       "additionalProperties": false,

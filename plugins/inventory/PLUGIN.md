@@ -51,8 +51,9 @@ contributes:
           kind of check while it is carried: `effects: { check: { attribute:
           <check attribute id>, modifier: 2 } }` (from -5 to 5); say why in
           its `description`. For plugins that resolve attacks, a weapon can
-          name its damage dice (`damage: 1d6`) and armour its armour class
-          bonus (`armor: 2`).
+          name its damage dice (`damage: 1d6`), armour its armour class
+          bonus (`armor: 2`) and a healing consumable the hit points it gives
+          (`heal: 2d4+2`).
         example: ./examples/items.json
         source:
           path: data/items.yaml

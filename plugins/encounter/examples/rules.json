@@ -2,5 +2,7 @@
   "id": "rules",
   "attackAttributes": ["might", "agility"],
   "armorAttribute": "agility",
-  "downed": "You fall senseless; your companions drag you out of the fight."
+  "downed": "You fall senseless; your companions drag you out of the fight.",
+  "hitDie": "1d8",
+  "hitDice": 2
 }

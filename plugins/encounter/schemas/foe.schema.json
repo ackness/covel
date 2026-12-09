@@ -58,6 +58,35 @@
       "minimum": 1,
       "maximum": 1000,
       "description": "The foe flees once a hit leaves it at this many hit points or fewer."
+    },
+    "initiative": {
+      "type": "integer",
+      "minimum": -10,
+      "maximum": 20,
+      "description": "Added to the foe's initiative d20 when a fight starts. Default 0."
+    },
+    "onHit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["condition", "dc"],
+      "description": "A condition the foe's hit causes unless the player makes a saving throw: a d20 plus the save attribute's modifier reaching dc.",
+      "properties": {
+        "condition": {
+          "enum": ["poisoned", "frightened", "prone"],
+          "description": "poisoned or frightened: the player's attacks have disadvantage until the fight ends; prone: the foes' attacks have advantage until the player's next action."
+        },
+        "save": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The id of the attribute the saving throw uses."
+        },
+        "dc": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 40,
+          "description": "The difficulty class of the saving throw."
+        }
+      }
     }
   }
 }

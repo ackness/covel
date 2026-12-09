@@ -1506,16 +1506,16 @@ sources:
 
 三个内置 RPG 插件接受世界包预置的数据。手把手的做法见[预置开局内容](../recipes/starting-content.md)，完整的成品见 `worlds/last-train/data/`。
 
-| 插件         | schema URI                      | to                              | 记录形状                                                                                                                                            |
-| ------------ | ------------------------------- | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `core-quest` | `contract:quests@1`             | `contract:quests@1`             | `{ id, name, description, status?, deadline?, objectives?: [{id?, text, done?, deadline?}], giver?, reward? }`                                      |
-| `inventory`  | `contract:inventory.items@1`    | `contract:inventory.items@1`    | `{ id, name, quantity, description?, tags?: string[], equipped?: boolean, effects?: { check?: { attribute, modifier (-5..5) }, damage?, armor? } }` |
-| `affinity`   | `contract:character.affinity@1` | `contract:character.affinity@1` | `{ id, name, score (int -100..100), notes? }`（tier/history 等派生字段由工具首次写入时补齐）                                                        |
+| 插件         | schema URI                      | to                              | 记录形状                                                                                                                                                   |
+| ------------ | ------------------------------- | ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `core-quest` | `contract:quests@1`             | `contract:quests@1`             | `{ id, name, description, status?, deadline?, objectives?: [{id?, text, done?, deadline?}], giver?, reward? }`                                             |
+| `inventory`  | `contract:inventory.items@1`    | `contract:inventory.items@1`    | `{ id, name, quantity, description?, tags?: string[], equipped?: boolean, effects?: { check?: { attribute, modifier (-5..5) }, damage?, armor?, heal? } }` |
+| `affinity`   | `contract:character.affinity@1` | `contract:character.affinity@1` | `{ id, name, score (int -100..100), notes? }`（tier/history 等派生字段由工具首次写入时补齐）                                                               |
 
 - 三者都用 `key: id`。约定路径分别是 `data/quests.yaml`、`data/items.yaml`、`data/affinity.yaml`。
 - 预置的任务由 `core-quest` 只推进、不重建。建议给每个任务目标写一个任务内稳定的 `id`：之后推进时即使 `text` 被略微改写，也能勾到同一个目标。
 - 任务和目标的 `deadline` 是 `{ when, label, missed? }`。`when` 是一个条件：`{ dimension, path?, <运算符> }`、`{ time, <运算符> }`（读 `world-time-context@1` 的一个数，例如 `elapsedSinceStart`）、`{ affinity, path?, <运算符> }`（按名字读 `affinity.tier@1` 返回的 `{ score, tier }`）或 `{ turnGte }`，运算符同隐藏剧情条件。`when` 里的维度 ID、路径和候选值由 `pnpm validate:world` 检查。期限怎样判定见[内置插件 · 任务期限](../builtin/rpg.md#任务期限)。
-- 预置的物品就是开局行囊。物品的 `effects.check` 让主角带着它时给某个属性的检定加修正；`attribute` 是 `characterSchema` 里一个数值属性的 `id`，写错时 `pnpm validate:world` 报错。用法见[内置插件 · 物品和关系怎样影响检定](../builtin/rpg.md#物品和关系怎样影响检定)。武器的 `effects.damage`（如 `1d6`）和护甲的 `effects.armor`（AC 加值，1 到 10）供[遭遇战](#encounter)使用。
+- 预置的物品就是开局行囊。物品的 `effects.check` 让主角带着它时给某个属性的检定加修正；`attribute` 是 `characterSchema` 里一个数值属性的 `id`，写错时 `pnpm validate:world` 报错。用法见[内置插件 · 物品和关系怎样影响检定](../builtin/rpg.md#物品和关系怎样影响检定)。武器的 `effects.damage`（如 `1d6`）、护甲的 `effects.armor`（AC 加值，1 到 10）和治疗消耗品的 `effects.heal`（如 `2d4+2`）供[遭遇战](#encounter)使用。
 - 预置的好感给关键 NPC 一个非零的起点，正负都可以。
 
 <a id="check-system"></a>
@@ -1595,33 +1595,39 @@ critical: { failure: 1 }
 
 敌人的约定路径是 `data/foes.yaml`，写一个列表，每项一个敌人：
 
-| 字段          | 含义                                                          |
-| ------------- | ------------------------------------------------------------- |
-| `id`          | 故事用来指代它的 id，小写字母、数字和连字符，例如 `bog-hound` |
-| `name`        | 玩家看到的名字                                                |
-| `description` | 可选，给故事看的描述                                          |
-| `hp`          | 生命值，1 到 1000                                             |
-| `armorClass`  | 护甲等级（AC）：攻击的 d20 加攻击加值达到它就命中             |
-| `attack`      | 它的攻击加值，加到它的 d20 上                                 |
-| `damage`      | 命中的伤害：骰式（如 `1d6+2`）或整数                          |
-| `morale`      | 可选。一次命中把它打到这么多生命或更少时，它会逃跑            |
+| 字段          | 含义                                                                                                                                                              |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`          | 故事用来指代它的 id，小写字母、数字和连字符，例如 `bog-hound`                                                                                                     |
+| `name`        | 玩家看到的名字                                                                                                                                                    |
+| `description` | 可选，给故事看的描述                                                                                                                                              |
+| `hp`          | 生命值，1 到 1000                                                                                                                                                 |
+| `armorClass`  | 护甲等级（AC）：攻击的 d20 加攻击加值达到它就命中                                                                                                                 |
+| `attack`      | 它的攻击加值，加到它的 d20 上                                                                                                                                     |
+| `damage`      | 命中的伤害：骰式（如 `1d6+2`）或整数                                                                                                                              |
+| `morale`      | 可选。一次命中把它打到这么多生命或更少时，它会逃跑                                                                                                                |
+| `initiative`  | 可选。开战时加到它的先攻 d20 上，默认 0                                                                                                                           |
+| `onHit`       | 可选。`{ condition, save, dc }`：它命中时，主角掷 d20 加 `save` 属性的调整值，没达到 `dc` 就陷入 `condition`（`poisoned` 中毒、`frightened` 恐惧或 `prone` 倒地） |
 
 战斗规则的约定路径是 `data/encounter.yaml`，写一个对象，`id` 写 `rules`，字段都可选：
 
-| 字段               | 默认                        | 含义                                                                              |
-| ------------------ | --------------------------- | --------------------------------------------------------------------------------- |
-| `attackAttributes` | 所有 `abilities` 分类的属性 | 攻击可以用的属性 id                                                               |
-| `armorAttribute`   | 无                          | 调整值加到 AC 上的属性 id，例如敏捷                                               |
-| `armorClass`       | 10                          | 加属性和护甲之前的 AC                                                             |
-| `proficiency`      | 2                           | 主角每次攻击都加的熟练加值                                                        |
-| `hp`               | `hp`                        | 存生命值的数值属性 id，要有 `max`                                                 |
-| `rating`           | `score`                     | `score`：属性是能力值，调整值为（值 − 10）÷ 2 向下取整；`value`：属性值就是调整值 |
-| `unarmed`          | 1                           | 没有装备武器时的伤害                                                              |
-| `downed`           | 无                          | 主角生命归零时会怎样，写给故事看                                                  |
+| 字段                  | 默认                        | 含义                                                                              |
+| --------------------- | --------------------------- | --------------------------------------------------------------------------------- |
+| `attackAttributes`    | 所有 `abilities` 分类的属性 | 攻击可以用的属性 id                                                               |
+| `armorAttribute`      | 无                          | 调整值加到 AC 上的属性 id，例如敏捷                                               |
+| `initiativeAttribute` | `armorAttribute`            | 调整值加到主角先攻上的属性 id                                                     |
+| `restAttribute`       | 无                          | 调整值加到短休每颗生命骰上的属性 id，例如体质                                     |
+| `hitDie`              | `1d8`                       | 短休花的生命骰，写成 `1dN`                                                        |
+| `hitDice`             | 2                           | 两次长休之间主角有几颗生命骰，0 到 20                                             |
+| `armorClass`          | 10                          | 加属性和护甲之前的 AC                                                             |
+| `proficiency`         | 2                           | 主角每次攻击都加的熟练加值                                                        |
+| `hp`                  | `hp`                        | 存生命值的数值属性 id，要有 `max`                                                 |
+| `rating`              | `score`                     | `score`：属性是能力值，调整值为（值 − 10）÷ 2 向下取整；`value`：属性值就是调整值 |
+| `unarmed`             | 1                           | 没有装备武器时的伤害                                                              |
+| `downed`              | 无                          | 主角生命归零时会怎样，写给故事看                                                  |
 
-- 属性 id 必须是 `characterSchema` 里的数值属性，写错时 `pnpm validate:world` 报错。
-- 武器和护甲来自背包里装备中的物品：`effects.damage` 是伤害骰（取平均伤害最高的一件），`effects.armor` 是 AC 加值（取最高的一件）。
-- 进行中的战斗存在插件自己的 `encounter` 数据里，重新同步世界数据不会打断它。
+- 属性 id（包括敌人 `onHit.save`）必须是 `characterSchema` 里的数值属性，写错时 `pnpm validate:world` 报错。
+- 武器和护甲来自背包里装备中的物品：`effects.damage` 是伤害骰（取平均伤害最高的一件），`effects.armor` 是 AC 加值（取最高的一件）。带着的物品有 `effects.heal` 就能用来治疗。
+- 进行中的战斗和剩下的生命骰存在插件自己的 `encounter` 数据里，重新同步世界数据不会打断它们。
 
 #### 失败的代价（`check.consequences@1` / `check.clocks@1`，插件 `dice-check`）
 

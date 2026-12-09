@@ -72,6 +72,18 @@
             }
           },
           {
+            "component": "Badge",
+            "visible": {
+              "$item": "value/conditionsText"
+            },
+            "props": {
+              "label": {
+                "$item": "value/conditionsText"
+              },
+              "color": "amber"
+            }
+          },
+          {
             "component": "Row",
             "repeat": {
               "statePath": {

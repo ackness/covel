@@ -7,6 +7,12 @@
     "armorClass": 12,
     "attack": 4,
     "damage": "1d6+2",
-    "morale": 3
+    "morale": 3,
+    "initiative": 2,
+    "onHit": {
+      "condition": "prone",
+      "save": "might",
+      "dc": 11
+    }
   }
 ]

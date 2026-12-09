@@ -52,6 +52,11 @@
           "minimum": 1,
           "maximum": 10,
           "description": "What the item adds to its wearer's armour class, for plugins that resolve attacks."
+        },
+        "heal": {
+          "type": "string",
+          "pattern": "^\\d*[dD]\\d+([+-]\\d+)?$",
+          "description": "The hit points a consumable gives when used, as dice such as 2d4+2, for plugins that track hit points."
         }
       }
     }

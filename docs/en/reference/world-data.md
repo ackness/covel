@@ -1506,16 +1506,16 @@ sources:
 
 Three built-in RPG plugins accept data preset by a world package. For a step-by-step guide, see [starting content](../recipes/starting-content.md). For a finished example, see `worlds/last-train/data/`.
 
-| Plugin       | Schema URI                      | to                              | Record shape                                                                                                                                        |
-| ------------ | ------------------------------- | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `core-quest` | `contract:quests@1`             | `contract:quests@1`             | `{ id, name, description, status?, deadline?, objectives?: [{id?, text, done?, deadline?}], giver?, reward? }`                                      |
-| `inventory`  | `contract:inventory.items@1`    | `contract:inventory.items@1`    | `{ id, name, quantity, description?, tags?: string[], equipped?: boolean, effects?: { check?: { attribute, modifier (-5..5) }, damage?, armor? } }` |
-| `affinity`   | `contract:character.affinity@1` | `contract:character.affinity@1` | `{ id, name, score (int -100..100), notes? }` (derived fields such as tier and history are filled in when a tool first writes them)                 |
+| Plugin       | Schema URI                      | to                              | Record shape                                                                                                                                               |
+| ------------ | ------------------------------- | ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `core-quest` | `contract:quests@1`             | `contract:quests@1`             | `{ id, name, description, status?, deadline?, objectives?: [{id?, text, done?, deadline?}], giver?, reward? }`                                             |
+| `inventory`  | `contract:inventory.items@1`    | `contract:inventory.items@1`    | `{ id, name, quantity, description?, tags?: string[], equipped?: boolean, effects?: { check?: { attribute, modifier (-5..5) }, damage?, armor?, heal? } }` |
+| `affinity`   | `contract:character.affinity@1` | `contract:character.affinity@1` | `{ id, name, score (int -100..100), notes? }` (derived fields such as tier and history are filled in when a tool first writes them)                        |
 
 - All three use `key: id`. Their convention paths are `data/quests.yaml`, `data/items.yaml` and `data/affinity.yaml`.
 - A preset quest is only advanced by `core-quest`, never rebuilt. It is best to give each quest objective an `id` that is stable within the quest. Later, even if `text` is slightly rewritten, the advance still ticks the same objective.
 - The `deadline` of a quest or objective is `{ when, label, missed? }`. `when` is one condition: `{ dimension, path?, <operator> }`, `{ time, <operator> }` (reads a number from `world-time-context@1`, such as `elapsedSinceStart`), `{ affinity, path?, <operator> }` (reads `{ score, tier }` by name from `affinity.tier@1`) or `{ turnGte }`, with the same operators as hidden plot conditions. `pnpm validate:world` checks the dimension ID, path and candidate values in `when`. For how deadlines are judged, see [built-in plugins · quest deadlines](../builtin/rpg.md#quest-deadlines).
-- Preset items are the starting inventory. An item's `effects.check` adds to checks of one attribute while the player character carries it; `attribute` is the `id` of a numeric attribute in `characterSchema`, and `pnpm validate:world` reports a wrong one. For how it is used, see [built-in plugins · how items and relationships change a check](../builtin/rpg.md#how-items-and-relationships-change-a-check). A weapon's `effects.damage` (such as `1d6`) and armor's `effects.armor` (an AC bonus, 1 to 10) are for [encounters](#encounter).
+- Preset items are the starting inventory. An item's `effects.check` adds to checks of one attribute while the player character carries it; `attribute` is the `id` of a numeric attribute in `characterSchema`, and `pnpm validate:world` reports a wrong one. For how it is used, see [built-in plugins · how items and relationships change a check](../builtin/rpg.md#how-items-and-relationships-change-a-check). A weapon's `effects.damage` (such as `1d6`), armor's `effects.armor` (an AC bonus, 1 to 10) and a healing consumable's `effects.heal` (such as `2d4+2`) are for [encounters](#encounter).
 - Preset affinity gives key NPCs a non-zero starting point. It can be positive or negative.
 
 <a id="check-system"></a>
@@ -1595,33 +1595,39 @@ The foes a fight can have, and how this world fights. For the rules and what the
 
 Foes go in `data/foes.yaml`, a list with one foe each:
 
-| Field         | Meaning                                                                                   |
-| ------------- | ----------------------------------------------------------------------------------------- |
-| `id`          | The id the story names it by: lower-case letters, digits and hyphens, such as `bog-hound` |
-| `name`        | The name the player sees                                                                  |
-| `description` | Optional; what the story should know to describe it                                       |
-| `hp`          | Hit points, 1 to 1000                                                                     |
-| `armorClass`  | Armor class (AC): an attack hits when its d20 plus the attack bonus reaches it            |
-| `attack`      | Its attack bonus, added to its d20                                                        |
-| `damage`      | Damage of a hit: dice such as `1d6+2`, or a whole number                                  |
-| `morale`      | Optional. When a hit leaves it at this many hit points or fewer, it flees                 |
+| Field         | Meaning                                                                                                                                                                                              |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`          | The id the story names it by: lower-case letters, digits and hyphens, such as `bog-hound`                                                                                                            |
+| `name`        | The name the player sees                                                                                                                                                                             |
+| `description` | Optional; what the story should know to describe it                                                                                                                                                  |
+| `hp`          | Hit points, 1 to 1000                                                                                                                                                                                |
+| `armorClass`  | Armor class (AC): an attack hits when its d20 plus the attack bonus reaches it                                                                                                                       |
+| `attack`      | Its attack bonus, added to its d20                                                                                                                                                                   |
+| `damage`      | Damage of a hit: dice such as `1d6+2`, or a whole number                                                                                                                                             |
+| `morale`      | Optional. When a hit leaves it at this many hit points or fewer, it flees                                                                                                                            |
+| `initiative`  | Optional. Added to its initiative d20 when a fight starts; default 0                                                                                                                                 |
+| `onHit`       | Optional. `{ condition, save, dc }`: when it hits, the player character rolls a d20 plus the modifier of the `save` attribute, and below `dc` gets `condition` (`poisoned`, `frightened` or `prone`) |
 
 Fight rules go in `data/encounter.yaml`, one object with `id: rules`; every field is optional:
 
-| Field              | Default                        | Meaning                                                                                                   |
-| ------------------ | ------------------------------ | --------------------------------------------------------------------------------------------------------- |
-| `attackAttributes` | Every attribute of `abilities` | The attribute ids an attack may use                                                                       |
-| `armorAttribute`   | None                           | The attribute id whose modifier adds to AC, such as a dexterity                                           |
-| `armorClass`       | 10                             | AC before the attribute and armor                                                                         |
-| `proficiency`      | 2                              | Added to every attack of the player character                                                             |
-| `hp`               | `hp`                           | The number attribute id that holds hit points; it needs a `max`                                           |
-| `rating`           | `score`                        | `score`: attributes are ability scores, (score − 10) ÷ 2 rounded down; `value`: the value is the modifier |
-| `unarmed`          | 1                              | Damage without an equipped weapon                                                                         |
-| `downed`           | None                           | What happens to the player character at 0 hit points, for the story                                       |
+| Field                 | Default                        | Meaning                                                                                                   |
+| --------------------- | ------------------------------ | --------------------------------------------------------------------------------------------------------- |
+| `attackAttributes`    | Every attribute of `abilities` | The attribute ids an attack may use                                                                       |
+| `armorAttribute`      | None                           | The attribute id whose modifier adds to AC, such as a dexterity                                           |
+| `initiativeAttribute` | `armorAttribute`               | The attribute id whose modifier adds to the player character's initiative                                 |
+| `restAttribute`       | None                           | The attribute id whose modifier adds to each hit die a short rest spends, such as a constitution          |
+| `hitDie`              | `1d8`                          | The hit die a short rest spends, written `1dN`                                                            |
+| `hitDice`             | 2                              | How many hit dice the player character has between long rests, 0 to 20                                    |
+| `armorClass`          | 10                             | AC before the attribute and armor                                                                         |
+| `proficiency`         | 2                              | Added to every attack of the player character                                                             |
+| `hp`                  | `hp`                           | The number attribute id that holds hit points; it needs a `max`                                           |
+| `rating`              | `score`                        | `score`: attributes are ability scores, (score − 10) ÷ 2 rounded down; `value`: the value is the modifier |
+| `unarmed`             | 1                              | Damage without an equipped weapon                                                                         |
+| `downed`              | None                           | What happens to the player character at 0 hit points, for the story                                       |
 
-- Attribute ids must be number attributes of `characterSchema`; `pnpm validate:world` reports a wrong one.
-- Weapons and armor come from equipped items in the bag: `effects.damage` is the damage dice (the item with the best mean damage) and `effects.armor` an AC bonus (the best one).
-- The fight on is kept in the plugin's own `encounter` data, so syncing world data again does not interrupt it.
+- Attribute ids (a foe's `onHit.save` too) must be number attributes of `characterSchema`; `pnpm validate:world` reports a wrong one.
+- Weapons and armor come from equipped items in the bag: `effects.damage` is the damage dice (the item with the best mean damage) and `effects.armor` an AC bonus (the best one). A carried item with `effects.heal` can be used to heal.
+- The fight on and the hit dice left are kept in the plugin's own `encounter` data, so syncing world data again does not interrupt them.
 
 #### Costs of failure (`check.consequences@1` / `check.clocks@1`, plugin `dice-check`)
 
