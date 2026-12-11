@@ -9,7 +9,7 @@
 [![Stage](https://img.shields.io/badge/stage-early--access-orange)](./docs/CHANGELOG.md)
 [![Ask DeepWiki](https://img.shields.io/badge/Ask-DeepWiki-0b7285?logo=readthedocs&logoColor=white)](https://deepwiki.com/ackness/covel)
 
-[![Covel demo: the world list, a session and stage mode — more at covel.cc](./.assets/images/demo.gif)](https://covel.cc/)
+[![Covel demo: pick a world, play a turn written after a pre-rolled check, then switch to stage mode — more at covel.cc](./.assets/images/demo.en.gif)](https://covel.cc/)
 
 **[▶ Watch the full demo at covel.cc](https://covel.cc/)** · **[🎮 Play in your browser at demo.covel.cc](https://demo.covel.cc/)** · **[📖 Documentation](https://covel.cc/docs/en/)**
 
@@ -17,6 +17,7 @@ Covel is both a playable AI RPG studio and an open-source framework where NPC re
 
 > [!WARNING]
 > **Early access (v0.0.57)**: APIs, world data, and plugin manifests may change between releases.
+>
 > - **Platforms & runtime**: Unsigned desktop builds target macOS Apple Silicon (13.5+) and Windows x64 (`SHA256SUMS.txt` included; macOS builds are not notarized). Source and Docker setups require Node 26.13.1.
 > - **Upgrading from v0.0.56 or earlier**: Let background jobs finish, then back up your SQLite or PostgreSQL database. Even if you never created a story route, this release requires a fresh database (schema 10) and does not migrate old saves. Keep your backup to continue those games with the old version. Browser-private saves from v0.0.56 still use the supported v3 checkpoints; those from v0.0.55 and earlier must be recreated.
 > - See the [v0.0.57 breaking changes](./docs/CHANGELOG.md#breaking-changes-in-v0057), [upgrade notes](./docs/CHANGELOG.md#upgrade-notes-for-v0057), and [Data, backups, and upgrades](./docs/en/start/data-and-upgrade.md). When upgrading across multiple earlier versions, follow the matching sections in [`docs/CHANGELOG.md`](./docs/CHANGELOG.md) (and the [v0.0.42 upgrade guide](./docs/en/internals/upgrade-0.0.42.md) for pre-v0.0.42 data).
@@ -35,20 +36,21 @@ Covel is both a playable AI RPG studio and an open-source framework where NPC re
 
 ## Two ways to play
 
-| Stage mode (visual novel) | Read mode (text) |
-| :---: | :---: |
-| ![Stage mode in Harukaze Academy: backdrop, character sprites, and dialogue](./.assets/images/readme/stage-mode.en.png) | ![Read mode: narration and quest log](./.assets/images/readme/text-mode.en.png) |
-| Backdrops, sprites, and typewriter dialog; exploration selects scene art already in the world pack | Text-first turns with action suggestions and inline forms; enabled plugins update panels such as the quest log |
+|                                                Stage mode (visual novel)                                                |                                                Read mode (text)                                                |
+| :---------------------------------------------------------------------------------------------------------------------: | :------------------------------------------------------------------------------------------------------------: |
+| ![Stage mode in Harukaze Academy: backdrop, character sprites, and dialogue](./.assets/images/readme/stage-mode.en.png) |         ![Read mode: narration, a check, and the quest log](./.assets/images/readme/text-mode.en.png)          |
+|           Backdrops, sprites, and typewriter dialog; exploration selects scene art already in the world pack            | Text-first turns with action suggestions and inline forms; enabled plugins update panels such as the quest log |
 
 Worlds declare their default (`defaultViewMode: stage`); you can switch any time in-session.
 
-## Three looks, one setting
+## Four looks, one setting
 
-|                          Panel                           |                            Book                            |                               Stage                                |
-| :------------------------------------------------------: | :--------------------------------------------------------: | :----------------------------------------------------------------: |
-| App-like: icon rail, tagged option cards, a status strip | Reading-first: serif prose, numbered options, margin notes | Scene-first: full-bleed art, the cast on stage, key-capped options |
+|                                       Panel                                        |                                          Book                                           |                                     Stage                                      |                                          Nocturne                                          |
+| :--------------------------------------------------------------------------------: | :-------------------------------------------------------------------------------------: | :----------------------------------------------------------------------------: | :----------------------------------------------------------------------------------------: |
+| ![Panel style: a turn in Mistport](./.assets/images/gallery/panel-mistport.en.jpg) | ![Book style: Last Train Under Calder](./.assets/images/gallery/book-last-train.en.jpg) | ![Stage style: Harukaze Academy](./.assets/images/gallery/stage-haruka.en.jpg) | ![Nocturne style: Lantern Barrow](./.assets/images/gallery/nocturne-lantern-barrow.en.jpg) |
+|              App-like: icon rail, tagged option cards, a status strip              |               Reading-first: serif prose, numbered options, margin notes                |       Scene-first: full-bleed art, the cast on stage, key-capped options       |       Night glass: a turn-stage progress bar, a commit pulse, animated view switches       |
 
-A style scheme changes structure as well as colour — where navigation sits, how options are drawn, what the session does with world art. Pick one in **Settings → Appearance**; the earlier themes live on as colourways of a fourth, Classic. Schemes are theme packages, so you can save your own or import someone else's ([guide](./docs/en/recipes/themes.md)). Plugin UI follows whichever scheme is active without knowing about it.
+A style scheme changes structure and motion as well as colour — where navigation sits, how options are drawn, what the session does with world art, and how the screen moves as a turn runs. Pick one in **Settings → Appearance**; the earlier themes live on as colourways of another style, Classic. Schemes are theme packages, so you can save your own or import someone else's ([guide](./docs/en/recipes/themes.md)). Plugin UI follows whichever scheme is active without knowing about it. More in-app screenshots, across styles and worlds and in both languages, live in [`.assets/images/gallery/`](./.assets/images/gallery/).
 
 ## How the pieces fit together
 
