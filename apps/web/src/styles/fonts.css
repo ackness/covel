@@ -1,26 +1,13 @@
 /* ─────────────────────────────────────────────────────────────────
    Bundled faces
-   Served from this app (public/fonts), never from a font host: the
-   file is fetched only when a theme actually sets text in the family,
-   and it works offline and in the desktop shell.
+   Served from this app, never from a font host: a file is fetched only
+   when a theme actually sets text in the family, and it works offline
+   and in the desktop shell.
 
-   ZCOOL XiaoWei — SIL Open Font License 1.1, see
-   public/fonts/zcool-xiaowei/OFL.txt. One weight (400); a theme using
-   it for titles must not ask for bold, or the browser synthesises one.
-   The file draws 回, 圃 and 圄 (U+56DE, U+5703, U+5704) as solid
-   squares: their inner outlines run the same way as the outer one.
-   The range below leaves those three to the next family in the stack.
+   ZCOOL XiaoWei (the Chinese title face) is declared in
+   fonts-zcool-xiaowei.css, imported next to this file: one rule per
+   unicode-range slice, so a page loads only the slices it shows.
    ───────────────────────────────────────────────────────────────── */
-
-@font-face {
-  font-family: "ZCOOL XiaoWei";
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
-  src: url("/fonts/zcool-xiaowei/zcool-xiaowei-chinese-simplified-400-normal.woff2")
-    format("woff2");
-  unicode-range: U+0-56DD, U+56DF-5702, U+5705-10FFFF;
-}
 
 /* ─────────────────────────────────────────────────────────────────
    Latin faces of the built-in themes

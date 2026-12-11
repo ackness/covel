@@ -57,13 +57,19 @@ RUN apk del .build-deps
 # Root tsconfig (needed by workspace packages)
 COPY tsconfig.json ./
 
-# Workspace packages (TS source — no build step, tsx handles runtime transpilation)
+# Workspace packages (TS source; compiled below)
 COPY packages/ packages/
 COPY --from=build-web /app/packages/plugin-handlers-utils/dist/ packages/plugin-handlers-utils/dist/
 
 # Server source
 COPY apps/server/src/ apps/server/src/
 COPY apps/server/tsconfig.json apps/server/
+
+# Compile the server and the packages it imports to JavaScript in place. tsx
+# would compile them on first import into an empty cache on every container
+# start, which doubles a cold start on a 0.1-CPU host.
+COPY scripts/precompile-server.mjs scripts/precompile-server.mjs
+RUN node scripts/precompile-server.mjs /app && rm scripts/precompile-server.mjs
 
 # Plugins (loaded by plugin-loader at startup)
 COPY plugins/ plugins/
@@ -104,8 +110,10 @@ USER node
 # Verify the same non-root, offline runtime used at startup, including vectors.
 RUN --network=none node --input-type=module -e "import { createRequire } from 'node:module'; import { DatabaseSync } from 'node:sqlite'; const require = createRequire(new URL('../../packages/store/package.json', import.meta.url)); const db = new DatabaseSync(':memory:', { allowExtension: true }); require('sqlite-vec').load(db); db.prepare('select vec_version()').get(); db.close();"
 
-# One Node process with tsx as its loader. `pnpm exec tsx` adds a pnpm process
-# and a tsx CLI process around the server (about 100 MB more at idle), which
-# matters on small instances such as Render's free plan, and they stand
-# between the container's signals and the server's graceful shutdown.
-CMD ["node", "--import", "tsx", "src/index.ts"]
+# One Node process. The server itself is JavaScript (see precompile-server
+# above); tsx stays as the loader for plugins written in TypeScript. `pnpm exec
+# tsx` would add a pnpm process and a tsx CLI process around the server (about
+# 100 MB more at idle), which matters on small instances such as Render's free
+# plan, and they stand between the container's signals and the server's
+# graceful shutdown.
+CMD ["node", "--enable-source-maps", "--import", "tsx", "src/index.js"]

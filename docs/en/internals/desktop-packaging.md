@@ -239,7 +239,7 @@ Add `--no-llm-toml` to check the default behavior with no configuration, and the
 
 The packaged Web app does not send requests to a font service or to any third party when it starts:
 
-- The Latin fonts (`@fontsource-variable/*`, about 530 KB of WOFF2, licensed under SIL OFL 1.1) are packaged in `dist/web/assets`.
+- The Latin fonts (`@fontsource-variable/*`, about 530 KB of WOFF2, licensed under SIL OFL 1.1) are packaged in `dist/web/assets`. So are the about 90 slices of the Chinese title face ZCOOL XiaoWei (`@fontsource/zcool-xiaowei`), about 5.5 MB in all; a page reads only the slices it uses.
 - The built page ships with a content security policy. See [security boundaries](./security.md).
 
 So the first launch looks the same with no network as it does online.

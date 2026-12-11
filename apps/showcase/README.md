@@ -27,7 +27,7 @@ Cuts live in `src/showcase.ts` (`CUTS`). Neighbouring scenes cross-dissolve over
 
 All visible text lives in `src/copy.ts`, one `Copy` object per language (`en`, `zh`). The
 page reads `?lang=zh`; renders read `LANG_CODE=zh`. Chinese headlines use ZCOOL XiaoWei from
-`apps/web/public/fonts`; running Chinese text uses system CJK fonts.
+the web app's `@fontsource/zcool-xiaowei` dependency (its single Simplified Chinese file); running Chinese text uses system CJK fonts.
 
 ## Use
 

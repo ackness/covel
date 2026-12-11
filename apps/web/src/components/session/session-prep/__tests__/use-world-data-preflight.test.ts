@@ -90,6 +90,29 @@ describe("preflight request ownership", () => {
     expect(result.current.worldDataPreflightStatus).toBe("success");
   });
 
+  it("waits for the plugin plan, then checks the settled selection once", async () => {
+    vi.mocked(api.preflightWorldData).mockResolvedValue(resultFor(1));
+    const { result, rerender } = renderHook(
+      ({ ids, ready }) =>
+        useWorldDataPreflight("world", ids, prepare, [], "zh-CN", ready),
+      { initialProps: { ids: ["core"], ready: false } },
+    );
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(api.preflightWorldData).not.toHaveBeenCalled();
+    expect(result.current.worldDataPreflightStatus).toBe("loading");
+
+    rerender({ ids: ["core", "planned"], ready: true });
+    await act(async () => vi.advanceTimersByTimeAsync(250));
+    // The same plugins in a new array are not a new selection.
+    rerender({ ids: ["core", "planned"], ready: true });
+    await act(async () => vi.advanceTimersByTimeAsync(250));
+    expect(api.preflightWorldData).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(api.preflightWorldData).mock.calls[0]?.[1]).toMatchObject({
+      plugins: ["core", "planned"],
+    });
+    expect(result.current.worldDataPreflightStatus).toBe("success");
+  });
+
   it("asks for no choice on any other failure", () => {
     expect(dimensionProviderCandidates(new Error("offline"))).toBeNull();
     expect(

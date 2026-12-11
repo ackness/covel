@@ -59,6 +59,8 @@ import { createOriginGuardMiddleware } from "./middleware/origin-guard.js";
 import { createForeignRequestGuardMiddleware } from "./middleware/foreign-request-guard.js";
 import { createHostGuardMiddleware } from "./middleware/host-guard.js";
 import { pluginFrameHeaders } from "./middleware/plugin-frame-headers.js";
+import { staticCacheHeaders } from "./middleware/static-cache.js";
+import { apiCompression } from "./middleware/api-compression.js";
 import {
   errorBody,
   makeErrorHandler,
@@ -169,6 +171,7 @@ app.use("*", (c, next) =>
     ? pluginAssetSecureHeaders
     : defaultSecureHeaders)(c, next),
 );
+app.use("/api/*", apiCompression());
 // Before any route or static file: on the token-less self tier, a request
 // must name this server by a loopback name or a COVEL_ALLOWED_HOSTS entry,
 // which refuses DNS-rebound pages (see middleware/host-guard.ts).
@@ -414,13 +417,15 @@ async function initializeServer(): Promise<void> {
     // ── Static file serving (production) ─────────────────────────────
     if (env.serveStatic) {
       const root = env.staticDir;
+      app.use("/*", staticCacheHeaders());
       app.use("/*", pluginFrameHeaders());
       // The local model relay's connect sources, on shared hosts only.
       app.use(
         "/*",
         localModelRelayPagePolicy(hostProfile.credentials.modelRelay),
       );
-      app.use("/*", serveStatic({ root }));
+      // The build writes .br/.gz copies next to its text files (vite.config.ts).
+      app.use("/*", serveStatic({ root, precompressed: true }));
       app.get("*", serveStatic({ root, path: "/index.html" }));
     }
   } catch (error) {

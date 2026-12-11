@@ -238,7 +238,7 @@ node apps/desktop/scripts/verify-staging.mjs \
 
 打包后的 Web 应用启动时不向字体服务或任何第三方发请求：
 
-- 拉丁字体（`@fontsource-variable/*`，约 530 KB 的 WOFF2，SIL OFL 1.1 许可）打包在 `dist/web/assets` 里。
+- 拉丁字体（`@fontsource-variable/*`，约 530 KB 的 WOFF2，SIL OFL 1.1 许可）打包在 `dist/web/assets` 里。中文标题字体 ZCOOL XiaoWei（`@fontsource/zcool-xiaowei`）的约 90 个分片也在这里，共约 5.5 MB，页面只读取用到的分片。
 - 构建出的页面带内容安全策略，见[安全边界](./security.md)。
 
 所以第一次启动时没有网络，画面也和联网时一样。

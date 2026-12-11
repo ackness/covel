@@ -24,7 +24,7 @@ const files = {
     "worlds/haruka-academy/media/scenes/sakurazaka-seawall-night.webp",
   "mio.webp": "worlds/haruka-academy/media/portraits/kamishiro-mio.webp",
   "zcool-xiaowei.woff2":
-    "apps/web/public/fonts/zcool-xiaowei/zcool-xiaowei-chinese-simplified-400-normal.woff2",
+    "apps/web/node_modules/@fontsource/zcool-xiaowei/files/zcool-xiaowei-chinese-simplified-400-normal.woff2",
 };
 for (const [name, src] of Object.entries(files))
   copyFileSync(join(repo, src), join(out, name));
