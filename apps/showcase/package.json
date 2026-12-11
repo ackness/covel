@@ -1,6 +1,6 @@
 {
   "name": "@covel/showcase",
-  "version": "0.0.57",
+  "version": "0.0.58",
   "private": true,
   "type": "module",
   "description": "Frame-rendered showcase film and README media for Covel. Never bundled into Web or desktop.",
