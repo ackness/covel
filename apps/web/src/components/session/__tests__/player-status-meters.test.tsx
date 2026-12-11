@@ -52,7 +52,8 @@ describe("MeterBar trend", () => {
 
     rerender(<MeterBar meter={meter(70)} />);
     expect(bar.getAttribute("data-trend")).toBe("up");
-    rerender(<MeterBar meter={meter(30)} />);
+    // Compared with the last value, not the first: 60 is still above 50.
+    rerender(<MeterBar meter={meter(60)} />);
     expect(bar.getAttribute("data-trend")).toBe("down");
 
     act(() => vi.advanceTimersByTime(METER_TREND_MS));
