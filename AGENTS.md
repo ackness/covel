@@ -86,8 +86,9 @@ command or scaffold, re-run its documented sequence and fix every affected page.
 ## Monorepo Structure
 
 - `apps/web`: React/Vite client; `apps/server`: Hono host composing feature packages;
-  `apps/desktop`: Electron shell. `apps/site` and `apps/docs` are independent
-  publishing targets, never bundled into Web or desktop.
+  `apps/desktop`: Electron shell. `apps/site`, `apps/docs` and `apps/showcase`
+  (the code-drawn README/site film) are independent publishing targets, never
+  bundled into Web or desktop.
 - `packages/`: framework libraries. `plugin-handlers-utils` is the public author
   SDK and dependency root; `shared` sits above it. Package responsibilities and
   host composition: [packages](docs/internals/packages.md).
