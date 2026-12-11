@@ -132,6 +132,8 @@ When the MemoryStore is used, the web app enters browser-private mode by default
 - To reuse a world across later tests, or in direct API assertions in a serial spec, you must call `useServerWorlds(page)` before the first navigation, to explicitly switch to the server world directory and the temporary MemoryStore.
 - When you verify only browser persistence behavior, complete it within the same page and context.
 
+For a manual check on a browser-private test deployment, save a disposable test world and reload in the same browser profile. Confirm the world is still there. Open the exact same URL in a fresh profile and confirm that the test world is absent there and still present in the first profile. Use a separate local profile or a [temporary browser desktop](https://cloudbrowser.tv/browser-in-browser) if the deployment is publicly reachable. Keep the first profile's site data intact for both checks.
+
 ### All Specs Share One Server
 
 During one run, all workers connect to the same server process and the same MemoryStore, all from the address `127.0.0.1`. When you write a spec, follow these rules. Otherwise it can pass when run alone and fail occasionally when the whole suite runs:
