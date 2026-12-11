@@ -39,6 +39,12 @@ export function useWorldDataPreflight(
   prepareWorldForServer: () => Promise<void>,
   excludedPluginIds?: string[],
   locale?: string,
+  /**
+   * False while the plugin plan loads: the selection is still incomplete,
+   * so a check now would only be repeated once the plan arrives (on a small
+   * host each check costs seconds).
+   */
+  ready = true,
 ): UseWorldDataPreflightResult {
   const [worldDataPreflight, setWorldDataPreflight] =
     useState<api.WorldDataPreflightResponse | null>(null);
@@ -53,6 +59,8 @@ export function useWorldDataPreflight(
 
   const sequence = useRef(0);
   const excludedKey = JSON.stringify(excludedPluginIds);
+  // By content: a re-derived selection with the same plugins needs no new check.
+  const enabledKey = JSON.stringify(enabledPluginIds);
 
   const runWorldDataPreflight = useCallback(async () => {
     const run = ++sequence.current;
@@ -63,7 +71,7 @@ export function useWorldDataPreflight(
       await prepareWorldForServer();
       if (run !== sequence.current) return;
       const result = await api.preflightWorldData(worldId, {
-        plugins: enabledPluginIds,
+        plugins: JSON.parse(enabledKey) as string[],
         ...(locale ? { locale } : {}),
         ...(excludedKey
           ? { excludedPlugins: JSON.parse(excludedKey) as string[] }
@@ -82,13 +90,17 @@ export function useWorldDataPreflight(
       );
       setWorldDataPreflightStatus("error");
     }
-  }, [worldId, enabledPluginIds, prepareWorldForServer, excludedKey, locale]);
+  }, [worldId, enabledKey, prepareWorldForServer, excludedKey, locale]);
 
   useEffect(() => {
     setWorldDataPreflight(null);
     setWorldDataPreflightError(null);
     setDimensionProviderConflict(null);
     setWorldDataPreflightStatus("loading");
+    if (!ready) {
+      ++sequence.current;
+      return;
+    }
     const timer = window.setTimeout(() => {
       void runWorldDataPreflight();
     }, 250);
@@ -96,7 +108,7 @@ export function useWorldDataPreflight(
       ++sequence.current;
       window.clearTimeout(timer);
     };
-  }, [runWorldDataPreflight]);
+  }, [runWorldDataPreflight, ready]);
 
   return {
     worldDataPreflight,

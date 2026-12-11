@@ -188,6 +188,7 @@ export function SessionPrepScreen({
     prepareWorldForServer,
     excludedPluginIds,
     playLocale,
+    !pluginPlanLoading,
   );
 
   const pluginPlanUnavailable =
