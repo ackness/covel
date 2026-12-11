@@ -1,0 +1,4 @@
+### Added
+
+- **Nocturne, a built-in style in the look of the Covel film.** Night indigo, violet light and coral ember over the scene, Fraunces italic titles, a glass story column, labelled panel tabs and key-cap choices, on the Stage layout. Pick it in Settings → Appearance. Package layout: [theme packages](../en/reference/theme-packages.md#4-structure-of-built-in-theme-packages).
+- **Themes can animate turn progress, turn endings, stat changes and view switches.** `<html>` now carries `data-turn-stage` (the running stage), `data-turn-ended` (`ok` / `error`, until the next turn starts) and `data-view` (the main game view); `.ui-meter-track` carries `data-trend` briefly after its value moves. A theme that sets `--view-transition: on` gets Read ⇄ Stage switches through the View Transitions API. Nocturne uses all of them. Contract: [theme packages](../en/reference/theme-packages.md#66-state-attributes-state-driven-effects).

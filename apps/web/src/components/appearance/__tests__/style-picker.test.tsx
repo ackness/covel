@@ -20,9 +20,9 @@ beforeAll(async () => {
 it("offers the classic packages as colourways of one style", async () => {
   render(<StylePicker />);
 
-  // Four styles, although seven packages are registered.
+  // Five styles, although eight packages are registered.
   const styles = screen.getByRole("group", { name: "风格方案" });
-  expect(styles.querySelectorAll(".ui-style-card")).toHaveLength(4);
+  expect(styles.querySelectorAll(".ui-style-card")).toHaveLength(5);
 
   const palettes = screen.getByRole("radiogroup", { name: "经典 · 配色" });
   expect(

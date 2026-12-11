@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { currentCharacterOf, primarySeat, type Seat } from "@covel/shared";
 import { useSessionStructure } from "@/stores/session-store.js";
@@ -225,15 +225,37 @@ function MeterRow({ meter }: { readonly meter: StatusMeter }) {
   );
 }
 
+/** How long a meter keeps `data-trend` after its value moves. */
+export const METER_TREND_MS = 1600;
+
+/**
+ * Direction of the latest change, held briefly so a theme can flash the bar
+ * (`.ui-meter-track[data-trend="up"]`). Mounting never counts as a change.
+ */
+function useValueTrend(value: number): "up" | "down" | undefined {
+  const previous = useRef(value);
+  const [trend, setTrend] = useState<"up" | "down">();
+  useEffect(() => {
+    if (value === previous.current) return;
+    setTrend(value > previous.current ? "up" : "down");
+    previous.current = value;
+    const timer = setTimeout(() => setTrend(undefined), METER_TREND_MS);
+    return () => clearTimeout(timer);
+  }, [value]);
+  return trend;
+}
+
 export function MeterBar({
   meter,
 }: {
   readonly meter: Omit<StatusMeter, "id">;
 }) {
   const ratio = (meter.value - meter.min) / (meter.max - meter.min);
+  const trend = useValueTrend(meter.value);
   return (
     <div
       role="meter"
+      data-trend={trend}
       aria-label={meter.label}
       aria-valuemin={meter.min}
       aria-valuemax={meter.max}

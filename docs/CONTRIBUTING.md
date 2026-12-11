@@ -62,28 +62,21 @@ SQLite 和 PostgreSQL 都在应用启动时创建当前表结构，没有针对�
 
 ### 官网演示媒体
 
-先安装 FFmpeg。以下命令从仓库根运行，会更新官网站点的视频和封面：
+README 动图、README 功能示意图和官网视频都来自 [`apps/showcase`](../apps/showcase/README.md)：一部用代码绘制、按帧确定渲染的演示片（Vite 页面，Playwright Chromium 逐帧截图，FFmpeg 编码）。先安装 FFmpeg 和 Playwright Chromium，再从仓库根运行：
 
 ```bash
-pnpm --filter @covel/site build:media
-# Replace recording.mp4 with an existing source file.
-node apps/site/scripts/build-media.mjs ./recording.mp4 --speed 3
+pnpm --filter @covel/showcase render readme               # English GIF + stills
+LANG_CODE=zh pnpm --filter @covel/showcase render readme  # Chinese GIF + stills
+pnpm --filter @covel/showcase render readme-mp4           # source for the site video
+node apps/site/scripts/build-media.mjs apps/showcase/out/covel-readme-mp4.mp4 --poster 11.5
+git add -f .assets/images/demo.gif .assets/images/demo.en.gif .assets/images/readme   # .assets/ is ignored
 ```
 
-默认依次选择 `.assets/demo.dev1.mp4`、`.assets/demo.dev0.mp4`；显式路径不存在时直接报错。输出为 `apps/site/public/media/demo.mp4` 和 `demo-poster.jpg`。全部转换完成后才替换现有素材，转换失败会保留原素材并清理临时文件；输入可以是现有输出文件。通过 `pnpm --filter @covel/site build:media` 传入的相对路径以 `apps/site/` 为基准，直接调用 Node 时以当前目录为基准。
+`render readme` 生成 README 动图和 `.assets/images/readme/` 下 1600 × 900 的示意图。中文文件不加后缀（`demo.gif`），英文文件加 `.en`（`demo.en.gif`），分别由 `README.zh-CN.md` 和 `README.md` 引用。动图宽 800 像素、每秒 12 帧，不超过 6 MiB。演示片的文案集中在 `apps/showcase/src/copy.ts`，中英文分开维护。
 
-README 的动图（`.assets/images/demo.gif`）单独用一段短录屏制作，不超过 6 MiB：宽 800 像素、每秒 10 帧、128 色调色板、不抖动。
+`build-media` 把一段视频转成官网的 `apps/site/public/media/demo.mp4` 和 `demo-poster.jpg`。不传路径时依次选择 `.assets/demo.dev1.mp4`、`.assets/demo.dev0.mp4`；显式路径不存在时直接报错。`--speed N` 加速输出，`--width N` 设置视频宽度，`--poster S` 从源视频第 S 秒取封面（默认第一帧）。全部转换完成后才替换现有素材，转换失败会保留原素材并清理临时文件；输入可以是现有输出文件。通过 `pnpm --filter @covel/site build:media` 传入的相对路径以 `apps/site/` 为基准，直接调用 Node 时以当前目录为基准。
 
-```bash
-# Replace recording.mp4 with the source file.
-vf="fps=10,scale=800:-2:flags=lanczos"
-ffmpeg -y -i recording.mp4 -vf "$vf,palettegen=stats_mode=diff:max_colors=128" palette.png
-ffmpeg -y -i recording.mp4 -i palette.png -lavfi "$vf [v]; [v][1:v] paletteuse=dither=none:diff_mode=rectangle" .assets/images/demo.gif
-rm palette.png
-git add -f .assets/images/demo.gif   # .assets/ is ignored
-```
-
-README 里的静态截图（`.assets/images/readme/`）取自真实游玩，取景、尺寸和隐私要求见[截图与 README 更新](./internals/e2e-testing.md#截图与-readme-更新)。
+实机截图放在 `.assets/images/gallery/`，README 的风格对比表引用其中的图片；取景、尺寸和隐私要求见[截图与 README 更新](./internals/e2e-testing.md#截图与-readme-更新)。
 
 ## 开发规范
 

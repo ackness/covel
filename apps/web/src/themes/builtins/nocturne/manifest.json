@@ -1,0 +1,9 @@
+{
+  "id": "nocturne",
+  "source": "builtin",
+  "schemes": ["dark"],
+  "layout": {
+    "preset": "stage",
+    "panelTabs": "bar"
+  }
+}

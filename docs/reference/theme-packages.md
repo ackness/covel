@@ -210,6 +210,9 @@ apps/web/src/themes/builtins/
   stage/
     manifest.json
     theme.css
+  nocturne/
+    manifest.json
+    theme.css
   modern/
     manifest.json
     theme.css
@@ -224,9 +227,10 @@ apps/web/src/themes/builtins/
     theme.css
 ```
 
-- `panel`（面板）、`book`（书卷）、`stage`（舞台）是三套“风格方案”。它们各自声明一个同名的布局预设，是写带布局的主题包时的参考实现。
+- `panel`（面板）、`book`（书卷）、`stage`（舞台）是三套带同名布局预设的“风格方案”。它们各自声明一个同名的布局预设，是写带布局的主题包时的参考实现。
 - `paper` / `modern` / `abyss` / `aurora` 使用 `classic` 布局，并声明 `"group": "classic"`。在设置里，它们合成一个“经典”风格的四种配色。
 - `aurora` 是效果的参考实现：玻璃拟态、流光、消息入场动画，以及 §6.6 的状态驱动特效。想写一个“花哨”的主题，直接照它写。
+- `nocturne`（夜幕）是第四套风格，沿用 `stage` 布局并把面板页签改成带文字的横向页签（`"panelTabs": "bar"`）。它是动效信号的参考实现：回合阶段进度条、提交瞬间的脉冲、数值涨跌闪光，以及切到舞台视图时的斜切转场（§6.5、§6.6）。
 
 `aurora` 的流光是这样做的：用 `transform` 旋转一个静态的渐变图层。图层的尺寸按视口对角线加上模糊的留白来定，所以旋转时横屏竖屏都盖得住。它不逐帧修改渐变的角度，这样滚动时浏览器不必反复重新绘制。
 
@@ -486,7 +490,7 @@ token 列表：
 
 ### 6.5 细节效果
 
-- `.ui-meter-track`
+- `.ui-meter-track`：数值变化后约 1.6 秒内带 `data-trend="up" | "down"`，主题可以按方向闪一下。首次显示不算变化。
 - `.ui-meter-fill`
 - `.ui-pulse-dot`
 - `.ui-cursor`
@@ -495,13 +499,16 @@ token 列表：
 
 除了类名，框架还把当前回合的状态写在 `<html>` 上。这样纯 CSS 就能对游戏里正在发生的事做出反应：
 
-| 属性           | 取值                                       | 含义                 |
-| -------------- | ------------------------------------------ | -------------------- |
-| `data-turn`    | `idle` / `executing` / `waiting` / `error` | 回合活动状态         |
-| `data-session` | `active` / `paused` / `ended`              | 会话生命周期         |
-| `data-theme`   | 主题 ID                                    | 当前主题（作用域用） |
-| `data-scheme`  | `light` / `dark`                           | 当前明暗模式         |
-| `data-layout`  | 布局预设名                                 | 当前主题的布局预设   |
+| 属性              | 取值                                               | 含义                                        |
+| ----------------- | -------------------------------------------------- | ------------------------------------------- |
+| `data-turn`       | `idle` / `executing` / `waiting` / `error`         | 回合活动状态                                |
+| `data-turn-stage` | `pre-turn` / `narrative` / `post-turn` / `audit`   | 回合正在跑的阶段；没有回合在跑时不出现      |
+| `data-turn-ended` | `ok` / `error`                                     | 上一个回合怎样结束；下一个回合开始时移除    |
+| `data-session`    | `active` / `paused` / `ended`                      | 会话生命周期                                |
+| `data-view`       | `parsed` / `detailed` / `raw` / `stage` / `plugin` | 游戏页当前的主视图；插件页面统一为 `plugin` |
+| `data-theme`      | 主题 ID                                            | 当前主题（作用域用）                        |
+| `data-scheme`     | `light` / `dark`                                   | 当前明暗模式                                |
+| `data-layout`     | 布局预设名                                         | 当前主题的布局预设                          |
 
 布局的各个选项另有 `data-nav`、`data-panel-tabs`、`data-backdrop`、`data-world-list`、`data-turn-notes`，取值见 §3.1。
 
@@ -513,6 +520,32 @@ html[data-theme="my-theme"][data-turn="executing"] .ui-composer-input {
   animation: my-breathe 2.4s ease-in-out infinite;
 }
 ```
+
+`data-turn-ended` 在回合进行时不存在，回合结束时才出现，所以挂在它上面的一次性动画每回合正好播放一次：
+
+```css
+/* 回合提交的那一刻，输入框亮一圈 */
+html[data-theme="my-theme"][data-turn-ended="ok"] .ui-composer-input {
+  animation: my-commit 1s ease-out 1;
+}
+```
+
+<a id="view-transitions"></a>
+
+**视图切换转场。** 主题在自己的作用域里写 `--view-transition: on`，玩家在“阅读 / 舞台”等视图之间切换时，框架就通过浏览器的 View Transitions 完成切换。主题用 `::view-transition-old(root)` 和 `::view-transition-new(root)` 写动画，用 `data-view` 判断切到了哪个视图。没有写这个变量的主题照旧瞬间切换；浏览器不支持或玩家开启了“减少动态效果”时也瞬间切换。
+
+```css
+html[data-theme="my-theme"] {
+  --view-transition: on;
+}
+
+/* 切到舞台时，新画面从左上斜切进来 */
+html[data-theme="my-theme"][data-view="stage"]::view-transition-new(root) {
+  animation: my-wipe 700ms cubic-bezier(0.7, 0, 0.2, 1) both;
+}
+```
+
+动画请同时写 `@media (prefers-reduced-motion: reduce)` 下的关闭规则。
 
 > [!NOTE]
 > 这些属性由框架自己发布，只覆盖内核知道的状态。插件专属的状态（场景、情绪、战斗）目前不能用来驱动主题：框架不会写死插件 ID，这需要一条按能力声明的通道，现在还没有开放。

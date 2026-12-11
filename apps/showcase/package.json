@@ -1,0 +1,22 @@
+{
+  "name": "@covel/showcase",
+  "version": "0.0.57",
+  "private": true,
+  "type": "module",
+  "description": "Frame-rendered showcase film and README media for Covel. Never bundled into Web or desktop.",
+  "scripts": {
+    "assets": "node scripts/copy-assets.mjs",
+    "dev": "node scripts/copy-assets.mjs && vite",
+    "build": "node scripts/copy-assets.mjs && tsc --noEmit && vite build",
+    "lint": "tsc --noEmit",
+    "render": "node scripts/copy-assets.mjs && node scripts/render.mjs"
+  },
+  "devDependencies": {
+    "@fontsource-variable/fraunces": "^5.3.0",
+    "@fontsource-variable/geist": "^5.3.0",
+    "@fontsource-variable/geist-mono": "^5.3.0",
+    "playwright": "1.65.1",
+    "typescript": "^7.0.2",
+    "vite": "8.4.0"
+  }
+}

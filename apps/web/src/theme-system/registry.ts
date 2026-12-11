@@ -41,6 +41,7 @@ const BUILTIN_THEME_ORDER = [
   "panel",
   "book",
   "stage",
+  "nocturne",
   "paper",
   "modern",
   "abyss",

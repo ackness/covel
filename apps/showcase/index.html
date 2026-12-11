@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Covel — showcase</title>
+  </head>
+  <body>
+    <div id="stage" class="stage"></div>
+    <div id="bar" hidden>
+      <button id="play">▶</button>
+      <div class="scrub-wrap">
+        <input id="scrub" type="range" min="0" step="0.001" value="0" />
+        <div id="marks"></div>
+      </div>
+      <span id="time"></span>
+      <select id="cut"></select>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

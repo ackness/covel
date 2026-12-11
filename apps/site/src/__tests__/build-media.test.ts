@@ -39,7 +39,7 @@ describe("build-media script", () => {
       preloader,
       `
 import childProcess from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 const failAt = Number(readFileSync(new URL("./fail-at.txt", import.meta.url), "utf8"));
 let calls = 0;
@@ -48,6 +48,7 @@ childProcess.execFileSync = (command, args) => {
   const output = args.at(-1);
   const inputs = args.filter((_, index) => args[index - 1] === "-i");
   if (inputs.includes(output)) throw new Error("Cannot edit in place");
+  appendFileSync(new URL("./calls.log", import.meta.url), JSON.stringify(args) + "\\n");
   if (++calls === failAt) throw new Error("Conversion failed");
   writeFileSync(output, "converted asset");
 };
@@ -100,6 +101,23 @@ syncBuiltinESMExports();
         "demo-poster.jpg",
         "demo.mp4",
       ]);
+    },
+  );
+
+  it.for<[string[], string]>([
+    [[], "0"],
+    [["--poster", "8.5"], "8.5"],
+  ])(
+    "takes the poster at the requested time: %j",
+    async ([args, seek], { signal }) => {
+      const result = await run(signal, args);
+      expect(result.status, result.stderr).toBe(0);
+      const calls = readFileSync(path.join(root, "calls.log"), "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as string[]);
+      const poster = calls.find((call) => call.at(-1)?.endsWith(".jpg"));
+      expect(poster?.[poster.indexOf("-ss") + 1]).toBe(seek);
     },
   );
 

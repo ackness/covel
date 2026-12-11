@@ -47,6 +47,7 @@ const themes = [
   { theme: "panel", scheme: "dark", size: "16px", lineHeight: "30.4px" },
   { theme: "panel", scheme: "light", size: "16px", lineHeight: "30.4px" },
   { theme: "stage", scheme: "dark", size: "16px", lineHeight: "30.4px" },
+  { theme: "nocturne", scheme: "dark", size: "17px", lineHeight: "30.6px" },
   { theme: "paper", scheme: "dark", size: "16px", lineHeight: "28.48px" },
   { theme: "paper", scheme: "light", size: "16px", lineHeight: "28.48px" },
   { theme: "modern", scheme: "dark", size: "17px", lineHeight: "30.6px" },

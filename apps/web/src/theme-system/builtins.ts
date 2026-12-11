@@ -12,6 +12,8 @@ import bookManifest from "@/themes/builtins/book/manifest.json";
 import bookCss from "@/themes/builtins/book/theme.css?raw";
 import stageManifest from "@/themes/builtins/stage/manifest.json";
 import stageCss from "@/themes/builtins/stage/theme.css?raw";
+import nocturneManifest from "@/themes/builtins/nocturne/manifest.json";
+import nocturneCss from "@/themes/builtins/nocturne/theme.css?raw";
 import panelManifest from "@/themes/builtins/panel/manifest.json";
 import panelCss from "@/themes/builtins/panel/theme.css?raw";
 
@@ -48,6 +50,7 @@ export function getBuiltinThemes(): ThemeDefinition[] {
     toThemeDefinition(panelManifest as BuiltinThemeManifest, panelCss),
     toThemeDefinition(bookManifest as BuiltinThemeManifest, bookCss),
     toThemeDefinition(stageManifest as BuiltinThemeManifest, stageCss),
+    toThemeDefinition(nocturneManifest as BuiltinThemeManifest, nocturneCss),
     toThemeDefinition(paperManifest as BuiltinThemeManifest, paperCss),
     toThemeDefinition(modernManifest as BuiltinThemeManifest, modernCss),
     toThemeDefinition(abyssManifest as BuiltinThemeManifest, abyssCss),

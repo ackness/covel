@@ -62,28 +62,21 @@ Both SQLite and PostgreSQL create the current table structure on startup and do 
 
 ### Showcase site demo media
 
-Install FFmpeg first. Run these commands from the repository root to update the showcase site's video and poster:
+The README GIF, the README feature stills and the website video all come from [`apps/showcase`](../apps/showcase/README.md): a code-drawn film rendered deterministically frame by frame (a Vite page, Playwright Chromium screenshots, FFmpeg encoding). Install FFmpeg and Playwright's Chromium, then run from the repository root:
 
 ```bash
-pnpm --filter @covel/site build:media
-# Replace recording.mp4 with an existing source file.
-node apps/site/scripts/build-media.mjs ./recording.mp4 --speed 3
+pnpm --filter @covel/showcase render readme               # English GIF + stills
+LANG_CODE=zh pnpm --filter @covel/showcase render readme  # Chinese GIF + stills
+pnpm --filter @covel/showcase render readme-mp4           # source for the site video
+node apps/site/scripts/build-media.mjs apps/showcase/out/covel-readme-mp4.mp4 --poster 11.5
+git add -f .assets/images/demo.gif .assets/images/demo.en.gif .assets/images/readme   # .assets/ is ignored
 ```
 
-The default source search is `.assets/demo.dev1.mp4`, then `.assets/demo.dev0.mp4`. A missing explicit path fails immediately. Outputs are `apps/site/public/media/demo.mp4` and `demo-poster.jpg`. Existing assets are replaced only after all conversions finish; conversion failures preserve them and clean up temporary files. An existing output can also be the input. Relative paths passed through `pnpm --filter @covel/site build:media` are relative to `apps/site/`; direct Node invocation uses the current directory.
+`render readme` writes the README GIF and 1600 × 900 stills under `.assets/images/readme/`. Chinese files have no suffix (`demo.gif`) and English files carry `.en` (`demo.en.gif`); `README.zh-CN.md` and `README.md` reference them respectively. The GIF is 800 pixels wide at 12 frames a second and stays under 6 MiB. The film's text lives in `apps/showcase/src/copy.ts`, with separate English and Chinese copy.
 
-The README GIF (`.assets/images/demo.gif`) is made separately, from a short recording, and stays under 6 MiB: 800 pixels wide, 10 frames a second, a 128-colour palette without dithering.
+`build-media` turns a video into the site's `apps/site/public/media/demo.mp4` and `demo-poster.jpg`. Without a path it tries `.assets/demo.dev1.mp4`, then `.assets/demo.dev0.mp4`. A missing explicit path fails immediately. `--speed N` speeds up the output, `--width N` sets the video width and `--poster S` takes the poster at S seconds of the source (the first frame by default). Existing assets are replaced only after all conversions finish; conversion failures preserve them and clean up temporary files. An existing output can also be the input. Relative paths passed through `pnpm --filter @covel/site build:media` are relative to `apps/site/`; direct Node invocation uses the current directory.
 
-```bash
-# Replace recording.mp4 with the source file.
-vf="fps=10,scale=800:-2:flags=lanczos"
-ffmpeg -y -i recording.mp4 -vf "$vf,palettegen=stats_mode=diff:max_colors=128" palette.png
-ffmpeg -y -i recording.mp4 -i palette.png -lavfi "$vf [v]; [v][1:v] paletteuse=dither=none:diff_mode=rectangle" .assets/images/demo.gif
-rm palette.png
-git add -f .assets/images/demo.gif   # .assets/ is ignored
-```
-
-The README's still screenshots (`.assets/images/readme/`) come from real play; framing, size and privacy rules are in [Screenshots and README updates](./en/internals/e2e-testing.md#screenshots-and-readme-updates).
+In-app screenshots live in `.assets/images/gallery/`, and the README's style comparison uses them; framing, size and privacy rules are in [Screenshots and README updates](./en/internals/e2e-testing.md#screenshots-and-readme-updates).
 
 ## Development conventions
 

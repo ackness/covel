@@ -69,6 +69,7 @@ import { useSession } from "@/stores/session-store.js";
 import type { SessionRecord } from "@/services/api.js";
 import { useSettingsDialog } from "@/hooks/use-settings-dialog.js";
 import { useDocumentSessionState } from "@/hooks/use-document-session-state.js";
+import { runThemeViewTransition } from "@/theme-system/view-transition.js";
 import { SessionSettingsDrawer } from "./session-settings-drawer.js";
 import { SessionSnapshotsDialog } from "./session-snapshots-dialog.js";
 import { useRightPanelState } from "./right-panel-state.js";
@@ -106,6 +107,14 @@ import {
 import { SceneHud } from "./scene-hud.js";
 import { SessionWidthHandle, useSessionWidth } from "./session-width-handle.js";
 import { useThemeLayout } from "@/theme-system/use-theme-layout.js";
+
+/** Views the host owns; every plugin page is published as `plugin`. */
+const HOST_VIEWS: ReadonlySet<string> = new Set([
+  "parsed",
+  "detailed",
+  "raw",
+  "stage",
+]);
 
 // ── Extracted Panel Components (see left-panel.tsx, right-panel.tsx) ──
 
@@ -293,8 +302,8 @@ export function GameView({
       }),
     [],
   );
-  // Publishes data-turn / data-session on <html> for theme CSS to hook into.
-  useDocumentSessionState();
+  // Publishes turn, session and view state on <html> for theme CSS to hook into.
+  useDocumentSessionState(HOST_VIEWS.has(viewMode) ? viewMode : "plugin");
 
   const handleCommandClientAction = useCallback(
     (action: {
@@ -480,8 +489,10 @@ export function GameView({
   // player in a chrome-less non-stage view.
   const handleViewModeChange = (mode: GameViewMode) => {
     consentVisit.current++;
-    if (mode !== "stage") setImmersive(false);
-    setViewMode(mode);
+    runThemeViewTransition(() => {
+      if (mode !== "stage") setImmersive(false);
+      setViewMode(mode);
+    });
   };
 
   // Sentinel ref for the bottom of the message list. Auto-scroll behaviour
