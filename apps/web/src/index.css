@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "./styles/fonts.css";
+@import "./styles/fonts-zcool-xiaowei.css";
 @import "./styles/editorial.css";
 @import "./styles/prose.css";
 @import "./styles/narrative.css";

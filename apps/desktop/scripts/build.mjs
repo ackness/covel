@@ -224,7 +224,11 @@ if (!fs.existsSync(webDistSrc)) {
   console.error("ERROR: Web dist not found at", webDistSrc);
   process.exit(1);
 }
-fs.cpSync(webDistSrc, webDistStaging, { recursive: true });
+// The .br/.gz copies serve slow links; the desktop app reads over loopback.
+fs.cpSync(webDistSrc, webDistStaging, {
+  recursive: true,
+  filter: (source) => !/\.(?:br|gz)$/.test(source),
+});
 console.log("  ✓ web-dist copied");
 
 // `pnpm deploy` creates a standalone staging tree:

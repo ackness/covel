@@ -335,7 +335,7 @@ apps/web/src/themes/builtins/
 
 - 拉丁字体：SIL OFL 1.1，来自 `@fontsource-variable/*` 包，字体声明在 `apps/web/src/styles/fonts.css`。只打包了拉丁子集和内置主题用到的样式（Fraunces、Newsreader 含 400 斜体；字重是可变轴）。首屏不向任何字体服务发请求，离线和桌面端的表现一致。
 - 这些字体用 `font-display: block`。本地文件几毫秒就能就绪，所以不会出现先用后备字体、再换字体的整页重排。
-- `"ZCOOL XiaoWei"`：OFL 1.1，文件在 `apps/web/public/fonts/zcool-xiaowei/`，字体声明在 `apps/web/src/styles/fonts.css`。只有当某个主题用到这个字体族时它才会被读取。`stage` 用它做标题。
+- `"ZCOOL XiaoWei"`：OFL 1.1，文件来自 `@fontsource/zcool-xiaowei` 依赖，按 unicode-range 切成约 90 个分片，声明在 `apps/web/src/styles/fonts-zcool-xiaowei.css`（由 `apps/web/scripts/zcool-xiaowei-faces.mjs` 生成）。只有当某个主题用到这个字体族时才会读取，而且只下载页面上实际出现的字符所在的分片。`stage` 用它做标题。
 
 token 列表：
 

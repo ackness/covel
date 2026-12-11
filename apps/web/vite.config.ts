@@ -1,7 +1,14 @@
-import { defineConfig, loadEnv, type ProxyOptions } from "vite";
+import { defineConfig, loadEnv, type Plugin, type ProxyOptions } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { fileURLToPath } from "node:url";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import {
+  brotliCompressSync,
+  constants as zlibConstants,
+  gzipSync,
+} from "node:zlib";
 import { injectPageCsp } from "./src/lib/page-csp.js";
 
 const RUNTIME_PROXY_PATHS = ["/api", "/plugin-assets"] as const;
@@ -77,6 +84,63 @@ export function createRuntimeProxyConfig(
   return Object.fromEntries(RUNTIME_PROXY_PATHS.map((path) => [path, entry]));
 }
 
+// Pages are left out: the server rewrites the page's policy on shared hosts
+// (middleware/page-relay-policy.ts), which needs the plain text.
+const PRECOMPRESSIBLE_FILE = /\.(?:js|mjs|css|svg|json|txt|webmanifest)$/;
+
+/**
+ * Write a Brotli (`.br`) and a gzip (`.gz`) copy next to every text file of
+ * a finished build. The server sends them to browsers that accept them
+ * (`serveStatic` with `precompressed`), so a small hosted instance never
+ * compresses on the fly and a slow link moves about a quarter of the bytes.
+ * Small files, and files a format does not shrink by a tenth, keep no copy.
+ */
+export function precompressDirectory(dir: string, minBytes = 1024): number {
+  let written = 0;
+  for (const entry of readdirSync(dir, {
+    withFileTypes: true,
+    recursive: true,
+  })) {
+    if (!entry.isFile() || !PRECOMPRESSIBLE_FILE.test(entry.name)) continue;
+    const file = path.join(entry.parentPath, entry.name);
+    const source = readFileSync(file);
+    if (source.length < minBytes) continue;
+    const copies: Array<[string, Buffer]> = [
+      [
+        ".br",
+        brotliCompressSync(source, {
+          params: {
+            [zlibConstants.BROTLI_PARAM_QUALITY]:
+              zlibConstants.BROTLI_MAX_QUALITY,
+            [zlibConstants.BROTLI_PARAM_SIZE_HINT]: source.length,
+          },
+        }),
+      ],
+      [".gz", gzipSync(source, { level: 9 })],
+    ];
+    for (const [suffix, compressed] of copies) {
+      if (compressed.length > source.length * 0.9) continue;
+      writeFileSync(file + suffix, compressed);
+      written++;
+    }
+  }
+  return written;
+}
+
+function precompressBuild(): Plugin {
+  let outDir = "";
+  return {
+    name: "covel-precompress",
+    apply: "build",
+    configResolved(config) {
+      outDir = path.resolve(config.root, config.build.outDir);
+    },
+    closeBundle() {
+      precompressDirectory(outDir);
+    },
+  };
+}
+
 function resolveWorkspaceRoot(): string {
   return fileURLToPath(new URL("../../", import.meta.url));
 }
@@ -92,6 +156,7 @@ export default defineConfig(({ mode }) => ({
   plugins: [
     tailwindcss(),
     react(),
+    precompressBuild(),
     {
       name: "covel-page-csp",
       transformIndexHtml: (html, context) =>

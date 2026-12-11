@@ -16,6 +16,8 @@ tests/llm-replay/*/recording/
 
 apps/desktop/staging/
 packages/ai-provider/data/model-db.json
+# Written by apps/web/scripts/zcool-xiaowei-faces.mjs; --check compares it byte for byte.
+apps/web/src/styles/fonts-zcool-xiaowei.css
 # One model per line keeps catalog refresh diffs reviewable.
 packages/ai-provider/src/capability/models-dev.data.json
 
