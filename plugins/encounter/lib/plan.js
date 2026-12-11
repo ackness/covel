@@ -207,13 +207,20 @@ export async function loadPlan(ctx) {
   const get = (key) =>
     ctx.pluginData?.get ? ctx.pluginData.get(STATE_NAMESPACE, key) : null;
   const state = await get(STATE_KEY);
-  const active = state?.active === true && Array.isArray(state.foes);
+  let active = state?.active === true && Array.isArray(state.foes);
   if (!active && Object.keys(available).length === 0) return null;
   const player = await fighterOf(ctx, rules);
   if (!player) return null;
   // A fight is the character's who started it; another character acting
-  // this turn neither fights it nor starts another over it.
-  if (active && state.playerId !== player.id) return null;
+  // this turn neither fights it nor starts another over it. A fight whose
+  // character has left the world can never end, so it no longer holds.
+  if (active && state.playerId !== player.id) {
+    const fighter = (ctx.world?.characters ?? []).some(
+      (character) => character?.id === state.playerId,
+    );
+    if (fighter) return null;
+    active = false;
+  }
   if (active) {
     player.initiative = Number.isSafeInteger(state.initiative)
       ? state.initiative
