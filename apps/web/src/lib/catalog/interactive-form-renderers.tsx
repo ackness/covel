@@ -342,7 +342,7 @@ export function createFilterContainer(
     const rendered = raw.replace(/\{\{\s*count\s*\}\}/g, String(totalCount));
     if (!rendered) return null;
     return (
-      <p className="ui-rule text-[11px] text-muted-foreground text-center pt-1 border-t border-border/60 font-mono tracking-[0.04em]">
+      <p className="text-[11px] text-muted-foreground text-center pt-1 border-t border-border/60 font-mono tracking-[0.04em]">
         {rendered}
       </p>
     );

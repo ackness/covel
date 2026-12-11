@@ -63,7 +63,7 @@ export const AssetTurnSidebarCatalog: ComponentRenderer = ({ element }) => {
 
 export const Form: ComponentRenderer = ({ children }) => {
   return (
-    <div className="ui-frame overflow-hidden">
+    <div className="ui-form ui-frame overflow-hidden">
       <div className="p-5 space-y-4">{children}</div>
     </div>
   );
@@ -74,7 +74,7 @@ export const FormHeader: ComponentRenderer = ({ element }) => {
   const resolve = useI18nResolver();
   const title = resolve(element.props?.title);
   return (
-    <div className="ui-rule bg-muted/60 px-5 py-3 -mx-5 -mt-5 mb-3 border-b border-border">
+    <div className="ui-form-header bg-muted/60 px-5 py-3 -mx-5 -mt-5 mb-3 border-b border-border">
       <span className="ui-entry-title text-[15px] font-medium text-foreground">
         {title}
       </span>

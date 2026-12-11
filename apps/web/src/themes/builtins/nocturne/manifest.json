@@ -4,6 +4,9 @@
   "schemes": ["dark"],
   "layout": {
     "preset": "stage",
-    "panelTabs": "bar"
+    "nav": "rail",
+    "panelTabs": "bar",
+    "backdrop": "banner",
+    "worldList": "cards"
   }
 }

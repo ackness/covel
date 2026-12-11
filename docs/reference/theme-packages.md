@@ -230,7 +230,7 @@ apps/web/src/themes/builtins/
 - `panel`（面板）、`book`（书卷）、`stage`（舞台）是三套带同名布局预设的“风格方案”。它们各自声明一个同名的布局预设，是写带布局的主题包时的参考实现。
 - `paper` / `modern` / `abyss` / `aurora` 使用 `classic` 布局，并声明 `"group": "classic"`。在设置里，它们合成一个“经典”风格的四种配色。
 - `aurora` 是效果的参考实现：玻璃拟态、流光、消息入场动画，以及 §6.6 的状态驱动特效。想写一个“花哨”的主题，直接照它写。
-- `nocturne`（夜幕）是第四套风格，沿用 `stage` 布局并把面板页签改成带文字的横向页签（`"panelTabs": "bar"`）。它是动效信号的参考实现：回合阶段进度条、提交瞬间的脉冲、数值涨跌闪光，以及切到舞台视图时的斜切转场（§6.5、§6.6）。它的样式建立在 `stage` 之上：注册内置主题时，`builtins.ts` 的 `inheritThemeCss` 把 `stage` 的规则改成 `nocturne` 作用域放在前面，`nocturne/theme.css` 只写不同的部分，所以修正 `stage` 的样式会同时作用于夜幕。导入的主题包没有这种继承，需要写全自己的 CSS。
+- `nocturne`（夜幕）是第四套风格。它以 `stage` 预设为基础，但改了大部分布局选项：左侧图标导航栏（`"nav": "rail"`）、带文字的横向面板页签（`"panelTabs": "bar"`）、世界卡片列表（`"worldList": "cards"`），场景图作为故事上方的章节横幅（`"backdrop": "banner"`），而不是铺满背景。它是动效信号的参考实现：回合阶段进度条、提交瞬间的脉冲、数值涨跌闪光，以及切到舞台视图时的斜切转场（§6.5、§6.6）。它的组件样式建立在 `stage` 之上：注册内置主题时，`builtins.ts` 的 `inheritThemeCss` 把 `stage` 的规则改成 `nocturne` 作用域放在前面，`nocturne/theme.css` 只写不同的部分，所以修正 `stage` 的样式会同时作用于夜幕。导入的主题包没有这种继承，需要写全自己的 CSS。
 
 `aurora` 的流光是这样做的：用 `transform` 旋转一个静态的渐变图层。图层的尺寸按视口对角线加上模糊的留白来定，所以旋转时横屏竖屏都盖得住。它不逐帧修改渐变的角度，这样滚动时浏览器不必反复重新绘制。
 
@@ -456,6 +456,7 @@ token 列表：
 | `.ui-message-row`                                                                                                                   | 带 `data-role="user" \| "assistant"`                                                                   |
 | `.ui-message-role`                                                                                                                  | 消息上方的角色标签（“玩家” / “助手”）。主题可以隐藏它，或改成行内标记                                  |
 | `.ui-composer`                                                                                                                      | 输入区外层                                                                                             |
+| `.ui-form`、`.ui-form-header`、`.ui-form-submit`                                                                                    | 插件请玩家填写的内嵌表单（如角色创建）的外框、标题条和提交按钮；字段和步进按钮带 `.ui-input-shell`     |
 | `.ui-world-heading`、`.ui-world-enter`、`.ui-world-tag`、`.ui-world-tile`、`.ui-world-row`、`.ui-world-showcase`、`.ui-world-thumb` | 世界选择页各种排法的标题、主按钮（进入或继续）、标签和条目                                             |
 | `.ui-world-continue`、`.ui-world-search`                                                                                            | `worldList: "cards"` 时列表上方的“继续上次的冒险”横幅和搜索框                                          |
 
