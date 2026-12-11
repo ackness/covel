@@ -33,6 +33,24 @@ export function localizeBuiltinTheme(theme: ThemeDefinition): ThemeDefinition {
   };
 }
 
+/**
+ * A builtin may build on another builtin's rules: the base CSS, re-scoped to
+ * the derived theme, comes first, so the derived file holds only what differs
+ * and a fix to the base reaches both.
+ */
+export function inheritThemeCss(
+  baseCss: string,
+  baseId: string,
+  id: string,
+  ownCss: string,
+): string {
+  const scoped = baseCss.replaceAll(
+    `[data-theme="${baseId}"]`,
+    `[data-theme="${id}"]`,
+  );
+  return `${scoped}\n${ownCss}`;
+}
+
 function toThemeDefinition(
   manifest: BuiltinThemeManifest,
   cssText: string,
@@ -50,7 +68,10 @@ export function getBuiltinThemes(): ThemeDefinition[] {
     toThemeDefinition(panelManifest as BuiltinThemeManifest, panelCss),
     toThemeDefinition(bookManifest as BuiltinThemeManifest, bookCss),
     toThemeDefinition(stageManifest as BuiltinThemeManifest, stageCss),
-    toThemeDefinition(nocturneManifest as BuiltinThemeManifest, nocturneCss),
+    toThemeDefinition(
+      nocturneManifest as BuiltinThemeManifest,
+      inheritThemeCss(stageCss, "stage", "nocturne", nocturneCss),
+    ),
     toThemeDefinition(paperManifest as BuiltinThemeManifest, paperCss),
     toThemeDefinition(modernManifest as BuiltinThemeManifest, modernCss),
     toThemeDefinition(abyssManifest as BuiltinThemeManifest, abyssCss),

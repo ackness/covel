@@ -330,6 +330,63 @@ html[data-theme="stage"] .ui-composer-submit:not(:disabled):hover {
   color: var(--color-primary-foreground);
 }
 
+/* ── Inline forms: a dark glass plate lit from the top, lamp-light submit ── */
+html[data-theme="stage"] .ui-form {
+  border-color: rgb(255 255 255 / 0.1);
+  background: rgb(15 20 26 / 0.84);
+  backdrop-filter: blur(16px) saturate(1.2);
+  -webkit-backdrop-filter: blur(16px) saturate(1.2);
+  box-shadow:
+    0 24px 60px -34px rgb(0 0 0 / 0.9),
+    inset 0 1px 0 rgb(255 255 255 / 0.05);
+}
+
+html[data-theme="stage"] .ui-form-header {
+  background: linear-gradient(
+    180deg,
+    rgb(143 211 220 / 0.1),
+    rgb(143 211 220 / 0.02)
+  );
+  border-bottom-color: rgb(255 255 255 / 0.08);
+}
+
+html[data-theme="stage"] .ui-input-shell {
+  background: rgb(255 255 255 / 0.04);
+  border-color: rgb(255 255 255 / 0.12);
+  transition:
+    border-color 180ms ease,
+    background-color 180ms ease,
+    box-shadow 180ms ease;
+}
+
+html[data-theme="stage"] .ui-input-shell:hover:not(:disabled) {
+  border-color: rgb(255 255 255 / 0.24);
+}
+
+html[data-theme="stage"] .ui-input-shell:focus-visible,
+html[data-theme="stage"] .ui-input-shell:focus {
+  background: rgb(143 211 220 / 0.06);
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 3px rgb(143 211 220 / 0.16);
+}
+
+html[data-theme="stage"] .ui-input-shell option {
+  background: var(--color-popover);
+  color: var(--color-popover-foreground);
+}
+
+html[data-theme="stage"] .ui-form-submit:not(:disabled) {
+  background: var(--color-primary);
+  color: var(--color-primary-foreground);
+  box-shadow: 0 10px 26px -12px
+    color-mix(in oklab, var(--color-primary) 62%, transparent);
+}
+
+html[data-theme="stage"] .ui-form-submit:not(:disabled):hover {
+  opacity: 1;
+  filter: brightness(1.08);
+}
+
 /* ── World select ────────────────────────────────────────────── */
 html[data-theme="stage"] .ui-world-heading {
   font-weight: 400;

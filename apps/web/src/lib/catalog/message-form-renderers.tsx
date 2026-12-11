@@ -53,11 +53,17 @@ function parseBudgetSpec(raw: unknown): FormBudgetSpec | null {
       Array.isArray(entry.costs) &&
       entry.costs.length > 0 &&
       entry.costs.every(
-        (cost) => typeof cost === "number" && Number.isFinite(cost) && cost >= 0,
+        (cost) =>
+          typeof cost === "number" && Number.isFinite(cost) && cost >= 0,
       )
         ? (entry.costs as number[])
         : undefined;
-    fields.push({ name: entry.name, base, weight, ...(costs ? { costs } : {}) });
+    fields.push({
+      name: entry.name,
+      base,
+      weight,
+      ...(costs ? { costs } : {}),
+    });
   }
   return {
     total: record.total,
@@ -355,8 +361,7 @@ export const FormField: ComponentRenderer = ({ element, bindings }) => {
   const canIncrement =
     !disabled &&
     (max === undefined || numericValue + effectiveStep <= max) &&
-    (budgetRemaining === undefined ||
-      budgetRemaining + 1e-9 >= nextCost);
+    (budgetRemaining === undefined || budgetRemaining + 1e-9 >= nextCost);
 
   const adjustNumber = (delta: number) => {
     if (!bindPath || disabled) return;
@@ -454,7 +459,7 @@ export const FormField: ComponentRenderer = ({ element, bindings }) => {
             aria-label={t("form.decrease", { label })}
             disabled={!canDecrement}
             onClick={() => adjustNumber(-effectiveStep)}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-(--radius-control) border border-border bg-background text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40 disabled:cursor-not-allowed touch-manipulation"
+            className="ui-input-shell flex h-9 w-9 shrink-0 items-center justify-center rounded-(--radius-control) border border-border bg-background text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40 disabled:cursor-not-allowed touch-manipulation"
           >
             <Minus className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -483,7 +488,7 @@ export const FormField: ComponentRenderer = ({ element, bindings }) => {
             aria-label={t("form.increase", { label })}
             disabled={!canIncrement}
             onClick={() => adjustNumber(effectiveStep)}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-(--radius-control) border border-border bg-background text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40 disabled:cursor-not-allowed touch-manipulation"
+            className="ui-input-shell flex h-9 w-9 shrink-0 items-center justify-center rounded-(--radius-control) border border-border bg-background text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40 disabled:cursor-not-allowed touch-manipulation"
           >
             <Plus className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -572,7 +577,7 @@ export const SubmitButton: ComponentRenderer = ({ element, emit }) => {
       onClick={() => emit("click")}
       disabled={disabled}
       className={clsx(
-        "w-full py-3 text-sm font-medium rounded-(--radius-control) transition-colors tracking-[0.04em] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+        "ui-form-submit w-full py-3 text-sm font-medium rounded-(--radius-control) transition-colors tracking-[0.04em] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
         disabled
           ? "bg-muted text-muted-foreground cursor-not-allowed"
           : "bg-foreground text-(--surface-page) hover:opacity-90",
