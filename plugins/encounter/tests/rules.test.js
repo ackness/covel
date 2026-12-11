@@ -91,6 +91,10 @@ describe("encounter rules", () => {
     expect(receiptProblem(idle, { start: ["ghost"] })).toMatch(
       /unknown foe ids: ghost/,
     );
+    // Names on Object.prototype are not foes either.
+    expect(
+      receiptProblem(idle, { start: ["toString", "constructor"] }),
+    ).toMatch(/unknown foe ids: toString, constructor/);
     expect(receiptProblem(idle, hit())).toMatch(/no fight is on/);
     expect(receiptProblem(idle, { start: ["barrow-hound"] })).toBeUndefined();
     const plan = fightPlan();

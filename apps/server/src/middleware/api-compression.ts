@@ -15,3 +15,22 @@ export function apiCompression(): MiddlewareHandler {
   return (c, next) =>
     STREAMED_API_PATH.test(c.req.path) ? next() : gzip(c, next);
 }
+
+/**
+ * Whether `If-None-Match` names this entity tag. Gzip turns a strong tag
+ * into a weak one (`W/"id"`), and the browser sends that back, so the
+ * comparison is weak (RFC 9110 §13.1.2) and accepts a list of tags.
+ */
+export function etagMatches(
+  ifNoneMatch: string | undefined,
+  etag: string,
+): boolean {
+  if (!ifNoneMatch) return false;
+  const bare = etag.replace(/^W\//, "");
+  return ifNoneMatch
+    .split(",")
+    .some((tag) => {
+      const trimmed = tag.trim();
+      return trimmed === "*" || trimmed.replace(/^W\//, "") === bare;
+    });
+}

@@ -15,6 +15,15 @@ import type { UISlotEntry, UISlotSpec } from "@/services/api.js";
 import { InstancePluginPanel } from "./instance-panel-host.js";
 
 const VIEWPORT_GUTTER = 12;
+
+/** Esc in a field belongs to the field, not to the window around it. */
+function isTextEntry(target: EventTarget | null): boolean {
+  return (
+    target instanceof HTMLElement &&
+    (target.isContentEditable ||
+      ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))
+  );
+}
 const MINIMIZED_HEIGHT = 44;
 const FLOATING_Z_BASE = 35;
 const FLOATING_Z_MAX = 44;
@@ -114,7 +123,12 @@ function FloatingWindowItem({
         if (!isTop) focusPluginWindow(win.key);
       }}
       onKeyDown={(e) => {
-        if (e.key === "Escape" && !isImeComposing(e) && !e.defaultPrevented) {
+        if (
+          e.key === "Escape" &&
+          !isImeComposing(e) &&
+          !e.defaultPrevented &&
+          !isTextEntry(e.target)
+        ) {
           e.stopPropagation();
           closePluginWindow(win.key);
         }

@@ -43,7 +43,7 @@
       "oneOf": [
         {
           "type": "string",
-          "pattern": "^\\d*[dD]\\d+([+-]\\d+)?$"
+          "pattern": "^([1-9]\\d*)?[dD]([2-9]|[1-9]\\d+)([+-]\\d{1,5})?$"
         },
         {
           "type": "integer",

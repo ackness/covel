@@ -123,7 +123,9 @@ export function StageReader({
         event.altKey ||
         event.ctrlKey ||
         event.metaKey ||
-        ownsKeys(event.target)
+        // The advance button fills the reader box, so a click leaves focus
+        // on it; the reader's own keys still apply there.
+        (ownsKeys(event.target) && event.target !== advanceButtonRef.current)
       )
         return;
       if (NEXT_KEYS.has(event.key)) next();

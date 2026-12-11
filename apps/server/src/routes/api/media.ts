@@ -37,6 +37,7 @@ import { hostProfileOf, requireAccess } from "../../host-profile.js";
 import { withLockedSessionMutation } from "./session/locked-mutation.js";
 import { rateLimiter, singleFlight } from "../../middleware/rate-limit.js";
 import { errorBody } from "../../api-error.js";
+import { etagMatches } from "../../middleware/api-compression.js";
 import {
   DEFAULT_SCAN_LIMIT_PER_SESSION,
   scanMediaReferences,
@@ -474,8 +475,7 @@ mediaRoutes.get("/:id", async (c) => {
   // ETag short-circuit. id is the SHA-256 of the bytes, so any cached
   // response is permanently fresh.
   const etag = `"${id}"`;
-  const ifNoneMatch = c.req.header("if-none-match");
-  if (ifNoneMatch && ifNoneMatch === etag) {
+  if (etagMatches(c.req.header("if-none-match"), etag)) {
     return new Response(null, {
       status: 304,
       headers: {

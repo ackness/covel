@@ -11,6 +11,7 @@ import { createReadStream } from "node:fs";
 import { Readable } from "node:stream";
 import { Hono } from "hono";
 import { errorBody } from "../../../api-error.js";
+import { etagMatches } from "../../../middleware/api-compression.js";
 import {
   listWorldGallery,
   listWorldGalleryFiles,
@@ -111,7 +112,7 @@ worldGalleryRoutes.get("/:id/gallery/:source/:file", async (c) => {
         : "no-cache",
     "x-content-type-options": "nosniff",
   };
-  if (c.req.header("if-none-match") === etag) {
+  if (etagMatches(c.req.header("if-none-match"), etag)) {
     return new Response(null, { status: 304, headers });
   }
   return new Response(

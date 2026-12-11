@@ -78,7 +78,7 @@ barrowAlarm:
     crossed, but this natural increase can only raise Alarm to 5; an existing 6 stays at 6.
     Keep the accumulated count after retreating and resume it on re-entry. Never count the same threshold twice.
     Then apply this turn's events inside the tomb: add 1 each for fighting, breaking down doors, loud shouting,
-    lighting a flame in the Choir Gallery, a critical failure, or a prolonged rest. These increases are capped
+    lighting a flame in the Choir Gallery, or a prolonged rest. These increases are capped
     at 2 per turn and can raise Alarm to 6. Subtract 1 each for relighting a wall lamp, slipping quietly past
     danger, or soothing the dead. Clamp the final Alarm to 0 through 6. Set stage to match:
     0 sleeping, 1 murmuring, 2 restless, 3 or 4 singing, 5 stirring, 6 awake.

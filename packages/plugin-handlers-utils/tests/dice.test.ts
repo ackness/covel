@@ -90,6 +90,18 @@ describe("check systems", () => {
     expect(check(7, 4).outcome).toBe("failure");
     expect(check(20, 0).outcome).toBe("critical-success");
     expect(check(1, 10).outcome).toBe("critical-failure");
+    // A bonus in the notation counts toward the total, not the natural roll.
+    const bonus = system({
+      resolution: "total",
+      dice: "2d6+1",
+      targets: { easy: 6, normal: 8, hard: 10, extreme: 12 },
+      critical: { success: 12, failure: 2 },
+    });
+    const rolled = (rolls: number[]) =>
+      resolveSystemCheck(bonus, { rolls }, 0, "normal");
+    expect(rolled([6, 5])).toMatchObject({ outcome: "success", score: 12 });
+    expect(rolled([6, 6]).outcome).toBe("critical-success");
+    expect(rolled([1, 1]).outcome).toBe("critical-failure");
     expect(attributeRating(DEFAULT_CHECK_SYSTEM, 2, { min: 0, max: 5 })).toBe(
       4,
     );

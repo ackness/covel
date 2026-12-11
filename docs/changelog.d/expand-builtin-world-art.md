@@ -1,3 +1,0 @@
-### Added
-
-- **Expanded portraits and gallery illustrations across all four bundled worlds.** Added six WebP expression variants (`kamishiro-mio-uniform-thoughtful`, `shiraishi-yuma-uniform-softened`, and `toujou-akane-uniform-warm` in `haruka-academy`; `dara-quinn-urgent` in `last-train`; `su-yao-guarded` in `mistport`; `sister-wren-vigil` in `lantern-barrow`) wired into `media/presence.json`, plus four WebP gallery setting illustrations (`stalled-carriage-interior` and `tunnel-walkway-cross-passage` in `last-train`; `main-pier-deep-ebb-bell` in `mistport`; `lampkeepers-cottage` in `lantern-barrow`) with bilingual gallery metadata. See [art direction](../worlds/art-direction.md).

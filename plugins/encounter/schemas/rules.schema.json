@@ -44,7 +44,7 @@
     },
     "hitDie": {
       "type": "string",
-      "pattern": "^1[dD]\\d+$",
+      "pattern": "^1[dD]([2-9]|[1-9]\\d+)$",
       "description": "The die a short rest spends to heal. Default 1d8."
     },
     "hitDice": {
@@ -73,7 +73,7 @@
       "oneOf": [
         {
           "type": "string",
-          "pattern": "^\\d*[dD]\\d+([+-]\\d+)?$"
+          "pattern": "^([1-9]\\d*)?[dD]([2-9]|[1-9]\\d+)([+-]\\d{1,5})?$"
         },
         {
           "type": "integer",

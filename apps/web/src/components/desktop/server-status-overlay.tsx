@@ -169,7 +169,7 @@ export function ServerStatusOverlay() {
       aria-labelledby={titleId}
       aria-describedby={hintId}
       data-server-state={state}
-      className="fixed inset-0 z-150 flex items-center justify-center bg-background/80 p-6 backdrop-blur-sm outline-none"
+      className="pointer-events-auto fixed inset-0 z-150 flex items-center justify-center bg-background/80 p-6 backdrop-blur-sm outline-none"
     >
       {state === "restarting" ? (
         <div className="flex flex-col items-center gap-3 text-center">

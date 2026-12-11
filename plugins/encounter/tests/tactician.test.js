@@ -169,7 +169,29 @@ describe("encounter tactician", () => {
         },
       },
     });
+    ctx.world.characters = [
+      ...ctx.world.characters,
+      { id: "someone-else", type: "player", name: "Other", fields: {} },
+    ];
     expect((await handler(ctx)).value.plan).toBeNull();
+  });
+
+  it("lets a fight go when its character has left the world", async () => {
+    const ctx = makeCtx({
+      data: {
+        foes: { "barrow-hound": hound },
+        encounter: {
+          current: {
+            active: true,
+            playerId: "gone",
+            round: 3,
+            foes: fightPlan().foes,
+          },
+        },
+      },
+    });
+    const { plan } = (await handler(ctx)).value;
+    expect(plan).toMatchObject({ active: false, round: 0, foes: [] });
   });
 
   it("reads every page of the bag", async () => {

@@ -306,6 +306,14 @@ describe("stage decision lifecycle", () => {
     expect(sprite("char-aya")).toContain("ui-stage-sprite-active");
     expect(sprite("char-ren")).toContain("ui-stage-sprite-inactive");
 
+    // A click leaves focus on the advance button; paging keys still work.
+    const advance = screen.getByTestId("stage-reader-advance");
+    advance.focus();
+    fireEvent.keyDown(advance, { key: "ArrowLeft" });
+    expect(line()).toBe("雨停了。");
+    fireEvent.keyDown(advance, { key: "ArrowRight" });
+    expect(line()).toBe("「走吧。」");
+
     // Typing in the panel never pages the story.
     fireEvent.keyDown(screen.getByTestId("stage-decision-input"), {
       key: "ArrowLeft",
