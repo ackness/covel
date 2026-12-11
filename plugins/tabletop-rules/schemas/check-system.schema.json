@@ -28,7 +28,7 @@
     },
     "dice": {
       "type": "string",
-      "pattern": "^\\d*[dD]\\d+([kK][hHlL]\\d+)?([+-]\\d+)?$",
+      "pattern": "^([1-9]\\d*)?[dD]([2-9]|[1-9]\\d+)([kK][hHlL][1-9]\\d*)?([+-]\\d{1,5})?$",
       "description": "What a check rolls, such as 1d20 or 2d6."
     },
     "partial": {

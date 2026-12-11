@@ -12,7 +12,7 @@ import { parseDice } from "@covel/plugin-handlers-utils/dice";
  * round (the player wins ties). A foe's hit can call for a saving throw that
  * leaves the player poisoned, frightened or prone. Outside a fight the player
  * recovers by resting (a short rest spends hit dice, a long rest restores
- * everything) or with a healing item, which takes the action in a fight.
+ * hit points and half the hit dice) or with a healing item, which takes the action in a fight.
  *
  * Everything here is pure. The tactician rolls the dice before the story and
  * plans the turn; the guard and the recorder resolve the story's receipt
@@ -189,7 +189,7 @@ export function startFoes(available, ids, rolls = []) {
   };
   const foes = [];
   for (const [index, id] of ids.entries()) {
-    const foe = available[id];
+    const foe = Object.hasOwn(available, id) ? available[id] : undefined;
     if (!foe) return null;
     const number = (seen.get(id) ?? 0) + 1;
     seen.set(id, number);
@@ -491,7 +491,8 @@ export function healOf(plan, name) {
  * What a rest gives with this turn's dice. A player at 0 hit points comes to
  * with 1 first. A short rest spends hit dice one at a time (each the die plus
  * the rest attribute's modifier, at least 1) until hit points are full or no
- * die is left; a long rest restores all hit points and hit dice.
+ * die is left; a long rest restores all hit points and gives back up to half
+ * the hit dice (at least one).
  */
 export function restOf(plan, kind) {
   const { player } = plan;
@@ -553,7 +554,9 @@ function idleProblem(plan, receipt) {
     return "`start` lists the ids of the foes that fight";
   if (receipt.start.length > MAX_FOES)
     return `a fight starts with at most ${MAX_FOES} foes`;
-  const unknown = receipt.start.filter((id) => !plan.available[id]);
+  const unknown = receipt.start.filter(
+    (id) => typeof id !== "string" || !Object.hasOwn(plan.available, id),
+  );
   return unknown.length
     ? `unknown foe ids: ${unknown.join(", ")}; use ids from the list: ${Object.keys(plan.available).join(", ")}`
     : undefined;

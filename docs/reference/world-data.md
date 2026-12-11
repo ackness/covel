@@ -1536,7 +1536,7 @@ sources:
 | `limit`            | 全部             | 评级上限，默认 10，`under` 默认 100。`total` 的下限是它的相反数，其余是 0。`pool` 一次最多掷这么多颗（不超过 100）                                                                                                                                                                |
 | `edge`             | 全部             | `true` 时有优势和劣势：判定掷两遍，取较好或较差的结果                                                                                                                                                                                                                             |
 | `partial`          | `total`、`pool`  | 差这么多以内算部分成功（`pool` 至少要有一个成功）                                                                                                                                                                                                                                 |
-| `critical`         | 全部             | `{ success?, failure? }`。`total`：不加评级的骰值不小于 `success` 是大成功，不大于 `failure` 是大失败；`under`：骰值不大于 `success` 是大成功，不小于 `failure` 是大失败；`pool`：成功数达到本档难度且不少于 `success` 是大成功，没有成功且掷出 1 的个数不少于 `failure` 是大失败 |
+| `critical`         | 全部             | `{ success?, failure? }`。`total`：不加评级、也不加骰式里固定加值（如 `2d6+1` 的 `+1`）的骰值不小于 `success` 是大成功，不大于 `failure` 是大失败；`under`：同样不加固定加值的骰值不大于 `success` 是大成功，不小于 `failure` 是大失败；`pool`：成功数达到本档难度且不少于 `success` 是大成功，没有成功且掷出 1 的个数不少于 `failure` 是大失败 |
 
 几种常见写法：
 

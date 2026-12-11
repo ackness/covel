@@ -943,6 +943,10 @@ export class LocalDataService implements DataService {
           !(err instanceof ApiError && err.code === "session_not_found"))
       )
         throw err;
+      // The read-only path skips the world sync above to save a round trip,
+      // but a browser-made world is gone after a server restart; mirror it
+      // again before the session that needs it.
+      if (readOnlyCatalog) await syncWorldToServer(world);
       await api.createSession(
         serverWorldId,
         serverSessionId,

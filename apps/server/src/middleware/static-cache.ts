@@ -27,6 +27,10 @@ export function staticCacheHeaders(): MiddlewareHandler {
         ? "public, max-age=31536000, immutable"
         : "no-cache",
     );
+    // Compressible files have a `.br`/`.gz` twin; a shared cache must not
+    // hand the plain copy to every client.
+    if (!/\bAccept-Encoding\b/i.test(c.res.headers.get("Vary") ?? ""))
+      c.res.headers.append("Vary", "Accept-Encoding");
     revalidate(c);
   };
 }
@@ -40,8 +44,9 @@ function revalidate(c: Context): void {
   if (Number.isNaN(lastModified) || Number.isNaN(since)) return;
   if (lastModified > since) return;
   void c.res.body?.cancel();
-  const headers = new Headers(c.res.headers);
-  headers.delete("Content-Length");
-  headers.delete("Content-Encoding");
-  c.res = new Response(null, { status: 304, headers });
+  // Hono copies the old answer's headers onto a newly assigned c.res, so
+  // drop the body headers after the assignment, not before.
+  c.res = new Response(null, { status: 304, headers: c.res.headers });
+  c.res.headers.delete("Content-Length");
+  c.res.headers.delete("Content-Encoding");
 }

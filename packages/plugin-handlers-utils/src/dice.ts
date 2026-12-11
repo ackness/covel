@@ -521,15 +521,18 @@ function resolveOnce(
     };
   }
   const { total: natural } = keepAndTotal(system.dice, rolls);
+  // Criticals read the dice alone: a fixed bonus in the notation (`2d6+1`)
+  // counts toward the result but never makes or breaks a natural roll.
+  const raw = natural - system.dice.bonus;
   if (system.resolution === "under") {
     const { percent, shift } = system.targets[difficulty];
     const target = Math.floor((rating * percent) / 100) + shift;
     const outcome: CheckOutcome =
       system.critical?.success !== undefined &&
-      natural <= system.critical.success
+      raw <= system.critical.success
         ? "critical-success"
         : system.critical?.failure !== undefined &&
-            natural >= system.critical.failure
+            raw >= system.critical.failure
           ? "critical-failure"
           : natural <= target
             ? "success"
@@ -545,10 +548,10 @@ function resolveOnce(
   const dc = system.targets[difficulty];
   const total = natural + rating;
   const outcome: CheckOutcome =
-    system.critical?.success !== undefined && natural >= system.critical.success
+    system.critical?.success !== undefined && raw >= system.critical.success
       ? "critical-success"
       : system.critical?.failure !== undefined &&
-          natural <= system.critical.failure
+          raw <= system.critical.failure
         ? "critical-failure"
         : total >= dc
           ? "success"

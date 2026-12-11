@@ -755,6 +755,41 @@ describe("LocalDataService browser-authoritative sync", () => {
     }
   });
 
+  it("mirrors a browser world again when a shared server has lost the session", async () => {
+    const service = await serviceWithWorld();
+    const session = await createSave(service, "world-1", "sess-1", [], "en-US");
+    const shared = vi
+      .spyOn(await import("../api/health.js"), "getSharedServerInfo")
+      .mockReturnValue({});
+    try {
+      const workspace = createSessionWorkspace(service, "local");
+      restartServer();
+      vi.clearAllMocks();
+      api.probeBrowserCheckpoint.mockRejectedValueOnce(
+        new ApiError(
+          404,
+          `/api/sessions/${session.id}/browser-checkpoint`,
+          JSON.stringify({ error: "Missing", code: "session_not_found" }),
+        ),
+      );
+      api.getWorld.mockRejectedValueOnce(
+        new ApiError(404, "/api/worlds/world-1", ""),
+      );
+
+      await workspace.hydrate(session.id);
+
+      expect(api.createWorld).toHaveBeenCalledWith(
+        expect.objectContaining({ id: "world-1" }),
+      );
+      expect(api.createWorld.mock.invocationCallOrder[0]).toBeLessThan(
+        api.createSession.mock.invocationCallOrder[0]!,
+      );
+      expect(api.updateWorld).not.toHaveBeenCalled();
+    } finally {
+      shared.mockRestore();
+    }
+  });
+
   it.each(["existing", "recreated"])(
     "hydrates a %s session without operator permission to update its shared world",
     async (mirror) => {

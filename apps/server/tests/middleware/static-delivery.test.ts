@@ -7,7 +7,10 @@ import { Hono } from "hono";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { streamSSE } from "hono/streaming";
 import { staticCacheHeaders } from "../../src/middleware/static-cache.js";
-import { apiCompression } from "../../src/middleware/api-compression.js";
+import {
+  apiCompression,
+  etagMatches,
+} from "../../src/middleware/api-compression.js";
 
 const root = mkdtempSync(path.join(tmpdir(), "covel-static-"));
 mkdirSync(path.join(root, "assets"));
@@ -55,6 +58,7 @@ describe("static delivery", () => {
   it("sends the plain file to a client that accepts no encoding", async () => {
     const response = await createApp().request("/assets/main-abc123.js");
     expect(response.headers.get("content-encoding")).toBeNull();
+    expect(response.headers.get("vary")).toMatch(/Accept-Encoding/i);
     expect(await response.text()).toBe(script);
   });
 
@@ -83,6 +87,8 @@ describe("static delivery", () => {
     });
     expect(again.status).toBe(304);
     expect(await again.text()).toBe("");
+    expect(again.headers.get("content-length")).toBeNull();
+    expect(again.headers.get("content-encoding")).toBeNull();
     const stale = await app.request("/icon.png", {
       headers: { "If-Modified-Since": new Date(0).toUTCString() },
     });
@@ -108,5 +114,12 @@ describe("API compression", () => {
       gzip,
     );
     expect(relay.headers.get("content-encoding")).toBeNull();
+  });
+
+  it("matches the weak tag gzip gives back to the browser", () => {
+    expect(etagMatches('W/"abc"', '"abc"')).toBe(true);
+    expect(etagMatches('"x", "abc"', '"abc"')).toBe(true);
+    expect(etagMatches('"abcd"', '"abc"')).toBe(false);
+    expect(etagMatches(undefined, '"abc"')).toBe(false);
   });
 });
