@@ -62,6 +62,7 @@ describe("theme registry", () => {
       "panel",
       "book",
       "stage",
+      "nocturne",
       "paper",
       "modern",
       "abyss",

@@ -2387,6 +2387,11 @@
         "description": "Scene first: world art fills the screen and the story unfolds in a translucent side column.",
         "groupLabel": "Stage"
       },
+      "nocturne": {
+        "label": "Nocturne",
+        "description": "The look of the Covel film: night indigo, violet light and coral ember over the scene, a glass story column, and motion for turn progress, commits and view switches.",
+        "groupLabel": "Nocturne"
+      },
       "modern": {
         "label": "Modern",
         "description": "A sharp, tool-first workbench style.",

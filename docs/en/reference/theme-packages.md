@@ -211,6 +211,9 @@ apps/web/src/themes/builtins/
   stage/
     manifest.json
     theme.css
+  nocturne/
+    manifest.json
+    theme.css
   modern/
     manifest.json
     theme.css
@@ -225,9 +228,10 @@ apps/web/src/themes/builtins/
     theme.css
 ```
 
-- `panel` (Panel), `book` (Book), and `stage` (Stage) are three "styles". Each one declares a layout preset with the same name. They are the reference implementations for writing a theme package that has a layout.
+- `panel` (Panel), `book` (Book), and `stage` (Stage) are three "styles" that each declare a layout preset with the same name. They are the reference implementations for writing a theme package that has a layout.
 - `paper`, `modern`, `abyss`, and `aurora` use the `classic` layout and declare `"group": "classic"`. In Settings, they form four color variants of one "Classic" style.
 - `aurora` is the reference implementation for effects: glassmorphism, flowing light, message entrance animation, and the state-driven effects of §6.6. If you want to write a "fancy" theme, write it the same way.
+- `nocturne` (Nocturne) is a fourth style. It keeps the `stage` layout and switches the panel tabs to labelled horizontal tabs (`"panelTabs": "bar"`). It is the reference implementation for the motion signals: a turn-stage progress bar, a pulse when a turn commits, stat-change flashes, and a diagonal wipe into Stage view (§6.5, §6.6).
 
 Here is how `aurora`'s flowing light works: it uses `transform` to rotate a static gradient layer. The size of the layer is set from the viewport diagonal plus blurred margin, so it covers the screen in both landscape and portrait while rotating. It does not change the gradient angle frame by frame, so the browser does not have to repaint again and again while scrolling.
 
@@ -487,7 +491,7 @@ When an option has a secondary action below it, there is one more wrapper, `.ui-
 
 ### 6.5 Detail effects
 
-- `.ui-meter-track`
+- `.ui-meter-track`: for about 1.6 seconds after its value changes it carries `data-trend="up" | "down"`, so a theme can flash it in that direction. The first render does not count as a change.
 - `.ui-meter-fill`
 - `.ui-pulse-dot`
 - `.ui-cursor`
@@ -496,13 +500,16 @@ When an option has a secondary action below it, there is one more wrapper, `.ui-
 
 Besides class names, the framework also writes the state of the current turn on `<html>`. This lets plain CSS react to what is happening in the game:
 
-| Attribute      | Values                                     | Meaning                                |
-| -------------- | ------------------------------------------ | -------------------------------------- |
-| `data-turn`    | `idle` / `executing` / `waiting` / `error` | The activity state of the turn         |
-| `data-session` | `active` / `paused` / `ended`              | The session lifecycle                  |
-| `data-theme`   | Theme ID                                   | The current theme (for scoping)        |
-| `data-scheme`  | `light` / `dark`                           | The current light or dark mode         |
-| `data-layout`  | Layout preset name                         | The layout preset of the current theme |
+| Attribute         | Values                                             | Meaning                                                       |
+| ----------------- | -------------------------------------------------- | ------------------------------------------------------------- |
+| `data-turn`       | `idle` / `executing` / `waiting` / `error`         | The activity state of the turn                                |
+| `data-turn-stage` | `pre-turn` / `narrative` / `post-turn` / `audit`   | The stage the turn is running; absent when no turn runs       |
+| `data-turn-ended` | `ok` / `error`                                     | How the last turn ended; removed when the next turn starts    |
+| `data-session`    | `active` / `paused` / `ended`                      | The session lifecycle                                         |
+| `data-view`       | `parsed` / `detailed` / `raw` / `stage` / `plugin` | The main view of the game page; every plugin page is `plugin` |
+| `data-theme`      | Theme ID                                           | The current theme (for scoping)                               |
+| `data-scheme`     | `light` / `dark`                                   | The current light or dark mode                                |
+| `data-layout`     | Layout preset name                                 | The layout preset of the current theme                        |
 
 The layout options also have `data-nav`, `data-panel-tabs`, `data-backdrop`, `data-world-list`, and `data-turn-notes`. For their values, see §3.1.
 
@@ -514,6 +521,32 @@ html[data-theme="my-theme"][data-turn="executing"] .ui-composer-input {
   animation: my-breathe 2.4s ease-in-out infinite;
 }
 ```
+
+`data-turn-ended` is absent while a turn runs and appears only when it ends, so a one-shot animation keyed on it plays exactly once per turn:
+
+```css
+/* The moment a turn commits, ring the input box once */
+html[data-theme="my-theme"][data-turn-ended="ok"] .ui-composer-input {
+  animation: my-commit 1s ease-out 1;
+}
+```
+
+<a id="view-transitions"></a>
+
+**View switch transitions.** When a theme sets `--view-transition: on` in its scope, the framework switches between views such as Read and Stage through the browser's View Transitions. The theme animates `::view-transition-old(root)` and `::view-transition-new(root)`, and reads `data-view` to tell which view it switched to. Themes without the variable keep the instant switch, and so does every theme when the browser lacks support or the player asks for reduced motion.
+
+```css
+html[data-theme="my-theme"] {
+  --view-transition: on;
+}
+
+/* Entering Stage, the new view cuts in on a diagonal */
+html[data-theme="my-theme"][data-view="stage"]::view-transition-new(root) {
+  animation: my-wipe 700ms cubic-bezier(0.7, 0, 0.2, 1) both;
+}
+```
+
+Pair every animation with a rule that turns it off under `@media (prefers-reduced-motion: reduce)`.
 
 > [!NOTE]
 > The framework publishes these attributes itself, and they only cover the state the kernel knows about. Plugin-specific state (scene, mood, battle) cannot drive a theme yet. The framework does not hardcode plugin IDs, so this would need a channel that plugins declare by capability. That channel is not open yet.

@@ -2323,6 +2323,11 @@
         "description": "场景沉浸：世界美术铺满全屏，故事在半透明侧栏里展开。",
         "groupLabel": "舞台"
       },
+      "nocturne": {
+        "label": "夜幕",
+        "description": "宣传片同款：夜色靛蓝、紫光与珊瑚余烬铺在场景上，玻璃故事栏，回合进度、提交与转场都有动效。",
+        "groupLabel": "夜幕"
+      },
       "modern": {
         "label": "现代",
         "description": "利落、偏工具化的工作台风格。",
