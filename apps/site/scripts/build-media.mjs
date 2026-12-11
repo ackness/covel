@@ -4,16 +4,18 @@
  *
  * Outputs (always overwrites):
  *   apps/site/public/media/demo.mp4    1280-wide H.264, no audio
- *   apps/site/public/media/demo-poster.jpg  first-frame, 1280-wide
+ *   apps/site/public/media/demo-poster.jpg  one frame (first by default), 1280-wide
  *
  * Usage:
  *   pnpm --filter @covel/site build:media                # uses .assets/demo.dev1.mp4, else .assets/demo.dev0.mp4
  *   pnpm --filter @covel/site build:media path/to/clip.mp4
  *   pnpm --filter @covel/site build:media path/to/clip.mp4 --speed 3
+ *   pnpm --filter @covel/site build:media path/to/clip.mp4 --poster 10.5
  *
  * Flags:
- *   --speed N   speed up output N× (default 1)
- *   --width N   output mp4 width (default 1280)
+ *   --speed N    speed up output N× (default 1)
+ *   --width N    output mp4 width (default 1280)
+ *   --poster S   take the poster at S seconds of the source (default 0)
  *
  * Requires ffmpeg in PATH.
  */
@@ -40,6 +42,7 @@ const flag = (name, def) => {
 };
 const SPEED = Number(flag("--speed", "1")) || 1;
 const WIDTH = Number(flag("--width", "1280")) || 1280;
+const POSTER_AT = Math.max(0, Number(flag("--poster", "0")) || 0);
 
 // First positional non-flag is the source path
 const positional = args.filter(
@@ -99,9 +102,11 @@ try {
     outVideo,
   ]);
 
-  // 2) Poster — first frame at output width
+  // 2) Poster — one source frame at output width
   run("ffmpeg", [
     "-y",
+    "-ss",
+    String(POSTER_AT),
     "-i",
     source,
     "-frames:v",
