@@ -64,7 +64,7 @@ The comment next to each variable in `render.yaml` says what it does.
 
 ## Limits of the free instance
 
-- **512 MB of memory.** The image runs the server as one Node process (`node --import tsx`), and `NODE_OPTIONS=--max-old-space-size=256` in `render.yaml` makes V8 reclaim memory before it reaches the container's limit. Started locally with the same settings, the idle process uses 240–330 MB.
+- **512 MB of memory.** The image runs the server as one Node process. The server code is compiled to JavaScript when the image is built (`scripts/precompile-server.mjs`), so a start does not compile it; `tsx` remains only for plugins written in TypeScript. `NODE_OPTIONS=--max-old-space-size=256` in `render.yaml` makes V8 reclaim memory before it reaches the container's limit. Started locally with the same settings, the idle process uses 240–330 MB.
 - **It sleeps.** After 15 minutes without requests it goes to sleep, and the next visit takes about a minute to load. Sleeping, redeploying and crashing all clear the server's memory; for what is lost, see [Where your data lives](./hosted-trial.md#where-your-data-lives).
 - **Memory only grows.** The server does not clean up idle session copies: every session that any player has opened stays in memory until the next restart. With many players, memory may grow to the limit, and the platform restarts the service.
 - **The rate limit is shared.** Requests pass through Render's proxy, so the source address the server sees is the proxy's, and all players share the rate-limit quota of each route; with many players, some requests may get `429`. `TRUSTED_PROXY_IPS` accepts only exact IP addresses, so it cannot hold Render's proxy ranges.
