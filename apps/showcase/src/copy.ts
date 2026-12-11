@@ -3,13 +3,15 @@
  * (memory, narrator, …) stay as they are in code. Chinese text has no spaces
  * between words; `stream` lists the units it is revealed in.
  */
+import type { Inline } from "./dom";
+
 export type Lang = "en" | "zh";
 
 export interface Copy {
   /** Joins caption and prose units: a space in English, nothing in Chinese. */
   sep: string;
   pill: [read: string, stage: string];
-  intro: { tag: string };
+  intro: { tag: Inline[] };
   worlds: {
     cards: { name: string; sub: string; tags: string[] }[];
     heroTitle: string;
@@ -25,7 +27,7 @@ export interface Copy {
     previous: string;
     action: string;
     prose: string[];
-    diceMeta: string;
+    diceMeta: Inline[];
     rolling: string;
     ability: string;
     success: string;
@@ -73,7 +75,13 @@ const en: Copy = {
   sep: " ",
   pill: ["Read", "Stage"],
   intro: {
-    tag: "An AI RPG studio, built from <b>plugins</b> and <b>world packs</b>.",
+    tag: [
+      "An AI RPG studio, built from ",
+      ["b", "plugins"],
+      " and ",
+      ["b", "world packs"],
+      ".",
+    ],
   },
   worlds: {
     cards: [
@@ -99,7 +107,7 @@ const en: Copy = {
       },
     ],
     heroTitle: "Lantern Barrow",
-    heroSub: "Elegy of Greyreed &nbsp;·&nbsp; one portable world pack",
+    heroSub: "Elegy of Greyreed \u00a0·\u00a0 one portable world pack",
     pack: [
       "WORLD.md lore",
       "7 characters",
@@ -123,8 +131,11 @@ const en: Copy = {
       "The lantern flares white. Old bronze groans, then gives — the doors swing inward on a hall where a hundred cold lamps wake, one by one, as if they had been waiting for you.".split(
         " ",
       ),
-    diceMeta:
-      "action-check &nbsp;·&nbsp; rolled <em>before</em> the narrator writes",
+    diceMeta: [
+      "action-check \u00a0·\u00a0 rolled ",
+      ["em", "before"],
+      " the narrator writes",
+    ],
     rolling: "Rolling d20 for Might…",
     ability: "Might",
     success: "Success",
@@ -178,7 +189,15 @@ const en: Copy = {
 const zh: Copy = {
   sep: "",
   pill: ["阅读", "舞台"],
-  intro: { tag: "一座 AI 角色扮演工作室，由<b>插件</b>和<b>世界包</b>搭成。" },
+  intro: {
+    tag: [
+      "一座 AI 角色扮演工作室，由",
+      ["b", "插件"],
+      "和",
+      ["b", "世界包"],
+      "搭成。",
+    ],
+  },
   worlds: {
     cards: [
       { name: "提灯冢", sub: "桌面式地城探索", tags: ["d20", "任务", "背包"] },
@@ -191,7 +210,7 @@ const zh: Copy = {
       },
     ],
     heroTitle: "提灯冢",
-    heroSub: "灰苇挽歌 &nbsp;·&nbsp; 一个可移植的世界包",
+    heroSub: "灰苇挽歌 \u00a0·\u00a0 一个可移植的世界包",
     pack: [
       "WORLD.md 设定",
       "7 名角色",
@@ -214,7 +233,11 @@ const zh: Copy = {
     prose: [
       ..."提灯骤然亮白。古老的青铜呻吟一声，终于松动——大门向内敞开，门后的大厅里，上百盏冰冷的灯一盏接一盏地醒来，仿佛一直在等你。",
     ],
-    diceMeta: "action-check &nbsp;·&nbsp; 在叙事者落笔<em>之前</em>掷骰",
+    diceMeta: [
+      "action-check \u00a0·\u00a0 在叙事者落笔",
+      ["em", "之前"],
+      "掷骰",
+    ],
     rolling: "为「力量」掷 d20…",
     ability: "力量",
     success: "成功",

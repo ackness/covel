@@ -33,12 +33,10 @@ export const compose: SceneFactory = (ctx) => {
 
   const core = el("div", "core", root);
   const coreRing = el("i", "core-ring", core);
-  el(
-    "div",
-    "core-label",
-    core,
-    `${ctx.copy.compose.kernel}<span>${ctx.copy.compose.kernelNote}</span>`,
-  );
+  el("div", "core-label", core, ctx.copy.compose.kernel, [
+    "span",
+    ctx.copy.compose.kernelNote,
+  ]);
 
   const R = rng(11);
   const slot = (i: number) => {
@@ -50,7 +48,9 @@ export const compose: SceneFactory = (ctx) => {
       "div",
       `tile ${extra}`,
       root,
-      `<i class="k-${kind.split(" ")[0]}"></i><b>${name}</b><span>${kind}</span>`,
+      ["i", "", `k-${kind.split(" ")[0]}`],
+      ["b", name],
+      ["span", kind],
     );
     return tile;
   };

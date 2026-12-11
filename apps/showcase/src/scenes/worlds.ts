@@ -15,6 +15,8 @@ const W = 360,
   TOP = 338;
 const X0 = (1920 - (W * 4 + GAP * 3)) / 2;
 
+const CURSOR_SVG = `<svg viewBox="0 0 24 24" width="44" height="44"><path d="M4 2l15 11.2-6.6.9 3.9 7.4-2.9 1.5-3.9-7.5L4 20z" fill="#fff" stroke="#14112c" stroke-width="1.4" stroke-linejoin="round"/></svg>`;
+
 export const worlds: SceneFactory = (ctx) => {
   const c = ctx.copy.worlds;
   const CARDS = c.cards.map((card, i) => ({ ...card, src: ART[i]! }));
@@ -29,12 +31,7 @@ export const worlds: SceneFactory = (ctx) => {
     const meta = el("div", "card-meta", card);
     el("div", "card-name", meta, c.name);
     el("div", "card-sub", meta, c.sub);
-    el(
-      "div",
-      "card-tags",
-      meta,
-      c.tags.map((x) => `<span>${x}</span>`).join(""),
-    );
+    el("div", "card-tags", meta, ...c.tags.map((x) => ["span", x] as const));
     const ring = el("div", "card-ring", card);
     return { card, ring, meta };
   });
@@ -51,12 +48,8 @@ export const worlds: SceneFactory = (ctx) => {
   const chipRow = el("div", "hero-chips", heroText);
   const chips = c.pack.map((p) => el("span", "chip", chipRow, p));
 
-  const cursor = el(
-    "div",
-    "cursor",
-    root,
-    `<svg viewBox="0 0 24 24" width="44" height="44"><path d="M4 2l15 11.2-6.6.9 3.9 7.4-2.9 1.5-3.9-7.5L4 20z" fill="#fff" stroke="#14112c" stroke-width="1.4" stroke-linejoin="round"/></svg>`,
-  );
+  const cursor = el("div", "cursor", root);
+  cursor.innerHTML = CURSOR_SVG;
   const ripple = el("div", "ripple", root);
 
   const cap = caption(root, c.kicker, c.title, ctx.copy.sep);

@@ -59,6 +59,3 @@ export function modePill(parent: HTMLElement, labels: [string, string]) {
     },
   };
 }
-
-export const ICON = (src: string) =>
-  `<img src="${src}" alt="" draggable="false">`;

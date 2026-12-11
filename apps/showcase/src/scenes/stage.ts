@@ -28,7 +28,7 @@ export const stageMode: SceneFactory = (ctx) => {
 
   const choices = el("div", "choices", root);
   const opts = c.choices.map((label, i) =>
-    el("div", "choice", choices, `<kbd>${i + 1}</kbd>${label}`),
+    el("div", "choice", choices, ["kbd", String(i + 1)], label),
   );
 
   const box = el("div", "vn-box", root);

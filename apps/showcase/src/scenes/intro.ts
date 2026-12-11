@@ -36,7 +36,7 @@ export const intro: SceneFactory = (ctx) => {
     s.textContent = c;
     return s;
   });
-  const tag = el("div", "intro-tag", center, ctx.copy.intro.tag);
+  const tag = el("div", "intro-tag", center, ...ctx.copy.intro.tag);
 
   return {
     id: "intro",

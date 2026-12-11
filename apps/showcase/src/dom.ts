@@ -1,12 +1,21 @@
+/** Inline content: plain text, or `[tag, text, class?]` for a styled run. */
+export type Inline =
+  | string
+  | readonly [tag: keyof HTMLElementTagNameMap, text: string, cls?: string];
+
+/** Creates an element. Content is always text; styled runs become child elements. */
 export function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
   cls = "",
   parent?: HTMLElement | SVGElement,
-  html?: string,
+  ...content: readonly Inline[]
 ): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
-  if (html !== undefined) e.innerHTML = html;
+  for (const part of content) {
+    if (typeof part === "string") e.append(part);
+    else el(part[0], part[2] ?? "", e, part[1]);
+  }
   parent?.appendChild(e);
   return e;
 }

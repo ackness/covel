@@ -13,6 +13,10 @@ const STAGES = [
 ];
 const NODE_X = STAGES.map((_, i) => 40 + i * 362);
 
+// Static icons: compile-time constants, never built from copy.
+const D20_SVG = `<svg viewBox="-50 -50 100 100" width="74" height="74"><defs><linearGradient id="d20g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#9b6bff"/><stop offset="1" stop-color="#ff8f6b"/></linearGradient></defs><polygon points="0,-46 40,-23 40,23 0,46 -40,23 -40,-23" fill="url(#d20g)" stroke="rgba(255,255,255,.55)" stroke-width="1.5"/><polygon points="0,-27 24,14 -24,14" fill="rgba(255,255,255,.12)" stroke="rgba(255,255,255,.45)" stroke-width="1.2"/><path d="M0,-46L0,-27M40,-23L24,14M40,23L24,14M0,46L24,14M0,46L-24,14M-40,23L-24,14M-40,-23L-24,14M-40,-23L0,-27M40,-23L0,-27" stroke="rgba(255,255,255,.3)" stroke-width="1"/></svg>`;
+const SEND_SVG = `<svg viewBox="0 0 24 24" width="22" height="22"><path d="M4 12l15-7-5 15-3-6z" fill="currentColor"/></svg>`;
+
 export const turn: SceneFactory = (ctx) => {
   const c = ctx.copy.turn;
   const ACTION = c.action;
@@ -23,12 +27,10 @@ export const turn: SceneFactory = (ctx) => {
   const win = el("div", "win", root);
   // header
   const head = el("div", "win-head", win);
-  el(
-    "div",
-    "win-title",
-    head,
-    `<i class="dot"></i>${c.title} <span>${c.turnLabel}</span>`,
-  );
+  el("div", "win-title", head, ["i", "", "dot"], `${c.title} `, [
+    "span",
+    c.turnLabel,
+  ]);
   const pill = modePill(head, ctx.copy.pill);
   pill.set(0);
 
@@ -42,7 +44,7 @@ export const turn: SceneFactory = (ctx) => {
     n.style.left = `${NODE_X[i]}px`;
     const dot = el("i", "node-dot", n);
     const pulse = el("i", "node-pulse", n);
-    const label = el("span", "node-label", n, c.stages[i]);
+    const label = el("span", "node-label", n, c.stages[i] ?? "");
     const row = el("div", "node-chips", n);
     const chips = s.chips.map((c) => el("span", "rt", row, c));
     return { dot, pulse, label, chips };
@@ -53,15 +55,11 @@ export const turn: SceneFactory = (ctx) => {
   const bubble = el("div", "bubble", win, ACTION);
 
   const dice = el("div", "dice", win);
-  const d20 = el(
-    "div",
-    "d20",
-    dice,
-    `<svg viewBox="-50 -50 100 100" width="74" height="74"><defs><linearGradient id="d20g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#9b6bff"/><stop offset="1" stop-color="#ff8f6b"/></linearGradient></defs><polygon points="0,-46 40,-23 40,23 0,46 -40,23 -40,-23" fill="url(#d20g)" stroke="rgba(255,255,255,.55)" stroke-width="1.5"/><polygon points="0,-27 24,14 -24,14" fill="rgba(255,255,255,.12)" stroke="rgba(255,255,255,.45)" stroke-width="1.2"/><path d="M0,-46L0,-27M40,-23L24,14M40,23L24,14M0,46L24,14M0,46L-24,14M-40,23L-24,14M-40,-23L-24,14M-40,-23L0,-27M40,-23L0,-27" stroke="rgba(255,255,255,.3)" stroke-width="1"/></svg><b class="d20-n">7</b>`,
-  );
-  const d20n = d20.querySelector("b")!;
+  const d20 = el("div", "d20", dice);
+  d20.innerHTML = D20_SVG;
+  const d20n = el("b", "d20-n", d20, "7");
   const flash = el("i", "d20-flash", dice);
-  const diceMeta = el("div", "dice-meta", dice, c.diceMeta);
+  const diceMeta = el("div", "dice-meta", dice, ...c.diceMeta);
   const rolling = el("div", "dice-rolling", dice, c.rolling);
   const receipt = el("div", "receipt", dice);
   const parts = [
@@ -70,11 +68,11 @@ export const turn: SceneFactory = (ctx) => {
     ["r-op", "+ 2"],
     ["r-op", "= 21"],
     ["r-dc", "vs DC 16"],
-  ].map(([c, t]) => el("span", c!, receipt, t));
+  ].map(([cls, text]) => el("span", cls!, receipt, text ?? ""));
   const badge = el("div", "badge", dice, c.success);
 
   const narLabel = el("div", "nar-label", win);
-  const narLive = el("span", "nar-live", narLabel, `<i></i>${c.streaming}`);
+  const narLive = el("span", "nar-live", narLabel, ["i", ""], c.streaming);
   const narDone = el("span", "nar-done", narLabel, c.reviewed);
   const prose = el("div", "prose", win);
   const ws = words(prose, c.prose, ctx.copy.sep);
@@ -83,16 +81,12 @@ export const turn: SceneFactory = (ctx) => {
   const inputText = el("span", "input-text", input);
   const caret = el("i", "caret", input);
   const placeholder = el("span", "input-ph", input, c.placeholder);
-  const send = el(
-    "div",
-    "send",
-    input,
-    `<svg viewBox="0 0 24 24" width="22" height="22"><path d="M4 12l15-7-5 15-3-6z" fill="currentColor"/></svg>`,
-  );
+  const send = el("div", "send", input);
+  send.innerHTML = SEND_SVG;
 
   // side panels
   const quests = el("div", "panel p-quests", win);
-  el("div", "panel-h", quests, `${c.quests} <span>${c.questsActive}</span>`);
+  el("div", "panel-h", quests, `${c.quests} `, ["span", c.questsActive]);
   const qa = el("div", "q", quests);
   const qaBox = el("i", "q-box", qa);
   const qaText = el("span", "q-text", qa, c.questDone);
@@ -103,12 +97,7 @@ export const turn: SceneFactory = (ctx) => {
   const qbNew = el("span", "tag-new", qb, c.newTag);
 
   const bag = el("div", "panel p-bag", win);
-  const bagH = el(
-    "div",
-    "panel-h",
-    bag,
-    `${c.bag} <span>${c.bagCount(4)}</span>`,
-  );
+  const bagH = el("div", "panel-h", bag, `${c.bag} `, ["span", c.bagCount(4)]);
   const bagCount = bagH.querySelector("span")!;
   const items = el("div", "items", bag);
   for (const it of c.items) el("span", "item", items, it);
@@ -118,18 +107,16 @@ export const turn: SceneFactory = (ctx) => {
   el("div", "panel-h", aff, c.affinity);
   const who = el("div", "who", aff);
   img(ctx.asset("sister-wren.webp"), "avatar", who);
-  el("div", "who-name", who, `${c.companion}<span>${c.companionNote}</span>`);
+  el("div", "who-name", who, c.companion, ["span", c.companionNote]);
   const val = el("b", "aff-val", who, "42");
   const track = el("div", "aff-track", aff);
   const affFill = el("i", "aff-fill", track);
   const plus = el("div", "aff-plus", aff, "+8");
 
-  const toast = el(
-    "div",
-    "toast",
-    win,
-    `<i>✓</i> ${c.toast} <span>${c.toastNote}</span>`,
-  );
+  const toast = el("div", "toast", win, ["i", "✓"], ` ${c.toast} `, [
+    "span",
+    c.toastNote,
+  ]);
 
   const capA = caption(root, c.kickerA, c.titleA, ctx.copy.sep);
   const capB = caption(root, c.kickerB, c.titleB, ctx.copy.sep);
