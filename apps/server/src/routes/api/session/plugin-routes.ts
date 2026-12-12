@@ -190,7 +190,7 @@ export function registerSessionPluginRoutes(
     const guard = await resolveSessionParam(c);
     if (!guard.ok) return guard.response;
     // Queued jobs may be waiting for this owner's request credentials.
-    if ((await provideRequestJobCredentials(c, id)) > 0)
+    if ((await provideRequestJobCredentials(c, id)).size > 0)
       c.get("runtimeJobWorker")?.wake(id);
     if (guard.session.metadata?.[SESSION_DELETION_PENDING_KEY]) {
       return c.json(

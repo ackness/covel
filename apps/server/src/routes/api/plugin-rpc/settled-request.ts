@@ -47,23 +47,23 @@ export function requestCredentialHandoff(c: Context): JobCredentialHandoff {
 /**
  * Hand this request's provider credentials to the session's queued jobs. A job
  * queued by a request whose credentials did not survive a restart runs only
- * once a later request of the session's owner brings them. Returns how many
- * jobs received them.
+ * once a later request of the session's owner brings them. Return the IDs
+ * actually offered credentials, so a concurrent enqueue is not missed.
  */
 export async function provideRequestJobCredentials(
   c: Context,
   sessionId: string,
-): Promise<number> {
+): Promise<Set<string>> {
+  const provided = new Set<string>();
   const services = requestJobServices(c);
-  if (!services) return 0;
+  if (!services) return provided;
   const session = await c.get("store").getSession(sessionId);
-  if (!session || checkSessionOwner(c, session)) return 0;
+  if (!session || checkSessionOwner(c, session)) return provided;
   const incarnation = sessionIncarnationIdentity(session);
   const queued = await listRuntimeJobs(c.get("store"), {
     sessionId,
     statuses: ["queued"],
   });
-  let provided = 0;
   for (const job of queued) {
     if (runtimeJobIncarnation(job.payload) !== incarnation) continue;
     c.get("runtimeJobCredentials")?.register(
@@ -75,7 +75,7 @@ export async function provideRequestJobCredentials(
       services,
       job.maxQueueMs,
     );
-    provided += 1;
+    provided.add(job.jobId);
   }
   return provided;
 }
@@ -105,7 +105,7 @@ export async function withSettledSessionLock<T>(
   };
   const hostSignal = c.get("requestWork")?.signal ?? c.req.raw.signal;
   // Non-settling jobs also need request-only credentials after a restart.
-  await provideCredentials();
+  const providedJobIds = await provideRequestJobCredentials(c, sessionId);
   const settled = c.get("settledSessionLock");
   if (!settled)
     return withAbortableLock(c.get("sessionLock"), sessionId, stopSignal, fn);
@@ -116,7 +116,10 @@ export async function withSettledSessionLock<T>(
       signal: stopSignal
         ? AbortSignal.any([hostSignal, stopSignal])
         : hostSignal,
-      provideCredentials,
+      providedJobIds,
+      provideCredentials: requestJobServices(c)
+        ? provideCredentials
+        : undefined,
       onTimeout: (info) => recordSettleTrace("execution.settle-timeout", info),
       // A job no usable model can serve is not waited for; say why in the trace.
       onSkipped: (info) =>
