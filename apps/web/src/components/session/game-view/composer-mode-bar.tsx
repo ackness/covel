@@ -20,7 +20,7 @@ export function ComposerModeBar({
   executing,
 }: ComposerModeBarProps) {
   const { modes, mode, selectKind, switcher, switchCharacter } = composerModes;
-  if (modes.length < 2 && !switcher) return null;
+  if (modes.length < 2 && !switcher && !composerModes.switchDraft) return null;
   return (
     <div
       data-testid="composer-mode-bar"
@@ -76,6 +76,16 @@ export function ComposerModeBar({
             );
           })}
         </div>
+      )}
+      {composerModes.switchDraft && (
+        <button
+          type="button"
+          className="min-h-8 px-2 text-xs underline"
+          disabled={executing}
+          onClick={composerModes.switchDraft}
+        >
+          {t("session.switchDraft")}
+        </button>
       )}
       {switcher && (
         <CharacterSwitcher

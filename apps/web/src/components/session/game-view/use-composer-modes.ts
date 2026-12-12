@@ -17,6 +17,12 @@ import {
 
 type FieldValues = Readonly<Record<string, unknown>>;
 
+export interface ComposerDraft {
+  readonly kind?: string;
+  readonly fields?: FieldValues;
+  readonly drafts?: string;
+}
+
 /** What the composer and the stage free input share about modes. */
 export interface ComposerModes {
   readonly modes: readonly ComposerMode[];
@@ -31,11 +37,8 @@ export interface ComposerModes {
    * Takes back a stopped submission's mode, fields and the queued selections
    * that rode ahead of it, which go out again with the next submission.
    */
-  readonly restore: (restored: {
-    kind?: string;
-    fields?: ActionFields;
-    drafts?: string;
-  }) => void;
+  readonly restore: (restored: ComposerDraft) => void;
+  readonly switchDraft?: () => void;
   readonly switcher: CharacterSwitcherModel | null;
   readonly switchCharacter: (characterId: string) => Promise<void>;
   /** Whether a submission with this text can be sent in the selected mode. */
@@ -59,7 +62,10 @@ export function useComposerModes({
   session: SessionRecord;
   executing: boolean;
   onSendMessage: (content: string) => boolean;
-}): ComposerModes & { readonly ready: boolean } {
+}): ComposerModes & {
+  readonly ready: boolean;
+  readonly editedDraft?: ComposerDraft;
+} {
   const { t, i18n } = useTranslation();
   const {
     state: sessionState,
@@ -80,6 +86,7 @@ export function useComposerModes({
     kind: string;
     values: FieldValues;
     generation: number;
+    edited?: boolean;
     /** Selections taken back from a stopped submission, not yet sent again. */
     restoredDrafts?: string;
   }>({ kind: "say", values: {}, generation: 0 });
@@ -125,6 +132,7 @@ export function useComposerModes({
     setSelected((current) => ({
       ...current,
       kind,
+      edited: true,
       values: {},
       generation: current.generation + 1,
     }));
@@ -132,29 +140,20 @@ export function useComposerModes({
   const setFieldValue = useCallback((name: string, value: unknown) => {
     setSelected((current) => ({
       ...current,
+      edited: true,
       values: { ...current.values, [name]: value },
     }));
   }, []);
-  const restore = useCallback(
-    ({
+  const restore = useCallback(({ kind, fields, drafts }: ComposerDraft) => {
+    if (!kind) return;
+    setSelected((current) => ({
       kind,
-      fields,
-      drafts,
-    }: {
-      kind?: string;
-      fields?: ActionFields;
-      drafts?: string;
-    }) => {
-      if (!kind) return;
-      setSelected((current) => ({
-        kind,
-        values: fields ?? {},
-        generation: current.generation + 1,
-        ...(drafts ? { restoredDrafts: drafts } : {}),
-      }));
-    },
-    [],
-  );
+      edited: true,
+      values: fields ?? {},
+      generation: current.generation + 1,
+      ...(drafts ? { restoredDrafts: drafts } : {}),
+    }));
+  }, []);
 
   const characters = useMemo(
     () => sessionCharacters(gameState ?? {}),
@@ -224,7 +223,10 @@ export function useComposerModes({
               })
             : onSendMessage(joined);
         if (!admitted(sent)) return false;
-        setSelected(({ restoredDrafts: _sent, ...current }) => current);
+        setSelected(({ restoredDrafts: _sent, ...current }) => ({
+          ...current,
+          edited: false,
+        }));
         return true;
       }
       // The selected mode needs text it does not have: nothing is sent as
@@ -277,6 +279,7 @@ export function useComposerModes({
       if (!admitted(sent)) return false;
       setSelected(({ restoredDrafts: _sent, ...current }) => ({
         ...current,
+        edited: false,
         values: {},
         generation: current.generation + 1,
       }));
@@ -306,6 +309,13 @@ export function useComposerModes({
       fieldValues,
       setFieldValue,
       fieldsKey: `${mode.kind}:${selected.generation}`,
+      editedDraft: selected.edited
+        ? {
+            kind: mode.kind,
+            fields: selected.values,
+            drafts: selected.restoredDrafts,
+          }
+        : undefined,
       restore,
       switcher,
       switchCharacter,
@@ -319,7 +329,7 @@ export function useComposerModes({
       selectKind,
       fieldValues,
       setFieldValue,
-      selected.generation,
+      selected,
       restore,
       switcher,
       switchCharacter,

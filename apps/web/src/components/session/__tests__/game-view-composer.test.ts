@@ -20,6 +20,7 @@ import type {
 } from "@covel/shared";
 import { emitToast } from "@/lib/toast-channel.js";
 import { useGameViewComposer } from "../game-view/use-game-view-composer.js";
+import { ComposerModeBar } from "../game-view/composer-mode-bar.js";
 import { MessageComposer } from "../game-view/message-composer.js";
 
 const { postPluginRpcWithApproval } = vi.hoisted(() => ({
@@ -838,6 +839,63 @@ describe("useGameViewComposer modes", () => {
     });
     expect(onSendMessage).not.toHaveBeenCalled();
   });
+
+  it.each(["fields", "mode"])(
+    "keeps new %s separate from a stopped action",
+    (edit) => {
+      const { result, rerender } = setup([]);
+      const kind = "whisper-pack/whisper";
+      act(() => result.current.composerModes.selectKind(kind));
+      act(() => result.current.composerModes.setFieldValue("target", "Bo"));
+      act(() => result.current.setInputValue("first"));
+      act(() => result.current.handleSubmit());
+      expect(sessionMock.submitComposerAction).toHaveBeenCalledOnce();
+      if (edit === "fields") {
+        act(() => result.current.composerModes.setFieldValue("target", "Ada"));
+        act(() => result.current.setInputValue("second"));
+      } else {
+        act(() => result.current.composerModes.selectKind("act"));
+      }
+      sessionMock.restoredInput = {
+        requestId: "stopped",
+        content: "first",
+        kind,
+        fields: { target: "Bo" },
+        drafts: "Wait",
+      };
+      rerender();
+      const checkNew = () => {
+        if (edit === "fields") {
+          expect(result.current.inputValue).toBe("second");
+          expect(result.current.composerModes.fieldValues.target).toBe("Ada");
+        } else {
+          expect(result.current.inputValue).toBe("");
+          expect(result.current.composerModes.mode.kind).toBe("act");
+        }
+      };
+      checkNew();
+      render(
+        createElement(ComposerModeBar, {
+          t: ((key: string) => key) as TFunction,
+          composerModes: result.current.composerModes,
+          executing: false,
+        }),
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: "session.switchDraft" }),
+      );
+      expect(result.current.inputValue).toBe("first");
+      expect(result.current.composerModes.fieldValues.target).toBe("Bo");
+      act(() => result.current.composerModes.switchDraft?.());
+      checkNew();
+      act(() => result.current.composerModes.switchDraft?.());
+      act(() => result.current.handleSubmit());
+      expect(sessionMock.submitComposerAction).toHaveBeenLastCalledWith(
+        { kind, text: "first", fields: { target: "Bo", secret: false } },
+        { drafts: "Wait" },
+      );
+    },
+  );
 
   it("takes back the mode, text and fields of a submission stopped before it started", () => {
     const { result, rerender } = setup([]);
