@@ -124,7 +124,7 @@ flowchart LR
 - 它不请求服务商，也不重试。
 - 它不验证 API Key、余额或远端模型是否可用。发出生成请求之后的网络、授权或服务商错误，仍然按实际的失败处理。
 
-社区插画流程在写入 pending 的画廊记录和发起图像调用之前，做同样的检查。缺少能力时返回 skipped：
+社区插画流程在发起图像调用前做同样的检查。生成进度显示在任务面板中。SDK 的 `runImageGeneration` 通过 `effects.pluginData` 返回最终画廊记录，每个键只写一次。缺少能力时返回 skipped：
 
 - 已经排队的任务可能仍然留下一条“跳过”记录，但不会产生失败的图片，也不会自动重试。
 - function 主动返回 `outcome: "skipped"` 并且提交成功时，后台任务以 `done` 结束，runtime 记录保留 `skipped`。

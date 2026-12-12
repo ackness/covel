@@ -124,7 +124,7 @@ Having an image role in a world package does not mean the player must provide an
 - It does not contact the provider, and it does not retry.
 - It does not verify the API key, the balance, or whether the remote model is available. Network, authorization or provider errors after a generation request is sent are still handled as the actual failures they are.
 
-A community illustration flow does the same check before it writes the pending gallery record and starts the image call. When a capability is missing, it returns skipped:
+A community illustration flow checks the model before starting the image call. The Jobs panel shows progress. The SDK helper `runImageGeneration` returns the final gallery records through `effects.pluginData`, writing each key once. When a capability is missing, it returns skipped:
 
 - A task that is already queued may still leave a "skipped" record. But it does not produce a failed image, and it is not retried automatically.
 - When a function returns `outcome: "skipped"` on purpose and the submission succeeds, the background task ends as `done`, and the runtime record keeps `skipped`.

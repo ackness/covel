@@ -1,6 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { useReducer } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useSessionNavigation } from "@/hooks/use-session-navigation.js";
 import type { DataService, SessionWorkspace } from "@/services/data-service.js";
 import type { SessionRecord, WorldRecord } from "@/services/api.js";
 import { useBuildSessionActions } from "../actions.js";
@@ -15,6 +16,11 @@ import {
 
 const api = vi.hoisted(() => ({
   getSessionView: vi.fn(),
+  getSessionBranches: vi.fn(async () => ({
+    branches: [],
+    activeBranchId: null,
+    epoch: 0,
+  })),
   takeCreatedWorldDataNotices: vi.fn(() => []),
   getSession: vi.fn(),
   listSessionPlugins: vi.fn(),
@@ -359,6 +365,84 @@ describe("session navigation lifecycle", () => {
     });
     expect(result.current.state.messages).toEqual([]);
     expect(result.current.state.olderMessagesCursor).toBe("latest-cursor");
+  });
+
+  it("keeps the active session when Back abandons a pending fork lookup", async () => {
+    const { result, ds, workspace } = setup();
+    await act(async () => result.current.actions.resumeSession(session));
+    const history = deferred<unknown>();
+    ds.listMessagesPage.mockReturnValueOnce(history.promise);
+    const loading = result.current.actions.loadOlderMessages();
+    const lookup = deferred<SessionRecord>();
+    ds.getSession.mockReturnValueOnce(lookup.promise);
+    const replaceSessionUrl = vi.fn();
+    const navigation = renderHook(
+      (sid: string) =>
+        useSessionNavigation({
+          sid,
+          booted: true,
+          sessionId: result.current.state.session?.id,
+          hasRecovery: false,
+          resumeSessionById: result.current.actions.resumeSessionById,
+          backToWorldSelect: result.current.actions.backToWorldSelect,
+          replaceSessionUrl,
+        }),
+      { initialProps: session.id },
+    );
+    navigation.rerender("fork");
+    expect(ds.getSession).toHaveBeenCalledWith("fork");
+    navigation.rerender(session.id);
+    await act(async () => {
+      lookup.resolve({ ...session, id: "fork" });
+      history.resolve({ items: [], nextCursor: "earlier-page" });
+      await Promise.all([lookup.promise, loading]);
+    });
+    navigation.rerender(session.id);
+    expect(workspace.hydrate).toHaveBeenCalledExactlyOnceWith(session.id);
+    expect(result.current.state.session?.id).toBe(session.id);
+    expect(replaceSessionUrl).not.toHaveBeenCalled();
+    expect(result.current.state.olderMessagesCursor).toBe("earlier-page");
+  });
+
+  it("retires an unpublished hydration when a new lookup starts", async () => {
+    const { result, ds, workspace } = setup();
+    const hydration = deferred<void>();
+    workspace.hydrate.mockReturnValueOnce(hydration.promise);
+    let first!: Promise<void>;
+    act(() => {
+      first = result.current.actions.resumeSession({ ...session, id: "fork" });
+    });
+    const lookup = deferred<SessionRecord>();
+    ds.getSession.mockReturnValueOnce(lookup.promise);
+    const second = result.current.actions.resumeSessionById(session.id);
+    await act(async () => {
+      hydration.resolve();
+      await first;
+    });
+    expect(result.current.state.session).toBeNull();
+    await act(async () => {
+      lookup.resolve(session);
+      await second;
+    });
+    expect(result.current.state.session?.id).toBe(session.id);
+  });
+
+  it("uses the last requested lookup even when the earlier one finishes first", async () => {
+    const { result, ds, workspace } = setup();
+    const first = deferred<SessionRecord>();
+    const second = deferred<SessionRecord>();
+    ds.getSession
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise);
+    const abandoned = result.current.actions.resumeSessionById("fork");
+    const current = result.current.actions.resumeSessionById(session.id);
+    await act(async () => {
+      first.resolve({ ...session, id: "fork" });
+      await abandoned;
+      second.resolve(session);
+      await current;
+    });
+    expect(workspace.hydrate).toHaveBeenCalledExactlyOnceWith(session.id);
   });
 
   it("does not let a slow session lookup replace a newer selection", async () => {

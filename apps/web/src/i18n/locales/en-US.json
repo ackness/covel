@@ -76,6 +76,7 @@
       "advance": "Advance",
       "command": "Command"
     },
+    "switchDraft": "Switch draft",
     "composerMode": "Input mode",
     "composerModeAfterTurn": "Available after this turn",
     "actingAs": "Acting as",

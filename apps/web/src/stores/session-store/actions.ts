@@ -27,11 +27,7 @@ import {
 import type { SessionActions } from "./context.js";
 import { submitInteractionBlock } from "./interaction-submission.js";
 import { useExecutionRecoveryActions } from "./execution-recovery-actions.js";
-import {
-  restoreSessionById,
-  restoreSessionState,
-  toStreamMessages,
-} from "./restore-session.js";
+import { restoreSessionState, toStreamMessages } from "./restore-session.js";
 import {
   finalizeActionExecution,
   reportWorkspaceSyncError,
@@ -222,20 +218,33 @@ export function useBuildSessionActions({
     [ds, workspace, dispatch, sessionIdRef, sessionGenerationRef, stateRef],
   );
 
+  // Looking up a URL target is tentative. Keep in-flight reads of the
+  // visible session valid until we actually start restoring another one.
+  const sessionLookup = useRef(0);
   const resumeSessionById = useCallback(
-    async (sessionId: string) => {
-      await restoreSessionById({
-        ds,
-        workspace,
-        dispatch,
-        sessionIdRef,
-        sessionGenerationRef,
-        stateRef,
-        worlds: stateRef.current.worlds,
-        sessionId,
-      });
+    async (sessionId: string, isTargetCurrent?: () => boolean) => {
+      const lookup = ++sessionLookup.current;
+      // A restore still hydrating has no live view to preserve. Retire it
+      // now so it cannot publish while this lookup is pending.
+      if (stateRef.current.session?.id !== sessionIdRef.current)
+        sessionGenerationRef.current += 1;
+      const generation = sessionGenerationRef.current;
+      const isCurrent = () =>
+        sessionLookup.current === lookup &&
+        sessionGenerationRef.current === generation &&
+        isTargetCurrent?.() !== false;
+      let session: api.SessionRecord | null;
+      try {
+        session = await ds.getSession(sessionId);
+      } catch (error) {
+        if (!isCurrent()) return;
+        throw error;
+      }
+      if (!isCurrent()) return;
+      if (!session) throw new Error("Session not found: " + sessionId);
+      await resumeSession(session);
     },
-    [ds, workspace, dispatch, sessionIdRef, sessionGenerationRef, stateRef],
+    [ds, resumeSession, sessionGenerationRef, sessionIdRef, stateRef],
   );
 
   const loadWorldSessions = useCallback(async () => {

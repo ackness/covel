@@ -22,7 +22,7 @@ import { requestConfirm } from "@/lib/confirm-channel.js";
 import { resolveDisplayText } from "@/lib/i18n-text.js";
 import { isPendingInteractionMessage } from "./interaction-blocks.js";
 import { isImeComposing } from "@/lib/ime-composition.js";
-import { useComposerModes } from "./use-composer-modes.js";
+import { useComposerModes, type ComposerDraft } from "./use-composer-modes.js";
 import {
   commandAcceptsTypedName,
   completeSlashCommand,
@@ -85,8 +85,29 @@ export function useGameViewComposer({
     loadSessionPlugins,
   } = useSession();
 
-  const composerModes = useComposerModes({ session, executing, onSendMessage });
-  const { restore: restoreComposerMode } = composerModes;
+  const modes = useComposerModes({ session, executing, onSendMessage });
+  const { restore, editedDraft, mode } = modes;
+  // A stopped action and the next draft can have different recipients. Keep
+  // their text, fields and queued selections together when switching drafts.
+  type Draft = ComposerDraft & { content: string };
+  const [savedDrafts, setSavedDrafts] = useState<Draft[]>([]);
+  const saved = savedDrafts.find((draft) =>
+    modes.modes.some((candidate) => candidate.kind === draft.kind),
+  );
+  const switchDraft = useCallback(() => {
+    if (!saved) return;
+    const remaining = savedDrafts.filter((draft) => draft !== saved);
+    if (editedDraft || inputValue) {
+      remaining.push({ kind: mode.kind, ...editedDraft, content: inputValue });
+    }
+    setSavedDrafts(remaining);
+    setInputValue(saved.content);
+    restore(saved);
+  }, [saved, savedDrafts, editedDraft, inputValue, mode.kind, restore]);
+  const composerModes = useMemo(
+    () => (saved ? { ...modes, switchDraft } : modes),
+    [modes, saved, switchDraft],
+  );
 
   const restoredRequest = useRef<string | null>(null);
   const restoredInput = sessionState.restoredInput;
@@ -94,16 +115,27 @@ export function useGameViewComposer({
     if (!restoredInput || restoredRequest.current === restoredInput.requestId)
       return;
     restoredRequest.current = restoredInput.requestId;
-    setInputValue((current) =>
-      current ? `${restoredInput.content}\n${current}` : restoredInput.content,
-    );
-    restoreComposerMode({
-      kind: restoredInput.kind,
-      fields: restoredInput.fields,
-      drafts: restoredInput.drafts,
-    });
+    const kind = restoredInput.kind ?? "say";
+    const plainText = kind === "say" && mode.kind === "say";
+    if (editedDraft || (inputValue && !plainText)) {
+      setSavedDrafts((previous) => [...previous, { ...restoredInput, kind }]);
+    } else {
+      setInputValue((current) =>
+        current
+          ? `${restoredInput.content}\n${current}`
+          : restoredInput.content,
+      );
+      restore(restoredInput);
+    }
     clearRestoredInput(restoredInput.requestId);
-  }, [restoredInput, clearRestoredInput, restoreComposerMode]);
+  }, [
+    restoredInput,
+    clearRestoredInput,
+    restore,
+    editedDraft,
+    inputValue,
+    mode.kind,
+  ]);
 
   const commandQuery = useMemo(
     () => readSlashCommandQuery(inputValue),

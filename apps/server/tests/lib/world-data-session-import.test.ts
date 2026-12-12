@@ -26,6 +26,7 @@ import {
   MEDIA_PIN_REF_PREFIX,
 } from "@covel/shared";
 import { type DataStore } from "@covel/store";
+import { createSqliteStore } from "@covel/store/sqlite";
 import { createMemoryMediaStore, createMemoryStore } from "@covel/store/memory";
 import {
   applyPreparedWorldDataImportForSession,
@@ -2118,6 +2119,80 @@ describe("world data session importer", () => {
       await store.getPluginData("sess-1", "world-notes", "facts", "one"),
     ).toMatchObject({ value: { id: "one", content: "old" } });
   });
+
+  it.each([
+    ["memory", createMemoryStore],
+    ["sqlite", () => createSqliteStore(":memory:")],
+  ] as const)(
+    "syncs projected lorebook entries with nullable metadata on %s",
+    async (_, create) => {
+      const records = (content: string) =>
+        JSON.stringify([
+          { id: "empty", content, extra: null },
+          { id: "plain", content },
+          { id: "named", content, extra: { title: "Title" } },
+        ]);
+      const { worldRoot, worldId, worldsDir } = await makeWorld({
+        descriptor: `sources:
+  rules:
+    kind: json
+    path: data/rules.json
+    to: contract:world-rules.rules@1+lorebook
+    key: id
+`,
+        files: { "data/rules.json": records("old") },
+      });
+      const store = create();
+      const sessionId = "sess-1";
+      const activePlugins = ["world-rules"];
+      const options = {
+        store,
+        sessionId,
+        worldId,
+        worldsDirs: [worldsDir],
+        now: NOW,
+        preflight: {
+          activePlugins,
+          registry: registry({ "world-rules": ["rules"] }),
+        },
+      };
+      try {
+        await addSession(store, sessionId, activePlugins);
+        expect((await importWorldDataForSession(options)).written).toBe(6);
+        await writeFile(
+          path.join(worldRoot, "data/rules.json"),
+          records("new"),
+        );
+        const updated = await syncWorldDataForSession({
+          ...options,
+          dryRun: false,
+        });
+        expect(updated.conflicts).toEqual([]);
+        expect(updated.upserted).toBe(6);
+        const entries = await store.listSessionLorebookEntries(sessionId);
+        expect(entries.map((entry) => entry.content)).toEqual([
+          "new",
+          "new",
+          "new",
+        ]);
+        expect(
+          entries.find((entry) => entry.id === "rules:named")?.extra,
+        ).toEqual({ title: "Title" });
+        expect(
+          (
+            await store.getPluginData(
+              sessionId,
+              "world-rules",
+              "rules",
+              "empty",
+            )
+          )?.value,
+        ).toMatchObject({ content: "new", extra: null });
+      } finally {
+        await store.close();
+      }
+    },
+  );
 
   it("imports plugin-data plus lorebook for +lorebook targets", async () => {
     const { worldsDir, worldId } = await makeWorld({

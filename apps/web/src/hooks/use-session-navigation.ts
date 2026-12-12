@@ -5,7 +5,10 @@ interface SessionNavigationOptions {
   sid?: string;
   sessionId?: string;
   hasRecovery: boolean;
-  resumeSessionById: (id: string) => Promise<void>;
+  resumeSessionById: (
+    id: string,
+    isTargetCurrent?: () => boolean,
+  ) => Promise<void>;
   backToWorldSelect: () => void;
   replaceSessionUrl: (id?: string) => void;
 }
@@ -37,8 +40,11 @@ export function useSessionNavigation({
       const request = { id };
       pending.current = request;
       setError(null);
-      void resumeSessionById(id).catch((cause: unknown) => {
-        if (!mounted.current || pending.current !== request) return;
+      // Back can return to the still-visible session without starting a new lookup.
+      const isTargetCurrent = () =>
+        mounted.current && pending.current === request;
+      void resumeSessionById(id, isTargetCurrent).catch((cause: unknown) => {
+        if (!isTargetCurrent()) return;
         if (
           cause instanceof Error &&
           cause.message === `Session not found: ${id}`

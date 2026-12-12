@@ -947,7 +947,7 @@ characterSchema:
 `contract:<contractId>` 可以出现在三个位置：`schema`、`to` 和媒体的 `indexTo`。
 
 - 契约 ID 匹配 `^[a-z][a-z0-9.-]*@[1-9][0-9]*$`，例如 `character.blueprints@1`。
-- `+lorebook` 只能用在 `to` 上。它额外生成一条归世界所有的资料库条目；有多个接收插件时也只生成一条。
+- `+lorebook` 只能用在 `to` 上。它额外生成一条归世界所有的资料库条目；有多个接收插件时也只生成一条。投影时，`extra: null` 与省略 `extra` 的处理相同，插件收到的原始数据仍保留 `null`。
 
 **怎样找到 schema 和接收方：**
 

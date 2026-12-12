@@ -98,7 +98,12 @@ describe("settled session lock", () => {
     await expect(
       lock.withLock(
         "session",
-        { onTimeout, onSkipped, provideCredentials },
+        {
+          onTimeout,
+          onSkipped,
+          provideCredentials,
+          providedJobIds: new Set(["no-credentials"]),
+        },
         async () => "admitted",
       ),
     ).resolves.toBe("admitted");
@@ -228,6 +233,21 @@ describe("settled session lock", () => {
         return lock.withLock("session", {}, async () => "nested");
       }),
     ).resolves.toBe("nested");
+  });
+
+  it("offers credentials to a job that arrived after handoff but before the first poll", async () => {
+    const { lock, setPending } = setup();
+    setPending([{ jobId: "late", runnable: false }]);
+    const onSkipped = vi.fn();
+    const provideCredentials = vi.fn(() => setPending([]));
+    await lock.withLock(
+      "session",
+      { provideCredentials, onSkipped },
+      async () => {
+        expect(provideCredentials).toHaveBeenCalledOnce();
+      },
+    );
+    expect(onSkipped).not.toHaveBeenCalled();
   });
 
   it("offers credentials once to a newly arrived unrunnable job before skipping it", async () => {

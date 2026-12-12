@@ -78,6 +78,7 @@
       "advance": "Продолжить",
       "command": "Команда"
     },
+    "switchDraft": "Сменить черновик",
     "composerMode": "Режим ввода",
     "composerModeAfterTurn": "Доступно после этого хода",
     "actingAs": "Играет за",

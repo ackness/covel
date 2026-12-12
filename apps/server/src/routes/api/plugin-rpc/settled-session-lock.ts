@@ -31,6 +31,7 @@ export interface SettleWaitBudget {
 export interface SettledSessionLockOptions {
   readonly waitBudget?: SettleWaitBudget;
   readonly signal?: AbortSignal;
+  readonly providedJobIds?: ReadonlySet<string>;
   readonly provideCredentials?: (
     jobs: readonly SettlingJob[],
   ) => void | Promise<void>;
@@ -153,17 +154,17 @@ export function createSettledSessionLock(args: {
       // to its full settle wait, so only runnable jobs are waited for.
       const runnable = (jobs: readonly SettlingJob[]) =>
         jobs.filter((job) => job.runnable !== false);
-      const observedJobIds = new Set<string>();
+      const offeredJobIds = new Set(options.providedJobIds);
       let pollDelay = pollIntervalMs;
       for (;;) {
         options.signal?.throwIfAborted();
         const beforeLock = await args.listPendingJobs(sessionId);
         options.signal?.throwIfAborted();
-        for (const job of beforeLock) observedJobIds.add(job.jobId);
         const pending = runnable(beforeLock);
         constrainDeadline(pending);
         if (pending.length > 0) {
           await options.provideCredentials?.(pending);
+          for (const job of pending) offeredJobIds.add(job.jobId);
           options.signal?.throwIfAborted();
           args.wake?.(sessionId);
           const remaining = budget.deadline - performance.now();
@@ -185,11 +186,11 @@ export function createSettledSessionLock(args: {
             let listed = await args.listPendingJobs(sessionId);
             options.signal?.throwIfAborted();
             let live = runnable(listed);
-            // A credential-less settling job may have been enqueued while this
-            // request waited for the lock. Offer this request's credentials
+            // Jobs can arrive after the initial handoff, even before the
+            // first poll. Offer this request's credentials
             // once for those newly arrived jobs before marking them skipped.
             const newlyArrivedUnrunnable = listed.filter(
-              (job) => job.runnable === false && !observedJobIds.has(job.jobId),
+              (job) => job.runnable === false && !offeredJobIds.has(job.jobId),
             );
             if (
               newlyArrivedUnrunnable.length > 0 &&
@@ -197,7 +198,7 @@ export function createSettledSessionLock(args: {
               performance.now() < budget.deadline
             ) {
               for (const job of newlyArrivedUnrunnable) {
-                observedJobIds.add(job.jobId);
+                offeredJobIds.add(job.jobId);
               }
               await options.provideCredentials(newlyArrivedUnrunnable);
               options.signal?.throwIfAborted();

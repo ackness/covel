@@ -76,6 +76,7 @@
       "advance": "推进",
       "command": "命令"
     },
+    "switchDraft": "切换草稿",
     "composerMode": "输入模式",
     "composerModeAfterTurn": "本回合结束后可用",
     "actingAs": "当前角色",
