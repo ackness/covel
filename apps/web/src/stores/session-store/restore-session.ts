@@ -31,29 +31,9 @@ interface RestoreSessionOptions {
   dispatch: SessionDispatch;
   sessionIdRef: MutableRef<string | null>;
   sessionGenerationRef: MutableRef<number>;
-  generation?: number;
   stateRef?: MutableRef<SessionState>;
   worlds: readonly api.WorldSummary[];
   session: api.SessionRecord;
-}
-
-export async function restoreSessionById({
-  sessionId,
-  ...options
-}: Omit<RestoreSessionOptions, "session" | "generation"> & {
-  sessionId: string;
-}): Promise<void> {
-  const generation = ++options.sessionGenerationRef.current;
-  let session: api.SessionRecord | null;
-  try {
-    session = await options.ds.getSession(sessionId);
-  } catch (error) {
-    if (generation !== options.sessionGenerationRef.current) return;
-    throw error;
-  }
-  if (generation !== options.sessionGenerationRef.current) return;
-  if (!session) throw new Error("Session not found: " + sessionId);
-  await restoreSessionState({ ...options, generation, session });
 }
 
 export function toStreamMessages(
@@ -325,12 +305,11 @@ export async function restoreSessionState({
   dispatch,
   sessionIdRef,
   sessionGenerationRef,
-  generation = ++sessionGenerationRef.current,
   stateRef,
   worlds,
   session,
 }: RestoreSessionOptions): Promise<void> {
-  if (generation !== sessionGenerationRef.current) return;
+  const generation = ++sessionGenerationRef.current;
   const targetSessionId = session.id;
   const isCurrent = (): boolean =>
     generation === sessionGenerationRef.current &&

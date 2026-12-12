@@ -24,6 +24,7 @@ it("restores a URL target instead of rewriting it to a previously open session",
   const { actions } = setup("session-b", "session-a");
   expect(actions.resumeSessionById).toHaveBeenCalledExactlyOnceWith(
     "session-b",
+    expect.any(Function),
   );
   expect(actions.replaceSessionUrl).not.toHaveBeenCalled();
 });
@@ -32,6 +33,7 @@ it("follows URL changes and preserves the target throughout hydration", () => {
   rerender({ ...props, sid: "session-b" });
   expect(actions.resumeSessionById).toHaveBeenCalledExactlyOnceWith(
     "session-b",
+    expect.any(Function),
   );
   rerender({
     ...props,

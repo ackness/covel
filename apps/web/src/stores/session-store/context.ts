@@ -20,7 +20,10 @@ export interface SessionActions {
   ) => Promise<void>;
   beginAdventure: () => void;
   resumeSession: (session: api.SessionRecord) => Promise<void>;
-  resumeSessionById: (sessionId: string) => Promise<void>;
+  resumeSessionById: (
+    sessionId: string,
+    isTargetCurrent?: () => boolean,
+  ) => Promise<void>;
   loadWorldSessions: () => Promise<void>;
   deleteSession: (sessionId: string) => Promise<void>;
   sendMessage: (content: string) => boolean;
