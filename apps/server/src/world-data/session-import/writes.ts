@@ -111,9 +111,12 @@ function lorebookRecordValue(write: PlannedWrite & { kind: "lorebook" }) {
  * first trigger keyword in place of the title.
  */
 function lorebookExtra(value: Record<string, unknown>): unknown {
+  // SQL stores read a nullable JSON column back as undefined. Normalize the
+  // projection before both persistence and hashing, leaving plugin data intact.
   const title = value.title;
-  if (typeof title !== "string" || title.length === 0) return value.extra;
-  if (value.extra === undefined) return { title };
+  if (typeof title !== "string" || title.length === 0)
+    return value.extra ?? undefined;
+  if (value.extra == null) return { title };
   if (!isRecord(value.extra) || typeof value.extra.title === "string")
     return value.extra;
   return { ...value.extra, title };

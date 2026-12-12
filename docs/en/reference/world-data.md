@@ -947,7 +947,7 @@ Other points:
 `contract:<contractId>` can appear in three places: `schema`, `to`, and the `indexTo` of a media source.
 
 - A contract ID matches `^[a-z][a-z0-9.-]*@[1-9][0-9]*$`, for example `character.blueprints@1`.
-- `+lorebook` can be used only in `to`. It creates one extra lorebook entry that belongs to the world. When there are several receiving plugins, it still creates only one entry.
+- `+lorebook` can be used only in `to`. It creates one extra lorebook entry that belongs to the world. When there are several receiving plugins, it still creates only one entry. The projection treats `extra: null` like an omitted `extra`. The plugin still receives the original `null`.
 
 **How the schema and the receivers are found:**
 
