@@ -52,7 +52,7 @@ function makeContext() {
 
 describe("runImageGeneration model availability", () => {
   it.each([1, 2, 3])(
-    "settles the pending gallery entry when the provider returns %s images",
+    "returns one final gallery entry per image when the provider returns %s images",
     async (count) => {
       const { ctx, available, generate, set } = makeContext();
       available.mockReturnValue(true);
@@ -67,7 +67,7 @@ describe("runImageGeneration model availability", () => {
       });
       const result = expectSuccess(await runImageGeneration(ctx, config));
       const rows = new Map<string, unknown>();
-      for (const [, key, value] of set.mock.calls) rows.set(key, value);
+      expect(set).not.toHaveBeenCalled();
       for (const entry of result.effects?.pluginData ?? [])
         rows.set(entry.key, entry.value);
       expect(rows.size).toBe(count);
@@ -103,11 +103,13 @@ describe("runImageGeneration model availability", () => {
 
     expect(result.outcome).toBe("success");
     expect(generate).toHaveBeenCalledTimes(1);
-    expect(set).toHaveBeenCalledWith(
-      "images",
-      expect.any(String),
-      expect.objectContaining({ status: "pending" }),
-    );
+    expect(set).not.toHaveBeenCalled();
+    expect(result.effects.pluginData).toMatchObject([
+      {
+        namespace: "images",
+        value: { status: "done", ref: { id: "media-1" } },
+      },
+    ]);
   });
 
   it("skips when the images context is absent", async () => {
@@ -133,11 +135,14 @@ describe("runImageGeneration model availability", () => {
       status: "failed",
       error: "provider failed",
     });
-    expect(set).toHaveBeenLastCalledWith(
-      "images",
-      expect.any(String),
-      expect.objectContaining({ status: "failed" }),
-    );
+    expect(set).not.toHaveBeenCalled();
+    expect(result.effects.pluginData).toMatchObject([
+      {
+        namespace: "images",
+        key: expect.any(String),
+        value: { status: "failed" },
+      },
+    ]);
   });
 
   it("draws the image ID's random part from ctx.random", async () => {

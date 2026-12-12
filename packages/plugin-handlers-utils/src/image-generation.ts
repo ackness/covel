@@ -2,8 +2,8 @@
  * Shared core for event-follower image-generation handlers.
  *
  * The whole trunk is provider-agnostic: extract the prompt from the trigger
- * event (manualPayload fallback), check the named model before writing a
- * pending gallery record, call the framework pipeline `ctx.images.generate()`,
+ * event (manualPayload fallback), check the named model,
+ * call the framework pipeline `ctx.images.generate()`,
  * fan the returned `MediaRef[]` into per-image gallery records and
  * `assetGenerations[]`, and show failures after generation begins. Per-plugin differences
  * (event topic, default preset, extra prompt fields, userSettings → request
@@ -153,7 +153,6 @@ async function failureRecord(
     error: message,
     completedAt: new Date().toISOString(),
   };
-  await ctx.pluginData?.set(IMAGES_NAMESPACE, baseRecord.imageId, record);
   await ctx.logger?.error?.("image.generate.failed", {
     imageId: baseRecord.imageId,
     error: message,
@@ -224,11 +223,8 @@ export async function runImageGeneration(
     startedAt,
   };
 
-  // Pre-write a pending placeholder so the gallery can spin while we wait.
-  await ctx.pluginData?.set(IMAGES_NAMESPACE, imageId, {
-    ...baseRecord,
-    status: "pending",
-  });
+  // Buffered writes commit after effects. Only the final gallery records
+  // belong in effects, while the background job reports progress.
   await ctx.logger?.info?.("image.generate.started", {
     imageId,
     presetId: plan.presetId,
