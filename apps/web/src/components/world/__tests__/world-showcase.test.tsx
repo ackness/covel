@@ -81,7 +81,6 @@ const bilingual: WorldRecord = {
 
 describe("world showcase", () => {
   it("names a world after the edition an English player would play", async () => {
-    vi.mocked(getWorldGallery).mockResolvedValueOnce({ items: [] });
     renderShowcase([bilingual, world("other", "Other")], "en-US");
     await settle();
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
