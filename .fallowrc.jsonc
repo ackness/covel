@@ -8,6 +8,8 @@
   // Authoring and verification scripts that run outside production.
   "supportEntry": [
     "apps/desktop/scripts/verify-staging.mjs",
+    "apps/web/src/experiments/reading/reading-setting-widget.tsx",
+    "apps/web/src/experiments/reading/dialog-native.tsx",
     "scripts/{emit-presence,emit-scenes,generate-portraits,generate-scenes}.mjs",
     "scripts/validate-release-worlds.ts",
   ],
