@@ -6,7 +6,7 @@
  * once would otherwise leave the first promise pending forever.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import {
   subscribeConfirm,
   type PendingConfirm,
@@ -17,6 +17,7 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
+  useDialogFocusReturn,
 } from "@/components/ui/dialog.js";
 import { Button } from "@/components/ui/button.js";
 import { isImeComposing } from "@/lib/ime-composition.js";
@@ -42,6 +43,7 @@ export function ConfirmHost() {
     };
   }, []);
 
+  const returnFocus = useDialogFocusReturn();
   const cancelRef = useRef<HTMLButtonElement>(null);
   const current = queue[0];
 
@@ -70,6 +72,26 @@ export function ConfirmHost() {
     setQueue((prev) => prev.filter((entry) => entry.id !== current.id));
   };
 
+  // The host is a sibling of the requesting dialog. Handle Escape in the
+  // focused prompt before a parent layer's document capture listener can
+  // dismiss the underlying dialog instead.
+  const decline = useEffectEvent(() => settle(false));
+  useEffect(() => {
+    if (currentId === undefined) return;
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      const dialog = cancelRef.current?.closest('[role="dialog"]');
+      if (!(event.target instanceof Node) || !dialog?.contains(event.target))
+        return;
+      event.stopPropagation();
+      if (isImeComposing(event)) return;
+      event.preventDefault();
+      decline();
+    };
+    window.addEventListener("keydown", onEscape, true);
+    return () => window.removeEventListener("keydown", onEscape, true);
+  }, [currentId]);
+
   const confirmDisabled = current?.choices !== undefined && checked.size === 0;
 
   return (
@@ -81,7 +103,9 @@ export function ConfirmHost() {
     >
       <DialogContent
         key={currentId}
+        onCloseAutoFocus={returnFocus.restore}
         onOpenAutoFocus={(event) => {
+          returnFocus.remember();
           event.preventDefault();
           cancelRef.current?.focus();
         }}

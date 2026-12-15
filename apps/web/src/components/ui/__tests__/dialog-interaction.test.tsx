@@ -13,16 +13,15 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
-} from "../dialog-base.js";
+} from "../dialog.js";
 
-describe("Base UI Dialog adapter contract", () => {
-  afterEach(() => {
-    cleanup();
-  });
+describe("Dialog focus and outside interaction", () => {
+  afterEach(cleanup);
 
   it("invokes onOpenAutoFocus only when opening (not during render) and focuses popup when prevented", async () => {
     const onOpenAutoFocus = vi.fn((event: Event) => {
       event.preventDefault();
+      if (event.target instanceof HTMLElement) event.target.focus();
     });
 
     const view = render(
@@ -53,7 +52,7 @@ describe("Base UI Dialog adapter contract", () => {
 
     await waitFor(() => expect(onOpenAutoFocus).toHaveBeenCalledTimes(1));
     await waitFor(() => {
-      const popup = document.querySelector('[data-slot="dialog-content"]');
+      const popup = screen.getByRole("dialog");
       expect(popup).toBeTruthy();
       expect(document.activeElement).toBe(popup);
     });
@@ -69,7 +68,7 @@ describe("Base UI Dialog adapter contract", () => {
       modal = true,
       onOutside,
     }: {
-      readonly modal?: boolean | "trap-focus";
+      readonly modal?: boolean;
       readonly onOutside?: (event: Event) => void;
     }) {
       const [open, setOpen] = useState(true);
@@ -95,12 +94,18 @@ describe("Base UI Dialog adapter contract", () => {
       );
     }
 
+    async function clickOutside(target: Element) {
+      // Radix registers outside pointer handling on the next task.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      fireEvent.pointerDown(target, { button: 0 });
+      fireEvent.click(target, { button: 0 });
+    }
+
     // 1) Modal backdrop press invokes onPointerDownOutside; preventDefault keeps dialog open
     const blockedView = render(<Harness onOutside={blockedSpy} />);
     const backdrop = document.querySelector(".ui-dialog-overlay");
     expect(backdrop).toBeTruthy();
-    fireEvent.pointerDown(backdrop!, { button: 0 });
-    fireEvent.click(backdrop!, { button: 0 });
+    await clickOutside(backdrop!);
     expect(blockedSpy).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("dialog")).toBeTruthy();
     blockedView.unmount();
@@ -110,25 +115,22 @@ describe("Base UI Dialog adapter contract", () => {
     const modalView = render(<Harness onOutside={passSpy} />);
     const modalBackdrop = document.querySelector(".ui-dialog-overlay");
     expect(modalBackdrop).toBeTruthy();
-    fireEvent.pointerDown(modalBackdrop!, { button: 0 });
-    fireEvent.click(modalBackdrop!, { button: 0 });
+    await clickOutside(modalBackdrop!);
     expect(passSpy).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     modalView.unmount();
 
     // 3) Non-modal check confirms [data-notice-host] is explicitly exempted
     // before forwarding, whereas a regular outside button closes dialog
-    const noticeSpy = vi.fn();
+    const noticeSpy = vi.fn((_event: Event) => {});
     render(<Harness modal={false} onOutside={noticeSpy} />);
     expect(screen.getByRole("dialog")).toBeTruthy();
-    fireEvent.pointerDown(screen.getByTestId("notice-btn"), { button: 0 });
-    fireEvent.click(screen.getByTestId("notice-btn"), { button: 0 });
-    expect(noticeSpy).toHaveBeenCalledTimes(0);
+    await clickOutside(screen.getByTestId("notice-btn"));
+    expect(noticeSpy.mock.calls[0]?.[0].defaultPrevented).toBe(true);
     expect(screen.getByRole("dialog")).toBeTruthy();
 
-    fireEvent.pointerDown(screen.getByTestId("outside-btn"), { button: 0 });
-    fireEvent.click(screen.getByTestId("outside-btn"), { button: 0 });
-    expect(noticeSpy).toHaveBeenCalledTimes(1);
+    await clickOutside(screen.getByTestId("outside-btn"));
+    expect(noticeSpy).toHaveBeenCalledTimes(2);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 });

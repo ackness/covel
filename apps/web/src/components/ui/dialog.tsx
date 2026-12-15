@@ -8,6 +8,38 @@ const Dialog = DialogPrimitive.Root;
 const DialogPortal = DialogPrimitive.Portal;
 const DialogClose = DialogPrimitive.Close;
 
+/** Controlled dialogs opened outside a Radix Trigger own their return target. */
+export function useDialogFocusReturn() {
+  const opener = React.useRef<HTMLElement | null>(null);
+  return {
+    remember() {
+      const focused = document.activeElement;
+      if (focused instanceof HTMLElement && focused !== document.body) {
+        opener.current = focused;
+      }
+    },
+    restore(event: Event, fallbacks: Iterable<HTMLElement> = []) {
+      // Radix defers unmount focus. A replacement dialog may already own it.
+      if (document.activeElement !== document.body) return;
+      const original = opener.current;
+      opener.current = null;
+      for (const target of [original, ...fallbacks]) {
+        if (
+          !target?.isConnected ||
+          target.closest('[inert], [aria-hidden="true"]')
+        )
+          continue;
+        // A responsive layout can hide a connected trigger while open.
+        target.focus({ preventScroll: true });
+        if (document.activeElement === target) {
+          event.preventDefault();
+          return;
+        }
+      }
+    },
+  };
+}
+
 function DialogOverlay({
   className,
   ...props
@@ -38,10 +70,13 @@ function DialogContent({
       <DialogOverlay />
       <DialogPrimitive.Content
         onPointerDownOutside={(event) => {
-          // A toast shows above the dialog. Reading or copying it is not a
-          // click outside the dialog and must not close it.
+          // A toast or server recovery overlay sits above the dialog.
+          // Interacting with either should leave the dialog open.
           const target = event.target;
-          if (target instanceof Element && target.closest("[data-notice-host]"))
+          if (
+            target instanceof Element &&
+            target.closest("[data-notice-host], [data-global-overlay]")
+          )
             event.preventDefault();
           onPointerDownOutside?.(event);
         }}

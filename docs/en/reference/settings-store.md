@@ -158,6 +158,12 @@ A registered setting without a purpose-built pane renders through the generic wi
 - **Destructive actions.** Deleting a provider or model configuration, uninstalling a plugin, deleting a theme and resetting all settings require `requestConfirm`. Provider deletion clears its key and model role bindings; model configuration deletion clears only its bindings, keeping the key.
 - **Read-only mode.** When settings have not loaded successfully, only controls that write settings are disabled. Viewing, exporting and downloading backups remain available; other maintenance operations keep their own permission checks. Exports contain currently readable settings and may be incomplete; they are not the original backups. Including keys still requires explicit opt-in.
 
+**Keyboard focus.** A confirmation inside Settings starts with focus on Cancel. Pressing Escape once closes just that prompt and returns focus to the button that opened it. Closing Settings returns focus to its opener. On phones, if the navigation menu has closed, focus returns to the Primary button.
+
+**Reading preference suggestions.** The internal Web command `proposeReadingChange({ requestId, value })` accepts a boolean for Open turn updates by default (`ui.expandTurnUpdates`). It accepts suggestions only while exactly one reading preferences section is open. Regular chat does not generate suggestions automatically. Only Apply saves the suggestion. Reject, a manual edit, Use default, leaving the section or waiting two minutes cancels a suggestion before its write starts.
+
+The control remembers the last 128 completed requests in memory while it is open. Replaying a remembered request cannot repeat a write. Once saving starts, the result belongs to that write. A later edit can change the visible switch without turning an earlier successful save into a failure.
+
 **Toasts.** Toasts and cards come from the notice host (see [Notice center](./ui-panels.md#notice-center)), which renders under `document.body`, above every dialog. A click on one does not close the dialog under it.
 
 **The Configuration files page.** It edits the raw configuration as text: the settings of this device (JSON, without secrets), and the files the server offers — `llm.toml`, and `config.toml` in desktop mode (see `/api/config/raw` in the [API reference](./api.md)). When the settings JSON is saved:

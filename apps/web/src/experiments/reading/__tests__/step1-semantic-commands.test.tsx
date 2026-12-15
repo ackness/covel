@@ -24,8 +24,36 @@ import {
   READING_TARGET_KEY,
 } from "../reading-commands.js";
 import { SettingWidget as BaseSettingWidget } from "@/settings/widgets/index.js";
-import { Dialog } from "../dialog-native.js";
-import { SettingWidget } from "../reading-setting-widget.js";
+import { ProposalReviewBar } from "../ProposalReviewBar.js";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog.js";
+import {
+  ReadingSettingWidget,
+  proposeReadingChange,
+} from "../reading-setting-widget.js";
+
+vi.mock("../reading-commands.js", { spy: true });
+
+function mountedState() {
+  const result = vi
+    .mocked(createReadingProposalHost)
+    .mock.results.findLast(
+      (call) => call.type === "return" && call.value.getState().active,
+    );
+  if (!result || result.type !== "return")
+    throw new Error("Missing reading host");
+  return result.value.getState();
+}
+
+function suggestChange() {
+  const store = testStoreRef.current!;
+  act(() => {
+    const result = proposeReadingChange({
+      requestId: crypto.randomUUID(),
+      value: !store.get<boolean>(READING_TARGET_KEY),
+    });
+    expect(result.accepted).toBe(true);
+  });
+}
 
 const testStoreRef = vi.hoisted(() => ({
   current: null as SettingsStore | null,
@@ -188,7 +216,7 @@ const TARGET_ENTRY = {
   description: "Expand turn updates under each turn",
 };
 
-describe("Step 1 semantic command baseline", () => {
+describe("Reading preference proposals", () => {
   beforeEach(async () => {
     resetNoticeCenter();
     await i18n.changeLanguage("en-US");
@@ -214,7 +242,7 @@ describe("Step 1 semantic command baseline", () => {
     const view = render(
       <>
         <Dialog open>
-          <SettingWidget entry={TARGET_ENTRY} />
+          <ReadingSettingWidget entry={TARGET_ENTRY} />
         </Dialog>
         <NoticeHost />
       </>,
@@ -227,33 +255,36 @@ describe("Step 1 semantic command baseline", () => {
       overridden: false,
     });
 
-    // Propose via fixed test driver button -> creates pending bar without writing
-    fireEvent.click(screen.getByTestId("exp-generate-proposal"));
-    const bar = screen.getByTestId("exp-proposal-review-bar");
-    expect(bar.getAttribute("data-exp-request-id")).toBeTruthy();
+    // Propose from the active pane -> creates pending bar without writing
+    suggestChange();
+    const bar = screen.getByRole("group", { name: "Suggested change" });
+    expect(bar.getAttribute("aria-describedby")).toBeTruthy();
+    expect(mountedState().proposal?.requestId).toBeTruthy();
     expect(harness.saveCalls).toHaveLength(0);
     expect(harness.store.get<boolean>(READING_TARGET_KEY)).toBe(false);
 
     // Reject -> zero writes
-    fireEvent.click(screen.getByTestId("exp-reject-proposal"));
-    expect(screen.queryByTestId("exp-proposal-review-bar")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Reject" }));
+    expect(
+      screen.queryByRole("group", { name: "Suggested change" }),
+    ).toBeNull();
     expect(harness.saveCalls).toHaveLength(0);
     expect(harness.store.get<boolean>(READING_TARGET_KEY)).toBe(false);
 
     // Generate again and Apply -> writes once and persists
-    fireEvent.click(screen.getByTestId("exp-generate-proposal"));
+    suggestChange();
     await act(async () => {
-      fireEvent.click(screen.getByTestId("exp-apply-proposal"));
+      fireEvent.click(screen.getByRole("button", { name: "Apply" }));
     });
 
-    await waitFor(() =>
-      expect(screen.getByTestId("exp-apply-count").textContent).toBe("1"),
-    );
+    await waitFor(() => expect(mountedState().applyCount).toBe(1));
     expect(harness.saveCalls).toHaveLength(1);
     expect(harness.store.get<boolean>(READING_TARGET_KEY)).toBe(true);
     expect(harness.getBundle().entries[READING_TARGET_KEY]).toBe(true);
-    expect(screen.getByTestId("exp-status").textContent).toBe("applied");
-    expect(screen.queryByTestId("exp-proposal-review-bar")).toBeNull();
+    expect(mountedState().lastStatus).toBe("applied");
+    expect(
+      screen.queryByRole("group", { name: "Suggested change" }),
+    ).toBeNull();
 
     view.unmount();
     expect(harness.getActiveTargetSubCount()).toBe(0);
@@ -266,12 +297,14 @@ describe("Step 1 semantic command baseline", () => {
 
     render(
       <Dialog open>
-        <SettingWidget entry={TARGET_ENTRY} />
+        <ReadingSettingWidget entry={TARGET_ENTRY} />
       </Dialog>,
     );
 
-    fireEvent.click(screen.getByTestId("exp-generate-proposal"));
-    expect(screen.getByTestId("exp-proposal-review-bar")).toBeTruthy();
+    suggestChange();
+    expect(
+      screen.getByRole("group", { name: "Suggested change" }),
+    ).toBeTruthy();
 
     // Human manually clicks Switch -> pending proposal immediately superseded
     const switchEl = screen.getByRole("switch", {
@@ -280,19 +313,25 @@ describe("Step 1 semantic command baseline", () => {
     await act(async () => {
       fireEvent.click(switchEl);
     });
-    expect(screen.queryByTestId("exp-proposal-review-bar")).toBeNull();
-    expect(screen.getByTestId("exp-status").textContent).toBe("superseded");
+    expect(
+      screen.queryByRole("group", { name: "Suggested change" }),
+    ).toBeNull();
+    expect(mountedState().lastStatus).toBe("superseded");
     expect(harness.store.get<boolean>(READING_TARGET_KEY)).toBe(true);
 
     // Propose false, then human clicks "Use default" -> immediately superseded
-    fireEvent.click(screen.getByTestId("exp-generate-proposal"));
-    expect(screen.getByTestId("exp-proposal-review-bar")).toBeTruthy();
+    suggestChange();
+    expect(
+      screen.getByRole("group", { name: "Suggested change" }),
+    ).toBeTruthy();
     const useDefaultBtn = screen.getByRole("button", { name: "Use default" });
     await act(async () => {
       fireEvent.click(useDefaultBtn);
     });
-    expect(screen.queryByTestId("exp-proposal-review-bar")).toBeNull();
-    expect(screen.getByTestId("exp-status").textContent).toBe("superseded");
+    expect(
+      screen.queryByRole("group", { name: "Suggested change" }),
+    ).toBeNull();
+    expect(mountedState().lastStatus).toBe("superseded");
     expect(harness.store.has(READING_TARGET_KEY)).toBe(false);
   });
 
@@ -304,7 +343,7 @@ describe("Step 1 semantic command baseline", () => {
     render(
       <>
         <Dialog open>
-          <SettingWidget entry={TARGET_ENTRY} />
+          <ReadingSettingWidget entry={TARGET_ENTRY} />
         </Dialog>
         <NoticeHost />
       </>,
@@ -312,15 +351,13 @@ describe("Step 1 semantic command baseline", () => {
 
     const secretSentinel = "Bearer SECRET_ERR_SENTINEL_42 raw dump";
     harness.failNextSave(new Error(secretSentinel));
-    fireEvent.click(screen.getByTestId("exp-generate-proposal"));
+    suggestChange();
     await act(async () => {
-      fireEvent.click(screen.getByTestId("exp-apply-proposal"));
+      fireEvent.click(screen.getByRole("button", { name: "Apply" }));
     });
 
-    await waitFor(() =>
-      expect(screen.getByTestId("exp-status").textContent).toBe("failed"),
-    );
-    expect(screen.getByTestId("exp-apply-count").textContent).toBe("0");
+    await waitFor(() => expect(mountedState().lastStatus).toBe("failed"));
+    expect(mountedState().applyCount).toBe(0);
     expect(harness.store.get<boolean>(READING_TARGET_KEY)).toBe(false);
     expect(harness.getBundle().entries[READING_TARGET_KEY]).toBeUndefined();
     expect(screen.getByText("Could not save setting")).toBeTruthy();
@@ -335,14 +372,303 @@ describe("Step 1 semantic command baseline", () => {
     );
 
     // Retry cleanly succeeds
-    fireEvent.click(screen.getByTestId("exp-generate-proposal"));
+    suggestChange();
     await act(async () => {
-      fireEvent.click(screen.getByTestId("exp-apply-proposal"));
+      fireEvent.click(screen.getByRole("button", { name: "Apply" }));
     });
-    await waitFor(() =>
-      expect(screen.getByTestId("exp-apply-count").textContent).toBe("1"),
-    );
+    await waitFor(() => expect(mountedState().applyCount).toBe(1));
     expect(harness.store.get<boolean>(READING_TARGET_KEY)).toBe(true);
+  });
+
+  it.each(["reattach", "replace attachment", "leave pane", "manual edit"])(
+    "revokes queued approval on %s before the store write",
+    async (action) => {
+      const { store, saveCalls } = createVersionedHarness();
+      await store.init();
+      const host = createReadingProposalHost(store, {
+        dialogInstanceId: "dialog",
+      });
+      const detach = host.attach();
+      host.propose({ value: true, requestId: "first" });
+      const pending = host.apply("first", "dialog");
+      if (action === "manual edit") host.invalidateForHumanEdit();
+      else {
+        if (action === "reattach") detach();
+        if (action === "leave pane") host.invalidateOnContextLeave();
+        host.attach();
+      }
+      const status = action === "manual edit" ? "superseded" : "expired";
+      expect(await pending).toMatchObject({ ok: false, status });
+      expect(saveCalls).toHaveLength(0);
+      expect(host.getState()).toMatchObject({
+        applying: false,
+        proposal: { status },
+      });
+      expect(host.propose({ value: true, requestId: "next" }).accepted).toBe(
+        true,
+      );
+      host.dispose();
+    },
+  );
+
+  it("preserves supersession if the host closes while an approval is queued", async () => {
+    const { store, saveCalls } = createVersionedHarness();
+    await store.init();
+    const host = createReadingProposalHost(store, {
+      dialogInstanceId: "dialog",
+    });
+    const detach = host.attach();
+    host.propose({ value: true, requestId: "r" });
+    const write = store.set(READING_TARGET_KEY, true);
+    const pending = host.apply("r", "dialog");
+    // Run the store's change handler synchronously in the queue window.
+    const handler = vi.mocked(store.subscribe).mock.calls[0]![1];
+    handler(true);
+    expect(host.getState().proposal?.status).toBe("superseded");
+    detach();
+    await write;
+    expect(await pending).toMatchObject({ ok: false, status: "superseded" });
+    expect(host.getState().proposal).toMatchObject({
+      status: "superseded",
+      errorCode: "state_changed",
+    });
+    expect(saveCalls).toHaveLength(1);
+    host.dispose();
+  });
+
+  it("requires a dialog id at runtime and isolates failing listeners", async () => {
+    const { store, saveCalls } = createVersionedHarness();
+    await store.init();
+    const host = createReadingProposalHost(store, {
+      dialogInstanceId: "dialog",
+    });
+    host.attach();
+    host.propose({ value: true, requestId: "r" });
+    expect(await Reflect.apply(host.apply, host, ["r"])).toMatchObject({
+      ok: false,
+      errorCode: "stale_host_generation",
+    });
+    expect(Reflect.apply(host.reject, host, ["r"])).toMatchObject({
+      ok: false,
+      errorCode: "stale_host_generation",
+    });
+    const other = vi.fn();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      host.subscribe(() => {
+        throw new Error("private observer error");
+      });
+      host.subscribe(other);
+      expect(await host.apply("r", "dialog")).toMatchObject({
+        ok: true,
+        status: "applied",
+      });
+      expect(saveCalls).toHaveLength(1);
+      expect(other).toHaveBeenCalled();
+      expect(host.getState().applying).toBe(false);
+      expect(JSON.stringify(warn.mock.calls)).not.toContain(
+        "private observer error",
+      );
+    } finally {
+      warn.mockRestore();
+      host.dispose();
+    }
+  });
+
+  it.each([false, true])(
+    "finishes a started write without firing the closed pane's UI callback (reattach=%s)",
+    async (reattach) => {
+      const harness = createVersionedHarness();
+      await harness.store.init();
+      const host = createReadingProposalHost(harness.store, {
+        dialogInstanceId: "dialog",
+      });
+      const detach = host.attach();
+      host.propose({ value: true, requestId: "r" });
+      const gate = harness.deferNextSave();
+      const after = vi.fn();
+      const view = render(
+        <ProposalReviewBar
+          host={host}
+          proposal={host.getState().proposal}
+          applying={false}
+          onAfterApply={after}
+        />,
+      );
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+        await gate.started;
+      });
+      view.unmount();
+      detach();
+      if (reattach) host.attach();
+      gate.release();
+      await waitFor(() => expect(host.getState().applying).toBe(false));
+      expect(host.getState().proposal).toMatchObject({
+        status: "applied",
+        persistedValue: true,
+      });
+      expect(harness.saveCalls).toHaveLength(1);
+      expect(after).not.toHaveBeenCalled();
+      host.dispose();
+    },
+  );
+
+  it("does not send a suggestion to an ambiguous or missing pane", async () => {
+    const harness = createVersionedHarness();
+    await harness.store.init();
+    testStoreRef.current = harness.store;
+    const input = { value: true, requestId: "r" };
+    expect(proposeReadingChange(input).accepted).toBe(false);
+    const first = render(<ReadingSettingWidget entry={TARGET_ENTRY} />);
+    const second = render(<ReadingSettingWidget entry={TARGET_ENTRY} />);
+    expect(proposeReadingChange(input).accepted).toBe(false);
+    expect(screen.queryByText("Suggested change")).toBeNull();
+    first.unmount();
+    act(() => {
+      expect(proposeReadingChange(input).accepted).toBe(true);
+    });
+    expect(screen.getByText("Suggested change")).toBeTruthy();
+    second.unmount();
+    expect(harness.saveCalls).toHaveLength(0);
+  });
+
+  it("keeps the successful receipt when a later local write is already visible", async () => {
+    const harness = createVersionedHarness();
+    await harness.store.init();
+    const host = createReadingProposalHost(harness.store, {
+      dialogInstanceId: "dialog",
+    });
+    host.attach();
+    host.propose({ value: true, requestId: "r" });
+    const gate = harness.deferNextSave();
+    const applying = host.apply("r", "dialog");
+    await gate.started;
+    const later = harness.store.set(READING_TARGET_KEY, false);
+    gate.release();
+    const receipt = await applying;
+    await later;
+    expect(receipt).toMatchObject({
+      ok: true,
+      status: "applied",
+      persistedValue: true,
+    });
+    expect(host.getState()).toMatchObject({
+      applyCount: 1,
+      proposal: { status: "applied", persistedValue: true },
+    });
+    expect(
+      harness.saveCalls.map(({ entries }) => entries[READING_TARGET_KEY]),
+    ).toEqual([true, false]);
+    expect(harness.getBundle().entries[READING_TARGET_KEY]).toBe(false);
+    expect(harness.store.get(READING_TARGET_KEY)).toBe(false);
+    host.dispose();
+  });
+
+  it.each([true, false])(
+    "only calls the completion handler after success (fail=%s)",
+    async (fail) => {
+      const harness = createVersionedHarness();
+      await harness.store.init();
+      const host = createReadingProposalHost(harness.store, {
+        dialogInstanceId: "dialog",
+      });
+      host.attach();
+      host.propose({ value: true, requestId: "r" });
+      if (fail) harness.failNextSave(new Error("storage error"));
+      const after = vi.fn();
+      render(
+        <ProposalReviewBar
+          host={host}
+          proposal={host.getState().proposal}
+          applying={false}
+          onAfterApply={after}
+        />,
+      );
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+      });
+      expect(after).toHaveBeenCalledTimes(fail ? 0 : 1);
+      host.dispose();
+    },
+  );
+
+  it("bounds replay history across both terminal and unchanged requests", async () => {
+    const { store } = createVersionedHarness();
+    await store.init();
+    const host = createReadingProposalHost(store, {
+      dialogInstanceId: "dialog",
+    });
+    host.attach();
+    for (let i = 0; i <= 128; i++) {
+      const requestId = String(i);
+      if (host.propose({ value: i % 2 === 0, requestId }).accepted)
+        host.reject(requestId, "dialog");
+    }
+    expect(host.propose({ value: true, requestId: "128" }).status).toBe(
+      "rejected",
+    );
+    expect(host.propose({ value: true, requestId: "127" }).status).toBe(
+      "conflict",
+    );
+    expect(host.propose({ value: true, requestId: "0" }).status).toBe(
+      "pending",
+    );
+    host.dispose();
+  });
+
+  it("retires the focused Apply button when another request replaces an expired suggestion", async () => {
+    const harness = createVersionedHarness();
+    await harness.store.init();
+    testStoreRef.current = harness.store;
+    vi.useFakeTimers();
+    const view = render(<ReadingSettingWidget entry={TARGET_ENTRY} />);
+    const live = view.container.querySelector('[aria-live="polite"]');
+    suggestChange();
+    const apply = screen.getByRole("button", { name: "Apply" });
+    apply.focus();
+    fireEvent.keyDown(apply, { key: " " });
+    // Expiration and replacement can be batched in the same React update.
+    vi.setSystemTime(Date.now() + 120_000);
+    suggestChange();
+    expect(apply.isConnected).toBe(false);
+    expect(document.activeElement).toBe(screen.getByRole("switch"));
+    expect(screen.getByRole("button", { name: "Apply" })).not.toBe(apply);
+    expect(live?.contains(screen.getByText("Suggested change"))).toBe(true);
+    expect(mountedState().proposal?.status).toBe("pending");
+    expect(harness.saveCalls).toHaveLength(0);
+  });
+
+  it("keeps focus on the review action while saving and returns it to the switch", async () => {
+    const harness = createVersionedHarness();
+    await harness.store.init();
+    testStoreRef.current = harness.store;
+    render(<ReadingSettingWidget entry={TARGET_ENTRY} />);
+    suggestChange();
+    const gate = harness.deferNextSave();
+    const apply = screen.getByRole("button", { name: "Apply" });
+    const toggle = screen.getByRole("switch");
+    apply.focus();
+    await act(async () => {
+      fireEvent.click(apply);
+      await gate.started;
+    });
+    expect(document.activeElement).toBe(apply);
+    expect(apply.getAttribute("aria-disabled")).toBe("true");
+    expect(
+      screen
+        .getByRole("group", { name: "Suggested change" })
+        .getAttribute("aria-busy"),
+    ).toBe("true");
+    expect(toggle.matches(":disabled")).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Reject" }));
+    expect(mountedState().proposal?.status).toBe("pending");
+    await act(async () => {
+      gate.release();
+    });
+    expect(document.activeElement).toBe(toggle);
+    expect(toggle.matches(":disabled")).toBe(false);
+    expect(harness.saveCalls).toHaveLength(1);
   });
 
   it("keeps slow write across TTL isolated from busy propose (both commit and failure paths)", async () => {
@@ -469,21 +795,21 @@ describe("Step 1 semantic command baseline", () => {
     const view = render(
       <StrictMode>
         <Dialog open>
-          <SettingWidget entry={TARGET_ENTRY} />
+          <ReadingSettingWidget entry={TARGET_ENTRY} />
         </Dialog>
       </StrictMode>,
     );
 
     expect(harness.getActiveTargetSubCount()).toBe(baseSubCount + 1);
-    fireEvent.click(screen.getByTestId("exp-generate-proposal"));
-    expect(screen.getByTestId("exp-proposal-review-bar")).toBeTruthy();
+    suggestChange();
+    expect(
+      screen.getByRole("group", { name: "Suggested change" }),
+    ).toBeTruthy();
 
     await act(async () => {
-      fireEvent.click(screen.getByTestId("exp-apply-proposal"));
+      fireEvent.click(screen.getByRole("button", { name: "Apply" }));
     });
-    await waitFor(() =>
-      expect(screen.getByTestId("exp-apply-count").textContent).toBe("1"),
-    );
+    await waitFor(() => expect(mountedState().applyCount).toBe(1));
     expect(harness.saveCalls).toHaveLength(1);
 
     view.unmount();
@@ -539,22 +865,28 @@ describe("Step 1 semantic command baseline", () => {
     // UI test: pane switch unmounts TargetReadingWidget & revokes pending proposal; remount creates distinct host generation
     const view = render(
       <Dialog open>
-        <div key="pane-reading">
-          <SettingWidget entry={TARGET_ENTRY} />
-        </div>
+        <DialogContent>
+          <DialogTitle>Settings</DialogTitle>
+          <div key="pane-reading">
+            <ReadingSettingWidget entry={TARGET_ENTRY} />
+          </div>
+        </DialogContent>
       </Dialog>,
     );
     expect(harness.getActiveTargetSubCount()).toBe(baseSubCount + 1);
-    fireEvent.click(screen.getByTestId("exp-generate-proposal"));
-    const firstHostId = screen
-      .getByTestId("exp-reading-panel")
-      .getAttribute("data-exp-host-id");
-    expect(screen.getByTestId("exp-proposal-review-bar")).toBeTruthy();
+    suggestChange();
+    const firstHostId = mountedState().dialogInstanceId;
+    expect(
+      screen.getByRole("group", { name: "Suggested change" }),
+    ).toBeTruthy();
 
     // Leave Reading pane while Dialog remains open -> active sub drops to 0
     view.rerender(
       <Dialog open>
-        <div key="pane-appearance">Other pane</div>
+        <DialogContent>
+          <DialogTitle>Settings</DialogTitle>
+          <div key="pane-appearance">Other pane</div>
+        </DialogContent>
       </Dialog>,
     );
     expect(harness.getActiveTargetSubCount()).toBe(0);
@@ -562,37 +894,47 @@ describe("Step 1 semantic command baseline", () => {
     // Switch back to Reading pane -> fresh host generation, no stale pending bar
     view.rerender(
       <Dialog open>
-        <div key="pane-reading">
-          <SettingWidget entry={TARGET_ENTRY} />
-        </div>
+        <DialogContent>
+          <DialogTitle>Settings</DialogTitle>
+          <div key="pane-reading">
+            <ReadingSettingWidget entry={TARGET_ENTRY} />
+          </div>
+        </DialogContent>
       </Dialog>,
     );
     expect(harness.getActiveTargetSubCount()).toBe(baseSubCount + 1);
-    const secondHostId = screen
-      .getByTestId("exp-reading-panel")
-      .getAttribute("data-exp-host-id");
+    const secondHostId = mountedState().dialogInstanceId;
     expect(secondHostId).not.toBe(firstHostId);
-    expect(screen.queryByTestId("exp-proposal-review-bar")).toBeNull();
+    expect(
+      screen.queryByRole("group", { name: "Suggested change" }),
+    ).toBeNull();
 
-    // Close Dialog (open={false} detaches host even if child remains mounted) and reopen -> distinct generation
+    // Closing the dialog unmounts the field. Reopening creates a fresh host.
     view.rerender(
       <Dialog open={false}>
-        <div key="pane-reading">
-          <SettingWidget entry={TARGET_ENTRY} />
-        </div>
+        <DialogContent>
+          <DialogTitle>Settings</DialogTitle>
+          <div key="pane-reading">
+            <ReadingSettingWidget entry={TARGET_ENTRY} />
+          </div>
+        </DialogContent>
       </Dialog>,
     );
-    expect(harness.getActiveTargetSubCount()).toBe(baseSubCount);
+    expect(harness.getActiveTargetSubCount()).toBe(0);
+    expect(proposeReadingChange({ value: true, requestId: "late" }).code).toBe(
+      "host_inactive",
+    );
     view.rerender(
       <Dialog open>
-        <div key="pane-reading">
-          <SettingWidget entry={TARGET_ENTRY} />
-        </div>
+        <DialogContent>
+          <DialogTitle>Settings</DialogTitle>
+          <div key="pane-reading">
+            <ReadingSettingWidget entry={TARGET_ENTRY} />
+          </div>
+        </DialogContent>
       </Dialog>,
     );
-    const thirdHostId = screen
-      .getByTestId("exp-reading-panel")
-      .getAttribute("data-exp-host-id");
+    const thirdHostId = mountedState().dialogInstanceId;
     expect(thirdHostId).not.toBe(secondHostId);
     view.unmount();
   });
@@ -789,10 +1131,10 @@ describe("Step 1 semantic command baseline", () => {
     await i18n.changeLanguage("zh-CN");
     const uiView = render(
       <Dialog open>
-        <SettingWidget entry={TARGET_ENTRY} />
+        <ReadingSettingWidget entry={TARGET_ENTRY} />
       </Dialog>,
     );
-    fireEvent.click(screen.getByTestId("exp-generate-proposal"));
+    suggestChange();
     expect(screen.getByText("建议修改")).toBeTruthy();
     expect(screen.getByRole("button", { name: "应用" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "拒绝" })).toBeTruthy();

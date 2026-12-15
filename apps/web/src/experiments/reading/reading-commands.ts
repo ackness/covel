@@ -4,9 +4,10 @@ import {
 } from "@covel/settings";
 import { z } from "zod";
 import { emitToast } from "@/lib/toast-channel.js";
-import { formatSafeErrorDetail, getReadingLabels } from "./reading-labels.js";
+import i18n from "@/i18n";
 
 export const READING_TARGET_KEY = "ui.expandTurnUpdates" as const;
+const MAX_RECEIPTS = 128;
 const DEFAULT_PROPOSAL_TTL_MS = 120_000;
 
 export type ProposalStatus =
@@ -48,6 +49,7 @@ export interface ApplyReceipt {
 export interface ReadingHostState {
   readonly dialogInstanceId: string;
   readonly active: boolean;
+  readonly attachToken: number;
   readonly applying: boolean;
   readonly applyCount: number;
   readonly proposal: ProposalSnapshot | null;
@@ -98,11 +100,11 @@ export interface ReadingProposalHost {
   invalidateOnContextLeave(): void;
   apply(
     expectedRequestId: string,
-    expectedDialogInstanceId?: string,
+    expectedDialogInstanceId: string,
   ): Promise<ApplyReceipt>;
   reject(
     expectedRequestId: string,
-    expectedDialogInstanceId?: string,
+    expectedDialogInstanceId: string,
   ): ApplyReceipt;
   dispose(): void;
 }
@@ -113,7 +115,6 @@ export function createReadingProposalHost(
     dialogInstanceId: string;
     ttlMs?: number;
     now?: () => number;
-    getLocale?: () => string | undefined;
   },
 ): ReadingProposalHost {
   const ttlMs = options.ttlMs ?? DEFAULT_PROPOSAL_TTL_MS;
@@ -122,26 +123,23 @@ export function createReadingProposalHost(
   const receipts = new Map<string, StoredReceipt>();
 
   let active = false;
-  let attached = false;
   let attachToken = 0;
   let unsubscribeStore: (() => void) | null = null;
   let ttlTimer: ReturnType<typeof setTimeout> | null = null;
   let disposed = false;
-  let applying = false;
-  let queued = false;
+  let write: "idle" | "queued" | "saving" = "idle";
   let applyCount = 0;
   let lastStatus: ReadingHostState["lastStatus"] = "idle";
   let proposal: ProposalSnapshot | null = null;
-  let inFlightRequest: ProposalSnapshot | null = null;
-  let queueTail: Promise<void> = Promise.resolve();
 
   const buildState = (): ReadingHostState =>
     Object.freeze({
       dialogInstanceId: options.dialogInstanceId,
       active,
-      applying: applying || queued,
+      attachToken,
+      applying: write !== "idle",
       applyCount,
-      proposal: proposal ? freezeSnapshot(proposal) : null,
+      proposal,
       lastStatus,
     });
   let cachedState: ReadingHostState = buildState();
@@ -155,7 +153,22 @@ export function createReadingProposalHost(
 
   const notify = () => {
     cachedState = buildState();
-    for (const listener of [...listeners]) listener();
+    for (const listener of [...listeners]) {
+      try {
+        listener();
+      } catch {
+        // Observers cannot change a write result or suppress other listeners.
+        console.warn("[reading] observer callback failed");
+      }
+    }
+  };
+
+  const remember = (requestId: string, receipt: StoredReceipt) => {
+    receipts.set(requestId, receipt);
+    if (receipts.size > MAX_RECEIPTS) {
+      const oldest = receipts.keys().next();
+      if (!oldest.done) receipts.delete(oldest.value);
+    }
   };
 
   const recordTerminal = (
@@ -174,7 +187,7 @@ export function createReadingProposalHost(
     });
     proposal = next;
     lastStatus = status;
-    receipts.set(current.requestId, {
+    remember(current.requestId, {
       kind: "terminal",
       proposedValue: current.proposedValue,
       proposal: next,
@@ -191,11 +204,11 @@ export function createReadingProposalHost(
 
   const scheduleTtlTimer = (pending: ProposalSnapshot) => {
     clearTtlTimer();
-    if (!attached || disposed || applying || queued) return;
+    if (!active || disposed || write !== "idle") return;
     const delayMs = Math.max(0, pending.expiresAt - now());
     ttlTimer = setTimeout(() => {
       ttlTimer = null;
-      if (disposed || !attached || applying || queued) return;
+      if (disposed || !active || write !== "idle") return;
       if (!proposal || proposal.requestId !== pending.requestId) return;
       if (expireIfPastTtl()) {
         notify();
@@ -205,64 +218,75 @@ export function createReadingProposalHost(
     }, delayMs);
   };
 
+  const baseChanged = (pending: ProposalSnapshot) =>
+    Boolean(store.get<boolean>(READING_TARGET_KEY)) !== pending.baseValue ||
+    store.has(READING_TARGET_KEY) !== pending.baseHas;
+
   const handleStoreChange = () => {
-    if (disposed || applying) return;
+    if (disposed || write === "saving") return;
     if (!proposal || proposal.status !== "pending") return;
-    const currentValue = Boolean(store.get<boolean>(READING_TARGET_KEY));
-    const currentHas = store.has(READING_TARGET_KEY);
-    if (
-      currentValue !== proposal.baseValue ||
-      currentHas !== proposal.baseHas
-    ) {
+    if (baseChanged(proposal)) {
       recordTerminal(proposal, "superseded", { errorCode: "state_changed" });
       notify();
     }
   };
 
   const detachInternal = (errorCode: string) => {
+    attachToken += 1;
     clearTtlTimer();
     if (unsubscribeStore) {
       unsubscribeStore();
       unsubscribeStore = null;
     }
-    attached = false;
     active = false;
-    if (!applying && !queued && proposal && proposal.status === "pending") {
+    if (write !== "saving" && proposal?.status === "pending") {
       recordTerminal(proposal, "expired", { errorCode });
     }
     notify();
   };
 
-  const enqueueApply = <T>(work: () => Promise<T>): Promise<T> => {
-    const run = queueTail.then(work);
-    queueTail = run.then(
-      () => undefined,
-      () => undefined,
-    );
-    return run;
-  };
-
-  const resolveLocale = (): string | undefined => {
-    const fromCallback = options.getLocale?.();
-    if (fromCallback) return fromCallback;
-    const fromStore = store.get<string>("ui.locale");
-    return typeof fromStore === "string" && fromStore ? fromStore : undefined;
-  };
-
-  const checkGeneration = (
-    expectedDialogInstanceId?: string,
-  ): ApplyReceipt | null => {
-    if (
-      expectedDialogInstanceId !== undefined &&
-      expectedDialogInstanceId !== options.dialogInstanceId
-    ) {
+  const checkReview = (
+    requestId: string,
+    dialogInstanceId: string,
+  ): ApplyReceipt | ProposalSnapshot => {
+    if (dialogInstanceId !== options.dialogInstanceId) {
       return {
         ok: false,
         status: "superseded",
         errorCode: "stale_host_generation",
       };
     }
-    return null;
+    const terminal =
+      proposal && proposal.status !== "pending" ? proposal.status : undefined;
+    if (write !== "idle") {
+      return {
+        ok: false,
+        status: terminal ?? "rejected",
+        errorCode: "applying_in_progress",
+      };
+    }
+    if (disposed || !active) {
+      return {
+        ok: false,
+        status: terminal ?? "expired",
+        errorCode: disposed ? "host_disposed" : "host_inactive",
+      };
+    }
+    if (proposal && proposal.requestId !== requestId) {
+      return {
+        ok: false,
+        status: terminal ?? "superseded",
+        errorCode: "stale_request_id",
+      };
+    }
+    if (!proposal || terminal) {
+      return {
+        ok: false,
+        status: terminal ?? "rejected",
+        errorCode: "not_pending",
+      };
+    }
+    return proposal;
   };
 
   return {
@@ -271,15 +295,14 @@ export function createReadingProposalHost(
     attach(): () => void {
       if (disposed) return () => undefined;
       const token = ++attachToken;
-      if (!attached) {
+      if (!active) {
         unsubscribeStore = store.subscribe(
           READING_TARGET_KEY,
           handleStoreChange,
         );
-        attached = true;
       }
       active = true;
-      if (proposal && proposal.status === "pending" && !applying && !queued) {
+      if (proposal && proposal.status === "pending" && write === "idle") {
         if (!expireIfPastTtl()) {
           scheduleTtlTimer(proposal);
         }
@@ -314,18 +337,11 @@ export function createReadingProposalHost(
 
       const { value, requestId } = parsed.data;
 
-      // Never expire or replace an in-flight/queued proposal while store write runs.
-      if (queued || applying) {
-        const activePending = inFlightRequest ?? proposal;
-        if (activePending && activePending.requestId === requestId) {
-          if (activePending.proposedValue === value) {
-            return {
-              accepted: true,
-              status: "pending",
-              code: "applying_in_progress",
-              proposal: freezeSnapshot(activePending),
-            };
-          }
+      const busy = write !== "idle";
+      if (!busy && expireIfPastTtl()) notify();
+
+      if (proposal?.status === "pending" && proposal.requestId === requestId) {
+        if (proposal.proposedValue !== value) {
           return {
             accepted: false,
             status: "conflict",
@@ -333,14 +349,18 @@ export function createReadingProposalHost(
           };
         }
         return {
+          accepted: true,
+          status: "pending",
+          ...(busy ? { code: "applying_in_progress" } : {}),
+          proposal,
+        };
+      }
+      if (busy) {
+        return {
           accepted: false,
           status: "busy",
           code: "applying_in_progress",
         };
-      }
-
-      if (expireIfPastTtl()) {
-        notify();
       }
 
       const previous = receipts.get(requestId);
@@ -363,25 +383,11 @@ export function createReadingProposalHost(
           accepted: false,
           status: previous.proposal.status,
           code: "already_terminal",
-          proposal: freezeSnapshot(previous.proposal),
+          proposal: previous.proposal,
         };
       }
 
-      if (proposal && proposal.status === "pending") {
-        if (proposal.requestId === requestId) {
-          if (proposal.proposedValue === value) {
-            return {
-              accepted: true,
-              status: "pending",
-              proposal: freezeSnapshot(proposal),
-            };
-          }
-          return {
-            accepted: false,
-            status: "conflict",
-            code: "request_id_conflict",
-          };
-        }
+      if (proposal?.status === "pending") {
         return {
           accepted: false,
           status: "busy",
@@ -389,10 +395,10 @@ export function createReadingProposalHost(
         };
       }
 
-      const currentValue = Boolean(store.get<boolean>(READING_TARGET_KEY));
-      const currentHas = store.has(READING_TARGET_KEY);
+      const { value: currentValue, overridden: currentHas } =
+        getExpandUpdates(store);
       if (value === currentValue) {
-        receipts.set(requestId, { kind: "noop", proposedValue: value });
+        remember(requestId, { kind: "noop", proposedValue: value });
         lastStatus = "noop";
         notify();
         return { accepted: false, status: "noop", code: "already_at_value" };
@@ -417,288 +423,113 @@ export function createReadingProposalHost(
     },
 
     invalidateForHumanEdit(): void {
-      if (disposed || applying || queued) return;
+      if (disposed || write === "saving") return;
       if (!proposal || proposal.status !== "pending") return;
       recordTerminal(proposal, "superseded", { errorCode: "human_edit" });
       notify();
     },
 
     invalidateOnContextLeave(): void {
-      active = false;
-      clearTtlTimer();
-      if (disposed || applying || queued) {
-        cachedState = buildState();
-        return;
-      }
-      if (!proposal || proposal.status !== "pending") {
-        notify();
-        return;
-      }
-      recordTerminal(proposal, "expired", { errorCode: "context_left" });
-      notify();
+      if (!disposed) detachInternal("context_left");
     },
 
-    reject(
-      expectedRequestId: string,
-      expectedDialogInstanceId?: string,
-    ): ApplyReceipt {
-      const generationMismatch = checkGeneration(expectedDialogInstanceId);
-      if (generationMismatch) return generationMismatch;
-
-      if (applying || queued) {
-        return {
-          ok: false,
-          status: "rejected",
-          errorCode: "applying_in_progress",
-        };
-      }
-      if (disposed || !active) {
-        return {
-          ok: false,
-          status:
-            proposal && proposal.status !== "pending"
-              ? proposal.status
-              : "expired",
-          errorCode: disposed ? "host_disposed" : "host_inactive",
-        };
-      }
-      if (!proposal || proposal.status !== "pending") {
-        return {
-          ok: false,
-          status:
-            proposal && proposal.status !== "pending"
-              ? proposal.status
-              : "rejected",
-          errorCode:
-            proposal && proposal.requestId !== expectedRequestId
-              ? "stale_request_id"
-              : "not_pending",
-        };
-      }
-      if (proposal.requestId !== expectedRequestId) {
-        return {
-          ok: false,
-          status: "superseded",
-          errorCode: "stale_request_id",
-        };
-      }
+    reject(expectedRequestId, expectedDialogInstanceId) {
+      const approved = checkReview(expectedRequestId, expectedDialogInstanceId);
+      if ("ok" in approved) return approved;
       if (expireIfPastTtl()) {
         notify();
-        return {
-          ok: false,
-          status: "expired",
-          errorCode: "proposal_expired",
-        };
+        return { ok: false, status: "expired", errorCode: "proposal_expired" };
       }
-      recordTerminal(proposal, "rejected");
+      recordTerminal(approved, "rejected");
       notify();
       return { ok: true, status: "rejected" };
     },
 
-    apply(
-      expectedRequestId: string,
-      expectedDialogInstanceId?: string,
+    async apply(
+      expectedRequestId,
+      expectedDialogInstanceId,
     ): Promise<ApplyReceipt> {
-      const generationMismatch = checkGeneration(expectedDialogInstanceId);
-      if (generationMismatch) return Promise.resolve(generationMismatch);
-
-      if (applying || queued) {
-        return Promise.resolve({
-          ok: false,
-          status:
-            proposal && proposal.status !== "pending"
-              ? proposal.status
-              : "rejected",
-          errorCode: "applying_in_progress",
-        });
-      }
-      if (disposed || !active) {
-        return Promise.resolve({
-          ok: false,
-          status:
-            proposal && proposal.status !== "pending"
-              ? proposal.status
-              : "expired",
-          errorCode: disposed ? "host_disposed" : "host_inactive",
-        });
-      }
-      if (!proposal || proposal.status !== "pending") {
-        return Promise.resolve({
-          ok: false,
-          status:
-            proposal && proposal.status !== "pending"
-              ? proposal.status
-              : "rejected",
-          errorCode:
-            proposal && proposal.requestId !== expectedRequestId
-              ? "stale_request_id"
-              : "not_pending",
-        });
-      }
-      if (proposal.requestId !== expectedRequestId) {
-        return Promise.resolve({
-          ok: false,
-          status: "superseded",
-          errorCode: "stale_request_id",
-        });
-      }
-
-      queued = true;
-      inFlightRequest = freezeSnapshot(proposal);
+      const approved = checkReview(expectedRequestId, expectedDialogInstanceId);
+      if ("ok" in approved) return approved;
+      const token = attachToken;
+      write = "queued";
       notify();
 
-      return enqueueApply(async () => {
-        try {
-          if (disposed || !active) {
-            const target = inFlightRequest ?? proposal;
-            if (target && target.status === "pending") {
-              recordTerminal(target, "expired", {
-                errorCode: "context_left",
-              });
-            }
-            return {
-              ok: false,
-              status: "expired",
-              errorCode: "context_left",
-            };
-          }
-
-          if (
-            !proposal ||
-            proposal.requestId !== expectedRequestId ||
-            proposal.status !== "pending"
-          ) {
-            return {
-              ok: false,
-              status:
-                proposal && proposal.status !== "pending"
-                  ? proposal.status
-                  : "superseded",
-              errorCode: "not_pending",
-            };
-          }
-
-          if (expireIfPastTtl()) {
-            return {
-              ok: false,
-              status: "expired",
-              errorCode: "proposal_expired",
-            };
-          }
-
-          if (!store.isHydrated()) {
-            recordTerminal(proposal, "failed", { errorCode: "not_hydrated" });
-            return {
-              ok: false,
-              status: "failed",
-              errorCode: "not_hydrated",
-            };
-          }
-
-          const currentValue = Boolean(store.get<boolean>(READING_TARGET_KEY));
-          const currentHas = store.has(READING_TARGET_KEY);
-          if (
-            currentValue !== proposal.baseValue ||
-            currentHas !== proposal.baseHas
-          ) {
-            recordTerminal(proposal, "superseded", {
-              errorCode: "state_changed",
-            });
-            return {
-              ok: false,
-              status: "superseded",
-              errorCode: "state_changed",
-            };
-          }
-
-          if (proposal.proposedValue === currentValue) {
-            recordTerminal(proposal, "superseded", {
-              errorCode: "already_at_value",
-            });
-            return {
-              ok: false,
-              status: "superseded",
-              errorCode: "already_at_value",
-            };
-          }
-
-          // Capture immutable approved request before persistence starts; TTL no
-          // longer applies once the physical write is in flight.
-          const approvedRequest = freezeSnapshot(proposal);
-          inFlightRequest = approvedRequest;
-          clearTtlTimer();
-          applying = true;
-          notify();
-
-          try {
-            await store.set<boolean>(
-              READING_TARGET_KEY,
-              approvedRequest.proposedValue,
-            );
-            const confirmed = Boolean(store.get<boolean>(READING_TARGET_KEY));
-            if (confirmed !== approvedRequest.proposedValue) {
-              recordTerminal(approvedRequest, "failed", {
-                errorCode: "post_write_mismatch",
-              });
-              return {
-                ok: false,
-                status: "failed",
-                errorCode: "post_write_mismatch",
-              };
-            }
-            applyCount += 1;
-            recordTerminal(approvedRequest, "applied", {
-              persistedValue: confirmed,
-            });
-            return {
-              ok: true,
-              status: "applied",
-              persistedValue: confirmed,
-            };
-          } catch (error) {
-            const errorCode = classifyError(error);
-            recordTerminal(approvedRequest, "failed", { errorCode });
-            if (!(error instanceof SettingsRevisionConflictError)) {
-              const locale = resolveLocale();
-              const labels = getReadingLabels(locale);
-              emitToast(
-                "error",
-                labels.saveFailedTitle,
-                formatSafeErrorDetail(errorCode, locale),
-              );
-            }
-            return {
-              ok: false,
-              status: "failed",
-              errorCode,
-            };
-          } finally {
-            applying = false;
-          }
-        } finally {
-          queued = false;
-          inFlightRequest = null;
-          notify();
+      try {
+        // Reserve this approval synchronously, then allow the current event
+        // (including pane teardown) to finish before starting persistence.
+        await Promise.resolve();
+        if (proposal !== approved) {
+          return {
+            ok: false,
+            status:
+              proposal && proposal.status !== "pending"
+                ? proposal.status
+                : "superseded",
+            errorCode: proposal?.errorCode ?? "not_pending",
+          };
         }
-      });
+        if (!active || disposed || token !== attachToken) {
+          recordTerminal(approved, "expired", { errorCode: "context_left" });
+          return { ok: false, status: "expired", errorCode: "context_left" };
+        }
+        if (expireIfPastTtl()) {
+          return {
+            ok: false,
+            status: "expired",
+            errorCode: "proposal_expired",
+          };
+        }
+        if (!store.isHydrated()) {
+          recordTerminal(approved, "failed", { errorCode: "not_hydrated" });
+          return { ok: false, status: "failed", errorCode: "not_hydrated" };
+        }
+        if (baseChanged(approved)) {
+          recordTerminal(approved, "superseded", {
+            errorCode: "state_changed",
+          });
+          return {
+            ok: false,
+            status: "superseded",
+            errorCode: "state_changed",
+          };
+        }
+
+        clearTtlTimer();
+        write = "saving";
+        const persistedValue = approved.proposedValue;
+        try {
+          await store.set(READING_TARGET_KEY, persistedValue);
+        } catch (error) {
+          const errorCode = classifyError(error);
+          recordTerminal(approved, "failed", { errorCode });
+          if (!(error instanceof SettingsRevisionConflictError)) {
+            emitToast(
+              "error",
+              i18n.t("settings.saveFailed"),
+              i18n.t("settings.readingProposal.saveFailed", {
+                code: errorCode,
+              }),
+            );
+          }
+          return { ok: false, status: "failed", errorCode };
+        }
+        // A later optimistic edit may already be visible. Only the set()
+        // promise describes the outcome of this particular write.
+        applyCount += 1;
+        recordTerminal(approved, "applied", { persistedValue });
+        return { ok: true, status: "applied", persistedValue };
+      } finally {
+        write = "idle";
+        notify();
+      }
     },
 
     dispose(): void {
       if (disposed) return;
-      attachToken += 1;
-      clearTtlTimer();
-      if (unsubscribeStore) {
-        unsubscribeStore();
-        unsubscribeStore = null;
-      }
-      attached = false;
-      active = false;
-      if (!applying && !queued && proposal && proposal.status === "pending") {
-        recordTerminal(proposal, "expired", { errorCode: "host_disposed" });
-      }
       disposed = true;
-      cachedState = buildState();
       listeners.clear();
+      detachInternal("host_disposed");
     },
   };
 }

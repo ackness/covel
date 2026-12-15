@@ -16,7 +16,6 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "@base-ui/react": "1.9.0",
     "@covel/settings": "workspace:*",
     "@covel/shared": "workspace:*",
     "@covel/store": "workspace:*",

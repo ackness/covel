@@ -4,12 +4,8 @@ import {
   openAppSettings,
   seedBrowserSettings,
   useServerWorlds,
-} from "../../../tests/e2e/helpers/player.js";
-
-const expectedVariant = process.env.VITE_READING_CASE ?? "";
-if (!expectedVariant) {
-  throw new Error("VITE_READING_CASE is required");
-}
+} from "./helpers/player.js";
+import { armNextQuotaError, suggestTurnUpdates } from "./helpers/reading.js";
 
 async function readStoredBundle(page: Page) {
   return page.evaluate(() => {
@@ -23,7 +19,7 @@ async function readStoredBundle(page: Page) {
   });
 }
 
-test.describe("Reading expandTurnUpdates comparative flow", () => {
+test.describe("Reading preference proposals", () => {
   test("proposes via getExpandUpdates/proposeExpandUpdates, rejects with zero writes, applies once, and survives reload", async ({
     page,
   }) => {
@@ -37,46 +33,42 @@ test.describe("Reading expandTurnUpdates comparative flow", () => {
     await openAppSettings(page);
 
     const dialog = page.getByRole("dialog", { name: "Settings" });
-    const root = dialog.getByTestId("exp-reading-root");
-    const panel = dialog.getByTestId("exp-reading-panel");
-    await expect(root).toHaveAttribute("data-exp-variant", expectedVariant);
-    await expect(panel).toHaveAttribute("data-exp-read-value", "false");
-    await expect(panel).toHaveAttribute("data-exp-read-writable", "true");
-    await expect(panel).toHaveAttribute("data-exp-read-overridden", "true");
-
+    const review = dialog.getByRole("group", { name: "Suggested change" });
+    const read = await page.evaluate(async () => {
+      const commandsPath = "/src/experiments/reading/reading-commands.ts";
+      const storePath = "/src/settings/store.ts";
+      const { getExpandUpdates } = await import(commandsPath);
+      const { getSettings } = await import(storePath);
+      return getExpandUpdates(getSettings());
+    });
+    expect(read).toEqual({ value: false, writable: true, overridden: true });
     const switchControl = dialog.getByRole("switch", {
       name: "Open turn updates by default",
     });
     await expect(switchControl).toHaveAttribute("aria-checked", "false");
-    await expect(switchControl).not.toHaveAttribute(
-      "data-exp-switch-impl",
-      "ui-sdk",
-    );
 
     const beforeBundle = await readStoredBundle(page);
 
     // 1) Propose -> pending review bar appears, store/revision unchanged
-    await dialog.getByTestId("exp-generate-proposal").click();
-    await expect(dialog.getByTestId("exp-proposal-review-bar")).toBeVisible();
-    await expect(dialog.getByTestId("exp-status")).toHaveText("pending");
+    await suggestTurnUpdates(page);
+    await expect(review).toBeVisible();
     expect(await readStoredBundle(page)).toEqual(beforeBundle);
     await expect(switchControl).toHaveAttribute("aria-checked", "false");
 
     // 2) Reject -> bar disappears, zero writes
-    await dialog.getByTestId("exp-reject-proposal").click();
-    await expect(dialog.getByTestId("exp-proposal-review-bar")).toHaveCount(0);
-    await expect(dialog.getByTestId("exp-status")).toHaveText("rejected");
+    await dialog.getByRole("button", { name: "Reject" }).click();
+    await expect(review).toHaveCount(0);
+    await expect(switchControl).toBeFocused();
     expect(await readStoredBundle(page)).toEqual(beforeBundle);
     await expect(switchControl).toHaveAttribute("aria-checked", "false");
 
     // 3) Propose again -> Apply -> persists to localStorage and increments revision once
-    await dialog.getByTestId("exp-generate-proposal").click();
-    await expect(dialog.getByTestId("exp-proposal-review-bar")).toBeVisible();
-    await dialog.getByTestId("exp-apply-proposal").click();
+    await suggestTurnUpdates(page);
+    await expect(review).toBeVisible();
+    await dialog.getByRole("button", { name: "Apply", exact: true }).click();
 
-    await expect(dialog.getByTestId("exp-apply-count")).toHaveText("1");
-    await expect(dialog.getByTestId("exp-status")).toHaveText("applied");
-    await expect(panel).toHaveAttribute("data-exp-read-value", "true");
+    await expect(review).toHaveCount(0);
+    await expect(switchControl).toBeFocused();
     await expect(switchControl).toHaveAttribute("aria-checked", "true");
 
     await expect
@@ -89,10 +81,10 @@ test.describe("Reading expandTurnUpdates comparative flow", () => {
     expect(afterApplyBundle?.revision).toBe((beforeBundle?.revision ?? 0) + 1);
 
     // 4) Human mouse click & Space keyboard both write directly & supersede pending proposal
-    await dialog.getByTestId("exp-generate-proposal").click();
-    await expect(dialog.getByTestId("exp-proposal-review-bar")).toBeVisible();
+    await suggestTurnUpdates(page);
+    await expect(review).toBeVisible();
     await switchControl.click();
-    await expect(dialog.getByTestId("exp-proposal-review-bar")).toHaveCount(0);
+    await expect(review).toHaveCount(0);
     await expect(switchControl).toHaveAttribute("aria-checked", "false");
     await expect
       .poll(
@@ -101,11 +93,11 @@ test.describe("Reading expandTurnUpdates comparative flow", () => {
       )
       .toBe(false);
 
-    await dialog.getByTestId("exp-generate-proposal").click();
-    await expect(dialog.getByTestId("exp-proposal-review-bar")).toBeVisible();
+    await suggestTurnUpdates(page);
+    await expect(review).toBeVisible();
     await switchControl.focus();
     await page.keyboard.press("Space");
-    await expect(dialog.getByTestId("exp-proposal-review-bar")).toHaveCount(0);
+    await expect(review).toHaveCount(0);
     await expect(switchControl).toHaveAttribute("aria-checked", "true");
     await expect
       .poll(
@@ -117,9 +109,6 @@ test.describe("Reading expandTurnUpdates comparative flow", () => {
     await page.reload();
     await openAppSettings(page);
     const reloadedDialog = page.getByRole("dialog", { name: "Settings" });
-    await expect(
-      reloadedDialog.getByTestId("exp-reading-root"),
-    ).toHaveAttribute("data-exp-variant", expectedVariant);
     await expect(
       reloadedDialog.getByRole("switch", {
         name: "Open turn updates by default",
@@ -260,13 +249,11 @@ test.describe("Reading expandTurnUpdates comparative flow", () => {
 
       await openAppSettings(page);
       const dialog = page.getByRole("dialog", { name: "Settings" });
-      await expect(dialog.getByTestId("exp-reading-root")).toHaveAttribute(
-        "data-exp-variant",
-        expectedVariant,
-      );
-      await dialog.getByTestId("exp-generate-proposal").click();
-      await dialog.getByTestId("exp-apply-proposal").click();
-      await expect(dialog.getByTestId("exp-apply-count")).toHaveText("1");
+      await suggestTurnUpdates(page);
+      await dialog.getByRole("button", { name: "Apply", exact: true }).click();
+      await expect(
+        dialog.getByRole("switch", { name: "Open turn updates by default" }),
+      ).toBeChecked();
       await page.keyboard.press("Escape");
       await expect(dialog).toBeHidden();
 
@@ -299,37 +286,11 @@ test.describe("Reading expandTurnUpdates comparative flow", () => {
     await openAppSettings(page);
 
     const dialog = page.getByRole("dialog", { name: "Settings" });
-    await expect(dialog.getByTestId("exp-reading-root")).toHaveAttribute(
-      "data-exp-variant",
-      expectedVariant,
-    );
 
-    await page.evaluate(() => {
-      const originalSetItem = Storage.prototype.setItem;
-      let shouldFail = true;
-      Storage.prototype.setItem = function (key, value) {
-        if (key === "covel:settings" && shouldFail) {
-          const parsed = JSON.parse(value) as {
-            entries?: Record<string, unknown>;
-          };
-          if (parsed.entries?.["ui.expandTurnUpdates"] === true) {
-            shouldFail = false;
-            Storage.prototype.setItem = originalSetItem;
-            throw new DOMException(
-              "Synthetic quota failure RAW_SENTINEL_E2E_99",
-              "QuotaExceededError",
-            );
-          }
-        }
-        return originalSetItem.call(this, key, value);
-      };
-    });
+    await armNextQuotaError(page);
+    await suggestTurnUpdates(page);
+    await dialog.getByRole("button", { name: "Apply", exact: true }).click();
 
-    await dialog.getByTestId("exp-generate-proposal").click();
-    await dialog.getByTestId("exp-apply-proposal").click();
-
-    await expect(dialog.getByTestId("exp-status")).toHaveText("failed");
-    await expect(dialog.getByTestId("exp-apply-count")).toHaveText("0");
     await expect(dialog).toBeVisible();
     await expect(
       dialog.getByRole("switch", { name: "Open turn updates by default" }),
@@ -339,9 +300,42 @@ test.describe("Reading expandTurnUpdates comparative flow", () => {
     await expect(toastHost).toBeVisible();
     await expect(toastHost).toContainText("Could not save setting");
     await expect(toastHost).toContainText("quota_exceeded");
-    await expect(toastHost).not.toContainText("RAW_SENTINEL_E2E_99");
+    await expect(toastHost).not.toContainText("RAW_ERR_SECRET_SENTINEL");
 
     const stored = await readStoredBundle(page);
     expect(stored?.entries?.["ui.expandTurnUpdates"]).toBe(false);
+  });
+});
+
+test.describe("touchscreen reading suggestions", () => {
+  test.use({
+    hasTouch: true,
+    isMobile: true,
+    viewport: { width: 390, height: 844 },
+  });
+  test("both review actions have touch targets of at least 44 pixels", async ({
+    page,
+  }) => {
+    await seedBrowserSettings(page, {
+      "ui.onboardedVersion": ONBOARDING_VERSION,
+      "ui.locale": "en-US",
+    });
+    await page.goto("/session");
+    await openAppSettings(page);
+    await suggestTurnUpdates(page);
+    const review = page.getByRole("group", { name: "Suggested change" });
+    for (const name of ["Apply", "Reject"]) {
+      const button = review.getByRole("button", { name });
+      await expect(button).toBeVisible();
+      // The dialog scales in. Check both rendered dimensions at full size.
+      await expect
+        .poll(async () => {
+          const bounds = await button.boundingBox();
+          return bounds ? Math.min(bounds.width, bounds.height) : 0;
+        })
+        .toBeGreaterThanOrEqual(44);
+    }
+    await review.getByRole("button", { name: "Reject" }).tap();
+    await expect(review).toHaveCount(0);
   });
 });

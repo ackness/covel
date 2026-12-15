@@ -131,13 +131,21 @@ for (const width of [1512, 390]) {
       id: "panel-fixture",
       displayName: "Current plugin fixture",
       description: "Current session metadata",
-      status: "registered",
+      executionMode: "code",
+      hostState: "loaded",
+      serverCodeApproved: true,
+      sessionState: "active",
       source: "builtin",
       kind: "plugin",
       active: true,
       locked: false,
       runtimeCount: 3,
-      capabilities: [],
+      provides: [],
+      requires: [],
+      optional: [],
+      conflicts: [],
+      extensions: [],
+      eventTopics: [],
       tags: [],
       tools: [],
       userSettings: [],
@@ -151,8 +159,6 @@ for (const width of [1512, 390]) {
           execution: "sync",
           turnCompletion: { mode: "await" },
           outputKind: "system",
-          capabilities: [],
-          tags: [],
         },
         ...["story", "plugin"].map((model) => ({
           id: `panel-fixture/${model}`,
@@ -163,8 +169,6 @@ for (const width of [1512, 390]) {
           execution: "sync" as const,
           turnCompletion: { mode: "await" as const },
           outputKind: "system" as const,
-          capabilities: [],
-          tags: [],
         })),
       ],
     };
@@ -181,7 +185,15 @@ for (const width of [1512, 390]) {
       await route.fulfill({ json: { ...record, phase: "playing", ...update } });
     });
     await page.route(`${path}/plugins`, (route) =>
-      route.fulfill({ json: { items: [{ ...plugin, active }], commands: [] } }),
+      route.fulfill({
+        json: {
+          items: [
+            { ...plugin, active, sessionState: active ? "active" : "inactive" },
+          ],
+          commands: [],
+          unavailable: [],
+        },
+      }),
     );
     await page.route(`${path}/plugins/panel-fixture`, async (route) => {
       active = route.request().method() !== "DELETE";
@@ -297,3 +309,111 @@ for (const width of [1512, 390]) {
     }
   });
 }
+
+test("Escape dismisses only the reset confirmation and restores focus through Settings", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await seedBrowserSettings(page, {
+    "ui.onboardedVersion": ONBOARDING_VERSION,
+    "ui.locale": "en-US",
+  });
+  await page.goto("/session");
+  const trigger = page
+    .getByRole("navigation", { name: "Primary" })
+    .getByRole("button", { name: "Settings" });
+  await trigger.click();
+  const settings = page.getByRole("dialog", { name: "Settings", exact: true });
+  await settings
+    .getByRole("button", { name: "Import, backup & reset" })
+    .click();
+  const reset = settings.getByRole("button", {
+    name: "Reset all settings",
+    exact: true,
+  });
+  await reset.click();
+  const confirm = page.getByRole("dialog", { name: "Reset all settings" });
+  await expect(confirm.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(confirm).toHaveCount(0);
+  await expect(reset).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(settings).toBeHidden();
+  await expect(trigger).toBeFocused();
+  await trigger.press("Enter");
+  await settings.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(trigger).toBeFocused();
+});
+
+test("Closing Settings returns to the visible entry after a navigation layout change", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await seedBrowserSettings(page, {
+    "ui.onboardedVersion": ONBOARDING_VERSION,
+    "ui.locale": "en-US",
+  });
+  await page.goto("/session");
+  const trigger = page
+    .getByRole("navigation", { name: "Primary" })
+    .getByRole("button", { name: "Settings" });
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await trigger.click();
+  await expect(settings).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.keyboard.press("Escape");
+  await expect(settings).toBeHidden();
+  await expect(
+    page.getByRole("button", { name: "Primary", exact: true }),
+  ).toBeFocused();
+  await openAppSettings(page);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.keyboard.press("Escape");
+  await expect(settings).toBeHidden();
+  await expect(trigger).toBeFocused();
+});
+
+test.describe("touch navigation", () => {
+  test.use({
+    hasTouch: true,
+    isMobile: true,
+    viewport: { width: 390, height: 844 },
+  });
+
+  test("Settings skips search autofocus and returns to the mobile menu button", async ({
+    page,
+  }) => {
+    await seedBrowserSettings(page, {
+      "ui.onboardedVersion": ONBOARDING_VERSION,
+      "ui.locale": "en-US",
+    });
+    await page.goto("/session");
+    const trigger = page.getByRole("button", { name: "Primary", exact: true });
+    await page.evaluate(() => {
+      document.addEventListener("focusin", (event) => {
+        if (
+          event.target instanceof Element &&
+          event.target.id === "settings-search"
+        ) {
+          document.documentElement.dataset.searchFocused = "true";
+        }
+      });
+    });
+    await trigger.tap();
+    await page
+      .getByRole("dialog", { name: "Primary" })
+      .getByRole("button", { name: "Settings" })
+      .tap();
+    const settings = page.getByRole("dialog", { name: "Settings" });
+    await expect(settings).toBeVisible();
+    await expect(settings).toBeFocused();
+    await expect(settings.locator("#settings-search")).not.toBeFocused();
+    await expect(page.locator("html")).not.toHaveAttribute(
+      "data-search-focused",
+      "true",
+    );
+    await settings.locator('[data-slot="dialog-close"]').tap();
+    await expect(settings).toBeHidden();
+    await expect(trigger).toBeFocused();
+  });
+});
