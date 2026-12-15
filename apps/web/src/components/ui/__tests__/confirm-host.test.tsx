@@ -101,6 +101,18 @@ it("does not approve on Enter while Cancel has the focus", async () => {
   await expect(answer).resolves.toBe(false);
 });
 
+it("leaves composing Escape to the input method and cancels on the next Escape", async () => {
+  const { answer } = await openDelete();
+  const cancel = screen.getByRole("button", { name: "Cancel" });
+  expect(fireEvent.keyDown(cancel, { key: "Escape", isComposing: true })).toBe(
+    true,
+  );
+  expect(screen.getByRole("dialog")).toBeTruthy();
+  fireEvent.keyDown(cancel, { key: "Escape" });
+  await expect(answer).resolves.toBe(false);
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
 it("never approves a prompt with entries to tick on Enter", async () => {
   const { answer } = await open();
 

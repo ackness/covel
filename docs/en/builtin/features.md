@@ -6,6 +6,8 @@ This page does not cover plugins. It covers the features the app itself gives pl
 
 At the top of the game screen, there are two buttons: "Read" and "Stage". "Read" is a text view you read one page at a time. "Stage" is a full-screen picture with a background and portraits. Both views show the same game, and you can switch between them at any time.
 
+Under Settings → General → Preferences → Reading, turn on “Open turn updates by default” to see codex, achievement and status cards beneath each turn. Groups you folded by hand stay folded. If a suggestion appears here, choose Apply to save it. Choose Reject or leave the pane to cancel the pending suggestion.
+
 ![Read mode](/text-mode.webp)
 
 For details on the stage view, see [Stage and Sound](./stage.md).

@@ -1,5 +1,6 @@
+import { useId } from "react";
 import { useTranslation } from "react-i18next";
-import { getReadingLabels } from "./reading-labels.js";
+import { Button } from "@/components/ui/button.js";
 import type {
   ProposalSnapshot,
   ReadingProposalHost,
@@ -16,59 +17,67 @@ export function ProposalReviewBar({
   readonly applying: boolean;
   readonly onAfterApply?: () => void;
 }) {
-  const { i18n } = useTranslation();
+  const { t } = useTranslation();
+  const heading = useId();
+  const description = useId();
   if (!proposal || proposal.status !== "pending") return null;
-
-  const labels = getReadingLabels(i18n.language);
   const { requestId, dialogInstanceId } = proposal;
-  const fromLabel = proposal.baseValue ? labels.valueOn : labels.valueOff;
-  const toLabel = proposal.proposedValue ? labels.valueOn : labels.valueOff;
 
   return (
     <div
       data-agent-hidden=""
-      data-testid="exp-proposal-review-bar"
-      data-exp-request-id={requestId}
-      data-exp-dialog-id={dialogInstanceId}
-      className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-(--radius-control) border border-(--accent-primary) bg-(--surface-inset) px-3 py-2 text-xs"
+      role="group"
+      aria-labelledby={heading}
+      aria-describedby={description}
+      aria-busy={applying}
+      className="flex flex-wrap items-center justify-between gap-2 rounded-(--radius-control) border border-(--accent-primary) bg-(--surface-inset) px-3 py-2 text-xs"
     >
       <div className="min-w-0 space-y-0.5">
-        <div className="font-medium text-foreground">
-          {labels.reviewHeading}
+        <div id={heading} className="font-medium text-foreground">
+          {t("settings.readingProposal.heading")}
         </div>
-        <div className="text-muted-foreground">
-          <span>{labels.reviewSourceLabel}</span>
-          {" · "}
-          <span>
-            {fromLabel} {labels.arrow} {toLabel}
-          </span>
+        <div id={description} className="text-muted-foreground">
+          {proposal.proposedValue
+            ? t("settings.readingProposal.enable")
+            : t("settings.readingProposal.disable")}
         </div>
       </div>
       <div className="flex shrink-0 items-center gap-2">
-        <button
-          type="button"
-          data-testid="exp-apply-proposal"
-          disabled={applying}
+        <Button
+          size="sm"
+          className="pointer-coarse:min-h-11 pointer-coarse:min-w-11 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+          aria-disabled={applying}
           onClick={() => {
-            void host.apply(requestId, dialogInstanceId).then(() => {
-              onAfterApply?.();
+            if (applying) return;
+            const { attachToken } = host.getState();
+            void host.apply(requestId, dialogInstanceId).then((receipt) => {
+              const current = host.getState();
+              if (
+                receipt.ok &&
+                current.active &&
+                current.attachToken === attachToken &&
+                current.proposal?.requestId === requestId
+              ) {
+                onAfterApply?.();
+              }
             });
           }}
-          className="inline-flex min-h-7 items-center rounded-(--radius-control) bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
         >
-          {applying ? labels.reviewApplying : labels.reviewApply}
-        </button>
-        <button
-          type="button"
-          data-testid="exp-reject-proposal"
-          disabled={applying}
+          {applying
+            ? t("settings.readingProposal.applying")
+            : t("settings.readingProposal.apply")}
+        </Button>
+        <Button
+          size="sm"
+          className="pointer-coarse:min-h-11 pointer-coarse:min-w-11 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+          variant="outline"
+          aria-disabled={applying}
           onClick={() => {
-            host.reject(requestId, dialogInstanceId);
+            if (!applying) host.reject(requestId, dialogInstanceId);
           }}
-          className="inline-flex min-h-7 items-center rounded-(--radius-control) border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
         >
-          {labels.reviewReject}
-        </button>
+          {t("settings.readingProposal.reject")}
+        </Button>
       </div>
     </div>
   );

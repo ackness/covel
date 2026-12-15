@@ -282,6 +282,9 @@ function RootLayout() {
                     key={item.id}
                     type="button"
                     onClick={item.onClick}
+                    data-settings-trigger={
+                      item.id === "settings" ? "" : undefined
+                    }
                     aria-current={isActive ? "page" : undefined}
                     className="ui-nav-item ui-rail-item flex h-13 w-14 flex-col items-center justify-center gap-1 text-[11px] leading-none transition-colors aria-[current=page]:font-medium"
                   >
@@ -335,6 +338,9 @@ function RootLayout() {
                       key={item.id}
                       type="button"
                       onClick={item.onClick}
+                      data-settings-trigger={
+                        item.id === "settings" ? "" : undefined
+                      }
                       aria-current={isActive ? "page" : undefined}
                       className="ui-nav-item ui-tab-item px-3 transition-colors"
                     >
@@ -355,6 +361,7 @@ function RootLayout() {
                   variant="ghost"
                   size="icon"
                   aria-label={t("nav.primary", "Primary")}
+                  data-settings-trigger=""
                   aria-haspopup="dialog"
                   className="h-10 w-10 text-muted-foreground hover:text-primary hover:bg-muted/40 rounded-(--radius-control) lg:hidden"
                   onClick={() => setMobileNavOpen(true)}

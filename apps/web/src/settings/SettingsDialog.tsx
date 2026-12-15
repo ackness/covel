@@ -26,6 +26,7 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
+  useDialogFocusReturn,
 } from "@/components/ui/dialog.js";
 import { isDesktopApp } from "@/lib/desktop-bridge.js";
 import { resolveDisplayText } from "@/lib/i18n-text.js";
@@ -57,6 +58,8 @@ import {
   READING_KEYS,
   type NavNode,
 } from "./navigation.js";
+import { READING_TARGET_KEY } from "@/experiments/reading/reading-commands.js";
+import { ReadingSettingWidget } from "@/experiments/reading/reading-setting-widget.js";
 import { SettingWidget } from "./widgets/index.js";
 import { SettingFieldList, SettingsPaneHeader } from "./pane-layout.js";
 import { useSetting, useSettingsStore } from "./use-settings.js";
@@ -225,6 +228,7 @@ export function SettingsDialog({
   const [selected, setSelected] = useState<string>(() =>
     initialKey ? (resolveSettingsNode(tree, initialKey)?.id ?? "") : "",
   );
+  const returnFocus = useDialogFocusReturn();
   const contentRef = useRef<HTMLElement>(null);
   const appliedInitialKey = useRef<string | undefined>(undefined);
 
@@ -267,12 +271,21 @@ export function SettingsDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         className="settings-workspace flex h-[calc(100dvh-1rem)] max-w-7xl flex-col gap-0 overflow-hidden p-0 md:h-[min(92dvh,64rem)]"
+        onCloseAutoFocus={(event) => {
+          // The mobile menu item unmounts as it opens Settings.
+          returnFocus.restore(
+            event,
+            document.querySelectorAll<HTMLElement>("[data-settings-trigger]"),
+          );
+        }}
         onOpenAutoFocus={(event) => {
+          returnFocus.remember();
           if (
             typeof window !== "undefined" &&
             window.matchMedia?.("(pointer: coarse)")?.matches
           ) {
             event.preventDefault();
+            if (event.target instanceof HTMLElement) event.target.focus();
           }
         }}
       >
@@ -593,9 +606,13 @@ function EntryPane({ node, t }: { node: NavNode; t: TranslateFn }) {
             {t("settings.readingHeading")}
           </h3>
           <SettingFieldList>
-            {reading.map((entry) => (
-              <SettingWidget key={entry.key} entry={entry} />
-            ))}
+            {reading.map((entry) =>
+              entry.key === READING_TARGET_KEY ? (
+                <ReadingSettingWidget key={entry.key} entry={entry} />
+              ) : (
+                <SettingWidget key={entry.key} entry={entry} />
+              ),
+            )}
           </SettingFieldList>
         </section>
       )}

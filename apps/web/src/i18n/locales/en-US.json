@@ -2056,6 +2056,15 @@
     "preferencesNavLabel": "Preferences",
     "dataNavLabel": "Import, backup & reset",
     "advancedNavLabel": "Options",
+    "readingProposal": {
+      "heading": "Suggested change",
+      "enable": "The assistant suggests switching “Open turn updates by default” from off to on.",
+      "disable": "The assistant suggests switching “Open turn updates by default” from on to off.",
+      "apply": "Apply",
+      "applying": "Applying…",
+      "reject": "Reject",
+      "saveFailed": "Could not save your turn updates preference ({{code}})"
+    },
     "readingHeading": "Reading",
     "paneAdvancedDescription": "Options for authors and troubleshooting. Most players never need to change these."
   },
