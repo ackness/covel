@@ -42,36 +42,165 @@ test("a new profile opens in Stage and a saved appearance survives reload", asyn
 });
 
 const themes = [
-  { theme: "book", scheme: "dark", size: "17px", lineHeight: "31.45px" },
-  { theme: "book", scheme: "light", size: "17px", lineHeight: "31.45px" },
-  { theme: "panel", scheme: "dark", size: "16px", lineHeight: "30.4px" },
-  { theme: "panel", scheme: "light", size: "16px", lineHeight: "30.4px" },
-  { theme: "stage", scheme: "dark", size: "16px", lineHeight: "30.4px" },
-  { theme: "nocturne", scheme: "dark", size: "17px", lineHeight: "30.6px" },
-  { theme: "paper", scheme: "dark", size: "16px", lineHeight: "28.48px" },
-  { theme: "paper", scheme: "light", size: "16px", lineHeight: "28.48px" },
-  { theme: "modern", scheme: "dark", size: "17px", lineHeight: "30.6px" },
-  { theme: "modern", scheme: "light", size: "17px", lineHeight: "30.6px" },
-  { theme: "abyss", scheme: "dark", size: "17px", lineHeight: "30.6px" },
-  { theme: "aurora", scheme: "dark", size: "16px", lineHeight: "28.8px" },
-];
+  {
+    theme: "book",
+    label: "Book",
+    classic: false,
+    scheme: "dark",
+    dualScheme: true,
+    size: "17px",
+    lineHeight: "31.45px",
+  },
+  {
+    theme: "book",
+    label: "Book",
+    classic: false,
+    scheme: "light",
+    dualScheme: true,
+    size: "17px",
+    lineHeight: "31.45px",
+  },
+  {
+    theme: "panel",
+    label: "Panel",
+    classic: false,
+    scheme: "dark",
+    dualScheme: true,
+    size: "16px",
+    lineHeight: "30.4px",
+  },
+  {
+    theme: "panel",
+    label: "Panel",
+    classic: false,
+    scheme: "light",
+    dualScheme: true,
+    size: "16px",
+    lineHeight: "30.4px",
+  },
+  {
+    theme: "stage",
+    label: "Stage",
+    classic: false,
+    scheme: "dark",
+    dualScheme: false,
+    size: "16px",
+    lineHeight: "30.4px",
+  },
+  {
+    theme: "nocturne",
+    label: "Nocturne",
+    classic: false,
+    scheme: "dark",
+    dualScheme: false,
+    size: "17px",
+    lineHeight: "30.6px",
+  },
+  {
+    theme: "paper",
+    label: "Paper",
+    classic: true,
+    scheme: "dark",
+    dualScheme: true,
+    size: "16px",
+    lineHeight: "28.48px",
+  },
+  {
+    theme: "paper",
+    label: "Paper",
+    classic: true,
+    scheme: "light",
+    dualScheme: true,
+    size: "16px",
+    lineHeight: "28.48px",
+  },
+  {
+    theme: "modern",
+    label: "Modern",
+    classic: true,
+    scheme: "dark",
+    dualScheme: true,
+    size: "17px",
+    lineHeight: "30.6px",
+  },
+  {
+    theme: "modern",
+    label: "Modern",
+    classic: true,
+    scheme: "light",
+    dualScheme: true,
+    size: "17px",
+    lineHeight: "30.6px",
+  },
+  {
+    theme: "abyss",
+    label: "Abyss",
+    classic: true,
+    scheme: "dark",
+    dualScheme: false,
+    size: "17px",
+    lineHeight: "30.6px",
+  },
+  {
+    theme: "aurora",
+    label: "Aurora",
+    classic: true,
+    scheme: "dark",
+    dualScheme: false,
+    size: "16px",
+    lineHeight: "28.8px",
+  },
+] as const;
 
-for (const { theme, scheme, size, lineHeight } of themes) {
-  test(`${theme} ${scheme} keeps narrative readable with theme typography`, async ({
-    page,
-  }) => {
-    await seedBrowserSettings(page, {
-      "ui.onboardedVersion": ONBOARDING_VERSION,
-      "ui.locale": "en-US",
-      "ui.appearance": theme,
-      "ui.scheme": scheme,
-    });
-    await page.goto("/session");
-    const preview = await openAppearance(page);
-    const paragraph = preview.locator("p").first();
-    const foreground = await page.locator("body").evaluate((element) => {
-      return getComputedStyle(element).color;
-    });
+test("built-in themes and schemes keep narrative readable with theme typography", async ({
+  page,
+}) => {
+  await seedBrowserSettings(page, {
+    "ui.onboardedVersion": ONBOARDING_VERSION,
+    "ui.locale": "en-US",
+    "ui.appearance": "book",
+    "ui.scheme": "dark",
+  });
+  await page.goto("/session");
+  const preview = await openAppearance(page);
+  const dialog = page.getByRole("dialog");
+  const styles = dialog.getByRole("group", { name: "Style", exact: true });
+  const root = page.locator("html");
+  const paragraph = preview.locator("p").first();
+  const picker = page
+    .getByLabel("Body color — color picker", { exact: true })
+    .and(page.locator('input[type="color"]'));
+
+  for (const {
+    theme,
+    label,
+    classic,
+    scheme,
+    dualScheme,
+    size,
+    lineHeight,
+  } of themes) {
+    if (classic) {
+      await styles.getByRole("radio", { name: label, exact: true }).click();
+    } else {
+      await styles
+        .getByRole("button", { name: new RegExp(`^${label}\\b`) })
+        .click();
+    }
+    await expect(root).toHaveAttribute("data-theme", theme);
+    if (dualScheme) {
+      await styles
+        .getByRole("button", {
+          name: scheme === "light" ? "Light" : "Dark",
+          exact: true,
+        })
+        .click();
+    }
+    await expect(root).toHaveAttribute("data-scheme", scheme);
+
+    const foreground = await page
+      .locator("body")
+      .evaluate((element) => getComputedStyle(element).color);
     await expect(paragraph).toHaveCSS("color", foreground);
     await expect(preview.locator("strong")).toHaveCSS("color", foreground);
     await expect(paragraph).toHaveCSS("font-size", size);
@@ -96,8 +225,8 @@ for (const { theme, scheme, size, lineHeight } of themes) {
           channels[0]! * 0.2126 + channels[1]! * 0.7152 + channels[2]! * 0.0722
         );
       }
-      const foreground = luminance(getComputedStyle(element).color);
-      const background = luminance(
+      const fg = luminance(getComputedStyle(element).color);
+      const bg = luminance(
         getComputedStyle(element.parentElement!).backgroundColor,
       );
       context.fillStyle = getComputedStyle(element).color;
@@ -109,18 +238,12 @@ for (const { theme, scheme, size, lineHeight } of themes) {
           .map((value) => value.toString(16).padStart(2, "0"))
           .join("");
       return {
-        ratio:
-          (Math.max(foreground, background) + 0.05) /
-          (Math.min(foreground, background) + 0.05),
+        ratio: (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05),
         swatch,
       };
     });
-    expect(contrast.ratio).toBeGreaterThanOrEqual(4.5);
-    await expect(
-      page
-        .getByLabel("Body color — color picker", { exact: true })
-        .and(page.locator('input[type="color"]')),
-    ).toHaveValue(contrast.swatch);
+    expect(contrast.ratio, `${theme} ${scheme}`).toBeGreaterThanOrEqual(4.5);
+    await expect(picker).toHaveValue(contrast.swatch);
 
     // Legacy Markdown surfaces still carry prose-invert; it must not restore
     // Typography's unrelated gray palette over the selected theme.
@@ -130,8 +253,12 @@ for (const { theme, scheme, size, lineHeight } of themes) {
     });
     await expect(paragraph).toHaveCSS("color", foreground);
     await expect(preview.locator("strong")).toHaveCSS("color", foreground);
-  });
-}
+    await preview.evaluate((element) => {
+      element.classList.remove("dark:prose-invert");
+      element.classList.add("ui-narrative");
+    });
+  }
+});
 
 test("reading preferences preview, persist, switch schemes and reset", async ({
   page,

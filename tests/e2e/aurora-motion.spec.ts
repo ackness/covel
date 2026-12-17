@@ -26,14 +26,14 @@ test.beforeEach(async ({ page }) => {
     .toBe("aurora-drift");
 });
 
-for (const viewport of [
-  { width: 390, height: 844 },
-  { width: 1440, height: 900 },
-  { width: 2560, height: 1080 },
-]) {
-  test(`gradient stays fixed while its layer rotates without exposing edges at ${viewport.width}x${viewport.height}`, async ({
-    page,
-  }) => {
+test("gradient stays fixed across viewports, responds to turn state, and respects reduced motion", async ({
+  page,
+}) => {
+  for (const viewport of [
+    { width: 390, height: 844 },
+    { width: 1440, height: 900 },
+    { width: 2560, height: 1080 },
+  ]) {
     await page.setViewportSize(viewport);
     const frames = await page.evaluate(async () => {
       const animation = document
@@ -78,6 +78,7 @@ for (const viewport of [
           overflow: document.documentElement.scrollWidth - innerWidth,
         });
       }
+      animation.play();
       return frames;
     });
     expect(new Set(frames.map((frame) => frame.background)).size).toBe(1);
@@ -90,12 +91,8 @@ for (const viewport of [
       expect(frame.edgeClearance).toBeGreaterThanOrEqual(179);
       expect(frame.overflow).toBe(0);
     }
-  });
-}
+  }
 
-test("motion stays active, responds to turn state and respects reduced motion", async ({
-  page,
-}) => {
   const readMotion = () =>
     page.evaluate(() => {
       const style = getComputedStyle(document.body, "::after");

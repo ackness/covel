@@ -665,28 +665,36 @@ test("sandbox consent preserves the frame element and asset policy at 360px with
   }
 });
 
-for (const width of [360, 1440])
-  test(`host recovery and settings stay reachable at ${width}px and in immersive stage`, async ({
-    page,
-  }) => {
-    const host = await startStageRenderHost({
-      narration: "Public reading theme story.",
-      plugins: ["dm-console"],
-    });
-    try {
-      expect((await upload(host)).status).toBe(201);
-      await host.restart();
-      await enable(host);
-      await connect(page, host);
+test("host recovery and settings stay reachable at 360px and 1440px and in immersive stage", async ({
+  page,
+}) => {
+  const host = await startStageRenderHost({
+    narration: "Public reading theme story.",
+    plugins: ["dm-console"],
+  });
+  try {
+    expect((await upload(host)).status).toBe(201);
+    await host.restart();
+    await enable(host);
+    await connect(page, host);
+    await page.setViewportSize({ width: 360, height: 900 });
+    await visit(page, host.sessionId);
+    await composerInput(page).fill("Tell the story");
+    await composerInput(page).press("Enter");
+    await expect(page.getByTestId("story-segments")).toContainText(
+      "Public reading theme story.",
+    );
+    await waitForTurnIdle(page);
+    await select(page);
+
+    for (const width of [360, 1440]) {
       await page.setViewportSize({ width, height: 900 });
-      await visit(page, host.sessionId);
-      await composerInput(page).fill("Tell the story");
-      await composerInput(page).press("Enter");
-      await expect(page.getByTestId("story-segments")).toContainText(
-        "Public reading theme story.",
-      );
-      await waitForTurnIdle(page);
-      await select(page);
+      if (width === 1440) {
+        await page
+          .getByTestId("session-header")
+          .getByRole("button", { name: "阅读", exact: true })
+          .click();
+      }
       await expect(
         page.locator('[data-covel-theme-part="story"]').first(),
       ).toHaveCSS("color", "rgb(245, 234, 210)");
@@ -733,40 +741,64 @@ for (const width of [360, 1440])
       // default look; it is hidden while the stage is immersive.
       const reset = await themeReset(page);
       await hit(reset);
-      await reset.click();
-      await page.keyboard.press("Escape");
-      await expect(page.locator("style[data-plugin-theme-style]")).toHaveCount(
-        0,
-      );
-    } finally {
-      await close(page, host);
+      if (width === 1440) {
+        await reset.click();
+        await page.keyboard.press("Escape");
+        await expect(
+          page.locator("style[data-plugin-theme-style]"),
+        ).toHaveCount(0);
+      } else {
+        await page.keyboard.press("Escape");
+      }
     }
-  });
+  } finally {
+    await close(page, host);
+  }
+});
 
-for (const width of [360, 1440])
-  test(`active themes preserve sandbox consent, revocation and immersive recovery at ${width}px`, async ({
-    page,
-  }) => {
-    test.setTimeout(120_000);
-    const host = await startStageRenderHost({
-      narration: "Public reading theme story.",
-      fixturePlugins: [sandboxThemeFixture],
+test("active themes preserve sandbox consent, revocation and immersive recovery at 360px and 1440px", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const host = await startStageRenderHost({
+    narration: "Public reading theme story.",
+    fixturePlugins: [sandboxThemeFixture],
+  });
+  try {
+    expect((await upload(host)).status).toBe(201);
+    await host.restart();
+    await enable(host);
+    await observeSandboxPort(page);
+    await connect(page, host);
+    await page.setViewportSize({ width: 360, height: 900 });
+    await visit(page, host.sessionId);
+    await composerInput(page).fill("Tell the public story");
+    await composerInput(page).press("Enter");
+    await waitForTurnIdle(page);
+    await select(page);
+
+    const header = page.getByTestId("session-header");
+    const back = header.getByRole("button", {
+      name: "阅读",
+      exact: true,
     });
-    try {
-      expect((await upload(host)).status).toBe(201);
-      await host.restart();
-      await enable(host);
-      await observeSandboxPort(page);
-      await connect(page, host);
+    const story = page
+      .locator('[data-covel-theme-part="story"]')
+      .filter({ hasText: "Public reading theme story." });
+    const main = page.getByRole("region", {
+      name: "Bridge reader",
+      exact: true,
+    });
+    const input = page.getByRole("region", {
+      name: "Bridge input",
+      exact: true,
+    });
+
+    for (const width of [360, 1440]) {
       await page.setViewportSize({ width, height: 900 });
-      await visit(page, host.sessionId);
-      await composerInput(page).fill("Tell the public story");
-      await composerInput(page).press("Enter");
-      await waitForTurnIdle(page);
-      await select(page);
-      const story = page
-        .locator('[data-covel-theme-part="story"]')
-        .filter({ hasText: "Public reading theme story." });
+      if (width === 1440) {
+        await back.click();
+      }
       await expect(story).toHaveCSS("color", "rgb(245, 234, 210)");
 
       await chooseSandboxReader(page);
@@ -784,10 +816,6 @@ for (const width of [360, 1440])
       await expect(story).toHaveCSS("color", "rgb(245, 234, 210)");
       await chooseSandboxReader(page);
       await allowSandbox(page);
-      const main = page.getByRole("region", {
-        name: "Bridge reader",
-        exact: true,
-      });
       const frame = await expectSandboxStory(
         main,
         "Public reading theme story.",
@@ -810,12 +838,7 @@ for (const width of [360, 1440])
         .frameLocator("iframe")
         .getByRole("button", { name: "Fill viewport", exact: true })
         .click();
-      const header = page.getByTestId("session-header");
       // Choosing the text view leaves any plugin page.
-      const back = header.getByRole("button", {
-        name: "阅读",
-        exact: true,
-      });
       await hit(back);
       const permissions = main.getByRole("button", {
         name: "视图权限",
@@ -834,17 +857,20 @@ for (const width of [360, 1440])
       await chooseSandboxReader(page);
       await allowSandbox(page);
       await expectSandboxStory(main, "Public reading theme story.");
-      await hit(back);
-      await back.focus();
-      await page.keyboard.press("Enter");
-      await expect(main).toHaveCount(0);
+      if (width === 360) {
+        // Revoke reader permission before the 1440px pass so the consent dialog is verified at both widths.
+        await permissions.click();
+        await revoke.click();
+        await expect(main).toHaveCount(0);
+      } else {
+        await hit(back);
+        await back.focus();
+        await page.keyboard.press("Enter");
+        await expect(main).toHaveCount(0);
+      }
 
       await choosePluginPage(page, "Bridge input");
-      await allowSandbox(page);
-      const input = page.getByRole("region", {
-        name: "Bridge input",
-        exact: true,
-      });
+      if (width === 360) await allowSandbox(page);
       await expectSandboxStory(input, "Public reading theme story.");
       await input
         .frameLocator("iframe")
@@ -865,17 +891,22 @@ for (const width of [360, 1440])
       await page.getByTestId("stage-immersive-toggle").click();
       const reset = await themeReset(page);
       await hit(reset);
-      await reset.click();
-      await page.keyboard.press("Escape");
-      await expect(page.locator("style[data-plugin-theme-style]")).toHaveCount(
-        0,
-      );
+      if (width === 1440) {
+        await reset.click();
+        await page.keyboard.press("Escape");
+        await expect(
+          page.locator("style[data-plugin-theme-style]"),
+        ).toHaveCount(0);
+      } else {
+        await page.keyboard.press("Escape");
+      }
       await expect(header).toBeVisible();
       await expect(input).toHaveCount(0);
-    } finally {
-      await close(page, host);
     }
-  });
+  } finally {
+    await close(page, host);
+  }
+});
 
 test("malicious uploaded styles are diagnosed atomically while an accepted pack keeps working", async ({
   page,

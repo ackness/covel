@@ -163,20 +163,23 @@ async function mockDesktop(page: Page) {
     });
   }, ONBOARDING_VERSION);
 }
-for (const restart of [false, true]) {
-  test(`Desktop overlay restores Settings after ${restart ? "a failed restart" : "server recovery"}`, async ({
-    page,
-  }) => {
-    await mockDesktop(page);
-    await page.goto("/session");
-    await expect(page.locator("html")).toHaveAttribute(
-      "data-exp-ipc-status-ready",
-      "1",
-    );
-    const baselineResiduals = await collectModalResiduals(page);
+test("Desktop overlay restores Settings after server recovery and a failed restart", async ({
+  page,
+}) => {
+  await mockDesktop(page);
+  await page.goto("/session");
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-exp-ipc-status-ready",
+    "1",
+  );
+  const baselineResiduals = await collectModalResiduals(page);
+  const dialog = settingsDialog(page);
+  const statusOverlay = page.locator(
+    '[data-global-overlay][data-server-state="down"]',
+  );
 
+  for (const restart of [false, true]) {
     await openAppSettings(page);
-    const dialog = settingsDialog(page);
 
     // Emit down WITHOUT manually calling restartButton.focus()
     await page.evaluate(() => {
@@ -187,9 +190,6 @@ for (const restart of [false, true]) {
       );
     });
 
-    const statusOverlay = page.locator(
-      '[data-global-overlay][data-server-state="down"]',
-    );
     await expect(statusOverlay).toBeVisible();
     if (restart) {
       const restartButton = statusOverlay.getByRole("button", {
@@ -241,12 +241,13 @@ for (const restart of [false, true]) {
     await expect(dialog).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
-  });
-}
+  }
+});
 
 test("Renders cleanly across 5 built-in theme/scheme combos + zh-CN locale after animation settle", async ({
-  browser,
+  page,
 }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
   const matrix: ReadonlyArray<{
     appearance: string;
     scheme: "light" | "dark";
@@ -290,101 +291,110 @@ test("Renders cleanly across 5 built-in theme/scheme combos + zh-CN locale after
       titlePattern: /^设置$/,
     },
   ];
-  const baseUrl = test.info().project.use.baseURL;
 
+  let booted = false;
   for (const combo of matrix) {
-    const context = await browser.newContext({
-      viewport: { width: 1280, height: 900 },
-    });
-    const page = await context.newPage();
-    try {
-      await seedBrowserSettings(page, {
-        "ui.onboardedVersion": ONBOARDING_VERSION,
-        "ui.locale": combo.locale,
-        "ui.appearance": combo.appearance,
-        "ui.scheme": combo.scheme,
-      });
-      await page.goto(`${baseUrl}/session`);
-      await expect(page.locator("html")).toHaveAttribute(
-        "data-theme",
-        combo.appearance,
-      );
-      await expect(page.locator("html")).toHaveAttribute(
-        "data-scheme",
-        combo.scheme,
-      );
-
-      await openAppSettings(page);
-      const dialog = settingsDialog(page);
-
-      // Wait for finite CSS animations on Dialog and Overlay (skip infinite theme animations)
-      await page.evaluate(async () => {
-        const targets = Array.from(
-          document.querySelectorAll('[role="dialog"], .ui-dialog-overlay'),
+    const entries = {
+      "ui.onboardedVersion": ONBOARDING_VERSION,
+      "ui.locale": combo.locale,
+      "ui.appearance": combo.appearance,
+      "ui.scheme": combo.scheme,
+    };
+    if (!booted) {
+      await seedBrowserSettings(page, entries);
+      await page.goto("/session");
+      booted = true;
+    } else {
+      await page.evaluate((nextEntries) => {
+        localStorage.setItem(
+          "covel:settings",
+          JSON.stringify({
+            schemaVersion: 2,
+            revision: 1,
+            savedAt: "2026-01-01T00:00:00.000Z",
+            entries: nextEntries,
+          }),
         );
-        const animations = targets.flatMap((el) => el.getAnimations());
-        await Promise.all(
-          animations
-            .filter((anim) =>
-              Number.isFinite(anim.effect?.getComputedTiming().iterations ?? 1),
-            )
-            .map((anim) => anim.finished.catch(() => undefined)),
-        );
-      });
-
-      const overlay = page.locator(".ui-dialog-overlay");
-      const closeBtn = dialog.locator('[data-slot="dialog-close"]');
-      const title = dialog.getByRole("heading", {
-        name: combo.titlePattern,
-        level: 2,
-      });
-
-      await expect(overlay).toBeVisible();
-      await expect(closeBtn).toBeVisible();
-      await expect(title).toBeVisible();
-
-      const [dlgBox, closeBox, metrics] = await Promise.all([
-        dialog.boundingBox(),
-        closeBtn.boundingBox(),
-        title.evaluate((el) => {
-          const range = document.createRange();
-          range.selectNodeContents(el);
-          const rect = range.getBoundingClientRect();
-          const closeEl = el
-            .closest('[role="dialog"]')
-            ?.querySelector('[data-slot="dialog-close"]');
-          const closeStyle = closeEl ? getComputedStyle(closeEl) : null;
-          return {
-            titleRect: {
-              x: rect.x,
-              y: rect.y,
-              width: rect.width,
-              height: rect.height,
-            },
-            closeOpacity: closeStyle?.opacity ?? null,
-            closeColor: closeStyle?.color ?? null,
-          };
-        }),
-      ]);
-      expect(dlgBox && dlgBox.width > 300 && dlgBox.height > 200).toBe(true);
-      expect(
-        closeBox && closeBox.width >= 30 && closeBox.height >= 30,
-      ).toBeTruthy();
-      expect(metrics.titleRect.width).toBeGreaterThan(0);
-      expect(Number(metrics.closeOpacity ?? "0")).toBeGreaterThan(0.5);
-      expect(metrics.closeColor).not.toBe("rgba(0, 0, 0, 0)");
-
-      const overlaps =
-        closeBox!.x < metrics.titleRect.x + metrics.titleRect.width &&
-        closeBox!.x + closeBox!.width > metrics.titleRect.x &&
-        closeBox!.y < metrics.titleRect.y + metrics.titleRect.height &&
-        closeBox!.y + closeBox!.height > metrics.titleRect.y;
-      expect(overlaps).toBe(false);
-
-      await closeBtn.click();
-      await expect(dialog).toBeHidden();
-    } finally {
-      await context.close();
+      }, entries);
+      await page.reload();
     }
+    await expect(page.locator("html")).toHaveAttribute(
+      "data-theme",
+      combo.appearance,
+    );
+    await expect(page.locator("html")).toHaveAttribute(
+      "data-scheme",
+      combo.scheme,
+    );
+
+    await openAppSettings(page);
+    const dialog = settingsDialog(page);
+
+    // Wait for finite CSS animations on Dialog and Overlay (skip infinite theme animations)
+    await page.evaluate(async () => {
+      const targets = Array.from(
+        document.querySelectorAll('[role="dialog"], .ui-dialog-overlay'),
+      );
+      const animations = targets.flatMap((el) => el.getAnimations());
+      await Promise.all(
+        animations
+          .filter((anim) =>
+            Number.isFinite(anim.effect?.getComputedTiming().iterations ?? 1),
+          )
+          .map((anim) => anim.finished.catch(() => undefined)),
+      );
+    });
+
+    const overlay = page.locator(".ui-dialog-overlay");
+    const closeBtn = dialog.locator('[data-slot="dialog-close"]');
+    const title = dialog.getByRole("heading", {
+      name: combo.titlePattern,
+      level: 2,
+    });
+
+    await expect(overlay).toBeVisible();
+    await expect(closeBtn).toBeVisible();
+    await expect(title).toBeVisible();
+
+    const [dlgBox, closeBox, metrics] = await Promise.all([
+      dialog.boundingBox(),
+      closeBtn.boundingBox(),
+      title.evaluate((el) => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const rect = range.getBoundingClientRect();
+        const closeEl = el
+          .closest('[role="dialog"]')
+          ?.querySelector('[data-slot="dialog-close"]');
+        const closeStyle = closeEl ? getComputedStyle(closeEl) : null;
+        return {
+          titleRect: {
+            x: rect.x,
+            y: rect.y,
+            width: rect.width,
+            height: rect.height,
+          },
+          closeOpacity: closeStyle?.opacity ?? null,
+          closeColor: closeStyle?.color ?? null,
+        };
+      }),
+    ]);
+    expect(dlgBox && dlgBox.width > 300 && dlgBox.height > 200).toBe(true);
+    expect(
+      closeBox && closeBox.width >= 30 && closeBox.height >= 30,
+    ).toBeTruthy();
+    expect(metrics.titleRect.width).toBeGreaterThan(0);
+    expect(Number(metrics.closeOpacity ?? "0")).toBeGreaterThan(0.5);
+    expect(metrics.closeColor).not.toBe("rgba(0, 0, 0, 0)");
+
+    const overlaps =
+      closeBox!.x < metrics.titleRect.x + metrics.titleRect.width &&
+      closeBox!.x + closeBox!.width > metrics.titleRect.x &&
+      closeBox!.y < metrics.titleRect.y + metrics.titleRect.height &&
+      closeBox!.y + closeBox!.height > metrics.titleRect.y;
+    expect(overlaps).toBe(false);
+
+    await closeBtn.click();
+    await expect(dialog).toBeHidden();
   }
 });

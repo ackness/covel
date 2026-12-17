@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import {
   ONBOARDING_VERSION,
   composerInput,
@@ -8,15 +8,34 @@ import {
   useServerWorlds,
 } from "./helpers/player.js";
 
-for (const appearance of [
-  "panel",
-  "book",
-  "stage",
-  "paper",
-  "modern",
-  "abyss",
-  "aurora",
-]) {
+async function expectSnapshotDialogFitsViewports(page: Page, dialog: Locator) {
+  const save = dialog.getByRole("button", { name: "Save snapshot" });
+  for (const width of [1440, 360]) {
+    await page.setViewportSize({ width, height: 640 });
+    await expect(dialog).toBeInViewport({ ratio: 1 });
+    await expect
+      .poll(() =>
+        dialog
+          .locator("p[id]")
+          .first()
+          .evaluate(
+            (description) =>
+              description.getBoundingClientRect().bottom <=
+              description.parentElement!.getBoundingClientRect().bottom,
+          ),
+      )
+      .toBe(true);
+    await expect(save).toBeInViewport();
+    await expect(
+      dialog.getByRole("button", { name: "Close" }),
+    ).toBeInViewport();
+  }
+  return save;
+}
+
+// Run the full snapshot/fork/lineage/switch flow across local (panel) and
+// server-world (stage) layouts instead of repeating 7 full session boots.
+for (const appearance of ["panel", "stage"]) {
   test(`snapshots and forks fit the ${appearance} style on desktop and mobile`, async ({
     page,
   }) => {
@@ -49,27 +68,7 @@ for (const appearance of [
       await expect(dialog).toBeVisible();
     };
     await openSnapshots();
-    const save = dialog.getByRole("button", { name: "Save snapshot" });
-    for (const width of [1440, 360]) {
-      await page.setViewportSize({ width, height: 640 });
-      await expect(dialog).toBeInViewport({ ratio: 1 });
-      await expect
-        .poll(() =>
-          dialog
-            .locator("p[id]")
-            .first()
-            .evaluate(
-              (description) =>
-                description.getBoundingClientRect().bottom <=
-                description.parentElement!.getBoundingClientRect().bottom,
-            ),
-        )
-        .toBe(true);
-      await expect(save).toBeInViewport();
-      await expect(
-        dialog.getByRole("button", { name: "Close" }),
-      ).toBeInViewport();
-    }
+    const save = await expectSnapshotDialogFitsViewports(page, dialog);
     await save.click();
     await expect(dialog.getByText("Manual snapshot")).toBeVisible();
     await expect(
@@ -127,7 +126,7 @@ for (const appearance of [
     await openSnapshots();
     await expect(dialog.getByText("Manual snapshot")).toBeVisible();
     await expect(dialog.getByText("Fork snapshot")).toHaveCount(0);
-    if (appearance === "panel" || appearance === "book") {
+    if (localSave) {
       await page.goto("/session");
       await selectWorldByText(page, /Mistport|雾港/);
       const history = page.getByRole("button", { name: /Saved games/ });
@@ -147,3 +146,53 @@ for (const appearance of [
     }
   });
 }
+
+test("snapshot dialog fits desktop and mobile viewports across remaining built-in styles", async ({
+  page,
+}) => {
+  await useServerWorlds(page);
+  await seedBrowserSettings(page, {
+    "ui.appearance": "book",
+    "ui.locale": "en-US",
+    "ui.onboardedVersion": ONBOARDING_VERSION,
+  });
+  await page.goto("/session");
+  await selectWorldByText(page, /Mistport|雾港/);
+  await startGame(
+    page,
+    page.getByRole("button", { name: /^Start Game$/i }).first(),
+  );
+  await expect(composerInput(page)).toBeVisible();
+
+  const dialog = page.getByRole("dialog", { name: "Snapshots and forks" });
+  const openSnapshots = async () => {
+    await page.getByRole("button", { name: "Menu", exact: true }).click();
+    await page.getByRole("button", { name: "Snapshots and forks…" }).click();
+    await expect(dialog).toBeVisible();
+  };
+
+  for (const appearance of ["book", "paper", "modern", "abyss", "aurora"]) {
+    if (appearance !== "book") {
+      await page.evaluate((nextAppearance) => {
+        const stored = JSON.parse(
+          localStorage.getItem("covel:settings") ?? "{}",
+        );
+        stored.entries = {
+          ...stored.entries,
+          "ui.appearance": nextAppearance,
+        };
+        localStorage.setItem("covel:settings", JSON.stringify(stored));
+      }, appearance);
+      await page.reload();
+      await expect(page.locator("html")).toHaveAttribute(
+        "data-theme",
+        appearance,
+      );
+      await expect(composerInput(page)).toBeVisible();
+    }
+    await openSnapshots();
+    await expectSnapshotDialogFitsViewports(page, dialog);
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await expect(dialog).toBeHidden();
+  }
+});

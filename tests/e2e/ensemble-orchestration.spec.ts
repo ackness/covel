@@ -101,18 +101,19 @@ test("spectator sees advance only and an invalid actor loses only its contributi
   }
 });
 
-for (const mode of ["Stop", "new input"])
-  test(`a gated generated actor yields to ${mode} and preserves committed stories`, async ({
-    page,
-  }) => {
-    const f = await prepare(page);
-    let release: () => void = () => {};
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    let actors = 0;
-    try {
-      await f.strategy("list");
+test("a gated generated actor yields to Stop and new input and preserves committed stories", async ({
+  page,
+}) => {
+  const f = await prepare(page);
+  let release: () => void = () => {};
+  try {
+    await f.strategy("list");
+    for (const mode of ["Stop", "new input"] as const) {
+      const priorCalls = f.calls.length;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let actors = 0;
       f.provider.reply = (request) =>
         script(request, f.calls, false, () =>
           ++actors === 3 ? gate : undefined,
@@ -135,13 +136,14 @@ for (const mode of ["Stop", "new input"])
       expect((await aborted).ok()).toBe(true);
       release();
       await waitForTurnIdle(page);
-      expect(f.calls).toHaveLength(mode === "Stop" ? 3 : 9);
+      expect(f.calls.length - priorCalls).toBe(mode === "Stop" ? 3 : 9);
       await expect(
         page.getByText("Mara replies.", { exact: true }).first(),
       ).toBeVisible();
       await expect(composer(page)).toHaveAttribute("data-executing", "false");
-    } finally {
-      release();
-      await f.close();
     }
-  });
+  } finally {
+    release();
+    await f.close();
+  }
+});

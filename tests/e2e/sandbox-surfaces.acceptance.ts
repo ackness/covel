@@ -1074,13 +1074,18 @@ for (const width of [1280, 360]) {
         .getByRole("button", { name: "Page error", exact: true })
         .click();
       await expectFellBack();
-      await reopenInput();
-      await inputPage
-        .getByRole("button", { name: "Ignore heartbeat", exact: true })
-        .click();
-      // Keep the running clock that owns the ready page's heartbeat timer.
-      await expect(input).toHaveCount(0, { timeout: 25_000 });
-      await expectFellBack();
+      // Heartbeat and load timeouts do not depend on viewport width; exercise
+      // those real-time waits once at desktop width instead of duplicating 30s
+      // of wall-clock waiting at mobile width.
+      if (width === 1280) {
+        await reopenInput();
+        await inputPage
+          .getByRole("button", { name: "Ignore heartbeat", exact: true })
+          .click();
+        // Keep the running clock that owns the ready page's heartbeat timer.
+        await expect(input).toHaveCount(0, { timeout: 25_000 });
+        await expectFellBack();
+      }
       await reopenInput();
       await inputPage
         .getByRole("button", { name: "Navigate", exact: true })
@@ -1126,26 +1131,28 @@ for (const width of [1280, 360]) {
         await page.unroute(failedScript);
       }
 
-      let releasePage!: () => void;
-      const pageGate = new Promise<void>((resolve) => {
-        releasePage = resolve;
-      });
-      await page.route("**/plugin-assets/**/index.html", async (route) => {
-        await pageGate;
-        await route.abort().catch(() => {});
-      });
-      try {
-        await selectInput();
-        await expect(input).toBeVisible();
-        await expect(input.locator("[data-page-status]")).toHaveAttribute(
-          "data-page-status",
-          "loading",
-        );
-        await expect(input).toHaveCount(0, { timeout: 12_000 });
-        await expectFellBack();
-      } finally {
-        releasePage();
-        await page.unroute("**/plugin-assets/**/index.html");
+      if (width === 1280) {
+        let releasePage!: () => void;
+        const pageGate = new Promise<void>((resolve) => {
+          releasePage = resolve;
+        });
+        await page.route("**/plugin-assets/**/index.html", async (route) => {
+          await pageGate;
+          await route.abort().catch(() => {});
+        });
+        try {
+          await selectInput();
+          await expect(input).toBeVisible();
+          await expect(input.locator("[data-page-status]")).toHaveAttribute(
+            "data-page-status",
+            "loading",
+          );
+          await expect(input).toHaveCount(0, { timeout: 12_000 });
+          await expectFellBack();
+        } finally {
+          releasePage();
+          await page.unroute("**/plugin-assets/**/index.html");
+        }
       }
 
       // Choosing Stage leaves a plugin page; the page never takes over the stage input.

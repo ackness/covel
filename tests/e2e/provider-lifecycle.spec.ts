@@ -39,38 +39,41 @@ async function savedEntries(page: Page) {
   );
 }
 
-for (const width of [1280, 390]) {
-  test(`expanded probe errors fit under the model row at ${width}px`, async ({
-    page,
-  }) => {
+test("expanded probe errors fit under the model row at 1280px and 390px", async ({
+  page,
+}) => {
+  const modelId = "test-responses-model";
+  const error = `Connect Timeout Error (${"upstream-host.example/".repeat(12)})`;
+  await page.route("**/api/ai/ping", (route) =>
+    route.fulfill({
+      json: { ok: false, latencyMs: 10_000, errorKind: "timeout", error },
+    }),
+  );
+  const settings = await openProviderSettings(page, {
+    "llm.providers": [
+      {
+        id: "probe-fixture",
+        name: "Probe fixture",
+        baseUrl: "https://example.invalid/v1",
+        protocol: "openai-responses-v1",
+        models: [{ ref: "probe-model", modelId }],
+      },
+    ],
+  });
+  await settings
+    .getByRole("button", { name: /probe-fixture.*1 model/i })
+    .click();
+  await settings.getByRole("tab", { name: /^Models\b/ }).click();
+  const row = settings.getByRole("group", { name: modelId, exact: true });
+  const model = row.getByText(modelId, { exact: true });
+  const testButton = row.getByRole("button", { name: "Test", exact: true });
+
+  for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 900 });
-    const modelId = "test-responses-model";
-    const error = `Connect Timeout Error (${"upstream-host.example/".repeat(12)})`;
-    await page.route("**/api/ai/ping", (route) =>
-      route.fulfill({
-        json: { ok: false, latencyMs: 10_000, errorKind: "timeout", error },
-      }),
-    );
-    const settings = await openProviderSettings(page, {
-      "llm.providers": [
-        {
-          id: "probe-fixture",
-          name: "Probe fixture",
-          baseUrl: "https://example.invalid/v1",
-          protocol: "openai-responses-v1",
-          models: [{ ref: "probe-model", modelId }],
-        },
-      ],
-    });
-    await settings
-      .getByRole("button", { name: /probe-fixture.*1 model/i })
-      .click();
-    await settings.getByRole("tab", { name: /^Models\b/ }).click();
-    const row = settings.getByRole("group", { name: modelId, exact: true });
-    const model = row.getByText(modelId, { exact: true });
-    const testButton = row.getByRole("button", { name: "Test", exact: true });
     const before = (await model.boundingBox())!;
-    await testButton.click();
+    if (width === 1280) {
+      await testButton.click();
+    }
     const showDetails = row.getByRole("button", { name: "Show details" });
     await expect(showDetails).toBeVisible();
     const detailsId = await showDetails.getAttribute("aria-controls");
@@ -88,8 +91,13 @@ for (const width of [1280, 390]) {
     expect(panel.y).toBeGreaterThanOrEqual(button.y + button.height);
     expect(panel.width).toBeGreaterThan(bounds.width * 0.75);
     expect(panel.x + panel.width).toBeLessThanOrEqual(bounds.x + bounds.width);
-  });
-}
+
+    if (width === 1280) {
+      await row.getByRole("button", { name: "Hide details" }).click();
+      await expect(details).toBeHidden();
+    }
+  }
+});
 
 test("hosted local provider setup shows provider-specific instructions and the browser origin", async ({
   page,
@@ -140,7 +148,7 @@ test("hosted local provider setup shows provider-specific instructions and the b
   await expect(guide).toBeHidden();
 });
 
-test("Google Gemini native models retain their protocol and text bindings across reload", async ({
+test("TypeSafe and Google Gemini native models retain their protocols and bindings across reload", async ({
   page,
 }) => {
   await page.route("**/api/presets", (route) =>
@@ -150,52 +158,13 @@ test("Google Gemini native models retain their protocol and text bindings across
     route.fulfill({ json: { configured: false, providers: [], slots: {} } }),
   );
   const settings = await openProviderSettings(page);
-  await settings
-    .getByRole("button", { name: "Add provider", exact: true })
-    .first()
-    .click();
-  const create = page.getByRole("dialog", {
-    name: "Add provider",
-    exact: true,
-  });
-  await create.getByPlaceholder("Provider ID, e.g. openai").fill("google");
-  await create
-    .getByRole("combobox", { name: "API protocol", exact: true })
-    .selectOption("google-generative-ai-v1");
-  await create
-    .getByRole("textbox", { name: /^Model IDs(?:\s|$)/ })
-    .fill("gemini-3.1-pro-preview");
-  await create
-    .getByRole("button", { name: "Add provider", exact: true })
-    .click();
-  await expect(create).toHaveCount(0);
-  const entries = await savedEntries(page);
-  const profile = entries["llm.providers"].find(
-    (item: { id: string }) => item.id === "google",
-  );
-  expect(profile).toMatchObject({
-    baseUrl: "https://generativelanguage.googleapis.com/v1beta",
-    protocol: "google-generative-ai-v1",
-    models: [{ modelId: "gemini-3.1-pro-preview" }],
-  });
-  expect(entries["llm.slotConfig"].story.modelRef).toBe(profile.models[0].ref);
-  await page.reload();
-  expect(
-    (await savedEntries(page))["llm.providers"].find(
-      (item: { id: string }) => item.id === "google",
-    ),
-  ).toEqual(profile);
-});
 
-test("TypeSafe models retain their native protocol across save and reload", async ({
-  page,
-}) => {
-  const settings = await openProviderSettings(page);
+  // 1) Add TypeSafe evaluation provider first so empty-store story binding stays unset.
   await settings
     .getByRole("button", { name: "Add provider", exact: true })
     .first()
     .click();
-  const create = page.getByRole("dialog", {
+  let create = page.getByRole("dialog", {
     name: "Add provider",
     exact: true,
   });
@@ -213,21 +182,57 @@ test("TypeSafe models retain their native protocol across save and reload", asyn
     .getByRole("button", { name: "Add provider", exact: true })
     .click();
   await expect(create).toHaveCount(0);
-  const profile = (await savedEntries(page))["llm.providers"].find(
+  const typesafeProfile = (await savedEntries(page))["llm.providers"].find(
     (item: { id: string }) => item.id === "typesafe",
   );
-  expect(profile).toMatchObject({
+  expect(typesafeProfile).toMatchObject({
     baseUrl: "https://api.typesafe.ai/v1",
     protocol: "typesafe-systemone-v1",
     models: [{ modelId: "jev-latest" }],
   });
   expect((await savedEntries(page))["llm.slotConfig"]?.story).toBeUndefined();
+
+  // 2) Add Google Gemini native provider and verify story text binding.
+  await settings
+    .getByRole("button", { name: "Add provider", exact: true })
+    .first()
+    .click();
+  create = page.getByRole("dialog", {
+    name: "Add provider",
+    exact: true,
+  });
+  await create.getByPlaceholder("Provider ID, e.g. openai").fill("google");
+  await create
+    .getByRole("combobox", { name: "API protocol", exact: true })
+    .selectOption("google-generative-ai-v1");
+  await create
+    .getByRole("textbox", { name: /^Model IDs(?:\s|$)/ })
+    .fill("gemini-3.1-pro-preview");
+  await create
+    .getByRole("button", { name: "Add provider", exact: true })
+    .click();
+  await expect(create).toHaveCount(0);
+  const entries = await savedEntries(page);
+  const googleProfile = entries["llm.providers"].find(
+    (item: { id: string }) => item.id === "google",
+  );
+  expect(googleProfile).toMatchObject({
+    baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+    protocol: "google-generative-ai-v1",
+    models: [{ modelId: "gemini-3.1-pro-preview" }],
+  });
+  expect(entries["llm.slotConfig"].story.modelRef).toBe(
+    googleProfile.models[0].ref,
+  );
+
   await page.reload();
+  const reloadedProviders = (await savedEntries(page))["llm.providers"];
   expect(
-    (await savedEntries(page))["llm.providers"].find(
-      (item: { id: string }) => item.id === "typesafe",
-    ),
-  ).toEqual(profile);
+    reloadedProviders.find((item: { id: string }) => item.id === "typesafe"),
+  ).toEqual(typesafeProfile);
+  expect(
+    reloadedProviders.find((item: { id: string }) => item.id === "google"),
+  ).toEqual(googleProfile);
 });
 
 test("failed provider creation keeps its draft and deleting its last model retains the connection", async ({
@@ -373,30 +378,34 @@ test("an import finishing after a connection edit reports a conflict and preserv
   );
 });
 
-for (const { provider, model, protocol, baseUrl } of [
-  {
-    provider: "openrouter",
-    model: "typesafe/jev-1.13",
-    protocol: "openrouter-decisions-v1",
-    baseUrl: "https://openrouter.ai/api/v1",
-  },
-  {
-    provider: "vercel",
-    model: "typesafe-ai/jev",
-    protocol: "vercel-evaluation-v4",
-    baseUrl: "https://ai-gateway.vercel.sh/v1",
-  },
-  {
-    provider: "evaluation-proxy",
-    model: "custom-judge",
-    protocol: "vercel-evaluation-v4",
-    baseUrl: "https://proxy.example/gateway/v1",
-  },
-]) {
-  test(`${provider} shares its connection between chat and evaluation models`, async ({
-    page,
-  }) => {
-    const settings = await openProviderSettings(page);
+test("openrouter, vercel, and evaluation-proxy share connections between chat and evaluation models", async ({
+  page,
+}) => {
+  const settings = await openProviderSettings(page);
+  // Exercise the same request overlay consumed by server-side ping routing.
+  await page.route("**/api/ai/ping", (route) =>
+    route.fulfill({ json: { ok: true, latencyMs: 1 } }),
+  );
+  for (const { provider, model, protocol, baseUrl } of [
+    {
+      provider: "openrouter",
+      model: "typesafe/jev-1.13",
+      protocol: "openrouter-decisions-v1",
+      baseUrl: "https://openrouter.ai/api/v1",
+    },
+    {
+      provider: "vercel",
+      model: "typesafe-ai/jev",
+      protocol: "vercel-evaluation-v4",
+      baseUrl: "https://ai-gateway.vercel.sh/v1",
+    },
+    {
+      provider: "evaluation-proxy",
+      model: "custom-judge",
+      protocol: "vercel-evaluation-v4",
+      baseUrl: "https://proxy.example/gateway/v1",
+    },
+  ]) {
     await settings
       .getByRole("button", { name: "Add provider", exact: true })
       .first()
@@ -450,10 +459,6 @@ for (const { provider, model, protocol, baseUrl } of [
     await expect(
       row.getByRole("combobox", { name: "Evaluation API", exact: true }),
     ).toHaveValue(protocol);
-    // Exercise the same request overlay consumed by server-side ping routing.
-    await page.route("**/api/ai/ping", (route) =>
-      route.fulfill({ json: { ok: true, latencyMs: 1 } }),
-    );
     const request = page.waitForRequest("**/api/ai/ping");
     await row.getByRole("button", { name: /Test/ }).click();
     const overlay = JSON.parse(
@@ -470,7 +475,8 @@ for (const { provider, model, protocol, baseUrl } of [
         protocol,
       }),
     );
-    await page.reload();
-    expect((await savedEntries(page))["llm.providers"]).toEqual(profiles);
-  });
-}
+  }
+  const allProfiles = (await savedEntries(page))["llm.providers"];
+  await page.reload();
+  expect((await savedEntries(page))["llm.providers"]).toEqual(allProfiles);
+});

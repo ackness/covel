@@ -159,22 +159,24 @@ async function setupStageSession(page: Page) {
   };
 }
 
-for (const reopen of [false, true]) {
-  test(`A save error can be copied and dismissed ${reopen ? "after reopening Settings" : "in Settings"}`, async ({
-    page,
-  }) => {
-    await seedClipboardMock(page);
-    await page.setViewportSize({ width: 1280, height: 900 });
-    await seedBrowserSettings(page, {
-      "ui.onboardedVersion": ONBOARDING_VERSION,
-      "ui.locale": "en-US",
-      "ui.expandTurnUpdates": false,
-    });
-    await page.goto("/session");
+test("Settings save-error toast, occluded card, and nested confirmation", async ({
+  page,
+}) => {
+  await seedClipboardMock(page);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await seedBrowserSettings(page, {
+    "ui.onboardedVersion": ONBOARDING_VERSION,
+    "ui.locale": "en-US",
+    "ui.expandTurnUpdates": false,
+  });
+  await page.goto("/session");
+  await openAppSettings(page);
+  const dialog = settingsDialog(page);
+  const toast = page.locator('[data-notice-toasts] [data-notice-kind="toast"]');
 
-    await openAppSettings(page);
-    const dialog = settingsDialog(page);
-
+  // 1) Save error toast can be copied and dismissed both in-place and after reopening Settings.
+  let expectedCopies = 0;
+  for (const reopen of [false, true]) {
     await armNextQuotaError(page);
     await suggestTurnUpdates(page);
     await dialog.getByRole("button", { name: "Apply", exact: true }).click();
@@ -182,9 +184,6 @@ for (const reopen of [false, true]) {
       dialog.getByRole("group", { name: "Suggested change" }),
     ).toHaveCount(0);
 
-    const toast = page.locator(
-      '[data-notice-toasts] [data-notice-kind="toast"]',
-    );
     await expect(toast).toBeVisible();
     await expect(toast).toContainText("Could not save setting");
     await expect(toast).toContainText("quota_exceeded");
@@ -197,10 +196,11 @@ for (const reopen of [false, true]) {
       await openAppSettings(page);
       await expect(toast).toBeVisible();
     }
+    expectedCopies += 1;
     await toast.getByRole("button", { name: "Copy detail" }).click();
     await expect(page.locator("html")).toHaveAttribute(
       "data-exp-clipboard-copies",
-      "1",
+      String(expectedCopies),
     );
     await expect(page.locator("html")).toHaveAttribute(
       "data-exp-clipboard-text",
@@ -211,22 +211,43 @@ for (const reopen of [false, true]) {
     await toast.getByRole("button", { name: "Dismiss" }).click();
     await expect(toast).toHaveCount(0, { timeout: 2_000 });
     await expect(dialog).toBeVisible();
-  });
-}
+  }
 
-test("Persistent card stays occluded beneath modal overlay at card button coordinates", async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 1280, height: 900 });
-  await seedBrowserSettings(page, {
-    "ui.onboardedVersion": ONBOARDING_VERSION,
-    "ui.locale": "en-US",
-    "ui.expandTurnUpdates": false,
-  });
-  await page.goto("/session");
+  // 2) Nested confirmation closes alone on both cancellation and approval.
+  for (const approve of [false, true]) {
+    await page.evaluate(async () => {
+      delete document.documentElement.dataset.confirmed;
+      const path = "/src/lib/confirm-channel.ts";
+      const { requestConfirm } = await import(path);
+      void requestConfirm({
+        title: "Confirm test action",
+        message: "Approve?",
+        confirmLabel: "Confirm count",
+        cancelLabel: "Cancel",
+      }).then((value: boolean) => {
+        document.documentElement.dataset.confirmed = String(value);
+      });
+    });
+    const confirmDialog = page.getByRole("dialog", {
+      name: "Confirm test action",
+    });
+    await expect(confirmDialog).toBeVisible();
+    const confirmHandle = await confirmDialog.evaluateHandle((el) => el);
 
-  await openAppSettings(page);
-  await expect(settingsDialog(page)).toBeVisible();
+    await confirmDialog
+      .getByRole("button", { name: approve ? "Confirm count" : "Cancel" })
+      .click();
+    await expect(confirmDialog).toHaveCount(0);
+    expect(await confirmHandle.evaluate((el) => el.isConnected)).toBe(false);
+    await confirmHandle.dispose();
+    await expect(dialog).toBeVisible();
+    await expect(page.locator("html")).toHaveAttribute(
+      "data-confirmed",
+      String(approve),
+    );
+  }
+
+  // 3) Persistent card stays occluded beneath modal overlay at card button coordinates.
   await page.evaluate(async () => {
     const path = "/src/lib/notice-center.ts";
     const { pushNotice, dismissNotice } = await import(path);
@@ -283,77 +304,34 @@ test("Persistent card stays occluded beneath modal overlay at card button coordi
   await expect(card).toBeAttached();
 });
 
-for (const approve of [false, true]) {
-  test(`Nested confirmation closes alone on ${approve ? "approval" : "cancellation"}`, async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width: 1280, height: 900 });
-    await seedBrowserSettings(page, {
-      "ui.onboardedVersion": ONBOARDING_VERSION,
-      "ui.locale": "en-US",
-      "ui.expandTurnUpdates": false,
-    });
-    await page.goto("/session");
-    await openAppSettings(page);
-
-    const dialog = settingsDialog(page);
-
-    await page.evaluate(async () => {
-      const path = "/src/lib/confirm-channel.ts";
-      const { requestConfirm } = await import(path);
-      void requestConfirm({
-        title: "Confirm test action",
-        message: "Approve?",
-        confirmLabel: "Confirm count",
-        cancelLabel: "Cancel",
-      }).then((value: boolean) => {
-        document.documentElement.dataset.confirmed = String(value);
-      });
-    });
-    const confirmDialog = page.getByRole("dialog", {
-      name: "Confirm test action",
-    });
-    await expect(confirmDialog).toBeVisible();
-    const confirmHandle = await confirmDialog.evaluateHandle((el) => el);
-
-    await confirmDialog
-      .getByRole("button", { name: approve ? "Confirm count" : "Cancel" })
-      .click();
-    await expect(confirmDialog).toHaveCount(0);
-    expect(await confirmHandle.evaluate((el) => el.isConnected)).toBe(false);
-    await confirmHandle.dispose();
-    await expect(dialog).toBeVisible();
-    await expect(page.locator("html")).toHaveAttribute(
-      "data-confirmed",
-      String(approve),
-    );
-  });
-}
-
 // Number shortcuts click the choice synchronously. Count those clicks in
 // the page so an asynchronous request cannot slip past a negative assertion.
 async function pressFirstChoice(page: Page) {
   await page.evaluate(() => {
+    const win = window as unknown as { __choiceClickProbeInstalled?: boolean };
     document.documentElement.dataset.choiceClicks = "0";
-    document.addEventListener(
-      "click",
-      (event) => {
-        if (
-          event.target instanceof Element &&
-          event.target.closest('[data-turn-current="true"] button.ui-choice')
-        ) {
-          const { dataset } = document.documentElement;
-          dataset.choiceClicks = String(Number(dataset.choiceClicks) + 1);
-        }
-      },
-      true,
-    );
+    if (!win.__choiceClickProbeInstalled) {
+      win.__choiceClickProbeInstalled = true;
+      document.addEventListener(
+        "click",
+        (event) => {
+          if (
+            event.target instanceof Element &&
+            event.target.closest('[data-turn-current="true"] button.ui-choice')
+          ) {
+            const { dataset } = document.documentElement;
+            dataset.choiceClicks = String(Number(dataset.choiceClicks) + 1);
+          }
+        },
+        true,
+      );
+    }
   });
   await page.keyboard.press("1");
   return page.locator("html").getAttribute("data-choice-clicks");
 }
 
-test("Blocks useChoiceHotkeys while SettingsDialog is open on non-input focus", async ({
+test("Choice shortcuts stay blocked in Settings and fire once after closing with or without a toast", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
@@ -368,6 +346,7 @@ test("Blocks useChoiceHotkeys while SettingsDialog is open on non-input focus", 
     await openAppSettings(page);
     const dialog = settingsDialog(page);
 
+    // Blocked while SettingsDialog is open on non-input focus.
     const appearanceBtn = dialog.getByRole("button", {
       name: "Appearance",
       exact: true,
@@ -376,53 +355,38 @@ test("Blocks useChoiceHotkeys while SettingsDialog is open on non-input focus", 
     await expect(appearanceBtn).toBeFocused();
     expect(await pressFirstChoice(page)).toBe("0");
     expect(stage.submittedPayloads).toHaveLength(0);
+
+    // Fires once after closing Settings without a toast.
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    const toast = page.locator(
+      '[data-notice-toasts] [data-notice-kind="toast"]',
+    );
+    await expect(toast).toHaveCount(0);
+    expect(await pressFirstChoice(page)).toBe("1");
+    await expect.poll(() => stage.submittedPayloads.length).toBe(1);
+    expect(JSON.stringify(stage.submittedPayloads[0])).toContain(
+      "Ask about the library",
+    );
+
+    // Fires once after closing Settings with a save-error toast visible.
+    await openAppSettings(page);
+    await dialog
+      .getByRole("button", { name: "Preferences", exact: true })
+      .click();
+    await armNextQuotaError(page);
+    await suggestTurnUpdates(page);
+    await dialog.getByRole("button", { name: "Apply", exact: true }).click();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(toast).toBeVisible();
+
+    expect(await pressFirstChoice(page)).toBe("1");
+    await expect.poll(() => stage.submittedPayloads.length).toBe(2);
+    expect(JSON.stringify(stage.submittedPayloads[1])).toContain(
+      "Ask about the library",
+    );
   } finally {
     await stage.cleanup();
   }
 });
-
-for (const withToast of [false, true]) {
-  test(`A choice shortcut fires once after closing Settings ${withToast ? "with" : "without"} a toast`, async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width: 1280, height: 900 });
-    const stage = await setupStageSession(page);
-    try {
-      await page.goto(`/session?sid=${stage.sessionId}`);
-      await page.getByRole("button", { name: "Stage", exact: true }).click();
-      await expect(
-        page.locator('[data-turn-current="true"] button.ui-choice').first(),
-      ).toBeVisible();
-
-      await openAppSettings(page);
-      const dialog = settingsDialog(page);
-
-      if (withToast) {
-        await dialog
-          .getByRole("button", { name: "Preferences", exact: true })
-          .click();
-        await armNextQuotaError(page);
-        await suggestTurnUpdates(page);
-        await dialog
-          .getByRole("button", { name: "Apply", exact: true })
-          .click();
-      }
-      await page.keyboard.press("Escape");
-      await expect(dialog).toBeHidden();
-      const toast = page.locator(
-        '[data-notice-toasts] [data-notice-kind="toast"]',
-      );
-      if (withToast) await expect(toast).toBeVisible();
-      else await expect(toast).toHaveCount(0);
-
-      expect(await pressFirstChoice(page)).toBe("1");
-      await expect.poll(() => stage.submittedPayloads.length).toBe(1);
-      expect(stage.submittedPayloads).toHaveLength(1);
-      expect(JSON.stringify(stage.submittedPayloads[0])).toContain(
-        "Ask about the library",
-      );
-    } finally {
-      await stage.cleanup();
-    }
-  });
-}
