@@ -33,6 +33,11 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/docs/**",
+        "!$TURBO_ROOT$/docs/changelog.d/**",
+        "!$TURBO_ROOT$/docs/AGENTS.md",
+        "!$TURBO_ROOT$/docs/CLAUDE.md",
+        "!$TURBO_ROOT$/docs/DOCS_STRATEGY.md",
+        "!$TURBO_ROOT$/docs/README.md",
         "$TURBO_ROOT$/package.json",
         "$TURBO_ROOT$/pnpm-lock.yaml",
         "$TURBO_ROOT$/pnpm-workspace.yaml",
@@ -105,6 +110,32 @@
         "tests/**",
         "vitest.config.ts",
         "$TURBO_ROOT$/vitest.base.ts"
+      ]
+    },
+    "//#test:plugins": {
+      "dependsOn": [
+        "@covel/context#build",
+        "@covel/plugin-handlers-utils#build",
+        "@covel/plugin-loader#build",
+        "@covel/plugin-test-utils#build",
+        "@covel/runtime#build",
+        "@covel/shared#build",
+        "@covel/store#build",
+        "@covel/test-runtime#build",
+        "@covel/tools#build"
+      ],
+      "cache": true,
+      "inputs": [
+        "vitest.base.ts",
+        "vitest.plugins.config.ts",
+        "plugins/**",
+        "!plugins/**/node_modules/**",
+        "!plugins/**/.turbo/**",
+        "apps/server/src/**",
+        "apps/server/tests/helpers/**",
+        "worlds/**",
+        "packs/builtin.yaml",
+        "prompts/**"
       ]
     },
     "@covel/site#test": {

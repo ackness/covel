@@ -144,5 +144,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   }
   console.log(`scope=${selection.scope}`);
   console.log(`site_deploy=${selection.site_deploy}`);
-  console.log(`jobs=${JSON.stringify(selectedJobs(selection.scope, release))}`);
+  console.log(
+    `jobs=${JSON.stringify(selectedJobs(selection.scope, release, selection.site_deploy))}`,
+  );
 }

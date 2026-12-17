@@ -6,8 +6,11 @@ const allJobs = ["verify", "site", ...sourceJobs, "e2e", "postgres"];
 
 // Both the scheduler and the required aggregate use this table. Only release
 // verification provisions PostgreSQL; ordinary storage tests still use SQLite.
-export function selectedJobs(scope, release = false) {
+// Broad scopes (`focused`, `full`) build Site only when `includeSite` is true
+// (i.e. site/docs/shared-build inputs changed, or on scheduled/manual/unknown runs).
+export function selectedJobs(scope, release = false, includeSite = true) {
   const required = ["verify"];
+  const site = includeSite ? ["site"] : [];
   let jobs;
   switch (scope) {
     case "docs":
@@ -26,10 +29,10 @@ export function selectedJobs(scope, release = false) {
       jobs = [...selectedJobs("api"), "site"];
       break;
     case "focused":
-      jobs = [...required, "site", ...sourceJobs];
+      jobs = [...required, ...site, ...sourceJobs];
       break;
     case "full":
-      jobs = [...required, "site", ...sourceJobs, "e2e"];
+      jobs = [...required, ...site, ...sourceJobs, "e2e"];
       break;
     default:
       throw new Error("scope is missing or unknown");
@@ -44,9 +47,11 @@ export function verificationFailures(needs, release = false) {
   if (needs?.scope?.result !== "success")
     failures.push("scope did not succeed");
   const scope = needs?.scope?.outputs?.scope;
+  // Fail closed: require Site unless scope explicitly reported site_deploy=false.
+  const includeSite = needs?.scope?.outputs?.site_deploy !== "false";
   let required;
   try {
-    required = selectedJobs(scope, release);
+    required = selectedJobs(scope, release, includeSite);
   } catch (error) {
     return [...failures, error.message];
   }

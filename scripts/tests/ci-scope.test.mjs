@@ -406,7 +406,7 @@ test("scope checkout limits blobs and files while retaining the merge-base graph
       "push",
       { before: controls, after: base },
       base,
-      `scope=full\nsite_deploy=false\njobs=${JSON.stringify(selectedJobs("full", false))}`,
+      `scope=full\nsite_deploy=false\njobs=${JSON.stringify(selectedJobs("full", false, false))}`,
     ],
   ]) {
     writeFileSync(eventFile, JSON.stringify(event));
@@ -539,7 +539,7 @@ test("static checks and source suites run independently and both feed Verificati
   );
   assert.equal(
     find("tests", "Test").run,
-    "pnpm test --concurrency=2 --filter=!@covel/web --filter=!@covel/server --filter=!@covel/runtime",
+    "pnpm exec turbo run test test:plugins --concurrency=2 --filter=!@covel/web --filter=!@covel/server --filter=!@covel/runtime --filter=!./plugins/*",
   );
   assert.equal(find("tests", "Test").env.VITEST_MAX_WORKERS, "2");
   assert.equal(
@@ -678,11 +678,10 @@ test("shared caches restore once and save only authorized successful exact misse
       prefixes: [],
       skipDocs: true,
     },
-    ...["verify", "tests", "web"].map((job) => {
+    ...["verify", "tests"].map((job) => {
       const prefix = {
         verify: "turbo-check",
         tests: "turbo-test",
-        web: "turbo-web",
       }[job];
       return {
         steps: ci.jobs[job].steps,
@@ -814,23 +813,20 @@ test("shared caches restore once and save only authorized successful exact misse
   }
 });
 
-test("Chromium cache hits still install system dependencies and misses download binaries", () => {
+test("Chromium misses download binaries and every browser run verifies system libraries", () => {
   const steps = workflow("ci").jobs.browser.steps;
   const download = steps.find((step) => step.name === "Install Chromium");
   const dependencies = steps.find(
     (step) => step.name === "Install Chromium system packages",
   );
-  assert.equal(
-    download.run,
-    "pnpm exec playwright install --with-deps chromium",
-  );
-  assert.equal(dependencies.run, "pnpm exec playwright install-deps chromium");
+  assert.equal(download.run, "pnpm exec playwright install chromium");
+  assert.equal(dependencies.run, "node scripts/ensure-chromium-deps.mjs");
   for (const hit of ["true", "false", ""]) {
     const context = {
       steps: { "chromium-cache": { outputs: { "cache-hit": hit } } },
     };
     assert.equal(cacheCondition(download.if, context), hit !== "true");
-    assert.equal(cacheCondition(dependencies.if, context), hit === "true");
+    assert.equal(cacheCondition(dependencies.if, context), true);
   }
 });
 

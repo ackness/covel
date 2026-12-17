@@ -218,6 +218,8 @@ test("Site builds hash content, configuration and base paths independently", () 
     for (const [file, affected] of [
       ["docs/guide.md", [ids[1]]],
       ["docs/public/image.svg", [ids[1]]],
+      ["docs/changelog.d/note.md", []],
+      ["docs/AGENTS.md", []],
       ["apps/docs/.vitepress/config.ts", [ids[1]]],
       ["apps/site/vite.config.ts", [ids[0]]],
       ["apps/site/.env.production", [ids[0]]],
@@ -363,5 +365,29 @@ test("Turbo plugin consumer tasks cover every bundled plugin subdirectory", () =
       [],
       `${taskId} Turbo inputs omit bundled plugin subdirectories: ${missing.join(", ")}`,
     );
+  }
+});
+
+test("Unified plugin test task invalidates on plugin, world, server-helper, and config inputs", () => {
+  const { parent, workspace } = makeFixture();
+  try {
+    const args = ["//#test:plugins"];
+    const id = "//#test:plugins";
+    let before = task(dry(workspace, args), id).hash;
+    for (const [file, shouldInvalidate] of [
+      ["plugins/narrator/PLUGIN.md", true],
+      ["plugins/affinity/tests/affinity.test.js", true],
+      ["worlds/haruka-academy/media/scenes.registry.json", true],
+      ["apps/server/src/world-seed-loader.ts", true],
+      ["vitest.plugins.config.ts", true],
+      ["apps/web/src/unrelated.ts", false],
+    ]) {
+      writeFixtureFile(workspace, file, "changed\n");
+      const after = task(dry(workspace, args), id).hash;
+      assert.equal(after !== before, shouldInvalidate, file);
+      before = after;
+    }
+  } finally {
+    rmSync(parent, { recursive: true, force: true });
   }
 });
