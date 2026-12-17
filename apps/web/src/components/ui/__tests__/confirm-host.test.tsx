@@ -123,8 +123,20 @@ it("never approves a prompt with entries to tick on Enter", async () => {
   await expect(answer).resolves.toEqual([]);
 });
 
-it("remounts queued requests and returns focus to Cancel before another approval", async () => {
-  render(<ConfirmHost />);
+it("remounts queued requests, keeps focus on Cancel across deferred unmount, and restores the opener afterwards", async () => {
+  const openerFocused = vi.fn();
+  render(
+    <>
+      <button type="button" onFocus={openerFocused}>
+        Delete trigger
+      </button>
+      <ConfirmHost />
+    </>,
+  );
+  const opener = screen.getByRole("button", { name: "Delete trigger" });
+  opener.focus();
+  openerFocused.mockClear();
+
   const secondSettled = vi.fn();
   let first!: Promise<boolean>;
   await act(async () => {
@@ -142,11 +154,21 @@ it("remounts queued requests and returns focus to Cancel before another approval
   expect(
     screen.getByRole("dialog", { name: "Delete another session" }),
   ).not.toBe(firstDialog);
-  expect(document.activeElement).toBe(
-    screen.getByRole("button", { name: "Cancel" }),
-  );
+  const secondCancel = screen.getByRole("button", { name: "Cancel" });
+  expect(document.activeElement).toBe(secondCancel);
+
+  // Let the first dialog's deferred Radix FocusScope unmount run.
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(document.activeElement).toBe(secondCancel);
+  expect(openerFocused).not.toHaveBeenCalled();
+
   expect(secondSettled).not.toHaveBeenCalled();
-  fireEvent.click(document.activeElement!);
-  await act(async () => {});
+  fireEvent.click(secondCancel);
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
   expect(secondSettled).toHaveBeenCalledWith(false);
+  expect(document.activeElement).toBe(opener);
 });
