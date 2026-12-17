@@ -441,6 +441,7 @@ it("restores the parent without the failed rewrite echo and returns the input as
     ...summary,
     view: snapshot,
   });
+  vi.spyOn(api, "getSessionBranches").mockResolvedValue(summary);
   vi.spyOn(api, "getSession").mockResolvedValue(session);
   vi.spyOn(api, "listSessionPlugins").mockResolvedValue({
     items: [],

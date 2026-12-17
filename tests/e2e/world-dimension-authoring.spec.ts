@@ -156,8 +156,12 @@ test("portable dimensions survive editor save, hydration and opening, and an exp
       { id, dimensions, manifest: generated.manifest, lore: generated.lore },
     );
     for (const clear of [false, true]) {
-      await page.goto("/session");
-      await page.reload();
+      const current = new URL(page.url());
+      if (current.pathname === "/session" && !current.search) {
+        await page.reload();
+      } else {
+        await page.goto("/session");
+      }
       const card = page.locator("article").filter({ hasText: "Harbor watch" });
       await card
         .getByRole("button", { name: "View Details", exact: true })
@@ -190,7 +194,6 @@ test("portable dimensions survive editor save, hydration and opening, and an exp
         clear ? {} : { alarm: { ...dimensions.alarm, initialValue: 23 } },
       );
       await page.goto("/session");
-      await page.reload();
       await card.getByRole("button", { name: "Enter", exact: true }).click();
       const startButton = page.getByRole("button", {
         name: "Start Game",

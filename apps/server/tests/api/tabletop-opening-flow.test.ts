@@ -21,6 +21,11 @@ import {
 } from "../helpers/tabletop-package.js";
 import { runtimeResultsOf } from "../helpers/runtime-results.js";
 
+let cachedProbeZip: Promise<Buffer> | undefined;
+function getTabletopProbeZip(): Promise<Buffer> {
+  return (cachedProbeZip ??= buildTabletopProbeZip());
+}
+
 for (const community of [false, true]) {
   for (const hasAbilities of [true, false]) {
     it(`real opening: ${community ? "community" : "builtin"}, abilities=${hasAbilities}`, async () => {
@@ -30,7 +35,7 @@ for (const community of [false, true]) {
       );
       const user = path.join(root, "plugins");
       await mkdir(user);
-      const store = createSqliteStore(path.join(root, "session.sqlite"));
+      const store = createSqliteStore(":memory:");
       const pluginId = community ? tabletopProbeId : "tabletop-rules";
       const sessionId = crypto.randomUUID();
       const generate = vi.fn<LLMAdapter["generate"]>(async (request) => {
@@ -110,7 +115,7 @@ for (const community of [false, true]) {
           const upload = new FormData();
           upload.append(
             "file",
-            new Blob([new Uint8Array(await buildTabletopProbeZip())]),
+            new Blob([new Uint8Array(await getTabletopProbeZip())]),
             "tabletop-probe.zip",
           );
           const installed = await boot.app.request("/api/install/plugin", {

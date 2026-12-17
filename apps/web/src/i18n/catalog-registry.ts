@@ -6,9 +6,8 @@ import {
   defineLocaleRegistry,
   localeLanguage,
   normalizeLocale,
-  type I18nText,
-  type LocaleDefinition,
-} from "@covel/shared";
+} from "@covel/shared/locale";
+import type { I18nText, LocaleDefinition } from "@covel/shared";
 
 export type SupportedLocale = string;
 

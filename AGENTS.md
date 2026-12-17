@@ -354,8 +354,9 @@ headings in that directory's README. Never edit `docs/CHANGELOG.md` directly.
   Desktop and script tests use `node --test`. Playwright uses production builds;
   specs importing `/src/` need the slower `chromium-dev` project. See
   [E2E testing](docs/internals/e2e-testing.md). Full-scope CI requires eight
-  isolated one-worker shards across both default projects plus smoke and all
-  extensions, constrained to at most two allowed CPUs. Nightly/manual runs also repeat
+  isolated one-worker shards across both default projects plus all extensions
+  (smoke runs separately only when full shards are skipped), constrained to at
+  most two allowed CPUs. Nightly/manual runs also repeat
   timing-sensitive sandbox acceptance without retries. Serialize local browser
   commands with `flock /tmp/covel-e2e.lock`.
 

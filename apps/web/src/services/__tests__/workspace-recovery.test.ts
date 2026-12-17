@@ -225,6 +225,7 @@ describe("workspace durable pending-commit recovery", () => {
           )
         : new Response("Session not found", { status: 404 }),
     );
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const events = vi.fn();
     const subscription = createSessionSubscription("session", {
       recoverMissingSession: () => workspace.hydrate("session"),
@@ -234,9 +235,9 @@ describe("workspace durable pending-commit recovery", () => {
       await vi.waitFor(() => expect(subscription.state).toBe("connected"));
       mirrored = false;
       stream.close();
-      await vi.waitFor(
-        () => expect(api.uploadBrowserCheckpoint).toHaveBeenCalledOnce(),
-        { timeout: 5000 },
+      await vi.advanceTimersByTimeAsync(1_000);
+      await vi.waitFor(() =>
+        expect(api.uploadBrowserCheckpoint).toHaveBeenCalledOnce(),
       );
       expect(fetch).toHaveBeenCalledTimes(2);
       expect(api.createSession).toHaveBeenCalledOnce();
@@ -245,9 +246,8 @@ describe("workspace durable pending-commit recovery", () => {
         checkpoint,
       );
       finishUpload();
-      await vi.waitFor(() => expect(subscription.state).toBe("connected"), {
-        timeout: 5000,
-      });
+      await vi.advanceTimersByTimeAsync(2_000);
+      await vi.waitFor(() => expect(subscription.state).toBe("connected"));
       stream.enqueue(
         new TextEncoder().encode(
           'event: plugin-data.changed\ndata: {"payload":{"recovered":true}}\n\n',
@@ -265,6 +265,7 @@ describe("workspace durable pending-commit recovery", () => {
     } finally {
       finishUpload();
       subscription.close();
+      vi.useRealTimers();
     }
   }, 10000);
 

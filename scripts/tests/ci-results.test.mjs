@@ -32,10 +32,13 @@ const allScopes = [
   "full",
 ];
 
-function results(scope = "full", release = false) {
-  const required = new Set(selectedJobs(scope, release));
+function results(scope = "full", release = false, siteDeploy = true) {
+  const required = new Set(selectedJobs(scope, release, siteDeploy));
   return {
-    scope: { result: "success", outputs: { scope } },
+    scope: {
+      result: "success",
+      outputs: { scope, site_deploy: String(siteDeploy) },
+    },
     ...Object.fromEntries(
       allJobs.map((job) => [
         job,
@@ -103,6 +106,14 @@ test("selectedJobs maps every scope and keeps PostgreSQL release-only", () => {
     "runtime",
     "browser",
   ]);
+  assert.deepEqual(selectedJobs("focused", false, false), [
+    "verify",
+    "tests",
+    "web",
+    "server",
+    "runtime",
+    "browser",
+  ]);
   assert.deepEqual(selectedJobs("full"), [
     "verify",
     "site",
@@ -113,6 +124,16 @@ test("selectedJobs maps every scope and keeps PostgreSQL release-only", () => {
     "browser",
     "e2e",
   ]);
+  assert.deepEqual(selectedJobs("full", false, false), [
+    "verify",
+    "tests",
+    "web",
+    "server",
+    "runtime",
+    "browser",
+    "e2e",
+  ]);
+  assert.deepEqual(selectedJobs("docs", false, false), ["verify", "site"]);
   for (const scope of allScopes) {
     assert.equal(selectedJobs(scope, false).includes("postgres"), false, scope);
     assert.deepEqual(selectedJobs(scope, true), [
@@ -171,6 +192,24 @@ test("every scope and release mode requires its actual job results", () => {
     const needs = results(scope);
     assert.equal(needs.site.result, "skipped");
     assert.deepEqual(verificationFailures(needs), []);
+  }
+  for (const scope of ["focused", "full"]) {
+    const noSite = results(scope, false, false);
+    assert.equal(noSite.site.result, "skipped");
+    assert.deepEqual(verificationFailures(noSite), [], `${scope}:no-site`);
+    // Missing site_deploy fails closed and requires Site.
+    delete noSite.scope.outputs.site_deploy;
+    assert.ok(
+      verificationFailures(noSite).includes("site did not succeed"),
+      `${scope}:missing-site-deploy`,
+    );
+    const failedSite = results(scope, false, false);
+    failedSite.site.result = "failure";
+    assert.notDeepEqual(
+      verificationFailures(failedSite),
+      [],
+      `${scope}:failed-optional-site`,
+    );
   }
   assert.notDeepEqual(verificationFailures(results("docs"), true), []);
   const release = results("full", true);

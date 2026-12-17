@@ -5,7 +5,7 @@ import { cp, mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import {
   validateWorldPackage,
   loadPluginCatalogue,
@@ -43,15 +43,31 @@ async function makeWorld(
   return worldDir;
 }
 
+let builtinCatalogue: Awaited<ReturnType<typeof loadPluginCatalogue>>;
+
+async function getBuiltinCatalogue() {
+  builtinCatalogue ??= await loadPluginCatalogue(pluginsDirs);
+  return builtinCatalogue;
+}
+
 async function validate(
   worldDir: string,
   strict = false,
 ): Promise<readonly WorldPackageDiagnostic[]> {
-  return (await validateWorldPackage({ worldDir, pluginsDirs, strict }))
-    .diagnostics;
+  return (
+    await validateWorldPackage({
+      worldDir,
+      catalogue: await getBuiltinCatalogue(),
+      strict,
+    })
+  ).diagnostics;
 }
 
 describe("validateWorldPackage", () => {
+  beforeAll(async () => {
+    await getBuiltinCatalogue();
+  });
+
   it("accepts a minimal world", async () => {
     expect(await validate(await makeWorld({}))).toEqual([]);
   });
@@ -61,7 +77,10 @@ describe("validateWorldPackage", () => {
       {},
       "name: Sample World\nsummary: A world.\ndefaultLocale: en-US\n",
     );
-    const result = await validateWorldPackage({ worldDir, pluginsDirs });
+    const result = await validateWorldPackage({
+      worldDir,
+      catalogue: await getBuiltinCatalogue(),
+    });
     expect(result.worldId).toBe("sample-world");
     expect(result.diagnostics).toEqual([]);
   });
@@ -1274,4 +1293,3 @@ describe("world validation catalogue ownership", () => {
     expect(good.filter((item) => item.level === "error")).toEqual([]);
   });
 });
-

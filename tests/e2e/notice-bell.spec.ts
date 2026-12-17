@@ -16,48 +16,64 @@ async function expectWithinViewport(dialog: Locator) {
   await expect(dialog).toBeInViewport({ ratio: 1 });
 }
 
-for (const theme of [
-  "panel",
-  "book",
-  "stage",
-  "paper",
-  "modern",
-  "abyss",
-  "aurora",
-]) {
-  test(`${theme} keeps notification history inside the viewport`, async ({
-    page,
-  }) => {
+test("built-in themes keep notification history inside the viewport", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await seedBrowserSettings(page, {
+    "ui.onboardedVersion": ONBOARDING_VERSION,
+    "ui.locale": "en-US",
+    "ui.appearance": "panel",
+  });
+  await page.goto("/session");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "panel");
+
+  const noticeModule = "/src/lib/notice-center.ts";
+  await page.evaluate(async (path) => {
+    const { pushNotice } = (await import(
+      path
+    )) as typeof import("../../apps/web/src/lib/notice-center.js");
+    for (let index = 1; index <= 20; index += 1) {
+      pushNotice({
+        key: `history-${index}`,
+        kind: "toast",
+        tone: "info",
+        title: `History entry ${index}`,
+        quiet: true,
+      });
+    }
+  }, noticeModule);
+
+  const settingsModule = "/src/settings/store.ts";
+  const bell = page.getByRole("button", {
+    name: "Notifications",
+    exact: true,
+  });
+  const dialog = page.getByRole("dialog", { name: "Notifications" });
+
+  for (const theme of [
+    "panel",
+    "book",
+    "stage",
+    "paper",
+    "modern",
+    "abyss",
+    "aurora",
+  ]) {
     await page.setViewportSize({ width: 1280, height: 900 });
-    await seedBrowserSettings(page, {
-      "ui.onboardedVersion": ONBOARDING_VERSION,
-      "ui.locale": "en-US",
-      "ui.appearance": theme,
-    });
-    await page.goto("/session");
-    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    if (theme !== "panel") {
+      await page.evaluate(
+        async ([path, nextTheme]) => {
+          const { getSettings } = (await import(
+            path
+          )) as typeof import("../../apps/web/src/settings/store.js");
+          await getSettings().set("ui.appearance", nextTheme);
+        },
+        [settingsModule, theme] as const,
+      );
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    }
 
-    const noticeModule = "/src/lib/notice-center.ts";
-    await page.evaluate(async (path) => {
-      const { pushNotice } = (await import(
-        path
-      )) as typeof import("../../apps/web/src/lib/notice-center.js");
-      for (let index = 1; index <= 20; index += 1) {
-        pushNotice({
-          key: `history-${index}`,
-          kind: "toast",
-          tone: "info",
-          title: `History entry ${index}`,
-          quiet: true,
-        });
-      }
-    }, noticeModule);
-
-    const bell = page.getByRole("button", {
-      name: "Notifications",
-      exact: true,
-    });
-    const dialog = page.getByRole("dialog", { name: "Notifications" });
     await bell.click();
     await expect(
       dialog.getByText("History entry 20", { exact: true }),
@@ -78,8 +94,10 @@ for (const theme of [
     await page.setViewportSize({ width: 320, height: 160 });
     await bell.click();
     await expectWithinViewport(dialog);
-  });
-}
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+  }
+});
 
 test("Panel keeps the bell accessible with the session sidebar open", async ({
   page,

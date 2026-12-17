@@ -193,8 +193,12 @@ describe("read-only execution recovery", () => {
     ).toBe(true);
   });
   it("polls the original task, then restores prose, clock and steps without an action", async () => {
+    vi.useFakeTimers();
     const { result } = setup();
-    await waitFor(() => expect(api.getSessionView).toHaveBeenCalledOnce());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(api.getSessionView).toHaveBeenCalledOnce();
     expect(result.current.executing).toBe(true);
     expect(workspace.hydrate).not.toHaveBeenCalled();
     api.getSessionExecution.mockResolvedValue({
@@ -202,9 +206,10 @@ describe("read-only execution recovery", () => {
       turnId: "t",
     });
     api.getSessionView.mockResolvedValue(snapshot("completed"));
-    await waitFor(() => expect(result.current.executing).toBe(false), {
-      timeout: 5000,
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3_000);
     });
+    expect(result.current.executing).toBe(false);
     expect(result.current.messages).toEqual([
       expect.objectContaining({ content: "Recovered prose" }),
     ]);

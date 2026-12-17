@@ -168,7 +168,7 @@ runtime:
 }
 
 describe("plugin scaffolding", () => {
-  it.for([
+  it.concurrent.for([
     { mode: "default", args: [], directory: "home/plugins" },
     {
       mode: "custom",

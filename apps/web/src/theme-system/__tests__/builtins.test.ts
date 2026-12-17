@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import stageCss from "@/themes/builtins/stage/theme.css?raw";
 import { getBuiltinThemes, inheritThemeCss } from "../builtins.js";

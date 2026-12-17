@@ -5,7 +5,7 @@ import {
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it } from "vitest";
 import type { WorldPluginPlan } from "@covel/shared";
 import { createMemoryStore } from "@covel/store/memory";
 import { bootstrapApi } from "../../src/routes/api/bootstrap.js";
@@ -72,7 +72,7 @@ async function harness() {
     store,
     boot,
     post,
-    async create(worldId: string, explicitSetup = false) {
+    async create(sessionId: string, worldId: string, explicitSetup = false) {
       const world = await loadSingleWorld(
         path.join(project, "worlds", worldId),
       );
@@ -86,7 +86,7 @@ async function harness() {
       const pack = plan.packs.find((pack) => pack.id === "narrative-only");
       if (!pack) throw new Error("Missing narrative composition");
       const created = await post("/api/sessions", {
-        id: "session",
+        id: sessionId,
         worldId,
         plugins: [
           ...pack.requested,
@@ -98,10 +98,10 @@ async function harness() {
       expect(created.status, await created.clone().text()).toBe(201);
       return created;
     },
-    async start() {
+    async start(sessionId: string) {
       const response = await post("/api/actions", {
         requestId: crypto.randomUUID(),
-        sessionId: "session",
+        sessionId,
         type: "start_session",
         payload: {},
       });
@@ -117,85 +117,87 @@ async function harness() {
   };
 }
 
+let sharedHarness: Awaited<ReturnType<typeof harness>>;
+
+beforeAll(async () => {
+  sharedHarness = await harness();
+});
+
+afterAll(async () => {
+  await sharedHarness?.close();
+});
+
 it.each(["lantern-barrow", "mistport", "haruka-academy", "last-train"])(
   "begins a narrative-only adventure in %s without inferred setup",
   async (worldId) => {
-    const h = await harness();
-    try {
-      const created = await h.create(worldId);
-      if (worldId === "lantern-barrow")
-        expect(await created.json()).toMatchObject({
-          worldDataNotices: expect.arrayContaining([
-            expect.objectContaining({ code: "receiver-missing" }),
-          ]),
-        });
-      await h.start();
-      const session = await h.store.getSession("session");
-      expect(session?.phase).toBe("playing");
-      expect(session?.completedPlayerTurns).toBe(0);
-      expect(session?.activePlugins).not.toContain("tabletop-rules");
-      expect(
-        (await h.store.listTurnResults("session")).at(-1)?.commitStatus,
-      ).toBe("committed");
-      expect(await h.store.listTurnMessages("session")).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            role: "assistant",
-            content: "The lantern lights the path.",
-          }),
+    const h = sharedHarness;
+    const sessionId = `session-${worldId}`;
+    const created = await h.create(sessionId, worldId);
+    if (worldId === "lantern-barrow")
+      expect(await created.json()).toMatchObject({
+        worldDataNotices: expect.arrayContaining([
+          expect.objectContaining({ code: "receiver-missing" }),
         ]),
-      );
-      const response = await h.post("/api/actions", {
-        requestId: crypto.randomUUID(),
-        sessionId: "session",
-        type: "submit_actions",
-        payload: { actions: [{ kind: "say", text: "I lift the lantern." }] },
       });
-      const body = await response.text();
-      expect(response.status, body).toBe(200);
-      expect((await h.store.getSession("session"))?.completedPlayerTurns).toBe(
-        1,
-      );
-      expect(
-        (await h.store.listTurnResults("session")).at(-1)?.commitStatus,
-      ).toBe("committed");
-    } finally {
-      await h.close();
-    }
+    await h.start(sessionId);
+    const session = await h.store.getSession(sessionId);
+    expect(session?.phase).toBe("playing");
+    expect(session?.completedPlayerTurns).toBe(0);
+    expect(session?.activePlugins).not.toContain("tabletop-rules");
+    expect(
+      (await h.store.listTurnResults(sessionId)).at(-1)?.commitStatus,
+    ).toBe("committed");
+    expect(await h.store.listTurnMessages(sessionId)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          role: "assistant",
+          content: "The lantern lights the path.",
+        }),
+      ]),
+    );
+    const response = await h.post("/api/actions", {
+      requestId: crypto.randomUUID(),
+      sessionId,
+      type: "submit_actions",
+      payload: { actions: [{ kind: "say", text: "I lift the lantern." }] },
+    });
+    const body = await response.text();
+    expect(response.status, body).toBe(200);
+    expect((await h.store.getSession(sessionId))?.completedPlayerTurns).toBe(1);
+    expect(
+      (await h.store.listTurnResults(sessionId)).at(-1)?.commitStatus,
+    ).toBe("committed");
   },
 );
 
 it("keeps enabled unfinished setup pending and can open after its plugin is disabled", async () => {
-  const h = await harness();
-  try {
-    await h.create("lantern-barrow", true);
-    const body = await h.start();
-    expect(body).toContain('"reason":"no-eligible-story"');
-    const session = await h.store.getSession("session");
-    expect(session?.phase).toBe("setup");
-    expect(session?.completedPlayerTurns).toBe(0);
-    expect(session?.setupRuntimes["tabletop-rules/creation"]).toMatchObject({
-      state: "pending",
-      attempts: 1,
-    });
-    expect(await h.store.listTurnMessages("session")).toEqual([]);
-    const disabled = await h.boot.app.request(
-      "/api/sessions/session/plugins/tabletop-rules",
-      { method: "DELETE" },
-    );
-    expect(disabled.status, await disabled.text()).toBe(200);
-    await h.start();
-    const playable = await h.store.getSession("session");
-    expect(playable?.phase).toBe("playing");
-    expect(playable?.completedPlayerTurns).toBe(0);
-    // Disabling removes the feature, without inventing a completion signal.
-    expect(playable?.setupRuntimes["tabletop-rules/creation"]?.state).toBe(
-      "pending",
-    );
-    expect(
-      (await h.store.listTurnResults("session")).at(-1)?.commitStatus,
-    ).toBe("committed");
-  } finally {
-    await h.close();
-  }
+  const h = sharedHarness;
+  const sessionId = "session-explicit-setup";
+  await h.create(sessionId, "lantern-barrow", true);
+  const body = await h.start(sessionId);
+  expect(body).toContain('"reason":"no-eligible-story"');
+  const session = await h.store.getSession(sessionId);
+  expect(session?.phase).toBe("setup");
+  expect(session?.completedPlayerTurns).toBe(0);
+  expect(session?.setupRuntimes["tabletop-rules/creation"]).toMatchObject({
+    state: "pending",
+    attempts: 1,
+  });
+  expect(await h.store.listTurnMessages(sessionId)).toEqual([]);
+  const disabled = await h.boot.app.request(
+    `/api/sessions/${sessionId}/plugins/tabletop-rules`,
+    { method: "DELETE" },
+  );
+  expect(disabled.status, await disabled.text()).toBe(200);
+  await h.start(sessionId);
+  const playable = await h.store.getSession(sessionId);
+  expect(playable?.phase).toBe("playing");
+  expect(playable?.completedPlayerTurns).toBe(0);
+  // Disabling removes the feature, without inventing a completion signal.
+  expect(playable?.setupRuntimes["tabletop-rules/creation"]?.state).toBe(
+    "pending",
+  );
+  expect((await h.store.listTurnResults(sessionId)).at(-1)?.commitStatus).toBe(
+    "committed",
+  );
 });

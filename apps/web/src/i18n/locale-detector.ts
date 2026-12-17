@@ -3,7 +3,7 @@ import {
   DEFAULT_FALLBACK_LOCALE,
   DEFAULT_LOCALE,
   localeLanguage,
-} from "@covel/shared";
+} from "@covel/shared/locale";
 import { localeRegistry, type SupportedLocale } from "./catalog-registry.js";
 
 export type { SupportedLocale } from "./catalog-registry.js";

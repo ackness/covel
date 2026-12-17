@@ -353,6 +353,8 @@ function merge(
 
 const BUNDLED = compile(reasoningModelsFileSchema.parse(bundledData));
 let families = BUNDLED;
+const MAX_CONTROLS_CACHE = 512;
+const controlsCache = new Map<string, ReasoningControls>();
 
 /**
  * Add a host's reasoning entries to the bundled ones, or remove them with
@@ -364,6 +366,7 @@ export function setReasoningModelOverrides(overrides: unknown): void {
     overrides === null || overrides === undefined
       ? BUNDLED
       : merge(BUNDLED, compile(reasoningModelsFileSchema.parse(overrides)));
+  controlsCache.clear();
 }
 
 // ── Lookup ───────────────────────────────────────────────────────
@@ -407,8 +410,34 @@ export function resolveReasoningControls(
 ): ReasoningControls {
   const model = modelId.toLowerCase();
   const providerName = provider?.toLowerCase() ?? "";
-  const family = familyOf(model, providerName);
   const stated = protocol ?? "";
+  const hasReasoningFeature = features?.includes("reasoning") ?? false;
+  const cacheKey = `${model}\0${providerName}\0${stated}\0${hasReasoningFeature ? "1" : "0"}\0${baseUrl ?? ""}`;
+  const cached = controlsCache.get(cacheKey);
+  if (cached) return cached;
+
+  const result = computeReasoningControls(
+    model,
+    provider,
+    providerName,
+    stated,
+    hasReasoningFeature,
+    baseUrl,
+  );
+  if (controlsCache.size >= MAX_CONTROLS_CACHE) controlsCache.clear();
+  controlsCache.set(cacheKey, result);
+  return result;
+}
+
+function computeReasoningControls(
+  model: string,
+  provider: string | undefined,
+  providerName: string,
+  stated: string,
+  hasReasoningFeature: boolean,
+  baseUrl: string | undefined,
+): ReasoningControls {
+  const family = familyOf(model, providerName);
   const variant = modelsDevVariant(model, { provider, baseUrl });
   const catalog = variant ? catalogRule(variant, stated) : undefined;
   const familyAlwaysOn = matchesAny(family.thinkingAlwaysOn, model);
@@ -424,7 +453,7 @@ export function resolveReasoningControls(
   const passesGate =
     (!family.known && !family.tableFlag) ||
     (family.known !== undefined && matchesAny(family.known, model)) ||
-    (family.tableFlag && (features?.includes("reasoning") ?? false)) ||
+    (family.tableFlag && hasReasoningFeature) ||
     catalog?.rule !== undefined;
   // A bundled rule written for this model beats the catalog, and so does its
   // family's word on whether thinking can be switched off.

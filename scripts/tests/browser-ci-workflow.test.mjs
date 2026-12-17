@@ -110,10 +110,8 @@ test("every full scope requires all eight isolated browser shards and the native
     assert.equal(checkout.with.ref, "${{ inputs.commit || github.sha }}");
     assert.equal(checkout.with["persist-credentials"], false);
     assert.ok(stepWith(lane, "pnpm install --frozen-lockfile"));
-    assert.ok(
-      stepWith(lane, "pnpm exec playwright install --with-deps chromium"),
-    );
-    assert.ok(stepWith(lane, "pnpm exec playwright install-deps chromium"));
+    assert.ok(stepWith(lane, "pnpm exec playwright install chromium"));
+    assert.ok(stepWith(lane, "node scripts/ensure-chromium-deps.mjs"));
     const setup = stepWith(lane, "node scripts/e2e-cpu-list.mjs");
     assert.equal(setup.id, "setup");
     assert.match(setup.run, /cpus="\$\(node scripts\/e2e-cpu-list.mjs\)"/);
@@ -121,7 +119,7 @@ test("every full scope requires all eight isolated browser shards and the native
     assert.doesNotMatch(setup.run, /\|\| true|0,1/);
     assert.ok(
       lane.steps.indexOf(setup) >
-        lane.steps.indexOf(stepWith(lane, "playwright install-deps")),
+        lane.steps.indexOf(stepWith(lane, "ensure-chromium-deps.mjs")),
     );
     assert.ok(
       lane.steps
@@ -142,7 +140,12 @@ test("smoke and acceptance run independently and stress repeats only nightly or 
   const stress = stepWith(job, "--repeat-each=3");
   assert.ok(smoke && ordinary && stress);
   assert.match(smoke.run, /^taskset -c/);
-  assert.deepEqual(job.strategy.matrix.suite, ["smoke", "extensions"]);
+  assert.match(
+    job.strategy.matrix.suite,
+    /contains\(fromJSON\(needs\.scope\.outputs\.jobs \|\| '\[\]'\), 'e2e'\)/,
+  );
+  assert.match(job.strategy.matrix.suite, /\["extensions"\]/);
+  assert.match(job.strategy.matrix.suite, /\["smoke","extensions"\]/);
   assert.equal(job.strategy["fail-fast"], false);
   assert.ok(job.steps.indexOf(smoke) < job.steps.indexOf(ordinary));
   assert.ok(job.steps.indexOf(ordinary) < job.steps.indexOf(stress));
@@ -251,11 +254,13 @@ test("failure uploads retain each lane and shard with unique attempt names", () 
 });
 
 test("isolated vitest runners cap workers below vCPU count and probe test shuffle only nightly or manually", () => {
-  const webTest = stepWith(ci.jobs.web, "pnpm test --filter=@covel/web");
-  const webProbe = stepWith(ci.jobs.web, "--sequence.shuffle");
-  const webSave = ci.jobs.web.steps.find(
-    (step) => step.name === "Save CI task cache",
+  assert.deepEqual(ci.jobs.web.strategy.matrix.shard, [1, 2]);
+  assert.equal(ci.jobs.web.strategy["fail-fast"], false);
+  const webTest = stepWith(
+    ci.jobs.web,
+    "pnpm --filter @covel/web test --shard=",
   );
+  const webProbe = stepWith(ci.jobs.web, "--sequence.shuffle");
   const serverTest = stepWith(
     ci.jobs.server,
     "pnpm --filter @covel/server test --shard=",
@@ -269,17 +274,17 @@ test("isolated vitest runners cap workers below vCPU count and probe test shuffl
   assert.equal(serverProbe.env.VITEST_MAX_WORKERS, "3");
   assert.equal(runtimeTest.env.VITEST_MAX_WORKERS, "3");
 
+  assert.match(webTest.run, /--shard=\$\{\{ matrix\.shard \}\}\/2$/);
   assert.match(
     webProbe.run,
-    /--filter @covel\/web exec vitest run --sequence\.shuffle --retry=0$/,
+    /--filter @covel\/web exec vitest run --shard=\$\{\{ matrix\.shard \}\}\/2 --sequence\.shuffle --retry=0$/,
   );
   assert.match(
     serverProbe.run,
     /--filter @covel\/server exec vitest run --shard=\$\{\{ matrix\.shard \}\}\/2 --sequence\.shuffle --retry=0$/,
   );
   assert.ok(
-    ci.jobs.web.steps.indexOf(webProbe) < ci.jobs.web.steps.indexOf(webSave),
-    "web shuffle probe must run before saving the job cache",
+    ci.jobs.web.steps.indexOf(webProbe) > ci.jobs.web.steps.indexOf(webTest),
   );
   assert.ok(
     ci.jobs.server.steps.indexOf(serverProbe) >

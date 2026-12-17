@@ -1,1 +1,1 @@
-export { default } from "../../vitest.base.js";
+export { sharedModuleConfig as default } from "../../vitest.base.js";
