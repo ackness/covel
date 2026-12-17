@@ -49,11 +49,8 @@ export interface ApplyReceipt {
 export interface ReadingHostState {
   readonly dialogInstanceId: string;
   readonly active: boolean;
-  readonly attachToken: number;
   readonly applying: boolean;
-  readonly applyCount: number;
   readonly proposal: ProposalSnapshot | null;
-  readonly lastStatus: ProposalStatus | "noop" | "idle";
 }
 
 type StoredReceipt =
@@ -97,7 +94,6 @@ export interface ReadingProposalHost {
   getState(): ReadingHostState;
   subscribe(listener: () => void): () => void;
   invalidateForHumanEdit(): void;
-  invalidateOnContextLeave(): void;
   apply(
     expectedRequestId: string,
     expectedDialogInstanceId: string,
@@ -106,7 +102,6 @@ export interface ReadingProposalHost {
     expectedRequestId: string,
     expectedDialogInstanceId: string,
   ): ApplyReceipt;
-  dispose(): void;
 }
 
 export function createReadingProposalHost(
@@ -126,21 +121,15 @@ export function createReadingProposalHost(
   let attachToken = 0;
   let unsubscribeStore: (() => void) | null = null;
   let ttlTimer: ReturnType<typeof setTimeout> | null = null;
-  let disposed = false;
   let write: "idle" | "queued" | "saving" = "idle";
-  let applyCount = 0;
-  let lastStatus: ReadingHostState["lastStatus"] = "idle";
   let proposal: ProposalSnapshot | null = null;
 
   const buildState = (): ReadingHostState =>
     Object.freeze({
       dialogInstanceId: options.dialogInstanceId,
       active,
-      attachToken,
       applying: write !== "idle",
-      applyCount,
       proposal,
-      lastStatus,
     });
   let cachedState: ReadingHostState = buildState();
 
@@ -186,7 +175,6 @@ export function createReadingProposalHost(
         : {}),
     });
     proposal = next;
-    lastStatus = status;
     remember(current.requestId, {
       kind: "terminal",
       proposedValue: current.proposedValue,
@@ -204,11 +192,11 @@ export function createReadingProposalHost(
 
   const scheduleTtlTimer = (pending: ProposalSnapshot) => {
     clearTtlTimer();
-    if (!active || disposed || write !== "idle") return;
+    if (!active || write !== "idle") return;
     const delayMs = Math.max(0, pending.expiresAt - now());
     ttlTimer = setTimeout(() => {
       ttlTimer = null;
-      if (disposed || !active || write !== "idle") return;
+      if (!active || write !== "idle") return;
       if (!proposal || proposal.requestId !== pending.requestId) return;
       if (expireIfPastTtl()) {
         notify();
@@ -223,7 +211,7 @@ export function createReadingProposalHost(
     store.has(READING_TARGET_KEY) !== pending.baseHas;
 
   const handleStoreChange = () => {
-    if (disposed || write === "saving") return;
+    if (write === "saving") return;
     if (!proposal || proposal.status !== "pending") return;
     if (baseChanged(proposal)) {
       recordTerminal(proposal, "superseded", { errorCode: "state_changed" });
@@ -231,7 +219,7 @@ export function createReadingProposalHost(
     }
   };
 
-  const detachInternal = (errorCode: string) => {
+  const detachInternal = () => {
     attachToken += 1;
     clearTtlTimer();
     if (unsubscribeStore) {
@@ -240,7 +228,7 @@ export function createReadingProposalHost(
     }
     active = false;
     if (write !== "saving" && proposal?.status === "pending") {
-      recordTerminal(proposal, "expired", { errorCode });
+      recordTerminal(proposal, "expired", { errorCode: "context_left" });
     }
     notify();
   };
@@ -265,11 +253,11 @@ export function createReadingProposalHost(
         errorCode: "applying_in_progress",
       };
     }
-    if (disposed || !active) {
+    if (!active) {
       return {
         ok: false,
         status: terminal ?? "expired",
-        errorCode: disposed ? "host_disposed" : "host_inactive",
+        errorCode: "host_inactive",
       };
     }
     if (proposal && proposal.requestId !== requestId) {
@@ -293,7 +281,6 @@ export function createReadingProposalHost(
     dialogInstanceId: options.dialogInstanceId,
 
     attach(): () => void {
-      if (disposed) return () => undefined;
       const token = ++attachToken;
       if (!active) {
         unsubscribeStore = store.subscribe(
@@ -310,7 +297,7 @@ export function createReadingProposalHost(
       notify();
       return () => {
         if (token !== attachToken) return;
-        detachInternal("context_left");
+        detachInternal();
       };
     },
 
@@ -324,7 +311,7 @@ export function createReadingProposalHost(
     },
 
     propose(input: unknown): ProposeResult {
-      if (disposed || !active) {
+      if (!active) {
         return { accepted: false, status: "invalid", code: "host_inactive" };
       }
       if (!store.isHydrated()) {
@@ -399,8 +386,6 @@ export function createReadingProposalHost(
         getExpandUpdates(store);
       if (value === currentValue) {
         remember(requestId, { kind: "noop", proposedValue: value });
-        lastStatus = "noop";
-        notify();
         return { accepted: false, status: "noop", code: "already_at_value" };
       }
 
@@ -416,21 +401,16 @@ export function createReadingProposalHost(
         status: "pending",
       });
       proposal = nextProposal;
-      lastStatus = "pending";
       scheduleTtlTimer(nextProposal);
       notify();
       return { accepted: true, status: "pending", proposal: nextProposal };
     },
 
     invalidateForHumanEdit(): void {
-      if (disposed || write === "saving") return;
+      if (write === "saving") return;
       if (!proposal || proposal.status !== "pending") return;
       recordTerminal(proposal, "superseded", { errorCode: "human_edit" });
       notify();
-    },
-
-    invalidateOnContextLeave(): void {
-      if (!disposed) detachInternal("context_left");
     },
 
     reject(expectedRequestId, expectedDialogInstanceId) {
@@ -469,7 +449,7 @@ export function createReadingProposalHost(
             errorCode: proposal?.errorCode ?? "not_pending",
           };
         }
-        if (!active || disposed || token !== attachToken) {
+        if (!active || token !== attachToken) {
           recordTerminal(approved, "expired", { errorCode: "context_left" });
           return { ok: false, status: "expired", errorCode: "context_left" };
         }
@@ -516,7 +496,6 @@ export function createReadingProposalHost(
         }
         // A later optimistic edit may already be visible. Only the set()
         // promise describes the outcome of this particular write.
-        applyCount += 1;
         recordTerminal(approved, "applied", { persistedValue });
         return { ok: true, status: "applied", persistedValue };
       } finally {
@@ -524,17 +503,10 @@ export function createReadingProposalHost(
         notify();
       }
     },
-
-    dispose(): void {
-      if (disposed) return;
-      disposed = true;
-      listeners.clear();
-      detachInternal("host_disposed");
-    },
   };
 }
 
-/** Agent-facing read command (1 of 2 allowed Agent interfaces). */
+/** Read current state of `ui.expandTurnUpdates` for reading-preference callers. */
 export function getExpandUpdates(
   store: SettingsStoreApi,
 ): ExpandUpdatesReadResult {
@@ -543,12 +515,4 @@ export function getExpandUpdates(
     writable: store.isHydrated(),
     overridden: store.has(READING_TARGET_KEY),
   };
-}
-
-/** Agent-facing propose command (2 of 2 allowed Agent interfaces). */
-export function proposeExpandUpdates(
-  host: ReadingProposalHost,
-  input: unknown,
-): ProposeResult {
-  return host.propose(input);
 }

@@ -11,7 +11,6 @@ import { useSettingsStore } from "@/settings/use-settings.js";
 import { ProposalReviewBar } from "./ProposalReviewBar.js";
 import {
   createReadingProposalHost,
-  proposeExpandUpdates,
   type ProposeResult,
   type ReadingProposalHost,
 } from "./reading-commands.js";
@@ -24,7 +23,7 @@ export function proposeReadingChange(input: unknown): ProposeResult {
   if (!host || activeHosts.size !== 1) {
     return { accepted: false, status: "invalid", code: "host_inactive" };
   }
-  return proposeExpandUpdates(host, input);
+  return host.propose(input);
 }
 
 export function ReadingSettingWidget({ entry }: { entry: SettingEntry }) {

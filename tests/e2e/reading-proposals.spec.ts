@@ -20,7 +20,7 @@ async function readStoredBundle(page: Page) {
 }
 
 test.describe("Reading preference proposals", () => {
-  test("proposes via getExpandUpdates/proposeExpandUpdates, rejects with zero writes, applies once, and survives reload", async ({
+  test("proposes via getExpandUpdates/proposeReadingChange, rejects with zero writes, applies once, and survives reload", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1280, height: 900 });
@@ -35,7 +35,7 @@ test.describe("Reading preference proposals", () => {
     const dialog = page.getByRole("dialog", { name: "Settings" });
     const review = dialog.getByRole("group", { name: "Suggested change" });
     const read = await page.evaluate(async () => {
-      const commandsPath = "/src/experiments/reading/reading-commands.ts";
+      const commandsPath = "/src/settings/reading-proposal/reading-commands.ts";
       const storePath = "/src/settings/store.ts";
       const { getExpandUpdates } = await import(commandsPath);
       const { getSettings } = await import(storePath);
