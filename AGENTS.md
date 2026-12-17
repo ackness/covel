@@ -28,9 +28,11 @@ trade-offs; change code that contradicts them:
 ## Commands
 
 Toolchain versions live in `mise.toml` and package manifests; do not duplicate
-version pins here. Keep the Zod minimum aligned across consumers, the author SDK
-peer dependency and the tools scaffold. Dependency refreshes follow the release-age
-policy in `pnpm-workspace.yaml` and update declarations and the lockfile together.
+version pins here. Shared workspace dependencies are centralized in
+`pnpm-workspace.yaml` `catalog:` (referenced with `"catalog:"`). Keep the Zod
+minimum aligned across consumers, the author SDK peer dependency and the tools
+scaffold. Dependency refreshes follow the release-age policy in
+`pnpm-workspace.yaml` and update declarations and the lockfile together.
 Keep workspace Vitest, its coverage plugin and the tools scaffold's Vitest aligned.
 
 ```bash
@@ -43,6 +45,7 @@ pnpm dev:pg                     # PostgreSQL dev mode with preflight
 pnpm stop                      # stop stray dev/turbo processes
 pnpm check                     # full CI static gate, including lint and script tests
 pnpm deps:audit                # pnpm audit across runtime and dev dependencies (online)
+pnpm check:audit               # pnpm audit --audit-level=high (online; weekly in CI)
 pnpm lint                      # type-check the FULL workspace, including tests
 pnpm test                      # all Vitest suites
 pnpm --filter @covel/runtime test  # example: one package's tests

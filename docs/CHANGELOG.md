@@ -6,6 +6,35 @@ All notable changes to this project will be documented in this file. Follows [Ke
 
 Entries for the next release are in [`changelog.d/`](./changelog.d/README.md), one file per change; do not add lines here. `pnpm changelog:preview` prints them as this section.
 
+## [0.0.59] - 2026-12-17
+
+This maintenance release tightens session recovery, gallery recording, lorebook sync, Settings keyboard focus, and structured composer draft protection, refreshes the bundled LiteLLM model catalog, and upgrades desktop builds to Electron 45.7.0 with patched `semver` and documentation-site Vite dependencies.
+
+**Upgrading from v0.0.58 needs no new database and has no breaking changes.** The data schema is still 10 and browser saves still use v3 checkpoints. Upgrading from v0.0.57 also inherits the [v0.0.58 breaking changes](#breaking-changes-in-v0058); upgrading from v0.0.56 or earlier still needs the steps in the [v0.0.57 upgrade notes](#upgrade-notes-for-v0057).
+
+The macOS Apple Silicon build has no Developer ID signature or notarization. The Windows x64 build has no publisher certificate signature.
+
+### Changed
+
+- **Refreshed the bundled LiteLLM model database snapshot.** Updated `packages/ai-provider/data/model-db.json` to upstream revision `314a6595` (2026-12-14, 7,501 models) with updated reasoning-capability characterizations.
+
+### Fixed
+
+- **Session music toggle exposes `aria-checked` state.** Restored accessible checked semantics on the music switch in the session controls.
+- **Settings dialogs keep Escape and keyboard focus in the right place.** Pressing Escape in a confirmation prompt inside Settings now closes only that prompt, closing Settings returns focus to the button that opened it (or to the main menu button on a phone), and deferred dialog unmounts no longer pull focus back when focus has already moved to another dialog or control. See [settings store](en/reference/settings-store.md).
+- **Reading preference suggestions stay scoped to the active pane.** Leaving the reading preferences cancels pending suggestions before they can change the setting, and a later edit no longer makes an earlier successful save look like a failure.
+- **Sending an unregistered slash line from a structured composer mode preserves unsent edits.** Only submitting in `say` mode clears the edited-draft guard, so structured fields stay protected from incoming draft restores.
+- **Generated images keep their gallery references.** The [image generation helper](reference/image-generation.md) now returns one final record per image.
+- **Going back while opening a fork keeps the current session open.** A late lookup can no longer replace the session you returned to.
+- **Stopped actions keep their own fields.** Use [Switch draft](reference/ui-panels.md) to recover an action without overwriting a new recipient or message.
+- **World data sync keeps projected lorebook entries up to date.** A [nullable metadata field](reference/world-data.md) no longer looks like a player edit on SQL stores.
+- **A new turn waits for eligible background work.** Jobs queued during [session admission](internals/flow.md) can receive the incoming request's model configuration before the server decides to skip them.
+
+### Security
+
+- **Desktop upgrades to Electron 45.7.0 (Node 24.23.0, Chromium 156.0.8078.129) and patches transitive `semver` range-parsing ReDoS advisories.** Updates desktop runtime verification to Electron 45.7.0 / Node 24.23.0 within the seven-day release-age policy, and pins transitive `semver` resolutions to `5.7.3`, `6.3.2`, and `7.8.6` to address `GHSA-rfgr-cjwv-66j6` / `CVE-2026-137201` across desktop build dependencies. See [runtime and HTTP client updates](en/internals/security.md#runtime-and-http-client-updates).
+- **Documentation site builds move to Vite 6.4.6 and add weekly lockfile auditing.** Overrides `vitepress>vite` to `6.4.6` to address critical advisory `GHSA-p4f5-76q4-ffq7`, pins `blockExoticSubdeps: true` in `pnpm-workspace.yaml`, and adds `pnpm check:audit` (`--audit-level=high`) alongside a weekly read-only dependency audit workflow. See [individual checks](en/internals/commands.md#individual-checks).
+
 ## [0.0.58] - 2026-12-11
 
 Worlds can now choose how checks are rolled, from D&D-style d20 checks with advantage to roll-under and dice pools, and the new optional Encounter plugin settles fights with dice. Lantern Barrow uses both: D&D point buy, ability checks and six foes. Nocturne joins the built-in styles, and a hosted instance loads in about a third of the time on a slow link.

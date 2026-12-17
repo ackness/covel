@@ -97,6 +97,7 @@ git add -f .assets/images/demo.gif .assets/images/demo.en.gif .assets/images/rea
 pnpm check                                 # CI 静态检查与脚本回归
 pnpm deps:check                            # Fallow 依赖、导入与循环依赖检查
 pnpm deps:audit                            # pnpm 依赖安全漏洞扫描（需联网，含开发依赖）
+pnpm check:audit                           # 仅对 high/critical 报错的依赖审计（需联网；dependency-audit.yml 每周运行）
 pnpm analyze                               # Fallow 死代码、重复代码与复杂度报告
 pnpm test                                  # 全量
 pnpm check:push                            # 对当前已提交的 HEAD 运行 pre-push hook 的检查
@@ -147,7 +148,7 @@ Turbo、Electron、Chromium 和 Site 的任务缓存各用一次 restore；普�
 
 macOS 发布任务从实际 ZIP 启动应用，通过真实 preload 验证世界选择、开局准备和刷新，再检查应用及其进程组退出；截图和日志独立上传。它不验证 Gatekeeper、DMG 安装交互或原生窗口可见性。Windows 发布任务运行桌面回归测试，并在含空格和中文的 ZIP 解压路径验证 Electron 后端；记录产物与 ZIP 解压体积。它还启动实际 ZIP 和自解压 EXE，检查原生准备画面、可见应用窗口、世界选择与开局按钮，以及进程树退出。它需要未锁定的交互式 Windows 桌面；无法观察时失败，不能用 API 或渲染器截图替代。原生截图与日志独立上传，不进入发布资产。打包改动的 PR 必须注明实际验证的平台；添加工作流不等于已通过 Windows 验证。
 
-`Verification` 汇总所选任务，包括本次运行选中的 Site 和完整范围的全部浏览器 shard；任一 shard 失败、超时或取消会阻止通过，纯文档 PR/main 跳过源码检查与浏览器任务，仍要求文档验证和 Site 成功。必需任务缺失、跳过、失败或取消都不能通过。`main` 只接受通过 PR 合入的改动；每个 PR 的 [`gate.yml`](../.github/workflows/gate.yml) 提供 `All checks pass`，要求 `Verification` 成功，同时保留其他检查的失败。重跑失败检查后，也要重跑这一项。
+`Verification` 汇总所选任务，包括本次运行选中的 Site 和完整范围的全部浏览器 shard；任一 shard 失败、超时或取消会阻止通过，纯文档 PR/main 跳过源码检查与浏览器任务，仍要求文档验证和 Site 成功。必需任务缺失、跳过、失败或取消都不能通过。`main` 只接受通过 PR 合入的改动；每个 PR 的 [`gate.yml`](../.github/workflows/gate.yml) 提供 `All checks pass`，要求 `Verification` 成功，同时保留其他检查的失败。重跑失败检查后，也要重跑这一项。此外，[`dependency-audit.yml`](../.github/workflows/dependency-audit.yml) 每周一（UTC 04:23）或手动触发时只读运行 `pnpm check:audit`，不安装依赖或执行生命周期脚本。
 
 ### Dagger 连接验证
 

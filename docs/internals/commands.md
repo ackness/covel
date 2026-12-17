@@ -36,6 +36,7 @@ pnpm docker:pg:logs   # follow the stack's logs
 ## Tests
 
 ```bash
+pnpm test:plugins           # all bundled plugin Vitest suites in one process (CI runs it via //#test:plugins)
 pnpm test:coverage:runtime  # @covel/runtime tests with coverage; fails under the floor in its vitest.config.ts (CI runs it)
 pnpm test:coverage          # Vitest workspaces plus the desktop Node tests, reports under each package's coverage/
 pnpm e2e                    # all default Playwright specs across both projects
@@ -111,12 +112,13 @@ pnpm check:boundaries # public entry points, declared deps, package direction, u
                       # relative imports from tests into other workspaces
 pnpm deps:check       # Fallow: unused/unlisted deps, unresolved imports, and circular dependencies (.fallowrc.jsonc)
 pnpm deps:audit       # pnpm audit across runtime and dev dependencies (queries the npm registry; outside pnpm check)
+pnpm check:audit      # pnpm audit --audit-level=high (queries the npm registry; also run weekly by dependency-audit.yml)
 pnpm analyze          # Fallow report: dead code, duplication, complexity; exits non-zero
                       # while findings remain, so it is a report, not a gate
 pnpm check:push --full  # every suite; --base <ref> measures from another branch
 ```
 
-`pnpm deps:audit`、`pnpm analyze` 和 `pnpm check:push --full` 不在 `pnpm check` 里：`deps:audit` 需要访问 npm registry，保持日常静态检查可离线运行；`analyze` 只是一份报告；`check:push --full` 在干净检出里跑全量套件。提示词的写法规则见[提示词风格](../plugins/prompt-style.md)。
+`pnpm deps:audit`、`pnpm check:audit`、`pnpm analyze` 和 `pnpm check:push --full` 不在 `pnpm check` 里：`deps:audit` 和 `check:audit` 需要访问 npm registry，保持日常静态检查可离线运行（`.github/workflows/dependency-audit.yml` 每周也会只读运行 `pnpm check:audit`，不安装依赖也不执行生命周期脚本）；`analyze` 只是一份报告；`check:push --full` 在干净检出里跑全量套件。提示词的写法规则见[提示词风格](../plugins/prompt-style.md)。
 
 `pnpm check` 还包含这几项，同样可以单独运行：
 
@@ -196,7 +198,7 @@ pnpm --filter @covel/desktop smoke:restart  # native restart check, also run by 
 
 下面任何一种情况，所有测试都会跑：
 
-- 改动碰到了 lockfile、`turbo.json`、`vitest.base.ts`、根目录的 `package.json` 或 `tsconfig.json`。
+- 改动碰到了 lockfile、`pnpm-workspace.yaml`、`turbo.json`、`vitest.base.ts`、`mise.toml`、根目录的 `package.json` 或 `tsconfig.json`。
 - 改动碰到了一个没有任何规则覆盖的根目录文件（规则在 `scripts/lib/push-scope.mjs`）。
 - 推送到 `main`，或者推送一个标签。
 - 不知道远端主分支在哪里。
@@ -208,7 +210,7 @@ pnpm --filter @covel/desktop smoke:restart  # native restart check, also run by 
 
 ### 拉取请求上
 
-CI（`.github/workflows/ci.yml`）按路径选择检查，且**只有 PR 会按域缩减**（具体路径 allowlist 以 [`scripts/ci-scope.mjs`](../../scripts/ci-scope.mjs) 为准，不在此复写正则）：纯 `apps/web/src` 源码变更（排除共享 CSS `index.css`/`styles`、公共 `catalog.tsx` 及插件沙箱/桥接等跨层与安全边界输入）跑 Web lint/build、i18n、依赖/环境与源码静态检查、Web 单测及 Chromium smoke/扩展验收，不跑完整八片、服务端和 PG；普通纯 `apps/server/src/routes/api` 与 `apps/server/tests/api` 变更跑 Server lint/build、依赖/环境与源码静态检查及两片完整 Server 套件，不跑浏览器和 PG；跨层或敏感路径（如 actions、权限及安装、SSE）与未知范围走广覆盖。Web/API 同改文档时仍验证文档并构建 Site；纯域改动不含文档时不构建 Site。`focused` PR（世界数据或单测）只跳过八个完整浏览器分片（另适用 PG 仅发版的全局规则）；纯文档 PR 跳过源码检查，只保留文档验证和 Site。所有非发布 CI（含普通 PR、`main` 推送、定时和手动 CI）均不启动 PostgreSQL+pgvector；仅 `release:true` 的候选/正式发布强制 PG，常规存储套件（`tests`）保留 SQLite 覆盖，本地 `pnpm test:pg` 为可选。路径过滤发生在 job 层，工作流与必需 `Verification` 始终存在，避免 PR 门禁 Pending，也避免 GitHub 路径触发器的 300 文件限制漏掉源码改动。广覆盖中，静态、其余包测试与构建、Web、两个 server 分片、runtime 覆盖率、PostgreSQL（仅 `release:true`）、八个完整浏览器分片及 smoke/扩展验收并行。runtime 只运行一次，下限不变。非发布 CI 在选中文档或广覆盖时调用 Site 一次（纯域无文档不建 Site）；完整检查的其余构建排除官网和文档站。发布跳过 Site，运行 preflight，再由平台打包任务构建。详见 [`CONTRIBUTING.md`](../CONTRIBUTING.md)。
+CI（`.github/workflows/ci.yml`）按路径选择检查，且**只有 PR 会按域缩减**（具体路径 allowlist 以 [`scripts/ci-scope.mjs`](../../scripts/ci-scope.mjs) 为准，不在此复写正则）：纯 `apps/web/src` 源码变更（排除共享 CSS `index.css`/`styles`、公共 `catalog.tsx` 及插件沙箱/桥接等跨层与安全边界输入）跑 Web lint/build、i18n、依赖/环境与源码静态检查、Web 单测及 Chromium smoke/扩展验收，不跑完整八片、服务端和 PG；普通纯 `apps/server/src/routes/api` 与 `apps/server/tests/api` 变更跑 Server lint/build、依赖/环境与源码静态检查及两片完整 Server 套件，不跑浏览器和 PG；跨层或敏感路径（如 actions、权限及安装、SSE）与未知范围走广覆盖。Web/API 同改文档时仍验证文档并构建 Site；纯域改动不含文档时不构建 Site。`focused` PR（世界数据或单测）只跳过八个完整浏览器分片（另适用 PG 仅发版的全局规则）；纯文档 PR 跳过源码检查，只保留文档验证和 Site。所有非发布 CI（含普通 PR、`main` 推送、定时和手动 CI）均不启动 PostgreSQL+pgvector；仅 `release:true` 的候选/正式发布强制 PG，常规存储套件（`tests`）保留 SQLite 覆盖，本地 `pnpm test:pg` 为可选。路径过滤发生在 job 层，工作流与必需 `Verification` 始终存在，避免 PR 门禁 Pending，也避免 GitHub 路径触发器的 300 文件限制漏掉源码改动。广覆盖中，静态、其余包测试与构建、两个 Web 分片、两个 server 分片、runtime 覆盖率、PostgreSQL（仅 `release:true`）、八个完整浏览器分片及 smoke/扩展验收并行。runtime 只运行一次，下限不变。非发布 CI 在选中文档或广覆盖时调用 Site 一次（纯域无文档不建 Site）；完整检查的其余构建排除官网和文档站。发布跳过 Site，运行 preflight，再由平台打包任务构建。详见 [`CONTRIBUTING.md`](../CONTRIBUTING.md)。
 
 Site 用上面的 Turbo 命令并行运行两个独立构建；输入相同时直接恢复 `dist/`，必需任务仍要成功。输入包括站点配置、`docs/**`、`SITE_BASE`、构建环境文件、lockfile 和工具链；复制文档输出到官网的步骤在缓存之后进行。各任务只恢复一次缓存；Site 的 Actions 缓存键由两个构建任务的输入 hash 生成，相同内容不会按提交重复保存，快照目录限制为 128MB；普通 PR/main 运行在任务成功且精确键未命中时，用恢复步骤返回的原始键保存，PR 缓存保持 GitHub 的 ref 隔离。发布和显式 commit 请求的 Turbo、Electron 和 Chromium 缓存仅恢复，setup-node 的 pnpm 缓存关闭；显式 commit 的 Site 构建也遵守这一规则。桌面后端使用随包 Electron RunAsNode，不再下载或缓存独立 Node。Electron 缓存按 OS、架构和 lockfile 区分；发布未命中时重新下载且不保存。范围选择对发布和显式 commit 请求使用浅检出，因为它们不需要 diff；PR/main 保留比较所需的完整提交与树历史。控制脚本任务使用稀疏检出和 blob 过滤，不展开无关工作树内容。
 
