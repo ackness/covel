@@ -9,6 +9,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { parseSync } from "oxc-parser";
+import { parse as parseYaml } from "yaml";
 
 const root = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -63,39 +64,50 @@ function readPackageJsonFiles() {
   return roots;
 }
 
-test("zod, vitest, and @vitest/coverage-v8 versions stay aligned across workspace manifests and scaffold", () => {
-  const ranges = {
-    zod: new Map(),
-    vitest: new Map(),
-    "@vitest/coverage-v8": new Map(),
-  };
+test("shared dependencies stay aligned with pnpm-workspace.yaml catalog across workspace manifests and scaffold", () => {
+  const workspace = parseYaml(
+    readFileSync(path.join(root, "pnpm-workspace.yaml"), "utf8"),
+  );
+  const catalog = workspace?.catalog ?? {};
+  for (const required of ["zod", "vitest", "@vitest/coverage-v8"]) {
+    assert.equal(
+      typeof catalog[required],
+      "string",
+      `pnpm-workspace.yaml catalog must pin ${required}`,
+    );
+  }
 
+  const problems = [];
   for (const pj of readPackageJsonFiles()) {
     const rel = path.relative(root, pj).split(path.sep).join("/");
     const manifest = JSON.parse(readFileSync(pj, "utf8"));
-    for (const section of [
-      "dependencies",
-      "devDependencies",
-      "peerDependencies",
-    ]) {
+    for (const section of ["dependencies", "devDependencies"]) {
       const deps = manifest[section];
       if (!deps) continue;
-      for (const pkg of Object.keys(ranges)) {
-        if (typeof deps[pkg] === "string") {
-          ranges[pkg].set(`${rel} (${section})`, deps[pkg]);
+      for (const [pkg, spec] of Object.entries(deps)) {
+        if (Object.hasOwn(catalog, pkg) && spec !== "catalog:") {
+          problems.push(
+            `${rel} (${section}.${pkg}): expected "catalog:", found ${JSON.stringify(spec)}`,
+          );
+        }
+      }
+    }
+    const peers = manifest.peerDependencies;
+    if (peers) {
+      for (const [pkg, spec] of Object.entries(peers)) {
+        if (
+          Object.hasOwn(catalog, pkg) &&
+          spec !== "catalog:" &&
+          spec !== catalog[pkg]
+        ) {
+          problems.push(
+            `${rel} (peerDependencies.${pkg}): expected ${JSON.stringify(catalog[pkg])}, found ${JSON.stringify(spec)}`,
+          );
         }
       }
     }
   }
-
-  for (const [pkg, entries] of Object.entries(ranges)) {
-    const distinct = new Set(entries.values());
-    assert.equal(
-      distinct.size,
-      1,
-      `${pkg} versions diverged: ${JSON.stringify(Object.fromEntries(entries))}`,
-    );
-  }
+  assert.deepEqual(problems, []);
 });
 
 test("bundled plugins ship versionless ESM package.json manifests", () => {
