@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import type { ExecutionStep } from "@/stores/session-store/types.js";
 import {

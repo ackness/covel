@@ -336,6 +336,7 @@ const IGNORED_BODY_KEYS = new Set([
 ]);
 
 let lastBody: string | undefined;
+const CAPTURED_REQUEST = new Error("captured request");
 
 /**
  * The body an adapter sends, with sampling overrides, one tool and a required
@@ -377,8 +378,12 @@ async function requestBody(
   lastBody = undefined;
   try {
     await ADAPTERS[protocol].generateText(
-      { baseUrl: "https://api.example.com", apiKey: "k" },
-      withTextRequestDefaults(base, ctx, protocol),
+      {
+        baseUrl: "https://api.example.com",
+        apiKey: "k",
+        transportRetry: false,
+      },
+      withTextRequestDefaults(base, ctx, protocol, () => {}),
       ctx,
     );
   } catch {
@@ -424,24 +429,21 @@ function render(
 }
 
 describe("reasoning controls of every known model", () => {
+  let warnSpy: ReturnType<typeof vi.spyOn> | undefined;
+
   beforeAll(() => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn((_url: string, init?: RequestInit) => {
-        if (lastBody === undefined && typeof init?.body === "string") {
-          lastBody = init.body;
-        }
-        return Promise.resolve(
-          new Response("{}", {
-            status: 200,
-            headers: { "content-type": "application/json" },
-          }),
-        );
-      }),
-    );
+    // Adapters log once per fixed-sampling model; silence stderr flood across 7,600+ models.
+    warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.stubGlobal("fetch", (_url: string, init?: RequestInit) => {
+      if (lastBody === undefined && typeof init?.body === "string") {
+        lastBody = init.body;
+      }
+      return Promise.reject(CAPTURED_REQUEST);
+    });
   });
 
   afterAll(() => {
+    warnSpy?.mockRestore();
     vi.unstubAllGlobals();
   });
 

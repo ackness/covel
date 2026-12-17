@@ -112,7 +112,7 @@ const hostModulesOutsideWorkspace = {
   },
 };
 
-export default {
+const baseConfig = {
   plugins: [hostModulesOutsideWorkspace],
   test: {
     setupFiles: [fileURLToPath(import.meta.url)],
@@ -136,3 +136,23 @@ export default {
     },
   },
 } as const;
+
+/**
+ * Shared-module Vitest config for packages whose suites do not use module-level
+ * mocks (`vi.mock` / `vi.doMock` / `vi.resetModules`). Skipping per-file module
+ * isolation avoids re-importing the workspace graph on every test file while
+ * automatically restoring envs, globals, and spies between tests. Enforced by
+ * `scripts/tests/vitest-isolation.test.mjs`.
+ */
+export const sharedModuleConfig = {
+  ...baseConfig,
+  test: {
+    ...baseConfig.test,
+    isolate: false,
+    unstubEnvs: true,
+    unstubGlobals: true,
+    restoreMocks: true,
+  },
+} as const;
+
+export default baseConfig;
