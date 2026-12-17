@@ -1,16 +1,12 @@
-import {
-  mkdirSync,
-  cpSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-} from "node:fs";
+import { mkdirSync, cpSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig, devices } from "@playwright/test";
-import { selectWebServerModes } from "./scripts/lib/e2e-webserver-selection.mjs";
+import {
+  findSourceSpecs,
+  selectWebServerModes,
+} from "./scripts/lib/e2e-webserver-selection.mjs";
 
 // Keep the default E2E stack isolated from `pnpm dev`: reusing a long-running
 // Vite process can retain a stale dependency-optimization failure, and the
@@ -23,15 +19,12 @@ const e2eServerOrigin = "http://127.0.0.1:3101";
 // Specs run against a production build of the app (apps/web/scripts/
 // e2e-serve.mjs): a page loads it far faster than the Vite dev server's
 // separate modules, which one Vite process serves to every worker. A spec
-// that imports the app's own modules in the page (`import("/src/...")`)
-// needs the dev server and runs in the `chromium-dev` project.
+// that imports the app's own modules in the page (`import("/src/...")`),
+// directly or through a local helper under `tests/e2e/`, needs the dev
+// server and runs in the `chromium-dev` project.
 const specsDir = new URL("./tests/e2e/", import.meta.url);
 const specs = readdirSync(specsDir).filter((name) => name.endsWith(".spec.ts"));
-const sourceSpecs = new Set(
-  specs.filter((name) =>
-    /["'`]\/src\//.test(readFileSync(new URL(name, specsDir), "utf8")),
-  ),
-);
+const sourceSpecs = findSourceSpecs(specsDir, specs);
 const { needProd, needDev } = selectWebServerModes(
   process.argv,
   specs,

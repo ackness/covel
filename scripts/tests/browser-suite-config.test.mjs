@@ -1,10 +1,20 @@
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { selectWebServerModes } from "../lib/e2e-webserver-selection.mjs";
+import {
+  findSourceSpecs,
+  selectWebServerModes,
+} from "../lib/e2e-webserver-selection.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 
@@ -66,9 +76,7 @@ test("full browser config preserves both automatic routes with bounded CI timing
   const specs = readdirSync(specsRoot).filter((file) =>
     file.endsWith(".spec.ts"),
   );
-  const sourceSpecs = specs.filter((file) =>
-    /["'`]\/src\//.test(readFileSync(new URL(file, specsRoot), "utf8")),
-  );
+  const sourceSpecs = [...findSourceSpecs(specsRoot, specs)];
   assert.ok(sourceSpecs.length > 0 && sourceSpecs.length < specs.length);
   const homes = new Set();
   for (const ci of [false, true]) {
@@ -218,4 +226,65 @@ test("selectWebServerModes narrows frontend web servers safely and fails open", 
     needProd: true,
     needDev: true,
   });
+});
+
+test("findSourceSpecs detects /src/ dev imports transitively through local E2E helpers", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "covel-e2e-source-specs-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dir = join(root, "e2e");
+  mkdirSync(join(dir, "helpers", "barrel"), { recursive: true });
+  writeFileSync(
+    join(root, "outside.ts"),
+    'export const leak = () => import("/src/should-be-ignored.ts");\n',
+  );
+  writeFileSync(
+    join(dir, "helpers", "dev-only.ts"),
+    'export async function load() { return import("/src/settings/store.ts"); }\n',
+  );
+  writeFileSync(
+    join(dir, "helpers", "barrel", "index.ts"),
+    'export { load } from "../dev-only.js";\n',
+  );
+  writeFileSync(
+    join(dir, "helpers", "cycle-a.ts"),
+    'import { helperB } from "./cycle-b.js";\nimport { load } from "./dev-only.js";\nexport const helperA = () => [helperB, load];\n',
+  );
+  writeFileSync(
+    join(dir, "helpers", "cycle-b.ts"),
+    'import { helperA } from "./cycle-a.js";\nexport const helperB = () => helperA;\n',
+  );
+  writeFileSync(
+    join(dir, "helpers", "plain.ts"),
+    'import { leak } from "../../outside.js";\nexport const value = leak;\n',
+  );
+  writeFileSync(
+    join(dir, "via-multiline-comment.spec.ts"),
+    'import {\n  // helper\'s loader\n  load,\n} from "./helpers/barrel";\nvoid load;\n',
+  );
+  writeFileSync(
+    join(dir, "via-cycle-a.spec.ts"),
+    'import { helperA } from "./helpers/cycle-a.js";\nvoid helperA;\n',
+  );
+  writeFileSync(
+    join(dir, "via-cycle-b.spec.ts"),
+    "const mod = () => import(`./helpers/cycle-b.js`);\nvoid mod;\n",
+  );
+  writeFileSync(
+    join(dir, "prod.spec.ts"),
+    'import { value } from "./helpers/plain.js";\nvoid value;\n',
+  );
+  const found = findSourceSpecs(dir, [
+    "via-multiline-comment.spec.ts",
+    "via-cycle-a.spec.ts",
+    "via-cycle-b.spec.ts",
+    "prod.spec.ts",
+  ]);
+  assert.deepEqual(
+    [...found],
+    [
+      "via-multiline-comment.spec.ts",
+      "via-cycle-a.spec.ts",
+      "via-cycle-b.spec.ts",
+    ],
+  );
 });

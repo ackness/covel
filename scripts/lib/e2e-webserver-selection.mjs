@@ -1,3 +1,109 @@
+import { readFileSync, statSync } from "node:fs";
+import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const DEV_SOURCE_IMPORT = /["'`]\/src\//;
+const RELATIVE_IMPORT =
+  /(?:\bfrom\s*|\bimport\s+)["'](\.[^"']+)["']|\bimport\s*\(\s*["'`](\.[^"'`\s]+)["'`]\s*\)/g;
+const SPEC_HELPER_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".js", ".mjs"];
+
+function isFile(filePath) {
+  return statSync(filePath, { throwIfNoEntry: false })?.isFile() ?? false;
+}
+
+function resolveLocalModule(fromFile, specifier) {
+  const base = resolve(dirname(fromFile), specifier);
+  const candidates = [];
+  if (base.endsWith(".mjs")) {
+    candidates.push(base.replace(/\.mjs$/, ".mts"), base);
+  } else if (base.endsWith(".cjs")) {
+    candidates.push(base.replace(/\.cjs$/, ".cts"), base);
+  } else if (base.endsWith(".jsx")) {
+    candidates.push(base.replace(/\.jsx$/, ".tsx"), base);
+  } else if (base.endsWith(".js")) {
+    candidates.push(
+      base.replace(/\.js$/, ".ts"),
+      base.replace(/\.js$/, ".tsx"),
+      base.replace(/\.js$/, ".mts"),
+      base,
+    );
+  } else if (/\.[cm]?tsx?$/.test(base)) {
+    candidates.push(base);
+  } else {
+    for (const ext of SPEC_HELPER_EXTENSIONS) candidates.push(`${base}${ext}`);
+    for (const ext of SPEC_HELPER_EXTENSIONS) {
+      candidates.push(resolve(base, `index${ext}`));
+    }
+  }
+  for (const candidate of candidates) {
+    if (isFile(candidate)) return candidate;
+  }
+  return null;
+}
+
+/**
+ * Find E2E specs that dynamically import Vite dev-server `/src/...` modules,
+ * either directly or through local helper modules inside `specsDir`.
+ *
+ * @param {string | URL} specsDir
+ * @param {readonly string[]} specs
+ * @returns {Set<string>}
+ */
+export function findSourceSpecs(specsDir, specs) {
+  const rootDir = resolve(
+    specsDir instanceof URL ? fileURLToPath(specsDir) : specsDir,
+  );
+  /** @type {Map<string, { hasDevImport: boolean; localDeps: readonly string[] }>} */
+  const moduleCache = new Map();
+
+  const insideSpecsDir = (filePath) => {
+    const rel = relative(rootDir, filePath);
+    return (
+      rel !== "" &&
+      rel !== ".." &&
+      !rel.startsWith(`..${sep}`) &&
+      !isAbsolute(rel)
+    );
+  };
+
+  const inspectModule = (filePath) => {
+    const cached = moduleCache.get(filePath);
+    if (cached) return cached;
+    const content = readFileSync(filePath, "utf8");
+    const hasDevImport = DEV_SOURCE_IMPORT.test(content);
+    const deps = new Set();
+    if (!hasDevImport) {
+      for (const match of content.matchAll(RELATIVE_IMPORT)) {
+        const specifier = match[1] ?? match[2];
+        if (!specifier) continue;
+        const resolved = resolveLocalModule(filePath, specifier);
+        if (resolved && insideSpecsDir(resolved)) deps.add(resolved);
+      }
+    }
+    const info = { hasDevImport, localDeps: [...deps] };
+    moduleCache.set(filePath, info);
+    return info;
+  };
+
+  const usesDevSource = (entryFile) => {
+    const visited = new Set([entryFile]);
+    const queue = [entryFile];
+    for (const filePath of queue) {
+      const { hasDevImport, localDeps } = inspectModule(filePath);
+      if (hasDevImport) return true;
+      for (const dep of localDeps) {
+        if (!visited.has(dep)) {
+          visited.add(dep);
+          queue.push(dep);
+        }
+      }
+    }
+    return false;
+  };
+
+  return new Set(specs.filter((name) => usesDevSource(resolve(rootDir, name))));
+}
+
 const VALUE_FLAGS = new Set([
   "--add-reporter",
   "--browser",
