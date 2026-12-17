@@ -28,6 +28,7 @@
     "hooks:install": "node scripts/install-git-hooks.mjs",
     "deps:check": "fallow dead-code --unused-deps --unlisted-deps --unresolved-imports && fallow architecture --cycles",
     "deps:audit": "pnpm audit",
+    "check:audit": "pnpm audit --audit-level=high",
     "analyze": "fallow --score",
     "clean": "turbo clean",
     "db:up": "docker compose -f docker/docker-compose.yml --env-file .env up -d postgres",
@@ -93,15 +94,15 @@
     "@covel/ai-provider": "workspace:*",
     "@covel/shared": "workspace:*",
     "@playwright/test": "^1.65.1",
-    "@types/node": "^26.6.11",
-    "@vitest/coverage-v8": "^5.1.2",
+    "@types/node": "catalog:",
+    "@vitest/coverage-v8": "catalog:",
     "cross-spawn": "^7.1.2",
     "fallow": "3.49.0",
     "oxc-parser": "0.160.0",
     "oxlint": "1.95.0",
     "prettier": "3.10.1",
-    "tsx": "4.23.15",
+    "tsx": "catalog:",
     "turbo": "2.11.13",
-    "yaml": "^2.9.1"
+    "yaml": "catalog:"
   }
 }

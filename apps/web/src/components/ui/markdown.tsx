@@ -166,6 +166,7 @@ const LazyReactMarkdown = lazyWithRetry(async () => {
     themePart?: "story" | "dialogue";
   }) {
     const part = usePluginThemePart(themeSessionId, themePart);
+    const themeScope = part["data-covel-theme-scope"];
     const themedComponents = useMemo(
       () =>
         ({
@@ -176,14 +177,14 @@ const LazyReactMarkdown = lazyWithRetry(async () => {
             children?: ReactNode;
           }) => <span {...part}>{text}</span>,
         }) as Components,
-      [part["data-covel-theme-scope"], themePart],
+      [themeScope, themePart],
     );
     return (
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         urlTransform={urlTransform}
         components={themedComponents}
-        rehypePlugins={part["data-covel-theme-scope"] ? [storyTextLeaves] : []}
+        rehypePlugins={themeScope ? [storyTextLeaves] : []}
       >
         {children}
       </ReactMarkdown>

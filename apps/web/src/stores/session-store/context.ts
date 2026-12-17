@@ -143,6 +143,10 @@ export const SessionStructureContext =
   createContext<SessionStructureState | null>(null);
 export const SessionActionsContext = createContext<SessionActions | null>(null);
 
+export function useOptionalSessionState(): SessionState | null {
+  return useContext(SessionStateContext);
+}
+
 function useSessionState(): SessionState {
   const ctx = useContext(SessionStateContext);
   if (!ctx)

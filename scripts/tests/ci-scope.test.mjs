@@ -867,8 +867,6 @@ test("deployment selection includes site paths and shared build/install controls
     "package.json",
     "pnpm-lock.yaml",
     "pnpm-workspace.yaml",
-    ".npmrc",
-    ".pnpmfile.cjs",
     "mise.toml",
     "tsconfig.json",
     "turbo.json",

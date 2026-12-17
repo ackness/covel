@@ -77,15 +77,15 @@
   },
   "devDependencies": {
     "@types/css-tree": "^3.2.0",
-    "ajv": "^8.20.0",
-    "typescript": "^7.0.2",
-    "vitest": "^5.1.2"
+    "ajv": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
   },
   "dependencies": {
     "@covel/plugin-handlers-utils": "workspace:*",
     "css-tree": "^3.2.1",
     "parse5": "^8.1.1",
-    "smol-toml": "^1.9.1",
-    "zod": "^4.6.7"
+    "smol-toml": "catalog:",
+    "zod": "catalog:"
   }
 }

@@ -35,13 +35,13 @@
   },
   "dependencies": {
     "@covel/shared": "workspace:*",
-    "smol-toml": "^1.9.1",
-    "undici": "8.13.1",
-    "zod": "^4.6.7"
+    "smol-toml": "catalog:",
+    "undici": "catalog:",
+    "zod": "catalog:"
   },
   "devDependencies": {
-    "@types/node": "^26.6.11",
-    "typescript": "^7.0.2",
-    "vitest": "^5.1.2"
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
   }
 }

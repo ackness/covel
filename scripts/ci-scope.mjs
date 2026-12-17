@@ -14,8 +14,6 @@ const siteInputs = new Set([
   "package.json",
   "pnpm-lock.yaml",
   "pnpm-workspace.yaml",
-  ".npmrc",
-  ".pnpmfile.cjs",
   "mise.toml",
   "tsconfig.json",
   "turbo.json",

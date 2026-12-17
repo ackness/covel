@@ -29,9 +29,9 @@
     "electron": "45.4.1",
     "electron-builder": "26.18.1",
     "esbuild": "^0.28.2",
-    "tsx": "4.23.15",
-    "typescript": "^7.0.2",
-    "undici": "8.13.1",
-    "zod": "^4.6.7"
+    "tsx": "catalog:",
+    "typescript": "catalog:",
+    "undici": "catalog:",
+    "zod": "catalog:"
   }
 }

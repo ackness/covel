@@ -22,7 +22,7 @@
     "plugins/living-world-rules/server/project-world-ir.js",
     "packages/runtime/tests/test-plugins/evaluation-consumer/{handler,server}.js",
   ],
-  "ignorePatterns": ["templates/**", "apps/desktop/staging/**"],
+  "ignorePatterns": ["templates/**"],
   // Playwright tests run page.evaluate(() => import("/src/...")) against the Vite dev server.
   "ignoreUnresolvedImports": ["/src/**"],
   // Desktop depends on Web to order and stage its build, without a source import.

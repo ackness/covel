@@ -18,7 +18,7 @@
  */
 
 import type { ReactElement } from "react";
-import { useSession } from "@/stores/session-store.js";
+import { useOptionalSessionState } from "@/stores/session-store/context.js";
 import { AssetRender } from "./AssetRender.js";
 
 export interface AssetTurnSidebarProps {
@@ -32,16 +32,10 @@ export function AssetTurnSidebar({
   sessionId: sessionIdOverride,
 }: AssetTurnSidebarProps): ReactElement | null {
   // Soft-bind: when no SessionProvider is mounted (debug pages, isolated
-  // tests) we return null. Throwing here would crash the catalog renderer.
-  let assets: readonly import("@covel/shared").AssetGenerateView[] | undefined;
-  let sessionId: string | undefined;
-  try {
-    const { state } = useSession();
-    assets = state.assetsByTurn.get(turnId);
-    sessionId = sessionIdOverride ?? state.session?.id ?? "";
-  } catch {
-    return null;
-  }
+  // tests) we return null rather than crashing the catalog renderer.
+  const state = useOptionalSessionState();
+  const assets = state?.assetsByTurn.get(turnId);
+  const sessionId = sessionIdOverride ?? state?.session?.id ?? "";
 
   if (!assets || assets.length === 0) return null;
 
@@ -51,7 +45,7 @@ export function AssetTurnSidebar({
       data-turn-id={turnId}
     >
       {assets.map((view) => (
-        <AssetRender key={view.id} view={view} sessionId={sessionId ?? ""} />
+        <AssetRender key={view.id} view={view} sessionId={sessionId} />
       ))}
     </div>
   );

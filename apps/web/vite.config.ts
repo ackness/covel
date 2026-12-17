@@ -195,63 +195,68 @@ export default defineConfig(({ mode }) => ({
         //   - `markdown-vendor`: react-markdown + remark/rehype (lazy on
         //                       message render)
         //   - `json-render-vendor` / `radix-vendor` / `forms-vendor`: see below
-        manualChunks(id) {
-          // Zod's settings travel with Zod: a vendor chunk that builds
-          // schemas while it loads runs before the entry module's body, and
-          // would otherwise make Zod probe for `eval` first (lib/zod-config.ts).
-          if (id.endsWith("/src/lib/zod-config.ts")) return "forms-vendor";
-          if (!id.includes("node_modules")) return undefined;
-          // Match against the path AFTER node_modules/ to be resilient to
-          // pnpm's `.pnpm/<pkg>@<ver>/node_modules/<pkg>/` layout.
-          const after = id.split("node_modules/").pop() ?? "";
-          if (
-            /^(?:\.pnpm\/[^/]+\/node_modules\/)?(react|react-dom|scheduler)\//.test(
-              after,
-            )
-          ) {
-            return "react-vendor";
-          }
-          if (/(?:^|\/)@tanstack\/(?:react-)?router/.test(after)) {
-            return "router-vendor";
-          }
-          if (/(?:^|\/)(react-i18next|i18next)\//.test(after)) {
-            return "i18n-vendor";
-          }
-          if (
-            /(?:^|\/)(react-markdown|remark-|rehype-|hast-util|mdast-util|micromark)/.test(
-              after,
-            )
-          ) {
-            return "markdown-vendor";
-          }
-          // NOTE: react-force-graph + d3 are deliberately NOT given a manual
-          // chunk. They are reachable only through `lazy(() => import(...))` in
-          // lib/graph-canvas.tsx, so rolldown already isolates them in an async
-          // chunk. Forcing them into a named chunk pulled a shared React CJS
-          // interop module in with them, which made every other chunk — react-
-          // vendor included — statically depend on 194 kB of graph code on the
-          // landing page. Measured, not theoretical: see the audit.
-          // json-render engine (core + react bindings) — drives every plugin
-          // panel and the message surface, so it can't be lazy, but peeling it
-          // into its own chunk trims the main bundle and lets it load in
-          // parallel (M-03 bundle budget).
-          if (/(?:^|\/)@json-render\//.test(after)) {
-            return "json-render-vendor";
-          }
-          // Radix primitives (dialog/tabs/scroll-area/…) + the umbrella
-          // Radix UI packages — shared across screens.
-          if (/(?:^|\/)@radix-ui\//.test(after)) {
-            return "radix-vendor";
-          }
-          // Zod validates panel + form boundaries and is needed eagerly (the
-          // settings registry builds its schemas at boot). `yaml` is NOT listed
-          // here: it is only reached through `await import("yaml")` in the
-          // dimension importer, and grouping it with zod would drag it onto the
-          // critical path — the same mistake the graph chunk made above.
-          if (/(?:^|\/)zod\//.test(after)) {
-            return "forms-vendor";
-          }
-          return undefined;
+        //
+        // NOTE: react-force-graph + d3 are deliberately NOT given a group.
+        // They are reachable only through `lazy(() => import(...))` in
+        // lib/graph-canvas.tsx, so Rolldown already isolates them in an async
+        // chunk. Forcing them into a named group pulled a shared React CJS
+        // interop module in with them, which made every other chunk — react-
+        // vendor included — statically depend on 194 kB of graph code on the
+        // landing page. Measured, not theoretical: see the audit.
+        codeSplitting: {
+          groups: [
+            {
+              name: "react-vendor",
+              priority: 30,
+              test: /[\\/]node_modules[\\/](?:react|react-dom|scheduler)[\\/]/,
+            },
+            // Zod validates panel + form boundaries and is needed eagerly (the
+            // settings registry builds its schemas at boot). Zod's settings
+            // (`lib/zod-config.ts`) travel with Zod so a vendor chunk that
+            // builds schemas while loading never makes Zod probe for `eval`
+            // first. Must outrank `json-render-vendor` (which depends on zod)
+            // so zod stays in `forms-vendor` alongside `zod-config.ts`.
+            // `yaml` is NOT listed here: it is only reached through
+            // `await import("yaml")` in the dimension importer, and grouping
+            // it with zod would drag it onto the critical path.
+            {
+              name: "forms-vendor",
+              priority: 25,
+              test: /(?:[\\/]src[\\/]lib[\\/]zod-config\.ts$|[\\/]node_modules[\\/]zod[\\/])/,
+            },
+            {
+              name: "router-vendor",
+              priority: 20,
+              test: /[\\/]node_modules[\\/]@tanstack[\\/](?:react-)?router/,
+            },
+            {
+              name: "i18n-vendor",
+              priority: 20,
+              test: /[\\/]node_modules[\\/](?:react-i18next|i18next)[\\/]/,
+            },
+            {
+              name: "markdown-vendor",
+              priority: 20,
+              test: /[\\/]node_modules[\\/](?:react-markdown|remark-|rehype-|hast-util|mdast-util|micromark)/,
+            },
+            // Radix primitives (dialog/tabs/scroll-area/…) + the umbrella
+            // Radix UI packages — shared across screens.
+            {
+              name: "radix-vendor",
+              priority: 20,
+              test: /[\\/]node_modules[\\/]@radix-ui[\\/]/,
+            },
+            // json-render engine (core + react bindings) — drives every plugin
+            // panel and the message surface, so it can't be lazy, but peeling it
+            // into its own chunk trims the main bundle and lets it load in
+            // parallel (M-03 bundle budget). Lower priority than `react-vendor`
+            // and `forms-vendor` so its transitive `react`/`zod` deps stay there.
+            {
+              name: "json-render-vendor",
+              priority: 10,
+              test: /[\\/]node_modules[\\/]@json-render[\\/]/,
+            },
+          ],
         },
       },
     },

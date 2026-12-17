@@ -47,8 +47,8 @@
     "prepare": "pnpm run build"
   },
   "devDependencies": {
-    "typescript": "^7.0.2",
-    "vitest": "^5.1.2"
+    "typescript": "catalog:",
+    "vitest": "catalog:"
   },
   "peerDependencies": {
     "zod": "^4.6.7"

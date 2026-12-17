@@ -227,7 +227,7 @@ test("Site builds hash content, configuration and base paths independently", () 
       ["mise.toml", ids],
       ["tsconfig.json", ids],
       ["pnpm-lock.yaml", ids],
-      [".npmrc", ids],
+      ["pnpm-workspace.yaml", ids],
       ["scripts/require-pnpm.mjs", ids],
       ["packages/runtime/src/unrelated.ts", []],
     ]) {
