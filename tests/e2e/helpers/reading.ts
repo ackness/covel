@@ -7,7 +7,7 @@ export async function suggestTurnUpdates(page: Page) {
   });
   const result = await page.evaluate(
     async (value) => {
-      const path = "/src/experiments/reading/reading-setting-widget.tsx";
+      const path = "/src/settings/reading-proposal/reading-setting-widget.tsx";
       const { proposeReadingChange } = await import(path);
       return proposeReadingChange({ value, requestId: crypto.randomUUID() });
     },

@@ -840,7 +840,7 @@ describe("useGameViewComposer modes", () => {
     expect(onSendMessage).not.toHaveBeenCalled();
   });
 
-  it.each(["fields", "mode"])(
+  it.each(["fields", "mode", "text"] as const)(
     "keeps new %s separate from a stopped action",
     (edit) => {
       const { result, rerender } = setup([]);
@@ -852,6 +852,8 @@ describe("useGameViewComposer modes", () => {
       expect(sessionMock.submitComposerAction).toHaveBeenCalledOnce();
       if (edit === "fields") {
         act(() => result.current.composerModes.setFieldValue("target", "Ada"));
+        act(() => result.current.setInputValue("second"));
+      } else if (edit === "text") {
         act(() => result.current.setInputValue("second"));
       } else {
         act(() => result.current.composerModes.selectKind("act"));
@@ -868,6 +870,12 @@ describe("useGameViewComposer modes", () => {
         if (edit === "fields") {
           expect(result.current.inputValue).toBe("second");
           expect(result.current.composerModes.fieldValues.target).toBe("Ada");
+        } else if (edit === "text") {
+          expect(result.current.inputValue).toBe("second");
+          expect(result.current.composerModes.mode.kind).toBe(kind);
+          expect(
+            result.current.composerModes.fieldValues.target,
+          ).toBeUndefined();
         } else {
           expect(result.current.inputValue).toBe("");
           expect(result.current.composerModes.mode.kind).toBe("act");
@@ -896,6 +904,31 @@ describe("useGameViewComposer modes", () => {
       );
     },
   );
+
+  it("keeps edited structured fields separate from a stopped action after sending a slash line", () => {
+    const { result, rerender, onSendMessage } = setup([]);
+    const kind = "whisper-pack/whisper";
+    act(() => result.current.composerModes.selectKind(kind));
+    act(() => result.current.composerModes.setFieldValue("target", "Ada"));
+    act(() => result.current.setInputValue("/unknown"));
+    act(() => result.current.handleSubmit());
+    expect(onSendMessage).toHaveBeenCalledExactlyOnceWith("/unknown");
+    expect(result.current.inputValue).toBe("");
+    expect(result.current.composerModes.fieldValues.target).toBe("Ada");
+
+    sessionMock.restoredInput = {
+      requestId: "stopped",
+      content: "first",
+      kind,
+      fields: { target: "Bo" },
+    };
+    rerender();
+    expect(result.current.composerModes.fieldValues.target).toBe("Ada");
+    expect(result.current.composerModes.switchDraft).toBeTypeOf("function");
+    act(() => result.current.composerModes.switchDraft?.());
+    expect(result.current.inputValue).toBe("first");
+    expect(result.current.composerModes.fieldValues.target).toBe("Bo");
+  });
 
   it("takes back the mode, text and fields of a submission stopped before it started", () => {
     const { result, rerender } = setup([]);

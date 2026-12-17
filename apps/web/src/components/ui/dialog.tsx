@@ -20,7 +20,10 @@ export function useDialogFocusReturn() {
     },
     restore(event: Event, fallbacks: Iterable<HTMLElement> = []) {
       // Radix defers unmount focus. A replacement dialog may already own it.
-      if (document.activeElement !== document.body) return;
+      if (document.activeElement !== document.body) {
+        event.preventDefault();
+        return;
+      }
       const original = opener.current;
       opener.current = null;
       for (const target of [original, ...fallbacks]) {

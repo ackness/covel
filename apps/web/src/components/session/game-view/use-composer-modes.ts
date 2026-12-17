@@ -225,7 +225,7 @@ export function useComposerModes({
         if (!admitted(sent)) return false;
         setSelected(({ restoredDrafts: _sent, ...current }) => ({
           ...current,
-          edited: false,
+          ...(mode.kind === "say" ? { edited: false } : {}),
         }));
         return true;
       }

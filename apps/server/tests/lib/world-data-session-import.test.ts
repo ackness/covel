@@ -2131,6 +2131,7 @@ describe("world data session importer", () => {
           { id: "empty", content, extra: null },
           { id: "plain", content },
           { id: "named", content, extra: { title: "Title" } },
+          { id: "titled", title: "Rule A", content, extra: null },
         ]);
       const { worldRoot, worldId, worldsDir } = await makeWorld({
         descriptor: `sources:
@@ -2158,7 +2159,7 @@ describe("world data session importer", () => {
       };
       try {
         await addSession(store, sessionId, activePlugins);
-        expect((await importWorldDataForSession(options)).written).toBe(6);
+        expect((await importWorldDataForSession(options)).written).toBe(8);
         await writeFile(
           path.join(worldRoot, "data/rules.json"),
           records("new"),
@@ -2168,9 +2169,10 @@ describe("world data session importer", () => {
           dryRun: false,
         });
         expect(updated.conflicts).toEqual([]);
-        expect(updated.upserted).toBe(6);
+        expect(updated.upserted).toBe(8);
         const entries = await store.listSessionLorebookEntries(sessionId);
         expect(entries.map((entry) => entry.content)).toEqual([
+          "new",
           "new",
           "new",
           "new",
@@ -2178,6 +2180,9 @@ describe("world data session importer", () => {
         expect(
           entries.find((entry) => entry.id === "rules:named")?.extra,
         ).toEqual({ title: "Title" });
+        expect(
+          entries.find((entry) => entry.id === "rules:titled")?.extra,
+        ).toEqual({ title: "Rule A" });
         expect(
           (
             await store.getPluginData(
@@ -2188,6 +2193,16 @@ describe("world data session importer", () => {
             )
           )?.value,
         ).toMatchObject({ content: "new", extra: null });
+        expect(
+          (
+            await store.getPluginData(
+              sessionId,
+              "world-rules",
+              "rules",
+              "titled",
+            )
+          )?.value,
+        ).toMatchObject({ content: "new", title: "Rule A", extra: null });
       } finally {
         await store.close();
       }

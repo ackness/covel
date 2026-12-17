@@ -10,12 +10,10 @@ export function ProposalReviewBar({
   host,
   proposal,
   applying,
-  onAfterApply,
 }: {
   readonly host: ReadingProposalHost;
   readonly proposal: ProposalSnapshot | null;
   readonly applying: boolean;
-  readonly onAfterApply?: () => void;
 }) {
   const { t } = useTranslation();
   const heading = useId();
@@ -25,7 +23,6 @@ export function ProposalReviewBar({
 
   return (
     <div
-      data-agent-hidden=""
       role="group"
       aria-labelledby={heading}
       aria-describedby={description}
@@ -48,19 +45,7 @@ export function ProposalReviewBar({
           className="pointer-coarse:min-h-11 pointer-coarse:min-w-11 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
           aria-disabled={applying}
           onClick={() => {
-            if (applying) return;
-            const { attachToken } = host.getState();
-            void host.apply(requestId, dialogInstanceId).then((receipt) => {
-              const current = host.getState();
-              if (
-                receipt.ok &&
-                current.active &&
-                current.attachToken === attachToken &&
-                current.proposal?.requestId === requestId
-              ) {
-                onAfterApply?.();
-              }
-            });
+            if (!applying) void host.apply(requestId, dialogInstanceId);
           }}
         >
           {applying

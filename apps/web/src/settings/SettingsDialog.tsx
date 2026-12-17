@@ -58,8 +58,8 @@ import {
   READING_KEYS,
   type NavNode,
 } from "./navigation.js";
-import { READING_TARGET_KEY } from "@/experiments/reading/reading-commands.js";
-import { ReadingSettingWidget } from "@/experiments/reading/reading-setting-widget.js";
+import { READING_TARGET_KEY } from "./reading-proposal/reading-commands.js";
+import { ReadingSettingWidget } from "./reading-proposal/reading-setting-widget.js";
 import { SettingWidget } from "./widgets/index.js";
 import { SettingFieldList, SettingsPaneHeader } from "./pane-layout.js";
 import { useSetting, useSettingsStore } from "./use-settings.js";

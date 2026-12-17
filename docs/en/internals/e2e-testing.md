@@ -50,10 +50,10 @@ When `E2E_BASE_URL` is not set, Playwright starts its own isolated set of test s
 
 The specs are split into two projects. The configuration sorts each file automatically, so you do not need to register anything by hand.
 
-| Project        | Frontend               | Which specs                                                                       |
-| -------------- | ---------------------- | --------------------------------------------------------------------------------- |
-| `chromium`     | Built page (5183)      | All the others                                                                    |
-| `chromium-dev` | Vite dev server (5181) | Specs that load application source modules inside the page (`import("/src/...")`) |
+| Project        | Frontend               | Which specs                                                                                                                              |
+| -------------- | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `chromium`     | Built page (5183)      | All the others                                                                                                                           |
+| `chromium-dev` | Vite dev server (5181) | Specs that load application source modules inside the page (`import("/src/...")`), directly or through a local helper under `tests/e2e/` |
 
 - The built page is the version players actually run, and it loads much faster. The dev server is a single process that has to serve several hundred modules for each new browser context, so adding workers does not help; they still queue.
 - The `expect` timeout for `chromium-dev` is 20 seconds; production uses 5 seconds locally and 10 in CI. The dev server transforms modules only when they are first requested, so first-screen time varies with machine load.
@@ -101,7 +101,7 @@ To check setup, character creation and plugin scheduling across turns with a rea
 
 `tests/e2e/helpers/player.ts` provides the common actions and assertions for session specs. New specs use them directly, and do not copy their own versions.
 
-A new spec runs on the built page by default. A spec that calls application modules in the page through `import("/src/...")` runs its entire file in `chromium-dev`. Put cases that use only the UI or HTTP in separate files so they can use the built page.
+A new spec runs on the built page by default. A spec that calls application modules in the page through `import("/src/...")` — directly or by importing a local helper under `tests/e2e/` that does — runs its entire file in `chromium-dev`. Keep `/src/` imports out of shared helpers like `helpers/player.ts`, and put cases that use only the UI or HTTP in separate files so they can use the built page.
 
 | Helper                       | Purpose                                                                                                 |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------- |

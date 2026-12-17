@@ -13,6 +13,7 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
+  useDialogFocusReturn,
 } from "../dialog.js";
 
 describe("Dialog focus and outside interaction", () => {
@@ -132,5 +133,146 @@ describe("Dialog focus and outside interaction", () => {
     await clickOutside(screen.getByTestId("outside-btn"));
     expect(noticeSpy).toHaveBeenCalledTimes(2);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("suppresses deferred Radix focus return when another element already owns focus", async () => {
+    let closeEventPrevented: boolean | undefined;
+    function Harness() {
+      const [open, setOpen] = useState(false);
+      const returnFocus = useDialogFocusReturn();
+      return (
+        <div>
+          <button
+            type="button"
+            data-testid="opener"
+            onClick={() => setOpen(true)}
+          >
+            Open
+          </button>
+          <button type="button" data-testid="next-target">
+            Next target
+          </button>
+          <Dialog open={open} onOpenChange={setOpen}>
+            <DialogContent
+              onOpenAutoFocus={() => {
+                returnFocus.remember();
+              }}
+              onCloseAutoFocus={(event) => {
+                returnFocus.restore(event);
+                closeEventPrevented = event.defaultPrevented;
+              }}
+            >
+              <DialogHeader>
+                <DialogTitle>Replacement focus</DialogTitle>
+                <DialogDescription>Dialog body</DialogDescription>
+              </DialogHeader>
+              <button type="button" onClick={() => setOpen(false)}>
+                Close dialog
+              </button>
+            </DialogContent>
+          </Dialog>
+        </div>
+      );
+    }
+
+    render(<Harness />);
+    const opener = screen.getByTestId("opener");
+    opener.focus();
+    fireEvent.click(opener);
+    await waitFor(() => expect(screen.getByRole("dialog")).toBeTruthy());
+
+    fireEvent.click(screen.getByRole("button", { name: "Close dialog" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    // Another dialog or control takes focus before Radix's setTimeout(0) fires.
+    const nextTarget = screen.getByTestId("next-target");
+    nextTarget.focus();
+    expect(document.activeElement).toBe(nextTarget);
+
+    // Wait past Radix FocusScope's deferred unmount timer.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(closeEventPrevented).toBe(true);
+    expect(document.activeElement).toBe(nextTarget);
+  });
+
+  it("skips aria-hidden and inert targets and falls back to the first usable trigger", async () => {
+    function Harness() {
+      const [open, setOpen] = useState(false);
+      const [hideOpener, setHideOpener] = useState(false);
+      const returnFocus = useDialogFocusReturn();
+      return (
+        <div>
+          <div aria-hidden={hideOpener ? "true" : undefined}>
+            <button
+              type="button"
+              data-testid="opener"
+              onClick={() => setOpen(true)}
+            >
+              Open
+            </button>
+          </div>
+          <div inert>
+            <button
+              type="button"
+              data-fallback-trigger=""
+              data-testid="inert-fallback"
+            >
+              Inert fallback
+            </button>
+          </div>
+          <button
+            type="button"
+            data-fallback-trigger=""
+            data-testid="visible-fallback"
+          >
+            Visible fallback
+          </button>
+          <Dialog open={open} onOpenChange={setOpen}>
+            <DialogContent
+              onOpenAutoFocus={() => {
+                returnFocus.remember();
+              }}
+              onCloseAutoFocus={(event) => {
+                returnFocus.restore(
+                  event,
+                  document.querySelectorAll<HTMLElement>(
+                    "[data-fallback-trigger]",
+                  ),
+                );
+              }}
+            >
+              <DialogHeader>
+                <DialogTitle>Fallback focus</DialogTitle>
+                <DialogDescription>Dialog body</DialogDescription>
+              </DialogHeader>
+              <button
+                type="button"
+                onClick={() => {
+                  setHideOpener(true);
+                  setOpen(false);
+                }}
+              >
+                Hide opener and close
+              </button>
+            </DialogContent>
+          </Dialog>
+        </div>
+      );
+    }
+
+    render(<Harness />);
+    const opener = screen.getByTestId("opener");
+    opener.focus();
+    fireEvent.click(opener);
+    await waitFor(() => expect(screen.getByRole("dialog")).toBeTruthy());
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Hide opener and close" }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByTestId("visible-fallback"),
+      ),
+    );
   });
 });
