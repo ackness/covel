@@ -98,6 +98,7 @@ export function MusicMenuControls({
           type="checkbox"
           role="switch"
           checked={enabled}
+          aria-checked={enabled}
           onChange={(event) => void setEnabled(event.target.checked)}
         />
         <span>{t("session.musicAllGames")}</span>

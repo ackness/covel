@@ -1,7 +1,16 @@
 {
   // `pnpm check` runs Oxlint with --deny-warnings, so every rule left on is a
-  // gate. The rules below are off because this codebase uses the flagged
-  // pattern on purpose.
+  // gate. Explicit `plugins` replaces Oxlint's default set, so keep the three
+  // defaults (`unicorn`, `typescript`, `oxc`) alongside the enabled extras.
+  "plugins": [
+    "unicorn",
+    "typescript",
+    "oxc",
+    "import",
+    "promise",
+    "react",
+    "jsx-a11y",
+  ],
   "rules": {
     // `for (const x of [...collection])` iterates a snapshot while the loop
     // body adds to or removes from the collection.
@@ -11,6 +20,31 @@
     "require-yield": "off",
     // Path and URL validation matches control characters to reject them.
     "no-control-regex": "off",
+    // Node's custom DNS `lookup` adapter and i18next's backend `read` bridge
+    // invoke library callbacks from promise chains on purpose.
+    "promise/no-callback-in-promise": "off",
+    // React Compiler / hook-dependency rules with existing backlog hits are
+    // deferred to follow-up burn-down passes.
+    "react-hooks/exhaustive-deps": "off",
+    "react/set-state-in-effect": "off",
+    "react/refs": "off",
+    "react/immutability": "off",
+    "react/preserve-manual-memoization": "off",
+    "react/static-components": "off",
+    // Custom Tailwind/Radix primitives use explicit ARIA roles, AI/user media
+    // lacks subtitle tracks, and modal/palette inputs focus intentionally.
+    "jsx-a11y/prefer-tag-over-role": "off",
+    "jsx-a11y/media-has-caption": "off",
+    "jsx-a11y/no-autofocus": "off",
+    // UI wrapper components (`ui/label.tsx`, separator/backdrop stopPropagation
+    // handlers) and interactive-focus backlog are deferred to an a11y pass.
+    "jsx-a11y/control-has-associated-label": "off",
+    "jsx-a11y/label-has-associated-control": "off",
+    "jsx-a11y/click-events-have-key-events": "off",
+    "jsx-a11y/no-static-element-interactions": "off",
+    "jsx-a11y/no-noninteractive-element-interactions": "off",
+    "jsx-a11y/no-noninteractive-element-to-interactive-role": "off",
+    "jsx-a11y/interactive-supports-focus": "off",
   },
   "overrides": [
     {
@@ -26,6 +60,26 @@
       },
     },
     {
+      // Enforce Hook call-order rules in React app workspaces only so
+      // non-React `use*` helpers (`useRunTempDir`, `useHookScope`, etc.) stay
+      // clean.
+      "files": [
+        "apps/web/src/**/*.ts",
+        "apps/web/src/**/*.tsx",
+        "apps/site/src/**/*.ts",
+        "apps/site/src/**/*.tsx",
+      ],
+      "excludeFiles": [
+        // Non-React helpers whose names happen to start with `use*`
+        // (`useRemoteUiCache`, `useVariable`).
+        "apps/web/src/services/data-service/remote.ts",
+        "apps/web/src/theme-system/theme-css-derive.ts",
+      ],
+      "rules": {
+        "react-hooks/rules-of-hooks": "error",
+      },
+    },
+    {
       "files": [
         "**/*.test.ts",
         "**/*.test.tsx",
@@ -37,6 +91,10 @@
       ],
       "rules": {
         "typescript/no-explicit-any": "off",
+        // Test harnesses commonly capture hook output into outer `let` vars
+        // and stub router `<Link>` as `<a {...props} />`.
+        "react/globals": "off",
+        "jsx-a11y/anchor-is-valid": "off",
       },
     },
   ],

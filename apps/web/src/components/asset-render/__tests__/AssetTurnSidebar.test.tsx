@@ -22,21 +22,15 @@ interface FakeSessionState {
   assetsByTurn: Map<string, readonly AssetGenerateView[]>;
 }
 
-const fakeSessionState: { current: FakeSessionState | "throws" } = {
+const fakeSessionState: { current: FakeSessionState | null } = {
   current: {
     session: { id: "sess-1" },
     assetsByTurn: new Map(),
   },
 };
 
-vi.mock("@/stores/session-store.js", () => ({
-  useSession: () => {
-    const cur = fakeSessionState.current;
-    if (cur === "throws") {
-      throw new Error("no SessionProvider");
-    }
-    return { state: cur };
-  },
+vi.mock("@/stores/session-store/context.js", () => ({
+  useOptionalSessionState: () => fakeSessionState.current,
 }));
 
 vi.mock("@/components/Media.js", () => ({
@@ -204,7 +198,7 @@ describe("<AssetTurnSidebar>", () => {
   });
 
   it("returns null gracefully when no SessionProvider is mounted", () => {
-    fakeSessionState.current = "throws";
+    fakeSessionState.current = null;
     const { container } = render(<AssetTurnSidebar turnId="turn-1" />);
     expect(container.firstChild).toBeNull();
   });
