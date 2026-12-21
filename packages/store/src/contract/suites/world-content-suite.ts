@@ -141,11 +141,12 @@ export function registerWorldContentSuite(getStore: () => DataStore) {
       await store.saveWorldRevision(old);
       await expect(
         store.withTransaction(async (tx) => {
-          await tx.saveWorldRevision(makeWorldRevision());
+          const revision = makeWorldRevision();
+          await tx.saveWorldRevision(revision);
           await tx.setSessionWorldBinding(makeWorldBinding());
           await tx.markSessionSeedCompleted(makeSeedCompletion());
           await tx.deleteWorld(old.worldId);
-          expect(await tx.countWorldRevisionBindings("rev-1")).toBe(1);
+          expect(await tx.countWorldRevisionBindings(revision.id)).toBe(1);
           expect(await tx.getWorldRevision("old")).toBeNull();
           throw new Error("cancel");
         }),
@@ -181,14 +182,35 @@ export function registerWorldContentSuite(getStore: () => DataStore) {
       await store.deleteSession(sessionId);
       await store.deleteWorld(revision.worldId);
       expect(await store.getWorldRevision(revision.id)).toBeNull();
+      // Cold restore rejects tampered lore reusing the authentic id/digest without poisoning the slot.
+      await expect(
+        replaceSessionFromCheckpoint(store, {
+          ...checkpoint,
+          worldRevision: {
+            ...revision,
+            publicContent: { ...revision.publicContent, lore: "Tampered" },
+          },
+        }),
+      ).rejects.toThrow();
+      expect(await store.getWorldRevision(revision.id)).toBeNull();
       await replaceSessionFromCheckpoint(store, checkpoint);
       expect(await store.getWorld(revision.worldId)).toBeNull();
       expect(await store.getWorldRevision(revision.id)).toEqual(revision);
       expect(await store.getSessionWorldBinding(sessionId)).toEqual(binding);
       expect(await store.listSessionSeedCompletions(sessionId)).toEqual([seed]);
+      // Repeat restore is idempotent.
+      await replaceSessionFromCheckpoint(store, checkpoint);
+      expect(await store.getWorldRevision(revision.id)).toEqual(revision);
       for (const invalid of [
         { worldRevision: null },
+        { worldRevision: null, worldBinding: null },
         { worldRevision: { ...revision, availableLocales: ["en-US"] } },
+        {
+          worldRevision: {
+            ...revision,
+            publicContent: { ...revision.publicContent, lore: "Tampered" },
+          },
+        },
         { worldBinding: { ...binding, sessionId: "other" } },
         { worldBinding: { ...binding, worldRevisionId: "other" } },
         { worldRevision: { ...revision, contentDigest: "conflict" } },

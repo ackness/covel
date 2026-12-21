@@ -1,3 +1,4 @@
+import { worldRevisionDigest } from "@covel/shared/world-content";
 import type {
   CharacterRecord,
   EventRecord,
@@ -263,43 +264,76 @@ export function makePlayerInput(
   };
 }
 
+const DEFAULT_WORLD_REVISION_CONTENT = {
+  schemaVersion: 2 as const,
+  manifest: {
+    schemaVersion: 2 as const,
+    defaultLocale: "zh-CN",
+    name: "Harbor",
+    summary: "At sea",
+  },
+  publicContent: {
+    lore: "Harbor",
+    records: [],
+    assets: [],
+    localeOverlays: { "en-US": { locale: "en-US", lore: "Port" } },
+  },
+  narratorContent: {
+    lore: "narrator-private",
+    localeOverlays: { "en-US": "guide-private" },
+  },
+  hiddenContent: {
+    records: [
+      {
+        contract: "notes@1",
+        key: "note",
+        value: { text: "hidden-private" },
+        visibility: "hidden" as const,
+      },
+    ],
+    localeOverlays: {},
+  },
+};
+
+const DEFAULT_WORLD_REVISION_ID = worldRevisionDigest(
+  DEFAULT_WORLD_REVISION_CONTENT,
+).id;
+
 export function makeWorldRevision(
   overrides?: Partial<WorldRevisionRecord>,
 ): WorldRevisionRecord {
+  const schemaVersion =
+    overrides?.schemaVersion ?? DEFAULT_WORLD_REVISION_CONTENT.schemaVersion;
+  const manifest =
+    overrides?.manifest ??
+    structuredClone(DEFAULT_WORLD_REVISION_CONTENT.manifest);
+  const publicContent =
+    overrides?.publicContent ??
+    structuredClone(DEFAULT_WORLD_REVISION_CONTENT.publicContent);
+  const narratorContent =
+    overrides?.narratorContent ??
+    structuredClone(DEFAULT_WORLD_REVISION_CONTENT.narratorContent);
+  const hiddenContent =
+    overrides?.hiddenContent ??
+    structuredClone(DEFAULT_WORLD_REVISION_CONTENT.hiddenContent);
+  const computed = worldRevisionDigest({
+    schemaVersion,
+    manifest,
+    publicContent,
+    narratorContent,
+    hiddenContent,
+  });
   return {
-    id: "rev-1",
+    id: computed.id,
     worldId: "world-1",
-    contentDigest: "digest-1",
-    schemaVersion: 2,
-    defaultLocale: "zh-CN",
+    contentDigest: computed.contentDigest,
+    schemaVersion,
+    defaultLocale: manifest.defaultLocale,
     availableLocales: ["zh-CN", "en-US"],
-    manifest: {
-      schemaVersion: 2,
-      defaultLocale: "zh-CN",
-      name: "Harbor",
-      summary: "At sea",
-    },
-    publicContent: {
-      lore: "Harbor",
-      records: [],
-      assets: [],
-      localeOverlays: { "en-US": { locale: "en-US", lore: "Port" } },
-    },
-    narratorContent: {
-      lore: "narrator-private",
-      localeOverlays: { "en-US": "guide-private" },
-    },
-    hiddenContent: {
-      records: [
-        {
-          contract: "notes@1",
-          key: "note",
-          value: { text: "hidden-private" },
-          visibility: "hidden",
-        },
-      ],
-      localeOverlays: {},
-    },
+    manifest,
+    publicContent,
+    narratorContent,
+    hiddenContent,
     createdAt: ts(),
     ...overrides,
   };
@@ -310,7 +344,7 @@ export function makeWorldBinding(
   return {
     sessionId: "sess-1",
     worldId: "world-1",
-    worldRevisionId: "rev-1",
+    worldRevisionId: DEFAULT_WORLD_REVISION_ID,
     locale: "zh-CN",
     receiverBindings: [
       {
@@ -335,7 +369,7 @@ export function makeSeedCompletion(
     pluginId: "receiver",
     contract: "items@1",
     namespace: "items",
-    worldRevisionId: "rev-1",
+    worldRevisionId: DEFAULT_WORLD_REVISION_ID,
     seededAt: ts(),
     ...overrides,
   };

@@ -33,6 +33,8 @@ import {
   makeTurnMessage,
   makeTurnResult,
   makeWorld,
+  makeWorldBinding,
+  makeWorldRevision,
   makeSeedCompletion,
 } from "../src/contract/test-fixtures.js";
 
@@ -78,16 +80,36 @@ const domainRecords = {
   jobStatus: [makeJobStatus()],
   runtimeExports: [makeRuntimeExport()],
 };
+const worldRevision = makeWorldRevision({
+  manifest: {
+    schemaVersion: 2,
+    id: "world-1",
+    defaultLocale: "zh-CN",
+    name: "Harbor",
+    summary: "At sea",
+  },
+});
+const worldBinding = makeWorldBinding({
+  sessionId,
+  worldId: "world-1",
+  worldRevisionId: worldRevision.id,
+  locale: "zh-CN",
+});
+const seedCompletion = makeSeedCompletion({
+  sessionId,
+  worldRevisionId: worldRevision.id,
+});
 const checkpoint: BrowserCheckpoint = JSON.parse(
   JSON.stringify({
     schemaVersion: 4,
-    worldRevision: null,
-    worldBinding: null,
+    worldRevision,
+    worldBinding,
     sessionId,
     profile: "browser-private",
     session: makeSession({ id: sessionId }),
     world: makeWorld({ id: "world-1" }),
     ...domainRecords,
+    seedCompletions: [seedCompletion],
     characterSchema: null,
     revision: 1,
     actionId: "action-1",
@@ -866,6 +888,283 @@ describe("orchestration checkpoint boundaries", () => {
           ],
         }),
       ).toThrow(BrowserSyncValidationError);
+    }
+  });
+});
+
+describe("world revision digest and binding integrity", () => {
+  it("rejects tampered worldRevision content reusing the original id and digest on both validation and cold restore", async () => {
+    const tampered: BrowserCheckpoint = {
+      ...checkpoint,
+      worldRevision: {
+        ...checkpoint.worldRevision!,
+        publicContent: {
+          ...checkpoint.worldRevision!.publicContent,
+          lore: "TAMPERED_LORE",
+        },
+      },
+    };
+    expect(() => validateBrowserCheckpoint(tampered)).toThrow(
+      BrowserSyncValidationError,
+    );
+    expect(() => validateBrowserCheckpoint(tampered)).toThrow(/contentDigest/);
+
+    const coldStore = createMemoryStore();
+    await expect(
+      replaceSessionFromCheckpoint(coldStore, tampered),
+    ).rejects.toThrow(BrowserSyncValidationError);
+    expect(await coldStore.getWorldRevision(worldRevision.id)).toBeNull();
+    expect(await coldStore.getSession(sessionId)).toBeNull();
+
+    // Subsequent authentic publication/import sees the real revision untouched.
+    await coldStore.saveWorldRevision(worldRevision);
+    expect(
+      (await coldStore.getWorldRevision(worldRevision.id))?.publicContent.lore,
+    ).toBe("Harbor");
+    await coldStore.close();
+  });
+
+  it("rejects tampered id, manifest mismatches, and invalid availableLocales", () => {
+    const rev = checkpoint.worldRevision!;
+    const cases: [string, unknown][] = [
+      ["forged id", { ...rev, id: "rev_00000000000000000000000000000000" }],
+      ["forged contentDigest", { ...rev, contentDigest: "a".repeat(64) }],
+      [
+        "manifest.id mismatch",
+        makeWorldRevision({
+          worldId: "world-1",
+          manifest: {
+            ...rev.manifest,
+            id: "other-world",
+          },
+        }),
+      ],
+      ["defaultLocale mismatch", { ...rev, defaultLocale: "en-US" }],
+      [
+        "defaultLocale inside overlays",
+        makeWorldRevision({
+          publicContent: {
+            ...rev.publicContent,
+            localeOverlays: {
+              "zh-CN": { locale: "zh-CN", lore: "dup" },
+              "en-US": { locale: "en-US", lore: "Port" },
+            },
+          },
+        }),
+      ],
+      [
+        "wrong availableLocales order",
+        { ...rev, availableLocales: ["en-US", "zh-CN"] },
+      ],
+      [
+        "missing overlay in availableLocales",
+        { ...rev, availableLocales: ["zh-CN"] },
+      ],
+      [
+        "extra locale in availableLocales",
+        { ...rev, availableLocales: ["zh-CN", "en-US", "ja-JP"] },
+      ],
+    ];
+    for (const [label, badRevision] of cases) {
+      const badBinding =
+        typeof badRevision === "object" &&
+        badRevision !== null &&
+        "id" in badRevision &&
+        typeof badRevision.id === "string"
+          ? { ...checkpoint.worldBinding!, worldRevisionId: badRevision.id }
+          : checkpoint.worldBinding!;
+      expect(
+        () =>
+          validateBrowserCheckpoint({
+            ...checkpoint,
+            worldRevision: badRevision,
+            worldBinding: badBinding,
+          }),
+        label,
+      ).toThrow(BrowserSyncValidationError);
+    }
+  });
+
+  it("rejects orphaned seedCompletions and mismatched worldBinding / snapshot bindings", () => {
+    expect(() =>
+      validateBrowserCheckpoint({
+        ...checkpoint,
+        worldRevision: null,
+        worldBinding: null,
+      }),
+    ).toThrow(/seedCompletions cannot exist without a worldBinding/);
+
+    // Unbound checkpoint with empty seedCompletions is valid.
+    expect(() =>
+      validateBrowserCheckpoint({
+        ...checkpoint,
+        worldRevision: null,
+        worldBinding: null,
+        seedCompletions: [],
+      }),
+    ).not.toThrow();
+
+    // Binding without revision or revision without binding is rejected.
+    expect(() =>
+      validateBrowserCheckpoint({ ...checkpoint, worldRevision: null }),
+    ).toThrow(BrowserSyncValidationError);
+    expect(() =>
+      validateBrowserCheckpoint({
+        ...checkpoint,
+        worldBinding: null,
+        seedCompletions: [],
+      }),
+    ).toThrow(BrowserSyncValidationError);
+
+    // Mismatched worldBinding fields.
+    for (const badBinding of [
+      { ...worldBinding, worldRevisionId: "rev_other" },
+      { ...worldBinding, worldId: "other-world" },
+      { ...worldBinding, sessionId: "other-session" },
+      { ...worldBinding, locale: "ja-JP" },
+    ]) {
+      expect(() =>
+        validateBrowserCheckpoint({
+          ...checkpoint,
+          worldBinding: badBinding,
+        }),
+      ).toThrow(BrowserSyncValidationError);
+    }
+
+    // Snapshot worldBinding & seedCompletions validation.
+    const snapshot = checkpoint.snapshots[0]!;
+    expect(() =>
+      validateBrowserCheckpoint({
+        ...checkpoint,
+        snapshots: [
+          {
+            ...snapshot,
+            payload: {
+              ...snapshot.payload,
+              worldBinding,
+              seedCompletions: [seedCompletion],
+            },
+          },
+        ],
+      }),
+    ).not.toThrow();
+    expect(() =>
+      validateBrowserCheckpoint({
+        ...checkpoint,
+        snapshots: [
+          {
+            ...snapshot,
+            payload: {
+              ...snapshot.payload,
+              worldBinding: { ...worldBinding, sessionId: "foreign" },
+            },
+          },
+        ],
+      }),
+    ).toThrow(/snapshots\[0\]\.payload\.worldBinding\.sessionId/);
+    expect(() =>
+      validateBrowserCheckpoint({
+        ...checkpoint,
+        snapshots: [
+          {
+            ...snapshot,
+            payload: {
+              ...snapshot.payload,
+              worldBinding,
+              seedCompletions: [{ ...seedCompletion, sessionId: "foreign" }],
+            },
+          },
+        ],
+      }),
+    ).toThrow(/snapshots\[0\]\.payload\.seedCompletions\[0\]\.sessionId/);
+    expect(() =>
+      validateBrowserCheckpoint({
+        ...checkpoint,
+        snapshots: [
+          {
+            ...snapshot,
+            payload: {
+              ...snapshot.payload,
+              worldBinding: null,
+              seedCompletions: [seedCompletion],
+            },
+          },
+        ],
+      }),
+    ).toThrow(/snapshots\[0\]\.payload\.seedCompletions/);
+  });
+
+  it("supports cold restore, repeat idempotent restore, and preserves an existing session intact on tampered or conflicting restore", async () => {
+    const store = createMemoryStore();
+    try {
+      // 1. Cold restore onto empty store succeeds.
+      await replaceSessionFromCheckpoint(store, checkpoint);
+      expect(await store.getWorldRevision(worldRevision.id)).toEqual(
+        worldRevision,
+      );
+      expect(await store.getSessionWorldBinding(sessionId)).toEqual(
+        worldBinding,
+      );
+      expect(await store.listSessionSeedCompletions(sessionId)).toEqual([
+        seedCompletion,
+      ]);
+
+      // 2. Repeat idempotent restore succeeds without changing stored data.
+      await replaceSessionFromCheckpoint(store, checkpoint);
+      expect(await store.getWorldRevision(worldRevision.id)).toEqual(
+        worldRevision,
+      );
+
+      // 3. Failed tampered restore leaves pre-existing session 100% intact.
+      const existingMessage = makeMessage({
+        id: "pre-existing-msg",
+        sessionId,
+        content: "keep me",
+      });
+      await store.addMessage(existingMessage);
+      const txSpy = vi.spyOn(store, "withTransaction");
+      await expect(
+        replaceSessionFromCheckpoint(store, {
+          ...checkpoint,
+          worldRevision: {
+            ...worldRevision,
+            publicContent: {
+              ...worldRevision.publicContent,
+              lore: "TAMPERED_AGAIN",
+            },
+          },
+        }),
+      ).rejects.toThrow(BrowserSyncValidationError);
+      expect(txSpy).not.toHaveBeenCalled();
+      expect(await store.listMessages(sessionId)).toContainEqual(
+        existingMessage,
+      );
+      expect(await store.getWorldRevision(worldRevision.id)).toEqual(
+        worldRevision,
+      );
+
+      // 4. Existing store-level conflicting world_revisions row is rejected BEFORE deleteSession.
+      const conflictStore = createMemoryStore();
+      await conflictStore.createSession(checkpoint.session);
+      await conflictStore.addMessage(existingMessage);
+      await conflictStore.saveWorldRevision({
+        ...worldRevision,
+        worldId: "different-world",
+      });
+      const deleteSpy = vi.spyOn(conflictStore, "deleteSession");
+      await expect(
+        replaceSessionFromCheckpoint(conflictStore, checkpoint),
+      ).rejects.toThrow(/immutable/);
+      expect(deleteSpy).not.toHaveBeenCalled();
+      expect(await conflictStore.getSession(sessionId)).toEqual(
+        checkpoint.session,
+      );
+      expect(await conflictStore.listMessages(sessionId)).toEqual([
+        existingMessage,
+      ]);
+      await conflictStore.close();
+    } finally {
+      await store.close();
     }
   });
 });

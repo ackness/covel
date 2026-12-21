@@ -3,6 +3,7 @@
  */
 
 import type {
+  JsonValue,
   LLMAdapter,
   LLMUsageSummary,
   PluginPack,
@@ -147,7 +148,7 @@ export interface GeneratedWorldPackageContent {
 export interface GeneratedContractData {
   readonly contract: string;
   readonly key: string;
-  readonly value: Readonly<Record<string, unknown>>;
+  readonly value: JsonValue;
   /** Also project the record into the lorebook, as its receiver declares. */
   readonly lorebook?: true;
   /** Keep the record in `hidden/` and isolated from public prompts and readers. */

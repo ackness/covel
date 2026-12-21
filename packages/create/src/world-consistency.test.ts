@@ -624,6 +624,123 @@ describe("world revision contract plan", () => {
       hiddenRecord,
     ]);
   });
+
+  it("strips scalar hidden contract values across initial calls and retries without leaking", async () => {
+    const secretMark = "SECRET_MARK";
+    const scalarHiddenRecords = [
+      {
+        contract: "story.events@1",
+        key: "secret-note",
+        visibility: "hidden" as const,
+        value: secretMark,
+      },
+      {
+        contract: "story.events@1",
+        key: "secret-flag",
+        visibility: "hidden" as const,
+        value: true,
+      },
+      {
+        contract: "story.events@1",
+        key: "secret-count",
+        visibility: "hidden" as const,
+        value: 42,
+      },
+      {
+        contract: "story.events@1",
+        key: "secret-empty",
+        visibility: "hidden" as const,
+        value: null,
+      },
+      {
+        contract: "story.events@1",
+        key: "secret-list",
+        visibility: "hidden" as const,
+        value: [secretMark, 1],
+      },
+    ];
+    const packageYaml = stringify({
+      contractData: [record("key", 1), ...scalarHiddenRecords],
+    });
+
+    // 1. Repeated malformed model responses across initial call and both retries -> ZERO leaks!
+    const failing = scripted([
+      "not delimited at all",
+      "still malformed",
+      "third malformed reply",
+    ]);
+    const failedResult = await createWorld({
+      llm: failing.llm,
+      concept: "Harbor",
+      locale: "en-US",
+      dataContracts: [contract],
+      revision: {
+        current: { yaml, lore: visible, packageYaml },
+        instruction: "Increase key count to 2.",
+      },
+    });
+    expect(failedResult.success).toBe(false);
+    expect(failing.requests).toHaveLength(3);
+    for (const request of failing.requests) {
+      expect(JSON.stringify(request.messages)).not.toContain(secretMark);
+      expect(JSON.stringify(request.messages)).not.toContain("story.events@1");
+    }
+
+    // 2. Malformed responses followed by valid answer -> ZERO leaks and scalar hidden records preserved!
+    const recovering = scripted([
+      "malformed initial reply",
+      "malformed retry reply",
+      patch("UNCHANGED", stringify({ contractData: [record("key", 2)] })),
+    ]);
+    const recoveredResult = await createWorld({
+      llm: recovering.llm,
+      concept: "Harbor",
+      locale: "en-US",
+      dataContracts: [contract],
+      revision: {
+        current: { yaml, lore: visible, packageYaml },
+        instruction: "Increase key count to 2.",
+      },
+    });
+    expect(recoveredResult.success).toBe(true);
+    expect(recovering.requests).toHaveLength(3);
+    for (const request of recovering.requests) {
+      expect(JSON.stringify(request.messages)).not.toContain(secretMark);
+      expect(JSON.stringify(request.messages)).not.toContain("story.events@1");
+    }
+    if (recoveredResult.success) {
+      expect(recoveredResult.packageContent.contractData).toEqual([
+        record("key", 2),
+        ...scalarHiddenRecords,
+      ]);
+    }
+  });
+
+  it("rejects truncated or unpartitionable packageYaml containing secrets before any model call", async () => {
+    const secretMark = "SECRET_MARK";
+    const malformedPackages = [
+      `contractData:\n  - contract: story.events@1\n    key: trap\n    visibility: hidden\n    value: "${secretMark}\n`,
+      `- visibility: hidden\n  value: "${secretMark}"\n`,
+      `contractData: "${secretMark}"\n`,
+      `contractData:\n  - visibility: hidden\n    value: "${secretMark}"\n`,
+      `hiddenContent:\n  secret: "${secretMark}"\n`,
+    ];
+    for (const packageYaml of malformedPackages) {
+      const { llm, requests } = scripted([patch("UNCHANGED", "UNCHANGED")]);
+      const result = await createWorld({
+        llm,
+        concept: "Harbor",
+        locale: "en-US",
+        dataContracts: [contract],
+        revision: {
+          current: { yaml, lore: visible, packageYaml },
+          instruction: "Polish the harbor.",
+        },
+      });
+      expect(result.success).toBe(false);
+      expect(requests).toHaveLength(0);
+    }
+  });
   it("provides schema/hint/example, retries invalid data and preserves omitted records", async () => {
     const pack = {
       contractData: [record("key", 1), record("seal", 3)],

@@ -13,6 +13,11 @@ import type {
   BrowserCheckpoint,
   SessionCommit,
 } from "../src/browser-sync/browser-sync.js";
+import {
+  makeSeedCompletion,
+  makeWorldBinding,
+  makeWorldRevision,
+} from "../src/contract/test-fixtures.js";
 
 const firstCheckpoint: BrowserCheckpoint = {
   schemaVersion: BROWSER_CHECKPOINT_SCHEMA_VERSION,
@@ -194,5 +199,63 @@ describe("browser-authoritative persistence contract", () => {
     expect(() =>
       applySessionCommit(firstCheckpoint, commitFrom(stale, 0)),
     ).toThrow("expected base revision 1, received 0");
+  });
+
+  it("verifies worldRevision digest and binding/seed consistency on commits", () => {
+    const revision = makeWorldRevision({
+      manifest: {
+        schemaVersion: 2,
+        id: "world-1",
+        defaultLocale: "zh-CN",
+        name: "Harbor",
+        summary: "At sea",
+      },
+    });
+    const binding = makeWorldBinding({
+      sessionId: "session-1",
+      worldId: "world-1",
+      worldRevisionId: revision.id,
+      locale: "en-US",
+    });
+    const seed = makeSeedCompletion({
+      sessionId: "session-1",
+      worldRevisionId: revision.id,
+    });
+    const boundCheckpoint: BrowserCheckpoint = {
+      ...firstCheckpoint,
+      worldRevision: revision,
+      worldBinding: binding,
+      seedCompletions: [seed],
+    };
+    expect(() => validateBrowserCheckpoint(boundCheckpoint)).not.toThrow();
+    expect(() =>
+      validateSessionCommit(commitFrom(boundCheckpoint)),
+    ).not.toThrow();
+
+    expect(() =>
+      validateSessionCommit(
+        commitFrom({
+          ...boundCheckpoint,
+          worldRevision: {
+            ...revision,
+            publicContent: { ...revision.publicContent, lore: "Tampered" },
+          },
+        }),
+      ),
+    ).toThrow(BrowserSyncValidationError);
+
+    expect(() =>
+      validateBrowserCheckpoint({
+        ...firstCheckpoint,
+        seedCompletions: [seed],
+      }),
+    ).toThrow(BrowserSyncValidationError);
+
+    expect(() =>
+      validateBrowserCheckpoint({
+        ...boundCheckpoint,
+        worldBinding: { ...binding, locale: "fr-FR" },
+      }),
+    ).toThrow(BrowserSyncValidationError);
   });
 });

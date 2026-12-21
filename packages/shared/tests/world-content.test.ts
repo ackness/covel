@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import {
+  worldRevisionDigest,
   worldRevisionPayloadSchema,
   worldContentRecordKeySchema,
   worldAssetEntrySchema,
@@ -167,6 +168,84 @@ it("validates receivers with no file conventions and gates generation on an exam
   ])
     expect(receiver(extra).success).toBe(false);
 });
+it("computes deterministic revision digests sensitive to every domain", () => {
+  const manifest = {
+    schemaVersion: 2 as const,
+    id: "harbor",
+    name: "Harbor",
+    summary: "A port.",
+    defaultLocale: "en-US",
+  };
+  const first = worldRevisionDigest({
+    schemaVersion: 2,
+    manifest,
+    publicContent: {
+      lore: "Day",
+      records: [
+        {
+          contract: "notes@1",
+          key: "k",
+          visibility: "public",
+          value: { a: 1, b: 2 },
+        },
+      ],
+      assets: [],
+      localeOverlays: {},
+    },
+    narratorContent: { lore: "Private", localeOverlays: {} },
+    hiddenContent: { records: [], localeOverlays: {} },
+  });
+  const reordered = worldRevisionDigest({
+    schemaVersion: 2,
+    manifest: {
+      defaultLocale: "en-US",
+      summary: "A port.",
+      name: "Harbor",
+      id: "harbor",
+      schemaVersion: 2,
+    },
+    publicContent: {
+      localeOverlays: {},
+      assets: [],
+      records: [
+        {
+          visibility: "public",
+          value: { b: 2, a: 1 },
+          key: "k",
+          contract: "notes@1",
+        },
+      ],
+      lore: "Day",
+    },
+    narratorContent: { localeOverlays: {}, lore: "Private" },
+    hiddenContent: { localeOverlays: {}, records: [] },
+  });
+  expect(first.contentDigest).toMatch(/^[a-f0-9]{64}$/);
+  expect(first.id).toBe(`rev_${first.contentDigest.slice(0, 32)}`);
+  expect(reordered).toEqual(first);
+  const altered = worldRevisionDigest({
+    schemaVersion: 2,
+    manifest,
+    publicContent: {
+      lore: "Tampered",
+      records: [
+        {
+          contract: "notes@1",
+          key: "k",
+          visibility: "public",
+          value: { a: 1, b: 2 },
+        },
+      ],
+      assets: [],
+      localeOverlays: {},
+    },
+    narratorContent: { lore: "Private", localeOverlays: {} },
+    hiddenContent: { records: [], localeOverlays: {} },
+  });
+  expect(altered.contentDigest).not.toBe(first.contentDigest);
+  expect(altered.id).not.toBe(first.id);
+});
+
 it.each([
   "world-asset",
   "world-character",

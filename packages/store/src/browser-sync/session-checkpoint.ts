@@ -274,6 +274,24 @@ async function writeCheckpoint(
   if (rawSession.id !== checkpoint.sessionId) {
     throw new Error("Replacement session id must match the checkpoint");
   }
+  const { worldRevision, worldBinding, seedCompletions } = checkpoint;
+  // Verify existing revision identity before deleting or modifying the session,
+  // so a conflicting revision never wipes existing session rows.
+  let existingRevision = null;
+  if (worldRevision) {
+    existingRevision = await store.getWorldRevision(worldRevision.id);
+    if (existingRevision) {
+      assertWorldRevisionIdentity(worldRevision, existingRevision);
+    } else {
+      const sameDigest = await store.getWorldRevisionByDigest(
+        worldRevision.worldId,
+        worldRevision.contentDigest,
+      );
+      if (sameDigest) {
+        throw new Error(`World revision ${worldRevision.id} is immutable`);
+      }
+    }
+  }
   const {
     embeddingModelId: _restoreEmbeddingModelId,
     embeddingLockedAt: _restoreEmbeddingLockedAt,
@@ -301,16 +319,13 @@ async function writeCheckpoint(
   if (options.writeWorld && checkpoint.world)
     await store.upsertWorld(checkpoint.world);
   await store.createSession(session);
-  const { worldRevision, worldBinding, seedCompletions } = checkpoint;
-  if (worldRevision) {
-    const existing = options.writeWorld
-      ? null
-      : await store.getWorldRevision(worldRevision.id);
-    if (!existing) await store.saveWorldRevision(worldRevision);
-    else assertWorldRevisionIdentity(worldRevision, existing);
+  if (worldRevision && !existingRevision) {
+    await store.saveWorldRevision(worldRevision);
   }
   if (worldBinding) await store.setSessionWorldBinding(worldBinding);
-  await store.markSessionSeedsCompletedBatch(seedCompletions);
+  if (seedCompletions.length > 0) {
+    await store.markSessionSeedsCompletedBatch(seedCompletions);
+  }
 
   if (preservedControl.length) await store.setPluginDataBatch(preservedControl);
 

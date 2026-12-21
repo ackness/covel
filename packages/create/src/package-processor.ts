@@ -1,6 +1,7 @@
 import { isRecord } from "./validation-helpers.js";
 import {
   characterSchemaSetPayloadSchema,
+  isJsonValue,
   validateWorldModel,
   worldDimensionsSchema,
 } from "@covel/shared";
@@ -246,11 +247,14 @@ export function normalizeGeneratedPackage(
       typeof record.contract !== "string" ||
       typeof record.key !== "string" ||
       !CONTENT_ID.test(record.key) ||
-      !isRecord(record.value) ||
-      (record.value.id !== undefined && record.value.id !== record.key)
+      !Object.hasOwn(record, "value") ||
+      !isJsonValue(record.value) ||
+      (isRecord(record.value) &&
+        record.value.id !== undefined &&
+        record.value.id !== record.key)
     ) {
       errors.push(
-        `contractData[${index}] requires contract, key and an object value whose optional id matches key`,
+        `contractData[${index}] requires contract, key and a JSON value whose optional object id matches key`,
       );
       continue;
     }

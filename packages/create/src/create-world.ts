@@ -17,6 +17,7 @@ import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import {
   canonicalizeLocale,
   DEFAULT_LOCALE,
+  isJsonValue,
   narratorOnlyLoreIssues,
   validateWorldManifest,
   formatValidationErrors,
@@ -835,42 +836,39 @@ async function writeNewWorld(
   };
 }
 
-function asPreservedContractRecord(
-  item: unknown,
-  hidden: boolean,
-): GeneratedContractData | null {
-  if (
-    !isRecord(item) ||
-    typeof item.contract !== "string" ||
-    typeof item.key !== "string" ||
-    !isRecord(item.value)
-  )
-    return null;
-  return {
-    contract: item.contract,
-    key: item.key,
-    value: item.value,
-    ...(item.lorebook === true && !hidden ? { lorebook: true as const } : {}),
-    ...(hidden ? { visibility: "hidden" as const } : {}),
-  };
-}
+const PUBLIC_PACKAGE_ROOT_KEYS = new Set([
+  "dimensions",
+  "characters",
+  "lorebook",
+  "rules",
+  "contractData",
+]);
+
+type PartitionedRevisionPackage =
+  | {
+      readonly ok: true;
+      readonly sanitizedPackageYaml?: string;
+      readonly preservedUnknownPublic: readonly GeneratedContractData[];
+      readonly hiddenRecords: readonly GeneratedContractData[];
+    }
+  | {
+      readonly ok: false;
+      readonly errors: readonly string[];
+    };
 
 /**
- * Partition existing `contractData` in a revision's package YAML so public
- * revision prompts NEVER see hidden records, and unknown contracts are
- * preserved untouched across revisions.
+ * Partition existing `contractData` in a revision's package YAML strictly
+ * before any model call so public prompts and retries NEVER receive hidden
+ * records or raw unpartitioned YAML. Fails closed on malformed input.
  */
 function partitionRevisionPackage(
   packageYaml: string | undefined,
   publicContractIds: ReadonlySet<string>,
   hiddenContractIds: ReadonlySet<string>,
-): {
-  readonly sanitizedPackageYaml?: string;
-  readonly preservedUnknownPublic: readonly GeneratedContractData[];
-  readonly hiddenRecords: readonly GeneratedContractData[];
-} {
-  if (packageYaml === undefined) {
+): PartitionedRevisionPackage {
+  if (packageYaml === undefined || packageYaml.trim().length === 0) {
     return {
+      ok: true,
       sanitizedPackageYaml: undefined,
       preservedUnknownPublic: [],
       hiddenRecords: [],
@@ -879,54 +877,109 @@ function partitionRevisionPackage(
   let parsed: unknown;
   try {
     parsed = parseYaml(packageYaml);
-  } catch {
+  } catch (error) {
     return {
-      sanitizedPackageYaml: packageYaml,
-      preservedUnknownPublic: [],
-      hiddenRecords: [],
+      ok: false,
+      errors: [
+        `Cannot partition revision WORLD_PACKAGE_YAML: invalid YAML (${messageOf(error)})`,
+      ],
     };
   }
-  if (!isRecord(parsed) || !Array.isArray(parsed.contractData)) {
+  if (!isRecord(parsed)) {
     return {
-      sanitizedPackageYaml: packageYaml,
-      preservedUnknownPublic: [],
-      hiddenRecords: [],
+      ok: false,
+      errors: [
+        "Cannot partition revision WORLD_PACKAGE_YAML: root value must be a YAML mapping",
+      ],
     };
   }
-  const editablePublic: unknown[] = [];
+  for (const key of Object.keys(parsed)) {
+    if (!PUBLIC_PACKAGE_ROOT_KEYS.has(key)) {
+      return {
+        ok: false,
+        errors: [
+          `Cannot partition revision WORLD_PACKAGE_YAML: unsupported root field "${key}"`,
+        ],
+      };
+    }
+  }
+  if (
+    parsed.contractData !== undefined &&
+    !Array.isArray(parsed.contractData)
+  ) {
+    return {
+      ok: false,
+      errors: [
+        "Cannot partition revision WORLD_PACKAGE_YAML: contractData must be an array",
+      ],
+    };
+  }
+
+  const editablePublic: GeneratedContractData[] = [];
   const preservedUnknownPublic: GeneratedContractData[] = [];
   const hiddenRecords: GeneratedContractData[] = [];
-  for (const item of parsed.contractData) {
-    const contractId =
-      isRecord(item) && typeof item.contract === "string"
-        ? item.contract
-        : undefined;
+  for (const [index, item] of (parsed.contractData ?? []).entries()) {
+    if (
+      !isRecord(item) ||
+      typeof item.contract !== "string" ||
+      item.contract.trim().length === 0 ||
+      typeof item.key !== "string" ||
+      item.key.trim().length === 0 ||
+      !Object.hasOwn(item, "value") ||
+      !isJsonValue(item.value)
+    ) {
+      return {
+        ok: false,
+        errors: [
+          `Cannot partition revision WORLD_PACKAGE_YAML: contractData[${index}] must be an object with contract, key, and JSON value`,
+        ],
+      };
+    }
+    if (
+      item.visibility !== undefined &&
+      item.visibility !== "public" &&
+      item.visibility !== "hidden"
+    ) {
+      return {
+        ok: false,
+        errors: [
+          `Cannot partition revision WORLD_PACKAGE_YAML: contractData[${index}].visibility must be "public" or "hidden"`,
+        ],
+      };
+    }
     const isHidden =
-      (isRecord(item) && item.visibility === "hidden") ||
-      (contractId !== undefined && hiddenContractIds.has(contractId));
+      item.visibility === "hidden" || hiddenContractIds.has(item.contract);
     if (isHidden) {
-      const preserved = asPreservedContractRecord(item, true);
-      if (preserved) hiddenRecords.push(preserved);
+      hiddenRecords.push({
+        contract: item.contract,
+        key: item.key,
+        value: item.value,
+        visibility: "hidden",
+      });
       continue;
     }
-    if (contractId !== undefined && !publicContractIds.has(contractId)) {
-      const preserved = asPreservedContractRecord(item, false);
-      if (preserved) preservedUnknownPublic.push(preserved);
-      continue;
-    }
-    editablePublic.push(item);
-  }
-  if (preservedUnknownPublic.length === 0 && hiddenRecords.length === 0) {
-    return {
-      sanitizedPackageYaml: packageYaml,
-      preservedUnknownPublic: [],
-      hiddenRecords: [],
+    const publicRecord: GeneratedContractData = {
+      contract: item.contract,
+      key: item.key,
+      value: item.value,
+      ...(item.lorebook === true ? { lorebook: true as const } : {}),
     };
+    if (!publicContractIds.has(item.contract)) {
+      preservedUnknownPublic.push(publicRecord);
+      continue;
+    }
+    editablePublic.push(publicRecord);
   }
-  const sanitized: Record<string, unknown> = { ...parsed };
+
+  // Always serialize explicitly verified public fields; never pass raw input YAML.
+  const sanitized: Record<string, unknown> = {};
+  if (parsed.dimensions !== undefined) sanitized.dimensions = parsed.dimensions;
+  if (parsed.characters !== undefined) sanitized.characters = parsed.characters;
+  if (parsed.lorebook !== undefined) sanitized.lorebook = parsed.lorebook;
+  if (parsed.rules !== undefined) sanitized.rules = parsed.rules;
   if (editablePublic.length > 0) sanitized.contractData = editablePublic;
-  else delete sanitized.contractData;
   return {
+    ok: true,
     sanitizedPackageYaml: stringifyYaml(sanitized, { lineWidth: 0 }),
     preservedUnknownPublic,
     hiddenRecords,
@@ -1085,12 +1138,20 @@ async function reviseWorld(
   const hiddenContractIds = new Set(
     hiddenDataContracts.map((contract) => contract.contract),
   );
+  const partitioned = partitionRevisionPackage(
+    revision.current.packageYaml,
+    publicContractIds,
+    hiddenContractIds,
+  );
+  if (!partitioned.ok) {
+    return {
+      success: false,
+      id: "unknown",
+      errors: [...partitioned.errors],
+    };
+  }
   const { sanitizedPackageYaml, preservedUnknownPublic, hiddenRecords } =
-    partitionRevisionPackage(
-      revision.current.packageYaml,
-      publicContractIds,
-      hiddenContractIds,
-    );
+    partitioned;
   const publicCurrent: WorldRevision = {
     instruction: revision.instruction,
     current: {

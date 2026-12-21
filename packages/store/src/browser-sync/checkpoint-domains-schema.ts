@@ -1,10 +1,12 @@
 import {
   characterSchemaRecordSchema,
+  compareText,
   i18nTextSchema,
   worldDimensionsSchema,
 } from "@covel/shared";
 import { z } from "zod";
 import {
+  worldRevisionDigest,
   worldRevisionRecordSchema,
   sessionWorldBindingRecordSchema,
 } from "@covel/shared/world-content";
@@ -87,6 +89,76 @@ export const checkpointDomainsSchema = z
       });
     }
     const { worldBinding: binding, worldRevision: revision } = checkpoint;
+    if (revision) {
+      if (revision.manifest.defaultLocale !== revision.defaultLocale) {
+        context.addIssue({
+          code: "custom",
+          path: ["worldRevision", "defaultLocale"],
+          message: "must match worldRevision.manifest.defaultLocale",
+        });
+      }
+      if (
+        revision.manifest.id !== undefined &&
+        revision.manifest.id !== revision.worldId
+      ) {
+        context.addIssue({
+          code: "custom",
+          path: ["worldRevision", "manifest", "id"],
+          message: "must match worldRevision.worldId",
+        });
+      }
+      const overlays = new Set(
+        [
+          revision.publicContent,
+          revision.narratorContent,
+          revision.hiddenContent,
+        ].flatMap((content) => Object.keys(content.localeOverlays)),
+      );
+      if (overlays.has(revision.defaultLocale)) {
+        context.addIssue({
+          code: "custom",
+          path: ["worldRevision", "defaultLocale"],
+          message: "cannot appear as a locale overlay",
+        });
+      }
+      const expectedLocales = [
+        revision.defaultLocale,
+        ...[...overlays].sort(compareText),
+      ];
+      if (
+        revision.availableLocales.length !== expectedLocales.length ||
+        revision.availableLocales.some(
+          (locale, index) => locale !== expectedLocales[index],
+        )
+      ) {
+        context.addIssue({
+          code: "custom",
+          path: ["worldRevision", "availableLocales"],
+          message: "must match [defaultLocale, ...sortedOverlayLocales]",
+        });
+      }
+      const expectedDigest = worldRevisionDigest({
+        schemaVersion: revision.schemaVersion,
+        manifest: revision.manifest,
+        publicContent: revision.publicContent,
+        narratorContent: revision.narratorContent,
+        hiddenContent: revision.hiddenContent,
+      });
+      if (revision.contentDigest !== expectedDigest.contentDigest) {
+        context.addIssue({
+          code: "custom",
+          path: ["worldRevision", "contentDigest"],
+          message: "must match computed world revision digest",
+        });
+      }
+      if (revision.id !== expectedDigest.id) {
+        context.addIssue({
+          code: "custom",
+          path: ["worldRevision", "id"],
+          message: "must match computed world revision id",
+        });
+      }
+    }
     if (
       binding?.worldRevisionId !== revision?.id ||
       binding?.worldId !== revision?.worldId
@@ -96,18 +168,33 @@ export const checkpointDomainsSchema = z
         path: ["worldRevision"],
         message: "must match the bound world revision",
       });
-    if (
-      binding &&
-      (binding.sessionId !== sessionId ||
+    if (binding) {
+      if (
+        binding.sessionId !== sessionId ||
         binding.worldId !== checkpoint.session.worldId ||
         binding.locale !== checkpoint.session.locale ||
-        !revision?.availableLocales.includes(binding.locale))
-    )
+        !revision?.availableLocales.includes(binding.locale)
+      ) {
+        context.addIssue({
+          code: "custom",
+          path: ["worldBinding"],
+          message: "must match the session, world and locale",
+        });
+      }
+      if (checkpoint.world && checkpoint.world.id !== binding.worldId) {
+        context.addIssue({
+          code: "custom",
+          path: ["world", "id"],
+          message: "must match worldBinding.worldId",
+        });
+      }
+    } else if (checkpoint.seedCompletions.length > 0) {
       context.addIssue({
         code: "custom",
-        path: ["worldBinding"],
-        message: "must match the session, world and locale",
+        path: ["seedCompletions"],
+        message: "cannot exist without a worldBinding",
       });
+    }
     for (const key of Object.keys(
       recordArrays,
     ) as (keyof typeof recordArrays)[]) {
@@ -133,6 +220,34 @@ export const checkpointDomainsSchema = z
           path: ["snapshots", index, "payload", "characterSchema", "sessionId"],
           message: "must match checkpoint.sessionId",
         });
+      }
+      if (
+        snapshot.payload.worldBinding &&
+        snapshot.payload.worldBinding.sessionId !== sessionId
+      ) {
+        context.addIssue({
+          code: "custom",
+          path: ["snapshots", index, "payload", "worldBinding", "sessionId"],
+          message: "must match checkpoint.sessionId",
+        });
+      }
+      if (snapshot.payload.seedCompletions) {
+        validateOwnership(snapshot.payload.seedCompletions, [
+          "snapshots",
+          index,
+          "payload",
+          "seedCompletions",
+        ]);
+        if (
+          !snapshot.payload.worldBinding &&
+          snapshot.payload.seedCompletions.length > 0
+        ) {
+          context.addIssue({
+            code: "custom",
+            path: ["snapshots", index, "payload", "seedCompletions"],
+            message: "cannot exist without a worldBinding",
+          });
+        }
       }
       for (const key of Object.keys(
         snapshotRecordArrays,
