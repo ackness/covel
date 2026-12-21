@@ -21,7 +21,7 @@
 
 根 `PLUGIN.md` 的文件引用相对包根目录；`RUNTIME.md` 的 handler、guard、私有输入／输出 schema 相对该清单所在目录。内联 runtime 相对根目录。`../../` 仅可在解析后仍位于包内时使用；真实路径与符号链接检查继续生效，约定的 `output.schema.json` 同样受限，不会从父仓库继承。
 
-包 UI 和事件只在根清单声明。契约 URI 是标识符，不是文件路径。`authoring.source.path` 相对消费它的世界包；descriptor 使用世界或 override 的独立根；`webview.entry` 相对声明的 webview root。JS import 和 JSON Schema `$ref` 使用各自的文档相对规则。署名和许可证仍由每个独立分发的包明确提供，没有父目录默认值。
+包 UI 和事件只在根清单声明。契约 URI 是标识符，不是文件路径。`webview.entry` 相对声明的 webview root。JS import 和 JSON Schema `$ref` 使用各自的文档相对规则。署名和许可证仍由每个独立分发的包明确提供，没有父目录默认值。
 
 ## 声明式包的字段边界
 
@@ -166,7 +166,7 @@ Extract facts supported by runtime-inputs.narrative.value, then call save-facts.
 | `ui` | 包根相对的 UI spec 路径：`right/message/view/segment`，以及实例级（`settingsSection/appPage/topbarStatus`）和会话微槽（`composerAction/messageAction/messageBelow/window`），见[界面扩展](./ui-panels.md) |
 | `ui.view` | 包根相对的完整故事栏视图 spec 路径；声明与授权见[插件视图](./ui-panels.md#插件视图) |
 | `ui.segment` | 包根相对的段落模板 spec 路径：按段落类型或说话人匹配，只用于显示已提交的故事段落，见[段落模板](./ui-panels.md#段落模板) |
-| `worldProjections` | 世界数据投影声明 |
+| `data` | 接收世界数据契约的 namespace 声明 |
 | `prompt` | 静态提示词段 |
 
 entry 里的注册和清单里的声明双向核对：注册了却没声明，或者声明了却没实现，加载都会失败。包级贡献只属于根文件，不会合并子 runtime 的字段。`wires` 和其他不常用的写法见[高级字段](#高级字段)。
@@ -256,8 +256,8 @@ permissions:
 | 故事 runtime 的 `io.output.contract` | 自动调度时是 `narrative-engine@2`；手动、事件和子 agent 故事 runtime 没有输出契约 |
 | agent 的 `io.output.schema` | 输出契约是框架契约时用它的 schema；没有 schema 的故事 agent 用故事 schema，见[提交 schema](#default-output-schema) |
 | `tags` 里的 `ui:*`、`cost:*` | 由包的内容推出，见[推出的标签](#推出的标签) |
-| `contributes.data.*.authoring.source.key` | `id`；媒体目录是 `filename` |
-| `contributes.data.*.authoring.source` 的格式 | 由 `path` 推出：`.yaml`/`.yml`、`.json`，或没有扩展名的媒体目录 |
+| `contributes.data.*.visibility` | `public` |
+| `contributes.data.*.readMode` | `readonly` |
 
 #### 推出的标签
 
@@ -267,7 +267,7 @@ permissions:
 | 标签 | 什么时候加上 |
 | --- | --- |
 | `cost:llm` | 有 agent runtime，或有写了 `function.model` 的 function runtime |
-| `cost:function` | 有不调用模型的 function runtime；或者一个 runtime 都没有，但有入口或 `contributes.worldProjections` |
+| `cost:function` | 有不调用模型的 function runtime；或者一个 runtime 都没有，但有入口 |
 | `ui:right-panel` | `contributes.ui.right` 有面板 |
 | `ui:message-block` | `contributes.ui.message` 有消息块 |
 | `ui:manual-action` | 有 `manual` 触发的 runtime，或者有 `contributes.actions` / `contributes.commands` |
@@ -1199,13 +1199,13 @@ namespace 接收某个契约，就说明了这个契约的记录长什么样。�
 - 契约不是数据契约（例如 runtime 的输出契约）。
 - 两个 namespace 用不同的 schema 接收同一个契约。这时必须说明哪一份是公共的。
 
-接收世界数据的 namespace 还可以声明 `authoring`（`title`、`summary`、`hint`、`example`、`source` 或 `characterField`、`references`、`generate`）。它告诉世界作者怎样提供这份内容，以及应用内的生成器能不能生成它。
+接收世界数据的 namespace 还可以声明 `visibility`（`public` / `hidden`，默认 `public`）、`readMode`（`readonly` / `seed`，默认 `readonly`）、`lorebook`（仅 `visibility: public` 时允许）、`assets`（`{ kinds, refPaths, maxBytes? }`）以及 `authoring`（`title`、`summary`、`hint`、`example`、`translatablePaths`、`references`、`generate`）。它告诉宿主和世界作者怎样校验、翻译、绑定和生成这份内容。
 
 请求期读取示例或准备可生成契约的 schema 失败时，只略过该契约并报告插件、namespace 和原因，不会停用整个插件或阻止其他内容生成。`pnpm describe:authoring --check` 仍把损坏的示例报给作者。
 
-- 只有列出了 `accepts` 的 namespace 才能声明它。
-- `source` 是世界包里放这份内容的约定路径（`kind`、`path`、`key`）。世界作者把文件放在这里就能导入，不用写 descriptor。`path` 的最后一段可以写成 `*.<扩展名>`（例如 `data/rules/*.yaml`）：目录里每个这样的文件都是一个 source，按文件名顺序导入。规则见[按约定导入](./world-data.md#按约定导入)。
-- `characterField` 代替 `source`：这份内容写在世界角色文件的每条角色记录里，字段名就是它的值（例如 `blueprint`）。内核按角色的 `id` 把它交给接收的插件。见[一个世界一份角色文件](./world-data.md#一个世界一份角色文件)。
+- 只有列出了 `accepts` 的 namespace 才能声明 `authoring`。
+- `authoring.translatablePaths` 显式列出语言覆盖（`locales/<locale>/`）允许翻译的文本路径（点号、`[]` 和 `**`）；未列出的路径（如枚举、ID、条件值）默认拒绝，见[语言覆盖与白名单](./world-data.md#语言文件namelocaleext)。
+- `authoring.source`、`authoring.characterField` 和 `contributes.worldProjections` 已移除。世界包直接把记录放进 `content/*.yaml` 或 `hidden/*.yaml`，在记录信封里填写 `contract` 与 `key`，见[世界数据](./world-data.md)。
 - `pnpm describe:authoring` 汇总所有已扫描插件的声明；加 `--check` 会按 namespace 的 schema 校验每份 `example`。
 - 字段见 [Plugin manifest 字段表](./schema/plugin-manifest.md)。
 
@@ -1221,7 +1221,7 @@ authoring:
 ```
 
 - `path`：值在每条记录里的位置。字段名用 `.` 连接，字段是列表时在后面加 `[]`。字段名前面写 `**.`，表示在下面任意深度找这个字段。
-- `to`：值指向什么。`character-attribute` 是世界 `characterSchema` 顶层属性的 `id`；`world-dimension` 是世界声明的一个维度的 ID。
+- `to`：值指向什么。支持 `character-attribute`、`world-dimension`、`world-character`、`world-asset`、`world-condition` 和 `contract-record`（此时可配 `contract` 指定目标契约）。
 - `type`（可选，只用于 `character-attribute`）：被指向的属性必须是这个类型。
 - `within`（可选）：和这个值同级、必须落在它所指的东西之内的字段。对 `character-attribute`，是必须落在该属性 `min` 和 `max` 之内的数字字段；对 `world-dimension`，是指向维度值内部某个位置的路径（`a.b`，或者一个键的列表），这个位置必须是维度的 `schema` 允许的。
 - `values`（可选，只用于 `world-dimension`）：从维度 ID 所在对象读取候选值的路径，语法同 `path`。例如 `equals` 检查整个值，`in[]` 逐项检查列表。声明它时，`within` 最多只能有一个字段：按该字段指向的 schema 检查候选值；字段缺省或路径为空时检查整个维度。检查包括类型、枚举和 schema 的其他约束。缺少候选字段、无法确定路径的 schema 或不支持的 schema 不报候选值错误。
@@ -1240,9 +1240,9 @@ references:
 
 不符合的值报为 `attribute-reference` 或 `dimension-reference` 错误。世界没有写 `characterSchema` 时不检查属性，没有声明任何维度时不检查维度，因为它们要到开局时才生成。只声明插件运行时确实找不到或会拒绝的东西，否则合法的世界会被误报。
 
-世界数据的 source 写 `to: contract:example.facts@1`（省略 `schema` 时就是目标契约的 schema）。框架找到已激活、并声明接受这个契约的 namespace，验证 schema 后把数据分发过去。框架里不识别具体的插件 ID。`contracts` 和接收 namespace 的 schema 必须一致。完整结构见 [World Data](./world-data.md)。
+世界记录在信封里写 `contract: example.facts@1` 并放入 `content/*.yaml` 或 `hidden/*.yaml`。框架找到已激活、声明接受这个契约且 `visibility` 匹配的 namespace，验证 schema 后绑定或写入数据。框架里不识别具体的插件 ID。完整结构见 [World Data](./world-data.md)。
 
-世界数据的 source 可以在 `key` 之外声明 `localeArrayKeys`（例如 `[label]`）。它是附加的身份字段：在 source 的 `key` 和 `id` 之后，用来把嵌套的对象列表和只写了译文的语言文件对上。语言文件里要保留每一个用来匹配的键。见 [World Data](./world-data.md#语言文件namelocaleext)。
+语言覆盖默认拒绝未列入 `authoring.translatablePaths` 的路径，避免翻译改动枚举、ID 或条件操作数。见 [World Data](./world-data.md#语言文件namelocaleext)。
 
 ### 可检索的数据
 

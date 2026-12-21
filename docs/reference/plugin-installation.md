@@ -15,7 +15,7 @@
 宿主从实际文件与清单推导必填的 `executionMode`：`declarative`、`code` 或 `unknown`。没有作者填写的模式开关。静态校验、归档预览、发现和执行检查共用判定；无法完整读取、链接或扫描中变化得到 `unknown`，不会获得豁免；诊断指出让检查停下的包内文件。源码检出里的内置插件是 pnpm 工作区成员，`node_modules` 中是链接，所以显示 `unknown`；桌面安装包不带这个目录。应用内校验与结构化诊断保留执行分类、包内路径、字段和原因。`pnpm validate:plugin` 只打印静态校验结果，不输出执行分类或检查诊断；校验成功不是声明式准入证明。
 
 - 可以声明 agent、自己的数据集、设置、数据接收、固定提示段、JSON 界面、模板、视图和输入模式，以及可选的读/写服务导入。声明输出契约不等于提供可执行服务。
-- `entry`（包括自动发现的 `server/index.js`）、`function`、guard、非空 HTTP 权限、`scope: instance` / `scope: both`，以及 `permissions`（`secrets`、`loopbackCallback`、`authProxy`、`scheduler`、`sandboxWorker`、`appEvents`）或 hooks/tools/wires/services/actions/appActions/flows/appEvents/schedules/providerSources/forms/extensions/worldProjections 的可执行注册声明，都属于 `code`。禁用、无效和本地化 runtime 中的原始声明仍参与检查。
+- `entry`（包括自动发现的 `server/index.js`）、`function`、guard、非空 HTTP 权限、`scope: instance` / `scope: both`，以及 `permissions`（`secrets`、`loopbackCallback`、`authProxy`、`scheduler`、`sandboxWorker`、`appEvents`）或 hooks/tools/wires/services/actions/appActions/flows/appEvents/schedules/providerSources/forms/extensions 的可执行注册声明，都属于 `code`。禁用、无效和本地化 runtime 中的原始声明仍参与检查。
 - `.js` 只有在有效 webview 的确切资源清单内才作为浏览器资源处理。目录叫 `ui` 不够；隐藏文件、被忽略文件、测试/构建脚本，以及未列入清单的 JS/TS/JSX、原生模块和 Wasm 仍算代码。服务器引用优先：同一文件被 entry 或 guard 引用就不能豁免。发布时保留干净的分发目录，把测试放在包外。
 - 声明式 runtime 只写自己的数据集和经过校验的角色记录；通过内置 `sync-characters` 写角色仍走提案验证与提交。其他插件的数据只能通过其独立准入的写服务修改。工具白名单、子 agent 的只读限制、恢复/重试限制和提交边界保持不变。
 

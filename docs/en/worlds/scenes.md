@@ -205,10 +205,10 @@ Rules when a picture is missing:
 
 ## 6. Make the world use these pictures
 
-**You register nothing.** `media/scenes/` and `media/scenes.registry.json` are fixed locations, the scripts above write only there, and they are imported automatically. The same holds when the world has `data/world.data.yaml`: that file writes only what differs from the conventions. For the format, and how to write the sources for other locations, see the [world data reference](../reference/world-data.md#scene-backgrounds).
+In World Content v2, scene images live under `assets/scenes/` and are referenced by `{ assetId }` from `content/scenes.yaml` (`stage.scenes@1`); the legacy `data/world.data.yaml` descriptor and `stage.scene-assets@1` index contract are retired. See the [world data reference](../reference/world-data.md#scene-backgrounds).
 
 > [!NOTE]
-> When the world's `data/world.data.yaml` names `media/scenes.registry.json`, the file must exist, or the world fails validation. If the pictures are not ready yet, run `node scripts/emit-scenes.mjs <world ID>` once first. It writes an empty placeholder manifest with no scenes. After you make the pictures, run it again.
+> Every `{ assetId }` referenced in `content/scenes.yaml` must exist under `assets/`, or validation fails. Leave the scene list empty until your images are ready.
 
 **This session needs the plugin that manages scenes turned on.** The built-in one is "Stage Scene" (`scene-stage`). It is included in the "Dialogue" (`dialogue-mode`) pack, and not in "Classic Story". Change `plugins` in `world.yaml` to `dialogue-mode`, or add `scene-stage` to `plugins`. Or, on the getting-ready screen, open "Customize plugins and advanced settings" and select it there.
 
@@ -257,7 +257,7 @@ The manifest has only two slots, "day" and "night" for now. A world like this ca
 | `--variant must be one of: day\|night`                                                | After `--variant`, you can write only `day` or `night`                                                                                                                                         |
 | `Slot [covel.gpt-image-2] missing in …`, `No API key. …`, `cwebp is not installed; …` | A problem with the model config, the key, or `cwebp`. For how to fix these, see [the troubleshooting table on the portrait page](./portraits.md#when-it-does-not-work-as-expected)             |
 | `emit-scenes` says `missing day image, skipped: …`                                    | These scenes have no day picture, so they were not written to the manifest. Add `<id>-day.webp` and run again                                                                                  |
-| Validation cannot find `media/scenes.registry.json`                                   | `data/world.data.yaml` lists it, but the file does not exist yet. Run `emit-scenes` once                                                                                                       |
+| Validation cannot find a referenced scene asset | An `assetId` in `content/scenes.yaml` is missing under `assets/`. Add the image and refresh `assets/manifest.yaml` |
 | The background never changes in the game                                              | Check these in order: whether it is a new game; whether "Stage Scene" is turned on; whether you are in the "Stage" view; whether the place name in the story matches a scene name (see step 2) |
 | The background changes to the wrong place                                             | Two scenes contain each other's names, or they share a short word. Make `locationRef` more specific                                                                                            |
 | The picture jumps when switching between day and night                                | The day and night pictures were made separately, so the camera positions differ. Redo the night picture using the day picture as the reference                                                 |

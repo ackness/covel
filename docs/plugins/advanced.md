@@ -4,7 +4,7 @@
 
 读这一页之前，先读完[带本地代码的插件](./local-code.md)。每一节可以单独读，用到哪节读哪节。
 
-`authoring.source` 与 `accepts` 让宿主从实际存在的世界内容发现数据需求；它不提供 runtime 或服务能力，也不授予代码权限。相同路径只合并等效声明。详见[接收规则](../reference/world-data.md#data-receivers)。
+`accepts` 与 `visibility`、`readMode` 让宿主从世界修订里的记录发现数据需求；它不提供 runtime 或服务能力，也不授予代码权限。详见[接收规则](../reference/world-data.md#data-receivers)。
 
 文件路径先看[声明文件与资源路径](../reference/plugins.md#declaration-paths)：根声明与 runtime 私有文件各有明确的基准目录。
 
@@ -138,6 +138,8 @@ contributes:
 contributes:
   data:
     facts:
+      visibility: public
+      readMode: readonly
       schema: ./schemas/facts.schema.json
       accepts: [facts.index@1]
       authoring:
@@ -146,19 +148,18 @@ contributes:
           Write one record for each fact the story starts with. Keep `text` to
           one sentence.
         example: ./examples/facts.json
-        source:
-          path: data/facts.yaml
+        translatablePaths: [text]
 ```
 
-| 字段         | 意思                                                                                                                                                                            |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `title`      | 这类内容的名称，给作者看                                                                                                                                                        |
-| `hint`       | 怎样写好这类记录。用简短明确的英文句子                                                                                                                                          |
-| `summary`    | 给玩家看的一句简介。应用内的创作界面用它当选项说明                                                                                                                              |
-| `example`    | 一份合法的示例（JSON）。它会按上面的 `schema` 检查                                                                                                                              |
-| `source`     | 这份内容在世界包里的约定位置：`path`，以及可选的 `key`（默认 `id`）、`visibility: hidden` 和 `lorebook: true`。文件格式由 `path` 推出：`.yaml`、`.json`，或没有扩展名的媒体目录 |
-| `references` | 记录里哪些值写的是世界角色属性的 `id`。`pnpm validate:world` 会在开局前检查它们，写法见 [插件参考](../reference/plugins.md)                                                     |
-| `generate`   | 允许应用内的世界生成器只凭 `hint` 和 `example` 生成这份内容，见下文                                                                                                             |
+| 字段                | 意思                                                                                                   |
+| ------------------- | ------------------------------------------------------------------------------------------------------ |
+| `title`             | 这类内容的名称，给作者看                                                                               |
+| `hint`              | 怎样写好这类记录。用简短明确的英文句子                                                                 |
+| `summary`           | 给玩家看的一句简介。应用内的创作界面用它当选项说明                                                     |
+| `example`           | 一份合法的示例（JSON）。它会按上面的 `schema` 检查                                                     |
+| `translatablePaths` | 允许语言覆盖翻译的文本路径（点号、`[]` 和 `**`）；未列出的路径默认拒绝，避免翻译破坏枚举、ID 或条件值 |
+| `references`        | 记录里引用的属性、维度、角色、素材、条件或契约记录。`pnpm validate:world` 会在发布前检查它们，写法见[插件参考](../reference/plugins.md) |
+| `generate`          | 允许应用内的世界生成器只凭 `hint` 和 `example` 生成这份内容，见下文                                    |
 
 `title` 是标签，所以清单里写英文，中文写在 `locales/zh.yaml`：
 
@@ -171,9 +172,9 @@ PLUGIN.md:
           title: 已知事实
 ```
 
-世界包把文件放在 `source.path` 写的位置，它就会被导入，不需要再写别的配置。同一路径的声明不兼容时，需要显式 descriptor 指明目标，与会话启用集合无关。内核和世界包自己的路径（如 `data/dimensions.yaml`、`world.yaml`）不能声明，列表见[世界数据](../reference/world-data.md)。
+世界包把带 `contract: facts.index@1` 和 `key` 的记录放进 `content/*.yaml`（`visibility: hidden` 的契约放进 `hidden/*.yaml`），宿主就会在发布修订时校验并按 `readMode`（`readonly` 或 `seed`）绑定到会话。
 
-`generate` 有两个取值：`offer` 把这类内容列为创作界面里的可选项，`default` 列出并默认选中。它要求有 `example`，并且 `source` 不是媒体、以 `id` 为 `key`（`visibility: hidden` 的隐藏来源在生成的世界包与便携数据中会继续保持隐藏）。玩家选中后，生成器会把 schema、提示和示例写进它的提示词，生成的实际内容再参与接收者推导。只给在真实模型上验证过生成质量的内容声明它。
+`generate` 有两个取值：`offer` 把这类内容列为创作界面里的可选项，`default` 列出并默认选中。它要求有 `example`（`visibility: hidden` 的契约在公开生成步骤中不会暴露）。玩家选中后，生成器会把 schema、提示和示例写进它的提示词，生成的实际内容再参与接收者推导。只给在真实模型上验证过生成质量的内容声明它。
 
 ### 检查声明
 
@@ -188,14 +189,7 @@ pnpm describe:authoring --plugins ~/.covel/plugins
 
 How to write it: Write one record for each fact the story starts with. Keep `text` to one sentence.
 
-Put the file at `data/facts.yaml`: it is imported without a descriptor. The same source in a descriptor:
-
-    facts:
-      kind: yaml
-      path: data/facts.yaml
-      schema: contract:facts.index@1
-      to: contract:facts.index@1
-      key: id
+Add records with `contract: facts.index@1` and a stable `key` under `content/*.yaml`.
 ```
 
 世界创作 skill 和应用内的生成器读的是同一份数据。所以新插件声明了 `authoring` 之后，不需要再去改别的文档。
@@ -208,11 +202,9 @@ Authoring examples match their schemas.
 
 ### 世界那一边
 
-世界作者按约定位置放文件即可。需要自己指定来源时，在世界的数据描述文件里写 `to: contract:facts.index@1`。Covel 把数据交给当前启用的、声明接收它的插件。世界不会、也不能点名某个插件的数据空间。
+世界作者在 `content/*.yaml`（或隐藏域的 `hidden/*.yaml`）里编写带 `contract: facts.index@1` 与 `key` 的记录即可。Covel 把数据绑定给当前启用的、声明接收该契约且可见性匹配的插件。世界不会、也不能点名某个插件的数据空间。
 
-想把世界的其他内容换算成自己的数据，用 `contributes.worldProjections`，它的输出必须对应一个可导入的数据空间。完整规则见[世界数据参考](../reference/world-data.md)，字段见[插件清单字段表](../reference/schema/plugin-manifest.md)。
-
-角色卡这类业务格式归对应的插件所有。Covel 只处理通用的“来源 → 目标”和角色本身，不会为某个插件单独包装数据。插件给某个角色的数据可以写在世界的角色记录里：在接收的数据空间上声明 `authoring.characterField`，Covel 按角色 ID 把记录里这个字段交给你，见[一个世界一份角色文件](../reference/world-data.md#一个世界一份角色文件)。
+导入期的 `contributes.worldProjections`、`authoring.source` 和 `authoring.characterField` 已移除。角色卡这类补充数据使用独立契约（例如 `character.blueprints@1`、`character.secrets@1`），与角色记录共享同一个 `key`。完整规则见[世界数据参考](../reference/world-data.md)，字段见[插件清单字段表](../reference/schema/plugin-manifest.md)。
 
 <a id="feeding-the-story"></a>
 

@@ -163,7 +163,7 @@
 
 ### 世界作者可以预置什么
 
-世界可以追加记忆块，让记忆按题材记录线索、遗物、倒计时之类的内容。默认四块保留，按 `label` 合并的规则见[记忆扩展](../reference/plugins.md#提示词与记忆扩展)。文件是 `data/memory-blocks.json`，写一个对象：`id` 为 `world`，`blocks` 列表里每项有 `label`、`displayName`、`extractionHint`，可选 `icon` 和 `maxChars`。别的维度或插件已经在记的数据，不要再建一块。
+世界可以追加记忆块，让记忆按题材记录线索、遗物、倒计时之类的内容。默认四块保留，按 `label` 合并的规则见[记忆扩展](../reference/plugins.md#提示词与记忆扩展)。文件是 `content/memory.yaml`，写一条 `memory.blocks@1` 记录：`key: world`，`value` 包含 `id: world` 和 `blocks` 列表（每项有 `label`、`displayName`、`extractionHint`，可选 `icon` 和 `maxChars`）。别的维度或插件已经在记的数据，不要再建一块。
 
 “雾港：雾静之时”就带了这样一个文件。字段细节见[世界数据参考](../reference/world-data.md)。
 

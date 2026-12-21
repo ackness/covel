@@ -4,13 +4,12 @@
 
 Field tables for every file a world or plugin author writes. Concepts, boundaries and reasons stay in the hand-written reference pages; legal fields live here.
 
-| File                     | Fields                                            | JSON Schema                                                                                        |
-| ------------------------ | ------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `world.yaml`             | [world manifest](world-manifest.md)               | [`world-manifest.schema.json`](../../../../packages/shared/schemas/world-manifest.schema.json)     |
-| `data/world.data.yaml`   | [world data descriptor](world-data-descriptor.md) | [`world-data.schema.json`](../../../../packages/shared/schemas/world-data.schema.json)             |
-| `data/dimensions.yaml`   | [world dimensions](world-dimensions.md)           | [`world-dimensions.schema.json`](../../../../packages/shared/schemas/world-dimensions.schema.json) |
-| `PLUGIN.md` frontmatter  | [plugin manifest](plugin-manifest.md)             | [`plugin-manifest.schema.json`](../../../../packages/shared/schemas/plugin-manifest.schema.json)   |
-| `RUNTIME.md` frontmatter | [runtime manifest](runtime-manifest.md)           | [`runtime-manifest.schema.json`](../../../../packages/shared/schemas/runtime-manifest.schema.json) |
+| File                                    | Fields                                  | JSON Schema                                                                                        |
+| --------------------------------------- | --------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `world.yaml`                            | [world manifest](world-manifest.md)     | [`world-manifest.schema.json`](../../../../packages/shared/schemas/world-manifest.schema.json)     |
+| `content/*.yaml` (`world.dimensions@1`) | [world dimensions](world-dimensions.md) | [`world-dimensions.schema.json`](../../../../packages/shared/schemas/world-dimensions.schema.json) |
+| `PLUGIN.md` frontmatter                 | [plugin manifest](plugin-manifest.md)   | [`plugin-manifest.schema.json`](../../../../packages/shared/schemas/plugin-manifest.schema.json)   |
+| `RUNTIME.md` frontmatter                | [runtime manifest](runtime-manifest.md) | [`runtime-manifest.schema.json`](../../../../packages/shared/schemas/runtime-manifest.schema.json) |
 
 ## Editor support
 

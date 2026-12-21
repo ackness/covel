@@ -253,7 +253,7 @@ wrote worlds/tidelamp/media/presence.json with 1 presence record(s)
 
 ## 5. 让世界用上这些图
 
-**什么都不用登记。** `media/portraits/` 和 `media/presence.json` 是约定好的位置，上面的脚本也只写这两处。放在那里的图片和清单会被自动导入：图片存进这一局的媒体库，清单告诉游戏哪个角色用哪张图。世界有 `data/world.data.yaml` 时也一样，那个文件只写和约定不同的地方。格式和放在别处时的写法见[世界数据参考](../reference/world-data.md#character-presence-portraits)。
+在 World Content v2 中，立绘图片放在 `assets/portraits/`，由 `content/portraits.yaml`（`character.portraits@1`）通过 `{ assetId }` 引用；旧的 `data/world.data.yaml` descriptor 与 `character.portrait-assets@1` 索引契约已退役。格式见[世界数据参考](../reference/world-data.md#character-presence-portraits)。
 
 **这一局要启用显示立绘的插件。** 内置的是“角色资料”（`character-blueprint`）。它包含在“对话”（`dialogue-mode`）这个玩法包里；“经典故事”（`traditional-story`）里没有它。两种办法任选：
 

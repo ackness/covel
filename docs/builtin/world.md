@@ -68,15 +68,16 @@
 **什么时候启用**：可选。对话包含它，雾港等自带角色的世界会把它加进自己的方案。经典故事和省钱不含。
 
 > [!NOTE]
-> 扮演说明里的“秘密”和规则存在公开的插件数据里。人物面板不显示它们，但右侧“数据库”页签会原样显示。不想剧透自己，就别翻那一页。
+> 在 World Content v2 中，扮演说明（`character.blueprints@1`）与仅叙事者可见的秘密（`character.secrets@1`）已经拆分成两个独立契约。秘密位于 `hidden/` 目录，由隐藏域隔离，不会出现在公开面板或数据库浏览视图里。
 
 **世界作者可以预置什么**
 
 | 内容           | 文件                                                       |
 | -------------- | ---------------------------------------------------------- |
-| 人物的扮演说明 | `characters/characters.json` 里每个角色的 `blueprint` 字段 |
-| 立绘映射       | `media/presence.json`                                      |
-| 立绘图片       | `media/portraits/`                                         |
+| 人物的公开扮演说明 | `content/*.yaml` 中的 `character.blueprints@1` 记录      |
+| 人物的叙事者秘密   | `hidden/*.yaml` 中的 `character.secrets@1` 记录        |
+| 立绘映射           | `content/portraits.yaml`（`character.portraits@1`）    |
+| 立绘图片           | `assets/portraits/`（通过 `{ assetId }` 引用）         |
 
 立绘映射不要手写，它是生成立绘之后产出的，做法见[角色立绘](../worlds/portraits.md)。字段和示例见[世界数据](../reference/world-data.md#扮演说明blueprint)，也可以在仓库根目录运行 `pnpm describe:authoring` 查看。
 
@@ -95,7 +96,7 @@
 
 **什么时候启用**：默认开着（`kind: core`），可以在开局准备页关掉。三个内置玩法包都包含它。
 
-**世界作者可以预置什么**：在 `data/dimensions.yaml` 里声明维度的结构、初值和更新规则（世界包只有这一份作者维度的源文件；世界编辑器只保存解析后的记录，不直接改动已安装包，空表可清空定义，见[维度来源](../reference/world-data.md#维度来源)）。写法见[世界数据](../reference/world-data.md)，维度怎么更新见[动态世界状态](../reference/dynamic-dimensions.md)。
+**世界作者可以预置什么**：在 `content/dimensions.yaml` 里编写 `world.dimensions@1` 记录，声明结构、初值、更新规则、`x-format` 显示提示和可选的确定性 `transitions`。编辑世界会发布新的不可变修订 `R2`，不影响已有会话（见[维度来源](../reference/world-data.md#维度来源)）。写法见[世界数据](../reference/world-data.md)，维度怎么更新见[动态世界状态](../reference/dynamic-dimensions.md)。
 
 **注意**
 
@@ -121,7 +122,7 @@
 
 **什么时候启用**：默认开着（`kind: core`），可以在开局准备页关掉。每个成功的叙事回合通常会多一次模型调用。
 
-**世界作者可以预置什么**：`data/time.yaml`，写一个 `id: world` 和一份 `definition`。可以是只有几个时段循环的世界，也可以是有月和日的日历，还可以设定时间正着走、倒着走、双向走或随机走，并用一段话说明各种行动大约耗时多久。字段见[世界时间](../reference/world-time.md)。
+**世界作者可以预置什么**：在 `content/time.yaml` 里写 `world.time-definition@1` 记录（`key: world`），包含一份 `definition`。可以是只有几个时段循环的世界，也可以是有月和日的日历，还可以设定时间正着走、倒着走、双向走或随机走，并用一段话说明各种行动大约耗时多久。字段见[世界时间](../reference/world-time.md)。
 
 **注意**
 
@@ -142,7 +143,7 @@
 
 **什么时候启用**：可选。四个内置世界都声明了它，缺少插件时，世界的其他内容仍然可以运行。
 
-**世界作者可以预置什么**：在 `data/flows.yaml` 里写流程。每个世界文件只放一种语言，其他语言放在同名的 `data/flows.<locale>.yaml` 文件里。阶段条件只读取世界维度、世界时间和逻辑回合，不写具体插件 ID。任务、场景、战斗、背包和关系仍由各自插件维护。
+**世界作者可以预置什么**：在 `content/flows.yaml` 里写 `world.flow@1` 记录。每个世界文件只放一种语言，其他语言放在 `locales/<locale>/content/flows.yaml` 白名单覆盖里。阶段条件使用三值逻辑（缺字段或维度退化为 `"undecided"`），可引用 `world.conditions@1` 的命名条件（`conditionRef`），只读取世界维度、世界时间和逻辑回合，不写具体插件 ID。
 
 **注意**
 
@@ -158,7 +159,7 @@
 
 **什么时候启用**：可选。三个内置方案都包含它。
 
-**世界作者可以预置什么**：`data/rules/` 下的 `.yaml` 文件，一个文件一组规则，按文件名顺序导入。每条规则写一件叙事不能违背的事，用平实的句子说清规则和后果。不要把已经由维度记录的数值再写一遍。字段见[世界数据](../reference/world-data.md)，也可以运行 `pnpm describe:authoring`。
+**世界作者可以预置什么**：在 `content/rules.yaml` 里写 `world.rules@1` 记录（`living-world-rules` 以 `lorebook: true`、`readMode: readonly` 接收）。每条规则写一件叙事不能违背的事，用平实的句子说清规则和后果。不要把已经由维度记录的数值再写一遍。字段见[世界数据](../reference/world-data.md)，也可以运行 `pnpm describe:authoring`。
 
 ## 图鉴（`codex`）
 

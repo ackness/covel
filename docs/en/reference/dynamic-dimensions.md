@@ -160,14 +160,13 @@ There is no expression language. A world file contains no code.
 - `dimension.update` works on a whole batch, and every entry must include `expectedVersion`. If there is an unknown ID, an invalid value, or any entry whose version does not match, the whole batch is not written.
 - The three database backends (memory, SQLite, and PostgreSQL) behave the same. On PostgreSQL, the session's row is locked inside the transaction. The values and the successful receipt are saved in the same transaction.
 
-**Sync with the world package:**
+**Binding to world revisions:**
 
-- No matter which way a dimension is declared, the declaration is recorded in the import ledger.
-- If the author's declaration has not changed, this game's progress is kept.
-- Changing or deleting a dimension that has already evolved, was edited by hand, or still has turns waiting for settlement is reported as a conflict. Using `force` does not reset it.
-- `sync-dimensions` syncs only dimensions. It cannot change the lorebook, characters, or other plugin data. It syncs canonical-file and edited record definitions.
+- Session creation initializes `_dimensions` once from the bound revision `R` (`world_revisions`) and records `session_seed_completions`.
+- Later world edits publish a new revision `R2` without altering existing sessions' values or definitions.
+- To test `R2` against an existing snapshot, use `POST /api/sessions/:id/fork` (with `targetWorldRevisionId` and optional `dryRun`); the legacy `sync-dimensions` route is retired.
 
-For the full sync rules, see [Preflight and Sync](./world-data.md#preflight-and-sync).
+For full binding and fork rules, see [Preflight and Trial-R2 fork](./world-data.md#preflight-and-sync).
 
 ## Frozen reads and maintenance
 

@@ -211,7 +211,7 @@ PostgreSQL 一列的细节：
 - 所有会话作用域的端点，token 缺失或不对时返回 `401 { code: "session_owner_required" }`。会话不存在时返回 404。
 - “会话作用域”包括两类：
   - 路径里带会话 ID 的：会话增删改查、messages、traces、actions、plugin-rpc、steer / abort、SSE subscribe、snapshots、state 等。
-  - 会话 ID 在 query、body 里，或者被间接引用的：approvals 的列表、撤销和决定，`POST /api/media?sessionId=`，`/api/worlds/:id/world-data/preflight`、`sync-data`、`sync-dimensions`，`GET /api/ui-specs?sessionId=`。
+  - 会话 ID 在 query、body 里，或者被间接引用的：approvals 的列表、撤销和决定，`POST /api/media?sessionId=`，`/api/worlds/:id/world-data/preflight`，`GET /api/ui-specs?sessionId=`。
 - 没有保存哈希的历史会话一律拒绝。
 - `GET /api/sessions` 只对带运维 token 的调用方返回内容，其他人拿到空列表。
 - `POST /api/sessions` 创建会话需要运维 token，缺失时返回 `401 { code: "operator_token_required" }`。
@@ -595,9 +595,8 @@ curl -X DELETE http://localhost:3001/api/sessions/<sessionId>
 | GET | `/api/worlds/:id/dimensions/export` | 导出世界维度（YAML / JSON） |
 | POST | `/api/worlds/:id/dimensions/import` | 导入世界维度 |
 | POST | `/api/worlds/:id/restore-package` | 把改过的包世界换回世界包里的版本 |
-| POST | `/api/worlds/:id/sync-dimensions` | 作者和工具：把世界维度同步到指定的一个活跃会话 |
-| POST | `/api/worlds/:id/world-data/preflight` | 只读地预演 worldData 导入 |
-| POST | `/api/worlds/:id/sync-data` | 作者和工具：同步由导入器管理的 worldData 行，默认 dry-run |
+| GET | `/api/worlds/:id/content` | 作者编辑：读取当前完整的 `WorldRevisionRecord`（需 `world.write`，`Cache-Control: no-store`） |
+| POST | `/api/worlds/:id/world-data/preflight` | 只读地预演世界修订绑定与种子写入 |
 | POST | `/api/worlds/:id/translate` | 用配置的模型为用户世界目录里的世界包增加一种语言版本（SSE） |
 | GET | `/api/worlds/:id/gallery` | 列出世界包自带的图片（场景、立绘） |
 | GET | `/api/media/library` | 玩家的媒体库（仅 `self` / 桌面端） |
@@ -606,9 +605,10 @@ curl -X DELETE http://localhost:3001/api/sessions/<sessionId>
 
 几条补充：
 
-- `POST /api/worlds/:id/sync-dimensions` 只处理指定会话受保护的 `_dimensions` 记录和导入账本，不写 lorebook；见下文的端点说明。
-- `POST /api/worlds/:id/world-data/preflight` 构建 worldData 的导入计划但不写入，返回 diagnostics、计划写入的数量和目标摘要。
-- `POST /api/worlds/:id/sync-data` 依据来源账本（provenance ledger）判断哪些行归导入器管理。
+- `GET /api/worlds/:id` 只返回公开世界及 `currentRevisionId`；作者编辑使用 `GET /api/worlds/:id/content`（`world.write`）。
+- `POST /api/worlds` 和 `PATCH /api/worlds/:id` 可传入完整的顶层 `publicContent`、`hiddenContent`、`narratorContent` 域；`PATCH` 会发布新修订 `R2` 并返回非阻塞的 `reverseReferenceWarnings`。
+- `POST /api/worlds/:id/world-data/preflight` 构建绑定与种子计划但不写入，返回 `{ imported, targets, planned, worldRevisionId, diagnostics }`。
+- 旧的 `POST /api/worlds/:id/sync-dimensions` 与 `POST /api/worlds/:id/sync-data` 已退役；中途试跑新修订请使用 `POST /api/sessions/:id/fork`（`targetWorldRevisionId` / `dryRun`）。
 - `GET /api/worlds/:id/gallery` 让世界列表和世界详情在还没有会话时也能展示图片。
 - `GET /api/media/library` 分页列出已存储的媒体、使用它的会话和可释放的空间。
 
@@ -1472,9 +1472,11 @@ GitHub 插件安装和更新预览始终返回 `capabilities` 与 `trustedSource
 | GET  | `/api/sessions/:id/snapshots/:snapshotId` | 按 id 获取单个快照（含完整 payload）                     |
 | POST | `/api/sessions/:id/fork`                  | 从指定 `snapshotId` 生成一个新会话                       |
 
-`POST /api/sessions/:id/fork`：
+`POST /api/sessions/:id/fork`（支持可选 `targetWorldRevisionId` 与 `dryRun` 用于 Trial-R2 修订试跑）：
 
 - 新会话（child）拷贝快照里的状态，以及截至 cursor 的消息。
+- 传 `targetWorldRevisionId` 时，子会话绑定到同一世界的新修订 `R2`：`readonly` 定义切到 `R2`，复制 `session_seed_completions`（不重放种子），按 `stageId` 对齐 `world-flow`，按 `conditionFingerprint` 作废变化的 `story-events` 判断缓存；父会话留在原修订 `R`。
+- 传 `dryRun: true` 返回 `200 { compatible, targetWorldRevisionId, issues }`；不兼容时返回 `409` 及相同结构。
 - 响应里一次性返回 child 的 `ownerToken`。
 - 分叉和创建会话走同一个授权检查：托管层级要运维 token；`self` 和生产 MemoryStore 上，能访问这个会话的人就能分叉。
 
@@ -2124,69 +2126,24 @@ SSE。先发一个 `ready` 事件，之后每 15 秒发一行注释保持连接�
 | 409    | `world_deleting`         | 世界正在删除                                           |
 | 422    | `world_package_invalid`  | 世界包读不出来；改过的记录保持原样                     |
 
-#### `POST /api/worlds/:id/sync-dimensions`
+#### `GET /api/worlds/:id/content`（作者编辑）
 
-作者和工具用的接口，把世界记录里当前的维度定义同步到 `sessionId` 指定的一个活跃会话。应用没有供玩家操作的入口。这个端点直接尝试写入，不支持 dry-run；想先预览，或者需要通用的同步选项，用 [`sync-data`](#post-apiworldsidsync-data)。
-
-它只处理维度：使用 `world_data_import_ledger` 账本和受保护的 `_dimensions` 记录，不写 `entries`，也不写常驻 lorebook，也不清理其他导入的数据。
-
-每个维度按下面的规则处理：
-
-| 情况                                 | 结果                                     |
-| ------------------------------------ | ---------------------------------------- |
-| 定义没变                             | 保留已经演化的值，不重新应用初值。       |
-| 新增的维度                           | 用合法的初值初始化。                     |
-| 定义被修改或删除                     | 只有值还等于导入基线的记录可以直接应用。 |
-| 值已演化、被手改，或还有待结算的义务 | 报告冲突，定义、值和版本都保持原样。     |
-
-- 有冲突的维度保持原样并列在报告里，其余维度照常应用。
-- 写入事务内会再校验一次，并发的写入不会被覆盖。
-- schema 变了不会自动迁移当前数据。
-- 成功后，公共读取会按已提交的当前值重新发布。
-
-**请求体:**
-
-```json
-{ "sessionId": "mistport-abcd1234" }
-```
-
-**响应:**
-
-```json
-{
-  "ok": true,
-  "imported": true,
-  "dryRun": false,
-  "diagnostics": [],
-  "planned": 2,
-  "upserted": 1,
-  "deleted": 0,
-  "unchanged": 1,
-  "conflicts": [],
-  "mediaRefs": []
-}
-```
+需要 `world.write` 权限，返回当前完整的 `WorldRevisionRecord`（包含 `publicContent`、`narratorContent` 与 `hiddenContent`），响应头带 `Cache-Control: no-store`。公开的 `GET /api/worlds/:id` 只返回公开内容与 `currentRevisionId`。
 
 #### `POST /api/worlds/:id/world-data/preflight`
 
-预检与 `sync-data`、`sync-dimensions` 共用接收者准入顺序：先检查当前授权、加载错误和故障暂停，再解析固定插件集合的依赖。直接或间接依赖不可用时，接收者也不参与写入，已有托管数据保留。公开来源的省略提示可以携带声明标题 `publicLabel`；隐藏来源不携带标题或身份。
+> [!NOTE]
+> 旧的 `POST /api/worlds/:id/sync-dimensions` 和 `POST /api/worlds/:id/sync-data` 已退役。请使用不可变修订发布（`PATCH /api/worlds/:id`）与 Trial-R2 分叉（`POST /api/sessions/:id/fork`）。
 
-预检也检查接收插件声明的[维度引用和候选值](./world-data.md)，错误诊断使用 `dimension-reference`。玩家响应只返回安全说明；文件和记录位置保留在作者校验里。正式导入与同步使用同一检查。
+只读地预演一次世界修订绑定与种子写入，不修改任何数据，返回 `{ imported, targets, planned, worldRevisionId, diagnostics }`。
 
-只读地预检一次 worldData 导入：告诉你会导入多少条、写到哪里，但什么都不写。目的数据集违反 schema 或 `set` 规则时返回安全的 error 诊断；来源位置和记录详情只在作者校验中提供。媒体占位值只检查 `set` 准入，实际索引记录的 schema 与最终大小在 apply 时检查；预检不物化媒体。
+预检遵循统一的接收者准入顺序：先检查当前授权、加载错误和故障暂停，再解析固定插件集合的依赖。直接或间接依赖不可用时，接收者不参与绑定或写入。公开来源的省略提示可带 `publicLabel`；隐藏来源不带标题或身份。
 
-请求有两种写法：
+预检也检查接收插件声明的[维度引用和候选值](./world-data.md)，错误诊断使用 `dimension-reference`。玩家响应只返回安全说明；文件和记录位置保留在作者校验里。
 
-- 传 `sessionId`：使用这个会话固定集合中当前已授权且未熔断的插件，以及会话内容语言。请求里的 `plugins`、`excludedPlugins` 和 `locale` 会被忽略。
-- 只传 `plugins`：作为新会话请求，与实际数据需求及 `excludedPlugins` 一起解析；可用 `locale` 预览世界支持的内容版本。
+请求可传 `sessionId`（复用已有会话的固定插件集合与语言），或传候选 `plugins`、`excludedPlugins`、`packId` 和 `locale`。
 
-维度和角色 schema 读世界记录，和创建会话一样；其他数据读世界包的 `data/`。
-
-预检不会加载也不会执行 `worldProjections` handler，所以 projection 的输出不计入 `planned` / `targets`。响应会带安全的 warning；这部分推迟到真正导入或同步时执行。
-
-世界声明了维度，而这组插件里没有提供 `world.dimensions@1` 的，响应带一条 `code: "dimension-provider-missing"` 的 warning：这些维度不会导入。开局准备页据此提示玩家。
-
-这组插件里有不止一个提供 `world.dimensions@1` 的，返回 `409 { "code": "dimension_provider_conflict", "details": { "candidates": [...] } }`，不管世界有没有声明维度。一局游戏只用一个负责维度的插件，服务端不替玩家挑：开局准备页列出 `candidates`，让玩家留下一个。`sync-data` 和 `sync-dimensions` 遇到同样的情况也返回这个 409。
+世界声明了维度而这组插件里没有提供 `world.dimensions@1` 的，响应带 `code: "dimension-provider-missing"` warning；多个提供者返回 `409 { "code": "dimension_provider_conflict", "details": { "candidates": [...] } }`。
 
 **请求体:**
 
@@ -2206,12 +2163,12 @@ SSE。先发一个 `ready` 事件，之后每 15 秒发一行注释保持连接�
 {
   "imported": true,
   "planned": 12,
+  "worldRevisionId": "rev_...",
   "diagnostics": [],
   "targets": [
     {
       "kind": "plugin-data",
       "target": "contract:character.blueprints@1",
-      "sourceId": "cast",
       "pluginId": "character-blueprint",
       "namespace": "blueprints",
       "key": "kamishiro-mio"
@@ -2220,90 +2177,9 @@ SSE。先发一个 `ready` 事件，之后每 15 秒发一行注释保持连接�
 }
 ```
 
-#### `POST /api/worlds/:id/sync-data`
+#### `POST /api/worlds/:id/sync-data`（已退役）
 
-作者和工具用的接口，把世界包里更新过的 worldData 同步到 `sessionId` 指定的一个已有会话。应用目前没有供玩家操作的同步入口。**默认只预览（dry-run）**，传 `dryRun: false` 才写入；实际写入要求会话为 `active`。
-
-更新世界包、文件热更新、启用插件和批准插件运行服务端代码都不会自动调用它。接口使用会话已保存的 `activePlugins`，不启用插件，不重新运行开局流程，也不重写历史故事。玩家要使用新的开局数据，请新开会话；正文仍按[世界数据](./world-data.md)中“改文件后自动重载”的规则更新。
-
-**请求字段:**
-
-| 字段        | 类型    | 必填 | 说明                                                            |
-| ----------- | ------- | ---- | --------------------------------------------------------------- |
-| `sessionId` | string  | 是   | 要同步的会话，必须属于这个世界                                  |
-| `dryRun`    | boolean | 否   | 默认 `true`。`false` 才写入                                     |
-| `force`     | boolean | 否   | 覆盖普通导入 row 的 `modified` / `missing` 冲突。不绕过维度保护 |
-
-真正移除托管记录需要目的数据集的 `delete`；替换只需要 `set`。dry-run 和 apply 都报告拒绝，整次同步不做语义变化；`force` 不能绕过数据集 schema、`ops` 或大小规则。可选投影的无效输出则 warning 并推迟，保留旧记录和账本。
-
-**同步哪些数据:**
-
-- 已有记录的覆盖和删除，只处理账本 `world_data_import_ledger` 里 `managed=true`、属于当前世界的 row；本次计划里的新记录也会导入并记入账本。
-- 用 `valueHash` 判断玩家或插件有没有改过目标数据。
-- 维度定义也在同一本账里。维度来自世界记录，所以在应用里改过的维度也会同步；其他 worldData 来自世界包的 `data/`。
-
-**冲突怎么处理:**
-
-- 有冲突的 row 保持原样并列在 `conflicts` 里，其余 row 照常同步。`upserted` / `deleted` 是实际写入和删除的数量。
-- 冲突不会拦住别的 row。玩过的会话总有已经演化的维度；如果冲突拦住全部同步，世界包后来新增的资料（例如立绘）就永远进不了旧会话。
-- 维度的源没变时，不重置进度。
-- 作者修改或移除了维度，而会话里的值已演化、被手改，或还有待结算的回执时，报告冲突。
-- `force: true` 不解除这些维度保护，不触发结构迁移，也不强制重置。
-- 会话现在没有启用提供 `world.dimensions@1` 的插件时，维度不参与同步：已有的维度记录原样保留，响应带一条 `dimension-provider-missing` warning。
-
-**并发:**
-
-- 读取 source、校验 schema 和运行 projection Worker 都在会话写锁之外完成。dry-run 全程只读。
-- 真正写入时，服务端先取一把短锁，再重新核对世界、locale、活跃插件和审批范围。准备计划期间这些发生了变化，返回 `409`（`world_data_sync_plan_stale`）。
-
-**请求体:**
-
-```json
-{ "sessionId": "haruka-academy-abcd1234" }
-```
-
-执行写入：
-
-```json
-{ "sessionId": "haruka-academy-abcd1234", "dryRun": false }
-```
-
-强制覆盖普通导入 row 的 modified/missing 冲突（不绕过维度保护）：
-
-```json
-{ "sessionId": "haruka-academy-abcd1234", "dryRun": false, "force": true }
-```
-
-**响应:**
-
-```json
-{
-  "ok": true,
-  "imported": true,
-  "dryRun": true,
-  "diagnostics": [],
-  "planned": 12,
-  "upserted": 2,
-  "deleted": 1,
-  "unchanged": 9,
-  "conflicts": [
-    {
-      "target": "contract:character.blueprints@1",
-      "key": "kamishiro-mio",
-      "sourceId": "cast",
-      "reason": "modified"
-    }
-  ]
-}
-```
-
-**错误:**
-
-| 状态码 | `code`                       | 什么时候                                       |
-| ------ | ---------------------------- | ---------------------------------------------- |
-| 400    | —                            | 缺少 `sessionId`，或会话不属于这个世界         |
-| 404    | —                            | 会话不存在                                     |
-| 409    | `world_data_sync_plan_stale` | 准备计划期间，世界、locale、插件或审批范围变了 |
+已移除。请改用 `PATCH /api/worlds/:id` 发布新修订，并用 `POST /api/sessions/:id/fork`（`targetWorldRevisionId` / `dryRun`）在子会话上试跑。
 
 #### `POST /api/worlds/:id/translate`
 
@@ -2552,7 +2428,7 @@ SSE。先发一个 `ready` 事件，之后每 15 秒发一行注释保持连接�
 - 世界数据契约没有接收插件（未安装或没有启用）时，跳过对应契约写入，会话照常创建。已启用的投影仍独立处理；同步保留被跳过写入的已有托管数据。响应的 `worldDataNotices` 带 warning；会话预检和开局后的导入或同步遵守同一条[接收规则](./world-data.md#target-uri)。
 - 依赖缺失的插件：它依赖的契约没有提供者（例如玩家关掉了提供者）时，会话照常创建，这个插件自动停用。玩家要的和 `kind: core` 的这类插件仍写进 `activePlugins`，`GET /api/sessions/:id/plugins` 把它们列在 `unavailable`，依赖回来后自动恢复。规则见[会话插件选择](./plugins.md#会话插件选择)。
 - `metadata.characterSchema`：Web 私有模式创建本地会话时写入同样的 schema。预设不合法时，会话不创建。
-- `metadata.embeddedCharacters`：世界的角色记录，和角色文件一样导入。记录里插件声明的字段（`characterField`）交给接收的插件，键是角色 ID；角色记录本身不复制进插件数据。
+- `metadata.embeddedCharacters`：世界的角色记录。角色的扩展数据（如 `character.blueprints@1`、`character.secrets@1`）通过各自契约独立存储并按角色 `key` 关联。
 - `metadata.embeddedLorebook`：AI 生成的 `server-store` / `return-only` 世界用它携带资料与规则。
 
 **响应 201:**
@@ -3963,7 +3839,7 @@ runtime 报告失败时，它的原始错误保留在 `result.runtimeResults` �
 - `pnpm describe:authoring` 输出的是同一份数据。
 - 示例无法读取、不是 JSON，或可生成契约的 schema 缺失、无效或冲突时，只略过对应契约。可选的 `diagnostics` 数组逐项返回 `{ pluginId, namespace, message }`，服务端也记录警告；其他契约和插件仍可用。
 - 查询参数 `locale` 决定 `title` 等展示文本的语言，省略时用服务端默认语言。
-- 契约带 `characterField` 时没有 `source`：它的记录写在角色文件每条角色记录的这个字段里，`example` 是一个角色的那一条。
+- 世界内容契约在 `content/*.yaml` 或 `hidden/*.yaml` 里以信封形式编写，`example` 是单条记录的示例值。
 
 **响应节选:**
 
@@ -4047,7 +3923,7 @@ runtime 报告失败时，它的原始错误保留在 `result.runtimeResults` �
 | -------------- | --------------------------------------------------------------------------------------------- |
 | `files`        | 世界包里有哪些文件，各自的字段表在哪里                                                        |
 | `destinations` | 内核拥有的数据目标（维度、角色），不依赖任何插件                                              |
-| `contracts`    | 每个有插件接收的数据契约：接收插件、标题、写作提示、可直接写进 `world.data.yaml` 的条目、示例 |
+| `contracts`    | 每个有插件接收的数据契约：接收插件、标题、写作提示、`visibility`、`readMode`、`translatablePaths` 与示例 |
 | `generate`     | 只在应用内生成器能生成这份内容时出现：`offer` 表示列为可选项，`default` 表示列出并默认选中    |
 | `plugins`      | 插件目录：ID、名称、简介、提供和依赖的契约、可以用 `pluginSettings` 预置的设置项              |
 | `packs`        | 玩法包目录：世界可以在 `plugins` 里写的玩法包，以及包写了的 `defaultViewMode`                 |
@@ -4177,7 +4053,7 @@ runtime 报告失败时，它的原始错误保留在 `result.runtimeResults` �
 | 字段                            | 说明                                                                                      |
 | ------------------------------- | ----------------------------------------------------------------------------------------- |
 | `dataSchemas`                   | 来自 `contributes.data`                                                                   |
-| `worldProjections`              | 公开来源 contract 和输出的 namespace / key；不公开宿主路径和可执行的 handler              |
+| `data`                          | 每个接收世界数据的 namespace：`accepts`、`visibility`、`readMode`、`lorebook`、`assets` 等声明 |
 | `declaredPluginDataNamespaces`  | 声明的 plugin-data 命名空间，还包含各 runtime 注入自身数据（`io.selfData`）用到的命名空间 |
 | `ui.right` / `message` / `left` | 聚合的 UI slot。每项保留 `path`；只有属于某个 runtime 时才带 `runtimeId`                  |
 | `runtimes[]`                    | 完整的 runtime 开发契约                                                                   |
@@ -5971,7 +5847,7 @@ Web 前端每次生成前先等 `/api/health` 成功，再根据 `storage.data.f
 
 - 没改的段写 `UNCHANGED`，整段沿用；
 - `WORLD_YAML` 里只写改动的字段，`dimensions` 按维度 ID 合并（写 `null` 表示删除这个维度）；
-- `WORLD_PACKAGE_YAML` 里只写新增或改动的条目，按 `id` 合并进所在列表（`contractData` 按 `contract` + `key`）；删除角色、资料库或规则条目写 `{ id, remove: true }`；删除契约记录写 `{ contract, key, remove: true }`，也适用于通过 `characterField` 内嵌在角色上的契约；删除最后一条不会要求补回。
+- `WORLD_PACKAGE_YAML` 里只写新增或改动的条目，按 `id` 合并进所在列表（`contractData` 按 `contract` + `key`）；删除角色、资料库或规则条目写 `{ id, remove: true }`；删除契约记录写 `{ contract, key, remove: true }`；删除最后一条不会要求补回。
 
 所以“加一个角色”不会改动其他角色，也不会丢掉模型没有重复写出的设定条目。合并后的结果与新生成的世界走同一套校验，世界的 `id` 不变。
 

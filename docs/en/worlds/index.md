@@ -9,21 +9,25 @@ A world package has content only, and no code. You do not need to know how to pr
 ```text
 my-world/
 ├── world.yaml           identity, languages, plugin set, character attributes
-├── WORLD.md             the world's setting text, which the model reads every turn
-├── data/                optional: lorebook, rules, quests, items and other data
-├── characters/          optional: preset characters
-└── media/               optional: cover, portraits, scene pictures
+├── WORLD.md             public world lore, visible to players and models
+├── narrator.md          optional: narrator-only threads and GM guidance
+├── content/             optional: public typed records (dimensions, characters, lorebook, conditions, rules, quests, items)
+├── hidden/              optional: hidden typed records (story events, character secrets; isolated)
+├── assets/              optional: unified host-managed media (cover, portraits, scenes, music)
+└── locales/<locale>/    optional: sparse whitelist-only text overlays
 ```
 
 Only the first two files are required. The rest are optional. You can play without portraits, and you can play without preset characters.
 
-| File          | The question it answers                                                                                        |
-| ------------- | -------------------------------------------------------------------------------------------------------------- |
-| `world.yaml`  | What the world is called, which language it uses, which plugins start on, and which attributes characters have |
-| `WORLD.md`    | What the world is like, and where the story begins                                                             |
-| `data/`       | What material can be looked up during play, and which quests, items, and relationships exist from the start    |
-| `characters/` | Which characters are already set up                                                                            |
-| `media/`      | What the world looks like                                                                                      |
+| File                | The question it answers                                                                                        |
+| ------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `world.yaml`        | What the world is called, which language it uses, which plugins start on, and which attributes characters have |
+| `WORLD.md`          | What the world is like, and where the story begins                                                             |
+| `narrator.md`       | Which hidden threads, answers, or GM guidance go only to the narrator                                          |
+| `content/`          | Which public dimensions, characters, lorebook entries, conditions, quests, items, relationships, and scenes exist |
+| `hidden/`           | Which hidden events or character secrets are restricted to authorized hidden receivers                         |
+| `assets/`           | What the world looks and sounds like (images and audio)                                                        |
+| `locales/<locale>/` | Sparse text overlays for additional languages                                                                  |
 
 ## How worlds and plugins work together
 

@@ -32,14 +32,14 @@
 | 问题 | 优先搜索 |
 | ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `PLUGIN.md` 字段有哪些 | `packages/shared/src/schemas/plugin-schemas.ts`（zod 真身，`plugin.ts` 只是 re-export 聚合点）, `packages/plugin-loader/src/parse-plugin-md.ts`, `docs/reference/plugins.md` |
-| world data 字段和 URI 怎么写 | `packages/shared/src/schemas/world-data.ts`, `packages/shared/src/world-data-target.ts`, `apps/server/src/world-data/schema-registry.ts`, `docs/reference/world-data.md` |
+| 世界内容 v2 契约与结构 | `packages/shared/src/world-content/`, `apps/server/src/world-data/v2-reader.ts`, `apps/server/src/world-data/v2-publisher.ts`, `apps/server/src/world-data/v2-binder.ts`, `docs/reference/world-data.md` |
 | 包的作者信息在哪声明、在哪展示 | `packages/shared/src/schemas/package-info.ts`, `apps/web/src/components/shared/package-credits.tsx`, `docs/reference/plugins.md` |
 | 某个 HTTP endpoint 的真实行为 | `apps/server/src/routes/api/`, `docs/reference/api.md` |
 | SSE / action 事件怎么消费 | `packages/shared/src/types/protocol.ts`, `apps/web/src/services/api/actions.ts`, `apps/web/src/services/subscription.ts`, `docs/reference/protocol.md` |
 | LLM tool 从哪里注册 | `packages/tools/src/`, `docs/reference/tools.md` |
 | prompt 注入和 cache_control 怎么工作 | `packages/context/src/`, `packages/runtime/src/turn-executor/turn-executor.ts`, `packages/runtime/src/turn-executor/turn-runtime-execution.ts`, `docs/reference/prompt-structure.md` |
 | 插件 UI 组件可用 props | `apps/web/src/lib/catalog/`, `apps/web/src/components/session/plugin-panel.tsx`, `apps/web/src/components/session/chat-messages/message-blocks.tsx`, `docs/reference/ui-components.md` |
-| 存储事务、media、ledger 行为 | `packages/store/src/`, `packages/store/src/media-store/`, `apps/server/src/world-data/session-import/`, `docs/reference/transactions.md`, `docs/reference/media-store.md` |
+| 存储事务、media、revision 与 binding 行为 | `packages/store/src/`, `packages/store/src/media-store/`, `apps/server/src/world-data/v2-binder.ts`, `docs/reference/transactions.md`, `docs/reference/media-store.md` |
 | 会话启用哪些插件、契约如何解析 | `packages/shared/src/plugin-selection.ts`, `packs/builtin.yaml`, `apps/server/src/config/plugin-packs.ts`, `docs/reference/plugins.md` |
 | hook 有哪些事件、负载和上下文 | `packages/shared/src/types/hooks.ts`, `packages/runtime/src/hooks/types.ts`, `packages/runtime/src/hooks/wire-helpers.ts`, `docs/reference/hooks.md` |
 | 扩展点、插件服务怎么声明和调用 | `packages/shared/src/extension-points/`, `packages/plugin-handlers-utils/src/plugin-api.ts`, `docs/reference/extension-points.md`, `docs/reference/plugin-extensions.md` |

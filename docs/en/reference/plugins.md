@@ -21,7 +21,7 @@ The source of the built-in plugins is in [plugins/](../../../plugins/). Optional
 
 File references in root `PLUGIN.md` resolve at the package root. A `RUNTIME.md` handler, guard and private input/output schemas resolve at that manifest's directory; inline runtimes resolve at root. `../../` is allowed only while the resolved path remains inside the package. Real-path and symlink checks also cover conventional `output.schema.json`; no schema is inherited from a parent repository.
 
-Package UI and events are root declarations. Contract URIs are identifiers, not paths. `authoring.source.path` is relative to the consuming world package; descriptors use their world or separate override roots; `webview.entry` is relative to its declared webview root. JS imports and JSON Schema `$ref` retain their own document-relative rules. Credits and licenses remain explicit per independently distributed package, with no parent-directory defaults.
+Package UI and events are root declarations. Contract URIs are identifiers, not paths. `webview.entry` is relative to its declared webview root. JS imports and JSON Schema `$ref` retain their own document-relative rules. Credits and licenses remain explicit per independently distributed package, with no parent-directory defaults.
 
 ## Declarative package fields
 
@@ -166,7 +166,7 @@ Getting ready groups the plugins by whether they call a model, that is by the de
 | `ui` | Package-root-relative UI spec paths: `right/message/view/segment`, plus instance slots (`settingsSection/appPage/topbarStatus`) and session micro-slots (`composerAction/messageAction/messageBelow/window`); see [UI Panels](./ui-panels.md). |
 | `ui.view` | Full-column view spec paths relative to the package root; see [Plugin views](./ui-panels.md#plugin-views) for declarations and consent |
 | `ui.segment` | Paths, relative to the package root, of segment template specs: matched by segment kind or speaker, display-only, for committed story paragraphs; see [Segment templates](./ui-panels.md#segment-templates) |
-| `worldProjections` | Declarations of world data projections |
+| `data` | Declarations of namespaces that accept world data contracts |
 | `prompt` | Static prompt sections |
 
 Registrations in `entry` and declarations in the manifest are checked in both directions. If something is registered but not declared, or declared but not implemented, loading fails. Package-level contributions belong only to the root file. They are not merged with the fields of a child runtime. `wires` and other rarely needed forms are in [Advanced fields](#advanced-fields).
@@ -256,8 +256,8 @@ Covel works out the fields below when they are left out. When one is written wit
 | A story runtime's `io.output.contract` | `narrative-engine@2` when it is scheduled automatically; a manual, event or sub-agent story runtime has no output contract |
 | An agent's `io.output.schema` | The schema of its output contract when that is a framework contract; a story agent without a schema uses the story schema, see [submission schema](#default-output-schema) |
 | `ui:*` and `cost:*` in `tags` | Worked out from the package; see [Derived tags](#derived-tags) |
-| `contributes.data.*.authoring.source.key` | `id`; `filename` for a media directory |
-| The format of `contributes.data.*.authoring.source` | Worked out from `path`: `.yaml`/`.yml`, `.json`, or a media directory without an extension |
+| `contributes.data.*.visibility` | `public` |
+| `contributes.data.*.readMode` | `readonly` |
 
 #### Derived tags
 
@@ -267,7 +267,7 @@ The tags the author writes come first, followed by the derived tags in this orde
 | Tag | When it is added |
 | --- | --- |
 | `cost:llm` | There is an agent runtime, or a function runtime that writes `function.model` |
-| `cost:function` | There is a function runtime that calls no model; or there is no runtime, but there is an entry or `contributes.worldProjections` |
+| `cost:function` | There is a function runtime that calls no model; or there is no runtime, but there is an entry |
 | `ui:right-panel` | `contributes.ui.right` has a panel |
 | `ui:message-block` | `contributes.ui.message` has a message block |
 | `ui:manual-action` | There is a runtime with a `manual` trigger, or there are `contributes.actions` / `contributes.commands` |
@@ -1199,13 +1199,13 @@ When a namespace accepts a contract, that shows what the contract's records look
 - The contract is not a data contract (for example, a runtime's output contract).
 - Two namespaces accept the same contract with different schemas. In that case you must say which one is the public one.
 
-A namespace that receives world data can also declare `authoring` (`title`, `summary`, `hint`, `example`, `source` or `characterField`, `references`, `generate`). It tells world authors how to provide this content, and whether the in-app generator can generate it.
+A namespace that receives world data can also declare `visibility` (`public` / `hidden`, default `public`), `readMode` (`readonly` / `seed`, default `readonly`), `lorebook` (allowed only when `visibility: public`), `assets` (`{ kinds, refPaths, maxBytes? }`), and `authoring` (`title`, `summary`, `hint`, `example`, `translatablePaths`, `references`, `generate`). It tells the host and world authors how to validate, translate, bind, and generate this content.
 
 If reading an example or preparing a generatable contract schema fails during a request, only that contract is skipped, with its plugin, namespace, and reason reported. The plugin remains enabled and other content can still be generated. `pnpm describe:authoring --check` continues to report broken examples to authors.
 
-- Only a namespace that lists `accepts` can declare it.
-- `source` is the convention path in a world package for this content (`kind`, `path`, `key`). A world author who puts the file there has it imported without writing a descriptor. The last segment of `path` can be `*.<extension>` (for example `data/rules/*.yaml`): each such file in the folder is a source, imported in file-name order. The rules are in [import by convention](./world-data.md#import-by-convention).
-- `characterField` replaces `source`: the content is written in each record of the world's character file, under the field it names (for example `blueprint`). The kernel gives it to the receiving plugin, keyed by the character's `id`. See [one character file per world](./world-data.md#one-character-file-per-world).
+- Only a namespace that lists `accepts` can declare `authoring`.
+- `authoring.translatablePaths` explicitly lists the dot/`[]`/`**` paths that locale overlays (`locales/<locale>/`) may translate; unlisted paths (enums, IDs, condition values) are denied by default. See [whitelist-only locale overlays](./world-data.md#language-files-namelocaleext).
+- `authoring.source`, `authoring.characterField`, and `contributes.worldProjections` are removed. World packages place records directly in `content/*.yaml` or `hidden/*.yaml` using the `contract` / `key` envelope; see [World Data](./world-data.md).
 - `pnpm describe:authoring` summarizes the declarations of all scanned plugins. Adding `--check` validates each `example` against its namespace's schema.
 - For the fields, see the [Plugin manifest field table](./schema/plugin-manifest.md).
 
@@ -1221,7 +1221,7 @@ authoring:
 ```
 
 - `path`: where the value is in each record. Field names are joined by `.`, with `[]` after a field that holds a list. `**.` before a field name finds that field at any depth below.
-- `to`: what the value names. `character-attribute` is the `id` of a top-level attribute of the world's `characterSchema`; `world-dimension` is the ID of a dimension the world declares.
+- `to`: what the value names. Supports `character-attribute`, `world-dimension`, `world-character`, `world-asset`, `world-condition`, and `contract-record` (with optional `contract` naming the target contract).
 - `type` (optional, only for `character-attribute`): the named attribute must have this type.
 - `within` (optional): fields beside the value that must lie inside what it names. For `character-attribute`, number fields that must lie inside the `min` and `max` of that attribute. For `world-dimension`, a path into the dimension's value (`a.b`, or a list of keys); the dimension's `schema` must allow that place.
 - `values` (optional, only for `world-dimension`): paths to candidate values, read from the object holding the dimension ID, using the same syntax as `path`. For example, `equals` checks the whole value; `in[]` checks each list member. With `values`, `within` can name at most one field: candidates are checked against the schema at that path, or against the whole dimension when the field is absent or its path is empty. Checks include types, enums and the schema's other constraints. Missing candidate fields, indeterminate schema paths and unsupported schemas do not produce candidate-value errors.
@@ -1240,9 +1240,9 @@ references:
 
 A value that does not fit is reported as an `attribute-reference` or `dimension-reference` error. Attributes are not checked in a world without a `characterSchema`, and dimensions are not checked in a world that declares none, because they are only generated when a session starts. Declare only what the plugin really cannot find or refuses at run time. Otherwise a valid world is reported by mistake.
 
-A world data source writes `to: contract:example.facts@1`. If you leave out `schema`, the schema of the target contract is used. The framework finds the active namespaces that declare that they accept this contract, validates the schema, and then delivers the data to them. The framework does not recognize any specific plugin ID. The `contracts` and the schema of the receiving namespace must match. For the full structure, see [World Data](./world-data.md).
+World records specify `contract: example.facts@1` in their envelope inside `content/*.yaml` or `hidden/*.yaml`. The framework finds active namespaces that accept that contract with matching `visibility`, validates the schema, and binds or seeds the data. The framework does not recognize concrete plugin IDs. For the full structure, see [World Data](./world-data.md).
 
-A world data source can declare `localeArrayKeys` (for example, `[label]`) in addition to `key`. It is an extra identity field. After the source's `key` and `id`, it is used to match nested object lists with language files that contain only translated text. Each key used for matching must be kept in the language file. See [World Data](./world-data.md#language-files-namelocaleext).
+Locale overlays deny any path not listed in `authoring.translatablePaths` by default, preventing translations from altering enums, IDs, or condition operands. See [World Data](./world-data.md#language-files-namelocaleext).
 
 ### Searchable data
 

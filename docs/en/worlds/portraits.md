@@ -251,7 +251,7 @@ If the world has a second language, the translated names are written in `media/p
 
 ## 5. Make the world use these images
 
-**You register nothing.** `media/portraits/` and `media/presence.json` are agreed locations, and the scripts above write only there. The images and the manifest placed there are imported automatically: the images go into this session's media library, and the manifest tells the game which image each character uses. The same holds when the world has `data/world.data.yaml`: that file writes only what differs from the conventions. For the format, and how to write the sources for other locations, see the [world data reference](../reference/world-data.md#character-presence-portraits).
+In World Content v2, portrait images live under `assets/portraits/` and are referenced by `{ assetId }` from `content/portraits.yaml` (`character.portraits@1`); the legacy `data/world.data.yaml` descriptor and `character.portrait-assets@1` index contract are retired. See the [world data reference](../reference/world-data.md#character-presence-portraits).
 
 **This session must enable the plugin that shows portraits.** The built-in one is "Character Profiles" (`character-blueprint`). It is included in the "Dialogue" gameplay pack (`dialogue-mode`). It is not in the "Classic Story" pack (`traditional-story`). Use either of these two ways:
 

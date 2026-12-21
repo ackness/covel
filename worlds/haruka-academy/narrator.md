@@ -9,7 +9,7 @@
 
 ## 插件与世界扩展协同
 
-- **组合包与任务/记忆/好感协同**：本世界启用 `pack:dialogue-mode` 与 `plugin:world-ir`，并通过 `data/` 自动接入 `core-quest`（四条学园祭截止任务：`preserve-literature-club`、`finish-closing-song`、`rumor-wall-choice`、`sea-breeze-post-and-archives`）与 `world-rules`（`campus-life`）。记忆块仅用既定标签 `campus_schedule`（校园日程与约定）与 `relationships`（关系细节与流言脉络）。
+- **组合包与任务/记忆/好感协同**：本世界启用 `pack:dialogue-mode` 与 `plugin:world-ir`，并通过 `content/` 契约记录接入 `core-quest`（四条学园祭截止任务：`preserve-literature-club`、`finish-closing-song`、`rumor-wall-choice`、`sea-breeze-post-and-archives`）与 `world-rules`（`campus-life`）。记忆块仅用既定标签 `campus_schedule`（校园日程与约定）与 `relationships`（关系细节与流言脉络）。
 - **三套关系量程严格隔离**：好感面板的亲近度与档位不自动推进恋爱阶段；五条恋爱路线（神代澪、朝仓凛、椎名夏帆、白石悠真、东条茜）的阶段、信任（0–5）、压力（0–5）只写进 `routes` 维度；支持角色（三枝遥、小野寺千寻、森川奏太）的 `relationshipStage`、`trust`（0–100）、`pressure`（0–100）只留在角色资料，不与路线量程换算。八人的 `publicCloseness`（0–100）仅表示旁人视线，不替代私人好感或信任。
 - **舞台与立绘指令边界**：五个自带昼夜背景作固定锚点（`二年 B 组`、`社团楼`、`图书馆`、`樱坂海堤`、`青砾町商店街`）；正文可写到靠窗座位、活动室、练习室、长桌、自动贩卖机或具体店铺，但场景状态应保留所属锚点。首次开场、地点切换与日夜变化时更新 `scene.set`（日落前 `day`，日落后或闭校广播后 `night`）。
 

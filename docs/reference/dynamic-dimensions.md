@@ -160,14 +160,13 @@ floodline:
 - `dimension.update` 是整批的，每条都必须带 `expectedVersion`。有未知的 ID、不合法的值，或任何一条版本对不上，整批都不写。
 - 三种数据库后端（内存、SQLite、PostgreSQL）行为相同；PostgreSQL 在事务里锁住会话这一行。值和成功的回执在同一个事务里保存。
 
-**和世界包同步：**
+**和世界修订绑定：**
 
-- 解析后的定义都记进导入账本。
-- 作者的声明没变时，保留这局游戏的进度。
-- 修改或删除一个已经演化、被手改过、或者还有待结算回合的维度，会报告冲突。用 `force` 也不会重置它。
-- `sync-dimensions` 只同步维度，改不了资料库、角色或其他插件数据。规范文件和编辑后的记录定义都可以用它同步。
+- 会话创建时从绑定的修订 `R`（`world_revisions`）一次性初始化 `_dimensions` 并记录 `session_seed_completions`。
+- 后续编辑世界会发布新修订 `R2`，不影响已有会话的当前值和定义。
+- 想在已有存档上测试新修订 `R2`，使用 `POST /api/sessions/:id/fork`（传入 `targetWorldRevisionId` 与可选 `dryRun`）；旧的 `sync-dimensions` 已退役。
 
-完整的同步规则见 [Preflight 与 Sync](./world-data.md#preflight-与-sync)。
+完整的绑定与分叉规则见 [预检与 Trial-R2 分叉](./world-data.md#preflight-与-sync)。
 
 ## 冻结读取与维护
 

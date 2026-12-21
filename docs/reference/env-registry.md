@@ -243,7 +243,7 @@ v0.0.42 调整了插件扩展契约，旧的开发数据不会自动升级。桌
 
 - 多 runtime 插件的子清单必须叫 `RUNTIME.md`，不是旧的子 `PLUGIN.md`。
 - 世界的 `plugins` 使用带前缀的 pack/plugin/contract 引用；可选介绍覆盖写在 `pluginPitch`（见[世界数据](./world-data.md#插件选择pluginpolicy)）。
-- `worldData` 里指向插件数据的目标使用 `contract:<id>`。
+- 世界内容使用 v2 结构（`schemaVersion: 2`）：`content/*.yaml` 与 `hidden/*.yaml` 中的记录信封直接填写 `contract` 与 `key`，不再使用 `data/world.data.yaml`。
 
 先备份旧目录，再把包更新到能通过当前校验。旧文件不会自动转换；没核对过的用户内容不需要覆盖。
 

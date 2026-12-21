@@ -211,7 +211,7 @@ Rules for `demo` / `commercial`:
 - For every session-scoped endpoint, a missing or wrong token returns `401 { code: "session_owner_required" }`. If the session does not exist, it returns 404.
 - "Session-scoped" covers two kinds:
   - Paths that include the session ID: session create, read, update, and delete, messages, traces, actions, plugin-rpc, steer / abort, SSE subscribe, snapshots, state, and so on.
-  - Endpoints where the session ID is in the query or body, or is referenced indirectly: the approvals list, revoke, and decision; `POST /api/media?sessionId=`; `/api/worlds/:id/world-data/preflight`, `sync-data`, and `sync-dimensions`; `GET /api/ui-specs?sessionId=`.
+  - Endpoints where the session ID is in the query or body, or is referenced indirectly: the approvals list, revoke, and decision; `POST /api/media?sessionId=`; `/api/worlds/:id/world-data/preflight`; `GET /api/ui-specs?sessionId=`.
 - Historical sessions with no saved hash are always refused.
 - `GET /api/sessions` returns content only to callers with the operator token. Anyone else gets an empty list.
 - `POST /api/sessions` to create a session needs the operator token. If it is missing, it returns `401 { code: "operator_token_required" }`.
@@ -595,9 +595,8 @@ Only a server on a shared form answers these endpoints; for details, see [Local 
 | GET | `/api/worlds/:id/dimensions/export` | Export the world's dimensions (YAML / JSON) |
 | POST | `/api/worlds/:id/dimensions/import` | Import the world's dimensions |
 | POST | `/api/worlds/:id/restore-package` | Put an edited package world back to the version in its world package |
-| POST | `/api/worlds/:id/sync-dimensions` | Authors and tools: sync world dimensions to one specified active session |
-| POST | `/api/worlds/:id/world-data/preflight` | Dry-run a worldData import, read-only |
-| POST | `/api/worlds/:id/sync-data` | Authors and tools: sync importer-managed worldData rows; dry-run by default |
+| GET | `/api/worlds/:id/content` | Author editing: read the raw current `WorldRevisionRecord` (requires `world.write`, `Cache-Control: no-store`) |
+| POST | `/api/worlds/:id/world-data/preflight` | Dry-run world revision binding and seed writes, read-only |
 | POST | `/api/worlds/:id/translate` | Use the configured model to add one language version to a world package in the user worlds folder (SSE) |
 | GET | `/api/worlds/:id/gallery` | List the images that come with the world package (scenes, portraits) |
 | GET | `/api/media/library` | The player's media library (`self` / desktop app only) |
@@ -606,9 +605,10 @@ Only a server on a shared form answers these endpoints; for details, see [Local 
 
 A few more notes:
 
-- `POST /api/worlds/:id/sync-dimensions` handles only the specified session's protected `_dimensions` records and import ledger. It does not write the lorebook. See the endpoint details below.
-- `POST /api/worlds/:id/world-data/preflight` builds the import plan for worldData but does not write it. It returns the diagnostics, the number of planned writes, and a summary of the targets.
-- `POST /api/worlds/:id/sync-data` uses the provenance ledger to decide which rows the importer manages.
+- `GET /api/worlds/:id` returns only the public world and `currentRevisionId`; author editing uses `GET /api/worlds/:id/content` (`world.write`).
+- `POST /api/worlds` and `PATCH /api/worlds/:id` accept optional complete top-level `publicContent`, `hiddenContent`, and `narratorContent` domains; `PATCH` publishes a new revision `R2` and returns non-blocking `reverseReferenceWarnings`.
+- `POST /api/worlds/:id/world-data/preflight` builds the binding and seed plan without writing and returns `{ imported, targets, planned, worldRevisionId, diagnostics }`.
+- `POST /api/worlds/:id/sync-dimensions` and `POST /api/worlds/:id/sync-data` are retired; use `POST /api/sessions/:id/fork` (`targetWorldRevisionId` / `dryRun`) for mid-session trials.
 - `GET /api/worlds/:id/gallery` lets the world list and world details show images even when no session exists yet.
 - `GET /api/media/library` lists stored media by page, along with the sessions that use each item and the space that can be freed.
 
@@ -1472,9 +1472,11 @@ The built-in interface does not use this group of endpoints for now. The "World"
 | GET    | `/api/sessions/:id/snapshots/:snapshotId` | Get one snapshot by id (including the full payload)                    |
 | POST   | `/api/sessions/:id/fork`                  | Create a new session from the given `snapshotId`                       |
 
-`POST /api/sessions/:id/fork`:
+`POST /api/sessions/:id/fork` (accepts optional `targetWorldRevisionId` and `dryRun` for Trial-R2 forks):
 
 - The new session (the child) copies the state in the snapshot, and the messages up to the cursor.
+- When `targetWorldRevisionId` is passed, the child binds to the newer revision `R2` of the same world: `readonly` definitions switch to `R2`, `session_seed_completions` are copied (no re-seeding), `world-flow` progress reconciles by `stageId`, and `story-events` caches whose `conditionFingerprint` changed are invalidated; the parent stays untouched on `R`.
+- `dryRun: true` returns `200 { compatible, targetWorldRevisionId, issues }`; incompatible changes return `409` with the same shape.
 - The response returns the child's `ownerToken` once, all at once.
 - Forking and creating a session go through the same authorization check: hosted tiers need the operator token; on `self` and the production MemoryStore, anyone who can access the session can fork it.
 
@@ -2124,69 +2126,24 @@ Replaces a package world with the package version on disk. This applies an updat
 | 409    | `world_deleting`         | The world is being deleted                                                                |
 | 422    | `world_package_invalid`  | The world package cannot be read; the edited record stays as it is                        |
 
-#### `POST /api/worlds/:id/sync-dimensions`
+#### `GET /api/worlds/:id/content` (author editing)
 
-An API for authors and tools that syncs the current dimension definitions of the world record to the one active session specified by `sessionId`. The app has no control for players to call it. This endpoint tries to write directly and has no dry-run. To preview first, or use the general sync options, use [`sync-data`](#post-apiworldsidsync-data).
-
-It handles only dimensions. It uses the `world_data_import_ledger` ledger and the protected `_dimensions` records. It does not write `entries`, does not write the always-on lorebook, and does not clean up other imported data.
-
-Each dimension is handled by the rules below:
-
-| Case                                                                        | Result                                                                               |
-| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| Definition unchanged                                                        | Keeps the value that has evolved. The initial value is not applied again.            |
-| New dimension                                                               | Initialized with its valid initial value.                                            |
-| Definition changed or deleted                                               | Only records whose value still equals the imported baseline can be applied directly. |
-| Value has evolved, was edited by hand, or still has an unsettled obligation | Reports a conflict. The definition, value, and version all stay as they are.         |
-
-- A dimension with a conflict stays as it is and is listed in the report. The other dimensions are applied as usual.
-- The write transaction validates again. A concurrent write is not overwritten.
-- A change to the schema does not migrate the current data automatically.
-- After success, public reads are republished with the committed current values.
-
-**Request body:**
-
-```json
-{ "sessionId": "mistport-abcd1234" }
-```
-
-**Response:**
-
-```json
-{
-  "ok": true,
-  "imported": true,
-  "dryRun": false,
-  "diagnostics": [],
-  "planned": 2,
-  "upserted": 1,
-  "deleted": 0,
-  "unchanged": 1,
-  "conflicts": [],
-  "mediaRefs": []
-}
-```
+Requires `world.write` and returns the raw current `WorldRevisionRecord` (`publicContent`, `narratorContent`, and `hiddenContent`) with `Cache-Control: no-store`. Public `GET /api/worlds/:id` returns only public content and `currentRevisionId`.
 
 #### `POST /api/worlds/:id/world-data/preflight`
 
-Preflight, `sync-data` and `sync-dimensions` share receiver admission ordering: check current authorization, load errors and fault pauses before resolving dependencies in the fixed plugin set. An unavailable direct or transitive dependency excludes the receiver from writes and preserves its managed data. Omission notices for public sources may carry a declared title in `publicLabel`; hidden sources carry neither a title nor an identity.
+> [!NOTE]
+> `POST /api/worlds/:id/sync-dimensions` and `POST /api/worlds/:id/sync-data` are retired. Publish new immutable revisions with `PATCH /api/worlds/:id` and test them with `POST /api/sessions/:id/fork`.
 
-Preflight also checks receivers' declared [dimension references and candidate values](./world-data.md), reporting `dimension-reference` with safe player text. File and record locations remain on the author validation surface. Import and sync use the same check.
+Read-only preflight of world revision binding and seed writes. Returns `{ imported, targets, planned, worldRevisionId, diagnostics }` without writing.
 
-Does a read-only preflight of one worldData import. It tells you how many entries will be imported and where they will go, but it writes nothing. Destination dataset schema or `set` violations return safe error diagnostics. Source locations and record details remain on the author validation surface. Media placeholders check `set` admission only; the actual index record schema and final size are checked at apply. Preflight does not materialize media.
+Preflight follows the standard receiver admission order: check current authorization, load errors, and fault pauses before resolving dependencies in the fixed plugin set. An unavailable direct or transitive dependency excludes the receiver from binding or writes. Omission notices for public sources may carry `publicLabel`; hidden sources carry neither a title nor an identity.
 
-The request can be written in two ways:
+Preflight also checks receivers' declared [dimension references and candidate values](./world-data.md), reporting `dimension-reference` with safe player text. File and record locations remain on the author validation surface.
 
-- Pass `sessionId`: uses currently authorized, unpaused members of the session's fixed set and its content locale. Request `plugins`, `excludedPlugins` and `locale` are ignored.
-- Pass `plugins`: resolves new-session requests with actual data requirements and `excludedPlugins`. Optional `locale` previews a world-supported content edition.
+Pass `sessionId` to reuse an existing session's fixed plugin set and locale, or pass proposed `plugins`, `excludedPlugins`, `packId`, and `locale`.
 
-Dimensions and the character schema are read from the world record, as for a new session; other data is read from `data/` of the world package.
-
-Preflight does not load or run the `worldProjections` handlers. So the output of a projection is not counted in `planned` / `targets`. The response carries a safe warning; this part is deferred until the real import or sync runs.
-
-When the world declares dimensions and none of these plugins provides `world.dimensions@1`, the response carries a warning with `code: "dimension-provider-missing"`: these dimensions will not be imported. The getting-ready screen uses it to tell the player.
-
-When more than one of these plugins provides `world.dimensions@1`, the response is `409 { "code": "dimension_provider_conflict", "details": { "candidates": [...] } }`, whether or not the world declares dimensions. A game uses one plugin responsible for dimensions, and the server does not pick one for the player: the getting-ready screen lists the `candidates` and asks the player to keep one. `sync-data` and `sync-dimensions` return the same 409 in the same case.
+When the world declares dimensions and none of these plugins provides `world.dimensions@1`, the response carries a `code: "dimension-provider-missing"` warning; multiple providers return `409 { "code": "dimension_provider_conflict", "details": { "candidates": [...] } }`.
 
 **Request body:**
 
@@ -2206,12 +2163,12 @@ or:
 {
   "imported": true,
   "planned": 12,
+  "worldRevisionId": "rev_...",
   "diagnostics": [],
   "targets": [
     {
       "kind": "plugin-data",
       "target": "contract:character.blueprints@1",
-      "sourceId": "cast",
       "pluginId": "character-blueprint",
       "namespace": "blueprints",
       "key": "kamishiro-mio"
@@ -2220,90 +2177,9 @@ or:
 }
 ```
 
-#### `POST /api/worlds/:id/sync-data`
+#### `POST /api/worlds/:id/sync-data` (retired)
 
-An API for authors and tools that syncs updated worldData from a world package into the one existing session specified by `sessionId`. The app currently has no sync control for players. **It only previews by default (dry-run).** Send `dryRun: false` to write. Actual writes require the session to be `active`.
-
-Updating a world package, hot-reloading files, enabling a plugin or approving its server code does not call this endpoint automatically. It uses the session's saved `activePlugins`. It does not enable plugins, rerun setup or rewrite past story messages. Players who want the new starting data should start a new session. Lore still follows the rules under "Automatic reload after a file change" in [World data](./world-data.md).
-
-**Request fields:**
-
-| Field       | Type    | Required | Description                                                                                                  |
-| ----------- | ------- | -------- | ------------------------------------------------------------------------------------------------------------ |
-| `sessionId` | string  | Yes      | The session to sync. It must belong to this world                                                            |
-| `dryRun`    | boolean | No       | Default `true`. Only `false` writes                                                                          |
-| `force`     | boolean | No       | Overwrites `modified` / `missing` conflicts on ordinary import rows. It does not bypass dimension protection |
-
-A true managed removal requires the destination dataset's `delete`; replacement requires only `set`. Dry-run and apply both report refusal with no semantic changes to that sync. `force` cannot bypass dataset schema, `ops` or size rules. Invalid optional projection outputs instead get a warning and are deferred, preserving their old records and ledger.
-
-**What gets synced:**
-
-- Overwriting and deleting existing records only handles rows in `world_data_import_ledger` with `managed=true` that belong to the current world. New records in this plan are also imported and added to the ledger.
-- It uses `valueHash` to check whether a player or a plugin has changed the target data.
-- Dimension definitions are in the same ledger. Dimensions come from the world record, so dimensions edited in the app are synced too; other worldData comes from `data/` of the world package.
-
-**How conflicts are handled:**
-
-- A row with a conflict stays as it is and is listed in `conflicts`. The other rows sync as usual. `upserted` and `deleted` are the number of rows actually written and deleted.
-- A conflict does not block other rows. A session that has been played always has dimensions that have already changed. If a conflict blocked the whole sync, new material added to the world package later (for example, a portrait) would never reach an old session.
-- If the source of a dimension has not changed, its progress is not reset.
-- The report shows a conflict when the author changed or removed a dimension, and the value in the session has already evolved, was edited by hand, or still has a pending receipt.
-- `force: true` does not lift these dimension protections. It does not trigger a structure migration and does not force a reset.
-- When no plugin that provides `world.dimensions@1` is turned on in the session now, dimensions take no part in the sync: the existing dimension records stay as they are, and the response carries a `dimension-provider-missing` warning.
-
-**Concurrency:**
-
-- Reading the source, validating the schema, and running the projection Worker all happen outside the session write lock. A dry-run is read-only from start to finish.
-- When it really writes, the server first takes a short lock. Then it checks the world, the locale, the active plugins, and the approval scope again. If any of these changed while the plan was being prepared, it returns `409` (`world_data_sync_plan_stale`).
-
-**Request body:**
-
-```json
-{ "sessionId": "haruka-academy-abcd1234" }
-```
-
-To write:
-
-```json
-{ "sessionId": "haruka-academy-abcd1234", "dryRun": false }
-```
-
-To force overwrite of `modified` / `missing` conflicts on ordinary import rows (this does not bypass dimension protection):
-
-```json
-{ "sessionId": "haruka-academy-abcd1234", "dryRun": false, "force": true }
-```
-
-**Response:**
-
-```json
-{
-  "ok": true,
-  "imported": true,
-  "dryRun": true,
-  "diagnostics": [],
-  "planned": 12,
-  "upserted": 2,
-  "deleted": 1,
-  "unchanged": 9,
-  "conflicts": [
-    {
-      "target": "contract:character.blueprints@1",
-      "key": "kamishiro-mio",
-      "sourceId": "cast",
-      "reason": "modified"
-    }
-  ]
-}
-```
-
-**Errors:**
-
-| Status | `code`                       | When                                                                                     |
-| ------ | ---------------------------- | ---------------------------------------------------------------------------------------- |
-| 400    | —                            | `sessionId` is missing, or the session does not belong to this world                     |
-| 404    | —                            | The session does not exist                                                               |
-| 409    | `world_data_sync_plan_stale` | While the plan was being prepared, the world, locale, plugins, or approval scope changed |
+Removed. Publish a new revision with `PATCH /api/worlds/:id` and test it on a forked child session via `POST /api/sessions/:id/fork` (`targetWorldRevisionId` / `dryRun`).
 
 #### `POST /api/worlds/:id/translate`
 
@@ -2552,7 +2428,7 @@ Notes:
 - When a world-data contract has no receiving plugin (not installed or not enabled), its contract writes are skipped and the session is still created. Active projections still run independently; sync preserves existing managed data for the skipped writes. The response's `worldDataNotices` carries a warning. Session preflight and later import or sync follow the same [receiver rules](./world-data.md#target-uri).
 - A plugin with a missing dependency: when no provider gives a contract it depends on (say the player turned the provider off), the session is still created and the plugin is turned off automatically. Such plugins that the player asked for, or that are `kind: core`, are still written into `activePlugins`; `GET /api/sessions/:id/plugins` lists them in `unavailable`, and they come back on their own once the dependency is back. Rules: [Session plugin selection](./plugins.md#session-plugin-selection).
 - `metadata.characterSchema`: when a local session is created in Web private mode, the same schema is written. If the preset is not valid, the session is not created.
-- `metadata.embeddedCharacters`: the world's character records, imported like the character file. A field a plugin declares in a record (`characterField`) goes to the receiving plugin, keyed by the character ID; the character record itself is not copied into plugin data.
+- `metadata.embeddedCharacters`: the world's character records. Extension data for a character (such as `character.blueprints@1` and `character.secrets@1`) lives in separate contracts keyed by the character's `key`.
 - `metadata.embeddedLorebook`: AI-generated worlds with `server-store` / `return-only` use it to carry their material and rules.
 
 **Response 201:**
@@ -3965,7 +3841,7 @@ Returns the list of what can go into a world, for the world creation screen and 
 - `pnpm describe:authoring` prints the same data.
 - An unreadable or non-JSON example, or a missing, invalid, or conflicting schema for generatable content, skips only that contract. The optional `diagnostics` array returns `{ pluginId, namespace, message }` for each problem, also logged by the server; other contracts and plugins remain available.
 - The `locale` query parameter sets the language of display text such as `title`. If it is omitted, the server's default language is used.
-- A contract with `characterField` has no `source`: its records are written in that field of each record of the character file, and `example` is the one for one character.
+- World content contracts are written as envelopes in `content/*.yaml` or `hidden/*.yaml`, and `example` is an example of one record's value.
 
 **Response excerpt:**
 
@@ -4049,7 +3925,7 @@ Returns the list of what can go into a world, for the world creation screen and 
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `files`        | Which files are in the world package, and where each one's field table is                                                                                          |
 | `destinations` | The data targets owned by the kernel (dimensions, characters). They do not depend on any plugin                                                                    |
-| `contracts`    | Each data contract that a plugin receives: the receiving plugin, the title, writing hints, the entries that can go directly into `world.data.yaml`, and an example |
+| `contracts`    | Each data contract accepted by a plugin: receiving plugin, title, authoring hint, `visibility`, `readMode`, `translatablePaths`, and example |
 | `generate`     | Appears only when the in-app generator can produce this content: `offer` lists it as an option, and `default` lists it and selects it by default                   |
 | `plugins`      | The plugin catalog: ID, name, description, the contracts it provides and requires, and the settings that can be preset with `pluginSettings`                       |
 | `packs`        | The gameplay pack catalogue: the packs a world can write in `plugins`, and `defaultViewMode` when the pack has one                                                 |
@@ -4179,7 +4055,7 @@ Returns the full description of one plugin, `PluginDetail`. If the plugin does n
 | Field                           | Description                                                                                                                     |
 | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | `dataSchemas`                   | From `contributes.data`                                                                                                         |
-| `worldProjections`              | The public source contract and the output namespace / key. Host paths and executable handlers are not public                    |
+| `data`                          | Declarations for each namespace receiving world data: `accepts`, `visibility`, `readMode`, `lorebook`, `assets`, etc.        |
 | `declaredPluginDataNamespaces`  | The declared plugin-data namespaces. Also includes the namespaces that each runtime uses to inject its own data (`io.selfData`) |
 | `ui.right` / `message` / `left` | The aggregated UI slots. Each item keeps its `path`. `runtimeId` is included only when the slot belongs to a runtime            |
 | `runtimes[]`                    | The full runtime development contract                                                                                           |
@@ -5975,7 +5851,7 @@ The model gets the world's full current content and the request. It returns the 
 
 - A part that is not changed is written as `UNCHANGED`, and the whole part is kept as it was.
 - In `WORLD_YAML`, only the changed fields are written. `dimensions` are merged by dimension ID (writing `null` deletes that dimension).
-- In `WORLD_PACKAGE_YAML`, only new or changed entries are written. They are merged into their list by `id` (`contractData` is merged by `contract` + `key`). To delete a character, lorebook entry, or rule, write `{ id, remove: true }`; to delete a contract record, write `{ contract, key, remove: true }`, including contracts embedded in a character through `characterField`. Deleting the last record does not require a replacement.
+- In `WORLD_PACKAGE_YAML`, only new or changed entries are written. They are merged into their list by `id` (`contractData` is merged by `contract` + `key`). To delete a character, lorebook entry, or rule, write `{ id, remove: true }`; to delete a contract record, write `{ contract, key, remove: true }`. Deleting the last record does not require a replacement.
 
 So "add a character" does not change the other characters, and it does not drop the setting entries the model did not write again. After the merge, the result goes through the same validation as a newly generated world, and the world's `id` does not change.
 

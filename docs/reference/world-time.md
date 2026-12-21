@@ -40,20 +40,10 @@ definition:
 
 文件的内容是 `{ id: world, definition: ... }`：`id` 固定写 `world`，`definition` 是时间的定义。
 
-文件放在别的路径时，在 descriptor（`data/world.data.yaml`）里加一个 source：
-
-```yaml
-sources:
-  timeDefinition:
-    kind: yaml
-    path: data/calendar.yaml
-    schema: contract:world.time-definition@1
-    to: contract:world.time-definition@1
-    key: id
-```
+世界时间使用 `world.time-definition@1` 契约，写成 `content/time.yaml` 里的记录信封（`key: world`），不再使用旧的 `data/world.data.yaml` descriptor。
 
 > [!NOTE]
-> 时间不是世界维度。把 `time` 写进 `dimensions` 不被接受；请改成上面的数据文件。改了之后，原来的开发世界需要重新创建。
+> 时间不是世界维度。把 `time` 写进 `world.dimensions@1` 不被接受；请写成 `world.time-definition@1` 记录。
 
 ### 两种时间模型
 

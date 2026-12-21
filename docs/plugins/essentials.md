@@ -268,7 +268,7 @@ Agent 同时有对应数据空间的写工具时，`io.selfData` 注入的键也
 
 世界通过 `plugins: [plugin:my-plugin]` 独立请求接收插件，或通过 `contract:my-capability@1` 请求能力。缺少提供者只减少对应内容；玩法包选择与派生介绍见[插件选择](../reference/world-data.md#插件选择pluginpolicy)。
 
-如果导入的记录里有嵌套的列表，并且列表项不是用 `id` 而是用别的字段（例如 `label`）区分，声明 `authoring.source.localeArrayKeys: [label]`。这样主文件调整了列表顺序之后，译文仍然对得上同一条记录。
+为避免语言覆盖改动枚举、ID 或条件操作数，在接收声明里用 `authoring.translatablePaths` 显式列出允许翻译的文本路径（点号、`[]` 和 `**`）。未列出的路径默认拒绝，见[语言覆盖与白名单](../reference/world-data.md#语言文件namelocaleext)。
 
 记录引用维度并比较其值时，用 [`authoring.references` 的 `within` 和 `values`](../reference/plugins.md) 声明路径与候选值，让世界校验和导入在写入前发现错误。
 

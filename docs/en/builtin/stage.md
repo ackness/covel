@@ -75,8 +75,8 @@ World authors can set a different default for this world in `pluginSettings.scen
 
 | Content                 | File                         | Notes                                                                 |
 | ----------------------- | ---------------------------- | --------------------------------------------------------------------- |
-| Scene background images | `media/scenes/`              | Put only image files here. The index is created on import.            |
-| Scene registry          | `media/scenes.registry.json` | Do not write this by hand. A script generates it. See the link below. |
+| Scene background images | `assets/scenes/`       | Image files managed under host `assets/`, referenced via `{ assetId }` |
+| Scene list              | `content/scenes.yaml`  | `stage.scenes@1` records read by `scene-stage` in `readonly` mode      |
 
 For how to do it, see [Add scene pictures to a world](../worlds/scenes.md). For field details, see [World data](../reference/world-data.md).
 
@@ -112,8 +112,8 @@ The plugin itself has no settings. The music on/off switch and the volume are in
 
 | Content     | File               | Notes                                                                          |
 | ----------- | ------------------ | ------------------------------------------------------------------------------ |
-| Music files | `media/music/`     | `.mp3` or `.wav`. Put only the files here.                                     |
-| Track list  | `media/music.yaml` | For each track, the file, the scene, the mood, and which one is the theme song |
+| Music files | `assets/music/`      | `.mp3` or `.wav`, managed under host `assets/`                        |
+| Track list  | `content/music.yaml` | `stage.music-tracks@1` records listing scene, mood, and theme tracks  |
 
 In the track list, you name the moods yourself. Use the top-level `moods` to say when each mood applies. The story writes its mood in `cues.mood` when the mood changes and omits it otherwise; Soundtrack matches the list ignoring case and whitespace, then records the listed spelling. An unknown mood keeps the current music and records a reason. Here is a minimal example:
 

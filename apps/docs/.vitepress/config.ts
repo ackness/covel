@@ -245,10 +245,6 @@ const referenceSidebar: DefaultTheme.SidebarItem[] = [
     items: [
       { text: "总览", link: "/reference/schema/" },
       { text: "world.yaml", link: "/reference/schema/world-manifest" },
-      {
-        text: "world.data.yaml",
-        link: "/reference/schema/world-data-descriptor",
-      },
       { text: "dimensions.yaml", link: "/reference/schema/world-dimensions" },
       { text: "PLUGIN.md", link: "/reference/schema/plugin-manifest" },
       { text: "RUNTIME.md", link: "/reference/schema/runtime-manifest" },
@@ -404,7 +400,6 @@ const EN: Record<string, string> = {
   字段表: "Field tables",
   总览: "Index",
   "world.yaml": "world.yaml",
-  "world.data.yaml": "world.data.yaml",
   "dimensions.yaml": "dimensions.yaml",
   "PLUGIN.md": "PLUGIN.md",
   "RUNTIME.md": "RUNTIME.md",

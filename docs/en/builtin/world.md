@@ -68,15 +68,16 @@ The narrator leaves out only the primary seat’s current character’s notes. O
 **When it is on**: optional. The Dialogue pack includes it, and worlds with their own characters, such as Mistport, add it to their own packs. Classic Story and Budget do not include it.
 
 > [!NOTE]
-> The "secrets" and rules of the roleplay notes are stored in public plugin data. The character panel does not show them, but the "Database" tab on the right shows all of the public plugin data as it is. If you do not want to spoil the story for yourself, do not open that page.
+> In World Content v2, roleplay notes (`character.blueprints@1`) and narrator-only secrets (`character.secrets@1`) are split into separate contracts. Secrets live under `hidden/` inside the isolated hidden domain and never appear in public panels or the Database tab.
 
 **What world authors can preset**
 
 | Content                        | File                                                                    |
 | ------------------------------ | ----------------------------------------------------------------------- |
-| The characters' roleplay notes | The `blueprint` field of each character in `characters/characters.json` |
-| Portrait mapping               | `media/presence.json`                                                   |
-| Portrait images                | `media/portraits/`                                                      |
+| Public roleplay notes | `character.blueprints@1` records under `content/*.yaml` |
+| Narrator-only secrets | `character.secrets@1` records under `hidden/*.yaml`     |
+| Portrait mapping      | `content/portraits.yaml` (`character.portraits@1`)      |
+| Portrait images       | `assets/portraits/` (referenced via `{ assetId }`)      |
 
 Do not write the portrait mapping by hand. It is produced when you generate portraits. For how to do that, see [Character portraits](../worlds/portraits.md). For fields and examples, see [World data](../reference/world-data.md#roleplay-notes-blueprint). You can also run `pnpm describe:authoring` in the repository root.
 
@@ -95,7 +96,7 @@ At the start, it prepares the character attributes and the "dimensions" of this 
 
 **When it is on**: on by default (`kind: core`). You can turn it off on the getting-ready screen. All three built-in packs include it.
 
-**What world authors can preset**: declare the structure, starting values and update rules of each dimension in `data/dimensions.yaml` (a world package has only this one authored dimension file; the world editor saves resolved records without changing installed packages, and an empty table clears definitions — see [dimension sources](../reference/world-data.md#dimension-sources)). For how to write them, see [World data](../reference/world-data.md). For how dimensions update, see [Dynamic world dimensions](../reference/dynamic-dimensions.md).
+**What world authors can preset**: write `world.dimensions@1` records in `content/dimensions.yaml` with schema, starting values, update rules, `x-format` display hints, and optional deterministic `transitions`. Editing a world publishes a new immutable revision `R2` without altering existing sessions (see [dimension sources](../reference/world-data.md#dimension-sources)). For how to write them, see [World data](../reference/world-data.md); for runtime behavior, see [Dynamic world dimensions](../reference/dynamic-dimensions.md).
 
 **Notes**
 
@@ -121,7 +122,7 @@ Harukaze Academy's time rules give exact times for lunch, dismissal, and club ac
 
 **When it is on**: on by default (`kind: core`). You can turn it off on the getting-ready screen. Each successful narrative turn usually adds one model call.
 
-**What world authors can preset**: `data/time.yaml`, with an `id: world` and a `definition`. The world can have a simple cycle of a few times of day, or a calendar with months and days. You can also set time to run forward, run backward, run both ways, or run at random, and describe in a paragraph how long various actions take. For the fields, see [World time](../reference/world-time.md).
+**What world authors can preset**: write a `world.time-definition@1` record (`key: world`) with a `definition` in `content/time.yaml`. The world can have a simple cycle of a few times of day, or a calendar with months and days. You can also set time to run forward, backward, both ways, or at random, and describe how long actions take. For the fields, see [World time](../reference/world-time.md).
 
 **Notes**
 
@@ -142,7 +143,7 @@ Organizes a world package's main line into one or more visible tracks. Each trac
 
 **When it is on**: optional. All four bundled worlds request it. If it is missing, the rest of the world's content can still run.
 
-**What world authors can preset**: write tracks in `data/flows.yaml`. Each world file contains one language, and another language goes in a matching `data/flows.<locale>.yaml` file. Stage conditions read only world dimensions, world time and the logical turn. They do not name concrete plugin IDs. Quests, scenes, fights, inventory and relationships remain owned by their respective plugins.
+**What world authors can preset**: write `world.flow@1` records in `content/flows.yaml`. Each file holds one language; translations live under `locales/<locale>/content/flows.yaml`. Stage conditions use three-valued logic (missing fields or dimensions degrade to `"undecided"`), may reuse named conditions from `world.conditions@1` via `conditionRef`, and read only world dimensions, world time, and logical turns—never concrete plugin IDs.
 
 **Notes**
 
@@ -158,7 +159,7 @@ Shows the rules that hold for the whole world over time: customs, taboos, laws, 
 
 **When it is on**: optional. All three built-in packs include it.
 
-**What world authors can preset**: `.yaml` files under `data/rules/`, one set of rules per file, imported in file-name order. Each rule states one thing the narrative must not break, in plain sentences that explain the rule and its consequences. Do not repeat numbers that dimensions already record. For fields, see [World data](../reference/world-data.md). You can also run `pnpm describe:authoring`.
+**What world authors can preset**: write `world.rules@1` records in `content/rules.yaml` (accepted by `living-world-rules` with `lorebook: true` and `readMode: readonly`). Each rule states one thing the narrative must not break in plain sentences. Do not repeat numbers that dimensions already record. For fields, see [World data](../reference/world-data.md), or run `pnpm describe:authoring`.
 
 ## Almanac (`codex`)
 

@@ -473,7 +473,7 @@ agent runtime 的工具循环怎样结束，例如 `completed`（模型给出了
 
 ## World
 
-一个内容包（`worlds/<id>/`），里面有 `world.yaml`、`WORLD.md`，以及放在约定路径上的可选数据（`data/dimensions.yaml`、`data/rules/` 等），用来提供维度、角色设定、规则、场景和媒体索引。
+一个内容包（`worlds/<id>/`），里面有 `world.yaml`、`WORLD.md`，以及可选的 `narrator.md`、`content/*.yaml`、`hidden/*.yaml`、`assets/`（及 `assets/manifest.yaml`）和 `locales/<locale>/`，用来提供维度、角色、资料库、条件、规则、场景与统一素材。
 
 服务端启动时从两个地方加载世界：内置目录 `COVEL_WORLDS_DIR`，和用户世界目录（`COVEL_USER_WORLDS_DIR`，没有设置时是 `<COVEL_HOME>/worlds`，默认的 home 是 `~/.covel`）。一个世界可以开很多局游戏。加载过程见[启动加载与收敛](./world-data.md#启动加载与收敛seed--reconcile)。
 

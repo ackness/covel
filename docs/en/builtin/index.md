@@ -23,7 +23,7 @@ When you start a game, you do not need to choose plugins one by one. A **gamepla
 | Classic Story `traditional-story` | Long exploration, reading a story          | Storyteller, Action Suggestions, Almanac, Relationships, World Rules                                       |
 | Dialogue `dialogue-mode`          | Character dialogue, visual novel           | Chat Storyteller, Stage Scene, Action Suggestions, Character Profiles, World Rules, Alternative Replies    |
 | Budget `low-cost`                 | Keeping model costs down                   | Storyteller, World Rules                                                                                   |
-| Story Only `narrative-only`       | Just reading the story, at the lowest cost | Storyteller                                                                                                |
+| Story Only `narrative-only`       | Just reading the story, at the lowest cost (`selectionPolicy: "explicit-only"`, never auto-adds recommended or data-inferred plugins) | Storyteller                                                                                                |
 | Game Master `dm-mode`             | Game-master narration                      | Get Ready, World State, Storyteller, Game Master Panel; no character creation                              |
 | Ensemble `ensemble-dialogue`      | A cast performs together                   | Get Ready, World State, Character Creator, Chat Storyteller, Character Voice, Who Speaks Next, Stage Scene |
 | Spectator `spectator`             | Observe advancing NPCs                     | The ensemble composition with Game Master Panel, without player character creation                         |

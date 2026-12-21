@@ -153,7 +153,7 @@
         radio: low
         ventilation: low
         chargers: off
-    updateRule: Change a system only when the narrative switches it up or down, or adjust reserve only for a narrative event such as a successful breaker-panel repair (+3–8). Time-based battery drain (3 per 30 minutes at low, 8 per 30 minutes at full), zero-charge system shutoff, and floodline battery-box cutoff are settled automatically by deterministic transitions; do not manually subtract ordinary time drain.
+    updateRule: Change a system only when the narrative switches it up or down, or adjust reserve for a narrative event such as a successful breaker-panel repair (+3–8). Ordinary time-based drain (3 per 30 minutes at low, 8 per 30 minutes at full), zero-charge shutoff, and floodline battery-box cutoff are settled automatically by deterministic transitions; do not subtract them manually.
     transitions:
       - id: clock-drain
         description: Drain battery reserve proportionally to elapsed minutes based on pre-turn system settings (3 per 30 min at low, 8 per 30 min at full), preserving exact fractional remainders.

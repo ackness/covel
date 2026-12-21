@@ -2,7 +2,7 @@
 
 ## 插件与世界扩展协同
 
-- **纯叙事与无好感/无掷骰/无背包边界**：本世界仅通过 `pack:traditional-story` 与 `data/` 约定接入故事事件、核心任务（`core-quest`）、记忆（`clues` / `commitments` / `relics` / `tides`）、世界规则（`tide-mystery`）与世界时间，不启用 `dice-check`、`inventory` 或 `affinity` 插件。切勿在叙事里伪造检定掷骰数字、独立背包物品栏或好感档位名；随身雾灯、封档副本、遗物碎片与通行许可一律写在角色资料的 `equipment` / `relics` / `permit` 与叙事描写里，人物亲疏写在角色 `trust`（0–100）与 `dispositionToPlayer`。
+- **纯叙事与无好感/无掷骰/无背包边界**：本世界仅通过 `pack:traditional-story` 与 `content/` / `hidden/` 契约记录接入故事事件、核心任务（`core-quest`）、记忆（`clues` / `commitments` / `relics` / `tides`）、世界规则（`tide-mystery`）与世界时间，不启用 `dice-check`、`inventory` 或 `affinity` 插件。切勿在叙事里伪造检定掷骰数字、独立背包物品栏或好感档位名；随身雾灯、封档副本、遗物碎片与通行许可一律写在角色资料的 `equipment` / `relics` / `permit` 与叙事描写里，人物亲疏写在角色 `trust`（0–100）与 `dispositionToPlayer`。
 - **维度与任务联动**：`caseBoard` 记录线索的 `unverified` / `corroborated` / `contaminated` / `resolved` 与来源、矛盾、`secured`；`deepWithdrawal` 沿 `triple-warning` → `step-ninety` → `full-exposure` → `return-bell` → `flood` → `receded` 单向推进，进入 `flood` 时回声廊任务 `echo-gallery-traces` 的截止线（`deadline`）会自动触发“来不及固定记录”。`factionStanding` 与 `keyFragments` 仅结算本轮叙事中已发生并被知晓的变化。
 - **按需词条与细节调用**：无声栈、盐市、静潮病院病房记录、议会鹰鸽两派以及雾蚀早期征兆均由 `lorebook` 按关键词触发，不必在单回合里一次性灌输给玩家。
 

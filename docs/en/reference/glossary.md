@@ -475,7 +475,7 @@ See: [turn pipeline](../internals/flow.md), [SSE protocol](./protocol.md).
 
 ## World
 
-A content package (`worlds/<id>/`) that contains `world.yaml`, `WORLD.md`, and optional data at the convention paths (such as `data/dimensions.yaml` and `data/rules/`). It provides dimensions, character settings, rules, scenes, and a media index.
+A content package (`worlds/<id>/`) containing `world.yaml`, `WORLD.md`, and optional `narrator.md`, `content/*.yaml`, `hidden/*.yaml`, `assets/` (plus `assets/manifest.yaml`), and `locales/<locale>/` providing dimensions, characters, lorebook, conditions, rules, scenes, and unified assets.
 
 The server loads worlds at startup from two places: the built-in directory `COVEL_WORLDS_DIR`, and the user worlds directory (`COVEL_USER_WORLDS_DIR`, which defaults to `<COVEL_HOME>/worlds` when not set; the default home is `~/.covel`). One world can have many games. For the loading process, see [startup loading and reconciliation](./world-data.md#loading-at-startup-and-reconciling-seed--reconcile).
 

@@ -243,7 +243,7 @@ v0.0.42 changed the plugin extension contract. Old development data is not upgra
 
 - The sub-manifest of a plugin with several runtimes must be named `RUNTIME.md`, not the old sub-`PLUGIN.md`.
 - World `plugins` uses prefixed pack/plugin/contract references; optional presentation overrides live in `pluginPitch` (see [world data](./world-data.md#plugin-selection-pluginpolicy)).
-- A target in `worldData` that points to plugin data uses `contract:<id>`.
+- World content uses the v2 layout (`schemaVersion: 2`): record envelopes under `content/*.yaml` and `hidden/*.yaml` carry `contract` and `key` directly, replacing `data/world.data.yaml`.
 
 Back up the old folders first. Then update the packages until they pass the current validation. Old files are not converted automatically. User content that has not been checked does not need to be overwritten.
 

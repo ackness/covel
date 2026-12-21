@@ -4,7 +4,7 @@ This page covers what a plugin needs as it grows: splitting work into several ru
 
 Before you read this page, read [Plugins with Local Code](./local-code.md). You can read each section on its own, and read the section you need when you need it.
 
-`authoring.source` and `accepts` let the host discover data requirements from actual world content. They provide no runtime or service capability and grant no code permission. Only equivalent declarations share a source path. See [receiver rules](../reference/world-data.md#data-receivers).
+`accepts`, `visibility`, and `readMode` let the host discover data requirements from records inside a world revision. They provide no runtime or service capability and grant no code permission. See [receiver rules](../reference/world-data.md#data-receivers).
 
 For file references, follow [declaration files and resource paths](../reference/plugins.md#declaration-paths): root declarations and runtime-private files have explicit base directories.
 
@@ -138,6 +138,8 @@ Add an `authoring` section, so that world authors and authoring tools know where
 contributes:
   data:
     facts:
+      visibility: public
+      readMode: readonly
       schema: ./schemas/facts.schema.json
       accepts: [facts.index@1]
       authoring:
@@ -146,19 +148,18 @@ contributes:
           Write one record for each fact the story starts with. Keep `text` to
           one sentence.
         example: ./examples/facts.json
-        source:
-          path: data/facts.yaml
+        translatablePaths: [text]
 ```
 
-| Field        | Meaning                                                                                                                                                                                                                                        |
-| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `title`      | The name of this kind of content, shown to authors                                                                                                                                                                                             |
-| `hint`       | How to write good records of this kind. Use short, clear English sentences.                                                                                                                                                                    |
-| `summary`    | One sentence for players. The in-app authoring screen uses it as the option description.                                                                                                                                                       |
-| `example`    | A valid example (JSON). It is checked against the `schema` above.                                                                                                                                                                              |
-| `source`     | The agreed location of this content in the world package: `path`, and optionally `key` (default `id`), `visibility: hidden` and `lorebook: true`. The file format comes from `path`: `.yaml`, `.json`, or a media folder without an extension. |
-| `references` | Which values in a record are the `id` of a character attribute of the world. `pnpm validate:world` checks them before a session starts. For how to write it, see the [plugin reference](../reference/plugins.md)                               |
-| `generate`   | Allows the in-app world generator to create this content from only `hint` and `example`. See below.                                                                                                                                            |
+| Field               | Meaning                                                                                                                                                            |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `title`             | The name of this kind of content, shown to authors                                                                                                                 |
+| `hint`              | How to write good records of this kind. Use short, clear English sentences.                                                                                        |
+| `summary`           | One sentence for players. The in-app authoring screen uses it as the option description.                                                                           |
+| `example`           | A valid example (JSON). It is checked against the `schema` above.                                                                                                  |
+| `translatablePaths` | Dot/`[]`/`**` paths that locale overlays may translate; unlisted paths are denied by default so translations cannot alter enums, IDs, or condition values.         |
+| `references`        | Referenced attributes, dimensions, characters, assets, conditions, or contract records checked by `pnpm validate:world`. See [plugin reference](../reference/plugins.md). |
+| `generate`          | Allows the in-app world generator to create this content from only `hint` and `example`. See below.                                                                |
 
 `title` is a label, so the manifest is in English and the Chinese goes in `locales/zh.yaml`:
 
@@ -171,9 +172,9 @@ PLUGIN.md:
           title: 已知事实
 ```
 
-The world package puts the file where `source.path` says, and it is imported. No other configuration is needed. When declarations for one `path` disagree, the path requires explicit descriptor disambiguation, independently of activation. So choose a path that no other plugin uses. The kernel's and the world package's own paths (such as `data/dimensions.yaml` and `world.yaml`) cannot be declared; the list is in [World data](../reference/world-data.md).
+World packages place records with `contract: facts.index@1` and `key` under `content/*.yaml` (or `hidden/*.yaml` for `visibility: hidden` contracts). The host validates them during publication and binds them according to `readMode` (`readonly` or `seed`).
 
-`generate` takes two values. `offer` lists this kind of content as an option on the authoring screen. `default` lists it and selects it by default. It requires an `example`. Its `source` must not be media and must use `id` as the `key` (sources with `visibility: hidden` stay hidden in generated world packages and portable records). When a player selects it, the generator writes the schema, the hint, and the example into its prompt. The resulting content participates in receiver inference. Declare it only for content whose generation quality has been checked with a real model.
+`generate` takes two values: `offer` lists this kind of content as an option on the authoring screen, and `default` lists it and selects it by default. It requires an `example` (contracts with `visibility: hidden` are excluded from public generation steps). When a player selects it, the generator writes the schema, hint, and example into its prompt, and the resulting content participates in receiver inference. Declare it only for content whose generation quality has been checked with a real model.
 
 ### Checking the declarations
 
@@ -188,14 +189,7 @@ This command combines the `authoring` sections of all plugins into one summary. 
 
 How to write it: Write one record for each fact the story starts with. Keep `text` to one sentence.
 
-Put the file at `data/facts.yaml`: it is imported without a descriptor. The same source in a descriptor:
-
-    facts:
-      kind: yaml
-      path: data/facts.yaml
-      schema: contract:facts.index@1
-      to: contract:facts.index@1
-      key: id
+Add records with `contract: facts.index@1` and a stable `key` under `content/*.yaml`.
 ```
 
 The world-authoring skill and the in-app generator read the same data. So once a new plugin declares `authoring`, you do not need to update any other document.
@@ -208,11 +202,9 @@ Authoring examples match their schemas.
 
 ### The world side
 
-World authors only need to put files in the agreed locations. When they need to specify a source themselves, they write `to: contract:facts.index@1` in the world's data descriptor file. Covel gives the data to the active plugins that declare they accept it. A world does not name a particular plugin's data namespace, and it cannot.
+World authors place records with `contract: facts.index@1` and `key` under `content/*.yaml` (or `hidden/*.yaml` for hidden domains). Covel binds the data to active plugins accepting that contract with matching visibility. A world never names a particular plugin's data namespace.
 
-To turn other world content into your own data, use `contributes.worldProjections`. Its output must match an importable data namespace. For the full rules, see the [World data reference](../reference/world-data.md). For the fields, see the [plugin manifest field table](../reference/schema/plugin-manifest.md).
-
-Business formats such as character cards belong to the plugin that handles them. Covel handles only the general "source to target" flow and the characters themselves. It does not wrap data for any particular plugin. A plugin's data about a character can be written in the world's character record: declare `authoring.characterField` on the receiving data space, and Covel gives you that field of the record, keyed by the character ID. See [one character file per world](../reference/world-data.md#one-character-file-per-world).
+Import-time `contributes.worldProjections`, `authoring.source`, and `authoring.characterField` are removed. Per-character extension data uses separate contracts (such as `character.blueprints@1` and `character.secrets@1`) sharing the character's `key`. For the full rules, see the [World data reference](../reference/world-data.md) and the [plugin manifest field table](../reference/schema/plugin-manifest.md).
 
 <a id="feeding-the-story"></a>
 

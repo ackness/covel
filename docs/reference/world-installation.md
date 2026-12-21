@@ -16,7 +16,7 @@
 > [!WARNING]
 > 被目录收录不等于通过了安全审核。第三方世界里的提示词、设置和媒体，仍然需要你自己看过再用。
 
-维度只从规范文件 `data/dimensions.yaml` 及旁边的语言覆盖读取。安装预览拒绝清单内联维度、非规范维度路径和重复 descriptor 来源；详见[维度来源](./world-data.md#维度来源)。
+维度定义来自 `content/*.yaml` 中的 `world.dimensions@1` 记录及 `locales/<locale>/content/` 下的稀疏白名单覆盖。安装预览拒绝清单内联维度、重复 `(contract, key)` 与跨区碰撞；详见[维度来源](./world-data.md#维度来源)。
 
 ## 设置页流程
 

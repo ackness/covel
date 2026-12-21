@@ -268,7 +268,7 @@ Declare `version`, `schema` and `accepts` for a data namespace in `contributes.d
 
 A world independently requests the receiver with `plugins: [plugin:my-plugin]`, or requests a capability with `contract:my-capability@1`. A missing provider only reduces that content. See [plugin selection](../reference/world-data.md#plugin-selection-pluginpolicy) for pack selection and derived presentation.
 
-If an imported record contains a nested list, and the list items are told apart by a field other than `id` (for example `label`), declare `authoring.source.localeArrayKeys: [label]`. Then, after the author changes the order of the list in the main file, the translation still matches the same record.
+To prevent locale overlays from altering enums, IDs, or condition operands, explicitly list translatable text paths with `authoring.translatablePaths` (dot, `[]`, and `**` syntax). Unlisted paths are denied by default; see [whitelist-only locale overlays](../reference/world-data.md#language-files-namelocaleext).
 
 When a record references a dimension and compares its value, declare paths and candidate values with [`authoring.references` fields `within` and `values`](../reference/plugins.md), so world validation and import catch mistakes before writing records.
 

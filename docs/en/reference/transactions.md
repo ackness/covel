@@ -667,36 +667,26 @@ A true sync deletion of an existing managed record requires `delete`; a physical
 
 Planning also validates the receiver's declared [dimension references and candidate values](./world-data.md). Any such error rejects the whole import plan, including otherwise valid records. Sync follows the same rule.
 
-When a session is created with `worldData`, the same `DataStore` transaction convention is used. The server first builds and validates the import plan, and then wraps the session row and the writes managed by the importer in one transaction:
+When a session is created against a world revision, the same `DataStore` transaction convention is used. The server builds and validates the binding plan first, then wraps the session row, world binding, and one-time seed writes in one transaction:
 
 - `sessions`
-- `plugin_data`
+- `session_world_bindings`
+- `session_seed_completions`
+- `plugin_data` (mutable initial state for `seed` mode only)
 - `lorebook`
 - `characters`
-- the media index rows stored in `plugin_data`
-- `world_data_import_ledger`
 
-Data without a receiving plugin is skipped during planning under the [world-data receiver rules](./world-data.md#target-uri). Warnings do not fail the transaction. The skipped portion produces no writes or new import ledger rows; sync preserves its existing managed data, ledger rows, and media references. Active projections produce and sync their own writes independently. A collision on a conventional path or character field also defers the original source until the declarations are disambiguated. Installing an inactive or unapproved conflicting package does not authorize deleting existing data.
+`readonly` definitions are not copied into `plugin_data`; they are served directly from `world_revisions` via the bound read-through facade. The legacy `world_data_import_ledger` table is removed.
 
-Before the import starts planning any writes, it parses the locale override file. A source's `localeArrayKeys` gives the identity fields of nested lists (placed after `key` and `id`). So when the author reorders a list, the translation records still match. Sync works the same way.
+Data without a receiving plugin is skipped during planning under the [world-data receiver rules](./world-data.md#target-uri). Warnings do not fail the transaction.
 
-### Import ledger
+Locale overlays are resolved against each receiving plugin's `authoring.translatablePaths` whitelist before binding; unlisted paths are denied by default.
 
-`world_data_import_ledger` records the source of each session-data row that the importer manages: target, plugin ID, namespace, key, source digest, value hash, schema ref, source ID, and the managed flag.
+### Revision bindings and seed completion markers
 
-`/api/worlds/:id/sync-data` uses this ledger for three things: dry-run, hash-based conflict detection, and an explicit `force` sync.
+`world_revisions` holds immutable world revisions; `session_world_bindings` records `(worldId, worldRevisionId, locale, receiverBindings)` per session; `session_seed_completions` records `(sessionId, pluginId, contract, namespace, worldRevisionId)`.
 
-Dimension declarations also go into the ledger, including inline declarations, external declarations, and saved worlds.
-
-| Situation                                                                                                | Result                                                                               |
-| -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| The declaration has not changed                                                                          | Progress is kept                                                                     |
-| A new declaration is added                                                                               | Its value is initialized                                                             |
-| A record that has already evolved, was edited by hand, or has a pending settlement is changed or deleted | A conflict is produced                                                               |
-| `force` is used on the conflicts above                                                                   | Does not get around these protections, and does not migrate values to the new schema |
-
-- Apply checks the ledger hash and the record version again inside its own transaction. On a conflict, it keeps the existing definition, value, and version.
-- Rows with conflicts are reported and left as they are. They do not block the other rows in this sync.
+The legacy `/api/worlds/:id/sync-data` and `/api/worlds/:id/sync-dimensions` endpoints are retired. To test a newer world revision `R2` against an existing snapshot, call `POST /api/sessions/:id/fork` with `targetWorldRevisionId` (and optional `dryRun`); the parent session stays untouched on `R`.
 
 ### Media
 
@@ -734,8 +724,8 @@ Table and index DDL is generated from the Drizzle schemas (`packages/store/src/{
 
 ## Consistency boundary for world data writes
 
-- **`POST /worlds/:id/sync-dimensions`** syncs only the dimension ledger and the protected `_dimensions` records. It re-validates and applies inside **SessionLock + store transaction**, and it does not rebuild `entries` or the Lorebook. Dimensions that have evolved, were edited by hand, or have a pending settlement stay as they are, and are listed in the conflict report. The other dimensions are written as usual. On a storage exception, the whole thing is rolled back and it returns 500.
-- **The conflict scan of `POST /worlds/:id/sync-data`** runs outside the transaction, because it reads the world package from the file system. So the apply transaction **re-reads the hash and does a CAS** for each target it would overwrite. If something changed after the scan, the whole thing is aborted and it returns `409 { code: "world_data_sync_conflict" }`. The caller runs it again, and the new scan reports the change as a normal conflict. Ordinary domains can explicitly use `force`. The dimension "evolved / pending settlement" protection is not lifted by this. Dimensions use batch CAS and hold the session write barrier. The route also holds SessionLock, which blocks concurrent turn writes.
+- **Immutable revisions and bindings replace row-by-row sync.** `POST /api/worlds/:id/sync-dimensions` and `POST /api/worlds/:id/sync-data` are retired. World edits publish a new row in `world_revisions`; existing sessions stay bound to `R`, and authors can test `R2` on an independent child session via `POST /api/sessions/:id/fork` (`targetWorldRevisionId` / `dryRun`).
+- **Deleting a world preserves referenced revisions.** `deleteWorld` deletes only revisions not referenced by any `session_world_bindings`, keeping existing sessions readable.
 - **Media and the DataStore have different lifecycles.**
   - Session create and sync prepare media before the semantic transaction. `put` atomically sets up a temporary reference that belongs to this import.
   - On a successful publish: first set up the session claims, then release the temporary reference.

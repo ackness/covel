@@ -163,7 +163,7 @@ Updating the memory takes one more model call. It runs in the background, so you
 
 ### What world authors can preset
 
-A world can add memory blocks for clues, relics, countdowns and other topics that suit its genre. The four default blocks remain; see [memory extensions](../reference/plugins.md#prompt-and-memory-extensions) for how definitions merge by `label`. The file is `data/memory-blocks.json`. Write one object: `id` is `world`, and the `blocks` list has, for each item, `label`, `displayName` and `extractionHint`. `icon` and `maxChars` are optional. Do not add a block for data that another dimension or plugin already records.
+A world can add memory blocks for clues, relics, countdowns and other topics that suit its genre. The four default blocks remain; see [memory extensions](../reference/plugins.md#prompt-and-memory-extensions) for how definitions merge by `label`. The file is `content/memory.yaml`, with a `memory.blocks@1` record (`key: world`) whose `value` contains `id: world` and a `blocks` list (each item has `label`, `displayName`, and `extractionHint`; `icon` and `maxChars` are optional). Do not add a block for data that another dimension or plugin already records.
 
 "Mistport: Quiet Fog" (雾港：雾静之时) includes such a file. For field details, see [World data reference](../reference/world-data.md).
 

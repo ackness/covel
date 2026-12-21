@@ -667,36 +667,26 @@ await store.withTransaction(async (tx) => {
 
 规划阶段也校验接收插件声明的[维度引用和候选值](./world-data.md)。任何这类错误都会拒绝整份导入计划，不写入其他合法记录；同步遵守相同规则。
 
-带 `worldData` 创建会话时，使用同一份 `DataStore` 事务约定。服务端先构建并校验导入计划，再把会话行和由导入器管理的写入包进一个事务：
+带世界修订创建会话时，使用同一份 `DataStore` 事务约定。服务端先构建并校验绑定计划，再把会话行、世界绑定和一次性种子写入包进一个事务：
 
 - `sessions`
-- `plugin_data`
+- `session_world_bindings`
+- `session_seed_completions`
+- `plugin_data`（仅 `seed` 模式的可变初始状态）
 - `lorebook`
 - `characters`
-- 保存在 `plugin_data` 里的媒体索引行
-- `world_data_import_ledger`
 
-没有接收插件的数据按[世界数据的接收规则](./world-data.md#target-uri)在规划时跳过，warning 不使事务失败。被跳过的部分不产生写入或新的导入账本行；同步保留它已有的托管数据、账本行和媒体引用。已启用的投影独立生成和同步自己的写入。约定路径或角色字段发生冲突时，原来源同样暂缓，直到声明消除歧义；安装未启用或未获批的冲突包不授权删除已有数据。
+`readonly` 定义不写入 `plugin_data`，而是通过绑定修订 `world_revisions` 的只读视图直接读取。旧的 `world_data_import_ledger` 表已移除。
 
-导入开始规划任何写入之前，先解析语言覆盖文件。source 的 `localeArrayKeys` 给出嵌套列表的身份字段（排在 `key` 和 `id` 之后），所以作者调整了列表顺序，译文记录仍然对得上。sync 也一样。
+没有接收插件的数据按[世界数据的接收规则](./world-data.md#target-uri)在规划时跳过，warning 不使事务失败。
 
-### 导入账本
+导入与绑定开始之前，语言覆盖文件按接收插件的 `authoring.translatablePaths` 白名单解析；未列入白名单的路径默认拒绝。
 
-`world_data_import_ledger` 为导入器管理的每一行会话数据记录来源：target、plugin id、namespace、key、source digest、value hash、schema ref、source id 和 managed 标记。
+### 修订绑定与种子完成标记
 
-`/api/worlds/:id/sync-data` 用这份账本做三件事：dry-run、基于哈希的冲突检测，以及明确的 `force` 同步。
+`world_revisions` 保存不可变的世界修订；`session_world_bindings` 记录每局游戏绑定的 `(worldId, worldRevisionId, locale, receiverBindings)`；`session_seed_completions` 记录 `(sessionId, pluginId, contract, namespace, worldRevisionId)`。
 
-维度声明也进入账本，包括内联的、外部的声明，以及已保存的世界。
-
-| 情况                                               | 结果                                    |
-| -------------------------------------------------- | --------------------------------------- |
-| 声明没有变化                                       | 保留进度                                |
-| 新增一条声明                                       | 初始化它的值                            |
-| 修改或删除一条已经演化过、被手改过或有待结算的记录 | 产生冲突                                |
-| 对上面的冲突使用 `force`                           | 不绕过这些保护，也不把值迁移到新 schema |
-
-- apply 在自己的事务里重新检查账本哈希和记录版本。冲突时保留现有的定义、值和版本。
-- 有冲突的行被报告出来并保持原样。它不会挡住这次同步里的其他行。
+旧的 `/api/worlds/:id/sync-data` 与 `/api/worlds/:id/sync-dimensions` 已退役。中途修改世界后想在旧存档上验证新修订 `R2`，请使用 `POST /api/sessions/:id/fork`（支持 `targetWorldRevisionId` 和 `dryRun`），父会话继续留在原修订 `R` 上不受影响。
 
 ### 媒体
 
@@ -734,8 +724,8 @@ await store.withTransaction(async (tx) => {
 
 ## World data 写入的一致性边界
 
-- **`POST /worlds/:id/sync-dimensions`** 只同步维度账本和受保护的 `_dimensions` 记录。它在 **SessionLock + store transaction** 里重新验证并应用，不重建 `entries` 或 Lorebook。已经演化、被手改或有待结算的维度保持原样，并列在冲突报告里；其余维度照常写入。存储异常时整体回滚，返回 500。
-- **`POST /worlds/:id/sync-data`** 的冲突扫描在事务外进行，因为它要读文件系统里的世界包。所以 apply 事务里会对每个要覆盖的目标**重读 hash 做 CAS**：扫描之后被改动过就整体中止，返回 `409 { code: "world_data_sync_conflict" }`。调用方重跑一次，新的扫描会把这次改动报为正常的 conflict。普通领域可以明确 `force`；维度的“已演化 / 待结算”保护不因此解除。维度使用 batch CAS，并持有会话写屏障；路由同时持有 SessionLock，挡住回合的并发写。
+- **不可变修订与绑定取代逐行同步。** 旧的 `POST /api/worlds/:id/sync-dimensions` 和 `POST /api/worlds/:id/sync-data` 已退役。世界修改通过发布新的 `world_revisions` 行生效；已有会话继续绑定原修订 `R`，可通过 `POST /api/sessions/:id/fork`（`targetWorldRevisionId` / `dryRun`）在独立子会话上试跑 `R2`。
+- **删除世界时保留仍被引用的修订。** `deleteWorld` 只清理未被任何 `session_world_bindings` 引用的修订，确保已有会话不会因为世界被删除或更新而失效。
 - **媒体和 DataStore 的生命周期不同。**
   - session create 和 sync 在语义事务之前准备媒体。`put` 原子地建立本次导入专属的临时引用。
   - 发布成功：先建立 session claims，再释放临时引用。

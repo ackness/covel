@@ -245,7 +245,7 @@ It has no settings you can change.
 
 | Data            | File               | Notes                                                                                                                              |
 | --------------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
-| Starting quests | `data/quests.yaml` | The main quest, plus up to a few side quests. `status` is `active`, `completed` or `failed`. Each objective has `text` and `done`. |
+| Starting quests | `content/quests.yaml` (`quests@1`) | The main quest, plus up to a few side quests. `status` is `active`, `completed` or `failed`. Each objective has `text` and `done`. |
 
 Quests are matched by name, so quest names and the names of people who give them must match what the setting says. For how to write them, see [Starting content](../recipes/starting-content.md).
 
@@ -307,7 +307,7 @@ Seeded items must pass the dataset’s `set` and record-schema checks. Sync may 
 
 | Data           | File              | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | -------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Starting items | `data/items.yaml` | Things the player starts with. `quantity` is a number. Players see the tags, so write them in the world's language, and give currency a tag that says so. Worn items get `equipped: true`. An item that helps one kind of check gets `effects: { check: { attribute: <attribute id>, modifier: 2 } }` (from -5 to 5). For Encounter, a weapon gets `effects.damage` (such as `1d6`), armor `effects.armor` (an AC bonus) and a healing consumable `effects.heal` (such as `2d4+2`). |
+| Starting items | `content/inventory.yaml` (`items@1`) | Things the player starts with. `quantity` is a number. Players see the tags, so write them in the world's language, and give currency a tag that says so. Worn items get `equipped: true`. An item that helps one kind of check gets `effects: { check: { attribute: <attribute id>, modifier: 2 } }` (from -5 to 5). For Encounter, a weapon gets `effects.damage` (such as `1d6`), armor `effects.armor` (an AC bonus) and a healing consumable `effects.heal` (such as `2d4+2`). |
 
 Keep the list short. Items gained during play are recorded automatically. For how to write them, see [Starting content](../recipes/starting-content.md).
 
@@ -368,7 +368,7 @@ Seeded affinity records must pass the dataset’s `set` and record-schema checks
 
 | Data              | File                 | Notes                                                                                                                                                           |
 | ----------------- | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Starting affinity | `data/affinity.yaml` | Key NPCs who already have a relationship with the player at the start. `score` is an integer from -100 to 100. `notes` explains the score in a sentence or two. |
+| Starting affinity | `content/affinity.yaml` (`affinity@1`) | Key NPCs who already have a relationship with the player at the start. `score` is an integer from -100 to 100. `notes` explains the score in a sentence or two. |
 
 The `id` and `name` must match the NPC's character setting. Later updates are matched by name. For how to write them, see [Starting content](../recipes/starting-content.md).
 

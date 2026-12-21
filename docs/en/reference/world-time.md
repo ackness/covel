@@ -40,20 +40,10 @@ definition:
 
 The content of the file is `{ id: world, definition: ... }`. `id` is always written as `world`, and `definition` is the definition of the time.
 
-When the file is at another path, add a source to the descriptor (`data/world.data.yaml`):
-
-```yaml
-sources:
-  timeDefinition:
-    kind: yaml
-    path: data/calendar.yaml
-    schema: contract:world.time-definition@1
-    to: contract:world.time-definition@1
-    key: id
-```
+World time uses the `world.time-definition@1` contract inside `content/time.yaml` with record envelope `key: world`; the legacy `data/world.data.yaml` descriptor is retired.
 
 > [!NOTE]
-> Time is not a world dimension. Writing `time` in `dimensions` is not accepted. Use the data file above instead. After you make this change, a development world that existed before has to be created again.
+> Time is not a world dimension. Putting `time` inside `world.dimensions@1` is rejected; use a `world.time-definition@1` record instead.
 
 ### Two time models
 
