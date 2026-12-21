@@ -705,6 +705,33 @@ describe("world tool model views", () => {
     },
   );
 
+  it("drops the reserved player type and deduplicates generated character types", async () => {
+    const result = await initializeWorld({ tool, z }).execute(
+      {
+        types: ["player", "npc", "npc", "faction-leader"],
+        attributes,
+        definitions: { reputation: definition },
+      },
+      { ...base, locale: "en-US" },
+    );
+    expect(getToolContent(result).worldSchema.types).toEqual([
+      "npc",
+      "faction-leader",
+    ]);
+    const fallback = await initializeWorld({ tool, z }).execute(
+      {
+        types: ["player"],
+        attributes,
+        definitions: { reputation: definition },
+      },
+      { ...base, locale: "en-US" },
+    );
+    expect(getToolContent(fallback).worldSchema.types).toEqual([
+      "npc",
+      "companion",
+    ]);
+  });
+
   it.each([
     [
       "en-US",

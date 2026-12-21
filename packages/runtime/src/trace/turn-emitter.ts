@@ -117,6 +117,8 @@ export function createTurnEmitter(opts: CreateTurnEmitterOptions): TurnEmitter {
         delete enriched.systemPrompt;
         delete enriched.prompt;
         delete enriched.providerRequest;
+        delete enriched.reasoningContent;
+        delete enriched.reasoning;
         if (Array.isArray(enriched.providerRequests)) {
           // Transport retries can share a body. Keep timings and status for
           // every attempt while withholding both bodies and their references.

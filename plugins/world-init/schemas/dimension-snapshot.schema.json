@@ -199,6 +199,10 @@
             ]
           }
         },
+        "x-format": {
+          "type": "string",
+          "enum": ["percent", "meter", "badge", "countdown", "boolean-flag"]
+        },
         "x-derive": {
           "type": "object",
           "properties": {

@@ -61,6 +61,8 @@ describe("TurnEmitter", () => {
     await emitter.emit("llm.calling", payload);
     await emitter.emit("llm.responded", {
       ...payload,
+      reasoningContent: "considering private lore before answering",
+      reasoning: "considering private lore",
       usage: { inputTokens: 7 },
     });
     expect(store.getSessionWorldBinding).toHaveBeenCalledTimes(1);
@@ -69,6 +71,12 @@ describe("TurnEmitter", () => {
       "private lore",
     );
     expect(JSON.stringify(bus.emitted)).not.toContain("private lore");
+    expect(store.addTraceEvent.mock.calls[1]?.[0].payload).not.toHaveProperty(
+      "reasoningContent",
+    );
+    expect(store.addTraceEvent.mock.calls[1]?.[0].payload).not.toHaveProperty(
+      "reasoning",
+    );
     expect(store.addTraceEvent.mock.calls[1]?.[0].payload).toMatchObject({
       model: "test-model",
       usage: { inputTokens: 7 },

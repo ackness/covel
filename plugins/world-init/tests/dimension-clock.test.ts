@@ -1,10 +1,11 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   getPendingProposals,
   getToolContent,
 } from "@covel/plugin-handlers-utils";
 import { materializeDimensionRecords } from "@covel/plugin-handlers-utils/dimensions";
-import { tool, z } from "@covel/tools";
+import { tool, validateOutput, z } from "@covel/tools";
 import deriveFromClock from "../runtimes/dimension-clock/handler.js";
 import register from "../server/index.js";
 import updateDimensions from "../tools/update-dimensions.js";
@@ -429,5 +430,63 @@ describe("the tracker beside a derived field", () => {
     expect(rulesText).toContain("lighting");
     expect(rulesText).toContain("reserve");
     expect(rulesText).not.toContain("statusLabel");
+  });
+
+  it("dimension-snapshot.schema.json accepts x-format hints emitted by dimension-context", () => {
+    const contractSchema = JSON.parse(
+      readFileSync(
+        new URL("../schemas/dimension-snapshot.schema.json", import.meta.url),
+        "utf8",
+      ),
+    );
+    const snapshotValue = {
+      battery: {
+        name: "Train Battery",
+        schema: {
+          type: "object",
+          properties: {
+            reserve: {
+              type: "integer",
+              minimum: 0,
+              maximum: 100,
+              "x-format": "percent",
+            },
+            mode: {
+              type: "string",
+              enum: ["low", "full"],
+              "x-format": "badge",
+            },
+            depleted: {
+              type: "boolean",
+              "x-format": "boolean-flag",
+            },
+            minutesLeft: {
+              type: "integer",
+              minimum: 0,
+              "x-format": "countdown",
+              "x-derive": countdown,
+            },
+            load: {
+              type: "number",
+              minimum: 0,
+              maximum: 10,
+              "x-format": "meter",
+            },
+          },
+          required: ["reserve", "mode", "depleted", "minutesLeft", "load"],
+          additionalProperties: false,
+        },
+        value: {
+          reserve: 72,
+          mode: "low",
+          depleted: false,
+          minutesLeft: 150,
+          load: 4,
+        },
+        version: 1,
+      },
+    };
+    const result = validateOutput(snapshotValue, contractSchema);
+    expect(result.valid).toBe(true);
   });
 });

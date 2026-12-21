@@ -116,9 +116,21 @@ function neutralBiographyDefaults(attributes, inBiography = false) {
   });
 }
 
+function normalizeCharacterTypes(types) {
+  const normalized = [];
+  const seen = new Set();
+  for (const raw of types ?? []) {
+    const value = typeof raw === "string" ? raw.trim() : "";
+    if (!value || value === "player" || seen.has(value)) continue;
+    seen.add(value);
+    normalized.push(value);
+  }
+  return normalized.length > 0 ? normalized : ["npc", "companion"];
+}
+
 export function initializeCharacterSchema(params, context) {
   const worldSchema = {
-    types: params.types ?? ["npc", "companion"],
+    types: normalizeCharacterTypes(params.types),
     attributes: neutralBiographyDefaults(params.attributes),
   };
   return withPendingProposals(
