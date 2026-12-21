@@ -28,6 +28,7 @@ import {
   dimensionSnapshotFromRecords,
 } from "@covel/plugin-handlers-utils/dimensions";
 import { importWorldDataForSession } from "../../../apps/server/tests/helpers/world-data-import.ts";
+import { worldReadonlyView } from "../../../apps/server/src/world-data/v2-readonly-view.ts";
 import { loadSingleWorld } from "../../../apps/server/src/world-seed-loader.ts";
 import { resolveSessionPluginPlan } from "../../../apps/server/src/routes/api/session/plugins.ts";
 import { BUILTIN_PLUGIN_PACKS } from "../../../apps/server/src/config/plugin-packs.ts";
@@ -500,7 +501,8 @@ describe.each(["zh-CN", "en-US"])("real Harukaze package in %s", (locale) => {
 
   it("keeps hidden route thresholds and paths on the dimension account", async () => {
     const { store, dimensions } = await fixture("haruka-academy", locale);
-    const events = await store.listPluginData(
+    const readonlyStore = worldReadonlyView(store, registry, async () => true);
+    const events = await readonlyStore.listPluginData(
       sessionId,
       "story-events",
       "_hidden.events",

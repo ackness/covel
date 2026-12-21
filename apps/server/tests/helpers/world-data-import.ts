@@ -59,10 +59,12 @@ export async function importWorldDataForSession(options: {
   worldsDirs: string[];
   sessionId: string;
   covelHome?: string;
+  locale?: string;
   now: string;
   preflight?: { registry: PluginRegistry; activePlugins: string[] };
 }) {
-  const { store, worldId, worldsDirs, sessionId, preflight, now } = options;
+  const { store, worldId, worldsDirs, sessionId, preflight, now, locale } =
+    options;
   const registry = preflight?.registry ?? createPluginRegistry();
   const { revision } = await inventoryWorldData({
     store,
@@ -74,12 +76,25 @@ export async function importWorldDataForSession(options: {
   if (!revision) throw new Error("Missing test revision");
   const plan = await planBinding(
     revision,
-    revision.defaultLocale,
+    locale ?? revision.defaultLocale,
     registry,
     preflight?.activePlugins ?? [],
   );
-  const written = await store.withTransaction((tx) =>
-    bindWorld(tx, sessionId, plan, now),
-  );
+  const written = await store.withTransaction(async (tx) => {
+    const count = await bindWorld(tx, sessionId, plan, now);
+    if (plan.provider) {
+      const session = await tx.getSession(sessionId);
+      if (session && !session.metadata?._dimensionProviderPluginId) {
+        await tx.updateSession(sessionId, {
+          metadata: {
+            ...session.metadata,
+            _dimensionProviderPluginId: plan.provider,
+          },
+          updatedAt: now,
+        });
+      }
+    }
+    return count;
+  });
   return { written, diagnostics: plan.diagnostics };
 }
