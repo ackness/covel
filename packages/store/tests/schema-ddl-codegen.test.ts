@@ -71,18 +71,22 @@ function sqliteExpected(): Map<string, Map<string, ExpectedColumn>> {
 
 describe("DDL codegen ↔ Drizzle parity", () => {
   it("keeps revision, binding and seed keys, columns and indexes aligned across dialects", () => {
-    const tables = [
-      "worlds",
-      "worldRevisions",
-      "sessionWorldBindings",
-      "sessionSeedCompletions",
-    ] as const;
     const sqlite = buildCreateTablesSql(
-      tables.map((table) => sqliteSchema[table]),
+      [
+        sqliteSchema.worlds,
+        sqliteSchema.worldRevisions,
+        sqliteSchema.sessionWorldBindings,
+        sqliteSchema.sessionSeedCompletions,
+      ],
       "sqlite",
     );
     const pg = buildCreateTablesSql(
-      tables.map((table) => pgSchema[table]),
+      [
+        pgSchema.worlds,
+        pgSchema.worldRevisions,
+        pgSchema.sessionWorldBindings,
+        pgSchema.sessionSeedCompletions,
+      ],
       "pg",
     );
     expect(pg.replaceAll("JSONB", "TEXT").replaceAll('"pg_', '"')).toBe(sqlite);

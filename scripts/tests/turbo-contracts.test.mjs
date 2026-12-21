@@ -260,9 +260,9 @@ test("Site tests invalidate when their world and plugin fixtures change", () => 
     for (const file of [
       "packs/builtin.yaml",
       "worlds/haruka-academy/world.yaml",
-      "worlds/haruka-academy/data/affinity.yaml",
-      "worlds/haruka-academy/characters/characters.json",
-      "worlds/haruka-academy/media/portraits/mio.webp",
+      "worlds/haruka-academy/content/affinity.yaml",
+      "worlds/haruka-academy/content/characters.yaml",
+      "worlds/haruka-academy/assets/portraits/mio.webp",
       "plugins/narrator/PLUGIN.md",
       "plugins/scene-stage/runtimes/story-cues/RUNTIME.md",
     ]) {

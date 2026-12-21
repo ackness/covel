@@ -411,7 +411,7 @@ export function applyDimensionTransitions(
           ? Math.max(0, elapsedSinceStart - prevElapsed)
           : undefined;
       let workingRemainders: Record<string, number> = {
-        ...(record.transitionState?.remainders ?? {}),
+        ...record.transitionState?.remainders,
       };
       const prevValue = sources.prevValues?.[id] ?? record.value;
 

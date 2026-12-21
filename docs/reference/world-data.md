@@ -326,7 +326,7 @@ World Content v2 用不可变修订表和会话绑定取代了旧的 `world_data
 }
 ```
 
-- `dryRun: true` 返回 `200` 及 `{ compatible, targetWorldRevisionId, issues }`，不创建新会话。
+- `dryRun: true` 返回 `200` 及 `{ eligible, targetWorldRevisionId, issues }`，不创建新会话。
 - 不兼容的结构或可见性变更（例如活跃 `stageId` 被删、接收者或可见性冲突）返回 `409` 及相同结构。
 - 成功时返回 `201`，新会话绑定到 `R2`：
   - `readonly` 定义切换到 `R2`；

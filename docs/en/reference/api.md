@@ -1476,7 +1476,7 @@ The built-in interface does not use this group of endpoints for now. The "World"
 
 - The new session (the child) copies the state in the snapshot, and the messages up to the cursor.
 - When `targetWorldRevisionId` is passed, the child binds to the newer revision `R2` of the same world: `readonly` definitions switch to `R2`, `session_seed_completions` are copied (no re-seeding), `world-flow` progress reconciles by `stageId`, and `story-events` caches whose `conditionFingerprint` changed are invalidated; the parent stays untouched on `R`.
-- `dryRun: true` returns `200 { compatible, targetWorldRevisionId, issues }`; incompatible changes return `409` with the same shape.
+- `dryRun: true` returns `200 { eligible, targetWorldRevisionId, issues }`; ineligible changes return `409` with the same shape.
 - The response returns the child's `ownerToken` once, all at once.
 - Forking and creating a session go through the same authorization check: hosted tiers need the operator token; on `self` and the production MemoryStore, anyone who can access the session can fork it.
 

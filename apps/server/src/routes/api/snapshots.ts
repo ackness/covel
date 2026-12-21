@@ -424,11 +424,11 @@ snapshotRoutes.post("/:id/fork", rateLimiter({ max: 10 }), async (c) => {
         )
       ) {
         if (targetWorldRevisionId || dryRun) {
-          trial.compatibility.issues.push({
+          trial.check.issues.push({
             code: "dimension_provider_required",
             message: "The child cannot use the bound dimension provider.",
           });
-          trial.compatibility.compatible = false;
+          trial.check.eligible = false;
         } else
           return c.json(
             errorBody(
@@ -438,9 +438,8 @@ snapshotRoutes.post("/:id/fork", rateLimiter({ max: 10 }), async (c) => {
             409,
           );
       }
-      if (dryRun) return c.json(trial.compatibility);
-      if (!trial.compatibility.compatible)
-        return c.json(trial.compatibility, 409);
+      if (dryRun) return c.json(trial.check);
+      if (!trial.check.eligible) return c.json(trial.check, 409);
       // Hold the child's lifecycle lock from its first durable row through
       // post-commit media references and events. Otherwise DELETE on the newly
       // visible child could release no refs, then be followed by this fork
@@ -517,7 +516,7 @@ snapshotRoutes.post("/:id/fork", rateLimiter({ max: 10 }), async (c) => {
               await tx.setSessionWorldBinding({
                 ...trial.binding,
                 sessionId: childSessionId,
-                worldRevisionId: trial.compatibility.targetWorldRevisionId,
+                worldRevisionId: trial.check.targetWorldRevisionId,
                 createdAt: now,
                 updatedAt: now,
               });

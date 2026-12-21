@@ -138,6 +138,7 @@ function restoreRepresentableConstraints(
   );
   if (reference) {
     reference.if = { properties: { to: { const: "contract-record" } } };
+    // oxlint-disable-next-line unicorn/no-thenable -- JSON Schema draft-7 if/then/else keyword
     reference.then = { required: ["contract"] };
     reference.else = { not: { required: ["contract"] } };
   }

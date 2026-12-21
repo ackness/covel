@@ -1476,7 +1476,7 @@ GitHub 插件安装和更新预览始终返回 `capabilities` 与 `trustedSource
 
 - 新会话（child）拷贝快照里的状态，以及截至 cursor 的消息。
 - 传 `targetWorldRevisionId` 时，子会话绑定到同一世界的新修订 `R2`：`readonly` 定义切到 `R2`，复制 `session_seed_completions`（不重放种子），按 `stageId` 对齐 `world-flow`，按 `conditionFingerprint` 作废变化的 `story-events` 判断缓存；父会话留在原修订 `R`。
-- 传 `dryRun: true` 返回 `200 { compatible, targetWorldRevisionId, issues }`；不兼容时返回 `409` 及相同结构。
+- 传 `dryRun: true` 返回 `200 { eligible, targetWorldRevisionId, issues }`；不满足条件时返回 `409` 及相同结构。
 - 响应里一次性返回 child 的 `ownerToken`。
 - 分叉和创建会话走同一个授权检查：托管层级要运维 token；`self` 和生产 MemoryStore 上，能访问这个会话的人就能分叉。
 

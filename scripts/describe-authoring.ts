@@ -75,56 +75,34 @@ function render(surface: AuthoringSurface): string {
       `- \`${file.path}\` — ${file.purpose}${file.reference ? ` Fields: ${file.reference}` : ""}`,
     );
 
-  lines.push("", "## Built-in data destinations", "");
+  lines.push("", "## Built-in kernel contracts", "");
   for (const destination of surface.destinations)
     lines.push(
-      `### ${destination.title}`,
+      `### ${destination.title} — \`${destination.contract}\``,
       "",
       destination.description,
-      "",
-      `Put the file at \`${destination.source.entry.path}\`: it is imported without a descriptor. The same source in a descriptor:`,
-      "",
-      yamlBlock({ [destination.source.id]: destination.source.entry }),
       "",
     );
 
   lines.push("## World data contracts", "");
   for (const contract of surface.contracts) {
     lines.push(
-      `### ${contract.title} — \`${contract.contract}\` (plugin \`${contract.pluginId}\`)`,
+      `### ${contract.title} — \`${contract.contract}\` (plugin \`${contract.pluginId}\`, ${contract.visibility}, ${contract.readMode})`,
       "",
     );
     if (contract.description) lines.push(contract.description, "");
     if (contract.hint) lines.push(`How to write it: ${contract.hint}`, "");
-    if (contract.source)
-      lines.push(
-        `Put the ${contract.source.entry.kind === "media" ? "files in" : "file at"} \`${contract.source.entry.path}\`: ${contract.source.entry.kind === "media" ? "they are" : "it is"} imported without a descriptor. The same source in a descriptor:`,
-        "",
-        yamlBlock({ [contract.source.id]: contract.source.entry }),
-        "",
-      );
-    if (contract.characterField)
-      lines.push(
-        `Write it in the character file: one record of this contract under \`${contract.characterField}\` in the record of each character it is for. It is imported keyed by the character's \`id\`.`,
-        "",
-      );
     lines.push(
+      `Place records under \`${contract.visibility === "hidden" ? "hidden/" : "content/"}*.yaml\` with \`contract: ${contract.contract}\`.`,
+      "",
       `Record schema: \`plugins/${contract.pluginId}/${contract.schema.replace(/^\.\//, "")}\``,
       "",
     );
     if (contract.example !== undefined)
       lines.push(
-        `Example${
-          contract.source
-            ? ` (\`${contract.source.entry.path}\`)`
-            : contract.characterField
-              ? ` (\`${contract.characterField}\` of one character)`
-              : ""
-        }:`,
+        "Example:",
         "",
-        contract.source?.entry.kind === "json" || contract.characterField
-          ? indent(JSON.stringify(contract.example, null, 2))
-          : yamlBlock(contract.example),
+        yamlBlock(contract.example),
         "",
       );
   }

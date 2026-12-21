@@ -953,7 +953,7 @@ describe("settlement receipt retention", () => {
     expect(valueChange!.committed).toBe(true);
     expect(valueChange!.event?.type).toBe("dimensions.changed");
     const publicDim = (
-      valueChange!.event?.payload as {
+      valueChange!.event!.payload as {
         dimensions: Record<string, Record<string, unknown>>;
       }
     ).dimensions.reputation!;

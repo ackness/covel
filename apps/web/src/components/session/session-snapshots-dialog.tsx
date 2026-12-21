@@ -19,10 +19,10 @@ import {
 } from "@/lib/session-display.js";
 import { ApiError } from "@/services/api/request.js";
 import {
-  parseTrialForkCompatibilityError,
+  parseTrialForkError,
   type SessionRecord,
   type SessionSnapshotItem,
-  type TrialForkCompatibilityResult,
+  type TrialForkCheckResult,
 } from "@/services/api.js";
 import { getDataService } from "@/services/data-service.js";
 import { useWorldRecord } from "@/services/world-records.js";
@@ -52,7 +52,7 @@ export function SessionSnapshotsDialog({
   const [draft, setDraft] = useState("");
   const [tryLatestRevision, setTryLatestRevision] = useState(false);
   const [trialPreview, setTrialPreview] =
-    useState<TrialForkCompatibilityResult | null>(null);
+    useState<TrialForkCheckResult | null>(null);
   const [trialPreviewLoading, setTrialPreviewLoading] = useState(false);
   const [trialPreviewError, setTrialPreviewError] = useState<string | null>(
     null,
@@ -260,9 +260,7 @@ export function SessionSnapshotsDialog({
   }
 
   const forkConflict =
-    error?.operation === "fork"
-      ? parseTrialForkCompatibilityError(error.cause)
-      : null;
+    error?.operation === "fork" ? parseTrialForkError(error.cause) : null;
 
   return (
     <Dialog
@@ -307,7 +305,7 @@ export function SessionSnapshotsDialog({
                 className="text-sm wrap-break-word text-destructive"
               >
                 {forkConflict
-                  ? t("session.snapshots.incompatible", {
+                  ? t("session.snapshots.revisionBlocked", {
                       defaultValue:
                         "Cannot fork onto the target world revision:",
                     })
@@ -381,9 +379,9 @@ export function SessionSnapshotsDialog({
                   </label>
                   {tryLatestRevision && trialPreviewLoading && (
                     <p role="status" className="text-xs text-muted-foreground">
-                      {t("session.snapshots.checkingCompatibility", {
+                      {t("session.snapshots.checkingRevision", {
                         defaultValue:
-                          "Checking compatibility with the latest world revision…",
+                          "Checking the latest world revision…",
                       })}
                     </p>
                   )}
@@ -391,7 +389,7 @@ export function SessionSnapshotsDialog({
                     <p role="alert" className="text-xs text-destructive">
                       {t("session.snapshots.previewError", {
                         defaultValue:
-                          "Could not preview compatibility with the latest world revision.",
+                          "Could not preview the latest world revision.",
                       })}
                     </p>
                   )}
@@ -400,18 +398,18 @@ export function SessionSnapshotsDialog({
                       role="status"
                       data-testid="trial-fork-preview"
                       className={
-                        trialPreview.compatible
+                        trialPreview.eligible
                           ? "text-xs text-emerald-700 dark:text-emerald-400"
                           : "text-xs text-destructive"
                       }
                     >
                       <p>
-                        {trialPreview.compatible
-                          ? t("session.snapshots.compatible", {
+                        {trialPreview.eligible
+                          ? t("session.snapshots.revisionReady", {
                               defaultValue:
-                                "Compatible with the latest world revision.",
+                                "Ready to fork onto the latest world revision.",
                             })
-                          : t("session.snapshots.incompatible", {
+                          : t("session.snapshots.revisionBlocked", {
                               defaultValue:
                                 "Cannot fork onto the target world revision:",
                             })}
@@ -514,7 +512,7 @@ export function SessionSnapshotsDialog({
                 disabled={
                   disabled ||
                   (tryLatestRevision &&
-                    (trialPreviewLoading || trialPreview?.compatible === false))
+                    (trialPreviewLoading || trialPreview?.eligible === false))
                 }
               >
                 {t("session.snapshots.confirmFork")}

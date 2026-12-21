@@ -348,7 +348,7 @@ it("switches definitions only on compatible trial forks, keeping claims and the 
   );
   const trial = { fromSnapshotId, targetWorldRevisionId };
   expect(await request(url, { ...trial, dryRun: true })).toMatchObject({
-    compatible: true,
+    eligible: true,
   });
   expect(await store.listSessions()).toHaveLength(2);
   const { sessionId: child } = await request(url, trial, 201);
@@ -627,7 +627,7 @@ it("rejects unsettled trials without writing a child or changing the snapshot", 
       { ...trial, dryRun },
       dryRun ? 200 : 409,
     );
-    expect(result.compatible).toBe(false);
+    expect(result.eligible).toBe(false);
     expect(result.issues).toContainEqual(
       expect.objectContaining({ code: "pending_settlement" }),
     );

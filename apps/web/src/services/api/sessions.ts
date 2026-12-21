@@ -36,11 +36,11 @@ export {
   createSessionSnapshot,
   forkSessionFromSnapshot,
   listSessionSnapshots,
-  parseTrialForkCompatibilityError,
+  parseTrialForkError,
   previewSessionFork,
   type SessionForkResult,
   type SessionSnapshotItem,
-  type TrialForkCompatibilityResult,
+  type TrialForkCheckResult,
   type TrialForkOptions,
 } from "./session-snapshots.js";
 export {

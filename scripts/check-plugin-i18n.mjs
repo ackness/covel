@@ -388,7 +388,7 @@ function printViolation(rel, violation) {
   const sample = violation.value.slice(0, 120);
   if (violation.kind === "bare-cjk" && violation.context === "world.yaml") {
     console.error(
-      `${rel}: "${pathStr}" has no English text ("${sample}") - add it under the same path in world.en-US.yaml beside world.yaml`,
+      `${rel}: "${pathStr}" has no English text ("${sample}") - add it under the same path in locales/en-US/world.yaml`,
     );
     return;
   }
@@ -477,11 +477,12 @@ const WORLD_VISIBLE_KEYS = new Set([
 ]);
 
 function checkWorldFiles() {
+  const worldsRoot = resolve(REPO_ROOT, "worlds");
   const files = [];
-  for (const full of walkFiles(resolve(REPO_ROOT, "worlds"))) {
-    const rel = relative(REPO_ROOT, full);
-    if (basename(rel) !== "world.yaml") continue;
-    files.push(rel);
+  for (const entry of readdirSync(worldsRoot, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const manifest = join(worldsRoot, entry.name, "world.yaml");
+    if (existsSync(manifest)) files.push(relative(REPO_ROOT, manifest));
   }
   files.sort();
 
@@ -502,16 +503,21 @@ function checkWorldFiles() {
         ? parsed.defaultLocale
         : "zh-CN";
     let compiled = parsed;
+    const localesDir = join(worldDir, "locales");
     try {
-      for (const name of readdirSync(worldDir).sort()) {
-        const tag = /^world\.([A-Za-z0-9-]+)\.yaml$/.exec(name)?.[1];
-        const locale = tag ? canonicalizeLocale(tag) : undefined;
-        if (!locale || !isKnownLocale(locale)) continue;
-        compiled = applyLocaleOverlay(
-          compiled,
-          YAML.parse(readFileSync(join(worldDir, name), "utf8")),
-          { mode: "compile", locale, baseLocale },
-        ).value;
+      if (existsSync(localesDir)) {
+        for (const entry of readdirSync(localesDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+          if (!entry.isDirectory()) continue;
+          const locale = canonicalizeLocale(entry.name);
+          if (!locale || !isKnownLocale(locale)) continue;
+          const overlayPath = join(localesDir, entry.name, "world.yaml");
+          if (!existsSync(overlayPath)) continue;
+          compiled = applyLocaleOverlay(
+            compiled,
+            YAML.parse(readFileSync(overlayPath, "utf8")),
+            { mode: "compile", locale, baseLocale },
+          ).value;
+        }
       }
     } catch (err) {
       console.error(`${rel}: failed to read a locale file - ${err.message}`);

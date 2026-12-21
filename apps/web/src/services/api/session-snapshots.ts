@@ -1,7 +1,7 @@
 import type { CursorPage, PageCursor } from "@covel/shared";
 import {
-  trialForkCompatibilityResultSchema,
-  type TrialForkCompatibilityResult,
+  trialForkCheckResultSchema,
+  type TrialForkCheckResult,
 } from "@covel/shared/world-content";
 import { z } from "zod";
 import {
@@ -48,22 +48,20 @@ export type SessionForkResult = Omit<
   z.infer<typeof forkResponseSchema>,
   "ownerToken"
 >;
-export type { TrialForkCompatibilityResult };
+export type { TrialForkCheckResult };
 
 export interface TrialForkOptions {
   /** Target world revision ID for a Trial-R2 fork. */
   readonly targetWorldRevisionId?: string;
 }
 
-/** Extract structured Trial-R2 compatibility issues from a 409 fork error, else null. */
-export function parseTrialForkCompatibilityError(
+/** Extract structured Trial-R2 check issues from a 409 fork error, else null. */
+export function parseTrialForkError(
   error: unknown,
-): TrialForkCompatibilityResult | null {
+): TrialForkCheckResult | null {
   if (!(error instanceof ApiError) || error.status !== 409) return null;
   try {
-    const parsed = trialForkCompatibilityResultSchema.safeParse(
-      JSON.parse(error.body),
-    );
+    const parsed = trialForkCheckResultSchema.safeParse(JSON.parse(error.body));
     return parsed.success ? parsed.data : null;
   } catch {
     return null;
@@ -94,12 +92,12 @@ export function createSessionSnapshot(
   });
 }
 
-/** Preview Trial-R2 fork compatibility without creating a child session. */
+/** Preview a Trial-R2 fork without creating a child session. */
 export function previewSessionFork(
   sessionId: string,
   fromSnapshotId: string,
   targetWorldRevisionId?: string,
-): Promise<TrialForkCompatibilityResult> {
+): Promise<TrialForkCheckResult> {
   return request(`/api/sessions/${encodeURIComponent(sessionId)}/fork`, {
     method: "POST",
     operatorAuth: true,
@@ -108,7 +106,7 @@ export function previewSessionFork(
       ...(targetWorldRevisionId ? { targetWorldRevisionId } : {}),
       dryRun: true,
     }),
-    schema: trialForkCompatibilityResultSchema,
+    schema: trialForkCheckResultSchema,
     silentErrors: true,
   });
 }

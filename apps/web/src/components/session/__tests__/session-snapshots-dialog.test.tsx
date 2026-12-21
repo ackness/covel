@@ -133,7 +133,7 @@ it("previews Trial-R2 compatibility, forwards targetWorldRevisionId, and display
     nextCursor: null,
   });
   service.previewSessionFork.mockResolvedValueOnce({
-    compatible: true,
+    eligible: true,
     targetWorldRevisionId: "rev_new",
     issues: [],
   });
@@ -142,7 +142,7 @@ it("previews Trial-R2 compatibility, forwards targetWorldRevisionId, and display
       409,
       "/api/sessions/parent/fork",
       JSON.stringify({
-        compatible: false,
+        eligible: false,
         targetWorldRevisionId: "rev_new",
         issues: [
           {

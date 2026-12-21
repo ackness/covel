@@ -8,6 +8,7 @@ import {
   savePublication,
 } from "../../src/world-data/v2-publisher.js";
 import { bindWorld, planBinding } from "../../src/world-data/v2-binder.js";
+export { worldReadonlyView } from "../../src/world-data/v2-readonly-view.js";
 import { inventoryWorldData } from "../../src/world-data/requirements.js";
 import { worldContentRecordSchema } from "@covel/shared/world-content";
 

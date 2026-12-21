@@ -6,7 +6,7 @@ import type {
   SessionForkResult,
   SessionRecord,
   SessionSnapshotItem,
-  TrialForkCompatibilityResult,
+  TrialForkCheckResult,
   TrialForkOptions,
   WorldRecord,
   WorldSummary,
@@ -88,7 +88,7 @@ export interface DataService {
     sessionId: string,
     snapshotId: string,
     targetWorldRevisionId?: string,
-  ): Promise<TrialForkCompatibilityResult>;
+  ): Promise<TrialForkCheckResult>;
   forkSessionFromSnapshot(
     sessionId: string,
     snapshotId: string,

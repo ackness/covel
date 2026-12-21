@@ -322,7 +322,7 @@ Deleting a world removes only unreferenced revisions; any revision still referen
 }
 ```
 
-- `dryRun: true` returns `200` with `{ compatible, targetWorldRevisionId, issues }` and writes nothing.
+- `dryRun: true` returns `200` with `{ eligible, targetWorldRevisionId, issues }` and writes nothing.
 - Incompatible structural or visibility changes (such as a deleted active `stageId` or receiver/visibility conflicts) return `409` with the same shape.
 - On success (`201`), the child session binds to `R2`:
   - `readonly` definitions switch to `R2`;

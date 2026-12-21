@@ -5,7 +5,7 @@ import {
   DIMENSION_SETTLEMENT_NAMESPACE,
   isHiddenPluginDataNamespace,
 } from "@covel/shared";
-import type { TrialForkCompatibilityResult } from "@covel/shared/world-content";
+import type { TrialForkCheckResult } from "@covel/shared/world-content";
 import type { DataStore, SessionRecord, SnapshotPayload } from "@covel/store";
 import { isRecord } from "../lib/is-record.js";
 import { canonicalJson } from "./digest.js";
@@ -27,7 +27,7 @@ export async function planFork(
 ) {
   const binding = await store.getSessionWorldBinding(parent.id);
   const targetWorldRevisionId = target ?? binding?.worldRevisionId ?? "unbound";
-  const issues: TrialForkCompatibilityResult["issues"] = [];
+  const issues: TrialForkCheckResult["issues"] = [];
   const issue = (code: string, message: string) =>
     issues.push({ code, message });
   let plan: BindingPlan | undefined;
@@ -48,12 +48,12 @@ export async function planFork(
       issue("pending_settlement", "Settle pending dimensions first.");
   }
   function result() {
-    const compatibility: TrialForkCompatibilityResult = {
-      compatible: !issues.length,
+    const check: TrialForkCheckResult = {
+      eligible: !issues.length,
       targetWorldRevisionId,
       issues,
     };
-    return { binding, compatibility, plan, pluginData };
+    return { binding, check, plan, pluginData };
   }
   if (!binding) return result();
   const revision = await store.getWorldRevision(targetWorldRevisionId);
@@ -98,7 +98,7 @@ export async function planFork(
     )
       issue("visibility_changed", "Record visibility changed.");
     for (const b of binding.receiverBindings) {
-      const compatible = plan.receivers.find(
+      const matched = plan.receivers.find(
         (r) =>
           r.contract === b.contract &&
           r.pluginId === b.pluginId &&
@@ -107,14 +107,14 @@ export async function planFork(
           r.readMode === b.readMode,
       );
       if (
-        !compatible ||
+        !matched ||
         !records.some(
           (r) => r.contract === b.contract && r.visibility === b.visibility,
         )
       )
         issue(
-          "receiver_incompatible",
-          "A bound contract is missing or incompatible.",
+          "receiver_mismatch",
+          "A bound contract is missing or changed receiver bounds.",
         );
       if (b.contract === "world.flow@1") {
         const definitions = plan.records;
@@ -148,13 +148,13 @@ export async function planFork(
       schemaShape(prior.dimensions, old.manifest.characterSchema) !==
       schemaShape(plan.dimensions, revision.manifest.characterSchema)
     )
-      issue("schema_changed", "Mutable state requires compatible schemas.");
+      issue("schema_changed", "Mutable state requires matching schemas.");
     const next = plan.records;
     pluginData = pluginData.filter((row) =>
       keepSemanticState(row, binding.receiverBindings, prior.records, next),
     );
   } catch {
-    issue("incompatible_content", "The target content failed validation.");
+    issue("invalid_content", "The target content failed validation.");
   }
   return result();
 }

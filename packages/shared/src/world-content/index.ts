@@ -232,14 +232,12 @@ export const trialForkRequestSchema = z.strictObject({
   targetWorldRevisionId: id.optional(),
   dryRun: z.boolean().optional(),
 });
-export const trialForkCompatibilityResultSchema = z.strictObject({
-  compatible: z.boolean(),
+export const trialForkCheckResultSchema = z.strictObject({
+  eligible: z.boolean(),
   targetWorldRevisionId: id,
   issues: z.array(
     z.strictObject({ code: id, message: id, path: z.string().optional() }),
   ),
 });
 export type TrialForkRequest = z.infer<typeof trialForkRequestSchema>;
-export type TrialForkCompatibilityResult = z.infer<
-  typeof trialForkCompatibilityResultSchema
->;
+export type TrialForkCheckResult = z.infer<typeof trialForkCheckResultSchema>;

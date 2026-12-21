@@ -50,7 +50,6 @@ const CONDITION_RESERVED_KEYS = new Set<string>([
   "path",
   "time",
   "turn",
-  "affinity",
   "item",
   "attribute",
   "revealed",

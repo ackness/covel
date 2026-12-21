@@ -42,10 +42,6 @@ import {
   translateWorldPackage,
   untranslatedWorldTexts,
 } from "../apps/server/src/world-data/translate-world.js";
-import {
-  conventionsOfPlugins,
-  setWorldDataConventions,
-} from "../apps/server/src/world-data/conventions.js";
 import { loadPluginCatalogue } from "../apps/server/src/world-data/validate-world-package.js";
 
 const USAGE = `Usage:
@@ -83,16 +79,11 @@ for (let index = 0; index < rest.length; index += 1) {
 }
 if (!command || dirs.length === 0) fail(USAGE);
 if (translationsDir) setTranslationsDirectory(translationsDir);
-// A world without a descriptor is read by the paths that the bundled plugins
-// name for their data.
-if (dirs.some((dir) => existsSync(path.join(dir, "world.yaml"))))
-  setWorldDataConventions(
-    conventionsOfPlugins(
-      await loadPluginCatalogue([
-        path.resolve(import.meta.dirname, "../plugins"),
-      ]),
-    ),
-  );
+const worldPluginCatalogue = dirs.some((dir) =>
+  existsSync(path.join(dir, "world.yaml")),
+)
+  ? await loadPluginCatalogue([path.resolve(import.meta.dirname, "../plugins")])
+  : undefined;
 
 type Kind = "plugin" | "world";
 function kindOf(dir: string): Kind {
@@ -139,7 +130,7 @@ async function status(dir: string): Promise<void> {
     return;
   }
   if (!locale) fail(`${dir}: a world needs --locale <tag>`);
-  const state = await worldTranslationStatus(dir, locale);
+  const state = await worldTranslationStatus(dir, locale, worldPluginCatalogue);
   const total = state.files.reduce((sum, file) => sum + file.total, 0);
   const missing = state.files.reduce(
     (sum, file) => sum + file.missing.length,
@@ -313,7 +304,11 @@ async function translate(dir: string): Promise<void> {
 }
 
 async function translateWorld(dir: string, target: string): Promise<void> {
-  const { units } = await untranslatedWorldTexts(dir, target);
+  const { units } = await untranslatedWorldTexts(
+    dir,
+    target,
+    worldPluginCatalogue,
+  );
   if (units.length === 0) {
     console.log(`${dir} [${target}]: nothing to translate`);
     return;
@@ -326,6 +321,7 @@ async function translateWorld(dir: string, target: string): Promise<void> {
   let step = "";
   const result = await translateWorldPackage({
     worldDir: dir,
+    registry: worldPluginCatalogue,
     locale: target,
     llm: await modelAdapter(),
     ...(slot ? { model: slot } : {}),

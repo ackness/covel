@@ -27,8 +27,10 @@ import {
   dimensionRecordSchema,
   dimensionSnapshotFromRecords,
 } from "@covel/plugin-handlers-utils/dimensions";
-import { importWorldDataForSession } from "../../../apps/server/tests/helpers/world-data-import.ts";
-import { worldReadonlyView } from "../../../apps/server/src/world-data/v2-readonly-view.ts";
+import {
+  importWorldDataForSession,
+  worldReadonlyView,
+} from "../../../apps/server/tests/helpers/world-data-import.ts";
 import { loadSingleWorld } from "../../../apps/server/src/world-seed-loader.ts";
 import { resolveSessionPluginPlan } from "../../../apps/server/src/routes/api/session/plugins.ts";
 import { BUILTIN_PLUGIN_PACKS } from "../../../apps/server/src/config/plugin-packs.ts";
