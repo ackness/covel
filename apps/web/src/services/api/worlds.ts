@@ -9,11 +9,20 @@ import {
   worldWireRecordSchema,
   type WorldCreationBrief,
   type WorldCreateRequest,
+  type WorldDataImportNotice,
   type WorldGenerationPart,
   type WorldPatchRequest,
   type WorldPluginPlan,
   type WorldWireRecord,
 } from "@covel/shared";
+import {
+  worldPublicContentSchema,
+  worldRevisionRecordSchema,
+  type WorldHiddenContent,
+  type WorldNarratorContent,
+  type WorldPublicContent,
+  type WorldRevisionRecord,
+} from "@covel/shared/world-content";
 import { request, requestResponse, type RequestOptions } from "./request.js";
 import { getSettings } from "@/settings/store";
 import { WORLD_AUTHORING_IDLE_TIMEOUT_SETTING } from "@/settings/registry/core.js";
@@ -28,12 +37,42 @@ import type {
 
 // -- World API ------------------------------------------------------
 
+const reverseReferenceWarningSchema: z.ZodType<WorldDataImportNotice> =
+  z.object({
+    level: z.enum(["warning", "error"]),
+    sourceId: z.string().optional(),
+    publicLabel: z.string().optional(),
+    code: z.string().optional(),
+    message: z.string(),
+  });
+
 /** Map the shared wire contract into the frontend's local-domain shape. */
 function mapWorldRecord(value: unknown): WorldRecord {
   const w = worldWireRecordSchema.parse(value) as WorldWireRecord;
+  const raw =
+    value !== null && typeof value === "object"
+      ? (value as Record<string, unknown>)
+      : {};
+  const publicContent =
+    raw.publicContent !== undefined
+      ? worldPublicContentSchema.safeParse(raw.publicContent)
+      : undefined;
+  const reverseReferenceWarnings =
+    raw.reverseReferenceWarnings !== undefined
+      ? z
+          .array(reverseReferenceWarningSchema)
+          .safeParse(raw.reverseReferenceWarnings)
+      : undefined;
   const meta = w.metadata;
   return {
     ...w,
+    ...(typeof raw.currentRevisionId === "string"
+      ? { currentRevisionId: raw.currentRevisionId }
+      : {}),
+    ...(publicContent?.success ? { publicContent: publicContent.data } : {}),
+    ...(reverseReferenceWarnings?.success
+      ? { reverseReferenceWarnings: reverseReferenceWarnings.data }
+      : {}),
     dimensions: (w.dimensions ?? meta?.dimensions) as WorldRecord["dimensions"],
     metadata: meta ? { ...meta } : undefined,
     tags: w.tags ? [...w.tags] : undefined,
@@ -69,6 +108,21 @@ export async function getWorld(
     options,
   );
   return mapWorldRecord(raw);
+}
+
+/**
+ * Author-only raw current `WorldRevisionRecord` (including `publicContent`,
+ * `narratorContent`, and `hiddenContent`). Requires `world.write`.
+ */
+export async function getWorldContent(
+  id: string,
+  options?: WorldReadOptions,
+): Promise<WorldRevisionRecord> {
+  return request(`/api/worlds/${encodeURIComponent(id)}/content`, {
+    ...options,
+    operatorAuth: true,
+    schema: worldRevisionRecordSchema,
+  });
 }
 
 /** A path on this server; never a URL that names another host. */
@@ -126,10 +180,22 @@ export async function getWorldPluginPlan(
   });
 }
 
+export type WorldContentDomainsPatch = {
+  publicContent?: WorldPublicContent;
+  hiddenContent?: WorldHiddenContent;
+  narratorContent?: WorldNarratorContent;
+};
+
 export async function createWorld(
-  input: WorldCreateRequest,
+  input: WorldCreateRequest & WorldContentDomainsPatch,
 ): Promise<WorldRecord> {
-  const body = worldCreateRequestSchema.parse(input);
+  const { publicContent, hiddenContent, narratorContent, ...fields } = input;
+  const body = {
+    ...worldCreateRequestSchema.parse(fields),
+    ...(publicContent !== undefined ? { publicContent } : {}),
+    ...(hiddenContent !== undefined ? { hiddenContent } : {}),
+    ...(narratorContent !== undefined ? { narratorContent } : {}),
+  };
   const raw = await request<unknown>("/api/worlds", {
     method: "POST",
     body: JSON.stringify(body),
@@ -140,10 +206,16 @@ export async function createWorld(
 
 export async function updateWorld(
   id: string,
-  patch: WorldPatchRequest,
+  patch: WorldPatchRequest & WorldContentDomainsPatch,
   options?: { silentStatuses?: readonly number[] },
 ): Promise<WorldRecord> {
-  const body = worldPatchRequestSchema.parse(patch);
+  const { publicContent, hiddenContent, narratorContent, ...fields } = patch;
+  const body = {
+    ...worldPatchRequestSchema.parse(fields),
+    ...(publicContent !== undefined ? { publicContent } : {}),
+    ...(hiddenContent !== undefined ? { hiddenContent } : {}),
+    ...(narratorContent !== undefined ? { narratorContent } : {}),
+  };
   const raw = await request<unknown>(`/api/worlds/${encodeURIComponent(id)}`, {
     method: "PATCH",
     body: JSON.stringify(body),
@@ -184,6 +256,7 @@ export async function preflightWorldData(
     plugins?: string[];
     sessionId?: string;
     excludedPlugins?: string[];
+    packId?: string;
     locale?: string;
   },
 ): Promise<WorldDataPreflightResponse> {

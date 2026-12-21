@@ -24,6 +24,7 @@ import path from "node:path";
 import { stringify as stringifyYaml } from "yaml";
 import {
   canonicalizeLocale,
+  DIMENSION_CONTRACT,
   validateWorldManifest,
   worldDimensionsSchema,
 } from "@covel/shared";
@@ -32,8 +33,6 @@ import type {
   GeneratedWorldPackageContent,
   WorldGenerationDataContract,
 } from "./types.js";
-
-const GENERATED_WORLD_DATA_PATH = "data/world.data.yaml";
 
 /**
  * A file that says this package was written by the generator, and lists each
@@ -227,48 +226,30 @@ export class WorldPackageRecoveryError extends AggregateError {
     this.name = "WorldPackageRecoveryError";
   }
 }
-// The paths the kernel reads without a descriptor.
-const GENERATED_DIMENSIONS_PATH = "data/dimensions.yaml";
-const GENERATED_CHARACTERS_PATH = "characters/characters.json";
-const GENERATED_LOREBOOK_PATH = "data/lorebook.yaml";
+// Native v2 content paths written by the generator.
+const GENERATED_DIMENSIONS_PATH = "content/dimensions.yaml";
+const GENERATED_CHARACTERS_PATH = "content/characters.yaml";
+const GENERATED_LOREBOOK_PATH = "content/lorebook.yaml";
 
-/**
- * The files of a package that are not a contract's to name: the ones the
- * kernel reads and the ones the generator writes itself.
- */
-const RESERVED_PATHS = [
-  GENERATED_WORLD_MARKER,
-  "WORLD.md",
-  "world.yaml",
-  GENERATED_WORLD_DATA_PATH,
+const RESERVED_CONTENT_PATHS = [
   GENERATED_DIMENSIONS_PATH,
   GENERATED_CHARACTERS_PATH,
   GENERATED_LOREBOOK_PATH,
 ];
 
-/** What the writer needs to know about a contract: where its records go. */
-type ContractFile = Pick<
+/** What the writer needs to know about a contract: its visibility domain. */
+type ContractMeta = Pick<
   WorldGenerationDataContract,
-  "contract" | "source" | "visibility"
+  "contract" | "visibility"
 >;
 
-/**
- * The place of a package file on disk. A path that a plugin names is not
- * trusted to stay inside the package.
- */
-function packageFile(worldDir: string, file: string): string {
-  const root = path.resolve(worldDir);
-  const full = path.resolve(root, file);
-  const relative = path.relative(root, full);
-  if (
-    path.isAbsolute(file) ||
-    relative === "" ||
-    relative === ".." ||
-    relative.startsWith(`..${path.sep}`) ||
-    path.isAbsolute(relative)
-  )
-    throw new Error(`World data path is outside the package: ${file}`);
-  return full;
+function contractSlug(contract: string): string {
+  const base = contract
+    .replace(/@\d+$/, "")
+    .replace(/[^a-zA-Z0-9]+/g, "-")
+    .replace(/^-|-$/g, "")
+    .toLowerCase();
+  return base || "records";
 }
 
 /** One file for paths that differ in spelling only, as on a disk that ignores case. */
@@ -294,8 +275,8 @@ export interface WriteWorldPackageOptions {
   readonly afterPublish?: () => Promise<void>;
   /** Validate the complete staging directory before publishing any files. */
   readonly beforePublish?: (staging: string) => Promise<void>;
-  /** The contracts the world was generated with; each may name its file. */
-  readonly dataContracts?: readonly ContractFile[];
+  /** The contracts the world was generated with; used for visibility routing. */
+  readonly dataContracts?: readonly ContractMeta[];
 }
 
 /** Publish a fully prepared sibling directory; restore the old package on failure.
@@ -382,8 +363,11 @@ export async function writeWorldPackage(
   ) {
     throw new Error("Cannot export an invalid generated world");
   }
-  // Export replaces inline content with file references in its own copy only.
-  const manifest = structuredClone(world.manifest);
+  // Export uses its own copy of manifest with explicit v2 schemaVersion.
+  const manifest: Record<string, unknown> = {
+    schemaVersion: 2,
+    ...structuredClone(world.manifest),
+  };
   const finalDir = path.join(outputDir, id);
   const exists = await lstat(finalDir).then(
     () => true,
@@ -401,13 +385,19 @@ export async function writeWorldPackage(
   try {
     const files = await writeWorldDataFiles(
       staging,
-      manifest,
       packageContent,
       options.dataContracts,
     );
-    // The main file is in the world's own language. A `WORLD.<locale>.md`
-    // is a translation, and a new world has none.
     await writeFile(path.join(staging, "WORLD.md"), lore, "utf8");
+    const hasNarratorLore =
+      typeof world.narratorLore === "string" && world.narratorLore.length > 0;
+    if (hasNarratorLore) {
+      await writeFile(
+        path.join(staging, "narrator.md"),
+        world.narratorLore!,
+        "utf8",
+      );
+    }
     await writeFile(
       path.join(staging, "world.yaml"),
       stringifyYaml(manifest, { lineWidth: 0 }),
@@ -431,21 +421,26 @@ export async function writeWorldPackage(
         throw new WorldPackageModifiedError(current.added, current.changed);
     }
     await publishWorldPackage(staging, finalDir, options);
-    return [...files, "world.yaml", "WORLD.md"].map((file) => `${id}/${file}`);
+    return [
+      ...files,
+      ...(hasNarratorLore ? ["narrator.md"] : []),
+      "world.yaml",
+      "WORLD.md",
+    ].map((file) => `${id}/${file}`);
   } finally {
     await rm(staging, { recursive: true, force: true }).catch(() => {});
   }
 }
 
 /**
- * Write the structured data of a generated world, each kind to the path the
- * world conventions read it from. Returns the files written.
+ * Write the structured data of a generated world as native v2 keyed record
+ * envelopes under `content/` (public) and `hidden/` (restricted).
+ * Returns the files written.
  */
 export async function writeWorldDataFiles(
   worldDir: string,
-  manifest: Record<string, unknown>,
   packageContent?: GeneratedWorldPackageContent,
-  dataContracts: readonly ContractFile[] = [],
+  dataContracts: readonly ContractMeta[] = [],
 ): Promise<string[]> {
   worldDimensionsSchema.parse(
     packageContent?.dimensions === undefined ? {} : packageContent.dimensions,
@@ -470,98 +465,103 @@ export async function writeWorldDataFiles(
   }
 
   const written: string[] = [];
-  // Every file at a conventional path is a source without a descriptor;
-  // the descriptor only adds the files at a path no plugin names.
-  const sources: Record<string, Record<string, unknown>> = {};
-  const write = async (file: string, kind: "yaml" | "json", value: unknown) => {
-    const full = packageFile(worldDir, file);
+  const writeYaml = async (file: string, value: unknown) => {
+    const full = path.join(worldDir, file);
     await mkdir(path.dirname(full), { recursive: true });
-    await writeFile(
-      full,
-      kind === "yaml"
-        ? stringifyYaml(value, { lineWidth: 0 })
-        : `${JSON.stringify(value, null, 2)}\n`,
-      "utf8",
-    );
+    await writeFile(full, stringifyYaml(value, { lineWidth: 0 }), "utf8");
     written.push(file);
   };
 
-  if (hasDimensions) {
-    await write(GENERATED_DIMENSIONS_PATH, "yaml", definitions);
+  if (hasDimensions && definitions) {
+    await writeYaml(
+      GENERATED_DIMENSIONS_PATH,
+      Object.entries(definitions).map(([key, value], order) => ({
+        contract: DIMENSION_CONTRACT,
+        key,
+        order,
+        value,
+      })),
+    );
   }
 
   if (characters.length > 0) {
-    await write(GENERATED_CHARACTERS_PATH, "json", characters);
+    await writeYaml(
+      GENERATED_CHARACTERS_PATH,
+      characters.map((character, order) => ({
+        contract: "world.characters@1",
+        key: character.id,
+        order,
+        value: character,
+      })),
+    );
   }
 
   if (lorebook.length > 0) {
-    await write(GENERATED_LOREBOOK_PATH, "yaml", lorebook);
+    await writeYaml(
+      GENERATED_LOREBOOK_PATH,
+      lorebook.map((entry, order) => ({
+        contract: "world.lorebook@1",
+        key: entry.id,
+        order,
+        value: entry,
+      })),
+    );
   }
 
-  // The records of one contract go into one file: the one its plugin names,
-  // or `data/contract-<n>.json` with an entry in a descriptor. A named file
-  // that another source of the package has is not this contract's: written
-  // there, its records would replace the other's.
-  const byContract = new Map<string, typeof contractData>();
-  for (const record of contractData)
-    byContract.set(record.contract, [
-      ...(byContract.get(record.contract) ?? []),
-      record,
-    ]);
-  const taken = new Set(RESERVED_PATHS.map(fileKey));
+  // Group contract records by visibility domain and contract so public and
+  // hidden records are physically separated under content/ vs hidden/.
+  const byBucket = new Map<
+    string,
+    {
+      visibility: "public" | "hidden";
+      contract: string;
+      records: typeof contractData;
+    }
+  >();
+  for (const record of contractData) {
+    const contractMeta = dataContracts.find(
+      (item) => item.contract === record.contract,
+    );
+    const visibility =
+      record.visibility === "hidden" || contractMeta?.visibility === "hidden"
+        ? "hidden"
+        : "public";
+    const bucketKey = `${visibility}:${record.contract}`;
+    const bucket = byBucket.get(bucketKey);
+    if (bucket) {
+      bucket.records = [...bucket.records, record];
+    } else {
+      byBucket.set(bucketKey, {
+        visibility,
+        contract: record.contract,
+        records: [record],
+      });
+    }
+  }
+
+  const taken = new Set(RESERVED_CONTENT_PATHS.map(fileKey));
   const claim = (file: string): boolean => {
     const key = fileKey(file);
     if (taken.has(key)) return false;
     taken.add(key);
     return true;
   };
-  for (const [index, [contract, records]] of [...byContract].entries()) {
-    const contractMeta = dataContracts.find(
-      (item) => item.contract === contract,
-    );
-    const declared = contractMeta?.source;
-    const named = declared && claim(declared.path) ? declared : undefined;
-    let file = named?.path;
-    for (let n = index; file === undefined; n++) {
-      const generated = `data/contract-${n}.json`;
-      if (claim(generated)) file = generated;
+  for (const { visibility, contract, records } of byBucket.values()) {
+    const dir = visibility === "hidden" ? "hidden" : "content";
+    const slug = contractSlug(contract);
+    let file = `${dir}/${slug}.yaml`;
+    for (let suffix = 2; !claim(file); suffix++) {
+      file = `${dir}/${slug}-${suffix}.yaml`;
     }
-    const kind = named?.kind ?? "json";
-    const values = records.map((record) => record.value);
-    await write(file, kind, values.length === 1 ? values[0] : values);
-    // A file at the path its plugin names is read by convention, unless
-    // another contract names that path too: then neither reads it by
-    // convention, and the descriptor says whose it is.
-    const shared =
-      named &&
-      dataContracts.some(
-        (item) =>
-          item.contract !== contract &&
-          item.source !== undefined &&
-          fileKey(item.source.path) === fileKey(named.path),
-      );
-    if (named && !shared) continue;
-    const hidden =
-      records[0]?.visibility === "hidden" ||
-      contractMeta?.visibility === "hidden";
-    sources[`contract${index}`] = {
-      kind,
-      path: file,
-      schema: `contract:${contract}`,
-      to: `contract:${contract}${!hidden && records[0]?.lorebook ? "+lorebook" : ""}`,
-      key: "id",
-      ...(hidden ? { visibility: "hidden" } : {}),
-      ...(declared?.localeArrayKeys
-        ? { localeArrayKeys: [...declared.localeArrayKeys] }
-        : {}),
-    };
-  }
-
-  if (Object.keys(sources).length > 0) {
-    await write(GENERATED_WORLD_DATA_PATH, "yaml", {
-      sources,
-    });
-    manifest.worldData = GENERATED_WORLD_DATA_PATH;
+    await writeYaml(
+      file,
+      records.map((record, order) => ({
+        contract: record.contract,
+        key: record.key,
+        order,
+        value: record.value,
+      })),
+    );
   }
 
   return written;

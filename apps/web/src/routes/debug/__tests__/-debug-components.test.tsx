@@ -183,7 +183,6 @@ describe("debug route components", () => {
           userSettings: [],
           languages: { text: ["en"], instructions: ["en"] },
           dataSchemas: {},
-          worldProjections: {},
           declaredPluginDataNamespaces: [],
           ui: {
             theme: [],

@@ -168,6 +168,7 @@ export function useBuildSessionActions({
       excludedPlugins?: string[],
       seatRole?: import("@covel/shared").SeatRole,
       saveName?: string,
+      packId?: string,
     ) => {
       const world = stateRef.current.world;
       if (!world) return;
@@ -183,6 +184,7 @@ export function useBuildSessionActions({
         excludedPlugins,
         seatRole,
         saveName,
+        packId,
       });
     },
     [ds, workspace, dispatch, sessionIdRef, sessionGenerationRef, stateRef],

@@ -50,7 +50,7 @@ describe("generated world marker", () => {
     const marker = await readGeneratedWorldMarker(dir);
     expect(Object.keys(marker?.files ?? {})).toEqual([
       "WORLD.md",
-      "characters/characters.json",
+      "content/characters.yaml",
       "world.yaml",
     ]);
     expect(await inspectGeneratedWorldPackage(dir)).toEqual({
@@ -102,13 +102,20 @@ describe("generated world marker", () => {
       packageContent: { ...world.packageContent, dimensions: definitions },
     };
     await writeWorldPackage(root, withDimensions, { replace: true });
-    const file = path.join(dir, "data/dimensions.yaml");
-    expect(parse(await readFile(file, "utf8"))).toEqual(definitions);
+    const file = path.join(dir, "content/dimensions.yaml");
+    expect(parse(await readFile(file, "utf8"))).toEqual([
+      {
+        contract: "world.dimensions@1",
+        key: "alarm",
+        order: 0,
+        value: definitions.alarm,
+      },
+    ]);
     expect(
       parse(await readFile(path.join(dir, "world.yaml"), "utf8")),
     ).not.toHaveProperty("dimensions");
     expect(await readGeneratedWorldMarker(dir)).toMatchObject({
-      files: { "data/dimensions.yaml": expect.any(String) },
+      files: { "content/dimensions.yaml": expect.any(String) },
     });
     await writeWorldPackage(
       root,
@@ -120,7 +127,7 @@ describe("generated world marker", () => {
     );
     await expect(readFile(file)).rejects.toMatchObject({ code: "ENOENT" });
     expect((await readGeneratedWorldMarker(dir))?.files).not.toHaveProperty(
-      "data/dimensions.yaml",
+      "content/dimensions.yaml",
     );
     expect(withDimensions.packageContent.dimensions).toEqual(definitions);
   });

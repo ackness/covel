@@ -130,13 +130,12 @@ beforeEach(async () => {
   vi.mocked(api.removeWorldOverlay).mockResolvedValue(undefined);
 });
 
-describe("session prep narrator-only lore", () => {
-  const marked =
-    "A village.\n\n<!-- narrator-only -->\n\nThe keeper put the lamp out.\n\n<!-- /narrator-only -->\n\nRain.";
+describe("session prep public lore", () => {
+  const publicLore = "A village.\n\nRain.";
 
-  it("shows the player-visible lore and starts without an override while it is unchanged", async () => {
+  it("shows the public lore and starts without an override while it is unchanged", async () => {
     const onStart = vi.fn();
-    primeWorldRecord({ ...fullWorld, lore: marked });
+    primeWorldRecord({ ...fullWorld, lore: publicLore });
     render(<SessionPrepScreen {...props({ onStart })} />);
     const input = openLore() as HTMLTextAreaElement;
     await waitFor(() => expect(input.value).toBe("A village.\n\nRain."));
@@ -184,8 +183,8 @@ describe("session prep narrator-only lore", () => {
     await act(async () => {});
   });
 
-  it("keeps the narrator-only blocks in the draft of an edited lore", async () => {
-    primeWorldRecord({ ...fullWorld, lore: marked });
+  it("saves edited public lore directly without client-side narrator-only restitching", async () => {
+    primeWorldRecord({ ...fullWorld, lore: publicLore });
     render(<SessionPrepScreen {...props()} />);
     const input = openLore() as HTMLTextAreaElement;
     await act(async () => {});
@@ -194,10 +193,8 @@ describe("session prep narrator-only lore", () => {
     });
     expect(input.value).toBe("A town.");
     const saved = vi.mocked(api.setWorldOverlay).mock.calls.at(-1)![1].lore;
-    expect(saved).toContain("A town.");
-    expect(saved).toContain("The keeper put the lamp out.");
-    expect(saved).toContain("<!-- narrator-only -->");
-    // Typing the visible lore back is the original again, not a draft.
+    expect(saved).toBe("A town.");
+    // Typing the public lore back is the original again, not a draft.
     await act(async () => {
       fireEvent.change(input, { target: { value: "A village.\n\nRain." } });
     });

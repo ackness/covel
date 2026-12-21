@@ -11,7 +11,11 @@ import type {
 } from "@covel/store/browser-sync";
 import type { MessageRecord, SessionRecord, WorldRecord } from "../api.js";
 
-export function toFrontendWorld(w: StoreWorldRecord): WorldRecord {
+export function toFrontendWorld(
+  w: StoreWorldRecord & {
+    publicContent?: WorldRecord["publicContent"];
+  },
+): WorldRecord {
   return {
     id: w.id,
     name: w.name as I18nText,
@@ -19,6 +23,10 @@ export function toFrontendWorld(w: StoreWorldRecord): WorldRecord {
     lore: w.lore as I18nText | undefined,
     locale: w.locale,
     tags: w.tags ? [...w.tags] : undefined,
+    ...(w.currentRevisionId ? { currentRevisionId: w.currentRevisionId } : {}),
+    ...(w.publicContent !== undefined
+      ? { publicContent: w.publicContent }
+      : {}),
     dimensions:
       w.dimensions ?? (w.metadata?.dimensions as WorldRecord["dimensions"]),
     metadata: w.metadata as WorldRecord["metadata"],

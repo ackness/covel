@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
@@ -27,6 +27,15 @@ it("validates requested contract records without a gameplay schema dependency", 
   expect(
     normalizeGeneratedPackage({ contractData: [record] }, brief, [contract]),
   ).toMatchObject({ errors: [], content: { contractData: [record] } });
+  // Records whose value omits id are valid when key is authoritative (e.g. character.blueprints@1).
+  const keyOnly = {
+    contract: contract.contract,
+    key: "npc-mira",
+    value: { description: "Key-authoritative record" },
+  };
+  expect(
+    normalizeGeneratedPackage({ contractData: [keyOnly] }, brief, [contract]),
+  ).toMatchObject({ errors: [], content: { contractData: [keyOnly] } });
   for (const records of [
     [{ ...record, contract: "unknown@1" }],
     [{ ...record, value: { id: "world" } }],
@@ -65,155 +74,66 @@ it("keeps gameplay requests independent of generated data receivers", () => {
   expect(manifest.plugins).toEqual(["plugin:narrator"]);
 });
 
-it("writes portable contract records as validated contract-targeted world sources", async () => {
+it("writes public contract records as native v2 keyed envelopes under content/", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "covel-contract-data-"));
   try {
-    const manifest: Record<string, unknown> = {};
     const content = normalizeGeneratedPackage(
       { contractData: [record] },
       brief,
       [contract],
     ).content;
-    await writeWorldDataFiles(root, manifest, content);
-    const descriptor = parse(
-      await readFile(path.join(root, String(manifest.worldData)), "utf8"),
-    );
-    expect(descriptor.sources.contract0).toEqual({
-      kind: "json",
-      path: "data/contract-0.json",
-      schema: `contract:${contract.contract}`,
-      to: `contract:${contract.contract}`,
-      key: "id",
-    });
+    const written = await writeWorldDataFiles(root, content, [contract]);
+    expect(written).toEqual(["content/custom-definition.yaml"]);
     expect(
-      JSON.parse(
+      parse(
         await readFile(
-          path.join(root, descriptor.sources.contract0.path),
+          path.join(root, "content/custom-definition.yaml"),
           "utf8",
         ),
       ),
-    ).toEqual(record.value);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
-it("writes a contract's records to the file its plugin names, with no descriptor", async () => {
-  const root = await mkdtemp(path.join(tmpdir(), "covel-contract-data-"));
-  try {
-    const manifest: Record<string, unknown> = {};
-    const content = normalizeGeneratedPackage(
-      { contractData: [record] },
-      brief,
-      [contract],
-    ).content;
-    const written = await writeWorldDataFiles(root, manifest, content, [
+    ).toEqual([
       {
         contract: contract.contract,
-        source: { kind: "yaml", path: "data/custom.yaml" },
+        key: record.key,
+        order: 0,
+        value: record.value,
       },
     ]);
-    expect(written).toEqual(["data/custom.yaml"]);
-    expect(manifest.worldData).toBeUndefined();
-    // One record is the file's content; the plugin's path decides the format.
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("gives colliding contract slugs distinct files under content/", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "covel-contract-data-"));
+  try {
+    const written = await writeWorldDataFiles(root, {
+      characters: [],
+      lorebook: [],
+      rules: [],
+      contractData: [
+        { contract: "world.dimensions@2", key: "a", value: { id: "a" } },
+        { contract: "custom.items@1", key: "b", value: { id: "b" } },
+        { contract: "custom_items@1", key: "c", value: { id: "c" } },
+      ],
+    });
+    expect(written).toEqual([
+      "content/world-dimensions.yaml",
+      "content/custom-items.yaml",
+      "content/custom-items-2.yaml",
+    ]);
     expect(
-      parse(await readFile(path.join(root, "data/custom.yaml"), "utf8")),
-    ).toEqual(record.value);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
-it("writes no contract file outside the package", async () => {
-  const parent = await mkdtemp(path.join(tmpdir(), "covel-contract-data-"));
-  try {
-    const root = path.join(parent, "package");
-    const content = normalizeGeneratedPackage(
-      { contractData: [record] },
-      brief,
-      [contract],
-    ).content;
-    for (const escaping of ["../escaped.json", path.join(parent, "abs.json")])
-      await expect(
-        writeWorldDataFiles(root, {}, content, [
-          {
-            contract: contract.contract,
-            source: { kind: "json", path: escaping },
-          },
-        ]),
-      ).rejects.toThrow("outside the package");
-    expect(await readdir(parent)).toEqual([]);
-  } finally {
-    await rm(parent, { recursive: true, force: true });
-  }
-});
-
-it("gives each contract its own file when two name the same one", async () => {
-  const root = await mkdtemp(path.join(tmpdir(), "covel-contract-data-"));
-  try {
-    const manifest: Record<string, unknown> = {};
-    const names = ["first.records@1", "second.records@1", "third.records@1"];
-    const paths = ["data/shared.json", "Data/Shared.json", "world.yaml"];
-    await writeWorldDataFiles(
-      root,
-      manifest,
+      parse(
+        await readFile(path.join(root, "content/custom-items-2.yaml"), "utf8"),
+      ),
+    ).toEqual([
       {
-        characters: [],
-        lorebook: [],
-        rules: [],
-        contractData: names.map((name) => ({
-          contract: name,
-          key: name,
-          value: { id: name },
-        })),
+        contract: "custom_items@1",
+        key: "c",
+        order: 0,
+        value: { id: "c" },
       },
-      names.map((name, index) => ({
-        contract: name,
-        source: {
-          kind: "json" as const,
-          path: paths[index]!,
-          localeArrayKeys: ["label"],
-        },
-      })),
-    );
-    // The descriptor says where each contract's records are; without it the
-    // shared path would be read for neither.
-    const { sources } = parse(
-      await readFile(path.join(root, String(manifest.worldData)), "utf8"),
-    );
-    const files = names.map((_, index) => sources[`contract${index}`].path);
-    expect(files).toEqual([
-      "data/shared.json",
-      "data/contract-1.json",
-      "data/contract-2.json",
     ]);
-    for (const index of names.keys())
-      expect(sources[`contract${index}`].localeArrayKeys).toEqual(["label"]);
-    for (const [index, file] of files.entries())
-      expect(JSON.parse(await readFile(path.join(root, file), "utf8"))).toEqual(
-        { id: names[index] },
-      );
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
-it("targets the lorebook projection when the receiver declares it", async () => {
-  const root = await mkdtemp(path.join(tmpdir(), "covel-contract-data-"));
-  try {
-    const manifest: Record<string, unknown> = {};
-    const content = normalizeGeneratedPackage(
-      { contractData: [record] },
-      brief,
-      [{ ...contract, lorebook: true }],
-    ).content;
-    await writeWorldDataFiles(root, manifest, content);
-    const descriptor = parse(
-      await readFile(path.join(root, String(manifest.worldData)), "utf8"),
-    );
-    expect(descriptor.sources.contract0.to).toBe(
-      `contract:${contract.contract}+lorebook`,
-    );
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -267,7 +187,7 @@ it("reports an opening kit with too few numeric resources as a warning", () => {
   });
 });
 
-it("preserves visibility: hidden on generated records and fallback descriptors without lorebook projection", async () => {
+it("writes hidden records strictly under hidden/ without lorebook flag", async () => {
   const hiddenContract = {
     ...contract,
     contract: "secret.events@1",
@@ -291,54 +211,22 @@ it("preserves visibility: hidden on generated records and fallback descriptors w
 
   const root = await mkdtemp(path.join(tmpdir(), "covel-hidden-contract-"));
   try {
-    // Fallback descriptor when no conventional source path is supplied.
-    const manifest: Record<string, unknown> = {};
-    await writeWorldDataFiles(root, manifest, normalized.content, [
+    const written = await writeWorldDataFiles(root, normalized.content, [
       { contract: hiddenContract.contract, visibility: "hidden" },
     ]);
-    const descriptor = parse(
-      await readFile(path.join(root, String(manifest.worldData)), "utf8"),
-    );
-    expect(descriptor.sources.contract0).toEqual({
-      kind: "json",
-      path: "data/contract-0.json",
-      schema: "contract:secret.events@1",
-      to: "contract:secret.events@1",
-      key: "id",
-      visibility: "hidden",
-    });
-
-    // Conventional path writes the file directly with no descriptor.
-    const conventionalDir = await mkdtemp(
-      path.join(tmpdir(), "covel-hidden-conventional-"),
-    );
-    try {
-      const conventionalManifest: Record<string, unknown> = {};
-      const written = await writeWorldDataFiles(
-        conventionalDir,
-        conventionalManifest,
-        normalized.content,
-        [
-          {
-            contract: hiddenContract.contract,
-            visibility: "hidden",
-            source: { kind: "yaml", path: "data/hidden/events.yaml" },
-          },
-        ],
-      );
-      expect(written).toEqual(["data/hidden/events.yaml"]);
-      expect(conventionalManifest.worldData).toBeUndefined();
-      expect(
-        parse(
-          await readFile(
-            path.join(conventionalDir, "data/hidden/events.yaml"),
-            "utf8",
-          ),
-        ),
-      ).toEqual(hiddenRecord.value);
-    } finally {
-      await rm(conventionalDir, { recursive: true, force: true });
-    }
+    expect(written).toEqual(["hidden/secret-events.yaml"]);
+    expect(
+      parse(
+        await readFile(path.join(root, "hidden/secret-events.yaml"), "utf8"),
+      ),
+    ).toEqual([
+      {
+        contract: hiddenContract.contract,
+        key: hiddenRecord.key,
+        order: 0,
+        value: hiddenRecord.value,
+      },
+    ]);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

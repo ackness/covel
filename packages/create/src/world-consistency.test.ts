@@ -534,16 +534,19 @@ const record = (key: string, count: number) => ({
 });
 
 describe("world revision contract plan", () => {
-  it("deletes an embedded character contract by contract/key while preserving other characters", async () => {
+  it("deletes a key-authoritative character contract record while preserving other records", async () => {
     const notes: WorldGenerationDataContract = {
-      contract: "review.notes@1",
-      characterField: "notes",
+      contract: "character.blueprints@1",
       schema: { type: "object" },
       validate: (value) => value !== null && typeof value === "object",
     };
     const characters = [
-      { id: "lin", name: "Lin", type: "npc", notes: { voice: "Quiet." } },
-      { id: "chen", name: "Chen", type: "npc", notes: { voice: "Loud." } },
+      { id: "lin", name: "Lin", type: "npc" },
+      { id: "chen", name: "Chen", type: "npc" },
+    ];
+    const contractData = [
+      { contract: notes.contract, key: "lin", value: { voice: "Quiet." } },
+      { contract: notes.contract, key: "chen", value: { voice: "Loud." } },
     ];
     const { llm } = scripted([
       patch(
@@ -561,15 +564,65 @@ describe("world revision contract plan", () => {
       locale: "en-US",
       dataContracts: [notes],
       revision: {
-        current: { ...current, packageYaml: stringify({ characters }) },
+        current: {
+          ...current,
+          packageYaml: stringify({ characters, contractData }),
+        },
         instruction: "Remove Lin's notes only.",
       },
     });
     expect(result.success).toBe(true);
     if (result.success) {
-      expect(result.packageContent.characters[0]).not.toHaveProperty("notes");
-      expect(result.packageContent.characters[1]).toEqual(characters[1]);
+      expect(result.packageContent.contractData).toEqual([contractData[1]]);
+      expect(result.packageContent.characters).toEqual(characters);
     }
+  });
+  it("preserves hidden records, unknown contracts, and narratorLore while isolating public revision prompts", async () => {
+    const secretCanary = "HIDDEN_REVISION_CANARY_991";
+    const narratorCanary = "NARRATOR_MD_CANARY_774";
+    const unknownRecord = {
+      contract: "thirdparty.custom@1",
+      key: "relic",
+      value: { id: "relic", power: 9 },
+    };
+    const hiddenRecord = {
+      contract: "story.events@1",
+      key: "secret-betrayal",
+      visibility: "hidden" as const,
+      value: { id: "secret-betrayal", secret: secretCanary },
+    };
+    const { llm, requests } = scripted([
+      patch("UNCHANGED", stringify({ contractData: [record("key", 5)] })),
+    ]);
+    const result = await createWorld({
+      llm,
+      concept: "Harbor",
+      locale: "en-US",
+      dataContracts: [contract],
+      revision: {
+        current: {
+          yaml,
+          lore: visible,
+          narratorLore: narratorCanary,
+          packageYaml: stringify({
+            contractData: [record("key", 1), unknownRecord, hiddenRecord],
+          }),
+        },
+        instruction: "Increase key count to 5.",
+      },
+    });
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(requests).toHaveLength(1);
+    const promptDump = JSON.stringify(requests[0]?.messages);
+    expect(promptDump).not.toContain(secretCanary);
+    expect(promptDump).not.toContain(narratorCanary);
+    expect(result.narratorLore).toBe(narratorCanary);
+    expect(result.packageContent.contractData).toEqual([
+      record("key", 5),
+      unknownRecord,
+      hiddenRecord,
+    ]);
   });
   it("provides schema/hint/example, retries invalid data and preserves omitted records", async () => {
     const pack = {
@@ -718,8 +771,7 @@ describe("accepted generation context", () => {
   );
   it("uses normalized IDs and permits references to existing characters", async () => {
     const notes: WorldGenerationDataContract = {
-      contract: "review.notes@1",
-      characterField: "notes",
+      contract: "character.blueprints@1",
       schema: { type: "object" },
       validate: (value: unknown) => value !== null && typeof value === "object",
     };
@@ -773,8 +825,14 @@ describe("accepted generation context", () => {
     expect(result.packageContent.characters[0]).toMatchObject({
       id: "lin-xia",
       name: "Lin Xia",
-      notes: { friend: "chen", rule: "gate-2" },
     });
+    expect(result.packageContent.contractData).toEqual([
+      {
+        contract: notes.contract,
+        key: "lin-xia",
+        value: { friend: "chen", rule: "gate-2" },
+      },
+    ]);
     const request = String(requests[5]?.messages[1]?.content);
     const pack = parse(
       request.split("===WORLD_PACKAGE_YAML===\n")[1]!.split("\n===END===")[0]!,
@@ -785,6 +843,131 @@ describe("accepted generation context", () => {
     );
     expect(request).not.toContain("do not use an `id` that is in them");
     expect(request).toContain("References to existing characters");
+  });
+
+  it("never leaks previously generated hidden story.events@1 canaries into a public world.flow@1 step or its retries", async () => {
+    const hiddenCanary = "SECRET_CANARY_STORY_EVENT_4821";
+    const secondHiddenCanary = "SECRET_CANARY_CHAR_SECRET_7739";
+    const hiddenEvents: WorldGenerationDataContract = {
+      contract: "story.events@1",
+      visibility: "hidden",
+      schema: { type: "object" },
+      validate: (value) => value !== null && typeof value === "object",
+    };
+    const publicFlow: WorldGenerationDataContract = {
+      contract: "world.flow@1",
+      visibility: "public",
+      schema: { type: "object" },
+      validate: (value) =>
+        value !== null &&
+        typeof value === "object" &&
+        "stage" in value &&
+        typeof (value as { stage?: unknown }).stage === "string",
+    };
+    const hiddenSecrets: WorldGenerationDataContract = {
+      contract: "character.secrets@1",
+      visibility: "hidden",
+      schema: { type: "object" },
+      validate: (value) => value !== null && typeof value === "object",
+    };
+    const { llm, requests } = scripted([
+      // 0: manifest
+      patch(visible, "{}", yaml),
+      // 1: lore
+      patch(visible),
+      // 2: hidden story.events@1 runs FIRST
+      patch(
+        "UNCHANGED",
+        stringify({
+          contractData: [
+            {
+              contract: "story.events@1",
+              key: "betrayal",
+              value: { id: "betrayal", twist: hiddenCanary },
+            },
+          ],
+        }),
+      ),
+      // 3: public world.flow@1 attempt 1 fails schema validation to exercise retry isolation
+      patch(
+        "UNCHANGED",
+        stringify({
+          contractData: [
+            {
+              contract: "world.flow@1",
+              key: "main",
+              value: { id: "main", invalid: true },
+            },
+          ],
+        }),
+      ),
+      // 4: public world.flow@1 attempt 2 succeeds
+      patch(
+        "UNCHANGED",
+        stringify({
+          contractData: [
+            {
+              contract: "world.flow@1",
+              key: "main",
+              value: { id: "main", stage: "arrival" },
+            },
+          ],
+        }),
+      ),
+      // 5: second hidden contract character.secrets@1 runs after both
+      patch(
+        "UNCHANGED",
+        stringify({
+          contractData: [
+            {
+              contract: "character.secrets@1",
+              key: "lin",
+              value: { secrets: [secondHiddenCanary] },
+            },
+          ],
+        }),
+      ),
+    ]);
+    const result = await createWorld({
+      llm,
+      concept: "Harbor",
+      locale: "en-US",
+      brief: {
+        contracts: ["story.events@1", "world.flow@1", "character.secrets@1"],
+      },
+      dataContracts: [hiddenEvents, publicFlow, hiddenSecrets],
+    });
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(requests).toHaveLength(6);
+    // Both attempts of public world.flow@1 (requests[3] and requests[4]) MUST NEVER see hiddenCanary!
+    expect(JSON.stringify(requests[3]?.messages)).not.toContain(hiddenCanary);
+    expect(JSON.stringify(requests[4]?.messages)).not.toContain(hiddenCanary);
+    expect(JSON.stringify(requests[3]?.messages)).not.toContain(
+      "story.events@1",
+    );
+    // Second hidden contract MUST see public world.flow@1 facts, but NEVER story.events@1's canary!
+    expect(JSON.stringify(requests[5]?.messages)).toContain("arrival");
+    expect(JSON.stringify(requests[5]?.messages)).not.toContain(hiddenCanary);
+    expect(result.packageContent.contractData).toEqual([
+      {
+        contract: "story.events@1",
+        key: "betrayal",
+        visibility: "hidden",
+        value: { id: "betrayal", twist: hiddenCanary },
+      },
+      {
+        contract: "world.flow@1",
+        key: "main",
+        value: { id: "main", stage: "arrival" },
+      },
+      {
+        contract: "character.secrets@1",
+        key: "lin",
+        visibility: "hidden",
+        value: { secrets: [secondHiddenCanary] },
+      },
+    ]);
   });
 
   it("retries duplicate new character definitions without rejecting distinct IDs", async () => {

@@ -2,14 +2,17 @@ import {
   WORLD_LORE_TOKEN_BUDGET,
   fitWorldLore,
   localizedWorldText,
-  playerVisibleLore,
 } from "@covel/shared";
 import { useWorldThemeMusic } from "./world-music.js";
 import { useTranslation } from "react-i18next";
 import { useSetting } from "@/settings/use-settings.js";
 import type { CSSProperties } from "react";
 import { ArrowLeft, ArrowRight, Play, Trash2 } from "lucide-react";
-import type { SessionRecord, WorldRecord, WorldSummary } from "@/services/api.js";
+import type {
+  SessionRecord,
+  WorldRecord,
+  WorldSummary,
+} from "@/services/api.js";
 import { sessionContinueLabel } from "@/lib/session-display.js";
 import { useWorldRecord } from "@/services/world-records.js";
 import { Badge } from "@/components/ui/badge.js";
@@ -89,8 +92,7 @@ export function WorldDetailView({
     playLocale,
   );
   const visual = worldVisual(world);
-  const lore = playerVisibleLore(shown.lore ?? "").trim();
-  // The model reads the narrator-only parts too, so the whole text counts.
+  const lore = (shown.lore ?? "").trim();
   const fitted = fitWorldLore(shown.lore ?? "");
 
   const hasDimensions =

@@ -44,8 +44,6 @@ function normalizeCharacter(
   value: unknown,
   index: number,
   errors: string[],
-  /** The contracts whose records live in character records. */
-  inCharacters: readonly WorldGenerationDataContract[],
 ): GeneratedWorldCharacter | null {
   if (!isRecord(value)) {
     errors.push(`characters[${index}] must be an object`);
@@ -66,19 +64,6 @@ function normalizeCharacter(
     errors.push(`characters[${index}].fields must be an object`);
     return null;
   }
-  // A plugin's record of the character, under the field its plugin names.
-  const records: Record<string, unknown> = {};
-  for (const contract of inCharacters) {
-    const field = contract.characterField;
-    if (field === undefined || value[field] === undefined) continue;
-    if (!contract.validate(value[field])) {
-      errors.push(
-        `characters[${index}].${field} does not match the schema of contract "${contract.contract}"`,
-      );
-      return null;
-    }
-    records[field] = value[field];
-  }
 
   return {
     id: value.id,
@@ -89,15 +74,7 @@ function normalizeCharacter(
       : {}),
     ...(strings(value.aliases) ? { aliases: strings(value.aliases) } : {}),
     ...(isRecord(value.fields) ? { fields: value.fields } : {}),
-    ...records,
   };
-}
-
-/** The contracts whose records live in the world's character records. */
-function inCharacterContracts(
-  dataContracts: readonly WorldGenerationDataContract[],
-): readonly WorldGenerationDataContract[] {
-  return dataContracts.filter((item) => item.characterField !== undefined);
 }
 
 /** Check the entire accepted roster using the same domain boundary as import. */
@@ -211,12 +188,6 @@ export function normalizeGeneratedPackage(
   options: {
     /** `false` skips the brief's target amounts; a revision has none. */
     readonly amounts?: boolean;
-    /**
-     * The characters written before, when the brief does not ask for
-     * characters: the records of a contract that lives in character records
-     * go into them.
-     */
-    readonly characters?: readonly GeneratedWorldCharacter[];
   } = {},
 ): {
   content: GeneratedWorldPackageContent;
@@ -260,13 +231,6 @@ export function normalizeGeneratedPackage(
   }
 
   const contractData: GeneratedContractData[] = [];
-  // Records of a contract that lives in character records, by character id.
-  const inCharacters: {
-    index: number;
-    field: string;
-    key: string;
-    value: Record<string, unknown>;
-  }[] = [];
   const identities = new Set<string>();
   if (root.contractData !== undefined && !Array.isArray(root.contractData))
     errors.push("contractData must be an array");
@@ -283,14 +247,10 @@ export function normalizeGeneratedPackage(
       typeof record.key !== "string" ||
       !CONTENT_ID.test(record.key) ||
       !isRecord(record.value) ||
-      // A record in a character's record is named by the character.
-      (declaration?.characterField === undefined &&
-        record.value.id !== record.key)
+      (record.value.id !== undefined && record.value.id !== record.key)
     ) {
       errors.push(
-        declaration?.characterField === undefined
-          ? `contractData[${index}] requires contract, key and an object value with matching id`
-          : `contractData[${index}] requires contract, key (a character's id) and an object value`,
+        `contractData[${index}] requires contract, key and an object value whose optional id matches key`,
       );
       continue;
     }
@@ -312,29 +272,17 @@ export function normalizeGeneratedPackage(
       continue;
     }
     identities.add(identity);
-    if (declaration.characterField !== undefined)
-      inCharacters.push({
-        index,
-        field: declaration.characterField,
-        key: record.key,
-        value: record.value,
-      });
-    else {
-      const hidden = declaration.visibility === "hidden";
-      contractData.push({
-        contract: record.contract,
-        key: record.key,
-        value: record.value,
-        ...(declaration.lorebook && !hidden ? { lorebook: true as const } : {}),
-        ...(hidden ? { visibility: "hidden" as const } : {}),
-      });
-    }
+    const hidden = declaration.visibility === "hidden";
+    contractData.push({
+      contract: record.contract,
+      key: record.key,
+      value: record.value,
+      ...(declaration.lorebook && !hidden ? { lorebook: true as const } : {}),
+      ...(hidden ? { visibility: "hidden" as const } : {}),
+    });
   }
   for (const declaration of selected) {
-    if (
-      !contractData.some((item) => item.contract === declaration.contract) &&
-      !inCharacters.some((item) => item.field === declaration.characterField)
-    )
+    if (!contractData.some((item) => item.contract === declaration.contract))
       errors.push(
         `contractData must include at least one record for contract "${declaration.contract}"`,
       );
@@ -344,36 +292,11 @@ export function normalizeGeneratedPackage(
   // world that exists: cutting it down would lose the player's content.
   const most = (count: number) =>
     options.amounts === false ? Infinity : count;
-  const written = requested.has("characters")
+  const characters = requested.has("characters")
     ? (Array.isArray(root.characters) ? root.characters.slice(0, most(5)) : [])
-        .map((item, index) =>
-          normalizeCharacter(
-            item,
-            index,
-            errors,
-            inCharacterContracts(dataContracts),
-          ),
-        )
+        .map((item, index) => normalizeCharacter(item, index, errors))
         .filter((item): item is GeneratedWorldCharacter => item !== null)
-    : (options.characters ?? []);
-  // Each record of a contract that lives in character records goes into the
-  // record of its character.
-  const characters = written.map((character) => {
-    const records = inCharacters.filter((item) => item.key === character.id);
-    return records.length === 0
-      ? character
-      : {
-          ...character,
-          ...Object.fromEntries(
-            records.map((item) => [item.field, item.value]),
-          ),
-        };
-  });
-  for (const item of inCharacters)
-    if (!written.some((character) => character.id === item.key))
-      errors.push(
-        `contractData[${item.index}] key "${item.key}" is not the id of a character`,
-      );
+    : [];
   const lorebook = requested.has("lorebook")
     ? (Array.isArray(root.lorebook) ? root.lorebook.slice(0, most(8)) : [])
         .map((item, index) =>

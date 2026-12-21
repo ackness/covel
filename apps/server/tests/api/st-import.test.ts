@@ -126,6 +126,28 @@ it("keeps omitted creator notes out of the published summary and assembled narra
   expect(JSON.stringify(assembled)).not.toContain("PRIVATE CREATOR GUIDANCE");
   expect(JSON.stringify(assembled)).not.toContain("PRIVATE FOLLOW-UP GUIDANCE");
 });
+it("stores card narration instructions in narrator.md, hidden from public GET /api/worlds/:id", async () => {
+  const response = await post([
+    v2Card({
+      system_prompt: "PRIVATE NARRATOR RULE: keep the lighthouse secret.",
+      post_history_instructions: "REMINDER: mention the foghorn.",
+    }),
+  ]);
+  expect(response.status).toBe(201);
+  const body = stImportResultSchema.parse(await response.json());
+  const directory = path.join(root, body.id);
+  expect(
+    await readFile(path.join(directory, "WORLD.md"), "utf8"),
+  ).not.toContain("PRIVATE NARRATOR RULE");
+  expect(await readFile(path.join(directory, "narrator.md"), "utf8")).toContain(
+    "PRIVATE NARRATOR RULE",
+  );
+  const publicRes = await app.request(`/api/worlds/${body.id}`);
+  expect(publicRes.status).toBe(200);
+  const publicJson = JSON.stringify(await publicRes.json());
+  expect(publicJson).not.toContain("PRIVATE NARRATOR RULE");
+  expect(publicJson).not.toContain("REMINDER: mention the foghorn.");
+});
 it.each([
   { label: "disabled", constant: true, disable: true },
   { label: "selective", constant: false, disable: false },

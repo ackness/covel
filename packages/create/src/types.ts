@@ -75,6 +75,8 @@ export interface WorldSections {
   /** Strict `world.yaml` manifest; no dimensions or `worldData` reference. */
   readonly yaml: string;
   readonly lore: string;
+  /** Optional narrator-only prose (`narrator.md`), never sent to public prompts. */
+  readonly narratorLore?: string;
   readonly packageYaml?: string;
 }
 
@@ -89,6 +91,8 @@ export interface GeneratedWorld {
   readonly id: string;
   readonly manifest: Readonly<Record<string, unknown>>;
   readonly lore: string;
+  /** Optional narrator-only prose (`narrator.md`), written separately from public `WORLD.md`. */
+  readonly narratorLore?: string;
   readonly locale: string;
   readonly packageContent: GeneratedWorldPackageContent;
   /**
@@ -109,11 +113,7 @@ export type CreateResult =
       readonly idleTimeout?: true;
     };
 
-/**
- * A record of the world's character file: the kernel's fields, plus one
- * record of each plugin contract that lives in character records, under the
- * field its plugin names (`characterField`).
- */
+/** A public character record exported to `content/characters.yaml` (`world.characters@1`). */
 export interface GeneratedWorldCharacter {
   readonly id: string;
   readonly name: string;
@@ -121,7 +121,6 @@ export interface GeneratedWorldCharacter {
   readonly description?: string;
   readonly aliases?: readonly string[];
   readonly fields?: Readonly<Record<string, unknown>>;
-  readonly [characterField: string]: unknown;
 }
 
 export interface GeneratedWorldLorebookEntry {
@@ -136,7 +135,7 @@ export interface GeneratedWorldLorebookEntry {
 }
 
 export interface GeneratedWorldPackageContent {
-  /** Complete dimension definitions, exported only to data/dimensions.yaml. */
+  /** Complete dimension definitions, exported as `world.dimensions@1` records under `content/`. */
   readonly dimensions?: import("@covel/shared").WorldDimensions;
   readonly contractData?: readonly GeneratedContractData[];
   readonly characters: readonly GeneratedWorldCharacter[];
@@ -144,14 +143,14 @@ export interface GeneratedWorldPackageContent {
   readonly rules: readonly GeneratedWorldLorebookEntry[];
 }
 
-/** Portable authored data; key equals the record's id field. */
+/** Portable authored data keyed by `(contract, key)`. */
 export interface GeneratedContractData {
   readonly contract: string;
   readonly key: string;
   readonly value: Readonly<Record<string, unknown>>;
   /** Also project the record into the lorebook, as its receiver declares. */
   readonly lorebook?: true;
-  /** Keep the record in the receiver's hidden namespace until revealed. */
+  /** Keep the record in `hidden/` and isolated from public prompts and readers. */
   readonly visibility?: "hidden";
 }
 
@@ -171,23 +170,6 @@ export interface WorldGenerationDataContract {
   readonly pluginId?: string;
   /** The receiver also wants each record projected into the lorebook. */
   readonly lorebook?: boolean;
-  /** The receiver keeps this contract's source hidden from prompts and player APIs. */
-  readonly visibility?: "hidden";
-  /**
-   * The field of a character record that holds one record of this
-   * contract (`authoring.characterField`). Its records are keyed by the id
-   * of their character and written into that character's record.
-   */
-  readonly characterField?: string;
-  /**
-   * The file the receiving plugin names for this contract's records
-   * (`authoring.source`), given only when that path is a convention: no
-   * other contract names it. A world that has its records there needs no
-   * entry in a descriptor for them.
-   */
-  readonly source?: {
-    readonly kind: "yaml" | "json";
-    readonly path: string;
-    readonly localeArrayKeys?: readonly string[];
-  };
+  /** Visibility domain of this contract's records (`public` by default). */
+  readonly visibility?: "public" | "hidden";
 }

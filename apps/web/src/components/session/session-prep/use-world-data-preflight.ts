@@ -45,6 +45,7 @@ export function useWorldDataPreflight(
    * host each check costs seconds).
    */
   ready = true,
+  packId?: string,
 ): UseWorldDataPreflightResult {
   const [worldDataPreflight, setWorldDataPreflight] =
     useState<api.WorldDataPreflightResponse | null>(null);
@@ -73,6 +74,7 @@ export function useWorldDataPreflight(
       const result = await api.preflightWorldData(worldId, {
         plugins: JSON.parse(enabledKey) as string[],
         ...(locale ? { locale } : {}),
+        ...(packId ? { packId } : {}),
         ...(excludedKey
           ? { excludedPlugins: JSON.parse(excludedKey) as string[] }
           : {}),
@@ -90,7 +92,7 @@ export function useWorldDataPreflight(
       );
       setWorldDataPreflightStatus("error");
     }
-  }, [worldId, enabledKey, prepareWorldForServer, excludedKey, locale]);
+  }, [worldId, enabledKey, prepareWorldForServer, excludedKey, locale, packId]);
 
   useEffect(() => {
     setWorldDataPreflight(null);

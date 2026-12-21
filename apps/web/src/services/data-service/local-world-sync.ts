@@ -3,12 +3,17 @@ import {
   type WorldCreateRequest,
   type WorldPatchRequest,
 } from "@covel/shared";
+import type { WorldPublicContent } from "@covel/shared/world-content";
 import type { WorldRecord } from "@covel/store/browser-sync";
 import i18n from "i18next";
 import * as api from "../api.js";
 import { ApiError, isNotFound } from "../api/request.js";
 import { getSharedServerInfo } from "../api/health.js";
 import { getOperatorToken } from "../session-credentials.js";
+
+type WorldWithPublicContent = WorldRecord & {
+  publicContent?: WorldPublicContent;
+};
 
 export function usesReadOnlyCatalog(): boolean {
   return getSharedServerInfo() !== null && !getOperatorToken();
@@ -33,7 +38,9 @@ export function isBrowserWorldMirror(world: {
   );
 }
 
-function serverWorldRequest(world: WorldRecord): WorldCreateRequest {
+function serverWorldRequest(
+  world: WorldWithPublicContent,
+): WorldCreateRequest & { publicContent?: WorldPublicContent } {
   return {
     id: world.id,
     name: resolveI18nText(world.name, i18n.language) || world.id,
@@ -45,11 +52,16 @@ function serverWorldRequest(world: WorldRecord): WorldCreateRequest {
     locale: world.locale,
     dimensions: world.dimensions,
     metadata: world.metadata ? { ...world.metadata } : undefined,
+    ...(world.publicContent !== undefined
+      ? { publicContent: world.publicContent }
+      : {}),
     createdAt: world.createdAt,
   };
 }
 
-function serverWorldPatch(world: WorldRecord): WorldPatchRequest {
+function serverWorldPatch(
+  world: WorldWithPublicContent,
+): WorldPatchRequest & { publicContent?: WorldPublicContent } {
   const {
     id: _id,
     createdAt: _createdAt,

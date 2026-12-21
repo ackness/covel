@@ -17,6 +17,8 @@ export interface SessionActions {
     loreOverride?: string,
     excludedPlugins?: string[],
     seatRole?: import("@covel/shared").SeatRole,
+    saveName?: string,
+    packId?: string,
   ) => Promise<void>;
   beginAdventure: () => void;
   resumeSession: (session: api.SessionRecord) => Promise<void>;

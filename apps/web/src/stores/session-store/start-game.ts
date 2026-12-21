@@ -25,6 +25,7 @@ interface StartGameOptions {
   excludedPlugins?: string[];
   seatRole?: import("@covel/shared").SeatRole;
   saveName?: string;
+  packId?: string;
 }
 
 async function hydrateInitialSnapshot(
@@ -77,6 +78,7 @@ export async function startGameSession({
   excludedPlugins,
   seatRole,
   saveName,
+  packId,
 }: StartGameOptions): Promise<void> {
   const generation = ++sessionGenerationRef.current;
   const previousSessionId = sessionIdRef.current;
@@ -95,7 +97,7 @@ export async function startGameSession({
       worldPlayLocale(world, i18n.language) ?? i18n.language,
       loreOverride,
       excludedPlugins,
-      { seatRole, saveName },
+      { seatRole, saveName, ...(packId ? { packId } : {}) },
     );
     createdSessionId = session.id;
     if (!isCurrent()) return;

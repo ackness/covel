@@ -291,11 +291,20 @@ describe("createWorld", () => {
     expect(
       parseYaml(
         await readFile(
-          path.join(tmp, result.id, "data/dimensions.yaml"),
+          path.join(tmp, result.id, "content/dimensions.yaml"),
           "utf8",
         ),
       ),
-    ).toEqual(result.packageContent.dimensions);
+    ).toEqual(
+      Object.entries(result.packageContent.dimensions ?? {}).map(
+        ([key, value], order) => ({
+          contract: "world.dimensions@1",
+          key,
+          order,
+          value,
+        }),
+      ),
+    );
     await expect(
       writeWorldPackage(tmp, { ...result, id: "../escaped" }),
     ).rejects.toThrow("invalid generated world");
@@ -321,7 +330,7 @@ describe("createWorld", () => {
         },
       });
       expect(result.success).toBe(corrected);
-      expect(requests[1]).toContain("packageContent.dimensions");
+      expect(requests[1]).toContain("world.dimensions@1");
       if (result.success) {
         expect(result.manifest).not.toHaveProperty("dimensions");
         expect(result.packageContent.dimensions).toHaveProperty("geography");
@@ -505,7 +514,6 @@ describe("createWorld", () => {
         typeof (value as { persona?: { voice?: unknown } }).persona?.voice ===
           "string",
       title: "Roleplay notes",
-      characterField: "blueprint",
       pluginId: "character-blueprint",
     };
     const cast = `characters:\n  - { id: keeper, name: Keeper, type: npc, description: Keeps the bell. }\n  - { id: courier, name: Courier, type: npc }`;
@@ -546,8 +554,8 @@ describe("createWorld", () => {
       };
     };
 
-    it("writes each record into the record of its character, in one character file", async () => {
-      const { result: pending, requests } = generate({
+    it("writes character blueprints as separate native v2 contract records", async () => {
+      const { result: pending } = generate({
         notes: [
           contractAnswer(
             `  - contract: character.blueprints@1\n    key: keeper\n    value: { persona: { voice: Slow and exact. } }`,
@@ -556,18 +564,19 @@ describe("createWorld", () => {
       });
       const result = await pending;
       if (!result.success) throw new Error(result.errors.join("; "));
-      // The model is told where the record goes and what names it.
-      expect(requests.join("\n")).toContain(
-        "one for each character, with `key` set to the character's `id`",
-      );
-      expect(result.packageContent.contractData).toEqual([]);
+      expect(result.packageContent.contractData).toEqual([
+        {
+          contract: "character.blueprints@1",
+          key: "keeper",
+          value: { persona: { voice: "Slow and exact." } },
+        },
+      ]);
       expect(result.packageContent.characters).toEqual([
         {
           id: "keeper",
           name: "Keeper",
           type: "npc",
           description: "Keeps the bell.",
-          blueprint: { persona: { voice: "Slow and exact." } },
         },
         { id: "courier", name: "Courier", type: "npc" },
       ]);
@@ -575,32 +584,36 @@ describe("createWorld", () => {
         plugins: [],
       });
 
-      // One character file; no file of the plugin's and no descriptor.
       const written = await writeWorldPackage(tmp, result, {
         dataContracts: [notes],
       });
       expect(written.sort()).toEqual([
         "test-world/WORLD.md",
-        "test-world/characters/characters.json",
-        "test-world/data/dimensions.yaml",
+        "test-world/content/character-blueprints.yaml",
+        "test-world/content/characters.yaml",
+        "test-world/content/dimensions.yaml",
         "test-world/world.yaml",
       ]);
       expect(
-        JSON.parse(
+        parseYaml(
           await readFile(
-            path.join(tmp, result.id, "characters/characters.json"),
+            path.join(tmp, result.id, "content/character-blueprints.yaml"),
             "utf8",
           ),
         ),
-      ).toEqual(result.packageContent.characters);
+      ).toEqual([
+        {
+          contract: "character.blueprints@1",
+          key: "keeper",
+          order: 0,
+          value: { persona: { voice: "Slow and exact." } },
+        },
+      ]);
     });
 
-    it("asks again for a record whose key names no character or that repeats the character", async () => {
+    it("retries invalid blueprint values before accepting a valid record", async () => {
       const { result: pending } = generate({
         notes: [
-          contractAnswer(
-            `  - contract: character.blueprints@1\n    key: stranger\n    value: { persona: { voice: Loud. } }`,
-          ),
           contractAnswer(
             `  - contract: character.blueprints@1\n    key: keeper\n    value: { name: Keeper, persona: { voice: Loud. } }`,
           ),
@@ -611,28 +624,13 @@ describe("createWorld", () => {
       });
       const result = await pending;
       if (!result.success) throw new Error(result.errors.join("; "));
-      expect(result.packageContent.characters[1]).toMatchObject({
-        id: "courier",
-        blueprint: { persona: { voice: "Quick." } },
-      });
-      expect(result.packageContent.characters[0]).not.toHaveProperty(
-        "blueprint",
-      );
-    });
-
-    it("does not ask for the records of a world without characters", async () => {
-      const { result: pending, requests } = generate({
-        notes: [],
-        content: ["lorebook"],
-      });
-      const result = await pending;
-      if (!result.success) throw new Error(result.errors.join("; "));
-      expect(
-        requests.some((asked) => asked.includes("records of contract")),
-      ).toBe(false);
-      expect(result.warnings).toContain(
-        "Roleplay notes was not requested: the world has no characters to write it for",
-      );
+      expect(result.packageContent.contractData).toEqual([
+        {
+          contract: "character.blueprints@1",
+          key: "courier",
+          value: { persona: { voice: "Quick." } },
+        },
+      ]);
     });
   });
 
@@ -944,17 +942,17 @@ rules:
       "utf8",
     );
     const dimensions = await readFile(
-      path.join(tmp, "test-world", "data/dimensions.yaml"),
+      path.join(tmp, "test-world", "content/dimensions.yaml"),
       "utf8",
     );
-    // The file is at the path the conventions read: no descriptor names it.
+    expect(manifest).toContain("schemaVersion: 2");
     expect(manifest).not.toContain("worldData:");
     await expect(
       access(path.join(tmp, "test-world", "data/world.data.yaml")),
     ).rejects.toThrow();
     expect(manifest).not.toContain("dimensionSources:");
     expect(manifest).not.toContain("dimensions:");
-    expect(dimensions).toContain("geography:");
+    expect(dimensions).toContain("key: geography");
   });
 
   it("writes the lore once, as the main file in the world's own language", async () => {
@@ -1093,10 +1091,10 @@ extraRoot: ignored
       "utf8",
     );
     const dimensions = await readFile(
-      path.join(tmp, "test-world", "data/dimensions.yaml"),
+      path.join(tmp, "test-world", "content/dimensions.yaml"),
       "utf8",
     );
-    expect(manifest).not.toContain("schemaVersion:");
+    expect(manifest).toContain("schemaVersion: 2");
     expect(manifest).toContain('version: "0.1"');
     expect(manifest).not.toContain("extraRoot:");
     expect(dimensions).toContain("type: Guild");
@@ -1204,20 +1202,24 @@ contractData:
       path.join(tmp, "test-world", "world.yaml"),
       "utf8",
     );
-    const descriptor = await readFile(
-      path.join(tmp, "test-world", "data/world.data.yaml"),
-      "utf8",
-    );
-    const characters = JSON.parse(
+    const characters = parseYaml(
       await readFile(
-        path.join(tmp, "test-world", "characters/characters.json"),
+        path.join(tmp, "test-world", "content/characters.yaml"),
         "utf8",
       ),
     ) as unknown[];
     const lorebook = await readFile(
-      path.join(tmp, "test-world", "data/lorebook.yaml"),
+      path.join(tmp, "test-world", "content/lorebook.yaml"),
       "utf8",
     );
+    const memoryBlocks = parseYaml(
+      await readFile(
+        path.join(tmp, "test-world", "content/memory-blocks.yaml"),
+        "utf8",
+      ),
+    ) as unknown[];
+    expect(manifest).toContain("schemaVersion: 2");
+    expect(manifest).not.toContain("worldData:");
     expect(manifest).not.toContain("pluginPolicy");
     expect(worldManifestSchema.parse(parseYaml(manifest)).plugins).toContain(
       "pack:dialogue-mode",
@@ -1226,23 +1228,31 @@ contractData:
     expect(manifest).toContain("defaultViewMode: stage");
     expect(manifest).not.toContain("memoryBlocks:");
     expect(manifest).not.toMatch(/plugin:memory/);
-    expect(descriptor).toContain("to: contract:memory.blocks@1");
-    expect(descriptor).not.toContain("schemaVersion:");
-    expect(
-      JSON.parse(
-        await readFile(
-          path.join(tmp, "test-world", "data/contract-0.json"),
-          "utf8",
-        ),
-      ),
-    ).toMatchObject({
-      id: "world",
-      blocks: [{ label: "time_debt" }, { label: "erased_clues" }],
-    });
-    // Characters and lore are at their conventional paths: the descriptor
-    // only adds the file no plugin names.
-    expect(descriptor).not.toContain("to: characters");
-    expect(descriptor).not.toContain("to: lorebook");
+    await expect(
+      access(path.join(tmp, "test-world", "data/world.data.yaml")),
+    ).rejects.toThrow();
+    expect(memoryBlocks).toEqual([
+      {
+        contract: "memory.blocks@1",
+        key: "world",
+        order: 0,
+        value: {
+          id: "world",
+          blocks: [
+            {
+              label: "time_debt",
+              displayName: "时间债",
+              extractionHint: "玩家改写时间付出的记忆与后果。",
+            },
+            {
+              label: "erased_clues",
+              displayName: "被删除的线索",
+              extractionHint: "只在雨中显现、随后可能再次消失的证据。",
+            },
+          ],
+        },
+      },
+    ]);
     expect(characters).toHaveLength(3);
     expect(lorebook).toContain("sourceKind: rule");
   });
@@ -1712,5 +1722,3 @@ defaultLocale: zh-CN
     expect(await readdir(tmp)).toEqual([]);
   });
 });
-
-

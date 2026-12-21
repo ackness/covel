@@ -573,10 +573,26 @@ export class LocalDataService implements DataService {
     });
   }
 
+  async previewSessionFork(
+    sessionId: string,
+    snapshotId: string,
+    targetWorldRevisionId?: string,
+  ) {
+    return this.withSessionWorkspaceLock(sessionId, async () => {
+      await this.syncToServerNow(sessionId);
+      return api.previewSessionFork(
+        sessionId,
+        snapshotId,
+        targetWorldRevisionId,
+      );
+    });
+  }
+
   async forkSessionFromSnapshot(
     sessionId: string,
     snapshotId: string,
     saveName?: string,
+    options?: api.TrialForkOptions,
   ) {
     return this.withSessionWorkspaceLock(sessionId, async () => {
       await this.syncToServerNow(sessionId);
@@ -591,6 +607,7 @@ export class LocalDataService implements DataService {
         sessionId,
         snapshotId,
         saveName,
+        options,
       );
       try {
         await vault.withSessionLock(fork.sessionId, async () => {

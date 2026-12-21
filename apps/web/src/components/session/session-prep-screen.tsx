@@ -8,11 +8,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
-import {
-  localizedWorldText,
-  playerVisibleLore,
-  withNarratorOnlyLore,
-} from "@covel/shared";
+import { localizedWorldText } from "@covel/shared";
 import { AlertCircle, AlertTriangle, Play, Loader2 } from "lucide-react";
 import * as api from "@/services/api.js";
 import { Button } from "@/components/ui/button.js";
@@ -189,6 +185,7 @@ export function SessionPrepScreen({
     excludedPluginIds,
     playLocale,
     !pluginPlanLoading,
+    activePluginPack?.id,
   );
 
   const pluginPlanUnavailable =
@@ -295,22 +292,6 @@ export function SessionPrepScreen({
       playLocale,
     ).lore ?? "";
   const lore = useWorldLore(world.id, originalLore);
-  // The card shows and edits the lore a player may read. The narrator-only
-  // blocks of the world stay in the text that the session starts with.
-  const visibleOriginalLore = useMemo(
-    () => playerVisibleLore(originalLore),
-    [originalLore],
-  );
-  const visibleLore = useMemo(
-    () => playerVisibleLore(lore.value),
-    [lore.value],
-  );
-  const changeVisibleLore = (value: string) =>
-    lore.change(
-      value === visibleOriginalLore
-        ? originalLore
-        : withNarratorOnlyLore(value, originalLore),
-    );
   const loreStatus: LoreDraftStatus = recordReady
     ? lore.status
     : record.status === "loading"
@@ -421,12 +402,16 @@ export function SessionPrepScreen({
       setCredentialConfirmOpen(false);
       setIsStarting(true);
       try {
+        const trimmedSaveName = saveName.trim() || undefined;
+        const packId = activePluginPack?.id;
         await onStart(
           startPluginsPayload(requestedPluginIds),
           lore.value === originalLore ? undefined : lore.value,
           excludedPluginIds,
           seatRole,
-          ...(saveName.trim() ? [saveName.trim()] : []),
+          ...(trimmedSaveName !== undefined || packId !== undefined
+            ? [trimmedSaveName, ...(packId !== undefined ? [packId] : [])]
+            : []),
         );
       } catch {
         // startGameSession stores the actionable message in session state; keep
@@ -446,6 +431,7 @@ export function SessionPrepScreen({
       excludedPluginIds,
       seatRole,
       saveName,
+      activePluginPack,
       onStart,
       missingModelUses,
     ],
@@ -826,11 +812,11 @@ export function SessionPrepScreen({
                 <WorldLoreCard
                   expanded={loreExpanded}
                   onToggle={() => setLoreExpanded(!loreExpanded)}
-                  loreValue={visibleLore}
-                  originalLore={visibleOriginalLore}
+                  loreValue={lore.value}
+                  originalLore={originalLore}
                   isModified={recordReady && lore.value !== originalLore}
                   locked={!recordReady}
-                  onLoreChange={changeVisibleLore}
+                  onLoreChange={lore.change}
                   onResetLore={lore.reset}
                   draftStatus={loreStatus}
                   onRetry={retryLore}

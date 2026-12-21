@@ -61,7 +61,7 @@ describe("obsolete generated dimensions", () => {
       expect.arrayContaining([
         expect.objectContaining({
           path: "dimensions",
-          message: expect.stringContaining("data/dimensions.yaml"),
+          message: expect.stringContaining("world.dimensions@1"),
         }),
       ]),
     );
@@ -75,11 +75,11 @@ describe("normalizeGeneratedManifest", () => {
       name: "The Glass City",
       summary: "A city of fragile spires.",
       defaultLocale: "en-US",
-      themeMusic: "media/music/theme.mp3",
+      themeMusic: "assets/music/theme.mp3",
     };
 
     expect(normalizeGeneratedManifest(manifest)).toEqual([]);
-    expect(manifest.themeMusic).toBe("media/music/theme.mp3");
+    expect(manifest.themeMusic).toBe("assets/music/theme.mp3");
     expect(validateWorldManifest(manifest).valid).toBe(true);
 
     const expectedKeys = Object.keys(worldManifestSchema.shape).filter(
@@ -93,7 +93,11 @@ describe("normalizeGeneratedManifest", () => {
     const allAllowed = Object.fromEntries(
       expectedKeys.map((key) => [
         key,
-        key === "version" ? "1.0.0" : "placeholder",
+        key === "schemaVersion"
+          ? 2
+          : key === "version"
+            ? "1.0.0"
+            : "placeholder",
       ]),
     );
     expect(normalizeGeneratedManifest(allAllowed)).toEqual([]);

@@ -1,8 +1,10 @@
 import type {
   I18nText,
   Session as SharedSession,
+  WorldDataImportNotice,
   WorldDimensions,
 } from "@covel/shared";
+import type { WorldPublicContent } from "@covel/shared/world-content";
 
 export type {
   PluginDetail,
@@ -26,6 +28,15 @@ export interface WorldRecord {
   locale?: string;
   tags?: string[];
   dimensions?: WorldDimensions;
+  /** Immutable v2 world revision ID currently published for this world. */
+  currentRevisionId?: string;
+  /**
+   * Public content payload returned by `return-only` AI generation for
+   * browser-only worlds; preserved on save and revision.
+   */
+  publicContent?: WorldPublicContent;
+  /** Non-blocking reverse-reference warnings returned by `PATCH /api/worlds/:id`. */
+  reverseReferenceWarnings?: readonly WorldDataImportNotice[];
   /** World metadata, including storage/source labels used by the world list. */
   metadata?: {
     source?: string;
@@ -44,7 +55,10 @@ export interface WorldRecord {
  * a card, a title or a header. `lore` and `dimensions` come from the full
  * record (`getWorld`, or `useWorldRecord` in a component).
  */
-export type WorldSummary = Omit<WorldRecord, "lore" | "dimensions">;
+export type WorldSummary = Omit<
+  WorldRecord,
+  "lore" | "dimensions" | "publicContent" | "reverseReferenceWarnings"
+>;
 
 export type GeneratedWorldSaveTarget =
   "server-file" | "server-store" | "return-only";
@@ -54,6 +68,8 @@ export interface SessionRecord extends Omit<
   "worldId" | "incarnation"
 > {
   readonly worldId: string;
+  /** Bound immutable v2 world revision ID (when bound). */
+  readonly worldRevisionId?: string;
   /** Server-issued identity; browser-local records use workspace ownership. */
   readonly incarnation?: string;
   readonly activeNodeId?: string | null;
@@ -70,7 +86,10 @@ export interface SessionRecord extends Omit<
 export type SessionCreateOptions = Pick<
   import("@covel/shared").CreateSessionRequest,
   "autoAdvanceLimit" | "seatRole" | "saveName"
->;
+> & {
+  /** Selected plugin pack ID so `explicit-only` packs apply server-side. */
+  packId?: string;
+};
 
 export interface SessionCreateResponse extends SessionRecord {
   ownerToken: string;
@@ -168,4 +187,5 @@ export interface WorldDataPreflightResponse {
   diagnostics: WorldDataPreflightDiagnostic[];
   planned: number;
   targets: WorldDataPreflightTarget[];
+  worldRevisionId?: string;
 }

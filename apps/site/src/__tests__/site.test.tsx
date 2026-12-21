@@ -367,18 +367,22 @@ describe("showcase site", () => {
       const runtimes = globSync(`plugins/${id}/runtimes/*/RUNTIME.md`, {
         cwd: root,
       }).map(read);
+      const accepts: string[] = [];
+      const lines = manifest.split("\n");
+      for (let i = 0; i < lines.length; i++) {
+        if (lines[i] !== "      accepts:") continue;
+        for (const line of lines.slice(i + 1)) {
+          if (!line.startsWith("        - ")) break;
+          accepts.push(line.slice("        - ".length).trim());
+        }
+      }
       return {
         id,
         core: /^kind: core$/m.test(manifest),
         presentation: [manifest, ...runtimes].some((text) =>
           /^(?:  )?presentation:/m.test(text),
         ),
-        sources: [
-          ...manifest.matchAll(/^        source:\n          path: (.+)$/gm),
-        ].flatMap(([, source]) => (source ? [source] : [])),
-        characterFields: [
-          ...manifest.matchAll(/^        characterField: (.+)$/gm),
-        ].flatMap(([, field]) => (field ? [field] : [])),
+        accepts,
       };
     });
     for (const mode of COPY.en.hero.modes) {
@@ -407,29 +411,28 @@ describe("showcase site", () => {
           expect(reference).toMatch(/^contract:[a-z][a-z0-9.-]*@[1-9][0-9]*$/);
         }
       }
-      // Bundled worlds use conventional sources with unique data receivers.
-      // Preparation also activates these receivers, but never a presentation runtime.
-      const characters: unknown = JSON.parse(
-        read(`${worldDir}/characters/characters.json`),
+      // Bundled v2 worlds declare keyed records under content/ and hidden/.
+      // Preparation also activates matching non-presentation data receivers.
+      const recordFiles = globSync(
+        `${worldDir}/{content,hidden}/*.{yaml,yml,json}`,
+        {
+          cwd: root,
+        },
       );
-      expect(Array.isArray(characters)).toBe(true);
+      const worldContracts = new Set<string>();
+      for (const file of recordFiles) {
+        const text = read(file);
+        for (const [, contract] of text.matchAll(
+          /^(?:- )?contract:\s*([a-z][a-z0-9.-]*@[1-9][0-9]*)\s*$/gm,
+        )) {
+          if (contract) worldContracts.add(contract);
+        }
+      }
+      expect(worldContracts.has("world.characters@1")).toBe(true);
       for (const plugin of plugins) {
         if (plugin.presentation) continue;
-        const hasSource = plugin.sources.some(
-          (source) =>
-            globSync(`${worldDir}/${source}`, { cwd: root }).length > 0,
-        );
-        const hasCharacterField =
-          Array.isArray(characters) &&
-          plugin.characterFields.some((field) =>
-            characters.some(
-              (character: unknown) =>
-                typeof character === "object" &&
-                character !== null &&
-                Object.hasOwn(character, field),
-            ),
-          );
-        if (hasSource || hasCharacterField) selected.add(plugin.id);
+        if (plugin.accepts.some((contract) => worldContracts.has(contract)))
+          selected.add(plugin.id);
       }
       if (selected.has("chat-mode-narrator")) selected.delete("narrator");
       expect([...PACKS[mode.visual]].sort()).toEqual(

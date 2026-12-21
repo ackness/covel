@@ -4,11 +4,7 @@
  */
 
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
-import type {
-  WorldGenerationDataContract,
-  WorldRevision,
-  WorldSections,
-} from "./types.js";
+import type { WorldRevision, WorldSections } from "./types.js";
 import { isRecord } from "./validation-helpers.js";
 import { hasLoreBoundary, splitLore } from "./lore-boundaries.js";
 
@@ -83,7 +79,7 @@ function itemKey(list: string, item: unknown): string | undefined {
  * item it did not write stays as it is. A request to add one character then
  * cannot alter the others.
  */
-function mergeList(
+export function mergeList(
   list: string,
   current: readonly unknown[],
   revised: readonly unknown[],
@@ -116,7 +112,6 @@ function mergeList(
 function mergePackage(
   current: Record<string, unknown>,
   revised: Record<string, unknown>,
-  contracts: readonly WorldGenerationDataContract[],
 ): Record<string, unknown> {
   const merged = { ...current };
   for (const [key, value] of Object.entries(revised)) {
@@ -138,25 +133,6 @@ function mergePackage(
       ? mergeList(key, Array.isArray(current[key]) ? current[key] : [], value)
       : value;
   }
-  // Character contracts are stored inside character records, not in the
-  // portable contractData list. Apply the same explicit deletion there.
-  if (Array.isArray(revised.contractData) && Array.isArray(merged.characters)) {
-    const removals = revised.contractData.filter(
-      (item) => isRecord(item) && item.remove === true,
-    );
-    merged.characters = merged.characters.map((item: unknown) => {
-      if (!isRecord(item)) return item;
-      const character = { ...item };
-      for (const removal of removals) {
-        if (removal.key !== character.id) continue;
-        const field = contracts.find(
-          (contract) => contract.contract === removal.contract,
-        )?.characterField;
-        if (field !== undefined) delete character[field];
-      }
-      return character;
-    });
-  }
   return merged;
 }
 
@@ -172,7 +148,6 @@ function mergePackage(
 export function mergeRevision(
   output: WorldSections,
   current: WorldSections,
-  contracts: readonly WorldGenerationDataContract[] = [],
 ): WorldSections {
   const merge = (
     written: string | undefined,
@@ -189,7 +164,7 @@ export function mergeRevision(
   const packageYaml = merge(
     output.packageYaml,
     current.packageYaml,
-    (base, patch) => mergePackage(base, patch, contracts),
+    mergePackage,
   );
   return {
     yaml: merge(output.yaml, current.yaml, mergeManifest) ?? output.yaml,

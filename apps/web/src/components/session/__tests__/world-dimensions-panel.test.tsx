@@ -43,6 +43,78 @@ describe("WorldDimensionsPanel", () => {
     );
     expect(container.childElementCount).toBe(0);
   });
+
+  it("renders x-format display hints for percent, meter, badge, countdown, and boolean-flag", () => {
+    const formatted: DimensionSnapshot = {
+      train: {
+        name: "Train Systems",
+        schema: {
+          type: "object",
+          properties: {
+            reserve: {
+              title: "Battery",
+              type: "integer",
+              minimum: 0,
+              maximum: 100,
+              "x-format": "percent",
+            },
+            pressure: {
+              title: "Pressure",
+              type: "integer",
+              minimum: 0,
+              maximum: 10,
+              "x-format": "meter",
+            },
+            stage: {
+              title: "Stage",
+              type: "string",
+              "x-format": "badge",
+            },
+            minutesLeft: {
+              title: "Countdown",
+              type: "integer",
+              "x-format": "countdown",
+            },
+            doorsPowered: {
+              title: "Doors",
+              type: "boolean",
+              "x-format": "boolean-flag",
+            },
+          },
+        },
+        value: {
+          reserve: 72,
+          pressure: 6,
+          stage: "rising",
+          minutesLeft: 150,
+          doorsPowered: true,
+        },
+        version: 1,
+      },
+    };
+    const { container } = render(
+      <WorldDimensionsPanel dimensions={formatted} onEdit={vi.fn()} />,
+    );
+    expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe(
+      "72",
+    );
+    expect(
+      container.querySelector('[data-format="percent"]')?.textContent,
+    ).toContain("72%");
+    expect(screen.getByRole("meter").getAttribute("aria-valuenow")).toBe("6");
+    expect(
+      container.querySelector('[data-format="meter"]')?.textContent,
+    ).toContain("6 / 10");
+    expect(container.querySelector('[data-format="badge"]')?.textContent).toBe(
+      "rising",
+    );
+    expect(
+      container.querySelector('[data-format="countdown"]')?.textContent,
+    ).toBe("150");
+    expect(
+      container.querySelector('[data-format="boolean-flag"]')?.textContent,
+    ).toBe("Yes");
+  });
   it("shows localized titles and enum labels while storing enum IDs", async () => {
     await i18n.changeLanguage("zh-CN");
     const onEdit = vi.fn().mockResolvedValue(undefined);

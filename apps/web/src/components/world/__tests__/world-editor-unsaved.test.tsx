@@ -326,6 +326,28 @@ describe("WorldEditor unsaved changes", () => {
     expect(onSave.mock.calls[0]?.[0].metadata).toEqual(world.metadata);
   });
 
+  it("displays reverseReferenceWarnings returned by PATCH /api/worlds/:id", async () => {
+    const { onSave } = openEditor();
+    mocks.updateWorld.mockResolvedValue({
+      ...world,
+      reverseReferenceWarnings: [
+        {
+          level: "warning",
+          code: "dimension-reference",
+          message: "world.flow@1/main references missing dimension battery",
+        },
+      ],
+    });
+    changeOpening("At the harbor");
+    fireEvent.click(
+      screen.getByRole("button", { name: i18n.t("common.save") }),
+    );
+    await waitFor(() => expect(onSave).toHaveBeenCalledOnce());
+    expect(
+      screen.getByTestId("world-reverse-reference-warnings").textContent,
+    ).toContain("world.flow@1/main references missing dimension battery");
+  });
+
   it("cancels immediately and permits reload when untouched", () => {
     const { onCancel } = openEditor();
     expect(unload()).toBe(false);

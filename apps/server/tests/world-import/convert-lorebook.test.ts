@@ -10,11 +10,12 @@ import {
 } from "../helpers/st-card-fixtures.js";
 
 function loreEntries(result: Awaited<ReturnType<typeof convert>>): LoreEntry[] {
-  return parse(
+  const envelopes = parse(
     result.entries
-      .find((entry) => entry.relativePath === "data/lorebook.yaml")!
+      .find((entry) => entry.relativePath === "content/lorebook.yaml")!
       .content.toString(),
-  ) as LoreEntry[];
+  ) as { contract: string; key: string; order?: number; value: LoreEntry }[];
+  return envelopes.map((envelope) => envelope.value);
 }
 
 it("combines standalone object and array books with character books", async () => {
@@ -24,14 +25,8 @@ it("combines standalone object and array books with character books", async () =
     v2Card(),
   ]);
   expect(result.report.counts.loreEntries).toBe(3);
-  const entries = parse(
-    result.entries
-      .find((entry) => entry.relativePath === "data/lorebook.yaml")!
-      .content.toString(),
-  );
-  expect(new Set(entries.map((entry: { id: string }) => entry.id)).size).toBe(
-    3,
-  );
+  const entries = loreEntries(result);
+  expect(new Set(entries.map((entry) => entry.id)).size).toBe(3);
   for (const entry of entries) {
     expect(entry.content.trim()).not.toBe("");
     expect(entry.strategy === "constant" || entry.keys.length > 0).toBe(true);
@@ -53,11 +48,7 @@ it.each([
     expect(md).toContain("## Premise\n\nIsland almanac");
     expect(md).not.toContain(content);
     expect(result.report.world.summary).not.toContain(content);
-    const entries = parse(
-      result.entries
-        .find((entry) => entry.relativePath === "data/lorebook.yaml")!
-        .content.toString(),
-    );
+    const entries = loreEntries(result);
     expect(entries).toEqual([
       expect.objectContaining({
         content,
@@ -102,11 +93,7 @@ it("maps activation, positions and depth, and aggregates unsupported features", 
       { content: "", constant: true },
     ]),
   ]);
-  const entries = parse(
-    result.entries
-      .find((entry) => entry.relativePath === "data/lorebook.yaml")!
-      .content.toString(),
-  );
+  const entries = loreEntries(result);
   expect(entries).toHaveLength(4);
   expect(entries[0]).toMatchObject({
     keys: ["one"],
@@ -119,8 +106,8 @@ it("maps activation, positions and depth, and aggregates unsupported features", 
     position: "before_plugin",
     extra: { scanDepth: 0 },
   });
-  expect(entries[2].extra).toBeUndefined();
-  expect(entries[3].position).toBe("after_plugin");
+  expect(entries[2]?.extra).toBeUndefined();
+  expect(entries[3]?.position).toBe("after_plugin");
   for (const feature of ["secondary-keys", "probability"])
     expect(result.report.items).toContainEqual(
       expect.objectContaining({
@@ -141,7 +128,7 @@ it("uses unique ids for repeated source names", async () => {
   const result = await convert([worldInfo(), worldInfo()]);
   expect(
     result.entries
-      .find((entry) => entry.relativePath === "data/lorebook.yaml")!
+      .find((entry) => entry.relativePath === "content/lorebook.yaml")!
       .content.toString(),
   ).toContain("st-island-almanac-1-2");
 });
@@ -194,13 +181,9 @@ it("drops long regex keys before trimming literal keys and bounds key count", as
       },
     ]),
   ]);
-  const entries = parse(
-    result.entries
-      .find((entry) => entry.relativePath === "data/lorebook.yaml")!
-      .content.toString(),
-  );
-  expect(entries[0].keys).toHaveLength(64);
-  expect(entries[0].keys.every((key: string) => key.length <= 200)).toBe(true);
+  const entries = loreEntries(result);
+  expect(entries[0]?.keys).toHaveLength(64);
+  expect(entries[0]?.keys.every((key) => key.length <= 200)).toBe(true);
   expect(result.report.items).toContainEqual(
     expect.objectContaining({ code: "regex-keys-dropped", count: 1 }),
   );
@@ -211,12 +194,8 @@ it("defaults invalid insertion orders instead of persisting non-finite values", 
       { content: "Text", constant: true, insertion_order: "invalid" },
     ]),
   ]);
-  const entries = parse(
-    result.entries
-      .find((entry) => entry.relativePath === "data/lorebook.yaml")!
-      .content.toString(),
-  );
-  expect(entries[0].insertionOrder).toBe(100);
+  const entries = loreEntries(result);
+  expect(entries[0]?.insertionOrder).toBe(100);
 });
 it("reports {{char}} and <BOT> in a standalone lorebook instead of removing them silently", async () => {
   const result = await convert([
@@ -270,7 +249,7 @@ it.each([true, false])(
         strategy: "selective",
       });
       for (const output of result.entries.filter(
-        (output) => output.relativePath !== "data/lorebook.yaml",
+        (output) => output.relativePath !== "content/lorebook.yaml",
       ))
         expect(output.content.toString()).not.toContain(item.content);
       expect(result.report.world.summary).not.toContain(item.content);
