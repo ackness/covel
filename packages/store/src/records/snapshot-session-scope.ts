@@ -44,5 +44,15 @@ export function rebindSnapshotPayloadSession(
     ...(payload.turnMessages !== undefined
       ? { turnMessages: rebind(payload.turnMessages) }
       : {}),
+    ...(payload.worldBinding !== undefined
+      ? {
+          worldBinding: payload.worldBinding
+            ? { ...payload.worldBinding, sessionId }
+            : null,
+        }
+      : {}),
+    ...(payload.seedCompletions !== undefined
+      ? { seedCompletions: rebind(payload.seedCompletions) }
+      : {}),
   };
 }

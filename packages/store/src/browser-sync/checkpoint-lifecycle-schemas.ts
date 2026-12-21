@@ -4,6 +4,10 @@ import {
   orchestrationSettingsSchema,
   delegationSnapshotSchema,
 } from "@covel/shared";
+import {
+  sessionSeedCompletionRecordSchema,
+  sessionWorldBindingRecordSchema,
+} from "@covel/shared/world-content";
 import { z } from "zod";
 import {
   turnActionSchema,
@@ -332,6 +336,8 @@ export const snapshotPayloadSchema = z
         ids: z.array(nonEmptyString).min(1),
       })
       .nullable(),
+    worldBinding: sessionWorldBindingRecordSchema.nullable().optional(),
+    seedCompletions: z.array(sessionSeedCompletionRecordSchema).optional(),
   })
   .superRefine((payload, ctx) => {
     const summaries = new Set(

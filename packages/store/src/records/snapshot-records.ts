@@ -13,6 +13,10 @@ import type {
 import type { PluginDataRecord } from "./plugin-records.js";
 import type { SessionRecord } from "./session-records.js";
 import type {
+  SessionSeedCompletionRecord,
+  SessionWorldBindingRecord,
+} from "@covel/shared/world-content";
+import type {
   TurnAction,
   CharacterSchemaRecord,
   ExecutionContext,
@@ -106,6 +110,16 @@ export interface SnapshotPayload {
    * when the snapshot's source branch node is deleted.
    */
   readonly turnMessages?: readonly TurnMessageRecord[];
+  /**
+   * World binding captured at snapshot time so forks from older snapshots
+   * restore the exact revision and receiver bindings of that instant.
+   */
+  readonly worldBinding?: SessionWorldBindingRecord | null;
+  /**
+   * One-time seed completion markers captured at snapshot time so forks from
+   * older snapshots never inherit future seed completions from the parent.
+   */
+  readonly seedCompletions?: readonly SessionSeedCompletionRecord[];
 }
 
 /**

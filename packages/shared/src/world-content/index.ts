@@ -24,6 +24,10 @@ import {
 } from "./fields.js";
 
 export * from "./fields.js";
+export {
+  worldRevisionDigest,
+  type WorldRevisionDigestInput,
+} from "./digest.js";
 
 const jsonValue = z.custom<JsonValue>(isJsonValue);
 export const worldContentRecordSchema = z

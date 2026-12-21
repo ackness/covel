@@ -50,6 +50,8 @@ const SNAPSHOT_TABLES = {
   // Optional prefix archives populated only when the snapshot's branch node is deleted.
   messages: null,
   turnMessages: null,
+  worldBinding: "session_world_bindings",
+  seedCompletions: "session_seed_completions",
 } satisfies Record<keyof SnapshotPayload, StoreTableName | null>;
 
 // Both the runtime schemas and the public checkpoint contract must stay mapped.

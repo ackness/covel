@@ -139,14 +139,14 @@ export const KERNEL_TABLE_OWNERSHIP: Readonly<
   session_world_bindings: {
     owner: "kernel",
     scope: "session",
-    snapshot: "excluded",
+    snapshot: "captured",
     checkpoint: "exported",
     fork: "rebuilt",
   },
   session_seed_completions: {
     owner: "kernel",
     scope: "session",
-    snapshot: "excluded",
+    snapshot: "captured",
     checkpoint: "exported",
     fork: "copied",
   },
