@@ -4,6 +4,7 @@ import {
   resolveI18nText,
   withPendingProposals,
 } from "@covel/plugin-handlers-utils";
+import { conditionFingerprint } from "@covel/plugin-handlers-utils/conditions";
 import { hasJudgeLeaf, inspectCondition } from "../../lib/conditions.js";
 import {
   ACTIVE_OPTIONS,
@@ -387,18 +388,24 @@ async function syncEventsAndOptions(
     const eventConditionMet = inspected.status === "true";
 
     // 5a. Arm semantic story-cue events for 0ms reveal on the next turn.
+    const whenFingerprint = conditionFingerprint(event.when, ctx.locale);
+    const alreadyArmed =
+      armed[event.id] &&
+      typeof armed[event.id].fingerprint === "string" &&
+      armed[event.id].fingerprint === whenFingerprint;
     if (
       event.payload &&
       eventConditionMet &&
       hasJudgeLeaf(event.when) &&
       event.timing !== "pre-turn" &&
-      !armed[event.id] &&
+      !alreadyArmed &&
       isEventAvailable(event, revealed[event.id], turn)
     ) {
       const armedRecord = {
         eventId: event.id,
         armedTurn: turn,
         armedTurnId: ctx.turnId,
+        fingerprint: whenFingerprint,
       };
       armed[event.id] = armedRecord;
       await ctx.pluginData.set(ARMED, event.id, armedRecord);

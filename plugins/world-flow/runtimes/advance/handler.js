@@ -1,8 +1,10 @@
 import {
+  MAX_FLOW_ITEMS,
   flowState,
   nextStage,
   normalizeFlow,
   outputFor,
+  sortFlows,
   stageState,
   stageView,
 } from "../../lib/flow.js";
@@ -12,9 +14,9 @@ export default async function handler(ctx) {
   const progressRows = await ctx.store.listPluginData("progress");
   const progress = new Map(progressRows.map((row) => [row.key, row]));
   const state = flowState(ctx);
-  const flows = rows
-    .map((row) => normalizeFlow(row, ctx.locale))
-    .filter(Boolean);
+  const flows = sortFlows(
+    rows.map((row) => normalizeFlow(row, ctx.locale)).filter(Boolean),
+  );
   const changed = [];
   const views = [];
 
@@ -61,7 +63,8 @@ export default async function handler(ctx) {
     views.push(stageView(flow, selected.stage, status));
   }
 
-  const events = changed.map((entry) => {
+  const boundedChanged = changed.slice(0, MAX_FLOW_ITEMS);
+  const events = boundedChanged.map((entry) => {
     const flow = flows.find((item) => item.id === entry.flowId);
     const stage = flow?.stages.find((item) => item.id === entry.stageId);
     return {
@@ -79,7 +82,7 @@ export default async function handler(ctx) {
 
   return {
     outcome: "success",
-    value: outputFor(views, changed, ctx),
+    value: outputFor(views, boundedChanged, ctx),
     ...(events.length ? { effects: { events } } : {}),
   };
 }

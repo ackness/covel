@@ -12,7 +12,7 @@ import {
   dimensionRecordSchema,
   dimensionSettlementReceiptSchema,
   dimensionUpdatePayloadSchema,
-  keepDerivedDimensionFields,
+  keepComputedDimensionFields,
   materializeDimensionRecords,
 } from "@covel/plugin-handlers-utils/dimensions";
 
@@ -171,7 +171,7 @@ function unknownDimension(id, dimensions) {
  * is not shown it, so a whole value arrives without it, and a model that
  * writes it anyway does not decide it.
  */
-function resolveUpdates(updates, dimensions) {
+function resolveUpdates(updates, dimensions, records) {
   const changed = updates.filter(
     (update) => Object.hasOwn(update, "value") || update.changes?.length,
   );
@@ -191,9 +191,12 @@ function resolveUpdates(updates, dimensions) {
           current.value,
         )
       : update.value;
+    const definition = records?.[update.id]?.definition ?? {
+      schema: current.schema,
+    };
     return {
       ...versioned,
-      value: keepDerivedDimensionFields(current.schema, written, current.value),
+      value: keepComputedDimensionFields(definition, written, current.value),
     };
   });
 }
@@ -259,7 +262,6 @@ export default function ({ tool, z }) {
     ),
     execute: async (params, ctx) => {
       requireClockFollowers(params, ctx);
-      const updates = resolveUpdates(params.updates, ctx.world.dimensions);
       const narrative = ctx.inputSlots?.narrative;
       if (narrative?.cardinality !== "one" || !Array.isArray(narrative.value))
         throw new ToolError(
@@ -269,6 +271,11 @@ export default function ({ tool, z }) {
       const rows = await ctx.store.listPluginData(DIMENSION_DATA_NAMESPACE);
       const records = Object.fromEntries(
         rows.map((row) => [row.key, dimensionRecordSchema.parse(row.value)]),
+      );
+      const updates = resolveUpdates(
+        params.updates,
+        ctx.world.dimensions,
+        records,
       );
       const row = await ctx.store.getPluginData(
         DIMENSION_SETTLEMENT_NAMESPACE,

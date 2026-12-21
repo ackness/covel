@@ -267,9 +267,36 @@ describe("assess + evaluate end-to-end plugin lifecycle", () => {
       pluginData: store.pluginData,
     });
     expect(t1.value.armed).toEqual(["rift-with-meg"]);
-    expect(store.dump("_hidden.armed")["rift-with-meg"]).toBeDefined();
+    expect(store.dump("_hidden.armed")["rift-with-meg"]).toMatchObject({
+      eventId: "rift-with-meg",
+      fingerprint: expect.stringMatching(/^[0-9a-f]{64}$/),
+    });
 
-    // Next turn pre-turn reveals the armed event with zero judge calls.
+    // If the event condition is edited before next turn, the stale armed entry is ignored.
+    const editedStore = makeStore({
+      "_hidden.events": {
+        [semanticEvent.id]: {
+          ...semanticEvent,
+          when: "The protagonist has publicly surrendered to Iron Meg.",
+        },
+      },
+      "_hidden.armed": store.dump("_hidden.armed"),
+      "_hidden.judgments": store.dump("_hidden.judgments"),
+    });
+    const staleEval = await evaluateHandler({
+      sessionId: "s-1",
+      turnId: "t-2",
+      pluginId: "story-events",
+      runtimeId: "story-events/evaluate",
+      locale: "en-US",
+      logicalTurn: 2,
+      playerMessage: "I head back to my lodgings.",
+      inputs: {},
+      pluginData: editedStore.pluginData,
+    });
+    expect(staleEval.value.cue).toBeNull();
+
+    // Unedited event still reveals at 0ms on the next turn.
     const t2Eval = await evaluateHandler({
       sessionId: "s-1",
       turnId: "t-2",

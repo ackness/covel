@@ -4,6 +4,10 @@ import type { JsonValue } from "./types.js";
 export type DimensionValueType =
   "string" | "number" | "integer" | "boolean" | "null" | "object" | "array";
 
+/** Optional display formatting hint for UI panels. */
+export type DimensionValueFormat =
+  "percent" | "meter" | "badge" | "countdown" | "boolean-flag";
+
 /** The supported, closed JSON Schema vocabulary for authored dimension values. */
 export interface DimensionValueSchema {
   readonly type?: DimensionValueType | readonly DimensionValueType[];
@@ -27,6 +31,8 @@ export interface DimensionValueSchema {
   readonly "x-i18n"?: boolean;
   /** Display labels for scalar enum members, keyed by `String(member)`. */
   readonly "x-enumLabels"?: Readonly<Record<string, I18nText>>;
+  /** Optional UI display hint. */
+  readonly "x-format"?: DimensionValueFormat;
   /** The value is computed from the world clock; no model writes it. */
   readonly "x-derive"?: DimensionDerivation;
 }
@@ -54,12 +60,103 @@ export interface DimensionDerivation {
   readonly ranges?: readonly DimensionDerivationRange[];
 }
 
+export type DimensionTransitionPathInput = string | readonly (string | number)[];
+
+export type DimensionTransitionRef =
+  | { readonly dimension: string; readonly path?: DimensionTransitionPathInput }
+  | {
+      readonly self: true | DimensionTransitionPathInput;
+      readonly path?: DimensionTransitionPathInput;
+    }
+  | {
+      readonly prev: true | DimensionTransitionPathInput;
+      readonly path?: DimensionTransitionPathInput;
+    }
+  | { readonly clock: "elapsedSinceStart" | "deltaElapsed" };
+
+export type DimensionTransitionOperatorFields =
+  | { readonly equals: JsonValue }
+  | { readonly notEquals: JsonValue }
+  | { readonly in: readonly JsonValue[] }
+  | { readonly gte: number }
+  | { readonly gt: number }
+  | { readonly lte: number }
+  | { readonly lt: number }
+  | { readonly exists: boolean };
+
+export type DimensionTransitionConditionLeaf = DimensionTransitionRef &
+  DimensionTransitionOperatorFields;
+
+export type DimensionTransitionCondition =
+  | { readonly all: readonly DimensionTransitionCondition[] }
+  | { readonly any: readonly DimensionTransitionCondition[] }
+  | { readonly not: DimensionTransitionCondition }
+  | DimensionTransitionConditionLeaf;
+
+export type DimensionTransitionLiteral = string | number | boolean | null;
+
+export type DimensionTransitionExpr =
+  | DimensionTransitionLiteral
+  | { readonly ref: DimensionTransitionRef }
+  | { readonly add: readonly [DimensionTransitionExpr, DimensionTransitionExpr] }
+  | { readonly sub: readonly [DimensionTransitionExpr, DimensionTransitionExpr] }
+  | { readonly mul: readonly [DimensionTransitionExpr, DimensionTransitionExpr] }
+  | { readonly div: readonly [DimensionTransitionExpr, DimensionTransitionExpr] }
+  | { readonly min: readonly DimensionTransitionExpr[] }
+  | { readonly max: readonly DimensionTransitionExpr[] }
+  | { readonly sum: readonly DimensionTransitionExpr[] }
+  | {
+      readonly clamp: {
+        readonly value: DimensionTransitionExpr;
+        readonly min: number;
+        readonly max: number;
+      };
+    }
+  | { readonly round: DimensionTransitionExpr }
+  | { readonly floor: DimensionTransitionExpr }
+  | { readonly ceil: DimensionTransitionExpr }
+  | { readonly trunc: DimensionTransitionExpr }
+  | {
+      readonly match: {
+        readonly value: DimensionTransitionExpr;
+        readonly cases: Readonly<Record<string, DimensionTransitionLiteral>>;
+        readonly default?: DimensionTransitionLiteral;
+      };
+    }
+  | {
+      readonly applyRate: {
+        readonly base: DimensionTransitionExpr;
+        readonly delta: DimensionTransitionExpr;
+        readonly remainderKey: string;
+        readonly min?: number;
+        readonly max?: number;
+      };
+    };
+
+export interface DimensionTransitionAssignment {
+  readonly path: readonly string[];
+  readonly value: DimensionTransitionExpr;
+}
+
+export interface DimensionTransition {
+  readonly id: string;
+  readonly description?: I18nText;
+  readonly when?: DimensionTransitionCondition;
+  readonly set: readonly DimensionTransitionAssignment[];
+}
+
+export interface DimensionTransitionState {
+  readonly lastElapsed?: number;
+  readonly remainders?: Readonly<Record<string, number>>;
+}
+
 export interface WorldDimensionDefinition {
   readonly name: I18nText;
   readonly description?: I18nText;
   readonly schema: DimensionValueSchema;
   readonly initialValue: JsonValue;
   readonly updateRule?: I18nText;
+  readonly transitions?: readonly DimensionTransition[];
 }
 
 export type WorldDimensions = Readonly<
@@ -77,9 +174,10 @@ export interface DimensionRecord {
   readonly value: JsonValue;
   readonly version: number;
   readonly lastTrackedSource?: DimensionSource;
+  readonly transitionState?: DimensionTransitionState;
 }
 
-/** Public read contract deliberately excludes initial values and maintenance rules. */
+/** Public read contract deliberately excludes initial values, maintenance rules, and transition state. */
 export interface DimensionSnapshotEntry {
   readonly name: I18nText;
   readonly description?: I18nText;
@@ -110,6 +208,7 @@ export interface DimensionUpdate {
   readonly expectedVersion: number;
   readonly value: JsonValue;
   readonly reason?: string;
+  readonly transitionState?: DimensionTransitionState;
 }
 
 export interface DimensionInitializePayload {

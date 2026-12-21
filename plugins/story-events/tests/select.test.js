@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { conditionFingerprint } from "@covel/plugin-handlers-utils/conditions";
 import { selectEvent } from "../lib/select.js";
 
 const state = {
@@ -85,5 +86,58 @@ describe("selectEvent", () => {
     expect(result.event).toBeNull();
     expect(result.diagnostics).toEqual(["broken: unknown dimension: renown"]);
     expect(JSON.stringify(result.diagnostics)).not.toContain("secret");
+  });
+
+  it("honors armed events only when their condition fingerprint matches the current event.when", () => {
+    const semantic = {
+      id: "hidden-door",
+      when: { judge: "The protagonist notices the brass latch.", id: "latch" },
+      payload: "A narrow passage opens behind the paneling.",
+    };
+    const matchingArmed = {
+      "hidden-door": {
+        eventId: "hidden-door",
+        armedTurn: 1,
+        fingerprint: conditionFingerprint(semantic.when, "en-US"),
+      },
+    };
+    expect(
+      selectEvent({
+        events: [semantic],
+        revealed: {},
+        state: { ...state, locale: "en-US" },
+        turn: 2,
+        armed: matchingArmed,
+        evalOptions: { deferSemantic: true },
+      }).event?.id,
+    ).toBe("hidden-door");
+
+    // Edited event.when changes fingerprint -> stale armed entry is ignored.
+    const edited = {
+      ...semantic,
+      when: { judge: "The protagonist pries open the brass latch.", id: "latch" },
+    };
+    expect(
+      selectEvent({
+        events: [edited],
+        revealed: {},
+        state: { ...state, locale: "en-US" },
+        turn: 2,
+        armed: matchingArmed,
+        evalOptions: { deferSemantic: true },
+      }).event,
+    ).toBeNull();
+
+    // Armed entry missing fingerprint is also ignored.
+    expect(
+      selectEvent({
+        events: [semantic],
+        revealed: {},
+        state: { ...state, locale: "en-US" },
+        turn: 2,
+        armed: { "hidden-door": { eventId: "hidden-door", armedTurn: 1 } },
+        evalOptions: { deferSemantic: true },
+      }).event,
+    ).toBeNull();
   });
 });

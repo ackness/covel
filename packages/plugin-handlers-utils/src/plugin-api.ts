@@ -163,6 +163,7 @@ export interface PluginProposalPayloads {
       readonly expectedVersion: number;
       readonly value: JsonValue;
       readonly reason?: string;
+      readonly transitionState?: import("./dimension-types.js").DimensionTransitionState;
     }[];
     readonly source?: {
       readonly resultId: string;

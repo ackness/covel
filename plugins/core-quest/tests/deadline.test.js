@@ -11,6 +11,7 @@ import {
   makeRandom,
 } from "@covel/plugin-test-utils";
 import deadline from "../runtimes/deadline/handler.js";
+import { deadlinePassed } from "../lib/deadlines.js";
 import upsertQuests from "../lib/upsert-quests.js";
 import vocabulary from "../runtimes/vocabulary/handler.js";
 
@@ -384,5 +385,55 @@ describe("core-quest deadlines", () => {
       outcome: "success",
       value: { failed: 0, due: 0, storyContext: null },
     });
+  });
+
+  it("returns null for missing fields with notEquals and invalid paths so quests never falsely fail", () => {
+    // Missing field inside an existing dimension with notEquals -> null (undecided)
+    expect(
+      deadlinePassed(
+        { dimension: "floodline", path: "missingField", notEquals: "trackbed" },
+        { dimensions: { floodline: { value: { stage: "trackbed" } } }, turn: 2 },
+      ),
+    ).toBeNull();
+    // Missing dimension with notEquals -> null
+    expect(
+      deadlinePassed(
+        { dimension: "floodline", path: "stage", notEquals: "trackbed" },
+        { dimensions: {}, turn: 2 },
+      ),
+    ).toBeNull();
+    // Invalid path (empty segment or prototype key) -> null
+    expect(
+      deadlinePassed(
+        { dimension: "floodline", path: "stage.", notEquals: "trackbed" },
+        { dimensions: { floodline: { value: { stage: "knee" } } }, turn: 2 },
+      ),
+    ).toBeNull();
+    expect(
+      deadlinePassed(
+        { dimension: "floodline", path: "__proto__", exists: false },
+        { dimensions: { floodline: { value: { stage: "knee" } } }, turn: 2 },
+      ),
+    ).toBeNull();
+    // Present field still compares cleanly
+    expect(
+      deadlinePassed(
+        { dimension: "floodline", path: "stage", notEquals: "trackbed" },
+        { dimensions: { floodline: { value: { stage: "knee" } } }, turn: 2 },
+      ),
+    ).toBe(true);
+    expect(
+      deadlinePassed(
+        { dimension: "floodline", path: "stage", notEquals: "trackbed" },
+        { dimensions: { floodline: { value: { stage: "trackbed" } } }, turn: 2 },
+      ),
+    ).toBe(false);
+    // Explicit null compares via JSON equality
+    expect(
+      deadlinePassed(
+        { dimension: "floodline", path: "stage", equals: null },
+        { dimensions: { floodline: { value: { stage: null } } }, turn: 2 },
+      ),
+    ).toBe(true);
   });
 });

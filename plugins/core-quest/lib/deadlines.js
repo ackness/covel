@@ -1,7 +1,7 @@
 import {
-  compareCondition,
+  compareCondition3,
   conditionOperatorOf,
-  readConditionPath,
+  readConditionPathStrict,
 } from "@covel/plugin-handlers-utils/conditions";
 
 /**
@@ -19,12 +19,19 @@ import {
  *   `{ score, tier }` from `affinity.tier@1` (`path: tier` or `path: score`);
  * - `{ turnGte: n }`: from session turn `n` on.
  *
- * Leaf comparisons use the public SDK; this plugin supplies their values.
+ * Leaf comparisons use the public SDK's three-valued primitives; `"undecided"`
+ * maps to `null` so missing fields never falsely fail a quest.
  */
+
+function toNullableBoolean(status) {
+  if (status === "true") return true;
+  if (status === "false") return false;
+  return null;
+}
 
 /**
  * Whether a deadline has passed: `true`, `false`, or `null` when it cannot be
- * judged (the dimension or world time is not in this session, or `when` is
+ * judged (the dimension, field, or world time is missing, or `when` is
  * malformed). A deadline that cannot be judged never fails a quest.
  *
  * @param {unknown} when
@@ -37,25 +44,42 @@ export function deadlinePassed(when, state) {
   const operator = conditionOperatorOf(when);
   if (!operator) return null;
   if (typeof when.dimension === "string") {
-    const entry = state.dimensions?.[when.dimension];
-    if (!entry) return null;
-    return compareCondition(
-      operator,
-      readConditionPath(entry.value, when.path),
-      when[operator],
+    if (
+      !state.dimensions ||
+      typeof state.dimensions !== "object" ||
+      !Object.hasOwn(state.dimensions, when.dimension)
+    )
+      return null;
+    const entry = state.dimensions[when.dimension];
+    if (!entry || typeof entry !== "object" || !Object.hasOwn(entry, "value"))
+      return null;
+    return toNullableBoolean(
+      compareCondition3(
+        operator,
+        readConditionPathStrict(entry.value, when.path),
+        when[operator],
+      ),
     );
   }
   if (typeof when.time === "string") {
-    if (!state.time) return null;
-    return compareCondition(operator, state.time[when.time], when[operator]);
+    if (!state.time || typeof state.time !== "object") return null;
+    return toNullableBoolean(
+      compareCondition3(
+        operator,
+        readConditionPathStrict(state.time, when.time),
+        when[operator],
+      ),
+    );
   }
   if (typeof when.affinity === "string") {
     const entry = state.affinity?.get(when.affinity.trim().toLowerCase());
     if (!entry) return null;
-    return compareCondition(
-      operator,
-      readConditionPath(entry, when.path),
-      when[operator],
+    return toNullableBoolean(
+      compareCondition3(
+        operator,
+        readConditionPathStrict(entry, when.path),
+        when[operator],
+      ),
     );
   }
   return null;

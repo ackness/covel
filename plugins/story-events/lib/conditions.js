@@ -1,9 +1,11 @@
 import { isLocaleMap, resolveI18nText } from "@covel/plugin-handlers-utils";
 import {
-  compareCondition,
-  conditionOperatorOf,
   NUMERIC_CONDITION_OPERATORS,
-  readConditionPath,
+  compareCondition3,
+  conditionFingerprint,
+  conditionOperatorOf,
+  parseConditionPath,
+  readConditionPathStrict,
 } from "@covel/plugin-handlers-utils/conditions";
 
 // Hybrid four-valued condition evaluation for hidden story triggers:
@@ -95,8 +97,12 @@ function affinityLeaf(node, operator, state, issues) {
   }
   const key = node.affinity.trim().toLowerCase();
   const entry = state.affinity.get(key);
-  if (operator === "exists" && node.path === undefined)
-    return asStatus(compareCondition("exists", entry, node.exists));
+  if (operator === "exists" && node.path === undefined) {
+    const lookup = entry
+      ? { containerAvailable: true, found: true, value: entry }
+      : { containerAvailable: true, found: false };
+    return compareCondition3("exists", lookup, node.exists);
+  }
   if (!entry) {
     issues.push(`unknown affinity character: ${node.affinity}`);
     return "undecided";
@@ -107,9 +113,9 @@ function affinityLeaf(node, operator, state, issues) {
       : NUMERIC_OPS.has(operator) || typeof node[operator] === "number"
         ? "score"
         : "tier";
-  return asStatus(
-    compareCondition(operator, readConditionPath(entry, field), node[operator]),
-  );
+  const lookup = readConditionPathStrict(entry, field);
+  if (!lookup.containerAvailable && lookup.reason) issues.push(lookup.reason);
+  return compareCondition3(operator, lookup, node[operator]);
 }
 
 function itemLeaf(node, operator, state, issues) {
@@ -120,8 +126,12 @@ function itemLeaf(node, operator, state, issues) {
   const key = node.item.trim().toLowerCase();
   const raw = state.items.get(key);
   const entry = raw && Number(raw.quantity ?? 1) > 0 ? raw : undefined;
-  if (operator === "exists" && node.path === undefined)
-    return asStatus(compareCondition("exists", entry, node.exists));
+  if (operator === "exists" && node.path === undefined) {
+    const lookup = entry
+      ? { containerAvailable: true, found: true, value: entry }
+      : { containerAvailable: true, found: false };
+    return compareCondition3("exists", lookup, node.exists);
+  }
   const field =
     node.path !== undefined
       ? node.path
@@ -129,22 +139,56 @@ function itemLeaf(node, operator, state, issues) {
         ? "quantity"
         : undefined;
   if (!entry) {
-    const actual = field === "quantity" ? 0 : undefined;
-    return asStatus(compareCondition(operator, actual, node[operator]));
+    if (field === "quantity") {
+      return compareCondition3(
+        operator,
+        { containerAvailable: true, found: true, value: 0 },
+        node[operator],
+      );
+    }
+    if (node.path !== undefined) {
+      const parsed = parseConditionPath(node.path);
+      if (!parsed.ok) {
+        issues.push(parsed.reason);
+        return "undecided";
+      }
+    }
+    return compareCondition3(
+      operator,
+      { containerAvailable: true, found: false },
+      node[operator],
+    );
   }
-  const actual = field === undefined ? entry : readConditionPath(entry, field);
-  return asStatus(compareCondition(operator, actual, node[operator]));
+  const lookup = readConditionPathStrict(entry, field);
+  if (!lookup.containerAvailable && lookup.reason) issues.push(lookup.reason);
+  return compareCondition3(operator, lookup, node[operator]);
 }
 
 function attributeLeaf(node, operator, state, issues) {
-  if (!state.playerFields) {
+  if (!state.playerFields || typeof state.playerFields !== "object") {
     issues.push("player character is unavailable");
     return "undecided";
   }
-  const base = state.playerFields[node.attribute];
-  const actual =
-    node.path === undefined ? base : readConditionPath(base, node.path);
-  return asStatus(compareCondition(operator, actual, node[operator]));
+  if (node.path !== undefined) {
+    const parsed = parseConditionPath(node.path);
+    if (!parsed.ok) {
+      issues.push(parsed.reason);
+      return "undecided";
+    }
+  }
+  if (!Object.hasOwn(state.playerFields, node.attribute)) {
+    return compareCondition3(
+      operator,
+      { containerAvailable: true, found: false },
+      node[operator],
+    );
+  }
+  const lookup = readConditionPathStrict(
+    state.playerFields[node.attribute],
+    node.path,
+  );
+  if (!lookup.containerAvailable && lookup.reason) issues.push(lookup.reason);
+  return compareCondition3(operator, lookup, node[operator]);
 }
 
 function judgeLeaf(node, pathKey, state, options, issues, pending) {
@@ -158,8 +202,16 @@ function judgeLeaf(node, pathKey, state, options, issues, pending) {
   const key = `${options.scopeId ?? "root"}#${leafId}`;
   const sticky = node.sticky !== false;
   const scope = node.scope ?? "narrative";
+  const questionFingerprint = conditionFingerprint(node, state.locale);
 
-  const cached = state.judgments?.[key];
+  const rawCached = state.judgments?.[key];
+  const cached =
+    rawCached &&
+    typeof rawCached.questionFingerprint === "string" &&
+    rawCached.questionFingerprint === questionFingerprint
+      ? rawCached
+      : null;
+
   if (cached) {
     if (sticky && cached.met === true) return "true";
     const sameTurn =
@@ -178,10 +230,11 @@ function judgeLeaf(node, pathKey, state, options, issues, pending) {
   pending.push({
     key,
     question,
+    questionFingerprint,
     scope,
     sticky,
     watch: node.watch ?? null,
-    cached: cached ?? null,
+    cached,
   });
   return "pending";
 }
@@ -309,26 +362,32 @@ export function inspectCondition(condition, state, options = {}) {
     }
 
     if (typeof node.dimension === "string") {
-      const entry = state.dimensions?.[node.dimension];
-      if (!entry) return undecided(`unknown dimension: ${node.dimension}`);
+      if (
+        !state.dimensions ||
+        typeof state.dimensions !== "object" ||
+        !Object.hasOwn(state.dimensions, node.dimension)
+      )
+        return undecided(`unknown dimension: ${node.dimension}`);
+      const entry = state.dimensions[node.dimension];
+      if (!entry || typeof entry !== "object" || !Object.hasOwn(entry, "value"))
+        return undecided(`unknown dimension: ${node.dimension}`);
+      const lookup = readConditionPathStrict(entry.value, node.path);
+      if (!lookup.containerAvailable && lookup.reason)
+        issues.push(lookup.reason);
       return {
-        status: asStatus(
-          compareCondition(
-            operator,
-            readConditionPath(entry.value, node.path),
-            node[operator],
-          ),
-        ),
+        status: compareCondition3(operator, lookup, node[operator]),
         pending: [],
       };
     }
 
     if (typeof node.time === "string") {
-      if (!state.time) return undecided("world time is unavailable");
+      if (!state.time || typeof state.time !== "object")
+        return undecided("world time is unavailable");
+      const lookup = readConditionPathStrict(state.time, node.time);
+      if (!lookup.containerAvailable && lookup.reason)
+        issues.push(lookup.reason);
       return {
-        status: asStatus(
-          compareCondition(operator, state.time[node.time], node[operator]),
-        ),
+        status: compareCondition3(operator, lookup, node[operator]),
         pending: [],
       };
     }

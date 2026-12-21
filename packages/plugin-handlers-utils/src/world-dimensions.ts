@@ -25,6 +25,12 @@ export interface ExtensionDimensionValueSchema {
   readonly additionalProperties?: boolean | ExtensionDimensionValueSchema;
   readonly "x-i18n"?: boolean;
   readonly "x-enumLabels"?: Readonly<Record<string, ExtensionWorldI18nText>>;
+  readonly "x-format"?:
+    | "percent"
+    | "meter"
+    | "badge"
+    | "countdown"
+    | "boolean-flag";
   readonly "x-derive"?: {
     readonly source: "clock.elapsedSinceStart";
     readonly start?: number;
@@ -44,6 +50,7 @@ export interface ExtensionDimensionDefinition {
   readonly schema: ExtensionDimensionValueSchema;
   readonly initialValue: JsonValue;
   readonly updateRule?: ExtensionWorldI18nText;
+  readonly transitions?: readonly import("./dimension-types.js").DimensionTransition[];
 }
 export type ExtensionWorldDimensions = Readonly<
   Record<string, ExtensionDimensionDefinition>

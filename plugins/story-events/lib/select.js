@@ -1,4 +1,5 @@
 import { compareText } from "@covel/plugin-handlers-utils";
+import { conditionFingerprint } from "@covel/plugin-handlers-utils/conditions";
 import { evaluateCondition } from "./conditions.js";
 
 /** Whether an event may fire again given its previous reveal record. */
@@ -16,7 +17,8 @@ export function isEventAvailable(event, record, turn) {
  * Choose at most one event with a narrative `payload` to reveal this turn.
  * Higher `priority` wins; ties break by event ID so the choice is deterministic
  * across retries. Armed semantic events (from the previous turn's `audit`) are
- * treated as already met without re-invoking the judge.
+ * treated as already met only when their stored condition fingerprint still
+ * matches the current `event.when` for the session locale.
  */
 export function selectEvent({
   events,
@@ -37,7 +39,16 @@ export function selectEvent({
   for (const event of events) {
     if (!event.payload) continue;
     if (!isEventAvailable(event, revealed[event.id], turn)) continue;
-    if (armed[event.id]) {
+    const armedEntry = armed[event.id];
+    const currentFingerprint = conditionFingerprint(
+      event.when,
+      chainState.locale,
+    );
+    if (
+      armedEntry &&
+      typeof armedEntry.fingerprint === "string" &&
+      armedEntry.fingerprint === currentFingerprint
+    ) {
       candidates.push(event);
       continue;
     }

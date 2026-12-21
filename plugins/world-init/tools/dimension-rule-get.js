@@ -5,7 +5,7 @@ import {
   DIMENSION_SETTLEMENT_NAMESPACE,
   dimensionIdSchema,
   dimensionRecordSchema,
-  dimensionSchemaWithoutDerived,
+  dimensionSchemaWithoutComputed,
   dimensionSettlementReceiptSchema,
 } from "@covel/plugin-handlers-utils/dimensions";
 import { schemaForTracker } from "../lib/schema-for-tracker.js";
@@ -51,7 +51,7 @@ export default function ({ tool, z }) {
           : JSON.stringify(
               schemaForTracker(
                 resolveI18nDeep(
-                  dimensionSchemaWithoutDerived(definition.schema) ??
+                  dimensionSchemaWithoutComputed(definition) ??
                     definition.schema,
                   session.locale,
                 ),

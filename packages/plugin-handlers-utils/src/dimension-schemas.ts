@@ -12,7 +12,17 @@ import {
   derivedDimensionFields,
   deriveDimensionValue,
 } from "./dimension-derive.js";
+import {
+  DIMENSION_MAX_TRANSITIONS,
+  dimensionTransitionSchema,
+  dimensionTransitionStateSchema,
+  validateDimensionTransitions,
+  validateWorldDimensionTransitionCycles,
+} from "./dimension-transition-schemas.js";
+import { dimensionsJsonEqual } from "./json-equal.js";
 import { resolveI18nText } from "./i18n.js";
+
+export { dimensionsJsonEqual } from "./json-equal.js";
 
 export const DIMENSION_DATA_NAMESPACE = "_dimensions";
 export const DIMENSION_SETTLEMENT_NAMESPACE = "_dimension-settlements";
@@ -316,6 +326,10 @@ const recursiveValueSchema: z.ZodType<DimensionValueSchema> = z.lazy(() =>
           "Display labels keyed by enum member. A label never replaces the stored value.",
         )
         .optional(),
+      "x-format": z
+        .enum(["percent", "meter", "badge", "countdown", "boolean-flag"])
+        .describe("Optional display formatting hint for UI panels.")
+        .optional(),
       "x-derive": derivationSchema
         .describe(
           "Computes this value from the world clock in code, in the turn the clock moves: `start + perUnit * source`, kept inside `min` / `max`, or the label `ranges` gives for that number. No model writes a derived value. Allowed on the value itself or on a property reached through `properties` only.",
@@ -410,31 +424,6 @@ export const dimensionValueSchema = z.preprocess(
   boundedDimensionInput,
   dimensionValueSchemaRefined,
 );
-
-export function dimensionsJsonEqual(left: unknown, right: unknown): boolean {
-  if (Object.is(left, right)) return true;
-  if (
-    !left ||
-    !right ||
-    typeof left !== "object" ||
-    typeof right !== "object" ||
-    Array.isArray(left) !== Array.isArray(right)
-  )
-    return false;
-  const a = Object.keys(left);
-  const b = Object.keys(right);
-  return (
-    a.length === b.length &&
-    a.every(
-      (key) =>
-        Object.hasOwn(right, key) &&
-        dimensionsJsonEqual(
-          (left as Record<string, unknown>)[key],
-          (right as Record<string, unknown>)[key],
-        ),
-    )
-  );
-}
 
 function matchesType(value: JsonValue, type: DimensionValueType): boolean {
   if (type === "null") return value === null;
@@ -600,6 +589,13 @@ const dimensionDefinitionShape: z.ZodType<WorldDimensionDefinition> = z
         "Natural-language rule for how the value changes in play. When non-empty, the dimension tracker settles it after each turn. Omit it for static setting.",
       )
       .optional(),
+    transitions: z
+      .array(dimensionTransitionSchema)
+      .max(DIMENSION_MAX_TRANSITIONS)
+      .describe(
+        "Embedded deterministic state transitions evaluated in code after each turn.",
+      )
+      .optional(),
   })
   .superRefine((definition, ctx) => {
     for (const issue of validateDimensionValue(
@@ -609,6 +605,16 @@ const dimensionDefinitionShape: z.ZodType<WorldDimensionDefinition> = z
       ctx.addIssue({
         code: "custom",
         path: ["initialValue", ...issue.path],
+        message: issue.message,
+      });
+    }
+    for (const issue of validateDimensionTransitions(
+      definition.schema,
+      definition.transitions,
+    )) {
+      ctx.addIssue({
+        code: "custom",
+        path: [...issue.path],
         message: issue.message,
       });
     }
@@ -666,7 +672,17 @@ function boundedDimensionMapInput(
 
 export const worldDimensionsSchema: z.ZodType<WorldDimensions> = z.preprocess(
   boundedDimensionMapInput,
-  z.record(dimensionIdSchema, worldDimensionDefinitionSchema),
+  z
+    .record(dimensionIdSchema, worldDimensionDefinitionSchema)
+    .superRefine((dimensions, ctx) => {
+      for (const issue of validateWorldDimensionTransitionCycles(dimensions)) {
+        ctx.addIssue({
+          code: "custom",
+          path: [...issue.path],
+          message: issue.message,
+        });
+      }
+    }),
 );
 
 export const dimensionSourceSchema = z.strictObject({
@@ -679,6 +695,7 @@ const dimensionRecordShape = z.strictObject({
   value: dimensionJsonSchema,
   version: z.number().int().positive(),
   lastTrackedSource: dimensionSourceSchema.optional(),
+  transitionState: dimensionTransitionStateSchema.optional(),
 });
 
 export const dimensionRecordSchema: z.ZodType<DimensionRecord> =

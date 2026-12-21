@@ -4,6 +4,7 @@ import {
   resolveI18nText,
   withPendingProposals,
 } from "@covel/plugin-handlers-utils";
+import { conditionFingerprint } from "@covel/plugin-handlers-utils/conditions";
 import { hasJudgeLeaf, inspectCondition } from "../../lib/conditions.js";
 import {
   ACTIVE_OPTIONS,
@@ -472,7 +473,12 @@ export default async function handler(ctx) {
     for (const event of events) {
       if (event.timing !== "pre-turn" || !event.payload) continue;
       if (!isEventAvailable(event, revealed[event.id], turn)) continue;
-      if (armed[event.id] || !hasJudgeLeaf(event.when)) continue;
+      const armedEntry = armed[event.id];
+      const alreadyArmed =
+        armedEntry &&
+        typeof armedEntry.fingerprint === "string" &&
+        armedEntry.fingerprint === conditionFingerprint(event.when, ctx.locale);
+      if (alreadyArmed || !hasJudgeLeaf(event.when)) continue;
       const inspected = inspectCondition(event.when, state, {
         scopeId: event.id,
         semanticEnabled: true,

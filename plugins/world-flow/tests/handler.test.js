@@ -181,4 +181,44 @@ describe("world-flow handlers", () => {
     ]);
     expect(result.value.storyContext.content).toContain("Demo Flow — Next");
   });
+
+  it("deterministically sorts and caps output to 32 flows when more than 32 flows exist", async () => {
+    const manyFlows = Array.from({ length: 40 }, (_, idx) => {
+      const id = `flow-${String(40 - idx).padStart(2, "0")}`;
+      return {
+        key: id,
+        value: {
+          id,
+          title: id,
+          stages: [
+            {
+              id: "s1",
+              title: "S1",
+              brief: "Brief",
+              when: { turn: true, gte: 1 },
+            },
+          ],
+        },
+      };
+    });
+    const set = vi.fn(async () => undefined);
+    const ctx = {
+      ...makeContext(),
+      store: {
+        listPluginData: vi.fn(async (ns) => (ns === "flows" ? manyFlows : [])),
+      },
+      pluginData: { set },
+    };
+    const advResult = await advance(ctx);
+    expect(advResult.value.flows).toHaveLength(32);
+    expect(advResult.value.changed).toHaveLength(32);
+    expect(advResult.effects.events).toHaveLength(32);
+    expect(advResult.value.flows[0].flowId).toBe("flow-01");
+    expect(advResult.value.flows[31].flowId).toBe("flow-32");
+
+    const ctxResult = await context({ ...ctx, runtimeId: "world-flow/context" });
+    expect(ctxResult.value.flows).toHaveLength(32);
+    expect(ctxResult.value.flows[0].flowId).toBe("flow-01");
+    expect(ctxResult.value.flows[31].flowId).toBe("flow-32");
+  });
 });

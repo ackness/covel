@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { conditionFingerprint } from "@covel/plugin-handlers-utils/conditions";
 import {
   collectConditionRefs,
   evaluateCondition,
@@ -298,7 +299,7 @@ describe("four-valued semantic short-circuiting", () => {
     expect(pending.pending).toHaveLength(1);
     expect(pending.pending[0].key).toBe("evt#suspect-broker");
 
-    // Sticky cached verdict resolves to true immediately without re-judging.
+    // Sticky cached verdict resolves to true immediately when questionFingerprint matches.
     const cached = inspectCondition(
       {
         all: [{ dimension: "location", equals: "lighthouse" }, judgeLeaf],
@@ -306,12 +307,37 @@ describe("four-valued semantic short-circuiting", () => {
       {
         ...state,
         judgments: {
-          "evt#suspect-broker": { met: true, sticky: true },
+          "evt#suspect-broker": {
+            met: true,
+            sticky: true,
+            questionFingerprint: conditionFingerprint(judgeLeaf),
+          },
         },
       },
       { scopeId: "evt" },
     );
     expect(cached).toEqual({ status: "true", pending: [], issues: [] });
+
+    // Stale/missing questionFingerprint invalidates the sticky cache and triggers re-evaluation.
+    const staleCached = inspectCondition(
+      {
+        all: [{ dimension: "location", equals: "lighthouse" }, judgeLeaf],
+      },
+      {
+        ...state,
+        judgments: {
+          "evt#suspect-broker": {
+            met: true,
+            sticky: true,
+            questionFingerprint: "stale-fingerprint",
+          },
+        },
+      },
+      { scopeId: "evt" },
+    );
+    expect(staleCached.status).toBe("pending");
+    expect(staleCached.pending).toHaveLength(1);
+    expect(staleCached.pending[0].cached).toBeNull();
 
     // String shorthand works and respects `semanticEnabled: false`.
     expect(
@@ -389,6 +415,7 @@ describe("four-valued semantic short-circuiting", () => {
           phase: "pre-turn",
           turnId: "t-1",
           sourceTurnId: "t-1",
+          questionFingerprint: conditionFingerprint(leaf),
         },
       },
     };
@@ -413,5 +440,68 @@ describe("four-valued semantic short-circuiting", () => {
       inspectCondition(leaf, trueState, { scopeId: "ev", phase: "audit" })
         .status,
     ).toBe("true");
+  });
+
+  it("keeps missing fields undecided under notEquals and invalidates sticky judge cache on locale translation edits", () => {
+    // Missing field inside an existing dimension must stay undecided, never satisfying notEquals or not(equals)
+    expect(
+      inspectCondition(
+        { dimension: "reputation", path: "missingField", notEquals: "wanted" },
+        state,
+      ).status,
+    ).toBe("undecided");
+    expect(
+      inspectCondition(
+        {
+          not: {
+            dimension: "reputation",
+            path: "missingField",
+            equals: "wanted",
+          },
+        },
+        state,
+      ).status,
+    ).toBe("undecided");
+    // Missing player attribute with notEquals stays undecided
+    expect(
+      inspectCondition(
+        { attribute: "missingAttr", notEquals: "noble" },
+        { ...state, playerFields: { origin: "undertow" } },
+      ).status,
+    ).toBe("undecided");
+
+    // Editing a translated judge prompt invalidates sticky cache for that locale
+    const localizedLeaf = {
+      id: "keeper-warning",
+      judge: {
+        "en-US": "The keeper warns you about the tide.",
+        "zh-CN": "守灯人警告你注意潮水。",
+      },
+    };
+    const editedLeaf = {
+      id: "keeper-warning",
+      judge: {
+        "en-US": "The keeper warns you about the tide.",
+        "zh-CN": "守灯人劝你立刻离开灯塔。",
+      },
+    };
+    const storedFpZh = conditionFingerprint(localizedLeaf, "zh-CN");
+    const zhState = {
+      ...state,
+      locale: "zh-CN",
+      judgments: {
+        "ev#keeper-warning": {
+          met: true,
+          sticky: true,
+          questionFingerprint: storedFpZh,
+        },
+      },
+    };
+    expect(
+      inspectCondition(localizedLeaf, zhState, { scopeId: "ev" }).status,
+    ).toBe("true");
+    expect(
+      inspectCondition(editedLeaf, zhState, { scopeId: "ev" }).status,
+    ).toBe("pending");
   });
 });

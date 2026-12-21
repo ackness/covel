@@ -8,9 +8,9 @@ import {
   DIMENSION_DATA_NAMESPACE,
   derivedDimensionFields,
   dimensionRecordSchema,
-  dimensionSchemaWithoutDerived,
+  dimensionSchemaWithoutComputed,
   dimensionSnapshotFromRecords,
-  dimensionValueWithoutDerived,
+  dimensionValueWithoutComputed,
   projectDimensionSnapshot,
 } from "@covel/plugin-handlers-utils/dimensions";
 import { schemaForTracker } from "../lib/schema-for-tracker.js";
@@ -105,7 +105,8 @@ export default function (covel) {
             const { definition } = dimensionRecordSchema.parse(row.value);
             return (
               definition.updateRule ||
-              derivedDimensionFields(definition.schema).length
+              derivedDimensionFields(definition.schema).length ||
+              (definition.transitions?.length ?? 0) > 0
             );
           })
           .map((row) => row.key),
@@ -174,10 +175,10 @@ export default function (covel) {
           `rule: ${rule}`,
           // Titles and enum labels are locale maps for the panels. The model
           // reads one language: the session's.
-          `schema: ${JSON.stringify(schemaForTracker(resolveI18nDeep(dimensionSchemaWithoutDerived(schema) ?? schema, ctx.locale)))}`,
+          `schema: ${JSON.stringify(schemaForTracker(resolveI18nDeep(dimensionSchemaWithoutComputed(record.definition) ?? schema, ctx.locale)))}`,
           "</dimension>",
         ].join("\n");
-        const value = `${id}: ${JSON.stringify(modelFacingJson(dimensionValueWithoutDerived(schema, frozen ? frozen.value : record.value)))}`;
+        const value = `${id}: ${JSON.stringify(modelFacingJson(dimensionValueWithoutComputed(record.definition, frozen ? frozen.value : record.value)))}`;
         if (used + block.length + value.length <= FULL_RULES_BUDGET) {
           complete.push(block);
           values.push(value);

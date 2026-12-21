@@ -401,6 +401,9 @@ export async function persistJudgeVerdicts(
       met: verdict.met,
       confidence: verdict.confidence,
       sticky: candidate.sticky,
+      ...(candidate.questionFingerprint
+        ? { questionFingerprint: candidate.questionFingerprint }
+        : {}),
       ...(phase ? { phase } : {}),
       turn,
       turnId: ctx.turnId,

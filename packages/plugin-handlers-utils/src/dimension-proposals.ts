@@ -10,6 +10,7 @@ import {
   worldDimensionsSchema,
   resolveWorldDimensionsLocale,
 } from "./dimension-schemas.js";
+import { dimensionTransitionStateSchema } from "./dimension-transition-schemas.js";
 import type {
   DimensionRecord,
   DimensionUpdatePayload,
@@ -28,6 +29,7 @@ export const dimensionUpdatePayloadSchema: z.ZodType<DimensionUpdatePayload> = z
           expectedVersion: z.number().int().positive(),
           value: dimensionJsonSchema,
           reason: z.string().max(2000).optional(),
+          transitionState: dimensionTransitionStateSchema.optional(),
         }),
       )
       .max(DIMENSION_MAX_UPDATES)
@@ -151,13 +153,21 @@ export function materializeDimensionRecords(
       throw new DimensionValidationError(
         `Invalid dimension ${update.id}: ${issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`).join("; ")}`,
       );
+    const nextTransitionState =
+      update.transitionState !== undefined
+        ? structuredClone(update.transitionState)
+        : existing.transitionState;
+    const changed =
+      !dimensionsJsonEqual(existing.value, update.value) ||
+      !dimensionsJsonEqual(existing.transitionState, nextTransitionState);
     records[update.id] = dimensionRecordSchema.parse({
       ...existing,
       value: structuredClone(update.value),
-      version:
-        existing.version +
-        (dimensionsJsonEqual(existing.value, update.value) ? 0 : 1),
+      version: existing.version + (changed ? 1 : 0),
       ...(payload.source ? { lastTrackedSource: payload.source } : {}),
+      ...(nextTransitionState !== undefined
+        ? { transitionState: nextTransitionState }
+        : {}),
     });
   }
   return records;

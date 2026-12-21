@@ -896,4 +896,81 @@ describe("settlement receipt retention", () => {
     expect(keys).toContain("old-6");
     expect(keys).toHaveLength(22);
   });
+
+  it("persists transitionState atomically under CAS, keeps it out of public events, and preserves it across tracker updates", async () => {
+    const store = await setup(() => createSqliteStore(":memory:"));
+    const pipeline = createCommitPipeline(store);
+
+    // 1. Transition-state-only commit persists under CAS, bumps version, and emits no public dimensions.changed event.
+    const [stateOnly] = await pipeline.commitAll([
+      proposal({
+        updates: [
+          {
+            id: "reputation",
+            expectedVersion: 1,
+            value: 0,
+            transitionState: { lastElapsed: 7, remainders: { drain: -0.1 } },
+          },
+        ],
+      }),
+    ]);
+    expect(stateOnly!.committed).toBe(true);
+    expect(stateOnly!.event).toBeUndefined();
+    const afterStateOnly = (await store.getPluginData(
+      "s",
+      "owner",
+      DIMENSION_DATA_NAMESPACE,
+      "reputation",
+    ))!.value as DimensionRecord;
+    expect(afterStateOnly.version).toBe(2);
+    expect(afterStateOnly.transitionState).toEqual({
+      lastElapsed: 7,
+      remainders: { drain: -0.1 },
+    });
+
+    // 2. Stale expectedVersion fails with dimension-version-conflict.
+    const [stale] = await pipeline.commitAll([
+      proposal({
+        updates: [
+          {
+            id: "reputation",
+            expectedVersion: 1,
+            value: 5,
+            transitionState: { lastElapsed: 10 },
+          },
+        ],
+      }),
+    ]);
+    expect(stale!.committed).toBe(false);
+    expect(stale!.code).toBe("dimension-version-conflict");
+
+    // 3. Value update without transitionState preserves persisted transitionState and never leaks it in dimensions.changed.
+    const [valueChange] = await pipeline.commitAll([
+      proposal({
+        updates: [{ id: "reputation", expectedVersion: 2, value: 10 }],
+      }),
+    ]);
+    expect(valueChange!.committed).toBe(true);
+    expect(valueChange!.event?.type).toBe("dimensions.changed");
+    const publicDim = (
+      valueChange!.event?.payload as {
+        dimensions: Record<string, Record<string, unknown>>;
+      }
+    ).dimensions.reputation!;
+    expect(publicDim.value).toBe(10);
+    expect("transitionState" in publicDim).toBe(false);
+
+    const afterValueChange = (await store.getPluginData(
+      "s",
+      "owner",
+      DIMENSION_DATA_NAMESPACE,
+      "reputation",
+    ))!.value as DimensionRecord;
+    expect(afterValueChange.version).toBe(3);
+    expect(afterValueChange.value).toBe(10);
+    expect(afterValueChange.transitionState).toEqual({
+      lastElapsed: 7,
+      remainders: { drain: -0.1 },
+    });
+  });
 });

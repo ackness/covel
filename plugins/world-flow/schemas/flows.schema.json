@@ -15,6 +15,7 @@
       "type": "array",
       "minItems": 1,
       "maxItems": 32,
+      "uniqueItems": true,
       "items": { "$ref": "#/$defs/stage" }
     }
   },
@@ -69,14 +70,20 @@
       "type": "object",
       "properties": {
         "dimension": { "type": "string", "minLength": 1 },
-        "time": { "type": "string", "minLength": 1 },
-        "turn": { "type": "boolean" },
+        "time": { "type": "string", "pattern": "^[^.]+(\\.[^.]+)*$" },
+        "turn": { "const": true },
         "path": {
           "anyOf": [
-            { "type": "string" },
+            { "type": "string", "pattern": "^[^.]+(\\.[^.]+)*$" },
             {
               "type": "array",
-              "items": { "anyOf": [{ "type": "string" }, { "type": "integer" }] }
+              "maxItems": 16,
+              "items": {
+                "anyOf": [
+                  { "type": "string", "minLength": 1 },
+                  { "type": "integer", "minimum": 0 }
+                ]
+              }
             }
           ]
         },
@@ -89,18 +96,28 @@
         "lt": { "type": "number" },
         "exists": { "type": "boolean" }
       },
-      "oneOf": [
+      "allOf": [
         {
-          "required": ["dimension"],
-          "not": { "anyOf": [{ "required": ["time"] }, { "required": ["turn"] }] }
+          "oneOf": [
+            { "required": ["dimension"] },
+            { "required": ["time"] },
+            {
+              "required": ["turn"],
+              "not": { "required": ["path"] }
+            }
+          ]
         },
         {
-          "required": ["time"],
-          "not": { "anyOf": [{ "required": ["dimension"] }, { "required": ["turn"] }] }
-        },
-        {
-          "required": ["turn"],
-          "not": { "anyOf": [{ "required": ["dimension"] }, { "required": ["time"] }] }
+          "oneOf": [
+            { "required": ["equals"] },
+            { "required": ["notEquals"] },
+            { "required": ["in"] },
+            { "required": ["gte"] },
+            { "required": ["gt"] },
+            { "required": ["lte"] },
+            { "required": ["lt"] },
+            { "required": ["exists"] }
+          ]
         }
       ],
       "additionalProperties": false

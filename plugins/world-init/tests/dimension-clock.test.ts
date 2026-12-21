@@ -285,4 +285,149 @@ describe("the tracker beside a derived field", () => {
     )) as { id: string }[];
     expect(segments.map((segment) => segment.id)).toEqual(["dimensions"]);
   });
+
+  it("evaluates embedded transitions via ctx.store, overlays tracker writes, and strips unconditionally computed fields", async () => {
+    const batteryDef = {
+      name: "Train Battery",
+      schema: {
+        type: "object",
+        properties: {
+          reserve: {
+            type: "integer",
+            minimum: 0,
+            maximum: 100,
+            "x-format": "percent",
+          },
+          lighting: { type: "string", enum: ["off", "low", "full"] },
+          statusLabel: { type: "string", enum: ["ok", "empty"] },
+        },
+        required: ["reserve", "lighting", "statusLabel"],
+        additionalProperties: false,
+      },
+      initialValue: { reserve: 72, lighting: "low", statusLabel: "ok" },
+      updateRule: "Switch lighting when the narrative changes it.",
+      transitions: [
+        {
+          id: "drain",
+          when: { clock: "deltaElapsed", gt: 0 },
+          set: [
+            {
+              path: ["reserve"],
+              value: {
+                applyRate: {
+                  base: { ref: { self: "reserve" } },
+                  delta: {
+                    sub: [
+                      0,
+                      {
+                        div: [
+                          {
+                            mul: [
+                              {
+                                match: {
+                                  value: { ref: { self: "lighting" } },
+                                  cases: { off: 0, low: 3, full: 8 },
+                                },
+                              },
+                              { ref: { clock: "deltaElapsed" } },
+                            ],
+                          },
+                          10,
+                        ],
+                      },
+                    ],
+                  },
+                  remainderKey: "drain",
+                  min: 0,
+                  max: 100,
+                },
+              },
+            },
+          ],
+        },
+        {
+          id: "derive-label",
+          set: [
+            {
+              path: ["statusLabel"],
+              value: {
+                match: {
+                  value: { ref: { self: "reserve" } },
+                  cases: { "0": "empty" },
+                  default: "ok",
+                },
+              },
+            },
+          ],
+        },
+      ],
+    };
+
+    const storedRecords = {
+      battery: {
+        definition: batteryDef,
+        value: batteryDef.initialValue,
+        version: 1,
+      },
+    } as never as Records;
+
+    // Simulate tracker having just turned lighting to "full" in the same turn (overlaid in ctx.world.dimensions, version 2)
+    const overlaidSnapshot = {
+      battery: {
+        name: batteryDef.name,
+        schema: batteryDef.schema,
+        value: { reserve: 72, lighting: "full", statusLabel: "ok" },
+        version: 2,
+      },
+    };
+
+    const result = await deriveFromClock({
+      ...base,
+      world: { dimensions: overlaidSnapshot },
+      store: {
+        listPluginData: async () =>
+          Object.entries(storedRecords).map(([key, value]) => ({ key, value })),
+      },
+      inputs: { worldTime: { value: { elapsedSinceStart: 10 } } },
+    });
+    const proposals = getPendingProposals(result);
+    expect(proposals).toHaveLength(1);
+    expect(proposals[0]!.payload.updates).toEqual([
+      {
+        id: "battery",
+        expectedVersion: 2,
+        value: { reserve: 64, lighting: "full", statusLabel: "ok" },
+        transitionState: { lastElapsed: 10, remainders: { drain: 0 } },
+      },
+    ]);
+
+    // Tracker prompt hides unconditionally computed `statusLabel`, while keeping `lighting` and `reserve` writable.
+    type Segment = { id: string; content: string };
+    type Handler = (input: unknown, ctx: unknown) => Promise<Segment[]>;
+    const handlers = new Map<string, Handler>();
+    register({
+      provideExtension: (
+        _point: string,
+        id: string,
+        { handler }: { handler: Handler },
+      ) => handlers.set(id, handler),
+      registerTool: () => {},
+      toolkit: { tool, z },
+      on: () => {},
+    } as never);
+    const trackerCtx = {
+      locale: "en-US",
+      pluginData: {
+        list: async () =>
+          Object.entries(storedRecords).map(([key, value]) => ({ key, value })),
+      },
+      world: { dimensions: snapshot(storedRecords) },
+    };
+    const rulesText = (await handlers.get("dimension-rules")!({}, trackerCtx))
+      .map((s) => s.content)
+      .join("\n");
+    expect(rulesText).toContain("lighting");
+    expect(rulesText).toContain("reserve");
+    expect(rulesText).not.toContain("statusLabel");
+  });
 });
