@@ -373,6 +373,7 @@ export const pluginSummarySchema: z.ZodType<PluginSummary> = z
 
 export const pluginPackSchema = z
   .object({
+    selectionPolicy: z.enum(["standard", "explicit-only"]).optional(),
     id: z.string().min(1),
     label: i18nTextSchema,
     description: i18nTextSchema.optional(),
@@ -501,6 +502,7 @@ export const worldPatchRequestSchema: z.ZodType<WorldPatchRequest> = z
 
 export const worldWireRecordSchema = z
   .object({
+    currentRevisionId: z.string().min(1).optional(),
     id: z.string(),
     name: z.string(),
     description: z.string(),

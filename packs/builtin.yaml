@@ -71,6 +71,7 @@
   recommended:
     - memory
 - id: narrative-only
+  selectionPolicy: explicit-only
   label:
     zh-CN: 纯故事
     en-US: Story Only

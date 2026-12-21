@@ -217,3 +217,100 @@ it("does not add new world providers or core defaults during unrelated live chan
     },
   ]);
 });
+
+it("explicit-only resolves required dependencies but omits defaults and world-driven additions", () => {
+  const plan = resolveSessionPlugins({
+    selectionPolicy: "explicit-only",
+    requested: ["story"],
+    requiredContracts: ["feature@1"],
+    requiredDataContracts: ["notes@1"],
+    globalDefaults: ["helper"],
+    plugins: [
+      candidate("story", { requires: ["a@1"] }),
+      candidate("a", { provides: ["a@1"], requires: ["b@1"] }),
+      candidate("b", { kind: "core", provides: ["b@1"] }),
+      candidate("other", { kind: "core" }),
+      candidate("helper"),
+      receiver(),
+      candidate("feature", { provides: ["feature@1"] }),
+    ],
+  });
+  expect(plan.active).toEqual(["story", "a", "b"]);
+  expect(plan.autoAdded).toEqual(["a", "b"]);
+  expect(plan.unmet).toEqual([
+    { contract: "feature@1", code: "excluded", candidates: ["feature"] },
+  ]);
+  expect(plan.unmetData).toEqual([
+    { contract: "notes@1", code: "excluded", candidates: ["receiver"] },
+  ]);
+});
+
+it("explicit-only drops orphaned core dependencies and still reports failed requests", () => {
+  const plan = resolveSessionPlugins({
+    selectionPolicy: "explicit-only",
+    requested: ["consumer"],
+    plugins: [
+      candidate("consumer", { requires: ["storage@1", "missing@1"] }),
+      candidate("dependency", { kind: "core", provides: ["storage@1"] }),
+    ],
+  });
+  expect(plan.active).toEqual([]);
+  expect(plan.rejected).toMatchObject([
+    { pluginId: "consumer", contract: "missing@1" },
+  ]);
+});
+
+it.each([
+  [
+    "presentation",
+    { runtimes: [{ presentation: { budget: { calls: 0, generations: 0 } } }] },
+  ],
+  ["setup", { runtimes: [{ stage: "setup" }] }],
+  ["narrator", { provides: ["b@1", "narrative-engine@2"] }],
+  ["explicit conflict", { conflicts: ["story@1"] }],
+] satisfies [string, Partial<SessionPluginCandidate>][])(
+  "checks transitive %s before inferring a receiver",
+  (_, extra) => {
+    const plugins = [
+      candidate("story", {
+        provides: [
+          "story@1",
+          { contract: "narrative-engine@2", default: true },
+        ],
+      }),
+      receiver("receiver", { requires: ["a@1"] }),
+      candidate("a", { provides: ["a@1"], requires: ["b@1"] }),
+      candidate("b", { provides: ["b@1"], ...extra }),
+    ];
+    const plan = resolve([], { plugins, selectionPolicy: "standard" });
+    expect(plan.active).toEqual(["story"]);
+    expect(plan.autoAdded).toEqual([]);
+    expect(plan.unmetData[0]?.contract).toBe("notes@1");
+    expect(
+      resolve([], { plugins: [...plugins, receiver("safe")] }).active,
+    ).toEqual(["story", "safe"]);
+  },
+);
+it("continues inferring safe receivers when another request lacks a provider", () => {
+  expect(
+    resolve(
+      [receiver(), candidate("unavailable", { requires: ["missing@1"] })],
+      { requested: ["story", "unavailable"] },
+    ).active,
+  ).toEqual(["story", "receiver"]);
+});
+it("terminates on transitive cycles and reuses an explicitly selected presentation provider", () => {
+  const plan = resolve(
+    [
+      receiver("receiver", { requires: ["a@1"] }),
+      candidate("a", { provides: ["a@1"], requires: ["b@1", "screen@1"] }),
+      candidate("b", { provides: ["b@1"], requires: ["a@1"] }),
+      candidate("screen", {
+        provides: ["screen@1"],
+        runtimes: [{ presentation: { budget: { calls: 0, generations: 0 } } }],
+      }),
+    ],
+    { requested: ["story", "screen"] },
+  );
+  expect(plan.active).toEqual(["story", "screen", "receiver", "a", "b"]);
+});

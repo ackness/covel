@@ -4,7 +4,6 @@ import {
   pluginCommandsSchema,
   pluginEntryPathSchema,
   runtimeManifestInputSchema,
-  worldProjectionMapSchema,
 } from "../src/schemas/plugin.js";
 import { pluginManifestSchema } from "../src/schemas/plugin-manifest.js";
 import { runtimeAuthoringManifestSchema } from "../src/schemas/runtime-manifest.js";
@@ -86,6 +85,8 @@ describe("plugin manifest dataSchemas", () => {
     expect(manifest.dataSchemas).toEqual({
       relationships: {
         namespace: "relationships",
+        visibility: "public",
+        readMode: "readonly",
         schemaVersion: 1,
         acceptsWorldData: true,
         schema: "./schemas/relationships.schema.json",
@@ -136,62 +137,6 @@ describe("plugin manifest dataSchemas", () => {
     expect(() => pluginEntryPathSchema.parse("../outside/entry.js")).toThrow(
       /plugin-relative/,
     );
-  });
-
-  it("accepts strict plugin-scoped world projection declarations", () => {
-    const projections = worldProjectionMapSchema.parse({
-      characters: {
-        from: "plugin://character-blueprint/blueprints",
-        handler: "server/project-characters.js",
-        outputs: {
-          characters: { namespace: "characters", key: "characterId" },
-        },
-      },
-    });
-
-    expect(projections.characters).toEqual({
-      from: "plugin://character-blueprint/blueprints",
-      handler: "server/project-characters.js",
-      outputs: {
-        characters: { namespace: "characters", key: "characterId" },
-      },
-    });
-  });
-
-  it("rejects unsafe or structurally invalid world projections", () => {
-    expect(() =>
-      worldProjectionMapSchema.parse({
-        Characters: {
-          from: "plugin://characters",
-          handler: "server/project.js",
-          outputs: {
-            characters: { namespace: "characters", key: "characterId" },
-          },
-        },
-      }),
-    ).toThrow(/projection\/output id/);
-
-    expect(() =>
-      worldProjectionMapSchema.parse({
-        characters: {
-          from: "plugin://characters",
-          handler: "../outside/project.js",
-          outputs: {},
-        },
-      }),
-    ).toThrow(/plugin-relative/);
-
-    expect(() =>
-      worldProjectionMapSchema.parse({
-        characters: {
-          from: " ",
-          handler: "server/project.js",
-          outputs: {
-            characters: { namespace: "characters", key: "character.id" },
-          },
-        },
-      }),
-    ).toThrow();
   });
 
   it("accepts versioned package contracts and rejects legacy relation fields", () => {
@@ -246,73 +191,6 @@ describe("plugin manifest dataSchemas", () => {
         permissions: { http: [{ origin: "http://api.example.com" }] },
       }).success,
     ).toBe(false);
-  });
-
-  it("accepts a world data source inside the world package and rejects one outside it", () => {
-    const withSource = (sourcePath: string) => ({
-      id: "probe",
-      kind: "plugin",
-      description: "Probe",
-      contributes: {
-        data: {
-          records: {
-            version: 1,
-            schema: "./schemas/records.json",
-            accepts: ["probe.records@1"],
-            authoring: {
-              title: "Records",
-              source: { path: sourcePath },
-            },
-          },
-        },
-      },
-    });
-    // `.old`, `.bak` and `.min` belong to the file name; none is an edition.
-    for (const inside of [
-      "data/records.json",
-      "media/scenes.registry.json",
-      "characters/characters.old.json",
-      "data/lorebook.bak.yaml",
-      "media/scenes.min.json",
-    ])
-      expect(pluginManifestSchema.safeParse(withSource(inside)).success).toBe(
-        true,
-      );
-    // The world generator writes a contract's records at this path.
-    for (const outside of [
-      "../escaped.json",
-      "data/../../escaped.json",
-      "/tmp/escaped.json",
-      "C:\\escaped.json",
-    ])
-      expect(pluginManifestSchema.safeParse(withSource(outside)).success).toBe(
-        false,
-      );
-    // A path the kernel or the package owns would take a convention away
-    // from every world, whatever the case or the edition.
-    for (const reserved of [
-      "data/dimensions.yaml",
-      "data/lorebook.yaml",
-      "characters/characters.json",
-      "Data/Dimensions.yaml",
-      "./data/lorebook.yaml",
-      "world.yaml",
-      "world.zh-CN.yaml",
-      "world.yue-HK.yaml",
-      "WORLD.md",
-      "WORLD.en.md",
-      "data/lorebook.fr.yaml",
-      "characters/characters.en-US.json",
-      "data/world.data.yaml",
-      "media/gallery",
-      "media/gallery/extra.json",
-    ]) {
-      const result = pluginManifestSchema.safeParse(withSource(reserved));
-      expect(result.success, reserved).toBe(false);
-      expect(result.error?.issues[0]?.message, reserved).toContain(
-        "must not name a file the kernel or the world package owns",
-      );
-    }
   });
 
   it("accepts references to world dimensions found at any depth", () => {
@@ -427,39 +305,6 @@ describe("fields the author need not write", () => {
     // The loader fills the id in from the directory name.
     expect(parsed.id).toBeUndefined();
     expect(parsed.kind).toBe("plugin");
-  });
-
-  it("works out a data source's kind from its path", () => {
-    const withPath = (sourcePath: string) =>
-      pluginManifestSchema.safeParse({
-        description: "Probe",
-        contributes: {
-          data: {
-            notes: {
-              schema: "./notes.json",
-              accepts: ["probe.notes@1"],
-              authoring: { title: "Notes", source: { path: sourcePath } },
-            },
-          },
-        },
-      });
-    for (const sourcePath of [
-      "data/notes.yaml",
-      "data/notes.yml",
-      "data/notes.json",
-      "media/notes",
-    ])
-      expect(withPath(sourcePath).success, sourcePath).toBe(true);
-    const text = withPath("data/notes.txt");
-    expect(text.success).toBe(false);
-    expect(text.error?.issues[0]?.path).toEqual([
-      "contributes",
-      "data",
-      "notes",
-      "authoring",
-      "source",
-      "path",
-    ]);
   });
 });
 

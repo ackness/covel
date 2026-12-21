@@ -6,6 +6,11 @@
  */
 
 import type { DataOpKind } from "@covel/plugin-handlers-utils";
+import type {
+  WorldContentVisibility,
+  WorldContentReadMode,
+  WorldReceiverAssets,
+} from "../world-content/fields.js";
 import type { DatasetToolKind } from "../schemas/dataset-tools.js";
 import type {
   LoopPresetId,
@@ -213,6 +218,10 @@ export interface PluginDataSchemaDecl {
   readonly schemaVersion: number;
   /** Whether this namespace can accept imported world-data records. */
   readonly acceptsWorldData: boolean;
+  readonly visibility?: WorldContentVisibility;
+  readonly readMode?: WorldContentReadMode;
+  readonly assets?: WorldReceiverAssets;
+  readonly lorebook?: boolean;
   /** Plugin-relative path to a JSON Schema file. */
   readonly schema: string;
   /** Optional author-facing description for tooling and diagnostics. */
@@ -235,30 +244,6 @@ export interface PluginDatasetDecl {
   readonly tools: readonly DatasetToolKind[];
   /** Model-facing text, appended to each dataset tool's description. */
   readonly description?: string;
-}
-
-// ── World projections ─────────────────────────────────────
-
-/** One plugin-data destination produced by a world projection. */
-export interface WorldProjectionOutputDecl {
-  /** Plugin-owned destination namespace. */
-  readonly namespace: string;
-  /** Field in each projected record used as its plugin-data key. */
-  readonly key: string;
-}
-
-/**
- * Plugin-owned projection from one declared world schema into plugin data.
- * `handler` is metadata at manifest/registry time; loading or executing the
- * module is the responsibility of the world-projection runner.
- */
-export interface WorldProjectionDecl {
-  /** Source schema URI, for example `plugin://character-blueprint/blueprints`. */
-  readonly from: string;
-  /** Plugin-root-relative JavaScript handler module. */
-  readonly handler: string;
-  /** Named plugin-data destinations produced by the handler. */
-  readonly outputs: Readonly<Record<string, WorldProjectionOutputDecl>>;
 }
 
 // ── Event declarations ───────────────────────────────────────────

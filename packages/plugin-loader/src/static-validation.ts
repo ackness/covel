@@ -44,14 +44,6 @@ export function pluginImportReferences(
     if (reference) references.push({ source, field, reference });
   };
   add(packageManifest.sourcePath, "entry", packageManifest.plugin.entry);
-  for (const [id, projection] of Object.entries(
-    packageManifest.plugin.contributes?.worldProjections ?? {},
-  ))
-    add(
-      packageManifest.sourcePath,
-      `contributes.worldProjections.${id}.handler`,
-      projection.handler,
-    );
   for (const parsed of manifests) {
     add(parsed.sourcePath, "function.handler", parsed.manifest.handler);
     add(parsed.sourcePath, "guard", parsed.manifest.guard);

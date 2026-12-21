@@ -99,8 +99,7 @@ export function validateWorldManifest(
           ...(result.errors ?? []),
           {
             path: "dimensions",
-            message:
-              "Author dimensions in data/dimensions.yaml, not world.yaml; generated results use packageContent.dimensions",
+            message: "Author world.dimensions@1 records under content/",
             code: "custom",
           },
         ],

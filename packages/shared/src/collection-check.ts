@@ -34,6 +34,7 @@ export interface CollectionPluginFacts {
 
 /** Static world requests, including only the initial pack's members. */
 export interface CollectionWorldFacts {
+  readonly selectionPolicy?: PluginPack["selectionPolicy"];
   readonly id: string;
   readonly requires: readonly string[];
   readonly requiredDataContracts?: readonly string[];
@@ -92,12 +93,15 @@ export function collectionWorldFacts(
   directoryName?: string,
 ): CollectionWorldFacts {
   const resolved = resolveWorldPluginSelection(manifest.plugins, packs);
+  const selected = resolved.packs.find(
+    (pack) => pack.id === resolved.selectedPackId,
+  );
   return {
     id: typeof manifest.id === "string" ? manifest.id : String(directoryName),
     requires: resolved.selection.requiredContracts,
     requested: [...new Set(resolved.requests.map((ref) => ref.pluginId))],
-    excluded: resolved.packs.find((pack) => pack.id === resolved.selectedPackId)
-      ?.excluded,
+    excluded: selected?.excluded,
+    selectionPolicy: selected?.selectionPolicy,
     requests: resolved.requests,
     diagnostics: resolved.diagnostics,
   };
@@ -213,6 +217,7 @@ export function checkCollection(args: {
     }
     const dataPlan = resolveSessionPlugins({
       requested: world.requested,
+      selectionPolicy: world.selectionPolicy,
       excluded: world.excluded,
       requiredDataContracts: world.requiredDataContracts,
       plugins: everyPlugin.map((plugin) => ({

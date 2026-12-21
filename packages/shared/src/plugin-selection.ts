@@ -131,8 +131,12 @@ export function resolveSessionPlugins(args: {
    * installed versions cannot run together.
    */
   readonly fixed?: boolean;
+  readonly selectionPolicy?: "standard" | "explicit-only";
 }): SessionPluginResolution {
   const fixed = args.fixed === true;
+  const explicitOnly = args.selectionPolicy === "explicit-only";
+  const inferDefaults = !fixed && !explicitOnly;
+  const globalDefaults = inferDefaults ? (args.globalDefaults ?? []) : [];
   const registry = new Map(args.plugins.map((p) => [p.id, p]));
   const requested = new Set(args.requested);
   const worldRequired = [...new Set(args.requiredContracts ?? [])];
@@ -196,8 +200,8 @@ export function resolveSessionPlugins(args: {
     active.add(id);
     if (automatic && !requested.has(id)) autoAdded.add(id);
   };
-  const provided = (contract: string) =>
-    [...active].some((id) => contracts(registry.get(id)!).includes(contract));
+  const provided = (contract: string, selected = active) =>
+    [...selected].some((id) => contracts(registry.get(id)!).includes(contract));
   /** The only explicit provider of a contract, else its only default one. */
   const chooseProvider = (contract: string, worldRequirement = false) => {
     const candidates = args.plugins.filter(
@@ -221,21 +225,24 @@ export function resolveSessionPlugins(args: {
     return { candidates, choice };
   };
   for (const id of requested) add(id, false);
-  if (!fixed)
+  if (inferDefaults)
     for (const p of args.plugins)
       if (p.kind === "core" && !active.has(p.id) && allowedAutomatically(p))
         add(p.id, true);
   // World providers join before plugin dependencies resolve, so the loop below
   // also resolves what they require.
-  for (const contract of fixed ? [] : worldRequired) {
+  for (const contract of inferDefaults ? worldRequired : []) {
     if (provided(contract)) continue;
     const { choice } = chooseProvider(contract, true);
     if (choice) add(choice.id, true);
   }
-  const conflictsWithActive = (candidate: SessionPluginCandidate): boolean => {
+  const conflictsWithActive = (
+    candidate: SessionPluginCandidate,
+    selected = active,
+  ): boolean => {
     const candidateContracts = contracts(candidate);
     const candidateWritten = writtenConflicts(candidate);
-    for (const activeId of active) {
+    for (const activeId of selected) {
       const held = registry.get(activeId)!;
       const heldContracts = contracts(held);
       const heldWritten = writtenConflicts(held);
@@ -273,64 +280,12 @@ export function resolveSessionPlugins(args: {
     }
     return false;
   };
-  for (const id of fixed ? [] : (args.globalDefaults ?? [])) {
+  for (const id of globalDefaults) {
     if (active.has(id)) continue;
     const candidate = registry.get(id);
     if (!candidate || !eligible(candidate) || !allowedAutomatically(candidate))
       continue;
     if (!conflictsWithActive(candidate)) add(id, true);
-  }
-
-  // Data may enrich a selected setup flow, but cannot introduce one into a
-  // composition that has none. Freeze this before inferring any receivers so
-  // their ordering cannot turn data into consent to start setup.
-  const addsSetup = (
-    plugin: SessionPluginCandidate,
-    visited = new Set<string>(),
-  ): boolean => {
-    if (visited.has(plugin.id)) return false;
-    visited.add(plugin.id);
-    if (plugin.runtimes?.some((runtime) => runtime.stage === "setup"))
-      return true;
-    return (plugin.requires ?? []).some((contract) => {
-      if (provided(contract)) return false;
-      const { choice } = chooseProvider(contract);
-      return choice !== undefined && addsSetup(choice, visited);
-    });
-  };
-  const hasSelectedSetup = [...active].some((id) =>
-    addsSetup(registry.get(id)!),
-  );
-  const canInferDataReceiver = (plugin: SessionPluginCandidate) =>
-    allowedAutomatically(plugin) &&
-    !plugin.runtimes?.some((runtime) => runtime.presentation !== undefined) &&
-    (hasSelectedSetup || !addsSetup(plugin));
-
-  for (const contract of fixed ? [] : dataRequired) {
-    if (
-      [...active].some((id) =>
-        registry.get(id)!.acceptsWorldData?.includes(contract),
-      )
-    )
-      continue;
-    const receivers = args.plugins.filter(
-      (plugin) =>
-        eligible(plugin) &&
-        plugin.acceptsWorldData?.includes(contract) &&
-        canInferDataReceiver(plugin),
-    );
-    if (receivers.length === 1) add(receivers[0]!.id, true);
-    else if (receivers.length === 0) {
-      const pending = args.plugins.filter(
-        (plugin) =>
-          !excluded.has(plugin.id) &&
-          canInferDataReceiver(plugin) &&
-          plugin.acceptsWorldData?.includes(contract) &&
-          plugin.source === "community" &&
-          !plugin.authorized,
-      );
-      if (pending.length === 1) add(pending[0]!.id, true);
-    }
   }
 
   // The active Set iterator includes newly added dependencies and terminates on
@@ -368,6 +323,69 @@ export function resolveSessionPlugins(args: {
       }
     }
   }
+
+  // Decide which gameplay the player selected (including its requirements)
+  // before letting any data add receivers. A receiver must not change this
+  // composition, even through a multi-hop dependency or a default replacement.
+  const hasSelectedSetup = [...active].some((id) =>
+    registry.get(id)!.runtimes?.some((runtime) => runtime.stage === "setup"),
+  );
+  const inferredReceiverClosure = (plugin: SessionPluginCandidate) => {
+    if (!allowedAutomatically(plugin)) return;
+    const closure = new Set(active);
+    const additions = new Set<SessionPluginCandidate>();
+    const include = (candidate: SessionPluginCandidate) => {
+      if (
+        candidate.runtimes?.some(
+          (runtime) =>
+            runtime.presentation !== undefined ||
+            (!hasSelectedSetup && runtime.stage === "setup"),
+        ) ||
+        conflictsWithActive(candidate, closure)
+      )
+        return false;
+      closure.add(candidate.id);
+      additions.add(candidate);
+      return true;
+    };
+    if (!include(plugin)) return;
+    for (const candidate of additions) {
+      for (const required of candidate.requires ?? []) {
+        if (provided(required, closure)) continue;
+        const { choice } = chooseProvider(required);
+        if (!choice || !include(choice)) return;
+      }
+    }
+    return additions;
+  };
+
+  for (const contract of inferDefaults ? dataRequired : []) {
+    if (
+      [...active].some((id) =>
+        registry.get(id)!.acceptsWorldData?.includes(contract),
+      )
+    )
+      continue;
+    const receivers: Set<SessionPluginCandidate>[] = [];
+    const pending: SessionPluginCandidate[] = [];
+    for (const plugin of args.plugins) {
+      if (
+        excluded.has(plugin.id) ||
+        !plugin.acceptsWorldData?.includes(contract)
+      )
+        continue;
+      const additions = inferredReceiverClosure(plugin);
+      if (!additions) continue;
+      if (eligible(plugin)) receivers.push(additions);
+      else if (plugin.source === "community" && !plugin.authorized)
+        pending.push(plugin);
+    }
+    if (receivers.length === 1) {
+      for (const dependency of receivers[0]!) add(dependency.id, true);
+    } else if (receivers.length === 0 && pending.length === 1)
+      add(pending[0]!.id, true);
+  }
+
   const accepted: string[] = [];
   /** Accept `id` unless it collides with a package accepted before it. */
   const admit = (id: string) => {
@@ -572,19 +590,20 @@ export function resolveSessionPlugins(args: {
   }
   // A provider added only for the world or via globalDefaults has no requesting
   // plugin; without this seed it would be pruned as an orphaned dependency.
-  const globalDefaultSet = new Set(fixed ? [] : (args.globalDefaults ?? []));
+  const globalDefaultSet = new Set(globalDefaults);
   const reachable = new Set(
     [...active].filter(
       (id) =>
         requested.has(id) ||
         globalDefaultSet.has(id) ||
-        registry.get(id)!.kind === "core" ||
-        dataRequired.some((contract) =>
-          registry.get(id)!.acceptsWorldData?.includes(contract),
-        ) ||
-        worldRequired.some((contract) =>
-          contracts(registry.get(id)!).includes(contract),
-        ),
+        (!explicitOnly &&
+          (registry.get(id)!.kind === "core" ||
+            dataRequired.some((contract) =>
+              registry.get(id)!.acceptsWorldData?.includes(contract),
+            ) ||
+            worldRequired.some((contract) =>
+              contracts(registry.get(id)!).includes(contract),
+            ))),
     ),
   );
   for (const id of reachable)
@@ -609,6 +628,8 @@ export function resolveSessionPlugins(args: {
       const providers = args.plugins.filter((plugin) =>
         matches(plugin, contract),
       );
+      if (explicitOnly && !providers.some((plugin) => requested.has(plugin.id)))
+        return [{ contract, code: "excluded", candidates: ids(providers) }];
       if (providers.length === 0)
         return [{ contract, code: "missing-provider" }];
       const allowed = providers.filter((plugin) => !excluded.has(plugin.id));

@@ -30,6 +30,7 @@ import { DEFAULT_LOCALE } from "@covel/shared";
 
 export const worlds = sqliteTable("worlds", {
   id: text("id").primaryKey(),
+  currentRevisionId: text("current_revision_id"),
   name: text("name").notNull(),
   description: text("description").notNull(),
   lore: text("lore"),
@@ -39,6 +40,71 @@ export const worlds = sqliteTable("worlds", {
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at"),
 });
+
+export const worldRevisions = sqliteTable(
+  "world_revisions",
+  {
+    id: text("id").primaryKey(),
+    worldId: text("world_id").notNull(),
+    schemaVersion: integer("schema_version").notNull().default(2),
+    contentDigest: text("content_digest").notNull(),
+    defaultLocale: text("default_locale").notNull(),
+    availableLocales: text("available_locales").notNull(),
+    manifest: text("manifest").notNull(),
+    publicContent: text("public_content").notNull(),
+    narratorContent: text("narrator_content").notNull(),
+    hiddenContent: text("hidden_content").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [
+    index("world_revisions_world_id_idx").on(table.worldId),
+    uniqueIndex("world_revisions_digest_idx").on(
+      table.worldId,
+      table.contentDigest,
+    ),
+  ],
+);
+
+export const sessionWorldBindings = sqliteTable(
+  "session_world_bindings",
+  {
+    sessionId: text("session_id").primaryKey(),
+    worldId: text("world_id").notNull(),
+    worldRevisionId: text("world_revision_id").notNull(),
+    locale: text("locale").notNull(),
+    receiverBindings: text("receiver_bindings").notNull(),
+    dimensionProviderPluginId: text("dimension_provider_plugin_id"),
+    loreOverride: text("lore_override"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (table) => [
+    index("session_world_bindings_revision_idx").on(table.worldRevisionId),
+  ],
+);
+
+export const sessionSeedCompletions = sqliteTable(
+  "session_seed_completions",
+  {
+    sessionId: text("session_id").notNull(),
+    pluginId: text("plugin_id").notNull(),
+    contract: text("contract").notNull(),
+    namespace: text("namespace").notNull(),
+    worldRevisionId: text("world_revision_id").notNull(),
+    seededAt: text("seeded_at").notNull(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [
+        table.sessionId,
+        table.pluginId,
+        table.contract,
+        table.namespace,
+      ],
+    }),
+    index("session_seed_completions_session_id_idx").on(table.sessionId),
+  ],
+);
 
 // ── Server settings (not session-scoped) ────────────────────────
 
@@ -265,36 +331,6 @@ export const pluginData = sqliteTable(
   ],
 );
 
-// ── World Data Import Ledger ────────────────────────────────────
-
-export const worldDataImportLedger = sqliteTable(
-  "world_data_import_ledger",
-  {
-    id: text("id").primaryKey(),
-    sessionId: text("session_id").notNull(),
-    target: text("target").notNull(),
-    pluginId: text("plugin_id"),
-    namespace: text("namespace"),
-    key: text("key"),
-    sourceWorldId: text("source_world_id").notNull(),
-    sourceId: text("source_id").notNull(),
-    sourceDigest: text("source_digest").notNull(),
-    valueHash: text("value_hash").notNull(),
-    schemaRef: text("schema_ref"),
-    derivedFrom: text("derived_from"),
-    importedAt: text("imported_at").notNull(),
-    managed: integer("managed").notNull().default(1),
-  },
-  (table) => [
-    index("world_data_import_ledger_session_id_idx").on(table.sessionId),
-    index("world_data_import_ledger_source_idx").on(
-      table.sessionId,
-      table.sourceWorldId,
-      table.sourceId,
-    ),
-  ],
-);
-
 // ── Trace Events ────────────────────────────────────────────────
 
 export const traceEvents = sqliteTable(
@@ -380,7 +416,10 @@ export const interactionRecords = sqliteTable(
       table.timestamp,
     ),
     index("interaction_records_type_idx").on(table.sessionId, table.type),
-    index("interaction_records_write_seq_idx").on(table.sessionId, table.writeSeq),
+    index("interaction_records_write_seq_idx").on(
+      table.sessionId,
+      table.writeSeq,
+    ),
   ],
 );
 

@@ -18,6 +18,7 @@ export type I18nText = string | Record<string, string>;
  * backend-specific metadata fields not exposed over the network.
  */
 export interface World {
+  readonly currentRevisionId?: string;
   readonly id: string;
   readonly name: string;
   readonly description: string;

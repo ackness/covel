@@ -1,3 +1,7 @@
+import {
+  WORLD_CONTENT_SCHEMA_VERSION,
+  worldAssetReferenceSchema,
+} from "../world-content/fields.js";
 import { viewModeSchema } from "./view-mode.js";
 /**
  * Zod schemas for validating world.yaml manifests.
@@ -20,7 +24,7 @@ export const i18nTextSchema = z.union([
   z.record(z.string(), z.string()),
 ]);
 
-const localeCodeSchema = z
+export const localeCodeSchema = z
   .string()
   .refine((value) => canonicalizeLocale(value) !== undefined, {
     message: "must be a safe canonicalizable locale code",
@@ -439,6 +443,10 @@ export const worldIdSchema = z
 
 export const worldManifestSchema = z
   .object({
+    schemaVersion: z
+      .literal(WORLD_CONTENT_SCHEMA_VERSION)
+      .describe("World content format version. Defaults to 2.")
+      .optional(),
     id: worldIdSchema
       .meta({
         description:
@@ -477,15 +485,6 @@ export const worldManifestSchema = z
         "Optional public presentation overrides; absent fields use the world name, summary and tags.",
       )
       .optional(),
-    worldData: z
-      .string()
-      .min(1)
-      .meta({
-        description:
-          "Path of the world data descriptor, relative to the world root. Every package is read by convention: each file at a well-known path (`data/dimensions.yaml`, `data/lorebook.yaml`, `characters/characters.json`, and the path each installed plugin names for its data) is a source. The descriptor adds to that: an entry with the path of a conventional source changes it (`enabled: false` turns it off), any other entry adds a source.",
-        examples: ["data/world.data.yaml"],
-      })
-      .optional(),
     /**
      * World-declared character attribute definitions. When non-empty,
      * `world-init` writes this verbatim as the session's
@@ -522,13 +521,9 @@ export const worldManifestSchema = z
         "Initial view: stage, parsed or plugin:<pluginId>:<viewId>. The player's own choice wins. Session bridge views require consent.",
       )
       .optional(),
-    cover: z
-      .string()
-      .min(1)
-      .describe(
-        "Cover picture of the world for the world list, the world page and the session backdrop, as a path relative to the world root: a `.png`, `.jpg` or `.webp` file one directory under `media/`. Without it the app shows its own default.",
-      )
-      .meta({ examples: ["media/gallery/world-cover.webp"] })
+    cover: worldAssetReferenceSchema
+      .describe("Cover image asset ID or path under assets/.")
+      .meta({ examples: ["assets/gallery/world-cover.webp"] })
       .optional(),
     accentColor: worldAccentColorSchema
       .describe(
@@ -536,13 +531,9 @@ export const worldManifestSchema = z
       )
       .meta({ examples: ["#c9a24b", "oklch(72% 0.12 75)"] })
       .optional(),
-    themeMusic: z
-      .string()
-      .min(1)
-      .describe(
-        "Music of the world for the world list, as a path relative to the world root: an `.mp3` or `.wav` file one directory under `media/`. The world list plays it for the world the player looks at. The music of a session comes from the plugin that plays music, not from this field.",
-      )
-      .meta({ examples: ["media/music/theme.mp3"] })
+    themeMusic: worldAssetReferenceSchema
+      .describe("World list music asset ID or path under assets/.")
+      .meta({ examples: ["assets/music/theme.mp3"] })
       .optional(),
   })
   .strict();

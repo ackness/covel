@@ -13,7 +13,11 @@ it("只保留玩家展示字段，区分段落、交互、已提交答案、候�
   const secret = "not-for-the-player";
   const world = makeWorld({
     lore: "原始背景",
-    metadata: { credential: secret },
+    metadata: {
+      credential: secret,
+      hiddenContent: { records: [secret] },
+      narratorContent: { lore: secret },
+    },
   });
   const session = makeSession({
     worldId: world.id,

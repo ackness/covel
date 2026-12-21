@@ -49,15 +49,13 @@ function isCanonicalProse(value: unknown): boolean {
 
 /**
  * Subtrees that are structure all the way down. Their keys are author-chosen
- * identifiers (dataset names, projection IDs, input binding names, contract
+ * identifiers (dataset names, input binding names, contract
  * IDs) or purely structural blocks, so a key named `description`, `title`,
  * `content`, etc. must not be mistaken for a prose field.
  */
 const STRUCTURAL_PATHS: ReadonlySet<string> = new Set([
   "contributes.datasets",
   "datasets",
-  "contributes.worldProjections",
-  "worldProjections",
   "contributes.ui",
   "io.inputs",
   "runtime.io.inputs",

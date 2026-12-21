@@ -69,7 +69,7 @@ export interface SelectOpts {
 /** One row of an atomic batch upsert: insert payload + optional conflict. */
 export interface UpsertRow {
   readonly values: Record<string, unknown>;
-  readonly conflict?: ConflictClause;
+  readonly conflict?: ConflictClause | "ignore";
 }
 
 /**

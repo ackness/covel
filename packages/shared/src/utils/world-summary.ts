@@ -26,6 +26,8 @@ export const WORLD_SUMMARY_METADATA_KEYS = [
 const SUMMARY_LOCALIZED_TEXT_FIELDS = ["name", "description"] as const;
 
 type SummarizableWorld = Pick<World, "id" | "createdAt" | "updatedAt"> & {
+  readonly currentRevisionId?: string;
+  readonly updateAvailable?: boolean;
   readonly name: unknown;
   readonly description: unknown;
   readonly locale?: string;
@@ -40,20 +42,20 @@ type SummarizableWorld = Pick<World, "id" | "createdAt" | "updatedAt"> & {
  */
 export function summarizeWorld<T extends SummarizableWorld>(
   world: T,
-): Omit<T, "lore" | "dimensions"> {
-  const {
-    lore: _lore,
-    dimensions: _dimensions,
-    ...rest
-  } = world as T & {
-    lore?: unknown;
-    dimensions?: unknown;
-  };
-  const metadata = summaryMetadata(world.metadata);
+): Pick<T, keyof T & keyof SummarizableWorld> {
+  // Select public fields explicitly even when the caller holds an editor view.
   return {
-    ...rest,
-    metadata,
-  } as Omit<T, "lore" | "dimensions">;
+    id: world.id,
+    currentRevisionId: world.currentRevisionId,
+    name: world.name,
+    description: world.description,
+    tags: world.tags,
+    locale: world.locale,
+    metadata: summaryMetadata(world.metadata),
+    createdAt: world.createdAt,
+    updatedAt: world.updatedAt,
+    updateAvailable: world.updateAvailable,
+  } as Pick<T, keyof T & keyof SummarizableWorld>;
 }
 
 function summaryMetadata(

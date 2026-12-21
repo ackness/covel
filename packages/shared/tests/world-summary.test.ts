@@ -3,6 +3,7 @@ import { summarizeWorld, worldSummarySchema } from "../src/index.js";
 
 const full = {
   id: "w",
+  currentRevisionId: "rev-1",
   name: "World",
   description: "A world.",
   lore: "Long lore text.",
@@ -12,7 +13,7 @@ const full = {
   createdAt: "2026-01-01T00:00:00.000Z",
   metadata: {
     source: "file",
-    cover: "media/gallery/cover.webp",
+    cover: "assets/gallery/cover.webp",
     accentColor: "#336699",
     supportedLocales: ["en-US", "zh-CN"],
     pluginSettings: { dice: { sides: 20 } },
@@ -27,7 +28,8 @@ const full = {
     characterSchema: { fields: [] },
     plugins: ["plugin:x"],
     pluginPitch: { label: "Selection" },
-    worldData: { sources: [] },
+    hiddenContent: { records: ["secret"] },
+    narratorContent: { lore: "secret" },
   },
 };
 
@@ -43,7 +45,15 @@ describe("summarizeWorld", () => {
   });
 
   it("drops the lore, the dimensions and the large metadata", () => {
-    const summary = summarizeWorld(full);
+    const summary = summarizeWorld({
+      ...full,
+      narratorLore: "secret",
+      hiddenRecords: ["secret"],
+      hiddenContent: { records: ["secret"] },
+      narratorContent: { lore: "secret" },
+    });
+    expect(JSON.stringify(summary)).not.toContain("secret");
+    expect(summary.currentRevisionId).toBe("rev-1");
     expect(summary).not.toHaveProperty("lore");
     expect(summary).not.toHaveProperty("dimensions");
     expect(Object.keys(summary.metadata ?? {}).sort()).toEqual([

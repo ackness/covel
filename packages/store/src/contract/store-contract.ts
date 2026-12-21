@@ -7,6 +7,7 @@ import { describe, beforeEach, afterEach } from "vitest";
 import type { DataStore } from "../types.js";
 import { resetTestIds } from "./test-fixtures.js";
 import { registerBranchStateStoreSuite } from "./suites/branch-state-suite.js";
+import { registerWorldContentSuite } from "./suites/world-content-suite.js";
 import { registerCoreStoreSuites } from "./suites/core-suites.js";
 import { registerIntegrityStoreSuites } from "./suites/integrity-suites.js";
 import { registerPersistenceStoreSuites } from "./suites/persistence-suites.js";
@@ -48,6 +49,7 @@ export function runStoreContractTests(
     });
 
     registerCoreStoreSuites(getStore);
+    registerWorldContentSuite(getStore);
     registerPluginDataStoreSuite(getStore);
     registerRuntimeRecordStoreSuites(getStore);
     registerPaginationStoreSuites(getStore);

@@ -27,7 +27,8 @@ import {
   makeTurnMessage,
   makeTurnNode,
   makeTurnResult,
-  makeWorldDataImportLedger,
+  makeWorldBinding,
+  makeSeedCompletion,
   ts,
 } from "../test-fixtures.js";
 
@@ -140,9 +141,8 @@ async function seedUnprojected(store: DataStore) {
   await store.appendJobStatus(makeJobStatus(scope));
   await store.insertSetupAttempt(makeSetupAttempt(scope));
   await store.insertLogicalTurnCompletion(makeLogicalTurnCompletion(scope));
-  await store.saveWorldDataImportLedgerBatch([
-    makeWorldDataImportLedger(scope),
-  ]);
+  await store.setSessionWorldBinding(makeWorldBinding(scope));
+  await store.markSessionSeedCompleted(makeSeedCompletion(scope));
 }
 
 function readUnprojected(store: DataStore) {
@@ -157,7 +157,8 @@ function readUnprojected(store: DataStore) {
     store.listJobStatus(sessionId),
     store.listSetupAttempts(sessionId),
     store.listLogicalTurnCompletions(sessionId),
-    store.listWorldDataImportLedger(sessionId),
+    store.getSessionWorldBinding(sessionId),
+    store.listSessionSeedCompletions(sessionId),
   ]);
 }
 

@@ -28,7 +28,12 @@ const runtime = {
 const root = {
   id: "community-display",
   description: "Public display",
-  contributes: { data: { art: { schema: "./art.json" } } },
+  contributes: {
+    data: {
+      art: { schema: "./art.json" },
+      privateArt: { schema: "./private.json", visibility: "hidden" },
+    },
+  },
 };
 const md = (value: unknown) => `---\n${JSON.stringify(value)}\n---\n`;
 describe("presentation runtime loading", () => {

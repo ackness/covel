@@ -362,7 +362,6 @@ export {
   outputKindSchema,
   pluginDataSchemaDeclSchema,
   pluginDataSchemaMapSchema,
-  worldProjectionMapSchema,
   toolsConfigSchema,
   hookDeclarationSchema,
   runtimeManifestInputSchema,
@@ -502,25 +501,6 @@ export {
   worldSummarySchema,
 } from "./schemas/api-contract.js";
 
-export {
-  worldDataSourceIdRegex,
-  worldDataSourceIdSchema,
-  worldDataSourceKindSchema,
-  worldDataMergeModeSchema,
-  worldDataEffectSchema,
-  worldDataVisibilitySchema,
-  worldDataSourceDescriptorSchema,
-  worldDataDescriptorSchema,
-  worldDataDescriptorEntrySchema,
-  worldDataSourceDescriptorOverrideSchema,
-  worldDataDescriptorOverrideSchema,
-} from "./schemas/world-data.js";
-
-export type {
-  WorldDataDescriptorInput,
-  WorldDataDescriptorOverrideInput,
-} from "./schemas/world-data.js";
-
 export * from "./schemas/st-import.js";
 
 // ── Validation Utilities ────────────────────────────────────────
@@ -634,7 +614,6 @@ export {
 } from "./utils/host-version-range.js";
 
 export {
-  authoringSourceKind,
   isModelFacingServiceContribution,
   serviceContributionAccess,
   pluginIdSchema,
@@ -679,8 +658,6 @@ export {
 
 export { isValidPluginSetting } from "./plugin-settings.js";
 
-export * from "./world-data-target.js";
-export * from "./world-package-paths.js";
 export * from "./plugin-frame.js";
 
 export {

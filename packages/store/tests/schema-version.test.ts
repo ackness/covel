@@ -68,9 +68,9 @@ runSchemaVersionTests("SqliteStore", () => {
  * DDL adds to an existing table) recorded for {@link DATA_SCHEMA_VERSION}.
  */
 const PINNED_SHAPES = {
-  version: 10,
-  sqlite: "595fb7764e60e884493626aa8e433538ea46246f5af7411431ef1bf9145d6081",
-  pg: "d063d358830ab7d9b80de0d73014c6968de1adb84280b69d03758962a2a55792",
+  version: 11,
+  sqlite: "e819b813c926bed3b05104eb77eceeafa3be384580e038f63a27581165a0e29d",
+  pg: "535853c17d45f84d28229eac12b8abb290d39cd3c91777b3c99515c3a9536c6b",
 };
 
 function shapeDigest(tables: readonly unknown[], dialect: "sqlite" | "pg") {

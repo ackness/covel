@@ -15,10 +15,7 @@ import {
 } from "./snapshot-methods.js";
 import { createTransactionMethods } from "./transaction-methods.js";
 import { createVectorMethods } from "./vector-methods.js";
-import {
-  createLorebookMethods,
-  createWorldDataImportLedgerMethods,
-} from "./world-data-methods.js";
+import { createLorebookMethods } from "./world-data-methods.js";
 import { createWorldMethods } from "./world-methods.js";
 import { createServerSettingMethods } from "./server-setting-methods.js";
 import { createPluginGrantMethods } from "./plugin-grant-methods.js";
@@ -48,7 +45,6 @@ export function createMemoryStore(): MemoryStore {
     ...createServerSettingMethods(state),
     ...createPluginGrantMethods(state),
     ...createInstanceDataMethods(state),
-    ...createWorldDataImportLedgerMethods(state),
     ...createLorebookMethods(state),
     ...createSuspensionMethods(state),
     ...createSnapshotMethods(state),

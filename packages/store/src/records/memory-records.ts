@@ -1,26 +1,9 @@
 /**
- * Working-memory, world-data ledger, lorebook, summary, turn-message and
+ * Working-memory, lorebook, summary, turn-message and
  * player-input record types.
  *
  * Split out of `../types.ts` by domain; re-exported there as the public entry point.
  */
-
-export interface WorldDataImportLedgerRecord {
-  readonly id: string;
-  readonly sessionId: string;
-  readonly target: string;
-  readonly pluginId?: string;
-  readonly namespace?: string;
-  readonly key?: string;
-  readonly sourceWorldId: string;
-  readonly sourceId: string;
-  readonly sourceDigest: string;
-  readonly valueHash: string;
-  readonly schemaRef?: string;
-  readonly derivedFrom?: readonly string[];
-  readonly importedAt: string;
-  readonly managed: boolean;
-}
 
 /**
  * Session-scoped lorebook entry persisted to the store.

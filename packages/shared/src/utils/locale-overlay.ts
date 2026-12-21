@@ -27,6 +27,8 @@ export interface LocaleOverlayIssue {
 
 export interface ApplyLocaleOverlayOptions {
   readonly mode: LocaleOverlayMode;
+  /** Only these text paths may be translated. An empty list denies all. */
+  readonly allowedPaths?: readonly string[];
   /** Locale of the overlay. */
   readonly locale: string;
   /** Locale of the main file. Names the main text in a compiled map. */
@@ -109,9 +111,45 @@ export function applyLocaleOverlay(
   const report = (path: string, message: string) =>
     issues.push({ path: path || "(root)", message });
 
-  function merge(main: Json, extra: Json, path: string): Json {
-    if (extra === undefined || extra === null) return main;
+  // Keep the structural path separate from diagnostics: arbitrary ids or
+  // property names must never masquerade as array selectors or nested keys.
+  const patterns = options.allowedPaths?.map((path) =>
+    path.replaceAll("[]", ".[]").split("."),
+  );
+  function matches(pattern: string[], path: string[]): boolean {
+    let offsets = new Set([0]);
+    for (const token of pattern) {
+      if (token === "**") {
+        for (const offset of offsets)
+          if (offset < path.length) offsets.add(offset + 1);
+      } else {
+        const next = new Set<number>();
+        for (const offset of offsets)
+          if (path[offset] === token) next.add(offset + 1);
+        offsets = next;
+      }
+    }
+    return offsets.has(path.length);
+  }
 
+  function merge(
+    main: Json,
+    extra: Json,
+    path: string,
+    segments: string[],
+  ): Json {
+    if (extra === undefined) return main;
+
+    if (
+      patterns &&
+      (extra === null || typeof extra !== "object") &&
+      !patterns.some((pattern) => matches(pattern, segments))
+    ) {
+      report(path, "is not an allowed translation path");
+      return main;
+    }
+
+    if (extra === null) return main;
     if (typeof extra === "string") {
       if (typeof main === "string") {
         // The same text in both files needs no map (ids copied for matching).
@@ -149,6 +187,7 @@ export function applyLocaleOverlay(
             main[index],
             rest,
             `${path}[${key}=${String(item[key])}]`,
+            [...segments, "[]"],
           );
         }
         return next;
@@ -157,6 +196,7 @@ export function applyLocaleOverlay(
       // list is the translation, whatever its length. `null` keeps an item.
       if (
         !compile &&
+        !patterns &&
         [...main, ...extra].every(
           (item) => !isPlainObject(item) && !Array.isArray(item),
         )
@@ -168,7 +208,7 @@ export function applyLocaleOverlay(
           `has ${extra.length} items; the main file has ${main.length}`,
         );
       return main.map((item, index) =>
-        merge(item, extra[index], `${path}[${index}]`),
+        merge(item, extra[index], `${path}[${index}]`, [...segments, "[]"]),
       );
     }
 
@@ -188,7 +228,11 @@ export function applyLocaleOverlay(
           report(childPath, "is not in the main file");
           continue;
         }
-        next[name] = merge(main[name], value, childPath);
+        if (patterns && (name === "[]" || name === "__proto__")) {
+          report(childPath, "is not an allowed translation path");
+          continue;
+        }
+        next[name] = merge(main[name], value, childPath, [...segments, name]);
       }
       return next;
     }
@@ -203,7 +247,7 @@ export function applyLocaleOverlay(
     return main;
   }
 
-  return { value: merge(base, overlay, ""), issues };
+  return { value: merge(base, overlay, "", []), issues };
 }
 
 /** The text of a locale map that belongs to `baseLocale`, and its key. */

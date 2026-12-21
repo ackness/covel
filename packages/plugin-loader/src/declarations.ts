@@ -32,7 +32,6 @@ export function resolvePluginDeclarations(records: readonly ParsedPluginMd[]) {
     userSettings: root?.userSettings ?? [],
     dataSchemas: root?.dataSchemas ?? {},
     datasets: root?.datasets ?? {},
-    worldProjections: root?.worldProjections ?? {},
     commands: root?.commands ?? [],
     events: root?.events ?? [],
   };
@@ -62,22 +61,6 @@ export function validatePluginDeclarations(root: ParsedPluginMd): void {
       throw new Error(
         `Command ${command.name} openFlow ${command.openFlow} must be declared in contributes.flows`,
       );
-  }
-  const declarations = resolvePluginDeclarations([root]);
-  for (const [id, projection] of Object.entries(
-    declarations.worldProjections,
-  )) {
-    for (const [outputId, output] of Object.entries(projection.outputs)) {
-      const schema = declarations.dataSchemas[output.namespace];
-      if (!schema)
-        throw new Error(
-          `worldProjections declaration "${id}" output "${outputId}" targets undeclared dataSchemas namespace "${output.namespace}"`,
-        );
-      if (!schema.acceptsWorldData)
-        throw new Error(
-          `worldProjections declaration "${id}" output "${outputId}" targets namespace "${output.namespace}" that does not accept world data`,
-        );
-    }
   }
 }
 

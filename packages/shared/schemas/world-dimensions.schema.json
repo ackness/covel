@@ -1,7 +1,7 @@
 {
   "$id": "https://covel.local/schemas/world-dimensions.schema.json",
   "title": "Covel world dimensions",
-  "description": "A file of dimension definitions keyed by dimension ID, usually `data/dimensions.yaml`.",
+  "description": "Dimension definitions keyed by dimension ID for world.dimensions@1.",
   "$schema": "http://json-schema.org/draft-07/schema#",
   "type": "object",
   "propertyNames": {

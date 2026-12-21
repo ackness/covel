@@ -11,7 +11,6 @@ import {
   makeTraceEvent,
   makeTurnMessage,
   makeWorld,
-  makeWorldDataImportLedger,
   ts,
 } from "../test-fixtures.js";
 
@@ -1315,86 +1314,6 @@ export function registerRuntimeRecordStoreSuites(
       expect(list).toHaveLength(2);
       expect(list.map((r) => r.id)).toContain(i1.id);
       expect(list.map((r) => r.id)).toContain(i2.id);
-    });
-  });
-
-  describe("WorldDataImportLedger", () => {
-    it("saves a batch and lists rows sorted by importedAt then id", async () => {
-      const first = makeWorldDataImportLedger({
-        id: "ledger-a",
-        sessionId: "ledger-batch",
-        importedAt: ts(0),
-        derivedFrom: ["source-root"],
-      });
-      const second = makeWorldDataImportLedger({
-        id: "ledger-b",
-        sessionId: "ledger-batch",
-        target: "plugin-data",
-        pluginId: undefined,
-        namespace: undefined,
-        key: undefined,
-        schemaRef: undefined,
-        derivedFrom: undefined,
-        importedAt: ts(0),
-        managed: false,
-      });
-
-      await store.saveWorldDataImportLedgerBatch([second, first]);
-
-      const list = await store.listWorldDataImportLedger("ledger-batch");
-      expect(list.map((r) => r.id)).toEqual(["ledger-a", "ledger-b"]);
-      expect(list[0]!.derivedFrom).toEqual(["source-root"]);
-      expect(list[1]!.pluginId).toBeUndefined();
-      expect(list[1]!.managed).toBe(false);
-    });
-
-    it("isolates rows by sessionId", async () => {
-      await store.saveWorldDataImportLedgerBatch([
-        makeWorldDataImportLedger({
-          id: "ledger-session-a",
-          sessionId: "ledger-A",
-        }),
-        makeWorldDataImportLedger({
-          id: "ledger-session-b",
-          sessionId: "ledger-B",
-        }),
-      ]);
-
-      const a = await store.listWorldDataImportLedger("ledger-A");
-      const b = await store.listWorldDataImportLedger("ledger-B");
-      expect(a.map((r) => r.id)).toEqual(["ledger-session-a"]);
-      expect(b.map((r) => r.id)).toEqual(["ledger-session-b"]);
-    });
-
-    it("deletes one ledger row by sessionId and id", async () => {
-      await store.saveWorldDataImportLedgerBatch([
-        makeWorldDataImportLedger({
-          id: "ledger-delete",
-          sessionId: "ledger-delete-session",
-        }),
-        makeWorldDataImportLedger({
-          id: "ledger-keep",
-          sessionId: "ledger-delete-other",
-        }),
-      ]);
-
-      await store.deleteWorldDataImportLedger(
-        "ledger-delete-session",
-        "ledger-delete",
-      );
-      await store.deleteWorldDataImportLedger(
-        "ledger-delete-session",
-        "ledger-keep",
-      );
-
-      expect(
-        await store.listWorldDataImportLedger("ledger-delete-session"),
-      ).toEqual([]);
-      expect(
-        (await store.listWorldDataImportLedger("ledger-delete-other")).map(
-          (r) => r.id,
-        ),
-      ).toEqual(["ledger-keep"]);
     });
   });
 

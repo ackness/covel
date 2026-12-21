@@ -33,7 +33,6 @@ export type {
 import type {
   PluginDataSchemaDecl,
   PluginDatasetDecl,
-  WorldProjectionDecl,
   PluginTag,
   RuntimeManifest,
   PluginUserSettingSpec,
@@ -60,7 +59,6 @@ export interface PackageManifest {
   readonly dataSchemas?: Readonly<Record<string, PluginDataSchemaDecl>>;
   /** Typed datasets keyed by namespace, defaults resolved. */
   readonly datasets?: Readonly<Record<string, PluginDatasetDecl>>;
-  readonly worldProjections?: Readonly<Record<string, WorldProjectionDecl>>;
   readonly commands?: readonly SlashCommandSpec[];
   readonly events?: readonly PluginEventDecl[];
   readonly ui?: NonNullable<
@@ -233,8 +231,6 @@ export interface PluginRegistryEntry {
   readonly dataSchemas?: Readonly<Record<string, PluginDataSchemaDecl>>;
   /** Normalized package datasets keyed by namespace. */
   readonly datasets?: Readonly<Record<string, PluginDatasetDecl>>;
-  /** Normalized package world projections. */
-  readonly worldProjections?: Readonly<Record<string, WorldProjectionDecl>>;
   readonly status: PluginEntryStatus;
   readonly error?: string;
   /** Host-authenticated registration diagnostic; never parsed from error text. */

@@ -979,6 +979,64 @@
       "additionalProperties": {
         "type": "object",
         "properties": {
+          "visibility": {
+            "default": "public",
+            "type": "string",
+            "enum": ["public", "hidden"],
+            "description": "Visibility of received world records. Defaults to public."
+          },
+          "readMode": {
+            "default": "readonly",
+            "type": "string",
+            "enum": ["readonly", "seed"],
+            "description": "Read from the bound revision or seed mutable state once. Defaults to readonly."
+          },
+          "assets": {
+            "type": "object",
+            "properties": {
+              "kinds": {
+                "minItems": 1,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": ["image", "audio"]
+                },
+                "description": "Kinds of world assets accepted by this receiver."
+              },
+              "refPaths": {
+                "minItems": 1,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^(?:\\*\\*\\.)?[A-Za-z_][A-Za-z0-9_]*(?:\\[\\])?(?:\\.(?:\\*\\*\\.)?[A-Za-z_][A-Za-z0-9_]*(?:\\[\\])?)*$"
+                },
+                "description": "Record paths containing world asset IDs."
+              },
+              "maxBytes": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991,
+                "description": "Maximum size in bytes of each referenced asset."
+              }
+            },
+            "required": ["kinds", "refPaths"],
+            "additionalProperties": false,
+            "description": "Assets referenced by this namespace."
+          },
+          "lorebook": {
+            "type": "boolean",
+            "description": "Copy public records into the session lorebook."
+          },
+          "schema": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^(?!\\/)(?!.*(?:^|\\/)\\.\\.(?:\\/|$))[a-z0-9_./-]+\\.json$",
+            "description": "Package-relative path of the JSON Schema that validates each record."
+          },
+          "description": {
+            "type": "string",
+            "description": "What the namespace stores. Read by world authors and tools."
+          },
           "namespace": {
             "type": "string",
             "minLength": 1,
@@ -992,20 +1050,21 @@
           },
           "acceptsWorldData": {
             "type": "boolean"
-          },
-          "schema": {
-            "type": "string",
-            "minLength": 1,
-            "pattern": "^(?!\\/)(?!.*(?:^|\\/)\\.\\.(?:\\/|$))[a-z0-9_./-]+\\.json$",
-            "description": "Package-relative path of the JSON Schema that validates each record."
-          },
-          "description": {
-            "type": "string",
-            "description": "What the namespace stores. Read by world authors and tools."
           }
         },
-        "required": ["schemaVersion", "acceptsWorldData", "schema"],
-        "additionalProperties": false
+        "required": ["schema", "schemaVersion", "acceptsWorldData"],
+        "additionalProperties": false,
+        "not": {
+          "required": ["visibility", "lorebook"],
+          "properties": {
+            "visibility": {
+              "const": "hidden"
+            },
+            "lorebook": {
+              "const": true
+            }
+          }
+        }
       }
     },
     "datasets": {

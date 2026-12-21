@@ -5,9 +5,7 @@
  * newer field keeps working; `pnpm validate:plugin` reports the same field as
  * an error. Only a whole field is left out: one at the top of PLUGIN.md, of a
  * RUNTIME.md or of the inline `runtime`, a whole entry under `contributes`
- * (including UI placements), or a field of a data namespace's
- * `authoring.source`. Every field the host keeps then means exactly what it
- * says.
+ * (including UI placements). Every field the host keeps then means exactly what it says.
  *
  * Two kinds of unknown key still reject the manifest, because leaving them
  * out could widen what the author declared:
@@ -61,12 +59,6 @@ const OPEN_LOCATIONS = {
     { path: ["contributes"], guarded: [] },
     // An unsupported placement removes only that panel, never the package.
     { path: ["contributes", "ui"], guarded: [] },
-    // Where world authors put a file is no runtime behaviour; `visibility`
-    // keeps hidden content hidden and is never ignored.
-    {
-      path: ["contributes", "data", "*", "authoring", "source"],
-      guarded: ["path", "key", "visibility"],
-    },
     { path: ["runtime"], guarded: GUARDED_RUNTIME_FIELDS },
   ],
   runtime: [{ path: [], guarded: GUARDED_RUNTIME_FIELDS }],
@@ -84,12 +76,8 @@ export interface UnknownField {
   readonly key: string;
 }
 
-/** `*` in a location stands for any key, such as a data namespace. */
 function samePath(a: readonly PropertyKey[], b: readonly string[]): boolean {
-  return (
-    a.length === b.length &&
-    a.every((segment, i) => b[i] === "*" || segment === b[i])
-  );
+  return a.length === b.length && a.every((segment, i) => segment === b[i]);
 }
 
 /** Edit distance with adjacent transpositions, on lower-cased names. */

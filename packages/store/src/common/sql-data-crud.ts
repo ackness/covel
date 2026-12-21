@@ -1,7 +1,7 @@
 import type { LorebookOwner } from "@covel/shared";
 import { lorebookOwnerKey, parseLorebookOwnerKey } from "./lorebook-owner.js";
 /**
- * Backend-agnostic plugin-data / working-memory / world-data-ledger / lorebook
+ * Backend-agnostic plugin-data / working-memory / lorebook
  * queries, shared by the PostgreSQL and SQLite backends.
  *
  * Previously `postgres/pg-data-crud.ts` and `sqlite/sqlite-data-crud.ts` were
@@ -27,25 +27,16 @@ import type { Column, Table } from "drizzle-orm";
 
 import type { InsertValueBuilders } from "./insert-values.js";
 import type { JsonReader } from "./mappers.js";
-import {
-  toLorebookEntryRecord,
-  toPluginDataRecord,
-  toWorldDataImportLedgerRecord,
-} from "./mappers.js";
+import { toLorebookEntryRecord, toPluginDataRecord } from "./mappers.js";
 import type { PluginDataRow } from "./mappers/plugin-mappers.js";
-import type {
-  LorebookEntryRow,
-  WorldDataLedgerRow,
-} from "./mappers/memory-mappers.js";
+import type { LorebookEntryRow } from "./mappers/memory-mappers.js";
 import type { SqlRunner } from "./sql-runner.js";
-import { SessionRecordScopeConflictError } from "../errors.js";
 import type {
   DataStore,
   LorebookEntryRecord,
   PaginationOpts,
   PluginDataRecord,
   RecordChange,
-  WorldDataImportLedgerRecord,
 } from "../types.js";
 
 type PluginDataTable = Table & {
@@ -57,11 +48,6 @@ type PluginDataTable = Table & {
   updatedAt: Column;
   // The first ordering key of the list methods below.
   createdAt: Column;
-};
-type WorldDataLedgerTable = Table & {
-  sessionId: Column;
-  importedAt: Column;
-  id: Column;
 };
 type LorebookEntriesTable = Table & {
   owner: Column;
@@ -144,7 +130,6 @@ function buildPluginDataValueFilter(
 
 export interface SqlDataCrudTables {
   readonly pluginData: PluginDataTable;
-  readonly worldDataImportLedger: WorldDataLedgerTable;
   readonly lorebookEntries: LorebookEntriesTable;
   readonly recordChanges: RecordChangesTable;
   readonly sessionWriteCounters: SessionWriteCountersTable;
@@ -158,8 +143,6 @@ export interface SqlDataCrudDeps {
     InsertValueBuilders,
     | "pluginDataInsert"
     | "pluginDataUpdate"
-    | "worldDataLedgerInsert"
-    | "worldDataLedgerUpdate"
     | "lorebookEntryInsert"
     | "lorebookEntryUpdate"
   >;
@@ -177,9 +160,6 @@ export type SqlDataCrud = Pick<
   | "queryPluginData"
   | "getPluginDataPromptWindow"
   | "deletePluginData"
-  | "saveWorldDataImportLedgerBatch"
-  | "listWorldDataImportLedger"
-  | "deleteWorldDataImportLedger"
   | "upsertLorebookEntries"
   | "listSessionLorebookEntries"
   | "getLorebookEntry"
@@ -190,13 +170,8 @@ export type SqlDataCrud = Pick<
 
 export function createSqlDataCrud(deps: SqlDataCrudDeps): SqlDataCrud {
   const { runner, tables, json, values } = deps;
-  const {
-    pluginData,
-    worldDataImportLedger,
-    lorebookEntries,
-    recordChanges,
-    sessionWriteCounters,
-  } = tables;
+  const { pluginData, lorebookEntries, recordChanges, sessionWriteCounters } =
+    tables;
   const { byteOrder } = runner;
   // One order for every plugin-data list. The key breaks a tie between rows
   // written in the same millisecond: it is unique within a session, and it is
@@ -476,55 +451,6 @@ export function createSqlDataCrud(deps: SqlDataCrudDeps): SqlDataCrud {
           eq(pluginData.pluginId, pluginId),
           eq(pluginData.namespace, namespace),
           eq(pluginData.key, key),
-        ),
-      );
-    },
-
-    async saveWorldDataImportLedgerBatch(
-      records: readonly WorldDataImportLedgerRecord[],
-    ): Promise<void> {
-      await runner.insertManyAtomic(
-        worldDataImportLedger,
-        records.map((record) => ({
-          values: values.worldDataLedgerInsert(record),
-          conflict: {
-            target: worldDataImportLedger.id,
-            set: values.worldDataLedgerUpdate(record),
-            setWhere: eq(worldDataImportLedger.sessionId, record.sessionId),
-            errorOnSkipped: new SessionRecordScopeConflictError(
-              "world-data import ledger",
-              record.id,
-            ),
-          },
-        })),
-      );
-    },
-
-    async listWorldDataImportLedger(
-      sessionId: string,
-    ): Promise<readonly WorldDataImportLedgerRecord[]> {
-      const rows = await runner.select<WorldDataLedgerRow>(
-        worldDataImportLedger,
-        {
-          where: eq(worldDataImportLedger.sessionId, sessionId),
-          orderBy: [
-            asc(worldDataImportLedger.importedAt),
-            asc(byteOrder(worldDataImportLedger.id)),
-          ],
-        },
-      );
-      return rows.map((row) => toWorldDataImportLedgerRecord(row, json));
-    },
-
-    async deleteWorldDataImportLedger(
-      sessionId: string,
-      id: string,
-    ): Promise<void> {
-      await runner.delete(
-        worldDataImportLedger,
-        and(
-          eq(worldDataImportLedger.sessionId, sessionId),
-          eq(worldDataImportLedger.id, id),
         ),
       );
     },

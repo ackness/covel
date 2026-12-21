@@ -114,7 +114,9 @@ export function createPgSqlRunner(getDb: () => PgDb): SqlRunner {
       await getDb().transaction(async (tx) => {
         for (const row of rows) {
           const stmt = tx.insert(table as PgTable).values(row.values);
-          if (row.conflict) {
+          if (row.conflict === "ignore") {
+            await stmt.onConflictDoNothing();
+          } else if (row.conflict) {
             const upsert = stmt.onConflictDoUpdate(
               pgConflictConfig(row.conflict),
             );

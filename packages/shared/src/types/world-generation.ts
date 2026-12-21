@@ -12,7 +12,7 @@ export type WorldPackageContentKind =
  * Player-facing creative brief for AI world generation.
  *
  * The vocabulary stays product-level: callers choose the experience and
- * authored content they want without knowing plugin IDs or worldData URIs.
+ * authored content they want without knowing plugin IDs or contract names.
  */
 export interface WorldCreationBrief {
   /**

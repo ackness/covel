@@ -54,8 +54,7 @@ export function packageProvides(
 /**
  * The catalogue tags: the written ones the loader cannot derive, then
  * `cost:llm` when a runtime calls a model, `cost:function` when one runs code
- * without a model (or, with no runtime, the package runs an entry module or a
- * world projection handler),
+ * without a model (or, with no runtime, the package runs an entry module),
  * `ui:right-panel` / `ui:message-block` for declared panels and
  * `ui:manual-action` for something the player starts (a manual runtime that is
  * not sub-agent-only, an action or a command). A written tag comes first:
@@ -84,9 +83,7 @@ export function packageTags(
         (manifest) =>
           manifest.runtimeType === "function" && manifest.model === undefined,
       ) ||
-        (manifests.length === 0 &&
-          (plugin.entry !== undefined ||
-            Object.keys(contributes?.worldProjections ?? {}).length > 0)),
+        (manifests.length === 0 && plugin.entry !== undefined),
     ],
     ["ui:right-panel", Boolean(contributes?.ui?.right?.length)],
     ["ui:message-block", Boolean(contributes?.ui?.message?.length)],

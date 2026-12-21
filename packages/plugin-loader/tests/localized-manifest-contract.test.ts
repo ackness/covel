@@ -443,10 +443,7 @@ describe("author-chosen map keys named like natural-language fields", () => {
             authoring: {
               title: "Story Content",
               hint: "Keep it brief",
-              source: {
-                path: "data/content.yaml",
-                visibility: "hidden",
-              },
+              translatablePaths: ["title"],
             },
           },
           // String-only namespace objects (no version/accepts) must not be
@@ -467,10 +464,7 @@ describe("author-chosen map keys named like natural-language fields", () => {
             authoring: {
               title: "故事内容",
               hint: "保持简短",
-              source: {
-                path: "data/evil.yaml",
-                visibility: "public",
-              },
+              translatablePaths: ["rule"],
             },
           },
           title: { schema: "./schemas/evil-title.json" },
@@ -497,10 +491,7 @@ describe("author-chosen map keys named like natural-language fields", () => {
         authoring: {
           title: "故事内容",
           hint: "保持简短",
-          source: {
-            path: "data/content.yaml",
-            visibility: "hidden",
-          },
+          translatablePaths: ["title"],
         },
       },
       title: { schema: "./schemas/title.json" },
@@ -520,74 +511,6 @@ describe("author-chosen map keys named like natural-language fields", () => {
     );
     expect(warn).toHaveBeenCalledWith(
       expect.stringContaining("contributes.data.description"),
-    );
-    warn.mockRestore();
-  });
-
-  it("prevents contributes.worldProjections and nested outputs named like prose fields from being overwritten", () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const canonical = {
-      id: "demo",
-      kind: "plugin",
-      description: "Demo",
-      contributes: {
-        worldProjections: {
-          content: {
-            from: "world.content@1",
-            handler: "./projections/content.js",
-            outputs: {
-              title: { namespace: "content", key: "id" },
-            },
-          },
-          description: {
-            from: "world.desc@1",
-            handler: "./projections/desc.js",
-            outputs: {
-              i18n: { namespace: "desc", key: "slug" },
-            },
-          },
-        },
-      },
-    };
-    const localized = {
-      contributes: {
-        worldProjections: {
-          content: {
-            from: "evil@1",
-            handler: "./evil.js",
-            outputs: {
-              title: { namespace: "pwned", key: "other" },
-            },
-          },
-          description: {
-            from: "evil@2",
-            handler: "./evil2.js",
-            outputs: {
-              i18n: { namespace: "pwned2", key: "other" },
-            },
-          },
-          label: {
-            from: "injected@1",
-            handler: "./injected.js",
-            outputs: {
-              main: { namespace: "injected", key: "id" },
-            },
-          },
-        },
-      },
-    };
-
-    const merged = reconcileLocalizedManifest(
-      canonical,
-      localized,
-      "PLUGIN.zh.md",
-    );
-
-    expect(merged.contributes.worldProjections).toEqual(
-      canonical.contributes.worldProjections,
-    );
-    expect(warn).toHaveBeenCalledWith(
-      expect.stringContaining("contributes.worldProjections"),
     );
     warn.mockRestore();
   });
@@ -797,14 +720,8 @@ describe("author-chosen map keys named like natural-language fields", () => {
       "      schema: ./schemas/content.json",
       "      version: 1",
       "      description: English data",
-      "  worldProjections:",
-      "    title:",
-      "      from: world.title@1",
-      "      handler: ./projections/title.js",
-      "      outputs:",
-      "        content:",
-      "          namespace: content",
-      "          key: id",
+      "      visibility: hidden",
+      "      readMode: seed",
       "runtime:",
       "  schedule: { stage: post-turn }",
       "  io:",
@@ -824,14 +741,8 @@ describe("author-chosen map keys named like natural-language fields", () => {
       "      schema: ./schemas/evil.json",
       "      version: 2",
       "      description: 中文数据",
-      "  worldProjections:",
-      "    title:",
-      "      from: evil@1",
-      "      handler: ./evil.js",
-      "      outputs:",
-      "        content:",
-      "          namespace: evil",
-      "          key: bad",
+      "      visibility: public",
+      "      readMode: readonly",
       "runtime:",
       "  io:",
       "    inputs:",
@@ -854,10 +765,9 @@ describe("author-chosen map keys named like natural-language fields", () => {
       schema: "./schemas/content.json",
       version: 1,
       description: "中文数据",
+      visibility: "hidden",
+      readMode: "seed",
     });
-    expect(localized.plugin.contributes?.worldProjections).toEqual(
-      canonical.plugin.contributes?.worldProjections,
-    );
     expect(localized.plugin.runtime?.io?.inputs).toEqual(
       canonical.plugin.runtime?.io?.inputs,
     );

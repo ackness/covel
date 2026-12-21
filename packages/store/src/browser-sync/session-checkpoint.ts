@@ -1,3 +1,4 @@
+import { assertWorldRevisionIdentity } from "../records/world-records.js";
 import {
   BROWSER_CHECKPOINT_SCHEMA_VERSION,
   validateBrowserCheckpoint,
@@ -105,7 +106,8 @@ export async function exportSessionCheckpoint(
     playerInputs,
     suspensions,
     snapshots,
-    worldDataLedger,
+    worldBinding,
+    seedCompletions,
     logicalTurnLedger,
     setupAttempts,
     jobStatus,
@@ -132,7 +134,8 @@ export async function exportSessionCheckpoint(
     store.listPlayerInputs(sessionId),
     store.listSuspensions(sessionId),
     store.listSnapshots(sessionId),
-    store.listWorldDataImportLedger(sessionId),
+    store.getSessionWorldBinding(sessionId),
+    store.listSessionSeedCompletions(sessionId),
     store.listLogicalTurnCompletions(sessionId),
     store.listSetupAttempts(sessionId),
     store.listJobStatus(sessionId),
@@ -210,6 +213,9 @@ export async function exportSessionCheckpoint(
     sessionId,
     profile: options.profile ?? "browser-private",
     session: portableSession,
+    worldRevision: worldBinding
+      ? await store.getWorldRevision(worldBinding.worldRevisionId)
+      : null,
     world,
     messages,
     turnMessages,
@@ -239,7 +245,8 @@ export async function exportSessionCheckpoint(
     playerInputs,
     suspensions,
     snapshots: portableSnapshots,
-    worldDataLedger,
+    worldBinding,
+    seedCompletions,
     logicalTurnLedger,
     setupAttempts,
     jobStatus,
@@ -294,6 +301,17 @@ async function writeCheckpoint(
   if (options.writeWorld && checkpoint.world)
     await store.upsertWorld(checkpoint.world);
   await store.createSession(session);
+  const { worldRevision, worldBinding, seedCompletions } = checkpoint;
+  if (worldRevision) {
+    const existing = options.writeWorld
+      ? null
+      : await store.getWorldRevision(worldRevision.id);
+    if (!existing) await store.saveWorldRevision(worldRevision);
+    else assertWorldRevisionIdentity(worldRevision, existing);
+  }
+  if (worldBinding) await store.setSessionWorldBinding(worldBinding);
+  await store.markSessionSeedsCompletedBatch(seedCompletions);
+
   if (preservedControl.length) await store.setPluginDataBatch(preservedControl);
 
   for (const record of checkpoint.turnResults)
@@ -318,9 +336,6 @@ async function writeCheckpoint(
     await store.appendTurnMessage(record);
   for (const record of checkpoint.playerInputs)
     await store.savePlayerInput(record);
-  if (checkpoint.worldDataLedger.length > 0) {
-    await store.saveWorldDataImportLedgerBatch(checkpoint.worldDataLedger);
-  }
   if (checkpoint.lorebookEntries.length > 0) {
     await store.upsertLorebookEntries(checkpoint.lorebookEntries);
   }

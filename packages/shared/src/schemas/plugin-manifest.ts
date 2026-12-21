@@ -28,11 +28,7 @@ import { FRAMEWORK_PLUGIN_ID } from "../framework-plugin-id.js";
 import { hostVersionRangeSchema } from "../utils/host-version-range.js";
 import { packageCreditFields } from "./package-info.js";
 import { attributeFieldTypeSchema } from "./world.js";
-import {
-  KERNEL_CHARACTER_FIELDS,
-  RESERVED_WORLD_PACKAGE_PATHS,
-  isReservedWorldPackagePath,
-} from "../world-package-paths.js";
+import { DATA_REFERENCE_PATH } from "../world-content/fields.js";
 import {
   contractIdSchema,
   runtimeAuthoringManifestSchema,
@@ -41,7 +37,7 @@ import {
   permissionsDeclSchema,
   pluginCommandsSchema,
   pluginDataNamespaceSchema,
-  pluginDataSchemaDeclSchema,
+  pluginDataFieldsSchema,
   pluginDatasetDeclSchema,
   pluginDescriptionSchema,
   pluginDisplayNameSchema,
@@ -51,30 +47,7 @@ import {
   pluginHookContributionSchema,
   pluginUiPathsSchema,
   pluginUserSettingsSchema,
-  worldProjectionMapSchema,
 } from "./plugin-schemas.js";
-
-/**
- * `attributes[].id`: field names, `[]` after one that holds a list. `**`
- * before a field name reaches that field at any depth below (`when.**.dimension`
- * finds it in a condition however deeply `all` / `any` / `not` nest).
- */
-const DATA_REFERENCE_PATH =
-  /^(?:\*\*\.)?[A-Za-z_][A-Za-z0-9_]*(?:\[\])?(?:\.(?:\*\*\.)?[A-Za-z_][A-Za-z0-9_]*(?:\[\])?)*$/;
-
-/**
- * How a world data source named by `authoring.source.path` is read: a `.yaml`
- * or `.yml` file, a `.json` file, or a media directory (a path whose last
- * segment has no extension). Undefined for any other file.
- */
-export function authoringSourceKind(
-  path: string,
-): "yaml" | "json" | "media" | undefined {
-  const name = path.split("/").filter(Boolean).at(-1) ?? "";
-  if (/\.ya?ml$/i.test(name)) return "yaml";
-  if (/\.json$/i.test(name)) return "json";
-  return name.includes(".") ? undefined : "media";
-}
 
 /**
  * What a world author needs in order to supply one kind of world data. It
@@ -111,79 +84,12 @@ const dataAuthoringSchema = z
         "Package-relative path of a JSON file with a valid example of the source value. It is validated against the namespace schema.",
       )
       .optional(),
-    source: z
-      .strictObject({
-        path: z
-          .string()
-          .min(1)
-          .regex(
-            /^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))[a-z0-9_./-]+(?:\/\*\.[a-z0-9]+)?$/i,
-            {
-              message:
-                "source path must be a world-package-relative path (no leading `/`, no `..` segments), or a directory and `/*.<ext>`",
-            },
-          )
-          .refine((path) => !isReservedWorldPackagePath(path), {
-            message: `source path must not name a file the kernel or the world package owns (${RESERVED_WORLD_PACKAGE_PATHS.join(", ")})`,
-          })
-          .refine((path) => authoringSourceKind(path) !== undefined, {
-            message:
-              "source path must name a `.yaml`, `.yml` or `.json` file, or a media directory without an extension",
-          })
-          .meta({
-            description:
-              "Conventional path of the source inside a world package. The path sets how it is read: a `.yaml` or `.yml` file, a `.json` file, or a media directory (a path without an extension) whose index this namespace receives. `<dir>/*.<ext>` names every such file of a directory, each one a source, read in file-name order. It may not name a path the kernel or the package itself owns: `world.yaml`, `WORLD.md`, `data/world.data.yaml`, `data/dimensions.yaml`, `data/lorebook.yaml`, `characters/characters.json`, `media/gallery.json`, `media/portraits.json`, `media/scenes.json` or `media/gallery/`, nor an edition of one.",
-            examples: ["data/quests.yaml", "data/rules/*.yaml"],
-          }),
-        key: z
-          .string()
-          .min(1)
-          .describe(
-            "Field that gives each record a stable key. Defaults to `id`, and to `filename` for a media directory.",
-          )
-          .optional(),
-        localeArrayKeys: z
-          .array(z.string().min(1))
-          .min(1)
-          .describe(
-            "Additional stable identity fields for nested object lists in locale overlays, after the source key and id. Translations retain these keys when lists are reordered.",
-          )
-          .optional(),
-        visibility: z
-          .enum(["public", "hidden"])
-          .describe(
-            "`hidden` for content the player must not see before the plugin reveals it. Defaults to `public`.",
-          )
-          .optional(),
-        lorebook: z
-          .boolean()
-          .describe(
-            "`true` also projects each record into the lorebook (`+lorebook`).",
-          )
-          .optional(),
-      })
+    translatablePaths: z
+      .array(z.string().regex(DATA_REFERENCE_PATH))
+      .min(1)
       .describe(
-        "The world data source an author declares to supply this content.",
+        "Only text at these paths can be translated by locale overlays. Use [] for list elements and ** for any depth.",
       )
-      .optional(),
-    characterField: z
-      .string()
-      .regex(/^[a-z][A-Za-z0-9]*$/, {
-        message:
-          "characterField must start with a lowercase letter and hold only letters and digits",
-      })
-      .refine(
-        (field) =>
-          !(KERNEL_CHARACTER_FIELDS as readonly string[]).includes(field),
-        {
-          message: `characterField must not name a field the kernel reads from a character record (${KERNEL_CHARACTER_FIELDS.join(", ")})`,
-        },
-      )
-      .meta({
-        description:
-          "The content is written inside the world's character records instead of a file of its own: each character may carry one record under this field. The character's `id` keys the record, and the character's `name`, `type`, `description` and `fields` are not repeated in it. Not together with `source`.",
-        examples: ["blueprint"],
-      })
       .optional(),
     references: z
       .array(
@@ -201,10 +107,20 @@ const dataAuthoringSchema = z
                 examples: ["attributes[].id", "when.**.dimension"],
               }),
             to: z
-              .enum(["character-attribute", "world-dimension"])
+              .enum([
+                "character-attribute",
+                "world-dimension",
+                "world-character",
+                "world-asset",
+                "world-condition",
+                "contract-record",
+              ])
+              .describe("Kind of world object named by each value."),
+            contract: contractIdSchema
               .describe(
-                "What each value must name. `character-attribute` is the `id` of a top-level attribute of the world's `characterSchema`; `world-dimension` is the ID of a dimension the world declares.",
-              ),
+                "Target contract ID. Required only for contract-record.",
+              )
+              .optional(),
             type: attributeFieldTypeSchema
               .describe(
                 "Value type the named attribute must have. Only with `to: character-attribute`.",
@@ -225,6 +141,16 @@ const dataAuthoringSchema = z
               )
               .optional(),
           })
+          .refine(
+            (reference) =>
+              (reference.to === "contract-record") ===
+              (reference.contract !== undefined),
+            {
+              path: ["contract"],
+              message:
+                "contract is required exactly for contract-record references",
+            },
+          )
           .refine(
             (reference) =>
               reference.type === undefined ||
@@ -254,32 +180,13 @@ const dataAuthoringSchema = z
     generate: z
       .enum(["offer", "default"])
       .describe(
-        "Lets the in-app world generator produce this content from `hint` and `example` alone. `offer` lists it as a choice; `default` also selects it. It needs an `example`, and a `characterField` or a non-media `source` keyed by `id` (hidden sources stay hidden in generated worlds).",
+        "Offer generation from the example or select it by default. Requires an example.",
       )
       .optional(),
   })
   .refine(
-    (authoring) =>
-      authoring.source === undefined || authoring.characterField === undefined,
-    {
-      path: ["characterField"],
-      message:
-        "the content is read from a file (`source`) or from the character records (`characterField`), not from both",
-    },
-  )
-  .refine(
-    (authoring) =>
-      !authoring.generate ||
-      (authoring.example !== undefined &&
-        (authoring.characterField !== undefined ||
-          (authoring.source !== undefined &&
-            authoringSourceKind(authoring.source.path) !== "media" &&
-            (authoring.source.key ?? "id") === "id"))),
-    {
-      path: ["generate"],
-      message:
-        "generate needs an example, and a `characterField` or a non-media source keyed by `id`",
-    },
+    (authoring) => !authoring.generate || authoring.example !== undefined,
+    { path: ["generate"], message: "generate needs an example" },
   )
   .describe(
     "What a world author needs to supply this content. Authoring tools and the world generator read it.",
@@ -595,13 +502,8 @@ export const pluginManifestSchema = z
         data: z
           .record(
             pluginDataNamespaceSchema,
-            pluginDataSchemaDeclSchema
-              .omit({
-                namespace: true,
-                schemaVersion: true,
-                acceptsWorldData: true,
-              })
-              .extend({
+            pluginDataFieldsSchema
+              .safeExtend({
                 version: z
                   .number()
                   .int()
@@ -646,11 +548,6 @@ export const pluginManifestSchema = z
         ui: pluginUiPathsSchema
           .describe(
             "Package-relative paths of declarative UI specs, by placement.",
-          )
-          .optional(),
-        worldProjections: worldProjectionMapSchema
-          .describe(
-            "Pure projections from world data into own namespaces, keyed by projection ID.",
           )
           .optional(),
         prompt: z

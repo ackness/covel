@@ -11,8 +11,6 @@ import {
   type PluginDataSchemaDecl,
   type PluginDatasetDecl,
   type RuntimeManifest,
-  type WorldProjectionDecl,
-  worldProjectionMapSchema,
 } from "@covel/shared";
 import { resolveRuntimeProviders } from "./runtime-providers.js";
 import type { EventBus } from "@covel/events";
@@ -69,39 +67,6 @@ function mergeDatasets(
     resolvePluginDeclarations(pluginDeclarations(entry)).datasets;
   return Object.keys(datasets).length ? datasets : undefined;
 }
-function mergeWorldProjections(
-  entry: PluginRegistryEntry,
-): Readonly<Record<string, WorldProjectionDecl>> | undefined {
-  const projections =
-    entry.worldProjections ??
-    resolvePluginDeclarations(pluginDeclarations(entry)).worldProjections;
-  return Object.keys(projections).length
-    ? worldProjectionMapSchema.parse(projections)
-    : undefined;
-}
-
-function validateWorldProjectionTargets(
-  pluginId: string,
-  dataSchemas: Readonly<Record<string, PluginDataSchemaDecl>> | undefined,
-  projections: Readonly<Record<string, WorldProjectionDecl>> | undefined,
-): void {
-  for (const [projectionId, projection] of Object.entries(projections ?? {})) {
-    for (const [outputId, output] of Object.entries(projection.outputs)) {
-      const schema = dataSchemas?.[output.namespace];
-      if (!schema) {
-        throw new Error(
-          `worldProjections declaration "${projectionId}" output "${outputId}" in plugin "${pluginId}" targets undeclared dataSchemas namespace "${output.namespace}"`,
-        );
-      }
-      if (!schema.acceptsWorldData) {
-        throw new Error(
-          `worldProjections declaration "${projectionId}" output "${outputId}" in plugin "${pluginId}" targets namespace "${output.namespace}" that does not accept world data`,
-        );
-      }
-    }
-  }
-}
-
 function deepFreezeJson<T>(value: T): T {
   if (value && typeof value === "object" && !Object.isFrozen(value)) {
     for (const child of Object.values(value as Record<string, unknown>)) {
@@ -294,8 +259,6 @@ export function createPluginRegistry(
     register(entry: PluginRegistryEntry): void {
       const dataSchemas = mergeDataSchemas(entry);
       const datasets = mergeDatasets(entry);
-      const worldProjections = mergeWorldProjections(entry);
-      validateWorldProjectionTargets(entry.id, dataSchemas, worldProjections);
       for (const [id, other] of entries) {
         if (id === entry.id) continue;
         for (const [contract, schema] of Object.entries(
@@ -313,9 +276,6 @@ export function createPluginRegistry(
         ...entry,
         ...(dataSchemas ? { dataSchemas: deepFreezeJson(dataSchemas) } : {}),
         ...(datasets ? { datasets: deepFreezeJson(datasets) } : {}),
-        ...(worldProjections
-          ? { worldProjections: deepFreezeJson(worldProjections) }
-          : {}),
       });
       emit({ type: "plugin-registered", pluginId: entry.id });
     },
