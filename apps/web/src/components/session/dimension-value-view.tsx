@@ -4,6 +4,7 @@ import {
   type DimensionValueSchema,
   type JsonValue,
 } from "@covel/shared";
+import { Badge } from "@/components/ui/badge.js";
 import { resolveDisplayText } from "@/lib/i18n-text.js";
 
 /**
@@ -33,6 +34,11 @@ export function DimensionValueView({
   );
 }
 
+function ratioOf(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value) || max <= min) return 0;
+  return Math.max(0, Math.min(100, ((value - min) / (max - min)) * 100));
+}
+
 function Value({
   schema,
   value,
@@ -53,16 +59,98 @@ function Value({
     );
   if (value === null || typeof value !== "object") {
     const label = schema["x-enumLabels"]?.[String(value)];
-    return (
-      <span className="whitespace-pre-wrap wrap-break-word">
-        {label !== undefined
-          ? resolveDisplayText(label, locale)
-          : value === null
-            ? "—"
-            : typeof value === "boolean"
-              ? t(value ? "common.yes" : "common.no")
+    const formatted =
+      label !== undefined
+        ? resolveDisplayText(label, locale)
+        : value === null
+          ? "—"
+          : typeof value === "boolean"
+            ? t(value ? "common.yes" : "common.no")
+            : String(value);
+    const hint = schema["x-format"];
+    if (hint === "percent" && typeof value === "number") {
+      const min = schema.minimum ?? 0;
+      const max = schema.maximum ?? 100;
+      const pct = ratioOf(value, min, max);
+      return (
+        <span
+          className="inline-flex items-center gap-2 align-middle"
+          data-format="percent"
+        >
+          <span
+            role="progressbar"
+            aria-valuenow={value}
+            aria-valuemin={min}
+            aria-valuemax={max}
+            className="inline-block h-1.5 w-16 overflow-hidden rounded-full bg-muted"
+          >
+            <span
+              className="block h-full bg-primary transition-all"
+              style={{ width: `${pct}%` }}
+            />
+          </span>
+          <span className="tabular-nums">{`${value}%`}</span>
+        </span>
+      );
+    }
+    if (hint === "meter" && typeof value === "number") {
+      const min = schema.minimum ?? 0;
+      const max = schema.maximum ?? 100;
+      const pct = ratioOf(value, min, max);
+      return (
+        <span
+          className="inline-flex items-center gap-2 align-middle"
+          data-format="meter"
+        >
+          <span
+            role="meter"
+            aria-valuenow={value}
+            aria-valuemin={min}
+            aria-valuemax={max}
+            className="inline-block h-1.5 w-16 overflow-hidden rounded-full bg-muted"
+          >
+            <span
+              className="block h-full bg-primary transition-all"
+              style={{ width: `${pct}%` }}
+            />
+          </span>
+          <span className="tabular-nums">
+            {schema.maximum !== undefined
+              ? `${value} / ${schema.maximum}`
               : String(value)}
-      </span>
+          </span>
+        </span>
+      );
+    }
+    if (hint === "badge" && value !== null) {
+      return (
+        <Badge variant="secondary" data-format="badge">
+          {formatted}
+        </Badge>
+      );
+    }
+    if (hint === "countdown" && typeof value === "number") {
+      return (
+        <span
+          className="font-mono font-medium tabular-nums"
+          data-format="countdown"
+        >
+          {formatted}
+        </span>
+      );
+    }
+    if (hint === "boolean-flag" && typeof value === "boolean") {
+      return (
+        <Badge
+          variant={value ? "default" : "outline"}
+          data-format="boolean-flag"
+        >
+          {formatted}
+        </Badge>
+      );
+    }
+    return (
+      <span className="whitespace-pre-wrap wrap-break-word">{formatted}</span>
     );
   }
   const rows = Array.isArray(value)

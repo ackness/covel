@@ -217,6 +217,29 @@ describe("translateTexts", () => {
     expect(result.translations).toEqual({});
     expect(result.failed[0]?.reason).toContain("placeholders changed");
   });
+
+  it("isolates public and hidden translation batches and retries", async () => {
+    const hiddenCanary = "HIDDEN_TRANSLATION_CANARY_551";
+    const { llm, prompts } = scripted(['{"1":"公开文本"}', '{"1":"隐藏秘密"}']);
+    const result = await translateTexts({
+      ...base,
+      llm,
+      units: [
+        { id: "pub-1", text: "Public copy", visibility: "public" },
+        { id: "hid-1", text: hiddenCanary, visibility: "hidden" },
+      ],
+    });
+    expect(result.failed).toEqual([]);
+    expect(result.translations).toEqual({
+      "pub-1": "公开文本",
+      "hid-1": "隐藏秘密",
+    });
+    expect(prompts).toHaveLength(2);
+    expect(prompts[0]).toContain("Public copy");
+    expect(prompts[0]).not.toContain(hiddenCanary);
+    expect(prompts[1]).toContain(hiddenCanary);
+    expect(prompts[1]).not.toContain("Public copy");
+  });
 });
 
 describe("extractGlossary", () => {

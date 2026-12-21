@@ -1,10 +1,10 @@
 /**
- * WorldDocumentPanel — renders the current world's WORLD.md (lore field) as
- * Markdown in the right-panel "World" tab, without its narrator-only blocks.
- * Falls back to description when nothing of the lore is left.
+ * WorldDocumentPanel — renders the current world's public WORLD.md (lore field)
+ * as Markdown in the right-panel "World" tab.
+ * Falls back to description when lore is empty.
  */
 
-import { localizedWorldText, playerVisibleLore } from "@covel/shared";
+import { localizedWorldText } from "@covel/shared";
 import { useTranslation } from "react-i18next";
 import type { WorldSummary } from "@/services/api.js";
 import { useWorldRecord } from "@/services/world-records.js";
@@ -41,7 +41,7 @@ export function WorldDocumentPanel({ world, locale }: WorldDocumentPanelProps) {
     },
     locale,
   );
-  const lore = playerVisibleLore(shown.lore ?? "").trim();
+  const lore = (shown.lore ?? "").trim();
   const description = shown.description ?? "";
   const body = lore || description;
 

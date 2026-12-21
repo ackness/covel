@@ -180,12 +180,25 @@ export class RemoteDataService implements DataService {
   createSessionSnapshot(sessionId: string) {
     return api.createSessionSnapshot(sessionId);
   }
+  previewSessionFork(
+    sessionId: string,
+    snapshotId: string,
+    targetWorldRevisionId?: string,
+  ) {
+    return api.previewSessionFork(sessionId, snapshotId, targetWorldRevisionId);
+  }
   forkSessionFromSnapshot(
     sessionId: string,
     snapshotId: string,
     saveName?: string,
+    options?: api.TrialForkOptions,
   ) {
-    return api.forkSessionFromSnapshot(sessionId, snapshotId, saveName);
+    return api.forkSessionFromSnapshot(
+      sessionId,
+      snapshotId,
+      saveName,
+      options,
+    );
   }
 
   async getSession(sessionId: string) {

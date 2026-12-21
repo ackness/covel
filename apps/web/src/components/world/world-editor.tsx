@@ -36,10 +36,12 @@ import {
   type DimensionsState,
 } from "./editor-helpers.js";
 import { DimensionsJsonEditor } from "./dimensions-json-editor.js";
+import type { WorldDataImportNotice } from "@covel/shared";
 import type { WorldRecord, WorldSummary } from "@/services/api.js";
 import { useWorldRecord } from "@/services/world-records.js";
 import { getDataService } from "@/services/data-service.js";
 import { requestConfirm } from "@/lib/confirm-channel.js";
+import { emitToast } from "@/lib/toast-channel.js";
 import { onWorldListRequest } from "@/lib/nav-events.js";
 import { GeographyTab } from "./tabs/geography-tab.js";
 import { FactionsTab } from "./tabs/factions-tab.js";
@@ -226,6 +228,9 @@ export function WorldEditor({
   const [checking, setChecking] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [reverseReferenceWarnings, setReverseReferenceWarnings] = useState<
+    readonly WorldDataImportNotice[]
+  >([]);
   const merged = useMemo(
     () => mergeDimensionDrafts(dimensions, drafts, t),
     [dimensions, drafts, t],
@@ -359,11 +364,24 @@ export function WorldEditor({
     });
     setSaving(true);
     setError(null);
+    setReverseReferenceWarnings([]);
     try {
       const updated = await getDataService().updateWorld(world.id, {
         dimensions: nextMerged,
       });
       setSavedSnapshot(nextSnapshot);
+      const warnings = updated.reverseReferenceWarnings ?? [];
+      setReverseReferenceWarnings(warnings);
+      if (warnings.length > 0) {
+        emitToast(
+          "info",
+          t("world.reverseReferenceWarnings", {
+            count: warnings.length,
+            defaultValue: "Saved with {{count}} reference warning(s)",
+          }),
+          warnings.map((item) => item.message).join(" · "),
+        );
+      }
       onSave(updated);
     } catch (err: unknown) {
       const message =
@@ -446,6 +464,27 @@ export function WorldEditor({
         </CardHeader>
 
         <CardContent className="min-h-0 flex-1 overflow-hidden pt-4">
+          {reverseReferenceWarnings.length > 0 && (
+            <div
+              role="status"
+              data-testid="world-reverse-reference-warnings"
+              className="mb-3 rounded border border-amber-500/50 bg-amber-500/10 px-3 py-2 text-sm"
+            >
+              <p className="font-medium">
+                {t("world.reverseReferenceWarnings", {
+                  count: reverseReferenceWarnings.length,
+                  defaultValue: "Saved with {{count}} reference warning(s)",
+                })}
+              </p>
+              <ul className="mt-1 list-disc space-y-0.5 pl-5 text-xs text-muted-foreground">
+                {reverseReferenceWarnings.map((warning, index) => (
+                  <li key={`${warning.code ?? "warn"}-${index}`}>
+                    {warning.message}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           <fieldset disabled={saving || confirming} className="contents">
             <Tabs
               value={activeTab}

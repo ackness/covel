@@ -6,6 +6,8 @@ import type {
   SessionForkResult,
   SessionRecord,
   SessionSnapshotItem,
+  TrialForkCompatibilityResult,
+  TrialForkOptions,
   WorldRecord,
   WorldSummary,
 } from "../api.js";
@@ -82,10 +84,16 @@ export interface DataService {
     cursor?: PageCursor,
   ): Promise<CursorPage<SessionSnapshotItem>>;
   createSessionSnapshot(sessionId: string): Promise<SessionSnapshotItem>;
+  previewSessionFork?(
+    sessionId: string,
+    snapshotId: string,
+    targetWorldRevisionId?: string,
+  ): Promise<TrialForkCompatibilityResult>;
   forkSessionFromSnapshot(
     sessionId: string,
     snapshotId: string,
     saveName?: string,
+    options?: TrialForkOptions,
   ): Promise<SessionForkResult>;
 
   // Messages

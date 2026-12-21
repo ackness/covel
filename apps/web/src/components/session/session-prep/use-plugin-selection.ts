@@ -184,14 +184,27 @@ export function usePluginSelection(
         })),
     [plugins],
   );
+  const pluginPacks = pluginPlan?.packs ?? [];
+  const [activePluginPackId, setActivePluginPackId] = useState<string | null>(
+    null,
+  );
+  const activePluginPack = useMemo(
+    () => pluginPacks.find((pack) => pack.id === activePluginPackId) ?? null,
+    [pluginPacks, activePluginPackId],
+  );
+  const selectionPolicy = activePluginPack?.selectionPolicy;
   const resolution = useMemo(
     () =>
       resolveSessionPlugins({
-        requested: [...selectedPlugins, ...worldRequiredPluginIds],
+        requested:
+          selectionPolicy === "explicit-only"
+            ? [...selectedPlugins]
+            : [...selectedPlugins, ...worldRequiredPluginIds],
         excluded: [...excludedPlugins],
         plugins: candidates,
         requiredContracts,
         requiredDataContracts,
+        selectionPolicy,
       }),
     [
       candidates,
@@ -200,6 +213,7 @@ export function usePluginSelection(
       worldRequiredPluginIds,
       requiredContracts,
       requiredDataContracts,
+      selectionPolicy,
     ],
   );
   const enabledPluginIds = resolution.active;
@@ -272,14 +286,6 @@ export function usePluginSelection(
   const enabledPluginSummaries = useMemo(
     () => plugins.filter((plugin) => enabledPluginIds.includes(plugin.id)),
     [plugins, enabledPluginIds],
-  );
-  const pluginPacks = pluginPlan?.packs ?? [];
-  const [activePluginPackId, setActivePluginPackId] = useState<string | null>(
-    null,
-  );
-  const activePluginPack = useMemo(
-    () => pluginPacks.find((pack) => pack.id === activePluginPackId) ?? null,
-    [pluginPacks, activePluginPackId],
   );
   // Requests this host cannot satisfy. The world policy's always apply; a
   // pack's only while that pack is the active one.

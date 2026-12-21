@@ -36,8 +36,12 @@ export {
   createSessionSnapshot,
   forkSessionFromSnapshot,
   listSessionSnapshots,
+  parseTrialForkCompatibilityError,
+  previewSessionFork,
   type SessionForkResult,
   type SessionSnapshotItem,
+  type TrialForkCompatibilityResult,
+  type TrialForkOptions,
 } from "./session-snapshots.js";
 export {
   BRANCH_UNSETTLED_WORK_CODE,

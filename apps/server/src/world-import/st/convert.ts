@@ -580,8 +580,6 @@ export async function convertStImport(input: {
       `## Scenario\n\n${scenarios.map((item) => `${characters.length > 1 ? `### ${item.name.replace(/\n/g, " ")}\n\n` : ""}${item.text}`).join("\n\n")}`,
     );
   if (firstCard?.opening) sections.push(`## Opening\n\n${firstCard.opening}`);
-  if (notes.length)
-    sections.push(`## Narration notes\n\n${notes.join("\n\n")}`);
   if (sections.length === 1) {
     // Lore entries stay behind their own activation rules, outside world text.
     const premise = firstCard
@@ -589,12 +587,13 @@ export async function convertStImport(input: {
       : lore.length
         ? name
         : "";
-    if (!premise)
+    const fallbackPremise = premise || (notes.length ? name : "");
+    if (!fallbackPremise)
       throw new StImportError(
         "no-usable-text",
         "No usable scenario, opening, description or lorebook text",
       );
-    sections.push(`## Premise\n\n${premise}`);
+    sections.push(`## Premise\n\n${fallbackPremise}`);
   }
   const entries: ExtractedEntry[] = [];
   function add(relativePath: string, content: string | Uint8Array) {
@@ -603,6 +602,7 @@ export async function convertStImport(input: {
   add(
     "world.yaml",
     stringify({
+      schemaVersion: 2,
       id,
       name,
       version: "1.0.0",
@@ -610,26 +610,65 @@ export async function convertStImport(input: {
       defaultLocale: locale,
       tags: [...tags].slice(0, 12),
       ...(author ? { author: { name: author } } : {}),
-      ...(cover ? { cover: "media/gallery/cover.png" } : {}),
+      ...(cover ? { cover: "assets/gallery/cover.png" } : {}),
       plugins: ["pack:dialogue-mode"],
     }),
   );
   add("WORLD.md", sections.join("\n\n") + "\n");
-  if (characters.length)
+  if (notes.length) {
+    add("narrator.md", `## Narration notes\n\n${notes.join("\n\n")}\n`);
+  }
+  if (characters.length) {
     add(
-      "characters/characters.json",
-      JSON.stringify(characters, null, 2) + "\n",
+      "content/characters.yaml",
+      stringify(
+        characters.map((character, index) => ({
+          contract: "world.characters@1",
+          key: character.id,
+          order: index,
+          value: {
+            id: character.id,
+            name: character.name,
+            type: character.type,
+            description: character.description,
+            ...(character.aliases ? { aliases: character.aliases } : {}),
+          },
+        })),
+      ),
     );
+    const blueprintRecords = characters.flatMap((character, index) =>
+      Object.keys(character.blueprint).length > 0
+        ? [
+            {
+              contract: "character.blueprints@1",
+              key: character.id,
+              order: index,
+              value: character.blueprint,
+            },
+          ]
+        : [],
+    );
+    if (blueprintRecords.length) {
+      add("content/blueprints.yaml", stringify(blueprintRecords));
+    }
+  }
   if (lore.length) {
-    const yaml = stringify(lore);
+    const yaml = stringify(
+      lore.map((entry, index) => ({
+        contract: "world.lorebook@1",
+        key: entry.id,
+        order: index,
+        value: entry,
+      })),
+    );
     if (Buffer.byteLength(yaml) > 2 * 1024 * 1024)
       throw new StImportError(
         "lorebook-too-large",
         "Converted lorebook exceeds 2 MiB",
       );
-    add("data/lorebook.yaml", yaml);
+    add("content/lorebook.yaml", yaml);
   }
-  if (cover) add("media/gallery/cover.png", cover);
+  if (cover) add("assets/gallery/cover.png", cover);
   return {
     entries,
     report: {

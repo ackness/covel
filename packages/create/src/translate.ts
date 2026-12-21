@@ -14,6 +14,11 @@ export interface TranslationUnit {
   readonly text: string;
   /** What the text is, when the text alone does not say: "button label". */
   readonly note?: string;
+  /**
+   * Visibility domain of this unit (`public` by default). Units in different
+   * domains never share a model batch, deduplication entry, or retry prompt.
+   */
+  readonly visibility?: "public" | "hidden";
 }
 
 export interface TranslateTextsOptions {
@@ -177,58 +182,70 @@ function rejection(unit: TranslationUnit, value: unknown): string | undefined {
 export async function translateTexts(
   options: TranslateTextsOptions,
 ): Promise<TranslateTextsResult> {
-  const plain: TranslationUnit[] = [];
-  const protectedUnits: {
-    unit: TranslationUnit;
-    parts: ReturnType<typeof splitLore>;
-  }[] = [];
   const translations: Record<string, string> = {};
   const failed: { id: string; reason: string }[] = [];
+  // Isolate translation batches, deduplication, and retries by visibility domain.
+  const byDomain = new Map<"public" | "hidden", TranslationUnit[]>();
   for (const unit of options.units) {
-    try {
-      const parts = splitLore(unit.text);
-      if (hasLoreBoundary(parts)) protectedUnits.push({ unit, parts });
-      else plain.push(unit);
-    } catch (error) {
-      if (!(error instanceof LoreBoundaryError)) throw error;
-      failed.push({ id: unit.id, reason: error.message });
-    }
+    const domain = unit.visibility === "hidden" ? "hidden" : "public";
+    const group = byDomain.get(domain);
+    if (group) group.push(unit);
+    else byDomain.set(domain, [unit]);
   }
-  let done = failed.length;
-  const result = await translatePlainTexts({
-    ...options,
-    units: plain,
-    onProgress: (count) =>
-      options.onProgress?.(done + count, options.units.length),
-  });
-  Object.assign(translations, result.translations);
-  failed.push(...result.failed);
-  done += plain.length;
-  for (const { unit, parts } of protectedUnits) {
-    const output: string[] = [];
-    let reason: string | undefined;
-    for (const part of parts) {
-      if (part.kind === "marker" || !part.text.trim()) {
-        output.push(part.text);
-        continue;
+  let done = 0;
+  for (const domainUnits of byDomain.values()) {
+    const plain: TranslationUnit[] = [];
+    const protectedUnits: {
+      unit: TranslationUnit;
+      parts: ReturnType<typeof splitLore>;
+    }[] = [];
+    for (const unit of domainUnits) {
+      try {
+        const parts = splitLore(unit.text);
+        if (hasLoreBoundary(parts)) protectedUnits.push({ unit, parts });
+        else plain.push(unit);
+      } catch (error) {
+        if (!(error instanceof LoreBoundaryError)) throw error;
+        failed.push({ id: unit.id, reason: error.message });
+        done++;
       }
-      // One fragment per request: a visible response never shares a prompt
-      // with another fragment's hidden source or translated answer.
-      const result = await translatePlainTexts({
-        ...options,
-        units: [{ ...unit, text: part.text.trim() }],
-        onProgress: undefined,
-      });
-      const translated = result.translations[unit.id];
-      if (translated === undefined) {
-        reason = result.failed[0]?.reason ?? "no translation";
-        break;
-      }
-      output.push(replaceLoreFragment(part.text, translated));
     }
-    if (reason) failed.push({ id: unit.id, reason });
-    else translations[unit.id] = output.join("");
-    options.onProgress?.(++done, options.units.length);
+    const baseDone = done;
+    const result = await translatePlainTexts({
+      ...options,
+      units: plain,
+      onProgress: (count) =>
+        options.onProgress?.(baseDone + count, options.units.length),
+    });
+    Object.assign(translations, result.translations);
+    failed.push(...result.failed);
+    done = baseDone + plain.length;
+    for (const { unit, parts } of protectedUnits) {
+      const output: string[] = [];
+      let reason: string | undefined;
+      for (const part of parts) {
+        if (part.kind === "marker" || !part.text.trim()) {
+          output.push(part.text);
+          continue;
+        }
+        // One fragment per request: a visible response never shares a prompt
+        // with another fragment's hidden source or translated answer.
+        const partResult = await translatePlainTexts({
+          ...options,
+          units: [{ ...unit, text: part.text.trim() }],
+          onProgress: undefined,
+        });
+        const translated = partResult.translations[unit.id];
+        if (translated === undefined) {
+          reason = partResult.failed[0]?.reason ?? "no translation";
+          break;
+        }
+        output.push(replaceLoreFragment(part.text, translated));
+      }
+      if (reason) failed.push({ id: unit.id, reason });
+      else translations[unit.id] = output.join("");
+      options.onProgress?.(++done, options.units.length);
+    }
   }
   return { translations, failed };
 }

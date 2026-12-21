@@ -22,6 +22,20 @@ function file(
       ?.content.toString() ?? ""
   );
 }
+function records<T = Record<string, unknown>>(
+  result: Awaited<ReturnType<typeof convert>>,
+  name: string,
+): { contract: string; key: string; order?: number; value: T }[] {
+  const raw = file(result, name);
+  return raw
+    ? (parse(raw) as {
+        contract: string;
+        key: string;
+        order?: number;
+        value: T;
+      }[])
+    : [];
+}
 it("maps V2 text, metadata, notes and examples into a valid world bundle", async () => {
   const result = await convert([
     v2Card({
@@ -34,6 +48,7 @@ it("maps V2 text, metadata, notes and examples into a valid world bundle", async
   ]);
   const manifest = worldManifestSchema.parse(parse(file(result, "world.yaml")));
   expect(manifest).toMatchObject({
+    schemaVersion: 2,
     id: "mira",
     name: "Mira",
     version: "1.0.0",
@@ -44,13 +59,25 @@ it("maps V2 text, metadata, notes and examples into a valid world bundle", async
   });
   expect(manifest.license).toBeUndefined();
   expect(manifest.characterSchema).toBeUndefined();
-  const characters = JSON.parse(file(result, "characters/characters.json"));
+  const characters = records(result, "content/characters.yaml");
   expect(characters[0]).toMatchObject({
-    id: "npc-mira",
-    name: "Mira",
-    type: "npc",
-    description: "Mira tends the island beacon.",
-    blueprint: {
+    contract: "world.characters@1",
+    key: "npc-mira",
+    order: 0,
+    value: {
+      id: "npc-mira",
+      name: "Mira",
+      type: "npc",
+      description: "Mira tends the island beacon.",
+    },
+  });
+  expect(characters[0]?.value).not.toHaveProperty("blueprint");
+  const blueprints = records(result, "content/blueprints.yaml");
+  expect(blueprints[0]).toMatchObject({
+    contract: "character.blueprints@1",
+    key: "npc-mira",
+    order: 0,
+    value: {
       persona: { summary: "Patient and curious." },
       scenarioDefaults: { opening: "Welcome, the player." },
       dialogueExamples: [
@@ -62,18 +89,19 @@ it("maps V2 text, metadata, notes and examples into a valid world bundle", async
     },
   });
   const md = file(result, "WORLD.md");
-  for (const heading of ["## Scenario", "## Opening", "## Narration notes"])
+  for (const heading of ["## Scenario", "## Opening"])
     expect(md).toContain(heading);
   expect(md.indexOf("## Scenario")).toBeLessThan(md.indexOf("## Opening"));
-  expect(md.indexOf("## Opening")).toBeLessThan(
-    md.indexOf("## Narration notes"),
-  );
   expect(md).toContain("the player arrives at Mira's beacon.");
   expect(md).toContain("Welcome, the player.");
-  expect(md).toContain("Stay kind to the player, Mira.");
-  expect(md).not.toContain("{{original}}");
-  expect(md).toContain("Reminder:\nRemember the beacon.");
-  expect(md).not.toContain("original sample");
+  expect(md).not.toContain("## Narration notes");
+  expect(md).not.toContain("Stay kind to the player, Mira.");
+  const narratorMd = file(result, "narrator.md");
+  expect(narratorMd).toContain("## Narration notes");
+  expect(narratorMd).toContain("Stay kind to the player, Mira.");
+  expect(narratorMd).not.toContain("{{original}}");
+  expect(narratorMd).toContain("Reminder:\nRemember the beacon.");
+  expect(narratorMd).not.toContain("original sample");
   const all = result.entries
     .map((entry) => entry.content.toString())
     .join("\n");
@@ -124,11 +152,14 @@ it("accepts V3 extras, V1, and top-level fallback", async () => {
       "character_version",
     ]),
   );
-  expect(file(result, "characters/characters.json")).toContain(
+  expect(file(result, "content/characters.yaml")).toContain(
     "Top-level fallback",
   );
-  const characters = JSON.parse(file(result, "characters/characters.json"));
-  expect(characters[0].aliases).toEqual(["Keeper"]);
+  const characters = records<{ aliases?: string[] }>(
+    result,
+    "content/characters.yaml",
+  );
+  expect(characters[0]?.value.aliases).toEqual(["Keeper"]);
 });
 it("parses two dialogue blocks and warns for unparsed examples", async () => {
   const result = await convert([
@@ -138,8 +169,10 @@ it("parses two dialogue blocks and warns for unparsed examples", async () => {
     }),
     v2Card({ mes_example: "unparsed" }),
   ]);
-  const characters = JSON.parse(file(result, "characters/characters.json"));
-  expect(characters[0].blueprint.dialogueExamples).toEqual([
+  const blueprints = records<{
+    dialogueExamples?: { user?: string; character: string }[];
+  }>(result, "content/blueprints.yaml");
+  expect(blueprints[0]?.value.dialogueExamples).toEqual([
     { user: "One", character: "Reply\ncontinued" },
     { user: "Two", character: "Second" },
   ]);
@@ -156,14 +189,21 @@ it("truncates at a paragraph boundary and generates unique ids", async () => {
     ],
     "zh-CN",
   );
-  const characters = JSON.parse(file(result, "characters/characters.json"));
-  expect(characters[0].description).toHaveLength(11900);
-  expect(characters.map((c: { id: string }) => c.id)).toEqual([
+  const characters = records<{ id: string; description: string }>(
+    result,
+    "content/characters.yaml",
+  );
+  const blueprints = records<{ scenarioDefaults?: { opening?: string } }>(
+    result,
+    "content/blueprints.yaml",
+  );
+  expect(characters[0]?.value.description).toHaveLength(11900);
+  expect(characters.map((c) => c.key)).toEqual([
     "npc-mira",
     "npc-mira-2",
     expect.stringMatching(/^npc-[a-f0-9]{8}$/),
   ]);
-  expect(characters[0].blueprint.scenarioDefaults.opening).toContain("玩家");
+  expect(blueprints[0]?.value.scenarioDefaults?.opening).toContain("玩家");
   expect(result.report.items).toContainEqual(
     expect.objectContaining({ code: "text-truncated", field: "description" }),
   );
@@ -284,10 +324,10 @@ it("reports each additional PNG image and keeps only the first as the cover", as
     }),
   ]);
   const images = result.entries.filter((entry) =>
-    entry.relativePath.startsWith("media/"),
+    entry.relativePath.startsWith("assets/"),
   );
   expect(images).toHaveLength(1);
-  expect(images[0]?.relativePath).toBe("media/gallery/cover.png");
+  expect(images[0]?.relativePath).toBe("assets/gallery/cover.png");
   expect(images[0]?.content).toEqual(Buffer.from(stripPngTextChunks(first)));
 });
 it("detects JSON after long whitespace and a BOM", async () => {
@@ -320,7 +360,7 @@ it("sanitizes a shared card name once and never expands replacement text again",
   ]);
   const name = "Mira & Keeper {{user}}";
   expect(result.report.sources[1]?.name).toBe(name);
-  expect(parse(file(result, "data/lorebook.yaml"))[0]).toMatchObject({
+  expect(records(result, "content/lorebook.yaml")[0]?.value).toMatchObject({
     title: name,
     keys: [name],
     content: `${name} / ${name} safe`,
@@ -353,7 +393,7 @@ it("bounds the accepted name and each standalone lore destination after substitu
     v2Card({ name: "Q".repeat(90) }),
   ]);
   expect(result.report.sources[1]?.name).toBe("Q".repeat(80));
-  expect(parse(file(result, "data/lorebook.yaml"))[0]).toMatchObject({
+  expect(records(result, "content/lorebook.yaml")[0]?.value).toMatchObject({
     content: "Q".repeat(20000),
     title: "Q".repeat(120),
     keys: ["Q".repeat(200)],
@@ -431,13 +471,16 @@ it("disambiguates duplicate character names and drops colliding nicknames across
     v2Card({ name: "Mira" }),
     v3Card({ name: "Sera", nickname: "mira" }),
   ]);
-  const characters = JSON.parse(file(result, "characters/characters.json"));
-  expect(characters.map((c: { name: string }) => c.name)).toEqual([
+  const characters = records<{ name: string; aliases?: string[] }>(
+    result,
+    "content/characters.yaml",
+  );
+  expect(characters.map((c) => c.value.name)).toEqual([
     "Mira",
     "Mira (2)",
     "Sera",
   ]);
-  expect(characters[2].aliases).toBeUndefined();
+  expect(characters[2]?.value.aliases).toBeUndefined();
   expect(result.report.items).toEqual(
     expect.arrayContaining([
       expect.objectContaining({ code: "id-conflict", field: "name" }),
@@ -457,7 +500,7 @@ it("imports a card PNG missing IEND without emitting a broken cover image", asyn
     isIdTaken: async () => false,
   });
   expect(
-    result.entries.some((entry) => entry.relativePath.startsWith("media/")),
+    result.entries.some((entry) => entry.relativePath.startsWith("assets/")),
   ).toBe(false);
   expect(parse(file(result, "world.yaml")).cover).toBeUndefined();
   expect(result.report.items).toContainEqual(
@@ -467,4 +510,3 @@ it("imports a card PNG missing IEND without emitting a broken cover image", asyn
     expect(ST_IMPORT_CODES).toContain(item.code);
   }
 });
-

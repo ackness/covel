@@ -173,3 +173,25 @@ it("sends explicit exclusions and never publishes a delayed warning after a worl
   );
   expect(result.current.worldDataPreflight?.diagnostics).toEqual([]);
 });
+
+it("forwards packId to preflight so explicit-only packs apply server-side", async () => {
+  vi.mocked(api.preflightWorldData).mockResolvedValueOnce(resultFor(0));
+  renderHook(() =>
+    useWorldDataPreflight(
+      "world-a",
+      ["narrator"],
+      prepare,
+      [],
+      "en-US",
+      true,
+      "narrative-only",
+    ),
+  );
+  await act(async () => vi.advanceTimersByTimeAsync(250));
+  expect(api.preflightWorldData).toHaveBeenCalledWith("world-a", {
+    plugins: ["narrator"],
+    excludedPlugins: [],
+    locale: "en-US",
+    packId: "narrative-only",
+  });
+});

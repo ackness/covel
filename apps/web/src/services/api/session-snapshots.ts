@@ -1,4 +1,8 @@
 import type { CursorPage, PageCursor } from "@covel/shared";
+import {
+  trialForkCompatibilityResultSchema,
+  type TrialForkCompatibilityResult,
+} from "@covel/shared/world-content";
 import { z } from "zod";
 import {
   clearSessionToken,
@@ -6,7 +10,7 @@ import {
   storeCreatedSessionToken,
 } from "../session-credentials.js";
 import { ignoreError } from "@/lib/ignore-error.js";
-import { request } from "./request.js";
+import { ApiError, request } from "./request.js";
 
 const snapshotSchema = z.object({
   id: z.string().min(1),
@@ -44,6 +48,27 @@ export type SessionForkResult = Omit<
   z.infer<typeof forkResponseSchema>,
   "ownerToken"
 >;
+export type { TrialForkCompatibilityResult };
+
+export interface TrialForkOptions {
+  /** Target world revision ID for a Trial-R2 fork. */
+  readonly targetWorldRevisionId?: string;
+}
+
+/** Extract structured Trial-R2 compatibility issues from a 409 fork error, else null. */
+export function parseTrialForkCompatibilityError(
+  error: unknown,
+): TrialForkCompatibilityResult | null {
+  if (!(error instanceof ApiError) || error.status !== 409) return null;
+  try {
+    const parsed = trialForkCompatibilityResultSchema.safeParse(
+      JSON.parse(error.body),
+    );
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
 
 export function listSessionSnapshots(
   sessionId: string,
@@ -69,10 +94,30 @@ export function createSessionSnapshot(
   });
 }
 
+/** Preview Trial-R2 fork compatibility without creating a child session. */
+export function previewSessionFork(
+  sessionId: string,
+  fromSnapshotId: string,
+  targetWorldRevisionId?: string,
+): Promise<TrialForkCompatibilityResult> {
+  return request(`/api/sessions/${encodeURIComponent(sessionId)}/fork`, {
+    method: "POST",
+    operatorAuth: true,
+    body: JSON.stringify({
+      fromSnapshotId,
+      ...(targetWorldRevisionId ? { targetWorldRevisionId } : {}),
+      dryRun: true,
+    }),
+    schema: trialForkCompatibilityResultSchema,
+    silentErrors: true,
+  });
+}
+
 export async function forkSessionFromSnapshot(
   sessionId: string,
   fromSnapshotId: string,
   saveName?: string,
+  options?: TrialForkOptions,
 ): Promise<SessionForkResult> {
   await getSessionToken("");
   const { ownerToken, ...fork } = await request(
@@ -80,7 +125,13 @@ export async function forkSessionFromSnapshot(
     {
       method: "POST",
       operatorAuth: true,
-      body: JSON.stringify({ fromSnapshotId, saveName }),
+      body: JSON.stringify({
+        fromSnapshotId,
+        saveName,
+        ...(options?.targetWorldRevisionId
+          ? { targetWorldRevisionId: options.targetWorldRevisionId }
+          : {}),
+      }),
       schema: forkResponseSchema,
       silentErrors: true,
     },

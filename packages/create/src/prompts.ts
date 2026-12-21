@@ -128,11 +128,6 @@ function formatContractBrief(
     ...contracts.map((item) =>
       [
         `- ${revision ? "EDITABLE" : "CREATE"} contract "${item.contract}"${item.title ? ` (${item.title})` : ""}.${item.hint ? ` ${item.hint}` : ""}`,
-        ...(item.characterField !== undefined
-          ? [
-              `  ${revision ? "For each character record you change" : "One record for each character"}: its \`key\` is the character's \`id\`, and its \`value\` has no \`id\`. The record is stored in the character's record as \`${item.characterField}\`.`,
-            ]
-          : []),
         ...(item.visibility === "hidden"
           ? [
               "  Stored hidden from the player until its trigger conditions are met.",

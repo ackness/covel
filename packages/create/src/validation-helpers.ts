@@ -50,12 +50,17 @@ export function normalizeGeneratedManifest(
   const repairs: string[] = [];
 
   for (const key of Object.keys(manifest)) {
-    // Obsolete dimension answers must reach strict validation and retry.
-    if (key === "dimensions") continue;
+    // Obsolete inline dimensions and worldData references must reach strict validation and retry.
+    if (key === "dimensions" || key === "worldData") continue;
     if (!WORLD_MANIFEST_ROOT_KEYS.has(key)) {
       delete manifest[key];
       repairs.push(`removed unknown root field "${key}"`);
     }
+  }
+
+  if (manifest.schemaVersion !== undefined && manifest.schemaVersion !== 2) {
+    manifest.schemaVersion = 2;
+    repairs.push("normalized schemaVersion to 2");
   }
 
   if (manifest.version !== undefined && typeof manifest.version !== "string") {

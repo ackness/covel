@@ -35,18 +35,15 @@ beforeAll(async () => {
 beforeEach(() => invalidateAllWorldRecords());
 
 describe("WorldDocumentPanel", () => {
-  it("does not show the narrator-only parts of the lore", async () => {
+  it("renders public lore markdown returned by the world API", async () => {
     const { container } = renderPanel({
       ...world,
-      lore: "## Greyreed\n\nA village by the marsh.\n\n<!-- narrator-only -->\n\n## Secrets\n\nThe keeper put the lamp out herself.\n\n<!-- /narrator-only -->\n\n## Opening\n\nRain.",
+      lore: "## Greyreed\n\nA village by the marsh.\n\n## Opening\n\nRain.",
     });
     await waitFor(() =>
       expect(screen.getByRole("heading", { name: "Opening" })).toBeTruthy(),
     );
     expect(container.textContent).toContain("A village by the marsh.");
-    expect(container.textContent).not.toContain("Secrets");
-    expect(container.textContent).not.toContain("keeper");
-    expect(container.textContent).not.toContain("narrator-only");
   });
 
   it("shows the lore of the session's language edition", async () => {
@@ -58,8 +55,7 @@ describe("WorldDocumentPanel", () => {
         metadata: {
           localizedText: {
             lore: {
-              "en-US":
-                "## Greyreed\n\nA village by the marsh.\n\n<!-- narrator-only -->\n\nThe keeper lies.",
+              "en-US": "## Greyreed\n\nA village by the marsh.",
             },
           },
         },
@@ -70,15 +66,14 @@ describe("WorldDocumentPanel", () => {
       expect(screen.getByRole("heading", { name: "Greyreed" })).toBeTruthy(),
     );
     expect(container.textContent).not.toContain("沼泽");
-    expect(container.textContent).not.toContain("keeper");
+    expect(container.textContent).toContain("A village by the marsh.");
   });
 
-  it("shows the summary when all of the lore is narrator-only", () => {
+  it("falls back to the summary when public lore is empty", () => {
     const { container } = renderPanel({
       ...world,
-      lore: "<!-- narrator-only -->\n\nThe keeper put the lamp out herself.",
+      lore: "   \n  ",
     });
     expect(container.textContent).toContain("A short summary.");
-    expect(container.textContent).not.toContain("keeper");
   });
 });

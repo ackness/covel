@@ -55,7 +55,7 @@ import {
   selectedDataContracts,
   validateGeneratedCharacters,
 } from "./package-processor.js";
-import { mergeRevision, revisionRequest } from "./revision.js";
+import { mergeList, mergeRevision, revisionRequest } from "./revision.js";
 import {
   hasLoreBoundary,
   LoreBoundaryError,
@@ -450,6 +450,10 @@ interface Draft {
 interface PartPlan {
   readonly id: string;
   readonly title?: string;
+  /** Reader isolation domain for this generation step. */
+  readonly visibility: "public" | "hidden";
+  /** For contract steps, the contract ID owned by this step. */
+  readonly contractId?: string;
   /** What the request calls the part. */
   readonly label: string;
   readonly marker: SectionMarker;
@@ -491,6 +495,7 @@ function withFreeIds(
 function listPart(kind: "characters" | "lorebook" | "rules"): PartPlan {
   return {
     id: kind,
+    visibility: "public",
     label: `the \`${kind}\` list of WORLD_PACKAGE_YAML`,
     marker: "WORLD_PACKAGE_YAML",
     body: `only the key \`${kind}\` with its items`,
@@ -524,25 +529,16 @@ function contractPart(
   contract: WorldGenerationDataContract,
   dataContracts: readonly WorldGenerationDataContract[],
 ): PartPlan {
-  const inCharacters = contract.characterField !== undefined;
+  const visibility = contract.visibility === "hidden" ? "hidden" : "public";
   return {
     id: `contract:${contract.contract}`,
     title: contract.title ?? contract.contract,
-    label: inCharacters
-      ? `the \`contractData\` records of contract "${contract.contract}", one for each character, with \`key\` set to the character's \`id\``
-      : `the \`contractData\` records of contract "${contract.contract}"`,
+    visibility,
+    contractId: contract.contract,
+    label: `the \`contractData\` records of contract "${contract.contract}"`,
     marker: "WORLD_PACKAGE_YAML",
     body: "only the key `contractData` with the records of this contract",
     required: false,
-    // Its records go into the records of the characters.
-    ...(inCharacters
-      ? {
-          skip: (draft: Draft) =>
-            draft.characters.length === 0
-              ? "the world has no characters to write it for"
-              : undefined,
-        }
-      : {}),
     accept(section, draft) {
       const parsed = parsePackage(section);
       if ("errors" in parsed) return parsed.errors;
@@ -563,12 +559,10 @@ function contractPart(
         },
         { contracts: [contract.contract] },
         dataContracts,
-        { characters: draft.characters },
       );
       if (result.errors.length > 0) return result.errors;
       draft.warnings.push(...result.warnings);
       draft.contractData.push(...(result.content.contractData ?? []));
-      draft.characters = result.content.characters;
       return [];
     },
   };
@@ -585,6 +579,7 @@ function planParts(
   return [
     {
       id: "manifest",
+      visibility: "public",
       label: "WORLD_YAML",
       marker: "WORLD_YAML",
       body: "the complete world.yaml, then ===WORLD_PACKAGE_YAML=== with only the dimensions mapping (use dimensions: {} when none are needed)",
@@ -635,6 +630,7 @@ function planParts(
     },
     {
       id: "lore",
+      visibility: "public",
       label: "WORLD_MD",
       marker: "WORLD_MD",
       body: "the complete WORLD.md",
@@ -661,8 +657,24 @@ function planParts(
   ];
 }
 
-/** What the model is asked for when it writes one part of a new world. */
+/**
+ * What the model is asked for when it writes one part of a new world.
+ *
+ * Enforces strict reader isolation:
+ * - Public steps receive ONLY public draft facts (public lore without
+ *   narrator-only blocks, public contract records only).
+ * - Hidden steps receive public draft facts plus ONLY their own hidden
+ *   contract's records (never another hidden contract's records).
+ */
 function partRequest(plan: PartPlan, draft: Draft): string {
+  const visibleContractData =
+    plan.visibility === "hidden"
+      ? draft.contractData.filter(
+          (item) =>
+            item.visibility !== "hidden" || item.contract === plan.contractId,
+        )
+      : draft.contractData.filter((item) => item.visibility !== "hidden");
+  const visibleLore = draft.lore ? playerVisibleLore(draft.lore) : undefined;
   const written = [
     ...(draft.yamlData
       ? [
@@ -670,12 +682,12 @@ function partRequest(plan: PartPlan, draft: Draft): string {
           stringifyYaml(draft.yamlData, { lineWidth: 0 }).trim(),
         ]
       : []),
-    ...(draft.lore ? ["===WORLD_MD===", draft.lore] : []),
+    ...(visibleLore ? ["===WORLD_MD===", visibleLore] : []),
     ...(draft.dimensions !== undefined ||
     draft.characters.length +
       draft.lorebook.length +
       draft.rules.length +
-      draft.contractData.length >
+      visibleContractData.length >
       0
       ? [
           "===WORLD_PACKAGE_YAML===",
@@ -687,7 +699,7 @@ function partRequest(plan: PartPlan, draft: Draft): string {
               characters: draft.characters,
               lorebook: draft.lorebook,
               rules: draft.rules,
-              contractData: draft.contractData,
+              contractData: visibleContractData,
             },
             { lineWidth: 0 },
           ).trim(),
@@ -712,7 +724,7 @@ function partRequest(plan: PartPlan, draft: Draft): string {
 async function writeNewWorld(
   options: CreateWorldOptions,
   locale: string,
-  prompt: string,
+  publicPrompt: string,
   signal: AbortSignal,
 ): Promise<CreateResult> {
   const draft: Draft = {
@@ -729,6 +741,7 @@ async function writeNewWorld(
     state: "pending",
   }));
   options.onProgress?.([...parts]);
+  const dataContracts = options.dataContracts ?? [];
 
   for (const [index, plan] of plans.entries()) {
     const skipped = plan.skip?.(draft);
@@ -740,10 +753,24 @@ async function writeNewWorld(
       );
       continue;
     }
+    const stepPrompt =
+      plan.visibility === "hidden" && plan.contractId
+        ? await buildWorldPrompt(
+            options.concept,
+            locale,
+            options.brief
+              ? { ...options.brief, contracts: [plan.contractId] }
+              : { contracts: [plan.contractId] },
+            options.loadPrompt,
+            dataContracts.filter((item) => item.contract === plan.contractId),
+            options.packs,
+            undefined,
+          )
+        : publicPrompt;
     const result = await askUntilAccepted({
       options,
       signal,
-      prompt,
+      prompt: stepPrompt,
       name: plan.id,
       request: partRequest(plan, draft),
       again: `Write this part again. Start the answer with ===${plan.marker}=== on the first line and end it with ===END===. Do not use markdown code fences or any extra prose.`,
@@ -808,11 +835,235 @@ async function writeNewWorld(
   };
 }
 
+function asPreservedContractRecord(
+  item: unknown,
+  hidden: boolean,
+): GeneratedContractData | null {
+  if (
+    !isRecord(item) ||
+    typeof item.contract !== "string" ||
+    typeof item.key !== "string" ||
+    !isRecord(item.value)
+  )
+    return null;
+  return {
+    contract: item.contract,
+    key: item.key,
+    value: item.value,
+    ...(item.lorebook === true && !hidden ? { lorebook: true as const } : {}),
+    ...(hidden ? { visibility: "hidden" as const } : {}),
+  };
+}
+
+/**
+ * Partition existing `contractData` in a revision's package YAML so public
+ * revision prompts NEVER see hidden records, and unknown contracts are
+ * preserved untouched across revisions.
+ */
+function partitionRevisionPackage(
+  packageYaml: string | undefined,
+  publicContractIds: ReadonlySet<string>,
+  hiddenContractIds: ReadonlySet<string>,
+): {
+  readonly sanitizedPackageYaml?: string;
+  readonly preservedUnknownPublic: readonly GeneratedContractData[];
+  readonly hiddenRecords: readonly GeneratedContractData[];
+} {
+  if (packageYaml === undefined) {
+    return {
+      sanitizedPackageYaml: undefined,
+      preservedUnknownPublic: [],
+      hiddenRecords: [],
+    };
+  }
+  let parsed: unknown;
+  try {
+    parsed = parseYaml(packageYaml);
+  } catch {
+    return {
+      sanitizedPackageYaml: packageYaml,
+      preservedUnknownPublic: [],
+      hiddenRecords: [],
+    };
+  }
+  if (!isRecord(parsed) || !Array.isArray(parsed.contractData)) {
+    return {
+      sanitizedPackageYaml: packageYaml,
+      preservedUnknownPublic: [],
+      hiddenRecords: [],
+    };
+  }
+  const editablePublic: unknown[] = [];
+  const preservedUnknownPublic: GeneratedContractData[] = [];
+  const hiddenRecords: GeneratedContractData[] = [];
+  for (const item of parsed.contractData) {
+    const contractId =
+      isRecord(item) && typeof item.contract === "string"
+        ? item.contract
+        : undefined;
+    const isHidden =
+      (isRecord(item) && item.visibility === "hidden") ||
+      (contractId !== undefined && hiddenContractIds.has(contractId));
+    if (isHidden) {
+      const preserved = asPreservedContractRecord(item, true);
+      if (preserved) hiddenRecords.push(preserved);
+      continue;
+    }
+    if (contractId !== undefined && !publicContractIds.has(contractId)) {
+      const preserved = asPreservedContractRecord(item, false);
+      if (preserved) preservedUnknownPublic.push(preserved);
+      continue;
+    }
+    editablePublic.push(item);
+  }
+  if (preservedUnknownPublic.length === 0 && hiddenRecords.length === 0) {
+    return {
+      sanitizedPackageYaml: packageYaml,
+      preservedUnknownPublic: [],
+      hiddenRecords: [],
+    };
+  }
+  const sanitized: Record<string, unknown> = { ...parsed };
+  if (editablePublic.length > 0) sanitized.contractData = editablePublic;
+  else delete sanitized.contractData;
+  return {
+    sanitizedPackageYaml: stringifyYaml(sanitized, { lineWidth: 0 }),
+    preservedUnknownPublic,
+    hiddenRecords,
+  };
+}
+
+async function reviseHiddenContract(args: {
+  readonly options: CreateWorldOptions;
+  readonly contract: WorldGenerationDataContract;
+  readonly instruction: string;
+  readonly locale: string;
+  readonly signal: AbortSignal;
+  readonly publicManifest: Readonly<Record<string, unknown>>;
+  readonly publicLore: string;
+  readonly publicPackageContent: {
+    readonly dimensions?: import("@covel/shared").WorldDimensions;
+    readonly characters: readonly GeneratedWorldCharacter[];
+    readonly lorebook: readonly GeneratedWorldLorebookEntry[];
+    readonly rules: readonly GeneratedWorldLorebookEntry[];
+    readonly contractData: readonly GeneratedContractData[];
+  };
+  readonly existingRecords: readonly GeneratedContractData[];
+}): Promise<
+  | { readonly ok: true; readonly records: readonly GeneratedContractData[] }
+  | { readonly ok: false; readonly warning: string }
+> {
+  const {
+    options,
+    contract,
+    instruction,
+    locale,
+    signal,
+    publicManifest,
+    publicLore,
+    publicPackageContent,
+    existingRecords,
+  } = args;
+  const hiddenPrompt = await buildWorldPrompt(
+    options.concept,
+    locale,
+    undefined,
+    options.loadPrompt,
+    [contract],
+    options.packs,
+    options.revision,
+  );
+  const request = [
+    "Revise ONLY the hidden contract records below according to the author's request.",
+    "",
+    instruction.trim(),
+    "",
+    `Return ===WORLD_PACKAGE_YAML=== with only the key \`contractData\` for contract "${contract.contract}" (or UNCHANGED if no hidden record changes), then ===END===.`,
+    "- Match records by `contract` and `key`. Write changed/added records whole; omit unchanged records; remove one with `{ contract, key, remove: true }`.",
+    "",
+    "===WORLD_YAML===",
+    stringifyYaml(publicManifest, { lineWidth: 0 }).trim(),
+    "===WORLD_MD===",
+    playerVisibleLore(publicLore).trim(),
+    "===WORLD_PACKAGE_YAML===",
+    stringifyYaml(
+      {
+        ...(publicPackageContent.dimensions === undefined
+          ? {}
+          : { dimensions: publicPackageContent.dimensions }),
+        characters: publicPackageContent.characters,
+        lorebook: publicPackageContent.lorebook,
+        rules: publicPackageContent.rules,
+        contractData: [
+          ...publicPackageContent.contractData,
+          ...existingRecords,
+        ],
+      },
+      { lineWidth: 0 },
+    ).trim(),
+    "===END===",
+  ].join("\n");
+
+  let nextRecords: readonly GeneratedContractData[] = existingRecords;
+  const result = await askUntilAccepted({
+    options,
+    signal,
+    prompt: hiddenPrompt,
+    name: `revision:${contract.contract}`,
+    request,
+    again:
+      "Write this hidden contract revision again. Start with ===WORLD_PACKAGE_YAML=== and end with ===END===.",
+    take: (content) => {
+      const section = parseWorldSection(content, "WORLD_PACKAGE_YAML");
+      if (!section)
+        return [
+          "Failed to parse output — expected the ===WORLD_PACKAGE_YAML=== delimiter",
+        ];
+      if (/^\s*UNCHANGED\s*\.?\s*$/i.test(section)) {
+        nextRecords = existingRecords;
+        return [];
+      }
+      const parsed = parsePackage(section);
+      if ("errors" in parsed) return parsed.errors;
+      const rawPatch = isRecord(parsed.raw) ? parsed.raw.contractData : [];
+      if (rawPatch !== undefined && !Array.isArray(rawPatch))
+        return ["contractData must be an array"];
+      const filteredPatch = (rawPatch ?? []).filter(
+        (record) =>
+          !isRecord(record) ||
+          typeof record.contract !== "string" ||
+          record.contract === contract.contract,
+      );
+      const merged = mergeList("contractData", existingRecords, filteredPatch);
+      if (merged.length === 0) {
+        nextRecords = [];
+        return [];
+      }
+      const validated = normalizeGeneratedPackage(
+        { contractData: merged },
+        { contracts: [contract.contract] },
+        [contract],
+        { amounts: false },
+      );
+      if (validated.errors.length > 0) return validated.errors;
+      nextRecords = validated.content.contractData ?? [];
+      return [];
+    },
+    report: () => {},
+  });
+  return result.accepted
+    ? { ok: true, records: nextRecords }
+    : {
+        ok: false,
+        warning: `${contract.title ?? contract.contract} revision failed: ${result.errors[0] ?? "unknown error"}`,
+      };
+}
+
 async function reviseWorld(
   options: CreateWorldOptions,
   revision: WorldRevision,
   locale: string,
-  prompt: string,
+  publicPrompt: string,
   signal: AbortSignal,
 ): Promise<CreateResult> {
   try {
@@ -821,15 +1072,49 @@ async function reviseWorld(
     if (!(error instanceof LoreBoundaryError)) throw error;
     return { success: false, id: "unknown", errors: [error.message] };
   }
+  const allContracts = options.dataContracts ?? [];
+  const publicDataContracts = allContracts.filter(
+    (contract) => contract.visibility !== "hidden",
+  );
+  const hiddenDataContracts = allContracts.filter(
+    (contract) => contract.visibility === "hidden",
+  );
+  const publicContractIds = new Set(
+    publicDataContracts.map((contract) => contract.contract),
+  );
+  const hiddenContractIds = new Set(
+    hiddenDataContracts.map((contract) => contract.contract),
+  );
+  const { sanitizedPackageYaml, preservedUnknownPublic, hiddenRecords } =
+    partitionRevisionPackage(
+      revision.current.packageYaml,
+      publicContractIds,
+      hiddenContractIds,
+    );
+  const publicCurrent: WorldRevision = {
+    instruction: revision.instruction,
+    current: {
+      yaml: revision.current.yaml,
+      lore: revision.current.lore,
+      ...(sanitizedPackageYaml !== undefined
+        ? { packageYaml: sanitizedPackageYaml }
+        : {}),
+    },
+  };
   let part: WorldGenerationPart = { id: "revision", state: "pending" };
-  const revised: { world?: CreateResult } = {};
+  const revised: {
+    manifest?: Record<string, unknown>;
+    lore?: string;
+    packageContent?: import("./types.js").GeneratedWorldPackageContent;
+    warnings?: string[];
+  } = {};
 
   const result = await askUntilAccepted({
     options,
     signal,
-    prompt,
+    prompt: publicPrompt,
     name: "revision",
-    request: revisionRequest(revision),
+    request: revisionRequest(publicCurrent),
     again:
       `Correct the revision patch, preserving omitted items and UNCHANGED sections. Start the answer with ===WORLD_YAML=== on the first line, ` +
       `then ===WORLD_MD===, then ===WORLD_PACKAGE_YAML===, then ===END===. ` +
@@ -841,15 +1126,11 @@ async function reviseWorld(
           "Failed to parse output — expected ===WORLD_YAML=== and ===WORLD_MD=== delimiters",
         ];
       }
-      let parsed = mergeRevision(
-        output,
-        revision.current,
-        options.dataContracts,
-      );
+      let parsed = mergeRevision(output, publicCurrent.current);
       // A secret-aware package answer cannot supply public manifest or
       // dimension replacements. Recreate those changes from public sources.
-      if (hasLoreBoundary(splitLore(revision.current.lore))) {
-        const before = parsePackage(revision.current.packageYaml);
+      if (hasLoreBoundary(splitLore(publicCurrent.current.lore))) {
+        const before = parsePackage(publicCurrent.current.packageYaml);
         const after = parsePackage(parsed.packageYaml);
         if ("errors" in before) return before.errors;
         if ("errors" in after) return after.errors;
@@ -870,15 +1151,15 @@ async function reviseWorld(
           isRecord(proposedManifest) &&
           !Object.hasOwn(proposedManifest, "dimensions") &&
           (JSON.stringify(proposedManifest) !==
-            JSON.stringify(parseYaml(revision.current.yaml)) ||
+            JSON.stringify(parseYaml(publicCurrent.current.yaml)) ||
             JSON.stringify(originalDimensions) !==
               JSON.stringify(proposedDimensions))
         ) {
           const publicRevision: WorldRevision = {
-            instruction: revision.instruction,
+            instruction: publicCurrent.instruction,
             current: {
-              yaml: revision.current.yaml,
-              lore: playerVisibleLore(revision.current.lore),
+              yaml: publicCurrent.current.yaml,
+              lore: playerVisibleLore(publicCurrent.current.lore),
               packageYaml: stringifyYaml({
                 dimensions: originalDimensions ?? {},
               }),
@@ -946,7 +1227,7 @@ async function reviseWorld(
       const generatedPackage = normalizeGeneratedPackage(
         rawPackage.raw,
         briefOfPackage(rawPackage.raw),
-        options.dataContracts,
+        publicDataContracts,
         { amounts: false },
       );
       if (generatedPackage.errors.length > 0) return generatedPackage.errors;
@@ -958,7 +1239,7 @@ async function reviseWorld(
 
       const protectedLore = await reviseProtectedLore({
         ...options,
-        revision,
+        revision: publicCurrent,
         proposed: parsed.lore,
         locale,
         signal,
@@ -972,17 +1253,10 @@ async function reviseWorld(
       );
       if ("errors" in lore) return lore.errors;
 
-      const id = checked.manifest.id as string;
-      log(options, "info", `validation passed id=${id}`);
-      revised.world = {
-        success: true,
-        id,
-        manifest: checked.manifest,
-        lore: lore.lore,
-        locale,
-        packageContent: generatedPackage.content,
-        warnings: [...checked.warnings, ...generatedPackage.warnings],
-      };
+      revised.manifest = checked.manifest;
+      revised.lore = lore.lore;
+      revised.packageContent = generatedPackage.content;
+      revised.warnings = [...checked.warnings, ...generatedPackage.warnings];
       return [];
     },
     report: (change) => {
@@ -991,12 +1265,75 @@ async function reviseWorld(
     },
   });
 
-  if (result.accepted) return revised.world!;
+  if (!result.accepted) {
+    return {
+      success: false,
+      errors: result.errors,
+      id: "unknown",
+      ...(result.idleTimeout ? { idleTimeout: true as const } : {}),
+    };
+  }
+
+  const publicContractData = [
+    ...(revised.packageContent!.contractData ?? []),
+    ...preservedUnknownPublic,
+  ];
+  const finalHiddenRecords: GeneratedContractData[] = [];
+  const warnings = [...(revised.warnings ?? [])];
+
+  // Preserve hidden records whose contract is not in hiddenDataContracts.
+  for (const record of hiddenRecords) {
+    if (!hiddenContractIds.has(record.contract))
+      finalHiddenRecords.push(record);
+  }
+  // Revise each editable hidden contract in isolation with public facts + its own hidden records only.
+  for (const contract of hiddenDataContracts) {
+    const existingForContract = hiddenRecords.filter(
+      (record) => record.contract === contract.contract,
+    );
+    const hiddenResult = await reviseHiddenContract({
+      options,
+      contract,
+      instruction: revision.instruction,
+      locale,
+      signal,
+      publicManifest: revised.manifest!,
+      publicLore: revised.lore!,
+      publicPackageContent: {
+        ...(revised.packageContent!.dimensions === undefined
+          ? {}
+          : { dimensions: revised.packageContent!.dimensions }),
+        characters: revised.packageContent!.characters,
+        lorebook: revised.packageContent!.lorebook,
+        rules: revised.packageContent!.rules,
+        contractData: publicContractData,
+      },
+      existingRecords: existingForContract,
+    });
+    if (hiddenResult.ok) {
+      finalHiddenRecords.push(...hiddenResult.records);
+    } else {
+      warnings.push(hiddenResult.warning);
+      finalHiddenRecords.push(...existingForContract);
+    }
+  }
+
+  const id = revised.manifest!.id as string;
+  log(options, "info", `validation passed id=${id}`);
   return {
-    success: false,
-    errors: result.errors,
-    id: "unknown",
-    ...(result.idleTimeout ? { idleTimeout: true as const } : {}),
+    success: true,
+    id,
+    manifest: revised.manifest!,
+    lore: revised.lore!,
+    ...(revision.current.narratorLore !== undefined
+      ? { narratorLore: revision.current.narratorLore }
+      : {}),
+    locale,
+    packageContent: {
+      ...revised.packageContent!,
+      contractData: [...publicContractData, ...finalHiddenRecords],
+    },
+    warnings,
   };
 }
 
@@ -1008,12 +1345,26 @@ export async function createWorld(
   options = { ...options, model: options.model ?? "story" };
   options.signal?.throwIfAborted();
   const locale = canonicalizeLocale(options.locale) ?? DEFAULT_LOCALE;
-  const prompt = await buildWorldPrompt(
+  const publicDataContracts = (options.dataContracts ?? []).filter(
+    (contract) => contract.visibility !== "hidden",
+  );
+  const publicContractIds = new Set(
+    publicDataContracts.map((contract) => contract.contract),
+  );
+  const publicBrief = options.brief?.contracts
+    ? {
+        ...options.brief,
+        contracts: options.brief.contracts.filter((id) =>
+          publicContractIds.has(id),
+        ),
+      }
+    : options.brief;
+  const publicPrompt = await buildWorldPrompt(
     options.concept,
     locale,
-    options.brief,
+    publicBrief,
     options.loadPrompt,
-    options.dataContracts,
+    publicDataContracts,
     options.packs,
     options.revision,
   );
@@ -1030,6 +1381,6 @@ export async function createWorld(
 
   const signal = options.signal ?? new AbortController().signal;
   return options.revision
-    ? reviseWorld(options, options.revision, locale, prompt, signal)
-    : writeNewWorld(options, locale, prompt, signal);
+    ? reviseWorld(options, options.revision, locale, publicPrompt, signal)
+    : writeNewWorld(options, locale, publicPrompt, signal);
 }
