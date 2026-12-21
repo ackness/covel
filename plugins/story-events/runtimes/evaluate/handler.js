@@ -32,6 +32,7 @@ import {
 import {
   buildStoryContextNote,
   grantRewards,
+  pendingReward,
   rewardKeyOf,
 } from "../../lib/rewards.js";
 import { isEventAvailable, selectEvent } from "../../lib/select.js";
@@ -160,9 +161,8 @@ function cueResult({
 
 async function stageRewards({
   ctx,
-  eventId,
-  optionId,
-  rewards,
+  event,
+  option,
   claimedRewards,
   turn,
   sourceTurnId,
@@ -170,6 +170,9 @@ async function stageRewards({
   proposals,
   diagnostics,
 }) {
+  const eventId = event.id;
+  const optionId = option?.id;
+  const rewards = (option ?? event).rewards;
   if (!Array.isArray(rewards) || rewards.length === 0) return;
   const immediate = [];
   for (const reward of rewards) {
@@ -177,10 +180,7 @@ async function stageRewards({
       const key = rewardKeyOf(eventId, optionId, reward.id);
       if (!claimedRewards[key]) {
         await ctx.pluginData.set(PENDING_OPTIONS, key, {
-          rewardKey: key,
-          eventId,
-          ...(optionId ? { optionId } : {}),
-          rewardId: reward.id,
+          ...pendingReward(event, option, reward, ctx.locale),
           turn,
           turnId: ctx.turnId,
           sourceTurnId,
@@ -353,9 +353,8 @@ export default async function handler(ctx) {
 
       await stageRewards({
         ctx,
-        eventId: event.id,
-        optionId: option.id,
-        rewards: option.rewards,
+        event,
+        option,
         claimedRewards,
         turn,
         sourceTurnId,
@@ -398,7 +397,11 @@ export default async function handler(ctx) {
       armedOptionEntry.eventId,
       armedOptionEntry.optionId,
     );
-    if (found?.option.payload) {
+    if (
+      found?.option.payload &&
+      armedOptionEntry.fingerprint ===
+        conditionFingerprint(found.option.when, ctx.locale)
+    ) {
       const prevSel = selectedOptions[found.option.id];
       if (prevSel) {
         await ctx.pluginData.set(SELECTED_OPTIONS, found.option.id, {
@@ -410,9 +413,8 @@ export default async function handler(ctx) {
       // turn's narration of the armed option payload.
       await stageRewards({
         ctx,
-        eventId: found.event.id,
-        optionId: found.option.id,
-        rewards: found.option.rewards,
+        event: found.event,
+        option: found.option,
         claimedRewards,
         turn,
         sourceTurnId,
@@ -590,9 +592,7 @@ export default async function handler(ctx) {
 
   await stageRewards({
     ctx,
-    eventId: event.id,
-    optionId: undefined,
-    rewards: event.rewards,
+    event,
     claimedRewards,
     turn,
     sourceTurnId,

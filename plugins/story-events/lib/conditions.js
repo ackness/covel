@@ -1,8 +1,9 @@
-import { isLocaleMap, resolveI18nText } from "@covel/plugin-handlers-utils";
+import { resolveI18nText } from "@covel/plugin-handlers-utils";
 import {
   NUMERIC_CONDITION_OPERATORS,
   compareCondition3,
   conditionFingerprint,
+  isShorthandJudgeTextMap,
   conditionOperatorOf,
   parseConditionPath,
   readConditionPathStrict,
@@ -17,46 +18,6 @@ import {
 export const TURN_BOUNDS = ["turnGte", "turnLte"];
 
 const NUMERIC_OPS = new Set(NUMERIC_CONDITION_OPERATORS);
-
-const RESERVED_CONDITION_KEYS = new Set([
-  "all",
-  "any",
-  "not",
-  "judge",
-  "id",
-  "scope",
-  "sticky",
-  "watch",
-  "dimension",
-  "path",
-  "time",
-  "affinity",
-  "item",
-  "attribute",
-  "revealed",
-  "selected",
-  "turnsSinceGte",
-  "turnsSinceLte",
-  "turnGte",
-  "turnLte",
-  "equals",
-  "notEquals",
-  "in",
-  "gte",
-  "gt",
-  "lte",
-  "lt",
-  "exists",
-]);
-
-function isShorthandJudgeTextMap(value) {
-  if (!isLocaleMap(value)) return false;
-  const entries = Object.entries(value);
-  return entries.every(
-    ([key, item]) =>
-      !RESERVED_CONDITION_KEYS.has(key) && item.trim().length > 0,
-  );
-}
 
 function asStatus(bool) {
   return bool ? "true" : "false";

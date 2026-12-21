@@ -43,7 +43,7 @@ import {
   pluginRuntimeManifests,
   type PluginRegistry,
 } from "@covel/plugin-loader";
-import type { SessionRecord, WorldRecord } from "@covel/store";
+import type { DataStore, SessionRecord, WorldRecord } from "@covel/store";
 import { SessionAlreadyExistsError } from "@covel/store/errors";
 import {
   restartSessionRandom,
@@ -228,11 +228,16 @@ function worldCreationContent(world: WorldRecord | null | undefined): string {
 /**
  * Prepare a session for the wire by stripping internal metadata credentials.
  */
-function sanitizeSessionForResponse<T extends SessionRecord>(
+async function sanitizeSessionForResponse<T extends SessionRecord>(
+  store: DataStore,
   session: T,
-): T & { readonly incarnation: string; readonly autoAdvanceLimit: number } {
+) {
+  const binding = session.worldId
+    ? await store.getSessionWorldBinding(session.id)
+    : null;
   return {
     ...session,
+    worldRevisionId: binding?.worldRevisionId,
     incarnation: publicSessionIncarnation(session),
     ...sessionSaveName(session.metadata),
     autoAdvanceLimit: resolveAutoAdvanceLimit(
@@ -274,10 +279,12 @@ sessionRoutes.get("/", async (c) => {
     forks.map(({ sessionId, ...origin }) => [sessionId, origin]),
   );
   return c.json({
-    items: decorated.map((session) => ({
-      ...sanitizeSessionForResponse(session),
-      forkOrigin: origins.get(session.id),
-    })),
+    items: await Promise.all(
+      decorated.map(async (session) => ({
+        ...(await sanitizeSessionForResponse(store, session)),
+        forkOrigin: origins.get(session.id),
+      })),
+    ),
   });
 });
 
@@ -779,7 +786,7 @@ sessionRoutes.post("/", async (c) => {
   // (only its hash is stored). Clients on hosted tiers must persist it.
   return c.json(
     {
-      ...sanitizeSessionForResponse(responseSession),
+      ...(await sanitizeSessionForResponse(store, responseSession)),
       ownerToken: owner.token,
       // Present when the world has no edition in the requested language and
       // the session is in the world's own language instead.
@@ -810,7 +817,10 @@ sessionRoutes.get("/:id", async (c) => {
   if (!guard.ok) return guard.response;
   const session = guard.session;
   return c.json(
-    sanitizeSessionForResponse(await withEmbeddingMetadata(store, session)),
+    await sanitizeSessionForResponse(
+      store,
+      await withEmbeddingMetadata(store, session),
+    ),
   );
 });
 
@@ -942,5 +952,5 @@ sessionRoutes.patch("/:id", async (c) => {
 
   if (responseSession instanceof Response) return responseSession;
 
-  return c.json(sanitizeSessionForResponse(responseSession));
+  return c.json(await sanitizeSessionForResponse(store, responseSession));
 });

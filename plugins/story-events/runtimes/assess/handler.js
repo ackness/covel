@@ -4,7 +4,10 @@ import {
   resolveI18nText,
   withPendingProposals,
 } from "@covel/plugin-handlers-utils";
-import { conditionFingerprint } from "@covel/plugin-handlers-utils/conditions";
+import {
+  conditionFingerprint,
+  outcomeConditionFingerprint,
+} from "@covel/plugin-handlers-utils/conditions";
 import { hasJudgeLeaf, inspectCondition } from "../../lib/conditions.js";
 import {
   ACTIVE_OPTIONS,
@@ -33,6 +36,7 @@ import {
 } from "../../lib/options.js";
 import {
   grantRewards,
+  pendingReward,
   rewardKeyOf,
   toAnnouncementItem,
 } from "../../lib/rewards.js";
@@ -71,14 +75,42 @@ function eventOptionsBlockedByExclusive(event, selectedOptions) {
   return event.options.some((opt) => Boolean(selectedOptions[opt.id]));
 }
 
-function findRewardDefinition(events, eventId, optionId, rewardId) {
-  const event = events.find((ev) => ev.id === eventId);
-  const option = optionId
-    ? event?.options?.find((opt) => opt.id === optionId)
-    : null;
-  const rewardList = option ? option.rewards : event?.rewards;
-  const reward = rewardList?.find((r) => r.id === rewardId) ?? null;
-  return { event, option, reward };
+async function pendingOutcomes(
+  ctx,
+  events,
+  pendingOptions,
+  turn,
+  sourceTurnId,
+) {
+  const entries = [];
+  for (const [key, item] of Object.entries(pendingOptions)) {
+    if (
+      !item ||
+      !(
+        item.turnId === ctx.turnId ||
+        item.sourceTurnId === sourceTurnId ||
+        item.stagedTurn === turn - 1
+      )
+    )
+      continue;
+    const event = events.find((ev) => ev.id === item.eventId);
+    const option = item.optionId
+      ? event?.options?.find((opt) => opt.id === item.optionId)
+      : undefined;
+    const owner = item.optionId ? option : event;
+    const reward = owner?.rewards?.find((r) => r.id === item.rewardId);
+    if (
+      !reward?.requireOutcome ||
+      key !== rewardKeyOf(event.id, option?.id, reward.id) ||
+      item.fingerprint !==
+        outcomeConditionFingerprint(event.when, option, reward, ctx.locale)
+    ) {
+      await ctx.pluginData.set(PENDING_OPTIONS, key, null);
+      continue;
+    }
+    entries.push({ key, eventId: event.id, option, reward });
+  }
+  return entries;
 }
 
 function makeOutcomeCandidate(key, reward, option, locale) {
@@ -94,7 +126,6 @@ function makeOutcomeCandidate(key, reward, option, locale) {
 }
 
 function collectJudgeCandidates({
-  events,
   sortedEvents,
   pendingOutcomeEntries,
   revealed,
@@ -113,14 +144,7 @@ function collectJudgeCandidates({
     }
   };
 
-  for (const [key, item] of pendingOutcomeEntries) {
-    const { option, reward } = findRewardDefinition(
-      events,
-      item.eventId,
-      item.optionId,
-      item.rewardId,
-    );
-    if (!reward) continue;
+  for (const { key, option, reward } of pendingOutcomeEntries) {
     const candidate = makeOutcomeCandidate(key, reward, option, locale);
     pendingByKey.set(candidate.key, candidate);
   }
@@ -209,7 +233,6 @@ async function settlePendingOutcomes(
   ctx,
   {
     pendingOutcomeEntries,
-    events,
     semanticEnabled,
     judgeResult,
     grantsToSettle,
@@ -227,24 +250,11 @@ async function settlePendingOutcomes(
     // Keep pending outcome records intact so a retry can still verify them.
     return;
   }
-  for (const [key, item] of pendingOutcomeEntries) {
+  for (const { key, eventId, option, reward } of pendingOutcomeEntries) {
     const verdict = judgeResult.verdicts.get(`outcome:${key}`);
     if (!verdict) continue;
-    if (verdict.met === true) {
-      const { reward } = findRewardDefinition(
-        events,
-        item.eventId,
-        item.optionId,
-        item.rewardId,
-      );
-      if (reward) {
-        grantsToSettle.push({
-          eventId: item.eventId,
-          optionId: item.optionId,
-          reward,
-        });
-      }
-    }
+    if (verdict.met === true)
+      grantsToSettle.push({ eventId, optionId: option?.id, reward });
     await ctx.pluginData.set(PENDING_OPTIONS, key, null);
   }
 }
@@ -252,8 +262,8 @@ async function settlePendingOutcomes(
 async function queueOrVerifyReward(
   ctx,
   {
-    eventId,
-    optionId,
+    event,
+    option,
     reward,
     claimedRewards,
     judgeResult,
@@ -262,6 +272,8 @@ async function queueOrVerifyReward(
     sourceTurnId,
   },
 ) {
+  const eventId = event.id;
+  const optionId = option?.id;
   if (reward.requireOutcome !== true) {
     grantsToSettle.push({ eventId, optionId, reward });
     return;
@@ -276,10 +288,7 @@ async function queueOrVerifyReward(
     return;
   }
   await ctx.pluginData.set(PENDING_OPTIONS, key, {
-    rewardKey: key,
-    eventId,
-    ...(optionId ? { optionId } : {}),
-    rewardId: reward.id,
+    ...pendingReward(event, option, reward, ctx.locale),
     turn,
     stagedTurn: turn,
     turnId: ctx.turnId,
@@ -321,6 +330,7 @@ async function applyMatchedRewrittenOption(
     await ctx.pluginData.set(ARMED, armKey, {
       eventId: event.id,
       optionId: option.id,
+      fingerprint: conditionFingerprint(option.when, ctx.locale),
       armedTurn: turn,
       armedTurnId: ctx.turnId,
     });
@@ -333,8 +343,8 @@ async function applyMatchedRewrittenOption(
     // granting them unverified.
     if (reward.requireOutcome === true && option.payload) continue;
     await queueOrVerifyReward(ctx, {
-      eventId: event.id,
-      optionId: option.id,
+      event,
+      option,
       reward,
       claimedRewards,
       judgeResult,
@@ -434,8 +444,7 @@ async function syncEventsAndOptions(
       await ctx.pluginData.set(REVEALED, event.id, record);
       for (const reward of event.rewards) {
         await queueOrVerifyReward(ctx, {
-          eventId: event.id,
-          optionId: undefined,
+          event,
           reward,
           claimedRewards,
           judgeResult,
@@ -611,16 +620,15 @@ export default async function handler(ctx) {
   );
 
   // 1. Collect all semantic judge candidates for this turn.
-  const pendingOutcomeEntries = Object.entries(pendingOptions).filter(
-    ([, item]) =>
-      item &&
-      (item.turnId === ctx.turnId ||
-        item.sourceTurnId === sourceTurnId ||
-        (Number.isInteger(item.stagedTurn) && item.stagedTurn === turn - 1)),
+  const pendingOutcomeEntries = await pendingOutcomes(
+    ctx,
+    events,
+    pendingOptions,
+    turn,
+    sourceTurnId,
   );
   const candidates = semanticEnabled
     ? collectJudgeCandidates({
-        events,
         sortedEvents,
         pendingOutcomeEntries,
         revealed,
@@ -666,7 +674,6 @@ export default async function handler(ctx) {
   // 3. Settle pending `requireOutcome` rewards without deleting on disabled/failed judge.
   await settlePendingOutcomes(ctx, {
     pendingOutcomeEntries,
-    events,
     semanticEnabled,
     judgeResult,
     grantsToSettle,

@@ -623,7 +623,11 @@ describe("host plugin fault boundary", () => {
     expect(response.status).toBe(201);
     const snapshot = (await response.json()) as SnapshotRecord;
     const saved = await f.store.getSnapshot(snapshot.id);
-    expect(saved?.payload).toEqual(snapshot.payload);
+    expect(saved?.payload).toEqual({
+      ...snapshot.payload,
+      worldBinding: null,
+      seedCompletions: [],
+    });
     expect(saved?.payload.session.activePlugins).toEqual(["p"]);
     expect(JSON.stringify(saved?.payload)).not.toMatch(
       /"(?:paused|latched|consecutiveFaults)"/,

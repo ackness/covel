@@ -1,4 +1,6 @@
 import { it } from "vitest";
+import { discoverPluginAt, loadRuntime } from "@covel/plugin-loader";
+import { executeTurn } from "@covel/runtime";
 import { createMemoryStore } from "@covel/store/memory";
 import { createSqliteStore } from "@covel/store/sqlite";
 import { worldDataSelectionScenario } from "../helpers/world-data-selection-scenario.js";
@@ -261,6 +263,10 @@ it.each(Object.entries(bundled))(
           ).toHaveLength(0);
       }
     }
+    const questKeys = publication.revision.publicContent.records
+      .filter((record) => record.contract === "quests@1")
+      .map((record) => record.key)
+      .sort();
     for (const key of Object.keys(publication.record.dimensions ?? {})) {
       const dimensions = { ...publication.record.dimensions };
       delete dimensions[key];
@@ -270,7 +276,46 @@ it.each(Object.entries(bundled))(
         body: JSON.stringify({ dimensions }),
       });
       expect(patch.status, await patch.clone().text()).toBe(200);
-      const edited = await create(id + "-" + key.toLowerCase());
+      const sessionId = id + "-" + key.toLowerCase();
+      const edited = await create(sessionId);
+      const quests = await store.listPluginData(
+        sessionId,
+        "core-quest",
+        "quests",
+      );
+      expect(quests.map((row) => row.key).sort(), sessionId).toEqual(questKeys);
+      if (["floodline", "deepWithdrawal", "barrowAlarm"].includes(key)) {
+        const discovery = await discoverPluginAt(
+          path.join(repo, "plugins/core-quest"),
+        );
+        const deadline = await loadRuntime(discovery!, "core-quest/deadline");
+        await store.updateSession(sessionId, { phase: "playing" });
+        const { result } = await executeTurn(
+          {
+            sessionId,
+            turnId: sessionId,
+            playerMessage: "Wait",
+            origin: "player",
+          },
+          [deadline.manifest],
+          {
+            store,
+            loadRuntime: async () => deadline,
+            llm: {
+              async generate() {
+                throw new Error("Unexpected model call");
+              },
+            },
+          },
+        );
+        expect(edited.worldDataNotices).toContainEqual(
+          expect.objectContaining({ code: "dimension-reference" }),
+        );
+        expect(result.runtimeResults).toMatchObject([
+          { status: "success", output: { failed: 0 } },
+        ]);
+        expect(result.runtimeResults[0]!.output?.due).toBeGreaterThan(0);
+      }
       if ((await patch.json()).reverseReferenceWarnings.length)
         expect(edited.worldDataNotices).toEqual(
           expect.arrayContaining([

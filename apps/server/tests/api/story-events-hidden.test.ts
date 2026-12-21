@@ -432,11 +432,20 @@ describe("hidden world data and story events", () => {
       { method: "POST" },
     );
     const createdText = await created.text();
+    expect(created.status, createdText).toBe(201);
     expect(createdText).not.toContain(SECRET);
     const { id: snapshotId } = JSON.parse(createdText) as { id: string };
     const stored = await boot.store.getSnapshot(snapshotId);
     expect(JSON.stringify(stored?.payload.pluginData)).not.toContain(SECRET);
-    expect(await boot.store.getSessionWorldBinding(sessionId)).toBeTruthy();
+    expect(stored?.payload.worldBinding).toEqual(
+      await boot.store.getSessionWorldBinding(sessionId),
+    );
+    expect(stored?.payload.seedCompletions).toContainEqual(
+      expect.objectContaining({
+        contract: "world.dimensions@1",
+        namespace: "dimensions",
+      }),
+    );
     expect(
       await publicSurfaces(sessionId, [
         `/api/sessions/${sessionId}/snapshots/${snapshotId}`,

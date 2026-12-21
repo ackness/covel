@@ -98,7 +98,7 @@ describe("player actions on restored messages", () => {
     await boot.store.upsertCharacterSchema({
       sessionId,
       version: 1,
-      types: ["player"],
+      types: [],
       attributes: [],
       createdAt: now,
       updatedAt: now,
@@ -172,6 +172,13 @@ describe("player actions on restored messages", () => {
   it("returns the resolved actions of a submitted act on /view", async () => {
     const { sessionId, seatId } = await createPlayingSession();
     await turn(sessionId, "req-act-1", "act", "拔出剑");
+    const auto = (await boot.store.listSnapshots(sessionId)).find(
+      (snapshot) => snapshot.kind === "auto",
+    );
+    expect(auto?.payload).toMatchObject({
+      worldBinding: null,
+      seedCompletions: [],
+    });
     const [row] = await viewUserRows(sessionId);
     expect(row?.content).toBe("拔出剑");
     expect(row?.actions).toEqual([

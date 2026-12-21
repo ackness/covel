@@ -157,7 +157,10 @@ describe.each(["memory", "sqlite"])("fork lore on %s", (backend) => {
       const grandchild = await fork(childSnapshot);
       expect(await contextLore(grandchild.sessionId)).toBe(loreOverride);
       expect(await contextLore("parent")).toBe("Later parent lore");
-      expect(await store.getSnapshot(snapshot.id)).toEqual(snapshot);
+      expect(await store.getSnapshot(snapshot.id)).toEqual({
+        ...snapshot,
+        payload: { ...snapshot.payload, worldBinding: null, seedCompletions: [] },
+      });
     },
   );
 

@@ -85,6 +85,45 @@ function proposal(payload: unknown, type = "dimension.update"): Proposal {
     payload,
   } as Proposal;
 }
+it("rejects a later initialization that closes a cycle before writing any rows", async () => {
+  const store = await setup();
+  const pipeline = createCommitPipeline(store);
+  const initialize = (id: string, dimension: string) =>
+    pipeline.commitAll([
+      proposal(
+        {
+          definitions: {
+            [id]: {
+              name: id,
+              schema: { type: "object", properties: { x: { type: "number" } } },
+              initialValue: { x: 0 },
+              transitions: [
+                {
+                  id: "read",
+                  set: [
+                    {
+                      path: ["x"],
+                      value: { add: [{ ref: { dimension, path: "x" } }, 1] },
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+        "dimension.initialize",
+      ),
+    ]);
+  expect(await initialize("a", "b")).toMatchObject([{ committed: true }]);
+  const rows = () =>
+    store.listPluginData("s", "owner", DIMENSION_DATA_NAMESPACE);
+  const before = await rows();
+  expect(await initialize("b", "a")).toMatchObject([
+    { committed: false, error: expect.stringContaining("Cyclic") },
+  ]);
+  expect(await rows()).toEqual(before);
+});
+
 function tracked(value?: number) {
   return proposal({
     source: { resultId: "narrative-result", turnNumber: 1 },
