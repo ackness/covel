@@ -267,6 +267,67 @@ it("renders another player character's notes and skips only the acting id", () =
   expect(all.content).toContain("## Rowan");
 });
 
+it("reads narrator-only secrets from the hidden secrets namespace and array relationships", async () => {
+  const [segment] = await notes(
+    { turnId: "t", playerMessage: "" },
+    {
+      locale: "en-US",
+      world: {
+        seats: [
+          {
+            id: "main",
+            controller: "human",
+            role: "player",
+            characters: "auto",
+          },
+        ],
+        characters: [
+          { id: "npc-mara", name: "Mara Voss", type: "npc" },
+          { id: "npc-rook", name: "Rook", type: "npc" },
+        ],
+      },
+      pluginData: {
+        list: async (namespace) => {
+          if (namespace === "blueprints") {
+            return [
+              {
+                key: "npc-mara",
+                value: {
+                  persona: { voice: "Short, level sentences." },
+                  scenarioDefaults: {
+                    relationships: [
+                      { id: "player", note: "mentor" },
+                      { id: "npc-rook", note: "rival" },
+                    ],
+                  },
+                },
+              },
+            ];
+          }
+          if (namespace === "secrets") {
+            return [
+              {
+                key: "npc-mara",
+                value: { secrets: ["She burned the old ledger."] },
+              },
+            ];
+          }
+          return [];
+        },
+      },
+    },
+  );
+  expect(segment.content).toContain(
+    "## Mara Voss\nVoice: Short, level sentences.",
+  );
+  expect(segment.content).toContain(
+    "Secrets (known only to you): She burned the old ledger.",
+  );
+  expect(segment.content).toContain(
+    "Relationships: player: mentor; Rook: rival",
+  );
+});
+
 it("uses the primary seat's current character for the notes provider", async () => {
   const [segment] = await notes(
     {},
@@ -287,7 +348,10 @@ it("uses the primary seat's current character for the notes provider", async () 
           },
         ],
       },
-      pluginData: { list: async () => [card("first"), card("second")] },
+      pluginData: {
+        list: async (namespace) =>
+          namespace === "blueprints" ? [card("first"), card("second")] : [],
+      },
     },
   );
   expect(segment.content).toContain("## Wren");

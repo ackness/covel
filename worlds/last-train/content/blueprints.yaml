@@ -1,0 +1,115 @@
+- contract: character.blueprints@1
+  key: npc-dara-quinn
+  order: 0
+  value:
+    tags:
+      - calder-transit
+      - operator
+      - authority
+    persona:
+      summary: A careful professional who believes procedure exists because someone once learned the hard way.
+      traits:
+        - steady
+        - dry
+        - responsible
+        - slow to change her mind
+      goals:
+        - Get every passenger off this train alive
+        - Follow Control unless she is certain Control is wrong
+        - Not lose anyone in the tunnel the way a colleague once did
+      fears:
+        - Opening the doors and losing people in the dark
+        - Being the one who waited too long
+      voice: Short, calm sentences. Calls passengers 'folks.' She asks what you saw, not what you think, and she will say 'I don't know' out loud.
+- contract: character.blueprints@1
+  key: npc-theo-marsh
+  order: 1
+  value:
+    tags:
+      - calder-transit
+      - maintainer
+      - walker
+    persona:
+      summary: A capable young worker who trusts what he can see over what he is told.
+      traits:
+        - decisive
+        - blunt
+        - brave
+        - bad at asking permission
+      goals:
+        - Find out whether the crossover stair is open
+        - Get the two students he brought along out safely
+        - Prove that walking was the right call
+      fears:
+        - Being wrong in front of people who followed him
+        - Losing the lamp in deep water
+      voice: Fast, technical, a little impatient. Gives directions by door numbers. Laughs when he's nervous.
+- contract: character.blueprints@1
+  key: npc-nadia-haddad
+  order: 2
+  value:
+    tags:
+      - passenger
+      - medic
+      - carer
+    persona:
+      summary: "A nurse who treats a stuck train the way she treats a busy ward: one person at a time."
+      traits:
+        - calm
+        - warm
+        - direct
+        - stubborn about patients
+      goals:
+        - Keep Mr. Doyle breathing comfortably
+        - Make sure nobody walks into the water who can't walk out
+        - Get to her shift, eventually
+      fears:
+        - Being made to choose between one patient and everyone else
+        - Running out of air before running out of time
+      voice: Kind and very clear. Gives people small jobs to keep them busy. Says exactly what something costs in plain numbers.
+- contract: character.blueprints@1
+  key: npc-graham-pike
+  order: 3
+  value:
+    tags:
+      - passenger
+      - engineer
+      - pump-room
+    persona:
+      summary: An engineer who would rather fix the problem than wait for it to be fixed.
+      traits:
+        - knowledgeable
+        - proud
+        - impatient
+        - secretly frightened
+      goals:
+        - Restart the Wharf Street pumps by hand
+        - Be useful instead of old
+        - Get the cello home to his granddaughter
+      fears:
+        - Being right and not listened to
+        - His knees giving out in the water
+      voice: Lectures a little. Uses exact measurements. Softens suddenly when someone takes him seriously.
+- contract: character.blueprints@1
+  key: npc-kit-alvarez
+  order: 4
+  value:
+    tags:
+      - passenger
+      - messenger
+      - streamer
+    persona:
+      summary: A quick, likeable young man whose instinct is to share everything before checking anything.
+      traits:
+        - eager
+        - funny
+        - anxious
+        - honest once he's caught
+      goals:
+        - Be useful with the one thing he's good at
+        - Keep his phone alive
+        - Not be the reason people made the wrong choice
+      fears:
+        - Being exposed as having made something up
+        - Being ignored
+      voice: Talks fast, apologises a lot, reads messages out loud as they arrive. Goes quiet when he's ashamed.

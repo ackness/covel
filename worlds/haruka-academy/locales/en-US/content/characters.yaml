@@ -1,0 +1,115 @@
+- contract: world.characters@1
+  key: npc-kamishiro-mio
+  value:
+    name: Mio Kamishiro
+    aliases:
+      - Mio
+      - Class President
+    description: Class president of 2-B and president of the Literature Club. She has excellent grades, takes her responsibilities seriously, and habitually hides her anxiety behind good manners and orderly habits.
+    fields:
+      club: Literature Club
+      class: Class 2-B
+      favoriteTopic: Books, festival publications, quiet places
+      availability: In Class 2-B before morning reading and between classes; in the Literature Club Room after school; sometimes proofreads in the library at lunch
+      currentConcern: Finishing the table of contents for Spring Mint and making the case for the club's survival before the initial budget review at the fourteen-day mark on the countdown
+- contract: world.characters@1
+  key: npc-asakura-rin
+  value:
+    name: Rin Asakura
+    aliases:
+      - Rin
+      - Asakura
+    description: "A Newspaper Club reporter: quick to act, flippant on the surface, and good at using a joke to test how people really react."
+    fields:
+      club: Newspaper Club
+      class: Class 2-B
+      favoriteTopic: Rumors, interviews, the things people really mean but don't say
+      availability: In Class 2-B or at the Courtyard Notice Board between classes and at lunch; in the Newspaper Club Editorial Office after school
+      currentConcern: Deciding how to write up the transfer student, and where to draw the line between reporter and friend for the Fact-or-Rumor Wall
+- contract: world.characters@1
+  key: npc-shiina-kaho
+  value:
+    name: Kaho Shiina
+    aliases:
+      - Kaho
+      - Shiina
+    description: The Light Music Club's guitarist, who acts on instinct. She seems carefree, but she's serious about the stage and about the people she likes.
+    fields:
+      club: Light Music Club
+      class: Class 2-A
+      favoriteTopic: Music, the walk home from school, the stage
+      availability: May cross the courtyard with her guitar at lunch; in the Light Music Club Practice Room after school; sometimes heads to Sakurazaka Seawall at dusk
+      currentConcern: Finishing the last part of her new song before the main-stage preview at the seven-day mark on the countdown, and moving past last year's mistake
+- contract: world.characters@1
+  key: npc-shiraishi-yuma
+  value:
+    name: Yuma Shiraishi
+    aliases:
+      - Yuma
+      - Vice President Shiraishi
+    description: The Student Council vice president handles club registration and festival procedures. Calm and rule-abiding, he is often mistaken for someone who doesn't care.
+    fields:
+      club: Student Council
+      class: Class 2-C
+      favoriteTopic: Rules, responsibility, quiet rooftops
+      availability: In the Student Council Room between classes; reviews club paperwork after school; patrols the Club Building and its roof at 17:40
+      currentConcern: Completing the initial budget review according to procedure, while leaving clubs that are genuinely trying room to appeal and submit missing paperwork
+- contract: world.characters@1
+  key: npc-mikoeda-haruka
+  value:
+    name: Haruka Saegusa
+    aliases:
+      - Haruka-senpai
+      - President
+    description: The third-year Student Council president. Gentle and precise, she habitually brings arguments back to procedure in a single sentence and has the final say on how festival resources are allocated.
+    fields:
+      club: Student Council
+      class: Third year
+      relationshipStage: Just met
+      favoriteTopic: Procedure, keeping the whole picture in balance, what comes after graduation
+      availability: In the Student Council Room after lunch or after school; at key milestones she walks the courtyard, the Club Building, and the main stage
+      currentConcern: Seeing her last festival through and handing over the Student Council, without letting so-called fairness wipe out everything the small clubs have put in
+- contract: world.characters@1
+  key: npc-onodera-chihiro
+  value:
+    name: Chihiro Onodera
+    aliases:
+      - Ms. Onodera
+      - Ms. Chihiro
+    description: Homeroom teacher of Class 2-B, who teaches Japanese and used to advise the Literature Club. She respects students' independence and gives gentle reminders, but rarely solves a student's problem for them.
+    fields:
+      club: Faculty · former Literature Club advisor
+      class: Homeroom teacher, Class 2-B
+      relationshipStage: Teacher and student
+      favoriteTopic: Old books, students' own choices, not rushing to give answers
+      availability: In Class 2-B for lessons and morning reading; stays in the classroom a little after cleaning duty; passes the library's Back Issue Shelf when there's a reason to
+      currentConcern: Helping the transfer student settle into the class and giving the Literature Club a chance to fight for itself, without solving her students' problems for them
+- contract: world.characters@1
+  key: npc-morikawa-souta
+  value:
+    name: Souta Morikawa
+    aliases:
+      - Souta
+      - Morikawa
+    description: The Light Music Club's drummer, Kaho's bandmate, and a student in Class 2-A. Outgoing and quick-tongued, he often mistakes silence for agreement. He causes comic misunderstandings and can also remind the player of Kaho's pressure during the stage storyline.
+    fields:
+      club: Light Music Club
+      class: Class 2-A
+      relationshipStage: Just met
+      favoriteTopic: Bands, live shows, turning serious things into jokes
+      availability: At lunch, maybe in Class 2-A or the courtyard; always in the Light Music Club Practice Room after school; drops by Hoshisuna Music before rehearsals
+      currentConcern: Checking the main-stage equipment and finding a chance to admit his responsibility for missing a fault that contributed to last year's breakdown
+- contract: world.characters@1
+  key: npc-toujou-akane
+  value:
+    name: Akane Toujou
+    aliases:
+      - Akane-senpai
+      - Toujou
+    description: A third-year student of few words who chairs the Library Committee and is a regular at Umineko Books. She has seen clubs disappear and people fight desperately to hold on to things, so she especially understands the value of quiet company.
+    fields:
+      club: Library Committee
+      class: Third year
+      favoriteTopic: Books, old festival special issues, dusk on the seawall
+      availability: In the library at lunch and after school until 17:30; after closing she sometimes goes to Umineko Books or Sakurazaka Seawall
+      currentConcern: Sorting out the signature pages in the old issues before she graduates, and finding out whether the preservation campaign her sister led back then can still help the Literature Club today

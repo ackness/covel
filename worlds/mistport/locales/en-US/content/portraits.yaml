@@ -1,0 +1,28 @@
+- contract: character.portraits@1
+  key: npc-lin-yuanzhou
+  value:
+    displayName: Lin Yuanzhou
+- contract: character.portraits@1
+  key: npc-su-yao
+  value:
+    displayName: Su Yao
+- contract: character.portraits@1
+  key: npc-iron-meg
+  value:
+    displayName: Iron Meg
+- contract: character.portraits@1
+  key: npc-chen-yuanshan
+  value:
+    displayName: Chen Yuanshan
+- contract: character.portraits@1
+  key: npc-guildmaster-qi
+  value:
+    displayName: Old Qi
+- contract: character.portraits@1
+  key: npc-xiao-shuang
+  value:
+    displayName: Frost
+- contract: character.portraits@1
+  key: npc-grey-falcon
+  value:
+    displayName: Grey Falcon

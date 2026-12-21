@@ -1,4 +1,5 @@
 # yaml-language-server: $schema=../../packages/shared/schemas/world-manifest.schema.json
+schemaVersion: 2
 id: lantern-barrow
 name: 提灯冢：灰苇挽歌
 version: 0.1.4
@@ -14,10 +15,8 @@ author:
   name: Covel Contributors
   url: https://github.com/ackness/covel
 license: MIT
-cover: media/gallery/lantern-barrow-hero.webp
-accentColor: "oklch(72% 0.12 75)"
-# Uses classic story pack plus dice-check / action-check@1; data/ conventions
-# pull in tabletop-rules, core-quest, inventory, affinity, story-events, world-time.
+cover: assets/gallery/lantern-barrow-hero.webp
+accentColor: oklch(72% 0.12 75)
 plugins:
   - pack:traditional-story
   - plugin:dice-check

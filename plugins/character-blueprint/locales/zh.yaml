@@ -9,12 +9,12 @@ PLUGIN.md:
       blueprints:
         authoring:
           title: 人物档案
+      secrets:
+        authoring:
+          title: 角色秘密
       presence:
         authoring:
           title: 角色立绘清单
-      assets:
-        authoring:
-          title: 立绘图片
 runtimes/presence/RUNTIME.md:
   description: 保存角色的立绘和声音。
 messages:

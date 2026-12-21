@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import YAML from "yaml";
@@ -117,10 +117,38 @@ describe("world flow", () => {
 
   it("keeps last-train find-the-walkers active when dimensions or walkers.position are missing", () => {
     const worldsDir = path.resolve(import.meta.dirname, "../../../worlds");
-    const [raw] = YAML.parse(
-      readFileSync(path.join(worldsDir, "last-train/data/flows.yaml"), "utf8"),
+    const [rawRecord] = YAML.parse(
+      readFileSync(
+        path.join(worldsDir, "last-train/content/flows.yaml"),
+        "utf8",
+      ),
     );
-    const train = normalizeFlow({ key: raw.id, value: raw }, "en-US");
+    const conditions = Object.fromEntries(
+      YAML.parse(
+        readFileSync(
+          path.join(worldsDir, "last-train/content/conditions.yaml"),
+          "utf8",
+        ),
+      ).map((r) => [r.key, r.value.condition]),
+    );
+    const expand = (cond) => {
+      if (!cond || typeof cond !== "object") return cond;
+      if (typeof cond.conditionRef === "string")
+        return expand(conditions[cond.conditionRef]);
+      if (cond.all) return { all: cond.all.map(expand) };
+      if (cond.any) return { any: cond.any.map(expand) };
+      if (cond.not) return { not: expand(cond.not) };
+      return cond;
+    };
+    const raw = {
+      ...rawRecord.value,
+      stages: rawRecord.value.stages.map((s) => ({
+        ...s,
+        ...(s.when ? { when: expand(s.when) } : {}),
+        ...(s.completeWhen ? { completeWhen: expand(s.completeWhen) } : {}),
+      })),
+    };
+    const train = normalizeFlow({ key: rawRecord.key, value: raw }, "en-US");
     const saved = {
       value: { stageId: "find-the-walkers", stageIndex: 0, status: "active" },
     };
@@ -129,7 +157,9 @@ describe("world flow", () => {
     const emptyCurrent = stageState(train, saved, { dimensions: {}, turn: 1 });
     expect(emptyCurrent.stage.id).toBe("find-the-walkers");
     expect(emptyCurrent.status).toBe("active");
-    expect(nextStage(train, emptyCurrent, { dimensions: {}, turn: 1 })).toBeNull();
+    expect(
+      nextStage(train, emptyCurrent, { dimensions: {}, turn: 1 }),
+    ).toBeNull();
 
     // Missing walkers.position must also stay active
     const partialCurrent = stageState(train, saved, {
@@ -333,10 +363,39 @@ describe("world flow", () => {
   it("keeps bundled worlds' flow gates consistent and deadlock-free", () => {
     const worldsDir = path.resolve(import.meta.dirname, "../../../worlds");
     const loadFlow = (worldId, locale) => {
-      const [raw] = YAML.parse(
-        readFileSync(path.join(worldsDir, worldId, "data/flows.yaml"), "utf8"),
+      const [rawRecord] = YAML.parse(
+        readFileSync(
+          path.join(worldsDir, worldId, "content/flows.yaml"),
+          "utf8",
+        ),
       );
-      return normalizeFlow({ key: raw.id, value: raw }, locale);
+      const condPath = path.join(worldsDir, worldId, "content/conditions.yaml");
+      const conditions = existsSync(condPath)
+        ? Object.fromEntries(
+            YAML.parse(readFileSync(condPath, "utf8")).map((r) => [
+              r.key,
+              r.value.condition,
+            ]),
+          )
+        : {};
+      const expand = (cond) => {
+        if (!cond || typeof cond !== "object") return cond;
+        if (typeof cond.conditionRef === "string")
+          return expand(conditions[cond.conditionRef]);
+        if (cond.all) return { all: cond.all.map(expand) };
+        if (cond.any) return { any: cond.any.map(expand) };
+        if (cond.not) return { not: expand(cond.not) };
+        return cond;
+      };
+      const raw = {
+        ...rawRecord.value,
+        stages: rawRecord.value.stages.map((s) => ({
+          ...s,
+          ...(s.when ? { when: expand(s.when) } : {}),
+          ...(s.completeWhen ? { completeWhen: expand(s.completeWhen) } : {}),
+        })),
+      };
+      return normalizeFlow({ key: rawRecord.key, value: raw }, locale);
     };
 
     // Harukaze: day 2 (daysRemaining=20) stays in first-week; day 8 (14) moves to budget-review.
@@ -344,7 +403,13 @@ describe("world flow", () => {
     expect(
       stageState(
         haruka,
-        { value: { stageId: haruka.stages[0].id, stageIndex: 0, status: "active" } },
+        {
+          value: {
+            stageId: haruka.stages[0].id,
+            stageIndex: 0,
+            status: "active",
+          },
+        },
         { dimensions: { festival: { value: { daysRemaining: 20 } } }, turn: 2 },
       ).status,
     ).toBe("active");
@@ -357,7 +422,13 @@ describe("world flow", () => {
         haruka,
         stageState(
           haruka,
-          { value: { stageId: haruka.stages[0].id, stageIndex: 0, status: "active" } },
+          {
+            value: {
+              stageId: haruka.stages[0].id,
+              stageIndex: 0,
+              status: "active",
+            },
+          },
           harukaDay8,
         ),
         harukaDay8,
@@ -369,7 +440,13 @@ describe("world flow", () => {
     expect(
       stageState(
         train,
-        { value: { stageId: train.stages[3].id, stageIndex: 3, status: "active" } },
+        {
+          value: {
+            stageId: train.stages[3].id,
+            stageIndex: 3,
+            status: "active",
+          },
+        },
         {
           dimensions: {
             floodline: { value: { stage: "knee", carEmpty: false } },
@@ -382,7 +459,13 @@ describe("world flow", () => {
     expect(
       stageState(
         train,
-        { value: { stageId: train.stages[3].id, stageIndex: 3, status: "active" } },
+        {
+          value: {
+            stageId: train.stages[3].id,
+            stageIndex: 3,
+            status: "active",
+          },
+        },
         {
           dimensions: {
             floodline: { value: { stage: "knee", carEmpty: true } },
@@ -407,7 +490,13 @@ describe("world flow", () => {
       barrow,
       stageState(
         barrow,
-        { value: { stageId: barrow.stages[2].id, stageIndex: 2, status: "active" } },
+        {
+          value: {
+            stageId: barrow.stages[2].id,
+            stageIndex: 2,
+            status: "active",
+          },
+        },
         stealthRecovered,
       ),
       stealthRecovered,
@@ -426,7 +515,13 @@ describe("world flow", () => {
         barrow,
         stageState(
           barrow,
-          { value: { stageId: barrow.stages[3].id, stageIndex: 3, status: "active" } },
+          {
+            value: {
+              stageId: barrow.stages[3].id,
+              stageIndex: 3,
+              status: "active",
+            },
+          },
           stealthReturned,
         ),
         stealthReturned,
@@ -434,10 +529,16 @@ describe("world flow", () => {
     ).toBe("lantern-resolution");
 
     // Mistport: only references authored caseBoard leads and still enters deep-ebb if flood arrived early.
-    const mistportDims = YAML.parse(
-      readFileSync(path.join(worldsDir, "mistport/data/dimensions.yaml"), "utf8"),
+    const mistportDimRecords = YAML.parse(
+      readFileSync(
+        path.join(worldsDir, "mistport/content/dimensions.yaml"),
+        "utf8",
+      ),
     );
-    const authoredLeads = new Set(Object.keys(mistportDims.caseBoard.initialValue));
+    const caseBoard = mistportDimRecords.find(
+      (r) => r.key === "caseBoard",
+    ).value;
+    const authoredLeads = new Set(Object.keys(caseBoard.initialValue));
     const mistport = loadFlow("mistport", "zh-CN");
     const collectLeadKeys = (cond) => {
       if (!cond) return [];
@@ -453,7 +554,10 @@ describe("world flow", () => {
         ...collectLeadKeys(stage.when),
         ...collectLeadKeys(stage.completeWhen),
       ]) {
-        expect(authoredLeads.has(key), `unexpected Mistport lead key: ${key}`).toBe(true);
+        expect(
+          authoredLeads.has(key),
+          `unexpected Mistport lead key: ${key}`,
+        ).toBe(true);
       }
     }
     const floodState = {
@@ -465,7 +569,13 @@ describe("world flow", () => {
         mistport,
         stageState(
           mistport,
-          { value: { stageId: mistport.stages[1].id, stageIndex: 1, status: "active" } },
+          {
+            value: {
+              stageId: mistport.stages[1].id,
+              stageIndex: 1,
+              status: "active",
+            },
+          },
           floodState,
         ),
         floodState,

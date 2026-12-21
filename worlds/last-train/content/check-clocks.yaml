@@ -1,0 +1,21 @@
+- contract: check.clocks@1
+  key: panic
+  order: 0
+  value:
+    id: panic
+    name: Panic in the car
+    segments: 4
+    full: The car has stopped listening to you. Someone has forced the end door, and a group of passengers is wading down the walkway on their own.
+    raises:
+      - rapport
+- contract: check.clocks@1
+  key: exposure
+  order: 1
+  value:
+    id: exposure
+    name: Cold and wet
+    segments: 4
+    full: You are shaking with cold and your hands are clumsy. Anything that takes strength or steady fingers is harder from now on.
+    raises:
+      - stamina
+      - mechanics

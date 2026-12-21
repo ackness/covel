@@ -1,0 +1,4 @@
+- contract: world.conditions@1
+  key: walkers-not-walking
+  value:
+    description: 西奥一行不再只是继续沿着平台往前走。

@@ -17,6 +17,8 @@ contributes:
       - ./runtimes/check/ui/check-panel.json
   data:
     system:
+      visibility: public
+      readMode: readonly
       schema: ./schemas/check-system.schema.json
       description: >-
         How checks are rolled and read in this world. The ability check panel
@@ -31,9 +33,9 @@ contributes:
           `resolution` (`total`, `under` or `pool`) and its fields. See
           Dice Check's hint for the fields.
         example: ./examples/check-system.json
-        source:
-          path: data/check-system.yaml
     rules:
+      visibility: public
+      readMode: readonly
       schema: ./schemas/rules.schema.json
       description: How many starting points a player spends on abilities, and which ones.
       accepts:
@@ -49,8 +51,8 @@ contributes:
           `label` is a plain string; supply other languages as a locale variant
           of this file.
         example: ./examples/rules.json
-        source:
-          path: data/tabletop-rules.json
+        translatablePaths:
+          - attributes[].label
         references:
           - path: attributes[].id
             to: character-attribute

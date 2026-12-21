@@ -1,0 +1,20 @@
+- contract: character.affinity@1
+  key: brannoc-hale
+  value:
+    name: Brannoc Hale
+    notes: The veteran in the tavern corner is still weighing up whether to enter the barrow with you.
+- contract: character.affinity@1
+  key: sister-wren
+  value:
+    name: Sister Wren
+    notes: The acolyte who arrived three days late. She hopes to find a companion willing to hear her explanation of the lantern inscriptions. She has not spoken to you yet.
+- contract: character.affinity@1
+  key: mirelle-voss
+  value:
+    name: Mirelle Voss
+    notes: The innkeeper. She has just met you and is sizing up the new arrival.
+- contract: character.affinity@1
+  key: aldous-penn
+  value:
+    name: Reeve Aldous Penn
+    notes: The reeve needs your help, but doesn't trust outsiders.

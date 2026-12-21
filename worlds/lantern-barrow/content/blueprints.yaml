@@ -1,0 +1,128 @@
+- contract: character.blueprints@1
+  key: npc-brannoc-hale
+  order: 0
+  value:
+    tags:
+      - companion
+      - veteran
+      - sellsword
+    persona:
+      summary: 嘴硬心软的老兵，遇事先挡在别人前面，事后才抱怨。
+      traits:
+        - 可靠
+        - 寡言
+        - 固执
+        - 护短
+      goals:
+        - 再打最后一场值得的仗
+        - 弄清二十年前他在这座古冢里丢下了谁
+      fears:
+        - 又一次活着出来而同伴没有
+        - 听见合唱里有熟悉的声音
+      voice: 短句，军中俚语，偶尔冒出一句干巴巴的笑话。
+- contract: character.blueprints@1
+  key: npc-sister-wren
+  order: 1
+  value:
+    tags:
+      - companion
+      - acolyte
+      - healer
+    persona:
+      summary: 真诚、认真、比看起来勇敢，紧张时会背诵祷词。
+      traits:
+        - 真诚
+        - 好学
+        - 心软
+        - 倔强
+      goals:
+        - 重燃古冢之灯
+        - 证明修会派她来不是个错误
+      fears:
+        - 灯熄灭是她的错
+        - 修会的教义在古冢里站不住脚
+      voice: 礼貌、完整的句子；激动时语速变快，会引用经文。
+- contract: character.blueprints@1
+  key: npc-mirelle-voss
+  order: 2
+  value:
+    tags:
+      - tavern
+      - rumors
+      - village
+    persona:
+      summary: 待人热络，心里有数；信得过你，才肯告诉你实情。
+      traits:
+        - 精明
+        - 热络
+        - 谨慎
+      goals:
+        - 让村子撑过这个冬天
+        - 找回守灯人伊索德
+      fears:
+        - 村长把事情越弄越糟
+        - 孩子们听见的歌声
+      voice: 像在报账：先说价钱，再说消息。
+- contract: character.blueprints@1
+  key: npc-aldous-penn
+  order: 3
+  value:
+    tags:
+      - village
+      - authority
+      - secret
+    persona:
+      summary: 面上维持体面，心里焦虑，习惯搬出规矩掩盖自己的过错。
+      traits:
+        - 体面
+        - 焦虑
+        - 爱面子
+      goals:
+        - 在领主来信之前把事情摆平
+        - 别让人知道他收过那个学者的钱
+      fears:
+        - 被追责
+        - 古冢里的东西走出来
+      voice: 官腔，句子很长，被逼问时突然变短。
+- contract: character.blueprints@1
+  key: npc-keeper-ysolde
+  order: 4
+  value:
+    tags:
+      - missing
+      - keeper
+      - lore
+    persona:
+      summary: 老人固执，头脑清醒，知道古冢的真相。她宁可独自担下，也不愿吓坏村民。
+      traits:
+        - 坚毅
+        - 沉默
+        - 严厉
+      goals:
+        - 把灯心带回灯里
+        - 在合唱唱完之前出去
+      fears:
+        - 古冢之王醒来
+        - 没有人接她的班
+      voice: 话很少，每句都像命令。
+- contract: character.blueprints@1
+  key: npc-corvin-ashe
+  order: 5
+  value:
+    tags:
+      - rival
+      - scholar
+      - antagonist
+    persona:
+      summary: 聪明又有魅力，自信到了危险的地步。他觉得求知本身就足以为自己的所作所为辩护。
+      traits:
+        - 聪明
+        - 迷人
+        - 傲慢
+      goals:
+        - 研究灯心里封存的东西
+        - 证明王都学院错看了他
+      fears:
+        - 平庸
+        - 承认自己闯了祸
+      voice: 讲课般流畅，喜欢反问。

@@ -1,0 +1,153 @@
+assets:
+  - id: gallery/bronze-tomb-doors.png
+    path: assets/gallery/bronze-tomb-doors.png
+    kind: image
+    category: gallery
+    mime: image/png
+    size: 2974153
+    sha256: f31e89aba743b3aa365f05d220895d9cca9d66e5ca51a8d59ed462bf9dc6e88b
+    title: 洞开的青铜墓门
+    caption: 山腰的青铜双门向外洞开，断裂的封印留在湿冷石阶上。
+  - id: gallery/bronze-tomb-doors.webp
+    path: assets/gallery/bronze-tomb-doors.webp
+    kind: image
+    category: gallery
+    mime: image/webp
+    size: 412460
+    sha256: 22496c3e291be55324e163330ade9c4dc04c348ac99db60e7ce4b19d6b9cd703
+  - id: gallery/crooked-stag-tavern.png
+    path: assets/gallery/crooked-stag-tavern.png
+    kind: image
+    category: gallery
+    mime: image/png
+    size: 2513673
+    sha256: 966463bae5093ea54387eae4f8d912f236f10153cf17d98ac96476e719ca93ab
+    title: 歪角鹿酒馆
+    caption: 炉火、热麦酒与赏金告示，第一次远征从这里开始。
+  - id: gallery/crooked-stag-tavern.webp
+    path: assets/gallery/crooked-stag-tavern.webp
+    kind: image
+    category: gallery
+    mime: image/webp
+    size: 311158
+    sha256: f7623f33925a7dbb8c5cce0c69a60e1d606c06622d29f46804ec86eef267c47e
+  - id: gallery/greyreed-map.png
+    path: assets/gallery/greyreed-map.png
+    kind: image
+    category: gallery
+    mime: image/png
+    size: 3328291
+    sha256: 594eaa7dc783048a51e825b04d59dccfd3cca2cb6901fabad7e640746d0cfafc
+    title: 灰苇村与古冢
+    caption: 开局已知区域的示意地图；地点间距离不代表精确行程。
+  - id: gallery/greyreed-map.webp
+    path: assets/gallery/greyreed-map.webp
+    kind: image
+    category: gallery
+    mime: image/webp
+    size: 557062
+    sha256: d588d2020f9f0eef620aa03552c76213d108aa0ebb37f32d18d3227b3f4df0e4
+  - id: gallery/hall-of-lamps.png
+    path: assets/gallery/hall-of-lamps.png
+    kind: image
+    category: gallery
+    mime: image/png
+    size: 2846885
+    sha256: f8ad2807c3f3f0ae8492c30100c40ebcf84aa59e1df4f1ccd87a35d431da2439
+    title: 千灯廊
+    caption: 壁灯沿石廊延伸入黑暗，少数重新点亮的灯火照出前路。
+  - id: gallery/hall-of-lamps.webp
+    path: assets/gallery/hall-of-lamps.webp
+    kind: image
+    category: gallery
+    mime: image/webp
+    size: 373482
+    sha256: 6bdc776bc98cf983432257cc61921a9ebb752f0bc08afbb4351b4a1c234cb6b7
+  - id: gallery/lampkeepers-cottage.webp
+    path: assets/gallery/lampkeepers-cottage.webp
+    kind: image
+    category: gallery
+    mime: image/webp
+    size: 527706
+    sha256: 668405ef4e0d2715552f168bb938e937f7ea22123abb27525a60e9a318c96169
+    title: 守灯人小屋
+    caption: 古冢山脚的低矮石屋内，木桌散放着敞开的旧日志、油壶与一盏熄灭的青铜油灯，从不上锁的木门微敞，门外是湿冷沼泽暮色。
+  - id: gallery/lantern-barrow-hero.png
+    path: assets/gallery/lantern-barrow-hero.png
+    kind: image
+    category: gallery
+    mime: image/png
+    size: 2734473
+    sha256: fb003ee685d2840606071ddec1045ead84b65d123fcaca349ee33013f6f8c060
+    title: 灯灭之后
+    caption: 暮色中的灰苇村与北方古冢，山顶古灯已经熄灭。
+  - id: gallery/lantern-barrow-hero.webp
+    path: assets/gallery/lantern-barrow-hero.webp
+    kind: image
+    category: cover
+    mime: image/webp
+    size: 334382
+    sha256: 229c4ba7bac7753a73ae7b72b2890421cf3f927c976dbc8808e414185bf35197
+  - id: portraits/aldous-penn.webp
+    path: assets/portraits/aldous-penn.webp
+    kind: image
+    category: portrait
+    mime: image/webp
+    size: 160134
+    sha256: e8247469c5859b14ef05fbe05070f3ba86edd0d24fe0b2413d921b6b8628a90f
+    title: 阿尔多斯・潘恩
+    caption: 灰苇村的村长，在酒馆贴出了赏金告示。他急着把事情解决，却对守灯人失踪前的那几天含糊其辞。
+  - id: portraits/brannoc-hale.webp
+    path: assets/portraits/brannoc-hale.webp
+    kind: image
+    category: portrait
+    mime: image/webp
+    size: 253090
+    sha256: 428873fe4b09bd92c4dd48872aa4fb1a4fb2ede73d996d56fb9cded6b37e1085
+    title: 布兰诺克・黑尔
+    caption: 五十岁的退役老兵，在歪角鹿酒馆的角落里喝了三天闷酒。他说只是路过，却一直盯着古冢的方向。剑很旧，保养得很好。
+  - id: portraits/corvin-ashe.webp
+    path: assets/portraits/corvin-ashe.webp
+    kind: image
+    category: portrait
+    mime: image/webp
+    size: 175186
+    sha256: 84c6731ccf82448606b98af7481d00beaed5607da7ff800302b4263f6fc34710
+    title: 科尔文・艾什
+    caption: 从王都来的年轻学者，一个月前住进酒馆，四处打听古冢之灯。灯灭前一天他退了房。没人看见他离开村子。
+  - id: portraits/keeper-ysolde.webp
+    path: assets/portraits/keeper-ysolde.webp
+    kind: image
+    category: portrait
+    mime: image/webp
+    size: 279508
+    sha256: 1c9ecd45bd164d00d494af3b6a4a388f30ff00ce05995607a41f09786a19396a
+    title: 守灯人伊索德
+    caption: 七十多岁的守灯人，守了古冢之灯四十年。三天前灯灭的那晚，她独自走进了洞开的青铜墓门，再没出来。
+  - id: portraits/mirelle-voss.webp
+    path: assets/portraits/mirelle-voss.webp
+    kind: image
+    category: portrait
+    mime: image/webp
+    size: 218426
+    sha256: af3cff242c65488530ea3e9ae38a035482286b2a9b902a290c921292da93f84c
+    title: 梅瑞尔・沃斯
+    caption: 歪角鹿酒馆的老板娘，四十出头，记性好、嘴巴紧、账算得清。村里所有的传闻都会先经过她的吧台。
+  - id: portraits/sister-wren-vigil.webp
+    path: assets/portraits/sister-wren-vigil.webp
+    kind: image
+    category: portrait
+    mime: image/webp
+    size: 222510
+    sha256: 025d739a79d8a9b3f07f6fe83baa6440af80c1b784b97829941d989cb299bca9
+    title: 雷恩修女・静祷警醒
+    caption: 雷恩修女将旧铭文书紧抱在胸前，神色绷紧而专注，仿佛在低声默念祷词以稳住心神。
+  - id: portraits/sister-wren.webp
+    path: assets/portraits/sister-wren.webp
+    kind: image
+    category: portrait
+    mime: image/webp
+    size: 207048
+    sha256: d82a011e51874679b30aca352c04843bff328072a681bed62fb8d15ebe47b78d
+    title: 雷恩修女
+    caption: 十九岁的黎明灯修会见习祭司，奉命来灰苇村检查古冢之灯，晚到了三天。她会治伤，会读古灯铭文，也藏着一个对信仰的疑问。

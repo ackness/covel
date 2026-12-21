@@ -80,16 +80,33 @@
       "additionalProperties": false
     },
     "mediaRef": {
-      "type": "object",
-      "required": ["id", "mime", "size"],
-      "properties": {
-        "id": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
-        "mime": { "type": "string", "minLength": 1 },
-        "size": { "type": "integer", "minimum": 0 },
-        "url": { "type": "string" },
-        "meta": { "type": "object" }
-      },
-      "additionalProperties": true
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["assetId"],
+          "properties": {
+            "assetId": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^(?!media/|assets/)[a-zA-Z0-9_-][a-zA-Z0-9_.-]*(?:/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)*$"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["id", "mime", "size"],
+          "properties": {
+            "id": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+            "mime": { "type": "string", "minLength": 1 },
+            "size": { "type": "integer", "minimum": 0 },
+            "assetId": { "type": "string", "minLength": 1 },
+            "url": { "type": "string" },
+            "meta": { "type": "object" }
+          },
+          "additionalProperties": true
+        }
+      ]
     }
   }
 }

@@ -17,7 +17,6 @@ contributes:
       watch:
         - state
         - tracks
-        - assets
       preview:
         - music.cue
         - scene.set
@@ -31,19 +30,14 @@ contributes:
         not emit while the mood stays the same. The mood `silence` stops the
         music.
   data:
-    assets:
-      schema: ./schemas/assets.schema.json
-      description: Music file index records imported from world packages.
-      accepts:
-        - stage.music-assets@1
-      authoring:
-        title: Music files
-        hint: >-
-          A directory of music files (`.mp3` or `.wav`). The world supplies only
-          the files; the index records are produced at import.
-        source:
-          path: media/music
     tracks:
+      visibility: public
+      readMode: readonly
+      assets:
+        kinds: [audio]
+        refPaths:
+          - tracks[].media.assetId
+        maxBytes: 15728640
       schema: ./schemas/tracks.schema.json
       description: Track list imported from world packages.
       accepts:
@@ -51,14 +45,15 @@ contributes:
       authoring:
         title: Track list
         hint: >-
-          One file that names each track, the music file it plays, and when it
-          plays: in which scenes, for which moods, or as the theme of the world.
-          The moods are your own words; `moods` at the top says when each
-          applies.
+          One record that names each track, its audio asset reference under
+          `assets/`, and when it plays: in which scenes, for which moods, or as
+          the theme of the world. The moods are your own words; `moods` at the
+          top says when each applies.
         example: ./examples/tracks.json
-        source:
-          path: media/music.yaml
-          key: registryId
+        translatablePaths:
+          - tracks[].title
+          - tracks[].scenes[]
+          - moods[].when
 ---
 
 Soundtrack chooses background music from the tracks a world ships. Its post-turn `story-cues` runtime reads the optional `narrative-engine@2` story input and records `cues.scene` and known `cues.mood` values. It does not activate a narrator. The `scene` and `cue` event runtimes still accept `scene.set` and `music.cue` as overrides. The choice goes to `stage.music@1`; the app plays it. Executable runtimes live under `runtimes/`.

@@ -5,9 +5,6 @@ PLUGIN.md:
   description: Играет фоновую музыку мира и меняет трек вместе со сценой и настроением истории.
   contributes:
     data:
-      assets:
-        authoring:
-          title: Музыкальные файлы
       tracks:
         authoring:
           title: Список треков

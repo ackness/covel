@@ -1,0 +1,4 @@
+- contract: encounter.rules@1
+  key: rules
+  value:
+    downed: You black out and the fight ends. A companion who is there drags you clear; alone, you wake with your torch out, and something missing from your pack.

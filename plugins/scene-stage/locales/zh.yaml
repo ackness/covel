@@ -13,9 +13,6 @@ PLUGIN.md:
         label: 同时发言的角色数
         description: 每次回复里最多有几位角色发言，范围 1 到 4。
     data:
-      assets:
-        authoring:
-          title: 场景背景图片
       scenes:
         authoring:
           title: 场景背景清单

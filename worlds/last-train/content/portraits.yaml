@@ -1,0 +1,106 @@
+- contract: character.portraits@1
+  key: npc-dara-quinn
+  order: 0
+  value:
+    schemaVersion: 1
+    characterId: npc-dara-quinn
+    displayName: Dara Quinn
+    avatar:
+      assetId: portraits/dara-quinn.webp
+    sprite:
+      assetId: portraits/dara-quinn.webp
+    visuals:
+      defaultVariant: default
+      variants:
+        - id: default
+          outfit: operator
+          expression: steady
+          pose: radio
+          sprite:
+            assetId: portraits/dara-quinn.webp
+        - id: cab-urgent
+          outfit: operator
+          expression: urgent
+          pose: radio
+          sprite:
+            assetId: portraits/dara-quinn-urgent.webp
+- contract: character.portraits@1
+  key: npc-theo-marsh
+  order: 1
+  value:
+    schemaVersion: 1
+    characterId: npc-theo-marsh
+    displayName: Theo Marsh
+    avatar:
+      assetId: portraits/theo-marsh.webp
+    sprite:
+      assetId: portraits/theo-marsh.webp
+    visuals:
+      defaultVariant: default
+      variants:
+        - id: default
+          outfit: default
+          expression: neutral
+          pose: default
+          sprite:
+            assetId: portraits/theo-marsh.webp
+- contract: character.portraits@1
+  key: npc-nadia-haddad
+  order: 2
+  value:
+    schemaVersion: 1
+    characterId: npc-nadia-haddad
+    displayName: Nadia Haddad
+    avatar:
+      assetId: portraits/nadia-haddad.webp
+    sprite:
+      assetId: portraits/nadia-haddad.webp
+    visuals:
+      defaultVariant: default
+      variants:
+        - id: default
+          outfit: default
+          expression: neutral
+          pose: default
+          sprite:
+            assetId: portraits/nadia-haddad.webp
+- contract: character.portraits@1
+  key: npc-graham-pike
+  order: 3
+  value:
+    schemaVersion: 1
+    characterId: npc-graham-pike
+    displayName: Graham Pike
+    avatar:
+      assetId: portraits/graham-pike.webp
+    sprite:
+      assetId: portraits/graham-pike.webp
+    visuals:
+      defaultVariant: default
+      variants:
+        - id: default
+          outfit: default
+          expression: neutral
+          pose: default
+          sprite:
+            assetId: portraits/graham-pike.webp
+- contract: character.portraits@1
+  key: npc-kit-alvarez
+  order: 4
+  value:
+    schemaVersion: 1
+    characterId: npc-kit-alvarez
+    displayName: Kit Alvarez
+    avatar:
+      assetId: portraits/kit-alvarez.webp
+    sprite:
+      assetId: portraits/kit-alvarez.webp
+    visuals:
+      defaultVariant: default
+      variants:
+        - id: default
+          outfit: default
+          expression: neutral
+          pose: default
+          sprite:
+            assetId: portraits/kit-alvarez.webp

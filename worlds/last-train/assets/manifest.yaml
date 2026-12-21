@@ -1,0 +1,82 @@
+assets:
+  - id: gallery/stalled-carriage-interior.webp
+    path: assets/gallery/stalled-carriage-interior.webp
+    kind: image
+    category: gallery
+    mime: image/webp
+    size: 536406
+    sha256: dc46403a288233a6c21cc2193f4e5592a77c60817eba71af663f0fd83e49fdba
+    title: Inside the Stalled Carriage
+    caption: Looking down the aisle of the stalled Line 4 carriage toward the closed cab door, lit only by low sodium-amber emergency strips and wet floor reflections.
+  - id: gallery/tunnel-walkway-cross-passage.webp
+    path: assets/gallery/tunnel-walkway-cross-passage.webp
+    kind: image
+    category: gallery
+    mime: image/webp
+    size: 492624
+    sha256: c8b3ac4d62bd799c499e33b7fce191c72628651c6254d8e69066d5158c8def36
+    title: Tunnel Walkway and Cross-Passage
+    caption: A narrow single-file concrete evacuation ledge runs past a recessed heavy steel cross-passage door above a brick tunnel track bed coated in shallow dark water.
+  - id: gallery/world-cover.webp
+    path: assets/gallery/world-cover.webp
+    kind: image
+    category: cover
+    mime: image/webp
+    size: 331126
+    sha256: e1d944f4cd5dc922d44818d852e2dcf10fc2f509302d401dd2ad76d7088c5867
+    title: The Last Train Under the River
+    caption: A stalled Line 4 train waits in a brick tunnel under the River Calder, its windows on low amber light. Dark water has just covered the track bed, and far along the walkway three people walk away with one torch.
+  - id: portraits/dara-quinn-urgent.webp
+    path: assets/portraits/dara-quinn-urgent.webp
+    kind: image
+    category: portrait
+    mime: image/webp
+    size: 311142
+    sha256: f011fa8870ee63f762772a0015b22cec510ae0993a5923129ef06aaf1a48a064
+    title: Dara Quinn · Under Pressure
+    caption: Dara grips the cab radio handset tightly with tense brows and an urgent look, still in her navy operator's fleece with reading glasses on a cord.
+  - id: portraits/dara-quinn.webp
+    path: assets/portraits/dara-quinn.webp
+    kind: image
+    category: portrait
+    mime: image/webp
+    size: 336250
+    sha256: 90767687f3a8e7b122f96baee6a0a971981471fd7c9eb0043e60c7c385f68ac6
+    title: Dara Quinn
+    caption: Dara stands in the dim car with the cab radio handset to her mouth, reading glasses hanging on a cord over her navy fleece.
+  - id: portraits/graham-pike.webp
+    path: assets/portraits/graham-pike.webp
+    kind: image
+    category: portrait
+    mime: image/webp
+    size: 312236
+    sha256: bd5320ad2fb1bb96cfc561f310646ecd1b2eaf14ca1a4d0dd4de23226247e7e5
+    title: Graham Pike
+    caption: Graham, a white-bearded retired engineer in a buttoned waxed jacket, rests one hand on a black cello case, a folding ruler in his breast pocket.
+  - id: portraits/kit-alvarez.webp
+    path: assets/portraits/kit-alvarez.webp
+    kind: image
+    category: portrait
+    mime: image/webp
+    size: 419966
+    sha256: 32d23ed555a6e90c52715e99a3d5b16dfa5e001dd85cf79b67fd1d4b145a8ba1
+    title: Kit Alvarez
+    caption: Kit, a young delivery rider in a fluorescent courier jacket, grins with a cracked phone in a waterproof pouch round his neck and a taped-up power bank in his hand.
+  - id: portraits/nadia-haddad.webp
+    path: assets/portraits/nadia-haddad.webp
+    kind: image
+    category: portrait
+    mime: image/webp
+    size: 387460
+    sha256: d93ea1e69ce6e0fe1c7647c98dbd7b22883d4595bb70e31c0e3ebca39a533379
+    title: Nadia Haddad
+    caption: Nadia, still in blue scrubs under a wet raincoat, carries a canvas tote and a ring of hospital keys on her lanyard.
+  - id: portraits/theo-marsh.webp
+    path: assets/portraits/theo-marsh.webp
+    kind: image
+    category: portrait
+    mime: image/webp
+    size: 352252
+    sha256: 8d528b1c508c2aa4cdd0e311ce5f2f6a95bfbbd8492f2ee8e68979e30b1de2a6
+    title: Theo Marsh
+    caption: Theo, an off-duty signal maintainer in a grey hoodie and hi-vis vest, studies a pencil map of the tunnel drawn on the back of a staff rota, a head torch pushed up on his forehead.

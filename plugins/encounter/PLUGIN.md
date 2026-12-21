@@ -14,6 +14,8 @@ contracts:
 contributes:
   data:
     foes:
+      visibility: public
+      readMode: readonly
       schema: ./schemas/foe.schema.json
       description: The foes the story can start a fight with.
       accepts:
@@ -33,13 +35,16 @@ contributes:
           to 11 hit points, AC 12, attack +4 and 1d6+2 damage; a save DC is
           10 to 13.
         example: ./examples/foes.json
-        source:
-          path: data/foes.yaml
+        translatablePaths:
+          - name
+          - description
         references:
           - path: onHit.save
             to: character-attribute
             type: number
     combat:
+      visibility: public
+      readMode: readonly
       schema: ./schemas/rules.schema.json
       description: How fights work in this world.
       accepts:
@@ -63,8 +68,8 @@ contributes:
           points. Weapons and armor come from equipped items' `effects.damage`
           and `effects.armor`, and healing items from `effects.heal`.
         example: ./examples/rules.json
-        source:
-          path: data/encounter.yaml
+        translatablePaths:
+          - downed
         references:
           - path: attackAttributes[]
             to: character-attribute

@@ -35,6 +35,8 @@ contributes:
       ops: [set, merge, inc, delete]
   data:
     items:
+      visibility: public
+      readMode: seed
       schema: ./schemas/items.schema.json
       description: >-
         Items the player carries when the story begins.
@@ -55,8 +57,10 @@ contributes:
           bonus (`armor: 2`) and a healing consumable the hit points it gives
           (`heal: 2d4+2`).
         example: ./examples/items.json
-        source:
-          path: data/items.yaml
+        translatablePaths:
+          - name
+          - description
+          - tags[]
         references:
           - path: effects.check.attribute
             to: character-attribute

@@ -1,0 +1,116 @@
+- contract: check.consequences@1
+  key: drenched-in-chill
+  order: 0
+  value:
+    id: drenched-in-chill
+    attribute: endurance
+    text: 阴冷潮气钻进披风，你的关节一阵发僵。
+    cues:
+      - 寒
+      - 冷
+      - 僵
+      - 发抖
+      - 湿
+    cost:
+      kind: clock
+      clock: barrow-chill
+- contract: check.consequences@1
+  key: torch-snuffed
+  order: 1
+  value:
+    id: torch-snuffed
+    attribute: insight
+    outcome: failure
+    text: 一阵从深处吹来的冷风扑灭火苗，一支火把彻底烧废。
+    cues:
+      - 火把
+      - 灭
+      - 黑
+      - 暗
+    cost:
+      kind: item
+      item: 火把
+- contract: check.consequences@1
+  key: chalk-snapped
+  order: 2
+  value:
+    id: chalk-snapped
+    attribute: wits
+    outcome: failure
+    text: 你在石壁上划错记号又抹掉，手里的一截石膏粉笔折断磨尽。
+    cues:
+      - 粉笔
+      - 记号
+      - 铭文
+      - 错
+    cost:
+      kind: item
+      item: 石膏粉笔
+- contract: check.consequences@1
+  key: noisy-misstep
+  order: 3
+  value:
+    id: noisy-misstep
+    attribute: agility
+    outcome: failure
+    text: 石块滚落台阶，回声在墓室里炸开，黑暗深处传来急促的脚步声。
+    cues:
+      - 响
+      - 回声
+      - 脚步
+      - 惊动
+      - 滑
+    cost:
+      kind: clock
+      clock: unquiet-dead
+      ticks: 2
+- contract: check.consequences@1
+  key: steel-clangs
+  order: 4
+  value:
+    id: steel-clangs
+    attribute: might
+    text: 铁器磕上石壁或锈甲，沉闷的震响引得黑暗里的动静朝这边聚拢。
+    cues:
+      - 响
+      - 震
+      - 声音
+      - 亡灵
+      - 动静
+    cost:
+      kind: clock
+      clock: unquiet-dead
+- contract: check.consequences@1
+  key: sharp-words-in-dark
+  order: 5
+  value:
+    id: sharp-words-in-dark
+    attribute: presence
+    outcome: failure
+    text: 你的话惹恼了倾听者或惊动了沉睡的亡魂，寒意与敌意一同涌上来。
+    cues:
+      - 沉默
+      - 敌意
+      - 冷
+      - 怒
+      - 退
+    cost:
+      kind: clock
+      clock: barrow-chill
+      ticks: 2
+- contract: check.consequences@1
+  key: barrow-stirs-general
+  order: 6
+  value:
+    id: barrow-stirs-general
+    text: 墓室深处落下一阵灰土，阴冷贴着石阶漫了上来。
+    cues:
+      - 冷
+      - 灰
+      - 暗
+      - 脚步
+      - 歌声
+      - 阴影
+    cost:
+      kind: clock
+      clock: barrow-chill

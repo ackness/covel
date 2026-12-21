@@ -18,6 +18,8 @@ contracts:
 contributes:
   data:
     flows:
+      visibility: public
+      readMode: readonly
       schema: ./schemas/flows.schema.json
       description: Authored story tracks and their ordered stages.
       accepts:
@@ -29,13 +31,18 @@ contributes:
           Write one or more flows. Each stage has a title, a short narrator brief,
           an optional `when` condition, an optional `completeWhen` condition, goals,
           and tags. Stages are ordered and move forward one at a time. Conditions
-          may read a world dimension, world time, or the logical turn. Keep plugin
+          may read a world dimension, world time, the logical turn, or reference
+          a reusable `world.conditions@1` record via `conditionRef`. Keep plugin
           IDs out of this file; other plugins may consume world-flow signals by
           contract or event.
         example: ./examples/flows.json
         generate: offer
-        source:
-          path: data/flows.yaml
+        translatablePaths:
+          - title
+          - description
+          - stages[].title
+          - stages[].brief
+          - stages[].goals[]
         references:
           - path: stages[].when.**.dimension
             to: world-dimension
@@ -45,6 +52,10 @@ contributes:
             to: world-dimension
             within: [path]
             values: [equals, notEquals, "in[]"]
+          - path: stages[].when.**.conditionRef
+            to: world-condition
+          - path: stages[].completeWhen.**.conditionRef
+            to: world-condition
   datasets:
     progress:
       schema: ./schemas/progress.schema.json

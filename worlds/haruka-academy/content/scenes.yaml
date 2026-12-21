@@ -1,0 +1,41 @@
+- contract: stage.scenes@1
+  key: scene-registry
+  value:
+    schemaVersion: 1
+    registryId: scene-registry
+    scenes:
+      - sceneId: classroom-2b
+        name: 二年 B 组
+        locationRef: 二年 B 组/靠窗座位/黑板旁公告栏/后排储物柜
+        day:
+          assetId: scenes/classroom-2b-day.webp
+        night:
+          assetId: scenes/classroom-2b-night.webp
+      - sceneId: club-building
+        name: 社团楼
+        locationRef: 社团楼/文艺部活动室/轻音部练习室/新闻部编辑室/社团楼屋顶
+        day:
+          assetId: scenes/club-building-day.webp
+        night:
+          assetId: scenes/club-building-night.webp
+      - sceneId: library
+        name: 图书馆
+        locationRef: 图书馆/二楼窗边长桌/旧刊架/借阅台便签盒
+        day:
+          assetId: scenes/library-day.webp
+        night:
+          assetId: scenes/library-night.webp
+      - sceneId: sakurazaka-seawall
+        name: 樱坂海堤
+        locationRef: 樱坂海堤/自动贩卖机/海堤长椅
+        day:
+          assetId: scenes/sakurazaka-seawall-day.webp
+        night:
+          assetId: scenes/sakurazaka-seawall-night.webp
+      - sceneId: shopping-street
+        name: 青砾町商店街
+        locationRef: 青砾町商店街/海猫书房/橙屋家庭餐厅/星砂乐器行
+        day:
+          assetId: scenes/shopping-street-day.webp
+        night:
+          assetId: scenes/shopping-street-night.webp

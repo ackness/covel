@@ -1,0 +1,146 @@
+- contract: world.lorebook@1
+  key: geography
+  value:
+    keys:
+      - Upper City
+      - Mid-Harbor
+      - Undertow
+      - Main Pier
+      - Sealed Archive
+      - Stilltide Asylum
+      - Salt Market
+      - Soundless Inn
+      - Tide-Seal Gate
+      - Drawdown Steps
+      - Echo Gallery
+      - Bone Arch
+      - Sunken Bell Hall
+      - Hidden Grotto
+    content: "Mistport clings between sheer sea-cliff and grey water under a permanent pale fog that cuts sight to fifty paces. The city rises in three tiers: the Upper City, Mid-Harbor, and the Undertow. On the clifftop, the fog thins just enough for an occasional smudge of daylight. The Council and merchant houses govern from stone halls, holding the legal relic trade beneath the Council Hall's flameless tide-stone lamp. The Tide-Reader Guild Tower houses the harbor's appraisers and its sole library and archive. Beneath it lies the Sealed Archive, off-limits without leave; on the day Qi vanished, a page was missing from Appraisal Report 74 and another from the visitor ledger, though the lock showed no scratch. Stilltide Asylum posts a sanatorium sign for severe fog-rot, yet Council guards keep the night watch. Behind an iron door on its lowest floor sits the sole survivor of the deep-dive team lost three years ago. Mid-Harbor stews in salt damp—docks, workshops, and taverns packed into the murk where every faction trades and schemes in secret. The Main Pier is the harbor's only deep berth, taking in ferries, cargo hulls, and strangers; the tide-driven clocktower strikes every six hours, and three sharp strokes warn of a deep ebb. In the back alleys, the Salt Market runs half in the open, quoting real prices only to those who flash a Salt Chip. The Soundless Inn packs its low walls with sound-absorbing fog fungus; its keeper asks no names, only hangs the cold-light lamps of patrons who never came back along the lintel. Tide-Seal Gate commands the road down to the Drawdown Steps. Grey Falcon checks permits and confiscates open flames and unregistered relics; slipping past through the hidden pier hatch buys safe passage at the price of a favor owed to the Salt Fangs. The Undertow smells of brine and rusted iron. Drowned ruins surface only at ebb, shifting layout every tide; old maps are useless, and no one has reached its deepest chambers. The half-submerged Bone Arch has no known maker—the deep ebb six years ago bared its span and claimed seventeen lives. Sunken Bell Hall rises only at ebb, where the Congregation worships closest to what they call the Mist Lord. High water never reaches the Hidden Grotto, the Salt Fangs' stronghold where Meg hoards her fragments. Every Drawdown Step bears an evacuation mark; a deep ebb begins past the ninetieth step, leaving roughly half an hour once the flood bell rings. The Echo Gallery is the first ring-shaped corridor uncovered by this deep ebb, its damp stone repeating footsteps and whispers on a beat's delay. Left behind are Qi's tide-sigil, fresh rope marks from Grey Falcon's unit, and an unfamiliar copper plate stamped with a nursery rhyme."
+- contract: world.lorebook@1
+  key: factions
+  value:
+    keys:
+      - Council
+      - Chair Chen
+      - Tide-Reader
+      - Guild
+      - Salt Fangs
+      - Iron Meg
+      - Congregation
+      - Frost
+      - Tide-Seal Decree
+    content: The Mistport Council rules the Upper City from Council Hall under Speaker Chen Yuanshan. Through the Tide-Seal Decree it seeks to bar unpermitted civilians from the Undertow and corner the legal relic trade, though its chamber splits between doves and hawks. It wages a long shadow war against the Salt Fangs, leans on the Guild through its purse strings, and condemns the Congregation as a cult while watching its converts multiply below. Guildmaster Qi heads the Tide-Reader Guild from its Upper City tower, the sole body licensed to appraise relics and study the Riftide. Dependent on Council coin, it trades appraisals for nominal independence and publicly opposes smuggling—even as senior hands bury troubling reports, unsettling younger Tide-Readers. The Salt Fangs hold the Undertow's black market, rooted deep in the lower tiers. Their second-in-command, Iron Meg, keeps her word and quietly gathers relic fragments from her base in the Hidden Grotto, defying the Council's lockdown. She puts no stock in Congregation doctrine, yet lets its faithful pass and trades whispers when it suits. The Congregation of the Mist is a small sect growing at an alarming pace, led in worship by Mist-Speaker Frost inside Sunken Bell Hall. They revere the Mist Lord, holding that the fog is conscious, the ruins are its body, and fog-rot is ascension—a creed of defiance against Council branding and a faith-born challenge to Guild science.
+- contract: world.lorebook@1
+  key: powerSystem
+  value:
+    keys:
+      - Tide-Force
+      - tide-sigil
+      - relic
+      - fog-rot
+      - apprentice
+      - Tide-Reader
+      - Tidewielder
+    content: "Tide-Force is a volatile current sleeping in ancient relics, answering the sea's pull and sharpest at ebb. Tide-Readers guide and steady it with tide-sigils honed over years of drill, even as the Guild officially denies Tide-Force exists. Relic potency shifts with the water: fiercest at high tide, steadiest at ebb. Activating an unappraised relic invites backlash, maiming or killing the user; large-scale surges draw packs of fog beasts through the murk. Apprentices can tell whether a relic is active; full Tide-Readers appraise and steady ordinary finds; rare Tidewielders channel Tide-Force directly, most already marked by fog-rot. A handful sense Tide-Force bare-handed—branded a hazard by the Guild, hailed a miracle by the Congregation. Overuse inflicts irreversible fog-rot, turning flesh gradually translucent until the body dissolves into the fog. Tracked from 0 to 100: visible signs surface at 25, lasting impairment sets in at 50, and at 75 or above dissolution can strike at any moment."
+- contract: world.lorebook@1
+  key: history
+  value:
+    keys:
+      - Builders
+      - founding
+      - history
+      - Bone Arch
+      - deep-dive team
+      - expedition
+      - cycle
+      - Qi's notes
+    content: The ancient Builders left drowned masonry across the Undertow and not a single chronicle, their carved inscriptions predating Mistport by ten thousand years. Roughly three centuries ago, drifters lashed walkways to the cliff face and built a harbor out of relics scavenged at low water. Six years ago a deep ebb bared the Bone Arch; crews rushed in, and seventeen drowned in the returning surge—a wound the harbor still avoids naming. Three years ago a Council deep-dive team vanished below; its lone survivor came back broken, repeating only, "It woke up down there." As fog-rot cases surged in recent years, the Congregation gathered the lower-city poor under its gospel of ascension while Frost's prophecies kept landing true. Last year Speaker Chen forced through the Tide-Seal Decree, igniting bitter resistance below. Now the sharpest Tide-Readers notice the fog thickening month by month and the spans between ebbs stretching longer; Qi's private notes call it "the tipping point of the cycle."
+- contract: world.lorebook@1
+  key: economy
+  value:
+    keys:
+      - Tide Coin
+      - Salt Chip
+      - trade
+      - buy
+      - sell
+      - black market
+      - tide salt
+      - fog fungus
+      - cliff iron
+    content: Tide Coins (₮) are the Council's stamped tender; Salt Chips are untraceable tokens passed hand to hand in Salt Fang alleys. Everyday trade moves ancient relics, relic fragments, tide salt, edible fog fungus, and cliff iron. The relic trade keeps Mistport fed. Guild-appraised pieces go to legal auction while the Salt Fangs run the dark trade—where someone's quiet buying spree has driven fragment prices sky-high.
+- contract: world.lorebook@1
+  key: socialStructure
+  value:
+    keys:
+      - class
+      - merchant house
+      - citizen
+      - Undertow local
+      - fog-rot patient
+      - Guild member
+    content: Councilors and merchant houses hold the Upper City's first tier, commanding law and legal auctions. Mid-Harbor's dockhands, smiths, and innkeepers form the second tier, keeping the port turning. Undertow locals scrape a living along the third tier's wet edges through salvage and smuggling, filling the Congregation's ranks. Guild members cross every tier on the strength of their craft, while the fog-rotted are shunned by all and drift toward Sunken Bell Hall.
+- contract: world.lorebook@1
+  key: silent-inn-and-salt-market
+  value:
+    keys:
+      - Soundless Inn
+      - Salt Market
+      - pier hatch
+      - hand signal
+      - fog-lamp
+      - fog fungus
+    content: The Soundless Inn in Mid-Harbor packs its walls with sound-absorbing fog fungus; shut the door and speech dies within a pace. Its keeper never asks for names or papers, only hangs the cold-light lamps of patrons who never returned along the lintel—an unspoken casualty ledger for the lower harbor. Tucked between the Main Pier alleys and derelict salt stores, the Salt Market reads tokens instead of permits. Flash a Salt Chip to hear real prices on waterproof document tubes, forged passes, and the hidden pier hatch—though its ladder pulls up before high water, and every passage leaves a favor owed to the Salt Fangs.
+- contract: world.lorebook@1
+  key: stilltide-roster
+  value:
+    keys:
+      - Stilltide Asylum
+      - ward record
+      - survivor
+      - deep-dive team
+      - three years ago
+      - lowest floor
+    content: Perched on the cold-mist cliff east of the Upper City, Stilltide Asylum wears a sanatorium sign while Council guards rotate its night watch. The upper two floors shelter the fog-rotted kin of wealthy houses; behind an iron door on the lowest floor sits the lone survivor of the deep-dive team lost three years ago. To visitors he repeats only, "It woke up down there," yet his original handwritten admission ledger held different words before someone struck them out or tore the sheet. Reaching either the ledger or the cell demands Guild or Council papers—or catching the watch between shifts.
+- contract: world.lorebook@1
+  key: council-factions
+  value:
+    keys:
+      - doves
+      - hawks
+      - Speaker Chen
+      - Grey Falcon
+      - auction tax
+      - private unit
+    content: "The Council is fractured behind closed doors: doves warn that an iron Tide-Seal Decree will starve legal auctions and drive Mid-Harbor into the Salt Fangs' arms, while hawks clamor for an armed sweep of the Hidden Grotto. Speaker Chen keeps both sides balanced by running his private expedition off regular patrol books—Grey Falcon takes only handpicked retainers down, keeping losses and finds out of standard Guild logs. Lately, Grey Falcon has begun noticing dates in Upper City orders that refuse to match physical evidence below."
+- contract: world.lorebook@1
+  key: fog-rot-ward
+  value:
+    keys:
+      - gloves
+      - dissolve
+      - Mist-Speaker
+      - whispering
+      - translucent
+      - fog-rot threshold
+    content: Early fog-rot feels like winter chill, numb fingertips, and a midnight ringing in the ears. Past 25, patches of skin turn as translucent as wet vellum—why senior Tide-Readers such as Guildmaster Qi keep gloved. Past 50, Tide-Force sharpens in the blood while limbs misfire under strain. The Guild quietly buries mild cases as "sea-damp rheumatism" so apprentice exams and legal auctions run undisturbed. The Congregation does the opposite, welcoming those near dissolution who hear the tide into Sunken Bell Hall as chosen witnesses.
+- contract: world.lorebook@1
+  key: bone-arch-threshold
+  value:
+    keys:
+      - Bone Arch
+      - deepest part
+      - Key
+      - socket
+      - resonance
+      - threshold
+    content: What sits half-submerged on the far face of the Bone Arch is no ordinary bolt, but a ring of blue-black tide-stone sockets whose toothed recesses match loose key fragments, glowing with cold light that seawater never washes dim. Hold a cold-light fog-lamp close and the fog pulls back half a pace inside the arch; forcing fragments into place sets Tide-Force humming through the entire Undertow, whereas packing the outer groove with salt-wax or reversing a tide-sigil chokes the inward pull long enough for rivals to rethink their footing before the flood.
+- contract: world.lorebook@1
+  key: tone
+  value:
+    content: This is a harbor-noir mystery and dark-fantasy investigation suitable for teen readers. Keep a brooding, measured Gothic cadence where danger hides in brine, cold lamp-light, and cracked testimony; the truth surfaces piece by piece, and every move leaves a reckoning. Weave in class tension, the dread of drowned depths, order colliding with freedom, faith against alienation, the price of uncovering secrets, and bodies whose edges blur into the fog.
+- contract: world.lorebook@1
+  key: mechanics
+  value:
+    content: "Mistport uses pure narrative resolution without dice checks, a separate Bag plugin, or an affinity score plugin. Vocational skills cover Tide-Reading, Fogcraft, Diplomacy, and Combat; physical gear, relics, and permits live directly on character equipment, relics, and permit fields. Weigh sound, light, and skill before acting in fog; failure draws fog beasts, and using an unappraised relic brings unpredictable backlash. Describe actions and consequences without inventing dice rolls or table results. The tides decide which parts of the Undertow are reachable, and the flood bell means retreating in time. Guiding Tide-Force or activating relics raises fog-rot; crossing thresholds leaves irreversible changes. The four factions react through Faction Standing while NPCs shift Trust and Disposition. Leads move between unverified, corroborated, contaminated, and resolved; washed-away evidence proves no one's story. Every costly action visibly changes at least one state: tide time, location, injury or fog-rot, attitude, faction pressure, or confidence in a lead."

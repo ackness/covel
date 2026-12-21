@@ -1,0 +1,146 @@
+- contract: world.characters@1
+  key: npc-lin-yuanzhou
+  value:
+    name: Lin Yuanzhou
+    aliases:
+      - Yuanzhou
+      - Apprentice Lin
+    description: A new Tide-Reader Guild apprentice, careful but unable to leave a question alone. Something has troubled him since his exam. Ask, and he says he has not been sleeping.
+    fields:
+      faction: Tide-Reader Guild
+      role: Apprentice
+      location: Upper City · Tide-Reader Guild Tower
+      tideSense: Unknown
+      fogRotSigns: None
+      condition: In good shape, but on edge since the deep ebb warning
+      equipment:
+        - apprentice's fog-lamp
+        - chalk
+        - waterproof rope
+      dispositionToPlayer: Treats an apprentice player as a peer; an Undertow local is a new acquaintance who knows the Undertow. Friendly, but careful
+- contract: world.characters@1
+  key: npc-su-yao
+  value:
+    name: Su Yao
+    aliases:
+      - Tide-Reader Su
+      - the Examiner
+    description: A qualified Tide-Reader and Qi's assistant. If the player took the entrance exam, she examined them. Always exacting, she has begun to question her old certainties since Qi disappeared.
+    fields:
+      faction: Tide-Reader Guild
+      role: Tide-Reader (rank 2)
+      location: Upper City · Tide-Reader Guild Tower
+      tideSense: Can guide it (tide-sigils)
+      fogRotSigns: None
+      condition: Up all night, but keeping herself in check
+      equipment:
+        - tide-stone fog-lamp
+        - appraisal mirror
+        - Guild seal
+        - Qi's torn letter
+      dispositionToPlayer: An apprentice's superior; for an Undertow local, the contact entrusted by Old Qi. Her concern stays restrained
+- contract: world.characters@1
+  key: npc-iron-meg
+  value:
+    name: Iron Meg
+    aliases:
+      - The Second
+      - Iron Meg
+    description: The Salt Fangs' second-in-command, in her thirties. A relic accident left her left arm translucent below the elbow, glowing faintly grey with fog-rot. She is hard and keeps her word, but pays too much for fragments for this to be ordinary business.
+    fields:
+      faction: Salt Fangs
+      role: Second-in-command
+      location: The Undertow · Hidden Grotto
+      tideSense: Unknown
+      fogRotSigns: Left arm translucent below the elbow; glows grey when damp
+      condition: Old injury stable; little fine control in the left hand
+      equipment:
+        - cloth-wrapped knife
+        - Salt Chips
+        - long glove over the fog-rot
+      relics:
+        - one relic fragment (where it came from, she hasn't said)
+      dispositionToPlayer: Still sizing you up; won over by people who keep the rules and mean what they say
+- contract: world.characters@1
+  key: npc-chen-yuanshan
+  value:
+    name: Chen Yuanshan
+    aliases:
+      - Speaker Chen
+      - the Chair
+    description: The Mistport Council's chair, past sixty and practiced in the use of power. He calls the Tide-Seal Decree a matter of public safety while repeatedly sending his private expedition deep into the Undertow.
+    fields:
+      faction: Mistport Council
+      role: Council Chair
+      location: Upper City · Council Hall
+      tideSense: None
+      fogRotSigns: None (so he says)
+      condition: Old, but full of energy
+      equipment:
+        - Council Chair's seal
+        - private expedition permit
+      relics:
+        - one dull-grey fragment (unappraised)
+      dispositionToPlayer: Weighing what you're worth to him; will court you if you're useful
+- contract: world.characters@1
+  key: npc-guildmaster-qi
+  value:
+    name: Old Qi
+    aliases:
+      - Guildmaster Qi
+      - Old Qi
+    description: The gentle, white-haired Guildmaster knows more about the Riftide than anyone alive. Lately he always wears gloves. Before the story opens, he leaves a letter, enters the Undertow at flood tide and disappears.
+    fields:
+      faction: Tide-Reader Guild
+      role: Guildmaster
+      location: The Undertow (missing)
+      tideSense: Unknown
+      fogRotSigns: Always wears gloves
+      condition: Missing; whereabouts unknown
+      equipment:
+        - worn tide journal
+        - old-style Tidewielder's needle
+      relics:
+        - lock-resonance plate (purpose never disclosed)
+      dispositionToPlayer: If they meet again, he will see the player as someone he can trust with the truth
+- contract: world.characters@1
+  key: npc-xiao-shuang
+  value:
+    name: Frost
+    aliases:
+      - Mist-Speaker Frost
+      - Frost
+    description: The Congregation's youngest Mist-Speaker, only fifteen or sixteen. She claims to hear the fog whisper and has repeatedly predicted the timing of ebbs and the location of ruins. How she knows remains uncertain.
+    fields:
+      faction: Congregation of the Mist
+      role: Mist-Speaker
+      location: The Undertow · Sunken Bell Hall
+      tideSense: Exceptionally strong (hailed by the Congregation as a miracle)
+      fogRotSigns: Her fingertips sometimes let the light through; she calls it 'grace'
+      condition: Runs cold; after long listening she goes briefly absent
+      equipment:
+        - grey-white Mist-Speaker's robe
+        - sunken-bell copper plate
+      relics:
+        - nursery-rhyme copper plate (origin unknown)
+      dispositionToPlayer: Strangely close, as if she knew you already; she talks in riddles
+- contract: world.characters@1
+  key: npc-grey-falcon
+  value:
+    name: Grey Falcon
+    aliases:
+      - Captain Grey
+      - Grey Falcon
+    description: Captain of Chen Yuanshan's private expedition and an enforcer of the Tide-Seal Decree. He says little, works fast and seldom shows emotion. His latest search leads toward the place Qi disappeared.
+    fields:
+      faction: Mistport Council (Chen Yuanshan's private unit)
+      role: Expedition Captain / Enforcer
+      location: Between Mid-Harbor and the Undertow (on patrol)
+      tideSense: None
+      fogRotSigns: None
+      condition: In good shape; twelve hours on duty without a break
+      equipment:
+        - shielded storm lantern
+        - Tide-Seal Decree badge
+        - silent crossbow
+      dispositionToPlayer: Hostile by default; a shared question might make him give a little

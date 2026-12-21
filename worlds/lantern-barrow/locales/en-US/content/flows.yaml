@@ -1,0 +1,35 @@
+- contract: world.flow@1
+  key: barrow-delving
+  value:
+    title: The Descent into Lantern Barrow
+    description: Move the village mystery deeper through the tomb, the alarm and the Lantern Heart.
+    stages:
+      - id: village-entry
+        title: Greyreed Entry
+        brief: Let the player find companions, the bounty and the first layer of the dead lantern mystery in the village.
+        goals:
+          - Let the player decide whom to trust first
+          - Make preparation before the descent a real choice
+      - id: first-lamps
+        title: Hall of Lamps
+        brief: Once below, make light, the map and the barrow alarm into pressure the player can understand.
+        goals:
+          - Show the difference between quiet exploration and forcing a path
+          - Leave a traceable clue toward the Lantern Heart
+      - id: find-the-heart
+        title: The Heart's Trail
+        brief: Let the party choose between the ossuary, flooded chamber and choir gallery while the Heart's whereabouts become clearer.
+        goals:
+          - Let investigation, negotiation and combat all move the clue forward
+          - Let failure clocks change the cost of a route without stopping the story
+      - id: throne-approach
+        title: Before the Throne
+        brief: Put the Barrow King's terms and the party's own costs on the table as the alarm rises.
+        goals:
+          - Let the player choose combat, retreat or a bargain
+          - Do not decide the Heart's fate for the player
+      - id: lantern-resolution
+        title: The Lantern's Fate
+        brief: Let the ending answer the Heart, the Lampkeeper and the alarm while leaving the player's chosen price and aftermath intact.
+        goals:
+          - Let the player return, destroy, trade or replace the Heart

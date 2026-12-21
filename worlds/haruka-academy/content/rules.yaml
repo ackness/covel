@@ -1,0 +1,179 @@
+- contract: world.rules@1
+  key: haruka-dialogue-distance
+  order: 0
+  value:
+    schemaVersion: 1
+    id: haruka-dialogue-distance
+    title: 对话距离感
+    content: 通过对话、一起做事、兑现承诺和尊重边界推进关系。八人的好感只记在好感面板；五位路线角色的阶段、信任与压力只记在“心之路线”（信任、压力 0–5）；三位支持角色的信任、压力与非恋爱关系状态只记在角色资料（信任、压力 0–100），两种量程不换算。八人的公开亲密度也记在角色资料。各项数值可以不同步变化，好感档位不代表路线阶段。只有共同完成任务、托付秘密、化解误会或明确约定后，关系阶段才会改变；变化要体现在称呼、邀约和公开场合的距离上。
+    kind: constant
+    category: relationship
+    enabled: true
+    coordinate:
+      position: before_plugin
+    budgetClass: sticky
+    keys:
+      - 好感
+      - 信任
+      - 压力
+      - 公开亲密度
+    insertionOrder: 410
+- contract: world.rules@1
+  key: haruka-school-day
+  order: 1
+  value:
+    schemaVersion: 1
+    id: haruka-school-day
+    title: 校园一日节拍
+    content: 八点二十分前到校准备早读，接着是上午课程和课间，十二点二十分午休，十五点四十分放学，十六点至十七点三十分社团活动，黄昏后十八点闭校。跨时段时，写出铃声、光线、天气或下一项约定的变化。每个时段通常只够做一件主要的事；错过的邀约记入约定记忆，不自动补做。
+    kind: constant
+    category: scene
+    enabled: true
+    coordinate:
+      position: before_plugin
+    budgetClass: sticky
+    keys:
+      - 早读
+      - 课间
+      - 午休
+      - 放学
+      - 黄昏
+      - 闭校
+    insertionOrder: 415
+- contract: world.rules@1
+  key: haruka-school-calendar
+  order: 2
+  value:
+    schemaVersion: 1
+    id: haruka-school-calendar
+    title: 学园祭倒计时
+    content: 学园祭倒计时十四天时预算初审，十天时考试与稿件中检，七天时主舞台预演，三天时《春日薄荷》截稿和总彩排，一天时前夜布置，零天正式开祭、夕风点灯。每到节点，二年 B 组“海风邮局”、文艺部特刊、新闻部“传闻真伪墙”、轻音部新歌和学生会流程应当牵动彼此。给玩家留下能开口商量、作选择并承担后果的事情。“学园祭筹备”显示随世界时钟变化的剩余天数，也记录筹备进度和节点结果；“文艺部存续审查”记录审查进展。叙事要写清完成了哪些工作。
+    kind: evolving
+    category: world
+    enabled: true
+    coordinate:
+      position: before_plugin
+    budgetClass: sticky
+    keys:
+      - 学园祭
+      - 倒计时
+      - 社团审查
+      - 考试
+      - 采访
+      - 主舞台
+      - 海风邮局
+      - 夕风点灯
+    insertionOrder: 420
+- contract: world.rules@1
+  key: haruka-stage-route
+  order: 3
+  value:
+    schemaVersion: 1
+    id: haruka-stage-route
+    title: 场景与角色舞台
+    content: 首次确立场景、换地点或切换昼夜时发射 scene.set。使用“二年 B 组”“社团楼”“图书馆”“樱坂海堤”“青砾町商店街”等规范地点名，房间和店铺写在正文里。 五处地点都有昼夜背景；日落前用日景，日落后或闭校广播后用夜景，同时写出海色、室内灯光和离校安排的变化。同一地点沿用同一名称。 角色进出、焦点与站位改变，或更换服装、表情、姿势时发射 stage.direction，同一轮的变化合在一个 cues 数组里。用服装、表情或姿势描述选择已有立绘；没有对应图时省略视觉字段，使用默认立绘。 凛平时穿校服、神态爱开玩笑，认真倾听或决定压稿时收起笑意；夏帆认真听社团问题时露出担忧；奏太排练时换排练服；千寻老师在商店街或海堤等校外场景可穿便装。 角色从画面左侧或右侧离开时，分别向对应方向滑出；其余退场可淡出或溶解。清空舞台时也指定合适的转场。
+    kind: constant
+    category: scene
+    enabled: true
+    coordinate:
+      position: before_plugin
+    budgetClass: sticky
+    keys:
+      - 地点
+      - 场景
+      - 日落
+      - 夜晚
+      - 教室
+      - 社团楼
+      - 图书馆
+      - 海堤
+      - 商店街
+      - 立绘
+      - 登场
+      - 焦点
+    insertionOrder: 425
+- contract: world.rules@1
+  key: haruka-romance-boundary
+  order: 4
+  value:
+    schemaVersion: 1
+    id: haruka-romance-boundary
+    title: 校园恋爱边界
+    content: 恋爱描写适合青少年阅读，写心动、误会、等待、一起完成目标和放学路上的对话。避开成人内容，单次选择不能跳过关系阶段。
+    kind: constant
+    category: style
+    enabled: true
+    coordinate:
+      position: before_plugin
+    budgetClass: sticky
+    keys:
+      - 校园恋爱
+      - teen
+      - 关系阶段
+    insertionOrder: 430
+- contract: world.rules@1
+  key: haruka-ensemble-reactions
+  order: 5
+  value:
+    schemaVersion: 1
+    id: haruka-ensemble-reactions
+    title: 群像交错
+    content: 八名角色是同学、社团伙伴或前辈，每轮让一到两人说话。澪和凛常在二年 B 组，夏帆与奏太放学后在社团楼，悠真与遥学姐忙于学生会事务和巡查，千寻老师在课堂或值日后留在教室，茜学姐则在午休或闭馆前的图书馆。有人临时改变行程，要用任务、传闻或约定交代缘由。偏袒、冷落和误会可以牵动其他人，反应仍应符合校园日常。
+    kind: triggered
+    category: relationship
+    enabled: true
+    coordinate:
+      position: before_plugin
+    budgetClass: flexible
+    keys:
+      - 群像
+      - 偏袒
+      - 误会
+      - 其他角色
+      - 连锁
+      - 行程
+    insertionOrder: 440
+- contract: world.rules@1
+  key: haruka-rumor-heat
+  order: 6
+  value:
+    schemaVersion: 1
+    id: haruka-rumor-heat
+    title: 传闻热度
+    content: 青砾町和遥风学园都很小。传闻从萌芽、扩散到升温，之后可能澄清、坐实或转向。“校园传闻”在回合后结算阶段与热度；叙事按当前值写清是谁说的、在哪传开、牵涉了谁，不能让全校突然都知道。公开独处、明显偏袒或被新闻部记下，会提高热度与公开亲密度；私下兑现承诺、记住细节和尊重沉默，优先提升信任、降低压力。信任与压力按各角色的唯一记录维护，公开亲密度只记在角色资料。凛可以报道、压稿或公开辟谣；玩家也能用行动澄清，不能只靠解释。
+    kind: evolving
+    category: scene
+    enabled: true
+    coordinate:
+      position: before_plugin
+    budgetClass: flexible
+    keys:
+      - 传闻
+      - 公开
+      - 私下
+      - 新闻部
+      - 热度
+      - 辟谣
+    insertionOrder: 450
+- contract: world.rules@1
+  key: haruka-festival-convergence
+  order: 7
+  value:
+    schemaVersion: 1
+    id: haruka-festival-convergence
+    title: 春日薄荷与夕风点灯
+    content: 文艺部《春日薄荷》可以刊登海风邮局来信或新闻部的辟谣稿，新闻部报道能替轻音部预演争取观众，夏帆的新歌可以留作夕风点灯的最后一曲，旧刊故事则能成为保留社团楼的公开理由。玩家可以先帮一条线，也可以通过交换材料、报道和演出机会，让几条线互相帮忙。即使成功，也要交代各自付出了什么；署名和决定仍归角色自己。
+    kind: evolving
+    category: world
+    enabled: true
+    coordinate:
+      position: before_plugin
+    budgetClass: flexible
+    keys:
+      - 春日薄荷
+      - 海风邮局
+      - 传闻真伪墙
+      - 新歌
+      - 夕风点灯
+      - 旧刊
+    insertionOrder: 460

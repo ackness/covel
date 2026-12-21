@@ -1,0 +1,267 @@
+assets:
+  - id: gallery/literature-clubroom.png
+    path: assets/gallery/literature-clubroom.png
+    kind: image
+    category: gallery
+    mime: image/png
+    size: 2449706
+    sha256: f086f581c32940c12ff89fef02b0fe4e52c49f19b2e23e13074bf4d9ef22866f
+    title: 文艺部的春日下午
+    caption: 旧社团楼三层的活动室里，稿纸、旧刊与海风等待下一次校稿。
+  - id: gallery/literature-clubroom.webp
+    path: assets/gallery/literature-clubroom.webp
+    kind: image
+    category: gallery
+    mime: image/webp
+    size: 278876
+    sha256: 011c10e26f8d9c2fa5ea831f17842b2553465a0adbc5514e2dc5d39bf19966b3
+  - id: gallery/mio-manuscript-afternoon.png
+    path: assets/gallery/mio-manuscript-afternoon.png
+    kind: image
+    category: gallery
+    mime: image/png
+    size: 1960795
+    sha256: 10fdb465ab39d83ec6fd1d035ce4d2c40117534468840f5bde0e81b282cbf534
+    title: 一起校稿的午后
+    caption: 氛围演绎：神代澪整理学园祭特刊的稿件，保留玩家回应与关系发展的空间。
+  - id: gallery/mio-manuscript-afternoon.webp
+    path: assets/gallery/mio-manuscript-afternoon.webp
+    kind: image
+    category: gallery
+    mime: image/webp
+    size: 176056
+    sha256: 3486961c650a01ce23fccf9102c252b3e217281920386cd5c3b533fe672032b4
+  - id: gallery/world-cover.webp
+    path: assets/gallery/world-cover.webp
+    kind: image
+    category: cover
+    mime: image/webp
+    size: 309408
+    sha256: 5927eb854118aa79c1eaeb7ca7386ceea1f8043d365b5b5e67c503aab75e2724
+    title: 海风吹过校园
+    caption: 阳光落在沿教学楼而下的坡道，栏杆外是樱花、绿树、校园屋顶与海湾。
+  - id: portraits/asakura-rin-uniform-serious.webp
+    path: assets/portraits/asakura-rin-uniform-serious.webp
+    kind: image
+    category: portrait
+    mime: image/webp
+    size: 178646
+    sha256: 36bf9dbe6ef0f8317710950b35011a02c7afc3a0a7dc9f8bbc5b2dc370e3f427
+    title: 朝仓凛・认真倾听
+    caption: 凛睁开双眼，收起夸张笑意，相机和采访本仍在手边。
+  - id: portraits/asakura-rin.webp
+    path: assets/portraits/asakura-rin.webp
+    kind: image
+    category: portrait
+    mime: image/webp
+    size: 174484
+    sha256: e35ba3fc0eb68c7954b4d7e454faf16200100b6bf0e313ca200553213dda9fbb
+    title: 朝仓凛
+    caption: 凛眨眼笑着，红棕短发别着花形发夹，相机与采访本同时在手。
+  - id: portraits/kamishiro-mio-uniform-thoughtful.webp
+    path: assets/portraits/kamishiro-mio-uniform-thoughtful.webp
+    kind: image
+    category: portrait
+    mime: image/webp
+    size: 156250
+    sha256: b50b1aa64cc1516c018d621112b5b0934bbbd201107c03a0156e398edefc3519
+    title: 神代澪・静思微忧
+    caption: 澪抱着书册与稿纸，收起礼貌微笑，神情更安静而略有思虑。
+  - id: portraits/kamishiro-mio.webp
+    path: assets/portraits/kamishiro-mio.webp
+    kind: image
+    category: portrait
+    mime: image/webp
+    size: 141662
+    sha256: aa4224a86bb477f3ce74bb0eee838a6ace6837b6baa10f84be82db1526e17c4b
+    title: 神代澪
+    caption: 澪抱着书册与纸张，深色水手服衬着齐肩黑发，微笑很轻。
+  - id: portraits/mikoeda-haruka.webp
+    path: assets/portraits/mikoeda-haruka.webp
+    kind: image
+    category: portrait
+    mime: image/webp
+    size: 167652
+    sha256: 3304df5d71a1911895df6ed4d89020e40124158fc952d852cb2fb15777c9f17b
+    title: 三枝遥
+    caption: 遥抱着蓝色文件夹，长发半束，校服上别着学生会徽记，神态平和。
+  - id: portraits/morikawa-souta-rehearsal-focused.webp
+    path: assets/portraits/morikawa-souta-rehearsal-focused.webp
+    kind: image
+    category: portrait
+    mime: image/webp
+    size: 144236
+    sha256: bed44340883f50d41685dbc0a2d28eb3b3aa790a9164c48b01a41d6234fb6e40
+    title: 森川奏太・排练准备
+    caption: 奏太穿深色 T 恤与敞开的浅色衬衫，仍举着鼓棒，表情比制服版收敛。
+  - id: portraits/morikawa-souta.webp
+    path: assets/portraits/morikawa-souta.webp
+    kind: image
+    category: portrait
+    mime: image/webp
+    size: 152416
+    sha256: e875024177010d639e79ab5759b3df4c19cf7c00ff4d67e62f598a58039d45ca
+    title: 森川奏太
+    caption: 奏太举起一对鼓棒，白衬衫袖口卷起、领带略松，笑容张扬。
+  - id: portraits/onodera-chihiro-casual-gentle.webp
+    path: assets/portraits/onodera-chihiro-casual-gentle.webp
+    kind: image
+    category: portrait
+    mime: image/webp
+    size: 163794
+    sha256: 5e6354645d55b1d853f326606fc14c8d59c94a174346f36b8c654d9cf6917433
+    title: 小野寺千寻・便装与书
+    caption: 千寻老师换上浅绿色外套与长裙，肩背棕色包，手边仍是打开的书。
+  - id: portraits/onodera-chihiro.webp
+    path: assets/portraits/onodera-chihiro.webp
+    kind: image
+    category: portrait
+    mime: image/webp
+    size: 174902
+    sha256: 267245954aeeac6d825fc5d5652c46f8715e469b424e0a3336944805cd2147a4
+    title: 小野寺千寻
+    caption: 千寻老师盘着低发髻，穿米色开衫，举着粉笔，另一手托着打开的书。
+  - id: portraits/shiina-kaho-uniform-concerned.webp
+    path: assets/portraits/shiina-kaho-uniform-concerned.webp
+    kind: image
+    category: portrait
+    mime: image/webp
+    size: 236302
+    sha256: 49c8e50bdc659d652a070b9ab697c060cdbc9b67cad36f9096a0bf0aa06edd50
+    title: 椎名夏帆・心事浮现
+    caption: 夏帆睁着蓝色眼睛，笑意收敛，仍穿开衫抱着吉他。
+  - id: portraits/shiina-kaho.webp
+    path: assets/portraits/shiina-kaho.webp
+    kind: image
+    category: portrait
+    mime: image/webp
+    size: 255342
+    sha256: 45b807886b84bc0c3eeafee6533840b83db34be6a5c1eee85d5296d86fba66df
+    title: 椎名夏帆
+    caption: 夏帆抱着木吉他眨眼微笑，浅棕长发垂在奶油色开衫旁，发间可见小巧饰物。
+  - id: portraits/shiraishi-yuma-uniform-softened.webp
+    path: assets/portraits/shiraishi-yuma-uniform-softened.webp
+    kind: image
+    category: portrait
+    mime: image/webp
+    size: 142190
+    sha256: a0615a05e9bce5ccdce9713e25da7d463be1b008a227de2cfeeb50e002d317dc
+    title: 白石悠真・神色微缓
+    caption: 悠真仍穿整齐校服、手拿夹板，镜片后的眉眼松缓下来，露出一抹克制而少见的浅笑。
+  - id: portraits/shiraishi-yuma.webp
+    path: assets/portraits/shiraishi-yuma.webp
+    kind: image
+    category: portrait
+    mime: image/webp
+    size: 112232
+    sha256: 74ce6b82bf137ebdc7b9eef35e92e2de75fb96c2d4ae90c3daaf0a56d44bd3e4
+    title: 白石悠真
+    caption: 戴眼镜的悠真穿着整齐校服，手持夹板，表情安静严肃。
+  - id: portraits/toujou-akane-uniform-warm.webp
+    path: assets/portraits/toujou-akane-uniform-warm.webp
+    kind: image
+    category: portrait
+    mime: image/webp
+    size: 231120
+    sha256: 1dc746d75597d4254f56cec5503352deaf74f4fec6811dd23a12a305bbd9b405
+    title: 东条茜・温润浅笑
+    caption: 茜依然抱着夹有紫色干花的蓝色硬壳书，原先疏离的目光化作温和柔和的笑意。
+  - id: portraits/toujou-akane.webp
+    path: assets/portraits/toujou-akane.webp
+    kind: image
+    category: portrait
+    mime: image/webp
+    size: 181850
+    sha256: f7b87fabc9590239fdca4fb606e210cad63951e224e4fe6836e594704c339d3c
+    title: 东条茜
+    caption: 茜留着深色长直发，抱着蓝色硬壳书，书边露出紫色花饰，目光安静。
+  - id: scenes/classroom-2b-day.webp
+    path: assets/scenes/classroom-2b-day.webp
+    kind: image
+    category: scene
+    mime: image/webp
+    size: 253996
+    sha256: b639569984c72334e646bd236861027aadb2b2c72a7cd1c32c7a43d1d0770db9
+    title: 二年 B 组・日景
+    caption: 海边窗户、白色窗帘与整齐课桌占据画面，前景放着一叠笔记本，黑板位于右侧。柔和日光照亮了空间。
+  - id: scenes/classroom-2b-night.webp
+    path: assets/scenes/classroom-2b-night.webp
+    kind: image
+    category: scene
+    mime: image/webp
+    size: 251332
+    sha256: 86d5908f300cc35f9f90391be6b824e8ce07832077e794b8317d2b50ce06b123
+    title: 二年 B 组・夜景
+    caption: 海边窗户、白色窗帘与整齐课桌占据画面，前景放着一叠笔记本，黑板位于右侧。画面由暖色灯光与蓝紫夜色照亮。
+  - id: scenes/club-building-day.webp
+    path: assets/scenes/club-building-day.webp
+    kind: image
+    category: scene
+    mime: image/webp
+    size: 536734
+    sha256: 3032c2483b1b9b6885f6c0ccdeca47f8b2d1b10605b975e2aa1fbed8d2501091
+    title: 社团楼・日景
+    caption: 三层木造社团楼临海而立，瓦顶、右侧攀藤、门前碎石地与樱树共同构成旧楼外观。柔和日光照亮了空间。
+  - id: scenes/club-building-night.webp
+    path: assets/scenes/club-building-night.webp
+    kind: image
+    category: scene
+    mime: image/webp
+    size: 430966
+    sha256: 466407bbf99b7087777b243ab217a31df0f6e05da33bcec7dcf6aacf2f2baaef
+    title: 社团楼・夜景
+    caption: 三层木造社团楼临海而立，瓦顶、右侧攀藤、门前碎石地与樱树共同构成旧楼外观。画面由暖色灯光与蓝紫夜色照亮。
+  - id: scenes/library-day.webp
+    path: assets/scenes/library-day.webp
+    kind: image
+    category: scene
+    mime: image/webp
+    size: 255518
+    sha256: ed38ac3ac5d5ed428817253bd248bdeb5eb2fb1db13f59fc247339690c969319
+    title: 图书馆・日景
+    caption: 挑高书库带有上层夹廊，右侧长桌贴着海景窗，矮书架上摞着旧刊。柔和日光照亮了空间。
+  - id: scenes/library-night.webp
+    path: assets/scenes/library-night.webp
+    kind: image
+    category: scene
+    mime: image/webp
+    size: 252916
+    sha256: f0d97e415b709091145ee33865cdcddc55c1a705f00fae889d22f93c5602958c
+    title: 图书馆・夜景
+    caption: 挑高书库带有上层夹廊，右侧长桌贴着海景窗，矮书架上摞着旧刊。画面由暖色灯光与蓝紫夜色照亮。
+  - id: scenes/sakurazaka-seawall-day.webp
+    path: assets/scenes/sakurazaka-seawall-day.webp
+    kind: image
+    category: scene
+    mime: image/webp
+    size: 507940
+    sha256: ad266637cccf257bf4deac49e4def22691367f03158ef069f07a856e376ff5eb
+    title: 樱坂海堤・日景
+    caption: 樱树覆盖通往海堤的坡道，左边是学校围栏与门口，右边的白色自动贩卖机面对海风。柔和日光照亮了空间。
+  - id: scenes/sakurazaka-seawall-night.webp
+    path: assets/scenes/sakurazaka-seawall-night.webp
+    kind: image
+    category: scene
+    mime: image/webp
+    size: 448056
+    sha256: f5306dc64f8464f494a590546d52e9df71343f00407867f324120342f6040106
+    title: 樱坂海堤・夜景
+    caption: 樱树覆盖通往海堤的坡道，左边是学校围栏与门口，右边的白色自动贩卖机面对海风。画面由暖色灯光与蓝紫夜色照亮。
+  - id: scenes/shopping-street-day.webp
+    path: assets/scenes/shopping-street-day.webp
+    kind: image
+    category: scene
+    mime: image/webp
+    size: 364734
+    sha256: 41abc7f1fdda8be386ce31bfa16e265c0d17c48c403971e10e50d14dd11b85e3
+    title: 青砾町商店街・日景
+    caption: 书籍与花盆陈列在街道左侧，右侧橱窗可见餐桌和吉他，彩色遮棚、自行车与远处海面构成日常街景。柔和日光照亮了空间。
+  - id: scenes/shopping-street-night.webp
+    path: assets/scenes/shopping-street-night.webp
+    kind: image
+    category: scene
+    mime: image/webp
+    size: 372550
+    sha256: 9823c330ff3803e8fd155145b33ba27a54b88e29d39eb2c555742e4990de2b7f
+    title: 青砾町商店街・夜景
+    caption: 书籍与花盆陈列在街道左侧，右侧橱窗可见餐桌和吉他，彩色遮棚、自行车与远处海面构成日常街景。画面由暖色灯光与蓝紫夜色照亮。

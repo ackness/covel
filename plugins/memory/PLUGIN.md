@@ -19,6 +19,8 @@ contributes:
     - memory.block-definitions@1
   data:
     definitions:
+      visibility: public
+      readMode: readonly
       accepts:
         - memory.blocks@1
       schema: ./schemas/block-definitions.schema.json
@@ -34,9 +36,9 @@ contributes:
           dimension or another plugin already tracks.
         example: ./examples/blocks.json
         generate: default
-        source:
-          path: data/memory-blocks.json
-          localeArrayKeys: [label]
+        translatablePaths:
+          - blocks[].displayName
+          - blocks[].extractionHint
     blocks:
       schema: ./schemas/blocks.schema.json
     facts:

@@ -1,0 +1,146 @@
+- contract: character.portraits@1
+  key: npc-lin-yuanzhou
+  order: 0
+  value:
+    schemaVersion: 1
+    characterId: npc-lin-yuanzhou
+    displayName: 林远舟
+    avatar:
+      assetId: portraits/lin-yuanzhou.webp
+    sprite:
+      assetId: portraits/lin-yuanzhou.webp
+    visuals:
+      defaultVariant: default
+      variants:
+        - id: default
+          outfit: default
+          expression: neutral
+          pose: default
+          sprite:
+            assetId: portraits/lin-yuanzhou.webp
+- contract: character.portraits@1
+  key: npc-su-yao
+  order: 1
+  value:
+    schemaVersion: 1
+    characterId: npc-su-yao
+    displayName: 苏窈
+    avatar:
+      assetId: portraits/su-yao.webp
+    sprite:
+      assetId: portraits/su-yao.webp
+    visuals:
+      defaultVariant: default
+      variants:
+        - id: default
+          outfit: guild
+          expression: composed
+          pose: mirror
+          sprite:
+            assetId: portraits/su-yao.webp
+        - id: guild-guarded
+          outfit: guild
+          expression: guarded
+          pose: mirror
+          sprite:
+            assetId: portraits/su-yao-guarded.webp
+- contract: character.portraits@1
+  key: npc-iron-meg
+  order: 2
+  value:
+    schemaVersion: 1
+    characterId: npc-iron-meg
+    displayName: 铁姑
+    avatar:
+      assetId: portraits/iron-meg.webp
+    sprite:
+      assetId: portraits/iron-meg.webp
+    visuals:
+      defaultVariant: default
+      variants:
+        - id: default
+          outfit: default
+          expression: neutral
+          pose: default
+          sprite:
+            assetId: portraits/iron-meg.webp
+- contract: character.portraits@1
+  key: npc-chen-yuanshan
+  order: 3
+  value:
+    schemaVersion: 1
+    characterId: npc-chen-yuanshan
+    displayName: 陈远山
+    avatar:
+      assetId: portraits/chen-yuanshan.webp
+    sprite:
+      assetId: portraits/chen-yuanshan.webp
+    visuals:
+      defaultVariant: default
+      variants:
+        - id: default
+          outfit: default
+          expression: neutral
+          pose: default
+          sprite:
+            assetId: portraits/chen-yuanshan.webp
+- contract: character.portraits@1
+  key: npc-guildmaster-qi
+  order: 4
+  value:
+    schemaVersion: 1
+    characterId: npc-guildmaster-qi
+    displayName: 齐老
+    avatar:
+      assetId: portraits/guildmaster-qi.webp
+    sprite:
+      assetId: portraits/guildmaster-qi.webp
+    visuals:
+      defaultVariant: default
+      variants:
+        - id: default
+          outfit: default
+          expression: neutral
+          pose: default
+          sprite:
+            assetId: portraits/guildmaster-qi.webp
+- contract: character.portraits@1
+  key: npc-xiao-shuang
+  order: 5
+  value:
+    schemaVersion: 1
+    characterId: npc-xiao-shuang
+    displayName: 小霜
+    avatar:
+      assetId: portraits/xiao-shuang.webp
+    sprite:
+      assetId: portraits/xiao-shuang.webp
+    visuals:
+      defaultVariant: default
+      variants:
+        - id: default
+          outfit: default
+          expression: neutral
+          pose: default
+          sprite:
+            assetId: portraits/xiao-shuang.webp
+- contract: character.portraits@1
+  key: npc-grey-falcon
+  order: 6
+  value:
+    schemaVersion: 1
+    characterId: npc-grey-falcon
+    displayName: 灰隼
+    avatar:
+      assetId: portraits/grey-falcon.webp
+    sprite:
+      assetId: portraits/grey-falcon.webp
+    visuals:
+      defaultVariant: default
+      variants:
+        - id: default
+          outfit: default
+          expression: neutral
+          pose: default
+          sprite:
+            assetId: portraits/grey-falcon.webp

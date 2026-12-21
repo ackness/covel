@@ -7,9 +7,6 @@ PLUGIN.md:
         label: Сколько героев говорят одновременно
         description: Наибольшее число героев, которые могут говорить в одном ответе, от 1 до 4.
     data:
-      assets:
-        authoring:
-          title: Фоновые картинки сцен
       scenes:
         authoring:
           title: Список фонов сцен

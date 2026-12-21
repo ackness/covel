@@ -15,7 +15,6 @@ import {
 
 export const TRACKS_NS = "tracks";
 export const REGISTRY_KEY = "music-registry";
-export const ASSETS_NS = "assets";
 export const STATE_NS = "state";
 export const MOOD_KEY = "mood";
 export const SCENE_KEY = "scene";
@@ -115,7 +114,8 @@ export function selectTrack(tracks, { mood, scene }) {
       track &&
       typeof track === "object" &&
       typeof track.id === "string" &&
-      typeof track.file === "string",
+      track.media &&
+      typeof track.media === "object",
   );
   const has = (list) => Array.isArray(list) && list.length > 0;
   const feels = (track) =>

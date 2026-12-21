@@ -1,0 +1,233 @@
+- contract: world.characters@1
+  key: npc-lin-yuanzhou
+  order: 0
+  value:
+    id: npc-lin-yuanzhou
+    name: 林远舟
+    aliases:
+      - 远舟
+      - 林学徒
+    type: npc
+    description: 验潮师公会的新学徒，做事谨慎，好奇心却压不住。考核后他总有心事，问起来只说没睡好。
+    fields:
+      faction: 验潮师公会
+      role: 学徒
+      location: 上城・验潮师公会塔
+      tideSense: 不详
+      fogRot: 0
+      fogRotSigns: 无
+      vitality: 100
+      stress: 30
+      condition: 状态良好，因深退潮预警而紧张
+      tideReading: 1
+      stealth: 2
+      diplomacy: 2
+      combat: 1
+      permit: true
+      equipment:
+        - 学徒雾灯
+        - 粉笔
+        - 防水绳
+      relics: []
+      trust: 25
+      dispositionToPlayer: 若玩家是学徒则以同期相待；若是潮民则是熟悉潮路的新相识。谨慎友好
+- contract: world.characters@1
+  key: npc-su-yao
+  order: 1
+  value:
+    id: npc-su-yao
+    name: 苏窈
+    aliases:
+      - 苏验潮师
+      - 监考官
+    type: npc
+    description: 已出师的验潮师，齐老的助手。玩家若参加过入门考核，她就是监考官。她向来一丝不苟，齐老失踪后，才开始怀疑自己一直相信的事。
+    fields:
+      faction: 验潮师公会
+      role: 验潮师（二阶）
+      location: 上城・验潮师公会塔
+      tideSense: 可引导（潮纹）
+      fogRot: 0
+      fogRotSigns: 无
+      vitality: 100
+      stress: 45
+      condition: 彻夜未眠，仍维持克制
+      tideReading: 3
+      stealth: 2
+      diplomacy: 3
+      combat: 2
+      permit: true
+      equipment:
+        - 潮石雾灯
+        - 鉴定镜
+        - 公会印章
+        - 齐老的半封信
+      relics: []
+      trust: 30
+      dispositionToPlayer: 对学徒是上级，对潮民是齐老托付的联络人；关切但克制
+- contract: world.characters@1
+  key: npc-iron-meg
+  order: 2
+  value:
+    id: npc-iron-meg
+    name: 铁姑
+    aliases:
+      - 铁二当家
+      - Iron Meg
+    type: npc
+    description: 盐牙会二当家，三十余岁。一场遗物事故让她左肘以下陷入雾蚀，半透明地泛着灰光。她冷厉守信，收碎片时却出价高得不像做生意。
+    fields:
+      faction: 盐牙会
+      role: 二当家
+      location: 下潮区・隐潮窟
+      tideSense: 不详
+      fogRot: 38
+      fogRotSigns: 左臂肘部以下半透明，受潮时泛灰光
+      vitality: 88
+      stress: 35
+      condition: 旧伤稳定，左手精细动作受限
+      tideReading: 2
+      stealth: 4
+      diplomacy: 4
+      combat: 4
+      permit: false
+      equipment:
+        - 包布短刀
+        - 盐牙筹
+        - 雾蚀长手套
+      relics:
+        - 遗物碎片一枚（来历未公开）
+      trust: 10
+      dispositionToPlayer: 估价中，可被规矩与诚意打动
+- contract: world.characters@1
+  key: npc-chen-yuanshan
+  order: 3
+  value:
+    id: npc-chen-yuanshan
+    name: 陈远山
+    aliases:
+      - 陈议长
+      - Speaker Chen
+    type: npc
+    description: 雾港议会议长，年过六旬，惯于权术。他说封潮令是为了公共安全，私下却不断派亲信探险队深入下潮区。
+    fields:
+      faction: 雾港议会
+      role: 议长
+      location: 上城・议事厅
+      tideSense: 无
+      fogRot: 0
+      fogRotSigns: 无（据其所称）
+      vitality: 90
+      stress: 20
+      condition: 年长但精神充沛
+      tideReading: 0
+      stealth: 1
+      diplomacy: 5
+      combat: 1
+      permit: true
+      equipment:
+        - 议长印信
+        - 私人探险许可证
+      relics:
+        - 钝灰色碎片一枚（未鉴定）
+      trust: 5
+      dispositionToPlayer: 工具性评估，可利用则拉拢
+- contract: world.characters@1
+  key: npc-guildmaster-qi
+  order: 4
+  value:
+    id: npc-guildmaster-qi
+    name: 齐老
+    aliases:
+      - 齐公会长
+      - Guildmaster Qi
+    type: npc
+    description: 白发的公会长，性情温和，对裂潮的了解比任何活人都深，最近却总戴着手套。开场前，他留下一封信，走进涨潮期的下潮区，此后下落不明。
+    fields:
+      faction: 验潮师公会
+      role: 公会长
+      location: 下潮区（失踪）
+      tideSense: 不详
+      fogRot: 65
+      fogRotSigns: 总戴着手套
+      vitality: 58
+      stress: 70
+      condition: 失踪，下落不明
+      tideReading: 5
+      stealth: 3
+      diplomacy: 4
+      combat: 1
+      permit: true
+      equipment:
+        - 磨损的潮汐笔记
+        - 旧式御潮针
+      relics:
+        - 门锁共鸣片（作用未公开）
+      trust: 40
+      dispositionToPlayer: 若重逢，将视玩家为可托付真相的人
+- contract: world.characters@1
+  key: npc-xiao-shuang
+  order: 5
+  value:
+    id: npc-xiao-shuang
+    name: 小霜
+    aliases:
+      - 雾使小霜
+      - Frost
+    type: npc
+    description: 教会最年轻的“雾使”，不过十五六岁。她说自己听见雾的低语，也确实几次说准退潮的时间和遗迹的位置。她怎么知道的，仍没人能确定。
+    fields:
+      faction: 雾中教会
+      role: 雾使
+      location: 下潮区・沉钟堂
+      tideSense: 极强（被教会奉为神迹）
+      fogRot: 28
+      fogRotSigns: 指尖偶尔透光，她称其为“恩典”
+      vitality: 82
+      stress: 30
+      condition: 体温偏低，长时间聆听后会短暂失神
+      tideReading: 5
+      stealth: 3
+      diplomacy: 4
+      combat: 1
+      permit: false
+      equipment:
+        - 灰白雾使袍
+        - 沉钟铜片
+      relics:
+        - 童谣铜片（来源不明）
+      trust: 15
+      dispositionToPlayer: 似曾相识般的亲近，话里有谜
+- contract: world.characters@1
+  key: npc-grey-falcon
+  order: 6
+  value:
+    id: npc-grey-falcon
+    name: 灰隼
+    aliases:
+      - 隼队长
+      - Grey Falcon
+    type: npc
+    description: 陈远山私人探险队的队长，也是执行封潮令的人。他沉默，办事快，很少流露情绪；最近的搜查一路指向齐老失踪的地方。
+    fields:
+      faction: 雾港议会（陈远山私队）
+      role: 探险队队长 / 执法者
+      location: 中港与下潮区之间（巡查）
+      tideSense: 无
+      fogRot: 0
+      fogRotSigns: 无
+      vitality: 100
+      stress: 25
+      condition: 状态良好，连续值勤十二小时
+      tideReading: 0
+      stealth: 4
+      diplomacy: 2
+      combat: 5
+      permit: true
+      equipment:
+        - 遮光风灯
+        - 封潮令执法牌
+        - 静音弩
+      relics: []
+      trust: 8
+      dispositionToPlayer: 默认敌对，可因共同的疑问而松动

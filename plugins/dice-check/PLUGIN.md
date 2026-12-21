@@ -15,6 +15,8 @@ contracts:
 contributes:
   data:
     system:
+      visibility: public
+      readMode: readonly
       schema: ./schemas/check-system.schema.json
       description: >-
         How checks are rolled and read in this world: dice plus a rating
@@ -39,9 +41,9 @@ contributes:
           rolls. Without this file checks use 1d20 plus a modifier scaled to
           0..10 against DC 8, 12, 16 and 20, with critical 20 and 1.
         example: ./examples/check-system.json
-        source:
-          path: data/check-system.yaml
     consequences:
+      visibility: public
+      readMode: seed
       schema: ./schemas/consequence.schema.json
       description: >-
         What a failed check costs in this world: an item lost or a clock
@@ -61,13 +63,20 @@ contributes:
           failed check pays something. A failed check pays the most specific
           cost it can still pay.
         example: ./examples/consequences.json
-        source:
-          path: data/check-consequences.yaml
+        translatablePaths:
+          - text
+          - cues[]
+          - cost.item
         references:
           - path: attribute
             to: character-attribute
             type: number
+          - path: cost.clock
+            to: contract-record
+            contract: check.clocks@1
     clocks:
+      visibility: public
+      readMode: seed
       schema: ./schemas/clock.schema.json
       description: >-
         Clocks that costs of failed checks fill, and what is true once one is
@@ -84,8 +93,9 @@ contributes:
           `raises` lists check attribute ids whose checks are one difficulty
           step harder once the clock is full.
         example: ./examples/clocks.json
-        source:
-          path: data/check-clocks.yaml
+        translatablePaths:
+          - name
+          - full
         references:
           - path: raises[]
             to: character-attribute

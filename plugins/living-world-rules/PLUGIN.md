@@ -17,6 +17,9 @@ provides:
 contributes:
   data:
     rules:
+      visibility: public
+      readMode: readonly
+      lorebook: true
       schema: ./schemas/rules.schema.json
       description: Lasting rules of the world, such as taboos and customs.
       accepts:
@@ -31,17 +34,10 @@ contributes:
           consequence in plain sentences. Do not restate values that a dimension
           already tracks.
         example: ./examples/rules.json
-        source:
-          path: data/rules/*.yaml
-          lorebook: true
-  worldProjections:
-    rules-from-world-ir:
-      from: "contract:world-ir@2"
-      handler: ./server/project-world-ir.js
-      outputs:
-        rules:
-          namespace: rules
-          key: id
+        translatablePaths:
+          - title
+          - content
+          - keys[]
   ui:
     right:
       - ./ui/living-world-rules-panel.json
@@ -49,13 +45,8 @@ contributes:
 
 # Living World Rules
 
-The lasting rules of a world. A world package imports them through its
-`world.rules@1` data source (with `lorebook: true`, so each rule also becomes a
-lorebook entry that the narrative reads), and the right panel shows them
-read-only. The package has no runtime: rules are authored in the world
+The lasting rules of a world. A world package supplies them through its
+`world.rules@1` content records (with `lorebook: true`, so each rule also
+becomes a lorebook entry that the narrative reads), and the right panel shows
+them read-only. The package has no runtime: rules are authored in the world
 package, not edited during play.
-
-WorldIR `type: rule` statements project to rule ids of the form
-`world-ir-<sha256(statement.id)>`. The original id remains in
-`sourceStatementId`, so Unicode and long WorldIR ids are importable while
-projected rules satisfy the rule id constraint.

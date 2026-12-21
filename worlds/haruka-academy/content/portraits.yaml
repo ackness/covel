@@ -1,0 +1,202 @@
+- contract: character.portraits@1
+  key: npc-kamishiro-mio
+  order: 0
+  value:
+    schemaVersion: 1
+    characterId: npc-kamishiro-mio
+    displayName: 神代澪
+    avatar:
+      assetId: portraits/kamishiro-mio.webp
+    sprite:
+      assetId: portraits/kamishiro-mio.webp
+    visuals:
+      defaultVariant: default
+      variants:
+        - id: default
+          outfit: uniform
+          expression: gentle
+          pose: books
+          sprite:
+            assetId: portraits/kamishiro-mio.webp
+        - id: uniform-thoughtful
+          outfit: uniform
+          expression: thoughtful
+          pose: books
+          sprite:
+            assetId: portraits/kamishiro-mio-uniform-thoughtful.webp
+- contract: character.portraits@1
+  key: npc-asakura-rin
+  order: 1
+  value:
+    schemaVersion: 1
+    characterId: npc-asakura-rin
+    displayName: 朝仓凛
+    avatar:
+      assetId: portraits/asakura-rin.webp
+    sprite:
+      assetId: portraits/asakura-rin.webp
+    visuals:
+      defaultVariant: uniform-playful
+      variants:
+        - id: uniform-playful
+          outfit: uniform
+          expression: playful
+          pose: default
+          sprite:
+            assetId: portraits/asakura-rin.webp
+        - id: uniform-serious
+          outfit: uniform
+          expression: serious
+          pose: default
+          sprite:
+            assetId: portraits/asakura-rin-uniform-serious.webp
+- contract: character.portraits@1
+  key: npc-shiina-kaho
+  order: 2
+  value:
+    schemaVersion: 1
+    characterId: npc-shiina-kaho
+    displayName: 椎名夏帆
+    avatar:
+      assetId: portraits/shiina-kaho.webp
+    sprite:
+      assetId: portraits/shiina-kaho.webp
+    visuals:
+      defaultVariant: uniform-relaxed
+      variants:
+        - id: uniform-relaxed
+          outfit: uniform
+          expression: relaxed
+          pose: guitar
+          sprite:
+            assetId: portraits/shiina-kaho.webp
+        - id: uniform-concerned
+          outfit: uniform
+          expression: concerned
+          pose: guitar
+          sprite:
+            assetId: portraits/shiina-kaho-uniform-concerned.webp
+- contract: character.portraits@1
+  key: npc-shiraishi-yuma
+  order: 3
+  value:
+    schemaVersion: 1
+    characterId: npc-shiraishi-yuma
+    displayName: 白石悠真
+    avatar:
+      assetId: portraits/shiraishi-yuma.webp
+    sprite:
+      assetId: portraits/shiraishi-yuma.webp
+    visuals:
+      defaultVariant: default
+      variants:
+        - id: default
+          outfit: uniform
+          expression: composed
+          pose: clipboard
+          sprite:
+            assetId: portraits/shiraishi-yuma.webp
+        - id: uniform-softened
+          outfit: uniform
+          expression: softened
+          pose: clipboard
+          sprite:
+            assetId: portraits/shiraishi-yuma-uniform-softened.webp
+- contract: character.portraits@1
+  key: npc-mikoeda-haruka
+  order: 4
+  value:
+    schemaVersion: 1
+    characterId: npc-mikoeda-haruka
+    displayName: 三枝遥
+    avatar:
+      assetId: portraits/mikoeda-haruka.webp
+    sprite:
+      assetId: portraits/mikoeda-haruka.webp
+    visuals:
+      defaultVariant: default
+      variants:
+        - id: default
+          outfit: default
+          expression: neutral
+          pose: default
+          sprite:
+            assetId: portraits/mikoeda-haruka.webp
+- contract: character.portraits@1
+  key: npc-onodera-chihiro
+  order: 5
+  value:
+    schemaVersion: 1
+    characterId: npc-onodera-chihiro
+    displayName: 小野寺千寻
+    avatar:
+      assetId: portraits/onodera-chihiro.webp
+    sprite:
+      assetId: portraits/onodera-chihiro.webp
+    visuals:
+      defaultVariant: teacher-warm
+      variants:
+        - id: teacher-warm
+          outfit: teacher
+          expression: warm
+          pose: book
+          sprite:
+            assetId: portraits/onodera-chihiro.webp
+        - id: casual-gentle
+          outfit: casual
+          expression: gentle
+          pose: book
+          sprite:
+            assetId: portraits/onodera-chihiro-casual-gentle.webp
+- contract: character.portraits@1
+  key: npc-morikawa-souta
+  order: 6
+  value:
+    schemaVersion: 1
+    characterId: npc-morikawa-souta
+    displayName: 森川奏太
+    avatar:
+      assetId: portraits/morikawa-souta.webp
+    sprite:
+      assetId: portraits/morikawa-souta.webp
+    visuals:
+      defaultVariant: uniform-cheerful
+      variants:
+        - id: uniform-cheerful
+          outfit: uniform
+          expression: cheerful
+          pose: drumsticks
+          sprite:
+            assetId: portraits/morikawa-souta.webp
+        - id: rehearsal-focused
+          outfit: rehearsal
+          expression: focused
+          pose: drumsticks
+          sprite:
+            assetId: portraits/morikawa-souta-rehearsal-focused.webp
+- contract: character.portraits@1
+  key: npc-toujou-akane
+  order: 7
+  value:
+    schemaVersion: 1
+    characterId: npc-toujou-akane
+    displayName: 东条茜
+    avatar:
+      assetId: portraits/toujou-akane.webp
+    sprite:
+      assetId: portraits/toujou-akane.webp
+    visuals:
+      defaultVariant: default
+      variants:
+        - id: default
+          outfit: uniform
+          expression: quiet
+          pose: book
+          sprite:
+            assetId: portraits/toujou-akane.webp
+        - id: uniform-warm
+          outfit: uniform
+          expression: warm
+          pose: book
+          sprite:
+            assetId: portraits/toujou-akane-uniform-warm.webp

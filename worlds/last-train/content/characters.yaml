@@ -1,0 +1,97 @@
+- contract: world.characters@1
+  key: npc-dara-quinn
+  order: 0
+  value:
+    id: npc-dara-quinn
+    name: Dara Quinn
+    aliases:
+      - Dara
+      - the driver
+    type: npc
+    description: The train's operator, fifty-four, twenty-two years on Line 4. Dara has driven through floods, fires, and one proposal on the platform at Mercer Park. She is steady, plain-spoken, and carries forty passengers as her own responsibility. Control told her to keep everyone on board, and until someone gives her a better reason, she will.
+    fields:
+      role: Train operator
+      specialty: Train systems, Control procedure, and keeping a car calm
+      stamina: 3
+      mechanics: 4
+      wayfinding: 3
+      insight: 3
+      rapport: 4
+      signature: Navy operator's fleece, reading glasses on a cord, and the cab radio handset never far from her hand
+- contract: world.characters@1
+  key: npc-theo-marsh
+  order: 1
+  value:
+    id: npc-theo-marsh
+    name: Theo Marsh
+    aliases:
+      - Theo
+    type: npc
+    description: An off-duty signal maintainer, twenty-seven, who knows these tunnels by the numbers stencilled on the cross-passage doors. Before you reached the front of the car he climbed onto the walkway with two students and one of the train's lamps, heading for the crossover stair. He is quick, confident, and impatient with waiting.
+    fields:
+      role: Signal maintainer, off duty
+      specialty: Tunnel layout, cross-passages, and signalling equipment
+      stamina: 4
+      mechanics: 4
+      wayfinding: 5
+      insight: 3
+      rapport: 2
+      signature: Grey work hoodie, a head torch with a cracked strap, and a tunnel map he drew himself on the back of a rota
+- contract: world.characters@1
+  key: npc-nadia-haddad
+  order: 2
+  value:
+    id: npc-nadia-haddad
+    name: Nadia Haddad
+    aliases:
+      - Nadia
+    type: npc
+    description: A night-shift nurse, thirty-eight, on her way to work. She has taken charge of Mr. Doyle, an older passenger whose breathing gets worse when the air goes stale, and she is keeping an eye on everyone else as well. She is practical, warm, and completely unwilling to be rushed.
+    fields:
+      role: Nurse
+      specialty: First aid, triage, and staying calm next to frightened people
+      stamina: 3
+      mechanics: 2
+      wayfinding: 2
+      insight: 4
+      rapport: 5
+      signature: Scrubs under a raincoat, a lanyard of hospital keys, and a canvas bag that turns out to contain almost everything
+- contract: world.characters@1
+  key: npc-graham-pike
+  order: 3
+  value:
+    id: npc-graham-pike
+    name: Graham Pike
+    aliases:
+      - Graham
+      - Mr. Pike
+    type: npc
+    description: A retired civil engineer, sixty-one, who worked on the Wharf Street pump refit years ago. He is certain the pumps can be started by hand from the pump room, behind the train, and he wants to go and do it. He is clever, proud, and not as fit as he thinks.
+    fields:
+      role: Retired civil engineer
+      specialty: Pumps, drainage, and how this tunnel was built
+      stamina: 1
+      mechanics: 5
+      wayfinding: 3
+      insight: 4
+      rapport: 2
+      signature: Waxed jacket, a folding ruler in the breast pocket, and the cello case he insists on keeping dry
+- contract: world.characters@1
+  key: npc-kit-alvarez
+  order: 4
+  value:
+    id: npc-kit-alvarez
+    name: Kit Alvarez
+    aliases:
+      - Kit
+    type: npc
+    description: A food delivery rider, twenty, still in his bright courier jacket, with a power bank and a phone that somehow keeps finding signal. He passed around the photo of Wharf Street underwater and said it came from his sister. He wants to help and badly wants to be believed.
+    fields:
+      role: Delivery rider
+      specialty: Phones, signal, livestreams, and finding out things fast
+      stamina: 3
+      mechanics: 3
+      wayfinding: 2
+      insight: 2
+      rapport: 3
+      signature: Fluorescent courier jacket, cracked phone in a waterproof pouch, and a power bank held together with tape

@@ -1,4 +1,5 @@
 # yaml-language-server: $schema=../../packages/shared/schemas/world-manifest.schema.json
+schemaVersion: 2
 id: haruka-academy
 name: 遥风学园：海风与四月
 version: 0.3.4
@@ -18,9 +19,8 @@ author:
   name: Covel Contributors
   url: https://github.com/ackness/covel
 license: MIT
-cover: media/gallery/world-cover.webp
-accentColor: "oklch(72% 0.15 350)"
-# 使用对话模式组合包与 world-ir 演出管线；data/ 约定自动接入核心任务（quests@1）与世界规则（campus-life）。
+cover: assets/gallery/world-cover.webp
+accentColor: oklch(72% 0.15 350)
 plugins:
   - pack:dialogue-mode
   - plugin:world-ir
@@ -56,21 +56,21 @@ characterSchema:
       name: 支持角色关系
       type: string
       category: social
-      description: "仅三枝遥、小野寺千寻和森川奏太适用：与玩家的非恋爱关系状态。五位恋爱路线角色的阶段只记录在“心之路线”。"
+      description: 仅三枝遥、小野寺千寻和森川奏太适用：与玩家的非恋爱关系状态。五位恋爱路线角色的阶段只记录在“心之路线”。
     - id: trust
       name: 支持角色信任
       type: number
       min: 0
       max: 100
       category: social
-      description: "仅三枝遥、小野寺千寻和森川奏太适用：愿意向玩家托付秘密的程度，沿用 0–100。五位恋爱路线角色只使用“心之路线”的信任（0–5），两种量程不换算。"
+      description: 仅三枝遥、小野寺千寻和森川奏太适用：愿意向玩家托付秘密的程度，沿用 0–100。五位恋爱路线角色只使用“心之路线”的信任（0–5），两种量程不换算。
     - id: pressure
       name: 支持角色压力
       type: number
       min: 0
       max: 100
       category: stats
-      description: "仅三枝遥、小野寺千寻和森川奏太适用：当前现实负担，沿用 0–100。五位恋爱路线角色只使用“心之路线”的压力（0–5），两种量程不换算。"
+      description: 仅三枝遥、小野寺千寻和森川奏太适用：当前现实负担，沿用 0–100。五位恋爱路线角色只使用“心之路线”的压力（0–5），两种量程不换算。
     - id: publicCloseness
       name: 公开亲密度
       type: number

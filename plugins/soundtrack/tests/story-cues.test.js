@@ -7,7 +7,9 @@ import handler from "../runtimes/story-cues/handler.js";
 
 const registry = {
   moods: [{ id: "Low Lamps" }],
-  tracks: [{ id: "battle", file: "battle.mp3", moods: ["tense"] }],
+  tracks: [
+    { id: "battle", media: { assetId: "music/battle.mp3" }, moods: ["tense"] },
+  ],
 };
 function context(story, state = {}, tracks = registry) {
   return {

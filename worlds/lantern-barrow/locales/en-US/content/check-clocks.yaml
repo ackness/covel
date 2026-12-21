@@ -1,0 +1,10 @@
+- contract: check.clocks@1
+  key: barrow-chill
+  value:
+    name: Barrow Chill
+    full: Damp marsh cold settles into your clothes and knuckles. Fighting, forcing doors, and pushing through exhaustion are harder from now on.
+- contract: check.clocks@1
+  key: unquiet-dead
+  value:
+    name: Unquiet Dead
+    full: Singing and footsteps press right up to the edge of your torchlight. Dodging ambushes and spotting traps in the dark are harder from now on.

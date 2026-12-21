@@ -6,12 +6,17 @@ export default function (covel) {
   // changes rarely, so the notes are session-stable text.
   covel.provideExtension("prompt.segment@1", "character-notes", {
     async handler(_input, ctx) {
+      const [blueprints, secrets] = await Promise.all([
+        ctx.pluginData.list("blueprints"),
+        ctx.pluginData.list("secrets").catch(() => []),
+      ]);
       return roleplayNoteSegments(
-        await ctx.pluginData.list("blueprints"),
+        blueprints,
         ctx.world.characters,
         ctx.locale,
         ctx.world.dimensions,
         actingCharacterOf([], ctx.world.characters, ctx.world.seats)?.id,
+        secrets,
       );
     },
   });

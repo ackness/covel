@@ -13,6 +13,8 @@ license: MIT
 contributes:
   data:
     quests:
+      visibility: public
+      readMode: seed
       schema: ./schemas/quests.schema.json
       description: >-
         Quests the player already has when the story begins.
@@ -34,8 +36,18 @@ contributes:
           happens then. A quest fails when its deadline passes; an objective
           is missed.
         example: ./examples/quests.json
-        source:
-          path: data/quests.yaml
+        translatablePaths:
+          - name
+          - description
+          - giver
+          - reward
+          - objectives[].text
+          - deadline.label
+          - deadline.missed
+          - deadline.when.affinity
+          - objectives[].deadline.label
+          - objectives[].deadline.missed
+          - objectives[].deadline.when.affinity
         references:
           - path: deadline.when.dimension
             to: world-dimension

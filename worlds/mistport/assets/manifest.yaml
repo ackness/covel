@@ -1,0 +1,123 @@
+assets:
+  - id: gallery/ebb-tide-landing.png
+    path: assets/gallery/ebb-tide-landing.png
+    kind: image
+    category: gallery
+    mime: image/png
+    size: 2858960
+    sha256: 03ae2e76723fa31b9eeb6711f20f6280a344aa8c03afeb17d12c2402167fece7
+    title: 雾中的退潮入口
+    caption: 湿滑栈桥连接近水石阶，盐蚀的遗迹轮廓在灰白浓雾里逐渐消失。
+  - id: gallery/ebb-tide-landing.webp
+    path: assets/gallery/ebb-tide-landing.webp
+    kind: image
+    category: gallery
+    mime: image/webp
+    size: 365406
+    sha256: 42fe038f71004dac6167b1b203a1cafb28ed4db58dd8549a49f1c33435b2c378
+  - id: gallery/main-pier-deep-ebb-bell.webp
+    path: assets/gallery/main-pier-deep-ebb-bell.webp
+    kind: image
+    category: gallery
+    mime: image/webp
+    size: 323228
+    sha256: 44b16463392724519cae08904be94c697d4d3fc31f15169b946b5affeeb513e0
+    title: 主栈桥与潮钟雾影
+    caption: 湿滑的主栈桥木板延伸入灰白海雾，铁栓与缆绳清晰可见，一座遮光铁罩潮石灯透出微弱冷光，远处钟塔轮廓隐约没入雾中。
+  - id: gallery/su-yao-appraisal.png
+    path: assets/gallery/su-yao-appraisal.png
+    kind: image
+    category: gallery
+    mime: image/png
+    size: 1996409
+    sha256: 3d89ddd46dc49f7b17e6c7c00616ba994866561a5d9534a827e1487e5e58f014
+    title: 灯下验潮
+    caption: 氛围演绎：苏窈检查一块普通待鉴定遗物，不揭示其效用或主线真相。
+  - id: gallery/su-yao-appraisal.webp
+    path: assets/gallery/su-yao-appraisal.webp
+    kind: image
+    category: gallery
+    mime: image/webp
+    size: 160342
+    sha256: 2d2c975378c89a87053d55606109cb0b8fcff899ccdda3d0ae9bb17bcbcd49a4
+  - id: gallery/world-cover.webp
+    path: assets/gallery/world-cover.webp
+    kind: image
+    category: cover
+    mime: image/webp
+    size: 262888
+    sha256: 39d7d510d70abca7435d9c0d60ec55ef619109bc7bc5c1b94a6aa01ea28e7eda
+    title: 永雾中的港城
+    caption: 湿石栈道与退水遗迹延伸到近处港湾，吊机、舟船与依崖而建的城楼逐层隐入灰雾，暖灯沿建筑点亮。
+  - id: portraits/chen-yuanshan.webp
+    path: assets/portraits/chen-yuanshan.webp
+    kind: image
+    category: portrait
+    mime: image/webp
+    size: 197090
+    sha256: 375692ca74391ad000fbf08dfbbe786ebdd691a3bf198ba552be6cb443eeb7f2
+    title: 陈远山
+    caption: 灰发长者穿着纹饰深袍，举起一块深色棱角碎片，微笑与审视的目光并存。
+  - id: portraits/grey-falcon.webp
+    path: assets/portraits/grey-falcon.webp
+    kind: image
+    category: portrait
+    mime: image/webp
+    size: 160188
+    sha256: 57af7b53ac21176093e5667482613aa316e243918896bfb228dc75c9f1b00e8d
+    title: 灰隼
+    caption: 短发男子穿着带徽记的深色大衣，手持遮蔽严密的金属雾灯，只留出细窄冷光。
+  - id: portraits/guildmaster-qi.webp
+    path: assets/portraits/guildmaster-qi.webp
+    kind: image
+    category: portrait
+    mime: image/webp
+    size: 218796
+    sha256: 38905b4b343d3276ed52af52dd5edd5f2df3470a88126382e3eff4934ec6dfaa
+    title: 齐老
+    caption: 白发白须的齐老抱着厚书，面容温和，手部周围浮现淡灰色的半透明痕迹。
+  - id: portraits/iron-meg.webp
+    path: assets/portraits/iron-meg.webp
+    kind: image
+    category: portrait
+    mime: image/webp
+    size: 166246
+    sha256: bdeabc070385dcfec7c0da926a5b49bfa080242414ecaf81db4437b9ab352c9e
+    title: 铁姑
+    caption: 铁姑短发凌乱、下颌留疤，深色皮装与交叠手臂构成坚硬轮廓，左前臂泛着半透明灰雾。
+  - id: portraits/lin-yuanzhou.webp
+    path: assets/portraits/lin-yuanzhou.webp
+    kind: image
+    category: portrait
+    mime: image/webp
+    size: 152084
+    sha256: ad8a24c76858d1ccf214bc663dcfcf0be2b46a1c052aaf9dbcc8f5bebb47e9c9
+    title: 林远舟
+    caption: 年轻学徒提着冷光雾灯，深色衣领与潮湿港口融在一起，腕边露出浅淡纹路。
+  - id: portraits/su-yao-guarded.webp
+    path: assets/portraits/su-yao-guarded.webp
+    kind: image
+    category: portrait
+    mime: image/webp
+    size: 150856
+    sha256: b4df669be8ae1c57e52a160f5a5bbec8dd744074ef245c8fa9bcff71617074bd
+    title: 苏窈・戒备斜睨
+    caption: 苏窈将圆形鉴定镜收护在胸前，目光微偏、神情紧绷戒备，仿佛正留意浓雾里的动静。
+  - id: portraits/su-yao.webp
+    path: assets/portraits/su-yao.webp
+    kind: image
+    category: portrait
+    mime: image/webp
+    size: 158260
+    sha256: c698e0744ff8de7a19e3a9dd82c33b3c4bd902f7696b85aa248f4d654ed202f2
+    title: 苏窈
+    caption: 苏窈穿着带细金纹的深色公会服，手持圆形鉴定镜，神情专注而克制。
+  - id: portraits/xiao-shuang.webp
+    path: assets/portraits/xiao-shuang.webp
+    kind: image
+    category: portrait
+    mime: image/webp
+    size: 115784
+    sha256: 3887c840b25bf081c442ca68f3ba57ede23b1f612621407a6a9606e8e4f2dc7d
+    title: 小霜
+    caption: 浅色长发的少女穿着覆身长袍，微微侧头，将一只手举到耳边，指尖隐入淡雾。

@@ -1,0 +1,40 @@
+- contract: character.affinity@1
+  key: kamishiro-mio
+  value:
+    name: Mio Kamishiro
+    notes: Class president and head of the Literature Club. On your first day she set the class schedule on the corner of your desk, and her fingertips lingered there as if she wanted to say something more.
+- contract: character.affinity@1
+  key: asakura-rin
+  value:
+    name: Rin Asakura
+    notes: A Newspaper Club reporter curious about "the transfer student". She has already mouthed an invitation to a lunchtime interview.
+- contract: character.affinity@1
+  key: shiina-kaho
+  value:
+    name: Kaho Shiina
+    notes: Light Music Club guitarist. The one who waved at you through the window; her new song hides spring, a transfer student, and the sea breeze.
+- contract: character.affinity@1
+  key: shiraishi-yuma
+  value:
+    name: Yuma Shiraishi
+    notes: Student Council vice president. So far, all the two of you share is a club registration form.
+- contract: character.affinity@1
+  key: toujou-akane
+  value:
+    name: Akane Toujou
+    notes: A third-year who chairs the Library Committee. You haven't met yet. Look for her by the library window.
+- contract: character.affinity@1
+  key: mikoeda-haruka
+  value:
+    name: Haruka Saegusa
+    notes: The Student Council president who allocates festival resources. This is initial goodwill toward the transfer student, not a romance route.
+- contract: character.affinity@1
+  key: onodera-chihiro
+  value:
+    name: Chihiro Onodera
+    notes: Class 2-B’s homeroom teacher, who offers gentle guidance and respects her students’ own decisions.
+- contract: character.affinity@1
+  key: morikawa-souta
+  value:
+    name: Souta Morikawa
+    notes: The Light Music Club’s outgoing, joking drummer and Kaho’s bandmate. This records his friendliness toward the player.

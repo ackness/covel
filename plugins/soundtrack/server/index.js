@@ -5,7 +5,6 @@
  */
 import { pickLocaleText } from "@covel/plugin-handlers-utils";
 import {
-  ASSETS_NS,
   MOOD_KEY,
   REGISTRY_KEY,
   SCENE_KEY,
@@ -69,8 +68,8 @@ export default function (covel) {
         applyEvents({ mood: mood?.mood, scene: scene?.name }, events),
       );
       if (!track) return {};
-      const ref = (await ctx.pluginData.get(ASSETS_NS, track.file))?.ref;
-      // A track whose file the world did not ship is silence, not an error.
+      const ref = track.media;
+      // A track whose asset was not resolved to an audio MediaRef is silence, not an error.
       if (!isAudioRef(ref)) return {};
       return {
         trackId: track.id,

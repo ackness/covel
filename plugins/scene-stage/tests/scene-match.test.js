@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import YAML from "yaml";
 import { matchScene } from "../lib/scene-match.js";
 
 // The shape of a world's scenes: `locationRef` lists the places a backdrop
@@ -57,24 +58,24 @@ describe("matchScene", () => {
   });
 });
 
-const harukaScenes = JSON.parse(
+const harukaScenes = YAML.parse(
   readFileSync(
     new URL(
-      "../../../worlds/haruka-academy/media/scenes.registry.json",
+      "../../../worlds/haruka-academy/content/scenes.yaml",
       import.meta.url,
     ),
     "utf8",
   ),
-).scenes;
-const harukaEnglishScenes = JSON.parse(
+)[0].value.scenes;
+const harukaEnglishScenes = YAML.parse(
   readFileSync(
     new URL(
-      "../../../worlds/haruka-academy/media/scenes.registry.en-US.json",
+      "../../../worlds/haruka-academy/locales/en-US/content/scenes.yaml",
       import.meta.url,
     ),
     "utf8",
   ),
-).scenes;
+)[0].value.scenes;
 
 describe.each([
   {

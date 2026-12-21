@@ -1,0 +1,126 @@
+- contract: character.portraits@1
+  key: npc-brannoc-hale
+  order: 0
+  value:
+    schemaVersion: 1
+    characterId: npc-brannoc-hale
+    displayName: 布兰诺克・黑尔
+    avatar:
+      assetId: portraits/brannoc-hale.webp
+    sprite:
+      assetId: portraits/brannoc-hale.webp
+    visuals:
+      defaultVariant: default
+      variants:
+        - id: default
+          outfit: default
+          expression: neutral
+          pose: default
+          sprite:
+            assetId: portraits/brannoc-hale.webp
+- contract: character.portraits@1
+  key: npc-sister-wren
+  order: 1
+  value:
+    schemaVersion: 1
+    characterId: npc-sister-wren
+    displayName: 雷恩修女
+    avatar:
+      assetId: portraits/sister-wren.webp
+    sprite:
+      assetId: portraits/sister-wren.webp
+    visuals:
+      defaultVariant: default
+      variants:
+        - id: default
+          outfit: novice
+          expression: resolute
+          pose: book
+          sprite:
+            assetId: portraits/sister-wren.webp
+        - id: vigil
+          outfit: novice
+          expression: vigil
+          pose: book
+          sprite:
+            assetId: portraits/sister-wren-vigil.webp
+- contract: character.portraits@1
+  key: npc-mirelle-voss
+  order: 2
+  value:
+    schemaVersion: 1
+    characterId: npc-mirelle-voss
+    displayName: 梅瑞尔・沃斯
+    avatar:
+      assetId: portraits/mirelle-voss.webp
+    sprite:
+      assetId: portraits/mirelle-voss.webp
+    visuals:
+      defaultVariant: default
+      variants:
+        - id: default
+          outfit: default
+          expression: neutral
+          pose: default
+          sprite:
+            assetId: portraits/mirelle-voss.webp
+- contract: character.portraits@1
+  key: npc-aldous-penn
+  order: 3
+  value:
+    schemaVersion: 1
+    characterId: npc-aldous-penn
+    displayName: 阿尔多斯・潘恩
+    avatar:
+      assetId: portraits/aldous-penn.webp
+    sprite:
+      assetId: portraits/aldous-penn.webp
+    visuals:
+      defaultVariant: default
+      variants:
+        - id: default
+          outfit: default
+          expression: neutral
+          pose: default
+          sprite:
+            assetId: portraits/aldous-penn.webp
+- contract: character.portraits@1
+  key: npc-keeper-ysolde
+  order: 4
+  value:
+    schemaVersion: 1
+    characterId: npc-keeper-ysolde
+    displayName: 守灯人伊索德
+    avatar:
+      assetId: portraits/keeper-ysolde.webp
+    sprite:
+      assetId: portraits/keeper-ysolde.webp
+    visuals:
+      defaultVariant: default
+      variants:
+        - id: default
+          outfit: default
+          expression: neutral
+          pose: default
+          sprite:
+            assetId: portraits/keeper-ysolde.webp
+- contract: character.portraits@1
+  key: npc-corvin-ashe
+  order: 5
+  value:
+    schemaVersion: 1
+    characterId: npc-corvin-ashe
+    displayName: 科尔文・艾什
+    avatar:
+      assetId: portraits/corvin-ashe.webp
+    sprite:
+      assetId: portraits/corvin-ashe.webp
+    visuals:
+      defaultVariant: default
+      variants:
+        - id: default
+          outfit: default
+          expression: neutral
+          pose: default
+          sprite:
+            assetId: portraits/corvin-ashe.webp

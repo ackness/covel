@@ -18,19 +18,19 @@ const audio = (id) => ({
 const TRACKS = [
   {
     id: "tavern-brawl",
-    file: "brawl.mp3",
+    media: audio("e"),
     scenes: ["歪角鹿酒馆"],
     moods: ["battle"],
   },
-  { id: "battle", file: "battle.mp3", moods: ["battle", "tense"], volume: 0.8 },
+  { id: "battle", media: audio("c"), moods: ["battle", "tense"], volume: 0.8 },
   {
     id: "tavern",
     title: "歪角鹿酒馆",
-    file: "tavern.mp3",
+    media: audio("b"),
     scenes: ["歪角鹿酒馆"],
   },
-  { id: "theme", title: "提灯古冢", file: "theme.mp3", theme: true },
-  { id: "sting", file: "sting.mp3", moods: ["triumph"], loop: false },
+  { id: "theme", title: "提灯古冢", media: audio("a"), theme: true },
+  { id: "sting", media: audio("d"), moods: ["triumph"], loop: false },
 ];
 const REGISTRY = {
   schemaVersion: 1,
@@ -75,8 +75,12 @@ describe("choosing a track", () => {
 
   it("takes moods as the author's words, whatever the case or spacing", () => {
     const tracks = [
-      { id: "lamps", file: "lamps.mp3", moods: ["灯下", "Low Lamps"] },
-      { id: "theme", file: "theme.mp3", theme: true },
+      {
+        id: "lamps",
+        media: { assetId: "music/lamps.mp3" },
+        moods: ["灯下", "Low Lamps"],
+      },
+      { id: "theme", media: { assetId: "music/theme.mp3" }, theme: true },
     ];
     expect(selectTrack(tracks, { mood: "灯下" })?.id).toBe("lamps");
     expect(selectTrack(tracks, { mood: " low lamps " })?.id).toBe("lamps");
@@ -91,14 +95,20 @@ describe("choosing a track", () => {
           { id: "silence" },
         ],
         tracks: [
-          { id: "a", file: "a.mp3", moods: ["battle", "Dread"] },
-          { id: "b", file: "b.mp3" },
+          {
+            id: "a",
+            media: { assetId: "music/a.mp3" },
+            moods: ["battle", "Dread"],
+          },
+          { id: "b", media: { assetId: "music/b.mp3" } },
         ],
       }),
     ).toEqual([{ id: "dread", when: "Deep in the barrow." }, { id: "battle" }]);
-    expect(moodVocabulary({ tracks: [{ id: "b", file: "b.mp3" }] })).toEqual(
-      [],
-    );
+    expect(
+      moodVocabulary({
+        tracks: [{ id: "b", media: { assetId: "music/b.mp3" } }],
+      }),
+    ).toEqual([]);
     expect(moodVocabulary(null)).toEqual([]);
   });
 
@@ -208,10 +218,6 @@ describe("the stage.music@1 projection", () => {
     );
   const WORLD = {
     "tracks/music-registry": REGISTRY,
-    "assets/theme.mp3": { ref: audio("a"), filename: "theme.mp3" },
-    "assets/tavern.mp3": { ref: audio("b"), filename: "tavern.mp3" },
-    "assets/battle.mp3": { ref: audio("c"), filename: "battle.mp3" },
-    "assets/sting.mp3": { ref: audio("d"), filename: "sting.mp3" },
   };
 
   it("opens on the theme and follows the recorded scene and mood", async () => {
@@ -243,15 +249,22 @@ describe("the stage.music@1 projection", () => {
     expect(value).toEqual({ trackId: "sting", ref: audio("d"), loop: false });
   });
 
-  it("is silent for a silence cue and for a track whose file is missing", async () => {
+  it("is silent for a silence cue and for a track whose media is unresolved or non-audio", async () => {
     expect(
       await project({ ...WORLD, "state/mood": { mood: "silence" } }),
     ).toEqual({});
     expect(
       await project({
-        "tracks/music-registry": REGISTRY,
-        "assets/theme.mp3": {
-          ref: { id: "e".repeat(64), mime: "image/png", size: 1 },
+        "tracks/music-registry": {
+          schemaVersion: 1,
+          registryId: "music-registry",
+          tracks: [
+            {
+              id: "theme",
+              media: { id: "e".repeat(64), mime: "image/png", size: 1 },
+              theme: true,
+            },
+          ],
         },
       }),
     ).toEqual({});
@@ -303,7 +316,9 @@ describe("the stage.music@1 projection", () => {
     expect(
       await segments({
         "tracks/music-registry": {
-          tracks: [{ id: "theme", file: "theme.mp3", theme: true }],
+          tracks: [
+            { id: "theme", media: { assetId: "music/theme.mp3" }, theme: true },
+          ],
         },
       }),
     ).toEqual([]);

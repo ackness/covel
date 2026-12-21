@@ -1,0 +1,40 @@
+assets:
+  - id: gallery/bronze-tomb-doors.png
+    title: The Open Bronze Doors
+    caption: Halfway up the hill, the bronze double doors stand wide open, pushed outward. The broken seal lies on the cold, wet stone steps.
+  - id: gallery/crooked-stag-tavern.png
+    title: The Crooked Antler
+    caption: A hearth, hot ale, and a bounty notice. Your first expedition starts here.
+  - id: gallery/greyreed-map.png
+    title: Greyreed and the Barrow
+    caption: A sketch map of the area known at the start. Distances between landmarks are not exact travel distances.
+  - id: gallery/hall-of-lamps.png
+    title: The Hall of Lamps
+    caption: Wall lamps line the stone passage into darkness. A few have been relit, showing the way ahead.
+  - id: gallery/lampkeepers-cottage.webp
+    title: The Lampkeeper's Cottage
+    caption: Inside the low stone cottage at the foot of the barrow, weathered logbooks, oil flasks, and an extinguished bronze lantern rest on a timber table beside an unlocked wooden door standing slightly ajar to the cold marsh dusk.
+  - id: gallery/lantern-barrow-hero.png
+    title: After the Lantern Went Dark
+    caption: Greyreed and the barrow to the north at dusk. The ancient lantern on the summit has gone out.
+  - id: portraits/aldous-penn.webp
+    title: Reeve Aldous Penn
+    caption: Greyreed's reeve, who posted the bounty in the tavern. He wants the matter settled quickly, but is evasive about the days before the lampkeeper disappeared.
+  - id: portraits/brannoc-hale.webp
+    title: Brannoc Hale
+    caption: A fifty-year-old retired soldier who has spent three days brooding over his drink in a corner of the Crooked Antler. He says he's just passing through, but keeps staring toward the barrow. His sword is old but well kept.
+  - id: portraits/corvin-ashe.webp
+    title: Corvin Ashe
+    caption: A young scholar from the capital. He took a room at the tavern a month ago and went around asking about the barrow lantern. He checked out the day before it went out. No one saw him leave the village.
+  - id: portraits/keeper-ysolde.webp
+    title: Lampkeeper Ysolde
+    caption: In her seventies, Ysolde has tended the barrow lantern for forty years. Three nights ago, when it went out, she walked alone through the open bronze doors. She hasn't come out.
+  - id: portraits/mirelle-voss.webp
+    title: Mirelle Voss
+    caption: Owner of the Crooked Antler, early forties, with a long memory, a tight lip, and exact accounts. Every rumor in the village reaches her bar first.
+  - id: portraits/sister-wren-vigil.webp
+    title: Sister Wren · Quiet Vigil
+    caption: Sister Wren hugs her worn inscription study book tighter to her chest, her expression taut and watchful as though murmuring a quiet prayer.
+  - id: portraits/sister-wren.webp
+    title: Sister Wren
+    caption: A nineteen-year-old acolyte of the Order of the Dawn Lantern, sent to Greyreed to inspect the barrow lantern. She arrived three days late. She can heal wounds and read the ancient lantern inscriptions, and hides a question about her faith.

@@ -1,0 +1,30 @@
+- contract: world.flow@1
+  key: under-river-evacuation
+  value:
+    title: 河底撤离
+    description: 让末班车的救援选择沿着消息、先行组、电池和水位逐步收紧。
+    stages:
+      - id: first-decision
+        title: 先决定信哪条消息
+        brief: 先把两条互相冲突的消息摊开，让玩家决定如何核实，而不是替车厢判断真伪。
+        goals:
+          - 让玩家看见信息来源和不确定性
+          - 给车厢里的人一个可以参与的具体任务
+      - id: find-the-walkers
+        title: 找到先走的三个人
+        brief: 水位还没淹过车厢前，先行组的安全和车厢里的人心要同时推进。
+        goals:
+          - 让玩家决定亲自下平台、呼叫他们或稳定车厢
+          - 让走失的灯光和联系状态留下可见变化
+      - id: choose-systems
+        title: 电池与泵房
+        brief: 车厢必须在时间、通风、照明、电台和泵房之间做取舍，任何系统选择都应说明代价。
+        goals:
+          - 让玩家做出可复盘的系统优先级决定
+          - 把乘客的专业知识变成协作，而不是自动答案
+      - id: final-escape
+        title: 最后的出口
+        brief: 水逼近电池箱，玩家需要在渡线楼梯、泵房和留在车厢之间做最后的撤离决定。
+        goals:
+          - 让每个人的安全和之前的承诺产生后果
+          - 让结局由实际撤离结果决定

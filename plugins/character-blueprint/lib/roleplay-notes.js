@@ -104,8 +104,22 @@ function exampleLines(card, l) {
     });
 }
 
+function relationshipEntries(relationships) {
+  if (Array.isArray(relationships)) {
+    return relationships
+      .filter((item) => isRecord(item) && text(item.id) && text(item.note))
+      .map((item) => [text(item.id), text(item.note)]);
+  }
+  if (isRecord(relationships)) {
+    return Object.entries(relationships)
+      .filter(([, value]) => text(value))
+      .map(([id, value]) => [id, text(value)]);
+  }
+  return [];
+}
+
 function renderCard(entry, level, names, l) {
-  const { card, name } = entry;
+  const { card, secrets, name } = entry;
   const persona = isRecord(card.persona) ? card.persona : {};
   const defaults = isRecord(card.scenarioDefaults) ? card.scenarioDefaults : {};
   const lines = [];
@@ -129,18 +143,22 @@ function renderCard(entry, level, names, l) {
     line(l.goals, texts(persona.goals).join(l.sep));
     line(l.fears, texts(persona.fears).join(l.sep));
   }
-  line(l.secrets, texts(persona.secrets).join(l.sep));
+  const mergedSecrets = texts([
+    ...(secrets ?? []),
+    ...(Array.isArray(persona.secrets) ? persona.secrets : []),
+  ]);
+  line(l.secrets, mergedSecrets.join(l.sep));
   if (level.context) {
-    if (isRecord(defaults.relationships))
+    const rels = relationshipEntries(defaults.relationships);
+    if (rels.length > 0)
       line(
         l.relationships,
-        Object.entries(defaults.relationships)
-          .filter(([, value]) => text(value))
+        rels
           .slice(0, MAX_LIST_ITEMS)
           // A model knows a character by name, not by its id.
           .map(
             ([id, value]) =>
-              `${id === "player" ? l.player : (names.get(id) ?? id)}${l.colon}${text(value)}`,
+              `${id === "player" ? l.player : (names.get(id) ?? id)}${l.colon}${value}`,
           )
           .join(l.sep),
       );
@@ -158,17 +176,32 @@ function renderCard(entry, level, names, l) {
  * id of its character. The player's own notes are left out; the narrative
  * does not speak for the player.
  */
-function matchCards(rows, characters, actingCharacterId) {
+function matchCards(rows, characters, actingCharacterId, secretRows = []) {
   const byId = new Map(
     characters.map((character) => [character.id, character]),
   );
+  const secretsById = new Map();
+  for (const row of secretRows ?? []) {
+    const list = Array.isArray(row?.value?.secrets) ? row.value.secrets : [];
+    if (typeof row?.key === "string" && list.length > 0)
+      secretsById.set(row.key, list);
+  }
+  const cardsById = new Map();
+  for (const row of rows ?? []) {
+    if (typeof row?.key === "string" && isRecord(row?.value))
+      cardsById.set(row.key, row.value);
+  }
+  const allIds = new Set([...cardsById.keys(), ...secretsById.keys()]);
   const entries = [];
-  for (const row of rows) {
-    const card = row?.value;
-    const character = byId.get(row?.key);
-    if (!isRecord(card) || !character || character.id === actingCharacterId)
-      continue;
-    entries.push({ id: character.id, card, name: character.name });
+  for (const id of allIds) {
+    const character = byId.get(id);
+    if (!character || character.id === actingCharacterId) continue;
+    entries.push({
+      id: character.id,
+      card: cardsById.get(id) ?? {},
+      secrets: secretsById.get(id) ?? [],
+      name: character.name,
+    });
   }
   return entries.sort((a, b) => codeUnit(a.id, b.id));
 }
@@ -205,8 +238,9 @@ export function roleplayNoteSegments(
   locale,
   dimensions,
   actingCharacterId,
+  secretRows = [],
 ) {
-  const entries = matchCards(rows, characters, actingCharacterId);
+  const entries = matchCards(rows, characters, actingCharacterId, secretRows);
   if (entries.length === 0) return [];
   const l = labels(locale);
   const names = new Map([

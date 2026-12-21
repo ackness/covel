@@ -1,0 +1,24 @@
+- contract: character.portraits@1
+  key: npc-brannoc-hale
+  value:
+    displayName: Brannoc Hale
+- contract: character.portraits@1
+  key: npc-sister-wren
+  value:
+    displayName: Sister Wren
+- contract: character.portraits@1
+  key: npc-mirelle-voss
+  value:
+    displayName: Mirelle Voss
+- contract: character.portraits@1
+  key: npc-aldous-penn
+  value:
+    displayName: Reeve Aldous Penn
+- contract: character.portraits@1
+  key: npc-keeper-ysolde
+  value:
+    displayName: Lampkeeper Ysolde
+- contract: character.portraits@1
+  key: npc-corvin-ashe
+  value:
+    displayName: Corvin Ashe

@@ -1,0 +1,28 @@
+assets:
+  - id: gallery/stalled-carriage-interior.webp
+    title: 停摆的车厢内部
+    caption: 沿停摆的 4 号线车厢过道望向紧闭的驾驶室门，车顶只亮着低档琥珀色应急灯，潮湿地板映出冷暗反光。
+  - id: gallery/tunnel-walkway-cross-passage.webp
+    title: 隧道疏散平台与横通道门
+    caption: 紧贴砖砌隧道壁的狭窄混凝土疏散平台仅容单人通行，一侧是内嵌的厚重钢制横通道门，下方道床已被浅层黑水覆满。
+  - id: gallery/world-cover.webp
+    title: 河底的末班车
+    caption: 一列停摆的 4 号线列车停在卡尔德河底的砖砌隧道里，车窗亮着低档的琥珀色灯。黑水刚漫过道床，疏散平台远处，三个人打着一支手电往前走。
+  - id: portraits/dara-quinn-urgent.webp
+    title: 达拉·奎因・紧绷抉择
+    caption: 达拉仍穿着带反光条的藏青抓绒外套、胸前挂着老花镜，手握无线电手柄的力道收紧，眉峰紧锁，神情焦灼。
+  - id: portraits/dara-quinn.webp
+    title: 达拉·奎因
+    caption: 达拉站在昏暗的车厢里，把驾驶室无线电手柄凑到嘴边，老花镜用绳子挂在藏青抓绒外套前。
+  - id: portraits/graham-pike.webp
+    title: 格雷厄姆·派克
+    caption: 格雷厄姆·派克白胡子修得整齐，蜡布夹克扣到领口，胸袋里插着折尺，一只手搭在黑色大提琴盒上。
+  - id: portraits/kit-alvarez.webp
+    title: 基特·阿尔瓦雷斯
+    caption: 基特·阿尔瓦雷斯穿着荧光外卖骑手外套，咧嘴笑着，脖子上挂着装在防水袋里的碎屏手机，手里攥着缠满胶布的充电宝。
+  - id: portraits/nadia-haddad.webp
+    title: 娜迪娅·哈达德
+    caption: 娜迪娅·哈达德雨衣湿透，里面还穿着蓝色手术服，肩上挎着帆布包，挂绳上串着一圈医院钥匙。
+  - id: portraits/theo-marsh.webp
+    title: 西奥·马什
+    caption: 西奥·马什穿着灰色工装连帽衫和反光背心，额头上推着头灯，低头看画在排班表背面的铅笔隧道图。

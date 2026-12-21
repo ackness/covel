@@ -1,0 +1,32 @@
+- contract: character.portraits@1
+  key: npc-kamishiro-mio
+  value:
+    displayName: Mio Kamishiro
+- contract: character.portraits@1
+  key: npc-asakura-rin
+  value:
+    displayName: Rin Asakura
+- contract: character.portraits@1
+  key: npc-shiina-kaho
+  value:
+    displayName: Kaho Shiina
+- contract: character.portraits@1
+  key: npc-shiraishi-yuma
+  value:
+    displayName: Yuma Shiraishi
+- contract: character.portraits@1
+  key: npc-mikoeda-haruka
+  value:
+    displayName: Haruka Saegusa
+- contract: character.portraits@1
+  key: npc-onodera-chihiro
+  value:
+    displayName: Chihiro Onodera
+- contract: character.portraits@1
+  key: npc-morikawa-souta
+  value:
+    displayName: Souta Morikawa
+- contract: character.portraits@1
+  key: npc-toujou-akane
+  value:
+    displayName: Akane Toujou

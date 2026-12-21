@@ -1,0 +1,38 @@
+name: "Harukaze Academy: Salt Air, April"
+summary: "From your new desk at Harukaze, you can watch the ferries cross the harbor. Three weeks till the spring festival. Mio offers to show you around after school. Behind her, Rin holds up a reporter’s notebook and mouths one word: Lunch."
+pluginPitch:
+  label: Coastal School Story
+  description: A full-screen stage with character portraits and day-to-night backdrops, branching dialogue choices, and affection, heart routes, quests, promises, rumors, and festival prep that shift with every conversation.
+  reason: Across the twenty-one-day countdown to the festival, every task, promise kept or broken, and campus rumor stays tracked on the panels—and the five heart routes advance only through moments that truly happen.
+characterSchema:
+  attributes:
+    - id: persona
+      name: Personality
+      description: Your character's temperament, way of speaking, and an optional reason for transferring (for example, "moved to Seireki for a parent's job transfer; cautious and quiet when nervous, polite yet quietly stubborn"). The narrative draws on this when writing your actions and dialogue.
+    - id: club
+      name: Club
+      description: The club they belong to
+    - id: class
+      name: Class
+      description: Their homeroom class
+    - id: relationshipStage
+      name: Supporting Character Relationship
+      description: Non-romantic relationship state with the player, only for Haruka, Chihiro and Souta. The five romance routes use Heart Routes instead.
+    - id: trust
+      name: Supporting Character Trust
+      description: "Only for Haruka, Chihiro and Souta: willingness to confide in the player, on the existing 0–100 scale. The five romance routes use Heart Routes (0–5), with no conversion between scales."
+    - id: pressure
+      name: Supporting Character Pressure
+      description: "Only for Haruka, Chihiro and Souta: the real-world burden they carry, on the existing 0–100 scale. The five romance routes use Heart Routes (0–5), with no conversion between scales."
+    - id: publicCloseness
+      name: Public Closeness
+      description: How close they act with the player in front of other people
+    - id: favoriteTopic
+      name: Favorite Topics
+      description: Things they're interested in or open up about easily
+    - id: availability
+      name: Usual Schedule
+      description: When and where the character usually turns up; a story event should explain any temporary change.
+    - id: currentConcern
+      name: On Their Mind
+      description: The school event, relationship, or unfinished goal they care about most right now.

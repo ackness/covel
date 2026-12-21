@@ -1,0 +1,60 @@
+- contract: inventory.items@1
+  key: silver
+  value:
+    name: Silver coins
+    description: Your entire savings. Food and lodging at the tavern cost two coins a night; a healing draught costs eight.
+    tags:
+      - currency
+- contract: inventory.items@1
+  key: torch
+  value:
+    name: Torch
+    description: Pine-pitch torches, each good for about one phase of the day. The barrow's dark swallows light; steady firelight helps you spot traps and hidden doors.
+    tags:
+      - light
+      - supply
+- contract: inventory.items@1
+  key: rope
+  value:
+    name: Hemp rope (15 m)
+    description: Strong hemp rope for climbing down shafts, crossing broken bridges, or tying down things that should stay asleep.
+    tags:
+      - tool
+- contract: inventory.items@1
+  key: healing-draught
+  value:
+    name: Healing draught
+    description: A horribly bitter herbal draught. Restores a few hit points; drinking one in a fight takes an action.
+    tags:
+      - consumable
+      - healing
+- contract: inventory.items@1
+  key: rations
+  value:
+    name: Rations
+    description: "Black bread, hard cheese, and salted meat: three days of food for one person."
+    tags:
+      - supply
+      - food
+- contract: inventory.items@1
+  key: adventurers-blade
+  value:
+    name: Shortsword
+    description: A plain, handy shortsword for fighting in tight passages or prying jammed bolts.
+    tags:
+      - weapon
+- contract: inventory.items@1
+  key: leather-jerkin
+  value:
+    name: Old leather jerkin
+    description: A patched jerkin of hardened leather that turns a hound's teeth and a knife's edge. Adds 1 to armor class.
+    tags:
+      - armor
+- contract: inventory.items@1
+  key: chalk
+  value:
+    name: Chalk
+    description: Two sticks of white chalk for marking return turns in the stone passages or rubbing faint lantern inscriptions.
+    tags:
+      - tool
+      - marking

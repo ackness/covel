@@ -2,7 +2,6 @@
   "version": 1,
   "labels": {
     "ru": {
-      "PLUGIN.md#contributes.data.assets.authoring.title": "a19c8b7f0a69fb02",
       "PLUGIN.md#contributes.data.scenes.authoring.title": "54ff7701d5870c38",
       "PLUGIN.md#contributes.settings[key=activeSpeakerCount].description": "a54e7080be3fcef0",
       "PLUGIN.md#contributes.settings[key=activeSpeakerCount].label": "5fec25944040a28b",
@@ -15,7 +14,6 @@
       "runtimes/story-cues/RUNTIME.md#description": "09371c95f73528ad"
     },
     "zh": {
-      "PLUGIN.md#contributes.data.assets.authoring.title": "a19c8b7f0a69fb02",
       "PLUGIN.md#contributes.data.scenes.authoring.title": "54ff7701d5870c38",
       "PLUGIN.md#contributes.settings[key=activeSpeakerCount].description": "a54e7080be3fcef0",
       "PLUGIN.md#contributes.settings[key=activeSpeakerCount].label": "5fec25944040a28b",

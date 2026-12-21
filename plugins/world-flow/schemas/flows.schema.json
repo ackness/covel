@@ -63,6 +63,17 @@
           "properties": { "not": { "$ref": "#/$defs/condition" } },
           "additionalProperties": false
         },
+        {
+          "type": "object",
+          "required": ["conditionRef"],
+          "properties": {
+            "conditionRef": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$"
+            }
+          },
+          "additionalProperties": false
+        },
         { "$ref": "#/$defs/leaf" }
       ]
     },

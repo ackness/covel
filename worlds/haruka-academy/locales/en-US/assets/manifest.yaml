@@ -1,0 +1,85 @@
+assets:
+  - id: gallery/literature-clubroom.png
+    title: A Spring Afternoon in the Literature Club
+    caption: In the clubroom on the third floor of the old Club Building, manuscript paper, back issues, and the sea breeze wait for the next round of proofreading.
+  - id: gallery/mio-manuscript-afternoon.png
+    title: An Afternoon of Proofreading Together
+    caption: "A mood piece: Mio Kamishiro sorts the manuscripts for the festival special issue, leaving room for the player's response and for the relationship to grow."
+  - id: gallery/world-cover.webp
+    title: Sea Breeze Across the Campus
+    caption: Sunlight falls on a slope running down beside the classroom building; beyond the railing are cherry blossoms, green trees, the school's roofs, and the bay.
+  - id: portraits/asakura-rin-uniform-serious.webp
+    title: Rin Asakura · Listening in Earnest
+    caption: Rin has both eyes open and has put away the big grin; the camera and notebook are still at hand.
+  - id: portraits/asakura-rin.webp
+    title: Rin Asakura
+    caption: Rin winks and grins, a flower-shaped clip in her short auburn hair, holding a camera and her interview notebook at once.
+  - id: portraits/kamishiro-mio-uniform-thoughtful.webp
+    title: Mio Kamishiro · Quietly Thoughtful
+    caption: Mio still hugs her book and papers to her chest, her polite smile set aside for a quieter, slightly troubled look.
+  - id: portraits/kamishiro-mio.webp
+    title: Mio Kamishiro
+    caption: Mio hugs books and papers to her chest; her shoulder-length black hair stands out against her dark sailor uniform, and her smile is faint.
+  - id: portraits/mikoeda-haruka.webp
+    title: Haruka Saegusa
+    caption: Haruka holds a blue folder, her long hair half tied back and the Student Council badge pinned to her uniform; she looks calm.
+  - id: portraits/morikawa-souta-rehearsal-focused.webp
+    title: Souta Morikawa · Ready to Rehearse
+    caption: Souta wears a dark T-shirt under an open light-colored shirt, drumsticks still raised, his expression more restrained than in his uniform version.
+  - id: portraits/morikawa-souta.webp
+    title: Souta Morikawa
+    caption: Souta raises a pair of drumsticks, white shirt sleeves rolled up and tie a little loose, with a big, cocky grin.
+  - id: portraits/onodera-chihiro-casual-gentle.webp
+    title: Chihiro Onodera · Off Duty, with a Book
+    caption: Ms. Onodera has changed into a pale green coat and a long skirt, with a brown bag over her shoulder and the open book still in hand.
+  - id: portraits/onodera-chihiro.webp
+    title: Chihiro Onodera
+    caption: Ms. Onodera wears her hair in a low bun and a beige cardigan, holding up a piece of chalk in one hand and an open book in the other.
+  - id: portraits/shiina-kaho-uniform-concerned.webp
+    title: Kaho Shiina · Something on Her Mind
+    caption: Kaho's blue eyes are open and her smile subdued; she's still in the cardigan, holding her guitar.
+  - id: portraits/shiina-kaho.webp
+    title: Kaho Shiina
+    caption: Kaho holds an acoustic guitar and winks with a smile; her long light-brown hair falls beside a cream cardigan, with small ornaments in her hair.
+  - id: portraits/shiraishi-yuma-uniform-softened.webp
+    title: Yuma Shiraishi · Guard Lowered
+    caption: Still in his neat blazer and holding his clipboard, Yuma lets his serious look ease into a quiet, understated smile behind his glasses.
+  - id: portraits/shiraishi-yuma.webp
+    title: Yuma Shiraishi
+    caption: Yuma, in glasses and a neat uniform, holds a clipboard, his expression quiet and serious.
+  - id: portraits/toujou-akane-uniform-warm.webp
+    title: Akane Toujou · Gentle Smile
+    caption: Still holding her blue hardcover with the purple flower tucked beside it, Akane lets her distant gaze soften into a warm, quiet smile.
+  - id: portraits/toujou-akane.webp
+    title: Akane Toujou
+    caption: Akane has long, straight dark hair and holds a blue hardcover, with a purple flower peeking out beside it; her gaze is quiet.
+  - id: scenes/classroom-2b-day.webp
+    title: Class 2-B · Day
+    caption: Windows onto the sea, white curtains, and neat rows of desks fill the picture, with a stack of notebooks in the foreground and the blackboard on the right. Soft daylight fills the room.
+  - id: scenes/classroom-2b-night.webp
+    title: Class 2-B · Night
+    caption: Windows onto the sea, white curtains, and neat rows of desks fill the picture, with a stack of notebooks in the foreground and the blackboard on the right. Warm lamplight meets the blue-violet light of night.
+  - id: scenes/club-building-day.webp
+    title: Club Building · Day
+    caption: "The three-story wooden Club Building stands by the sea: a tiled roof, ivy climbing the right side, gravel out front, and a cherry tree make up the old building. Soft daylight fills the scene."
+  - id: scenes/club-building-night.webp
+    title: Club Building · Night
+    caption: "The three-story wooden Club Building stands by the sea: a tiled roof, ivy climbing the right side, gravel out front, and a cherry tree make up the old building. Warm lamplight meets the blue-violet light of night."
+  - id: scenes/library-day.webp
+    title: Library · Day
+    caption: A high-ceilinged reading room with an upper gallery; on the right a long table sits against windows facing the sea, and back issues are stacked on the low shelves. Soft daylight fills the room.
+  - id: scenes/library-night.webp
+    title: Library · Night
+    caption: A high-ceilinged reading room with an upper gallery; on the right a long table sits against windows facing the sea, and back issues are stacked on the low shelves. Warm lamplight meets the blue-violet light of night.
+  - id: scenes/sakurazaka-seawall-day.webp
+    title: Sakurazaka Seawall · Day
+    caption: Cherry trees arch over the slope down to the seawall, with the school fence and gate on the left and a white vending machine on the right, facing the sea breeze. Soft daylight fills the scene.
+  - id: scenes/sakurazaka-seawall-night.webp
+    title: Sakurazaka Seawall · Night
+    caption: Cherry trees arch over the slope down to the seawall, with the school fence and gate on the left and a white vending machine on the right, facing the sea breeze. Warm lamplight meets the blue-violet light of night.
+  - id: scenes/shopping-street-day.webp
+    title: Seireki Town Shopping Street · Day
+    caption: Books and flowerpots are displayed on the left side of the street; through the windows on the right you can see dining tables and guitars, and colorful awnings, bicycles, and the sea in the distance make an everyday street scene. Soft daylight fills the street.
+  - id: scenes/shopping-street-night.webp
+    title: Seireki Town Shopping Street · Night
+    caption: Books and flowerpots are displayed on the left side of the street; through the windows on the right you can see dining tables and guitars, and colorful awnings, bicycles, and the sea in the distance make an everyday street scene. Warm lamplight meets the blue-violet light of night.

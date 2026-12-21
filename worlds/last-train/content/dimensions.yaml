@@ -1,0 +1,439 @@
+- contract: world.dimensions@1
+  key: floodline
+  order: 0
+  value:
+    name: Floodline
+    description: Minutes until the water reaches the battery boxes under the car floor, and how deep it is now.
+    schema:
+      type: object
+      properties:
+        minutesRemaining:
+          type: integer
+          title: Minutes left
+          minimum: 0
+          maximum: 150
+          x-derive:
+            source: clock.elapsedSinceStart
+            start: 150
+            perUnit: -1
+            min: 0
+            max: 150
+          x-format: countdown
+        stage:
+          type: string
+          title: Water
+          enum:
+            - trackbed
+            - ankle
+            - knee
+            - battery
+          x-enumLabels:
+            trackbed: Over the track bed
+            ankle: Ankle-deep
+            knee: Knee-deep
+            battery: At the battery boxes
+          x-derive:
+            source: clock.elapsedSinceStart
+            start: 150
+            perUnit: -1
+            min: 0
+            ranges:
+              - from: 91
+                value: trackbed
+              - from: 41
+                value: ankle
+              - from: 1
+                value: knee
+              - value: battery
+          x-format: badge
+        carEmpty:
+          type: boolean
+          title: Everyone off the train
+          x-format: boolean-flag
+      required:
+        - minutesRemaining
+        - stage
+        - carEmpty
+      additionalProperties: false
+    initialValue:
+      minutesRemaining: 150
+      stage: trackbed
+      carEmpty: false
+    updateRule: Set carEmpty to true only when the narrative shows every passenger has left the train. Never set it back to false.
+- contract: world.dimensions@1
+  key: battery
+  order: 1
+  value:
+    name: Train Battery
+    description: The emergency battery under the floor and what it is feeding. Nothing important can run at full at once.
+    schema:
+      type: object
+      properties:
+        reserve:
+          type: integer
+          title: Charge %
+          minimum: 0
+          maximum: 100
+          x-format: percent
+        systems:
+          type: object
+          title: Systems
+          properties:
+            lighting:
+              type: string
+              title: Cabin lights
+              enum:
+                - off
+                - low
+                - full
+              x-enumLabels:
+                off: Off
+                low: Low
+                full: Full
+            doors:
+              type: string
+              title: Powered doors
+              enum:
+                - off
+                - low
+                - full
+              x-enumLabels:
+                off: Off
+                low: Low
+                full: Full
+            radio:
+              type: string
+              title: Cab radio
+              enum:
+                - off
+                - low
+                - full
+              x-enumLabels:
+                off: Off
+                low: Low
+                full: Full
+            ventilation:
+              type: string
+              title: Ventilation
+              enum:
+                - off
+                - low
+                - full
+              x-enumLabels:
+                off: Off
+                low: Low
+                full: Full
+            chargers:
+              type: string
+              title: Phone charging rail
+              enum:
+                - off
+                - low
+                - full
+              x-enumLabels:
+                off: Off
+                low: Low
+                full: Full
+          required:
+            - lighting
+            - doors
+            - radio
+            - ventilation
+            - chargers
+          additionalProperties: false
+      required:
+        - reserve
+        - systems
+      additionalProperties: false
+    initialValue:
+      reserve: 72
+      systems:
+        lighting: low
+        doors: off
+        radio: low
+        ventilation: low
+        chargers: off
+    updateRule: Change a system only when the narrative switches it up or down, or adjust reserve only for a narrative event such as a successful breaker-panel repair (+3–8). Time-based battery drain (3 per 30 minutes at low, 8 per 30 minutes at full), zero-charge system shutoff, and floodline battery-box cutoff are settled automatically by deterministic transitions; do not manually subtract ordinary time drain.
+    transitions:
+      - id: clock-drain
+        description: Drain battery reserve proportionally to elapsed minutes based on pre-turn system settings (3 per 30 min at low, 8 per 30 min at full), preserving exact fractional remainders.
+        when:
+          clock: deltaElapsed
+          gt: 0
+        set:
+          - path:
+              - reserve
+            value:
+              applyRate:
+                base:
+                  ref:
+                    self: reserve
+                delta:
+                  mul:
+                    - div:
+                        - sub:
+                            - 0
+                            - sum:
+                                - match:
+                                    value:
+                                      ref:
+                                        prev: systems.lighting
+                                    cases:
+                                      off: 0
+                                      low: 3
+                                      full: 8
+                                    default: 0
+                                - match:
+                                    value:
+                                      ref:
+                                        prev: systems.doors
+                                    cases:
+                                      off: 0
+                                      low: 3
+                                      full: 8
+                                    default: 0
+                                - match:
+                                    value:
+                                      ref:
+                                        prev: systems.radio
+                                    cases:
+                                      off: 0
+                                      low: 3
+                                      full: 8
+                                    default: 0
+                                - match:
+                                    value:
+                                      ref:
+                                        prev: systems.ventilation
+                                    cases:
+                                      off: 0
+                                      low: 3
+                                      full: 8
+                                    default: 0
+                                - match:
+                                    value:
+                                      ref:
+                                        prev: systems.chargers
+                                    cases:
+                                      off: 0
+                                      low: 3
+                                      full: 8
+                                    default: 0
+                        - 30
+                    - ref:
+                        clock: deltaElapsed
+                remainderKey: battery_drain
+                min: 0
+                max: 100
+      - id: zero-cutoff
+        description: Drop every powered system to off once battery reserve reaches 0.
+        when:
+          self: reserve
+          lte: 0
+        set:
+          - path:
+              - systems
+              - lighting
+            value: off
+          - path:
+              - systems
+              - doors
+            value: off
+          - path:
+              - systems
+              - radio
+            value: off
+          - path:
+              - systems
+              - ventilation
+            value: off
+          - path:
+              - systems
+              - chargers
+            value: off
+      - id: flood-cutoff
+        description: Short out the battery and shut off every powered system when the floodline reaches the battery boxes.
+        when:
+          dimension: floodline
+          path: stage
+          equals: battery
+        set:
+          - path:
+              - reserve
+            value: 0
+          - path:
+              - systems
+              - lighting
+            value: off
+          - path:
+              - systems
+              - doors
+            value: off
+          - path:
+              - systems
+              - radio
+            value: off
+          - path:
+              - systems
+              - ventilation
+            value: off
+          - path:
+              - systems
+              - chargers
+            value: off
+- contract: world.dimensions@1
+  key: systemsPlan
+  order: 2
+  value:
+    name: System Priority
+    description: The carriage's explicit decision about which powered system gets priority while the water rises.
+    schema:
+      type: object
+      properties:
+        status:
+          type: string
+          title: Priority
+          enum:
+            - undecided
+            - lighting
+            - radio
+            - ventilation
+            - doors
+            - chargers
+            - balanced
+          x-enumLabels:
+            undecided: Undecided
+            lighting: Lighting
+            radio: Radio
+            ventilation: Ventilation
+            doors: Doors
+            chargers: Phone charging
+            balanced: Balanced plan
+        note:
+          type: string
+          title: Decision note
+          maxLength: 180
+          x-i18n: true
+      required:
+        - status
+        - note
+      additionalProperties: false
+    initialValue:
+      status: undecided
+      note: ""
+    updateRule: Set status only when the player explicitly chooses or accepts a priority for the powered systems. Do not infer a choice from the initial settings, an NPC suggestion, or ordinary battery drain. Use balanced when the player explicitly accepts a plan that names more than one system. Keep note to one short factual sentence.
+- contract: world.dimensions@1
+  key: messageLog
+  order: 3
+  value:
+    name: Messages
+    description: Every message, call, and rumor worth keeping, and how far each has been checked.
+    schema:
+      type: object
+      additionalProperties:
+        type: object
+        properties:
+          source:
+            type: string
+            title: From
+            x-i18n: true
+          channel:
+            type: string
+            title: How it came
+            x-i18n: true
+          timestamp:
+            type: string
+            title: Time
+            x-i18n: true
+          status:
+            type: string
+            title: Status
+            enum:
+              - unchecked
+              - checked
+              - confirmed
+              - wrong
+            x-enumLabels:
+              unchecked: Unchecked
+              checked: Checked
+              confirmed: Confirmed
+              wrong: Wrong
+          note:
+            type: string
+            title: Note
+            maxLength: 240
+            x-i18n: true
+        required:
+          - source
+          - channel
+          - timestamp
+          - status
+        additionalProperties: false
+    initialValue:
+      control-2351:
+        source: Line 4 Control
+        channel: Cab radio, through Dara
+        timestamp: 23:51
+        status: unchecked
+        note: Hold position. Do not detrain. A rescue team is coming from Wharf Street.
+      photo-2356:
+        source: Kit's phone — he says it came from his sister
+        channel: Group chat screenshot
+        timestamp: 23:56
+        status: unchecked
+        note: Wharf Street concourse flooded to the ticket gates. "Nobody's getting through here."
+    updateRule: Add an entry (short kebab-case ID) when the narrative receives a new call, message, photo, or rumor that matters. Set checked when someone confirms where or when it came from, confirmed when an independent source agrees with it, wrong when it is shown to be false, out of date, or misread. Once a fact about a message is established, do not change it unless the narrative explicitly overturns it. Never delete entries.
+- contract: world.dimensions@1
+  key: walkers
+  order: 4
+  value:
+    name: Theo's Group
+    description: The three people who walked ahead toward the crossover, and the lamp they took.
+    schema:
+      type: object
+      properties:
+        position:
+          type: string
+          title: Position
+          enum:
+            - walking
+            - at-crossover
+            - at-stair-door
+            - out
+            - coming-back
+            - stuck
+            - back-on-train
+          x-enumLabels:
+            walking: On the walkway
+            at-crossover: At the crossover
+            at-stair-door: At the stair door
+            out: Out on the street
+            coming-back: Heading back
+            stuck: Stuck
+            back-on-train: Back on the train
+        contact:
+          type: string
+          title: Contact
+          enum:
+            - none
+            - intermittent
+            - open
+          x-enumLabels:
+            none: No contact
+            intermittent: Shouts and torch signals
+            open: Open line
+        lamps:
+          type: integer
+          title: Working lamps
+          minimum: 0
+          maximum: 2
+      required:
+        - position
+        - contact
+        - lamps
+      additionalProperties: false
+    initialValue:
+      position: walking
+      contact: none
+      lamps: 1
+    updateRule: Tracks only Theo's group of three who walked ahead before the opening; never update position for the player's own trips outside the car or back to the train. Change position only when the narrative shows Theo's group stopping, turning, reaching a place, or getting stuck. Set contact from what actually gets through this turn. Change lamps only when the narrative explicitly shows a lamp handed over, dropped, drowned, or dead.

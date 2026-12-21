@@ -1,0 +1,71 @@
+name: "Mistport: Quiet Fog"
+summary: In Mistport the morning greeting is “Quiet fog.” At dusk on the pier, Su Yao shows you half a letter. The Guildmaster wrote that he was going down to the Undertow. When he left, it was under water. The tide bell strikes three times. The sailors have scarcely turned back to their ropes when it strikes a fourth.
+pluginPitch:
+  label: Harbor-Noir Mystery
+  description: Investigate Qi's disappearance, check testimony against physical evidence, and preserve leads before the flood takes them. Includes a timed quest log, clue memory, faction and trust tracking, world rules and portraits of seven characters.
+  reason: Four investigations follow the half-letter, the missing report page, the Echo Gallery before the flood surges in, and the ward testimony. The Case Board records sources, contradictions and preservation; faction standing, character trust, the deep ebb and Key fragments change with the story.
+characterSchema:
+  attributes:
+    - id: persona
+      name: Personality
+      description: How you speak and treat people, for example "quiet, wary, decisive when it counts." The narrative uses this to shape your actions and dialogue.
+    - id: origin
+      name: Origin
+      description: Enter as a newly admitted Tide-Reader apprentice (exam tide-sigil on your wrist, lawful archive access) or an Undertow local (knows the pier hatch and fog-lamp hand signals, carries Qi's note). You can also add a homeland, a former trade, and what brought you to the Main Pier.
+    - id: motive
+      name: Motive
+      description: "Your own reason for risking the hunt for Guildmaster Qi: repaying an unappraised debt of kindness, learning what happened to someone lost on an earlier ebb, seeking truth, or surviving the Tide-Seal lockdown."
+    - id: faction
+      name: Faction
+      description: The faction or guild they belong to
+    - id: role
+      name: Role
+      description: Position or rank within the faction
+    - id: location
+      name: Location
+      description: Where they are now
+    - id: tideSense
+      name: Tide Sense
+      description: Ability to sense the tide and the fog
+    - id: fogRot
+      name: Fog Rot
+      description: "How far the fog-rot has spread; it never goes back down. 0-24: hard to notice. 25-49: signs of translucence. 50-74: stronger Tide-Force, but lasting impairment. 75 and up: close to dissolving into the fog."
+    - id: fogRotSigns
+      name: Fog-Rot Signs
+      description: Where fog-rot shows right now, and what changes and symptoms can be seen; leave blank if there are none.
+    - id: vitality
+      name: Vitality
+      description: Strength left to act, worn down by injury, fatigue and loss of body heat
+    - id: stress
+      name: Stress
+      description: Mental strain from fear, secrets and the pressure of time
+    - id: condition
+      name: Condition
+      description: Injury, illness, hypothermia, or another lasting condition
+    - id: tideReading
+      name: Tide-Reading
+      description: Skill at appraising relics, reading tide-sigils and steadying Tide-Force
+    - id: stealth
+      name: Fogcraft
+      description: Skill at keeping sound and light down, finding the way, and avoiding fog beasts
+    - id: diplomacy
+      name: Diplomacy
+      description: Skill at negotiating, reading people, and dealing with all four factions
+    - id: combat
+      name: Combat
+      description: Skill at close-quarters self-defense and fighting in cramped ruins
+    - id: permit
+      name: Undertow Permit
+      description: Whether you hold an Undertow permit the Council recognizes
+    - id: equipment
+      name: Equipment
+      description: Fog-lamps, muffled tools, waterproof rope and other usable gear
+    - id: relics
+      name: Carried Relics
+      description: Relics and relic fragments on your person, appraised or not
+    - id: trust
+      name: Trust
+      description: Trust in the player
+    - id: dispositionToPlayer
+      name: Disposition
+      description: Attitude toward the player

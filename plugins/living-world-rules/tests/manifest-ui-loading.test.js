@@ -14,7 +14,7 @@ const pluginsDir = path.dirname(pluginDir);
 const pluginMdPath = path.join(pluginDir, "PLUGIN.md");
 
 describe("living-world-rules manifest and UI loading", () => {
-  it("parses as a package of data, a projection and a panel, with no runtime", () => {
+  it("parses as a package of readonly lorebook data and a panel, with no runtime", () => {
     const parsed = parsePluginMd(
       readFileSync(pluginMdPath, "utf-8"),
       pluginMdPath,
@@ -26,13 +26,14 @@ describe("living-world-rules manifest and UI loading", () => {
       ui: {
         right: ["./ui/living-world-rules-panel.json"],
       },
-      worldProjections: {
-        "rules-from-world-ir": {
-          from: "contract:world-ir@2",
-          handler: "./server/project-world-ir.js",
-          outputs: {
-            rules: { namespace: "rules", key: "id" },
-          },
+      dataSchemas: {
+        rules: {
+          namespace: "rules",
+          schema: "./schemas/rules.schema.json",
+          visibility: "public",
+          readMode: "readonly",
+          lorebook: true,
+          acceptsWorldData: true,
         },
       },
     });
@@ -58,10 +59,15 @@ describe("living-world-rules manifest and UI loading", () => {
     );
     expect(ui.diagnostics).toEqual([]);
     expect(ui.slots.right).toHaveLength(1);
-    expect(ui.slots.right[0].view.children[1].props.itemTemplate).toMatchObject({
-      component: "EntryCard",
-      props: { title: { $item: "value/title" }, category: { $item: "value/kind" } },
-    });
+    expect(ui.slots.right[0].view.children[1].props.itemTemplate).toMatchObject(
+      {
+        component: "EntryCard",
+        props: {
+          title: { $item: "value/title" },
+          category: { $item: "value/kind" },
+        },
+      },
+    );
     // Read-only display panel (no editing): relies on emptyState rather than
     // alwaysRender, so a world without declared rules shows the empty hint.
     expect(ui.slots.right?.[0]).toMatchObject({

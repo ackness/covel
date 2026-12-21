@@ -1,0 +1,60 @@
+- contract: world.characters@1
+  key: npc-brannoc-hale
+  value:
+    name: Brannoc Hale
+    aliases:
+      - Bran
+      - Old Hale
+    description: A fifty-year-old retired soldier who has spent three days brooding over his drink in a corner of the Crooked Antler. He says he's just passing through, but keeps staring toward the barrow. His sword is old but well kept.
+    fields:
+      calling: Sellsword
+- contract: world.characters@1
+  key: npc-sister-wren
+  value:
+    name: Sister Wren
+    aliases:
+      - Wren
+    description: A nineteen-year-old acolyte of the Order of the Dawn Lantern, sent to inspect Greyreed's barrow lantern. She arrived three days late. She can tend wounds and read the old lantern inscriptions, but keeps a question about her faith to herself.
+    fields:
+      calling: Acolyte
+- contract: world.characters@1
+  key: npc-mirelle-voss
+  value:
+    name: Mirelle Voss
+    aliases:
+      - Mirelle
+      - the innkeeper
+    description: Owner of the Crooked Antler, early forties, with a long memory, a tight lip, and exact accounts. Every rumor in the village reaches her bar first.
+    fields:
+      calling: Innkeeper
+- contract: world.characters@1
+  key: npc-aldous-penn
+  value:
+    name: Reeve Aldous Penn
+    aliases:
+      - the Reeve
+      - Penn
+    description: Greyreed's reeve, who posted the bounty in the tavern. He wants the matter settled quickly, but is evasive about the days before the lampkeeper disappeared.
+    fields:
+      calling: Reeve
+- contract: world.characters@1
+  key: npc-keeper-ysolde
+  value:
+    name: Lampkeeper Ysolde
+    aliases:
+      - Ysolde
+      - the Lampkeeper
+      - the Keeper
+    description: In her seventies, Ysolde has tended the barrow lantern for forty years. Three nights ago, when it went out, she walked alone through the open bronze doors. She hasn't come out.
+    fields:
+      calling: Lampkeeper
+- contract: world.characters@1
+  key: npc-corvin-ashe
+  value:
+    name: Corvin Ashe
+    aliases:
+      - Corvin
+      - the scholar
+    description: A young scholar from the capital. He took a room at the tavern a month ago and went around asking about the barrow lantern. He checked out the day before it went out. No one saw him leave the village.
+    fields:
+      calling: Scholar

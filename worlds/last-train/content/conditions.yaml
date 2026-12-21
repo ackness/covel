@@ -1,0 +1,8 @@
+- contract: world.conditions@1
+  key: walkers-not-walking
+  value:
+    description: Theo's group is no longer simply walking ahead.
+    condition:
+      dimension: walkers
+      path: position
+      notEquals: walking

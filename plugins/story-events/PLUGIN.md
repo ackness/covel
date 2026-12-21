@@ -59,6 +59,8 @@ contributes:
         are batched into one judge call each turn.
   data:
     events:
+      visibility: hidden
+      readMode: readonly
       schema: ./schemas/story-events.schema.json
       description: >-
         Hidden story events, unlockable hidden options, and hidden rewards that
@@ -75,20 +77,53 @@ contributes:
           must not see in advance. `when` can be a natural-language string, a
           `judge` leaf (`{ judge, id?, scope?, sticky?, watch? }`), a
           deterministic leaf (`dimension` + `path`, `time`, `affinity`, `item`,
-          `attribute`, `revealed`, `selected`, or `turnGte` / `turnLte`), or
-          combined with `all` / `any` / `not`. Pair `judge` leaves with cheap
-          deterministic gates or `watch` hints when possible so unrelated turns
-          skip model calls. Each entry needs at least one of `payload` (short
-          narrator brief, not finished prose), `options` (hidden choices
-          revealed once unlocked, with their own hidden `payload` and
-          `rewards`), or `rewards` (`item`, `lorebook`, or `narrative`). Prefer
-          natural-language `when` / `judge` conditions unless referencing
-          dimensions and attributes the world actually declares.
+          `attribute`, `revealed`, `selected`, or `turnGte` / `turnLte`), a
+          reusable condition reference (`{ conditionRef }`), or combined with
+          `all` / `any` / `not`. Pair `judge` leaves with cheap deterministic
+          gates or `watch` hints when possible so unrelated turns skip model
+          calls. Each entry needs at least one of `payload` (short narrator
+          brief, not finished prose), `options` (hidden choices revealed once
+          unlocked, with their own hidden `payload` and `rewards`), or `rewards`
+          (`item`, `lorebook`, or `narrative`). Prefer natural-language `when` /
+          `judge` conditions unless referencing dimensions and attributes the
+          world actually declares.
         example: ./examples/story-events.json
         generate: offer
-        source:
-          path: data/hidden/story-events.yaml
-          visibility: hidden
+        translatablePaths:
+          - title
+          - payload
+          - when
+          - when.**.judge
+          - when.**.affinity
+          - when.**.item
+          - when.**.watch.characters[]
+          - when.**.watch.keywords[]
+          - options[].label
+          - options[].text
+          - options[].hint
+          - options[].payload
+          - options[].when
+          - options[].when.**.judge
+          - options[].when.**.affinity
+          - options[].when.**.item
+          - options[].when.**.watch.characters[]
+          - options[].when.**.watch.keywords[]
+          - options[].rewards[].title
+          - options[].rewards[].outcome
+          - options[].rewards[].item
+          - options[].rewards[].description
+          - options[].rewards[].tags[]
+          - options[].rewards[].keys[]
+          - options[].rewards[].content
+          - options[].rewards[].text
+          - rewards[].title
+          - rewards[].outcome
+          - rewards[].item
+          - rewards[].description
+          - rewards[].tags[]
+          - rewards[].keys[]
+          - rewards[].content
+          - rewards[].text
         references:
           - path: when.**.dimension
             to: world-dimension
@@ -102,6 +137,10 @@ contributes:
             to: character-attribute
           - path: options[].when.**.attribute
             to: character-attribute
+          - path: when.**.conditionRef
+            to: world-condition
+          - path: options[].when.**.conditionRef
+            to: world-condition
 ---
 
 Hybrid deterministic and semantic hidden story triggers. World packages import

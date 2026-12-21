@@ -1,0 +1,14 @@
+- contract: world.time-definition@1
+  key: world
+  value:
+    definition:
+      name: Greyreed Time
+      cycleLabel: Day
+      phases:
+        - Dawn
+        - Day
+        - Dusk
+        - Night
+        - Dead of night
+      evolution:
+        prompt: Count time in phases. A short tavern conversation does not advance the clock. A round of village visits, a search of the cottage, or a stretch of exploration in the tomb advances it by one phase. Camping in the tomb takes one or two phases. Time still passes underground, even without daylight.

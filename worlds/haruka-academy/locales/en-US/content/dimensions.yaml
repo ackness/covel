@@ -1,0 +1,711 @@
+- contract: world.dimensions@1
+  key: routes
+  value:
+    name: Heart Routes
+    description: Stage, Trust and Pressure for the five romance routes are kept here, with Trust and Pressure from 0 to 5. See the Affinity panel for affinity and character profiles for Public Closeness. Affinity tiers do not represent route stages.
+    schema:
+      properties:
+        mio:
+          title: Mio Kamishiro
+          properties:
+            stage:
+              title: Stage
+              x-enumLabels:
+                acquaintance: Just met
+                familiar: Friends
+                heartbeat: Crush
+                confession-eve: On the verge
+                together: Together
+            trust:
+              title: Trust
+            pressure:
+              title: Pressure
+        rin:
+          title: Rin Asakura
+          properties:
+            stage:
+              title: Stage
+              x-enumLabels:
+                acquaintance: Just met
+                familiar: Friends
+                heartbeat: Crush
+                confession-eve: On the verge
+                together: Together
+            trust:
+              title: Trust
+            pressure:
+              title: Pressure
+        kaho:
+          title: Kaho Shiina
+          properties:
+            stage:
+              title: Stage
+              x-enumLabels:
+                acquaintance: Just met
+                familiar: Friends
+                heartbeat: Crush
+                confession-eve: On the verge
+                together: Together
+            trust:
+              title: Trust
+            pressure:
+              title: Pressure
+        yuma:
+          title: Yuma Shiraishi
+          properties:
+            stage:
+              title: Stage
+              x-enumLabels:
+                acquaintance: Just met
+                familiar: Friends
+                heartbeat: Crush
+                confession-eve: On the verge
+                together: Together
+            trust:
+              title: Trust
+            pressure:
+              title: Pressure
+        akane:
+          title: Akane Toujou
+          properties:
+            stage:
+              title: Stage
+              x-enumLabels:
+                acquaintance: Just met
+                familiar: Friends
+                heartbeat: Crush
+                confession-eve: On the verge
+                together: Together
+            trust:
+              title: Trust
+            pressure:
+              title: Pressure
+    updateRule: Settle only interactions between the player and this character shown in the current turn's narrative. Add 1 trust for keeping a promise, remembering a detail, respecting a silence, or confiding a secret. Add 1 pressure for public favoritism, a joke that crosses a boundary, pressing for someone's feelings, or leaving them to carry a burden alone. Subtract 1 pressure for sharing the load or clearing up a misunderstanding. stage can advance once after a task finished together, a secret confided, a misunderstanding resolved, or an explicit promise. It requires trust of at least 1 for acquaintance → familiar, 2 for familiar → heartbeat, and 4 for heartbeat → confession-eve. Set stage to together only when both characters confirm their feelings on or after festival day. Never skip stages or advance on numbers alone. Clear harm can set the route back one stage. Track affinity separately.
+- contract: world.dimensions@1
+  key: festival
+  value:
+    name: Festival Prep
+    description: Progress and milestone results for the four festival projects, with the days until the festival counted from world time.
+    schema:
+      properties:
+        daysRemaining:
+          title: Days until the festival
+        projects:
+          title: Projects
+          properties:
+            seaBreezePost:
+              title: Class 2-B Sea Breeze Post
+              properties:
+                progress:
+                  title: Progress
+                status:
+                  title: Status
+                  x-enumLabels:
+                    on-track: On track
+                    struggling: Struggling
+                    blocked: Stuck
+                    done: Done
+                note:
+                  title: Latest
+            springMint:
+              title: "Literature Club: Spring Mint"
+              properties:
+                progress:
+                  title: Progress
+                status:
+                  title: Status
+                  x-enumLabels:
+                    on-track: On track
+                    struggling: Struggling
+                    blocked: Stuck
+                    done: Done
+                note:
+                  title: Latest
+            rumorWall:
+              title: Newspaper Club Fact-or-Rumor Wall
+              properties:
+                progress:
+                  title: Progress
+                status:
+                  title: Status
+                  x-enumLabels:
+                    on-track: On track
+                    struggling: Struggling
+                    blocked: Stuck
+                    done: Done
+                note:
+                  title: Latest
+            closingSong:
+              title: Light Music Club's new song
+              properties:
+                progress:
+                  title: Progress
+                status:
+                  title: Status
+                  x-enumLabels:
+                    on-track: On track
+                    struggling: Struggling
+                    blocked: Stuck
+                    done: Done
+                note:
+                  title: Latest
+        milestones:
+          title: Milestones
+          properties:
+            budgetReview:
+              title: D-14 First budget review
+              x-enumLabels:
+                upcoming: Upcoming
+                passed: Passed
+                rough: Scraped by
+                missed: Missed
+            midCheck:
+              title: D-10 Exams & manuscript check
+              x-enumLabels:
+                upcoming: Upcoming
+                passed: Passed
+                rough: Scraped by
+                missed: Missed
+            stagePreview:
+              title: D-7 Main-stage preview
+              x-enumLabels:
+                upcoming: Upcoming
+                passed: Passed
+                rough: Scraped by
+                missed: Missed
+            finalDeadline:
+              title: D-3 Deadline & dress rehearsal
+              x-enumLabels:
+                upcoming: Upcoming
+                passed: Passed
+                rough: Scraped by
+                missed: Missed
+            festivalEve:
+              title: D-1 Festival eve setup
+              x-enumLabels:
+                upcoming: Upcoming
+                passed: Passed
+                rough: Scraped by
+                missed: Missed
+            festivalDay:
+              title: Festival day & Evening Breeze Lanterns
+              x-enumLabels:
+                upcoming: Upcoming
+                passed: Passed
+                rough: Scraped by
+                missed: Missed
+    initialValue:
+      projects:
+        seaBreezePost:
+          note: The booth idea just got through homeroom; nobody has found the postcards yet.
+        springMint:
+          note: Mio is handling the table of contents and the manuscripts on her own; the club is short of members.
+        rumorWall:
+          note: Rin is collecting the first anonymous submissions.
+        closingSong:
+          note: Kaho's new song is still missing its last verse.
+    updateRule: "Increase progress only when this turn's narrative shows the player or a character completing prep work: +5 to +10 for a specific job, +15 for a stretch of working together, and at most +20 per turn. Accidents, arguments, or a rejected manuscript can reduce progress. Set status to blocked when stuck, struggling when work is clearly difficult, and done with progress 100 when finished. Once a milestone happens in the narrative, set it to passed if it went well, rough if it scraped by, or missed if it was missed. The clock calculates the days remaining. Do not edit that field or list it among fields the model must settle from the clock. Write one sentence for the latest news."
+- contract: world.dimensions@1
+  key: clubReview
+  value:
+    name: Literature Club Review
+    description: The Literature Club is on the merger list for lack of members. Spring Mint and how people respond to it are its last chance.
+    schema:
+      properties:
+        status:
+          title: Status
+          x-enumLabels:
+            under-review: Under review
+            building-case: Building a case
+            hearing-passed: Passed first review
+            saved: Saved
+            merged: Merged
+        support:
+          title: Support
+        evidence:
+          title: Points in favor
+    updateRule: Add 1 to 2 Support when this turn's narrative shows concrete backing that can be made public, and add a sentence to Points in favor. This includes a new member, a story found in an old issue, a good response to a special-issue preview, a council member softening, signatures, or letters. A scandal, missed deadline, or conflict made public can cost 1 Support. Set status to building-case when someone first prepares to argue for the club's survival. After the first budget review, set status to hearing-passed if support is at least 4; otherwise keep under-review. After the festival, set saved or merged according to the outcome. Add Mio's hidden renovation plan to evidence if the truth becomes public.
+- contract: world.dimensions@1
+  key: promises
+  value:
+    name: Promises
+    description: What you promised, to whom, and whether you kept it.
+    schema:
+      additionalProperties:
+        properties:
+          to:
+            title: To
+          promise:
+            title: Promise
+          status:
+            title: Status
+            x-enumLabels:
+              pending: Pending
+              kept: Kept
+              broken: Broken
+              released: Called off
+    updateRule: Add a promise, keyed with a short English kebab-case name and with status pending, when this turn's narrative shows the player explicitly agreeing to something specific for a character, such as walking home together, helping, keeping a secret, or meeting them. Politeness and a vague "maybe next time" do not count. Set status to kept when fulfilled in the narrative, broken when missed or betrayed, and released when the other person clearly says it is no longer needed. Keep every entry.
+- contract: world.dimensions@1
+  key: rumors
+  value:
+    name: Campus Rumors
+    description: Seireki is small and rumors travel fast. Track who started a story, who believes it, and who moves closer or backs away because of it.
+    schema:
+      additionalProperties:
+        properties:
+          rumor:
+            title: Rumor
+          stage:
+            title: Stage
+            x-enumLabels:
+              seed: Seed
+              spreading: Spreading
+              heating: Heating up
+              cleared: Cleared
+              confirmed: Confirmed
+              redirected: Redirected
+          heat:
+            title: Heat
+    initialValue:
+      vending-machine:
+        rumor: Whatever drink the vending machine drops at sunset shows who you're thinking about.
+      lit-window:
+        rumor: A Club Building window still lit after 18:00 keeps someone's wish secret.
+      window-seat:
+        rumor: Toujou-senpai only saves the window seat for someone special.
+    updateRule: stage starts at seed, then moves through spreading and heating before becoming cleared, confirmed, or redirected. Advance only when this turn's narrative shows the rumor spreading, being cleared up, or being proven. Add a new rumor when someone first voices it, with stage seed and heat 1. Add 1 heat for public time alone together, obvious favoritism, or appearing in the Newspaper Club's notes. Subtract 1 when Rin holds the story, the people involved clear things up through action, or a newer event takes over the conversation. Never make a rumor common knowledge across the school without showing how it spread.
+- contract: world.dimensions@1
+  key: geography
+  value:
+    name: Geography
+    schema:
+      properties:
+        overview:
+          title: Overview
+        regions:
+          items:
+            properties:
+              name:
+                title: Name
+              description:
+                title: Description
+              climate:
+                title: Climate
+              landmarks:
+                items:
+                  properties:
+                    name:
+                      title: Name
+                    description:
+                      title: Description
+                title: Landmarks
+          title: Regions
+    initialValue:
+      overview: Harukaze Academy is a private high school on the seaside slopes of Seireki. The classroom building, Club Building, library, station shopping streets, and Sakurazaka, the slope down to the seawall, are all close together. Between the lunch bell and the 18:00 closing announcement, your route decides whom you meet. A chance encounter may leave a new rumor behind.
+      regions:
+        - name: Class 2-B
+          description: The class the player transfers into; from the back row by the window you can see the sports field and the sea in the distance. Before morning reading, the ten-minute breaks, lunch at 12:20, cleaning duty after 15:40, and the blank minutes before a quiz are all openings for a conversation.
+          climate: Airy and bright in spring, with a sea breeze often stirring the curtains in the afternoon; on rainy days the windows mist over and the classroom goes quiet.
+          landmarks:
+            - name: Window Seat
+              description: The player's first seat. Mio Kamishiro leaves papers on the corner of the desk, and Rin Asakura often leans over from the back row to start talking.
+            - name: Bulletin Board by the Blackboard
+              description: Holds the festival countdown, the duty roster, club recruiting posters, the makeup-exam list, and Class 2-B's job sheet for the Sea Breeze Post booth. A changed duty roster is the easiest way to start a misunderstanding.
+            - name: Back Row Lockers
+              description: Where classmates stuff club flyers, borrowed manga, and notes with somebody's name spelled wrong.
+        - name: Club Building
+          description: An old three-story wooden building. After 16:00 it fills with the sounds of every club, and in principle the lights must go off after the 18:00 closing announcement. This is where the Literature Club's survival, Light Music Club rehearsals, and Student Council patrols all meet.
+          climate: Chilly toward evening, with the sound of instruments, the smell of old paper, and a hint of coffee in the hallways; after sunset only a few windows still glow warm yellow.
+          landmarks:
+            - name: Literature Club Room
+              description: A small room at the end of the third floor, piled with old books, past festival special issues, and handwritten drafts. The club is rushing to finish its special issue, Spring Mint, while facing a merger review.
+            - name: Light Music Club Practice Room
+              description: A practice room on the first floor, on the sports-field side. The soundproofing is so-so, and the guitar leaks out into the hallway.
+            - name: Club Building Rooftop
+              description: Where Yuma Shiraishi often lingers after his 17:40 patrol. From here you can see the sports-field lights, the sea, and the club windows that are still lit.
+            - name: Second Floor Hallway Bulletin Board
+              description: Where the Newspaper Club puts up calls for interviewees, its plans for festival coverage, and short news items that get people talking.
+        - name: Library
+          description: A small two-story library behind the classroom building, open from 12:20 to 13:00 and after school, closing at 17:30. In the afternoon the window seats catch the light off the sea; it's a good place for quiet conversations, study sessions, looking things up, and Literature Club research.
+          climate: Quiet and dry; in spring it smells of paper, wooden shelves, and mint candy.
+          landmarks:
+            - name: Second Floor Window Table
+              description: A long table where Mio likes to proofread manuscripts, and where she hides her real worry behind the pages.
+            - name: Back Issue Shelf
+              description: Keeps the festival special issues from every year. The oldest one holds the signature page Akane Toujou's sister left back then, and Chihiro Onodera's pen name from her student days is hidden in there too.
+            - name: Checkout Desk Note Box
+              description: Akane Toujou uses short notes to remind people of due dates, save seats, or recommend the next book. As she gets to know someone, the way she addresses them on the notes quietly changes.
+        - name: Sakurazaka Seawall
+          description: The slope from the school gate down to the sea, about a twelve-minute walk from the station, lined with cherry blossoms in spring. A place for walking side by side after school, stopping for a moment, and saying the things that are hard to say in the classroom.
+          climate: Windy; the pavement shines after rain, and in the evening you can hear the waves and a train in the distance.
+          landmarks:
+            - name: Vending Machine
+              description: Never seems to have anything left but lemon soda, mint soda, and canned hot coffee. Students say that if you put your coins in right at sunset, the first drink to drop shows who you're thinking about.
+            - name: Seawall Bench
+              description: Kaho Shiina sometimes writes lyrics here, and Yuma Shiraishi takes the long way round to pass by. After rain, one end of the bench always dries first, which started the rumor about "the seat saved for couples."
+        - name: Seireki Town Shopping Street
+          description: Two short shopping streets in front of the station that fill with students heading home after 17:00. The bookstore, florist, family restaurant, music shop, and convenience store are everyday hangouts off campus, and together they sponsor the Evening Breeze Lanterns that close the festival.
+          climate: Bright shop signs in the evening; on rainy days, umbrellas and school uniforms crowd under the narrow eaves.
+          landmarks:
+            - name: Umineko Books
+              description: An independent bookstore the Literature Club often visits. The owner keeps ten years of festival publications and is supplying the last batch of recycled paper for the Spring Mint special issue.
+            - name: Orange House Family Restaurant
+              description: Good for meeting up in a group, studying together, and disguising a serious talk as chat over the menu.
+            - name: Hoshisuna Music
+              description: Where the Light Music Club buys strings and picks; Kaho can spend ages in the corner where you try out instruments. Three days before the main-stage rehearsal, the shop offers students a free check of one instrument.
+        - name: Administrative Building and Courtyard
+          description: The hub of festival business, between the classroom building and the Club Building. The Student Council Room keeps the budget sheets, venue maps, and club registrations; the courtyard below is the most public stage for lunchtime announcements and festival previews.
+          climate: Bright and noisy by day, quiet soon after school lets out; the Student Council Room's lights are often still on at 18:00.
+          landmarks:
+            - name: Student Council Room
+              description: Where Haruka Saegusa chairs the budget reviews and Yuma Shiraishi checks club registrations. The master progress chart on the wall changes color at fourteen, seven, and three days on the countdown.
+            - name: Courtyard Notice Board
+              description: Where the Newspaper Club puts out festival extras and corrections to rumors, the Light Music Club holds open listening sessions, and Class 2-B recruits volunteers for the Sea Breeze Post.
+- contract: world.dimensions@1
+  key: factions
+  value:
+    name: Factions
+    schema:
+      items:
+        properties:
+          name:
+            title: Name
+          description:
+            title: Description
+          type:
+            title: Type
+          influence:
+            title: Influence
+          leader:
+            title: Leader
+          headquarters:
+            title: Base
+          relations:
+            items:
+              properties:
+                targetId:
+                  title: Target
+                type:
+                  title: Type
+                description:
+                  title: Description
+            title: Relations
+    initialValue:
+      - id: student-council
+        name: Harukaze Academy Student Council
+        description: Runs the school festival, club budgets, clubroom assignments, and discipline on campus. It stands for rules and procedure, and takes pressure from teachers, clubs, and students all at once.
+        leader: Student Council President · Haruka Saegusa
+        headquarters: 2nd Floor, Administrative Building · Student Council Room
+        relations:
+          - description: Because the Literature Club is short of members, the Student Council is deciding whether it keeps a room of its own.
+          - description: The Light Music Club needs Student Council approval for its main-stage rehearsal times and its volume requests.
+          - description: Class 2-B's Sea Breeze Post has to get its courtyard booth and the content of its anonymous messages approved.
+      - id: literature-club
+        name: Literature Club
+        description: A small, longstanding club with few members that still insists on making a festival special issue, this year called Spring Mint. Its members treasure the old room, their back issues, and the recycled paper Umineko Books has set aside for them.
+        leader: Mio Kamishiro
+        headquarters: 3rd Floor, Club Building · Literature Club Room
+        relations:
+          - description: Often competes with the Newspaper Club for the same interviewees because their topics overlap; this year the two clubs could swap a page, so that short stories, interviews, and rumor-busting together help the Literature Club pass the review.
+      - id: news-club
+        name: Newspaper Club
+        description: The Newspaper Club follows campus rumors and controls festival coverage. It is preparing the Fact-or-Rumor Wall. Its members act fast and sometimes misjudge boundaries; an interview can bring an opportunity or make a misunderstanding worse.
+        leader: Rin Asakura
+        headquarters: 2nd Floor, Club Building · Newspaper Club Editorial Office
+        relations:
+          - description: Needs the Student Council's permission to interview people, and regularly gives the council headaches.
+      - id: light-music-club
+        name: Light Music Club
+        description: A band club with its sights on the festival's main stage and the last song before the festival closes. The mood is loose, but the pressure in rehearsal is intense. Members tend to pass off working hard as "just messing around," and Kaho Shiina's new song still has no real name.
+        leader: Kaho Shiina
+        headquarters: 1st Floor, Club Building · Practice Room
+        relations:
+          - description: Newspaper Club coverage can win the Light Music Club votes, and it can also turn a botched rehearsal into the talk of the school.
+      - id: class-2b
+        name: Class 2-B
+        description: The class the player transfers into, and the main stage for everyday relationships, cleaning duty, lunch breaks, rumors, and the class festival project. Its booth, the Sea Breeze Post, seals away postcards visitors write to their future selves until next year.
+        leader: Homeroom Teacher · Chihiro Onodera
+        headquarters: 2nd Floor, Classroom Building · Class 2-B Classroom
+        relations:
+          - description: Mio Kamishiro is both class president and Literature Club president, so class business and club pressure often pile up together.
+          - description: Rin Asakura collects rumors in class, but she also protects the people she truly cares about.
+      - id: shopping-street
+        name: Seireki Town Shopping Street
+        description: The little shopping district in front of the station, where students buy supplies, study together, run into each other, and take the long way home after school.
+        leader: Head of the Shopping Street Association · owner of Umineko Books
+        headquarters: In front of Seireki Station
+- contract: world.dimensions@1
+  key: powerSystem
+  value:
+    name: Relationship Progression
+    schema:
+      properties:
+        name:
+          title: Name
+        type:
+          title: Type
+        description:
+          title: Description
+        rules:
+          title: Rules
+        tiers:
+          items:
+            properties:
+              name:
+                title: Name
+              rank:
+                title: Rank
+              description:
+                title: Description
+          title: Stages
+    initialValue:
+      name: Affection and Distance
+      description: Trust, curiosity, dependence, jealousy, pressure, and personal boundaries shape how the characters relate to the player. The five stages below apply to the five romance routes. The Affinity panel has its own tiers, and the supporting characters' non-romantic relationships are tracked separately.
+      rules:
+        - Relationships move forward through concrete events and dialogue choices; for the five route characters, boundary violations raise Pressure under the Heart Routes rules, and clear harm can set a route back one stage.
+        - A character's Affection, Pressure, and Public Closeness don't have to change together.
+        - Festival preparations, exams, club crises, and rumors push relationships from one stage to the next.
+        - Affinity is goodwill and closeness, which can include attraction on a romance route; Trust is willingness to confide a secret, Pressure is the real-world weight they carry, and Public Closeness is how the classmates around them read the relationship.
+        - When the player keeps promises, remembers details, and respects silences, Trust goes up first; favoritism in public, jokes that go too far, or pushing for someone's feelings raise Pressure and Rumor Heat first.
+        - A single everyday choice usually changes the numbers only a little. A stage advances after a memorable event, such as finishing a task together, confiding a secret, resolving a misunderstanding, or making an explicit promise. Numbers alone cannot advance it.
+        - After a relationship stage changes, there must be visible differences in what the character calls the player, whether they offer invitations, where they're willing to show up, and how close they stand in public.
+      tiers:
+        - name: Just met
+          description: Ordinary conversation is possible; the character keeps a polite distance.
+        - name: Friends
+          description: The character shares everyday worries or invites the player to things, starts remembering the player's likes, and changes what they call them.
+        - name: Crush
+          description: The character clearly cares, tests the waters, or asks to spend time alone, but in public is still held back by rumors and duties.
+        - name: On the verge
+          description: The relationship is close to being confirmed; misunderstandings, promises, or choices about the future still have to be dealt with.
+        - name: Together
+          description: The character and the player confirm where they stand with each other and face the choices after the festival together. This comes from a long run of events and should not be reached early in festival prep.
+- contract: world.dimensions@1
+  key: history
+  value:
+    name: History
+    schema:
+      items:
+        properties:
+          era:
+            title: When
+          name:
+            title: Name
+          description:
+            title: Description
+          significance:
+            title: Significance
+    initialValue:
+      - era: Ten years ago
+        name: Harukaze Academy moves to its seaside campus
+        description: The school moved to the slopes of Seireki, and the new campus kept the old Club Building as a symbol of tradition.
+      - era: Seven years ago
+        name: Save the Old Clubhouse campaign
+        description: The first cohort to move to the new campus started a petition and saved the old wooden Club Building. Both the Literature Club and the Light Music Club count it as part of their club's tradition.
+      - era: Three years ago
+        name: The spring school festival is reorganized
+        description: The festival changed from class exhibits to joint projects by clubs and classes, and the Student Council's power grew.
+      - era: Two years ago
+        name: The Evening Breeze Lanterns become the closing tradition
+        description: The shopping street lent the school its leftover string lights, and at the close of the festival they were lit one by one from the courtyard down to Sakurazaka. Students started using "who you watch the last light with" as a code for a date they won't admit to.
+      - era: Last year
+        name: The Light Music Club's main-stage mishap
+        description: The Light Music Club's equipment failed during the festival preview, and the club nearly lost its place on this year's main stage. Kaho has never been able to let it go.
+      - era: This term
+        name: Literature Club merger review
+        description: The Literature Club was put on the merger list for lack of members, and its festival publication became its last chance to keep the club.
+      - era: Recently
+        name: A transfer student arrives
+        description: The player transfers into Class 2-B and becomes a new unknown that the class, the Literature Club, the Newspaper Club, the Light Music Club, and the Student Council have all noticed.
+- contract: world.dimensions@1
+  key: economy
+  value:
+    name: Economy
+    schema:
+      properties:
+        currencies:
+          items:
+            properties:
+              name:
+                title: Name
+              symbol:
+                title: Symbol
+              description:
+                title: Description
+          title: Currencies
+        resources:
+          title: Resources
+        tradeNotes:
+          title: Trade
+    initialValue:
+      currencies:
+        - name: Allowance
+          symbol: ¥
+          description: For drinks, bento, club supplies, and little things for after-school dates.
+        - name: Favors
+          description: Favors earned by covering cleaning duty, carrying equipment, keeping secrets, and keeping someone company at practice.
+      resources:
+        - Club budget
+        - Festival booth slot
+        - Interview permission
+        - Practice room booking
+        - Pages in the special issue
+        - Main-stage rehearsal slot
+        - Swapped cleaning duty
+        - Time walking home together
+        - Sea Breeze Post booth shift
+        - Evening Breeze Lanterns volunteer spot
+        - Recycled paper for the Literature Club's special issue
+        - Space on the Newspaper Club's Fact-or-Rumor Wall
+      tradeNotes: Most trades run on favors. Helping carry equipment, covering someone's cleaning duty, keeping a secret, or keeping someone company at practice often matters more than money. Money is for drinks, bento, flowers, guitar strings, and materials for the publication; relationships move forward by keeping promises.
+- contract: world.dimensions@1
+  key: socialStructure
+  value:
+    name: Society
+    schema:
+      properties:
+        classes:
+          items:
+            properties:
+              name:
+                title: Name
+              rank:
+                title: Rank
+              description:
+                title: Description
+          title: Groups
+        races:
+          items:
+            properties:
+              name:
+                title: Name
+              description:
+                title: Description
+              traits:
+                title: Traits
+          title: People
+        notes:
+          title: Notes
+    initialValue:
+      classes:
+        - name: Transfer student
+          description: The player's starting role. Easy to notice and easy to surround with rumors; being a blank page lets the player get into different circles.
+        - name: Class officers
+          description: Handle class business, and know the event schedule and who gets along with whom.
+        - name: Core club members
+          description: The people driving the festival projects, who often bury their own feelings in the work.
+        - name: Student Council members
+          description: Stand for rules and order, and take pressure from both the teachers and the students.
+        - name: Familiar faces on the shopping street
+          description: Familiar people off campus, including the bookstore owner, music shop clerk, and family restaurant staff. The player may run into them or hear news from them.
+      races:
+        - name: Ordinary students
+          description: No supernatural identities; the main conflicts come from feelings, grades, family, and choices about the future.
+          traits:
+            - Sensitive to what others think of them
+            - Hide what they really think in group life
+            - Wrap their anxieties in clubs, grades, and jokes
+      notes: Classes, clubs, the Student Council, and the places people go after school bring the characters together. Others may notice whom you save a seat for at lunch, whose cleaning duty you cover, or who leaves with you before the closing announcement. Private promises, things done together, and a change in how someone addresses you build trust and closeness.
+- contract: world.dimensions@1
+  key: tone
+  value:
+    name: Tone
+    schema:
+      properties:
+        genres:
+          title: Genres
+        contentRating:
+          title: Rating
+        narrativeStyle:
+          title: Narrative style
+        themes:
+          title: Themes
+    initialValue:
+      genres:
+        - School romance
+        - Coming-of-age slice of life
+        - Light ensemble
+      narrativeStyle: Delicate, restrained, dialogue first. Show feelings through actions and pauses; avoid overblown drama and adult content.
+      themes:
+        - Finding where you belong after transferring
+        - Shared goals before the festival
+        - Unspoken feelings and misunderstandings
+        - Keeping a club alive
+        - Figuring out who you are as a teenager
+        - Small-town rumors and being watched
+        - Balancing the rules against what you want
+        - The closeness of making something together
+        - Seniors saying goodbye and passing things on
+        - Holding on to old things
+        - Choosing where to be, and what you miss
+        - Public rumors and private feelings
+        - Goodbyes before the festival ends
+- contract: world.dimensions@1
+  key: mechanics
+  value:
+    name: Play Style
+    schema:
+      properties:
+        combatStyle:
+          title: Combat
+        difficulty:
+          title: Difficulty
+        skillSystem:
+          title: Checks
+        customRules:
+          title: House rules
+    initialValue:
+      skillSystem: Relationships move forward through dialogue choices, activities together, promises kept, and festival tasks. Keep an eye on Affection, Trust, Pressure, Rumor Heat, Public Closeness, and the festival countdown.
+      customRules:
+        - Each turn, try to keep one or two main characters at the center of the conversation.
+        - Characters keep their feelings understated when they like someone; hints, jokes, silences, and actions come first.
+        - The festival countdown naturally puts pressure on everyone's tasks.
+        - The player can choose to join a club, help with festival prep, look into a rumor, or spend time alone with one character.
+        - The short reply options should offer three or four natural ways to say something, covering different tones such as gentle, direct, observant, and lightly teasing.
+        - Move only one clear emotional beat forward per turn; don't resolve the core conflicts of several characters at once.
+        - Public scenes mainly affect Rumor Heat and Public Closeness; private scenes mainly affect Trust and Pressure.
+        - In dialogue mode, the reply options should sound like things the player would naturally say, not like task buttons in a system.
+        - A school day moves through before morning reading, the morning breaks, lunch, after school, dusk, and after closing; whenever the story clearly moves to a new time slot, mention the bell, the light, the weather, or the next plan.
+        - Before morning reading and during breaks, Class 2-B is the anchor; at lunch the player can go to the classroom, the library, or the courtyard; after school, the Club Building and the shopping street; dusk is for Sakurazaka Seawall and the Club Building Rooftop.
+        - When a scene is first established, the location changes, or the scene changes between day and night, emit scene.set with a standard location name; the classroom, Club Building, Library, Sakurazaka Seawall, and Seireki Town Shopping Street should match the world's built-in day and night backdrops first.
+        - Use day before sunset, and night after sunset, after the closing announcement, or in a clearly nighttime passage; when the variant switches, the lighting, the color of the sea outside the window, and whether characters should have gone home change with it.
+        - Emit stage.direction when characters enter, leave, become the focus of the conversation, change position, or change outfit, expression, or pose; merge every change in a turn into one cues array, and when there is no matching visual variant, leave out the visual fields and use the default portrait.
+        - A character's entrance must fit their usual schedule or have a temporary task to explain it. Keep one or two speakers per turn; others can pass by, leave notes, appear in rumors, or arrange a later meeting. Do not put all eight in one scene.
+        - "The key festival milestones on the countdown are: the first budget review at fourteen days, exams and the manuscript check at ten, the main-stage preview at seven, the special-issue deadline and the dress rehearsal at three, festival-eve setup at one, and at zero the festival itself and the Evening Breeze Lanterns."
+        - Rumors go seed → spreading → heating up → cleared / confirmed / redirected; every rumor needs a source, a place where it spread, and the characters it affects, and it never becomes known across the whole school out of nowhere.
+- contract: world.dimensions@1
+  key: startingConditions
+  value:
+    name: Opening
+    schema:
+      properties:
+        openingScenario:
+          title: Opening scene
+        startingLocation:
+          title: Starting point
+        playerConstraints:
+          title: Constraints
+        startingResources:
+          properties:
+            allowance:
+              title: Allowance (yen)
+          title: Starting resources
+        openingHook:
+          title: Hook
+        openingChips:
+          title: Opening moves
+    initialValue:
+      openingScenario: The second Monday of April, 8:20, ten minutes before the morning reading bell. You have just transferred into Class 2-B at Harukaze Academy, and the classroom still smells of chalk dust and sea breeze. The back-row seat by the window is empty. Class President Mio Kamishiro sets a class schedule on the corner of the desk, Rin Asakura of the Newspaper Club holds up her interview notebook from the back of the room, and the Light Music Club's guitar drifts in from outside the window as someone tunes up. Passing the door, Student Council Vice President Yuma Shiraishi hands a club registration form to the teacher, and the bulletin board beside the blackboard says the spring school festival is twenty-one days away. The first things you can answer are Mio's offer to show you around the school and Rin's lunchtime interview; the guitar and the club registration point to where you might go after school.
+      startingLocation: Class 2-B · Window Seat
+      playerConstraints:
+        - The player is a second-year transfer student.
+        - The player has no club at the start.
+        - All romance must stay teen-rated.
+        - The four opening characters are Mio Kamishiro, Rin Asakura, Kaho Shiina, and Yuma Shiraishi. Each starts at Just met with the player. Akane Toujou has yet to appear; they meet naturally when the player visits the library.
+        - The player can choose why they transferred, but the reason should serve everyday school life and the relationships.
+      openingHook: Before the morning reading bell, do you answer the class president's offer to show you around, or the Newspaper Club's lunchtime interview first?
+      openingChips:
+        - Ask Mio to show me around the school
+        - Say yes to Rin's lunchtime interview
+        - Ask when club registration closes
+        - Remember the guitar tune from outside the window

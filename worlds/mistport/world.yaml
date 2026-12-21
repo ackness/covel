@@ -1,4 +1,5 @@
 # yaml-language-server: $schema=../../packages/shared/schemas/world-manifest.schema.json
+schemaVersion: 2
 id: mistport
 name: 雾港：雾静之时
 version: 0.4.0
@@ -12,9 +13,8 @@ author:
   name: Covel Contributors
   url: https://github.com/ackness/covel
 license: MIT
-cover: media/gallery/world-cover.webp
-accentColor: "oklch(72% 0.1 185)"
-# 采用经典故事组合包与叙事判定；data/ 约定自动接入核心任务、记忆、世界规则、故事事件与世界时间，不启用掷骰、背包或好感插件。
+cover: assets/gallery/world-cover.webp
+accentColor: oklch(72% 0.1 185)
 plugins:
   - pack:traditional-story
   - contract:world.flow@1

@@ -24,6 +24,8 @@ contributes:
         - presence
   data:
     blueprints:
+      visibility: public
+      readMode: readonly
       schema: ./schemas/blueprints.schema.json
       description: Roleplay notes of the world's characters, by character id.
       accepts:
@@ -31,21 +33,57 @@ contributes:
       authoring:
         title: Character profiles
         hint: >-
-          Write the notes in the record of the character they are for, under
-          `blueprint`. The record already gives the character's name,
-          description, type and fields: do not repeat them. The narrative
-          reads the notes of the characters in the session, except the
-          player's. It plays a character from `persona` (`summary`, `traits`,
-          `goals`, `fears`, `secrets`, `voice`, `style`), from `rules` (at
-          most three, highest `priority` first), from `dialogueExamples` (at
-          most two) and from `scenarioDefaults.relationships`, whose keys are
-          `player`, a character's id or the id of a dimension entry. `voice`
-          says how the character speaks. A secret is for the narrator, who
-          does not state it before the story reveals it.
+          Write one record per character keyed by that character's id. The
+          character record already gives the character's name, description,
+          type and fields: do not repeat them. The narrative reads the notes of
+          the characters in the session, except the player's. It plays a
+          character from `persona` (`summary`, `traits`, `goals`, `fears`,
+          `voice`, `style`), from `rules` (at most three, highest `priority`
+          first), from `dialogueExamples` (at most two) and from
+          `scenarioDefaults.relationships`, whose targets are `player`, a
+          character's id or the id of a dimension entry. `voice` says how the
+          character speaks. Narrator-only secrets belong in `character.secrets@1`.
         example: ./examples/blueprint.json
         generate: default
-        characterField: blueprint
+        translatablePaths:
+          - persona.summary
+          - persona.traits[]
+          - persona.goals[]
+          - persona.fears[]
+          - persona.voice
+          - persona.style
+          - rules[].text
+          - dialogueExamples[].user
+          - dialogueExamples[].character
+          - scenarioDefaults.opening
+          - scenarioDefaults.location
+          - scenarioDefaults.schedule.schoolHours
+          - scenarioDefaults.schedule.afterSchool
+          - scenarioDefaults.relationships[].note
+    secrets:
+      visibility: hidden
+      readMode: readonly
+      schema: ./schemas/secrets.schema.json
+      description: Narrator-only secrets of the world's characters, by character id.
+      accepts:
+        - character.secrets@1
+      authoring:
+        title: Character secrets
+        hint: >-
+          Write one hidden record per character keyed by that character's id
+          with `secrets`: short facts known only to the narrator. They shape how
+          the character behaves and are never exposed in public character views.
+        translatablePaths:
+          - secrets[]
     presence:
+      visibility: public
+      readMode: seed
+      assets:
+        kinds: [image]
+        refPaths:
+          - avatar.assetId
+          - sprite.assetId
+          - visuals.variants[].sprite.assetId
       schema: ./schemas/presence.schema.json
       description: Importable character media presence records.
       accepts:
@@ -53,36 +91,27 @@ contributes:
       authoring:
         title: Character portraits list
         hint: >-
-          Do not write this file by hand. It maps characters to portrait files
-          by content hash. Generate the portraits first, then generate this
-          file; see docs/worlds/portraits.md.
-        source:
-          path: media/presence.json
-          key: characterId
-    assets:
-      schema: ./schemas/assets.schema.json
-      description: Media asset index records imported from world packages.
-      accepts:
-        - character.portrait-assets@1
-      authoring:
-        title: Portrait images
-        hint: >-
-          A directory of portrait image files. The world supplies only the
-          files; the index records are produced at import.
-        source:
-          path: media/portraits
+          Maps each character to portrait and sprite assets under `assets/`.
+        translatablePaths:
+          - displayName
+          - style
+        references:
+          - path: characterId
+            to: world-character
   ui:
     right:
       - ./ui/character-presence-panel.json
 ---
 
-Character Profiles holds the roleplay notes and portraits of the world's
-characters. A world writes a character's notes in that character's record
-(`blueprint`), and the kernel imports them into `blueprints`, keyed by the
-character's id; `presence` and `assets` come from the world's media. The notes
+Character Profiles holds the roleplay notes, narrator-only secrets, and
+portraits of the world's characters. A world supplies public roleplay notes via
+`character.blueprints@1` and narrator-only secrets via hidden
+`character.secrets@1` records, both keyed by the character's id; `presence`
+references portrait and sprite assets under `assets/`. The notes and secrets
 are read-only during play. The manual `presence` runtime stores a character's
 portrait, sprite, voice, and visual variants, which the `character.visual@1`
 slot projects onto the stage: the portrait panel calls it when the player
-uploads a replacement portrait. A `prompt.segment@1` provider gives story runtimes the roleplay
-notes of each character in the session (`<character-notes>`). This root `PLUGIN.md` is metadata only — executable runtimes live
-under `runtimes/`.
+uploads a replacement portrait. A `prompt.segment@1` provider gives story
+runtimes the roleplay notes and hidden secrets of each character in the session
+(`<character-notes>`). This root `PLUGIN.md` is metadata only — executable
+runtimes live under `runtimes/`.

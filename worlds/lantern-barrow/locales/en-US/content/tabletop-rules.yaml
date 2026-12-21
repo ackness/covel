@@ -1,0 +1,16 @@
+- contract: tabletop-rules.rules.initial@1
+  key: creation
+  value:
+    attributes:
+      - id: might
+        label: Might
+      - id: agility
+        label: Agility
+      - id: endurance
+        label: Endurance
+      - id: wits
+        label: Wits
+      - id: insight
+        label: Insight
+      - id: presence
+        label: Presence

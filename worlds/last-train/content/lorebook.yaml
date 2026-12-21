@@ -1,0 +1,113 @@
+- contract: world.lorebook@1
+  key: line-4
+  order: 0
+  value:
+    id: line-4
+    strategy: selective
+    keys:
+      - Line 4
+      - tunnel
+    content: Line 4 passes under the River Calder between Wharf Street on the low bank and Mercer Park, nine hundred meters ahead and uphill. The bore dips beneath the riverbed before climbing out the far side. Every hundred and twenty meters, heavy numbered doors seal short cross-passages to the parallel tunnel.
+- contract: world.lorebook@1
+  key: wharf-street
+  order: 1
+  value:
+    id: wharf-street
+    strategy: selective
+    keys:
+      - Wharf Street
+      - pump room
+    content: Wharf Street sits on the low bank behind the train, where the pump room is meant to keep the riverbed dip dry. When the grid failed, the pumps fell silent. No one on board knows for certain whether they can be cranked back to life by hand, or how deep the water stands between the train and the pump room.
+- contract: world.lorebook@1
+  key: crossover
+  order: 2
+  value:
+    id: crossover
+    strategy: selective
+    keys:
+      - crossover
+      - Mercer Park
+      - stair
+    content: Roughly four hundred meters ahead, the two Line 4 tunnels open into a broad crossover chamber with an emergency stair to street level; Mercer Park station lies another five hundred meters uphill. The stair door at the top pushes outward and is meant to remain unlocked.
+- contract: world.lorebook@1
+  key: blackout
+  order: 3
+  value:
+    id: blackout
+    strategy: selective
+    keys:
+      - blackout
+      - storm
+      - surge
+    content: At 23:47, the storm surge cleared the river wall and blacked out the city grid. Phone masts are down or limping on backup batteries, giving only fleeting bars of signal. Control is running on emergency power while trying to account for every stranded train at once.
+- contract: world.lorebook@1
+  key: tunnel-safety
+  order: 4
+  value:
+    id: tunnel-safety
+    strategy: selective
+    keys:
+      - walkway
+      - track
+      - third rail
+    content: The walkway is a narrow concrete ledge hugging the tunnel wall, wide enough for single file. Though the power rail loses current in a blackout, staff are trained to treat it as live until Control confirms isolation. Water over the track bed already hides the sleepers and the drainage trough.
+- contract: world.lorebook@1
+  key: calder-floodwall
+  order: 5
+  value:
+    id: calder-floodwall
+    strategy: selective
+    keys:
+      - river
+      - wall
+      - floodwall
+      - water
+      - surge
+      - Calder
+    content: Calder's old stone embankment at the East Dockyards lies two feet lower than the Mercer Park bluff. When the storm surge cleared the coping at 23:47, water poured down the Wharf Street ventilation shaft into the river-bottom dip while upper districts stayed dry. At the current inflow rate, the track bed fills slowly at first and reaches the train's battery boxes around 02:36.
+- contract: world.lorebook@1
+  key: pump-refit
+  order: 6
+  value:
+    id: pump-refit
+    strategy: selective
+    keys:
+      - Graham
+      - bypass
+      - valve
+      - sump
+      - silt
+      - refit
+    content: Six years ago the Wharf Street pump room was converted to remote grid-powered relays, eliminating the full-time night attendant. Graham Pike fought that budget cut at the time and remembers where the heavy cast-iron manual bypass wheel still sits behind the south tool locker—though river silt tends to jam the non-return gate once water backs above the floor.
+- contract: world.lorebook@1
+  key: second-train-and-control
+  order: 7
+  value:
+    id: second-train-and-control
+    strategy: selective
+    keys:
+      - Control
+      - rescue
+      - second train
+      - signal
+      - radio
+      - behind
+    content: On battery backup, Line 4 Control sees only rough track-circuit occupancy lights, not carriage water levels. Another late train stopped two hundred meters closer to Wharf Street with an elderly conductor who could not keep radio contact; Control's 23:51 blanket instruction ("rescue coming from Wharf Street") assumed emergency crews could clear the flooded Wharf Street concourse stairs before reaching either train.
+- contract: world.lorebook@1
+  key: car-passengers
+  order: 8
+  value:
+    id: car-passengers
+    strategy: selective
+    keys:
+      - passengers
+      - Arthur
+      - cello
+      - Tomas
+      - wedding
+      - Maya
+      - Sam
+      - students
+      - Priya
+      - Ben
+    content: Among the forty passengers on board are Arthur Bell (seventy-three, retired dock clerk with asthma whom Nadia is tending near row four), Tomas Lind (cellist hugging a waterproofed wooden case with dry resin and spare gut strings), Maya and Sam Patel (newlyweds in soaked dress clothes sharing a half-full thermos and spare scarf), and engineering students Priya Nair and Ben Ortiz, who climbed onto the walkway ten minutes earlier behind Theo Marsh.

@@ -1,0 +1,39 @@
+- contract: tabletop-rules.rules.initial@1
+  key: creation
+  value:
+    id: creation
+    budget: 27
+    costs:
+      - 0
+      - 1
+      - 2
+      - 3
+      - 4
+      - 5
+      - 7
+      - 9
+    attributes:
+      - id: might
+        label: 力量
+        base: 8
+        max: 15
+      - id: agility
+        label: 敏捷
+        base: 8
+        max: 15
+      - id: endurance
+        label: 体魄
+        base: 8
+        max: 15
+      - id: wits
+        label: 智识
+        base: 8
+        max: 15
+      - id: insight
+        label: 感知
+        base: 8
+        max: 15
+      - id: presence
+        label: 魅力
+        base: 8
+        max: 15

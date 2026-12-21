@@ -1,0 +1,54 @@
+- contract: quests@1
+  key: two-messages
+  value:
+    name: 两条消息
+    description: 调度指令原地待命，救援队正从码头街赶来；基特手机上的照片里，黑水已漫进码头街站厅。趁车厢里的人还没自己乱了阵脚，先查清究竟哪一条靠得住。
+    giver: 这节车厢
+    reward: 一个全车人真能照着走的打算
+    deadline:
+      label: 在水漫到电池箱之前
+      missed: 没人弄清该信哪边之前，水已经漫上电池箱，车厢彻底黑了。从这往后，四十个人只能在黑暗里争吵。
+    objectives:
+      - id: reach-control
+        text: 通过驾驶室电台向调度问出明确答复
+      - id: check-the-photo
+        text: 查清那张站厅被淹的照片拍于何处、何时
+      - id: tell-the-car
+        text: 把查明的与没查明的，都摊开告诉车里的人
+- contract: quests@1
+  key: the-three-who-walked
+  value:
+    name: 先走的三个人
+    description: 西奥带着两个学生，拎走车上两盏灯里的一盏，沿着疏散平台往渡线室去了。打那以后再无音讯。赶在他们独自走到渡线室前追上他们，或者把话递过去。
+    giver: 达拉·奎因
+    reward: 西奥对这条隧道的熟悉，和三个有着落的人
+    objectives:
+      - id: reach-theo
+        text: 把话传到西奥那组人
+        deadline:
+          label: 在他们走到渡线室之前，大约 00:51
+          missed: 西奥那组人没等到你的消息就到了渡线室，自己选了路往前走。疏散平台上再看不见他们的灯光，你只能去找他们。
+      - id: meet-or-recall
+        text: 在渡线室与他们会合，或把他们叫回来
+- contract: quests@1
+  key: one-battery
+  value:
+    name: 一块电池
+    description: 地板下那块应急电池要扛起照明、车门、电台、风扇和手机充电口，可它撑不住全部。暗水还在往它那里涨。
+    giver: 达拉·奎因
+    reward: 一辆在要紧关头还亮着灯的车
+    objectives:
+      - id: read-the-gauge
+        text: 和达拉一起在驾驶室看电池表
+      - id: keep-graham
+        text: 留住格雷厄姆，别让他独自去泵房
+        deadline:
+          when:
+            affinity: Graham Pike
+          label: 趁格雷厄姆还听得进你的话
+          missed: 格雷厄姆不再听你的了，拎着备用灯独自往码头街泵房走去。要么派人去追，要么只能随他去。
+      - id: choose-priorities
+        text: 决定电池优先给哪些系统供电
+        deadline:
+          label: 在水没过膝盖之前
+          missed: 没人及时拍板。达拉自己切断了车门与充电口，好保住电台；半车人都把这笔账算到了你头上。

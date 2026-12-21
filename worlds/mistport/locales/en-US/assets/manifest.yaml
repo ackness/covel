@@ -1,0 +1,37 @@
+assets:
+  - id: gallery/ebb-tide-landing.png
+    title: The Ebb-Tide Landing
+    caption: A slick pier meets the steps at the water's edge; the salt-worn outlines of ruins fade into pale grey fog.
+  - id: gallery/main-pier-deep-ebb-bell.webp
+    title: Main Pier and the Tide-Bell Silhouette
+    caption: Slick timber planks on the Main Pier stretch into grey-white sea fog past iron bollards, wet mooring ropes, and a shuttered cold-light tide-stone lamp, with the bell tower's silhouette barely visible through the mist.
+  - id: gallery/su-yao-appraisal.png
+    title: Appraisal by Lamplight
+    caption: "A mood piece: Su Yao examines an ordinary relic awaiting appraisal, without revealing what it does or anything about the central mystery."
+  - id: gallery/world-cover.webp
+    title: The Harbor in Perpetual Mist
+    caption: Wet stone walkways and ruins bared by the ebb lead to the harbor in the foreground; cranes, boats and towers built up the cliff fade tier by tier into grey fog, lit here and there by warm lamps.
+  - id: portraits/chen-yuanshan.webp
+    title: Chen Yuanshan
+    caption: A grey-haired elder in a dark, embroidered robe holds up a dark, angular fragment. He smiles, but his gaze is appraising.
+  - id: portraits/grey-falcon.webp
+    title: Grey Falcon
+    caption: A short-haired man in a dark coat with an insignia holds a tightly shuttered metal fog-lamp that lets out only a thin slit of cold light.
+  - id: portraits/guildmaster-qi.webp
+    title: Old Qi
+    caption: White-haired and white-bearded, Old Qi holds a thick book. His face is gentle, and faint grey, translucent traces hang around his hands.
+  - id: portraits/iron-meg.webp
+    title: Iron Meg
+    caption: Iron Meg's messy short hair, scarred jaw, dark leathers and folded arms make a hard silhouette; her left forearm gives off a translucent grey mist.
+  - id: portraits/lin-yuanzhou.webp
+    title: Lin Yuanzhou
+    caption: A young apprentice holds a cold-light fog-lamp; his dark collar blends into the wet harbor, and a faint mark shows at his wrist.
+  - id: portraits/su-yao-guarded.webp
+    title: Su Yao · Guarded
+    caption: Su Yao holds her round appraisal mirror closer to her chest with a tense, guarded sidelong glance into the harbor fog.
+  - id: portraits/su-yao.webp
+    title: Su Yao
+    caption: Su Yao wears a dark Guild uniform with fine gold trim and holds a round appraisal mirror; her look is focused and restrained.
+  - id: portraits/xiao-shuang.webp
+    title: Frost
+    caption: A girl with long, pale hair, in a robe that covers her completely, tilts her head and raises one hand to her ear; her fingertips fade into a faint mist.

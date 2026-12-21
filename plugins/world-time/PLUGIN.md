@@ -25,6 +25,8 @@ contributes:
       ops: [set, merge, inc]
   data:
     definitions:
+      visibility: public
+      readMode: readonly
       schema: schemas/time-definition.schema.json
       description: How time is counted and how fast it passes in this world.
       accepts:
@@ -40,8 +42,15 @@ contributes:
           steps.
         example: ./examples/time-definition.json
         generate: offer
-        source:
-          path: data/time.yaml
+        translatablePaths:
+          - definition.name
+          - definition.calendar.era
+          - definition.calendar.months[].name
+          - definition.calendar.weekdays[]
+          - definition.calendar.periods[].name
+          - definition.phases[]
+          - definition.cycleLabel
+          - definition.evolution.prompt
   commands:
     - name: time
       description: Show the current time in the world. The story does not move forward.

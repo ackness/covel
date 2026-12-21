@@ -1,0 +1,14 @@
+- contract: stage.scenes@1
+  key: scene-registry
+  value:
+    scenes:
+      - name: Class 2-B
+        locationRef: Class 2-B/Window Seat/Bulletin Board by the Blackboard/Back Row Lockers
+      - name: Club Building
+        locationRef: Club Building/Literature Club Room/Light Music Club Practice Room/Newspaper Club Editorial Office/Club Building Rooftop
+      - name: Library
+        locationRef: Library/Second Floor Window Table/Back Issue Shelf/Checkout Desk Note Box
+      - name: Sakurazaka Seawall
+        locationRef: Sakurazaka Seawall/Vending Machine/Seawall Bench
+      - name: Seireki Town Shopping Street
+        locationRef: Seireki Town Shopping Street/Umineko Books/Orange House Family Restaurant/Hoshisuna Music

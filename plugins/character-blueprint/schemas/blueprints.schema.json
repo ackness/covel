@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "plugin://character-blueprint/blueprints",
-  "description": "Roleplay notes of one character, written in the character's record. The record gives the character's id, name, type, description and fields; the notes do not repeat them.",
+  "description": "Public roleplay notes of one character, keyed by character id. The character record gives the character's id, name, type, description and fields; narrator-only secrets live in character.secrets@1.",
   "type": "object",
   "properties": {
     "tags": {
@@ -15,7 +15,6 @@
         "traits": { "type": "array", "items": { "type": "string" } },
         "goals": { "type": "array", "items": { "type": "string" } },
         "fears": { "type": "array", "items": { "type": "string" } },
-        "secrets": { "type": "array", "items": { "type": "string" } },
         "voice": { "type": "string" },
         "style": { "type": "string" }
       },
@@ -40,8 +39,24 @@
         "opening": { "type": "string" },
         "location": { "type": "string" },
         "relationships": {
-          "type": "object",
-          "additionalProperties": { "type": "string" }
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": { "type": "string" }
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["id", "note"],
+                "properties": {
+                  "id": { "type": "string", "minLength": 1 },
+                  "note": { "type": "string", "minLength": 1 }
+                },
+                "additionalProperties": false
+              }
+            }
+          ]
         },
         "state": { "type": "object" }
       }

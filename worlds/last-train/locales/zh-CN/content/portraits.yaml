@@ -1,0 +1,20 @@
+- contract: character.portraits@1
+  key: npc-dara-quinn
+  value:
+    displayName: 达拉·奎因
+- contract: character.portraits@1
+  key: npc-theo-marsh
+  value:
+    displayName: 西奥·马什
+- contract: character.portraits@1
+  key: npc-nadia-haddad
+  value:
+    displayName: 娜迪娅·哈达德
+- contract: character.portraits@1
+  key: npc-graham-pike
+  value:
+    displayName: 格雷厄姆·派克
+- contract: character.portraits@1
+  key: npc-kit-alvarez
+  value:
+    displayName: 基特·阿尔瓦雷斯

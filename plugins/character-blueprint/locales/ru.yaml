@@ -9,12 +9,12 @@ PLUGIN.md:
       blueprints:
         authoring:
           title: Досье персонажей
+      secrets:
+        authoring:
+          title: Секреты персонажей
       presence:
         authoring:
           title: Список портретов персонажей
-      assets:
-        authoring:
-          title: Изображения портретов
 runtimes/presence/RUNTIME.md:
   description: Сохраняет портрет и голос персонажа.
 messages:

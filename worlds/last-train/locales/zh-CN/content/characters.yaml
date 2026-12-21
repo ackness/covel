@@ -1,0 +1,57 @@
+- contract: world.characters@1
+  key: npc-dara-quinn
+  value:
+    name: 达拉·奎因
+    aliases:
+      - 达拉
+      - 司机
+    description: 这趟车的司机，五十四岁，在四号线开了二十二年。达拉开车经历过水淹、火警，还有一回在默瑟公园站台上有人求婚。她沉稳、说话直白，把四十名乘客都当成自己的责任。调度让她把所有人留在车上，在有人给她一个更好的理由之前，她会照办。
+    fields:
+      role: 列车司机
+      specialty: 列车系统、调度规程，以及让一车人稳住
+      signature: 藏青色的司机抓绒外套，挂绳上的老花镜，驾驶室电台的话筒总在手边
+- contract: world.characters@1
+  key: npc-theo-marsh
+  value:
+    name: 西奥·马什
+    aliases:
+      - 西奥
+    description: 休班的信号维修工，二十七岁，认这些隧道靠的是联络通道门上喷的编号。你走到车头之前，他带着两个学生和车上的一盏灯爬上了疏散平台，往渡线室的楼梯去了。他手脚快，有主意，最受不了干等。
+    fields:
+      role: 信号维修工（休班）
+      specialty: 隧道布局、联络通道和信号设备
+      signature: 灰色工装连帽衫，绑带裂了的头灯，还有一张他自己画在排班表背面的隧道图
+- contract: world.characters@1
+  key: npc-nadia-haddad
+  value:
+    name: 娜迪娅·哈达德
+    aliases:
+      - 娜迪娅
+    description: 上夜班的护士，三十八岁，本来在去上班的路上。她接手照看多伊尔先生，一位一到空气发闷就喘不上气的老人，同时也留意着车里其他人。她务实，温和，而且绝不肯被人催着走。
+    fields:
+      role: 护士
+      specialty: 急救、分诊，以及在受惊的人身边保持镇定
+      signature: 雨衣里面是工作服，一串医院钥匙挂在挂绳上，还有一个几乎什么都能掏出来的帆布包
+- contract: world.characters@1
+  key: npc-graham-pike
+  value:
+    name: 格雷厄姆·派克
+    aliases:
+      - 格雷厄姆
+      - 派克先生
+    description: 退休的土木工程师，六十一岁，多年前参与过码头街泵房的翻修。他确信泵可以在车后方的泵房里手动启动，也想亲自去。他聪明，好面子，身体没有他以为的那么好。
+    fields:
+      role: 退休土木工程师
+      specialty: 水泵、排水，以及这条隧道当年是怎么建的
+      signature: 一件蜡布夹克，胸前口袋插着折尺，还有那个他坚持要保持干燥的大提琴盒
+- contract: world.characters@1
+  key: npc-kit-alvarez
+  value:
+    name: 基特·阿尔瓦雷斯
+    aliases:
+      - 基特
+    description: 外卖骑手，二十岁，还穿着那件亮色的骑手外套，带着充电宝，手里的手机不知怎么总能找到信号。码头街被淹的照片是他传开的，他说是他姐姐发来的。他想帮忙，也非常想被人相信。
+    fields:
+      role: 外卖骑手
+      specialty: 手机、信号、直播，以及很快打听到消息
+      signature: 荧光骑手外套，装在防水袋里的碎屏手机，还有一个用胶带缠着的充电宝

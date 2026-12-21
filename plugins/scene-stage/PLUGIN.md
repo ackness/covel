@@ -68,19 +68,14 @@ contributes:
       description: >-
         The most characters who can speak in one reply, from 1 to 4.
   data:
-    assets:
-      schema: ./schemas/assets.schema.json
-      description: Scene backdrop media index records imported from world packages.
-      accepts:
-        - stage.scene-assets@1
-      authoring:
-        title: Scene background images
-        hint: >-
-          A directory of scene background image files. The world supplies only
-          the files; the index records are produced at import.
-        source:
-          path: media/scenes
     scenes:
+      visibility: public
+      readMode: readonly
+      assets:
+        kinds: [image]
+        refPaths:
+          - scenes[].day.assetId
+          - scenes[].night.assetId
       schema: ./schemas/scenes.schema.json
       description: Scene background registry imported from world packages.
       accepts:
@@ -88,12 +83,11 @@ contributes:
       authoring:
         title: Scene background list
         hint: >-
-          Do not write this file by hand. It lists which background image belongs to
-          which scene. Generate the scene images first, then generate this
-          file; see docs/worlds/scenes.md.
-        source:
-          path: media/scenes.registry.json
-          key: registryId
+          Maps each scene to its day and optional night background assets under
+          `assets/`.
+        translatablePaths:
+          - scenes[].name
+          - scenes[].locationRef
   ui:
     theme:
       - ./ui/reading-theme.json

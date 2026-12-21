@@ -22,6 +22,8 @@ contributes:
       ops: [set, merge, inc, delete]
   data:
     affinity:
+      visibility: public
+      readMode: seed
       schema: ./schemas/affinity.schema.json
       description: >-
         Importable initial affinity records for key NPCs ({id, name, score,
@@ -36,8 +38,9 @@ contributes:
           `name` as that NPC's character blueprint, because later updates match
           by name. Keep `notes` to one or two sentences that explain the score.
         example: ./examples/affinity.json
-        source:
-          path: data/affinity.yaml
+        translatablePaths:
+          - name
+          - notes
   ui:
     right:
       - ./ui/affinity-panel.json

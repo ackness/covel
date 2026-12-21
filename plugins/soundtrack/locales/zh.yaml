@@ -7,9 +7,6 @@ PLUGIN.md:
     events:
       - description: 仅当提示词里列出了这个世界的音乐情绪时发射。故事的情绪明显变成其中某一种时发射，mood 按列出的写法原样填写。每回合最多一次；情绪没有变化时不要发射。mood 为 silence 表示停止音乐。
     data:
-      assets:
-        authoring:
-          title: 音乐文件
       tracks:
         authoring:
           title: 曲目列表

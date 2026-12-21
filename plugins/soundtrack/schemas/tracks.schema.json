@@ -18,7 +18,7 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "file"],
+        "required": ["id", "media"],
         "properties": {
           "id": {
             "type": "string",
@@ -30,10 +30,9 @@
             "type": "string",
             "description": "Name shown to the player while the track plays."
           },
-          "file": {
-            "type": "string",
-            "minLength": 1,
-            "description": "File name of the track in the music directory."
+          "media": {
+            "$ref": "#/$defs/mediaRef",
+            "description": "Audio asset reference (authored { assetId } or host-resolved MediaRef)."
           },
           "theme": {
             "type": "boolean",
@@ -92,6 +91,37 @@
           }
         }
       }
+    }
+  },
+  "$defs": {
+    "mediaRef": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["assetId"],
+          "properties": {
+            "assetId": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^(?!media/|assets/)[a-zA-Z0-9_-][a-zA-Z0-9_.-]*(?:/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)*$"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["id", "mime", "size"],
+          "properties": {
+            "id": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+            "mime": { "type": "string", "minLength": 1 },
+            "size": { "type": "integer", "minimum": 0 },
+            "assetId": { "type": "string", "minLength": 1 },
+            "url": { "type": "string" },
+            "meta": { "type": "object" }
+          },
+          "additionalProperties": true
+        }
+      ]
     }
   }
 }

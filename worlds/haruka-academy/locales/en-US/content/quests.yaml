@@ -1,0 +1,67 @@
+- contract: quests@1
+  key: preserve-literature-club
+  value:
+    name: Saving the Literature Club and Spring Mint
+    description: Short on members, the Literature Club faces a merger. A finished Spring Mint and genuine reader support are Mio's last proof for keeping the old clubroom.
+    giver: Mio Kamishiro
+    reward: The Literature Club keeps its third-floor room in the Old Club Building, and Mio lowers her guard
+    deadline:
+      label: Finish Spring Mint before the 3-day print cutoff
+      missed: The 3-day cutoff passes with no print-ready issue; turning the third-floor clubroom into a festival storeroom becomes all but impossible to stop.
+    objectives:
+      - id: visit-literature-room
+        text: Drop by the third-floor Literature Clubroom after school and take on the missing pages of Spring Mint's table of contents
+      - id: gather-budget-support
+        text: Gather reader reactions, extra hands, or archival backing before the budget review
+        deadline:
+          label: Prepare retention backing before the 14-day budget review
+          missed: The 14-day budget review closes without enough evidence, nudging the Literature Club closer to merger.
+      - id: finalize-spring-mint
+        text: Lock in the final manuscript with Mio and keep the Literature Club standing
+- contract: quests@1
+  key: finish-closing-song
+  value:
+    name: The Unfinished Closing Song
+    description: After last year's stumble on the main stage, Kaho's new song still stops short of its final verse. Winning back the closing slot begins with clearing the preview.
+    giver: Kaho Shiina
+    reward: The Light Music Club keeps the main-stage slot, and Kaho finishes the last song of this spring
+    deadline:
+      label: Clear the preview and final verse before the 7-day milestone ends
+      missed: The main-stage preview ends with Kaho's chorus left hanging; the closing slot is handed to another act.
+    objectives:
+      - id: hear-guitar-rehearsal
+        text: Listen to Kaho play through her finished verses in the practice room or along the Sakurazaka Seawall
+      - id: complete-final-verse
+        text: Help Kaho find where the final verse belongs and ease her fear of slipping again
+      - id: pass-stage-preview
+        text: Stand with the Light Music Club through the main-stage preview
+- contract: quests@1
+  key: rumor-wall-choice
+  value:
+    name: Columns of the Fact-or-Rumor Wall
+    description: The Newspaper Club is assembling its Fact-or-Rumor Wall for the festival, and whispers about your transfer and the clubs are creeping onto the board. What gets printed, held, or debunked will decide where everyone stands.
+    giver: Rin Asakura
+    reward: Trace the rumors to their source, earn Rin's trust, or shape the Newspaper Club's exhibit
+    deadline:
+      label: Set the board layout before the 3-day press cutoff
+      missed: The board goes up in a rush at cutoff, leaving unverified gossip pinned in the loudest version going around.
+    objectives:
+      - id: trace-rumor-source
+        text: Track down who started the active rumor and where it first caught fire
+      - id: choose-editorial-stance
+        text: Decide with Rin which truths belong in print and which private lines stay off the wall
+- contract: quests@1
+  key: sea-breeze-post-and-archives
+  value:
+    name: Sea Breeze Post and the Old Issue
+    description: Class 2-B's Sea Breeze Post booth still needs shifts and postcards settled, while a seven-year-old festival issue waits on the library shelf for someone to pick up its thread.
+    giver: Yuma Shiraishi & Akane Toujou
+    reward: Sea Breeze Post opens smoothly, revealing room inside the Student Council's rules and the Old Clubhouse's past
+    deadline:
+      label: Finish booth prep and archive sorting before festival-eve ends
+      missed: Festival-eve setup closes with Sea Breeze Post's wooden box and postcard racks unfinished, forcing a scaled-back stall on opening day.
+    objectives:
+      - id: organize-sea-breeze-post
+        text: Settle Class 2-B's Sea Breeze Post shifts and postcard supplies with the Student Council
+      - id: read-old-festival-issue
+        text: Pull the seven-year-old festival issue from the library shelf with Akane Toujou

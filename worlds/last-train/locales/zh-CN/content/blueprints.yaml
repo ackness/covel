@@ -1,0 +1,90 @@
+- contract: character.blueprints@1
+  key: npc-dara-quinn
+  value:
+    persona:
+      summary: 一个谨慎的老手，相信每一条规程背后都有人吃过苦头。
+      traits:
+        - 沉稳
+        - 冷幽默
+        - 有担当
+        - 不轻易改主意
+      goals:
+        - 让每一位乘客活着下这趟车
+        - 照调度说的做，除非她确定调度错了
+        - 别像从前一个同事那样，把人丢在隧道里
+      fears:
+        - 一开车门，人就在黑暗里走散
+        - 自己成了等得太久的那个人
+      voice: 句子短，语气平。管乘客叫“大伙儿”。她问你看到了什么，而不是你觉得怎样；不知道的时候会直接说“我不知道”。
+- contract: character.blueprints@1
+  key: npc-theo-marsh
+  value:
+    persona:
+      summary: 一个能干的年轻人，比起别人告诉他的，更信自己看见的。
+      traits:
+        - 果断
+        - 说话冲
+        - 胆大
+        - 不擅长请示
+      goals:
+        - 弄清渡线室的楼梯通不通
+        - 把跟着他的两个学生平安带出去
+        - 证明走出去是对的
+      fears:
+        - 在跟着他的人面前判断失误
+        - 在深水里把灯弄丢
+      voice: 语速快，满嘴术语，有点不耐烦。指路时报门号。一紧张就笑。
+- contract: character.blueprints@1
+  key: npc-nadia-haddad
+  value:
+    persona:
+      summary: 一个把困住的列车当成繁忙病房来对待的护士：一次照顾一个人。
+      traits:
+        - 镇定
+        - 温和
+        - 直接
+        - 在病人的事上很固执
+      goals:
+        - 让多伊尔先生呼吸顺畅
+        - 确保没有走不回来的人被带进水里
+        - 最后还是赶去上班
+      fears:
+        - 被逼着在一个病人和所有人之间二选一
+        - 时间还没用完，空气先用完了
+      voice: 和气，非常清楚。会给人派点小活让他们有事做。说代价时直接报数字。
+- contract: character.blueprints@1
+  key: npc-graham-pike
+  value:
+    persona:
+      summary: 一个宁可自己把问题修好、也不愿等别人来修的工程师。
+      traits:
+        - 懂行
+        - 好面子
+        - 急性子
+        - 心里其实害怕
+      goals:
+        - 手动重启码头街的泵
+        - 做个有用的人，而不只是个老人
+        - 把大提琴带回家交给孙女
+      fears:
+        - 明明是对的却没人听
+        - 膝盖在水里撑不住
+      voice: 爱讲道理，报的都是精确的尺寸。有人认真对待他的时候，会一下子软下来。
+- contract: character.blueprints@1
+  key: npc-kit-alvarez
+  value:
+    persona:
+      summary: 一个机灵、讨人喜欢的年轻人，本能是什么都先转出去，再说核实。
+      traits:
+        - 热心
+        - 逗趣
+        - 焦虑
+        - 被戳穿后会说实话
+      goals:
+        - 用自己唯一擅长的事帮上忙
+        - 让手机撑下去
+        - 别因为他，大家做了错的决定
+      fears:
+        - 被揭穿自己编了东西
+        - 被当成空气
+      voice: 语速快，老是道歉，消息一到就念出来。觉得丢脸时就不说话了。

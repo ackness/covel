@@ -1,0 +1,30 @@
+- contract: encounter.foes@1
+  key: bog-hound
+  value:
+    name: Bog hound
+    description: A starved grey hound that prowls the marsh fog and the tomb mouths in packs; it bites, and runs when the fight turns.
+- contract: encounter.foes@1
+  key: grave-robber
+  value:
+    name: Grave robber
+    description: A desperate soul who followed the rumours into the barrow with a crowbar and a poisoned knife. Here for loot; runs when beaten.
+- contract: encounter.foes@1
+  key: ossuary-dead
+  value:
+    name: Ossuary dead
+    description: The bones of the old village, crawling out of their niches to snatch at firelight. They feel no pain and never flee.
+- contract: encounter.foes@1
+  key: choir-wight
+  value:
+    name: Choir wight
+    description: A withered corpse that sings on and on in the Choir Gallery; bright light or shouting sends it lunging for the throat.
+- contract: encounter.foes@1
+  key: drowned-warden
+  value:
+    name: Drowned warden
+    description: A bloated tomb guard in rusted mail who rises from the black water of the flooded vault, dragging its chains.
+- contract: encounter.foes@1
+  key: barrow-king
+  value:
+    name: The Barrow King
+    description: The undying king on the throne who bargained with the marsh. Awake, he would rather bargain first; in a fight, one stroke splits a pillar.
