@@ -113,7 +113,7 @@ export function usePluginSelection(
             (pack) => pack.id === plan.selectedPackId,
           );
           setPackRequestedPlugins(new Set(initialPack?.requested ?? []));
-          setOtherSelectedPlugins(
+          setWorldRecommendedPlugins(
             new Set([
               ...[...defaultSelectedPluginIds(plan)].filter(
                 (id) => !initialPack?.requested.includes(id),
@@ -121,9 +121,11 @@ export function usePluginSelection(
               ...plan.selection.requestedPluginIds,
             ]),
           );
+          setManualSelectedPlugins(new Set());
           setExcludedPlugins(new Set(initialPack?.excluded ?? []));
           setPackExcludedPlugins(new Set(initialPack?.excluded ?? []));
           setActivePluginPackId(plan.selectedPackId ?? null);
+          setExplicitOnly(initialPack?.selectionPolicy === "explicit-only");
           initializedWorld.current = worldId;
         }
         setPluginPlan(plan);
@@ -155,16 +157,32 @@ export function usePluginSelection(
     pluginPlan?.selection.requiredContracts ?? NO_CONTRACTS;
   const requiredDataContracts =
     pluginPlan?.selection.requiredDataContracts ?? NO_CONTRACTS;
-  const [otherSelectedPlugins, setOtherSelectedPlugins] = useState<Set<string>>(
-    () => new Set(corePluginIds),
-  );
+  const [worldRecommendedPlugins, setWorldRecommendedPlugins] = useState<
+    Set<string>
+  >(() => new Set(corePluginIds));
+  const [manualSelectedPlugins, setManualSelectedPlugins] = useState<
+    Set<string>
+  >(() => new Set());
   // Pack ownership survives manual edits that clear the card's highlight.
   const [packRequestedPlugins, setPackRequestedPlugins] = useState<Set<string>>(
     () => new Set(),
   );
+  const [explicitOnly, setExplicitOnly] = useState(false);
   const selectedPlugins = useMemo(
-    () => new Set([...otherSelectedPlugins, ...packRequestedPlugins]),
-    [otherSelectedPlugins, packRequestedPlugins],
+    () =>
+      explicitOnly
+        ? new Set([...manualSelectedPlugins, ...packRequestedPlugins])
+        : new Set([
+            ...manualSelectedPlugins,
+            ...worldRecommendedPlugins,
+            ...packRequestedPlugins,
+          ]),
+    [
+      explicitOnly,
+      manualSelectedPlugins,
+      worldRecommendedPlugins,
+      packRequestedPlugins,
+    ],
   );
   const [excludedPlugins, setExcludedPlugins] = useState<Set<string>>(
     () => new Set(),
@@ -192,14 +210,20 @@ export function usePluginSelection(
     () => pluginPacks.find((pack) => pack.id === activePluginPackId) ?? null,
     [pluginPacks, activePluginPackId],
   );
-  const selectionPolicy = activePluginPack?.selectionPolicy;
+  const selectionPolicy = explicitOnly
+    ? ("explicit-only" as const)
+    : activePluginPack?.selectionPolicy;
+  const effectiveRequested = useMemo(
+    () =>
+      selectionPolicy === "explicit-only"
+        ? [...selectedPlugins]
+        : [...selectedPlugins, ...worldRequiredPluginIds],
+    [selectionPolicy, selectedPlugins, worldRequiredPluginIds],
+  );
   const resolution = useMemo(
     () =>
       resolveSessionPlugins({
-        requested:
-          selectionPolicy === "explicit-only"
-            ? [...selectedPlugins]
-            : [...selectedPlugins, ...worldRequiredPluginIds],
+        requested: effectiveRequested,
         excluded: [...excludedPlugins],
         plugins: candidates,
         requiredContracts,
@@ -208,9 +232,8 @@ export function usePluginSelection(
       }),
     [
       candidates,
-      selectedPlugins,
+      effectiveRequested,
       excludedPlugins,
-      worldRequiredPluginIds,
       requiredContracts,
       requiredDataContracts,
       selectionPolicy,
@@ -247,18 +270,20 @@ export function usePluginSelection(
         (item) =>
           item.code === "approval-required" &&
           (selectedPlugins.has(item.pluginId) ||
-            worldRequiredPluginIds.has(item.pluginId) ||
-            candidates.some(
-              (candidate) =>
-                candidate.id === item.pluginId &&
-                requiredDataContracts.some((contract) =>
-                  candidate.acceptsWorldData?.includes(contract),
-                ),
-            )),
+            (selectionPolicy !== "explicit-only" &&
+              (worldRequiredPluginIds.has(item.pluginId) ||
+                candidates.some(
+                  (candidate) =>
+                    candidate.id === item.pluginId &&
+                    requiredDataContracts.some((contract) =>
+                      candidate.acceptsWorldData?.includes(contract),
+                    ),
+                )))),
       ),
     [
       resolution,
       selectedPlugins,
+      selectionPolicy,
       worldRequiredPluginIds,
       candidates,
       requiredDataContracts,
@@ -267,10 +292,10 @@ export function usePluginSelection(
   const dependentsOff = useMemo(
     () =>
       disabledDependents(resolution, {
-        requested: [...selectedPlugins, ...worldRequiredPluginIds],
+        requested: effectiveRequested,
         plugins: candidates,
       }),
-    [resolution, selectedPlugins, worldRequiredPluginIds, candidates],
+    [resolution, effectiveRequested, candidates],
   );
   const selectedPluginIdSet = useMemo(
     // Keep pending requests checked so they can be deselected and submitted
@@ -346,6 +371,7 @@ export function usePluginSelection(
       if (!pack) return;
       setLastToggle(null);
       setActivePluginPackId(pack.id);
+      setExplicitOnly(pack.selectionPolicy === "explicit-only");
       setPackRequestedPlugins(new Set(pack.requested));
       const excluded = new Set(excludedPlugins);
       for (const id of packExcludedPlugins) excluded.delete(id);
@@ -402,9 +428,11 @@ export function usePluginSelection(
       ].filter((id) => !minimal.has(id)),
     );
     setActivePluginPackId(null);
-    setPackRequestedPlugins(new Set());
+    setExplicitOnly(false);
+    setPackRequestedPlugins(new Set(story));
     setPackExcludedPlugins(offForMinimal);
-    setOtherSelectedPlugins(new Set([...defaultRequests, ...story]));
+    setWorldRecommendedPlugins(new Set(defaultRequests));
+    setManualSelectedPlugins(new Set());
     setExcludedPlugins(new Set(offForMinimal));
   }, [
     plugins,
@@ -434,23 +462,28 @@ export function usePluginSelection(
         enabled: enabling,
         before: enabledPluginIds,
       });
-      const next = new Set(
-        enabling ? [name, ...otherSelectedPlugins] : otherSelectedPlugins,
+      const nextManual = new Set(
+        enabling ? [name, ...manualSelectedPlugins] : manualSelectedPlugins,
       );
-      if (!enabling) next.delete(name);
+      if (!enabling) nextManual.delete(name);
       const excluded = new Set(excludedPlugins);
       if (enabling) {
         excluded.delete(name);
         const replacement = resolveSessionPlugins({
-          requested: [
-            ...next,
-            ...packRequestedPlugins,
-            ...worldRequiredPluginIds,
-          ],
+          requested:
+            selectionPolicy === "explicit-only"
+              ? [...nextManual, ...packRequestedPlugins]
+              : [
+                  ...nextManual,
+                  ...worldRecommendedPlugins,
+                  ...packRequestedPlugins,
+                  ...worldRequiredPluginIds,
+                ],
           excluded: [...excluded],
           plugins: candidates,
           requiredContracts,
           requiredDataContracts,
+          selectionPolicy,
         });
         // A successful explicit choice replaces only previously active conflicts.
         // Keep unresolved requests so missing dependencies still reach validation.
@@ -462,18 +495,19 @@ export function usePluginSelection(
                 rejected.code === "single-provider-conflict" ||
                 rejected.code === "event-topic-conflict")
             ) {
-              next.delete(rejected.pluginId);
+              nextManual.delete(rejected.pluginId);
               excluded.add(rejected.pluginId);
             }
           }
         }
       } else excluded.add(name);
       setExcludedPlugins(excluded);
-      setOtherSelectedPlugins(next);
+      setManualSelectedPlugins(nextManual);
     },
     [
       lockedPluginIds,
-      otherSelectedPlugins,
+      manualSelectedPlugins,
+      worldRecommendedPlugins,
       packRequestedPlugins,
       selectedPluginIdSet,
       excludedPlugins,
@@ -481,6 +515,7 @@ export function usePluginSelection(
       worldRequiredPluginIds,
       requiredContracts,
       requiredDataContracts,
+      selectionPolicy,
       enabledPluginIds,
     ],
   );
@@ -494,7 +529,8 @@ export function usePluginSelection(
       const without = (previous: ReadonlySet<string>) =>
         new Set([...previous].filter((id) => !off.has(id)));
       setPackExcludedPlugins(without);
-      setOtherSelectedPlugins(without);
+      setManualSelectedPlugins(without);
+      setWorldRecommendedPlugins(without);
       setExcludedPlugins((previous) => new Set([...previous, ...off]));
     },
     [lockedPluginIds],
@@ -507,9 +543,7 @@ export function usePluginSelection(
     enabledPluginSummaries,
     enabledPluginIds,
     pendingApproval,
-    requestedPluginIds: [
-      ...new Set([...selectedPlugins, ...worldRequiredPluginIds]),
-    ].filter(
+    requestedPluginIds: [...new Set(effectiveRequested)].filter(
       (id) =>
         !excludedPlugins.has(id) && plugins.some((plugin) => plugin.id === id),
     ),

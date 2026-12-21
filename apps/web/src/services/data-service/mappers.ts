@@ -1,15 +1,22 @@
 import {
   projectStoryOperationFailures,
   resolveAutoAdvanceLimit,
+  resolveI18nText,
 } from "@covel/shared";
 import type { I18nText } from "@covel/shared";
 import { sessionSaveName } from "@covel/shared/session";
 import type {
+  BrowserCheckpoint,
   MessageRecord as StoreMessageRecord,
   SessionRecord as StoreSessionRecord,
   WorldRecord as StoreWorldRecord,
 } from "@covel/store/browser-sync";
-import type { MessageRecord, SessionRecord, WorldRecord } from "../api.js";
+import type {
+  BoundWorldProjection,
+  MessageRecord,
+  SessionRecord,
+  WorldRecord,
+} from "../api.js";
 
 export function toFrontendWorld(
   w: StoreWorldRecord & {
@@ -35,12 +42,16 @@ export function toFrontendWorld(
   };
 }
 
-export function toFrontendSession(s: StoreSessionRecord): SessionRecord {
+export function toFrontendSession(
+  s: StoreSessionRecord,
+  worldRevisionId?: string,
+): SessionRecord {
   return {
     id: s.id,
     ...sessionSaveName(s.metadata),
     autoAdvanceLimit: resolveAutoAdvanceLimit(s.metadata?.autoAdvanceLimit),
     worldId: s.worldId ?? "",
+    ...(worldRevisionId ? { worldRevisionId } : {}),
     status: s.status,
     locale: s.locale,
     phase: s.phase,
@@ -53,6 +64,47 @@ export function toFrontendSession(s: StoreSessionRecord): SessionRecord {
       : undefined,
     createdAt: s.createdAt,
     updatedAt: s.updatedAt,
+  };
+}
+
+/**
+ * Synthesize the strictly public bound-world projection from a local browser
+ * checkpoint (`worldRevision` + `worldBinding`). Never reads `narratorContent`
+ * or `hiddenContent`.
+ */
+export function boundWorldFromCheckpoint(
+  checkpoint: Pick<BrowserCheckpoint, "worldRevision" | "worldBinding">,
+): BoundWorldProjection | null {
+  const { worldRevision: revision, worldBinding: binding } = checkpoint;
+  if (!revision || !binding || revision.id !== binding.worldRevisionId) {
+    return null;
+  }
+  const locale = binding.locale;
+  const overlay =
+    locale !== revision.defaultLocale
+      ? revision.publicContent.localeOverlays[locale]
+      : undefined;
+  const { manifest, publicContent } = revision;
+  return {
+    id: binding.worldId,
+    worldRevisionId: binding.worldRevisionId,
+    name:
+      overlay?.manifest?.name ??
+      resolveI18nText(manifest.name, locale) ??
+      revision.worldId,
+    description:
+      overlay?.manifest?.summary ??
+      resolveI18nText(manifest.summary, locale) ??
+      "",
+    lore:
+      binding.loreOverride !== undefined
+        ? binding.loreOverride
+        : (overlay?.lore ?? publicContent.lore),
+    ...(manifest.tags ? { tags: [...manifest.tags] } : {}),
+    locale,
+    ...(manifest.cover ? { cover: manifest.cover } : {}),
+    ...(manifest.accentColor ? { accentColor: manifest.accentColor } : {}),
+    ...(manifest.themeMusic ? { themeMusic: manifest.themeMusic } : {}),
   };
 }
 

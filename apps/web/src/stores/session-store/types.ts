@@ -207,6 +207,8 @@ export interface SessionState {
 
   // Active session
   world: api.WorldSummary | null;
+  /** Strictly public projection of the session's bound world revision `R`. */
+  boundWorld: api.BoundWorldProjection | null;
   session: api.SessionRecord | null;
   messages: StreamMessage[];
 
@@ -381,6 +383,12 @@ export type SessionAction =
   | { type: "SET_WORLDS"; worlds: api.WorldSummary[] }
   | { type: "REMOVE_WORLD"; worldId: string }
   | { type: "SET_SESSION"; session: api.SessionRecord }
+  | {
+      type: "APPLY_SESSION_VIEW_METADATA";
+      sessionId: string;
+      worldRevisionId?: string;
+      boundWorld?: api.BoundWorldProjection | null;
+    }
   | { type: "SET_WORLD_SESSIONS"; sessions: api.SessionRecord[] }
   | { type: "ADD_MESSAGE"; message: StreamMessage }
   /** A player interjection, shown where the turn's commit saves it. */
@@ -528,7 +536,7 @@ export type SessionAction =
        */
       type: "REPLACE_SESSION_FOR_BRANCH";
       sessionId: string;
-      snapshot: import("@covel/shared").SessionSnapshot;
+      snapshot: api.SessionViewSnapshot;
       summary: SessionBranchSummary;
       preserveRequestId?: string;
       announcement?: string;

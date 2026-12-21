@@ -76,4 +76,62 @@ describe("WorldDocumentPanel", () => {
     });
     expect(container.textContent).toContain("A short summary.");
   });
+
+  it("renders the parent session's bound R lore even after global world moves to R2, and renders R2 for a Trial-R2 child", async () => {
+    // Global catalog has already moved to revision R2.
+    primeWorldRecord({
+      ...world,
+      currentRevisionId: "rev_r2",
+      lore: "## Global R2\n\nGLOBAL_R2_LORE_MARKER",
+    });
+    const summary = {
+      ...world,
+      currentRevisionId: "rev_r2",
+    };
+
+    const parentView = render(
+      <WorldDocumentPanel
+        world={summary}
+        locale="en-US"
+        boundWorld={{
+          id: world.id,
+          worldRevisionId: "rev_r1",
+          name: "World A",
+          description: "R1 summary.",
+          lore: "## Bound R1\n\nBOUND_R1_LORE_MARKER",
+          locale: "en-US",
+        }}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { name: "Bound R1" })).toBeTruthy(),
+    );
+    expect(parentView.container.textContent).toContain("BOUND_R1_LORE_MARKER");
+    expect(parentView.container.textContent).not.toContain(
+      "GLOBAL_R2_LORE_MARKER",
+    );
+    parentView.unmount();
+
+    const childView = render(
+      <WorldDocumentPanel
+        world={summary}
+        locale="en-US"
+        boundWorld={{
+          id: world.id,
+          worldRevisionId: "rev_r2",
+          name: "World A",
+          description: "R2 summary.",
+          lore: "## Trial R2\n\nTRIAL_R2_LORE_MARKER",
+          locale: "en-US",
+        }}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { name: "Trial R2" })).toBeTruthy(),
+    );
+    expect(childView.container.textContent).toContain("TRIAL_R2_LORE_MARKER");
+    expect(childView.container.textContent).not.toContain(
+      "BOUND_R1_LORE_MARKER",
+    );
+  });
 });

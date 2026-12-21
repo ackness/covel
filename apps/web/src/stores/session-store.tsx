@@ -69,10 +69,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     () => ({
       session: state.session,
       world: state.world,
+      boundWorld: state.boundWorld,
       sessionPlugins: state.sessionPlugins,
       gameState: state.gameState,
     }),
-    [state.session, state.world, state.sessionPlugins, state.gameState],
+    [
+      state.session,
+      state.world,
+      state.boundWorld,
+      state.sessionPlugins,
+      state.gameState,
+    ],
   );
 
   useBootEffect(state, actions.boot);

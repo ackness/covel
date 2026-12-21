@@ -2,8 +2,41 @@ import {
   dimensionSnapshotSchema,
   dimensionSettlementSummarySchema,
 } from "@covel/shared";
+import type * as api from "@/services/api.js";
 import type { SnapshotCharacter, SessionDispatch } from "./types.js";
 import { invalidateSessionResource } from "./session-resource-reads.js";
+
+/** Extract the bound world revision ID from a `/view` snapshot (`session` or top-level fallback). */
+export function snapshotWorldRevisionId(
+  snapshot: Pick<api.SessionViewSnapshot, "worldRevisionId" | "boundWorld"> & {
+    readonly session?: api.SessionViewSnapshot["session"];
+  },
+): string | undefined {
+  return (
+    snapshot.session?.worldRevisionId ??
+    snapshot.worldRevisionId ??
+    snapshot.boundWorld?.worldRevisionId
+  );
+}
+
+/** Publish bound revision ID and public `boundWorld` projection from a `/view` snapshot. */
+export function publishSessionViewMetadata(
+  dispatch: SessionDispatch,
+  sessionId: string,
+  snapshot: Pick<api.SessionViewSnapshot, "worldRevisionId" | "boundWorld"> & {
+    readonly session?: api.SessionViewSnapshot["session"];
+  },
+): void {
+  const worldRevisionId = snapshotWorldRevisionId(snapshot);
+  const boundWorld = snapshot.boundWorld;
+  if (worldRevisionId === undefined && boundWorld === undefined) return;
+  dispatch({
+    type: "APPLY_SESSION_VIEW_METADATA",
+    sessionId,
+    ...(worldRevisionId !== undefined ? { worldRevisionId } : {}),
+    ...(boundWorld !== undefined ? { boundWorld } : {}),
+  });
+}
 
 interface GameStateSnapshotSlice {
   readonly characters: readonly SnapshotCharacter[];

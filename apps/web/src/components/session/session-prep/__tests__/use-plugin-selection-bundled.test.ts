@@ -178,4 +178,23 @@ describe("usePluginSelection with the bundled worlds and packs", () => {
       );
     },
   );
+
+  it.each(bundled("worlds"))(
+    "$0 switching to narrative-only keeps only narrator in preview and submission",
+    async (worldId) => {
+      const plan = bundledPlan(worldId);
+      vi.mocked(api.getWorldPluginPlan).mockResolvedValue(plan);
+      const { result } = renderHook(() =>
+        usePluginSelection(worldId, PLUGINS, prepareWorldForServer),
+      );
+      await waitFor(() => expect(result.current.pluginPlanLoading).toBe(false));
+
+      act(() => result.current.applyPack("narrative-only"));
+
+      expect(result.current.activePluginPack?.id).toBe("narrative-only");
+      expect(result.current.enabledPluginIds).toEqual(["narrator"]);
+      expect([...result.current.selectedPluginIdSet]).toEqual(["narrator"]);
+      expect(result.current.requestedPluginIds).toEqual(["narrator"]);
+    },
+  );
 });

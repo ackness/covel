@@ -1,4 +1,4 @@
-import { type SessionSnapshot } from "@covel/shared";
+import type { SessionSnapshot } from "@covel/shared";
 import * as api from "@/services/api.js";
 import {
   publishSubmittedInteractions,
@@ -19,8 +19,8 @@ export async function readRecoveredSnapshot(
   sessionId: string,
   current: readonly StreamMessage[],
   isCurrent: () => boolean,
-  canMerge: (snapshot: SessionSnapshot) => boolean = () => true,
-): Promise<SessionSnapshot> {
+  canMerge: (snapshot: api.SessionViewSnapshot) => boolean = () => true,
+): Promise<api.SessionViewSnapshot> {
   const loadedIds = new Set(
     current
       .filter(

@@ -12,6 +12,7 @@ import {
 import {
   enrichGameStateFromSnapshot,
   mergeGameStateForReplacement,
+  snapshotWorldRevisionId,
   upsertGameStateCharacter,
   mergeCommittedDimensions,
 } from "./game-state.js";
@@ -205,6 +206,7 @@ export const initialState: SessionState = {
   booted: false,
   bootError: null,
   world: null,
+  boundWorld: null,
   session: null,
   messages: [],
   restoredInput: null,
@@ -247,6 +249,7 @@ export const initialState: SessionState = {
  * with fresh copies, never mutates them in place.
  */
 const SESSION_RESET: Partial<SessionState> = {
+  boundWorld: null,
   session: null,
   messages: [],
   restoredInput: null,
@@ -444,27 +447,59 @@ export function reducer(
       // in the dispatch chain — assetsByTurn defends here too because the
       // view layer reads it eagerly on render.
       const sameSession = state.session?.id === action.session.id;
+      const mergedSession =
+        sameSession &&
+        !action.session.worldRevisionId &&
+        state.session?.worldRevisionId
+          ? {
+              ...action.session,
+              worldRevisionId: state.session.worldRevisionId,
+            }
+          : action.session;
       return {
         ...state,
-        session: action.session,
+        session: mergedSession,
         ...(!sameSession
           ? {
+              boundWorld: null,
               branchTree: null,
               // Pin the first published session. A later record refresh isn't
               // proof that the history displayed by this page has changed.
-              projectedBranchEpoch: action.session.branchEpoch ?? null,
+              projectedBranchEpoch: mergedSession.branchEpoch ?? null,
               pendingBranchEpoch: null,
               branchSwitching: false,
               branchAnnouncement: null,
             }
           : {}),
-        world: sessionWorld(state.world, action.session, state.worlds),
+        world: sessionWorld(state.world, mergedSession, state.worlds),
         assetsByTurn: sameSession
           ? state.assetsByTurn
           : new Map<string, readonly AssetGenerateView[]>(),
         assetProgressByTurn: sameSession
           ? state.assetProgressByTurn
           : new Map<string, readonly AssetProgressEvent[]>(),
+      };
+    }
+    case "APPLY_SESSION_VIEW_METADATA": {
+      if (state.session?.id !== action.sessionId) return state;
+      const nextWorldRevisionId =
+        action.worldRevisionId ?? state.session.worldRevisionId;
+      const sessionChanged =
+        nextWorldRevisionId !== state.session.worldRevisionId;
+      const nextBoundWorld =
+        action.boundWorld !== undefined ? action.boundWorld : state.boundWorld;
+      if (!sessionChanged && nextBoundWorld === state.boundWorld) return state;
+      return {
+        ...state,
+        ...(sessionChanged
+          ? {
+              session: {
+                ...state.session,
+                worldRevisionId: nextWorldRevisionId,
+              },
+            }
+          : {}),
+        boundWorld: nextBoundWorld,
       };
     }
     case "SET_WORLD_SESSIONS":
@@ -1058,13 +1093,17 @@ export function reducer(
         ),
       );
       const execution = snapshot.execution ?? null;
+      const worldRevisionId =
+        snapshotWorldRevisionId(snapshot) ?? state.session.worldRevisionId;
       return {
         ...state,
         messages,
+        boundWorld: snapshot.boundWorld ?? state.boundWorld,
         session: {
           ...state.session,
           ...snapshot.session,
           worldId: snapshot.session.worldId ?? state.session.worldId,
+          ...(worldRevisionId ? { worldRevisionId } : {}),
           locale: snapshot.session.locale ?? state.session.locale,
           activeNodeId: action.summary.activeNodeId,
           branchEpoch: action.summary.branchEpoch,

@@ -77,6 +77,39 @@ export interface SessionRecord extends Omit<
 }
 
 /**
+ * Strictly public projection of a session's bound world revision `R`, with
+ * `loreOverride` applied and zero narrator/hidden content.
+ */
+export interface BoundWorldProjection {
+  readonly id: string;
+  readonly worldRevisionId: string;
+  readonly name: string;
+  readonly description: string;
+  readonly lore: string;
+  readonly tags?: readonly string[];
+  readonly locale: string;
+  readonly cover?: string;
+  readonly accentColor?: string;
+  readonly themeMusic?: string;
+}
+
+/**
+ * `GET /api/sessions/:id/view` payload carrying the bound revision ID (on both
+ * `session.worldRevisionId` and top-level `worldRevisionId`) plus the session's
+ * immutable public `boundWorld` projection.
+ */
+export type SessionViewSnapshot = Omit<
+  import("@covel/shared").SessionSnapshot,
+  "session"
+> & {
+  readonly session: import("@covel/shared").SessionSnapshot["session"] & {
+    readonly worldRevisionId?: string;
+  };
+  readonly worldRevisionId?: string;
+  readonly boundWorld?: BoundWorldProjection;
+};
+
+/**
  * `POST /api/sessions` response: the created session plus its one-time owner
  * token. The token is returned exactly once (only its hash is persisted
  * server-side) and hosted tiers require it on every follow-up call — the client

@@ -109,7 +109,7 @@ defaultViewMode: stage
 | `world.dimensions@1` | `public`   | 动态世界维度定义、初值、更新规则、`x-format` 与迁移 |
 | `world.characters@1` | `public`   | 领域角色记录（不含扮演说明秘密）                   |
 | `world.lorebook@1`   | `public`   | 按关键词或常驻注入的世界资料库条目                 |
-| `world.conditions@1` | `public`   | 命名的可复用条件，供 `conditionRef` 引用           |
+| `world.conditions@1` | `public` / `hidden` | 命名的可复用条件，供同域 `conditionRef` 引用 |
 | `world.assets@1`     | `public`   | 宿主托管的 `assets/` 素材清单条目                  |
 
 <a id="隐藏数据visibility-hidden"></a>
@@ -125,7 +125,7 @@ World Content v2 在数据结构、接口和提示词组装上严格区分四个
 | 隐藏记录域     | `hidden/` 及对应语言覆盖           | 仅授权且已绑定 `(contract, visibility: "hidden")` 的活跃接收插件（通过自身 `_hidden.<namespace>` 视图读取），绝不广播给公开接收者，也不能写入角色或资料库 |
 | 作者 raw 编辑域 | 完整 `WorldRevisionRecord`        | 仅需要 `world.write` 权限的 `GET /api/worlds/:id/content`（`Cache-Control: no-store`） |
 
-公开记录不能引用隐藏记录；`world.conditions@1` 的 `conditionRef` 只允许同域引用。`@covel/create` 的公开生成步骤会排除隐藏记录与 `narrator.md`。玩家导向的导出与归档会剔除 `hiddenContent` 和 `narratorContent`；只有授权的私人工作区检查点（`BROWSER_CHECKPOINT_SCHEMA_VERSION = 4`）会保留继续游玩所需的绑定修订。
+公开记录与隐藏记录不得跨域引用；`world.conditions@1` 的 `conditionRef` 必须严格同域（公开仅可引用公开，隐藏仅可引用隐藏）。`@covel/create` 的公开生成步骤会排除隐藏记录与 `narrator.md`。玩家导向的导出与归档会剔除 `hiddenContent` 和 `narratorContent`；只有授权的私人工作区检查点（`BROWSER_CHECKPOINT_SCHEMA_VERSION = 4`）会保留继续游玩所需的绑定修订。
 
 <a id="只给叙事者的正文narrator-only"></a>
 
@@ -242,7 +242,7 @@ v2 不再支持在 `WORLD.md` 里写内联 `<!-- narrator-only -->` 注释块。
       notEquals: walking
 ```
 
-在 `world.flow@1`、`story.events@1`、`quests@1` 等支持条件树的位置，直接写 `{ conditionRef: walkers-not-walking }` 即可复用。`conditionRef` 只允许引用同一可见性域（公开不能引用隐藏）。
+在 `world.flow@1`、`story.events@1`、`quests@1` 等支持条件树的位置，直接写 `{ conditionRef: walkers-not-walking }` 即可复用。`conditionRef` 必须严格同域（公开记录仅可引用公开条件，隐藏记录仅可引用隐藏条件，双向均不允许跨域引用）。
 
 SDK（`@covel/plugin-handlers-utils/conditions`）、`world-flow`、`story-events`、`core-quest` 与维度 `transitions` 共用三值逻辑（`"true" | "false" | "undecided"`）：
 
@@ -306,7 +306,8 @@ World Content v2 用不可变修订表和会话绑定取代了旧的 `world_data
 2. **`readonly` 模式**：静态定义（如 `world.flow@1`、`world.rules@1`、`story.events@1`、`character.blueprints@1`、`character.secrets@1`、`stage.scenes@1`、`stage.music-tracks@1`）不复制到 `plugin_data`，运行时通过绑定修订的只读视图直接从 `R` 读取，每次读取都会重新核对插件当前权限。
 3. **`seed` 模式**：可变初始状态（如 `quests@1`、`items@1`、`affinity@1`、`character.portraits@1`、`world.dimensions@1`、`world.characters@1`、`world.lorebook@1`）在创建会话事务中一次性写入，并记入 `session_seed_completions`。后续编辑世界、重开插件或分叉都不会覆盖已认领的可变状态。
 
-删除世界时，只会清理没有被任何 `session_world_bindings` 引用的旧修订，确保已有会话仍能正常读取自己绑定的 `R`。
+- **更新与重新发布**：修改或重新导入世界会写入新的不可变修订 `R2`，同时在 `world_revisions` 中保留仍被既有会话绑定的旧修订 `R`；底层 `store.deleteWorld` 与修订回收绝不会删除仍被 `session_world_bindings` 引用的修订。
+- **玩家发起的删除世界操作**：`DELETE /api/worlds/:id` 以及浏览器本地存储的 `BrowserVault.deleteWorld` 会先级联删除该世界下的全部会话，再清理不再被引用的修订（与界面中「删除世界及其存档」的确认语义一致）。
 
 <a id="preflight-与-sync"></a>
 

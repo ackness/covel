@@ -130,7 +130,7 @@ export interface SessionContextValue extends SessionActions {
  */
 export type SessionStructureState = Pick<
   SessionState,
-  "session" | "world" | "sessionPlugins" | "gameState"
+  "session" | "world" | "boundWorld" | "sessionPlugins" | "gameState"
 >;
 
 /**

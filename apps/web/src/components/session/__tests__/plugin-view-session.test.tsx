@@ -195,6 +195,7 @@ function shell(children: ReactNode) {
         value={{
           session: state.session,
           world: state.world,
+          boundWorld: state.boundWorld,
           sessionPlugins: state.sessionPlugins,
           gameState: state.gameState,
         }}

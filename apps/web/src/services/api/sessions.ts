@@ -72,6 +72,7 @@ import type {
   SessionCreateOptions,
   SessionCreateResponse,
   SessionRecord,
+  SessionViewSnapshot,
   SetupRuntimeState,
 } from "./types.js";
 
@@ -212,8 +213,8 @@ export async function getSessionExecution(
 
 export async function getSessionView(
   sessionId: string,
-): Promise<import("@covel/shared").SessionSnapshot> {
-  return request<import("@covel/shared").SessionSnapshot>(
+): Promise<SessionViewSnapshot> {
+  return request<SessionViewSnapshot>(
     `/api/sessions/${encodeURIComponent(sessionId)}/view`,
   );
 }

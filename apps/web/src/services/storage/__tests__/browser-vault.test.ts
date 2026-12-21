@@ -2,8 +2,17 @@
 import "fake-indexeddb/auto";
 import Dexie from "dexie";
 import { subscribeToast, type ToastEvent } from "@/lib/toast-channel.js";
-import { toFrontendMessage } from "@/services/data-service/mappers.js";
+import {
+  boundWorldFromCheckpoint,
+  toFrontendMessage,
+  toFrontendSession,
+} from "@/services/data-service/mappers.js";
 import { toStreamMessages } from "@/stores/session-store/restore-session.js";
+import {
+  worldRevisionDigest,
+  type SessionWorldBindingRecord,
+  type WorldRevisionRecord,
+} from "@covel/shared/world-content";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -555,4 +564,124 @@ it("retains an immutable story notice through vault reopen and workspace hydrati
     unsubscribe();
     await memory.close();
   }
+});
+
+describe("BrowserVault world revisions and boundWorld projection", () => {
+  it("persists authentic worldRevisionDigest bindings, exposes worldRevisionId on session heads, and keeps boundWorld strictly public", async () => {
+    const createdAt = "2026-08-25T00:00:01.000Z";
+    const manifest = {
+      schemaVersion: 2 as const,
+      id: "world-vault",
+      name: "Vault World",
+      summary: "Public summary.",
+      defaultLocale: "en-US",
+      tags: ["mystery"],
+      cover: "assets/cover.webp",
+      accentColor: "#66aaff",
+    };
+    const publicContent = {
+      lore: "PUBLIC_R1_LORE",
+      records: [],
+      assets: [],
+      localeOverlays: {
+        "zh-CN": {
+          locale: "zh-CN",
+          manifest: { name: "金库世界", summary: "公开简介。" },
+          lore: "ZH_PUBLIC_R1_LORE",
+        },
+      },
+    };
+    const narratorContent = {
+      lore: "SECRET_NARRATOR_DO_NOT_LEAK",
+      localeOverlays: { "zh-CN": "ZH_SECRET_NARRATOR_DO_NOT_LEAK" },
+    };
+    const hiddenContent = {
+      records: [
+        {
+          contract: "character.secrets@1",
+          key: "npc-1",
+          visibility: "hidden" as const,
+          value: { secret: "HIDDEN_RECORD_SECRET" },
+        },
+      ],
+      localeOverlays: {},
+    };
+    const { contentDigest, id: revisionId } = worldRevisionDigest({
+      schemaVersion: 2,
+      manifest,
+      publicContent,
+      narratorContent,
+      hiddenContent,
+    });
+    const worldRevision: WorldRevisionRecord = {
+      id: revisionId,
+      worldId: "world-vault",
+      schemaVersion: 2,
+      contentDigest,
+      defaultLocale: "en-US",
+      availableLocales: ["en-US", "zh-CN"],
+      manifest,
+      publicContent,
+      narratorContent,
+      hiddenContent,
+      createdAt,
+    };
+    const worldBinding: SessionWorldBindingRecord = {
+      sessionId: "session-bound",
+      worldId: "world-vault",
+      worldRevisionId: revisionId,
+      locale: "zh-CN",
+      receiverBindings: [],
+      loreOverride: "PLAYER_CUSTOM_LORE_OVERRIDE",
+      createdAt,
+      updatedAt: createdAt,
+    };
+
+    const saved = checkpoint("session-bound", 1, "bind-1", {
+      session: {
+        ...checkpoint("session-bound", 1, "bind-1").session,
+        worldId: "world-vault",
+        locale: "zh-CN",
+      },
+      worldRevision,
+      worldBinding,
+    });
+    await vault.applySessionCommit(commit(saved));
+
+    const head = await vault.getSession("session-bound");
+    expect(head?.worldRevisionId).toBe(revisionId);
+    const listed = await vault.listSessions("world-vault");
+    expect(listed[0]?.worldRevisionId).toBe(revisionId);
+    expect(
+      toFrontendSession(head!.session, head!.worldRevisionId).worldRevisionId,
+    ).toBe(revisionId);
+
+    const restored = await vault.getLatestCheckpoint("session-bound");
+    expect(restored?.worldRevision?.id).toBe(revisionId);
+    expect(restored?.worldRevision?.contentDigest).toBe(contentDigest);
+
+    const bound = boundWorldFromCheckpoint(restored!);
+    expect(bound).toEqual({
+      id: "world-vault",
+      worldRevisionId: revisionId,
+      name: "金库世界",
+      description: "公开简介。",
+      lore: "PLAYER_CUSTOM_LORE_OVERRIDE",
+      tags: ["mystery"],
+      locale: "zh-CN",
+      cover: "assets/cover.webp",
+      accentColor: "#66aaff",
+    });
+    expect(JSON.stringify(bound)).not.toContain("SECRET_NARRATOR");
+    expect(JSON.stringify(bound)).not.toContain("HIDDEN_RECORD_SECRET");
+
+    const memory = createMemoryStore();
+    try {
+      await replaceSessionFromCheckpoint(memory, restored!);
+      const binding = await memory.getSessionWorldBinding("session-bound");
+      expect(binding?.worldRevisionId).toBe(revisionId);
+    } finally {
+      await memory.close();
+    }
+  });
 });

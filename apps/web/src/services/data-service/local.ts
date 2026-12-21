@@ -10,6 +10,7 @@ import {
   type CursorPage,
   type PageCursor,
 } from "@covel/shared";
+import type { WorldPublicContent } from "@covel/shared/world-content";
 import type {
   BrowserCheckpoint,
   MessageRecord as StoreMessageRecord,
@@ -21,6 +22,7 @@ import {
 } from "@covel/store/browser-sync";
 import type { SessionStatus } from "../api.js";
 import type {
+  BoundWorldProjection,
   MessageRecord,
   SessionRecord,
   SessionSnapshotItem,
@@ -37,6 +39,7 @@ import {
 } from "../session-credentials.js";
 import { ignoreError } from "@/lib/ignore-error.js";
 import {
+  boundWorldFromCheckpoint,
   toFrontendMessage,
   toFrontendSession,
   toFrontendWorld,
@@ -45,6 +48,7 @@ import {
   BROWSER_WORLD_STORAGE,
   isBrowserWorldMirror,
   serverCheckpointWorld,
+  syncWorldPublicContent,
   syncWorldToServer,
   usesReadOnlyCatalog,
 } from "./local-world-sync.js";
@@ -450,7 +454,20 @@ export class LocalDataService implements DataService {
             : patch.metadata?.dimensions,
         )
       : undefined;
-    const updated: StoreWorldRecord = {
+    const existingWithContent = existing as StoreWorldRecord & {
+      publicContent?: WorldPublicContent;
+    };
+    const nextPublicContent = existingWithContent.publicContent
+      ? syncWorldPublicContent(existingWithContent.publicContent, {
+          locale: patch.locale ?? existing.locale,
+          name: patch.name,
+          description: patch.description,
+          lore: patch.lore,
+          dimensions: hasDimensions ? dimensions : undefined,
+          metadata: patch.metadata,
+        })
+      : undefined;
+    const updated = {
       ...existing,
       ...patch,
       // Metadata is the store's canonical dimension field. Keep its public
@@ -460,6 +477,9 @@ export class LocalDataService implements DataService {
             dimensions,
             metadata: { ...existing.metadata, ...patch.metadata, dimensions },
           }
+        : {}),
+      ...(nextPublicContent !== undefined
+        ? { publicContent: nextPublicContent }
         : {}),
       updatedAt: new Date().toISOString(),
     } as StoreWorldRecord;
@@ -505,8 +525,8 @@ export class LocalDataService implements DataService {
       for (const id of head.snapshotIds ?? [])
         snapshotOwners.set(id, head.sessionId);
     return heads
-      .map(({ session, fork }) => ({
-        ...toFrontendSession(session),
+      .map(({ session, fork, worldRevisionId }) => ({
+        ...toFrontendSession(session, worldRevisionId),
         ...(fork && {
           forkOrigin: {
             completedPlayerTurns: fork.completedPlayerTurns,
@@ -518,8 +538,21 @@ export class LocalDataService implements DataService {
   }
 
   async getSession(sessionId: string): Promise<SessionRecord | null> {
-    const s = (await (await this.ready()).getSession(sessionId))?.session;
-    return s ? toFrontendSession(s) : null;
+    const vault = await this.ready();
+    const head = await vault.getSession(sessionId);
+    if (!head) return null;
+    const worldRevisionId =
+      head.worldRevisionId ??
+      (await vault.getLatestCheckpoint(sessionId))?.worldBinding
+        ?.worldRevisionId;
+    return toFrontendSession(head.session, worldRevisionId);
+  }
+
+  async getBoundWorld(sessionId: string): Promise<BoundWorldProjection | null> {
+    const checkpoint = await (
+      await this.ready()
+    ).getLatestCheckpoint(sessionId);
+    return checkpoint ? boundWorldFromCheckpoint(checkpoint) : null;
   }
 
   async listSessionSnapshots(
@@ -676,7 +709,10 @@ export class LocalDataService implements DataService {
             },
             { digestOf: commit.checkpoint },
           );
-          return toFrontendSession(checkpoint.session);
+          return toFrontendSession(
+            checkpoint.session,
+            checkpoint.worldBinding?.worldRevisionId,
+          );
         } catch (error) {
           // Startup rollback never learns this id, so remove the server copy here.
           await api
@@ -732,7 +768,10 @@ export class LocalDataService implements DataService {
         },
       }),
     );
-    return toFrontendSession(updated.session);
+    return toFrontendSession(
+      updated.session,
+      updated.worldBinding?.worldRevisionId,
+    );
   }
 
   async deleteSession(sessionId: string): Promise<void> {

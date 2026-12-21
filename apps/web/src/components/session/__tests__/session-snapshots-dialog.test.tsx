@@ -2,11 +2,13 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import i18n from "@/i18n/index.js";
 import { ApiError } from "@/services/api/request.js";
-import type { SessionRecord } from "@/services/api.js";
+import type { SessionRecord, SessionViewSnapshot } from "@/services/api.js";
 import {
   invalidateAllWorldRecords,
   primeWorldRecord,
 } from "@/services/world-records.js";
+import { publishSessionViewMetadata } from "@/stores/session-store/game-state.js";
+import { initialState, reducer } from "@/stores/session-store/reducer.js";
 import { SessionSnapshotsDialog } from "../session-snapshots-dialog.js";
 
 const service = vi.hoisted(() => ({
@@ -95,7 +97,7 @@ it("cancels without creating a save and submits the edited name once", async () 
   await waitFor(() => expect(onOpenFork).toHaveBeenCalledWith("child"));
 });
 
-it("previews Trial-R2 compatibility, forwards targetWorldRevisionId, and displays 409 issues", async () => {
+it("previews Trial-R2 eligibility, forwards targetWorldRevisionId, and displays 409 issues", async () => {
   await i18n.changeLanguage("en-US");
   const session: SessionRecord = {
     id: "parent",
@@ -178,9 +180,9 @@ it("previews Trial-R2 compatibility, forwards targetWorldRevisionId, and display
       "rev_new",
     ),
   );
-  expect((await screen.findByTestId("trial-fork-preview")).textContent).toMatch(
-    /Compatible with the latest world revision/i,
-  );
+  expect(
+    (await screen.findByTestId("trial-fork-preview")).textContent,
+  ).toContain("Ready to fork onto the latest world revision.");
   fireEvent.click(screen.getByRole("button", { name: "Fork and open" }));
   await waitFor(() =>
     expect(service.forkSessionFromSnapshot).toHaveBeenCalledWith(
@@ -196,3 +198,109 @@ it("previews Trial-R2 compatibility, forwards targetWorldRevisionId, and display
     "world.flow@1/main: Active flow stage was removed in target revision",
   );
 });
+
+it.each(["session", "top-level"] as const)(
+  "unlocks Trial-R2 preview when a real /view payload supplies worldRevisionId via %s field",
+  async (source) => {
+    await i18n.changeLanguage("en-US");
+    const baseSession: SessionRecord = {
+      id: "parent-view",
+      worldId: "world-r",
+      locale: "en-US",
+      status: "active",
+      phase: "playing",
+      completedPlayerTurns: 2,
+      setupRuntimes: {},
+      seats: [],
+      activePlugins: [],
+      autoAdvanceLimit: 0,
+      saveName: "Run 1",
+      createdAt: "2026-01-01T00:00:00Z",
+      updatedAt: "2026-01-01T00:00:00Z",
+    };
+    const viewPayload: SessionViewSnapshot = {
+      dimensions: {},
+      session: {
+        id: baseSession.id,
+        worldId: baseSession.worldId,
+        ...(source === "session" ? { worldRevisionId: "rev_r1" } : {}),
+        phase: "playing",
+        completedPlayerTurns: 2,
+        setupRuntimes: {},
+        locale: "en-US",
+      },
+      ...(source === "top-level" ? { worldRevisionId: "rev_r1" } : {}),
+      messages: [],
+      submittedInteractions: [],
+      characters: [],
+      executionSteps: [],
+      plugins: [],
+    };
+
+    let state = reducer(initialState, {
+      type: "SET_SESSION",
+      session: baseSession,
+    });
+    publishSessionViewMetadata(
+      (action) => {
+        state = reducer(state, action);
+      },
+      baseSession.id,
+      viewPayload,
+    );
+    expect(state.session?.worldRevisionId).toBe("rev_r1");
+
+    primeWorldRecord({
+      id: "world-r",
+      name: "World R",
+      description: "Desc",
+      currentRevisionId: "rev_r2",
+      createdAt: baseSession.createdAt,
+    });
+    service.listSessions.mockResolvedValue([state.session!]);
+    service.listSessionSnapshots.mockResolvedValue({
+      items: [
+        {
+          id: "snap-1",
+          kind: "manual",
+          completedPlayerTurns: 2,
+          createdAt: baseSession.createdAt,
+        },
+      ],
+      nextCursor: null,
+    });
+    service.previewSessionFork.mockResolvedValueOnce({
+      eligible: true,
+      targetWorldRevisionId: "rev_r2",
+      issues: [],
+    });
+
+    render(
+      <SessionSnapshotsDialog
+        session={state.session!}
+        worldSessions={[state.session!]}
+        executing={false}
+        onClose={vi.fn()}
+        onOpenFork={vi.fn()}
+        onViewSaves={vi.fn()}
+      />,
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^Select Manual snapshot/ }),
+    );
+    const checkbox = await screen.findByRole("checkbox", {
+      name: /Try latest world revision/i,
+    });
+    fireEvent.click(checkbox);
+    await waitFor(() =>
+      expect(service.previewSessionFork).toHaveBeenCalledWith(
+        "parent-view",
+        "snap-1",
+        "rev_r2",
+      ),
+    );
+    expect(
+      (await screen.findByTestId("trial-fork-preview")).textContent,
+    ).toContain("Ready to fork onto the latest world revision.");
+  },
+);

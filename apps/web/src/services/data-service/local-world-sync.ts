@@ -1,9 +1,17 @@
 import {
+  DEFAULT_LOCALE,
+  DIMENSION_CONTRACT,
+  WORLD_LOCALIZED_TEXT_KEY,
   resolveI18nText,
+  type I18nText,
   type WorldCreateRequest,
+  type WorldDimensions,
   type WorldPatchRequest,
 } from "@covel/shared";
-import type { WorldPublicContent } from "@covel/shared/world-content";
+import type {
+  WorldPublicContent,
+  WorldPublicLocaleOverlay,
+} from "@covel/shared/world-content";
 import type { WorldRecord } from "@covel/store/browser-sync";
 import i18n from "i18next";
 import * as api from "../api.js";
@@ -14,6 +22,132 @@ import { getOperatorToken } from "../session-credentials.js";
 type WorldWithPublicContent = WorldRecord & {
   publicContent?: WorldPublicContent;
 };
+
+export interface WorldPublicContentSyncInput {
+  readonly locale?: string;
+  readonly name?: I18nText;
+  readonly description?: I18nText;
+  readonly lore?: I18nText;
+  /** When defined (including `{}`), replaces `world.dimensions@1` records. */
+  readonly dimensions?: WorldDimensions;
+  readonly metadata?: Readonly<Record<string, unknown>>;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/**
+ * Reconcile a browser world's `publicContent` payload with top-level edits so
+ * local storage and server sync share one authoritative content state.
+ */
+export function syncWorldPublicContent(
+  current: WorldPublicContent,
+  input: WorldPublicContentSyncInput,
+): WorldPublicContent {
+  const next: WorldPublicContent = structuredClone(current);
+  const defaultLocale = input.locale ?? DEFAULT_LOCALE;
+  delete next.localeOverlays[defaultLocale];
+
+  const ensureOverlay = (locale: string): WorldPublicLocaleOverlay => {
+    const existing = next.localeOverlays[locale];
+    if (existing) return existing;
+    const created: WorldPublicLocaleOverlay = { locale };
+    next.localeOverlays[locale] = created;
+    return created;
+  };
+
+  if (input.lore !== undefined) {
+    if (typeof input.lore === "string") {
+      next.lore = input.lore;
+    } else {
+      const resolved = resolveI18nText(input.lore, defaultLocale);
+      if (resolved !== undefined) next.lore = resolved;
+      for (const [loc, text] of Object.entries(input.lore)) {
+        if (loc !== defaultLocale && typeof text === "string") {
+          ensureOverlay(loc).lore = text;
+        }
+      }
+    }
+  }
+
+  if (isPlainRecord(input.name)) {
+    for (const [loc, text] of Object.entries(input.name)) {
+      if (loc !== defaultLocale && typeof text === "string") {
+        const overlay = ensureOverlay(loc);
+        overlay.manifest = { ...overlay.manifest, name: text };
+      }
+    }
+  }
+
+  if (isPlainRecord(input.description)) {
+    for (const [loc, text] of Object.entries(input.description)) {
+      if (loc !== defaultLocale && typeof text === "string") {
+        const overlay = ensureOverlay(loc);
+        overlay.manifest = { ...overlay.manifest, summary: text };
+      }
+    }
+  }
+
+  const localized = input.metadata?.[WORLD_LOCALIZED_TEXT_KEY];
+  if (isPlainRecord(localized)) {
+    for (const field of ["name", "description", "lore"] as const) {
+      const map = localized[field];
+      if (!isPlainRecord(map)) continue;
+      for (const [loc, text] of Object.entries(map)) {
+        if (typeof text !== "string") continue;
+        if (loc === defaultLocale) {
+          if (field === "lore" && input.lore === undefined) next.lore = text;
+        } else {
+          const overlay = ensureOverlay(loc);
+          if (field === "lore") overlay.lore = text;
+          else if (field === "name")
+            overlay.manifest = { ...overlay.manifest, name: text };
+          else overlay.manifest = { ...overlay.manifest, summary: text };
+        }
+      }
+    }
+  }
+
+  if (input.dimensions !== undefined) {
+    const remaining = new Map(Object.entries(input.dimensions));
+    next.records = next.records.filter((record) => {
+      if (record.contract !== DIMENSION_CONTRACT) return true;
+      const value = remaining.get(record.key);
+      if (!value) return false;
+      remaining.delete(record.key);
+      record.value = structuredClone(
+        value,
+      ) as unknown as WorldPublicContent["records"][number]["value"];
+      return true;
+    });
+    for (const [key, value] of remaining) {
+      next.records.push({
+        contract: DIMENSION_CONTRACT,
+        key,
+        value: structuredClone(
+          value,
+        ) as unknown as WorldPublicContent["records"][number]["value"],
+        visibility: "public",
+      });
+    }
+    for (const overlay of Object.values(next.localeOverlays)) {
+      const group = overlay.records?.[DIMENSION_CONTRACT];
+      if (!group) continue;
+      for (const key of Object.keys(group)) {
+        if (!Object.hasOwn(input.dimensions, key)) delete group[key];
+      }
+      if (Object.keys(group).length === 0) {
+        delete overlay.records![DIMENSION_CONTRACT];
+        if (Object.keys(overlay.records!).length === 0) {
+          delete overlay.records;
+        }
+      }
+    }
+  }
+
+  return next;
+}
 
 export function usesReadOnlyCatalog(): boolean {
   return getSharedServerInfo() !== null && !getOperatorToken();
@@ -41,6 +175,24 @@ export function isBrowserWorldMirror(world: {
 function serverWorldRequest(
   world: WorldWithPublicContent,
 ): WorldCreateRequest & { publicContent?: WorldPublicContent } {
+  const hasDimensions =
+    world.dimensions !== undefined ||
+    Object.hasOwn(world.metadata ?? {}, "dimensions");
+  const dimensions = hasDimensions
+    ? ((world.dimensions ?? world.metadata?.dimensions) as
+        | WorldDimensions
+        | undefined)
+    : undefined;
+  const publicContent = world.publicContent
+    ? syncWorldPublicContent(world.publicContent, {
+        locale: world.locale,
+        name: world.name as I18nText,
+        description: world.description as I18nText,
+        lore: world.lore as I18nText | undefined,
+        dimensions,
+        metadata: world.metadata,
+      })
+    : undefined;
   return {
     id: world.id,
     name: resolveI18nText(world.name, i18n.language) || world.id,
@@ -52,9 +204,7 @@ function serverWorldRequest(
     locale: world.locale,
     dimensions: world.dimensions,
     metadata: world.metadata ? { ...world.metadata } : undefined,
-    ...(world.publicContent !== undefined
-      ? { publicContent: world.publicContent }
-      : {}),
+    ...(publicContent !== undefined ? { publicContent } : {}),
     createdAt: world.createdAt,
   };
 }
