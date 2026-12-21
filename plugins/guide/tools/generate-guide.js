@@ -1,6 +1,6 @@
 import {
-  labelText,
   makeProposal,
+  translate,
   withPendingProposals,
 } from "@covel/plugin-handlers-utils";
 
@@ -12,18 +12,23 @@ const KIND_CONFIG = {
 };
 
 /**
- * The kind's name in every language the plugin ships. Only the Badge of the
- * guide block draws it; it picks the player's UI language.
+ * The kind's name in the session language. This value is returned by a tool
+ * and can be read by a later model runtime, so it must not contain every
+ * language's label map.
  */
 function kindLabel(context, kind) {
-  // Each text is a literal: the validator reads them from the source.
-  const labels = {
-    observe: labelText(context, "Observe"),
-    ask: labelText(context, "Ask"),
-    act: labelText(context, "Act"),
-    social: labelText(context, "Negotiate"),
-  };
-  return labels[kind];
+  switch (kind) {
+    case "observe":
+      return translate(context, "Observe");
+    case "ask":
+      return translate(context, "Ask");
+    case "act":
+      return translate(context, "Act");
+    case "social":
+      return translate(context, "Negotiate");
+    default:
+      return kind;
+  }
 }
 
 // These are hard bounds against runaway text, in characters, for every

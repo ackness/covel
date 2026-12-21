@@ -1,0 +1,25 @@
+# Chinese text of the world-flow plugin.
+PLUGIN.md:
+  displayName: 世界流程
+  description: 让世界包按可见阶段推进主线，并把当前阶段的简报提供给故事引擎。
+  contributes:
+    data:
+      flows:
+        authoring:
+          title: 故事流程
+          summary: 定义组织世界主线的可见阶段。
+runtimes/context/RUNTIME.md:
+  description: 把每条世界流程的当前阶段告诉故事引擎。
+runtimes/advance/RUNTIME.md:
+  description: 在回合结束后推进世界流程，并在新阶段开始时发出阶段信号。
+messages:
+  "World Flow": 世界流程
+  "The current stage is complete. Keep the next step gated by the world state.": 当前阶段已经完成。下一步仍须等待世界状态满足条件。
+  "World state": 世界状态
+  Story Flow: 故事流程
+  Flow: 流程
+  Active: 进行中
+  Complete: 已完成
+  "The story flow appears when this world defines a main line.":  世界定义主线后，这里会显示故事流程。
+  "No matching flows": 没有匹配的流程
+  "{{count}} flows": 共 {{count}} 条流程

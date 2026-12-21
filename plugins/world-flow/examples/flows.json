@@ -1,0 +1,33 @@
+[
+  {
+    "id": "harbor-investigation",
+    "title": "Harbor Investigation",
+    "description": "A short investigation with a beginning, an evidence phase and a final reveal.",
+    "stages": [
+      {
+        "id": "arrival",
+        "title": "Arrival",
+        "brief": "Bring the player into the opening situation and establish the first question.",
+        "goals": ["Make the immediate problem concrete"],
+        "tags": ["opening"],
+        "when": { "turn": true, "gte": 0 },
+        "completeWhen": { "turn": true, "gte": 1 }
+      },
+      {
+        "id": "evidence",
+        "title": "Evidence",
+        "brief": "Let the player compare sources and choose which lead to pursue.",
+        "goals": ["Give the player at least two ways to investigate"],
+        "tags": ["investigation"],
+        "completeWhen": { "turn": true, "gte": 4 }
+      },
+      {
+        "id": "reveal",
+        "title": "Reveal",
+        "brief": "Bring the strongest verified lead into the next scene without deciding the player's response.",
+        "goals": ["End on a player-facing decision"],
+        "tags": ["reveal"]
+      }
+    ]
+  }
+]

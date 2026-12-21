@@ -52,6 +52,8 @@ A world can declare that a field is computed from the clock. Such a field is not
 
 Update only dimensions that have a non-empty rule. Do not invent events, do not count a promise before it is kept, and do not record old history again. You cannot change character, inventory or time data.
 
+Keep every string inside the schema's `maxLength`. Prefer a short factual note over a long recap. If a value is close to the limit, shorten it before calling the tool.
+
 Merge all changes of this turn into one `update-dimensions` call. Prefer `changes: [{ path, value }]`, which writes only the changed fields or new entries; `path` is a dot path inside the dimension value, such as `"torn-letter.status"`. Send a complete `value` only when the whole value must be replaced.
 
 When nothing changed and the clock gave no dimension a new value, you must still call `update-dimensions` with `updates: []`. After success submit `{}` through `submit-output`; submission alone does not count as settlement.

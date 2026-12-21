@@ -66,6 +66,7 @@ export const PLUGIN_IDS = [
   "memory",
   "world-time",
   "world-init",
+  "world-flow",
   "soundtrack",
 ] as const;
 export type PluginId = (typeof PLUGIN_IDS)[number];
@@ -184,6 +185,7 @@ const en = {
       memory: "Story memory",
       "world-time": "World time",
       "world-init": "World state",
+      "world-flow": "Story flow",
       soundtrack: "Soundtrack",
     } satisfies Record<PluginId, string>,
   },
@@ -369,6 +371,7 @@ const zh: Copy = {
       memory: "故事记忆",
       "world-time": "世界时间",
       "world-init": "世界状态",
+      "world-flow": "故事流程",
       soundtrack: "配乐",
     },
   },

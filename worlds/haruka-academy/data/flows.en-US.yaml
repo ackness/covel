@@ -1,0 +1,68 @@
+- id: festival-preparation
+  title: Spring Festival Preparation
+  description: Let school life converge on the festival through a twenty-one-day countdown.
+  stages:
+    - id: first-week
+      title: First Week at Harukaze
+      brief: Let the player learn the classroom, clubs and the people who approach first. Do not define a relationship too early.
+      goals:
+        - Let the player choose the first school thread to invest in
+        - Build a relationship through one concrete shared action
+      tags: [opening, school-life]
+      when: { turn: true, gte: 0 }
+      completeWhen: { dimension: festival, path: daysRemaining, lte: 14 }
+    - id: budget-review
+      title: Budget Review
+      brief: Bring the Literature Club, Sea Breeze Post and Student Council pressure into the same scene as the first budget review approaches.
+      goals:
+        - Show who is affected when the player supports one club
+        - Leave the order of priorities to the player
+      tags: [festival, responsibility]
+      when: { dimension: festival, path: daysRemaining, lte: 14 }
+      completeWhen:
+        dimension: festival
+        path: milestones.budgetReview
+        in: [passed, rough, missed]
+    - id: mid-check
+      title: Exams and Mid-Check
+      brief: Let daily schedules collide. Missed invitations and unfinished copy should leave real consequences.
+      goals:
+        - Put school rhythm and character pressure in the same turn
+        - Let the player choose what to support, repair or set aside
+      tags: [festival, pressure]
+      when: { dimension: festival, path: daysRemaining, lte: 10 }
+      completeWhen:
+        dimension: festival
+        path: milestones.midCheck
+        in: [passed, rough, missed]
+    - id: stage-preview
+      title: Main-Stage Preview
+      brief: The Light Music Club performance, the Newspaper Club's public eye and Student Council procedure begin to affect one another.
+      goals:
+        - Let the player help without taking the performance away from its characters
+        - Keep public choices distinct from private trust
+      tags: [festival, stage]
+      when: { dimension: festival, path: daysRemaining, lte: 7 }
+      completeWhen:
+        dimension: festival
+        path: milestones.stagePreview
+        in: [passed, rough, missed]
+    - id: final-week
+      title: Print Cutoff and Full Rehearsal
+      brief: With three days left, earlier promises, copy, rehearsals and rumors converge.
+      goals:
+        - Show concrete results of earlier choices
+        - Keep each character's authorship and final decision with them
+      tags: [festival, convergence]
+      when: { dimension: festival, path: daysRemaining, lte: 3 }
+      completeWhen:
+        dimension: festival
+        path: milestones.finalDeadline
+        in: [passed, rough, missed]
+    - id: festival-day
+      title: Festival Day
+      brief: Let the characters step into the light on festival day, with the player's relationships and choices answering back in the scene.
+      goals:
+        - Give the player an open scene in which to choose the ending
+      tags: [festival, ending]
+      when: { dimension: festival, path: daysRemaining, lte: 0 }

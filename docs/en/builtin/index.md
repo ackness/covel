@@ -83,6 +83,7 @@ Character, fact, and dimension tracking retain each narrative segment’s speake
 | [Character Profiles](./world.md) `character-blueprint` | Holds the characters and portraits the world provides                      |               |
 | [World State](./world.md) `world-init`                 | Prepares character attributes and dimensions, and updates dimension state  | Yes           |
 | [World Time](./world.md) `world-time`                  | Time passing, day and night, and a rules summary                           | Yes           |
+| [Story Flow](./world.md#story-flow-world-flow) `world-flow` | Organizes a world's main line into visible stages                      | No            |
 | [World Rules](./world.md) `living-world-rules`         | Brings the world's rules into every turn, with localized category badges   |               |
 | [Almanac](./world.md) `codex`                          | Records people, places and things, with localized category badges          |               |
 | [Relationships](./world.md) `npc-graph`                | Tracks people, groups and factions by canonical name and alias             |               |

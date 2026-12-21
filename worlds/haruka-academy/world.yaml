@@ -24,6 +24,7 @@ accentColor: "oklch(72% 0.15 350)"
 plugins:
   - pack:dialogue-mode
   - plugin:world-ir
+  - contract:world.flow@1
 pluginPitch:
   label: 海滨青春物语
   description: 全屏舞台呈现立绘与昼夜光影，提供多分支对话选项；好感度、心之路线、任务、约定、传闻与学园祭筹备随每次交谈实时推进。

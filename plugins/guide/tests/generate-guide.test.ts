@@ -181,6 +181,37 @@ describe("generate-guide", () => {
     expect(value("prompt2Color")).toBe("green");
   });
 
+  it("stores the session-language kind label instead of a multilingual model value", async () => {
+    const guideTool = createGenerateGuide({ tool, z });
+    const result = await guideTool.execute(
+      {
+        scene: "The Flooded Stair",
+        recap: "The water is rising.",
+        decision: "Which system do you keep running?",
+        prompts: [
+          { kind: "act", text: "Keep the radio on." },
+          { kind: "ask", text: "Ask Dara." },
+          { kind: "observe", text: "Watch the gauge." },
+        ],
+      },
+      {
+        ...context,
+        messages: {
+          translations: { Act: "Act now" },
+          labels: { Act: { en: "Act", zh: "行动" } },
+        },
+      },
+    );
+
+    const items = getPendingProposals(result)[0]!.payload.items as Array<{
+      key: string;
+      value: unknown;
+    }>;
+    expect(items.find((item) => item.key === "prompt1Label")?.value).toBe(
+      "Act now",
+    );
+  });
+
   it("rejects an empty recap or decision and one over the maximum", async () => {
     const guideTool = createGenerateGuide({ tool, z });
     const baseParams = {

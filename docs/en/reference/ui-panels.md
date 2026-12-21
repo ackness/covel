@@ -185,6 +185,7 @@ The second column is the panel ID, which is the `id` in the UI spec. Every right
 | scene-stage | scene-stage | image | scene-stage | stage | Current scene stage (read-only): scene name + day/night badge + `sourceLabel` status text (shows "No background" when the scene is not in the registry) |
 | scene-stage | scene-cast | users-round | scene-stage | active-cast | Characters on stage in the current scene (read-only, only name + role; the internal selection signal stays in plugin_data, `alwaysRender`) |
 | tabletop-rules | tabletop-rules | dices | (none) | checks | Attribute check entry button (calls `tabletop-rules/check` to open the check form, `alwaysRender`) |
+| world-flow | world-flow | route | world-data | progress | Current story-flow stage, brief and goals |
 | world-init | world-overview | map | world-data | session.dimensions | Current value and version of any dimension (read-only during play), plus pending settlement recovery (`alwaysRender`) |
 | world-init | world-schema | sliders-horizontal | world-data | session.characterSchema | Character attribute schema |
 | world-time | world-time | calendar-days | (none) | clock | Current world time (`/current/display` + reason for the change) |

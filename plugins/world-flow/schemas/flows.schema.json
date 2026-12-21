@@ -1,0 +1,134 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "contract:world.flow@1",
+  "title": "Covel world flow v1",
+  "type": "object",
+  "required": ["id", "title", "stages"],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,63}$"
+    },
+    "title": { "$ref": "#/$defs/text" },
+    "description": { "$ref": "#/$defs/text" },
+    "stages": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 32,
+      "items": { "$ref": "#/$defs/stage" }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "text": {
+      "anyOf": [
+        { "type": "string", "minLength": 1 },
+        {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": { "type": "string", "minLength": 1 }
+        }
+      ]
+    },
+    "condition": {
+      "anyOf": [
+        {
+          "type": "object",
+          "required": ["all"],
+          "properties": {
+            "all": {
+              "type": "array",
+              "minItems": 1,
+              "items": { "$ref": "#/$defs/condition" }
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["any"],
+          "properties": {
+            "any": {
+              "type": "array",
+              "minItems": 1,
+              "items": { "$ref": "#/$defs/condition" }
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": ["not"],
+          "properties": { "not": { "$ref": "#/$defs/condition" } },
+          "additionalProperties": false
+        },
+        { "$ref": "#/$defs/leaf" }
+      ]
+    },
+    "leaf": {
+      "type": "object",
+      "properties": {
+        "dimension": { "type": "string", "minLength": 1 },
+        "time": { "type": "string", "minLength": 1 },
+        "turn": { "type": "boolean" },
+        "path": {
+          "anyOf": [
+            { "type": "string" },
+            {
+              "type": "array",
+              "items": { "anyOf": [{ "type": "string" }, { "type": "integer" }] }
+            }
+          ]
+        },
+        "equals": {},
+        "notEquals": {},
+        "in": { "type": "array" },
+        "gte": { "type": "number" },
+        "gt": { "type": "number" },
+        "lte": { "type": "number" },
+        "lt": { "type": "number" },
+        "exists": { "type": "boolean" }
+      },
+      "oneOf": [
+        {
+          "required": ["dimension"],
+          "not": { "anyOf": [{ "required": ["time"] }, { "required": ["turn"] }] }
+        },
+        {
+          "required": ["time"],
+          "not": { "anyOf": [{ "required": ["dimension"] }, { "required": ["turn"] }] }
+        },
+        {
+          "required": ["turn"],
+          "not": { "anyOf": [{ "required": ["dimension"] }, { "required": ["time"] }] }
+        }
+      ],
+      "additionalProperties": false
+    },
+    "stage": {
+      "type": "object",
+      "required": ["id", "title", "brief"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,63}$"
+        },
+        "title": { "$ref": "#/$defs/text" },
+        "brief": { "$ref": "#/$defs/text" },
+        "goals": {
+          "type": "array",
+          "maxItems": 8,
+          "items": { "$ref": "#/$defs/text" }
+        },
+        "tags": {
+          "type": "array",
+          "maxItems": 8,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "when": { "$ref": "#/$defs/condition" },
+        "completeWhen": { "$ref": "#/$defs/condition" }
+      },
+      "additionalProperties": false
+    }
+  }
+}

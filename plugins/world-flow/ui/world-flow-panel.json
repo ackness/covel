@@ -1,0 +1,38 @@
+{
+  "id": "world-flow",
+  "group": "world-data",
+  "groupLabel": "World state",
+  "label": "Story Flow",
+  "shortLabel": "Flow",
+  "icon": "route",
+  "groupOrder": 250,
+  "dataSource": { "namespace": "progress" },
+  "emptyState": {
+    "message": "The story flow appears when this world defines a main line."
+  },
+  "view": {
+    "component": "FilterContainer",
+    "props": {
+      "items": { "$state": "/entries" },
+      "itemKeyField": "key",
+      "searchFields": ["value/title", "value/stageTitle", "value/brief"],
+      "filterField": "value/status",
+      "filterTabs": [
+        { "value": "active", "label": "Active", "icon": "route", "color": "blue" },
+        { "value": "complete", "label": "Complete", "icon": "check-circle-2", "color": "green" }
+      ],
+      "footer": "{{count}} flows",
+      "emptyMessage": "No matching flows",
+      "itemTemplate": {
+        "component": "EntryCard",
+        "props": {
+          "collapsible": false,
+          "title": { "$item": "value/title" },
+          "category": { "$item": "value/status" },
+          "content": { "$item": "value/stageTitle" },
+          "tags": { "$item": "value/goals" }
+        }
+      }
+    }
+  }
+}

@@ -17,6 +17,7 @@ accentColor: "oklch(72% 0.1 185)"
 # 采用经典故事组合包与叙事判定；data/ 约定自动接入核心任务、记忆、世界规则、故事事件与世界时间，不启用掷骰、背包或好感插件。
 plugins:
   - pack:traditional-story
+  - contract:world.flow@1
 pluginPitch:
   label: 雾海暗黑探案
   description: 追查齐老失踪案，核对证词和物证，在返潮前固定线索。带有任务日志与期限、线索记忆、四方立场面板、世界规则和七名角色的立绘。

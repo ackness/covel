@@ -3,7 +3,7 @@ id: last-train
 name: Last Train Under Calder
 version: 2.2.0
 summary: >-
-  At 23:47 on a Sunday in November, the last Line 4 train stops beneath the river. Control says help is coming from Wharf Street. Kit hands you his phone: a photo from the group chat, dark water up to the ticket gates. You’re off duty, but you’re still wearing the jacket. Half the carriage is looking at you.
+  The storm surge clears the river wall at 23:47 on a Sunday in November. At 00:06, the last Line 4 train stops beneath the river. Control says help is coming from Wharf Street. Kit hands you his phone: a photo from the group chat, dark water up to the ticket gates. You’re off duty, but you’re still wearing the jacket. Half the carriage is looking at you.
 defaultLocale: en-US
 tags:
   - modern
@@ -21,6 +21,7 @@ accentColor: "oklch(82% 0.16 92)"
 plugins:
   - pack:traditional-story
   - plugin:dice-check
+  - contract:world.flow@1
 pluginPitch:
   label: Urban Blackout Drama
   description: >-

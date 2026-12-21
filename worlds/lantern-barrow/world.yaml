@@ -22,6 +22,7 @@ plugins:
   - pack:traditional-story
   - plugin:dice-check
   - contract:action-check@1
+  - contract:world.flow@1
 pluginPitch:
   label: 民俗地城跑团
   description: D&D 式购点建卡、d20 检定（含优势与劣势）、掷骰决定的遭遇战与失败代价时钟，搭配随身装备加成、限期任务与背包、同伴好感，以及地城探索与警戒面板。

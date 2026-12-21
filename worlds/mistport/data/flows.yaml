@@ -1,0 +1,96 @@
+- id: qi-investigation
+  title: 齐老失踪案
+  description: 让失踪案沿着证据、深退潮和钥匙碎片逐步逼近真相。
+  stages:
+    - id: warning
+      title: 三连预警
+      brief: 先让玩家选择身份和第一条调查路径，半封信只能提出问题，不能提前给答案。
+      goals:
+        - 让玩家决定先找公会、议会、盐牙会还是雾中教会
+        - 把深退潮的时间压力建立在场景里
+      tags: [opening, investigation]
+      when: { turn: true, gte: 0 }
+      completeWhen:
+        any:
+          - dimension: caseBoard
+            path: torn-letter.status
+            in: [corroborated, contaminated, resolved]
+          - dimension: caseBoard
+            path: report-74.status
+            in: [corroborated, contaminated, resolved]
+          - dimension: caseBoard
+            path: echo-gallery.status
+            in: [corroborated, contaminated, resolved]
+          - dimension: caseBoard
+            path: stilltide-survivor.status
+            in: [corroborated, contaminated, resolved]
+          - dimension: deepWithdrawal
+            path: stage
+            in: [step-ninety, full-exposure, return-bell, flood, receded]
+    - id: corroborate
+      title: 固定第一条证据
+      brief: 让玩家比较证词、文书和遗迹痕迹，只有独立来源才能让案情板真正前进。
+      goals:
+        - 保留互相矛盾的说法
+        - 让玩家选择哪一条线索值得冒险固定
+      tags: [evidence, factions]
+      when:
+        any:
+          - dimension: caseBoard
+            path: torn-letter.status
+            in: [corroborated, contaminated, resolved]
+          - dimension: caseBoard
+            path: report-74.status
+            in: [corroborated, contaminated, resolved]
+          - dimension: caseBoard
+            path: echo-gallery.status
+            in: [corroborated, contaminated, resolved]
+          - dimension: caseBoard
+            path: stilltide-survivor.status
+            in: [corroborated, contaminated, resolved]
+          - dimension: deepWithdrawal
+            path: stage
+            in: [step-ninety, full-exposure, return-bell, flood, receded]
+      completeWhen:
+        any:
+          - dimension: caseBoard
+            path: torn-letter.secured
+            equals: true
+          - dimension: caseBoard
+            path: report-74.status
+            in: [corroborated, contaminated, resolved]
+          - dimension: caseBoard
+            path: echo-gallery.status
+            in: [corroborated, contaminated, resolved]
+          - dimension: caseBoard
+            path: stilltide-survivor.status
+            in: [corroborated, contaminated, resolved]
+          - dimension: deepWithdrawal
+            path: stage
+            in: [full-exposure, return-bell, flood, receded]
+    - id: deep-ebb
+      title: 深退潮窗口
+      brief: 遗迹完全暴露后，保存证据和继续深入会争夺同一段时间，任何选择都要留下可见代价。
+      goals:
+        - 让返潮警铃改变行动优先级
+        - 让四方立场和钥匙碎片跟随已知事实变化
+      tags: [tide, pressure]
+      when:
+        dimension: deepWithdrawal
+        path: stage
+        in: [full-exposure, return-bell, flood, receded]
+      completeWhen:
+        dimension: deepWithdrawal
+        path: stage
+        in: [flood, receded]
+    - id: truth
+      title: 门后的真相
+      brief: 把已经固定的证据和钥匙碎片带到最后的选择前，仍然让玩家决定公开、封存或打开真相。
+      goals:
+        - 让真相回应前面记录过的矛盾
+        - 不替玩家决定雾港未来的代价
+      tags: [truth, ending]
+      when:
+        dimension: deepWithdrawal
+        path: stage
+        in: [flood, receded]

@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://covel.cc/schemas/world-flow-stage-entered.event.json",
+  "type": "object",
+  "required": ["flowId", "stageId", "stageIndex", "turn"],
+  "properties": {
+    "flowId": { "type": "string" },
+    "stageId": { "type": "string" },
+    "stageIndex": { "type": "integer", "minimum": 0 },
+    "turn": { "type": "integer", "minimum": 1 },
+    "tags": { "type": "array", "items": { "type": "string" } }
+  },
+  "additionalProperties": false
+}

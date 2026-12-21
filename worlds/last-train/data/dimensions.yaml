@@ -103,6 +103,37 @@ battery:
   updateRule: >-
     Change a system only when the narrative switches it up or down. Over roughly half an hour of story time, each system at full drains 6–10 charge and each at low drains 2–4; switching everything off for a stretch or a successful fix at the breaker panel can recover 3–8. Settle the drain for the time this turn actually spent. At 0 charge every system drops to off. If the floodline reaches the battery boxes, every system drops to off and the charge to 0.
 
+systemsPlan:
+  name: System Priority
+  description: The carriage's explicit decision about which powered system gets priority while the water rises.
+  schema:
+    type: object
+    properties:
+      status:
+        type: string
+        title: Priority
+        enum: [undecided, lighting, radio, ventilation, doors, chargers, balanced]
+        x-enumLabels:
+          undecided: Undecided
+          lighting: Lighting
+          radio: Radio
+          ventilation: Ventilation
+          doors: Doors
+          chargers: Phone charging
+          balanced: Balanced plan
+      note:
+        type: string
+        title: Decision note
+        maxLength: 180
+        x-i18n: true
+    required: [status, note]
+    additionalProperties: false
+  initialValue:
+    status: undecided
+    note: ""
+  updateRule: >-
+    Set status only when the player explicitly chooses or accepts a priority for the powered systems. Do not infer a choice from the initial settings, an NPC suggestion, or ordinary battery drain. Use balanced when the player explicitly accepts a plan that names more than one system. Keep note to one short factual sentence.
+
 messageLog:
   name: Messages
   description: Every message, call, and rumor worth keeping, and how far each has been checked.
@@ -202,4 +233,4 @@ walkers:
     contact: none
     lamps: 1
   updateRule: >-
-    Change position only when the narrative shows the group stopping, turning, reaching a place, or getting stuck. Set contact from what actually gets through this turn. Change lamps only when the narrative explicitly shows a lamp handed over, dropped, drowned, or dead.
+    Tracks only Theo's group of three who walked ahead before the opening; never update position for the player's own trips outside the car or back to the train. Change position only when the narrative shows Theo's group stopping, turning, reaching a place, or getting stuck. Set contact from what actually gets through this turn. Change lamps only when the narrative explicitly shows a lamp handed over, dropped, drowned, or dead.

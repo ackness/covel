@@ -1,0 +1,75 @@
+- id: under-river-evacuation
+  title: Under-River Evacuation
+  description: Tighten the rescue choices through messages, the walkers, the battery and the rising water.
+  stages:
+    - id: first-decision
+      title: Choose Which Message to Trust
+      brief: Put the two conflicting messages in front of the player and let them decide how to verify them. Do not decide the truth for the carriage.
+      goals:
+        - Show where each message came from and what remains uncertain
+        - Give the passengers a concrete task they can share
+      tags: [opening, evidence]
+      when: { turn: true, gte: 0 }
+      completeWhen:
+        any:
+          - dimension: messageLog
+            path: control-2351.status
+            in: [checked, confirmed, wrong]
+          - dimension: messageLog
+            path: photo-2356.status
+            in: [checked, confirmed, wrong]
+    - id: find-the-walkers
+      title: Find the Three Who Walked Ahead
+      brief: Before the water reaches the carriage, move both the walkers' safety and the passengers' confidence forward.
+      goals:
+        - Let the player choose between going down, calling them or steadying the carriage
+        - Leave visible changes in the lost lamp and the contact status
+      tags: [rescue, trust]
+      when:
+        any:
+          - dimension: messageLog
+            path: control-2351.status
+            in: [checked, confirmed, wrong]
+          - dimension: messageLog
+            path: photo-2356.status
+            in: [checked, confirmed, wrong]
+      completeWhen:
+        not:
+          dimension: walkers
+          path: position
+          equals: walking
+    - id: choose-systems
+      title: Battery and Pump Room
+      brief: The carriage must trade time between ventilation, lighting, the radio and the pump room. Every systems choice should name its cost.
+      goals:
+        - Let the player make a priority decision they can revisit
+        - Turn the passengers' expertise into cooperation instead of an automatic answer
+      tags: [systems, pressure]
+      when:
+        not:
+          dimension: walkers
+          path: position
+          equals: walking
+      completeWhen:
+        all:
+          - dimension: floodline
+            path: stage
+            in: [ankle, knee, battery]
+          - dimension: systemsPlan
+            path: status
+            in: [lighting, radio, ventilation, doors, chargers, balanced]
+    - id: final-escape
+      title: The Last Exit
+      brief: With the water nearing the battery boxes, the player must choose between the crossover stair, the pump room and staying with the carriage.
+      goals:
+        - Make each person's safety and earlier promises matter
+        - Let the ending follow the actual evacuation result
+      tags: [escape, ending]
+      when:
+        dimension: floodline
+        path: stage
+        in: [knee, battery]
+      completeWhen:
+        dimension: floodline
+        path: carEmpty
+        equals: true

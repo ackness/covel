@@ -68,6 +68,7 @@ contributes:
 
 - 用 `submit-output` 提交故事，`segments` 按阅读顺序排列，可附带 `cues` 和 `yield`。
 - `narration` 段写场景和描写。`dialogue` 段写一位角色说出的话，保留引号，`speaker` 写这位角色。`action` 段写一位角色的动作，`speaker` 写这位角色。
+- 每个 `dialogue` 和 `action` 段都必须填写非空的 `speaker`。无法确认行动者时改用 `narration` 段，不要省略 `speaker`。
 - 说话者一变就另起一段。每段文字是完整的正文，段内不空行。
 - `speaker` 按「角色档案」或玩家角色卡里的名字写，不写 ID。还没有档案的角色，按故事里对他的称呼写。
 - 在 `cues.present` 里按名字列出在场的角色。场景换地点时，在 `cues.scene` 里用几个词写出地点；氛围变化时写 `cues.mood`，上下文给出情绪列表时按列表写。没有变化时省略该提示。

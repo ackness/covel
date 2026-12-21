@@ -12,6 +12,7 @@ import { type PluginId, type Visual } from "./copy.js";
 export const PACKS: Record<Visual, readonly PluginId[]> = {
   stage: [
     "world-init",
+    "world-flow",
     "world-time",
     "memory",
     "chat-mode-narrator",
@@ -27,6 +28,7 @@ export const PACKS: Record<Visual, readonly PluginId[]> = {
   tabletop: [
     "memory",
     "world-init",
+    "world-flow",
     "world-time",
     "narrator",
     "tabletop-rules",
@@ -45,6 +47,7 @@ export const PACKS: Record<Visual, readonly PluginId[]> = {
     "character-blueprint",
     "story-events",
     "world-init",
+    "world-flow",
     "world-time",
     "narrator",
     "core-quest",
@@ -56,6 +59,7 @@ export const PACKS: Record<Visual, readonly PluginId[]> = {
   ],
   survival: [
     "world-init",
+    "world-flow",
     "world-time",
     "narrator",
     "guide",
@@ -85,17 +89,17 @@ export const MOMENT_PLUGINS: Record<Visual, readonly (readonly PluginId[])[]> =
     stage: [
       ["scene-stage", "chat-mode-narrator"],
       ["guide"],
-      ["affinity", "world-init"],
+      ["affinity", "world-init", "world-flow"],
     ],
     tabletop: [
       ["tabletop-rules", "dice-check"],
       ["dice-check"],
-      ["core-quest", "inventory"],
+      ["core-quest", "inventory", "world-flow"],
     ],
-    story: [["narrator", "guide"], ["codex", "memory"], ["world-init"]],
+    story: [["narrator", "guide"], ["codex", "memory"], ["world-init", "world-flow"]],
     survival: [
       ["narrator", "world-init"],
       ["core-quest", "world-init"],
-      ["world-time", "world-init"],
+      ["world-time", "world-init", "world-flow"],
     ],
   };

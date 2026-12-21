@@ -185,6 +185,7 @@ session 建立 → GET /api/ui-specs?sessionId=<id>
 | scene-stage | scene-stage | image | scene-stage | stage | 当前场景舞台（只读）：场景名 + 昼夜徽标 + `sourceLabel` 状态文案（未命中注册表时显示“无背景”） |
 | scene-stage | scene-cast | users-round | scene-stage | active-cast | 当前场景在场角色（只读，仅 name + role；内部选择信号留在 plugin_data，`alwaysRender`） |
 | tabletop-rules | tabletop-rules | dices | （无） | checks | 属性检定入口按钮（调用 `tabletop-rules/check` 打开检定表单，`alwaysRender`） |
+| world-flow | world-flow | route | world-data | progress | 当前故事流程阶段、简报与目标 |
 | world-init | world-overview | map | world-data | session.dimensions | 任意维度当前值、版本（游玩中只读）及待结算恢复（`alwaysRender`） |
 | world-init | world-schema | sliders-horizontal | world-data | session.characterSchema | 角色属性 schema |
 | world-time | world-time | calendar-days | （无） | clock | 当前世界时间（`/current/display` + 变化原因） |

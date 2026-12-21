@@ -15,3 +15,5 @@ PLUGIN.md:
           - label: 角色名（“阿明推开了门。”）
           - label: 无所不知的旁观者
           - label: 主持人，像跑团主持人那样讲
+messages:
+  "Segment {n} is an action segment without a speaker. Name the acting character in speaker, or change it to a narration segment.": 第 {n} 段是 action 段但缺少 speaker。请在 speaker 里填写行动角色的姓名，无法确认行动者时改为 narration 段。

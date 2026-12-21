@@ -2,7 +2,7 @@
 
 This page covers the start of a game and the world itself: what happens when a game begins, how the player character is created, and how the people, rules, time and new discoveries in the world are recorded.
 
-This page introduces the plugins in the order you encounter them in a game. First come the four that run at the start, then the five that keep updating as the story goes on.
+This page introduces the plugins in the order you encounter them in a game. First come the four that run at the start, then the six that keep updating as the story goes on.
 
 | Plugin                                     | In short                                                                             |
 | ------------------------------------------ | ------------------------------------------------------------------------------------ |
@@ -11,6 +11,7 @@ This page introduces the plugins in the order you encounter them in a game. Firs
 | Character Profiles (`character-blueprint`) | Keeps the character profiles and portraits the world sets up                         |
 | World State (`world-init`)                 | Prepares the character attributes and world dimensions, and keeps them updated       |
 | World Time (`world-time`)                  | Records the date and time of day in the world                                        |
+| Story Flow (`world-flow`)                  | Organizes a world's main line into visible stages                                    |
 | World Rules (`living-world-rules`)         | Shows the rules and taboos that hold for the whole world                             |
 | Almanac (`codex`)                          | Automatically organizes newly found places, people and items                         |
 | Relationships (`npc-graph`)                | Records relationships between people                                                 |
@@ -128,6 +129,26 @@ Harukaze Academy's time rules give exact times for lunch, dismissal, and club ac
 - Once a game has started recording time, the time definition is fixed. If you change the world file later, existing saves keep their time. The change only applies to a new game.
 - If the narrative fails, or the turn is rolled back, time does not move forward.
 - Time dataset settlement records are checked when the turn is saved. An invalid record skips time settlement for this turn; the story is still saved.
+
+## Story Flow (`world-flow`)
+
+Organizes a world package's main line into one or more visible tracks. Each track has ordered stages with a focus, goals and tags. A stage can use world dimensions, world time or the logical turn to decide when it begins and when it is complete.
+
+**What you will see**
+
+- The current stage, brief and goals in the "Story Flow" tab on the right.
+- After a stage is complete, the next stage advances by at most one step during the next audit. When the current world state does not meet the authored conditions, the flow does not invent a stage for the player.
+- Other plugins can respond to a new stage through the public `world-flow.stage-entered` event. World Flow does not create quests, places, fights or items.
+
+**When it is on**: optional. All four bundled worlds request it. If it is missing, the rest of the world's content can still run.
+
+**What world authors can preset**: write tracks in `data/flows.yaml`. Each world file contains one language, and another language goes in a matching `data/flows.<locale>.yaml` file. Stage conditions read only world dimensions, world time and the logical turn. They do not name concrete plugin IDs. Quests, scenes, fights, inventory and relationships remain owned by their respective plugins.
+
+**Notes**
+
+- A stage does not complete because the model mentioned a goal. It advances only after the referenced world state changes.
+- A flow moves forward one stage at a time and never moves backward or skips a middle stage.
+- A flow is shared narrative direction. It does not replace the quest log or turn the player's choice into a system conclusion.
 
 ## World Rules (`living-world-rules`)
 

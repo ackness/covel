@@ -175,6 +175,7 @@ Check `tabletopCheck.value` in `<runtime-inputs>`. If it contains `Settled table
 
 - Submit the story through `submit-output`, with `segments` in reading order and optional `cues` and `yield`.
 - `narration` segments carry scene and description. A `dialogue` segment carries one character's spoken lines, quotation marks included, with that character as `speaker`. An `action` segment carries what one character does, with that character as `speaker`.
+- Every `dialogue` and `action` segment must include a non-empty `speaker`. If the actor is unclear, use a `narration` segment instead of leaving `speaker` out.
 - Start a new segment whenever the speaker changes. Each segment text is complete prose with no blank line inside.
 - Write speakers by the name used in "Character Profiles" or the player character's sheet, never by ID. A character who has no profile yet is named as the story names them.
 - In `cues.present`, list by name the characters present in the scene. Set `cues.scene` to the place in a few words when the scene changes location. Set `cues.mood` when its mood changes; follow any mood list the context supplies. Leave a cue out while it has not changed.

@@ -83,6 +83,7 @@ Covel 装好之后就带着一组内置插件和四个世界。这一章告诉�
 | [角色资料](./world.md) `character-blueprint` | 世界预置的角色设定和立绘                     |          |
 | [世界状态](./world.md) `world-init`          | 准备角色属性与维度，并更新维度状态           | 是       |
 | [世界时间](./world.md) `world-time`          | 时间流逝、日夜与规则摘要                     | 是       |
+| [故事流程](./world.md#故事流程world-flow) `world-flow` | 把世界主线组织成可见的推进阶段               | 否       |
 | [世界规则](./world.md) `living-world-rules`  | 把世界规则带进每个回合，类别徽标跟随界面语言 |          |
 | [图鉴](./world.md) `codex`                   | 记录人、地、物，类别徽标跟随界面语言         |          |
 | [人物关系](./world.md) `npc-graph`           | 按本名与别名维护人物、团体和势力关系         |          |

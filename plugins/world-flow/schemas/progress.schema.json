@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://covel.cc/schemas/world-flow-progress.schema.json",
+  "type": "object",
+  "required": [
+    "flowId",
+    "title",
+    "stageId",
+    "stageTitle",
+    "brief",
+    "goals",
+    "tags",
+    "status",
+    "stageIndex",
+    "enteredTurn"
+  ],
+  "properties": {
+    "flowId": { "type": "string" },
+    "title": { "type": "string" },
+    "stageId": { "type": "string" },
+    "stageTitle": { "type": "string" },
+    "brief": { "type": "string" },
+    "goals": { "type": "array", "items": { "type": "string" } },
+    "tags": { "type": "array", "items": { "type": "string" } },
+    "status": { "enum": ["active", "complete"] },
+    "stageIndex": { "type": "integer", "minimum": 0 },
+    "enteredTurn": { "type": "integer", "minimum": 1 },
+    "completedTurn": { "type": "integer", "minimum": 1 }
+  },
+  "additionalProperties": false
+}

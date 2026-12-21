@@ -12,7 +12,7 @@ export default function ({ tool }) {
   return tool({
     name: "advance-world-time",
     description:
-      "Settle this narrative turn's world time. For a stated destination, submit target and let the tool calculate the elapsed duration. Otherwise submit a duration. For random mode submit only reason. All writes commit with the story.",
+      "Settle this narrative turn's world time. For a stated destination, submit target and let the tool calculate the elapsed duration. Otherwise submit amount (pass 0 when no time or phase passed; omitting amount advances by evolution.defaultStep) and unit. For random mode submit only reason. All writes commit with the story.",
     parameters: z
       .object({
         target: z
@@ -37,7 +37,15 @@ export default function ({ tool }) {
           .describe(
             "Exact destination in the world's calendar (year/month/day/hour/minute), or phase clock (cycle/phase, zero-based). Copy unchanged date fields from currentTime. Omit amount, unit and direction.",
           ),
-        amount: z.number().int().min(0).max(1_000_000).optional(),
+        amount: z
+          .number()
+          .int()
+          .min(0)
+          .max(1_000_000)
+          .optional()
+          .describe(
+            "Non-negative duration to advance in the given unit. Pass 0 when no time or phase passed; omitting amount uses evolution.defaultStep instead of 0. Omit with target or in random mode.",
+          ),
         unit: z
           .enum(["minute", "hour", "day", "phase", "cycle"])
           .optional()

@@ -3,6 +3,7 @@ import {
   createNarrativeReview,
   currentCharacterOf,
   primarySeat,
+  translate,
 } from "@covel/plugin-handlers-utils";
 
 export default function (covel) {
@@ -24,6 +25,31 @@ export default function (covel) {
   const review = createNarrativeReview(covel.pluginId);
   covel.on("PostContextAssembly", review.context);
   covel.on("PreLLMCall", review.prepare);
-  covel.on("ReviewAgentOutput", review.review);
+  covel.on("ReviewAgentOutput", (ctx, payload) => {
+    const result = review.review(ctx, payload);
+    if (result.replace?.correction || ctx.pluginId !== covel.pluginId)
+      return result;
+    const segments = Array.isArray(payload.output?.segments)
+      ? payload.output.segments
+      : [];
+    const missing = segments.findIndex(
+      (segment) =>
+        segment &&
+        typeof segment === "object" &&
+        segment.kind === "action" &&
+        (typeof segment.speaker !== "string" || !segment.speaker.trim()),
+    );
+    if (missing < 0) return result;
+    return {
+      action: "continue",
+      replace: {
+        correction: translate(
+          ctx,
+          "Segment {n} is an action segment without a speaker. Name the acting character in speaker, or change it to a narration segment.",
+          { n: missing + 1 },
+        ),
+      },
+    };
+  });
   covel.on("TurnStop", review.cleanup);
 }

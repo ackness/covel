@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "contract:world-flow@1",
+  "title": "Covel world flow context v1",
+  "type": "object",
+  "required": ["schemaVersion", "flows", "changed", "storyContext"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "flows": {
+      "type": "array",
+      "maxItems": 32,
+      "items": { "$ref": "#/$defs/flow" }
+    },
+    "changed": {
+      "type": "array",
+      "maxItems": 32,
+      "items": { "$ref": "#/$defs/change" }
+    },
+    "storyContext": {
+      "anyOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "required": ["title", "content"],
+          "properties": {
+            "title": { "type": "string", "minLength": 1 },
+            "content": { "type": "string", "minLength": 1 }
+          },
+          "additionalProperties": false
+        }
+      ]
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "flow": {
+      "type": "object",
+      "required": [
+        "flowId",
+        "title",
+        "stageId",
+        "stageTitle",
+        "brief",
+        "goals",
+        "tags",
+        "status"
+      ],
+      "properties": {
+        "flowId": { "type": "string" },
+        "title": { "type": "string" },
+        "stageId": { "type": "string" },
+        "stageTitle": { "type": "string" },
+        "brief": { "type": "string" },
+        "goals": { "type": "array", "items": { "type": "string" } },
+        "tags": { "type": "array", "items": { "type": "string" } },
+        "status": { "enum": ["active", "complete", "waiting"] }
+      },
+      "additionalProperties": false
+    },
+    "change": {
+      "type": "object",
+      "required": ["flowId", "stageId", "turn"],
+      "properties": {
+        "flowId": { "type": "string" },
+        "stageId": { "type": "string" },
+        "turn": { "type": "integer", "minimum": 1 }
+      },
+      "additionalProperties": false
+    }
+  }
+}

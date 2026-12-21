@@ -36,8 +36,8 @@
     "zh": "365026b1103fce40"
   },
   "plugins/narrator/PLUGIN.md": {
-    "en": "f079cd81a7867adb",
-    "zh": "36e6d8cc1dc52f67"
+    "en": "df7b3a1312c06d17",
+    "zh": "1afdd0484cf4f247"
   },
   "plugins/npc-graph/runtimes/extractor/RUNTIME.md": {
     "en": "b3a9745f5c078224",
@@ -56,8 +56,8 @@
     "zh": "1a17bde4099297a9"
   },
   "plugins/world-init/runtimes/dimension-tracker/RUNTIME.md": {
-    "en": "bb50cfeadbad31a3",
-    "zh": "75efc4b6e63dcffc"
+    "en": "fc0ce40da0b1fb90",
+    "zh": "db473c0b5da574e2"
   },
   "plugins/world-init/runtimes/schema-gen/RUNTIME.md": {
     "en": "88f0eaa93b7dc51c",

@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { createNarrativeReview } from "@covel/plugin-handlers-utils";
+import register from "../server/index.js";
 import { beforeAll, describe, expect, it } from "vitest";
 import {
   discoverPlugins,
@@ -183,6 +184,73 @@ describe(`${PLUGIN_ID} package`, () => {
       "tool definition lists the topics and payload shapes",
     );
     expect(zh).toContain("工具定义列出了各 topic 和 payload 的格式");
+  });
+
+  it("rejects an action segment without a speaker through ReviewAgentOutput", () => {
+    const hooks = new Map();
+    register({
+      pluginId: PLUGIN_ID,
+      provideExtension() {},
+      on(event, handler) {
+        hooks.set(event, handler);
+      },
+    });
+    const reviewHook = hooks.get("ReviewAgentOutput");
+    const ctx = {
+      pluginId: PLUGIN_ID,
+      locale: "en-US",
+      getOwnSettings: () => ({ perspective: "character-second" }),
+    };
+    expect(
+      reviewHook(ctx, {
+        output: {
+          segments: [
+            { kind: "narration", text: "Rain falls on the jetty." },
+            { kind: "action", text: "Su Yao raises the lamp." },
+          ],
+        },
+        toolCall: { id: "final", name: "submit-output" },
+        toolResults: [],
+      }),
+    ).toEqual({
+      action: "continue",
+      replace: {
+        correction:
+          "Segment 2 is an action segment without a speaker. Name the acting character in speaker, or change it to a narration segment.",
+      },
+    });
+    expect(
+      reviewHook(
+        {
+          ...ctx,
+          locale: "zh-CN",
+          messages: {
+            translations: {
+              "Segment {n} is an action segment without a speaker. Name the acting character in speaker, or change it to a narration segment.":
+                "第 {n} 段是 action 段但缺少 speaker。请在 speaker 里填写行动角色的姓名，无法确认行动者时改为 narration 段。",
+            },
+          },
+        },
+        {
+          output: {
+            segments: [{ kind: "action", text: "苏窈举起雾灯。" }],
+          },
+          toolCall: { id: "final", name: "submit-output" },
+          toolResults: [],
+        },
+      ).replace?.correction,
+    ).toContain("第 1 段是 action 段但缺少 speaker");
+    expect(
+      reviewHook(ctx, {
+        output: {
+          segments: [
+            { kind: "action", speaker: "Su Yao", text: "Su Yao raises the lamp." },
+          ],
+        },
+        toolCall: { id: "final", name: "submit-output" },
+        toolResults: [],
+      }),
+    ).toEqual({ action: "continue" });
   });
 
   it("preserves the declared runtime inputs, tools and scheduling", () => {

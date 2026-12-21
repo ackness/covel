@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "labels": {
+    "zh": {
+      "PLUGIN.md#contributes.data.flows.authoring.summary": "eeceaf487595571b",
+      "PLUGIN.md#contributes.data.flows.authoring.title": "67ff421ee26d00a6",
+      "PLUGIN.md#description": "577177693499ddbc",
+      "PLUGIN.md#displayName": "bf66e097e871cb5d",
+      "runtimes/advance/RUNTIME.md#description": "d3fa05f7dc96c98c",
+      "runtimes/context/RUNTIME.md#description": "e621d446097f9705"
+    }
+  }
+}
