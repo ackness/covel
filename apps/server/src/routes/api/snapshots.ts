@@ -53,7 +53,6 @@ import type {
   StoreTransaction,
   MediaStore,
   SnapshotRecord,
-  CharacterRecord,
   PluginDataRecord,
   SessionSummaryRecord,
   SuspensionRecord,
@@ -258,7 +257,12 @@ snapshotRoutes.get("/:id/snapshots", async (c) => {
 type PlayerSnapshot = Omit<SnapshotRecord, "payload"> & {
   readonly payload: Omit<
     SnapshotPayload,
-    "suspensions" | "messages" | "turnMessages" | "runtimeExports"
+    | "suspensions"
+    | "messages"
+    | "turnMessages"
+    | "runtimeExports"
+    | "worldBinding"
+    | "seedCompletions"
   > & {
     readonly runtimeExports: ReadonlyArray<
       Omit<SnapshotPayload["runtimeExports"][number], "concealed">
@@ -272,6 +276,8 @@ function playerSnapshot(
   concealed: ReadonlySet<string>,
 ): PlayerSnapshot {
   const {
+    worldBinding: _binding,
+    seedCompletions: _seeds,
     messages: _archivedMessages,
     turnMessages: _archivedTurnMessages,
     ...payload
@@ -512,58 +518,61 @@ snapshotRoutes.post("/:id/fork", rateLimiter({ max: 10 }), async (c) => {
               updatedAt: now,
             });
 
-            if (trial.binding) {
-              await tx.setSessionWorldBinding({
-                ...trial.binding,
-                sessionId: childSessionId,
-                worldRevisionId: trial.check.targetWorldRevisionId,
-                createdAt: now,
-                updatedAt: now,
-              });
-              const seeds =
-                await tx.listSessionSeedCompletions(parentSessionId);
-              await tx.markSessionSeedsCompletedBatch(
-                seeds.map((seed) => ({ ...seed, sessionId: childSessionId })),
-              );
-            }
-            // Characters are keyed by (sessionId, id). Keep stable identifiers
-            // so copied plugin references and the child snapshot agree.
-            for (const ch of snapshot.payload.characters) {
-              const record: CharacterRecord = {
-                ...ch,
-                sessionId: childSessionId,
-              };
-              await tx.upsertCharacter(record);
-            }
-
-            // Snapshots taken before control-plane rows were excluded may
-            // still carry them; a fork never inherits the parent's jobs.
+            const worldBinding = trial.binding && {
+              ...trial.binding,
+              worldRevisionId: trial.check.targetWorldRevisionId,
+              receiverBindings:
+                targetWorldRevisionId && trial.plan
+                  ? [
+                      ...trial.binding.receiverBindings.filter(
+                        (b) => b.readMode === "seed",
+                      ),
+                      ...trial.plan.targets
+                        .filter((t) => t.binding.readMode === "readonly")
+                        .map((t) => ({ ...t.binding, boundAt: now })),
+                    ]
+                  : trial.binding.receiverBindings,
+              createdAt: now,
+              updatedAt: now,
+            };
+            const seedCompletions = worldBinding
+              ? (snapshot.payload.seedCompletions ??
+                (await tx.listSessionSeedCompletions(parentSessionId)))
+              : [];
             const gamePluginData = trial.pluginData.filter(
               (pd) => !isControlPlanePluginDataNamespace(pd.namespace),
             );
-
-            const pluginDataBatch: PluginDataRecord[] = gamePluginData.map(
-              (pd) => ({
-                ...pd,
-                id: randomUUID(),
-                sessionId: childSessionId,
-              }),
-            );
-            if (pluginDataBatch.length > 0) {
-              await tx.setPluginDataBatch(pluginDataBatch);
-            }
-
-            // Rebind once for both the copied suspension records and the child's
-            // fork snapshot, dropping any parent deleted-branch message archive.
+            // Rebind once for the restored state and the child's initial snapshot.
             const {
               messages: _archivedMessages,
               turnMessages: _archivedTurnMessages,
               ...forkPayload
             } = snapshot.payload;
             const reboundPayload = rebindSnapshotPayloadSession(
-              { ...forkPayload, pluginData: gamePluginData },
+              {
+                ...forkPayload,
+                pluginData: gamePluginData,
+                worldBinding,
+                seedCompletions,
+              },
               childSessionId,
             );
+            if (reboundPayload.worldBinding) {
+              await tx.setSessionWorldBinding(reboundPayload.worldBinding);
+              await tx.markSessionSeedsCompletedBatch(
+                reboundPayload.seedCompletions ?? [],
+              );
+            }
+            for (const ch of reboundPayload.characters)
+              await tx.upsertCharacter(ch);
+            const pluginDataBatch: PluginDataRecord[] =
+              reboundPayload.pluginData.map((pd) => ({
+                ...pd,
+                id: randomUUID(),
+              }));
+            if (pluginDataBatch.length > 0) {
+              await tx.setPluginDataBatch(pluginDataBatch);
+            }
 
             // Copy unresolved suspensions (audit 2026-04-20 finding 7.3). Each
             // record is rebound to the child session with a fresh id so the parent

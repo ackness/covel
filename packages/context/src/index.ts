@@ -105,6 +105,12 @@ export type {
 } from "./session-context-store.js";
 
 export {
+  conditionFingerprint,
+  isShorthandJudgeTextMap,
+  outcomeConditionFingerprint,
+} from "@covel/plugin-handlers-utils/conditions";
+export {
+  boundNarratorLore,
   readBoundWorld,
   publicBoundWorld,
   type BoundWorldReader,

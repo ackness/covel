@@ -10,7 +10,10 @@ import {
   worldDimensionsSchema,
   resolveWorldDimensionsLocale,
 } from "./dimension-schemas.js";
-import { dimensionTransitionStateSchema } from "./dimension-transition-schemas.js";
+import {
+  dimensionTransitionStateSchema,
+  validateWorldDimensionTransitionCycles,
+} from "./dimension-transition-schemas.js";
 import type {
   DimensionRecord,
   DimensionUpdatePayload,
@@ -120,6 +123,13 @@ export function materializeDimensionRecords(
           version: 1,
         };
     }
+    // A previously unresolved edge can close a cycle across initializations.
+    const [cycle] = validateWorldDimensionTransitionCycles(
+      Object.fromEntries(
+        Object.entries(records).map(([id, record]) => [id, record.definition]),
+      ),
+    );
+    if (cycle) throw new DimensionValidationError(cycle.message);
     return records;
   }
   const payload = dimensionUpdatePayloadSchema.parse(proposal.payload);

@@ -1,12 +1,20 @@
-import type { WorldDimensions } from "@covel/shared";
-import type { WorldRevisionRecord, SessionReceiverBinding } from "@covel/store";
-import { sha256 } from "./v2-assets.js";
 import {
   DIMENSION_SETTLEMENT_NAMESPACE,
-  isHiddenPluginDataNamespace,
+  type WorldDimensions,
 } from "@covel/shared";
+import {
+  conditionFingerprint,
+  isShorthandJudgeTextMap,
+  outcomeConditionFingerprint,
+} from "@covel/context";
 import type { TrialForkCheckResult } from "@covel/shared/world-content";
-import type { DataStore, SessionRecord, SnapshotPayload } from "@covel/store";
+import type {
+  DataStore,
+  SessionRecord,
+  SnapshotPayload,
+  WorldRevisionRecord,
+  SessionReceiverBinding,
+} from "@covel/store";
 import { isRecord } from "../lib/is-record.js";
 import { canonicalJson } from "./digest.js";
 import { planBinding, type BindingPlan } from "./v2-binder.js";
@@ -25,7 +33,10 @@ export async function planFork(
   active: readonly string[],
   target?: string,
 ) {
-  const binding = await store.getSessionWorldBinding(parent.id);
+  const binding =
+    snapshot.worldBinding === undefined
+      ? await store.getSessionWorldBinding(parent.id)
+      : snapshot.worldBinding;
   const targetWorldRevisionId = target ?? binding?.worldRevisionId ?? "unbound";
   const issues: TrialForkCheckResult["issues"] = [];
   const issue = (code: string, message: string) =>
@@ -149,9 +160,8 @@ export async function planFork(
       schemaShape(plan.dimensions, revision.manifest.characterSchema)
     )
       issue("schema_changed", "Mutable state requires matching schemas.");
-    const next = plan.records;
-    pluginData = pluginData.filter((row) =>
-      keepSemanticState(row, binding.receiverBindings, prior.records, next),
+    pluginData = pluginData.filter(
+      keepSemanticState(binding.receiverBindings, plan.records, binding.locale),
     );
   } catch {
     issue("invalid_content", "The target content failed validation.");
@@ -159,66 +169,95 @@ export async function planFork(
   return result();
 }
 
+// The same question can appear under multiple events or leaves. A digest
+// authorizes only the exact state key produced by that condition.
 function keepSemanticState(
-  row: SnapshotPayload["pluginData"][number],
   bindings: readonly SessionReceiverBinding[],
-  prior: ResolvedRecord[],
-  next: ResolvedRecord[],
+  records: readonly ResolvedRecord[],
+  locale: string,
 ) {
-  if (!isHiddenPluginDataNamespace(row.namespace) || !isRecord(row.value))
-    return true;
-  const state = row.value;
-  const receivers = bindings.filter(
-    (b) => b.pluginId === row.pluginId && b.visibility === "hidden",
+  const contract = "story.events@1";
+  const owners = new Set(
+    bindings
+      .filter((b) => b.contract === contract && b.visibility === "hidden")
+      .map((b) => b.pluginId),
   );
-  if (!receivers.length) return true;
-  const definitions = (items: ResolvedRecord[]) =>
-    items.filter(
-      (item) =>
-        item.visibility === "hidden" &&
-        receivers.some((b) => b.contract === item.contract),
-    );
-  const key = state.eventId ?? row.key.split("#")[0];
-  const previous = definitions(prior).find((item) => item.key === key);
-  const updated = definitions(next);
-  if (previous && state.rewardKey && state.eventId) {
-    const when = (value: unknown) => {
-      if (!isRecord(value)) return null;
-      const option =
-        Array.isArray(value.options) &&
-        value.options.find(
-          (item) => isRecord(item) && item.id === state.optionId,
+  if (!owners.size) return () => true;
+  const judgments = new Map<string, string>();
+  const armed = new Map<string, string>();
+  const pending = new Map<string, string>();
+
+  function visit(scope: string, value: unknown, path = "0") {
+    const node =
+      typeof value === "string" || isShorthandJudgeTextMap(value)
+        ? { judge: value }
+        : value;
+    if (!isRecord(node)) return;
+    const children = node.all ?? node.any;
+    if (Array.isArray(children)) {
+      children.forEach((child, i) => visit(scope, child, path + "." + i));
+    } else if (Object.hasOwn(node, "not")) {
+      visit(scope, node.not, path + ".not");
+    } else if (Object.hasOwn(node, "judge")) {
+      const id = (typeof node.id === "string" && node.id.trim()) || path;
+      judgments.set(scope + "#" + id, conditionFingerprint(node, locale));
+    }
+  }
+
+  for (const { key, contract: id, visibility, value } of records) {
+    if (id !== contract || visibility !== "hidden" || !isRecord(value))
+      continue;
+    const collect = (option?: Record<string, unknown>) => {
+      const scope = option ? key + ":" + option.id : key;
+      const { when, rewards } = option ?? value;
+      armed.set(scope, conditionFingerprint(when, locale));
+      visit(scope, when);
+      if (!Array.isArray(rewards)) return;
+      for (const reward of rewards) {
+        if (
+          !isRecord(reward) ||
+          !reward.requireOutcome ||
+          typeof reward.id !== "string"
+        )
+          continue;
+        pending.set(
+          key + ":" + (option?.id ?? "") + ":" + reward.id,
+          outcomeConditionFingerprint(value.when, option, reward, locale),
         );
-      return {
-        when: value.when,
-        ...(state.optionId
-          ? { option: isRecord(option) ? option.when : null }
-          : {}),
-      };
+      }
     };
-    const replacement = updated.find((item) => item.key === key);
-    if (
-      !replacement ||
-      canonicalJson(when(previous.value)) !==
-        canonicalJson(when(replacement.value))
-    )
-      return false;
+    collect();
+    if (Array.isArray(value.options))
+      for (const option of value.options)
+        if (isRecord(option) && typeof option.id === "string") collect(option);
   }
-  const fp =
-    state.questionFingerprint ??
-    state.conditionFingerprint ??
-    state.fingerprint;
-  if (typeof fp !== "string") return true;
-  function matches(value: unknown): boolean {
-    // Revision resolution has already applied the session's text overlays.
-    if (sha256(canonicalJson(value)) === fp) return true;
-    return Array.isArray(value)
-      ? value.some(matches)
-      : isRecord(value) && Object.values(value).some(matches);
-  }
-  return updated.some(
-    (item) => (!previous || item.key === key) && matches(item.value),
-  );
+
+  return (row: SnapshotPayload["pluginData"][number]) => {
+    if (!owners.has(row.pluginId) || !isRecord(row.value)) return true;
+    const { eventId, optionId, rewardId, fingerprint, questionFingerprint } =
+      row.value;
+    switch (row.namespace) {
+      case "_hidden.judgments":
+        return (
+          typeof questionFingerprint === "string" &&
+          judgments.get(row.key) === questionFingerprint
+        );
+      case "_hidden.armed":
+        return (
+          row.key === (optionId ? eventId + ":" + optionId : eventId) &&
+          typeof fingerprint === "string" &&
+          armed.get(row.key) === fingerprint
+        );
+      case "_hidden.pending_options":
+        return (
+          row.key === eventId + ":" + (optionId ?? "") + ":" + rewardId &&
+          typeof fingerprint === "string" &&
+          pending.get(row.key) === fingerprint
+        );
+      default:
+        return true;
+    }
+  };
 }
 
 function schemaShape(

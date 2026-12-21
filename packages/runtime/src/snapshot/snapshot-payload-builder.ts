@@ -167,6 +167,8 @@ export async function buildSnapshotPayload(
     schemaVersion: 3,
     turnId,
     session: extractSnapshotSessionState(session),
+    worldBinding: await store.getSessionWorldBinding(sessionId),
+    seedCompletions: await store.listSessionSeedCompletions(sessionId),
     characters,
     characterSchema: await store.getCharacterSchema(sessionId),
     pluginData,

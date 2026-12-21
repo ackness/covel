@@ -2,6 +2,10 @@ import {
   getPendingProposals,
   getToolContent,
 } from "@covel/plugin-handlers-utils";
+import {
+  conditionFingerprint,
+  outcomeConditionFingerprint,
+} from "@covel/plugin-handlers-utils/conditions";
 import { describe, expect, it, vi } from "vitest";
 import assessHandler from "../runtimes/assess/handler.js";
 import evaluateHandler from "../runtimes/evaluate/handler.js";
@@ -498,6 +502,9 @@ describe("assess + evaluate end-to-end plugin lifecycle", () => {
     });
 
     expect(t1.value.armed).toContain("fork-choice:opt-a");
+    expect(store.dump("_hidden.armed")["fork-choice:opt-a"].fingerprint).toBe(
+      conditionFingerprint(exclusiveEvent.options[0].when, "en-US"),
+    );
     expect(store.dump("selected_options")["opt-a"]).toBeDefined();
     // Exclusive event closes opt-b as soon as opt-a is chosen.
     expect(store.dump("active_options")).toEqual({});
@@ -617,6 +624,12 @@ describe("assess + evaluate end-to-end plugin lifecycle", () => {
     };
     const pendingEntry = {
       rewardKey: "vault-prize::emerald",
+      fingerprint: outcomeConditionFingerprint(
+        pureOutcomeEvent.when,
+        undefined,
+        pureOutcomeEvent.rewards[0],
+        "en-US",
+      ),
       eventId: "vault-prize",
       rewardId: "emerald",
       turn: 1,
@@ -647,7 +660,7 @@ describe("assess + evaluate end-to-end plugin lifecycle", () => {
     expect(disabledRes.value.rewardsGranted).toEqual([]);
     expect(
       disabledStore.dump("_hidden.pending_options")["vault-prize::emerald"],
-    ).toBeDefined();
+    ).toMatchObject(pendingEntry);
     expect(disabledStore.dump("claimed_rewards")).toEqual({});
 
     // 2. Transient judge failure preserves pending entry so a retry can still verify it.
@@ -759,4 +772,68 @@ describe("assess + evaluate end-to-end plugin lifecycle", () => {
     expect(denied.value.rewardsGranted).toEqual([]);
     expect(deniedStore.dump("claimed_rewards")).toEqual({});
   });
+});
+
+it("checks option and outcome fingerprints before delivery and judging", async () => {
+  const reward = {
+    id: "coin",
+    kind: "narrative",
+    text: "A coin.",
+    requireOutcome: true,
+    outcome: "Received?",
+  };
+  const option = {
+    id: "take",
+    text: "Take it",
+    payload: "A coin falls.",
+    when: { turnGte: 1 },
+    rewards: [reward],
+  };
+  const event = { id: "bell", when: { turnGte: 1 }, options: [option] };
+  const store = makeStore({
+    "_hidden.events": { bell: event },
+    "_hidden.armed": {
+      "bell:take": {
+        eventId: event.id,
+        optionId: option.id,
+        fingerprint: conditionFingerprint(option.when, "en-US"),
+      },
+    },
+  });
+  const run = vi.fn();
+  const ctx = {
+    sessionId: "s",
+    turnId: "next",
+    pluginId: "story-events",
+    locale: "en-US",
+    logicalTurn: 2,
+    inputs: {},
+    agents: { run },
+    pluginData: store.pluginData,
+  };
+  option.when.turnGte = 3;
+  const stale = await evaluateHandler(ctx);
+  expect(stale.value.cue).toBeFalsy();
+  expect(store.dump("_hidden.pending_options")).toEqual({});
+  expect(store.dump("_hidden.armed")).toEqual({});
+
+  option.when.turnGte = 1;
+  await store.pluginData.set("_hidden.armed", "bell:take", {
+    eventId: event.id,
+    optionId: option.id,
+    fingerprint: conditionFingerprint(option.when, ctx.locale),
+  });
+  const current = await evaluateHandler(ctx);
+  expect(current.value.cue?.optionId).toBe("take");
+  expect(
+    store.dump("_hidden.pending_options")["bell:take:coin"].fingerprint,
+  ).toBe(outcomeConditionFingerprint(event.when, option, reward, ctx.locale));
+  reward.outcome = "Sold?";
+  await assessHandler({
+    ...ctx,
+    inputs: { narrative: { value: [] }, operations: { value: [] } },
+  });
+  expect(run).not.toHaveBeenCalled();
+  expect(store.dump("_hidden.pending_options")).toEqual({});
+  expect(store.dump("claimed_rewards")).toEqual({});
 });

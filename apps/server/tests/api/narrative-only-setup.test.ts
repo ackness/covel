@@ -2,6 +2,7 @@ import {
   submittedOutput,
   completedBusinessOutput,
 } from "../helpers/output-submission.js";
+import { drain } from "./sse-test-utils.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -17,6 +18,7 @@ const project = path.resolve(import.meta.dirname, "../../../..");
 async function harness() {
   const root = await mkdtemp(path.join(tmpdir(), "covel-narrative-setup-"));
   const store = createMemoryStore();
+  const prompts: string[] = [];
   const boot = await bootstrapApi({
     pluginsDir: path.join(project, "plugins"),
     pluginsDirs: [path.join(project, "plugins")],
@@ -27,6 +29,18 @@ async function harness() {
     mediaStore: createMemoryMediaStore(),
     llmAdapter: {
       generate: async (request) => {
+        prompts.push(JSON.stringify(request.messages));
+        request.onProviderRequest?.({
+          schemaVersion: 1,
+          provider: "mock",
+          protocol: "mock",
+          body: { messages: request.messages },
+          complete: true,
+          omittedFieldCount: 0,
+          startedAt: new Date().toISOString(),
+          durationMs: 1,
+          transportAttempt: 0,
+        });
         const facts = request.tools?.find(
           (tool) => tool.name === "submit-world-facts",
         );
@@ -72,8 +86,14 @@ async function harness() {
   return {
     store,
     boot,
+    prompts,
     post,
-    async create(sessionId: string, worldId: string, explicitSetup = false) {
+    async create(
+      sessionId: string,
+      worldId: string,
+      explicitSetup = false,
+      locale?: string,
+    ) {
       const world = await loadSingleWorld(
         path.join(project, "worlds", worldId),
       );
@@ -88,6 +108,7 @@ async function harness() {
       if (!pack) throw new Error("Missing narrative composition");
       const created = await post("/api/sessions", {
         id: sessionId,
+        locale,
         worldId,
         plugins: [
           ...pack.requested,
@@ -207,3 +228,125 @@ it("keeps enabled unfinished setup pending and can open after its plugin is disa
     "committed",
   );
 });
+
+it("sends private narrator lore to the model but never to persisted traces or either SSE stream", async () => {
+  const { boot, store, prompts, create, start } = sharedHarness;
+  const id = "trace-private";
+  const canary = "故事不会把人逼向唯一结局";
+  await create(id, "last-train", false, "zh-CN");
+  const aborter = new AbortController();
+  const stream = await boot.app.request(
+    `/api/events/stream?sessionId=${id}&topics=trace`,
+    { signal: aborter.signal },
+  );
+  expect(stream.status).toBe(200);
+  const reader = stream.body!.getReader();
+  try {
+    const offset = prompts.length;
+    const frames = drain(reader, {
+      deadlineMs: 10000,
+      onFrame(frame) {
+        if (frame.data?.includes("llm.responded")) void reader.cancel();
+      },
+    });
+    const action = await start(id);
+    expect(prompts.slice(offset).join("")).toContain(canary);
+    expect(action).not.toContain(canary);
+    const response = await boot.app.request("/api/traces/" + id);
+    expect(response.status).toBe(200);
+    const stored = await store.listTraceEvents(id);
+    expect(stored.find((e) => e.type === "llm.calling")?.payload).toMatchObject(
+      {
+        attempt: expect.any(Number),
+        startedAt: expect.any(String),
+        providerRequests: [
+          { provider: "mock", durationMs: 1, complete: false, body: {} },
+        ],
+      },
+    );
+    expect(
+      stored.find((e) => e.type === "llm.responded")?.payload,
+    ).toMatchObject({
+      usage: expect.any(Object),
+      durationMs: expect.any(Number),
+    });
+    for (const trace of [
+      JSON.stringify(stored),
+      await response.text(),
+      JSON.stringify(await frames),
+    ]) {
+      expect(trace).toContain("llm.calling");
+      expect(trace).toContain("llm.responded");
+      expect(trace).not.toContain(canary);
+    }
+  } finally {
+    aborter.abort();
+    await reader.cancel();
+  }
+});
+
+it.each([false, true])(
+  "forks inventory seeds at the snapshot boundary (trial=%s)",
+  async (trial) => {
+    const { boot, store, post, create } = sharedHarness;
+    const id = "before-items-" + trial;
+    await create(id, "last-train");
+    const snapshot = async () => {
+      const response = await post(`/api/sessions/${id}/snapshots`, {});
+      expect(response.status, await response.clone().text()).toBe(201);
+      return (await response.json()).id as string;
+    };
+    const enable = async (session: string) => {
+      const response = await boot.app.request(
+        `/api/sessions/${session}/plugins/inventory`,
+        { method: "PUT" },
+      );
+      expect(response.status, await response.clone().text()).toBe(200);
+    };
+    const fork = async (fromSnapshotId: string) => {
+      const response = await post(`/api/sessions/${id}/fork`, {
+        fromSnapshotId,
+        targetWorldRevisionId: trial
+          ? (await store.getSessionWorldBinding(id))!.worldRevisionId
+          : undefined,
+      });
+      expect(response.status, await response.clone().text()).toBe(201);
+      const { sessionId, forkSnapshotId } = await response.json();
+      const captured = (await store.getSnapshot(forkSnapshotId))!.payload;
+      expect(captured.worldBinding).toEqual(
+        await store.getSessionWorldBinding(sessionId),
+      );
+      expect(captured.seedCompletions).toEqual(
+        await store.listSessionSeedCompletions(sessionId),
+      );
+      return sessionId as string;
+    };
+    const items = (session: string) =>
+      store.listPluginData(session, "inventory", "items");
+    const before = await snapshot();
+    await enable(id);
+    const original = await items(id);
+    expect(original).toHaveLength(6);
+    const child = await fork(before);
+    expect(
+      (await store.getSessionWorldBinding(child))?.receiverBindings.some(
+        (b) => b.pluginId === "inventory",
+      ),
+    ).toBe(false);
+    await enable(child);
+    expect(await items(child)).toHaveLength(6);
+    await store.deletePluginData(id, "inventory", "items", original[0]!.key);
+    const after = await fork(await snapshot());
+    const disabled = await boot.app.request(
+      `/api/sessions/${after}/plugins/inventory`,
+      {
+        method: "DELETE",
+      },
+    );
+    expect(disabled.status).toBe(200);
+    await enable(after);
+    expect((await items(after)).map((row) => row.key)).toEqual(
+      original.slice(1).map((row) => row.key),
+    );
+  },
+);

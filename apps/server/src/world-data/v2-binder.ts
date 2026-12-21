@@ -81,13 +81,13 @@ export async function planBinding(
       .filter((x) => x.contract === contract && x.visibility === visibility)
       .map((x) => structuredClone(x));
     if (!items.length) continue;
-    const missing = items.some((item) => item.missing);
+    const importable = items.filter((item) => !item.missing);
     for (const item of items) {
       const identity = JSON.stringify([pluginId, namespace, item.key]);
       if (keys.has(identity))
         throw new WorldDataImportError("Receiver key collision");
       keys.add(identity);
-      if (readMode === "seed" && missing) continue;
+      if (readMode === "seed" && item.missing) continue;
 
       if (declaration.assets)
         resolveAssets(
@@ -108,9 +108,9 @@ export async function planBinding(
     }
     targets.push({
       binding: { pluginId, namespace, contract, readMode, visibility },
-      items,
-      lorebook: declaration.lorebook && !missing,
-      seed: readMode === "seed" && !missing,
+      items: importable,
+      lorebook: declaration.lorebook && importable.length > 0,
+      seed: readMode === "seed" && importable.length > 0,
     });
   }
   return {
@@ -244,7 +244,8 @@ export async function bindWorld(
   if (
     provider &&
     Object.keys(dimensions).length &&
-    seed(provider, DIMENSION_CONTRACT, DIMENSION_DATA_NAMESPACE)
+    // Seed markers use logical namespaces. Only the stored rows use the reserved bucket.
+    seed(provider, DIMENSION_CONTRACT, "dimensions")
   ) {
     for (const [key, definition] of Object.entries(dimensions))
       addData(provider, DIMENSION_DATA_NAMESPACE, key, {

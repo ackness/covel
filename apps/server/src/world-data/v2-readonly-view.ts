@@ -26,31 +26,39 @@ export function worldReadonlyView(
     const binding = await store.getSessionWorldBinding(sessionId);
     const matches = binding?.receiverBindings.filter(
       (b) =>
-        b.readMode === "readonly" &&
+        (b.readMode === "readonly" || b.visibility === "hidden") &&
         b.pluginId === pluginId &&
         (namespace === undefined || receiverNamespace(b) === namespace),
     );
     if (!binding || !matches?.length) return null;
     const rows: PluginDataRecord[] = [];
     const session = await store.getSession(sessionId);
-    if (
-      !session?.activePlugins.includes(pluginId) ||
-      !(await authorized(session, pluginId))
-    )
-      return rows;
-    const { worldRevisionId, locale } = binding;
+    const allowed =
+      session?.activePlugins.includes(pluginId) &&
+      (await authorized(session, pluginId));
+    const current = allowed ? registry.getCurrent(pluginId) : undefined;
+    const declarations =
+      current?.status === "error"
+        ? undefined
+        : current?.packageManifest?.plugin.contributes?.data;
+    // Physical seed rows carry no contract ID. Deny the whole namespace if
+    // any of its hidden bindings can no longer be verified.
+    const blocked = new Set<string>();
     for (const b of matches) {
-      const ns = receiverNamespace(b);
-      const current = registry.getCurrent(pluginId);
-      const decl =
-        current?.packageManifest?.plugin.contributes?.data?.[b.namespace];
+      const decl = declarations?.[b.namespace];
       if (
         !decl?.accepts?.includes(b.contract) ||
         (decl.visibility ?? "public") !== b.visibility ||
-        (decl.readMode ?? "readonly") !== "readonly" ||
-        current?.status === "error"
+        (decl.readMode ?? "readonly") !== b.readMode
       )
-        continue;
+        blocked.add(receiverNamespace(b));
+    }
+    const { worldRevisionId, locale } = binding;
+    for (const b of matches) {
+      const ns = receiverNamespace(b);
+      if (blocked.has(ns) || b.readMode === "seed") continue;
+      const decl = declarations?.[b.namespace];
+      if (!decl) continue;
       const entries = await cache(
         JSON.stringify([worldRevisionId, locale, pluginId, ns, b.contract]),
         String(generation),
@@ -89,7 +97,13 @@ export function worldReadonlyView(
           updatedAt: b.boundAt,
         });
     }
-    return rows;
+    if (
+      namespace !== undefined &&
+      !blocked.has(namespace) &&
+      matches.every((b) => b.readMode === "seed")
+    )
+      return null;
+    return { rows, blocked };
   }
   const list: DataStore["listPluginData"] = async (
     sessionId,
@@ -100,9 +114,15 @@ export function worldReadonlyView(
     const definitions = await lookup(sessionId, pluginId, ns);
     if (!definitions)
       return store.listPluginData(sessionId, pluginId, ns, page);
-    const rows = ns
-      ? definitions
-      : [...(await store.listPluginData(sessionId, pluginId)), ...definitions];
+    const rows =
+      ns !== undefined
+        ? definitions.rows
+        : [
+            ...(await store.listPluginData(sessionId, pluginId)).filter(
+              (row) => !definitions.blocked.has(row.namespace),
+            ),
+            ...definitions.rows,
+          ];
     const start = page?.offset ?? 0;
     return rows.slice(
       start,
@@ -116,14 +136,14 @@ export function worldReadonlyView(
   const methods: Partial<DataStore> = {
     listPluginData: list,
     async getPluginData(sessionId, pluginId, ns, key) {
-      const rows = await lookup(sessionId, pluginId, ns);
+      const rows = (await lookup(sessionId, pluginId, ns))?.rows;
       return rows
         ? (rows.find((row) => row.key === key) ?? null)
         : store.getPluginData(sessionId, pluginId, ns, key);
     },
     async getPluginDataPromptWindow(sessionId, pluginId, ns, max) {
       if (isHiddenPluginDataNamespace(ns)) return { entries: [], total: 0 };
-      const rows = await lookup(sessionId, pluginId, ns);
+      const rows = (await lookup(sessionId, pluginId, ns))?.rows;
       return rows
         ? { entries: rows.slice(0, max), total: rows.length }
         : store.getPluginDataPromptWindow(sessionId, pluginId, ns, max);

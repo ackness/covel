@@ -1,3 +1,4 @@
+import { publicBoundWorld, readBoundWorld } from "@covel/context";
 import type { Context, Hono } from "hono";
 import { buildSessionSnapshot, createWorldModelView } from "@covel/runtime";
 import { pluginRuntimeManifests } from "@covel/plugin-loader";
@@ -98,10 +99,28 @@ export async function buildHydratedSessionView(c: Context, id: string) {
     context?.dimensionProviderPluginId !== snapshot.dimensionProviderPluginId
   )
     throw new Error("Authoritative dimension context unavailable");
-  const binding = await store.getSessionWorldBinding?.(id);
+  const bound = await readBoundWorld(store, id);
+  const world = bound && publicBoundWorld(bound.binding, bound.revision);
+  const worldRevisionId = bound?.binding.worldRevisionId;
   const view = {
-    ...(binding ? { worldRevisionId: binding.worldRevisionId } : {}),
     ...snapshot,
+    session: { ...snapshot.session, worldRevisionId },
+    worldRevisionId,
+    boundWorld:
+      bound && world
+        ? {
+            id: world.id,
+            worldRevisionId,
+            name: world.name,
+            description: world.description,
+            lore: world.lore ?? "",
+            tags: world.tags,
+            locale: bound.binding.locale,
+            cover: bound.revision.manifest.cover,
+            accentColor: bound.revision.manifest.accentColor,
+            themeMusic: bound.revision.manifest.themeMusic,
+          }
+        : undefined,
     ...(context?.dimensionRecovery
       ? { dimensionRecovery: context.dimensionRecovery }
       : {}),

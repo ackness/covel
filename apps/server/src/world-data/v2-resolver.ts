@@ -3,6 +3,8 @@ import {
   findCharacterAliasConflict,
   applyLocaleOverlay,
   worldDimensionsSchema,
+  dimensionValueSchema,
+  type DimensionValueSchema,
   resolveWorldDimensionsLocale,
   DIMENSION_CONTRACT,
   pluginDataSizeBytes,
@@ -93,42 +95,59 @@ export type ResolvedRecord = Omit<WorldContentRecord, "value"> & {
 export function contentRecords(r: WorldRevisionRecord) {
   return [...r.publicContent.records, ...r.hiddenContent.records];
 }
-function initialTextPaths(value: unknown) {
-  const paths: string[] = [];
-  function visit(node: unknown, schema: unknown, path: string) {
-    if (!isRecord(schema)) return;
-    if (schema["x-i18n"] === true && !schema.enum) paths.push(path);
-    if (Array.isArray(node))
-      for (const item of node) visit(item, schema.items, path + "[]");
-    else if (isRecord(node))
-      for (const [field, item] of Object.entries(node)) {
-        const properties = schema.properties;
-        visit(
-          item,
-          isRecord(properties) && Object.hasOwn(properties, field)
-            ? properties[field]
-            : schema.additionalProperties,
-          path + "." + field,
-        );
-      }
+// Authored object keys are literals, even when they look like path patterns.
+function checkInitialTranslation(
+  base: unknown,
+  patch: unknown,
+  schema: DimensionValueSchema | undefined,
+) {
+  if (base === patch) return;
+  if (Array.isArray(patch) && Array.isArray(base)) {
+    for (const [index, item] of patch.entries())
+      checkInitialTranslation(base[index], item, schema?.items);
+  } else if (isRecord(patch) && isRecord(base)) {
+    for (const [key, value] of Object.entries(patch)) {
+      const properties = schema?.properties;
+      const fallback = schema?.additionalProperties;
+      checkInitialTranslation(
+        base[key],
+        value,
+        properties && Object.hasOwn(properties, key)
+          ? properties[key]
+          : typeof fallback === "object"
+            ? fallback
+            : undefined,
+      );
+    }
+  } else if (
+    schema?.["x-i18n"] !== true ||
+    schema.enum ||
+    schema.const !== undefined
+  ) {
+    throw new WorldDataImportError(
+      "Invalid locale overlay for dimension initialValue",
+    );
   }
-  if (isRecord(value)) visit(value.initialValue, value.schema, "initialValue");
-  return paths;
 }
-export function resolveRecord(
+
+function checkConditionDomain(
+  item: WorldContentRecord,
+  visibility: WorldContentRecord["visibility"],
+) {
+  if (item.visibility !== visibility)
+    throw new WorldDataImportError("Cross-domain condition reference");
+}
+
+function resolveRecord(
+  conditions: ReadonlyMap<string, WorldContentRecord>,
   r: WorldRevisionRecord,
   locale: string,
   record: WorldContentRecord,
-  paths: readonly string[] = [],
-  diagnostics?: WorldDataDiagnostic[],
+  paths: readonly string[],
+  diagnostics: WorldDataDiagnostic[],
 ): ResolvedRecord {
   let missing = false,
     budget = 8192;
-  const conditions = new Map(
-    contentRecords(r)
-      .filter((x) => x.contract === CONDITIONS)
-      .map((x) => [x.key, x]),
-  );
   const translate = (item: WorldContentRecord) => {
     const domain =
       item.visibility === "public" ? r.publicContent : r.hiddenContent;
@@ -158,10 +177,7 @@ export function resolveRecord(
       mode: "resolve",
       allowedPaths:
         item.contract === DIMENSION_CONTRACT
-          ? [
-              ...kernelText[DIMENSION_CONTRACT]!,
-              ...initialTextPaths(item.value),
-            ]
+          ? [...kernelText[DIMENSION_CONTRACT]!, "initialValue.**"]
           : (kernelText[item.contract] ?? paths),
     });
     if (result.issues.length)
@@ -175,6 +191,17 @@ export function resolveRecord(
           ": " +
           JSON.stringify(result.issues),
       );
+    if (
+      item.contract === DIMENSION_CONTRACT &&
+      isRecord(base) &&
+      isRecord(result.value)
+    ) {
+      checkInitialTranslation(
+        base.initialValue,
+        result.value.initialValue,
+        dimensionValueSchema.parse(base.schema),
+      );
+    }
     return result.value;
   };
   const stack = new Set<string>();
@@ -195,15 +222,14 @@ export function resolveRecord(
       const item = conditions.get(key);
       if (!item) {
         missing = true;
-        diagnostics?.push({
+        diagnostics.push({
           level: "warning",
           code: "condition-reference",
           message: "Missing condition " + key,
         });
         return { conditionRef: key };
       }
-      if (visibility === "public" && item.visibility === "hidden")
-        throw new WorldDataImportError("Public reference to hidden condition");
+      checkConditionDomain(item, visibility);
       if (stack.has(key))
         throw new WorldDataImportError("Cyclic condition reference " + key);
       stack.add(key);
@@ -285,7 +311,16 @@ export async function resolveRevision(
         "Missing or incompatible " + kind + " asset " + id,
       );
   }
-  for (const source of contentRecords(r)) {
+  const sources = contentRecords(r);
+  const index = new Map<string, Map<string, WorldContentRecord>>();
+  for (const source of sources) {
+    const group = index.get(source.contract);
+    if (group) group.set(source.key, source);
+    else index.set(source.contract, new Map([[source.key, source]]));
+  }
+  const conditions =
+    index.get(CONDITIONS) ?? new Map<string, WorldContentRecord>();
+  for (const source of sources) {
     const { contract, key, visibility } = source;
     const matching = all.filter(
       (x) => x.contract === contract && x.visibility === visibility,
@@ -297,17 +332,11 @@ export async function resolveRevision(
     )
       throw new WorldDataImportError("Hidden kernel seed forbidden");
     if (!kernelContracts.has(contract) && !matching.length) {
-      // An opaque envelope may never point a public condition into the private domain.
-      if (
-        visibility === "public" &&
-        referringValues(source.value, "**.conditionRef", key).some((ref) =>
-          r.hiddenContent.records.some(
-            (item) => item.contract === CONDITIONS && item.key === ref.value,
-          ),
-        )
-      )
-        throw new WorldDataImportError("Public reference to hidden condition");
-
+      for (const ref of referringValues(source.value, "**.conditionRef", key)) {
+        const condition =
+          typeof ref.value === "string" && conditions.get(ref.value);
+        if (condition) checkConditionDomain(condition, visibility);
+      }
       diagnostics.push({
         level: "warning",
         code: "receiver-missing",
@@ -317,7 +346,14 @@ export async function resolveRevision(
       continue;
     }
     const paths = commonTextPaths(matching);
-    const item = resolveRecord(r, locale, source, paths, diagnostics);
+    const item = resolveRecord(
+      conditions,
+      r,
+      locale,
+      source,
+      paths,
+      diagnostics,
+    );
     const { value } = item;
     if (contract === CONDITIONS) worldConditionDefinitionSchema.parse(value);
     if (contract === CHARACTERS)
@@ -398,7 +434,8 @@ export async function resolveRevision(
   for (const item of records) {
     const { value, contract, key } = item;
     const warn = (code: string, message: string) => {
-      item.missing = true;
+      // A missing dimension evaluates to undecided and can become available later.
+      if (code !== "dimension-reference") item.missing = true;
       diagnostics.push({ level: "warning", code, sourceId: contract, message });
     };
     for (const ref of referringValues(value, "**.dimension", "")) {
@@ -448,9 +485,10 @@ export async function resolveRevision(
                 : ref.to === "world-condition"
                   ? CONDITIONS
                   : ref.contract;
-            const found = contentRecords(r).find(
-              (x) => x.contract === target && x.key === node.value,
-            );
+            const found =
+              target && typeof node.value === "string"
+                ? index.get(target)?.get(node.value)
+                : undefined;
             if (found?.visibility === "hidden" && item.visibility === "public")
               throw new WorldDataImportError("Public reference to hidden data");
             if (!found)

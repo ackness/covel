@@ -33,6 +33,52 @@ function makeBusSpy(): EventBus & {
 }
 
 describe("TurnEmitter", () => {
+  it("withholds prompt copies when the bound world cannot be read, retaining transport diagnostics", async () => {
+    const store = {
+      ...makeStoreSpy(),
+      getSessionWorldBinding: vi.fn(async () => {
+        throw new Error("unavailable");
+      }),
+    };
+    const bus = makeBusSpy();
+    const emitter = createTurnEmitter({
+      store,
+      eventBus: bus,
+      sessionId: "s",
+      turnId: "t",
+    });
+    const body = { messages: ["private lore"] };
+    const payload = {
+      ...body,
+      model: "test-model",
+      systemPrompt: "private lore",
+      providerRequest: { body },
+      providerRequests: [
+        { body, durationMs: 42, statusCode: 200 },
+        { bodyRef: 0, durationMs: 10 },
+      ],
+    };
+    await emitter.emit("llm.calling", payload);
+    await emitter.emit("llm.responded", {
+      ...payload,
+      usage: { inputTokens: 7 },
+    });
+    expect(store.getSessionWorldBinding).toHaveBeenCalledTimes(1);
+    expect(payload.providerRequests[0]?.body).toBe(body);
+    expect(JSON.stringify(store.addTraceEvent.mock.calls)).not.toContain(
+      "private lore",
+    );
+    expect(JSON.stringify(bus.emitted)).not.toContain("private lore");
+    expect(store.addTraceEvent.mock.calls[1]?.[0].payload).toMatchObject({
+      model: "test-model",
+      usage: { inputTokens: 7 },
+      providerRequests: [
+        { durationMs: 42, statusCode: 200, complete: false },
+        { durationMs: 10, complete: false },
+      ],
+    });
+  });
+
   it("strips content from concealed runtimes before persisting or streaming", async () => {
     const store = makeStoreSpy();
     const bus = makeBusSpy();

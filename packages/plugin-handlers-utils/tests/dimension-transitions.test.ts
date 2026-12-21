@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   applyDimensionTransitions,
+  DimensionValidationError,
   dimensionSchemaWithoutComputed,
   dimensionSnapshotFromRecords,
   dimensionValueWithoutComputed,
@@ -486,7 +487,7 @@ describe("dimension transitions — AST ops, atomic aborts, validation & compute
     ).toEqual({ raw: 8.2, clamped: 7, delta: 2.4, label: "normal" });
   });
 
-  it("rejects invalid target paths, x-derive overlap, cycles, literal div-by-0, and depth/node limits", () => {
+  it("rejects cycles in one batch and across incremental initializations", () => {
     // Cycle between dimA and dimB
     const dimA: WorldDimensionDefinition = {
       name: "A",
@@ -515,6 +516,25 @@ describe("dimension transitions — AST ops, atomic aborts, validation & compute
     expect(cycleIssues[0]!.message).toContain("Cyclic");
     expect(worldDimensionsSchema.safeParse({ dimA, dimB }).success).toBe(false);
 
+    const initialize = (
+      definitions: Record<string, WorldDimensionDefinition>,
+    ) => ({
+      id: "p",
+      type: "dimension.initialize" as const,
+      source: { pluginId: "owner", runtimeId: "owner/setup" },
+      turnId: "t",
+      sessionId: "s",
+      timestamp: "2026-01-01T00:00:00.000Z",
+      payload: { definitions },
+    });
+    const base = materializeDimensionRecords({}, initialize({ dimA }));
+    expect(() =>
+      materializeDimensionRecords(base, initialize({ dimB })),
+    ).toThrow(DimensionValidationError);
+    expect(Object.keys(base)).toEqual(["dimA"]);
+  });
+
+  it("rejects invalid target paths, x-derive overlap, literal div-by-0, and depth/node limits", () => {
     // Overlap with x-derive
     const overlap = worldDimensionDefinitionSchema.safeParse({
       name: "Overlap",

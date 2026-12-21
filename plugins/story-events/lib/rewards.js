@@ -4,11 +4,27 @@ import {
   pickLocaleText,
   resolveI18nText,
 } from "@covel/plugin-handlers-utils";
+import { outcomeConditionFingerprint } from "@covel/plugin-handlers-utils/conditions";
 import { INVENTORY_CHANGE_CONTRACT } from "./constants.js";
 import { normalizeActionText } from "./state-readers.js";
 
 export function rewardKeyOf(eventId, optionId, rewardId) {
   return `${eventId}:${optionId ?? ""}:${rewardId}`;
+}
+
+export function pendingReward(event, option, reward, locale) {
+  return {
+    rewardKey: rewardKeyOf(event.id, option?.id, reward.id),
+    eventId: event.id,
+    ...(option ? { optionId: option.id } : {}),
+    rewardId: reward.id,
+    fingerprint: outcomeConditionFingerprint(
+      event.when,
+      option,
+      reward,
+      locale,
+    ),
+  };
 }
 
 /**

@@ -1,4 +1,8 @@
-import { readBoundWorld, publicBoundWorld } from "./bound-world.js";
+import {
+  boundNarratorLore,
+  readBoundWorld,
+  publicBoundWorld,
+} from "./bound-world.js";
 /** Captures committed world state and caller-resolved history summaries once per execution. */
 
 import {
@@ -101,11 +105,7 @@ export async function buildSessionContextSnapshot(
   const loreOverride = bound
     ? bound.binding.loreOverride
     : sessionRecord?.metadata?.loreOverride;
-  const narrator = bound?.revision.narratorContent;
-  const privateLore =
-    bound && narrator
-      ? (narrator.localeOverlays[bound.binding.locale] ?? narrator.lore)
-      : undefined;
+  const privateLore = bound && boundNarratorLore(bound);
   const lore =
     typeof loreOverride === "string"
       ? loreOverride

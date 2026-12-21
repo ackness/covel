@@ -9,6 +9,7 @@ import {
   compareText,
 } from "@covel/shared";
 import {
+  worldRevisionDigest,
   worldRevisionRecordSchema,
   worldRevisionPayloadSchema,
   type WorldRevisionPayload,
@@ -16,8 +17,7 @@ import {
 } from "@covel/shared/world-content";
 import type { DataStore, WorldRecord } from "@covel/store";
 import { canonicalJson } from "./digest.js";
-import { sha256 } from "./v2-assets.js";
-import { resolveRevision, dimensionsOf } from "./v2-resolver.js";
+import { resolveRevision } from "./v2-resolver.js";
 import { WorldDataImportError, type WorldDataDiagnostic } from "./types.js";
 import type { PluginCatalogue } from "./validate-world-package.js";
 import { worldRecordFromManifest } from "./world-record.js";
@@ -47,7 +47,7 @@ export async function buildPublication(
       throw new WorldDataImportError("Move narrator-only prose to narrator.md");
   }
   const payload = {
-    schemaVersion: 2,
+    schemaVersion: 2 as const,
     manifest,
     publicContent,
     narratorContent,
@@ -60,15 +60,13 @@ export async function buildPublication(
   );
   if (overlays.has(defaultLocale))
     throw new WorldDataImportError("Default locale cannot be an overlay");
-  const contentDigest = sha256(canonicalJson(payload));
   const availableLocales = [defaultLocale, ...[...overlays].sort(compareText)];
   const revision = worldRevisionRecordSchema.parse({
     ...payload,
     worldId,
     defaultLocale,
     availableLocales,
-    contentDigest,
-    id: "rev_" + contentDigest.slice(0, 32),
+    ...worldRevisionDigest(payload),
     createdAt: new Date().toISOString(),
   });
   const { dimensions, diagnostics } = await resolveRevision(
@@ -199,7 +197,8 @@ export async function editedPublication(
     publicContent.lore = world.lore ?? "";
     const dimensions = world.dimensions ?? metadata.dimensions ?? {};
     const old =
-      prior && dimensionsOf(prior.publicContent.records, prior.defaultLocale);
+      prior &&
+      (await resolveRevision(prior, prior.defaultLocale, registry)).dimensions;
     if (canonicalJson(old) !== canonicalJson(dimensions)) {
       const remaining = new Map(Object.entries(dimensions));
       publicContent.records = publicContent.records.filter((record) => {
@@ -207,7 +206,8 @@ export async function editedPublication(
         const value = remaining.get(record.key);
         if (!value) return false;
         remaining.delete(record.key);
-        record.value = value;
+        if (canonicalJson(old?.[record.key]) !== canonicalJson(value))
+          record.value = value;
         return true;
       });
       for (const [key, value] of remaining)

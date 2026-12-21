@@ -24,6 +24,13 @@ export async function readBoundWorld(
   return { binding, revision };
 }
 
+export function boundNarratorLore(
+  bound: NonNullable<Awaited<ReturnType<typeof readBoundWorld>>>,
+) {
+  const narrator = bound.revision.narratorContent;
+  return narrator.localeOverlays[bound.binding.locale] ?? narrator.lore;
+}
+
 export function publicBoundWorld(
   binding: SessionWorldBindingRecord,
   revision: WorldRevisionRecord,

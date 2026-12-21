@@ -7,6 +7,7 @@ import {
   compareCondition,
   compareCondition3,
   conditionFingerprint,
+  outcomeConditionFingerprint,
   conditionOperatorOf,
   evalAnd3,
   evalNot3,
@@ -299,6 +300,26 @@ describe("Kleene 3-valued logic and evaluateConditionTree3", () => {
 });
 
 describe("conditionFingerprint", () => {
+  it("binds outcomes to the localized question, including its default action and label", () => {
+    const option = { text: "Take", when: { turnGte: 2 } };
+    const reward = {
+      title: "Coin",
+      outcome: { "en-US": "Taken?", "ja-JP": "受け取った？" },
+    };
+    const fingerprint = (target: Record<string, unknown>, action = option) =>
+      outcomeConditionFingerprint("Ready?", action, target, "ja-JP");
+    expect(fingerprint(reward)).toBe(fingerprint({ outcome: "受け取った？" }));
+    expect(fingerprint(reward)).not.toBe(fingerprint({ outcome: "売った？" }));
+    expect(fingerprint(reward)).not.toBe(
+      fingerprint(reward, { ...option, when: { turnGte: 3 } }),
+    );
+    const implicit = { title: "Coin" };
+    expect(fingerprint(implicit)).not.toBe(fingerprint({ title: "Key" }));
+    expect(fingerprint(implicit)).not.toBe(
+      fingerprint(implicit, { ...option, text: "Sell" }),
+    );
+  });
+
   it("matches standard SHA-256 over canonical JSON and is invariant to object key order", () => {
     const a = { dimension: "walkers", path: "position", notEquals: "walking" };
     const b = { notEquals: "walking", dimension: "walkers", path: "position" };

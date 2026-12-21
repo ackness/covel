@@ -552,6 +552,15 @@ function isShorthandJudgeMap(value: unknown): value is Record<string, string> {
   return Object.keys(value).every((key) => !CONDITION_RESERVED_KEYS.has(key));
 }
 
+export function isShorthandJudgeTextMap(
+  value: unknown,
+): value is Record<string, string> {
+  return (
+    isShorthandJudgeMap(value) &&
+    Object.values(value).every((text) => text.trim().length > 0)
+  );
+}
+
 function normalizeConditionForFingerprint(
   value: unknown,
   locale: string | undefined,
@@ -611,4 +620,26 @@ export function conditionFingerprint(
 ): string {
   const canonical = normalizeConditionForFingerprint(condition, locale, true);
   return sha256Hex(JSON.stringify(canonical));
+}
+
+/** Bind a deferred outcome to the conditions and localized question it will verify. */
+export function outcomeConditionFingerprint(
+  when: unknown,
+  option: Readonly<Record<string, unknown>> | undefined,
+  reward: Readonly<Record<string, unknown>>,
+  locale?: string,
+): string {
+  const text = (value: unknown) =>
+    typeof value === "string" || isLocaleMap(value)
+      ? resolveI18nText(value, locale)?.trim()
+      : undefined;
+  // With no explicit question, the judge prompt derives from the action and label.
+  const question = text(reward.outcome) || {
+    action: text(option?.text) ?? "",
+    label: text(reward.title) || text(reward.item) || reward.id,
+  };
+  return conditionFingerprint(
+    { all: [when, option?.when, { judge: question }] },
+    locale,
+  );
 }

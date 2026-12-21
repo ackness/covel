@@ -12,6 +12,12 @@
  * guard with `if (emitter) emitter.emit(...)` or use the provided no-op.
  */
 
+import {
+  boundNarratorLore,
+  readBoundWorld,
+  type BoundWorldReader,
+} from "@covel/context";
+import { isRecord } from "../utils/is-record.js";
 import type { EventBus } from "@covel/events";
 import {
   concealTracePayload,
@@ -21,7 +27,7 @@ import {
   type RuntimeRetryScope,
 } from "@covel/shared";
 
-export interface TurnEmitterStore {
+export interface TurnEmitterStore extends BoundWorldReader {
   addTraceEvent(record: {
     id: string;
     sessionId: string;
@@ -71,6 +77,14 @@ export interface CreateTurnEmitterOptions {
 }
 
 export function createTurnEmitter(opts: CreateTurnEmitterOptions): TurnEmitter {
+  // A retry can carry a truncated or rewritten prompt. Use the immutable
+  // binding and fail closed if its privacy policy cannot be loaded.
+  let privateContext: Promise<boolean> | undefined;
+  function hasPrivateContext() {
+    return (privateContext ??= readBoundWorld(opts.store, opts.sessionId)
+      .then((bound) => Boolean(bound && boundNarratorLore(bound)))
+      .catch(() => true));
+  }
   let seq = 0;
   const traceId = opts.traceId ?? opts.turnId;
 
@@ -91,7 +105,34 @@ export function createTurnEmitter(opts: CreateTurnEmitterOptions): TurnEmitter {
         ...opts.retryScope,
         seq: seq++,
       };
-      const enriched = concealed ? concealTracePayload(full) : full;
+      const enriched: Record<string, unknown> = concealed
+        ? concealTracePayload(full)
+        : full;
+      if (
+        !concealed &&
+        type.startsWith("llm.") &&
+        (await hasPrivateContext())
+      ) {
+        delete enriched.messages;
+        delete enriched.systemPrompt;
+        delete enriched.prompt;
+        delete enriched.providerRequest;
+        if (Array.isArray(enriched.providerRequests)) {
+          // Transport retries can share a body. Keep timings and status for
+          // every attempt while withholding both bodies and their references.
+          enriched.providerRequests = enriched.providerRequests
+            .filter(isRecord)
+            .map((request) => {
+              const { body: _body, bodyRef: _ref, ...attempt } = request;
+              return {
+                ...attempt,
+                schemaVersion: 1,
+                body: {},
+                complete: false,
+              };
+            });
+        } else delete enriched.providerRequests;
+      }
       const createdAt = new Date().toISOString();
       const eventId = crypto.randomUUID();
 
