@@ -1,29 +1,12 @@
-/**
- * What a translator of a world package works on: which texts each file has,
- * which a language lacks, and how to write translations into the locale
- * files (`<name>.<locale>.<ext>` beside each main file).
- *
- * A world's data has no schema that marks which strings are text. A string
- * counts as text by what it looks like: in a world written in Chinese,
- * Japanese or Korean, a string with characters of that script; in any other
- * world, a string under a field that is not an identifier, with a space or a
- * capital letter. Trigger-word lists (`keys`) always count as text. The
- * result is a guide for a translator, not a gate.
- *
- * Dimension files are the exception: their schema says what is text. A
- * definition's name, description and update rule, a node's title and enum
- * labels, and a value at a node marked `x-i18n`. A value at any other node is
- * never localized, so a translation there would make the file invalid.
- */
-
+/** Public model translations use sparse locale files and declared text fields. */
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
-import { DEFAULT_LOCALE, validateWorldManifest } from "@covel/shared";
-import { worldHasData } from "./conventions.js";
-import { loadWorldDataDescriptor } from "./descriptor.js";
-import { findLocaleOverlays } from "./locale-overlays.js";
-import type { OrderedWorldDataSource } from "./types.js";
+import { DEFAULT_LOCALE } from "@covel/shared";
+import { commonTextPaths, kernelText, receivers } from "./v2-resolver.js";
+import type { PluginCatalogue } from "./validate-world-package.js";
+import { isRecord } from "../lib/is-record.js";
+import { packageFiles } from "./v2-reader.js";
 import { fileExists } from "./session-import/utils.js";
 
 /** One step from a file's root to a text: a key, a list item by id, or by position. */
@@ -77,7 +60,7 @@ interface StructuredFile {
   readonly arrayKeys: readonly string[];
   readonly value: unknown;
   /** A world dimensions file: its schema says what is text. */
-  readonly dimensions?: true;
+  readonly records?: boolean;
   /** Places whose string is never text, whatever it looks like. */
   readonly notText?: ReadonlySet<string>;
 }
@@ -119,7 +102,6 @@ const IDENTIFIER_KEYS: ReadonlySet<string> = new Set([
   "file",
   "characterId",
   "sceneId",
-  "worldData",
   "defaultLocale",
   "preset",
   "plus",
@@ -472,8 +454,7 @@ function buildOverlay(
 }
 
 function localeFileName(file: string, locale: string): string {
-  const parsed = path.parse(file);
-  return path.join(parsed.dir, `${parsed.name}.${locale}${parsed.ext}`);
+  return path.posix.join("locales", locale, file);
 }
 
 async function readStructured(
@@ -491,17 +472,11 @@ interface WorldFiles {
 }
 
 /** The files of a world package that hold text, with the main value of each. */
-async function worldFiles(
-  worldDir: string,
-  effectiveSources?: readonly OrderedWorldDataSource[],
-): Promise<WorldFiles> {
+async function worldFiles(worldDir: string): Promise<WorldFiles> {
   const manifest = (await readStructured(worldDir, "world.yaml")) as Record<
     string,
     unknown
   >;
-  const validation = validateWorldManifest(manifest, {
-    ignoreUnknownRootFields: true,
-  });
   const baseLocale =
     typeof manifest.defaultLocale === "string"
       ? manifest.defaultLocale
@@ -518,75 +493,103 @@ async function worldFiles(
   const prose: string[] = [];
   if (await fileExists(path.join(worldDir, "WORLD.md"))) prose.push("WORLD.md");
 
-  const worldData =
-    typeof manifest.worldData === "string" ? manifest.worldData : undefined;
-  if (
-    validation.valid &&
-    (effectiveSources || (await worldHasData(worldDir, worldData)))
-  ) {
-    const sources =
-      effectiveSources ??
-      (
-        await loadWorldDataDescriptor({
-          worldRoot: worldDir,
-          worldDataPath: worldData,
-          worldId:
-            typeof manifest.id === "string"
-              ? manifest.id
-              : path.basename(worldDir),
-        })
-      ).sources;
-    for (const source of sources) {
-      const { kind, path: file, key, localeArrayKeys = [] } = source.descriptor;
-      if (source.inlineValue !== undefined || typeof file !== "string")
-        continue;
-      if (kind === "yaml" || kind === "json")
-        structured.push({
-          file,
-          format: kind,
-          arrayKeys: [
-            ...new Set([...(key ? [key] : []), "id", ...localeArrayKeys]),
-          ],
-          value: await readStructured(worldDir, file),
-          ...(source.descriptor.to === "world:metadata.dimensions"
-            ? { dimensions: true as const }
-            : {}),
-        });
-      else if (kind !== "media" && /\.(md|txt)$/.test(file)) prose.push(file);
-    }
+  for (const file of await packageFiles(worldDir)) {
+    if (!/^content\/.+\.(yaml|yml|json)$/.test(file)) continue;
+    structured.push({
+      file,
+      format: file.endsWith(".json") ? "json" : "yaml",
+      arrayKeys: ["id"],
+      records: true,
+      value: recordTable(await readStructured(worldDir, file)),
+    });
   }
   return { baseLocale, structured, prose };
 }
 
+function recordTable(raw: unknown) {
+  const list = Array.isArray(raw) ? raw : isRecord(raw) ? raw.records : null;
+  if (!Array.isArray(list)) throw new Error("Invalid world records");
+  return Object.fromEntries(
+    list.map(({ contract, key, value }) => [contract + "/" + key, value]),
+  );
+}
+function translatedSource(source: StructuredFile, raw: unknown) {
+  return source.records ? recordTable(raw) : raw;
+}
+function recordUnits(
+  source: StructuredFile,
+  locale: string,
+  blocked: string[],
+  registry?: PluginCatalogue,
+) {
+  const declarations = receivers(registry);
+  return Object.entries(source.value as Record<string, unknown>).flatMap(
+    ([identity, value]) => {
+      const [contract, key] = identity.split("/") as [string, string];
+      const dimensions = contract === "world.dimensions@1";
+      const subset = { ...source, value: { [key]: value } };
+      const units = dimensions
+        ? dimensionUnits(subset, locale, blocked)
+        : textUnits(subset, locale);
+      const paths =
+        kernelText[contract] ??
+        commonTextPaths(
+          declarations.filter(
+            (d) => d.contract === contract && d.visibility === "public",
+          ),
+        );
+      return units.flatMap((unit) => {
+        const steps = [identity, ...unit.steps.slice(1)];
+        const path = unit.steps
+          .slice(1)
+          .map((s) => (typeof s === "string" ? s : "[]"))
+          .join(".")
+          .replaceAll(".[]", "[]");
+        if (
+          !dimensions &&
+          !paths.some(
+            (p) =>
+              p === path ||
+              (p.endsWith(".**") && path.startsWith(p.slice(0, -2))),
+          )
+        )
+          return [];
+        return [{ ...unit, steps, id: source.file + "#" + pointerOf(steps) }];
+      });
+    },
+  );
+}
 async function overlayOf(
   worldDir: string,
   file: string,
   locale: string,
 ): Promise<{ file: string; path: string } | undefined> {
-  const overlays = await findLocaleOverlays(worldDir, file);
-  return overlays.find((overlay) => overlay.locale === locale);
+  const rel = localeFileName(file, locale);
+  const target = path.join(worldDir, rel);
+  return (await fileExists(target)) ? { path: target, file: rel } : undefined;
 }
 
 /** What `locale` translates of the world, file by file, and what it lacks. */
 export async function worldTranslationStatus(
   worldDir: string,
   locale: string,
-  effectiveSources?: readonly OrderedWorldDataSource[],
+  registry?: PluginCatalogue,
 ): Promise<WorldTranslationStatus> {
-  const { baseLocale, structured, prose } = await worldFiles(
-    worldDir,
-    effectiveSources,
-  );
+  const { baseLocale, structured, prose } = await worldFiles(worldDir);
   const files: WorldFileTranslationStatus[] = [];
   for (const source of structured) {
     const blocked: string[] = [];
-    const units = source.dimensions
-      ? dimensionUnits(source, baseLocale, blocked)
-      : textUnits(source, baseLocale);
+    const units = source.records
+      ? recordUnits(source, baseLocale, blocked, registry)
+      : textUnits(source, baseLocale).filter((u) =>
+          /^(name|summary|pluginPitch\.(label|reason|description)|characterSchema\.attributes\[[^\]]+\]\.(name|description))$/.test(
+            u.pointer,
+          ),
+        );
     if (units.length === 0 && blocked.length === 0) continue;
     const overlay = await overlayOf(worldDir, source.file, locale);
     const translated = overlay
-      ? await readStructured(worldDir, overlay.file)
+      ? translatedSource(source, await readStructured(worldDir, overlay.file))
       : undefined;
     const terms: { source: string; target: string }[] = [];
     const missing: WorldTextUnit[] = [];
@@ -649,19 +652,32 @@ export async function writeWorldTranslations(
     const existing = await overlayOf(worldDir, source.file, locale);
     const overlay = buildOverlay(
       source.value,
-      existing ? await readStructured(worldDir, existing.file) : undefined,
+      existing
+        ? translatedSource(
+            source,
+            await readStructured(worldDir, existing.file),
+          )
+        : undefined,
       translations,
       source,
       [],
     );
     if (overlay === undefined) continue;
+    const encoded = source.records
+      ? Object.entries(overlay as Record<string, unknown>).map(
+          ([identity, value]) => {
+            const [contract, key] = identity.split("/");
+            return { contract, key, value };
+          },
+        )
+      : overlay;
     const target = existing?.file ?? localeFileName(source.file, locale);
     await mkdir(path.dirname(path.join(worldDir, target)), { recursive: true });
     await writeFile(
       path.join(worldDir, target),
       source.format === "json"
-        ? `${JSON.stringify(overlay, null, 2)}\n`
-        : stringifyYaml(overlay, { lineWidth: 0 }),
+        ? `${JSON.stringify(encoded, null, 2)}\n`
+        : stringifyYaml(encoded, { lineWidth: 0 }),
     );
     written.push(target);
   }
@@ -671,6 +687,7 @@ export async function writeWorldTranslations(
     const target =
       (await overlayOf(worldDir, file, locale))?.file ??
       localeFileName(file, locale);
+    await mkdir(path.dirname(path.join(worldDir, target)), { recursive: true });
     await writeFile(path.join(worldDir, target), `${text.trimEnd()}\n`);
     written.push(target);
   }

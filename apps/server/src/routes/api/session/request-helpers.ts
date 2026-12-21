@@ -1,3 +1,4 @@
+import { z } from "zod";
 import type { SessionRecord } from "@covel/store";
 import { saveNameSchema } from "@covel/shared/session";
 import type { SessionStatus } from "@covel/shared";
@@ -38,7 +39,9 @@ type ParsedCreateSessionBody =
 export function parseCreateSessionBody(
   body: Record<string, unknown>,
 ): ParsedCreateSessionBody {
-  const request = createSessionRequestSchema.safeParse(body);
+  const request = createSessionRequestSchema
+    .extend({ packId: z.string().optional() })
+    .safeParse(body);
   if (!request.success) return { ok: false, error: request.error.message };
   // Capture complete world documents; start-session action edits have a
   // separate length limit that must not reject an existing world's lore here.

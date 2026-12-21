@@ -3,7 +3,11 @@ import {
   worldAuthoringFlightConflict,
   type WorldAuthoringFlightHold,
 } from "../../authoring/flight.js";
-import { worldGenerationDataContracts } from "../../world-data/portable-contract-data.js";
+import {
+  publishGeneratedWorld,
+  writeGeneratedWorld,
+  worldGenerationDataContracts,
+} from "../../world-data/generation-contracts.js";
 /**
  * API AI routes — LLM-driven generation endpoints.
  *
@@ -24,12 +28,14 @@ import { streamOwnedSSE } from "../../application-work.js";
 import {
   createWorld,
   inspectGeneratedWorldPackage,
-  writeWorldPackage,
   WorldPackageModifiedError,
   WorldPackageRecoveryError,
-  type GeneratedWorldPackageContent,
 } from "@covel/create";
-import { worldRecordFromManifest } from "../../world-data/world-record.js";
+import {
+  worldPublicContentSchema,
+  type WorldRevisionRecord,
+  type WorldPublicContent,
+} from "@covel/shared/world-content";
 import { BUILTIN_PLUGIN_PACKS } from "../../config/plugin-packs.js";
 import {
   DEFAULT_LOCALE,
@@ -38,6 +44,7 @@ import {
   i18nTextSchema,
   resolveI18nText,
   worldWireRecordSchema,
+  playerVisibleLore,
   type WorldCreationBrief,
   type WorldGenerationPart,
 } from "@covel/shared";
@@ -45,7 +52,10 @@ import type { LLMAdapter } from "@covel/runtime";
 import type { LLMUsageSummary } from "@covel/shared";
 import type { DataStore, WorldRecord } from "@covel/store";
 import { rateLimiter } from "../../middleware/rate-limit.js";
-import { loadWorldForPublication } from "../../world-data/publication.js";
+import {
+  savePublication,
+  type Publication,
+} from "../../world-data/v2-publisher.js";
 import { errorBody, readJsonBody } from "../../api-error.js";
 import { normalizeLocale } from "../../lib/validators.js";
 import { resolveUserResourceDirs } from "../../lib/user-resource-dirs.js";
@@ -249,20 +259,6 @@ function storageMetadata(
   };
 }
 
-function recordForStoreOnly(record: WorldRecord, saveTarget: SaveTarget) {
-  const metadata = { ...record.metadata };
-  delete metadata.source;
-  delete metadata.worldDataPath;
-  delete metadata.worldData;
-  return {
-    ...record,
-    metadata: {
-      ...metadata,
-      source: saveTarget === "server-store" ? "server-store" : "generated",
-    },
-  } satisfies WorldRecord;
-}
-
 function parseCreationBrief(
   value: unknown,
   availableContracts: readonly string[],
@@ -348,29 +344,29 @@ function parseCreationBrief(
   };
 }
 
-function withGeneratedPackageMetadata(
-  record: WorldRecord,
-  packageContent: GeneratedWorldPackageContent | undefined,
-): WorldRecord {
-  if (!packageContent) return record;
-  const embeddedLorebook = [
-    ...packageContent.lorebook,
-    ...packageContent.rules,
-  ];
-  return {
+function generatedRecord(
+  publication: Publication,
+  saveTarget: SaveTarget,
+  storage: Record<string, unknown>,
+  createdAt?: string,
+) {
+  const { record, revision } = publication;
+  const generated = {
     ...record,
+    createdAt: createdAt ?? record.createdAt,
+    metadata: { ...record.metadata, storage, generated: true },
+  };
+  if (saveTarget === "server-file") return generated;
+  const stored = {
+    ...generated,
     metadata: {
-      ...record.metadata,
-      dimensions: packageContent.dimensions,
-      ...(packageContent.contractData?.length
-        ? { contractData: packageContent.contractData }
-        : {}),
-      ...(embeddedLorebook.length > 0 ? { embeddedLorebook } : {}),
-      // The generator made this world, so the app may rewrite it. A package
-      // on disk carries the same fact as its marker file.
-      generated: true,
+      ...generated.metadata,
+      source: saveTarget === "server-store" ? "server-store" : "generated",
     },
   };
+  return saveTarget === "return-only"
+    ? { ...stored, publicContent: revision.publicContent }
+    : stored;
 }
 
 // POST /ai/generate-world
@@ -490,17 +486,7 @@ aiRoutes.post(
         await send({ type: "progress", phase: "validating" });
 
         const metadata = {
-          source: saveTarget === "server-file" ? "generated-file" : "generated",
           storage: storageMetadata(saveTarget, env.storeBackend, worldsDir),
-        };
-        const makeRecord = (loaded: WorldRecord) => {
-          const generated = withGeneratedPackageMetadata(
-            loaded,
-            result.packageContent,
-          );
-          return saveTarget === "server-file"
-            ? generated
-            : recordForStoreOnly(generated, saveTarget);
         };
         const save = async (): Promise<WorldRecord> => {
           createOpts.signal.throwIfAborted();
@@ -508,39 +494,37 @@ aiRoutes.post(
             throw new WorldAuthoringConflictError(
               `World already exists: ${result.id}`,
             );
-          const commit = async (record: WorldRecord) => {
+          const commit = async (publication: Publication) => {
             createOpts.signal.throwIfAborted();
+            const record = generatedRecord(
+              publication,
+              saveTarget,
+              metadata.storage,
+            );
             if (
               saveTarget !== "return-only" &&
-              !(await store.createWorld(record))
+              !(await savePublication(store, { ...publication, record }, true))
             )
               throw new WorldAuthoringConflictError(
-                `World already exists: ${record.id}`,
+                "World already exists: " + record.id,
               );
-          };
-          if (saveTarget === "server-file") {
-            let record!: WorldRecord;
-            await writeWorldPackage(worldsDir, result, {
-              dataContracts,
-              beforePublish: async (staging) => {
-                record = makeRecord(
-                  await loadWorldForPublication(staging, metadata),
-                );
-                createOpts.signal.throwIfAborted();
-              },
-              afterPublish: () => commit(record),
-            });
             return record;
-          }
-          const record = makeRecord(
-            worldRecordFromManifest(result.manifest, result.lore, {
-              ...metadata,
-              ...(result.packageContent.characters.length
-                ? { embeddedCharacters: result.packageContent.characters }
-                : {}),
-            }),
-          );
-          await commit(record);
+          };
+          const registry = c.get("pluginRegistry");
+          if (saveTarget !== "server-file")
+            return commit(
+              await publishGeneratedWorld(result, registry, dataContracts),
+            );
+          let record!: WorldRecord;
+          await writeGeneratedWorld(worldsDir, result, {
+            registry,
+            contracts: dataContracts,
+            signal: createOpts.signal,
+            storage: metadata.storage,
+            commit: async (publication) => {
+              record = await commit(publication);
+            },
+          });
           return record;
         };
         await send({ type: "progress", phase: "saving" });
@@ -592,12 +576,16 @@ function revisableTarget(record: WorldRecord): SaveTarget | null {
 
 /** The record a browser sends for a world that only it holds. */
 const browserRevisionWorldSchema = worldWireRecordSchema.extend({
+  publicContent: worldPublicContentSchema.optional(),
   name: i18nTextSchema,
   description: i18nTextSchema,
   lore: i18nTextSchema.optional(),
 });
 
-function browserWorld(value: unknown, worldId: string): WorldRecord | null {
+function browserWorld(
+  value: unknown,
+  worldId: string,
+): (WorldRecord & { publicContent?: WorldPublicContent }) | null {
   const parsed = browserRevisionWorldSchema.safeParse(value);
   if (!parsed.success) return null;
   const record = parsed.data;
@@ -647,7 +635,8 @@ aiRoutes.post(
       return c.json(errorBody(idleTimeout.error), 400);
     }
 
-    let existing: WorldRecord;
+    let existing: WorldRecord & { publicContent?: WorldPublicContent };
+    let prior: WorldRevisionRecord | undefined;
     let saveTarget: SaveTarget;
     if (Object.hasOwn(body, "world")) {
       // Browser authority is explicit. Its temporary server mirror (or an
@@ -734,14 +723,29 @@ aiRoutes.post(
       }
       packageIdentity =
         saveTarget === "server-file" ? await stat(worldDir) : undefined;
-      current = await worldSectionsOf(
-        existing,
-        saveTarget === "server-file" ? worldDir : undefined,
-      );
+      if (saveTarget !== "return-only" && existing.currentRevisionId) {
+        prior =
+          (await store.getWorldRevision(existing.currentRevisionId)) ??
+          undefined;
+        if (!prior || prior.worldId !== existing.id)
+          return c.json(errorBody("Missing world revision"), 409);
+      }
+      if (existing.lore && playerVisibleLore(existing.lore) !== existing.lore)
+        return c.json(
+          errorBody("Move narrator-only prose to narrator.md"),
+          422,
+        );
+      const publicContent = prior?.publicContent ?? existing.publicContent;
       dataContracts = await worldGenerationDataContracts(
         c.get("pluginRegistry"),
         (message) => contractWarnings.push(message),
-        current,
+        publicContent,
+      );
+      current = await worldSectionsOf(
+        existing,
+        saveTarget === "server-file" ? worldDir : undefined,
+        publicContent,
+        dataContracts.map((item) => item.contract),
       );
       ready = true;
     } finally {
@@ -788,7 +792,6 @@ aiRoutes.post(
 
         await send({ type: "progress", phase: "validating" });
         const metadata = {
-          source: saveTarget === "server-file" ? "generated-file" : "generated",
           storage: storageMetadata(saveTarget, env.storeBackend, worldsDir),
         };
         const save = async (): Promise<WorldRecord> => {
@@ -813,48 +816,40 @@ aiRoutes.post(
                 );
             }
           }
-          const commit = async (loaded: WorldRecord): Promise<WorldRecord> => {
-            const revised = withGeneratedPackageMetadata(
-              loaded,
-              result.packageContent,
+          const commit = async (publication: Publication) => {
+            const record = generatedRecord(
+              publication,
+              saveTarget,
+              metadata.storage,
+              existing.createdAt,
             );
-            const record: WorldRecord = {
-              ...(saveTarget === "server-file"
-                ? revised
-                : recordForStoreOnly(revised, saveTarget)),
-              createdAt: existing.createdAt,
-            };
-            if (saveTarget === "return-only") return record;
-            await store.upsertWorld(record);
+            if (saveTarget !== "return-only")
+              await savePublication(store, { ...publication, record });
             return record;
           };
-          if (saveTarget === "server-file") {
-            signal.throwIfAborted();
-            let saved: WorldRecord | undefined;
-            let loaded!: WorldRecord;
-            // Validate the copy before the swap; restore the old package if
-            // updating its record fails.
-            await writeWorldPackage(worldsDir, result, {
-              replace: true,
-              dataContracts,
-              beforePublish: async (staging) => {
-                loaded = await loadWorldForPublication(staging, metadata);
-                signal.throwIfAborted();
-              },
-              afterPublish: async () => {
-                saved = await commit(loaded);
-              },
-            });
-            return saved!;
-          }
-          return commit(
-            worldRecordFromManifest(result.manifest, result.lore, {
-              ...metadata,
-              ...(result.packageContent.characters.length
-                ? { embeddedCharacters: result.packageContent.characters }
-                : {}),
-            }),
-          );
+          const registry = c.get("pluginRegistry");
+          if (saveTarget !== "server-file")
+            return commit(
+              await publishGeneratedWorld(
+                result,
+                registry,
+                dataContracts,
+                prior,
+              ),
+            );
+          let saved!: WorldRecord;
+          await writeGeneratedWorld(worldsDir, result, {
+            registry,
+            contracts: dataContracts,
+            prior,
+            replace: true,
+            signal,
+            storage: metadata.storage,
+            commit: async (publication) => {
+              saved = await commit(publication);
+            },
+          });
+          return saved;
         };
 
         await send({ type: "progress", phase: "saving" });

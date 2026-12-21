@@ -1,4 +1,8 @@
 import {
+  buildPublication,
+  savePublication,
+} from "../../src/world-data/v2-publisher.js";
+import {
   submittedOutput,
   completedBusinessOutput,
 } from "../helpers/output-submission.js";
@@ -18,7 +22,7 @@ import type {
 } from "@covel/runtime";
 import { createMemoryStore } from "@covel/store/memory";
 import { bootstrapApi } from "../../src/routes/api/bootstrap.js";
-import { loadSingleWorld } from "../../src/world-seed-loader.js";
+import { loadWorldForPublication } from "../../src/world-seed-loader.js";
 import { closeTestApi } from "../helpers/close-api.js";
 
 const SECRET = "SECRET-PAYLOAD-7f3";
@@ -142,22 +146,25 @@ class RecordingLLM implements LLMAdapter {
 async function makeWorld(): Promise<{ worldsDir: string; worldDir: string }> {
   const worldsDir = await mkdtemp(path.join(tmpdir(), "covel-hidden-worlds-"));
   const worldDir = path.join(worldsDir, "hidden-demo");
-  await mkdir(path.join(worldDir, "data/hidden"), { recursive: true });
+  await mkdir(path.join(worldDir, "hidden"), { recursive: true });
+  await mkdir(path.join(worldDir, "content"));
   await writeFile(
     path.join(worldDir, "world.yaml"),
     `id: hidden-demo
 name: Hidden Demo
 summary: A harbor with a secret.
 defaultLocale: en-US
-worldData: data/world.data.yaml
+
 `,
   );
   await writeFile(
-    path.join(worldDir, "data/dimensions.yaml"),
-    `location:
-  name: Location
-  schema: { type: string, enum: [harbor, lighthouse] }
-  initialValue: harbor
+    path.join(worldDir, "content/dimensions.yaml"),
+    `- contract: world.dimensions@1
+  key: location
+  value:
+    name: Location
+    schema: { type: string, enum: [harbor, lighthouse] }
+    initialValue: harbor
 `,
   );
   await writeFile(
@@ -165,50 +172,36 @@ worldData: data/world.data.yaml
     "# Hidden Demo\n\nA foggy harbor.\n",
   );
   await writeFile(
-    path.join(worldDir, "data/world.data.yaml"),
-    `sources:
-  time:
-    kind: yaml
-    path: data/time.yaml
-    schema: contract:world.time-definition@1
-    to: contract:world.time-definition@1
-    key: id
-  events:
-    kind: yaml
-    path: data/hidden/events.yaml
-    schema: contract:story.events@1
-    to: contract:story.events@1
-    key: id
-    visibility: hidden
+    path.join(worldDir, "content/time.yaml"),
+    `- contract: world.time-definition@1
+  key: world
+  value:
+    definition:
+      kind: phases
+      name: Watches
+      cycleLabel: Day
+      phases: [Dawn, Day, Dusk, Night]
+      initial: { cycle: 1, phase: 3 }
+      evolution:
+        mode: forward
+        defaultStep: 1
+        maxStep: 4
+        prompt: Count watches.
 `,
   );
   await writeFile(
-    path.join(worldDir, "data/time.yaml"),
-    `id: world
-definition:
-  kind: phases
-  name: Watches
-  cycleLabel: Day
-  phases: [Dawn, Day, Dusk, Night]
-  initial: { cycle: 1, phase: 3 }
-  evolution:
-    mode: forward
-    defaultStep: 1
-    maxStep: 4
-    prompt: Count watches.
-`,
-  );
-  await writeFile(
-    path.join(worldDir, "data/hidden/events.yaml"),
-    `- id: lighthouse-charge
-  title: The Lighthouse Charge
-  when:
-    all:
-      - time: phase
-        equals: 3
-      - dimension: location
-        equals: lighthouse
-  payload: ${SECRET} The old keeper hands you a sleeping child.
+    path.join(worldDir, "hidden/events.yaml"),
+    `- contract: story.events@1
+  key: lighthouse-charge
+  value:
+    title: The Lighthouse Charge
+    when:
+      all:
+        - time: phase
+          equals: 3
+        - dimension: location
+          equals: lighthouse
+    payload: ${SECRET} The old keeper hands you a sleeping child.
 `,
   );
   return { worldsDir, worldDir };
@@ -245,7 +238,10 @@ describe("hidden world data and story events", () => {
       store: createMemoryStore(),
       storeBackend: "memory",
     });
-    await boot.store.upsertWorld((await loadSingleWorld(worldDir))!);
+    await savePublication(
+      boot.store,
+      await loadWorldForPublication(worldDir, { registry: boot.registry }),
+    );
   });
 
   afterAll(async () => {
@@ -430,7 +426,7 @@ describe("hidden world data and story events", () => {
       ]),
     ).not.toContain(SECRET);
 
-    // A snapshot keeps the hidden bucket (fork needs it); reading it back does not.
+    // The session binding supplies definitions for a fork, never snapshot rows.
     const created = await boot.app.request(
       `/api/sessions/${sessionId}/snapshots`,
       { method: "POST" },
@@ -439,7 +435,8 @@ describe("hidden world data and story events", () => {
     expect(createdText).not.toContain(SECRET);
     const { id: snapshotId } = JSON.parse(createdText) as { id: string };
     const stored = await boot.store.getSnapshot(snapshotId);
-    expect(JSON.stringify(stored?.payload.pluginData)).toContain(SECRET);
+    expect(JSON.stringify(stored?.payload.pluginData)).not.toContain(SECRET);
+    expect(await boot.store.getSessionWorldBinding(sessionId)).toBeTruthy();
     expect(
       await publicSurfaces(sessionId, [
         `/api/sessions/${sessionId}/snapshots/${snapshotId}`,
@@ -523,63 +520,70 @@ describe("hidden world data and story events", () => {
     const OPTION_TEXT =
       "Slide the salt-stained receipt across the lantern table.";
 
-    expect(
-      await createPlayingSession(id, ["narrator", "story-events", "inventory"]),
-    ).toEqual(expect.arrayContaining(["story-events", "inventory"]));
-
-    // Seed a hybrid semantic hidden option + hidden rewards directly into _hidden.events.
-    const now = new Date().toISOString();
-    await boot.store.setPluginData({
-      id: crypto.randomUUID(),
-      sessionId: id,
-      pluginId: "story-events",
-      namespace: "_hidden.events",
-      key: "watchman-backroom",
-      value: {
-        id: "watchman-backroom",
-        title: "The Watchman's Drawer",
-        when: {
-          all: [
-            { dimension: "location", equals: "lighthouse" },
+    const prior = (await boot.store.listWorldRevisions("hidden-demo"))[0]!;
+    const publication = await buildPublication(
+      {
+        ...prior,
+        hiddenContent: {
+          ...prior.hiddenContent,
+          records: [
+            ...prior.hiddenContent.records,
             {
-              judge: CONDITION_TEXT,
-              id: "presses-watchman",
+              contract: "story.events@1",
+              key: "watchman-backroom",
+              visibility: "hidden",
+              value: {
+                id: "watchman-backroom",
+                title: "The Watchman's Drawer",
+                when: {
+                  all: [
+                    { dimension: "location", equals: "lighthouse" },
+                    {
+                      judge: CONDITION_TEXT,
+                      id: "presses-watchman",
+                    },
+                  ],
+                },
+                options: [
+                  {
+                    id: "slide-receipt",
+                    label: "Hidden Action",
+                    text: OPTION_TEXT,
+                    hint: "He lowered his guard.",
+                    payload: `${OPTION_SECRET} The watchman unlocks the iron box.`,
+                    rewards: [
+                      {
+                        id: "brass-key",
+                        kind: "item",
+                        title: ITEM_SECRET,
+                        item: ITEM_SECRET,
+                        quantity: 1,
+                        description: "Opens the lighthouse cistern.",
+                        tags: ["clue"],
+                      },
+                      {
+                        id: "cistern-lore",
+                        kind: "lorebook",
+                        title: "Cistern Ledger Note",
+                        entryId: "hidden-cistern-note",
+                        strategy: "selective",
+                        keys: ["cistern", "receipt"],
+                        content: `${LORE_SECRET} The receipt predates the seal by three days.`,
+                      },
+                    ],
+                  },
+                ],
+              },
             },
           ],
         },
-        options: [
-          {
-            id: "slide-receipt",
-            label: "Hidden Action",
-            text: OPTION_TEXT,
-            hint: "He lowered his guard.",
-            payload: `${OPTION_SECRET} The watchman unlocks the iron box.`,
-            rewards: [
-              {
-                id: "brass-key",
-                kind: "item",
-                title: ITEM_SECRET,
-                item: ITEM_SECRET,
-                quantity: 1,
-                description: "Opens the lighthouse cistern.",
-                tags: ["clue"],
-              },
-              {
-                id: "cistern-lore",
-                kind: "lorebook",
-                title: "Cistern Ledger Note",
-                entryId: "hidden-cistern-note",
-                strategy: "selective",
-                keys: ["cistern", "receipt"],
-                content: `${LORE_SECRET} The receipt predates the seal by three days.`,
-              },
-            ],
-          },
-        ],
       },
-      createdAt: now,
-      updatedAt: now,
-    });
+      boot.registry,
+    );
+    await savePublication(boot.store, publication);
+    expect(
+      await createPlayingSession(id, ["narrator", "story-events", "inventory"]),
+    ).toEqual(expect.arrayContaining(["story-events", "inventory"]));
 
     // Turn 1: still at harbor -> deterministic gate short-circuits, judge NOT called, nothing leaked.
     const callsBeforeT1 = llm.calls.length;

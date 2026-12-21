@@ -3,6 +3,7 @@
  */
 
 export interface KernelStore {
+  getSessionWorldBinding?: import("@covel/store").DataStore["getSessionWorldBinding"];
   getSession?: import("@covel/store").DataStore["getSession"];
   getPluginData?: import("@covel/store").DataStore["getPluginData"];
   listPluginData?: import("@covel/store").DataStore["listPluginData"];

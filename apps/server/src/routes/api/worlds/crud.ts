@@ -2,6 +2,19 @@
  * World CRUD routes — list, get, create, partial update, delete.
  */
 
+import {
+  worldPublicContentSchema,
+  worldNarratorContentSchema,
+  worldHiddenContentSchema,
+} from "@covel/shared/world-content";
+import { z } from "zod";
+import {
+  publicWorldMetadata,
+  currentRevision,
+  editedPublication,
+  savePublication,
+} from "../../../world-data/v2-publisher.js";
+import { worldDataImportNotices } from "../../../world-data/notices.js";
 import { worldOperationLockId } from "../../../world-lifecycle.js";
 import { Hono, type Context } from "hono";
 import {
@@ -27,6 +40,7 @@ function redactWorldForResponse(
   c: Context<WorldEnv>,
   world: WorldRecord,
 ): WorldRecord {
+  world = { ...world, metadata: publicWorldMetadata(world) };
   if (allowsAccess(c, "server.diagnostics")) return world;
   const storage = world.metadata?.storage;
   if (
@@ -70,6 +84,32 @@ worldCrudRoutes.get("/", async (c) => {
   return c.json({ items });
 });
 
+const contentFields = z.strictObject({
+  publicContent: worldPublicContentSchema.optional(),
+  hiddenContent: worldHiddenContentSchema.optional(),
+  narratorContent: worldNarratorContentSchema.optional(),
+});
+function splitContent(body: Record<string, unknown>) {
+  const { publicContent, hiddenContent, narratorContent, ...fields } = body;
+  return {
+    fields,
+    content: contentFields.safeParse({
+      publicContent,
+      hiddenContent,
+      narratorContent,
+    }),
+  };
+}
+worldCrudRoutes.get("/:id/content", async (c) => {
+  const denied = requireAccess(c, "world.write");
+  if (denied) return denied;
+  const store = c.get("store"),
+    world = await store.getWorld(c.req.param("id"));
+  if (!world) return c.json(errorBody("World not found"), 404);
+  c.header("Cache-Control", "no-store");
+  return c.json(await currentRevision(store, world, c.get("pluginRegistry")));
+});
+
 // GET /worlds/:id
 worldCrudRoutes.get("/:id", async (c) => {
   const store = c.get("store");
@@ -93,7 +133,9 @@ worldCrudRoutes.post("/", async (c) => {
   const store = c.get("store");
   const parsed = await readJsonBody<Record<string, unknown>>(c);
   if (parsed instanceof Response) return parsed;
-  const validated = worldCreateRequestSchema.safeParse(parsed.body);
+  const { fields, content } = splitContent(parsed.body);
+  if (!content.success) return c.json(errorBody("Invalid world content"), 422);
+  const validated = worldCreateRequestSchema.safeParse(fields);
   if (!validated.success) {
     return c.json(
       errorBody(validated.error.issues[0]?.message ?? "Invalid world request", {
@@ -122,10 +164,19 @@ worldCrudRoutes.post("/", async (c) => {
     updatedAt: now,
   };
 
+  const publication = await editedPublication(
+    record,
+    null,
+    c.get("pluginRegistry"),
+    content.data,
+  ).catch(() => null);
+  if (!publication) return c.json(errorBody("Invalid world content"), 422);
   if (
     !(await c
       .get("sessionLock")
-      .withLock(worldOperationLockId(id), () => store.createWorld(record)))
+      .withLock(worldOperationLockId(id), () =>
+        savePublication(store, publication, true),
+      ))
   ) {
     return c.json(
       errorBody("World already exists", { code: "world_already_exists" }),
@@ -136,7 +187,7 @@ worldCrudRoutes.post("/", async (c) => {
     worldId: id,
     source: "api",
   });
-  return c.json(redactWorldForResponse(c, record), 201);
+  return c.json(redactWorldForResponse(c, publication.record), 201);
 });
 
 // PATCH /worlds/:id — partial update (overlay lore, tags, etc.)
@@ -147,7 +198,9 @@ worldCrudRoutes.patch("/:id", async (c) => {
   const id = c.req.param("id");
   const parsed = await readJsonBody<Record<string, unknown>>(c);
   if (parsed instanceof Response) return parsed;
-  const validated = worldPatchRequestSchema.safeParse(parsed.body);
+  const { fields, content } = splitContent(parsed.body);
+  if (!content.success) return c.json(errorBody("Invalid world content"), 422);
+  const validated = worldPatchRequestSchema.safeParse(fields);
   if (!validated.success) {
     return c.json(
       errorBody(validated.error.issues[0]?.message ?? "Invalid world patch", {
@@ -177,13 +230,29 @@ worldCrudRoutes.patch("/:id", async (c) => {
       updatedAt: now,
     };
 
-    await store.upsertWorld(updated);
-    return c.json(
-      redactWorldForResponse(
+    const previous = existing.currentRevisionId
+      ? await store.getWorldRevision(existing.currentRevisionId)
+      : null;
+    if (existing.currentRevisionId && !previous)
+      return c.json(errorBody("Missing world revision"), 409);
+    const publication = await editedPublication(
+      updated,
+      previous,
+      c.get("pluginRegistry"),
+      content.data,
+    ).catch(() => null);
+    if (!publication) return c.json(errorBody("Invalid world content"), 422);
+    await savePublication(store, publication);
+    return c.json({
+      ...redactWorldForResponse(
         c,
-        await withWorldPackageUpdate(updated, c.get("worldsDirs") ?? []),
+        await withWorldPackageUpdate(
+          publication.record,
+          c.get("worldsDirs") ?? [],
+        ),
       ),
-    );
+      reverseReferenceWarnings: worldDataImportNotices(publication.diagnostics),
+    });
   });
 });
 

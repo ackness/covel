@@ -1,3 +1,4 @@
+import { readBoundWorld, publicBoundWorld } from "./bound-world.js";
 /** Captures committed world state and caller-resolved history summaries once per execution. */
 
 import {
@@ -72,6 +73,7 @@ export async function buildSessionContextSnapshot(
   opts: BuildSessionContextSnapshotOpts,
 ): Promise<SessionContextSnapshot> {
   const { loaded } = opts;
+  const bound = await readBoundWorld(store, sessionId);
   // Session read is for completeness — caller already gates on active status.
   // None of these reads needs the result of another.
   const [
@@ -89,10 +91,21 @@ export async function buildSessionContextSnapshot(
       ? (loaded.lastFormValues ?? undefined)
       : loadLastFormValues(store, sessionId),
     loadLorebookRecords(store, sessionId),
-    opts.worldId ? safeGetWorld(store, opts.worldId) : null,
+    bound
+      ? publicBoundWorld(bound.binding, bound.revision)
+      : opts.worldId
+        ? safeGetWorld(store, opts.worldId)
+        : null,
   ]);
 
-  const loreOverride = sessionRecord?.metadata?.loreOverride;
+  const loreOverride = bound
+    ? bound.binding.loreOverride
+    : sessionRecord?.metadata?.loreOverride;
+  const narrator = bound?.revision.narratorContent;
+  const privateLore =
+    bound && narrator
+      ? (narrator.localeOverlays[bound.binding.locale] ?? narrator.lore)
+      : undefined;
   const lore =
     typeof loreOverride === "string"
       ? loreOverride
@@ -101,7 +114,11 @@ export async function buildSessionContextSnapshot(
   const worldRecord = storedWorldRecord
     ? {
         ...storedWorldRecord,
-        lore: lore === undefined ? undefined : narratorLore(lore),
+        lore: privateLore
+          ? [lore, privateLore].filter(Boolean).join("\n\n")
+          : lore === undefined
+            ? undefined
+            : narratorLore(lore),
       }
     : null;
 

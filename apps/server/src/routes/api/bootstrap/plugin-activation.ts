@@ -9,10 +9,7 @@
 
 import { hasServerCodeGrant } from "../approval-verdict.js";
 import { refreshDeclarativeEligibility } from "../../../trust/plugin-admission.js";
-import {
-  conventionsOfPlugins,
-  setWorldDataConventions,
-} from "../../../world-data/conventions.js";
+
 import type { UiSlotHost } from "../../../ui-slots/host.js";
 import type { SecretVault } from "../../../trust/secret-vault.js";
 import { createPluginDiagnostics } from "../plugin-diagnostics.js";
@@ -137,7 +134,6 @@ export async function activatePluginEntries(args: {
       runtimeLoader,
       prepareDeclarations: catalog.prepareEventDeclarations,
       onReload: async () => {
-        setWorldDataConventions(conventionsOfPlugins(registry));
         for (const session of await store.listSessions())
           args.uiSlots().invalidateSession(session.id);
       },

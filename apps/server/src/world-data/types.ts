@@ -1,8 +1,4 @@
-import type { WorldDataSourceDescriptor } from "@covel/shared";
-
 export type WorldDataDiagnosticLevel = "info" | "warning" | "error";
-
-export type WorldDataSourceOrigin = "world" | "override";
 
 export interface WorldDataDiagnostic {
   readonly level: WorldDataDiagnosticLevel;
@@ -16,48 +12,9 @@ export interface WorldDataDiagnostic {
   /** What the author can do about it. */
   readonly hint?: string;
   /** Set on a finding that is reported apart from the others. */
-  readonly code?:
-    | "convention-collision"
-    | "dimension-provider-missing"
-    | "dimension-source-invalid"
-    | "dimension-reference"
-    | "receiver-missing"
-    | "unclaimed-data-source";
+  readonly code?: string;
   /** Set when a locale file's entry was ignored; `path` is that file. */
   readonly localeOverlay?: true;
-}
-
-export interface SourceFieldOrigin {
-  readonly descriptorRoot: string;
-  readonly origin: WorldDataSourceOrigin;
-}
-
-export interface MergedWorldDataSource {
-  readonly id: string;
-  readonly descriptor: WorldDataSourceDescriptor;
-  readonly order: number;
-  readonly origin: WorldDataSourceOrigin;
-  readonly overridden: boolean;
-  readonly pathOrigin: SourceFieldOrigin;
-  readonly schemaOrigin?: SourceFieldOrigin;
-  /**
-   * The source named no schema; `descriptor.schema` is the one of its
-   * destination. A contract that declares no schema is then not an error:
-   * the source is imported without a check, as before.
-   */
-  readonly schemaImplicit?: true;
-}
-
-export interface OrderedWorldDataSource extends MergedWorldDataSource {
-  /** In-memory portable records use the same import planner as file sources. */
-  readonly inlineValue?: unknown;
-  readonly resolvedOrder: number;
-}
-
-export interface LoadedWorldDataDescriptor {
-  readonly disabledPaths?: readonly string[];
-  readonly sources: readonly OrderedWorldDataSource[];
-  readonly diagnostics: readonly WorldDataDiagnostic[];
 }
 
 export interface DigestResult {

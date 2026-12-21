@@ -1,264 +1,72 @@
-/**
- * World seed loader — reads worlds/ directory and upserts into the DataStore.
- *
- * Each world package has:
- *   world.yaml  — manifest (name, summary, defaultLocale, tags, …; the ID is
- *                 the directory name unless `id` is written)
- *   WORLD.md    — default lore (fallback)
- *   WORLD.en-US.md — English lore (optional; with `world.en-US.yaml` it is
- *                    what gives the world an `en-US` edition)
- *
- * Lore resolution: WORLD.<defaultLocale>.md → WORLD.md → empty string
- */
-
 import { readGeneratedWorldMarker } from "@covel/create";
-import { worldRecordFromManifest } from "./world-data/world-record.js";
 import { worldPackageDigest } from "./world-data/package-digest.js";
 import { readReceipt } from "./routes/api/install/package-files.js";
 import type { SessionLock } from "./lib/session-lock.js";
 import { isWorldDeleting, worldOperationLockId } from "./world-lifecycle.js";
-import { access, readFile, readdir } from "node:fs/promises";
+import { access, readdir } from "node:fs/promises";
 import path from "node:path";
-import {
-  validateWorldManifest,
-  worldAccentColorSchema,
-  formatValidationErrors,
-  canonicalizeLocale,
-  WORLD_EDITIONS_KEY,
-  WORLD_LOCALIZED_TEXT_KEY,
-} from "@covel/shared";
 import type { DataStore, WorldRecord } from "@covel/store";
 import { resolveContainedPath } from "./world-data/safe-path.js";
+import { readWorldManifest } from "./world-data/session-import/utils.js";
 import {
-  findMisnamedLocaleFiles,
-  misnamedLocaleMessage,
-  readWorldManifestSource,
-} from "./world-data/locale-overlays.js";
-import { loadWorldDataSummary } from "./world-data/world-load.js";
-import type { WorldDataDiagnostic } from "./world-data/types.js";
-import {
-  fileExists,
-  readWorldManifest,
-} from "./world-data/session-import/utils.js";
+  buildPublication,
+  savePublication,
+} from "./world-data/v2-publisher.js";
+import { readWorldPackage } from "./world-data/v2-reader.js";
+import type { PluginCatalogue } from "./world-data/validate-world-package.js";
 
-/**
- * Resolve a locale-aware file inside the world directory.
- * Priority: the file named with `defaultLocale` exactly → base file. A
- * translation file is named with the locale of its edition, and a session
- * reads an edition the world has, so a bare language (`WORLD.en.md` for
- * `en-US`) is never tried.
- */
-export async function resolveLocaleFilePath(
+export async function loadWorldForPublication(
   worldDir: string,
-  relativePath: string,
-  defaultLocale?: string,
-): Promise<string | null> {
-  const parsed = path.parse(relativePath);
-  const locale = canonicalizeLocale(defaultLocale);
-  if (locale) {
-    const localePath = path.join(
-      parsed.dir,
-      `${parsed.name}.${locale}${parsed.ext}`,
-    );
-    const safePath = await resolveSafePath(worldDir, localePath);
-    if (safePath && (await fileExists(safePath))) return safePath;
-  }
-
-  const safePath = await resolveSafePath(worldDir, relativePath);
-  return safePath && (await fileExists(safePath)) ? safePath : null;
-}
-
-/** Read locale-aware WORLD.md lore without allowing the locale into a path. */
-async function readLore(
-  worldDir: string,
-  defaultLocale?: string,
-): Promise<string> {
-  const resolvedPath = await resolveLocaleFilePath(
-    worldDir,
-    "WORLD.md",
-    defaultLocale,
+  options: {
+    tolerateAccent?: boolean;
+    registry?: PluginCatalogue;
+    source?: string;
+    storage?: Record<string, unknown>;
+    covelHome?: string;
+  } = {},
+) {
+  const publication = await buildPublication(
+    await readWorldPackage(worldDir, options.tolerateAccent),
+    options.registry,
   );
-  return resolvedPath ? readFile(resolvedPath, "utf-8") : "";
+  const packageDigest = await worldPackageDigest(worldDir);
+  const packageReceipt = await readReceipt(worldDir).catch(() => null);
+  const metadata = {
+    ...publication.record.metadata,
+    ...(packageReceipt
+      ? {
+          packageManaged: true,
+          storage: {
+            scope: "server",
+            backend: "file",
+            path: path.dirname(worldDir),
+            durable: true,
+          },
+        }
+      : {}),
+    source: options.source ?? (packageReceipt ? "generated-file" : "file"),
+    ...(packageDigest ? { packageDigest } : {}),
+    ...(options.storage ? { storage: options.storage } : {}),
+    ...((await readGeneratedWorldMarker(worldDir)) ? { generated: true } : {}),
+  };
+  return { ...publication, record: { ...publication.record, metadata } };
 }
 
-/**
- * Validate that a relative path does not escape the world directory.
- * Returns the resolved absolute path if safe, or null if path traversal detected.
- */
-async function resolveSafePath(
-  worldDir: string,
-  relativePath: string,
-): Promise<string | null> {
-  return resolveContainedPath(worldDir, relativePath, {
-    rejectSymlinks: true,
-  });
-}
-
-/**
- * Load a single world package from its directory.
- * Returns a WorldRecord ready for upsert, or null if invalid/missing.
- */
 export async function loadSingleWorld(
   worldDir: string,
-  options?: {
-    source?: string;
-    covelHome?: string;
-    includeWorldDataOverrides?: boolean;
-    /** Installers may reject errors; seed loading remains tolerant by default. */
-    onWorldDataDiagnostics?: (
-      diagnostics: readonly WorldDataDiagnostic[],
-    ) => void;
-    storage?: Record<string, unknown>;
-  },
+  options?: Parameters<typeof loadWorldForPublication>[1],
 ): Promise<WorldRecord | null> {
-  const yamlPath = await resolveSafePath(worldDir, "world.yaml");
-  if (!yamlPath) return null;
-  const packageDigest = await worldPackageDigest(worldDir);
-
-  // The main file is one language; `world.<locale>.yaml` overlays add the
-  // translations, compiled here into locale maps for the catalog.
-  const source = await readWorldManifestSource(worldDir);
-  for (const issue of source.issues)
-    console.warn(
-      `[world-seed] ${path.basename(worldDir)}: ${issue.file}: ${issue.path} ${issue.message}`,
-    );
-  let raw = source.raw as Record<string, unknown>;
-  // Optional presentation metadata must not prevent the world from loading.
-  // Keep authoring validation strict; only the loader discards a bad accent.
-  if (raw?.accentColor !== undefined) {
-    const accent = worldAccentColorSchema.safeParse(raw.accentColor);
-    if (!accent.success) {
-      const world =
-        typeof raw.id === "string" ? raw.id : path.basename(worldDir);
-      console.warn(
-        `[world-seed] ${world}: world.yaml: accentColor ignored: ${accent.error.issues.map((issue) => issue.message).join("; ")} Using the default accent colour.`,
-      );
-      raw = { ...raw };
-      delete raw.accentColor;
-    }
-  }
-
-  const validation = validateWorldManifest(raw, {
-    ignoreUnknownRootFields: true,
-  });
-  for (const field of validation.ignoredFields ?? [])
-    console.warn(
-      `[world-seed] ${path.basename(worldDir)}: world.yaml: ${field}: unknown field ignored`,
-    );
-  if (validation.droppedSections?.length)
-    console.warn(
-      `[world-seed] ${path.basename(worldDir)}: world.yaml: invalid optional selection or presentation omitted:\n${formatValidationErrors(validation.droppedSections)}`,
-    );
-  if (!validation.valid) {
-    const dirName = path.basename(worldDir);
-    console.warn(
-      `[world-seed] Invalid world.yaml in ${dirName}:\n${formatValidationErrors(validation.errors!)}`,
-    );
+  try {
+    return (
+      await loadWorldForPublication(worldDir, {
+        ...options,
+        tolerateAccent: true,
+      })
+    ).record;
+  } catch {
     return null;
   }
-
-  const manifest = validation.data as Record<string, unknown>;
-  const worldId = manifest.id as string;
-  const defaultLocale = manifest.defaultLocale as string | undefined;
-  const worldDataPath = manifest.worldData as string | undefined;
-  const editions = source.editions;
-
-  const lore = await readLore(worldDir, defaultLocale);
-  const loreEditions = Object.fromEntries(
-    await Promise.all(
-      editions.map(
-        async (locale) => [locale, await readLore(worldDir, locale)] as const,
-      ),
-    ),
-  );
-  const now = new Date().toISOString();
-
-  const packageReceipt = await readReceipt(worldDir).catch(() => null);
-  const baseRecord = worldRecordFromManifest(
-    manifest,
-    lore,
-    {
-      ...(packageReceipt
-        ? {
-            packageManaged: true,
-            storage: {
-              scope: "server",
-              backend: "file",
-              path: path.dirname(worldDir),
-              durable: true,
-            },
-          }
-        : {}),
-      source: options?.source ?? (packageReceipt ? "generated-file" : "file"),
-      ...(packageDigest ? { packageDigest } : {}),
-      ...(options?.storage ? { storage: options.storage } : {}),
-      // Written by the world generator: the app may rewrite this package
-      // while it holds only the files the marker lists.
-      ...((await readGeneratedWorldMarker(worldDir))
-        ? { generated: true }
-        : {}),
-      // The locales the world has content for; a session is in one of them.
-      ...(editions.length > 1 ? { [WORLD_EDITIONS_KEY]: editions } : {}),
-    },
-    now,
-  );
-  const worldData = await loadWorldDataSummary({
-    worldRoot: worldDir,
-    covelHome: options?.covelHome,
-    includeOverrides: options?.includeWorldDataOverrides,
-    worldId,
-    worldDataPath,
-    defaultLocale,
-    metadata: {
-      ...baseRecord.metadata,
-      [WORLD_LOCALIZED_TEXT_KEY]: {
-        ...(baseRecord.metadata?.[WORLD_LOCALIZED_TEXT_KEY] as
-          Record<string, unknown> | undefined),
-        lore: loreEditions,
-      },
-    },
-    now,
-  });
-  for (const diagnostic of worldData.diagnostics) {
-    if (diagnostic.level === "error") {
-      console.warn(
-        `[world-seed] ${worldId}: worldData ${diagnostic.sourceId ? `${diagnostic.sourceId}: ` : ""}${diagnostic.message}`,
-      );
-    }
-  }
-
-  // A translation file named with a bare language is never read. The seed
-  // loader only says so; an installer rejects the package on the error.
-  const misnamed = await findMisnamedLocaleFiles(worldDir, editions);
-  const misnamedDiagnostics: WorldDataDiagnostic[] = misnamed.map((item) => ({
-    level: "error",
-    path: item.file,
-    message: `${misnamedLocaleMessage(item)}; the file is ignored`,
-    hint: `Rename it to \`${item.renamed}\`. A translation file names the locale of its edition exactly.`,
-  }));
-  for (const item of misnamed)
-    console.warn(
-      `[world-seed] ${worldId}: ${item.file} is ignored: ${misnamedLocaleMessage(item)}. Rename it to ${item.renamed}.`,
-    );
-
-  options?.onWorldDataDiagnostics?.([
-    ...worldData.diagnostics,
-    ...misnamedDiagnostics,
-  ]);
-  if (
-    worldData.diagnostics.some(
-      (diagnostic) => diagnostic.code === "dimension-source-invalid",
-    ) ||
-    worldData.summary?.sources.some(
-      (source) =>
-        source.target === "world:metadata.dimensions" &&
-        source.diagnostics.error > 0,
-    )
-  )
-    return null;
-  return { ...baseRecord, metadata: worldData.metadata };
 }
-
 /**
  * Discover and load all world packages from a directory.
  * Validates each world.yaml against worldManifestSchema.
@@ -294,7 +102,9 @@ async function loadWorldPackages(worldsDir: string): Promise<{
         if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
         throw error;
       }
-      const manifestPath = await resolveSafePath(worldDir, "world.yaml");
+      const manifestPath = await resolveContainedPath(worldDir, "world.yaml", {
+        rejectSymlinks: true,
+      });
       if (!manifestPath) {
         complete = false;
         continue;
@@ -335,6 +145,7 @@ export async function seedWorlds(
   worldsDir: string,
   sessionLock: SessionLock,
   excludedWorldIds: ReadonlySet<string> = new Set(),
+  registry?: PluginCatalogue,
 ): Promise<{ worldIds: string[]; complete: boolean }> {
   const inventory = await loadWorldPackages(worldsDir);
   let complete = inventory.complete;
@@ -347,19 +158,27 @@ export async function seedWorlds(
         if (existing && isWorldDeleting(existing)) return;
         // Read content only after admission. A package removed while this seed
         // waited cannot be reconstructed from a stale inventory record.
-        const record = await loadSingleWorld(entry.directory);
+        const publication = await loadWorldForPublication(entry.directory, {
+          registry,
+          tolerateAccent: true,
+        });
+        const { record } = publication;
         if (!record || record.id !== entry.id) {
           complete = false;
           return;
         }
-        await store.upsertWorld(
-          preserveWorldProvenance(record, existing ?? undefined),
-        );
+        if (!existing?.metadata?.packageModified)
+          await savePublication(store, {
+            ...publication,
+            record: preserveWorldProvenance(record, existing ?? undefined),
+          });
         loaded.push(record.id);
       });
-    } catch (error) {
+    } catch {
       complete = false;
-      console.warn(`[world-seed] Failed to load world ${entry.id}:`, error);
+      console.warn(
+        `[world-seed] Invalid package ${entry.id}. Run validate:world for details.`,
+      );
     }
   }
   if (loaded.length > 0) {

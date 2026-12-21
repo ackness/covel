@@ -61,6 +61,7 @@ export interface PluginExtensionExecutionScope {
    * access, at most once per plugin and namespace in an execution, and hands
    * providers detached copies of that read for the rest of the execution.
    */
+  readonly isBoundDefinition?: (pluginId: string, namespace: string) => boolean;
   readonly readPluginData: (
     pluginId: string,
     namespace: string,
@@ -307,7 +308,10 @@ export class PluginExtensionHost {
                   row.sessionId === scope.sessionId),
             ),
           );
-        reads.set(key, rows);
+        // Mutable rows are frozen for this execution. Definitions must go
+        // through the host on every read so a revoked grant takes effect.
+        if (!scope.isBoundDefinition?.(pluginId, namespace))
+          reads.set(key, rows);
         rows.catch(() => {
           if (reads.get(key) === rows) reads.delete(key);
         });

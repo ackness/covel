@@ -3,7 +3,7 @@ import path from "node:path";
 import { tmpdir } from "node:os";
 import { Hono } from "hono";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { parse } from "yaml";
+import { readWorldPackage } from "../../src/world-data/v2-reader.js";
 import { createMemoryStore } from "@covel/store/memory";
 import { stImportResultSchema } from "@covel/shared";
 import { buildContext, buildSessionContextSnapshot } from "@covel/context";
@@ -61,6 +61,12 @@ async function post(
   if (options.locale !== undefined) form.set("locale", options.locale);
   if (options.name !== undefined) form.set("name", options.name);
   return app.request("/api/install/st-import", { method: "POST", body: form });
+}
+async function importedLore(directory: string) {
+  const { publicContent } = await readWorldPackage(directory);
+  return publicContent.records
+    .filter((r) => r.contract === "world.lorebook@1")
+    .map((r) => r.value);
 }
 async function narratorPrompt(worldId: string) {
   // Use the real dialogue-pack narrator template and the published world record.
@@ -150,9 +156,13 @@ it("installs card plus lorebook with no world validation errors or receipt", asy
   expect(await store.getWorld(body.id)).toMatchObject({ name: "Mira" });
   const directory = path.join(root, body.id);
   expect(await readdir(directory)).toEqual(
-    expect.arrayContaining(["world.yaml", "WORLD.md", "characters", "data"]),
+    expect.arrayContaining(["world.yaml", "WORLD.md", "content"]),
   );
   expect(await readdir(directory)).not.toContain(".covel-install.json");
+  const { publicContent } = await readWorldPackage(directory);
+  expect(publicContent.records.map((r) => r.contract)).toEqual(
+    expect.arrayContaining(["world.characters@1", "world.lorebook@1"]),
+  );
   const validation = await validateWorldPackage({
     worldDir: directory,
     pluginsDirs: [path.resolve("../../plugins")],
@@ -165,11 +175,11 @@ it("uses a metadata-free PNG cover", async () => {
   const response = await post([makePng(v2Card())]);
   expect(response.status).toBe(201);
   expect(await readFile(path.join(root, "mira/world.yaml"), "utf8")).toContain(
-    "cover: media/gallery/cover.png",
+    "cover: assets/gallery/cover.png",
   );
   expect(
     readPngTextChunks(
-      await readFile(path.join(root, "mira/media/gallery/cover.png")),
+      await readFile(path.join(root, "mira/assets/gallery/cover.png")),
     ),
   ).toEqual([]);
 });
@@ -206,9 +216,7 @@ it.each([true, false])(
     const body = stImportResultSchema.parse(await response.json());
     expect(body.report).toEqual(previewBody.report);
     const directory = path.join(root, body.id);
-    const entries = parse(
-      await readFile(path.join(directory, "data/lorebook.yaml"), "utf8"),
-    );
+    const entries = await importedLore(directory);
     expect(entries).toContainEqual(
       expect.objectContaining({
         title: "Mira / Mira",
@@ -255,11 +263,7 @@ it.each([0, 2])(
     expect(response.status).toBe(201);
     const body = stImportResultSchema.parse(await response.json());
     expect(body.report).toEqual(previewBody.report);
-    expect(
-      parse(
-        await readFile(path.join(root, body.id, "data/lorebook.yaml"), "utf8"),
-      ),
-    ).toContainEqual(
+    expect(await importedLore(path.join(root, body.id))).toContainEqual(
       expect.objectContaining({
         content: "the player waits.",
         keys: ["beacon"],

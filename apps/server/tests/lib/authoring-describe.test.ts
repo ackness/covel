@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { worldDimensionsSchema } from "@covel/shared";
-import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
+import { parse as parseYaml } from "yaml";
 import { describe, expect, it } from "vitest";
 import {
   describeAuthoringSurface,
@@ -38,45 +38,31 @@ describe("authoring surface", () => {
       locale: "zh-CN",
     });
 
-    expect(surface.destinations.map((item) => item.source.entry.to)).toEqual([
-      "world:metadata.dimensions",
-      "lorebook",
-      "characters",
+    expect(surface.destinations.map((item) => item.contract)).toEqual([
+      "world.dimensions@1",
+      "world.characters@1",
+      "world.lorebook@1",
+      "world.conditions@1",
+      "world.assets@1",
     ]);
-    expect(
-      surface.contracts.find((item) => item.contract === "quests@1"),
-    ).toMatchObject({
+    const entryOf = (contract: string) =>
+      surface.contracts.find((item) => item.contract === contract);
+    expect(entryOf("quests@1")).toMatchObject({
       pluginId: "core-quest",
       namespace: "quests",
       title: "初始任务",
-      source: {
-        id: "quests",
-        entry: {
-          kind: "yaml",
-          path: "data/quests.yaml",
-          schema: "contract:quests@1",
-          to: "contract:quests@1",
-          key: "id",
-        },
-      },
+      readMode: "seed",
     });
-    // Hidden, lorebook and media sources each compose a different entry.
-    const entryOf = (contract: string) =>
-      surface.contracts.find((item) => item.contract === contract)?.source
-        ?.entry;
-    expect(entryOf("story.events@1")).toMatchObject({ visibility: "hidden" });
-    expect(entryOf("world.rules@1")).toMatchObject({
-      to: "contract:world.rules@1+lorebook",
+    expect(entryOf("story.events@1")).toMatchObject({
+      visibility: "hidden",
+      readMode: "readonly",
     });
-    expect(entryOf("character.portrait-assets@1")).toEqual({
-      kind: "media",
-      path: "media/portraits",
-      to: "media",
-      indexTo: "contract:character.portrait-assets@1",
-      key: "filename",
+    expect(entryOf("world.rules@1")).toMatchObject({ lorebook: true });
+    expect(entryOf("character.portraits@1")).toMatchObject({
+      readMode: "seed",
+      assets: { kinds: ["image"] },
     });
   });
-
   it("lists the pack catalogue a world can name, in the requested language", async () => {
     const catalogue = await loadPluginCatalogue([bundledPlugins]);
     const surface = await describeAuthoringSurface(catalogue, {
@@ -99,16 +85,10 @@ describe("authoring surface", () => {
   it("every bundled namespace that accepts world data explains how to author it", async () => {
     const catalogue = await loadPluginCatalogue([bundledPlugins]);
     const surface = await describeAuthoringSurface(catalogue);
-    // Each says where it goes: a file of its own, or a field of the
-    // world's character records.
     expect(
-      surface.contracts
-        .filter(
-          (item) =>
-            !item.hint ||
-            (item.source === undefined) === (item.characterField === undefined),
-        )
-        .map((item) => `${item.pluginId}/${item.namespace}`),
+      surface.contracts.filter(
+        (item) => !item.hint || !item.readMode || !item.visibility,
+      ),
     ).toEqual([]);
     expect(
       surface.contracts.find(
@@ -116,7 +96,7 @@ describe("authoring surface", () => {
       ),
     ).toMatchObject({
       pluginId: "character-blueprint",
-      characterField: "blueprint",
+      readMode: "readonly",
       example: { persona: expect.any(Object) },
     });
   });
@@ -150,9 +130,6 @@ contributes:
       authoring:
         title: World notes
         example: ./examples/notes.json
-        source:
-          path: data/notes.json
-          key: id
 ---
 `,
       "schemas/notes.schema.json": JSON.stringify({
@@ -182,7 +159,10 @@ contributes:
     const catalogue = await loadPluginCatalogue([bundledPlugins]);
     const surface = await describeAuthoringSurface(catalogue);
     const authored = surface.contracts.filter(
-      (item) => item.source && item.example !== undefined,
+      (item, i, all) =>
+        !item.assets &&
+        item.example !== undefined &&
+        all.findIndex((other) => other.contract === item.contract) === i,
     );
     expect(authored.length).toBeGreaterThan(0);
 
@@ -199,12 +179,28 @@ summary: Built from the describe output.
 defaultLocale: en-US
 `,
       "WORLD.md": "Lore.",
+      "content/dimension.json": JSON.stringify([
+        {
+          contract: "world.dimensions@1",
+          key: "caseBoard",
+          value: { name: "Case board", schema: {}, initialValue: {} },
+        },
+      ]),
       ...Object.fromEntries(
-        authored.map((item) => [
-          item.source!.entry.path.replaceAll("*", "example"),
-          item.source!.entry.kind === "json"
-            ? JSON.stringify(item.example)
-            : stringifyYaml(item.example),
+        authored.map((item, index) => [
+          (item.visibility === "public" ? "content" : "hidden") +
+            "/" +
+            index +
+            ".json",
+          JSON.stringify(
+            (Array.isArray(item.example) ? item.example : [item.example]).map(
+              (value, n) => ({
+                contract: item.contract,
+                key: value.id ?? "example" + n,
+                value,
+              }),
+            ),
+          ),
         ]),
       ),
     });

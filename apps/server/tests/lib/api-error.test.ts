@@ -188,10 +188,10 @@ it.each([false, true])(
         new WorldDataImportError("SECRET_FILENAME: SECRET_VALUE"),
         fakeContext("http://localhost/api/sessions"),
       ) as unknown as { body: { error: string; code: string }; status: number };
-      expect(response.status).toBe(500);
+      expect(response.status).toBe(422);
       expect(response.body.code).toBe("world_data_import_failed");
       expect(JSON.stringify(response.body)).not.toContain("SECRET");
-      expect(log.mock.calls.flat().join(" ")).toContain("SECRET_FILENAME");
+      expect(log.mock.calls.flat().join(" ")).not.toContain("SECRET_FILENAME");
     } finally {
       log.mockRestore();
     }

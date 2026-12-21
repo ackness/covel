@@ -1,3 +1,4 @@
+import { publishTestWorld } from "../helpers/world-data-import.js";
 /**
  * TDD tests for code review fixes (CRITICAL + HIGH issues).
  *
@@ -395,7 +396,6 @@ function makeAiStackStub() {
 
 async function makeWorldPackage(options: {
   readonly id: string;
-  readonly descriptor: string;
   readonly files: Readonly<Record<string, string>>;
 }): Promise<{ worldsDir: string; worldId: string }> {
   const worldsDir = await mkdtemp(path.join(tmpdir(), "covel-api-worlds-"));
@@ -407,13 +407,10 @@ async function makeWorldPackage(options: {
 name: API Test World
 summary: Test world
 defaultLocale: zh-CN
-worldData: data/world.data.yaml
+cover: assets/gallery/mio.png
 `,
   );
-  await writeFile(
-    path.join(worldRoot, "data/world.data.yaml"),
-    options.descriptor,
-  );
+  await writeFile(path.join(worldRoot, "WORLD.md"), "Public");
   for (const [relativePath, content] of Object.entries(options.files)) {
     await mkdir(path.dirname(path.join(worldRoot, relativePath)), {
       recursive: true,
@@ -568,20 +565,15 @@ describe("[HIGH] Session creation rolls back when world-data import fails", () =
 
     await store.upsertWorld({
       id: "rollback-world",
-      name: "Rollback World",
-      description: "Test world",
-      metadata: {
-        embeddedCharacters: [
-          {
-            id: "rollback-heroine",
-            name: "Rollback Heroine",
-            type: "npc",
-          },
-        ],
-      },
+      name: "Rollback",
+      description: "",
       createdAt: new Date().toISOString(),
     });
-
+    await publishTestWorld(store, "rollback-world", {
+      characters: [
+        { id: "rollback-heroine", name: "Rollback Heroine", type: "npc" },
+      ],
+    });
     const res = await app.request("/api/sessions", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -599,21 +591,14 @@ describe("[HIGH] Session creation rolls back when world-data import fails", () =
   it("deletes the failed session and releases its media claims for GC", async () => {
     const world = await makeWorldPackage({
       id: "media-finalize-world",
-      descriptor: `sources:
-  portraits:
-    kind: media
-    path: media/portraits
-    to: media
-    indexTo: contract:character.portrait-assets@1
-    key: filename
-`,
       files: {
-        "media/portraits/mio.png": "png-ish",
+        "assets/gallery/mio.png": "png-ish",
       },
     });
     await store.createWorld({
       id: world.worldId,
       name: "Media world",
+      metadata: { source: "file" },
       description: "Synthetic world",
       createdAt: new Date().toISOString(),
     });
@@ -657,7 +642,7 @@ describe("[HIGH] Session creation rolls back when world-data import fails", () =
       ),
     ).toEqual([]);
     expect(
-      await store.listWorldDataImportLedger("sess-media-finalize"),
+      await store.listSessionSeedCompletions("sess-media-finalize"),
     ).toEqual([]);
     expect(await mediaStore.listAssets()).toEqual([
       expect.objectContaining({ ownerSessionId: null }),
@@ -670,15 +655,7 @@ describe("[HIGH] Session creation rolls back when world-data import fails", () =
   it("releases prepared media when world deletion wins before session admission", async () => {
     const world = await makeWorldPackage({
       id: "deleted-before-create",
-      descriptor: `sources:
-  portraits:
-    kind: media
-    path: media/portraits
-    to: media
-    indexTo: contract:character.portrait-assets@1
-    key: filename
-`,
-      files: { "media/portraits/mio.png": "png-ish" },
+      files: { "assets/gallery/mio.png": "png-ish" },
     });
     await store.createWorld({
       id: world.worldId,

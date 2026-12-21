@@ -1,4 +1,4 @@
-import { readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
   extractGlossary,
@@ -32,6 +32,7 @@ export type TranslateWorldStep = "glossary" | "names" | "texts" | "long texts";
 
 export interface TranslateWorldOptions {
   readonly worldDir: string;
+  registry?: import("./validate-world-package.js").PluginCatalogue;
   /** The language to translate into. */
   readonly locale: string;
   readonly llm: LLMAdapter;
@@ -69,13 +70,14 @@ export interface PreparedWorldTranslation extends Omit<
 export async function untranslatedWorldTexts(
   worldDir: string,
   locale: string,
+  registry?: import("./validate-world-package.js").PluginCatalogue,
 ): Promise<{
   from: string;
   units: TranslationUnit[];
   names: Set<string>;
   glossary: Record<string, string>;
 }> {
-  const state = await worldTranslationStatus(worldDir, locale);
+  const state = await worldTranslationStatus(worldDir, locale, registry);
   const units: TranslationUnit[] = [];
   const names = new Set<string>();
   // Names and terms with a fixed translation: source text to target text.
@@ -116,6 +118,7 @@ export async function prepareWorldTranslation(
   const { from, units, names, glossary } = await untranslatedWorldTexts(
     worldDir,
     locale,
+    options.registry,
   );
   if (units.length === 0)
     return {
@@ -137,6 +140,16 @@ export async function prepareWorldTranslation(
   const lore = await readFile(path.join(worldDir, "WORLD.md"), "utf-8").catch(
     () => "",
   );
+  if (playerVisibleLore(lore) !== lore)
+    return {
+      from,
+      total: units.length,
+      translated: 0,
+      translations: new Map(),
+      failed: [
+        { id: "WORLD.md#", reason: "Move narrator-only prose to narrator.md" },
+      ],
+    };
   const nameTexts = [
     ...new Set(
       short.filter((unit) => names.has(unit.id)).map((unit) => unit.text),
@@ -149,9 +162,7 @@ export async function prepareWorldTranslation(
       llm,
       ...model,
       signal,
-      // Hidden lore must not influence the glossary later given to visible
-      // translation fragments. Its own fragments still get translated.
-      text: `${nameTexts.join("\n")}\n\n${playerVisibleLore(lore)}`,
+      text: `${nameTexts.join("\n")}\n\n${lore}`,
       from,
       to: locale,
       known: glossary,
@@ -222,10 +233,14 @@ export async function ensureWorldEdition(
   locale: string,
 ): Promise<string | undefined> {
   const wanted = canonicalizeLocale(locale) ?? locale;
-  for (const file of [`world.${wanted}.yaml`, `WORLD.${wanted}.md`])
+  for (const file of [
+    `locales/${wanted}/world.yaml`,
+    `locales/${wanted}/WORLD.md`,
+  ])
     if (await stat(path.join(worldDir, file)).catch(() => undefined))
       return undefined;
-  const file = `world.${wanted}.yaml`;
+  const file = `locales/${wanted}/world.yaml`;
+  await mkdir(path.dirname(path.join(worldDir, file)), { recursive: true });
   await writeFile(path.join(worldDir, file), "{}\n");
   return file;
 }

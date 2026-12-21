@@ -31,7 +31,8 @@ import type {
   WorldRecord,
 } from "./store-records.js";
 
-export interface SessionContextReadStore {
+import type { BoundWorldReader } from "./bound-world.js";
+export interface SessionContextReadStore extends BoundWorldReader {
   // ── Reads (session-context.ts / session-context-views.ts) ───────
   getSession(sessionId: string): Promise<SessionRecord | null>;
   getWorld(worldId: string): Promise<WorldRecord | null>;

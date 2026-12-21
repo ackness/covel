@@ -1,3 +1,4 @@
+import { buildSnapshotPayload } from "@covel/runtime";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
 import {
@@ -206,18 +207,16 @@ describe("browser checkpoint security", () => {
   });
 
   it("rejects a foreign global record ID and rolls back the checkpoint", async () => {
+    const payload = await buildSnapshotPayload(store, SESSION_ID, "turn");
     const foreign = {
-      id: "shared-ledger-id",
+      id: "shared-snapshot",
+      turnId: "turn",
+      kind: "manual" as const,
       sessionId: "other-session",
-      target: "pluginData",
-      sourceWorldId: WORLD_ID,
-      sourceId: "source",
-      sourceDigest: "digest",
-      valueHash: "hash",
-      importedAt: NOW,
-      managed: true,
+      payload,
+      createdAt: NOW,
     };
-    await store.saveWorldDataImportLedgerBatch([foreign]);
+    await store.saveSnapshot(foreign);
     const originalMessage = {
       id: "original-message",
       sessionId: SESSION_ID,
@@ -228,15 +227,13 @@ describe("browser checkpoint security", () => {
     await store.addMessage(originalMessage);
     const response = await upload({
       ...checkpoint,
-      worldDataLedger: [{ ...foreign, sessionId: SESSION_ID }],
+      snapshots: [{ ...foreign, sessionId: SESSION_ID }],
     });
     expect(response.status).toBe(400);
     expect(await response.json()).toMatchObject({
       code: "session_record_scope_conflict",
     });
-    expect(await store.listWorldDataImportLedger("other-session")).toEqual([
-      foreign,
-    ]);
+    expect(await store.getSnapshot(foreign.id)).toEqual(foreign);
     expect(await store.listMessages(SESSION_ID)).toEqual([originalMessage]);
     expect((await upload()).status).toBe(200);
   });

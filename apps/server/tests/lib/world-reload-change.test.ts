@@ -50,19 +50,15 @@ describe("isWorldSourceFile", () => {
       "ash/WORLD.en-US.md",
       "ash/data/lorebook.yaml",
       "ash/characters/characters.json",
-      "ash/media/gallery.json",
+      "ash/assets/manifest.yaml",
+      "ash/assets/gallery/cover.webp",
+      "ash/assets/music/theme.mp3",
     ])
       expect(isWorldSourceFile(file), file).toBe(true);
   });
 
-  it("ignores pictures, audio and editor scratch files", () => {
-    for (const file of [
-      "ash/media/gallery/cover.webp",
-      "ash/media/music/theme.mp3",
-      "ash/.WORLD.md.swp",
-      "ash/WORLD.md~",
-      "ash/.git/index",
-    ])
+  it("ignores editor scratch files", () => {
+    for (const file of ["ash/.WORLD.md.swp", "ash/WORLD.md~", "ash/.git/index"])
       expect(isWorldSourceFile(file), file).toBe(false);
   });
 });

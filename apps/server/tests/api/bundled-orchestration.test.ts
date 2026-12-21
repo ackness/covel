@@ -158,7 +158,7 @@ async function fixture(
     Authorization: "Bearer ensemble-token",
   };
   const now = new Date().toISOString();
-  const worldId = crypto.randomUUID();
+  const worldId = "world-" + crypto.randomUUID();
   await store.createWorld({
     id: worldId,
     name: "Bell hall",

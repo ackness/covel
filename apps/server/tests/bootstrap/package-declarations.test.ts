@@ -62,14 +62,8 @@ contributes:
       version: 1
       schema: ./record.json
       accepts: [fixture.records@1]
-  worldProjections:
-    initial:
-      from: geography
-      handler: ./project.mjs
-      outputs:
-        primary:
-          namespace: records
-          key: initial
+      readMode: readonly
+      visibility: public
   commands:
     - name: inspect
       description: Inspect
@@ -229,7 +223,7 @@ describe("package declarations across framework consumers", () => {
       });
       expect(detail.ui.right).toEqual([{ path: "./panel.json" }]);
       expect(detail.dataSchemas.records).toBeDefined();
-      expect(detail.worldProjections.initial).toBeDefined();
+      expect(detail).not.toHaveProperty("worldProjections");
       expect(
         buildSessionCommandList(["inspector"], registry).map(
           (command) => command.id,

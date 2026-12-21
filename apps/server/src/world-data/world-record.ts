@@ -46,7 +46,7 @@ export function worldRecordFromManifest(
       plugins: manifest.plugins,
       pluginPitch: manifest.pluginPitch,
       pluginSettings: manifest.pluginSettings,
-      worldDataPath: manifest.worldData,
+
       characterSchema: manifest.characterSchema,
       ...(manifest.defaultViewMode
         ? { defaultViewMode: manifest.defaultViewMode }

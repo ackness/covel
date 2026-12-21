@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { parsePluginMd } from "@covel/plugin-loader";
 import type { DimensionValueSchema } from "@covel/shared";
 import { checkRecordDimensionReferences } from "../../src/world-data/record-checks.js";
-import { registry, worldIrEntry } from "./world-data-projection-fixtures.js";
+import { registry, worldIrEntry } from "../helpers/world-receivers.js";
 
 const catalogue = registry([
   {

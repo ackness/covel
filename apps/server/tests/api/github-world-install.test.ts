@@ -121,7 +121,7 @@ it.each([".covel-install.json", ".COVEL-INSTALL.JSON"])(
 it("returns the loaded world description with its package translations", async () => {
   archive = await zip({
     ...files(),
-    "worlds/test-world/world.zh-CN.yaml": "summary: 中文世界简介\n",
+    "worlds/test-world/locales/zh-CN/world.yaml": "summary: 中文世界简介\n",
   });
   const [item] = await preview();
   expect(item?.description).toEqual({

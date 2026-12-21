@@ -198,6 +198,46 @@ describe("a runtime's own update at commit", () => {
   });
 });
 
+it("rejects every proposal writing to bound definitions before committing other batch items", async () => {
+  const store = await setup();
+  await store.setSessionWorldBinding({
+    sessionId: SESSION,
+    worldId: "test",
+    worldRevisionId: "revision",
+    locale: "en-US",
+    createdAt: at,
+    updatedAt: at,
+    receiverBindings: [
+      {
+        pluginId: PLUGIN,
+        namespace: "wallet",
+        visibility: "public",
+        readMode: "readonly",
+        contract: "wallet.definitions@1",
+        boundAt: at,
+      },
+    ],
+  });
+  const pipeline = createCommitPipeline(store);
+  for (const write of [
+    set(3),
+    update([{ op: "inc", by: 1 }]),
+    remove(),
+    proposal("plugin.data.batch", {
+      items: [
+        { namespace: "other", key: "x", value: 1 },
+        { namespace: "wallet", key: "gold", value: 10 },
+      ],
+    }),
+  ]) {
+    expect(await pipeline.commit(write)).toMatchObject({
+      committed: false,
+      code: "world_readonly",
+    });
+  }
+  expect(await store.listPluginData(SESSION, PLUGIN)).toEqual([]);
+});
+
 describe("plugin.data.update commit", () => {
   it.each(OP_CASES)(
     "%s commits what applyDataOps computes, on an absent and an existing key",

@@ -884,7 +884,7 @@ describe("POST /api/install/world", () => {
 
   it("rolls back the new directory when activation fails so the upload can be retried", async () => {
     const store = createMemoryStore();
-    vi.spyOn(store, "createWorld").mockRejectedValueOnce(
+    vi.spyOn(store, "withTransaction").mockRejectedValueOnce(
       new Error("Synthetic persistence failure"),
     );
     const app = createTestApp(store);

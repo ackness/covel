@@ -228,15 +228,6 @@ describe("Plugin Routes", () => {
               kind: "plugin",
               name: "my-plugin",
               pluginId: "my-plugin",
-              worldProjections: {
-                "images-from-world-ir": {
-                  from: "contract:world-ir@2",
-                  handler: "./server/project-world-ir.js",
-                  outputs: {
-                    images: { namespace: "images", key: "id" },
-                  },
-                },
-              },
               ui: {
                 right: ["./ui/panel.json"],
                 message: ["./ui/message.json"],
@@ -260,14 +251,6 @@ describe("Plugin Routes", () => {
             schemaVersion: 1,
             acceptsWorldData: true,
             schema: "./schemas/images.json",
-          },
-        },
-        worldProjections: {
-          "images-from-world-ir": {
-            from: "contract:world-ir@2",
-            outputs: {
-              images: { namespace: "images", key: "id" },
-            },
           },
         },
       });
@@ -314,10 +297,14 @@ describe("Plugin Routes", () => {
         "world.yaml",
       );
       expect(
-        body.destinations.map(
-          (item: { source: { entry: { to: string } } }) => item.source.entry.to,
-        ),
-      ).toEqual(["world:metadata.dimensions", "lorebook", "characters"]);
+        body.destinations.map((item: { contract: string }) => item.contract),
+      ).toEqual([
+        "world.dimensions@1",
+        "world.characters@1",
+        "world.lorebook@1",
+        "world.conditions@1",
+        "world.assets@1",
+      ]);
       expect(Array.isArray(body.contracts)).toBe(true);
       expect(Array.isArray(body.plugins)).toBe(true);
     });
@@ -349,16 +336,13 @@ describe("Plugin Routes", () => {
       expect(body.framework.pluginData.writePaths).toContain(
         "function-output:pluginData[]",
       );
-      expect(body.framework.worldData.targetUris).toContain(
-        "contract:<contractId>",
-      );
+      expect(body.framework.worldContent.schemaVersion).toBe(2);
       // F-110: the builtin list is the registry's, not a hand-written fallback.
       expect(body.framework.tools.builtin).toEqual([...BUILTIN_TOOLS].sort());
-      expect(body.framework.worldData.effects).toContain("projections");
-      expect(body.framework.worldData.schemaUris).toContain(
-        "contract:<contractId>",
-      );
-      expect(body.framework.worldData.schemas).toEqual({});
+      expect(body.framework.worldContent.readMode).toEqual([
+        "readonly",
+        "seed",
+      ]);
       expect(body.framework.proposals.pluginDataTypes).toEqual([
         "plugin.data",
         "plugin.data.batch",

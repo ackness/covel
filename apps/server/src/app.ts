@@ -389,7 +389,7 @@ async function initializeServer(): Promise<void> {
           "World was edited or is being deleted; queued update was not applied",
         );
     });
-    await seedAndReconcileWorlds(store, worldsDirs, sessionLock);
+    await seedAndReconcileWorlds(store, worldsDirs, sessionLock, api.registry);
 
     // ── World file watcher (hot-reload) ─────────────────────────────
     for (const dir of worldsDirs) {
@@ -399,6 +399,7 @@ async function initializeServer(): Promise<void> {
         api.eventBus,
         sessionLock,
         worldsDirs,
+        api.registry,
       );
       resources.worldWatchers.push(watcher);
       watcher.start();

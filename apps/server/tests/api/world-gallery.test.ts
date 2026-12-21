@@ -27,17 +27,14 @@ describe("GET /api/worlds/:id/gallery", () => {
   let store: DataStore;
   let app: Hono;
 
-  const writeWorld = async (id: string, descriptor?: string) => {
+  const writeWorld = async (id: string, extra = "") => {
     const dir = path.join(worlds, id);
-    await mkdir(path.join(dir, "data"), { recursive: true });
+    await mkdir(path.join(dir, "assets/gallery"), { recursive: true });
     await writeFile(
       path.join(dir, "world.yaml"),
-      `id: ${id}\nname: Ash Harbor\nsummary: A port.\ndefaultLocale: en-US\n${
-        descriptor ? "worldData: data/world.data.yaml\n" : ""
-      }`,
+      "name: Ash Harbor\nsummary: A port.\ndefaultLocale: en-US\n" + extra,
     );
-    if (descriptor)
-      await writeFile(path.join(dir, "data/world.data.yaml"), descriptor);
+    await writeFile(path.join(dir, "WORLD.md"), "Public");
     return dir;
   };
   const register = async (dir: string) => {
@@ -66,266 +63,74 @@ describe("GET /api/worlds/:id/gallery", () => {
     await rm(home, { recursive: true, force: true });
   });
 
-  it("lists the images of the package's media sources with their sizes", async () => {
+  it("serves declared and directory gallery images, cover and theme only", async () => {
     const dir = await writeWorld(
-      "ash-harbor",
-      [
-        "schemaVersion: 1",
-        "sources:",
-        "  scenes:",
-        "    kind: media",
-        "    path: media/scenes",
-        "    to: media",
-        "    indexTo: contract:image-index@1",
-        "  portraits:",
-        "    kind: media",
-        "    path: media/portraits",
-        "    to: media",
-        "    indexTo: contract:image-index@1",
-        "  drafts:",
-        "    kind: media",
-        "    path: media/drafts",
-        "    to: media",
-        "    indexTo: contract:image-index@1",
-        "    enabled: false",
-        "",
-      ].join("\n"),
+      "harbor",
+      "cover: front\nthemeMusic: assets/theme.mp3\naccentColor: '#c9a24b'\n",
     );
-    for (const folder of ["scenes", "portraits", "drafts"])
-      await mkdir(path.join(dir, "media", folder), { recursive: true });
-    await writeFile(
-      path.join(dir, "media/scenes/quay.png"),
-      pngHeader(1536, 1024),
-    );
-    await writeFile(path.join(dir, "media/scenes/theme.mp3"), "not an image");
-    await writeFile(path.join(dir, "media/scenes/broken.png"), "not a png");
-    await writeFile(
-      path.join(dir, "media/portraits/mara.png"),
-      pngHeader(1024, 1536),
-    );
-    await writeFile(
-      path.join(dir, "media/drafts/sketch.png"),
-      pngHeader(10, 10),
-    );
-    await register(dir);
-
-    const gallery = await items("ash-harbor");
-
-    // Sources keep the descriptor's order; a file without a readable size,
-    // a file that is no image and a disabled source are left out.
-    expect(
-      gallery.map(({ id, width, height }) => ({ id, width, height })),
-    ).toEqual([
-      { id: "scenes/quay.png", width: 1536, height: 1024 },
-      { id: "portraits/mara.png", width: 1024, height: 1536 },
-    ]);
-
-    const image = await app.request(gallery[0]!.url);
-    expect(image.status).toBe(200);
-    expect(image.headers.get("content-type")).toBe("image/png");
-    expect(image.headers.get("cache-control")).toContain("immutable");
-    expect(Buffer.from(await image.arrayBuffer())).toEqual(
-      pngHeader(1536, 1024),
-    );
-
-    const etag = image.headers.get("etag")!;
-    const cached = await app.request(gallery[0]!.url, {
-      headers: { "if-none-match": etag },
-    });
-    expect(cached.status).toBe(304);
-  });
-
-  it("serves only files the listing contains", async () => {
-    const dir = await writeWorld(
-      "ash-harbor",
-      "sources:\n  scenes:\n    kind: media\n    path: media/scenes\n    to: media\n    indexTo: contract:image-index@1\n  drafts:\n    kind: media\n    path: media/drafts\n    to: media\n    indexTo: contract:image-index@1\n    enabled: false\n",
-    );
-    await mkdir(path.join(dir, "media/scenes"), { recursive: true });
-    await mkdir(path.join(dir, "media/drafts"), { recursive: true });
-    await writeFile(path.join(dir, "media/scenes/quay.png"), pngHeader(4, 4));
-    await writeFile(path.join(dir, "media/drafts/sketch.png"), pngHeader(4, 4));
-    await writeFile(path.join(home, "secret.png"), pngHeader(4, 4));
-    await symlink(
-      path.join(home, "secret.png"),
-      path.join(dir, "media/scenes/link.png"),
-    );
-    await register(dir);
-
-    expect((await items("ash-harbor")).map((item) => item.id)).toEqual([
-      "scenes/quay.png",
-    ]);
-    for (const url of [
-      "/api/worlds/ash-harbor/gallery/drafts/sketch.png",
-      "/api/worlds/ash-harbor/gallery/scenes/link.png",
-      "/api/worlds/ash-harbor/gallery/scenes/..%2F..%2Fworld.yaml",
-      "/api/worlds/ash-harbor/gallery/unknown/quay.png",
-      "/api/worlds/other-world/gallery/scenes/quay.png",
+    for (const file of [
+      "gallery/view.png",
+      "extra.png",
+      "front.png",
+      "portrait.png",
     ])
-      expect((await app.request(url)).status, url).toBe(404);
-  });
-
-  it("follows media/gallery.json when the package has one", async () => {
-    const dir = await writeWorld("ash-harbor");
-    await mkdir(path.join(dir, "media/gallery"), { recursive: true });
-    await mkdir(path.join(dir, "media/portraits"), { recursive: true });
-    for (const [file, width, height] of [
-      ["gallery/quay.png", 1536, 1024],
-      ["gallery/quay-web.png", 1536, 1024],
-      ["gallery/late.png", 1536, 1024],
-      ["portraits/mara.png", 1024, 1536],
-      ["secret.png", 8, 8],
-    ] as const)
-      await writeFile(path.join(dir, "media", file), pngHeader(width, height));
+      await writeFile(path.join(dir, "assets", file), pngHeader(200, 150));
+    await writeFile(path.join(dir, "assets/theme.mp3"), "sound");
     await writeFile(
-      path.join(dir, "media/gallery.json"),
+      path.join(dir, "assets/manifest.yaml"),
       JSON.stringify({
-        schemaVersion: 1,
-        defaultLocale: "en-US",
-        images: [
+        assets: [
           {
-            id: "quay",
-            kind: "scene",
-            filename: "gallery/quay.png",
-            webFilename: "gallery/quay-web.png",
-            name: "The Quay",
-            description: "Where the fires start.",
-            spoilerLevel: "opening",
-            sha256: "editorial fields are not read",
+            path: "extra.png",
+            id: "second",
+            category: "gallery",
+            title: "Port",
+            description: "The port",
           },
-          { id: "mara", kind: "portrait", filename: "portraits/mara.png" },
-          // Past the opening, outside `media/`, not in a directory: not shown.
-          { id: "late", filename: "gallery/late.png", spoilerLevel: "ending" },
-          { id: "escape", filename: "../world.yaml" },
-          { id: "flat", filename: "secret.png" },
-          // A kind this version does not know is still a picture.
-          { id: "poster", kind: "poster", filename: "gallery/quay.png" },
+          { path: "front.png", id: "front" },
         ],
       }),
     );
+    await mkdir(path.join(dir, "locales/zh-CN/assets"), { recursive: true });
     await writeFile(
-      path.join(dir, "media/gallery.zh-CN.json"),
-      JSON.stringify({
-        images: [{ id: "quay", name: "码头", description: "火从这里烧起。" }],
+      path.join(dir, "locales/zh-CN/assets/manifest.yaml"),
+      JSON.stringify([{ id: "second", title: "港口" }]),
+    );
+    await register(dir);
+    const gallery = await (
+      await app.request("/api/worlds/harbor/gallery")
+    ).json();
+    expect(gallery.items).toHaveLength(2);
+    expect(gallery.items).toContainEqual(
+      expect.objectContaining({
+        id: "second",
+        width: 200,
+        height: 150,
+        name: { "en-US": "Port", "zh-CN": "港口" },
       }),
     );
-    await register(dir);
-
-    const gallery = (await items("ash-harbor")) as unknown as Record<
-      string,
-      unknown
-    >[];
-
-    expect(gallery.map(({ id, kind }) => ({ id, kind }))).toEqual([
-      { id: "quay", kind: "scene" },
-      { id: "mara", kind: "portrait" },
-      { id: "poster", kind: undefined },
-    ]);
-    // Every language of the package; the display version of the file.
-    expect(gallery[0]).toMatchObject({
-      name: { "en-US": "The Quay", "zh-CN": "码头" },
-      description: {
-        "en-US": "Where the fires start.",
-        "zh-CN": "火从这里烧起。",
-      },
-      width: 1536,
-      height: 1024,
-    });
-    expect(String(gallery[0]!.url)).toContain("/gallery/gallery/quay-web.png");
-    expect((await app.request(String(gallery[0]!.url))).status).toBe(200);
-    for (const url of [
-      "/api/worlds/ash-harbor/gallery/gallery/late.png",
-      "/api/worlds/ash-harbor/gallery/media/secret.png",
-    ])
-      expect((await app.request(url)).status, url).toBe(404);
-  });
-
-  it("lists the media sources when gallery.json cannot be read", async () => {
-    const dir = await writeWorld(
-      "ash-harbor",
-      "sources:\n  scenes:\n    kind: media\n    path: media/scenes\n    to: media\n    indexTo: contract:image-index@1\n",
+    for (const item of gallery.items)
+      expect((await app.request(item.url)).status).toBe(200);
+    expect(await (await app.request(gallery.themeMusic.url)).text()).toBe(
+      "sound",
     );
-    await mkdir(path.join(dir, "media/scenes"), { recursive: true });
-    await writeFile(path.join(dir, "media/scenes/quay.png"), pngHeader(4, 4));
-    await writeFile(path.join(dir, "media/gallery.json"), "{ not json");
-    await register(dir);
-
-    expect((await items("ash-harbor")).map((item) => item.id)).toEqual([
-      "scenes/quay.png",
-    ]);
-  });
-
-  it("offers the theme music world.yaml names, and nothing it cannot play", async () => {
-    const writeThemed = async (id: string, themeMusic: string) => {
-      const dir = await writeWorld(id);
-      await writeFile(
-        path.join(dir, "world.yaml"),
-        `id: ${id}\nname: Ash Harbor\nsummary: A port.\ndefaultLocale: en-US\nthemeMusic: ${themeMusic}\n`,
-      );
-      await mkdir(path.join(dir, "media/music"), { recursive: true });
-      await writeFile(path.join(dir, "media/music/theme.mp3"), "ID3 theme");
-      await writeFile(path.join(dir, "media/music/notes.txt"), "not music");
-      await register(dir);
-      return (await (
-        await app.request(`/api/worlds/${id}/gallery`)
-      ).json()) as { themeMusic?: { url: string; mime: string } };
-    };
-
-    const { themeMusic } = await writeThemed(
-      "ash-harbor",
-      "media/music/theme.mp3",
-    );
-    expect(themeMusic).toMatchObject({ mime: "audio/mpeg" });
-    const audio = await app.request(themeMusic!.url);
-    expect(audio.status).toBe(200);
-    expect(audio.headers.get("content-type")).toBe("audio/mpeg");
-    expect(await audio.text()).toBe("ID3 theme");
-
-    // Not audio, outside `media/<directory>/`, or missing: no theme.
-    for (const [id, declared] of [
-      ["text-theme", "media/music/notes.txt"],
-      ["root-theme", "world.yaml"],
-      ["escape-theme", "media/music/../../world.yaml"],
-      ["missing-theme", "media/music/absent.mp3"],
-    ] as const)
-      expect((await writeThemed(id, declared)).themeMusic, id).toBeUndefined();
     expect(
-      (await app.request("/api/worlds/text-theme/gallery/music/notes.txt"))
-        .status,
-    ).toBe(404);
-    // An audio file the world does not name as its theme is not served.
+      (await app.request("/api/worlds/harbor/gallery/assets/front.png")).status,
+    ).toBe(200);
     expect(
-      (await app.request("/api/worlds/missing-theme/gallery/music/theme.mp3"))
+      (await app.request("/api/worlds/harbor/gallery/assets/portrait.png"))
         .status,
     ).toBe(404);
   });
-
-  it("keeps the cover and accent world.yaml declares and serves only a cover it names", async () => {
-    const dir = await writeWorld("ash-harbor");
-    await writeFile(
-      path.join(dir, "world.yaml"),
-      `id: ash-harbor\nname: Ash Harbor\nsummary: A port.\ndefaultLocale: en-US\ncover: media/art/front.png\naccentColor: "#c9a24b"\n`,
-    );
-    await mkdir(path.join(dir, "media/art"), { recursive: true });
-    await writeFile(path.join(dir, "media/art/front.png"), pngHeader(30, 20));
-    await writeFile(path.join(dir, "media/art/other.png"), pngHeader(30, 20));
-    await register(dir);
-
-    expect((await store.getWorld("ash-harbor"))?.metadata).toMatchObject({
-      cover: "media/art/front.png",
-      accentColor: "#c9a24b",
-    });
-    const cover = await app.request(
-      "/api/worlds/ash-harbor/gallery/art/front.png",
-    );
-    expect(cover.status).toBe(200);
-    expect(cover.headers.get("content-type")).toBe("image/png");
-    // A file in the same directory that is neither named nor listed stays private.
-    expect(
-      (await app.request("/api/worlds/ash-harbor/gallery/art/other.png"))
-        .status,
-    ).toBe(404);
+  it("rejects links, active formats and invalid metadata", async () => {
+    const dir = await writeWorld("ash");
+    const file = path.join(dir, "assets/gallery/unsafe.png");
+    await symlink(path.join(dir, "world.yaml"), file);
+    expect(await loadSingleWorld(dir)).toBeNull();
+    await rm(file);
+    await writeFile(path.join(dir, "assets/gallery/unsafe.svg"), "<svg/>");
+    expect(await loadSingleWorld(dir)).toBeNull();
   });
-
   it("answers with no images for a world without a package", async () => {
     await register(await writeWorld("ash-harbor"));
     await store.createWorld({

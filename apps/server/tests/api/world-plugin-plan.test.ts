@@ -1,7 +1,7 @@
-import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { stringify } from "yaml";
-import { loadSingleWorld } from "../../src/world-seed-loader.js";
+import { loadWorldForPublication } from "../../src/world-seed-loader.js";
 import { beforeEach, describe, expect, it } from "vitest";
 import { Hono } from "hono";
 import path from "node:path";
@@ -190,17 +190,27 @@ describe("GET /api/worlds/:id/plugin-plan", () => {
           ...(pluginPitch ? { pluginPitch } : {}),
         }),
       );
+      await writeFile(path.join(dir, "WORLD.md"), "# Watch\nPublic lore.");
       await writeFile(
-        path.join(dir, "WORLD.md"),
-        "# Watch\nPublic lore.\n<!-- narrator-only -->\nSECRET_NARRATOR_SENTINEL\n<!-- /narrator-only -->\n",
+        path.join(dir, "narrator.md"),
+        "SECRET_NARRATOR_SENTINEL",
       );
       if (overlay) {
-        await writeFile(path.join(dir, "world.zh-CN.yaml"), stringify(overlay));
-        await writeFile(path.join(dir, "WORLD.zh-CN.md"), "# 守夜\n公开设定。");
+        await mkdir(path.join(dir, "locales/zh-CN"), { recursive: true });
+        await writeFile(
+          path.join(dir, "locales/zh-CN/world.yaml"),
+          stringify(overlay),
+        );
+        await writeFile(
+          path.join(dir, "locales/zh-CN/WORLD.md"),
+          "# 守夜\n公开设定。",
+        );
       }
-      const world = await loadSingleWorld(dir);
+      const publication = await loadWorldForPublication(dir);
+      const world = publication.record;
+      await store.saveWorldRevision(publication.revision);
       expect(world).not.toBeNull();
-      expect(world?.lore).toContain("SECRET_NARRATOR_SENTINEL");
+      expect(world?.lore).not.toContain("SECRET_NARRATOR_SENTINEL");
       await store.upsertWorld({
         ...world!,
         metadata: {
@@ -267,7 +277,9 @@ describe("GET /api/worlds/:id/plugin-plan", () => {
     );
     expect(resolveI18nText(result.packs[0]!.label, "zh-CN")).toBe("守夜");
     expect(resolveI18nText(result.packs[0]!.label, "fr-FR")).toBe("Watch");
-    expect(result.packs[0]?.description).toBe("Keep the relay alive.");
+    expect(resolveI18nText(result.packs[0]?.description, "zh-CN")).toBe(
+      "Keep the relay alive.",
+    );
   });
   it("orders named alternatives and retains every host pack", async () => {
     const result = await plan(["pack:low-cost", "pack:dialogue-mode"]);

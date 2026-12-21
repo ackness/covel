@@ -1,3 +1,4 @@
+import { savePublication } from "../../src/world-data/v2-publisher.js";
 // @vitest-environment node
 import {
   mkdir,
@@ -107,8 +108,11 @@ describe("POST /api/worlds/:id/translate", () => {
       path.join(dir, "WORLD.md"),
       "# Ash Harbor\n\nThe harbor burns every winter and is rebuilt every spring.\n",
     );
-    const record = (await loadSingleWorld(dir, { source: "file" }))!;
-    if (save) await store.createWorld(record);
+    if (save)
+      await savePublication(
+        store,
+        await worldSeed.loadWorldForPublication(dir),
+      );
     return dir;
   };
   const translate = (id: string, body: object) =>
@@ -153,7 +157,9 @@ describe("POST /api/worlds/:id/translate", () => {
       await writeWorld(userWorlds, "failure-world");
       const marker = "INTERNAL_TRANSLATION_DIAGNOSTIC";
       if (seam === "store")
-        vi.spyOn(store, "upsertWorld").mockRejectedValueOnce(new Error(marker));
+        vi.spyOn(store, "withTransaction").mockRejectedValueOnce(
+          new Error(marker),
+        );
       else
         vi.spyOn(llm, "generate").mockImplementation(async (request) => {
           // Glossary succeeds; provider failures reach the stream catch.
@@ -231,7 +237,7 @@ describe("POST /api/worlds/:id/translate", () => {
       vi.stubEnv("NODE_ENV", nodeEnv);
       const log = vi.spyOn(console, "error").mockImplementation(() => {});
       await writeWorld(userWorlds, "busy-translation");
-      vi.spyOn(store, "upsertWorld").mockRejectedValueOnce(
+      vi.spyOn(store, "withTransaction").mockRejectedValueOnce(
         new SessionLockTimeoutError("INTERNAL_TRANSLATION_LOCK"),
       );
       const response = await translate("busy-translation", { locale: "ja-JP" });
@@ -250,7 +256,7 @@ describe("POST /api/worlds/:id/translate", () => {
     vi.stubEnv("NODE_ENV", "development");
     vi.spyOn(console, "error").mockImplementation(() => {});
     await writeWorld(userWorlds, "dev-translation");
-    vi.spyOn(store, "upsertWorld").mockRejectedValueOnce(
+    vi.spyOn(store, "withTransaction").mockRejectedValueOnce(
       new Error("SYNTHETIC_DEV_DIAGNOSTIC"),
     );
     const events = await readSse(
@@ -265,7 +271,8 @@ describe("POST /api/worlds/:id/translate", () => {
     "leaves the original package and record unchanged after a %s failure",
     async (failure) => {
       const dir = await writeWorld(userWorlds, "rollback-world");
-      if (failure === "write") await mkdir(path.join(dir, "WORLD.ja-JP.md"));
+      if (failure === "write")
+        await writeFile(path.join(dir, "locales"), "conflicting file");
       const snapshot = async () => {
         const entries = await readdir(dir, {
           recursive: true,
@@ -286,9 +293,11 @@ describe("POST /api/worlds/:id/translate", () => {
       const files = await snapshot();
       const record = await store.getWorld("rollback-world");
       if (failure === "read-back")
-        vi.spyOn(worldSeed, "loadSingleWorld").mockResolvedValueOnce(null);
+        vi.spyOn(worldSeed, "loadWorldForPublication").mockRejectedValueOnce(
+          new Error("Invalid package"),
+        );
       if (failure === "store")
-        vi.spyOn(store, "upsertWorld").mockRejectedValueOnce(
+        vi.spyOn(store, "withTransaction").mockRejectedValueOnce(
           new Error("store unavailable"),
         );
       const events = await readSse(
@@ -319,12 +328,14 @@ describe("POST /api/worlds/:id/translate", () => {
     expect(done).toMatchObject({ total: 3, translated: 3, failed: 0 });
     expect(events.some((event) => event.type === "progress")).toBe(true);
     // Only translated text is in the locale files; the structure is not copied.
-    expect(await readFile(path.join(dir, "world.ja-JP.yaml"), "utf8")).toBe(
+    expect(
+      await readFile(path.join(dir, "locales/ja-JP/world.yaml"), "utf8"),
+    ).toBe(
       "name: 【Ash Harbor】\nsummary: 【A port that burns every winter.】\n",
     );
-    expect(await readFile(path.join(dir, "WORLD.ja-JP.md"), "utf8")).toContain(
-      "【# Ash Harbor",
-    );
+    expect(
+      await readFile(path.join(dir, "locales/ja-JP/WORLD.md"), "utf8"),
+    ).toContain("【# Ash Harbor");
     // A session may now use the edition; world.yaml is not changed.
     expect(await readFile(path.join(dir, "world.yaml"), "utf8")).not.toContain(
       "ja-JP",
@@ -368,9 +379,9 @@ describe("POST /api/worlds/:id/translate", () => {
 
     expect(events.filter((event) => event.type === "error")).toEqual([]);
     // The language files and the changed manifest are the app's own work.
-    expect(await readFile(path.join(dir, "WORLD.ja-JP.md"), "utf8")).toContain(
-      "【",
-    );
+    expect(
+      await readFile(path.join(dir, "locales/ja-JP/WORLD.md"), "utf8"),
+    ).toContain("【");
     expect(await inspectGeneratedWorldPackage(dir)).toEqual({
       state: "pristine",
     });
@@ -552,12 +563,15 @@ A second watchtower now guards the harbor.
           ? path.join(userWorlds, "new-package")
           : dir;
         if (movePackage) await rename(dir, replacementDir);
+        await mkdir(path.join(replacementDir, "locales/ja-JP"), {
+          recursive: true,
+        });
         await writeFile(
-          path.join(replacementDir, "world.ja-JP.yaml"),
+          path.join(replacementDir, "locales/ja-JP/world.yaml"),
           "name: New edition\n",
         );
         await writeFile(
-          path.join(replacementDir, "WORLD.ja-JP.md"),
+          path.join(replacementDir, "locales/ja-JP/WORLD.md"),
           "New translated lore\n",
         );
         const before = await store.getWorld("replaced-world");
@@ -567,10 +581,16 @@ A second watchtower now guards the harbor.
         expect(events.some((event) => event.type === "error")).toBe(true);
         expect(await store.getWorld("replaced-world")).toEqual(before);
         expect(
-          await readFile(path.join(replacementDir, "world.ja-JP.yaml"), "utf8"),
+          await readFile(
+            path.join(replacementDir, "locales/ja-JP/world.yaml"),
+            "utf8",
+          ),
         ).toBe("name: New edition\n");
         expect(
-          await readFile(path.join(replacementDir, "WORLD.ja-JP.md"), "utf8"),
+          await readFile(
+            path.join(replacementDir, "locales/ja-JP/WORLD.md"),
+            "utf8",
+          ),
         ).toBe("New translated lore\n");
         expect(
           await readFile(path.join(replacementDir, "world.yaml"), "utf8"),
@@ -606,10 +626,10 @@ A second watchtower now guards the harbor.
       expect(events.some((event) => event.type === "done")).toBe(false);
       expect(await store.getWorld("deleted-world")).toBeNull();
       await expect(
-        readFile(path.join(dir, "world.ja-JP.yaml"), "utf8"),
+        readFile(path.join(dir, "locales/ja-JP/world.yaml"), "utf8"),
       ).rejects.toThrow();
       await expect(
-        readFile(path.join(dir, "WORLD.ja-JP.md"), "utf8"),
+        readFile(path.join(dir, "locales/ja-JP/WORLD.md"), "utf8"),
       ).rejects.toThrow();
     } finally {
       delayed.release();
@@ -651,10 +671,10 @@ A second watchtower now guards the harbor.
       expect(events.some((event) => event.type === "error")).toBe(true);
       expect(events.some((event) => event.type === "done")).toBe(false);
       await expect(
-        readFile(path.join(dir, "world.ja-JP.yaml"), "utf8"),
+        readFile(path.join(dir, "locales/ja-JP/world.yaml"), "utf8"),
       ).rejects.toThrow();
       await expect(
-        readFile(path.join(dir, "WORLD.ja-JP.md"), "utf8"),
+        readFile(path.join(dir, "locales/ja-JP/WORLD.md"), "utf8"),
       ).rejects.toThrow();
       expect(
         await readFile(path.join(dir, "world.yaml"), "utf8"),
@@ -723,7 +743,7 @@ A second watchtower now guards the harbor.
     });
     expect(llm.calls).toBe(0);
     await expect(
-      readFile(path.join(dir, "world.ja-JP.yaml"), "utf8"),
+      readFile(path.join(dir, "locales/ja-JP/world.yaml"), "utf8"),
     ).rejects.toThrow();
   });
 

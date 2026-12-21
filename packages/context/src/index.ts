@@ -103,3 +103,9 @@ export type {
   SessionContextStore,
   SessionContextReadStore,
 } from "./session-context-store.js";
+
+export {
+  readBoundWorld,
+  publicBoundWorld,
+  type BoundWorldReader,
+} from "./bound-world.js";

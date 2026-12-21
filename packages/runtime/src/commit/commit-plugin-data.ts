@@ -1,3 +1,4 @@
+import { readonlyNamespace } from "../session/world-bindings.js";
 /** Commit handlers for plugin-data KV writes, deletes and operation lists. */
 
 import {
@@ -75,6 +76,20 @@ export function createPluginDataCommitHandlers(
   | "plugin.data.delete"
   | "plugin.data.update"
 > {
+  async function readonlyFailure(
+    proposal: { sessionId: string; source: { pluginId: string } },
+    namespace: string,
+  ) {
+    if (
+      await readonlyNamespace(
+        store,
+        proposal.sessionId,
+        proposal.source.pluginId,
+        namespace,
+      )
+    )
+      return commitError("World definitions are read-only", "world_readonly");
+  }
   const policyOf = (
     pluginId: string,
     namespace: unknown,
@@ -103,6 +118,7 @@ export function createPluginDataCommitHandlers(
         "plugin.data: key must be a non-empty string",
       ),
       reservedNamespaceFailure("plugin.data", payload.namespace),
+      await readonlyFailure(proposal, payload.namespace),
       oversizedValueFailure(
         "plugin.data",
         proposal.source.pluginId,
@@ -163,6 +179,7 @@ export function createPluginDataCommitHandlers(
           "plugin.data.batch: every item needs a non-empty key",
         ),
         reservedNamespaceFailure("plugin.data.batch", item.namespace),
+        await readonlyFailure(proposal, item.namespace),
         oversizedValueFailure(
           "plugin.data.batch",
           proposal.source.pluginId,
@@ -214,6 +231,7 @@ export function createPluginDataCommitHandlers(
         "plugin.data.delete: key must be a non-empty string",
       ),
       reservedNamespaceFailure("plugin.data.delete", payload.namespace),
+      await readonlyFailure(proposal, payload.namespace),
       datasetFailure(
         "plugin.data.delete",
         policyOf(proposal.source.pluginId, payload.namespace),
@@ -262,6 +280,7 @@ export function createPluginDataCommitHandlers(
         `${type}: ops must be a non-empty array`,
       ),
       reservedNamespaceFailure(type, payload.namespace),
+      await readonlyFailure(proposal, payload.namespace),
     );
     if (invalid) return invalid;
     const kinds = datasetFailure(

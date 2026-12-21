@@ -16,6 +16,7 @@ import { publicSessionIncarnation } from "./routes/api/session/session-guard.js"
 
 import type { SessionLock } from "./lib/session-lock.js";
 import { isWorldDeleting, worldOperationLockId } from "./world-lifecycle.js";
+import { savePublication } from "./world-data/v2-publisher.js";
 import { resolveContainedPath } from "./world-data/safe-path.js";
 import { watch, type FSWatcher } from "node:fs";
 import { WORLD_LOCALIZED_TEXT_KEY } from "@covel/shared";
@@ -24,7 +25,7 @@ import path from "node:path";
 import type { DataStore, WorldRecord } from "@covel/store";
 import type { EventBus } from "@covel/events";
 import {
-  loadSingleWorld,
+  loadWorldForPublication,
   preserveWorldProvenance,
 } from "./world-seed-loader.js";
 import {
@@ -38,20 +39,7 @@ export interface WorldFileWatcher {
   stop(): Promise<void>;
 }
 
-/** A change to a media file is served from disk; it needs no reload. */
-const IGNORED_EXTENSIONS = new Set([
-  ".png",
-  ".jpg",
-  ".jpeg",
-  ".webp",
-  ".gif",
-  ".mp3",
-  ".wav",
-  ".ogg",
-  ".mp4",
-  ".swp",
-  ".tmp",
-]);
+const IGNORED_EXTENSIONS = new Set([".swp", ".tmp"]);
 
 /** Whether a path inside a worlds directory can change what a reload reads. */
 export function isWorldSourceFile(filename: string): boolean {
@@ -126,6 +114,8 @@ export function describeWorldChange(
       areas.push("world data and settings");
       break;
     }
+  if (!areas.length && before.currentRevisionId !== after.currentRevisionId)
+    areas.push("content");
   return { areas, dimensionKeys };
 }
 
@@ -144,6 +134,7 @@ export function createWorldFileWatcher(
   eventBus: EventBus,
   sessionLock: SessionLock,
   worldsDirs: readonly string[] = [worldsDir],
+  registry?: import("./world-data/validate-world-package.js").PluginCatalogue,
 ): WorldFileWatcher {
   let watcher: FSWatcher | null = null;
 
@@ -191,8 +182,11 @@ export function createWorldFileWatcher(
       const outcome = await sessionLock.withLock(
         worldOperationLockId(worldId),
         async () => {
-          const newRecord = await loadSingleWorld(worldDir);
-          if (!newRecord || newRecord.id !== worldId) {
+          const publication = await loadWorldForPublication(worldDir, {
+            registry,
+          }).catch(() => null);
+          const newRecord = publication?.record;
+          if (!publication || !newRecord || newRecord.id !== worldId) {
             console.warn(
               `[world-watcher] ${worldId}: ${directoryName} could not be read as a world (see the message above); the version loaded before stays in use`,
             );
@@ -213,16 +207,16 @@ export function createWorldFileWatcher(
           }
           const change = describeWorldChange(existing, next);
           if (change.areas.length === 0) return;
-          await store.upsertWorld({
-            ...next,
-            updatedAt: new Date().toISOString(),
+          await savePublication(store, {
+            ...publication,
+            record: { ...next, updatedAt: new Date().toISOString() },
           });
           return change;
         },
       );
       if (!outcome) return;
       console.log(
-        `[world-watcher] ${worldId}: reloaded ${outcome.areas.join(", ")}. New sessions use it; a running session reads the lore on its next turn unless it has its own lore override, and what it already imported (characters, lorebook entries, dimension values) stays as it is.`,
+        `[world-watcher] ${worldId}: reloaded ${outcome.areas.join(", ")}. New sessions use this revision. Existing sessions keep their bound revision.`,
       );
 
       // Dimension values are read by running sessions: tell them.

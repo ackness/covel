@@ -1,3 +1,4 @@
+import { BUILTIN_PLUGIN_PACKS } from "../../../config/plugin-packs.js";
 import { resolveWorldPluginSelection } from "@covel/shared";
 import {
   getPluginTrustInfo,
@@ -154,6 +155,46 @@ export function globalDefaultSessionPluginIds(
   return ids;
 }
 
+export function packRequests(
+  requested: readonly string[],
+  excluded: readonly string[],
+  packId: unknown,
+  world: { metadata?: Readonly<Record<string, unknown>> } | null | undefined,
+) {
+  const selected = selectedPack(requested, excluded, packId);
+  if (selected?.selectionPolicy !== "explicit-only") return requested;
+  const suggested = resolveWorldPluginSelection(
+    world?.metadata?.plugins,
+    BUILTIN_PLUGIN_PACKS,
+  ).selection.requestedPluginIds;
+  return [
+    ...new Set([
+      ...selected.requested,
+      ...requested.filter((id) => !suggested.includes(id)),
+    ]),
+  ];
+}
+export function packPolicy(
+  requested: readonly string[],
+  excluded: readonly string[],
+  packId: unknown,
+) {
+  return selectedPack(requested, excluded, packId)?.selectionPolicy;
+}
+function selectedPack(
+  requested: readonly string[],
+  excluded: readonly string[],
+  packId: unknown,
+) {
+  const selected = BUILTIN_PLUGIN_PACKS.find((pack) =>
+    packId !== undefined
+      ? pack.id === packId
+      : pack.selectionPolicy === "explicit-only" &&
+        pack.requested.every((id) => requested.includes(id)) &&
+        pack.excluded?.every((id) => excluded.includes(id)),
+  );
+  return selected;
+}
 export function resolveSessionPluginPlan(
   requested: readonly string[],
   registry: Pick<PluginRegistry, "getAll">,
@@ -164,6 +205,7 @@ export function resolveSessionPluginPlan(
     requiredDataContracts?: readonly string[];
     automaticPluginIds?: readonly string[];
     globalDefaults?: readonly string[];
+    selectionPolicy?: "standard" | "explicit-only";
   } = {},
 ): SessionPluginResolution {
   const authorized = new Set(
@@ -172,6 +214,7 @@ export function resolveSessionPluginPlan(
   return resolveSessionPlugins({
     requested,
     excluded: options.excluded,
+    selectionPolicy: options.selectionPolicy,
     requiredContracts: options.requiredContracts,
     requiredDataContracts: options.requiredDataContracts,
     automaticPluginIds: options.automaticPluginIds,

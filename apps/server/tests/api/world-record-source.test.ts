@@ -1,10 +1,9 @@
+import { writeGeneratedWorld } from "../../src/world-data/generation-contracts.js";
+import { savePublication } from "../../src/world-data/v2-publisher.js";
+import { loadWorldForPublication } from "../../src/world-seed-loader.js";
 import { parse } from "yaml";
 import { worldSectionsOf } from "../../src/world-data/world-sections.js";
-import {
-  createWorld,
-  writeWorldPackage,
-  type GeneratedWorld,
-} from "@covel/create";
+import { createWorld, type GeneratedWorld } from "@covel/create";
 import { loadSingleWorld } from "../../src/world-seed-loader.js";
 /**
  * The world record is the world; a package's files are only what it was
@@ -80,9 +79,9 @@ it.each([false, true])(
         rules: [],
       },
     };
-    await writeWorldPackage(root, generated);
+    await writeGeneratedWorld(root, generated);
     const directory = path.join(root, generated.id);
-    await store.upsertWorld((await loadSingleWorld(directory))!);
+    await savePublication(store, await loadWorldForPublication(directory));
     const patched = await app.request(`/api/worlds/${generated.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -120,11 +119,11 @@ it.each([false, true])(
       license: "MIT",
       plugins: ["plugin:missing"],
     });
-    await writeWorldPackage(root, revised, { replace: true });
+    await writeGeneratedWorld(root, revised, { replace: true });
     expect((await loadSingleWorld(directory))?.metadata?.dimensions).toEqual({
       stamina: stamina(23),
     });
-    await writeWorldPackage(
+    await writeGeneratedWorld(
       root,
       {
         ...revised,
@@ -151,11 +150,14 @@ function manifest(name: string) {
 }
 
 async function writePackage(name: string, value: number) {
-  await mkdir(path.join(root, "pkg", "data"), { recursive: true });
+  await mkdir(path.join(root, "pkg", "content"), { recursive: true });
+  await writeFile(path.join(root, "pkg", "WORLD.md"), "Public");
   await writeFile(path.join(root, "pkg", "world.yaml"), manifest(name));
   await writeFile(
-    path.join(root, "pkg", "data/dimensions.yaml"),
-    JSON.stringify({ stamina: stamina(value) }),
+    path.join(root, "pkg", "content/dimensions.yaml"),
+    JSON.stringify([
+      { contract: "world.dimensions@1", key: "stamina", value: stamina(value) },
+    ]),
   );
 }
 
@@ -249,7 +251,7 @@ describe("the world record is the source of truth", () => {
       vi.mocked(open).mockClear();
       for (const world of await Promise.all([list(), list()]))
         expect(world).toMatchObject({ updateAvailable: false });
-      expect(open).toHaveBeenCalledTimes(3); // Manifest, dimensions + media, not host receipts.
+      expect(open).toHaveBeenCalledTimes(4); // Manifest, lore, dimensions + media, not host receipts.
       vi.mocked(open).mockClear();
       expect(await list()).toMatchObject({ updateAvailable: false });
       const detail = await app.request("/api/worlds/pkg");
@@ -266,7 +268,7 @@ describe("the world record is the source of truth", () => {
         changedStat === "mtime" ? new Date(initial.mtimeMs + 4000) : touched,
       );
       expect(await list()).toMatchObject({ updateAvailable: true });
-      expect(open).toHaveBeenCalledTimes(3);
+      expect(open).toHaveBeenCalledTimes(4);
       expect((await store.getWorld("pkg"))?.metadata?.packageDigest).toBe(
         imported,
       );
@@ -325,7 +327,7 @@ describe("the world record is the source of truth", () => {
     },
   );
 
-  it.each(["WORLD.md", "data/notes.json", "media/cover.webp"])(
+  it.each(["narrator.md", "content/notes.json", "assets/cover.webp"])(
     "detects additions, edits and removals of %s without a version bump",
     async (file) => {
       const filename = path.join(root, "pkg", file);
@@ -337,7 +339,14 @@ describe("the world record is the source of truth", () => {
       // writes can share one coarse file-time tick, so give each a new mtime.
       let mtime = Date.now() - 60_000;
       const write = async (content: string) => {
-        await writeFile(filename, content);
+        await writeFile(
+          filename,
+          filename.endsWith(".json")
+            ? JSON.stringify([
+                { contract: "unknown@1", key: "note", value: content },
+              ])
+            : content,
+        );
         mtime += 2_000;
         await utimes(filename, new Date(mtime), new Date(mtime));
       };
@@ -412,36 +421,13 @@ describe("the world record is the source of truth", () => {
     });
   });
 
-  it("syncs a session to the record's dimensions", async () => {
+  it("keeps running sessions on the bound revision", async () => {
     await startSession("s1");
-    expect((await staminaOf("s1")).value).toBe(1);
-    const sync = async () => {
-      const response = await app.request(
-        "/api/worlds/pkg/sync-dimensions",
-        json({ sessionId: "s1" }),
-      );
-      expect(response.status).toBe(200);
-      return (await response.json()) as {
-        upserted: number;
-        unchanged: number;
-        conflicts: unknown[];
-      };
-    };
-    // A record loaded from unchanged files matches what the session imported.
-    expect(await sync()).toMatchObject({
-      upserted: 0,
-      unchanged: 1,
-      conflicts: [],
-    });
-
     await editDimensions(6);
-    expect(await sync()).toMatchObject({ upserted: 1, conflicts: [] });
-    expect(await staminaOf("s1")).toMatchObject({
-      value: 6,
-      definition: { initialValue: 6 },
-    });
+    await startSession("s2");
+    expect((await staminaOf("s1")).value).toBe(1);
+    expect((await staminaOf("s2")).value).toBe(6);
   });
-
   it.each([
     ["a bundled or hand-placed package", { source: "file" }],
     ["a ZIP install", { source: "generated-file" }],

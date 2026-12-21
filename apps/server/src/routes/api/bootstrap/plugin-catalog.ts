@@ -1,6 +1,6 @@
 /**
  * Bootstrap stage 3: discover and register plugin packages, then derive what
- * the registry alone decides — world-data conventions, reserved builtin IDs
+ * the registry alone decides — reserved builtin IDs
  * and the session event directory.
  */
 
@@ -10,10 +10,7 @@ import {
   pluginDeclarations,
   type PluginRegistryEntry,
 } from "@covel/plugin-loader";
-import {
-  conventionsOfPlugins,
-  setWorldDataConventions,
-} from "../../../world-data/conventions.js";
+
 import type { ApiBootstrapConfig } from "./config.js";
 import { createEventDirectory, type EventDirectory } from "@covel/tools";
 import {
@@ -41,10 +38,6 @@ export async function discoverBootstrapPlugins(
     eventBus,
   });
   const { registry, discoveryMap } = discovered;
-  // Worlds are read after this point. A world package without a descriptor
-  // is read by the paths that the installed plugins name for their data.
-  setWorldDataConventions(conventionsOfPlugins(registry));
-
   // Reserved plugin IDs for install-time shadow protection — derived from the
   // bundled plugins just discovered (those tagged `source: 'builtin'`), so the
   // reservation list tracks the `plugins/` directory automatically instead of a

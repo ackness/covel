@@ -8,11 +8,8 @@ import {
   validateAuthoringExamples,
 } from "../../src/authoring/describe.js";
 import { loadPluginCatalogue } from "../../src/world-data/validate-world-package.js";
-import { resolveWorldDataSchema } from "../../src/world-data/schema-registry.js";
-import {
-  portableContractSources,
-  worldGenerationDataContracts,
-} from "../../src/world-data/portable-contract-data.js";
+import { resolveWorldContractSchema } from "../../src/world-data/schema-registry.js";
+import { worldGenerationDataContracts } from "../../src/world-data/generation-contracts.js";
 
 async function fixture() {
   const root = await mkdtemp(path.join(tmpdir(), "authoring-failures-"));
@@ -33,12 +30,12 @@ contributes:
       schema: good.json
       version: 1
       accepts: [sample.good@1]
-      authoring: { title: Good, example: good-example.json, generate: offer, source: { path: data/good.json } }
+      authoring: { title: Good, example: good-example.json, generate: offer }
     bad:
       schema: bad.json
       version: 1
       accepts: [sample.bad@1]
-      authoring: { title: Bad, example: bad-example.json, generate: offer, source: { path: data/bad.json } }
+      authoring: { title: Bad, example: bad-example.json, generate: offer }
 ---
 `,
   );
@@ -100,63 +97,10 @@ describe("authoring failure isolation", () => {
       rootPath: path.join(plugin, "missing"),
     });
     catalogue.getAll = () => entries;
-    const source = portableContractSources([
-      { contract: "sample.good@1", key: "entry", value: { id: "entry" } },
-    ])[0];
-    if (!source) throw new Error("Missing test source");
-    const schema = await resolveWorldDataSchema({
-      source,
-      deps: { registry: catalogue },
+    const schema = await resolveWorldContractSchema("sample.good@1", {
+      registry: catalogue,
     });
     expect(schema).toMatchObject({ kind: "local" });
-  });
-
-  it("preserves hidden visibility on portable contract sources from explicit flags or plugin conventions", () => {
-    const explicit = portableContractSources([
-      {
-        contract: "story.events@1",
-        key: "secret-event",
-        value: { id: "secret-event" },
-        visibility: "hidden",
-      },
-    ]);
-    expect(explicit[0]?.descriptor.visibility).toBe("hidden");
-
-    const inherited = portableContractSources(
-      [
-        {
-          contract: "story.events@1",
-          key: "secret-event",
-          value: { id: "secret-event" },
-        },
-      ],
-      [
-        {
-          id: "events",
-          entry: {
-            kind: "yaml",
-            path: "data/hidden/story-events.yaml",
-            schema: "contract:story.events@1",
-            to: "contract:story.events@1",
-            key: "id",
-            visibility: "hidden",
-          },
-        },
-      ],
-    );
-    expect(inherited[0]?.descriptor.visibility).toBe("hidden");
-
-    expect(() =>
-      portableContractSources([
-        {
-          contract: "story.events@1",
-          key: "secret-event",
-          value: { id: "secret-event" },
-          visibility: "hidden",
-          lorebook: true,
-        },
-      ]),
-    ).toThrow(/hidden data cannot project to lorebook/);
   });
 
   it.each(["missing", "invalid", "conflicting"])(

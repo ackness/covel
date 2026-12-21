@@ -1,58 +1,85 @@
-import type { MediaStore, StoreTransaction } from "@covel/store";
+import type { DataStore } from "@covel/store";
 import {
-  applyPreparedWorldDataImportForSession,
-  prepareWorldDataImportForSession,
-} from "../../src/world-data/session-import.js";
-import type {
-  ImportWorldDataForSessionResult,
-  WorldDataImportPreflightDeps,
-} from "../../src/world-data/session-import/types.js";
+  createPluginRegistry,
+  type PluginRegistry,
+} from "@covel/plugin-loader";
+import {
+  buildPublication,
+  savePublication,
+} from "../../src/world-data/v2-publisher.js";
+import { bindWorld, planBinding } from "../../src/world-data/v2-binder.js";
+import { inventoryWorldData } from "../../src/world-data/requirements.js";
+import { worldContentRecordSchema } from "@covel/shared/world-content";
 
-interface ImportWorldDataForSessionOptions {
-  readonly store: StoreTransaction;
-  readonly mediaStore?: MediaStore;
-  readonly sessionId: string;
-  readonly worldId: string | undefined;
-  readonly worldsDirs?: readonly string[];
-  readonly covelHome?: string;
-  readonly now: string;
-  readonly preflight?: WorldDataImportPreflightDeps;
-  readonly deferMediaFinalize?: boolean;
-  /** Session locale — selects `<name>.<lang>.<ext>` source variants when present. */
-  readonly locale?: string;
-}
-
-export async function importWorldDataForSession(
-  options: ImportWorldDataForSessionOptions,
-): Promise<ImportWorldDataForSessionResult> {
-  const session =
-    (!options.preflight?.activePlugins || options.locale === undefined) &&
-    options.store.getSession
-      ? await options.store.getSession(options.sessionId)
-      : null;
-  const prepared = await prepareWorldDataImportForSession({
-    world: options.worldId
-      ? await options.store.getWorld(options.worldId)
-      : undefined,
-    sessionId: options.sessionId,
-    worldId: options.worldId,
-    worldsDirs: options.worldsDirs,
-    covelHome: options.covelHome,
-    now: options.now,
-    // Select skipExisting writes before materializing media in the apply step.
-    preflight: {
-      ...options.preflight,
-      activePlugins: options.preflight?.activePlugins ?? session?.activePlugins,
+export async function publishTestWorld(
+  store: DataStore,
+  id: string,
+  input: {
+    characters?: { id: string; name: string; type: string }[];
+    lorebook?: { id: string; content: string; [k: string]: unknown }[];
+    records?: unknown[];
+  },
+) {
+  const publication = await buildPublication({
+    manifest: { id, name: id, summary: "Fixture", defaultLocale: "en-US" },
+    publicContent: {
+      lore: "Public",
+      localeOverlays: {},
+      assets: [],
+      records: [
+        ...(input.records ?? []),
+        ...(input.characters ?? []).map((value) => ({
+          contract: "world.characters@1",
+          key: value.id,
+          value,
+        })),
+        ...(input.lorebook ?? []).map((value) => ({
+          contract: "world.lorebook@1",
+          key: value.id,
+          value,
+        })),
+      ]
+        .map((raw) =>
+          worldContentRecordSchema.parse({
+            ...(raw as object),
+            visibility: "public",
+          }),
+        )
+        .map((r) => ({ ...r, visibility: "public" })),
     },
-    locale: options.locale ?? session?.locale,
+    hiddenContent: { records: [], localeOverlays: {} },
+    narratorContent: { localeOverlays: {} },
   });
-  return applyPreparedWorldDataImportForSession({
-    store: options.store,
-    mediaStore: options.mediaStore,
-    sessionId: options.sessionId,
-    worldId: options.worldId,
-    now: options.now,
-    prepared,
-    deferMediaFinalize: options.deferMediaFinalize,
+  await savePublication(store, publication);
+  return publication.revision;
+}
+export async function importWorldDataForSession(options: {
+  store: DataStore;
+  worldId: string;
+  worldsDirs: string[];
+  sessionId: string;
+  covelHome?: string;
+  now: string;
+  preflight?: { registry: PluginRegistry; activePlugins: string[] };
+}) {
+  const { store, worldId, worldsDirs, sessionId, preflight, now } = options;
+  const registry = preflight?.registry ?? createPluginRegistry();
+  const { revision } = await inventoryWorldData({
+    store,
+    worldId,
+    worldsDirs,
+    world: await store.getWorld(worldId),
+    registry,
   });
+  if (!revision) throw new Error("Missing test revision");
+  const plan = await planBinding(
+    revision,
+    revision.defaultLocale,
+    registry,
+    preflight?.activePlugins ?? [],
+  );
+  const written = await store.withTransaction((tx) =>
+    bindWorld(tx, sessionId, plan, now),
+  );
+  return { written, diagnostics: plan.diagnostics };
 }

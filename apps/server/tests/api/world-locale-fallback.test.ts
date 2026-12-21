@@ -14,7 +14,8 @@ import {
   bootstrapApi,
   type ApiBootstrapResult,
 } from "../../src/routes/api/bootstrap.js";
-import { loadSingleWorld } from "../../src/world-seed-loader.js";
+import { savePublication } from "../../src/world-data/v2-publisher.js";
+import { loadWorldForPublication } from "../../src/world-seed-loader.js";
 import { closeTestApi } from "../helpers/close-api.js";
 
 const WORLD_ID = "fallback-world";
@@ -120,14 +121,21 @@ async function writeFixture(root: string) {
           notes: {
             accepts: ["probe.notes@1"],
             schema: "./schemas/notes.json",
-            authoring: { title: "Harbor notes" },
+            authoring: {
+              title: "Harbor notes",
+              translatablePaths: ["text", "sections[].text"],
+            },
+          },
+          secrets: {
+            accepts: ["probe.secrets@1"],
+            visibility: "hidden",
+            schema: "./schemas/notes.json",
           },
           profiles: {
             accepts: ["probe.profiles@1"],
             schema: "./schemas/profiles.json",
             authoring: {
               title: "Character notes",
-              characterField: "blueprint",
             },
           },
         },
@@ -145,7 +153,7 @@ async function writeFixture(root: string) {
     summary: "Source harbor summary.",
     defaultLocale: "en-US",
     pluginPitch: { label: "Harbor watch", description: "Keep the beacon lit." },
-    worldData: "data/world.data.yaml",
+
     characterSchema: {
       types: ["npc"],
       attributes: [
@@ -153,64 +161,47 @@ async function writeFixture(root: string) {
       ],
     },
   });
-  await write(`${worldPath}/world.ja-JP.yaml`, { name: "港の世界" });
+  await write(`${worldPath}/locales/ja-JP/world.yaml`, { name: "港の世界" });
   await write(`${worldPath}/WORLD.md`, SOURCE_LORE);
-  await write(`${worldPath}/data/dimensions.yaml`, {
-    signal: {
+  const { blueprint, ...keeper } = CHARACTERS[0];
+  const row = (contract: string, key: string, value: unknown) => ({
+    contract,
+    key,
+    value,
+  });
+  await write(`${worldPath}/content/public.json`, [
+    row("world.dimensions@1", "signal", {
       name: "Signal",
       description: "The beacon signal.",
       schema: { type: "string", "x-i18n": true },
       initialValue: "The lamp holds.",
-    },
-    alarm: { name: "Alarm", schema: { type: "integer" }, initialValue: 17 },
-  });
-  await write(`${worldPath}/characters/characters.json`, CHARACTERS);
-  await write(`${worldPath}/data/lorebook.yaml`, [
-    { id: "harbor-rule", content: "Source harbor rule.", strategy: "constant" },
+    }),
+    row("world.dimensions@1", "alarm", {
+      name: "Alarm",
+      schema: { type: "integer" },
+      initialValue: 17,
+    }),
+    ...[keeper, CHARACTERS[1]].map((ch, order) => ({
+      ...row("world.characters@1", ch.id, ch),
+      order,
+    })),
+    row("probe.profiles@1", "keeper", blueprint),
+    row("world.lorebook@1", "harbor-rule", {
+      content: "Source harbor rule.",
+      strategy: "constant",
+    }),
+    row("probe.notes@1", "ordinary", { text: "Source fact.", count: 23 }),
+    ...CHAPTERS.map((ch) => row("probe.notes@1", ch.id, ch)),
   ]);
-  await write(`${worldPath}/data/facts.json`, [
-    { id: "ordinary", text: "Source fact.", count: 23 },
+  await write(`${worldPath}/locales/ja-JP/content/chapters.json`, [
+    row("probe.notes@1", "chapter-b", { sections: [{}, { text: "東の塔。" }] }),
+    row("probe.notes@1", "chapter-a", {
+      sections: [{ text: "西の波止場。" }, { text: "東の波止場。" }],
+    }),
   ]);
-  await write(`${worldPath}/data/chapters.json`, CHAPTERS);
-  // Reverse both levels and omit text/rows: a positional merge would put
-  // the translations on the wrong identities or discard source content.
-  await write(`${worldPath}/data/chapters.ja-JP.json`, [
-    { id: "chapter-b", sections: [{ label: "east", text: "東の塔。" }] },
-    {
-      id: "chapter-a",
-      sections: [
-        { label: "east", text: "東の波止場。" },
-        { label: "west", text: "西の波止場。" },
-      ],
-    },
+  await write(`${worldPath}/hidden/${SECRET.file}.json`, [
+    row("probe.secrets@1", SECRET.key, { text: SECRET.text, count: 71 }),
   ]);
-  await write(`${worldPath}/data/hidden/${SECRET.file}.json`, [
-    { id: SECRET.key, text: SECRET.text, count: 71 },
-  ]);
-  await write(`${worldPath}/data/world.data.yaml`, {
-    sources: {
-      facts: {
-        kind: "json",
-        path: "data/facts.json",
-        to: "contract:probe.notes@1",
-        key: "id",
-      },
-      chapters: {
-        kind: "json",
-        path: "data/chapters.json",
-        to: "contract:probe.notes@1",
-        key: "id",
-        localeArrayKeys: ["label"],
-      },
-      "hidden-facts": {
-        kind: "json",
-        path: `data/hidden/${SECRET.file}.json`,
-        to: "contract:probe.notes@1",
-        key: "id",
-        visibility: "hidden",
-      },
-    },
-  });
   return { pluginsDir, worldsDir, worldRoot };
 }
 
@@ -247,11 +238,12 @@ describe("world locale fallback through the player API", () => {
             },
           },
         });
-        const world = await loadSingleWorld(fixture.worldRoot, {
-          covelHome: root,
-        });
-        if (!world) throw new Error("World fixture failed to load");
-        await store.upsertWorld(world);
+        await savePublication(
+          store,
+          await loadWorldForPublication(fixture.worldRoot, {
+            registry: boot.registry,
+          }),
+        );
         const app = boot.app;
         const post = (url: string, body: unknown) =>
           app.request(url, {
@@ -314,7 +306,7 @@ describe("world locale fallback through the player API", () => {
           selected,
         );
 
-        const notes = await store.listPluginData(
+        const notes = await boot.store.listPluginData(
           "fallback-session",
           "probe",
           "notes",
@@ -350,10 +342,10 @@ describe("world locale fallback through the player API", () => {
           },
         ]);
         expect(
-          await store.listPluginData(
+          await boot.store.listPluginData(
             "fallback-session",
             "probe",
-            "_hidden.notes",
+            "_hidden.secrets",
           ),
         ).toMatchObject([
           {
@@ -362,19 +354,22 @@ describe("world locale fallback through the player API", () => {
           },
         ]);
         expect(
-          await store.listPluginData("fallback-session", "probe", "profiles"),
+          await boot.store.listPluginData(
+            "fallback-session",
+            "probe",
+            "profiles",
+          ),
         ).toMatchObject([{ key: "keeper", value: CHARACTERS[0].blueprint }]);
         expect(
           await store.listSessionLorebookEntries("fallback-session"),
         ).toMatchObject([{ content: "Source harbor rule." }]);
-        const ledger =
-          await store.listWorldDataImportLedger("fallback-session");
-        const identities = ledger.map(({ target, pluginId, namespace, key }) =>
-          JSON.stringify([target, pluginId, namespace, key]),
+        expect(
+          (await store.getSessionWorldBinding("fallback-session"))
+            ?.receiverBindings,
+        ).toHaveLength(3);
+        expect(await store.listPluginData("fallback-session", "probe")).toEqual(
+          [],
         );
-        expect(identities).toHaveLength(10);
-        expect(new Set(identities).size).toBe(identities.length);
-
         const opening = await post("/api/actions", {
           requestId: crypto.randomUUID(),
           sessionId: "fallback-session",
@@ -429,7 +424,7 @@ describe("world locale fallback through the player API", () => {
         expect(publicNotes.items).toHaveLength(3);
         await publicJson(
           await app.request(
-            `/api/sessions/fallback-session/plugin-data/probe/_hidden.notes/${SECRET.key}`,
+            `/api/sessions/fallback-session/plugin-data/probe/_hidden.secrets/${SECRET.key}`,
           ),
           404,
         );
@@ -450,7 +445,7 @@ describe("world locale fallback through the player API", () => {
             expect.objectContaining({ code: "receiver-excluded" }),
           ]),
         );
-        expect(excluded.worldDataNotices).toHaveLength(4);
+        expect(excluded.worldDataNotices).toHaveLength(3);
         expect(excluded.worldDataNotices).toContainEqual({
           code: "receiver-excluded",
           level: "warning",
@@ -460,10 +455,10 @@ describe("world locale fallback through the player API", () => {
           "hidden-facts",
         );
         expect(
-          await store.listPluginData(
+          await boot.store.listPluginData(
             "excluded-session",
             "probe",
-            "_hidden.notes",
+            "_hidden.secrets",
           ),
         ).toEqual([]);
       } finally {

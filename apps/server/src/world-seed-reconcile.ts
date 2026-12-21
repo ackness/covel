@@ -7,6 +7,7 @@ export async function seedAndReconcileWorlds(
   store: DataStore,
   worldsDirs: readonly string[],
   sessionLock: SessionLock,
+  registry?: import("./world-data/validate-world-package.js").PluginCatalogue,
 ): Promise<void> {
   const liveWorldIds = new Set<string>();
   const claimedWorldIds = new Set<string>();
@@ -16,7 +17,13 @@ export async function seedAndReconcileWorlds(
   // by a lower-priority seed during the same startup pass.
   for (const dir of [...worldsDirs].reverse()) {
     try {
-      const result = await seedWorlds(store, dir, sessionLock, claimedWorldIds);
+      const result = await seedWorlds(
+        store,
+        dir,
+        sessionLock,
+        claimedWorldIds,
+        registry,
+      );
       for (const id of result.worldIds) {
         liveWorldIds.add(id);
         claimedWorldIds.add(id);

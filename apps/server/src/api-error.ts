@@ -197,14 +197,14 @@ export const SESSION_BUSY_CODE = "session_busy";
 export function classifyApiError(
   err: unknown,
   isDev: boolean,
-): { body: ApiErrorResponse; status: 409 | 500 | 503 } {
+): { body: ApiErrorResponse; status: 409 | 422 | 500 | 503 } {
   if (err instanceof WorldDataImportError) {
     return {
       body: errorBody(
         "World data could not be imported. Ask the world author to check the package.",
         { code: err.code },
       ),
-      status: 500,
+      status: 422,
     };
   }
   if (err instanceof SessionLockTimeoutError) {
@@ -255,7 +255,9 @@ export function makeErrorHandler(
     // so it is a coded, retryable 503 rather than a generic 500. The raw
     // message names the session and internals, so only a fixed string crosses
     // the wire; the detail stays in the log.
-    if (
+    if (err instanceof WorldDataImportError) {
+      console.warn(logPrefix, err.code);
+    } else if (
       err instanceof SessionLockTimeoutError ||
       err instanceof DimensionProviderConflictError
     ) {

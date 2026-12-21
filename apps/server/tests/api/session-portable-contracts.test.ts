@@ -1,3 +1,5 @@
+import { worldReadonlyView } from "../../src/world-data/v2-readonly-view.js";
+import { publishTestWorld } from "../helpers/world-data-import.js";
 import path from "node:path";
 import { Hono } from "hono";
 import { expect, it } from "vitest";
@@ -56,29 +58,17 @@ contributes:
       evolution: { mode: "forward", defaultStep: 1, maxStep: 4 },
     },
   };
-  await store.upsertWorld({
-    id: "portable",
-    name: "Portable",
-    description: "",
-    createdAt: new Date().toISOString(),
-    metadata: {
-      source: "server-store",
-      contractData: [
-        {
-          contract: "world.time-definition@1",
-          key: "world",
-          value: definition,
-        },
-      ],
-      // Written against the order of their IDs: the roster keeps this order.
-      embeddedCharacters: [
-        { id: "guide", name: "Guide", type: "npc" },
-        { id: "archivist", name: "Archivist", type: "npc" },
-      ],
-      embeddedLorebook: [
-        { id: "tides", content: "Travel at low tide.", strategy: "constant" },
-      ],
-    },
+  await publishTestWorld(store, "portable", {
+    records: [
+      { contract: "world.time-definition@1", key: "world", value: definition },
+    ],
+    characters: [
+      { id: "guide", name: "Guide", type: "npc" },
+      { id: "archivist", name: "Archivist", type: "npc" },
+    ],
+    lorebook: [
+      { id: "tides", content: "Travel at low tide.", strategy: "constant" },
+    ],
   });
   const app = new Hono();
   const lock = createInProcessSessionLock();
@@ -112,7 +102,7 @@ contributes:
   ]);
   expect(
     (
-      await store.getPluginData(
+      await worldReadonlyView(store, registry, async () => true).getPluginData(
         "portable-session",
         pluginId,
         "calendars",
@@ -120,13 +110,12 @@ contributes:
       )
     )?.value,
   ).toEqual(definition);
-  // One import of each record: the contract record and the two characters.
-  const ledger = await store.listWorldDataImportLedger("portable-session");
+  expect(await store.listPluginDataSessionScope("portable-session")).toEqual(
+    [],
+  );
   expect(
-    ledger.map(({ target, key }) => `${target}:${key ?? ""}`).sort(),
-  ).toEqual([
-    "characters:archivist",
-    "characters:guide",
-    "contract:world.time-definition@1:world",
-  ]);
+    (await store.listSessionSeedCompletions("portable-session"))
+      .map((m) => m.contract)
+      .sort(),
+  ).toEqual(["world.characters@1", "world.lorebook@1"]);
 });

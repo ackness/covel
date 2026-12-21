@@ -54,9 +54,7 @@ describe("English instructions for bundled runtimes", () => {
     vi.stubEnv("COVEL_INSTRUCTION_LOCALE", "en");
     const loadedWorld = await loadSingleWorld(
       path.join(root, "worlds/last-train"),
-      {
-        includeWorldDataOverrides: false,
-      },
+      {},
     );
     if (!loadedWorld)
       throw new Error("The bundled Last Train Under Calder world did not load");

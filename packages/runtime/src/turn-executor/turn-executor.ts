@@ -1,3 +1,4 @@
+import { ownNamespace } from "../session/world-bindings.js";
 import {
   emptyPresentationDigest,
   presentationIncarnation,
@@ -467,6 +468,7 @@ async function executeTurnImpl(
       }),
     };
   if (deps.extensions) {
+    const binding = await deps.store?.getSessionWorldBinding?.(input.sessionId);
     deps = {
       ...deps,
       extensionExecution: deps.extensions.createExecution({
@@ -494,12 +496,31 @@ async function executeTurnImpl(
           new AbortController().signal,
         gateway: deps.gateway,
         utils: deps.utils,
-        readPluginData: async (pluginId, namespace) =>
-          (await deps.store?.listPluginData(
+        isBoundDefinition: (pluginId, namespace) =>
+          binding?.receiverBindings.some(
+            (b) =>
+              b.readMode === "readonly" &&
+              b.pluginId === pluginId &&
+              b.namespace === namespace,
+          ) ?? false,
+        readPluginData: async (pluginId, namespace) => {
+          const store = deps.store;
+          if (!store) return [];
+          const scoped = await ownNamespace(
+            store,
             input.sessionId,
             pluginId,
             namespace,
-          )) ?? [],
+          );
+          const rows = await store.listPluginData(
+            input.sessionId,
+            pluginId,
+            scoped,
+          );
+          return scoped === namespace
+            ? rows
+            : rows.map((row) => ({ ...row, namespace }));
+        },
       }),
     };
   }

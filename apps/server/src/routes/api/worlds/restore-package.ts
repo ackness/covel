@@ -9,11 +9,12 @@
 
 import { Hono } from "hono";
 import type { WorldRecord } from "@covel/store";
+import { savePublication } from "../../../world-data/v2-publisher.js";
 import { errorBody } from "../../../api-error.js";
 import { resolveWorldRoot } from "../../../world-data/session-import/utils.js";
 import { describeWorldChange } from "../../../world-file-watcher.js";
 import {
-  loadSingleWorld,
+  loadWorldForPublication,
   preserveWorldProvenance,
 } from "../../../world-seed-loader.js";
 import { withWritableWorld } from "./mutation-guard.js";
@@ -48,8 +49,11 @@ worldRestorePackageRoutes.post("/:id/restore-package", async (c) => {
         }),
         409,
       );
-    const loaded = await loadSingleWorld(root);
-    if (!loaded || loaded.id !== id)
+    const publication = await loadWorldForPublication(root, {
+      registry: c.get("pluginRegistry"),
+    }).catch(() => null);
+    const loaded = publication?.record;
+    if (!publication || !loaded || loaded.id !== id)
       return c.json(
         errorBody(
           "The package of this world cannot be read; the edited world stays",
@@ -64,7 +68,7 @@ worldRestorePackageRoutes.post("/:id/restore-package", async (c) => {
       updatedAt: now,
     };
     const change = describeWorldChange(existing, restored);
-    await store.upsertWorld(restored);
+    await savePublication(store, { ...publication, record: restored });
     await notifyWorldDimensionsChanged(
       store,
       c.get("eventBus"),

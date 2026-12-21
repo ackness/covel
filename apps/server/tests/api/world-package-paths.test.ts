@@ -60,24 +60,22 @@ async function makePackage(
   id = "logical-world",
 ) {
   const dir = path.join(base, directory);
-  await mkdir(path.join(dir, "data"), { recursive: true });
+  await mkdir(path.join(dir, "content"), { recursive: true });
   await writeFile(
     path.join(dir, "world.yaml"),
-    `id: ${id}\nworldData: data/world.data.yaml\n`,
+    `id: ${id}\nname: Logical\nsummary: World\ndefaultLocale: en-US\n`,
     "utf8",
   );
+  await writeFile(path.join(dir, "WORLD.md"), "Lore");
   await writeFile(
-    path.join(dir, "data/world.data.yaml"),
-    "sources:\n  lore:\n    kind: json\n    path: data/lore.json\n    to: lorebook\n    key: id\n",
-    "utf8",
-  );
-  await writeFile(
-    path.join(dir, "data/lore.json"),
-    JSON.stringify({
-      id: "clue",
-      content: base === user ? "User clue" : "Bundled clue",
-    }),
-    "utf8",
+    path.join(dir, "content/lore.json"),
+    JSON.stringify([
+      {
+        contract: "world.lorebook@1",
+        key: "clue",
+        value: { content: base === user ? "User clue" : "Bundled clue" },
+      },
+    ]),
   );
   return dir;
 }
@@ -124,7 +122,7 @@ it("restores an interrupted world deletion at startup and allows immediate retry
   ).toBe(true);
   expect(await readdir(user)).toEqual(["logical-world"]);
   expect(
-    await readFile(path.join(user, "logical-world/data/lore.json"), "utf8"),
+    await readFile(path.join(user, "logical-world/content/lore.json"), "utf8"),
   ).toContain("User clue");
   expect((await removeWorld()).status).toBe(200);
   expect(await store.getWorld("logical-world")).toBeNull();
@@ -158,7 +156,7 @@ it.each(["occupied", "unmarked", "wrong-root", "database-unavailable"])(
       );
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     await recoverWorldPackageDeletions(store, user);
-    await access(path.join(staged, "package/data/lore.json"));
+    await access(path.join(staged, "package/content/lore.json"));
     expect(warn).toHaveBeenCalled();
   },
 );
@@ -211,7 +209,7 @@ it("restores the package after a database deletion failure and permits retry", a
   const owned = await makePackage(user, "renamed-world");
   await seedWorld();
   const before = await store.getWorld("logical-world");
-  const content = await readFile(path.join(owned, "data/lore.json"), "utf8");
+  const content = await readFile(path.join(owned, "content/lore.json"), "utf8");
   app.onError(() => new Response("Database unavailable", { status: 500 }));
   vi.spyOn(store, "deleteWorld").mockRejectedValueOnce(
     new Error("Synthetic database failure"),
@@ -221,7 +219,7 @@ it("restores the package after a database deletion failure and permits retry", a
   expect(
     readWorldDeletion((await store.getWorld("logical-world"))!)?.retryable,
   ).toBe(true);
-  expect(await readFile(path.join(owned, "data/lore.json"), "utf8")).toBe(
+  expect(await readFile(path.join(owned, "content/lore.json"), "utf8")).toBe(
     content,
   );
   expect(await readdir(user)).toEqual(["renamed-world"]);

@@ -6,25 +6,18 @@
  */
 
 import { isRecord } from "../lib/is-record.js";
-import path from "node:path";
+
 import type { PluginRegistry } from "@covel/plugin-loader";
 import {
-  modelHiddenPaths,
   dimensionValueSchema,
   validateDimensionValue,
   type DimensionValueSchema,
-  type ModelHiddenReason,
   type WorldDimensions,
-  parseWorldDataTarget,
 } from "@covel/shared";
-import { recordLocation, sourceItems } from "./session-import/utils.js";
-import { characterBlockRoutes } from "./conventions.js";
-import { readWorldDataSource } from "./source-reader.js";
-import type { OrderedWorldDataSource } from "./types.js";
 import type { WorldPackageDiagnostic } from "./validate-world-package.js";
 
 type PluginCatalogue = Pick<PluginRegistry, "getAll">;
-type DataDeclaration = NonNullable<
+export type DataDeclaration = NonNullable<
   NonNullable<
     NonNullable<
       NonNullable<ReturnType<PluginRegistry["get"]>>["packageManifest"]
@@ -79,7 +72,7 @@ function descendants(node: PathNode): PathNode[] {
  * The values a reference `path` (`attributes[].id`, `when.**.dimension`)
  * names in one record.
  */
-function referringValues(
+export function referringValues(
   record: unknown,
   referencePath: string,
   pointer: string,
@@ -133,14 +126,16 @@ function referencesOf(
   return found;
 }
 
-type Finding = Pick<WorldPackageDiagnostic, "pointer" | "message" | "hint">;
+type Finding = Pick<WorldPackageDiagnostic, "pointer" | "message" | "hint"> & {
+  invalidValue?: boolean;
+};
 
 /** The pointer of a field beside the one at `pointer`. */
 function siblingPointer(pointer: string, field: string): string {
   return pointer.replace(/[^.[\]]+(?:\[\d+\])?$/, field);
 }
 
-function checkAttributeReference(
+export function checkAttributeReference(
   item: ReferringValue,
   pluginId: string,
   reference: DataReference,
@@ -278,7 +273,7 @@ function checkDimensionReference(
         message: `"${id}" is not a dimension this world declares; plugin "${pluginId}" finds nothing under that name in a session`,
         hint: declared.length
           ? `Use the ID of a dimension the world declares: ${declared.join(", ")}.`
-          : "Declare the dimension in data/dimensions.yaml.",
+          : "Declare a world.dimensions@1 record under content/.",
       },
     ];
   const findings: Finding[] = [];
@@ -327,6 +322,7 @@ function checkDimensionReference(
             )
             .join("");
           findings.push({
+            invalidValue: true,
             pointer: siblingPointer(item.pointer, candidate.pointer) + nested,
             message: `candidate value for dimension "${id}" is invalid: ${issue.message}; plugin "${pluginId}" compares against this schema`,
             hint: `Use a value allowed by the referenced dimension's schema.`,
@@ -347,7 +343,6 @@ export function checkRecordDimensionReferences(options: {
   pointer: string;
   pluginIds?: readonly string[];
 }): Finding[] {
-  if (Object.keys(options.dimensions).length === 0) return [];
   return referencesOf(options.catalogue, options.contract).flatMap(
     ({ pluginId, reference }) => {
       if (
@@ -364,142 +359,4 @@ export function checkRecordDimensionReferences(options: {
       );
     },
   );
-}
-
-/** What a `model-hidden-field` warning says, by the reason the field is hidden. */
-const HIDDEN_FIELD_TEXT = {
-  time: (label: string, field: string) => ({
-    message: `${label}: \`${field}\` is named like the time a row was written and holds an ISO time, so no model reads it`,
-    hint: "If it is a date of the story, rename the field (`date`, `diedOn`) or write the value in another form than an ISO time. Otherwise remove it.",
-  }),
-  uuid: (label: string, field: string) => ({
-    message: `${label}: \`${field}\` holds a UUID, which reads as the ID of a stored row, so no model reads it`,
-    hint: "Give it an ID a person can read, in lower-case words and hyphens (`npc-lin-yao`). A model matches records by such an ID or by name.",
-  }),
-} satisfies Record<
-  ModelHiddenReason,
-  (label: string, field: string) => { message: string; hint: string }
->;
-
-/**
- * Three checks of each record of the structured sources:
- *
- * - `attribute-reference`: a value that a receiving plugin declares as the
- *   name of a character attribute (`authoring.references`) must name one of
- *   `attributes`, of the declared type and range. `attributes` is undefined
- *   for a world without a `characterSchema`: its attributes are only known
- *   once a session has generated them.
- * - `dimension-reference`: a value declared as the ID of a world dimension
- *   must name one of `dimensions`, and a path beside it must be one the
- *   dimension's schema allows. `dimensions` is undefined when the world
- *   declares none (a session may generate them) or they could not be read
- *   (reported on its own).
- * - `model-hidden-field`: a field that reads as the time a row was written,
- *   or an ID that is a UUID, is left out of everything a model reads.
- */
-export async function checkWorldRecords(options: {
-  readonly worldDir: string;
-  readonly sources: readonly OrderedWorldDataSource[];
-  readonly catalogue: PluginCatalogue;
-  readonly attributes: readonly ReferencedAttribute[] | undefined;
-  readonly dimensions: WorldDimensions | undefined;
-}): Promise<WorldPackageDiagnostic[]> {
-  const diagnostics: WorldPackageDiagnostic[] = [];
-  for (const source of options.sources) {
-    const { kind } = source.descriptor;
-    if (
-      source.inlineValue !== undefined ||
-      (kind !== "json" && kind !== "yaml")
-    )
-      continue;
-    const main = await readWorldDataSource(source);
-    if (!main.path || main.value === undefined) continue;
-    const file = path.relative(options.worldDir, main.path);
-    const target = parseWorldDataTarget(source.descriptor.to);
-    const references =
-      target?.kind === "contract-data"
-        ? referencesOf(options.catalogue, target.contract)
-        : [];
-    // A character record holds the records of the contracts whose plugins
-    // name one of its fields: those are checked as records of that contract.
-    const blocks =
-      target?.kind === "characters"
-        ? characterBlockRoutes(options.catalogue).routes.map((route) => ({
-            field: route.field,
-            references: referencesOf(options.catalogue, route.contract),
-          }))
-        : [];
-    const listed = Array.isArray(main.value);
-    for (const [index, record] of sourceItems(main.value).entries()) {
-      const location = recordLocation(source, record, index, listed);
-      const at = location.pointer ?? "";
-      const units = [
-        { value: record, at, references },
-        ...blocks.flatMap((block) =>
-          isRecord(record) && record[block.field] !== undefined
-            ? [
-                {
-                  value: record[block.field],
-                  at: at ? `${at}.${block.field}` : block.field,
-                  references: block.references,
-                },
-              ]
-            : [],
-        ),
-      ];
-      for (const unit of units)
-        for (const { pluginId, reference } of unit.references) {
-          const { attributes, dimensions } = options;
-          const check =
-            reference.to === "world-dimension"
-              ? dimensions &&
-                ((item: ReferringValue) =>
-                  checkDimensionReference(
-                    item,
-                    pluginId,
-                    reference,
-                    dimensions,
-                  ))
-              : attributes &&
-                ((item: ReferringValue) =>
-                  checkAttributeReference(
-                    item,
-                    pluginId,
-                    reference,
-                    attributes,
-                  ));
-          if (!check) continue;
-          const code =
-            reference.to === "world-dimension"
-              ? "dimension-reference"
-              : "attribute-reference";
-          for (const item of referringValues(
-            unit.value,
-            reference.path,
-            unit.at,
-          ))
-            for (const finding of check(item))
-              diagnostics.push({
-                level: "error",
-                code,
-                file,
-                sourceId: source.id,
-                ...finding,
-              });
-        }
-      for (const { path: hidden, reason } of modelHiddenPaths(record)) {
-        const field = hidden.slice(hidden.lastIndexOf(".") + 1);
-        diagnostics.push({
-          level: "warning",
-          code: "model-hidden-field",
-          file,
-          sourceId: source.id,
-          pointer:
-            at && !hidden.startsWith("[") ? `${at}.${hidden}` : at + hidden,
-          ...HIDDEN_FIELD_TEXT[reason](location.label, field),
-        });
-      }
-    }
-  }
-  return diagnostics;
 }

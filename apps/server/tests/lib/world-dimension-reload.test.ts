@@ -31,7 +31,7 @@ import { createWorldFileWatcher } from "../../src/world-file-watcher.js";
 import { loadSingleWorld, seedWorlds } from "../../src/world-seed-loader.js";
 import { seedAndReconcileWorlds } from "../../src/world-seed-reconcile.js";
 
-// A missing data/dimensions.yaml is no failure: the world has no dimensions.
+// A missing content/dimensions.yaml is no failure: the world has no dimensions.
 it.each(["yaml", "schema"])(
   "preserves the last complete world on %s dimension failure and recovers after repair",
   async (failure) => {
@@ -40,7 +40,7 @@ it.each(["yaml", "schema"])(
     );
     const worldDir = path.join(root, "fixture-world");
     const manifestFile = path.join(worldDir, "world.yaml");
-    const toneFile = path.join(worldDir, "data/dimensions.yaml");
+    const toneFile = path.join(worldDir, "content/dimensions.yaml");
     const store = createMemoryStore();
     const sessionLock = createInProcessSessionLock();
     const bus = createEventBus(store);
@@ -48,16 +48,17 @@ it.each(["yaml", "schema"])(
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const watcher = createWorldFileWatcher(root, store, bus, sessionLock);
     try {
-      await mkdir(path.join(worldDir, "data"), { recursive: true });
+      await mkdir(path.join(worldDir, "content"), { recursive: true });
       const manifest = `id: fixture-world
 name: Fixture world
 summary: Synthetic world for dimension recovery.
 defaultLocale: en-US
 `;
+      await writeFile(path.join(worldDir, "WORLD.md"), "Public");
       await writeFile(manifestFile, manifest, "utf8");
       await writeFile(
         toneFile,
-        "tone:\n  name: tone\n  schema: {}\n  initialValue:\n    genres:\n      - mystery\n    contentRating: teen\n",
+        "- contract: world.dimensions@1\n  key: tone\n  value:\n    name: tone\n    schema: {}\n    initialValue:\n      genres:\n        - mystery\n      contentRating: teen\n",
         "utf8",
       );
       await seedWorlds(store, root, sessionLock);
@@ -84,7 +85,7 @@ defaultLocale: en-US
       );
       changes.notify!(
         "change",
-        path.join("fixture-world", "data/dimensions.yaml"),
+        path.join("fixture-world", "content/dimensions.yaml"),
       );
       await vi.waitFor(() => expect(warn).toHaveBeenCalled(), {
         timeout: 5000,
@@ -97,12 +98,12 @@ defaultLocale: en-US
 
       await writeFile(
         toneFile,
-        "tone:\n  name: tone\n  schema: {}\n  initialValue:\n    genres:\n      - adventure\n    contentRating: teen\n",
+        "- contract: world.dimensions@1\n  key: tone\n  value:\n    name: tone\n    schema: {}\n    initialValue:\n      genres:\n        - adventure\n      contentRating: teen\n",
         "utf8",
       );
       changes.notify!(
         "change",
-        path.join("fixture-world", "data/dimensions.yaml"),
+        path.join("fixture-world", "content/dimensions.yaml"),
       );
       await vi.waitFor(
         async () => {
