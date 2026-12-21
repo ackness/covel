@@ -5,6 +5,10 @@ import {
 } from "@covel/shared";
 import { z } from "zod";
 import {
+  worldRevisionRecordSchema,
+  sessionWorldBindingRecordSchema,
+} from "@covel/shared/world-content";
+import {
   checkpointRecordArrays,
   jsonObject,
   nonEmptyString,
@@ -27,6 +31,7 @@ export const checkpointDomainsSchema = z
     world: z
       .looseObject({
         id: nonEmptyString,
+        currentRevisionId: nonEmptyString.optional(),
         name: i18nTextSchema,
         description: i18nTextSchema,
         lore: i18nTextSchema.optional(),
@@ -38,6 +43,8 @@ export const checkpointDomainsSchema = z
         updatedAt: timestamp.optional(),
       })
       .nullable(),
+    worldRevision: worldRevisionRecordSchema.nullable(),
+    worldBinding: sessionWorldBindingRecordSchema.nullable(),
     ...recordArrays,
     characterSchema: characterSchemaRecordSchema.nullable(),
   })
@@ -79,6 +86,28 @@ export const checkpointDomainsSchema = z
         message: "must match session.worldId",
       });
     }
+    const { worldBinding: binding, worldRevision: revision } = checkpoint;
+    if (
+      binding?.worldRevisionId !== revision?.id ||
+      binding?.worldId !== revision?.worldId
+    )
+      context.addIssue({
+        code: "custom",
+        path: ["worldRevision"],
+        message: "must match the bound world revision",
+      });
+    if (
+      binding &&
+      (binding.sessionId !== sessionId ||
+        binding.worldId !== checkpoint.session.worldId ||
+        binding.locale !== checkpoint.session.locale ||
+        !revision?.availableLocales.includes(binding.locale))
+    )
+      context.addIssue({
+        code: "custom",
+        path: ["worldBinding"],
+        message: "must match the session, world and locale",
+      });
     for (const key of Object.keys(
       recordArrays,
     ) as (keyof typeof recordArrays)[]) {

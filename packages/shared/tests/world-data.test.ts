@@ -1,21 +1,30 @@
 import { describe, expect, it } from "vitest";
-import {
-  worldDataDescriptorSchema,
-  worldDataDescriptorOverrideSchema,
-  worldManifestSchema,
-  validateWorldManifest,
-} from "../src/index.js";
+import { worldManifestSchema, validateWorldManifest } from "../src/index.js";
 
 describe("world data schemas", () => {
-  it("allows world.yaml to point at a world data descriptor", () => {
-    const result = worldManifestSchema.safeParse({
-      id: "haruka-academy",
-      name: "Harukaze Academy",
-      summary: "A school world",
-      defaultLocale: "zh-CN",
-      worldData: "data/world.data.yaml",
-    });
-    expect(result.success).toBe(true);
+  it("accepts v2 assets and rejects retired descriptors and unsafe paths", () => {
+    const world = {
+      name: "Harbor",
+      summary: "At sea",
+      defaultLocale: "en-US",
+      schemaVersion: 2,
+    };
+    expect(
+      worldManifestSchema.safeParse({
+        ...world,
+        cover: "assets/cove.jpg",
+        themeMusic: "music/theme",
+      }).success,
+    ).toBe(true);
+    for (const invalid of [
+      { worldData: "data/world.data.yaml" },
+      { cover: "media/a.png" },
+      { cover: "assets/../a.jpg" },
+      { themeMusic: "https://example.test/a.mp3" },
+    ])
+      expect(
+        worldManifestSchema.safeParse({ ...world, ...invalid }).success,
+      ).toBe(false);
   });
 
   it("canonicalizes locale fields and rejects path-like locale input", () => {
@@ -73,63 +82,6 @@ describe("world data schemas", () => {
     ).toBe(false);
   });
 
-  it("validates a minimal descriptor", () => {
-    const result = worldDataDescriptorSchema.safeParse({
-      sources: {
-        dimensions: {
-          kind: "yaml",
-          path: "data/dimensions.yaml",
-          schema: "covel://world/dimensions",
-          to: "world:metadata.dimensions",
-        },
-        cast: {
-          kind: "json",
-          path: "data/characters/cast.json",
-          to: "contract:character-blueprints@1",
-          key: "id",
-          after: "dimensions",
-          effects: ["characters"],
-        },
-      },
-    });
-    expect(result.success).toBe(true);
-  });
-
-  it("rejects numeric-like source ids", () => {
-    const result = worldDataDescriptorSchema.safeParse({
-      sources: {
-        "1": {
-          kind: "yaml",
-          path: "data/foo.yaml",
-          to: "world:metadata.foo",
-        },
-      },
-    });
-    expect(result.success).toBe(false);
-  });
-
-  it("rejects unknown source fields", () => {
-    const result = worldDataDescriptorSchema.safeParse({
-      sources: {
-        foo: {
-          kind: "yaml",
-          path: "data/foo.yaml",
-          to: "world:metadata.foo",
-          query: "select * from foo",
-        },
-      },
-    });
-    expect(result.success).toBe(false);
-  });
-
-  it("accepts descriptor overrides without a format version", () => {
-    expect(
-      worldDataDescriptorOverrideSchema.safeParse({
-        sources: { cast: { enabled: false } },
-      }).success,
-    ).toBe(true);
-  });
-
   it("keeps removed format fields outside the authoring contract", () => {
     expect(
       worldManifestSchema.safeParse({
@@ -140,16 +92,6 @@ describe("world data schemas", () => {
         defaultLocale: "en-US",
       }).success,
     ).toBe(false);
-    expect(
-      worldDataDescriptorSchema.safeParse({ schemaVersion: 1, sources: {} })
-        .success,
-    ).toBe(false);
-    expect(
-      worldDataDescriptorOverrideSchema.safeParse({
-        schemaVersion: 1,
-        sources: {},
-      }).success,
-    ).toBe(false);
   });
 
   it("keeps known fields strict when loading ignores unknown root fields", () => {
@@ -158,13 +100,16 @@ describe("world data schemas", () => {
       name: "Sample",
       summary: "A small world",
       defaultLocale: "en-US",
-      schemaVersion: "1.0",
+      obsoleteField: "1.0",
     };
     const options = { ignoreUnknownRootFields: true };
     const result = validateWorldManifest(manifest, options);
+    expect(
+      validateWorldManifest({ ...manifest, schemaVersion: 1 }, options).valid,
+    ).toBe(false);
     expect(result.valid).toBe(true);
-    expect(result.ignoredFields).toEqual(["schemaVersion"]);
-    expect(result.data).not.toHaveProperty("schemaVersion");
+    expect(result.ignoredFields).toEqual(["obsoleteField"]);
+    expect(result.data).not.toHaveProperty("obsoleteField");
     expect(validateWorldManifest({ ...manifest, id: 1 }, options).valid).toBe(
       false,
     );
@@ -173,7 +118,7 @@ describe("world data schemas", () => {
       options,
     );
     expect(removed.valid).toBe(true);
-    expect(removed.ignoredFields).toEqual(["schemaVersion", "pluginPolicy"]);
+    expect(removed.ignoredFields).toEqual(["obsoleteField", "pluginPolicy"]);
     expect(removed.data).not.toHaveProperty("pluginPolicy");
     const wrong = validateWorldManifest(
       { ...manifest, plugins: "plugin:affinity" },

@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { SessionRecordScopeConflictError } from "../src/index.js";
-import {
-  makeSnapshot,
-  makeSuspension,
-  makeWorldDataImportLedger,
-} from "../src/contract/test-fixtures.js";
+import { makeSnapshot, makeSuspension } from "../src/contract/test-fixtures.js";
 import { createMemoryStore } from "../src/memory/memory-store.js";
 
 describe("MemoryStore global record id ownership", () => {
@@ -47,61 +43,6 @@ describe("MemoryStore global record id ownership", () => {
     const updated = { ...original, reason: "updated by original session" };
     await store.saveSuspension(updated);
     expect(await store.getSuspension(original.id)).toEqual(updated);
-  });
-
-  it("rejects the entire ledger batch when a later id belongs to another session", async () => {
-    const store = createMemoryStore();
-    const original = makeWorldDataImportLedger({
-      id: "original-id",
-      sessionId: "original",
-    });
-    const owned = makeWorldDataImportLedger({
-      id: "owned-id",
-      sessionId: "attacker",
-    });
-    await store.saveWorldDataImportLedgerBatch([original, owned]);
-    await expect(
-      store.saveWorldDataImportLedgerBatch([
-        { ...owned, valueHash: "changed" },
-        { ...owned, id: "new-id" },
-        { ...original, sessionId: "attacker", valueHash: "replaced" },
-      ]),
-    ).rejects.toBeInstanceOf(SessionRecordScopeConflictError);
-    expect(await store.listWorldDataImportLedger("original")).toEqual([
-      original,
-    ]);
-    expect(await store.listWorldDataImportLedger("attacker")).toEqual([owned]);
-  });
-
-  it("rejects a new ledger id reused across sessions within the same batch", async () => {
-    const store = createMemoryStore();
-    const first = makeWorldDataImportLedger({
-      id: "shared-id",
-      sessionId: "first",
-    });
-    await expect(
-      store.saveWorldDataImportLedgerBatch([
-        first,
-        { ...first, sessionId: "second" },
-      ]),
-    ).rejects.toBeInstanceOf(SessionRecordScopeConflictError);
-    expect(await store.listWorldDataImportLedger("first")).toEqual([]);
-    expect(await store.listWorldDataImportLedger("second")).toEqual([]);
-  });
-
-  it("allows ledger updates and duplicate ids when their session is unchanged", async () => {
-    const store = createMemoryStore();
-    const original = makeWorldDataImportLedger({
-      id: "owned-id",
-      sessionId: "owner",
-    });
-    await store.saveWorldDataImportLedgerBatch([original]);
-    const updated = { ...original, valueHash: "updated" };
-    await store.saveWorldDataImportLedgerBatch([
-      { ...original, valueHash: "intermediate" },
-      updated,
-    ]);
-    expect(await store.listWorldDataImportLedger("owner")).toEqual([updated]);
   });
 
   it("rolls back earlier transaction writes when a global record id conflicts", async () => {

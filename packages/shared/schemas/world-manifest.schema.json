@@ -5,6 +5,11 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "type": "object",
   "properties": {
+    "schemaVersion": {
+      "type": "number",
+      "const": 2,
+      "description": "World content format version. Defaults to 2."
+    },
     "id": {
       "type": "string",
       "minLength": 1,
@@ -228,12 +233,6 @@
       "additionalProperties": false,
       "description": "Optional public presentation overrides; absent fields use the world name, summary and tags."
     },
-    "worldData": {
-      "type": "string",
-      "minLength": 1,
-      "description": "Path of the world data descriptor, relative to the world root. Every package is read by convention: each file at a well-known path (`data/dimensions.yaml`, `data/lorebook.yaml`, `characters/characters.json`, and the path each installed plugin names for its data) is a source. The descriptor adds to that: an entry with the path of a conventional source changes it (`enabled: false` turns it off), any other entry adds a source.",
-      "examples": ["data/world.data.yaml"]
-    },
     "characterSchema": {
       "description": "Character types and attributes of this world. When present, sessions use it as written and no schema is generated.",
       "type": "object",
@@ -289,10 +288,18 @@
       "description": "Initial view: stage, parsed or plugin:<pluginId>:<viewId>. The player's own choice wins. Session bridge views require consent."
     },
     "cover": {
-      "type": "string",
-      "minLength": 1,
-      "description": "Cover picture of the world for the world list, the world page and the session backdrop, as a path relative to the world root: a `.png`, `.jpg` or `.webp` file one directory under `media/`. Without it the app shows its own default.",
-      "examples": ["media/gallery/world-cover.webp"]
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^assets\\/(?:[a-zA-Z0-9_-][a-zA-Z0-9_.-]*\\/)*[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$"
+        },
+        {
+          "type": "string",
+          "pattern": "^(?!media\\/|assets\\/)[a-zA-Z0-9_-][a-zA-Z0-9_.-]*(?:\\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)*$"
+        }
+      ],
+      "description": "Cover image asset ID or path under assets/.",
+      "examples": ["assets/gallery/world-cover.webp"]
     },
     "accentColor": {
       "type": "string",
@@ -301,10 +308,18 @@
       "examples": ["#c9a24b", "oklch(72% 0.12 75)"]
     },
     "themeMusic": {
-      "type": "string",
-      "minLength": 1,
-      "description": "Music of the world for the world list, as a path relative to the world root: an `.mp3` or `.wav` file one directory under `media/`. The world list plays it for the world the player looks at. The music of a session comes from the plugin that plays music, not from this field.",
-      "examples": ["media/music/theme.mp3"]
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^assets\\/(?:[a-zA-Z0-9_-][a-zA-Z0-9_.-]*\\/)*[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$"
+        },
+        {
+          "type": "string",
+          "pattern": "^(?!media\\/|assets\\/)[a-zA-Z0-9_-][a-zA-Z0-9_.-]*(?:\\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)*$"
+        }
+      ],
+      "description": "World list music asset ID or path under assets/.",
+      "examples": ["assets/music/theme.mp3"]
     }
   },
   "required": ["name", "summary", "defaultLocale"],

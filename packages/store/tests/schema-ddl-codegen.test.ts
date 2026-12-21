@@ -70,6 +70,30 @@ function sqliteExpected(): Map<string, Map<string, ExpectedColumn>> {
 // ── Tests ───────────────────────────────────────────────────────
 
 describe("DDL codegen ↔ Drizzle parity", () => {
+  it("keeps revision, binding and seed keys, columns and indexes aligned across dialects", () => {
+    const tables = [
+      "worlds",
+      "worldRevisions",
+      "sessionWorldBindings",
+      "sessionSeedCompletions",
+    ] as const;
+    const sqlite = buildCreateTablesSql(
+      tables.map((table) => sqliteSchema[table]),
+      "sqlite",
+    );
+    const pg = buildCreateTablesSql(
+      tables.map((table) => pgSchema[table]),
+      "pg",
+    );
+    expect(pg.replaceAll("JSONB", "TEXT").replaceAll('"pg_', '"')).toBe(sqlite);
+    expect(pg).toContain(
+      'UNIQUE INDEX IF NOT EXISTS "pg_world_revisions_digest_idx" ON "world_revisions"("world_id", "content_digest")',
+    );
+    expect(pg).toContain(
+      'PRIMARY KEY ("session_id", "plugin_id", "contract", "namespace")',
+    );
+  });
+
   it("generates deterministic SQLite DDL equal to the shipped boot DDL", () => {
     const a = buildCreateTablesSql(Object.values(sqliteSchema), "sqlite");
     const b = buildCreateTablesSql(Object.values(sqliteSchema), "sqlite");

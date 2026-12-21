@@ -1,5 +1,5 @@
 /**
- * SQLite data-CRUD (plugin data / working memory / world-data ledger /
+ * SQLite data-CRUD (plugin data / working memory /
  * lorebook) — a thin adapter over the shared `common/sql-data-crud.ts` query
  * layer. Supplies the SQLite runner, SQLite tables, and SQLite JSON read/write
  * gateways; all query logic is shared with the PostgreSQL backend.
@@ -21,7 +21,6 @@ export function createSqliteDataCrud(db: SqliteDb): SqliteDataCrud {
     runner: createSqliteSqlRunner(db),
     tables: {
       pluginData: schema.pluginData,
-      worldDataImportLedger: schema.worldDataImportLedger,
       lorebookEntries: schema.lorebookEntries,
       recordChanges: schema.recordChanges,
       sessionWriteCounters: schema.sessionWriteCounters,

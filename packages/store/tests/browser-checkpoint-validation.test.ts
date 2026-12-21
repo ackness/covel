@@ -33,7 +33,7 @@ import {
   makeTurnMessage,
   makeTurnResult,
   makeWorld,
-  makeWorldDataImportLedger,
+  makeSeedCompletion,
 } from "../src/contract/test-fixtures.js";
 
 const sessionId = "sess-1";
@@ -72,7 +72,7 @@ const domainRecords = {
   playerInputs: [makePlayerInput()],
   suspensions: [makeSuspension()],
   snapshots: [makeSnapshot({ payload: makeSnapshotPayload(snapshotRecords) })],
-  worldDataLedger: [makeWorldDataImportLedger()],
+  seedCompletions: [makeSeedCompletion()],
   logicalTurnLedger: [makeLogicalTurnCompletion()],
   setupAttempts: [makeSetupAttempt()],
   jobStatus: [makeJobStatus()],
@@ -80,7 +80,9 @@ const domainRecords = {
 };
 const checkpoint: BrowserCheckpoint = JSON.parse(
   JSON.stringify({
-    schemaVersion: 3,
+    schemaVersion: 4,
+    worldRevision: null,
+    worldBinding: null,
     sessionId,
     profile: "browser-private",
     session: makeSession({ id: sessionId }),
@@ -819,9 +821,9 @@ describe("orchestration checkpoint boundaries", () => {
     ).toThrow();
   });
 
-  it("refuses schemaVersion 2 and validates schema v3 session and snapshot branch fields", () => {
+  it("refuses schemaVersion 3 and validates schema v4 session and snapshot branch fields", () => {
     expect(() =>
-      validateBrowserCheckpoint({ ...checkpoint, schemaVersion: 2 }),
+      validateBrowserCheckpoint({ ...checkpoint, schemaVersion: 3 }),
     ).toThrow(BrowserSyncValidationError);
 
     const valid = validateBrowserCheckpoint({

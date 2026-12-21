@@ -1209,6 +1209,54 @@
           "additionalProperties": {
             "type": "object",
             "properties": {
+              "visibility": {
+                "default": "public",
+                "type": "string",
+                "enum": ["public", "hidden"],
+                "description": "Visibility of received world records. Defaults to public."
+              },
+              "readMode": {
+                "default": "readonly",
+                "type": "string",
+                "enum": ["readonly", "seed"],
+                "description": "Read from the bound revision or seed mutable state once. Defaults to readonly."
+              },
+              "assets": {
+                "type": "object",
+                "properties": {
+                  "kinds": {
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": ["image", "audio"]
+                    },
+                    "description": "Kinds of world assets accepted by this receiver."
+                  },
+                  "refPaths": {
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^(?:\\*\\*\\.)?[A-Za-z_][A-Za-z0-9_]*(?:\\[\\])?(?:\\.(?:\\*\\*\\.)?[A-Za-z_][A-Za-z0-9_]*(?:\\[\\])?)*$"
+                    },
+                    "description": "Record paths containing world asset IDs."
+                  },
+                  "maxBytes": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "description": "Maximum size in bytes of each referenced asset."
+                  }
+                },
+                "required": ["kinds", "refPaths"],
+                "additionalProperties": false,
+                "description": "Assets referenced by this namespace."
+              },
+              "lorebook": {
+                "type": "boolean",
+                "description": "Copy public records into the session lorebook."
+              },
               "schema": {
                 "type": "string",
                 "minLength": 1,
@@ -1284,49 +1332,14 @@
                     "pattern": "^(?!\\/)(?!.*(?:^|\\/)\\.\\.(?:\\/|$))[a-z0-9_./-]+\\.json$",
                     "description": "Package-relative path of a JSON file with a valid example of the source value. It is validated against the namespace schema."
                   },
-                  "source": {
-                    "type": "object",
-                    "properties": {
-                      "path": {
-                        "type": "string",
-                        "minLength": 1,
-                        "pattern": "^(?!\\/)(?!.*(?:^|\\/)\\.\\.(?:\\/|$))[a-z0-9_./-]+(?:\\/\\*\\.[a-z0-9]+)?$",
-                        "description": "Conventional path of the source inside a world package. The path sets how it is read: a `.yaml` or `.yml` file, a `.json` file, or a media directory (a path without an extension) whose index this namespace receives. `<dir>/*.<ext>` names every such file of a directory, each one a source, read in file-name order. It may not name a path the kernel or the package itself owns: `world.yaml`, `WORLD.md`, `data/world.data.yaml`, `data/dimensions.yaml`, `data/lorebook.yaml`, `characters/characters.json`, `media/gallery.json`, `media/portraits.json`, `media/scenes.json` or `media/gallery/`, nor an edition of one.",
-                        "examples": ["data/quests.yaml", "data/rules/*.yaml"]
-                      },
-                      "key": {
-                        "type": "string",
-                        "minLength": 1,
-                        "description": "Field that gives each record a stable key. Defaults to `id`, and to `filename` for a media directory."
-                      },
-                      "localeArrayKeys": {
-                        "minItems": 1,
-                        "type": "array",
-                        "items": {
-                          "type": "string",
-                          "minLength": 1
-                        },
-                        "description": "Additional stable identity fields for nested object lists in locale overlays, after the source key and id. Translations retain these keys when lists are reordered."
-                      },
-                      "visibility": {
-                        "type": "string",
-                        "enum": ["public", "hidden"],
-                        "description": "`hidden` for content the player must not see before the plugin reveals it. Defaults to `public`."
-                      },
-                      "lorebook": {
-                        "type": "boolean",
-                        "description": "`true` also projects each record into the lorebook (`+lorebook`)."
-                      }
+                  "translatablePaths": {
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^(?:\\*\\*\\.)?[A-Za-z_][A-Za-z0-9_]*(?:\\[\\])?(?:\\.(?:\\*\\*\\.)?[A-Za-z_][A-Za-z0-9_]*(?:\\[\\])?)*$"
                     },
-                    "required": ["path"],
-                    "additionalProperties": false,
-                    "description": "The world data source an author declares to supply this content."
-                  },
-                  "characterField": {
-                    "type": "string",
-                    "pattern": "^[a-z][A-Za-z0-9]*$",
-                    "description": "The content is written inside the world's character records instead of a file of its own: each character may carry one record under this field. The character's `id` keys the record, and the character's `name`, `type`, `description` and `fields` are not repeated in it. Not together with `source`.",
-                    "examples": ["blueprint"]
+                    "description": "Only text at these paths can be translated by locale overlays. Use [] for list elements and ** for any depth."
                   },
                   "references": {
                     "minItems": 1,
@@ -1342,8 +1355,20 @@
                         },
                         "to": {
                           "type": "string",
-                          "enum": ["character-attribute", "world-dimension"],
-                          "description": "What each value must name. `character-attribute` is the `id` of a top-level attribute of the world's `characterSchema`; `world-dimension` is the ID of a dimension the world declares."
+                          "enum": [
+                            "character-attribute",
+                            "world-dimension",
+                            "world-character",
+                            "world-asset",
+                            "world-condition",
+                            "contract-record"
+                          ],
+                          "description": "Kind of world object named by each value."
+                        },
+                        "contract": {
+                          "type": "string",
+                          "pattern": "^[a-z][a-z0-9.-]*@[1-9][0-9]*$",
+                          "description": "Target contract ID. Required only for contract-record."
                         },
                         "type": {
                           "type": "string",
@@ -1378,19 +1403,37 @@
                         }
                       },
                       "required": ["path", "to"],
-                      "additionalProperties": false
+                      "additionalProperties": false,
+                      "if": {
+                        "properties": {
+                          "to": {
+                            "const": "contract-record"
+                          }
+                        }
+                      },
+                      "then": {
+                        "required": ["contract"]
+                      },
+                      "else": {
+                        "not": {
+                          "required": ["contract"]
+                        }
+                      }
                     },
                     "description": "Values in each record that name something of the world. `pnpm validate:world` reports a value that names nothing, or the wrong kind of thing, before a session starts."
                   },
                   "generate": {
                     "type": "string",
                     "enum": ["offer", "default"],
-                    "description": "Lets the in-app world generator produce this content from `hint` and `example` alone. `offer` lists it as a choice; `default` also selects it. It needs an `example`, and a `characterField` or a non-media `source` keyed by `id` (hidden sources stay hidden in generated worlds)."
+                    "description": "Offer generation from the example or select it by default. Requires an example."
                   }
                 },
                 "required": ["title"],
                 "additionalProperties": false,
-                "description": "What a world author needs to supply this content. Authoring tools and the world generator read it."
+                "description": "What a world author needs to supply this content. Authoring tools and the world generator read it.",
+                "dependencies": {
+                  "generate": ["example"]
+                }
               },
               "search": {
                 "type": "object",
@@ -1407,7 +1450,18 @@
               }
             },
             "required": ["schema"],
-            "additionalProperties": false
+            "additionalProperties": false,
+            "not": {
+              "required": ["visibility", "lorebook"],
+              "properties": {
+                "visibility": {
+                  "const": "hidden"
+                },
+                "lorebook": {
+                  "const": true
+                }
+              }
+            }
           },
           "description": "Own plugin data namespaces, keyed by namespace."
         },
@@ -1515,68 +1569,6 @@
           },
           "additionalProperties": false,
           "description": "Package-relative paths of declarative UI specs, by placement."
-        },
-        "worldProjections": {
-          "type": "object",
-          "propertyNames": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 64,
-            "pattern": "^[a-z][a-z0-9_-]*$"
-          },
-          "additionalProperties": {
-            "type": "object",
-            "properties": {
-              "from": {
-                "type": "string",
-                "minLength": 1,
-                "pattern": "\\S",
-                "description": "Schema URI of the world data source to project. Only sources with exactly this schema are projected."
-              },
-              "handler": {
-                "type": "string",
-                "minLength": 1,
-                "pattern": "^(?!\\/)(?!.*\\/\\.\\.\\/)(?!\\.\\.\\/)[a-zA-Z0-9_./-]+\\.[mMcC]?[jJ][sS]$",
-                "description": "Package-relative path of the pure projection handler module."
-              },
-              "outputs": {
-                "type": "object",
-                "propertyNames": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 64,
-                  "pattern": "^[a-z][a-z0-9_-]*$"
-                },
-                "additionalProperties": {
-                  "type": "object",
-                  "properties": {
-                    "namespace": {
-                      "type": "string",
-                      "minLength": 1,
-                      "maxLength": 64,
-                      "pattern": "^[a-zA-Z][a-zA-Z0-9_-]*$",
-                      "description": "Own data namespace that receives the projected records."
-                    },
-                    "key": {
-                      "type": "string",
-                      "minLength": 1,
-                      "maxLength": 64,
-                      "pattern": "^[a-zA-Z][a-zA-Z0-9_-]*$",
-                      "description": "Field of each projected record used as its stable key."
-                    }
-                  },
-                  "required": ["namespace", "key"],
-                  "additionalProperties": false
-                },
-                "description": "Destinations keyed by output ID. At least one is required.",
-                "minProperties": 1
-              }
-            },
-            "required": ["from", "handler", "outputs"],
-            "additionalProperties": false
-          },
-          "description": "Pure projections from world data into own namespaces, keyed by projection ID.",
-          "minProperties": 1
         },
         "prompt": {
           "type": "array",

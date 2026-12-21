@@ -150,13 +150,15 @@ function compileDeclaredRuntime(
   filePath: string,
 ) {
   try {
-    if (runtime.presentation && plugin.requires?.includes(STORY_OUTPUT_CONTRACT))
+    if (
+      runtime.presentation &&
+      plugin.requires?.includes(STORY_OUTPUT_CONTRACT)
+    )
       throw Object.assign(new Error("invalid presentation requirement"), {
         issues: [
           {
             path: ["requires"],
-            message:
-              `presentation story inputs must remain optional; remove ${STORY_OUTPUT_CONTRACT} from package requires`,
+            message: `presentation story inputs must remain optional; remove ${STORY_OUTPUT_CONTRACT} from package requires`,
           },
         ],
       });
@@ -380,7 +382,6 @@ export function normalizePackageManifest(
     commands: c?.commands,
     events: c?.events,
     userSettings: c?.settings,
-    worldProjections: c?.worldProjections,
     ui: c?.ui,
     datasets:
       c?.datasets &&

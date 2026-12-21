@@ -20,6 +20,9 @@ export function createSqliteWorlds(db: SqliteDb): SqliteWorlds {
   return createSqlWorldRecords({
     runner: createSqliteSqlRunner(db),
     worlds: schema.worlds,
+    worldRevisions: schema.worldRevisions,
+    sessionWorldBindings: schema.sessionWorldBindings,
+    sessionSeedCompletions: schema.sessionSeedCompletions,
     json: sqliteJsonReader,
     values: makeInsertValues(sqliteJsonWriter),
   });

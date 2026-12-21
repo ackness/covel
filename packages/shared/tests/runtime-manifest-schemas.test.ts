@@ -2,10 +2,7 @@ import { readFileSync } from "node:fs";
 import { Ajv } from "ajv";
 import type { ValidateFunction } from "ajv";
 import { describe, expect, it } from "vitest";
-import {
-  runtimeManifestInputSchema,
-  worldProjectionMapSchema,
-} from "../src/schemas/plugin.js";
+import { runtimeManifestInputSchema } from "../src/schemas/plugin.js";
 import { runtimeAuthoringManifestSchema } from "../src/schemas/runtime-manifest.js";
 import {
   AUTHOR_SCHEMA_NAMES,
@@ -169,65 +166,6 @@ const i18nDescriptionPositive: Fixture = {
     description: { zh: "样例运行时。", en: "A sample runtime." },
     stage: "post-turn",
     trigger: { type: "auto" },
-  },
-};
-
-// World projections are a package field (`contributes.worldProjections`).
-const emptyWorldProjectionRejections: readonly Fixture[] = [
-  {
-    name: "empty worldProjections map",
-    manifest: {
-      ...base,
-      stage: "post-turn",
-      worldProjections: {},
-    },
-  },
-  {
-    name: "world projection without outputs",
-    manifest: {
-      ...base,
-      stage: "post-turn",
-      worldProjections: {
-        facts: {
-          from: "covel://world/ir/v1",
-          handler: "server/project.js",
-          outputs: {},
-        },
-      },
-    },
-  },
-  {
-    name: "world projection with whitespace-only source schema",
-    manifest: {
-      ...base,
-      stage: "post-turn",
-      worldProjections: {
-        facts: {
-          from: " ",
-          handler: "server/project.js",
-          outputs: {
-            facts: { namespace: "facts", key: "id" },
-          },
-        },
-      },
-    },
-  },
-];
-
-const caseInsensitiveProjectionPositive: Fixture = {
-  name: "mixed-case namespace and JavaScript handler path",
-  manifest: {
-    ...base,
-    stage: "post-turn",
-    worldProjections: {
-      facts: {
-        from: "covel://world/ir/v1",
-        handler: "Server/Project.JS",
-        outputs: {
-          facts: { namespace: "Facts", key: "id" },
-        },
-      },
-    },
   },
 };
 
@@ -569,7 +507,6 @@ describe("runtimeManifestInputSchema (compiled RuntimeManifest)", () => {
     ["extensions", []],
     ["commands", []],
     ["displayName", "Sample"],
-    ["worldProjections", {}],
     ["i18n", { zh: "x" }],
   ])("rejects the package-level field %s", (field, value) => {
     assertRejected({
@@ -626,24 +563,6 @@ describe("runtimeManifestInputSchema (compiled RuntimeManifest)", () => {
       /not an authoring format/,
     );
   });
-});
-
-describe("worldProjectionMapSchema", () => {
-  it(`accepts ${caseInsensitiveProjectionPositive.name}`, () => {
-    expect(
-      worldProjectionMapSchema.safeParse(
-        caseInsensitiveProjectionPositive.manifest.worldProjections,
-      ).success,
-    ).toBe(true);
-  });
-
-  for (const fixture of emptyWorldProjectionRejections)
-    it(`rejects: ${fixture.name}`, () => {
-      expect(
-        worldProjectionMapSchema.safeParse(fixture.manifest.worldProjections)
-          .success,
-      ).toBe(false);
-    });
 });
 
 type JsonNode = Record<string, unknown>;
@@ -886,43 +805,31 @@ describe("tightened author manifest schemas and generated JSON constraints", () 
     JSON.parse(readFileSync(schemaOutputPath("plugin"), "utf8")),
   );
 
-  it("enforces minProperties on contributes.worldProjections and outputs in plugin-manifest.schema.json", () => {
-    const valid = {
-      id: "sample-plugin",
-      description: "Sample",
-      contributes: {
-        worldProjections: {
-          facts: {
-            from: "covel://world/ir/v1",
-            handler: "server/project.js",
-            outputs: { facts: { namespace: "facts", key: "id" } },
-          },
-        },
-      },
-    };
-    expect(pluginJsonValidator(valid)).toBe(true);
-    expect(
+  it("enforces receiver constraints in the generated plugin schema", () => {
+    const check = (data: object) =>
       pluginJsonValidator({
-        ...valid,
-        contributes: { worldProjections: {} },
-      }),
-    ).toBe(false);
-    expect(
-      pluginJsonValidator({
-        ...valid,
+        description: "Sample",
         contributes: {
-          worldProjections: {
-            facts: {
-              from: "covel://world/ir/v1",
-              handler: "server/project.js",
-              outputs: {},
-            },
+          data: {
+            notes: { schema: "notes.json", accepts: ["notes@1"], ...data },
           },
         },
-      }),
-    ).toBe(false);
+      });
+    expect(check({ visibility: "hidden", lorebook: true })).toBe(false);
+    expect(check({ authoring: { title: "Notes", generate: "offer" } })).toBe(
+      false,
+    );
+    const ref = (to: string, contract?: string) =>
+      check({
+        authoring: {
+          title: "Notes",
+          references: [{ path: "item", to, ...(contract ? { contract } : {}) }],
+        },
+      });
+    expect(ref("contract-record", "notes@1")).toBe(true);
+    expect(ref("contract-record")).toBe(false);
+    expect(ref("world-character", "notes@1")).toBe(false);
   });
-
   it("rejects invalid contributes.data namespace keys in plugin-manifest.schema.json", () => {
     expect(
       pluginJsonValidator({

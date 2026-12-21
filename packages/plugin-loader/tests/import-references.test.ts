@@ -20,18 +20,12 @@ contributes:
       version: 1
       schema: ./records.json
       accepts: [projected@1]
-  worldProjections:
-    records:
-      from: source@1
-      handler: ./projection.cjs
-      outputs:
-        rows: { namespace: records, key: id }
 ---
 `,
   "probe/PLUGIN.md",
 );
 
-it("enumerates entry, projection, function and guard paths with their owning manifests", () => {
+it("enumerates entry, function and guard paths with their owning manifests", () => {
   const child = parseRuntimeMd(
     `---
 schedule: { trigger: { type: manual } }
@@ -44,11 +38,6 @@ guard: ./guard.cts
   );
   expect(pluginImportReferences(root, [child])).toEqual([
     { source: "probe/PLUGIN.md", field: "entry", reference: "./entry.js" },
-    {
-      source: "probe/PLUGIN.md",
-      field: "contributes.worldProjections.records.handler",
-      reference: "./projection.cjs",
-    },
     {
       source: "probe/runtimes/run/RUNTIME.md",
       field: "function.handler",

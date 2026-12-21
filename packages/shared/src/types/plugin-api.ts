@@ -7,7 +7,11 @@ import type {
   EffectResource,
   Stage,
 } from "./runtime-scheduling.js";
-import type { PluginUserSettingSpec, SessionSlashCommand } from "./plugin.js";
+import type {
+  PluginUserSettingSpec,
+  SessionSlashCommand,
+  PluginDataSchemaDecl,
+} from "./plugin.js";
 import type { I18nText } from "./world.js";
 import type { PackageAuthor } from "../schemas/package-info.js";
 import type { PresentationBudget } from "@covel/plugin-handlers-utils";
@@ -141,7 +145,10 @@ export interface RuntimePluginContract extends PluginRuntimeSummary {
   readonly userSettings: readonly PluginUserSettingSpec[];
 }
 
-export interface PluginDataSchemaContract {
+export interface PluginDataSchemaContract extends Pick<
+  PluginDataSchemaDecl,
+  "visibility" | "readMode" | "assets" | "lorebook"
+> {
   readonly namespace: string;
   readonly schemaVersion?: number;
   readonly acceptsWorldData?: boolean;
@@ -152,17 +159,6 @@ export interface PluginDataSchemaContract {
 /** Full developer-facing contract for one plugin. */
 export interface PluginDetail extends Omit<PluginSummary, "runtimes"> {
   readonly dataSchemas: Readonly<Record<string, PluginDataSchemaContract>>;
-  readonly worldProjections: Readonly<
-    Record<
-      string,
-      {
-        readonly from: string;
-        readonly outputs: Readonly<
-          Record<string, { readonly namespace: string; readonly key: string }>
-        >;
-      }
-    >
-  >;
   readonly declaredPluginDataNamespaces: readonly string[];
   readonly ui: {
     readonly theme: readonly {
@@ -238,6 +234,7 @@ export interface PluginLoadError {
  * (`packs/builtin.yaml`), or the one a world presents with its public text and optional `pluginPitch`.
  */
 export interface PluginPack {
+  readonly selectionPolicy?: "standard" | "explicit-only";
   readonly id: string;
   readonly label: I18nText;
   readonly description?: I18nText;

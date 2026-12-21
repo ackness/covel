@@ -1,5 +1,5 @@
 import path from "node:path";
-import { pluginUiSpecIssues } from "@covel/shared";
+import { pluginManifestSchema, pluginUiSpecIssues } from "@covel/shared";
 import { readPlainYamlFrontmatter } from "./plain-yaml-frontmatter.js";
 import { planPluginAssetRoot } from "./ui-assets.js";
 import { PLUGIN_UI_SPEC_SLOTS } from "./ui-spec.js";
@@ -131,6 +131,11 @@ export function assessPluginExecution({
       code(file, "scope");
     }
     const contributes = record(data.contributes);
+    // A future contribution might execute server code. Only known data-only
+    // contributions can qualify for declarative admission.
+    const known = pluginManifestSchema.shape.contributes.unwrap().shape;
+    if (Object.keys(contributes).some((key) => !Object.hasOwn(known, key)))
+      incomplete = true;
     for (const field of [
       "hooks",
       "tools",
@@ -144,7 +149,6 @@ export function assessPluginExecution({
       "providerSources",
       "forms",
       "extensions",
-      "worldProjections",
     ])
       if (nonempty(contributes[field])) code(file, `contributes.${field}`);
     runtime(data.runtime, file, "runtime.");

@@ -52,7 +52,8 @@ export type SessionScopedMemoryKey = Extract<
   | "characterSchemas"
   | "pluginData"
   | "vectorIndexProgress"
-  | "worldDataImportLedger"
+  | "sessionWorldBindings"
+  | "sessionSeedCompletions"
   | "traceEvents"
   | "runtimeOutputs"
   | "interactionRecords"
@@ -131,8 +132,13 @@ export const SESSION_SCOPED_TABLES: readonly SessionScopedTable[] = [
     memoryKind: "map",
   },
   {
-    table: "world_data_import_ledger",
-    memoryKey: "worldDataImportLedger",
+    table: "session_world_bindings",
+    memoryKey: "sessionWorldBindings",
+    memoryKind: "map",
+  },
+  {
+    table: "session_seed_completions",
+    memoryKey: "sessionSeedCompletions",
     memoryKind: "map",
   },
   {

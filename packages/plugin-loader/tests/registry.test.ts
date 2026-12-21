@@ -74,7 +74,6 @@ function makePackageManifest(
       description: name,
       kind: "plugin",
       dataSchemas: overrides?.dataSchemas,
-      worldProjections: overrides?.worldProjections,
     },
     plugin: { id: name, kind: "plugin", description: name },
     promptTemplate: "",
@@ -140,7 +139,11 @@ describe("PluginRegistry", () => {
       registry.register(entry);
 
       expect(registry.get("world-data")?.dataSchemas).toEqual({
-        relationships,
+        relationships: {
+          ...relationships,
+          visibility: "public",
+          readMode: "readonly",
+        },
       });
       expect(registry.get("world-data")?.rootPath).toBe("/plugins/world-data");
     });
@@ -205,64 +208,7 @@ describe("PluginRegistry", () => {
       );
       expect(registry.get("world-data")?.dataSchemas).toBeUndefined();
     });
-
-    it("reads and freezes world projections from the root declaration", () => {
-      const characters = {
-        from: "plugin://character-blueprint/blueprints",
-        handler: "server/project-characters.js",
-        outputs: {
-          characters: { namespace: "characters", key: "characterId" },
-        },
-      };
-      const entry = makeEntry("world-projector", {
-        packageManifest: makePackageManifest("world-projector", 50, {
-          worldProjections: { characters },
-        }),
-        dataSchemas: {
-          characters: {
-            namespace: "characters",
-            schemaVersion: 1,
-            acceptsWorldData: true,
-            schema: "./schemas/characters.schema.json",
-          },
-        },
-        manifests: [
-          makeParsedRuntimeMd("world-projector/setup", 50),
-          makeParsedRuntimeMd("world-projector/audit", 1_100),
-        ],
-      });
-
-      registry.register(entry);
-
-      expect(registry.get("world-projector")?.worldProjections).toEqual({
-        characters,
-      });
-      expect(
-        Object.isFrozen(
-          registry.get("world-projector")?.worldProjections?.characters
-            ?.outputs,
-        ),
-      ).toBe(true);
-    });
-
-    it("rejects projection outputs without an importable data schema", () => {
-      const entry = makeEntry("world-projector", {
-        worldProjections: {
-          facts: {
-            from: "contract:world-ir@2",
-            handler: "server/project-facts.js",
-            outputs: { facts: { namespace: "facts", key: "id" } },
-          },
-        },
-      });
-
-      expect(() => registry.register(entry)).toThrow(
-        /targets undeclared dataSchemas namespace "facts"/,
-      );
-      expect(registry.get("world-projector")).toBeUndefined();
-    });
   });
-
   describe("getAll", () => {
     it("should return a map containing all registered entries", () => {
       registry.register(makeEntry("a"));

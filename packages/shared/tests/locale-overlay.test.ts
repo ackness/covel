@@ -292,3 +292,87 @@ describe("inline locale maps", () => {
     expect(findInlineLocaleMaps({ name: "雾港" }, "zh-CN")).toEqual([]);
   });
 });
+
+it.each(["compile", "resolve"] as const)(
+  "only translates declared leaves in %s mode",
+  (mode) => {
+    const stage = {
+      id: "find",
+      title: "Find",
+      brief: "Go",
+      goals: ["Walk"],
+      when: { notEquals: "walking" },
+    };
+    const { value, issues } = applyLocaleOverlay(
+      { stages: [stage] },
+      {
+        stages: [
+          {
+            id: "find",
+            title: "寻找",
+            brief: "出发",
+            goals: ["走"],
+            when: { notEquals: "back-on-train" },
+          },
+        ],
+      },
+      {
+        mode,
+        baseLocale: "en-US",
+        locale: "zh-CN",
+        allowedPaths: [
+          "title",
+          "description",
+          "stages[].title",
+          "stages[].brief",
+          "stages[].goals[]",
+        ],
+      },
+    );
+    expect(issues).toEqual([
+      { path: "stages[id=find].when.notEquals", message: expect.any(String) },
+    ]);
+    const text = (original: string, translated: string) =>
+      mode === "compile"
+        ? { "en-US": original, "zh-CN": translated }
+        : translated;
+    expect(value).toEqual({
+      stages: [
+        {
+          ...stage,
+          title: text("Find", "寻找"),
+          brief: text("Go", "出发"),
+          goals: [text("Walk", "走")],
+        },
+      ],
+    });
+  },
+);
+it("matches recursive paths structurally and protects primitive arrays and literal dotted keys", () => {
+  const main = {
+    tree: { label: "a", children: [{ label: "b" }] },
+    flags: ["safe"],
+    "tree.label": "literal",
+    count: 2,
+  };
+  const overlay = {
+    tree: { label: "A", children: [{ label: "B" }] },
+    flags: ["changed"],
+    "tree.label": "changed",
+    count: 2,
+  };
+  const options = { ...compileOptions, mode: "resolve" as const };
+  const { value, issues } = applyLocaleOverlay(main, overlay, {
+    ...options,
+    allowedPaths: ["tree.**.label"],
+  });
+  expect(value).toEqual({ ...main, tree: overlay.tree });
+  expect(issues.map((issue) => issue.path)).toEqual([
+    "flags[0]",
+    "tree.label",
+    "count",
+  ]);
+  expect(
+    applyLocaleOverlay(main, overlay, { ...options, allowedPaths: [] }).value,
+  ).toEqual(main);
+});

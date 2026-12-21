@@ -6,7 +6,6 @@ import {
   makeSnapshot,
   makeSuspension,
   makeTurnNode,
-  makeWorldDataImportLedger,
 } from "../test-fixtures.js";
 
 function registerRecordScopeSuite<T extends { id: string; sessionId: string }>(
@@ -173,60 +172,4 @@ export function registerSessionRecordScopeSuites(
       return saved?.sessionId === record.sessionId ? saved : null;
     },
   );
-  registerRecordScopeSuite(
-    "world-data import ledger",
-    getStore,
-    (id, sessionId) => makeWorldDataImportLedger({ id, sessionId }),
-    (record) => ({ ...record, valueHash: "updated-value" }),
-    (store, record) => store.saveWorldDataImportLedgerBatch([record]),
-    async (store, record) =>
-      (await store.listWorldDataImportLedger(record.sessionId)).find(
-        (saved) => saved.id === record.id,
-      ) ?? null,
-  );
-
-  describe("world-data import ledger atomic scope validation", () => {
-    it("rolls back a batch's inserts and updates when a later row belongs to another session", async () => {
-      const store = getStore();
-      const original = makeWorldDataImportLedger({
-        id: "original",
-        sessionId: "first",
-      });
-      const owned = makeWorldDataImportLedger({
-        id: "owned",
-        sessionId: "second",
-      });
-      await store.saveWorldDataImportLedgerBatch([original, owned]);
-      await expect(
-        store.saveWorldDataImportLedgerBatch([
-          { ...owned, valueHash: "changed" },
-          { ...owned, id: "new" },
-          { ...original, sessionId: "second" },
-        ]),
-      ).rejects.toBeInstanceOf(SessionRecordScopeConflictError);
-      expect(await store.listWorldDataImportLedger("first")).toEqual([
-        original,
-      ]);
-      expect(await store.listWorldDataImportLedger("second")).toEqual([owned]);
-    });
-
-    it("rejects conflicting duplicate ids within a new batch and permits same-session duplicates", async () => {
-      const store = getStore();
-      const first = makeWorldDataImportLedger({
-        id: "duplicate",
-        sessionId: "first",
-      });
-      await expect(
-        store.saveWorldDataImportLedgerBatch([
-          first,
-          { ...first, sessionId: "second" },
-        ]),
-      ).rejects.toBeInstanceOf(SessionRecordScopeConflictError);
-      expect(await store.listWorldDataImportLedger("first")).toEqual([]);
-      expect(await store.listWorldDataImportLedger("second")).toEqual([]);
-      const updated = { ...first, valueHash: "updated" };
-      await store.saveWorldDataImportLedgerBatch([first, updated]);
-      expect(await store.listWorldDataImportLedger("first")).toEqual([updated]);
-    });
-  });
 }

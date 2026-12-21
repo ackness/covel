@@ -20,7 +20,9 @@ import type {
   TurnMessageRecord,
   TurnResultRecord,
   TurnNodeRecord,
-  WorldDataImportLedgerRecord,
+  WorldRevisionRecord,
+  SessionWorldBindingRecord,
+  SessionSeedCompletionRecord,
   WorldRecord,
 } from "../types.js";
 
@@ -261,24 +263,80 @@ export function makePlayerInput(
   };
 }
 
-export function makeWorldDataImportLedger(
-  overrides?: Partial<WorldDataImportLedgerRecord>,
-): WorldDataImportLedgerRecord {
+export function makeWorldRevision(
+  overrides?: Partial<WorldRevisionRecord>,
+): WorldRevisionRecord {
   return {
-    id: id(),
+    id: "rev-1",
+    worldId: "world-1",
+    contentDigest: "digest-1",
+    schemaVersion: 2,
+    defaultLocale: "zh-CN",
+    availableLocales: ["zh-CN", "en-US"],
+    manifest: {
+      schemaVersion: 2,
+      defaultLocale: "zh-CN",
+      name: "Harbor",
+      summary: "At sea",
+    },
+    publicContent: {
+      lore: "Harbor",
+      records: [],
+      assets: [],
+      localeOverlays: { "en-US": { locale: "en-US", lore: "Port" } },
+    },
+    narratorContent: {
+      lore: "narrator-private",
+      localeOverlays: { "en-US": "guide-private" },
+    },
+    hiddenContent: {
+      records: [
+        {
+          contract: "notes@1",
+          key: "note",
+          value: { text: "hidden-private" },
+          visibility: "hidden",
+        },
+      ],
+      localeOverlays: {},
+    },
+    createdAt: ts(),
+    ...overrides,
+  };
+}
+export function makeWorldBinding(
+  overrides?: Partial<SessionWorldBindingRecord>,
+): SessionWorldBindingRecord {
+  return {
     sessionId: "sess-1",
-    target: "plugin-data",
-    pluginId: "plugin-1",
-    namespace: "world",
-    key: "entry-1",
-    sourceWorldId: "world-source",
-    sourceId: "source-1",
-    sourceDigest: "sha256:source",
-    valueHash: "sha256:value",
-    schemaRef: "schema://world-data/v1",
-    derivedFrom: ["base-1"],
-    importedAt: ts(),
-    managed: true,
+    worldId: "world-1",
+    worldRevisionId: "rev-1",
+    locale: "zh-CN",
+    receiverBindings: [
+      {
+        pluginId: "reader",
+        namespace: "notes",
+        contract: "notes@1",
+        visibility: "hidden",
+        readMode: "readonly",
+        boundAt: ts(),
+      },
+    ],
+    createdAt: ts(),
+    updatedAt: ts(),
+    ...overrides,
+  };
+}
+export function makeSeedCompletion(
+  overrides?: Partial<SessionSeedCompletionRecord>,
+): SessionSeedCompletionRecord {
+  return {
+    sessionId: "sess-1",
+    pluginId: "receiver",
+    contract: "items@1",
+    namespace: "items",
+    worldRevisionId: "rev-1",
+    seededAt: ts(),
     ...overrides,
   };
 }

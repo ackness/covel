@@ -39,7 +39,9 @@ import type {
   TurnMessageRecord,
   TurnNodeRecord,
   TurnResultRecord,
-  WorldDataImportLedgerRecord,
+  WorldRevisionRecord,
+  SessionWorldBindingRecord,
+  SessionSeedCompletionRecord,
   WorldRecord,
 } from "../types.js";
 import { lorebookOwnerKey } from "./lorebook-owner.js";
@@ -82,11 +84,12 @@ export interface InsertValueBuilders {
   interactionRecordInsert(
     record: InteractionRecordRow,
   ): Record<string, unknown>;
-  worldDataLedgerInsert(
-    record: WorldDataImportLedgerRecord,
+  seedCompletionInsert(
+    record: SessionSeedCompletionRecord,
   ): Record<string, unknown>;
-  worldDataLedgerUpdate(
-    record: WorldDataImportLedgerRecord,
+  worldRevisionInsert(record: WorldRevisionRecord): Record<string, unknown>;
+  worldBindingInsert(
+    record: SessionWorldBindingRecord,
   ): Record<string, unknown>;
   lorebookEntryInsert(record: LorebookEntryRecord): Record<string, unknown>;
   lorebookEntryUpdate(record: LorebookEntryRecord): Record<string, unknown>;
@@ -242,39 +245,25 @@ function buildInsertValues(json: JsonWriter): InsertValueBuilders {
       };
     },
 
-    worldDataLedgerInsert(record) {
+    seedCompletionInsert(record) {
+      return { ...record };
+    },
+    worldRevisionInsert(record) {
       return {
-        id: record.id,
-        sessionId: record.sessionId,
-        target: record.target,
-        pluginId: record.pluginId ?? null,
-        namespace: record.namespace ?? null,
-        key: record.key ?? null,
-        sourceWorldId: record.sourceWorldId,
-        sourceId: record.sourceId,
-        sourceDigest: record.sourceDigest,
-        valueHash: record.valueHash,
-        schemaRef: record.schemaRef ?? null,
-        derivedFrom: json.writeNullableJson(record.derivedFrom),
-        importedAt: record.importedAt,
-        managed: record.managed ? 1 : 0,
+        ...record,
+        availableLocales: json.writeJson(record.availableLocales),
+        manifest: json.writeJson(record.manifest),
+        publicContent: json.writeJson(record.publicContent),
+        narratorContent: json.writeJson(record.narratorContent),
+        hiddenContent: json.writeJson(record.hiddenContent),
       };
     },
-    worldDataLedgerUpdate(record) {
+    worldBindingInsert(record) {
       return {
-        sessionId: record.sessionId,
-        target: record.target,
-        pluginId: record.pluginId ?? null,
-        namespace: record.namespace ?? null,
-        key: record.key ?? null,
-        sourceWorldId: record.sourceWorldId,
-        sourceId: record.sourceId,
-        sourceDigest: record.sourceDigest,
-        valueHash: record.valueHash,
-        schemaRef: record.schemaRef ?? null,
-        derivedFrom: json.writeNullableJson(record.derivedFrom),
-        importedAt: record.importedAt,
-        managed: record.managed ? 1 : 0,
+        ...record,
+        receiverBindings: json.writeJson(record.receiverBindings),
+        dimensionProviderPluginId: record.dimensionProviderPluginId ?? null,
+        loreOverride: record.loreOverride ?? null,
       };
     },
 
@@ -313,6 +302,7 @@ function buildInsertValues(json: JsonWriter): InsertValueBuilders {
       return {
         id: record.id,
         name: record.name,
+        currentRevisionId: record.currentRevisionId ?? null,
         description: record.description,
         lore: record.lore ?? null,
         tags: json.writeNullableJson(record.tags),
@@ -326,6 +316,7 @@ function buildInsertValues(json: JsonWriter): InsertValueBuilders {
       record = normalizeWorldRecord(record);
       return {
         name: record.name,
+        currentRevisionId: record.currentRevisionId ?? null,
         description: record.description,
         lore: record.lore ?? null,
         tags: json.writeNullableJson(record.tags),

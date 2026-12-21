@@ -76,6 +76,22 @@ describe("world collection selection", () => {
       source: "builtin",
     },
   ];
+  it("uses the initial pack selection policy when checking data receivers", () => {
+    const world = collectionWorldFacts(
+      { id: "world", plugins: ["pack:initial"] },
+      [{ ...packs[0]!, requested: [], selectionPolicy: "explicit-only" }],
+    );
+    const findings = checkCollection({
+      worlds: [{ ...world, requiredDataContracts: ["notes@1"] }],
+      plugins: [
+        { id: "receiver", contracts: [], acceptsWorldData: ["notes@1"] },
+      ],
+      available: [],
+    });
+    expect(findings).toMatchObject([
+      { level: "warning", message: expect.stringContaining("excluded") },
+    ]);
+  });
   it("checks the initial pack with provenance and keeps alternatives inactive", () => {
     const world = collectionWorldFacts(
       { id: "world", plugins: ["pack:initial", "pack:alternative"] },

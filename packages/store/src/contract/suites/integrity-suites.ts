@@ -28,7 +28,8 @@ import {
   makeTurnMessage,
   makeTurnNode,
   makeTurnResult,
-  makeWorldDataImportLedger,
+  makeWorldBinding,
+  makeSeedCompletion,
   ts,
 } from "../test-fixtures.js";
 
@@ -119,13 +120,17 @@ const CASCADE_PROBES: Readonly<Record<SessionScopedMemoryKey, CascadeProbe>> = {
     count: async (store, sessionId) =>
       (await store.listPluginData(sessionId, "plugin-1")).length,
   },
-  worldDataImportLedger: {
+  sessionWorldBindings: {
     seed: (store, sessionId) =>
-      store.saveWorldDataImportLedgerBatch([
-        makeWorldDataImportLedger({ sessionId }),
-      ]),
+      store.setSessionWorldBinding(makeWorldBinding({ sessionId })),
     count: async (store, sessionId) =>
-      (await store.listWorldDataImportLedger(sessionId)).length,
+      Number(Boolean(await store.getSessionWorldBinding(sessionId))),
+  },
+  sessionSeedCompletions: {
+    seed: (store, sessionId) =>
+      store.markSessionSeedCompleted(makeSeedCompletion({ sessionId })),
+    count: async (store, sessionId) =>
+      (await store.listSessionSeedCompletions(sessionId)).length,
   },
   traceEvents: {
     seed: (store, sessionId) =>

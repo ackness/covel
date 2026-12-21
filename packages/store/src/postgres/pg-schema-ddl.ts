@@ -102,6 +102,7 @@ export const CREATE_TABLES_SQL = [
 // table to the registry extends the DROP list automatically.
 export const ALL_TABLE_NAMES: readonly string[] = [
   "worlds",
+  "world_revisions",
   "server_settings",
   "plugin_grants",
   "instance_data",

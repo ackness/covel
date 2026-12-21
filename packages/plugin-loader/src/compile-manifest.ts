@@ -216,8 +216,7 @@ export function compileRuntimeManifest(
             )
               .filter(
                 ([namespace, decl]) =>
-                  !namespace.startsWith("_") &&
-                  decl.authoring?.source?.visibility !== "hidden",
+                  !namespace.startsWith("_") && decl.visibility !== "hidden",
               )
               .map(([namespace]) => namespace),
           },

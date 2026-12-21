@@ -115,7 +115,9 @@ export function createSqliteSqlRunner(db: SqliteDb): SqlRunner {
       db.transaction((tx) => {
         for (const row of rows) {
           const stmt = tx.insert(table as SQLiteTable).values(row.values);
-          if (row.conflict) {
+          if (row.conflict === "ignore") {
+            stmt.onConflictDoNothing().run();
+          } else if (row.conflict) {
             const result = stmt
               .onConflictDoUpdate(sqliteConflictConfig(row.conflict))
               .run();

@@ -2,8 +2,6 @@ import { describe, expect, it } from "vitest";
 import { Ajv } from "ajv";
 import {
   validateWorldManifest,
-  worldDataDescriptorSchema,
-  worldDataSourceDescriptorSchema,
   worldDimensionsSchema,
   DIMENSION_MAX_NODES,
 } from "../src/index.js";
@@ -32,7 +30,7 @@ describe("one authored dimension source", () => {
     expect(strict.errors).toContainEqual(
       expect.objectContaining({
         path: "dimensions",
-        message: expect.stringContaining("data/dimensions.yaml"),
+        message: expect.stringContaining("world.dimensions@1"),
       }),
     );
     const tolerant = validateWorldManifest(raw, {
@@ -68,50 +66,5 @@ describe("one authored dimension source", () => {
       expect(
         worldDimensionsSchema.safeParse({ alarm: definition }).success,
       ).toBe(false);
-  });
-
-  it("rejects noncanonical and duplicate descriptors without restricting generic contract sources", () => {
-    const source = {
-      kind: "yaml",
-      path: "data/dimensions.yaml",
-      to: "world:metadata.dimensions",
-    };
-    expect(
-      worldDataDescriptorSchema.safeParse({ sources: { dimensions: source } })
-        .success,
-    ).toBe(true);
-    expect(
-      worldDataDescriptorSchema.safeParse({
-        sources: { dimensions: { path: source.path, enabled: false } },
-      }).success,
-    ).toBe(true);
-    for (const path of [
-      "other.yaml",
-      "data/dimensions.en-US.yaml",
-      "data/dimensions.json",
-    ])
-      expect(
-        worldDataSourceDescriptorSchema.safeParse({ ...source, path }).success,
-      ).toBe(false);
-    const duplicate = worldDataDescriptorSchema.safeParse({
-      sources: {
-        dimensions: source,
-        second: { path: "./data/dimensions.yaml" },
-      },
-    });
-    expect(duplicate.success).toBe(false);
-    if (!duplicate.success)
-      expect(duplicate.error.issues[0]?.path).toEqual([
-        "sources",
-        "second",
-        "path",
-      ]);
-    expect(
-      worldDataSourceDescriptorSchema.safeParse({
-        ...source,
-        path: "other.yaml",
-        to: "contract:example.data@1",
-      }).success,
-    ).toBe(true);
   });
 });

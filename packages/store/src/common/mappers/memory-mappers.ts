@@ -1,7 +1,7 @@
 import { parseLorebookOwnerKey } from "../lorebook-owner.js";
 /**
  * Backend-agnostic canonical row→record mappers for the memory domain
- * (turn messages, player inputs, working memory, world-data import ledger,
+ * (turn messages, player inputs, working memory,
  * lorebook entries, session summaries).
  */
 
@@ -10,7 +10,6 @@ import type {
   PlayerInputRecord,
   SessionSummaryRecord,
   TurnMessageRecord,
-  WorldDataImportLedgerRecord,
 } from "../../types.js";
 import { asBoolean, type JsonReader } from "./json-reader.js";
 
@@ -41,23 +40,6 @@ export interface PlayerInputRow {
   values: unknown;
   createdAt: string;
   writeSeq: number | string;
-}
-
-export interface WorldDataLedgerRow {
-  id: string;
-  sessionId: string;
-  target: string;
-  pluginId: string | null;
-  namespace: string | null;
-  key: string | null;
-  sourceWorldId: string;
-  sourceId: string;
-  sourceDigest: string;
-  valueHash: string;
-  schemaRef: string | null;
-  derivedFrom: unknown;
-  importedAt: string;
-  managed: number | boolean;
 }
 
 export interface LorebookEntryRow {
@@ -118,31 +100,6 @@ export function toPlayerInputRecord(
     formId: row.formId,
     values: json.readRequired(row.values),
     createdAt: row.createdAt,
-  };
-}
-
-export function toWorldDataImportLedgerRecord(
-  row: WorldDataLedgerRow,
-  json: JsonReader,
-): WorldDataImportLedgerRecord {
-  return {
-    id: row.id,
-    sessionId: row.sessionId,
-    target: row.target,
-    pluginId: row.pluginId ?? undefined,
-    namespace: row.namespace ?? undefined,
-    key: row.key ?? undefined,
-    sourceWorldId: row.sourceWorldId,
-    sourceId: row.sourceId,
-    sourceDigest: row.sourceDigest,
-    valueHash: row.valueHash,
-    schemaRef: row.schemaRef ?? undefined,
-    derivedFrom:
-      row.derivedFrom == null
-        ? undefined
-        : ((json.readRequired(row.derivedFrom) as string[] | null) ?? []),
-    importedAt: row.importedAt,
-    managed: asBoolean(row.managed),
   };
 }
 

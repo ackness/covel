@@ -18,7 +18,9 @@ import type {
   ToolCallRecordRow,
   TraceEventRecord,
   TurnResultRecord,
-  WorldDataImportLedgerRecord,
+  WorldRevisionRecord,
+  SessionWorldBindingRecord,
+  SessionSeedCompletionRecord,
   WorldRecord,
   ServerSettingRecord,
   PluginGrantRecord,
@@ -83,7 +85,9 @@ export interface MemoryState {
   readonly interactionRecords: WriteOrderedInteractionRecord[];
   readonly turnMessages: WriteOrderedTurnMessage[];
   readonly playerInputs: WriteOrderedPlayerInput[];
-  readonly worldDataImportLedger: Map<string, WorldDataImportLedgerRecord>;
+  readonly worldRevisions: Map<string, WorldRevisionRecord>;
+  readonly sessionWorldBindings: Map<string, SessionWorldBindingRecord>;
+  readonly sessionSeedCompletions: Map<string, SessionSeedCompletionRecord>;
   readonly lorebookEntries: Map<string, LorebookEntryRecord>;
   readonly sessionSummaries: SessionSummaryRecord[];
   // Scheduling-redesign lifecycle collections. Each is a Map keyed by the

@@ -44,6 +44,14 @@ export const KERNEL_TABLE_OWNERSHIP: Readonly<
     fork: "not-applicable",
     note: "Checkpoint carries the bound world; forks retain its shared identity.",
   },
+  world_revisions: {
+    owner: "kernel",
+    scope: "global",
+    snapshot: "not-applicable",
+    checkpoint: "exported",
+    fork: "not-applicable",
+    note: "Private checkpoints carry only the bound revision.",
+  },
   server_settings: {
     owner: "kernel",
     scope: "global",
@@ -128,12 +136,19 @@ export const KERNEL_TABLE_OWNERSHIP: Readonly<
     fork: "copied",
     note: "Rows are owned by plugin_id; _ namespaces and __kernel: owners (KERNEL_PLUGIN_DATA_OWNER_PREFIX) are kernel partitions. Control-plane namespaces are excluded from snapshots and forks. _presentation_budget retains source-runtime dispatch spend until session deletion; restore changes incarnation without refunding prior spend.",
   },
-  world_data_import_ledger: {
+  session_world_bindings: {
     owner: "kernel",
     scope: "session",
     snapshot: "excluded",
     checkpoint: "exported",
-    fork: "excluded",
+    fork: "rebuilt",
+  },
+  session_seed_completions: {
+    owner: "kernel",
+    scope: "session",
+    snapshot: "excluded",
+    checkpoint: "exported",
+    fork: "copied",
   },
   trace_events: {
     owner: "kernel",

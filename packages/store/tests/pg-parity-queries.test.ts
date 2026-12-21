@@ -25,7 +25,6 @@ describe("PostgreSQL query parity checks (offline SQL verification)", () => {
       runner,
       tables: {
         pluginData: pgSchema.pluginData,
-        worldDataImportLedger: pgSchema.worldDataImportLedger,
         lorebookEntries: pgSchema.lorebookEntries,
         recordChanges: pgSchema.recordChanges,
         sessionWriteCounters: pgSchema.sessionWriteCounters,

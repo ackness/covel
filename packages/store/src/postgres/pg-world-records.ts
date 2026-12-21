@@ -20,6 +20,9 @@ export function createPgWorldRecords(getDb: () => PgDb): PgWorldRecords {
   return createSqlWorldRecords({
     runner: createPgSqlRunner(getDb),
     worlds: schema.worlds,
+    worldRevisions: schema.worldRevisions,
+    sessionWorldBindings: schema.sessionWorldBindings,
+    sessionSeedCompletions: schema.sessionSeedCompletions,
     json: pgJsonReader,
     values: makeInsertValues(pgJsonWriter),
   });

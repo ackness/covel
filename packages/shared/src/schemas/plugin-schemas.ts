@@ -12,6 +12,11 @@ import {
 } from "@covel/plugin-handlers-utils";
 import { z } from "zod";
 import {
+  worldContentVisibilitySchema,
+  worldContentReadModeSchema,
+  worldReceiverAssetsSchema,
+} from "../world-content/fields.js";
+import {
   APP_EVENT_NAMES,
   loopbackCallbackPermissionSchema,
 } from "../platform/index.js";
@@ -359,11 +364,25 @@ export const pluginDataNamespaceSchema = z
       "namespace must be a short identifier (letters, digits, underscore, hyphen)",
   });
 
-export const pluginDataSchemaDeclSchema = z
-  .object({
-    namespace: pluginDataNamespaceSchema.optional(),
-    schemaVersion: z.number().int().positive(),
-    acceptsWorldData: z.boolean(),
+export const pluginDataFieldsSchema = z
+  .strictObject({
+    visibility: worldContentVisibilitySchema
+      .describe("Visibility of received world records. Defaults to public.")
+      .default("public")
+      .optional(),
+    readMode: worldContentReadModeSchema
+      .describe(
+        "Read from the bound revision or seed mutable state once. Defaults to readonly.",
+      )
+      .default("readonly")
+      .optional(),
+    assets: worldReceiverAssetsSchema
+      .describe("Assets referenced by this namespace.")
+      .optional(),
+    lorebook: z
+      .boolean()
+      .describe("Copy public records into the session lorebook.")
+      .optional(),
     schema: pluginRelativeJsonSchemaPath.describe(
       "Package-relative path of the JSON Schema that validates each record.",
     ),
@@ -372,7 +391,17 @@ export const pluginDataSchemaDeclSchema = z
       .describe("What the namespace stores. Read by world authors and tools.")
       .optional(),
   })
-  .strict();
+  .refine(
+    (declaration) =>
+      declaration.visibility !== "hidden" || !declaration.lorebook,
+    { path: ["lorebook"], message: "Hidden records cannot enter the lorebook" },
+  );
+
+export const pluginDataSchemaDeclSchema = pluginDataFieldsSchema.safeExtend({
+  namespace: pluginDataNamespaceSchema.optional(),
+  schemaVersion: z.number().int().positive(),
+  acceptsWorldData: z.boolean(),
+});
 
 export const pluginDataSchemaMapSchema = z
   .record(pluginDataNamespaceSchema, pluginDataSchemaDeclSchema)
@@ -746,68 +775,6 @@ const pluginRelativeJsPath = z
 export const pluginEntryPathSchema = pluginRelativeJsPath.describe(
   "Package-relative path of the server entry module. It registers tools, actions, services, hooks and extensions. Defaults to `./server/index.js` when that file exists.",
 );
-
-// ── World projections ─────────────────────────────────────
-
-const worldProjectionIdSchema = z
-  .string()
-  .min(1)
-  .max(64)
-  .regex(/^[a-z][a-z0-9_-]*$/, {
-    message:
-      "projection/output id must start with a lowercase letter and contain only lowercase letters/digits/underscore/hyphen",
-  });
-
-const worldProjectionKeyFieldSchema = z
-  .string()
-  .min(1)
-  .max(64)
-  .regex(/^[a-zA-Z][a-zA-Z0-9_-]*$/, {
-    message:
-      "key must be a field name starting with a letter and containing only letters/digits/underscore/hyphen",
-  });
-
-const worldProjectionOutputDeclSchema = z
-  .object({
-    namespace: pluginDataNamespaceSchema.describe(
-      "Own data namespace that receives the projected records.",
-    ),
-    key: worldProjectionKeyFieldSchema.describe(
-      "Field of each projected record used as its stable key.",
-    ),
-  })
-  .strict();
-
-const worldProjectionOutputsSchema = z
-  .record(worldProjectionIdSchema, worldProjectionOutputDeclSchema)
-  .refine((outputs) => Object.keys(outputs).length > 0, {
-    message: "outputs must declare at least one destination",
-  });
-
-const worldProjectionDeclSchema = z
-  .object({
-    from: z
-      .string()
-      .trim()
-      .min(1)
-      .regex(/\S/)
-      .describe(
-        "Schema URI of the world data source to project. Only sources with exactly this schema are projected.",
-      ),
-    handler: pluginRelativeJsPath.describe(
-      "Package-relative path of the pure projection handler module.",
-    ),
-    outputs: worldProjectionOutputsSchema.describe(
-      "Destinations keyed by output ID. At least one is required.",
-    ),
-  })
-  .strict();
-
-export const worldProjectionMapSchema = z
-  .record(worldProjectionIdSchema, worldProjectionDeclSchema)
-  .refine((projections) => Object.keys(projections).length > 0, {
-    message: "worldProjections must declare at least one projection",
-  });
 
 const i18nTextLoose = z.union([z.string(), z.record(z.string(), z.string())]);
 

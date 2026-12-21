@@ -5,6 +5,7 @@ import {
   type JsonValue,
 } from "@covel/shared";
 import { z } from "zod";
+import { sessionSeedCompletionRecordSchema } from "@covel/shared/world-content";
 
 export const nonEmptyString = z
   .string()
@@ -178,20 +179,5 @@ export const checkpointRecordArrays = {
       values: jsonValue,
     }),
   ),
-  worldDataLedger: z.array(
-    sessionRow.extend({
-      target: z.string(),
-      pluginId: z.string().optional(),
-      namespace: z.string().optional(),
-      key: z.string().optional(),
-      sourceWorldId: z.string(),
-      sourceId: z.string(),
-      sourceDigest: z.string(),
-      valueHash: z.string(),
-      schemaRef: z.string().optional(),
-      derivedFrom: z.array(z.string()).optional(),
-      importedAt: timestamp,
-      managed: z.boolean(),
-    }),
-  ),
+  seedCompletions: z.array(sessionSeedCompletionRecordSchema),
 };

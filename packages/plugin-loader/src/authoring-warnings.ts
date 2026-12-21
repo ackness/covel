@@ -10,7 +10,6 @@ import {
   DEFAULT_FUNCTION_HANDLER,
   DEFAULT_PLUGIN_ENTRY,
   DEFAULT_RUNTIME_VISIBILITY,
-  authoringSourceKind,
   defaultAgentLoop,
   defaultAgentModel,
   defaultLoopPreset,
@@ -249,13 +248,6 @@ export function authoringWarnings(
       record(value)?.version,
       1,
     );
-    const source = record(record(record(value)?.authoring)?.source);
-    if (typeof source?.path === "string")
-      plugin.check(
-        `contributes.data.${namespace}.authoring.source.key`,
-        source.key,
-        authoringSourceKind(source.path) === "media" ? "filename" : "id",
-      );
   }
   for (const [index, value] of list(contributes?.prompt).entries())
     plugin.check(

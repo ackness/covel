@@ -33,6 +33,7 @@ export const MEMORY_SNAPSHOT_COLLECTIONS: ReadonlyArray<{
   // Mutable collections without a session-table registry entry.
   { key: "messagePositions", kind: "map" },
   { key: "worlds", kind: "map" },
+  { key: "worldRevisions", kind: "map" },
   { key: "serverSettings", kind: "map" },
   { key: "pluginGrants", kind: "map" },
   { key: "instanceData", kind: "map" },
@@ -110,9 +111,7 @@ export const WRITE_METHOD_TOUCHES: Readonly<Record<string, Touched>> = {
     "sessionWriteCounters",
   ],
   deletePluginData: ["pluginData", "recordChanges", "sessionWriteCounters"],
-  // working memory / ledger / lorebook
-  saveWorldDataImportLedgerBatch: ["worldDataImportLedger"],
-  deleteWorldDataImportLedger: ["worldDataImportLedger"],
+  // lorebook
   upsertLorebookEntries: [
     "lorebookEntries",
     "recordChanges",
@@ -163,7 +162,13 @@ export const WRITE_METHOD_TOUCHES: Readonly<Record<string, Touched>> = {
   // worlds + vectors
   createWorld: ["worlds"],
   upsertWorld: ["worlds"],
-  deleteWorld: ["worlds"],
+  deleteWorld: ["worlds", "worldRevisions"],
+  saveWorldRevision: ["worldRevisions"],
+  deleteUnreferencedWorldRevisions: ["worldRevisions"],
+  setSessionWorldBinding: ["sessionWorldBindings"],
+  deleteSessionWorldBinding: ["sessionWorldBindings"],
+  markSessionSeedCompleted: ["sessionSeedCompletions"],
+  markSessionSeedsCompletedBatch: ["sessionSeedCompletions"],
   setServerSetting: ["serverSettings"],
   deleteServerSetting: ["serverSettings"],
   upsertPluginGrant: ["pluginGrants"],
@@ -193,7 +198,13 @@ export const WRITE_METHOD_TOUCHES: Readonly<Record<string, Touched>> = {
  * `tests/memory-transaction-rollback.test.ts` checks that each one is exactly
  * one of the two, so a read never falls into the capture-everything fallback.
  */
-const READ_METHOD_PREFIXES = ["get", "list", "search", "query"] as const;
+const READ_METHOD_PREFIXES = [
+  "get",
+  "list",
+  "search",
+  "query",
+  "count",
+] as const;
 
 export function isReadMethod(name: string): boolean {
   return READ_METHOD_PREFIXES.some((p) => name.startsWith(p));

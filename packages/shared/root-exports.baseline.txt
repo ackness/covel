@@ -211,9 +211,7 @@ JobStatusState
 JsonPrimitive
 JsonSchema
 JsonValue
-KERNEL_CHARACTER_FIELDS
 KERNEL_PLUGIN_DATA_OWNER_PREFIX
-KERNEL_WORLD_DATA_PATHS
 KernelExtensionPointId
 KernelExtensionPointIo
 LLMAdapter
@@ -347,7 +345,6 @@ PackageLink
 PackageValidationIssue
 PackageValidationReport
 PageCursor
-ParsedWorldDataTarget
 PendingInputInfo
 PlayerInputField
 PlayerInputFieldType
@@ -436,7 +433,6 @@ ProviderFailureKind
 ProviderProtocolDescriptor
 ProviderProtocolOutput
 REASONING_EFFORT_VALUES
-RESERVED_WORLD_PACKAGE_PATHS
 ROLE_ACTION_KINDS
 RanSetupRuntime
 ReasoningEffort
@@ -642,21 +638,8 @@ World
 WorldCreateRequest
 WorldCreationBrief
 WorldCurrency
-WorldDataDescriptor
-WorldDataDescriptorFile
-WorldDataDescriptorInput
-WorldDataDescriptorOverrideInput
-WorldDataDiagnosticCounts
-WorldDataEffect
 WorldDataImportNotice
-WorldDataKey
-WorldDataMergeMode
-WorldDataMetadataSummary
 WorldDataReceiverImport
-WorldDataSourceDescriptor
-WorldDataSourceKind
-WorldDataSourceSummary
-WorldDataVisibility
 WorldDimensionDefinition
 WorldDimensions
 WorldEconomy
@@ -677,8 +660,6 @@ WorldPluginSelection
 WorldPluginSelectionDiagnostic
 WorldPluginSettings
 WorldPowerSystem
-WorldProjectionDecl
-WorldProjectionOutputDecl
 WorldRace
 WorldRegion
 WorldSocialStructure
@@ -701,7 +682,6 @@ assertLlmRequestBudget
 assertSeatsValid
 assetGenerateToView
 attributeDefinitionSchema
-authoringSourceKind
 autoAdvanceLimitSchema
 awaitLlmRequest
 baseActionKindRoles
@@ -859,7 +839,6 @@ isModelFacingServiceContribution
 isPackageLinkUrl
 isProviderProtocolId
 isReasoningEffort
-isReservedWorldPackagePath
 isRuntimeDisablingIssue
 isRuntimeProgressType
 isSetupDoneForVersion
@@ -924,8 +903,6 @@ parseProviderKeysEnv
 parseSlashCommandInvocation
 parseStructuredSlashCommandInvocation
 parseSubscriptionEventId
-parseWorldDataIndexTarget
-parseWorldDataTarget
 permissionsDeclSchema
 pictureOf
 picturesShown
@@ -1119,17 +1096,6 @@ withLocalModelRelayConnect
 withNarratorOnlyLore
 worldAccentColorSchema
 worldCreateRequestSchema
-worldDataDescriptorEntrySchema
-worldDataDescriptorOverrideSchema
-worldDataDescriptorSchema
-worldDataEffectSchema
-worldDataMergeModeSchema
-worldDataSourceDescriptorOverrideSchema
-worldDataSourceDescriptorSchema
-worldDataSourceIdRegex
-worldDataSourceIdSchema
-worldDataSourceKindSchema
-worldDataVisibilitySchema
 worldDimensionDefinitionSchema
 worldDimensionsSchema
 worldEconomySchema
@@ -1145,7 +1111,6 @@ worldPluginPlanSchema
 worldPluginReferenceSchema
 worldPluginsSchema
 worldPowerSystemSchema
-worldProjectionMapSchema
 worldSocialStructureSchema
 worldStartingConditionsSchema
 worldSummarySchema

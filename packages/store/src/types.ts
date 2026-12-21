@@ -1,7 +1,7 @@
 /**
  * Unified DataStore interface and record types.
  *
- * All data is session-scoped. Server deployments switch backends through
+ * Sessions bind global world revisions. Server deployments switch backends through
  * STORE_BACKEND (memory | sqlite | pg). Browser-private persistence uses the
  * dedicated Dexie BrowserVault contract rather than implementing DataStore.
  *
@@ -19,6 +19,17 @@ import type {
   OperationSettlement,
 } from "@covel/shared";
 
+import type {
+  WorldRevisionRecord,
+  SessionWorldBindingRecord,
+  SessionSeedCompletionRecord,
+} from "@covel/shared/world-content";
+export type {
+  WorldRevisionRecord,
+  SessionWorldBindingRecord,
+  SessionReceiverBinding,
+  SessionSeedCompletionRecord,
+} from "@covel/shared/world-content";
 export type { WorldRecord } from "./records/world-records.js";
 export { normalizeWorldRecord } from "./records/world-records.js";
 
@@ -54,7 +65,6 @@ export type {
 } from "./records/plugin-records.js";
 
 export type {
-  WorldDataImportLedgerRecord,
   LorebookEntryRecord,
   TurnMessageRecord,
   SessionSummaryRecord,
@@ -129,7 +139,6 @@ import type {
   TraceEventRecord,
 } from "./records/plugin-records.js";
 import type {
-  WorldDataImportLedgerRecord,
   LorebookEntryRecord,
   TurnMessageRecord,
   SessionSummaryRecord,
@@ -745,15 +754,32 @@ export interface PlayerInputStore {
   ): Promise<WriteOrderedPlayerInput[]>;
 }
 
-/** World-data import ledger (`common/sql-data-crud.ts`). */
-export interface WorldDataImportLedgerStore {
-  saveWorldDataImportLedgerBatch(
-    records: readonly WorldDataImportLedgerRecord[],
-  ): Promise<void>;
-  listWorldDataImportLedger(
+/** Published revisions are immutable. Bindings and seed completions belong to one session. */
+export interface WorldContentStore {
+  saveWorldRevision(record: WorldRevisionRecord): Promise<void>;
+  getWorldRevision(revisionId: string): Promise<WorldRevisionRecord | null>;
+  getWorldRevisionByDigest(
+    worldId: string,
+    contentDigest: string,
+  ): Promise<WorldRevisionRecord | null>;
+  listWorldRevisions(worldId: string): Promise<WorldRevisionRecord[]>;
+  countWorldRevisionBindings(revisionId: string): Promise<number>;
+  deleteUnreferencedWorldRevisions(
+    worldId: string,
+    keepRevisionIds?: readonly string[],
+  ): Promise<number>;
+  setSessionWorldBinding(record: SessionWorldBindingRecord): Promise<void>;
+  getSessionWorldBinding(
     sessionId: string,
-  ): Promise<readonly WorldDataImportLedgerRecord[]>;
-  deleteWorldDataImportLedger(sessionId: string, id: string): Promise<void>;
+  ): Promise<SessionWorldBindingRecord | null>;
+  deleteSessionWorldBinding(sessionId: string): Promise<void>;
+  markSessionSeedCompleted(record: SessionSeedCompletionRecord): Promise<void>;
+  markSessionSeedsCompletedBatch(
+    records: readonly SessionSeedCompletionRecord[],
+  ): Promise<void>;
+  listSessionSeedCompletions(
+    sessionId: string,
+  ): Promise<SessionSeedCompletionRecord[]>;
 }
 
 /** Session-scoped lorebook entries (`common/sql-data-crud.ts`). */
@@ -1112,7 +1138,7 @@ export interface DataStore
     TurnMessageStore,
     RecordChangeStore,
     PlayerInputStore,
-    WorldDataImportLedgerStore,
+    WorldContentStore,
     LorebookStore,
     SessionSummaryStore,
     SuspensionStore,

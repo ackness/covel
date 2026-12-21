@@ -33,19 +33,8 @@ export type {
 } from "./llm-adapter.js";
 
 export type {
-  WorldDataSourceKind,
-  WorldDataMergeMode,
-  WorldDataVisibility,
-  WorldDataEffect,
-  WorldDataKey,
-  WorldDataSourceDescriptor,
-  WorldDataDescriptor,
-  WorldDataDescriptorFile,
-  WorldDataDiagnosticCounts,
   WorldDataImportNotice,
   WorldDataReceiverImport,
-  WorldDataSourceSummary,
-  WorldDataMetadataSummary,
 } from "./world-data.js";
 
 export type {
@@ -108,8 +97,6 @@ export type {
   OutputConfig,
   PluginDataSchemaDecl,
   PluginDatasetDecl,
-  WorldProjectionDecl,
-  WorldProjectionOutputDecl,
   PluginEventDecl,
   PluginUserSettingSpec,
   SlashCommandArgumentSpec,

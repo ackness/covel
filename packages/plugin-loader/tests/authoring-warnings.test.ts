@@ -387,15 +387,6 @@ describe("validate:plugin warnings for a field the loader works out", () => {
               accepts: ["notes.records@1"],
               authoring: {
                 title: "Notes",
-                source: { path: "data/notes.yaml", key: "id" },
-              },
-            },
-            art: {
-              schema: "./notes.json",
-              accepts: ["notes.art@1"],
-              authoring: {
-                title: "Art",
-                source: { path: "media/notes", key: "filename" },
               },
             },
           },
@@ -430,8 +421,6 @@ describe("validate:plugin warnings for a field the loader works out", () => {
     );
     expect(fields.sort()).toEqual(
       [
-        "contributes.data.art.authoring.source.key",
-        "contributes.data.notes.authoring.source.key",
         "entry",
         "function.handler",
         "id",
@@ -448,25 +437,6 @@ describe("validate:plugin warnings for a field the loader works out", () => {
   it.each([
     ["the runtime type", {}, { type: "agent", ...agent }, "type"],
     ["optional contracts", { optional: ["notes@1"] }, agent, "optional"],
-    [
-      "a source kind",
-      {
-        contributes: {
-          data: {
-            notes: {
-              schema: "./notes.json",
-              accepts: ["notes.records@1"],
-              authoring: {
-                title: "Notes",
-                source: { kind: "yaml", path: "data/notes.yaml" },
-              },
-            },
-          },
-        },
-      },
-      agent,
-      "contributes.data.notes.authoring.source.kind",
-    ],
   ] as const)(
     "reports %s as a field this host no longer reads",
     async (_name, root, runtime, field) => {

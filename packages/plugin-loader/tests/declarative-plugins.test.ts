@@ -394,3 +394,39 @@ it("theme resource declarations never create executable browser exceptions", () 
       .mode,
   ).toBe("code");
 });
+
+it("compiles v2 data receivers without admitting unknown contributions or unlisted code", () => {
+  const authoring = {
+    title: "Notes",
+    translatablePaths: ["items[].text"],
+    references: [{ path: "art", to: "world-asset" }],
+  };
+  const assets = { kinds: ["image"], refPaths: ["art"], maxBytes: 2048 };
+  const notes = {
+    schema: "./notes.json",
+    accepts: ["notes@1"],
+    assets,
+    authoring,
+  };
+  const extra = {
+    contributes: {
+      data: {
+        notes,
+        privateNotes: { ...notes, visibility: "hidden", readMode: "seed" },
+      },
+    },
+  };
+  const root = parsePluginMd(md({ ...base, ...extra }), "/probe/PLUGIN.md");
+  expect(root.plugin.contributes?.data?.notes?.authoring).toEqual(authoring);
+  expect(root.manifest.dataSchemas).toMatchObject({
+    notes: { visibility: "public", readMode: "readonly", assets },
+    privateNotes: { visibility: "hidden", readMode: "seed", assets },
+  });
+  expect(assess(extra).mode).toBe("declarative");
+  expect(assess(extra, { "server/unlisted.js": "export default 1" }).mode).toBe(
+    "code",
+  );
+  expect(
+    assess({ contributes: { unknownHandler: { handler: "./run.js" } } }).mode,
+  ).toBe("unknown");
+});

@@ -13,13 +13,12 @@ import {
  *   - `plugin-manifest.schema.json`            (root PLUGIN.md frontmatter)
  *   - `runtime-manifest.schema.json`           (RUNTIME.md / inline runtime)
  *   - `world-manifest.schema.json`             (world.yaml)
- *   - `world-data.schema.json`                 (world data descriptor)
  *   - `world-dimensions.schema.json`           (external dimension files)
  *   - `runtime-cases.schema.json`              (offline/live runtime test cases)
  *   - `runtime-manifest.compiled.schema.json`  (compiled internal IR)
  *
- * The first six are what authors write. The last one documents the internal
- * RuntimeManifest the loader compiles a runtime into; no author writes it. Their field descriptions come from
+ * The last schema documents the internal RuntimeManifest. The others
+ * describe files authors write. Their field descriptions come from
  * `.describe()` / `.meta()` on the Zod schemas, which makes those schemas the
  * single source for editor hints and for the generated reference pages under
  * `docs/reference/schema/`.
@@ -29,12 +28,8 @@ import {
  * file directly (`pnpm --filter @covel/shared generate:schemas`) writes them.
  *
  * `io: "input"` selects the author-facing (pre-transform, defaults-optional)
- * shape; `unrepresentable: "any"` lets constructs JSON Schema cannot express
- * (z.unknown, transforms) degrade to `{}` instead of throwing. Cross-field
- * superRefine constraints and array uniqueness are dropped by the generator —
- * they are recorded in each schema's `description` and enforced only by Zod.
- * Object cardinality refinements that JSON Schema can express are restored by
- * `restoreRepresentableConstraints` below.
+ * shape. `unrepresentable: "any"` allows Zod transforms without an equivalent
+ * JSON Schema. Restore expressible receiver constraints below.
  */
 
 import { writeFileSync } from "node:fs";
@@ -45,7 +40,6 @@ import { runtimeManifestInputSchema } from "../src/schemas/plugin.js";
 import { worldDimensionsSchema } from "@covel/plugin-handlers-utils/dimensions";
 import { pluginManifestSchema } from "../src/schemas/plugin-manifest.js";
 import { runtimeAuthoringManifestSchema } from "../src/schemas/runtime-manifest.js";
-import { worldDataDescriptorSchema } from "../src/schemas/world-data.js";
 import { worldManifestSchema } from "../src/schemas/world.js";
 import {
   runtimeCaseFileSchema,
@@ -129,14 +123,24 @@ function restoreRepresentableConstraints(
   const properties = asRecord(schema.properties);
   const contributes = asRecord(properties?.contributes);
   const contributesProperties = asRecord(contributes?.properties);
-  const worldProjections = asRecord(contributesProperties?.worldProjections);
-  if (!worldProjections) return;
-  worldProjections.minProperties = 1;
-
-  const projection = asRecord(worldProjections.additionalProperties);
-  const projectionProperties = asRecord(projection?.properties);
-  const outputs = asRecord(projectionProperties?.outputs);
-  if (outputs) outputs.minProperties = 1;
+  const data = asRecord(contributesProperties?.data ?? properties?.dataSchemas);
+  const receiver = asRecord(data?.additionalProperties);
+  if (!receiver) return;
+  receiver.not = {
+    required: ["visibility", "lorebook"],
+    properties: { visibility: { const: "hidden" }, lorebook: { const: true } },
+  };
+  const authoring = asRecord(asRecord(receiver.properties)?.authoring);
+  if (!authoring) return;
+  authoring.dependencies = { generate: ["example"] };
+  const reference = asRecord(
+    asRecord(asRecord(authoring.properties)?.references)?.items,
+  );
+  if (reference) {
+    reference.if = { properties: { to: { const: "contract-record" } } };
+    reference.then = { required: ["contract"] };
+    reference.else = { not: { required: ["contract"] } };
+  }
 }
 
 /**
@@ -170,19 +174,12 @@ const AUTHOR_SCHEMAS = {
     title: "World manifest",
     summary: "The `world.yaml` at the root of a world package.",
   },
-  worldData: {
-    schema: worldDataDescriptorSchema,
-    file: "world-data.schema.json",
-    title: "World data descriptor",
-    summary:
-      "The descriptor a world names in `worldData`, usually `data/world.data.yaml`.",
-  },
   worldDimensions: {
     schema: worldDimensionsSchema,
     file: "world-dimensions.schema.json",
     title: "World dimensions",
     summary:
-      "A file of dimension definitions keyed by dimension ID, usually `data/dimensions.yaml`.",
+      "Dimension definitions keyed by dimension ID for world.dimensions@1.",
   },
 } as const satisfies Record<
   string,
@@ -238,7 +235,6 @@ export function buildManifestJsonSchemas(): Record<
     plugin: toAuthorJsonSchema("plugin"),
     runtime: toAuthorJsonSchema("runtime"),
     world: toAuthorJsonSchema("world"),
-    worldData: toAuthorJsonSchema("worldData"),
     worldDimensions: toAuthorJsonSchema("worldDimensions"),
     compiled: toDocumentedJsonSchema(runtimeManifestInputSchema, COMPILED_DOC),
   };

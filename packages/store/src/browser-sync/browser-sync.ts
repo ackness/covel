@@ -28,7 +28,9 @@ import type {
   TraceEventRecord,
   TurnMessageRecord,
   TurnResultRecord,
-  WorldDataImportLedgerRecord,
+  WorldRevisionRecord,
+  SessionWorldBindingRecord,
+  SessionSeedCompletionRecord,
   WorldRecord,
   JobStatusRecord,
   LogicalTurnLedgerRecord,
@@ -50,7 +52,7 @@ export type PersistenceProfile = (typeof PERSISTENCE_PROFILES)[number];
 export const BROWSER_CHECKPOINT_MAX_BYTES = 64 * 1024 * 1024;
 
 /** Schema version of the browser checkpoint envelope. */
-export const BROWSER_CHECKPOINT_SCHEMA_VERSION = 3 as const;
+export const BROWSER_CHECKPOINT_SCHEMA_VERSION = 4 as const;
 
 export type BrowserCheckpointSchemaVersion =
   typeof BROWSER_CHECKPOINT_SCHEMA_VERSION;
@@ -83,7 +85,10 @@ export interface BrowserCheckpoint {
   readonly playerInputs: ReadonlyArray<PlayerInputRecord>;
   readonly suspensions: ReadonlyArray<SuspensionRecord>;
   readonly snapshots: ReadonlyArray<SnapshotRecord>;
-  readonly worldDataLedger: ReadonlyArray<WorldDataImportLedgerRecord>;
+  /** Private execution state. Never include these domains in a player archive. */
+  readonly worldRevision: WorldRevisionRecord | null;
+  readonly worldBinding: SessionWorldBindingRecord | null;
+  readonly seedCompletions: ReadonlyArray<SessionSeedCompletionRecord>;
   readonly logicalTurnLedger: ReadonlyArray<LogicalTurnLedgerRecord>;
   readonly setupAttempts: ReadonlyArray<SetupAttemptRecord>;
   readonly jobStatus: ReadonlyArray<JobStatusRecord>;

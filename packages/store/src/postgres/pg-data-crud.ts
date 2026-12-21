@@ -1,5 +1,5 @@
 /**
- * PostgreSQL data-CRUD (plugin data / working memory / world-data ledger /
+ * PostgreSQL data-CRUD (plugin data / working memory /
  * lorebook) — a thin adapter over the shared `common/sql-data-crud.ts` query
  * layer. Supplies the PG runner, PG tables, and PG JSON read/write gateways;
  * all query logic is shared with the SQLite backend.
@@ -21,7 +21,6 @@ export function createPgDataCrud(getDb: () => PgDb): PgDataCrud {
     runner: createPgSqlRunner(getDb),
     tables: {
       pluginData: schema.pluginData,
-      worldDataImportLedger: schema.worldDataImportLedger,
       lorebookEntries: schema.lorebookEntries,
       recordChanges: schema.recordChanges,
       sessionWriteCounters: schema.sessionWriteCounters,
