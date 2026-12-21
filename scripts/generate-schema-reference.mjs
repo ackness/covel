@@ -29,14 +29,9 @@ const PAGES = [
     file: "`world.yaml`",
   },
   {
-    schema: "world-data.schema.json",
-    page: "world-data-descriptor.md",
-    file: "`data/world.data.yaml`",
-  },
-  {
     schema: "world-dimensions.schema.json",
     page: "world-dimensions.md",
-    file: "`data/dimensions.yaml`",
+    file: "`content/*.yaml` (`world.dimensions@1`)",
   },
   {
     schema: "plugin-manifest.schema.json",

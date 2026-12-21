@@ -68,7 +68,10 @@
     },
     "runtimeType": {
       "type": "string",
-      "enum": ["agent", "function"]
+      "enum": [
+        "agent",
+        "function"
+      ]
     },
     "handler": {
       "type": "string"
@@ -102,7 +105,9 @@
                   "description": "Name of the tool to force."
                 }
               },
-              "required": ["name"],
+              "required": [
+                "name"
+              ],
               "additionalProperties": false
             }
           ],
@@ -126,7 +131,9 @@
           "description": "Number of most recent turns kept in the agent's prompt history. `0` sends no history."
         }
       },
-      "required": ["maxTurns"],
+      "required": [
+        "maxTurns"
+      ],
       "additionalProperties": false,
       "description": "Bounds the agent's prompt history. When omitted, the runtime sees the shared session history."
     },
@@ -181,14 +188,21 @@
       "properties": {
         "preset": {
           "type": "string",
-          "enum": ["story", "actor", "system"]
+          "enum": [
+            "story",
+            "actor",
+            "system"
+          ]
         },
         "steering": {
           "type": "boolean"
         },
         "fallback": {
           "type": "string",
-          "enum": ["submit-output", "fail"]
+          "enum": [
+            "submit-output",
+            "fail"
+          ]
         },
         "corrections": {
           "type": "object",
@@ -240,7 +254,10 @@
     },
     "outputKind": {
       "type": "string",
-      "enum": ["story", "system"]
+      "enum": [
+        "story",
+        "system"
+      ]
     },
     "concealed": {
       "type": "boolean"
@@ -254,7 +271,11 @@
         },
         "priority": {
           "type": "string",
-          "enum": ["high", "normal", "low"]
+          "enum": [
+            "high",
+            "normal",
+            "low"
+          ]
         },
         "order": {
           "type": "integer",
@@ -293,7 +314,13 @@
     },
     "stage": {
       "type": "string",
-      "enum": ["setup", "pre-turn", "narrative", "post-turn", "audit"]
+      "enum": [
+        "setup",
+        "pre-turn",
+        "narrative",
+        "post-turn",
+        "audit"
+      ]
     },
     "after": {
       "type": "array",
@@ -313,7 +340,9 @@
                     "minLength": 1
                   }
                 },
-                "required": ["runtime"],
+                "required": [
+                  "runtime"
+                ],
                 "additionalProperties": false
               },
               {
@@ -325,10 +354,15 @@
                   },
                   "cardinality": {
                     "type": "string",
-                    "enum": ["one", "all"]
+                    "enum": [
+                      "one",
+                      "all"
+                    ]
                   }
                 },
-                "required": ["capability"],
+                "required": [
+                  "capability"
+                ],
                 "additionalProperties": false
               }
             ]
@@ -353,10 +387,15 @@
               },
               "scope": {
                 "type": "string",
-                "enum": ["turn", "session"]
+                "enum": [
+                  "turn",
+                  "session"
+                ]
               }
             },
-            "required": ["runtime"],
+            "required": [
+              "runtime"
+            ],
             "additionalProperties": false
           },
           {
@@ -368,14 +407,22 @@
               },
               "cardinality": {
                 "type": "string",
-                "enum": ["one", "all"]
+                "enum": [
+                  "one",
+                  "all"
+                ]
               },
               "scope": {
                 "type": "string",
-                "enum": ["turn", "session"]
+                "enum": [
+                  "turn",
+                  "session"
+                ]
               }
             },
-            "required": ["capability"],
+            "required": [
+              "capability"
+            ],
             "additionalProperties": false
           }
         ]
@@ -400,7 +447,9 @@
                     "minLength": 1
                   }
                 },
-                "required": ["runtime"],
+                "required": [
+                  "runtime"
+                ],
                 "additionalProperties": false
               },
               {
@@ -412,10 +461,15 @@
                   },
                   "cardinality": {
                     "type": "string",
-                    "enum": ["one", "all"]
+                    "enum": [
+                      "one",
+                      "all"
+                    ]
                   }
                 },
-                "required": ["capability"],
+                "required": [
+                  "capability"
+                ],
                 "additionalProperties": false
               }
             ]
@@ -443,7 +497,9 @@
             ]
           }
         },
-        "required": ["from"],
+        "required": [
+          "from"
+        ],
         "additionalProperties": false
       }
     },
@@ -537,19 +593,30 @@
                 "type": "string",
                 "pattern": "^https:\\/\\/[^/?#@]+$",
                 "description": "HTTPS origin the runtime may call, without path, query or credentials.",
-                "examples": ["https://api.example.com"]
+                "examples": [
+                  "https://api.example.com"
+                ]
               },
               "methods": {
                 "minItems": 1,
                 "type": "array",
                 "items": {
                   "type": "string",
-                  "enum": ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"]
+                  "enum": [
+                    "GET",
+                    "POST",
+                    "PUT",
+                    "PATCH",
+                    "DELETE",
+                    "HEAD"
+                  ]
                 },
                 "description": "HTTP methods allowed for the origin. Entries must be unique."
               }
             },
-            "required": ["origin"],
+            "required": [
+              "origin"
+            ],
             "additionalProperties": false
           },
           "description": "Upper bound of the HTTP origins and methods the runtime may use."
@@ -598,7 +665,9 @@
               "description": "Port strategy (`\"ephemeral\"` default) or ordered fallback port list."
             }
           },
-          "required": ["path"],
+          "required": [
+            "path"
+          ],
           "additionalProperties": false,
           "description": "Temporary localhost callback listener permissions for OAuth flows."
         },
@@ -624,7 +693,10 @@
     },
     "execution": {
       "type": "string",
-      "enum": ["sync", "background"]
+      "enum": [
+        "sync",
+        "background"
+      ]
     },
     "turnCompletion": {
       "type": "object",
@@ -653,7 +725,10 @@
         },
         "mode": {
           "type": "string",
-          "enum": ["await", "detached"],
+          "enum": [
+            "await",
+            "detached"
+          ],
           "description": "`await` makes the turn wait for this runtime. `detached` lets the turn finish first. Defaults to `await`."
         }
       },
@@ -708,7 +783,10 @@
                 "pattern": "^[A-Za-z0-9_-]{1,64}$"
               }
             },
-            "required": ["contract", "name"],
+            "required": [
+              "contract",
+              "name"
+            ],
             "additionalProperties": false
           }
         },
@@ -727,11 +805,19 @@
                 "type": "array",
                 "items": {
                   "type": "string",
-                  "enum": ["get", "list", "upsert", "update"]
+                  "enum": [
+                    "get",
+                    "list",
+                    "upsert",
+                    "update"
+                  ]
                 }
               }
             },
-            "required": ["dataset", "tools"],
+            "required": [
+              "dataset",
+              "tools"
+            ],
             "additionalProperties": false
           }
         }
@@ -778,13 +864,19 @@
                     "type": "string",
                     "minLength": 1,
                     "description": "Tag that wraps the injected block in the prompt.",
-                    "examples": ["<existing-affinity>"]
+                    "examples": [
+                      "<existing-affinity>"
+                    ]
                   },
                   "format": {
                     "default": "summary",
                     "description": "`summary` lists key, update time and truncated JSON. `ids-only` lists keys. `full` lists complete JSON. Defaults to `summary`.",
                     "type": "string",
-                    "enum": ["summary", "full", "ids-only"]
+                    "enum": [
+                      "summary",
+                      "full",
+                      "ids-only"
+                    ]
                   },
                   "maxEntries": {
                     "default": 50,
@@ -805,7 +897,11 @@
                     }
                   }
                 },
-                "required": ["kind", "namespace", "as"],
+                "required": [
+                  "kind",
+                  "namespace",
+                  "as"
+                ],
                 "additionalProperties": false
               },
               {
@@ -829,7 +925,9 @@
                             "minLength": 1
                           }
                         },
-                        "required": ["runtime"],
+                        "required": [
+                          "runtime"
+                        ],
                         "additionalProperties": false
                       },
                       {
@@ -841,10 +939,15 @@
                           },
                           "cardinality": {
                             "type": "string",
-                            "enum": ["one", "all"]
+                            "enum": [
+                              "one",
+                              "all"
+                            ]
                           }
                         },
-                        "required": ["capability"],
+                        "required": [
+                          "capability"
+                        ],
                         "additionalProperties": false
                       }
                     ]
@@ -872,7 +975,12 @@
                     "type": "boolean"
                   }
                 },
-                "required": ["kind", "name", "from", "recordAs"],
+                "required": [
+                  "kind",
+                  "name",
+                  "from",
+                  "recordAs"
+                ],
                 "additionalProperties": false
               },
               {
@@ -884,14 +992,22 @@
                   },
                   "from": {
                     "type": "string",
-                    "enum": ["turn-digest@1", "operations@1", "story-context@1"]
+                    "enum": [
+                      "turn-digest@1",
+                      "operations@1",
+                      "story-context@1"
+                    ]
                   },
                   "name": {
                     "type": "string",
                     "pattern": "^[a-zA-Z][a-zA-Z0-9_-]*$"
                   }
                 },
-                "required": ["kind", "from", "name"],
+                "required": [
+                  "kind",
+                  "from",
+                  "name"
+                ],
                 "additionalProperties": false
               }
             ]
@@ -911,12 +1027,18 @@
               "minLength": 1
             }
           },
-          "required": ["tool"],
+          "required": [
+            "tool"
+          ],
           "additionalProperties": false
         },
         "live": {
           "type": "string",
-          "enum": ["off", "units", "text"]
+          "enum": [
+            "off",
+            "units",
+            "text"
+          ]
         },
         "schema": {
           "type": "string",
@@ -933,7 +1055,11 @@
       "properties": {
         "type": {
           "type": "string",
-          "enum": ["auto", "manual", "event"],
+          "enum": [
+            "auto",
+            "manual",
+            "event"
+          ],
           "description": "`auto` runs in its stage every turn, or every `every`-th turn. `manual` runs on an explicit RPC call. `event` runs when `topic` is emitted."
         },
         "every": {
@@ -965,7 +1091,9 @@
           "description": "First logical turn at which the runtime may trigger. When unset, it triggers as soon as its stage opens."
         }
       },
-      "required": ["type"],
+      "required": [
+        "type"
+      ],
       "additionalProperties": false
     },
     "dataSchemas": {
@@ -982,13 +1110,19 @@
           "visibility": {
             "default": "public",
             "type": "string",
-            "enum": ["public", "hidden"],
+            "enum": [
+              "public",
+              "hidden"
+            ],
             "description": "Visibility of received world records. Defaults to public."
           },
           "readMode": {
             "default": "readonly",
             "type": "string",
-            "enum": ["readonly", "seed"],
+            "enum": [
+              "readonly",
+              "seed"
+            ],
             "description": "Read from the bound revision or seed mutable state once. Defaults to readonly."
           },
           "assets": {
@@ -999,7 +1133,10 @@
                 "type": "array",
                 "items": {
                   "type": "string",
-                  "enum": ["image", "audio"]
+                  "enum": [
+                    "image",
+                    "audio"
+                  ]
                 },
                 "description": "Kinds of world assets accepted by this receiver."
               },
@@ -1019,7 +1156,10 @@
                 "description": "Maximum size in bytes of each referenced asset."
               }
             },
-            "required": ["kinds", "refPaths"],
+            "required": [
+              "kinds",
+              "refPaths"
+            ],
             "additionalProperties": false,
             "description": "Assets referenced by this namespace."
           },
@@ -1052,10 +1192,17 @@
             "type": "boolean"
           }
         },
-        "required": ["schema", "schemaVersion", "acceptsWorldData"],
+        "required": [
+          "schema",
+          "schemaVersion",
+          "acceptsWorldData"
+        ],
         "additionalProperties": false,
         "not": {
-          "required": ["visibility", "lorebook"],
+          "required": [
+            "visibility",
+            "lorebook"
+          ],
           "properties": {
             "visibility": {
               "const": "hidden"
@@ -1118,7 +1265,12 @@
             "type": "array",
             "items": {
               "type": "string",
-              "enum": ["get", "list", "upsert", "update"]
+              "enum": [
+                "get",
+                "list",
+                "upsert",
+                "update"
+              ]
             },
             "description": "Dataset tools an agent may select."
           },
@@ -1129,7 +1281,12 @@
             "description": "What the dataset holds, in English. Agents read it in the description of each dataset tool."
           }
         },
-        "required": ["namespace", "schema", "ops", "tools"],
+        "required": [
+          "namespace",
+          "schema",
+          "ops",
+          "tools"
+        ],
         "additionalProperties": false
       }
     },
@@ -1234,17 +1391,27 @@
                   "description": "Label shown for the option."
                 }
               },
-              "required": ["value", "label"]
+              "required": [
+                "value",
+                "label"
+              ]
             },
             "description": "Choices of a `select` control."
           }
         },
-        "required": ["key", "type", "label"],
+        "required": [
+          "key",
+          "type",
+          "label"
+        ],
         "additionalProperties": false
       },
       "description": "Player-configurable settings. A world can preset them with `pluginSettings`."
     }
   },
-  "required": ["name", "description"],
+  "required": [
+    "name",
+    "description"
+  ],
   "additionalProperties": false
 }

@@ -72,9 +72,91 @@
           }
         ],
         "description": "Natural-language rule for how the value changes in play. When non-empty, the dimension tracker settles it after each turn. Omit it for static setting."
+      },
+      "transitions": {
+        "maxItems": 16,
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "description": "Stable identifier of this transition within the dimension."
+            },
+            "description": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              ],
+              "description": "Human-readable note explaining what this transition computes."
+            },
+            "when": {
+              "description": "Optional three-valued guard condition; when false or undecided, the transition is skipped atomically.",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/__schema1"
+                }
+              ]
+            },
+            "set": {
+              "minItems": 1,
+              "maxItems": 16,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "maxItems": 16,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "description": "Fixed property path within the owning dimension's `properties`."
+                  },
+                  "value": {
+                    "description": "Bounded deterministic expression producing the new field value.",
+                    "allOf": [
+                      {
+                        "$ref": "#/definitions/__schema2"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "path",
+                  "value"
+                ],
+                "additionalProperties": false
+              },
+              "description": "Atomic list of fixed-path field assignments applied within this dimension."
+            }
+          },
+          "required": [
+            "id",
+            "set"
+          ],
+          "additionalProperties": false
+        },
+        "description": "Embedded deterministic state transitions evaluated in code after each turn."
       }
     },
-    "required": ["name", "schema", "initialValue"],
+    "required": [
+      "name",
+      "schema",
+      "initialValue"
+    ],
     "additionalProperties": false
   },
   "definitions": {
@@ -247,12 +329,25 @@
           },
           "description": "Display labels keyed by enum member. A label never replaces the stored value."
         },
+        "x-format": {
+          "type": "string",
+          "enum": [
+            "percent",
+            "meter",
+            "badge",
+            "countdown",
+            "boolean-flag"
+          ],
+          "description": "Optional display formatting hint for UI panels."
+        },
         "x-derive": {
           "type": "object",
           "properties": {
             "source": {
               "type": "string",
-              "enum": ["clock.elapsedSinceStart"],
+              "enum": [
+                "clock.elapsedSinceStart"
+              ],
               "description": "What the value is computed from. `clock.elapsedSinceStart` is the time on the world clock since the session began, in the clock's base unit: minutes on a calendar, phases on a phase clock."
             },
             "start": {
@@ -288,21 +383,763 @@
                   },
                   "value": {
                     "description": "The value of the field while the number is in range.",
-                    "type": ["string", "number", "boolean"]
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean"
+                    ]
                   }
                 },
-                "required": ["value"],
+                "required": [
+                  "value"
+                ],
                 "additionalProperties": false
               },
               "description": "Turns the number into a label: the first range that holds the number gives the value. The last range has no bounds. Without `ranges` the value is the number itself."
             }
           },
-          "required": ["source"],
+          "required": [
+            "source"
+          ],
           "additionalProperties": false,
           "description": "Computes this value from the world clock in code, in the turn the clock moves: `start + perUnit * source`, kept inside `min` / `max`, or the label `ranges` gives for that number. No model writes a derived value. Allowed on the value itself or on a property reached through `properties` only."
         }
       },
       "additionalProperties": false
+    },
+    "__schema1": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "all": {
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "allOf": [
+                  {
+                    "$ref": "#/definitions/__schema1"
+                  }
+                ]
+              },
+              "description": "Holds when every child condition evaluates to true."
+            }
+          },
+          "required": [
+            "all"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "any": {
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "allOf": [
+                  {
+                    "$ref": "#/definitions/__schema1"
+                  }
+                ]
+              },
+              "description": "Holds when at least one child condition evaluates to true."
+            }
+          },
+          "required": [
+            "any"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "not": {
+              "description": "Three-valued negation (undecided stays undecided).",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/__schema1"
+                }
+              ]
+            }
+          },
+          "required": [
+            "not"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "dimension": {
+              "type": "string",
+              "pattern": "^[a-z][a-zA-Z0-9_-]{0,63}$",
+              "description": "ID of the dimension whose value is tested."
+            },
+            "self": {
+              "anyOf": [
+                {
+                  "type": "boolean",
+                  "const": true
+                },
+                {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ],
+              "description": "Test the owning dimension's current value (`true` for root, or a field path)."
+            },
+            "prev": {
+              "anyOf": [
+                {
+                  "type": "boolean",
+                  "const": true
+                },
+                {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ],
+              "description": "Test the owning dimension's pre-turn committed value (`true` for root, or a field path)."
+            },
+            "clock": {
+              "type": "string",
+              "enum": [
+                "elapsedSinceStart",
+                "deltaElapsed"
+              ],
+              "description": "World clock metric to test (`elapsedSinceStart` or `deltaElapsed`)."
+            },
+            "path": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      }
+                    ]
+                  }
+                }
+              ],
+              "description": "Property path inside the tested dimension, `self`, or `prev`."
+            },
+            "equals": {
+              "description": "True when the resolved value equals this JSON value."
+            },
+            "notEquals": {
+              "description": "True when the resolved value is present and differs from this JSON value."
+            },
+            "in": {
+              "type": "array",
+              "items": {},
+              "description": "True when the resolved value matches any member of this list."
+            },
+            "gte": {
+              "type": "number",
+              "description": "True when the resolved number is greater than or equal to this bound."
+            },
+            "gt": {
+              "type": "number",
+              "description": "True when the resolved number is strictly greater than this bound."
+            },
+            "lte": {
+              "type": "number",
+              "description": "True when the resolved number is less than or equal to this bound."
+            },
+            "lt": {
+              "type": "number",
+              "description": "True when the resolved number is strictly less than this bound."
+            },
+            "exists": {
+              "type": "boolean",
+              "description": "Tests whether the target path is present and non-null."
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "__schema2": {
+      "anyOf": [
+        {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "ref": {
+              "type": "object",
+              "properties": {
+                "dimension": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-zA-Z0-9_-]{0,63}$",
+                  "description": "ID of another dimension to read."
+                },
+                "self": {
+                  "anyOf": [
+                    {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        {
+                          "type": "array",
+                          "items": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  ],
+                  "description": "Read the owning dimension's current value (`true` for root, or a field path)."
+                },
+                "prev": {
+                  "anyOf": [
+                    {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        {
+                          "type": "array",
+                          "items": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    }
+                  ],
+                  "description": "Read the owning dimension's pre-turn committed value (`true` for root, or a field path)."
+                },
+                "clock": {
+                  "type": "string",
+                  "enum": [
+                    "elapsedSinceStart",
+                    "deltaElapsed"
+                  ],
+                  "description": "World clock metric to read (`elapsedSinceStart` or `deltaElapsed`)."
+                },
+                "path": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          }
+                        ]
+                      }
+                    }
+                  ],
+                  "description": "Property path inside the referenced dimension, `self`, or `prev`."
+                }
+              },
+              "additionalProperties": false,
+              "description": "Read a dimension field, own field, pre-turn field, or clock metric."
+            }
+          },
+          "required": [
+            "ref"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "add": {
+              "type": "array",
+              "items": [
+                {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/__schema2"
+                    }
+                  ]
+                },
+                {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/__schema2"
+                    }
+                  ]
+                }
+              ],
+              "additionalItems": false,
+              "minItems": 2,
+              "maxItems": 2,
+              "description": "Sum of two numeric expressions."
+            }
+          },
+          "required": [
+            "add"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "sub": {
+              "type": "array",
+              "items": [
+                {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/__schema2"
+                    }
+                  ]
+                },
+                {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/__schema2"
+                    }
+                  ]
+                }
+              ],
+              "additionalItems": false,
+              "minItems": 2,
+              "maxItems": 2,
+              "description": "Difference of two numeric expressions."
+            }
+          },
+          "required": [
+            "sub"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "mul": {
+              "type": "array",
+              "items": [
+                {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/__schema2"
+                    }
+                  ]
+                },
+                {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/__schema2"
+                    }
+                  ]
+                }
+              ],
+              "additionalItems": false,
+              "minItems": 2,
+              "maxItems": 2,
+              "description": "Product of two numeric expressions."
+            }
+          },
+          "required": [
+            "mul"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "div": {
+              "type": "array",
+              "items": [
+                {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/__schema2"
+                    }
+                  ]
+                },
+                {
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/__schema2"
+                    }
+                  ]
+                }
+              ],
+              "additionalItems": false,
+              "minItems": 2,
+              "maxItems": 2,
+              "description": "Quotient of two numeric expressions (non-zero divisor)."
+            }
+          },
+          "required": [
+            "div"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "min": {
+              "minItems": 2,
+              "type": "array",
+              "items": {
+                "allOf": [
+                  {
+                    "$ref": "#/definitions/__schema2"
+                  }
+                ]
+              },
+              "description": "Minimum of two or more numeric expressions."
+            }
+          },
+          "required": [
+            "min"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "max": {
+              "minItems": 2,
+              "type": "array",
+              "items": {
+                "allOf": [
+                  {
+                    "$ref": "#/definitions/__schema2"
+                  }
+                ]
+              },
+              "description": "Maximum of two or more numeric expressions."
+            }
+          },
+          "required": [
+            "max"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "sum": {
+              "minItems": 1,
+              "type": "array",
+              "items": {
+                "allOf": [
+                  {
+                    "$ref": "#/definitions/__schema2"
+                  }
+                ]
+              },
+              "description": "Sum of one or more numeric expressions."
+            }
+          },
+          "required": [
+            "sum"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "clamp": {
+              "type": "object",
+              "properties": {
+                "value": {
+                  "description": "Numeric expression to clamp.",
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/__schema2"
+                    }
+                  ]
+                },
+                "min": {
+                  "type": "number",
+                  "description": "Inclusive lower bound."
+                },
+                "max": {
+                  "type": "number",
+                  "description": "Inclusive upper bound."
+                }
+              },
+              "required": [
+                "value",
+                "min",
+                "max"
+              ],
+              "additionalProperties": false,
+              "description": "Clamp a numeric expression within [min, max]."
+            }
+          },
+          "required": [
+            "clamp"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "round": {
+              "description": "Round a numeric expression to the nearest integer.",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/__schema2"
+                }
+              ]
+            }
+          },
+          "required": [
+            "round"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "floor": {
+              "description": "Floor a numeric expression to an integer.",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/__schema2"
+                }
+              ]
+            }
+          },
+          "required": [
+            "floor"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "ceil": {
+              "description": "Ceiling of a numeric expression to an integer.",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/__schema2"
+                }
+              ]
+            }
+          },
+          "required": [
+            "ceil"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "trunc": {
+              "description": "Truncate a numeric expression toward zero.",
+              "allOf": [
+                {
+                  "$ref": "#/definitions/__schema2"
+                }
+              ]
+            }
+          },
+          "required": [
+            "trunc"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "match": {
+              "type": "object",
+              "properties": {
+                "value": {
+                  "description": "Expression whose scalar result is matched against `cases`.",
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/__schema2"
+                    }
+                  ]
+                },
+                "cases": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "additionalProperties": {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "description": "Mapping from scalar stringified value to constant output."
+                },
+                "default": {
+                  "description": "Fallback constant when no entry in `cases` matches.",
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "value",
+                "cases"
+              ],
+              "additionalProperties": false,
+              "description": "Map a scalar expression value to a finite constant."
+            }
+          },
+          "required": [
+            "match"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "applyRate": {
+              "type": "object",
+              "properties": {
+                "base": {
+                  "description": "Starting integer/numeric value before applying the rate delta.",
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/__schema2"
+                    }
+                  ]
+                },
+                "delta": {
+                  "description": "Fractional change to accumulate with the stored remainder.",
+                  "allOf": [
+                    {
+                      "$ref": "#/definitions/__schema2"
+                    }
+                  ]
+                },
+                "remainderKey": {
+                  "type": "string",
+                  "pattern": "^[a-zA-Z0-9_-]{1,64}$",
+                  "description": "Stable key under this dimension's private transitionState.remainders."
+                },
+                "min": {
+                  "type": "number",
+                  "description": "Optional inclusive lower clamp for the resulting value."
+                },
+                "max": {
+                  "type": "number",
+                  "description": "Optional inclusive upper clamp for the resulting value."
+                }
+              },
+              "required": [
+                "base",
+                "delta",
+                "remainderKey"
+              ],
+              "additionalProperties": false,
+              "description": "Apply a fractional delta to `base` while preserving exact fractional remainder across turns."
+            }
+          },
+          "required": [
+            "applyRate"
+          ],
+          "additionalProperties": false
+        }
+      ]
     }
   }
 }

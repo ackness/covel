@@ -21,23 +21,40 @@
             "maxLength": 2000
           }
         },
-        "required": ["characterId"],
+        "required": [
+          "characterId"
+        ],
         "additionalProperties": false
       }
     },
     "order": {
       "type": "string",
-      "enum": ["sequential", "parallel"]
+      "enum": [
+        "sequential",
+        "parallel"
+      ]
     },
     "narrator": {
       "type": "string",
-      "enum": ["before", "after", "none"]
+      "enum": [
+        "before",
+        "after",
+        "none"
+      ]
     },
     "yieldHint": {
       "type": "string",
-      "enum": ["user", "continue"]
+      "enum": [
+        "user",
+        "continue"
+      ]
     }
   },
-  "required": ["actors", "order", "narrator", "yieldHint"],
+  "required": [
+    "actors",
+    "order",
+    "narrator",
+    "yieldHint"
+  ],
   "additionalProperties": false
 }

@@ -16,6 +16,9 @@
       "maxLength": 2000
     }
   },
-  "required": ["characterId", "brief"],
+  "required": [
+    "characterId",
+    "brief"
+  ],
   "additionalProperties": false
 }

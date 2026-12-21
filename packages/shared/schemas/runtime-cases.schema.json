@@ -99,7 +99,11 @@
           },
           "mode": {
             "type": "string",
-            "enum": ["mock", "live", "both"],
+            "enum": [
+              "mock",
+              "live",
+              "both"
+            ],
             "description": "Modes that run this case; omitted means both."
           },
           "expect": {
@@ -133,7 +137,9 @@
                       "description": "Substring required in the runtime error."
                     }
                   },
-                  "required": ["status"],
+                  "required": [
+                    "status"
+                  ],
                   "additionalProperties": false
                 },
                 "description": "Runtime results that must exist."
@@ -180,7 +186,9 @@
                       "description": "Field that must exist on the record."
                     }
                   },
-                  "required": ["namespace"],
+                  "required": [
+                    "namespace"
+                  ],
                   "additionalProperties": false
                 },
                 "description": "Committed plugin data records that must exist."
@@ -239,7 +247,10 @@
             "description": "Artifacts to save after execution."
           }
         },
-        "required": ["name", "runtimeId"],
+        "required": [
+          "name",
+          "runtimeId"
+        ],
         "additionalProperties": false
       }
     },
@@ -346,7 +357,11 @@
               },
               "mode": {
                 "type": "string",
-                "enum": ["mock", "live", "both"],
+                "enum": [
+                  "mock",
+                  "live",
+                  "both"
+                ],
                 "description": "Modes that run this case; omitted means both."
               },
               "expect": {
@@ -380,7 +395,9 @@
                           "description": "Substring required in the runtime error."
                         }
                       },
-                      "required": ["status"],
+                      "required": [
+                        "status"
+                      ],
                       "additionalProperties": false
                     },
                     "description": "Runtime results that must exist."
@@ -427,7 +444,9 @@
                           "description": "Field that must exist on the record."
                         }
                       },
-                      "required": ["namespace"],
+                      "required": [
+                        "namespace"
+                      ],
                       "additionalProperties": false
                     },
                     "description": "Committed plugin data records that must exist."
@@ -486,13 +505,18 @@
                 "description": "Artifacts to save after execution."
               }
             },
-            "required": ["name", "runtimeId"],
+            "required": [
+              "name",
+              "runtimeId"
+            ],
             "additionalProperties": false
           },
           "description": "Non-empty list of runtime cases."
         }
       },
-      "required": ["cases"],
+      "required": [
+        "cases"
+      ],
       "additionalProperties": false
     }
   ]

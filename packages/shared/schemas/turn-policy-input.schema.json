@@ -50,18 +50,33 @@
               },
               "type": {
                 "type": "string",
-                "enum": ["form", "choice", "confirmation"]
+                "enum": [
+                  "form",
+                  "choice",
+                  "confirmation"
+                ]
               }
             },
-            "required": ["turnId", "interactionId", "type"],
+            "required": [
+              "turnId",
+              "interactionId",
+              "type"
+            ],
             "additionalProperties": false
           },
           "source": {
             "type": "string",
-            "enum": ["player", "system"]
+            "enum": [
+              "player",
+              "system"
+            ]
           }
         },
-        "required": ["seatId", "kind", "source"],
+        "required": [
+          "seatId",
+          "kind",
+          "source"
+        ],
         "additionalProperties": false
       }
     },
@@ -81,7 +96,10 @@
             "maxLength": 80
           }
         },
-        "required": ["characterId", "name"],
+        "required": [
+          "characterId",
+          "name"
+        ],
         "additionalProperties": false
       }
     },
@@ -93,7 +111,11 @@
         "properties": {
           "kind": {
             "type": "string",
-            "enum": ["narration", "dialogue", "action"],
+            "enum": [
+              "narration",
+              "dialogue",
+              "action"
+            ],
             "description": "narration: scene and description; dialogue: one character's spoken lines; action: what one character does."
           },
           "speaker": {
@@ -108,7 +130,10 @@
             "description": "Complete prose for this segment, with no blank line inside. Start a new segment when the speaker changes."
           }
         },
-        "required": ["kind", "text"],
+        "required": [
+          "kind",
+          "text"
+        ],
         "additionalProperties": false
       }
     },
@@ -126,11 +151,19 @@
           "maximum": 64
         }
       },
-      "required": ["maxActors", "maxSubagentCalls"],
+      "required": [
+        "maxActors",
+        "maxSubagentCalls"
+      ],
       "additionalProperties": false
     }
   },
-  "required": ["actions", "present", "recentSegments", "limits"],
+  "required": [
+    "actions",
+    "present",
+    "recentSegments",
+    "limits"
+  ],
   "additionalProperties": false,
   "definitions": {
     "__schema0": {

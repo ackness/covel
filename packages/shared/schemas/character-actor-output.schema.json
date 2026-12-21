@@ -11,7 +11,10 @@
         "properties": {
           "kind": {
             "type": "string",
-            "enum": ["dialogue", "action"]
+            "enum": [
+              "dialogue",
+              "action"
+            ]
           },
           "text": {
             "type": "string",
@@ -19,7 +22,10 @@
             "maxLength": 4000
           }
         },
-        "required": ["kind", "text"],
+        "required": [
+          "kind",
+          "text"
+        ],
         "additionalProperties": false
       }
     },
@@ -28,6 +34,8 @@
       "maxLength": 2000
     }
   },
-  "required": ["segments"],
+  "required": [
+    "segments"
+  ],
   "additionalProperties": false
 }

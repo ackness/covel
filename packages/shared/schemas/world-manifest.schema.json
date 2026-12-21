@@ -15,7 +15,9 @@
       "minLength": 1,
       "pattern": "^[a-z][a-z0-9-]*$",
       "description": "Stable world ID: lowercase letters, digits and hyphens, starting with a letter. Defaults to the name of the world's directory.",
-      "examples": ["my-world"]
+      "examples": [
+        "my-world"
+      ]
     },
     "name": {
       "anyOf": [
@@ -37,7 +39,9 @@
     "version": {
       "type": "string",
       "description": "Version of the world package.",
-      "examples": ["0.1.0"]
+      "examples": [
+        "0.1.0"
+      ]
     },
     "summary": {
       "anyOf": [
@@ -75,14 +79,18 @@
           "minLength": 1,
           "maxLength": 80,
           "description": "Name of the person or team. Shown as written in every language.",
-          "examples": ["Jane Doe"]
+          "examples": [
+            "Jane Doe"
+          ]
         },
         "url": {
           "type": "string",
           "maxLength": 2048,
           "pattern": "^https:\\/\\/\\S+$",
           "description": "The author's own page. `https` only.",
-          "examples": ["https://example.com"]
+          "examples": [
+            "https://example.com"
+          ]
         },
         "about": {
           "anyOf": [
@@ -131,23 +139,32 @@
                   }
                 ],
                 "description": "Text of the link.",
-                "examples": ["Discord"]
+                "examples": [
+                  "Discord"
+                ]
               },
               "url": {
                 "type": "string",
                 "maxLength": 2048,
                 "pattern": "^https:\\/\\/\\S+$",
                 "description": "Address of the link. `https` only. The player sees the full address and confirms before it opens.",
-                "examples": ["https://example.com/community"]
+                "examples": [
+                  "https://example.com/community"
+                ]
               }
             },
-            "required": ["label", "url"],
+            "required": [
+              "label",
+              "url"
+            ],
             "additionalProperties": false
           },
           "description": "Links the author wants players to see, such as a community, a support page or other work. At most 6."
         }
       },
-      "required": ["name"],
+      "required": [
+        "name"
+      ],
       "additionalProperties": false,
       "description": "Who made the package. Shown on the package's cards before play, never during play."
     },
@@ -156,14 +173,19 @@
       "minLength": 1,
       "maxLength": 64,
       "description": "License of the package: an SPDX identifier or a short name.",
-      "examples": ["MIT", "CC-BY-4.0"]
+      "examples": [
+        "MIT",
+        "CC-BY-4.0"
+      ]
     },
     "homepage": {
       "type": "string",
       "maxLength": 2048,
       "pattern": "^https:\\/\\/\\S+$",
       "description": "Page of the package itself, such as its repository or documentation. `https` only.",
-      "examples": ["https://example.com/my-package"]
+      "examples": [
+        "https://example.com/my-package"
+      ]
     },
     "plugins": {
       "maxItems": 256,
@@ -238,7 +260,10 @@
       "type": "object",
       "properties": {
         "types": {
-          "default": ["npc", "companion"],
+          "default": [
+            "npc",
+            "companion"
+          ],
           "description": "Character types besides the reserved `player`. Defaults to `npc` and `companion`.",
           "type": "array",
           "items": {
@@ -258,7 +283,9 @@
           "description": "Attribute definitions. Display order follows array order."
         }
       },
-      "required": ["attributes"],
+      "required": [
+        "attributes"
+      ],
       "additionalProperties": false
     },
     "pluginSettings": {
@@ -279,7 +306,10 @@
       "anyOf": [
         {
           "type": "string",
-          "enum": ["stage", "parsed"]
+          "enum": [
+            "stage",
+            "parsed"
+          ]
         },
         {
           "type": "string"
@@ -299,13 +329,18 @@
         }
       ],
       "description": "Cover image asset ID or path under assets/.",
-      "examples": ["assets/gallery/world-cover.webp"]
+      "examples": [
+        "assets/gallery/world-cover.webp"
+      ]
     },
     "accentColor": {
       "type": "string",
       "pattern": "^(?:#[0-9a-fA-F]{6}|oklch\\(\\s*\\d+(?:\\.\\d+)?%?\\s+\\d+(?:\\.\\d+)?\\s+\\d+(?:\\.\\d+)?\\s*\\))$",
       "description": "Accent colour of the world's cards and headings: a hex colour (`#rrggbb`) or an `oklch(L C H)` colour, with Oklab lightness from 55% to 90%. World loading discards invalid values and logs a warning; authoring validation reports them as errors. Without a valid value the app derives one from the world ID.",
-      "examples": ["#c9a24b", "oklch(72% 0.12 75)"]
+      "examples": [
+        "#c9a24b",
+        "oklch(72% 0.12 75)"
+      ]
     },
     "themeMusic": {
       "anyOf": [
@@ -319,10 +354,16 @@
         }
       ],
       "description": "World list music asset ID or path under assets/.",
-      "examples": ["assets/music/theme.mp3"]
+      "examples": [
+        "assets/music/theme.mp3"
+      ]
     }
   },
-  "required": ["name", "summary", "defaultLocale"],
+  "required": [
+    "name",
+    "summary",
+    "defaultLocale"
+  ],
   "additionalProperties": false,
   "definitions": {
     "__schema0": {
@@ -376,7 +417,10 @@
         },
         "itemType": {
           "type": "string",
-          "enum": ["string", "number"],
+          "enum": [
+            "string",
+            "number"
+          ],
           "description": "Element type. For `array` only."
         },
         "options": {
@@ -395,12 +439,22 @@
         },
         "valueType": {
           "type": "string",
-          "enum": ["string", "number", "boolean"],
+          "enum": [
+            "string",
+            "number",
+            "boolean"
+          ],
           "description": "Value type of each entry. For `map` only; defaults to string."
         },
         "category": {
           "type": "string",
-          "enum": ["stats", "bio", "abilities", "equipment", "social"],
+          "enum": [
+            "stats",
+            "bio",
+            "abilities",
+            "equipment",
+            "social"
+          ],
           "description": "Group used by the character panel and by prompt context. `stats` are meters the status bar shows (health, stress); `abilities` are what checks and point buy use; `social` holds relationships; `bio` identity text; `equipment` what the character carries."
         },
         "description": {
@@ -421,7 +475,12 @@
           "description": "What the attribute means. Shown to the player and given to the model."
         }
       },
-      "required": ["id", "name", "type", "category"],
+      "required": [
+        "id",
+        "name",
+        "type",
+        "category"
+      ],
       "additionalProperties": false
     }
   }
