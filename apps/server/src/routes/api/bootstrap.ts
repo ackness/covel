@@ -38,6 +38,11 @@ import {
   loadServerTrust,
   type TrustedSourcesRef,
 } from "./bootstrap/server-trust.js";
+import { worldReadonlyView } from "../../world-data/v2-readonly-view.js";
+import {
+  authorizedSessionPluginIds,
+  runnablePluginIds,
+} from "./session/plugins.js";
 import { createBootstrapStorage } from "./bootstrap/storage.js";
 
 export type {
@@ -53,8 +58,7 @@ export async function bootstrapApi(
   const owned: BootstrapOwned = {};
   try {
     const eventBus = await createBootstrapEventBus(config, owned);
-    const storage = createBootstrapStorage(config, eventBus);
-    const { store, sessionLock } = storage;
+    const base = createBootstrapStorage(config, eventBus);
     const catalog = await discoverBootstrapPlugins(config, eventBus);
     const { registry } = catalog;
     let configDir: string;
@@ -74,6 +78,33 @@ export async function bootstrapApi(
     // Filled by the trust stage once server settings are loaded; read at
     // call time by everything built before it.
     const trust: TrustedSourcesRef = { current: undefined };
+    const store = worldReadonlyView(
+      base.store,
+      registry,
+      async (session, id): Promise<boolean> => {
+        await trust.current?.ensureFresh(id);
+        const entries = new Map(
+          session.activePlugins.flatMap((pluginId) => {
+            const entry = registry.getCurrent(pluginId);
+            return entry && !host.pluginFaults.isLatched(session.id, pluginId)
+              ? [[pluginId, entry] as const]
+              : [];
+          }),
+        );
+        const allowed = authorizedSessionPluginIds(
+          { getAll: () => entries },
+          host.rpc.rpcApprovalGate,
+          session,
+          trust.current,
+          { permissionService: trust.permissions },
+        );
+        return runnablePluginIds(allowed, { getAll: () => entries }).includes(
+          id,
+        );
+      },
+    );
+    const storage = { ...base, store };
+    const { sessionLock } = storage;
     const host = await createPluginHost({
       storage,
       eventBus,

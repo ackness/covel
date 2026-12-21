@@ -295,14 +295,6 @@ export function buildPluginDetail(
   return {
     ...summary,
     dataSchemas,
-    worldProjections: Object.fromEntries(
-      Object.entries(entry.worldProjections ?? {}).map(
-        ([projectionId, projection]) => [
-          projectionId,
-          { from: projection.from, outputs: projection.outputs },
-        ],
-      ),
-    ),
     declaredPluginDataNamespaces: uniqueSorted([
       ...Object.keys(dataSchemas),
       ...runtimes.flatMap((runtime) => runtime.writablePluginDataNamespaces),

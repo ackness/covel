@@ -49,15 +49,18 @@ defaultLocale: en-US
 `,
     "utf8",
   );
-  await mkdir(path.join(directory, "data"), { recursive: true });
+  await writeFile(path.join(directory, "WORLD.md"), "Public");
+  await mkdir(path.join(directory, "content"), { recursive: true });
   await writeFile(
-    path.join(directory, "data/dimensions.yaml"),
-    `tone:
-  name: tone
-  schema: {}
-  initialValue:
-    genres: [${genre}]
-    contentRating: teen`,
+    path.join(directory, "content/dimensions.yaml"),
+    `- contract: world.dimensions@1
+  key: tone
+  value:
+    name: tone
+    schema: {}
+    initialValue:
+      genres: [${genre}]
+      contentRating: teen`,
   );
 }
 

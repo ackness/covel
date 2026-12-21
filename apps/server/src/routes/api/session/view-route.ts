@@ -33,7 +33,10 @@ export function registerSessionViewRoute(routes: Hono<SessionRouteEnv>): void {
       view.session.branchEpoch !== (guard.session.branchEpoch ?? 0) ||
       view.session.branchEpoch !== (live.branchEpoch ?? 0)
     )
-      return c.json(errorBody(SESSION_BUSY_MESSAGE, { code: SESSION_BUSY_CODE }), 409);
+      return c.json(
+        errorBody(SESSION_BUSY_MESSAGE, { code: SESSION_BUSY_CODE }),
+        409,
+      );
     return c.json(view);
   });
 }
@@ -41,74 +44,80 @@ export function registerSessionViewRoute(routes: Hono<SessionRouteEnv>): void {
 export async function buildHydratedSessionView(c: Context, id: string) {
   const store = c.get("store");
   const pluginRegistry = c.get("pluginRegistry");
-    // Read before the snapshot: an event published while the snapshot is read
-    // is then both in the snapshot and after the cursor, never in neither.
-    const eventCursor = c.get("eventBus")?.headCursor(id) ?? null;
-    const execution = await getSessionExecutionStatus(
-      store,
-      id,
-      c.get("sessionLock"),
-    );
-    const snapshot = await buildSessionSnapshot(store, id);
-    if (!snapshot) return null;
-    const currentSession = await store.getSession(id);
-    if (!currentSession) return null;
-    const runnable = pluginRegistry ? runnablePluginIds(
-      currentSession.activePlugins,
-      pluginRegistry,
-    ) : [];
+  // Read before the snapshot: an event published while the snapshot is read
+  // is then both in the snapshot and after the cursor, never in neither.
+  const eventCursor = c.get("eventBus")?.headCursor(id) ?? null;
+  const execution = await getSessionExecutionStatus(
+    store,
+    id,
+    c.get("sessionLock"),
+  );
+  const snapshot = await buildSessionSnapshot(store, id);
+  if (!snapshot) return null;
+  const currentSession = await store.getSession(id);
+  if (!currentSession) return null;
+  const runnable = pluginRegistry
+    ? runnablePluginIds(currentSession.activePlugins, pluginRegistry)
+    : [];
 
-    const extensionHost = c.get("pluginExtensions");
-    // A bound provider that is not running only pauses the dimensions: the
-    // view shows the values it left, and nothing edits or settles them until
-    // it is back.
-    const providerRunning =
-      snapshot.dimensionProviderPluginId !== undefined &&
-      runnable.includes(snapshot.dimensionProviderPluginId);
-    const context =
-      providerRunning && extensionHost
-        ? await extensionHost
-            .createExecution({
-              sessionId: id,
-              locale: currentSession.locale,
-              settings: await loadSessionPluginSettings({
-                store,
-                pluginRegistry,
-                session: currentSession,
-              }),
-              signal: c.req.raw.signal,
-              runtimeIdentities: [...pluginRegistry.getAll()].flatMap(
-                ([pluginId, entry]) =>
-                  runnable.includes(pluginId)
-                    ? pluginRuntimeManifests(entry).map(
-                        (parsed) => parsed.manifest,
-                      )
-                    : [],
-              ),
-              world: await createWorldModelView(store, id),
-              readPluginData: (pluginId, namespace) =>
-                store.listPluginData(id, pluginId, namespace),
-            })
-            .run(sessionWorldContextV1, {})
-        : undefined;
-    if (
-      providerRunning &&
-      context?.dimensionProviderPluginId !== snapshot.dimensionProviderPluginId
-    )
-      throw new Error("Authoritative dimension context unavailable");
-    const view = {
-      ...snapshot,
-      ...(context?.dimensionRecovery
-        ? { dimensionRecovery: context.dimensionRecovery }
-        : {}),
-      execution,
-      eventCursor,
-      plugins: pluginRegistry ? buildSnapshotPluginList(
-        pluginRegistry,
-        new Set(runnable),
-        c.get("pluginFaults")?.latched(id),
-      ) : [],
-    };
-    const characterSchema = await store.getCharacterSchema(id);
-    return { ...view, characterSchema: characterSchema ? { ...characterSchema } : null };
+  const extensionHost = c.get("pluginExtensions");
+  // A bound provider that is not running only pauses the dimensions: the
+  // view shows the values it left, and nothing edits or settles them until
+  // it is back.
+  const providerRunning =
+    snapshot.dimensionProviderPluginId !== undefined &&
+    runnable.includes(snapshot.dimensionProviderPluginId);
+  const context =
+    providerRunning && extensionHost
+      ? await extensionHost
+          .createExecution({
+            sessionId: id,
+            locale: currentSession.locale,
+            settings: await loadSessionPluginSettings({
+              store,
+              pluginRegistry,
+              session: currentSession,
+            }),
+            signal: c.req.raw.signal,
+            runtimeIdentities: [...pluginRegistry.getAll()].flatMap(
+              ([pluginId, entry]) =>
+                runnable.includes(pluginId)
+                  ? pluginRuntimeManifests(entry).map(
+                      (parsed) => parsed.manifest,
+                    )
+                  : [],
+            ),
+            world: await createWorldModelView(store, id),
+            readPluginData: (pluginId, namespace) =>
+              store.listPluginData(id, pluginId, namespace),
+          })
+          .run(sessionWorldContextV1, {})
+      : undefined;
+  if (
+    providerRunning &&
+    context?.dimensionProviderPluginId !== snapshot.dimensionProviderPluginId
+  )
+    throw new Error("Authoritative dimension context unavailable");
+  const binding = await store.getSessionWorldBinding?.(id);
+  const view = {
+    ...(binding ? { worldRevisionId: binding.worldRevisionId } : {}),
+    ...snapshot,
+    ...(context?.dimensionRecovery
+      ? { dimensionRecovery: context.dimensionRecovery }
+      : {}),
+    execution,
+    eventCursor,
+    plugins: pluginRegistry
+      ? buildSnapshotPluginList(
+          pluginRegistry,
+          new Set(runnable),
+          c.get("pluginFaults")?.latched(id),
+        )
+      : [],
+  };
+  const characterSchema = await store.getCharacterSchema(id);
+  return {
+    ...view,
+    characterSchema: characterSchema ? { ...characterSchema } : null,
+  };
 }

@@ -5,9 +5,6 @@ import {
   inputInjectDeclSchema,
   outputKindSchema,
   triggerTypeSchema,
-  worldDataEffectSchema,
-  worldDataMergeModeSchema,
-  worldDataSourceKindSchema,
   isHiddenPluginDataNamespace,
 } from "@covel/shared";
 import type { PluginDetail } from "@covel/shared";
@@ -59,21 +56,6 @@ export interface SessionDiscoverySnapshot {
 // the `CovelEvent` union). Discovery therefore advertises exactly the closed
 // event set the kernel can emit — no hand-maintained list, no drift. (Asserted
 // by apps/server/tests/api/covel-event-contract.test.ts.)
-
-const WORLD_DATA_TARGET_URIS = [
-  "world:metadata.<path>",
-  "contract:<contractId>",
-  "contract:<contractId>+lorebook",
-  "lorebook",
-  "characters",
-  "media",
-] as const;
-
-const WORLD_DATA_SCHEMA_URIS = [
-  "covel://world/dimensions",
-  "contract:<contractId>",
-  "<local-json-schema-path>",
-] as const;
 
 function uniqueSorted(values: Iterable<string>): string[] {
   return [...new Set(values)].sort((a, b) => compareText(a, b));
@@ -145,13 +127,10 @@ export function buildFrameworkCapabilities(
       protocol: {
         events: uniqueSorted(Object.keys(COVEL_EVENT_META)),
       },
-      worldData: {
-        sourceKinds: enumValues(worldDataSourceKindSchema),
-        mergeModes: enumValues(worldDataMergeModeSchema),
-        effects: enumValues(worldDataEffectSchema),
-        targetUris: WORLD_DATA_TARGET_URIS,
-        schemaUris: WORLD_DATA_SCHEMA_URIS,
-        schemas: {},
+      worldContent: {
+        schemaVersion: 2,
+        visibility: ["public", "hidden"],
+        readMode: ["readonly", "seed"],
       },
     },
   };

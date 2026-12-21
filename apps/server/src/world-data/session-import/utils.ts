@@ -1,9 +1,8 @@
 import { isRecord } from "../../lib/is-record.js";
 import { access, readdir } from "node:fs/promises";
 import path from "node:path";
-import { readWorldManifestSource } from "../locale-overlays.js";
+import { readStructuredFile } from "../structured-file.js";
 import { resolveContainedPath } from "../safe-path.js";
-import type { OrderedWorldDataSource } from "../types.js";
 
 export async function fileExists(filePath: string): Promise<boolean> {
   try {
@@ -14,79 +13,19 @@ export async function fileExists(filePath: string): Promise<boolean> {
   }
 }
 
-export function sourceItems(value: unknown): readonly unknown[] {
-  return Array.isArray(value) ? value : [value];
-}
-
-/** What a diagnostic about one record of a source says about its place. */
-export interface RecordLocation {
-  /** Names the record in a message: `record [2] (id "gate")`. */
-  readonly label: string;
-  /** The source file, relative to the world directory. */
-  readonly path?: string;
-  /** The record's place in the file, such as `[2]`. */
-  readonly pointer?: string;
-}
-
-/**
- * Name one record of a source for a diagnostic: its file, its place in the
- * file and its key. `listed` says that the file holds a list of records.
- */
-export function recordLocation(
-  source: OrderedWorldDataSource,
-  value: unknown,
-  index: number,
-  listed: boolean,
-): RecordLocation {
-  const keyField = source.descriptor.key;
-  const key = keyField && isRecord(value) ? value[keyField] : undefined;
-  const named =
-    typeof key === "string" || typeof key === "number"
-      ? ` (${keyField} "${key}")`
-      : "";
+export async function readWorldManifest(worldRoot: string) {
+  const file = await resolveContainedPath(worldRoot, "world.yaml", {
+    rejectSymlinks: true,
+  });
+  if (!file) throw new Error("Missing world.yaml");
+  const raw = await readStructuredFile(file, "yaml");
+  if (!isRecord(raw)) throw new Error("Invalid world.yaml");
   return {
-    label: listed
-      ? `record [${index}]${named}`
-      : typeof value === "string"
-        ? "the text"
-        : `the record${named}`,
-    // A record that was not read from a file has no path to name.
-    ...(source.inlineValue === undefined
-      ? { path: source.descriptor.path }
-      : {}),
-    ...(listed ? { pointer: `[${index}]` } : {}),
+    id: typeof raw.id === "string" ? raw.id : path.basename(worldRoot),
+    defaultLocale:
+      typeof raw.defaultLocale === "string" ? raw.defaultLocale : undefined,
   };
 }
-
-export async function readWorldManifest(worldRoot: string): Promise<{
-  /** The written `id`, else the name of the world's directory. */
-  id?: string;
-  worldData?: string;
-  characterSchema?: unknown;
-  defaultLocale?: string;
-  /** The world's editions, from its locale files (`worldEditionLocales`). */
-  editions?: readonly string[];
-  themeMusic?: string;
-  cover?: string;
-}> {
-  // `world.<locale>.yaml` overlays are compiled in, as the world loader does.
-  const { raw, editions } = await readWorldManifestSource(worldRoot);
-  return isRecord(raw)
-    ? {
-        id: typeof raw.id === "string" ? raw.id : undefined,
-        characterSchema: raw.characterSchema,
-        defaultLocale:
-          typeof raw.defaultLocale === "string" ? raw.defaultLocale : undefined,
-        editions,
-        worldData:
-          typeof raw.worldData === "string" ? raw.worldData : undefined,
-        themeMusic:
-          typeof raw.themeMusic === "string" ? raw.themeMusic : undefined,
-        cover: typeof raw.cover === "string" ? raw.cover : undefined,
-      }
-    : {};
-}
-
 export async function resolveWorldRoot(
   worldId: string,
   worldsDirs: readonly string[],

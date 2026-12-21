@@ -1,10 +1,22 @@
+import type { WorldPublicContent } from "@covel/shared/world-content";
+import { readWorldPackage } from "../../src/world-data/v2-reader.js";
+
+async function recordsFor(
+  store: DataStore,
+  world: { id: string; publicContent?: WorldPublicContent },
+  contract: string,
+) {
+  const id = (await store.getWorld(world.id))?.currentRevisionId;
+  const content =
+    world.publicContent ??
+    (id ? (await store.getWorldRevision(id))?.publicContent : undefined);
+  if (!content) throw new Error("Missing public content");
+  return content.records
+    .filter((item) => item.contract === contract)
+    .map(({ contract, key, value }) => ({ contract, key, value }));
+}
+import { worldReadonlyView } from "../../src/world-data/v2-readonly-view.js";
 import { importWorldDataForSession } from "../helpers/world-data-import.js";
-import {
-  conventionsOfPlugins,
-  KERNEL_SOURCES,
-  setWorldDataConventions,
-} from "../../src/world-data/conventions.js";
-import { describeAuthoringSurface } from "../../src/authoring/describe.js";
 import { registerDimensionProvider } from "../helpers/dimension-provider.js";
 import {
   createPluginRegistry,
@@ -13,10 +25,6 @@ import {
   loadPluginDefinition,
   type PluginRegistry,
 } from "@covel/plugin-loader";
-import {
-  preflightWorldDataForSession,
-  syncWorldDataForSession,
-} from "../../src/world-data/session-import.js";
 import { worldTranslateRoutes } from "../../src/routes/api/worlds/translate.js";
 import { worldCrudRoutes } from "../../src/routes/api/worlds/crud.js";
 import { createInProcessSessionLock } from "../../src/lib/session-lock.js";
@@ -41,12 +49,16 @@ import {
 import type { ModelProviderAdapter } from "@covel/ai-provider";
 import { createAiStack, type AiStack } from "../../src/ai-setup.js";
 import { createPerRequestLlmMiddleware } from "../../src/middleware/per-request-llm.js";
-import { playerVisibleLore, worldEditionLocales } from "@covel/shared";
+import { worldEditionLocales } from "@covel/shared";
 import { type DataStore, type WorldRecord } from "@covel/store";
 import { createMemoryStore } from "@covel/store/memory";
 import * as worldCreation from "@covel/create";
 import { aiRoutes } from "../../src/routes/api/ai.js";
-import { loadSingleWorld } from "../../src/world-seed-loader.js";
+import { savePublication } from "../../src/world-data/v2-publisher.js";
+import {
+  loadWorldForPublication,
+  loadSingleWorld,
+} from "../../src/world-seed-loader.js";
 import { createApplicationWork } from "../../src/application-work.js";
 
 const WORLD_YAML = `id: generated-world
@@ -163,12 +175,14 @@ function createTestApp(
 interface SseEvent {
   type: string;
   message?: string;
-  world?: WorldRecord;
+  world?: WorldRecord & { publicContent?: WorldPublicContent };
   [field: string]: unknown;
 }
 
 /** The `done` event; a stream that ended without one fails the test. */
-function doneEvent(events: SseEvent[]): SseEvent & { world: WorldRecord } {
+function doneEvent(
+  events: SseEvent[],
+): SseEvent & { world: WorldRecord & { publicContent?: WorldPublicContent } } {
   const done = events.find((event) => event.type === "done");
   if (!done?.world) {
     throw new Error(`no done event with a world: ${JSON.stringify(events)}`);
@@ -209,7 +223,6 @@ describe("ai world generation route", () => {
   });
 
   afterEach(async () => {
-    setWorldDataConventions(KERNEL_SOURCES);
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
     if (previousStoreBackend === undefined) {
@@ -433,8 +446,9 @@ protocol = "openai-chat-v1"
       const dir = path.join(worldsDir, minimalWorld.id);
       if (route === "revise-world") {
         await worldCreation.writeWorldPackage(worldsDir, minimalWorld);
-        await store.createWorld(
-          (await loadSingleWorld(dir, { source: "generated-file" }))!,
+        await savePublication(
+          store,
+          await loadWorldForPublication(dir, { source: "generated-file" }),
         );
       }
       const before = await store.getWorld(minimalWorld.id);
@@ -493,10 +507,11 @@ protocol = "openai-chat-v1"
       };
       for (const fixture of [minimalWorld, otherWorld]) {
         await worldCreation.writeWorldPackage(worldsDir, fixture);
-        await store.createWorld(
-          (await loadSingleWorld(path.join(worldsDir, fixture.id), {
+        await savePublication(
+          store,
+          await loadWorldForPublication(path.join(worldsDir, fixture.id), {
             source: "generated-file",
-          }))!,
+          }),
         );
       }
       let entered!: () => void;
@@ -1004,14 +1019,25 @@ protocol = "openai-chat-v1"
       const events = await readSseJson(response);
       expect(events.filter((event) => event.type === "error")).toEqual([]);
       const done = doneEvent(events);
-      expect(done.world.metadata?.contractData).toEqual([
+      expect(await recordsFor(store, done.world, "memory.blocks@1")).toEqual([
         {
           contract: "memory.blocks@1",
           key: "world",
           value: { id: "world", blocks },
         },
       ]);
-      if (saveTarget === "return-only") await store.createWorld(done.world);
+      if (saveTarget === "return-only") {
+        const created = await app.request("/api/worlds", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            id: done.world.id,
+            name: done.world.name,
+            publicContent: done.world.publicContent,
+          }),
+        });
+        expect(created.status).toBe(201);
+      }
       const now = new Date().toISOString();
       await store.createSession({
         id: "memory-session",
@@ -1046,12 +1072,11 @@ protocol = "openai-chat-v1"
       ).toEqual([]);
       expect(
         (
-          await store.getPluginData(
-            "memory-session",
-            "memory",
-            "definitions",
-            "world",
-          )
+          await worldReadonlyView(
+            store,
+            registry,
+            async () => true,
+          ).getPluginData("memory-session", "memory", "definitions", "world")
         )?.value,
       ).toEqual({ id: "world", blocks });
     },
@@ -1123,7 +1148,9 @@ protocol = "openai-chat-v1"
       const events = await readSseJson(response);
       const done = doneEvent(events);
       expect(events.filter((event) => event.type === "error")).toEqual([]);
-      expect(done.world.metadata?.contractData).toEqual(records);
+      expect(
+        await recordsFor(store, done.world, "world.time-definition@1"),
+      ).toEqual(records);
       expect(JSON.stringify(generate.mock.calls)).toContain(
         "world.time-definition@1",
       );
@@ -1137,6 +1164,7 @@ protocol = "openai-chat-v1"
             id: done.world.id,
             name: "Tidal city",
             metadata: done.world.metadata,
+            publicContent: done.world.publicContent,
           }),
         });
         expect(created.status).toBe(201);
@@ -1175,12 +1203,11 @@ protocol = "openai-chat-v1"
       ).toEqual([]);
       expect(
         (
-          await store.getPluginData(
-            "clock-session",
-            pluginId,
-            namespace,
-            "world",
-          )
+          await worldReadonlyView(
+            store,
+            registry,
+            async () => true,
+          ).getPluginData("clock-session", pluginId, namespace, "world")
         )?.value,
       ).toEqual(value);
       expect(
@@ -1189,241 +1216,6 @@ protocol = "openai-chat-v1"
           pluginId,
           "clock",
           "current",
-        ),
-      ).toBeNull();
-      if (saveTarget !== "server-file") {
-        expect(await readdir(worldsDir)).toEqual([]);
-        const preflight = await preflightWorldDataForSession({
-          sessionId: "clock-session",
-          worldId: "generated-world",
-          world: { metadata: { contractData: records } },
-          now,
-          preflight: { registry, activePlugins: ["world-init", pluginId] },
-        });
-        expect(preflight.targets).toContainEqual(
-          expect.objectContaining({ pluginId, namespace, key: "world" }),
-        );
-        const world = (await store.getWorld("generated-world"))!;
-        const updated = {
-          ...value,
-          definition: { ...value.definition, initial: { cycle: 8, phase: 0 } },
-        };
-        await store.upsertWorld({
-          ...world,
-          metadata: {
-            ...world.metadata,
-            contractData: [{ ...records[0], value: updated }],
-          },
-        });
-        const clock = {
-          schemaVersion: 1,
-          definition: value.definition,
-          tick: 7,
-        };
-        await store.setPluginData({
-          id: "existing-clock",
-          sessionId: "clock-session",
-          pluginId,
-          namespace: "clock",
-          key: "current",
-          value: clock,
-          createdAt: now,
-          updatedAt: now,
-        });
-        const sync = await syncWorldDataForSession({
-          store,
-          sessionId: "clock-session",
-          worldId: "generated-world",
-          now,
-          preflight: { registry, activePlugins: ["world-init", pluginId] },
-        });
-        expect(sync.upserted).toBe(1);
-        expect(
-          (
-            await store.getPluginData(
-              "clock-session",
-              pluginId,
-              namespace,
-              "world",
-            )
-          )?.value,
-        ).toEqual(updated);
-        expect(
-          (
-            await store.getPluginData(
-              "clock-session",
-              pluginId,
-              "clock",
-              "current",
-            )
-          )?.value,
-        ).toEqual(clock);
-      }
-    },
-  );
-
-  it.each(["server-file", "server-store", "return-only"] as const)(
-    "%s generates hidden story-events with natural-language triggers and imports them into _hidden.events",
-    async (saveTarget) => {
-      const discoveries = await discoverPlugins(
-        path.resolve(import.meta.dirname, "../../../../plugins"),
-      );
-      const discovery = discoveries.find((item) => item.id === "story-events")!;
-      const definition = await loadPluginDefinition(discovery);
-      const registry = createPluginRegistry();
-      registry.register({
-        id: "story-events",
-        summary: {
-          id: "story-events",
-          name: "story-events",
-          description: "",
-          kind: "plugin",
-          runtimeCount: 0,
-        },
-        rootPath: discovery.rootPath,
-        manifests: [],
-        packageManifest: definition.packageManifest,
-        status: "registered",
-      });
-      await registerDimensionProvider(registry);
-
-      const hiddenEvent = {
-        id: "secret-harbor-ledger",
-        title: "Hidden Harbor Ledger",
-        when: "The player asks the harbormaster about the missing tide register.",
-        options: [
-          {
-            id: "confront-harbormaster",
-            label: "Hidden action",
-            text: "Show the harbormaster the torn ledger margin.",
-            payload:
-              "SECRET-GEN-PAYLOAD: He unlocks the cellar hatch without a word.",
-            rewards: [
-              {
-                id: "cellar-lore",
-                kind: "lorebook",
-                title: "Cellar Ledger Note",
-                entryId: "hidden-cellar-ledger",
-                strategy: "selective",
-                keys: ["cellar", "ledger"],
-                content:
-                  "SECRET-GEN-LORE: The ledger was altered three days before the flood.",
-              },
-            ],
-          },
-        ],
-      };
-      const llm = new FixedLlm(
-        `===WORLD_YAML===\n${WORLD_YAML}\n===WORLD_MD===\n${WORLD_MD}\n===WORLD_PACKAGE_YAML===\n${JSON.stringify({ contractData: [{ contract: "story.events@1", key: hiddenEvent.id, value: hiddenEvent }] })}\n===END===`,
-      );
-      const generate = vi.spyOn(llm, "generate");
-      app = createTestApp(store, llm, registry);
-
-      // Authoring surface offers story.events@1 with localized summary for UI toggles.
-      const authoring = await describeAuthoringSurface(registry, {
-        locale: "zh-CN",
-      });
-      expect(
-        authoring.contracts.find((item) => item.contract === "story.events@1"),
-      ).toMatchObject({
-        contract: "story.events@1",
-        generate: "offer",
-        title: "隐藏剧情",
-        summary: expect.stringContaining("隐藏"),
-      });
-
-      const response = await app.request("/api/ai/generate-world", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          concept: "A harbor town with buried records",
-          saveTarget,
-          brief: { contracts: ["story.events@1"] },
-        }),
-      });
-      const events = await readSseJson(response);
-      const done = doneEvent(events);
-      expect(events.filter((event) => event.type === "error")).toEqual([]);
-      expect(done.world.metadata?.contractData).toEqual([
-        {
-          contract: "story.events@1",
-          key: hiddenEvent.id,
-          value: hiddenEvent,
-          visibility: "hidden",
-        },
-      ]);
-      expect(JSON.stringify(generate.mock.calls)).toContain("story.events@1");
-      expect(JSON.stringify(generate.mock.calls)).toContain(
-        "Stored hidden from the player",
-      );
-
-      if (saveTarget === "server-file") {
-        const writtenFile = await readFile(
-          path.join(worldsDir, "generated-world/data/hidden/story-events.yaml"),
-          "utf8",
-        );
-        expect(writtenFile).toContain("secret-harbor-ledger");
-      } else if (saveTarget === "return-only") {
-        const created = await app.request("/api/worlds", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            id: done.world.id,
-            name: "Harbor Town",
-            metadata: done.world.metadata,
-          }),
-        });
-        expect(created.status).toBe(201);
-      }
-
-      const now = new Date().toISOString();
-      await store.createSession({
-        id: "hidden-gen-session",
-        worldId: "generated-world",
-        status: "active",
-        phase: "playing",
-        setupRuntimes: {},
-        seats: [
-          {
-            id: "main",
-            controller: "human",
-            role: "player",
-            characters: "auto",
-          },
-        ],
-        locale: "en-US",
-        activePlugins: ["world-init", "story-events"],
-        completedPlayerTurns: 0,
-        createdAt: now,
-        updatedAt: now,
-      });
-      const imported = await importWorldDataForSession({
-        store,
-        sessionId: "hidden-gen-session",
-        worldId: "generated-world",
-        worldsDirs: [worldsDir],
-        now,
-        preflight: { registry, activePlugins: ["world-init", "story-events"] },
-      });
-      expect(
-        imported.diagnostics.filter((item) => item.level === "error"),
-      ).toEqual([]);
-      expect(
-        (
-          await store.getPluginData(
-            "hidden-gen-session",
-            "story-events",
-            "_hidden.events",
-            hiddenEvent.id,
-          )
-        )?.value,
-      ).toEqual(hiddenEvent);
-      expect(
-        await store.getPluginData(
-          "hidden-gen-session",
-          "story-events",
-          "events",
-          hiddenEvent.id,
         ),
       ).toBeNull();
     },
@@ -1473,7 +1265,7 @@ protocol = "openai-chat-v1"
           createdAt: new Date().toISOString(),
         });
       } else {
-        vi.spyOn(store, "createWorld").mockRejectedValueOnce(
+        vi.spyOn(store, "withTransaction").mockRejectedValueOnce(
           new Error("Synthetic database failure"),
         );
       }
@@ -1664,17 +1456,21 @@ protocol = "openai-chat-v1"
     expect(res.status).toBe(200);
     const events = await readSseJson(res);
     const done = doneEvent(events);
-    expect(done.world.metadata).toMatchObject({
-      source: "server-store",
-      embeddedCharacters: expect.arrayContaining([
-        expect.objectContaining({ id: "keeper" }),
-      ]),
-      embeddedLorebook: expect.arrayContaining([
-        expect.objectContaining({ id: "time-cost" }),
-      ]),
-    });
-    expect(done.world.metadata?.embeddedCharacters).toHaveLength(3);
-    expect(done.world.metadata?.embeddedLorebook).toHaveLength(7);
+    expect(done.world.metadata).toMatchObject({ source: "server-store" });
+    const characters = await recordsFor(
+      store,
+      done.world,
+      "world.characters@1",
+    );
+    const lorebook = await recordsFor(store, done.world, "world.lorebook@1");
+    expect(characters).toHaveLength(3);
+    expect(lorebook).toHaveLength(7);
+    expect(characters).toContainEqual(
+      expect.objectContaining({ key: "keeper" }),
+    );
+    expect(lorebook).toContainEqual(
+      expect.objectContaining({ key: "time-cost" }),
+    );
     expect(done.world.metadata).not.toHaveProperty("generatedPackageSummary");
     expect(done.world.metadata?.worldDataPath).toBeUndefined();
     expect(done.world.metadata?.characterBlueprintSources).toBeUndefined();
@@ -1976,7 +1772,6 @@ protocol = "openai-chat-v1"
           });
           await registerDimensionProvider(registry);
           // Match bootstrap: file sources use the process's installed conventions.
-          setWorldDataConventions(conventionsOfPlugins(registry));
           return registry;
         };
         const value = {
@@ -2054,27 +1849,22 @@ protocol = "openai-chat-v1"
               }),
             ),
           ).world;
-          expect(world.metadata?.contractData ?? []).toEqual(
+          const expected =
             index === 2
               ? []
-              : [{ contract, key: "world", value: revisedValue }],
-          );
+              : [{ contract, key: "world", value: revisedValue }];
+          expect(await recordsFor(store, world, contract)).toEqual(expected);
           if (target === "return-only")
             expect(await store.getWorld(world.id)).toBeNull();
-          else
-            expect(
-              (await store.getWorld(world.id))?.metadata?.contractData ?? [],
-            ).toEqual(world.metadata?.contractData ?? []);
           if (target === "server-file") {
-            const files = await readdir(path.join(worldsDir, world.id, "data"));
-            if (index === 2) expect(files).not.toContain("time.yaml");
-            else
-              expect(
-                await readFile(
-                  path.join(worldsDir, world.id, "data/time.yaml"),
-                  "utf8",
-                ),
-              ).toContain("cycle: 8");
+            const { publicContent } = await readWorldPackage(
+              path.join(worldsDir, world.id),
+            );
+            expect(
+              publicContent.records
+                .filter((r) => r.contract === contract)
+                .map(({ contract, key, value }) => ({ contract, key, value })),
+            ).toEqual(expected);
           }
         }
         expect(llm.requests).toHaveLength(7);
@@ -2089,157 +1879,66 @@ protocol = "openai-chat-v1"
       },
     );
 
-    const protectedCases = (
-      ["server-file", "server-store", "return-only"] as const
-    ).flatMap((target) =>
-      (
-        [
-          "public edit",
-          "hidden edit",
-          "moved secret",
-          "dropped markers",
-          "invalid fragment",
-          "incomplete fragment",
-        ] as const
-      ).map((change) => ({ target, change })),
-    );
-    it.each(protectedCases)(
-      "preserves protected revision behavior and persistence: $target / $change",
-      async ({ target, change }) => {
-        const secret = "证人其实是守钟人。";
-        const protectedMd = `${WORLD_MD}\n<!-- narrator-only -->\n${secret}\n<!-- /narrator-only -->`;
-        const publicMd = WORLD_MD.replace(
-          "钟声提前响起，",
-          "未到整点，钟声已越过屋顶，",
+    it.each(["server-file", "server-store", "return-only"] as const)(
+      "refuses inline private prose in %s without publishing it",
+      async (target) => {
+        const answer = FULL.replace(
+          WORLD_MD,
+          WORLD_MD +
+            "\n<!-- narrator-only -->\nPRIVATE_MARK\n<!-- /narrator-only -->",
         );
-        const publicEdit = protectedMd.replace(WORLD_MD, publicMd);
-        const hiddenEdit = protectedMd.replace(
-          secret,
-          "证人其实是守钟人的妹妹。",
-        );
-        const moved = protectedMd.replace(
-          `<!-- narrator-only -->\n${secret}`,
-          `${secret}\n<!-- narrator-only -->`,
-        );
-        const dropped = protectedMd
-          .replaceAll("<!-- narrator-only -->", "")
-          .replaceAll("<!-- /narrator-only -->", "");
-        const proposed =
-          change === "hidden edit"
-            ? hiddenEdit
-            : change === "moved secret"
-              ? moved
-              : change === "dropped markers"
-                ? dropped
-                : publicEdit;
-        const expected =
-          change === "hidden edit"
-            ? hiddenEdit
-            : change === "moved secret"
-              ? `${WORLD_MD}\n<!-- narrator-only -->\n\n<!-- /narrator-only -->`
-              : publicEdit;
-        const createdAnswer = FULL.replace(WORLD_MD, protectedMd);
-        const fragment =
-          change === "moved secret"
-            ? "UNCHANGED"
-            : change === "invalid fragment"
-              ? "<!-- /narrator-only -->\nEscape"
-              : publicMd;
-        const llm = new SequenceLlm([
-          ...CREATED.map(() => createdAnswer),
-          `===WORLD_YAML===\nUNCHANGED\n===WORLD_MD===\n${proposed}\n===WORLD_PACKAGE_YAML===\nUNCHANGED\n===END===`,
-          `===WORLD_MD===\n${fragment}\n===END===`,
-        ]);
-        if (change === "incomplete fragment") {
-          const answer = llm.generate.bind(llm);
-          vi.spyOn(llm, "generate").mockImplementation(async (request) => {
-            const response = await answer(request);
-            return llm.requests.length === CREATED.length + 2
-              ? { ...response, finishReason: "length" }
-              : response;
-          });
-        }
-        const created = await generate(target, llm);
-        const original = await store.getWorld(created.id);
-        const markerPath = path.join(
-          worldsDir,
-          created.id,
-          ".covel-generated.json",
-        );
-        const originalMarker =
-          target === "server-file"
-            ? await readFile(markerPath, "utf8")
-            : undefined;
+        app = createTestApp(store, new SequenceLlm(CREATED.map(() => answer)));
         const events = await readSseJson(
-          await post("revise-world", {
-            worldId: created.id,
-            ...(target === "return-only" ? { world: created } : {}),
-            instruction:
-              change === "hidden edit"
-                ? "把隐藏的证人改成守钟人的妹妹，仍然保密。"
-                : "润色公开首段，秘密与边界不变。",
+          await post("generate-world", {
+            concept: "Clockwork city",
+            saveTarget: target,
+            brief: { content: ["characters", "lorebook", "rules"] },
           }),
         );
-        const failed =
-          change === "dropped markers" ||
-          change === "invalid fragment" ||
-          change === "incomplete fragment";
-        if (failed) {
-          expect(events.some((event) => event.type === "done")).toBe(false);
-          expect(events).toContainEqual(
-            expect.objectContaining({
-              type: "error",
-              message: expect.stringContaining(
-                change === "incomplete fragment"
-                  ? "did not complete"
-                  : "narrator-only",
-              ),
-            }),
-          );
-          expect(await store.getWorld(created.id)).toEqual(original);
-          if (target === "server-file") {
-            expect(
-              (
-                await readFile(
-                  path.join(worldsDir, created.id, "WORLD.md"),
-                  "utf8",
-                )
-              ).trim(),
-            ).toBe(protectedMd);
-            expect(await readFile(markerPath, "utf8")).toBe(originalMarker);
-          }
-        } else {
-          const done = doneEvent(events);
-          expect(done.world.lore).toBe(expected);
-          expect(playerVisibleLore(done.world.lore!)).not.toContain(secret);
-          if (target === "return-only")
-            expect(await store.getWorld(created.id)).toBeNull();
-          else expect((await store.getWorld(created.id))?.lore).toBe(expected);
-          if (target === "server-file") {
-            expect(
-              (
-                await readFile(
-                  path.join(worldsDir, created.id, "WORLD.md"),
-                  "utf8",
-                )
-              ).trim(),
-            ).toBe(expected);
-            expect(
-              (await loadSingleWorld(path.join(worldsDir, created.id)))?.lore,
-            ).toBe(expected);
-          }
-        }
-        if (target !== "server-file")
-          expect(await readdir(worldsDir)).toEqual([]);
-        const isolated = llm.requests.slice(CREATED.length + 1);
-        expect(isolated).toHaveLength(
-          change === "hidden edit" || change === "dropped markers" ? 0 : 1,
+        expect(events.some((event) => event.type === "error")).toBe(true);
+        expect(JSON.stringify(events)).not.toContain("PRIVATE_MARK");
+        expect(await store.listWorlds()).toEqual([]);
+        expect(await readdir(worldsDir)).toEqual([]);
+      },
+    );
+
+    it.each(["server-file", "server-store"] as const)(
+      "keeps private domains through a public %s revision without sending them to the model",
+      async (target) => {
+        const llm = new SequenceLlm([...CREATED, REVISED]);
+        const created = await generate(target, llm);
+        const narratorContent = { lore: "NARRATOR_MARK", localeOverlays: {} };
+        const hiddenContent = {
+          records: [
+            {
+              contract: "private.notes@1",
+              key: "one",
+              visibility: "hidden",
+              value: { title: "HIDDEN_MARK" },
+            },
+          ],
+          localeOverlays: {},
+        };
+        const patch = await app.request("/api/worlds/" + created.id, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ narratorContent, hiddenContent }),
+        });
+        expect(patch.status).toBe(200);
+        const response = await readSseJson(
+          await post("revise-world", {
+            worldId: created.id,
+            instruction: "Change the public opening",
+          }),
         );
-        for (const request of isolated) {
-          expect(request).not.toContain(secret);
-          expect(request).not.toContain("守钟人的妹妹");
-          expect(request).toContain("authorInstruction");
-        }
+        const { world } = doneEvent(response);
+        expect(world.lore).toBe(REVISED_MD);
+        expect(
+          JSON.stringify([llm.requests, response, await patch.json()]),
+        ).not.toMatch(/NARRATOR_MARK|HIDDEN_MARK/);
+        const revision = await store.getWorldRevision(world.currentRevisionId!);
+        expect(revision?.hiddenContent.records).toEqual(hiddenContent.records);
+        expect(revision?.narratorContent.lore).toBe(narratorContent.lore);
       },
     );
 
@@ -2318,7 +2017,7 @@ protocol = "openai-chat-v1"
       const llm = new SequenceLlm([...CREATED, REVISED]);
       const created = await generate("server-file", llm);
       const kept = await store.getWorld(created.id);
-      vi.spyOn(store, "upsertWorld").mockRejectedValueOnce(
+      vi.spyOn(store, "withTransaction").mockRejectedValueOnce(
         new Error("store unavailable"),
       );
 
@@ -2360,9 +2059,9 @@ protocol = "openai-chat-v1"
         REVISED_MD,
       );
       expect(
-        JSON.parse(
-          await readFile(path.join(dir, "characters/characters.json"), "utf8"),
-        ).map((item: { id: string }) => item.id),
+        (await readWorldPackage(dir)).publicContent.records
+          .filter((r) => r.contract === "world.characters@1")
+          .map((r) => r.key),
       ).toEqual(["keeper", "courier", "thief"]);
       expect(await readdir(worldsDir)).toEqual(["generated-world"]);
       expect((await store.getWorld("generated-world"))?.lore).toBe(REVISED_MD);
@@ -2388,19 +2087,20 @@ protocol = "openai-chat-v1"
       );
 
       const dir = path.join(worldsDir, "generated-world");
-      expect(revised.metadata.embeddedCharacters).toHaveLength(4);
-      const entries = revised.metadata.embeddedLorebook as {
-        extra: { sourceKind: string };
-      }[];
+      expect(
+        await recordsFor(store, revised, "world.characters@1"),
+      ).toHaveLength(4);
+      const entries = (
+        await recordsFor(store, revised, "world.lorebook@1")
+      ).map((r) => r.value) as { extra: { sourceKind: string } }[];
       expect(
         entries.filter((entry) => entry.extra.sourceKind === "lorebook"),
       ).toHaveLength(4);
       expect(
         entries.filter((entry) => entry.extra.sourceKind === "rule"),
       ).toHaveLength(3);
-      // The lore entries and rules are still in the package.
       expect(
-        await readFile(path.join(dir, "data/lorebook.yaml"), "utf8"),
+        JSON.stringify((await readWorldPackage(dir)).publicContent.records),
       ).toContain("改写时间必须失去记忆");
       // So is a field of world.yaml that the world record does not hold.
       expect(await readFile(path.join(dir, "world.yaml"), "utf8")).toContain(
@@ -2450,7 +2150,9 @@ protocol = "openai-chat-v1"
       );
 
       expect(revised.lore).toBe(REVISED_MD);
-      expect(revised.metadata.embeddedCharacters).toHaveLength(3);
+      expect(
+        await recordsFor(store, revised, "world.characters@1"),
+      ).toHaveLength(3);
       expect((await store.getWorld("generated-world"))?.lore).toBe(REVISED_MD);
       expect(await readdir(worldsDir)).toEqual([]);
     });
@@ -2471,7 +2173,9 @@ protocol = "openai-chat-v1"
       );
 
       expect(revised.lore).toBe(REVISED_MD);
-      expect(revised.metadata.embeddedCharacters).toHaveLength(3);
+      expect(
+        await recordsFor(store, revised, "world.characters@1"),
+      ).toHaveLength(3);
       expect(await store.getWorld("generated-world")).toBeNull();
       expect(await readdir(worldsDir)).toEqual([]);
     });

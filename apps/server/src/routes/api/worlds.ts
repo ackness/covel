@@ -1,11 +1,11 @@
 /**
  * API World routes — list, get, create/update worlds, dimension import/export,
- * and session worldData sync.
+ * and world content preflight.
  *
  * Thin composition root. Handlers live in `worlds/`:
  *   - `worlds/crud.ts`      — list / get / create / patch / delete.
  *   - `worlds/dimensions.ts`— dimensions export / import.
- *   - `worlds/data-sync.ts` — world-data preflight / sync-data / sync-dimensions.
+ *   - `worlds/data-sync.ts` — world content preflight.
  *   - `worlds/translate.ts` — add an edition of a world in another language.
  *   - `worlds/gallery.ts`   — the images a world package ships.
  *   - `worlds/restore-package.ts` — bring an edited package world back to its files.

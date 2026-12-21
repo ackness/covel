@@ -12,6 +12,7 @@ beforeEach(async () => {
   vi.spyOn(console, "warn").mockImplementation(() => {});
   for (const id of ["healthy", "broken", "removed"]) {
     await mkdir(path.join(root, id));
+    await writeFile(path.join(root, id, "WORLD.md"), "Lore");
     await writeFile(
       path.join(root, id, "world.yaml"),
       `id: ${id}
@@ -67,13 +68,14 @@ it("keeps worlds when a root is unreadable, then reconciles a complete scan", as
 it("keeps the last good override when a higher-priority package fails to load", async () => {
   const user = path.join(root, "user-root");
   const packageDir = path.join(user, "override");
-  await mkdir(path.join(packageDir, "data"), { recursive: true });
+  await mkdir(path.join(packageDir, "content"), { recursive: true });
+  await writeFile(path.join(packageDir, "WORLD.md"), "Lore");
   const manifest =
     "id: healthy\nname: User world\nsummary: Override fixture\ndefaultLocale: en-US\n";
   await writeFile(path.join(packageDir, "world.yaml"), manifest, "utf8");
   await writeFile(
-    path.join(packageDir, "data/dimensions.yaml"),
-    "tone:\n  name: tone\n  schema: {}\n  initialValue:\n    genres:\n      - fantasy\n    contentRating: teen\n",
+    path.join(packageDir, "content/dimensions.yaml"),
+    "- contract: world.dimensions@1\n  key: tone\n  value:\n    name: tone\n    schema: {}\n    initialValue:\n      genres:\n        - fantasy\n      contentRating: teen\n",
     "utf8",
   );
   const store = createMemoryStore();
@@ -83,7 +85,7 @@ it("keeps the last good override when a higher-priority package fails to load", 
     const before = await store.getWorld("healthy");
     expect(before?.name).toBe("User world");
     await writeFile(
-      path.join(packageDir, "data/dimensions.yaml"),
+      path.join(packageDir, "content/dimensions.yaml"),
       "tone:\n  genres: invalid\n",
       "utf8",
     );
@@ -154,21 +156,11 @@ it.each(["missing", "yaml", "schema"])(
     const store = createMemoryStore();
     const lock = createInProcessSessionLock();
     const dir = path.join(root, "healthy");
-    await mkdir(path.join(dir, "data"));
-    await writeFile(
-      path.join(dir, "world.data.yaml"),
-      "sources:\n  dimensions:\n    kind: yaml\n    path: data/dimensions.yaml\n    to: world:metadata.dimensions\n",
-    );
-    // Explicit descriptors keep a missing source declared.
-    const manifest = path.join(dir, "world.yaml");
-    await writeFile(
-      manifest,
-      "id: healthy\nname: Healthy\nsummary: Fixture\ndefaultLocale: en-US\nworldData: world.data.yaml\n",
-    );
-    const file = path.join(dir, "data/dimensions.yaml");
+    await mkdir(path.join(dir, "content"));
+    const file = path.join(dir, "content/dimensions.yaml");
     await writeFile(
       file,
-      "alarm:\n  name: Alarm\n  schema: { type: number }\n  initialValue: 0\n",
+      "- contract: world.dimensions@1\n  key: alarm\n  value:\n    name: Alarm\n    schema: { type: number }\n    initialValue: 0\n",
     );
     await seedAndReconcileWorlds(store, [root], lock);
     const before = await store.getWorld("healthy");
@@ -177,7 +169,7 @@ it.each(["missing", "yaml", "schema"])(
       path.join(dir, "WORLD.md"),
       "Should not replace prior lore",
     );
-    if (failure === "missing") await rm(file);
+    if (failure === "missing") await rm(path.join(dir, "WORLD.md"));
     else
       await writeFile(
         file,

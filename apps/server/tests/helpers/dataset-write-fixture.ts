@@ -8,12 +8,8 @@ import {
 } from "@covel/plugin-loader";
 import type { DataOpKind } from "@covel/shared";
 import type { DataStore } from "@covel/store";
-import {
-  prepareWorldDataImportForSession,
-  applyPreparedWorldDataImportForSession,
-  syncWorldDataForSession,
-} from "../../src/world-data/session-import.js";
-
+import { loadWorldForPublication } from "../../src/world-seed-loader.js";
+import { planBinding, bindWorld } from "../../src/world-data/v2-binder.js";
 const DATASET_NOW = "2026-10-31T00:00:00.000Z";
 export const RECORD_SCHEMA = {
   type: "object",
@@ -27,15 +23,15 @@ export async function datasetWriteFixture() {
   const pluginRoot = path.join(root, "probe");
   const worldRoot = path.join(root, "worlds", "dataset-world");
   await mkdir(path.join(pluginRoot, "schemas"), { recursive: true });
-  await mkdir(path.join(worldRoot, "data"), { recursive: true });
-  await mkdir(path.join(worldRoot, "characters"), { recursive: true });
+  await mkdir(path.join(worldRoot, "content"), { recursive: true });
+  await writeFile(path.join(worldRoot, "WORLD.md"), "Public");
   await writeFile(
     path.join(pluginRoot, "schemas/notes.json"),
     JSON.stringify(RECORD_SCHEMA),
   );
   await writeFile(
     path.join(pluginRoot, "PLUGIN.md"),
-    `---\n${JSON.stringify({ id: "probe", kind: "plugin", version: "0.1.0", description: "Dataset writer", contracts: { "probe.notes@1": { schema: "./schemas/notes.json" } }, contributes: { data: { notes: { accepts: ["probe.notes@1"], schema: "./schemas/notes.json", authoring: { title: "Notes", source: { path: "data/notes.json", key: "id" } } } }, datasets: { notes: { schema: "./schemas/notes.json", key: "id", ops: ["set", "delete"] } } } })}\n---\n`,
+    `---\n${JSON.stringify({ id: "probe", kind: "plugin", version: "0.1.0", description: "Dataset writer", contracts: { "probe.notes@1": { schema: "./schemas/notes.json" } }, contributes: { data: { notes: { accepts: ["probe.notes@1"], schema: "./schemas/notes.json", readMode: "seed", authoring: { title: "Notes" } } }, datasets: { notes: { schema: "./schemas/notes.json", key: "id", ops: ["set", "delete"] } } } })}\n---\n`,
   );
   const discovery = await discoverPluginAt(pluginRoot);
   if (!discovery) throw new Error("Fixture discovery failed");
@@ -75,15 +71,31 @@ export async function datasetWriteFixture() {
     "id: dataset-world\nname: Dataset World\nsummary: Dataset fixture\ndefaultLocale: en-US\n",
   );
   await writeFile(
-    path.join(worldRoot, "characters/characters.json"),
-    JSON.stringify([{ id: "hero", name: "Hero", type: "npc" }]),
+    path.join(worldRoot, "content/kernel.json"),
+    JSON.stringify([
+      {
+        contract: "world.characters@1",
+        key: "hero",
+        value: { name: "Hero", type: "npc" },
+      },
+      {
+        contract: "world.lorebook@1",
+        key: "lore",
+        value: { content: "A valid world rule." },
+      },
+    ]),
   );
-  await writeFile(
-    path.join(worldRoot, "data/lorebook.yaml"),
-    "- id: lore\n  content: A valid world rule.\n",
-  );
-  const records = async (values: readonly unknown[]) =>
-    writeFile(path.join(worldRoot, "data/notes.json"), JSON.stringify(values));
+  const records = async (values: readonly { id: string; text: string }[]) =>
+    writeFile(
+      path.join(worldRoot, "content/notes.json"),
+      JSON.stringify(
+        values.map((value) => ({
+          contract: "probe.notes@1",
+          key: value.id,
+          value,
+        })),
+      ),
+    );
   await records([
     { id: "a", text: "before" },
     { id: "b", text: "before" },
@@ -117,7 +129,13 @@ export async function datasetWriteFixture() {
     createdAt: DATASET_NOW,
     updatedAt: DATASET_NOW,
   });
-  const prepare = () => prepareWorldDataImportForSession(options);
+  const prepare = async () =>
+    planBinding(
+      (await loadWorldForPublication(worldRoot, { registry })).revision,
+      options.locale,
+      registry,
+      preflight.activePlugins,
+    );
   const create = async (store: DataStore) => {
     const prepared = await prepare();
     await store.withTransaction(async (tx) => {
@@ -130,18 +148,10 @@ export async function datasetWriteFixture() {
         createdAt: DATASET_NOW,
         updatedAt: DATASET_NOW,
       });
-      await applyPreparedWorldDataImportForSession({
-        store: tx,
-        ...options,
-        prepared,
-      });
+      await bindWorld(tx, options.sessionId, prepared, options.now);
     });
     return prepared;
   };
-  const sync = (
-    store: DataStore,
-    extra: Partial<Parameters<typeof syncWorldDataForSession>[0]> = {},
-  ) => syncWorldDataForSession({ store, ...options, ...extra });
   const rows = (store: DataStore) =>
     store.listPluginData(options.sessionId, "probe", "notes");
   return {
@@ -155,7 +165,7 @@ export async function datasetWriteFixture() {
     session,
     prepare,
     create,
-    sync,
+
     rows,
     cleanup: () => rm(root, { recursive: true, force: true }),
   };

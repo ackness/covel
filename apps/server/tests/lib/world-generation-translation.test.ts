@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { parse, stringify } from "yaml";
 import { expect, it } from "vitest";
-import { playerVisibleLore, type LLMAdapter } from "@covel/shared";
+import { type LLMAdapter } from "@covel/shared";
 import {
   worldTranslationStatus,
   writeWorldTranslations,
@@ -91,13 +91,19 @@ it("the generation template's prose leaves enter translation; machine leaves and
         defaultLocale: "zh-CN",
       }),
     );
-    await mkdir(path.join(root, "data"));
+    await mkdir(path.join(root, "content"));
     await writeFile(
-      path.join(root, "data/dimensions.yaml"),
-      stringify(authored),
+      path.join(root, "content/dimensions.yaml"),
+      stringify(
+        Object.entries(authored).map(([key, value]) => ({
+          contract: "world.dimensions@1",
+          key,
+          value,
+        })),
+      ),
     );
     const state = await worldTranslationStatus(root, "en-US");
-    const file = state.files.find((f) => f.file === "data/dimensions.yaml")!;
+    const file = state.files.find((f) => f.file === "content/dimensions.yaml")!;
     const pointers = file.missing.map((u) => u.pointer);
     expect(pointers).toEqual(
       expect.arrayContaining([
@@ -119,25 +125,37 @@ it("the generation template's prose leaves enter translation; machine leaves and
       new Map(textValues.map((u) => [u.id, `English: ${u.pointer}`])),
     );
     const overlay = parse(
-      await readFile(path.join(root, "data/dimensions.en-US.yaml"), "utf8"),
+      await readFile(
+        path.join(root, "locales/en-US/content/dimensions.yaml"),
+        "utf8",
+      ),
     );
-    expect(overlay.reference.initialValue).toContain("English:");
-    expect(overlay.journal.initialValue.harbor).toEqual({
+    const translated = Object.fromEntries(
+      overlay.map((r: { key: string; value: unknown }) => [r.key, r.value]),
+    );
+    expect(translated.reference.initialValue).toContain("English:");
+    expect(translated.journal.initialValue.harbor).toEqual({
       description: expect.stringContaining("English:"),
     });
-    expect(overlay).not.toHaveProperty("identity");
-    expect(overlay).not.toHaveProperty("phase");
-    expect(overlay).not.toHaveProperty("count");
-    expect(overlay).not.toHaveProperty("fixed");
+    expect(translated).not.toHaveProperty("identity");
+    expect(translated).not.toHaveProperty("phase");
+    expect(translated).not.toHaveProperty("count");
+    expect(translated).not.toHaveProperty("fixed");
     expect(
-      parse(await readFile(path.join(root, "data/dimensions.yaml"), "utf8")),
-    ).toEqual(authored);
+      parse(await readFile(path.join(root, "content/dimensions.yaml"), "utf8")),
+    ).toEqual(
+      Object.entries(authored).map(([key, value]) => ({
+        contract: "world.dimensions@1",
+        key,
+        value,
+      })),
+    );
   } finally {
     await rm(root, { recursive: true, force: true });
   }
 });
 
-it("world translation excludes hidden lore from the shared glossary and writes source-owned boundaries", async () => {
+it("keeps narrator and hidden content out of every translation request", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "covel-hidden-translation-"));
   const requests: string[] = [];
   const secret = "Chen is the anonymous witness.";
@@ -177,7 +195,19 @@ it("world translation excludes hidden lore from the shared glossary and writes s
     );
     await writeFile(
       path.join(root, "WORLD.md"),
-      `# Harbor\n\nA light shines.\n<!-- narrator-only -->\n${secret}\n<!-- /narrator-only -->\nThe courier arrives.`,
+      "# Harbor\n\nA light shines.\nThe courier arrives.",
+    );
+    await writeFile(path.join(root, "narrator.md"), secret);
+    await mkdir(path.join(root, "hidden"));
+    await writeFile(
+      path.join(root, "hidden", "secrets.json"),
+      JSON.stringify([
+        {
+          contract: "private.notes@1",
+          key: "one",
+          value: { title: "Hidden text" },
+        },
+      ]),
     );
     const result = await translateWorldPackage({
       worldDir: root,
@@ -185,59 +215,29 @@ it("world translation excludes hidden lore from the shared glossary and writes s
       llm,
     });
     expect(result.failed).toEqual([]);
-    expect(result.written).toContain("WORLD.zh-CN.md");
-    expect(requests[0]).not.toContain(secret);
-    const lore = await readFile(path.join(root, "WORLD.zh-CN.md"), "utf8");
-    expect(lore).toContain("陈舟是匿名证人。");
-    expect(playerVisibleLore(lore)).not.toContain("匿名证人");
-    const hidden = requests.filter((request) => request.includes(secret));
-    expect(hidden).toHaveLength(1);
-    expect(hidden[0]).not.toContain("A light shines");
-    expect(hidden[0]).not.toContain("The courier arrives");
-    for (const request of requests.filter(
-      (request) => !request.includes(secret),
-    )) {
-      expect(request).not.toContain("陈舟是匿名证人。");
-    }
+    expect(result.written).toContain("locales/zh-CN/WORLD.md");
+    const lore = await readFile(
+      path.join(root, "locales/zh-CN/WORLD.md"),
+      "utf8",
+    );
+    expect(lore).toContain("港口的灯亮了。");
+    expect(requests.join(" ")).not.toContain(secret);
+    expect(requests.join(" ")).not.toContain("Hidden text");
+    expect(await readFile(path.join(root, "narrator.md"), "utf8")).toBe(secret);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
 });
 
-it("does not write a partially translated protected WORLD.md when a hidden fragment fails", async () => {
+it("refuses inline private prose before requesting translations", async () => {
   const root = await mkdtemp(
     path.join(tmpdir(), "covel-hidden-translation-failure-"),
   );
   const source =
     "# Harbor\nThe light shines.\n<!-- narrator-only -->\nSecret {witness}.\n<!-- /narrator-only -->\nThe gate opens.";
-  const requests: string[] = [];
   const llm: LLMAdapter = {
-    async generate({ messages }) {
-      const prompt = String(messages[0]?.content);
-      requests.push(prompt);
-      const input = prompt.split("Texts:\n")[1];
-      const units: Record<string, string | { text: string }> = input
-        ? JSON.parse(input)
-        : {};
-      return {
-        content: input
-          ? JSON.stringify(
-              Object.fromEntries(
-                Object.entries(units).map(([id, value]) => [
-                  id,
-                  (typeof value === "string" ? value : value.text).includes(
-                    "Secret",
-                  )
-                    ? "<!-- /narrator-only -->\nA leaked answer."
-                    : "# 港口\n灯亮着。",
-                ]),
-              ),
-            )
-          : "{}",
-        toolCalls: [],
-        finishReason: "stop",
-        usage: { inputTokens: 0, outputTokens: 0 },
-      };
+    async generate() {
+      throw new Error("Unexpected translation request");
     },
   };
   try {
@@ -255,17 +255,11 @@ it("does not write a partially translated protected WORLD.md when a hidden fragm
       id: "WORLD.md#",
       reason: expect.stringContaining("narrator-only"),
     });
-    expect(result.written).not.toContain("WORLD.zh-CN.md");
+    expect(result.written).not.toContain("locales/zh-CN/WORLD.md");
     await expect(
-      readFile(path.join(root, "WORLD.zh-CN.md")),
+      readFile(path.join(root, "locales/zh-CN/WORLD.md")),
     ).rejects.toMatchObject({ code: "ENOENT" });
     expect(await readFile(path.join(root, "WORLD.md"), "utf8")).toBe(source);
-    const publicRequests = requests.filter(
-      (prompt) => !prompt.includes("Secret"),
-    );
-    expect(
-      publicRequests.every((prompt) => !prompt.includes("A leaked answer")),
-    ).toBe(true);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

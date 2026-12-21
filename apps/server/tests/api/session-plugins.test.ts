@@ -1,3 +1,4 @@
+import { publishTestWorld } from "../helpers/world-data-import.js";
 /**
  * Tests for session plugin enable/disable routes.
  *
@@ -1046,7 +1047,7 @@ describe("Session plugin routes (real sessionRoutes)", () => {
         ignoredDimensions: ["stamina"],
       });
       expect(
-        await store.listWorldDataImportLedger("sess-no-dimension-provider"),
+        await store.listSessionSeedCompletions("sess-no-dimension-provider"),
       ).toEqual([]);
     });
 
@@ -1129,31 +1130,23 @@ describe("Session plugin routes (real sessionRoutes)", () => {
     });
 
     it("imports portable lorebook entries from a store-only generated world", async () => {
-      await store.upsertWorld({
-        id: "portable-generated-world",
-        name: "Portable Generated World",
-        description: "Test world",
-        metadata: {
-          source: "server-store",
-          embeddedLorebook: [
-            {
-              id: "always-on-rule",
-              content: "Every promise creates a visible silver thread.",
-              strategy: "constant",
-              position: "before_plugin",
-              extra: { sourceKind: "rule" },
-            },
-            {
-              id: "mirror-gate",
-              content: "The mirror gate opens only when addressed by name.",
-              strategy: "selective",
-              keys: ["mirror", "gate"],
-            },
-          ],
-        },
-        createdAt: new Date().toISOString(),
+      await publishTestWorld(store, "portable-generated-world", {
+        lorebook: [
+          {
+            id: "always-on-rule",
+            content: "Every promise creates a visible silver thread.",
+            strategy: "constant",
+            position: "before_plugin",
+            extra: { sourceKind: "rule" },
+          },
+          {
+            id: "mirror-gate",
+            content: "The mirror gate opens only when addressed by name.",
+            strategy: "selective",
+            keys: ["mirror", "gate"],
+          },
+        ],
       });
-
       const res = await app.request("/api/sessions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },

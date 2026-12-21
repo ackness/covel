@@ -1,4 +1,8 @@
-import { loadWorldForPublication } from "../../../world-data/publication.js";
+import { loadWorldForPublication } from "../../../world-seed-loader.js";
+import {
+  savePublication,
+  editedPublication,
+} from "../../../world-data/v2-publisher.js";
 import {
   acquireWorldAuthoringFlight,
   worldAuthoringFlightConflict,
@@ -188,7 +192,15 @@ worldTranslateRoutes.post(
       }
       const packagePath = await realpath(worldDir);
       const packageIdentity = await stat(packagePath);
-      if ((await untranslatedWorldTexts(worldDir, locale)).units.length === 0) {
+      if (
+        (
+          await untranslatedWorldTexts(
+            worldDir,
+            locale,
+            c.get("pluginRegistry"),
+          )
+        ).units.length === 0
+      ) {
         return c.json(
           errorBody("The world already has this language", {
             code: "world_already_translated",
@@ -207,6 +219,7 @@ worldTranslateRoutes.post(
           // Progress is sent in order; a write that fails ends the stream.
           const progress = orderedSend(send);
           const result = await prepareWorldTranslation({
+            registry: c.get("pluginRegistry"),
             worldDir,
             locale,
             llm,
@@ -283,14 +296,39 @@ worldTranslateRoutes.post(
                     ...written,
                     ...(edition ? [edition] : []),
                   ]);
-                const loaded = await loadWorldForPublication(staging);
-                const next = withNewEdition(loaded, current, locale);
+                const registry = c.get("pluginRegistry");
+                let publication: import("../../../world-data/v2-publisher.js").Publication =
+                  await loadWorldForPublication(staging, { registry });
+                const next = withNewEdition(
+                  publication.record,
+                  current,
+                  locale,
+                );
+                if (current.metadata?.packageModified) {
+                  const original = current.currentRevisionId
+                    ? await store.getWorldRevision(current.currentRevisionId)
+                    : null;
+                  if (!original) throw new Error("Missing world revision");
+                  const revised = structuredClone(original);
+                  const translated = publication.revision;
+                  const overlay =
+                    translated.publicContent.localeOverlays[locale];
+                  if (overlay)
+                    revised.publicContent.localeOverlays[locale] = overlay;
+                  publication = await editedPublication(
+                    next,
+                    revised,
+                    registry,
+                  );
+                } else publication = { ...publication, record: next };
                 signal.throwIfAborted();
                 await publishWorldPackage(staging, packagePath, {
                   replace: true,
-                  afterPublish: () => store.upsertWorld(next),
+                  afterPublish: async () => {
+                    await savePublication(store, publication);
+                  },
                 });
-                return next;
+                return publication.record;
               } finally {
                 await rm(staging, { recursive: true, force: true });
               }

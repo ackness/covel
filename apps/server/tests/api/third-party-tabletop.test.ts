@@ -1,3 +1,5 @@
+import { worldContentRecordSchema } from "@covel/shared/world-content";
+import { buildPublication } from "../../src/world-data/v2-publisher.js";
 import { submittedOutput } from "../helpers/output-submission.js";
 import { importWorldDataForSession } from "../helpers/world-data-import.js";
 import { closeTestApi } from "../helpers/close-api.js";
@@ -310,22 +312,25 @@ export default async function (ctx) {
     await mkdir(worldRoot, { recursive: true });
     await writeFile(
       path.join(worldRoot, "world.yaml"),
-      "schemaVersion: '1'\nid: rules-world\nname: Rules world\nworldData: world.data.yaml\n",
+      JSON.stringify({
+        id: "rules-world",
+        name: "Rules",
+        summary: "Rules",
+        defaultLocale: "en-US",
+        characterSchema: world.characterSchema,
+      }),
     );
+    await mkdir(path.join(worldRoot, "content"));
+    await writeFile(path.join(worldRoot, "WORLD.md"), "Rules");
     await writeFile(
-      path.join(worldRoot, "world.data.yaml"),
-      `sources:
-  tabletop:
-    kind: json
-    path: rules.json
-    schema: contract:${pluginId}.rules.initial@1
-    to: contract:${pluginId}.rules.initial@1
-    key: id
-`,
-    );
-    await writeFile(
-      path.join(worldRoot, "rules.json"),
-      JSON.stringify({ id: "creation", ...rules }),
+      path.join(worldRoot, "content/rules.json"),
+      JSON.stringify([
+        {
+          contract: pluginId + ".rules.initial@1",
+          key: "creation",
+          value: rules,
+        },
+      ]),
     );
     const imported = await importWorldDataForSession({
       store,
@@ -336,9 +341,9 @@ export default async function (ctx) {
       now,
       preflight: { registry: boot.registry, activePlugins: [pluginId] },
     });
-    expect(imported.written).toBe(1);
+    expect(imported.diagnostics).toEqual([]);
     expect(
-      (await store.getPluginData(sessionId, pluginId, "rules", "creation"))
+      (await boot.store.getPluginData(sessionId, pluginId, "rules", "creation"))
         ?.value,
     ).toEqual({ id: "creation", ...rules });
   });
@@ -349,19 +354,41 @@ export default async function (ctx) {
     await rm(root, { recursive: true, force: true });
   });
 
-  it("rejects world-incompatible configuration before presenting an unfulfillable form", async () => {
-    await store.setPluginData({
-      id: "world-rules",
-      sessionId,
-      pluginId,
-      namespace: "rules",
-      key: "creation",
-      value: {
-        ...rules,
-        attributes: [{ id: "combat", label: "Combat", base: 1, max: 99 }],
+  async function setRules(value: unknown) {
+    const binding = (await store.getSessionWorldBinding(sessionId))!;
+    const previous = (await store.getWorldRevision(binding.worldRevisionId))!;
+    const changed = await buildPublication({
+      ...previous,
+      publicContent: {
+        ...previous.publicContent,
+        records: value
+          ? [
+              worldContentRecordSchema
+                .safeExtend({
+                  visibility: worldContentRecordSchema.shape.visibility.extract(
+                    ["public"],
+                  ),
+                })
+                .parse({
+                  contract: pluginId + ".rules.initial@1",
+                  key: "creation",
+                  visibility: "public",
+                  value,
+                }),
+            ]
+          : [],
       },
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
+    });
+    await store.saveWorldRevision(changed.revision);
+    await store.setSessionWorldBinding({
+      ...binding,
+      worldRevisionId: changed.revision.id,
+    });
+  }
+  it("rejects world-incompatible configuration before presenting an unfulfillable form", async () => {
+    await setRules({
+      ...rules,
+      attributes: [{ id: "combat", label: "Combat", base: 1, max: 99 }],
     });
     const previousIds = new Set(
       (await store.listTurnResults(sessionId)).map((row) => row.turnId),
@@ -389,7 +416,7 @@ export default async function (ctx) {
     ]);
     // The provider completed before creation failed. Retrying must use its
     // committed schema, not rely on a same-execution input that is now absent.
-    await store.deletePluginData(sessionId, pluginId, "rules", "creation");
+    await setRules(null);
     const recovered = await action("start_session", {});
     expect(
       runtimeResultsOf(recovered).some(
@@ -542,7 +569,7 @@ export default async function (ctx) {
   });
 
   it("derives point buy from the actual mistport ability schema without allocating health", async () => {
-    await store.deletePluginData(sessionId, pluginId, "rules", "creation");
+    await setRules(null);
     await action("start_session", {});
     const creation = await latestForm();
     const fields = creation.form.fields as Array<{ name: string }>;

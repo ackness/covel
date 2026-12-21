@@ -6,12 +6,12 @@
  */
 
 import {
-  WORLD_LOCALIZED_TEXT_KEY,
   WORLD_PACKAGE_INFO_KEY,
   localizedWorldText,
   modelFacingJson,
   resolveI18nDeep,
 } from "@covel/shared";
+import { WORLD_PUBLIC_METADATA_ALLOWLIST } from "@covel/shared/world-content";
 import type { DimensionSnapshot } from "@covel/shared";
 import type { WorldRecord } from "./session-context-store.js";
 import type { WorldContextView } from "./types.js";
@@ -45,9 +45,9 @@ export function buildWorldContextView(input: BuildViewInput): WorldContextView {
       ? (worldRecord.metadata as Record<string, unknown>)
       : undefined;
   if (metadata) {
-    // Surface remaining metadata keys through the open `extra` record.
-    for (const [k, v] of Object.entries(metadata)) {
-      if (k === "dimensions" || k === WORLD_LOCALIZED_TEXT_KEY) continue;
+    for (const k of WORLD_PUBLIC_METADATA_ALLOWLIST) {
+      const v = metadata[k];
+      if (v === undefined) continue;
       // Credits are the package author's own text, for cards only. Keeping
       // them out of prompt templates means that text never reaches a model.
       if (k === WORLD_PACKAGE_INFO_KEY) continue;

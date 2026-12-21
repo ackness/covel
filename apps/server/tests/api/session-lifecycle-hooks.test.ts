@@ -338,12 +338,9 @@ describe("Session lifecycle hooks", () => {
       ]);
       expect(seen.map((entry) => entry.settings)).toEqual([
         { tone: "player", detail: 2, fallback: true },
-        ...Array.from({ length: 2 }, () => ({
-          tone: "player",
-          detail: 3,
-          fallback: true,
-        })),
-        { tone: "updated-world", detail: 3, fallback: true },
+        { tone: "player", detail: 2, fallback: true },
+        { tone: "player", detail: 2, fallback: true },
+        { tone: "world", detail: 2, fallback: true },
       ]);
       expect(seen.every((entry) => Object.isFrozen(entry.settings))).toBe(true);
     },

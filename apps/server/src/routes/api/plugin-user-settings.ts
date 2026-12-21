@@ -13,6 +13,7 @@
  * actually reach the scheduled loop (agent `{{ userSettings.* }}`, guards, and
  * hooks all read `input.userSettings`).
  */
+import { readBoundWorld, type BoundWorldReader } from "@covel/context";
 import type { Context } from "hono";
 import { errorBody } from "../../api-error.js";
 import type { TurnInput, WorldPluginSettings } from "@covel/shared";
@@ -29,11 +30,16 @@ import { decodeBase64Json } from "../../lib/base64-json.js";
 
 /** Resolve the world and request layers from the accepted session snapshot. */
 export async function loadSessionPluginUserSettings(
-  store: Pick<DataStore, "getWorld">,
-  session: Pick<SessionRecord, "worldId">,
+  store: Pick<DataStore, "getWorld"> & BoundWorldReader,
+  session: Pick<SessionRecord, "worldId"> & { id?: string },
   playerSettings: TurnInput["userSettings"],
 ): Promise<TurnInput["userSettings"]> {
-  const world = session.worldId ? await store.getWorld(session.worldId) : null;
+  const bound = session.id ? await readBoundWorld(store, session.id) : null;
+  const world = bound
+    ? { metadata: bound.revision.manifest }
+    : session.worldId
+      ? await store.getWorld(session.worldId)
+      : null;
   return mergePluginUserSettings(
     readWorldPluginSettings(world?.metadata),
     playerSettings,

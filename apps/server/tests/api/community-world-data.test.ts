@@ -1,3 +1,4 @@
+import { publishTestWorld } from "../helpers/world-data-import.js";
 /**
  * A community plugin that receives world data is not active when the session
  * is created: it waits for the player's approval. Creation tells the player
@@ -20,7 +21,7 @@ import { createMemoryStore } from "@covel/store/memory";
 import { sessionRoutes } from "../../src/routes/api/session.js";
 import { createInProcessSessionLock } from "../../src/lib/session-lock.js";
 import { sessionApprovalScope } from "../../src/routes/api/session/session-guard.js";
-import { makePackageManifest } from "../lib/world-data-projection-fixtures.js";
+import { makePackageManifest } from "../helpers/world-receivers.js";
 
 const NOTES = "world-notes";
 const CONTRACT = "world-notes.facts@1";
@@ -46,11 +47,10 @@ async function entry(
   );
   for (const declaration of Object.values(
     packageManifest.plugin.contributes?.data ?? {},
-  ))
-    declaration.authoring = {
-      title: "Facts",
-      source: { path: "facts.json", key: "id" },
-    };
+  )) {
+    declaration.authoring = { title: "Facts" };
+    declaration.readMode = "seed";
+  }
   return {
     id,
     rootPath,
@@ -93,26 +93,22 @@ describe("world data of a community receiver approved after creation", () => {
       path.join(worldRoot, "world.yaml"),
       "id: notes-world\nname: Notes\nsummary: Notes\ndefaultLocale: en-US\n",
     );
-    await writeFile(
-      path.join(worldRoot, "world.data.yaml"),
-      `sources:\n  facts:\n    kind: json\n    path: facts.json\n    to: contract:${CONTRACT}\n    key: id\n`,
-    );
-    await writeFile(
-      path.join(worldRoot, "facts.json"),
-      JSON.stringify([
-        { id: "rain", content: "Rain matters." },
-        { id: "gate", content: "The gate is locked." },
-      ]),
-    );
     registry = createPluginRegistry();
     registry.register(await entry(worldsDir, NOTES, "community", ["facts"]));
     store = createMemoryStore();
-    await store.createWorld({
-      id: "notes-world",
-      name: "Notes",
-      description: "",
-      metadata: { defaultLocale: "en-US" },
-      createdAt: new Date().toISOString(),
+    await publishTestWorld(store, "notes-world", {
+      records: [
+        {
+          contract: CONTRACT,
+          key: "rain",
+          value: { content: "Rain matters." },
+        },
+        {
+          contract: CONTRACT,
+          key: "gate",
+          value: { content: "The gate is locked." },
+        },
+      ],
     });
     gate = createRpcApprovalGate();
     app = new Hono();
@@ -293,11 +289,8 @@ describe("world data of a community receiver approved after creation", () => {
       ((await created.json()) as { worldDataNotices?: unknown })
         .worldDataNotices,
     ).toBeUndefined();
-    const ledger = await store.listWorldDataImportLedger("s1");
-    expect(ledger.map((row) => row.pluginId)).toEqual([
-      "other-notes",
-      "other-notes",
-    ]);
+    const ledger = await store.listSessionSeedCompletions("s1");
+    expect(ledger.map((row) => row.pluginId)).toEqual(["other-notes"]);
     await change("other-notes", "gate", "The gate is open.");
 
     const { worldData } = await enable();
@@ -306,17 +299,17 @@ describe("world data of a community receiver approved after creation", () => {
       imported: 2,
       conflicts: 0,
     });
-    // The other receiver keeps its rows, changed or not, and their ledger.
+    // The other receiver keeps its rows, changed or not, and their completion marker.
     expect(
       (await store.listPluginData("s1", "other-notes", "facts")).map(
         (row) => row.key,
       ),
     ).toEqual(["gate", "rain"]);
     expect(
-      (await store.listWorldDataImportLedger("s1")).filter(
+      (await store.listSessionSeedCompletions("s1")).filter(
         (row) => row.pluginId === "other-notes",
       ),
-    ).toHaveLength(2);
+    ).toHaveLength(1);
     expect(await facts()).toEqual(["gate", "rain"]);
     expect(
       (await store.getPluginData("s1", "other-notes", "facts", "gate"))?.value,

@@ -17,7 +17,7 @@ it.each(["fixture-world", "physical-folder"])(
   async (directoryName) => {
     const root = await mkdtemp(path.join(os.tmpdir(), "covel-world-watch-"));
     const worldDir = path.join(root, directoryName);
-    const dimensionsDir = path.join(worldDir, "data");
+    const dimensionsDir = path.join(worldDir, "content");
     const store = createMemoryStore();
     const sessionLock = createInProcessSessionLock();
     const bus = createEventBus(store);
@@ -35,10 +35,11 @@ defaultLocale: en-US
 `,
         "utf8",
       );
+      await writeFile(path.join(worldDir, "WORLD.md"), "Public");
       const dimensionFile = path.join(dimensionsDir, "dimensions.yaml");
       await writeFile(
         dimensionFile,
-        "tone:\n  name: tone\n  schema: {}\n  initialValue:\n    genres:\n      - mystery\n    contentRating: teen\n",
+        "- contract: world.dimensions@1\n  key: tone\n  value:\n    name: tone\n    schema: {}\n    initialValue:\n      genres:\n        - mystery\n      contentRating: teen\n",
         "utf8",
       );
       const storage = {
@@ -87,7 +88,7 @@ defaultLocale: en-US
       });
 
       const changed =
-        "tone:\n  name: tone\n  schema: {}\n  initialValue:\n    genres:\n      - adventure\n    contentRating: teen\n";
+        "- contract: world.dimensions@1\n  key: tone\n  value:\n    name: tone\n    schema: {}\n    initialValue:\n      genres:\n        - adventure\n      contentRating: teen\n";
       watcher.start();
       await writeFile(dimensionFile, changed, "utf8");
 
@@ -203,15 +204,16 @@ it("keeps the complete world and emits no notification after a dimension source 
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   const watcher = createWorldFileWatcher(root, store, bus, lock);
   try {
-    await mkdir(path.join(dir, "data"), { recursive: true });
+    await mkdir(path.join(dir, "content"), { recursive: true });
     await writeFile(
       path.join(dir, "world.yaml"),
       "id: fixture\nname: Fixture\nsummary: Fixture\ndefaultLocale: en-US\n",
     );
-    const file = path.join(dir, "data/dimensions.yaml");
+    await writeFile(path.join(dir, "WORLD.md"), "Public");
+    const file = path.join(dir, "content/dimensions.yaml");
     await writeFile(
       file,
-      "alarm:\n  name: Alarm\n  schema: { type: number }\n  initialValue: 0\n",
+      "- contract: world.dimensions@1\n  key: alarm\n  value:\n    name: Alarm\n    schema: { type: number }\n    initialValue: 0\n",
     );
     await seedWorlds(store, root, lock);
     const before = await store.getWorld("fixture");

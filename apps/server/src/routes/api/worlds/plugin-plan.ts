@@ -122,7 +122,11 @@ export function worldPluginPlan(
     diagnostics,
   };
   const resolution = resolveSessionPlugins({
-    requested: plan.defaultPluginIds,
+    requested:
+      selected?.selectionPolicy === "explicit-only"
+        ? selected.requested
+        : plan.defaultPluginIds,
+    selectionPolicy: selected?.selectionPolicy,
     requiredContracts: plan.selection.requiredContracts,
     requiredDataContracts: plan.selection.requiredDataContracts,
     excluded: selected?.excluded,
@@ -160,6 +164,7 @@ worldPluginPlanRoutes.get("/:id/plugin-plan", async (c) => {
     ),
   );
   const inventory = await inventoryWorldData({
+    store: c.get("store"),
     world,
     worldId: world.id,
     worldsDirs: c.get("worldsDirs"),

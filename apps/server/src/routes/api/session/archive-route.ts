@@ -1,3 +1,4 @@
+import { readBoundWorld, publicBoundWorld } from "@covel/context";
 import type { Hono } from "hono";
 import { DIMENSION_DATA_NAMESPACE } from "@covel/shared";
 import { buildPlayerArchive } from "@covel/store/player-archive";
@@ -30,6 +31,7 @@ export function registerSessionArchiveRoute(
           allowedStatuses: "any",
         });
         if (session instanceof Response) return session;
+        const bound = await readBoundWorld(store, id);
         const provider = session.metadata?._dimensionProviderPluginId;
         const [
           world,
@@ -40,7 +42,11 @@ export function registerSessionArchiveRoute(
           cards,
           dimensions,
         ] = await Promise.all([
-          session.worldId ? store.getWorld(session.worldId) : null,
+          bound
+            ? publicBoundWorld(bound.binding, bound.revision)
+            : session.worldId
+              ? store.getWorld(session.worldId)
+              : null,
           store.listCharacters(id),
           store.listMessages(id),
           store.listPlayerInputs(id),

@@ -31,7 +31,14 @@ import { requireAccess } from "../../host-profile.js";
 import { isDeclarativeAdmitted } from "../../trust/plugin-admission.js";
 import { randomUUID } from "node:crypto";
 import { Hono } from "hono";
-import { z } from "zod";
+import { trialForkRequestSchema } from "@covel/shared/world-content";
+import { planFork } from "../../world-data/trial-fork.js";
+import { prepareAssets } from "../../world-data/v2-assets.js";
+import {
+  finalizeWorldDataMediaRefs,
+  releaseWorldDataMediaRefs,
+} from "../../world-data/session-import/media-handling.js";
+
 import {
   DIMENSION_DATA_NAMESPACE,
   DIMENSION_SETTLEMENT_NAMESPACE,
@@ -39,7 +46,7 @@ import {
   isControlPlanePluginDataNamespace,
   type SuspensionSummary,
 } from "@covel/shared";
-import { saveNameSchema } from "@covel/shared/session";
+
 import { rebindSnapshotPayloadSession } from "@covel/store/session";
 import type {
   DataStore,
@@ -328,17 +335,10 @@ snapshotRoutes.post("/:id/fork", rateLimiter({ max: 10 }), async (c) => {
   const sessionLock = c.get("sessionLock");
   const mediaStore = c.get("mediaStore");
 
-  const parsedBody = await parseJsonBody(
-    c,
-    z
-      .object({
-        fromSnapshotId: z.string().min(1),
-        saveName: saveNameSchema.optional(),
-      })
-      .strict(),
-  );
+  const parsedBody = await parseJsonBody(c, trialForkRequestSchema);
   if (parsedBody instanceof Response) return parsedBody;
-  const { fromSnapshotId, saveName } = parsedBody.body;
+  const { fromSnapshotId, saveName, targetWorldRevisionId, dryRun } =
+    parsedBody.body;
 
   const resolved = await resolveSessionParam(c);
   if (!resolved.ok) return resolved.response;
@@ -395,6 +395,15 @@ snapshotRoutes.post("/:id/fork", rateLimiter({ max: 10 }), async (c) => {
           );
         },
       );
+      const trial = await planFork(
+        store,
+        parentSession,
+        snapshot.payload,
+        pluginRegistry,
+        childActivePlugins,
+        targetWorldRevisionId,
+      );
+
       // A session's dimension data lives under the provider it bound, and the
       // session view, snapshots, browser checkpoints and turns all need that
       // provider active. A fork can neither approve the provider for the child
@@ -414,14 +423,24 @@ snapshotRoutes.post("/:id/fork", rateLimiter({ max: 10 }), async (c) => {
               row.namespace === DIMENSION_SETTLEMENT_NAMESPACE),
         )
       ) {
-        return c.json(
-          errorBody(
-            `Cannot fork: "${boundProvider}" holds this session's dimensions, and a fork cannot enable it without the player's approval`,
-            { code: "dimension_provider_required" },
-          ),
-          409,
-        );
+        if (targetWorldRevisionId || dryRun) {
+          trial.compatibility.issues.push({
+            code: "dimension_provider_required",
+            message: "The child cannot use the bound dimension provider.",
+          });
+          trial.compatibility.compatible = false;
+        } else
+          return c.json(
+            errorBody(
+              `Cannot fork: "${boundProvider}" holds this session's dimensions, and a fork cannot enable it without the player's approval`,
+              { code: "dimension_provider_required" },
+            ),
+            409,
+          );
       }
+      if (dryRun) return c.json(trial.compatibility);
+      if (!trial.compatibility.compatible)
+        return c.json(trial.compatibility, 409);
       // Hold the child's lifecycle lock from its first durable row through
       // post-commit media references and events. Otherwise DELETE on the newly
       // visible child could release no refs, then be followed by this fork
@@ -494,6 +513,20 @@ snapshotRoutes.post("/:id/fork", rateLimiter({ max: 10 }), async (c) => {
               updatedAt: now,
             });
 
+            if (trial.binding) {
+              await tx.setSessionWorldBinding({
+                ...trial.binding,
+                sessionId: childSessionId,
+                worldRevisionId: trial.compatibility.targetWorldRevisionId,
+                createdAt: now,
+                updatedAt: now,
+              });
+              const seeds =
+                await tx.listSessionSeedCompletions(parentSessionId);
+              await tx.markSessionSeedsCompletedBatch(
+                seeds.map((seed) => ({ ...seed, sessionId: childSessionId })),
+              );
+            }
             // Characters are keyed by (sessionId, id). Keep stable identifiers
             // so copied plugin references and the child snapshot agree.
             for (const ch of snapshot.payload.characters) {
@@ -506,7 +539,7 @@ snapshotRoutes.post("/:id/fork", rateLimiter({ max: 10 }), async (c) => {
 
             // Snapshots taken before control-plane rows were excluded may
             // still carry them; a fork never inherits the parent's jobs.
-            const gamePluginData = snapshot.payload.pluginData.filter(
+            const gamePluginData = trial.pluginData.filter(
               (pd) => !isControlPlanePluginDataNamespace(pd.namespace),
             );
 
@@ -747,7 +780,24 @@ snapshotRoutes.post("/:id/fork", rateLimiter({ max: 10 }), async (c) => {
             await tx.saveSnapshot(built);
             return built;
           };
-          const createChild = () => store.withTransaction(materializeChild);
+          const createChild = async () => {
+            const refs = trial.plan
+              ? await prepareAssets(
+                  mediaStore,
+                  trial.plan.revision.worldId,
+                  c.get("worldsDirs") ?? [],
+                  childSessionId,
+                  trial.plan.assets,
+                )
+              : [];
+            try {
+              await finalizeWorldDataMediaRefs({ mediaStore, refs });
+              forkMediaIds.push(...refs.map((r) => r.id));
+              return await store.withTransaction(materializeChild);
+            } finally {
+              await releaseWorldDataMediaRefs({ mediaStore, refs });
+            }
+          };
           const result = parentSession.worldId
             ? await withWritableWorld(c, parentSession.worldId, createChild)
             : await createChild();

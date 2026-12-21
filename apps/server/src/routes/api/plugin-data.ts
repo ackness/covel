@@ -129,7 +129,22 @@ pluginDataRoutes.get("/:id/plugin-data", async (c) => {
     runnablePluginIds(guard.session.activePlugins, registry),
   );
 
-  const records = await store.listPluginDataSessionScope(sessionId);
+  const binding = await store.getSessionWorldBinding(sessionId);
+  const virtual = new Set(
+    binding?.receiverBindings
+      .filter(
+        (r) =>
+          r.readMode === "readonly" &&
+          r.visibility === "public" &&
+          active.has(r.pluginId),
+      )
+      .map((r) => r.pluginId),
+  );
+  const records = (await store.listPluginDataSessionScope(sessionId)).filter(
+    (row) => !virtual.has(row.pluginId),
+  );
+  for (const pluginId of virtual)
+    records.push(...(await store.listPluginData(sessionId, pluginId)));
   return c.json({
     items: records
       .filter((r) => active.has(r.pluginId) && isPublicPluginDataRecord(r))

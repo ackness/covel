@@ -9,7 +9,8 @@
 import { worldOperationLockId } from "../../../world-lifecycle.js";
 import path from "node:path";
 import { rm } from "node:fs/promises";
-import { loadWorldForPublication } from "../../../world-data/publication.js";
+import { loadWorldForPublication } from "../../../world-seed-loader.js";
+import { savePublication } from "../../../world-data/v2-publisher.js";
 import { Hono, type Context } from "hono";
 import { resolveUserResourceDirs } from "../../../lib/user-resource-dirs.js";
 import { parse as parseYaml } from "yaml";
@@ -158,7 +159,8 @@ export async function activateWorldPackage(
       throw httpError(409, "World already exists");
     await materializeEntries(finalDir, entries);
     try {
-      const record = await loadWorldForPublication(finalDir, {
+      const publication = await loadWorldForPublication(finalDir, {
+        registry: c.get("pluginRegistry"),
         source: "generated-file",
         storage: {
           scope: "server",
@@ -173,15 +175,12 @@ export async function activateWorldPackage(
         );
       });
       if (
-        !(await c
-          .get("store")
-          .createWorld(record)
-          .catch(() => {
-            throw httpError(
-              500,
-              "World activation failed; please retry the upload",
-            );
-          }))
+        !(await savePublication(c.get("store"), publication, true).catch(() => {
+          throw httpError(
+            500,
+            "World activation failed; please retry the upload",
+          );
+        }))
       )
         throw httpError(409, "World already exists");
     } catch (error) {

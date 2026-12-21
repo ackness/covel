@@ -23,18 +23,19 @@ it("ignores shadowed packages while reloading the higher-priority renamed packag
   );
   const update = (dir: string, genre: string) =>
     writeFile(
-      path.join(dir, "data/dimensions.yaml"),
-      `tone:\n  name: tone\n  schema: {}\n  initialValue:\n    genres: [${genre}]\n    contentRating: teen\n`,
+      path.join(dir, "content/dimensions.yaml"),
+      `- contract: world.dimensions@1\n  key: tone\n  value:\n    name: tone\n    schema: {}\n    initialValue:\n      genres: [${genre}]\n      contentRating: teen\n`,
       "utf8",
     );
   try {
     for (const [index, dir] of packages.entries()) {
-      await mkdir(path.join(dir, "data"), { recursive: true });
+      await mkdir(path.join(dir, "content"), { recursive: true });
       await writeFile(
         path.join(dir, "world.yaml"),
         "id: shared-world\nname: Synthetic world\nsummary: Priority fixture.\ndefaultLocale: en-US\n",
         "utf8",
       );
+      await writeFile(path.join(dir, "WORLD.md"), "Public");
       await update(dir, index === 0 ? "mystery" : "fantasy");
     }
     await seedAndReconcileWorlds(store, roots, sessionLock);

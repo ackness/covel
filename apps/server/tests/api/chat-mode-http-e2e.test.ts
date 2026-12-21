@@ -22,7 +22,7 @@ import type {
   LLMToolDefinition,
 } from "@covel/runtime";
 import { DIMENSION_SETTLEMENT_NAMESPACE, type LLMMessage } from "@covel/shared";
-import { createMemoryStore } from "@covel/store/memory";
+import { createMemoryStore, createMemoryMediaStore } from "@covel/store/memory";
 import { listRuntimeJobs } from "../../src/routes/api/plugin-rpc/jobs.js";
 import { bootstrapApi } from "../../src/routes/api/bootstrap.js";
 import { loadSingleWorld } from "../../src/world-seed-loader.js";
@@ -58,11 +58,11 @@ const HARUKA_OPEN_OBJECTIVES = (
     readFileSync(
       path.resolve(
         import.meta.dirname,
-        "../../../../worlds/haruka-academy/data/quests.yaml",
+        "../../../../worlds/haruka-academy/content/quests.yaml",
       ),
       "utf8",
     ),
-  ) as Array<{
+  ).map((row: { value: unknown }) => row.value) as Array<{
     name: string;
     status?: string;
     objectives?: Array<{ text: string; done?: boolean }>;
@@ -356,6 +356,7 @@ describe("HTTP API e2e: haruka academy chat mode", () => {
         },
       } as import("@covel/shared/plugin-runtime").PluginRuntimeGateway,
       store: createMemoryStore(),
+      mediaStore: createMemoryMediaStore(),
       storeBackend: "memory",
     }));
     app = result.app;
@@ -662,9 +663,9 @@ describe("HTTP API e2e: haruka academy chat mode", () => {
       expect(created.activePlugins).not.toContain(absent);
 
     expect(
-      (await store.listWorldDataImportLedger(sessionId)).filter(
-        (row) => row.pluginId === "scene-stage",
-      ),
+      (
+        (await store.getSessionWorldBinding(sessionId))?.receiverBindings ?? []
+      ).filter((row) => row.pluginId === "scene-stage"),
     ).toEqual([]);
 
     expect(

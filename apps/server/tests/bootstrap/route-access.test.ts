@@ -213,14 +213,7 @@ const ROUTES: Record<string, RouteAccess> = {
     onlyWhen: "session.access: the body names a session",
     probe: { body: { sessionId: S } },
   },
-  "POST /api/worlds/:id/sync-data": {
-    ...SESSION,
-    probe: { body: { sessionId: S } },
-  },
-  "POST /api/worlds/:id/sync-dimensions": {
-    ...SESSION,
-    probe: { body: { sessionId: S } },
-  },
+  "GET /api/worlds/:id/content": needs("world.write"),
   "POST /api/ai/generate-world": {
     ...needs("world.generate", "world.write"),
     onlyWhen: "world.write: the result is saved to the catalog",

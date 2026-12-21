@@ -11,20 +11,15 @@ import {
   resolveWorldDimensionsLocale,
   validateWorldManifest,
   type WorldDimensions,
-  parseWorldDataTarget,
 } from "@covel/shared";
 import type { WorldRecord } from "@covel/store";
-import { loadWorldDataDescriptor } from "./descriptor.js";
-import { sourceItems } from "./session-import/utils.js";
-import { readWorldDataSource } from "./source-reader.js";
-
+import type { WorldPublicContent } from "@covel/shared/world-content";
+import { CHARACTERS, LOREBOOK } from "./v2-resolver.js";
 /**
  * A world as the three sections the world generator writes, so that a
  * revision can start from what the world is now.
  *
- * The manifest is rebuilt independently of the portable data. The package
- * content comes from the package files when the world has a directory, and
- * from the record's metadata for a world that lives in a store or a browser.
+ * Only explicitly editable public records may enter a model request.
  */
 
 type Entry = Record<string, unknown>;
@@ -49,57 +44,24 @@ function addLorebook(content: PackageContent, entries: readonly unknown[]) {
   }
 }
 
-async function contentFromFiles(
-  record: WorldRecord,
-  worldRoot: string,
-): Promise<PackageContent> {
+function packageLists(
+  publicContent: WorldPublicContent | undefined,
+  contracts: readonly string[],
+): PackageContent {
   const content: PackageContent = {
     characters: [],
     lorebook: [],
     rules: [],
     contractData: [],
   };
-  const worldDataPath = record.metadata?.worldDataPath;
-  const { sources } = await loadWorldDataDescriptor({
-    worldRoot,
-    worldId: record.id,
-    worldDataPath:
-      typeof worldDataPath === "string" ? worldDataPath : undefined,
-  });
-  for (const source of sources) {
-    const target = parseWorldDataTarget(source.descriptor.to);
-    if (!target || target.kind === "media" || target.kind === "world-metadata")
-      continue;
-    const { value } = await readWorldDataSource(source);
-    if (value === undefined) continue;
-    const items = sourceItems(value).filter(isEntry);
-    if (target.kind === "characters") content.characters.push(...items);
-    else if (target.kind === "lorebook") addLorebook(content, items);
-    else
-      for (const item of items)
-        if (typeof item.id === "string")
-          content.contractData.push({
-            contract: target.contract,
-            key: item.id,
-            value: item,
-          });
+  for (const { contract, key, value } of publicContent?.records ?? []) {
+    if (!isEntry(value)) continue;
+    if (contract === CHARACTERS) content.characters.push({ ...value, id: key });
+    else if (contract === LOREBOOK)
+      addLorebook(content, [{ ...value, id: key }]);
+    else if (contracts.includes(contract))
+      content.contractData.push({ contract, key, value });
   }
-  return content;
-}
-
-function contentFromRecord(record: WorldRecord): PackageContent {
-  const metadata = record.metadata ?? {};
-  const list = (value: unknown) =>
-    Array.isArray(value) ? value.filter(isEntry) : [];
-  const content: PackageContent = {
-    characters: list(metadata.embeddedCharacters),
-    lorebook: [],
-    rules: [],
-    contractData: list(metadata.contractData).map(
-      ({ contract, key, value }) => ({ contract, key, value }),
-    ),
-  };
-  addLorebook(content, list(metadata.embeddedLorebook));
   return content;
 }
 
@@ -168,7 +130,6 @@ async function manifestOfPackage(
   });
   if (!validation.valid) return fromRecord;
   const {
-    worldData: _worldData,
     plugins: _plugins,
     pluginPitch: _pluginPitch,
     ...manifest
@@ -202,10 +163,10 @@ export async function worldSectionsOf(
   record: WorldRecord,
   /** The package directory, for a world that has one. */
   worldRoot?: string,
+  publicContent?: WorldPublicContent,
+  contracts: readonly string[] = [],
 ): Promise<WorldSections> {
-  const content = worldRoot
-    ? await contentFromFiles(record, worldRoot)
-    : contentFromRecord(record);
+  const content = packageLists(publicContent, contracts);
   const manifest = worldRoot
     ? await manifestOfPackage(record, worldRoot)
     : manifestOf(record);

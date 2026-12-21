@@ -5,6 +5,10 @@
  *   POST /worlds/:id/dimensions/import — replace dimensions from a JSON body.
  */
 
+import {
+  editedPublication,
+  savePublication,
+} from "../../../world-data/v2-publisher.js";
 import { withWritableWorld } from "./mutation-guard.js";
 import { Hono } from "hono";
 import { stringify as stringifyYaml } from "yaml";
@@ -90,7 +94,18 @@ worldDimensionRoutes.post("/:id/dimensions/import", async (c) => {
       updatedAt: now,
     };
 
-    await store.upsertWorld(updated);
+    const previous = existing.currentRevisionId
+      ? await store.getWorldRevision(existing.currentRevisionId)
+      : null;
+    if (existing.currentRevisionId && !previous)
+      return c.json(errorBody("Missing world revision"), 409);
+    const publication = await editedPublication(
+      updated,
+      previous,
+      c.get("pluginRegistry"),
+    ).catch(() => null);
+    if (!publication) return c.json(errorBody("Invalid world content"), 422);
+    await savePublication(store, publication);
     await notifyWorldDimensionsChanged(
       store,
       eventBus,
@@ -98,6 +113,6 @@ worldDimensionRoutes.post("/:id/dimensions/import", async (c) => {
       Object.keys(dimensions),
       now,
     );
-    return c.json(updated);
+    return c.json(publication.record);
   });
 });

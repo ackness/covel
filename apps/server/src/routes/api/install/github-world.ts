@@ -8,7 +8,7 @@ import {
   WORLD_LOCALIZED_TEXT_KEY,
   pluginCapabilitiesSchema,
 } from "@covel/shared";
-import { loadWorldDataSummary } from "../../../world-data/world-load.js";
+
 import { loadSingleWorld } from "../../../world-seed-loader.js";
 import { validateWorldBundle } from "./worlds.js";
 import { selectPackageEntries } from "./github-source.js";
@@ -29,6 +29,7 @@ export function findWorldDirectories(
   const manifests = files.filter(
     (file) =>
       file.endsWith("/world.yaml") &&
+      !file.split("/").includes("locales") &&
       !file
         .split("/")
         .some(
@@ -63,17 +64,6 @@ export async function inspectWorldBundle(
     // Named by its ID, as installed: a world without `id` takes the name.
     const directory = path.join(temp, worldId);
     await materializeEntries(directory, entries);
-    const summary = await loadWorldDataSummary({
-      worldRoot: directory,
-      worldId,
-      worldDataPath: manifest.worldData,
-      covelHome: temp,
-    });
-    if (summary.diagnostics.some((item) => item.level === "error"))
-      throw httpError(
-        400,
-        "World package contains invalid worldData references",
-      );
     const record = await loadSingleWorld(directory, { covelHome: temp });
     if (!record)
       throw httpError(

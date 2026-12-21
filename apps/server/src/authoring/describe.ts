@@ -12,31 +12,19 @@ import { readFile } from "node:fs/promises";
 import type { PluginRegistry } from "@covel/plugin-loader";
 import { resolveI18nText } from "@covel/shared";
 import {
-  KERNEL_SOURCES,
-  pluginSourceEntry,
-} from "../world-data/conventions.js";
+  KERNEL_WORLD_CONTENT_CONTRACTS,
+  type WorldReceiverAssets,
+} from "@covel/shared/world-content";
+import type { DataDeclaration } from "../world-data/record-checks.js";
 import { resolveContainedPath } from "../world-data/safe-path.js";
 import {
   pluginSchemaUriForTarget,
   resolvePluginSchema,
   resolveWorldContractSchema,
 } from "../world-data/schema-registry.js";
-import { sourceItems } from "../world-data/session-import/utils.js";
 import { BUILTIN_PLUGIN_PACKS } from "../config/plugin-packs.js";
 
 type PluginCatalogue = Pick<PluginRegistry, "get" | "getAll">;
-
-/** A ready-to-paste entry for a world data descriptor. */
-export interface AuthoringSourceEntry {
-  readonly kind: "yaml" | "json" | "media";
-  readonly path: string;
-  readonly schema?: string;
-  readonly to: string;
-  readonly indexTo?: string;
-  readonly key?: string;
-  readonly localeArrayKeys?: readonly string[];
-  readonly visibility?: "hidden";
-}
 
 export interface AuthoringContract {
   readonly contract: string;
@@ -50,16 +38,12 @@ export interface AuthoringContract {
   readonly hint?: string;
   /** Path of the record schema, relative to the plugin package. */
   readonly schema: string;
-  /** Suggested source ID and descriptor entry; absent when the plugin declares no source. */
-  readonly source?: {
-    readonly id: string;
-    readonly entry: AuthoringSourceEntry;
-  };
-  /**
-   * The field of a record in the world's character file that holds one
-   * record of this contract, in place of a file of its own.
-   */
-  readonly characterField?: string;
+  readonly readMode: "readonly" | "seed";
+  readonly visibility: "public" | "hidden";
+  readonly assets?: WorldReceiverAssets;
+  readonly lorebook?: boolean;
+  readonly translatablePaths: readonly string[];
+  readonly references: NonNullable<DataDeclaration["authoring"]>["references"];
   /** A valid example of the source value. */
   readonly example?: unknown;
   /** Set when the in-app world generator may produce this content. */
@@ -100,10 +84,7 @@ export interface AuthoringPack {
 export interface AuthoringDestination {
   readonly title: string;
   readonly description: string;
-  readonly source: {
-    readonly id: string;
-    readonly entry: AuthoringSourceEntry;
-  };
+  readonly contract: string;
 }
 
 export interface AuthoringSurface {
@@ -127,57 +108,41 @@ const WORLD_FILES: AuthoringSurface["files"] = [
     reference: "docs/reference/schema/world-manifest.md",
   },
   {
-    path: "<file>.<locale>.<ext>",
-    purpose:
-      "Translation of the YAML or JSON file beside it, for example `world.en-US.yaml` or `data/dimensions.en-US.yaml`, with the whole locale (`en-US`, not `en`). It holds only translated text under the same keys and ids; it does not repeat structure. A world has an edition in each locale it has `world.<locale>.yaml` or `WORLD.<locale>.md` for. Never write a locale map inside a main file.",
-    reference: "docs/reference/world-data.md",
-  },
-  {
     path: "WORLD.md",
+    purpose: "Public world lore.",
+  },
+  { path: "narrator.md", purpose: "Private prose for the narrator." },
+  {
+    path: "content/**/*",
     purpose:
-      "Lore given to the narrative. It is the fallback for every locale; add `WORLD.<locale>.md`, a whole document, for other languages.",
+      "Public YAML or JSON records with contract, key, optional order and value.",
   },
   {
-    path: "data/world.data.yaml",
-    purpose:
-      "Optional world data descriptor; `worldData` in `world.yaml` names it. Every file at a path listed below is a data source without it. An entry with the path of such a file changes that source (`enabled: false` turns it off); any other entry adds a source and needs `kind` and `to`.",
-    reference: "docs/reference/schema/world-data-descriptor.md",
+    path: "hidden/**/*",
+    purpose: "Restricted records for explicitly authorized receivers.",
   },
   {
-    path: "data/dimensions.yaml",
-    purpose: "Dynamic world dimensions, keyed by dimension ID.",
-    reference: "docs/reference/schema/world-dimensions.md",
+    path: "assets/",
+    purpose: "Images and audio with optional manifest.yaml metadata.",
+  },
+  {
+    path: "locales/<locale>/",
+    purpose: "Sparse translations of declared text fields and prose.",
   },
 ];
-
-const KERNEL_TEXT: Readonly<
-  Record<string, Pick<AuthoringDestination, "title" | "description">>
-> = {
-  dimensions: {
-    title: "World dimensions",
-    description:
-      "Static setting and values that change in play. Each definition has a name, a value schema, an initial value and an optional update rule.",
-  },
-  lorebook: {
-    title: "Lorebook",
-    description:
-      "Lore entries the narrative reads when their keys come up in play. Each entry has an id, trigger keys and content.",
-  },
-  characters: {
-    title: "Characters",
-    description:
-      "Character records of the session's world model: `id`, `name`, `aliases`, `type`, `description` and `fields`. Types and fields follow `characterSchema` in `world.yaml`. A record may also hold one record of a plugin's data, under the field that plugin names (a contract's `characterField`).",
-  },
-};
-
-// The same list the importer reads every package by.
-const KERNEL_DESTINATIONS: readonly AuthoringDestination[] = KERNEL_SOURCES.map(
-  (source) => ({
-    ...KERNEL_TEXT[source.id]!,
-    source: { id: source.id, entry: source.entry as AuthoringSourceEntry },
-  }),
-);
-
+const KERNEL_DESTINATIONS = KERNEL_WORLD_CONTENT_CONTRACTS.map((contract) => ({
+  contract,
+  title: contract.split("@")[0]!,
+  description: {
+    "world.dimensions@1": "Dimension definitions and initial values.",
+    "world.lorebook@1": "Constant and triggered lorebook entries.",
+    "world.characters@1":
+      "Character names, aliases, types, descriptions and fields.",
+    "world.conditions@1":
+      "Reusable conditions subject to visibility boundaries.",
+    "world.assets@1": "Metadata for host-managed media.",
+  }[contract],
+}));
 function text(value: unknown, locale: string): string {
   return (
     resolveI18nText(value as string | Record<string, string>, locale) ?? ""
@@ -259,20 +224,12 @@ export async function describeAuthoringSurface(
               : {}),
             ...(authoring?.hint ? { hint: authoring.hint } : {}),
             schema: declaration.schema,
-            ...(authoring?.source
-              ? {
-                  source: {
-                    id: namespace,
-                    entry: pluginSourceEntry(
-                      contract,
-                      authoring.source,
-                    ) as AuthoringSourceEntry,
-                  },
-                }
-              : {}),
-            ...(authoring?.characterField
-              ? { characterField: authoring.characterField }
-              : {}),
+            visibility: declaration.visibility ?? "public",
+            readMode: declaration.readMode ?? "readonly",
+            assets: declaration.assets,
+            lorebook: declaration.lorebook,
+            translatablePaths: authoring?.translatablePaths ?? [],
+            references: authoring?.references ?? [],
             example,
             ...(authoring?.generate ? { generate: authoring.generate } : {}),
           });
@@ -344,13 +301,7 @@ export async function validateAuthoringExamples(
           continue;
         }
         if (schema.kind !== "plugin" || !schema.validate) continue;
-        // A file at the plugin's path holds keyed records (by `id` unless the
-        // plugin names another key), imported one by one; anything else is
-        // one value.
-        const records =
-          authoring.source && Array.isArray(value)
-            ? sourceItems(value)
-            : [value];
+        const records = Array.isArray(value) ? value : [value];
         records.forEach((record, index) => {
           if (schema.validate!(record)) return;
           const where = records.length > 1 ? `record ${index}: ` : "";

@@ -15,7 +15,7 @@ vi.mock("node:fs/promises", () => ({
   lstat: async () => ({ isSymbolicLink: () => false }),
 }));
 vi.mock("../../src/world-seed-loader.js", () => ({
-  loadSingleWorld: fixtures.load,
+  loadWorldForPublication: fixtures.load,
   preserveWorldProvenance: (value: unknown) => value,
 }));
 vi.mock("../../src/world-data/session-import/utils.js", () => ({
@@ -47,8 +47,8 @@ it("serializes reloads and drains accepted work before releasing dependencies", 
   });
   fixtures.load
     .mockReset()
-    .mockResolvedValueOnce(world(1))
-    .mockResolvedValueOnce(world(2));
+    .mockResolvedValueOnce({ record: world(1) })
+    .mockResolvedValueOnce({ record: world(2) });
   let release!: () => void;
   const blocked = new Promise<void>((resolve) => {
     release = resolve;
@@ -59,7 +59,8 @@ it("serializes reloads and drains accepted work before releasing dependencies", 
     .mockResolvedValue(undefined);
   const store = {
     getWorld: async () => world(0),
-    upsertWorld: write,
+    withTransaction: (fn: (tx: unknown) => unknown) =>
+      fn({ saveWorldRevision: vi.fn(), upsertWorld: write }),
     listSessions: async () => [],
   } as unknown as DataStore;
   const sessionLock = createInProcessSessionLock();

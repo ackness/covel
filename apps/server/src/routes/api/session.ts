@@ -1,7 +1,6 @@
 import {
   inventoryWorldData,
   worldDataRequirementNotices,
-  worldDataRevision,
 } from "../../world-data/requirements.js";
 import { canonicalJson } from "../../world-data/digest.js";
 import { captureCreatePluginScope } from "./session/create-plugin-scope.js";
@@ -15,11 +14,7 @@ import {
   sessionEventBus,
 } from "./session/session-events.js";
 import { withSettledSessionLock } from "./plugin-rpc/settled-request.js";
-import {
-  characterSchemaSchema,
-  defaultSessionSeats,
-  sessionContentLocale,
-} from "@covel/shared";
+import { defaultSessionSeats, sessionContentLocale } from "@covel/shared";
 /**
  * Session routes — RESTful CRUD + session-scoped plugin management.
  *
@@ -62,11 +57,11 @@ import { normalizeLocale } from "../../lib/validators.js";
 import {
   finalizeWorldDataMediaRefs,
   releaseWorldDataMediaRefs,
-  applyPreparedWorldDataImportForSession,
-  prepareWorldDataImportForSession,
-  type WorldDataImportedMediaRef,
-} from "../../world-data/session-import.js";
-import { worldDataImportNotices } from "../../world-data/receiver-import.js";
+} from "../../world-data/session-import/media-handling.js";
+import { bindWorld, planBinding } from "../../world-data/v2-binder.js";
+import { prepareAssets } from "../../world-data/v2-assets.js";
+import { packPolicy, packRequests } from "./session/plugins.js";
+import { worldDataImportNotices } from "../../world-data/notices.js";
 import {
   decorateSessionList,
   withEmbeddingMetadata,
@@ -102,7 +97,7 @@ import {
   buildSessionPatchUpdates,
   parseCreateSessionBody,
 } from "./session/request-helpers.js";
-import { importWorldEmbeddedLorebook } from "./session/world-lorebook.js";
+
 import { registerSessionMediaTokenRoute } from "./session/media-token-route.js";
 import { registerSessionPluginRoutes } from "./session/plugin-routes.js";
 import type { SessionRouteEnv } from "./session/route-env.js";
@@ -368,6 +363,7 @@ sessionRoutes.post("/", async (c) => {
   );
   const inventory = rawWorldId
     ? await inventoryWorldData({
+        store,
         world,
         worldId: rawWorldId,
         worldsDirs,
@@ -389,17 +385,24 @@ sessionRoutes.post("/", async (c) => {
     profile,
     isOperator: isOperatorRequest(c, profile),
   });
-  const selection = resolveSessionPluginPlan(
+  const requested = packRequests(
     parsedCreate.requestedPlugins,
-    catalogue,
-    {
-      excluded: parsedCreate.excludedPlugins,
-      requiredContracts,
-      requiredDataContracts,
-      authorized: [...authorized],
-      globalDefaults,
-    },
+    parsedCreate.excludedPlugins,
+    body.packId,
+    world,
   );
+  const selection = resolveSessionPluginPlan(requested, catalogue, {
+    excluded: parsedCreate.excludedPlugins,
+    selectionPolicy: packPolicy(
+      parsedCreate.requestedPlugins,
+      parsedCreate.excludedPlugins,
+      body.packId,
+    ),
+    requiredContracts,
+    requiredDataContracts,
+    authorized: [...authorized],
+    globalDefaults,
+  });
   // A plugin whose dependency is missing is turned off, not a reason to
   // refuse the session: it is confirmed with the rest, stays off, and the
   // player is told why (`unavailable` of the plugin list). A dependency the
@@ -450,15 +453,7 @@ sessionRoutes.post("/", async (c) => {
     ],
     requiredContracts,
     requiredDataContracts,
-    schemaContracts: (inventory?.descriptor?.sources ?? []).flatMap(
-      (source) => {
-        const schema = source.descriptor.schema;
-        return source.descriptor.enabled !== false &&
-          schema?.startsWith("contract:")
-          ? [schema.slice("contract:".length)]
-          : [];
-      },
-    ),
+    schemaContracts: requiredDataContracts,
     authorized,
   });
 
@@ -491,6 +486,14 @@ sessionRoutes.post("/", async (c) => {
     event: "SessionStart",
     startedAt: now,
   };
+  const plan = inventory?.revision
+    ? await planBinding(
+        inventory.revision,
+        contentLocale.locale,
+        catalogue,
+        selection.active,
+      )
+    : undefined;
   const session: SessionRecord = {
     id,
     worldId: rawWorldId,
@@ -511,6 +514,7 @@ sessionRoutes.post("/", async (c) => {
     createdAt: now,
     updatedAt: now,
     metadata: {
+      ...(plan?.provider ? { _dimensionProviderPluginId: plan.provider } : {}),
       ...(parsedCreate.autoAdvanceLimit !== undefined
         ? { autoAdvanceLimit: parsedCreate.autoAdvanceLimit }
         : {}),
@@ -518,7 +522,7 @@ sessionRoutes.post("/", async (c) => {
       pluginSelection: storedPluginSelection({
         requested: [
           ...new Set([
-            ...parsedCreate.requestedPlugins,
+            ...requested,
             ...selection.rejected
               .filter((item) => item.code === "approval-required")
               .map((item) => item.pluginId),
@@ -545,38 +549,16 @@ sessionRoutes.post("/", async (c) => {
     userSettings: decodedUserSettings.settings,
   });
 
-  // Planning reads world files and may run approved/builtin projection code.
-  // Do that before taking the session lock or opening the DB transaction; the
-  // prepared plan is immutable input to the atomic write phase below.
-  const preparedWorldData = await prepareWorldDataImportForSession({
-    world,
-    inventory,
-    sessionId: id,
-    worldId: rawWorldId,
-    worldsDirs,
-    covelHome,
-    mediaStore: c.get("mediaStore"),
-    now,
-    locale: session.locale,
-    // Only plugins that run take part: a projection is plugin code.
-    preflight: {
-      activePlugins: selection.active,
-      registry: catalogue,
-    },
-  });
-  // A file that several active plugins name is left out, and the session
-  // starts without it. The log tells the world's author why.
-  for (const diagnostic of preparedWorldData.diagnostics)
-    if (
-      diagnostic.code === "convention-collision" ||
-      diagnostic.code === "dimension-provider-missing"
-    )
-      console.warn(`[sessions] world ${rawWorldId}: ${diagnostic.message}`);
-  // Without an active dimension provider the world's dimensions are left out.
-  const ignoredDimensions = preparedWorldData.imported
-    ? (preparedWorldData.plan.skippedDimensions ?? [])
+  const ignoredDimensions = plan?.skippedDimensions ?? [];
+  const refs = plan
+    ? await prepareAssets(
+        c.get("mediaStore"),
+        plan.revision.worldId,
+        worldsDirs ?? [],
+        id,
+        plan.assets,
+      )
     : [];
-
   const sessionLock = c.get("sessionLock");
   // Keep the persistent commit, media finalisation and process-local registry
   // update atomic with delete/recreate. Plugin hooks run after releasing this
@@ -591,12 +573,6 @@ sessionRoutes.post("/", async (c) => {
     );
     const currentWorld = rawWorldId
       ? await store.getWorld(rawWorldId)
-      : undefined;
-    const currentRevision = inventory?.worldRoot
-      ? await worldDataRevision(
-          inventory.worldRoot,
-          inventory.overrideRoot,
-        ).catch(() => undefined)
       : undefined;
     const currentEntries = new Map(
       [...pluginScope.keys()].flatMap((id) => {
@@ -616,8 +592,6 @@ sessionRoutes.post("/", async (c) => {
     let staleReason: string | undefined;
     if (worldCreationContent(currentWorld) !== worldContent)
       staleReason = "world_content_changed";
-    else if (inventory?.worldRoot && currentRevision !== inventory.revision)
-      staleReason = "world_files_changed";
     else if (
       [...pluginScope].some(
         ([id, captured]) => currentEntries.get(id) !== captured.entry,
@@ -648,42 +622,11 @@ sessionRoutes.post("/", async (c) => {
     // so a mid-import failure auto-rolls-back the session row — and on
     // PostgreSQL the import runs on an isolated connection instead of
     // serializing the store.
-    let importedMediaRefs: readonly WorldDataImportedMediaRef[];
+
     try {
-      importedMediaRefs = await store.withTransaction(async (tx) => {
+      await store.withTransaction(async (tx) => {
         await tx.createSession(session);
-        const worldForSchema = rawWorldId
-          ? await tx.getWorld(rawWorldId)
-          : null;
-        const schema = worldForSchema?.metadata?.characterSchema;
-        if (schema) {
-          const parsedSchema = characterSchemaSchema.parse({
-            ...(schema as Record<string, unknown>),
-            version: 1,
-          });
-          await tx.upsertCharacterSchema({
-            ...parsedSchema,
-            sessionId: id,
-            createdAt: now,
-            updatedAt: now,
-          });
-        }
-        const importedWorldData = await applyPreparedWorldDataImportForSession({
-          store: tx,
-          mediaStore: c.get("mediaStore"),
-          sessionId: id,
-          worldId: rawWorldId,
-          now,
-          prepared: preparedWorldData,
-          deferMediaFinalize: true,
-        });
-        if (
-          !importedWorldData.imported ||
-          (preparedWorldData.imported && preparedWorldData.portableOnly)
-        ) {
-          await importWorldEmbeddedLorebook(tx, id, rawWorldId, now);
-        }
-        return importedWorldData.mediaRefs;
+        if (plan) await bindWorld(tx, id, plan, now, parsedCreate.loreOverride);
       });
       creationCommitted = true;
       // A test server may create the same session ID again after deleting it.
@@ -700,7 +643,7 @@ sessionRoutes.post("/", async (c) => {
     try {
       await finalizeWorldDataMediaRefs({
         mediaStore: c.get("mediaStore"),
-        refs: importedMediaRefs,
+        refs,
       });
     } catch (err) {
       // The import pins go whether or not the rollback below holds: a session
@@ -769,7 +712,7 @@ sessionRoutes.post("/", async (c) => {
       if (!creationCommitted)
         await releaseWorldDataMediaRefs({
           mediaStore: c.get("mediaStore"),
-          refs: preparedWorldData.imported ? preparedWorldData.mediaRefs : [],
+          refs,
         });
     });
   if (created instanceof Response) {
@@ -822,9 +765,9 @@ sessionRoutes.post("/", async (c) => {
     ? worldDataRequirementNotices(
         inventory,
         selection.unmetData,
-        preparedWorldData.diagnostics,
+        plan?.diagnostics ?? [],
       )
-    : worldDataImportNotices(preparedWorldData.diagnostics);
+    : worldDataImportNotices(plan?.diagnostics ?? []);
 
   void c.get("appEvents")?.emit("SessionCreated", {
     sessionId: id,

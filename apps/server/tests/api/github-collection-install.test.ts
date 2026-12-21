@@ -226,7 +226,9 @@ describe("mixed GitHub previews and batch installs", () => {
       "pack-commit",
     );
     const result = await preview();
-    vi.spyOn(store, "createWorld").mockRejectedValue(new Error("disk full"));
+    vi.spyOn(store, "withTransaction").mockRejectedValue(
+      new Error("disk full"),
+    );
 
     const response = await request("github/batch", {
       tokens: result.items.map((item) => item.token),
@@ -275,9 +277,10 @@ describe("collection rollback", () => {
         "pack-commit",
       );
       const result = await preview();
-      const create = store.createWorld.bind(store);
-      vi.spyOn(store, "createWorld").mockImplementation(async (world) => {
-        if (world.id === "second") {
+      const create = store.withTransaction.bind(store);
+      let count = 0;
+      vi.spyOn(store, "withTransaction").mockImplementation(async (fn) => {
+        if (++count === 2) {
           if (scenario === "session")
             await lock.withLock(worldOperationLockId("first"), () =>
               store.createSession({
@@ -304,7 +307,7 @@ describe("collection rollback", () => {
             );
           throw new Error("Second world activation failed");
         }
-        return create(world);
+        return create(fn);
       });
       const remove = store.deleteWorld.bind(store);
       const deletion = vi
@@ -774,11 +777,10 @@ it.each([true, false])(
           name: "Barrow",
           summary: "A world",
           defaultLocale: "en-US",
-          worldData: "descriptor.yaml",
         }),
-        "worlds/barrow/descriptor.yaml":
-          "sources:\n  notes:\n    kind: json\n    path: data/notes.json\n    to: contract:notes@1\n",
-        "worlds/barrow/data/notes.json": "[]",
+        "worlds/barrow/content/notes.json": JSON.stringify([
+          { contract: "notes@1", key: "one", value: {} },
+        ]),
         ...pluginFiles("publisher"),
         "plugins/publisher/PLUGIN.md":
           "---\nid: publisher\ndescription: Schema publisher\nprovides: [notes@1]\n---\n",
@@ -820,7 +822,10 @@ it("includes displayName and tags in preview items and maps outbound fetch failu
   const worldItem = result.items.find((item) => item.id === "barrow");
   expect(pluginItem?.displayName).toBe("OpenAI Codex");
   expect(pluginItem?.tags).toEqual(["provider", "openai", "codex"]);
-  expect(worldItem?.displayName).toEqual({ "en-US": "Barrow", "zh-CN": "古冢" });
+  expect(worldItem?.displayName).toEqual({
+    "en-US": "Barrow",
+    "zh-CN": "古冢",
+  });
 
   vi.stubGlobal(
     "fetch",

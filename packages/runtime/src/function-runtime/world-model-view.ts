@@ -15,6 +15,11 @@ import {
   type RuntimeResult,
   type WorldModelView,
 } from "@covel/shared";
+import {
+  readBoundWorld,
+  publicBoundWorld,
+  type BoundWorldReader,
+} from "@covel/context";
 import type { DataStore } from "@covel/store";
 import { deepFreeze } from "../utils/deep-freeze.js";
 
@@ -190,7 +195,8 @@ export type WorldModelReadStore = Pick<
   | "getSession"
   | "getWorld"
   | "listPluginData"
->;
+> &
+  BoundWorldReader;
 
 /**
  * Committed world-model state cannot change inside one execution (writes stay
@@ -228,6 +234,12 @@ export function memoizeWorldModelReads(
       ),
     getSession: (sessionId) =>
       memo(`session\u0000${sessionId}`, () => store.getSession(sessionId)),
+    getSessionWorldBinding: store.getSessionWorldBinding
+      ? (id) => memo("binding:" + id, () => store.getSessionWorldBinding!(id))
+      : undefined,
+    getWorldRevision: store.getWorldRevision
+      ? (id) => memo("revision:" + id, () => store.getWorldRevision!(id))
+      : undefined,
     getWorld: (worldId) =>
       memo(`world\u0000${worldId}`, () => store.getWorld(worldId)),
     listPluginData: (sessionId, pluginId, namespace, pagination) =>
@@ -284,13 +296,17 @@ export async function createWorldModelView(
     store.getCharacterSchema(sessionId),
     store.getSession(sessionId),
   ]);
-  const storedWorld = session?.worldId
-    ? await store.getWorld(session.worldId)
-    : null;
+  const bound = await readBoundWorld(store, sessionId);
+  const storedWorld = bound
+    ? publicBoundWorld(bound.binding, bound.revision)
+    : session?.worldId
+      ? await store.getWorld(session.worldId)
+      : null;
   const worldRecord = worldForSession(storedWorld, session?.locale);
   assertLive();
   const providerId =
     frozenDimensions?.dimensionProviderPluginId ??
+    bound?.binding.dimensionProviderPluginId ??
     session?.metadata?._dimensionProviderPluginId;
   if (providerId !== undefined && typeof providerId !== "string")
     throw new Error("Invalid dimension provider binding");

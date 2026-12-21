@@ -23,10 +23,7 @@ import {
   authorizedSessionPluginIds,
 } from "./plugins.js";
 import { buildSessionCommandList } from "./commands.js";
-import {
-  importWorldDataForJoinedPlugins,
-  worldDataImportNotices,
-} from "../../../world-data/receiver-import.js";
+import { enableWorldReceivers } from "../../../world-data/receiver-import.js";
 import {
   boundDimensionProviderConflict,
   DimensionProviderConflictError,
@@ -446,77 +443,42 @@ export function registerSessionPluginRoutes(
           previousPluginId,
         );
       }
-      // Single mutation point: persist the authoritative activePlugins set
-      // and evicted approval scope rotations first; the registry mirror only
-      // reconciles after the store write succeeds (a rejected write leaves
-      // memory untouched).
+      const joined = active.filter(
+        (pluginId) => !previouslyActive.has(pluginId),
+      );
+      let worldData;
       await pluginRegistry.applyPersistedActivations(
         id,
         confirmed,
         async () => {
-          await store.updateSession(id, {
-            activePlugins: confirmed,
-            metadata: {
-              ...nextMetadata,
-              pluginSelection: storedPluginSelection({
-                requested,
-                excluded,
-                requiredContracts,
-                requiredDataContracts,
-              }),
+          worldData = await enableWorldReceivers({
+            store,
+            mediaStore: c.get("mediaStore"),
+            session,
+            joined,
+            active,
+            registry: pluginRegistry,
+            worldsDirs: c.get("worldsDirs") ?? [],
+            update: {
+              activePlugins: confirmed,
+              metadata: {
+                ...nextMetadata,
+                pluginSelection: storedPluginSelection({
+                  requested,
+                  excluded,
+                  requiredContracts,
+                  requiredDataContracts,
+                }),
+              },
+              updatedAt: new Date().toISOString(),
             },
-            updatedAt: new Date().toISOString(),
           });
         },
         publicSessionIncarnation(session),
       );
-      for (const previousPluginId of evictedPluginIds) {
+      for (const previousPluginId of evictedPluginIds)
         c.get("rpcApprovalGate").revoke(id, previousPluginId);
-      }
       c.get("uiSlots")?.invalidateSession(id);
-      // Creation skipped the world data of plugins that were not active then,
-      // such as a community plugin approved after the game started. Import it
-      // once for them now, still under the session lock, so no turn sees the
-      // plugin without its data. The plugin stays enabled if this fails; the
-      // player is told what is missing.
-      const joined = active.filter(
-        (activeId) => !previouslyActive.has(activeId),
-      );
-      let worldData;
-      try {
-        worldData = await importWorldDataForJoinedPlugins({
-          store,
-          mediaStore: c.get("mediaStore"),
-          session,
-          joined,
-          unmetData: plan.unmetData,
-          worldsDirs: c.get("worldsDirs"),
-          covelHome: c.get("covelHome"),
-          now: new Date().toISOString(),
-          preflight: {
-            activePlugins: active,
-            registry: pluginRegistry,
-            canExecuteProjection: (projectionPluginId: string) =>
-              allowCommunityCode &&
-              hasServerCodeGrant(
-                c.get("rpcApprovalGate"),
-                session,
-                projectionPluginId,
-              ),
-          },
-        });
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        console.warn(
-          `[sessions] world-data import for ${joined.join(", ")} failed: ${message}`,
-        );
-        worldData = {
-          receivers: [],
-          imported: 0,
-          conflicts: 0,
-          notices: worldDataImportNotices([{ level: "error", message }]),
-        };
-      }
       return c.json(
         okBody({
           activePluginIds: active,

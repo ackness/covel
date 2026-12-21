@@ -433,3 +433,8 @@ export type {
   TurnNodeCheckpointKind,
   TurnStateDelta,
 } from "./branch/index.js";
+
+export {
+  receiverNamespace,
+  readonlyNamespace,
+} from "./session/world-bindings.js";

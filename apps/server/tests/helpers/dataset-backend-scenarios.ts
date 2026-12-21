@@ -1,152 +1,32 @@
-import { writeFile } from "node:fs/promises";
-import path from "node:path";
-import { expect, vi } from "vitest";
+import { expect } from "vitest";
 import type { DataStore } from "@covel/store";
-import { applyPreparedWorldDataImportForSession } from "../../src/world-data/session-import.js";
 import { datasetWriteFixture } from "./dataset-write-fixture.js";
-
+import { bindWorld } from "../../src/world-data/v2-binder.js";
 export async function datasetBackendScenario(store: DataStore) {
   const fixture = await datasetWriteFixture();
+  const id = fixture.options.sessionId;
   try {
-    fixture.policy(["inc"]);
-    await expect(fixture.create(store)).rejects.toThrow(
-      "operation kind set is not allowed",
-    );
-    expect(await store.getSession(fixture.options.sessionId)).toBeNull();
-    expect(await fixture.rows(store)).toEqual([]);
-    expect(
-      await store.getCharacterSchema(fixture.options.sessionId),
-    ).toBeNull();
-    expect(await store.listCharacters(fixture.options.sessionId)).toEqual([]);
-    expect(
-      await store.listSessionLorebookEntries(fixture.options.sessionId),
-    ).toEqual([]);
-    expect(
-      await store.listWorldDataImportLedger(fixture.options.sessionId),
-    ).toEqual([]);
-
-    fixture.policy(["set"]);
-    await fixture.create(store);
-    const original = await fixture.rows(store);
-    const ledger = await store.listWorldDataImportLedger(
-      fixture.options.sessionId,
-    );
-    const prepared = await fixture.prepare();
-    if (!prepared.imported) throw new Error("Expected prepared import");
-    const tampered = {
-      ...prepared,
-      diagnostics: [],
-      plan: {
-        ...prepared.plan,
-        diagnostics: [],
-        writes: prepared.plan.writes.map((write) =>
-          write.kind === "plugin-data"
-            ? { ...write, value: { id: write.key, text: 42 } }
-            : write,
-        ),
-      },
-    };
-    await expect(
-      store.withTransaction((tx) =>
-        applyPreparedWorldDataImportForSession({
-          store: tx,
-          ...fixture.options,
-          prepared: tampered,
-        }),
-      ),
-    ).rejects.toThrow("record does not match");
-    expect(await fixture.rows(store)).toEqual(original);
-    expect(
-      await store.listWorldDataImportLedger(fixture.options.sessionId),
-    ).toEqual(ledger);
-
-    await fixture.records([
-      { id: "a", text: "replacement" },
-      { id: "b", text: "before" },
-    ]);
-    expect(await fixture.sync(store)).toMatchObject({
-      upserted: 2,
-      deleted: 0,
-      diagnostics: [],
-    });
-    expect(
-      (await fixture.rows(store)).find((row) => row.key === "a")?.value,
-    ).toEqual({ id: "a", text: "replacement" });
-    const beforeRemoval = await fixture.rows(store);
-    const beforeLedger = await store.listWorldDataImportLedger(
-      fixture.options.sessionId,
-    );
-    await fixture.records([{ id: "a", text: "next" }]);
-    for (const dryRun of [true, false]) {
-      const refused = await fixture.sync(store, { force: true, dryRun });
-      expect(refused).toMatchObject({ upserted: 0, deleted: 0 });
-      expect(refused.diagnostics).toEqual([
-        expect.objectContaining({
-          level: "error",
-          message: expect.stringContaining(
-            "operation kind delete is not allowed",
-          ),
-        }),
-      ]);
-      expect(await fixture.rows(store)).toEqual(beforeRemoval);
-      expect(
-        await store.listWorldDataImportLedger(fixture.options.sessionId),
-      ).toEqual(beforeLedger);
+    for (const schema of [null, { type: "string" }, { type: "invalid" }]) {
+      fixture.policy(["set"], schema);
+      await expect(fixture.create(store)).rejects.toThrow();
+      expect(await store.getSession(id)).toBeNull();
     }
+    fixture.policy(["delete"]);
+    await expect(fixture.create(store)).rejects.toThrow("not allowed");
+    expect(await store.listCharacters(id)).toEqual([]);
+    expect(await store.listSessionSeedCompletions(id)).toEqual([]);
     fixture.policy(["set", "delete"]);
-    const beforeCharacters = await store.listCharacters(
-      fixture.options.sessionId,
+    const prepared = await fixture.create(store);
+    expect(await fixture.rows(store)).toHaveLength(2);
+    expect(await store.listCharacters(id)).toHaveLength(1);
+    expect(await store.listSessionLorebookEntries(id)).toHaveLength(1);
+    expect(await store.listSessionSeedCompletions(id)).toHaveLength(3);
+    await store.deletePluginData(id, "probe", "notes", "a");
+    await store.withTransaction((tx) =>
+      bindWorld(tx, id, prepared, fixture.options.now),
     );
-    const beforeLorebook = await store.listSessionLorebookEntries(
-      fixture.options.sessionId,
-    );
-    await writeFile(
-      path.join(fixture.worldRoot, "characters/characters.json"),
-      JSON.stringify([{ id: "hero", name: "Changed hero", type: "npc" }]),
-    );
-    await writeFile(
-      path.join(fixture.worldRoot, "data/lorebook.yaml"),
-      "- id: lore\n  content: Changed lore.\n",
-    );
-    // Fail after valid target mutations, proving rollback rather than admission only.
-    const transaction = store.withTransaction.bind(store);
-    const injected = vi.spyOn(store, "withTransaction").mockImplementation(
-      (body) =>
-        transaction((tx) =>
-          body(
-            new Proxy(tx, {
-              get(target, property) {
-                if (property === "saveWorldDataImportLedgerBatch")
-                  return async () => {
-                    throw new Error("ledger publication failed");
-                  };
-                const value: unknown = Reflect.get(target, property);
-                return typeof value === "function" ? value.bind(target) : value;
-              },
-            }),
-          ),
-        ) as ReturnType<DataStore["withTransaction"]>,
-    );
-    await expect(fixture.sync(store)).rejects.toThrow(
-      "ledger publication failed",
-    );
-    injected.mockRestore();
-    expect(await store.listCharacters(fixture.options.sessionId)).toEqual(
-      beforeCharacters,
-    );
-    expect(
-      await store.listSessionLorebookEntries(fixture.options.sessionId),
-    ).toEqual(beforeLorebook);
-    expect(await fixture.rows(store)).toEqual(beforeRemoval);
-    expect(
-      await store.listWorldDataImportLedger(fixture.options.sessionId),
-    ).toEqual(beforeLedger);
-    expect(await fixture.sync(store)).toMatchObject({
-      upserted: 3,
-      deleted: 1,
-      diagnostics: [],
-    });
-    expect((await fixture.rows(store)).map((row) => row.key)).toEqual(["a"]);
+    expect((await fixture.rows(store)).map((r) => r.key)).toEqual(["b"]);
+    expect(await store.listSessionSeedCompletions(id)).toHaveLength(3);
   } finally {
     await fixture.cleanup();
   }

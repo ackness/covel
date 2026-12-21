@@ -1,4 +1,3 @@
-import { registerDimensionProvider } from "../helpers/dimension-provider.js";
 /**
  * Owner-guard coverage for session-scoped routes that receive
  * the session id outside the `:id` route param (query, body, or via an
@@ -256,46 +255,21 @@ describe("commercial tier — owner guard on indirect session-scoped routes", ()
       );
     });
 
-    it("denies anonymous / other-owner sync-data", async () => {
-      const path = "/api/worlds/w1/sync-data";
-      const body = { sessionId: victim.id, dryRun: true };
-      expect((await post(path, body)).status).toBe(401);
-      expect((await post(path, body, bearer(attacker.ownerToken))).status).toBe(
-        401,
-      );
-      expect(
-        (await post(path, body, bearer(victim.ownerToken))).status,
-      ).not.toBe(401);
-    });
-
-    it("denies anonymous sync-dimensions before any write", async () => {
-      await h.store.upsertWorld({
-        id: "w1",
-        name: "World 1",
-        description: "",
-        createdAt: new Date().toISOString(),
-        metadata: {
-          dimensions: {
-            geography: {
-              name: "Geography",
-              schema: { type: "string" },
-              initialValue: "hills",
-            },
-          },
-        },
-      });
-      await registerDimensionProvider(h.registry);
-      await h.store.updateSession(victim.id, { activePlugins: ["world-init"] });
-      const path = "/api/worlds/w1/sync-dimensions";
-      const body = { sessionId: victim.id };
-      expect((await post(path, body)).status).toBe(401);
-      // Only the owner reaches the protected dimension import boundary.
-      expect((await post(path, body, bearer(victim.ownerToken))).status).toBe(
-        200,
-      );
-    });
+    it.each(["sync-data", "sync-dimensions"])(
+      "retires %s even for the owner",
+      async (endpoint) => {
+        expect(
+          (
+            await post(
+              "/api/worlds/w1/" + endpoint,
+              { sessionId: victim.id },
+              bearer(victim.ownerToken),
+            )
+          ).status,
+        ).toBe(404);
+      },
+    );
   });
-
   describe("GET /api/ui-specs", () => {
     it("denies anonymous / other-owner session-scoped reads (which also write plugin_data)", async () => {
       const path = `/api/ui-specs?sessionId=${victim.id}`;

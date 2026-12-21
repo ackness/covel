@@ -1,3 +1,4 @@
+import { readonlyNamespace, ownNamespace } from "../session/world-bindings.js";
 /**
  * Factories for the per-call helpers we hand to function-runtime
  * handlers. Keeps the turn-executor and plugin-rpc call sites symmetrical
@@ -238,13 +239,19 @@ export function createPluginDataWriter(
       ),
     };
   };
+  async function writableNamespace(namespace: string) {
+    assertWritableNamespace(namespace);
+    if (await readonlyNamespace(store, sessionId, pluginId, namespace))
+      throw new Error("World definitions are read-only");
+    return ownNamespace(store, sessionId, pluginId, namespace);
+  }
   const currentView = async (
     namespace: string,
     key: string,
   ): Promise<DataOpsCurrent> => (await readKey(namespace, key)).current;
   return {
     async set(namespace: string, key: string, value: unknown) {
-      assertWritableNamespace(namespace);
+      namespace = await writableNamespace(namespace);
       if (value === null) {
         if (buffer) {
           bufferPluginDataDelete(buffer, ctx, namespace, key);
@@ -271,6 +278,7 @@ export function createPluginDataWriter(
       });
     },
     async get(namespace: string, key: string) {
+      namespace = await ownNamespace(store, sessionId, pluginId, namespace);
       const { base, current, external, producers } = await readKey(
         namespace,
         key,
@@ -299,6 +307,7 @@ export function createPluginDataWriter(
       return buffer ? structuredClone(current.value) : current.value;
     },
     async list(namespace: string) {
+      namespace = await ownNamespace(store, sessionId, pluginId, namespace);
       const rows = await store.listPluginData(sessionId, pluginId, namespace);
       if (!buffer) return rows.map(pluginDataEntry);
       const merged = mergePluginDataRows(
@@ -323,7 +332,7 @@ export function createPluginDataWriter(
       return merged.map(pluginDataEntry);
     },
     async delete(namespace: string, key: string) {
-      assertWritableNamespace(namespace);
+      namespace = await writableNamespace(namespace);
       if (buffer) {
         bufferPluginDataDelete(buffer, ctx, namespace, key);
       } else {
@@ -331,7 +340,7 @@ export function createPluginDataWriter(
       }
     },
     async update(namespace: string, key: string, ops: unknown) {
-      assertWritableNamespace(namespace);
+      namespace = await writableNamespace(namespace);
       const parsed = dataOpsSchema.safeParse(ops);
       if (!parsed.success) {
         const issues = parsed.error.issues
@@ -786,6 +795,7 @@ export function createFunctionStoreView(
     readTurnMessages: (options) =>
       readTurnMessagePage(store, sessionId, options),
     async getPluginData(namespace, key) {
+      namespace = await ownNamespace(store, sessionId, pluginId, namespace);
       const row = await store.getPluginData(
         sessionId,
         pluginId,
@@ -837,6 +847,8 @@ export function createFunctionStoreView(
     // The public type takes a namespace; without one the view lists every
     // namespace, as the store does.
     async listPluginData(namespace: string | undefined) {
+      if (namespace !== undefined)
+        namespace = await ownNamespace(store, sessionId, pluginId, namespace);
       const stored = await store.listPluginData(sessionId, pluginId, namespace);
       const merged = mergePluginDataRows(
         stored,

@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import type { WorldPluginPlan } from "@covel/shared";
-import { createMemoryStore } from "@covel/store/memory";
+import { createMemoryMediaStore, createMemoryStore } from "@covel/store/memory";
 import { bootstrapApi } from "../../src/routes/api/bootstrap.js";
 import { loadSingleWorld } from "../../src/world-seed-loader.js";
 import { closeTestApi } from "../helpers/close-api.js";
@@ -24,6 +24,7 @@ async function harness() {
     covelHome: root,
     store,
     storeBackend: "memory",
+    mediaStore: createMemoryMediaStore(),
     llmAdapter: {
       generate: async (request) => {
         const facts = request.tools?.find(
@@ -94,8 +95,13 @@ async function harness() {
           ...(explicitSetup ? ["tabletop-rules"] : []),
         ],
         excludedPlugins: pack.excluded,
+        packId: pack.id,
       });
       expect(created.status, await created.clone().text()).toBe(201);
+      if (!explicitSetup)
+        expect((await store.getSession(sessionId))?.activePlugins).toEqual([
+          "narrator",
+        ]);
       return created;
     },
     async start(sessionId: string) {
@@ -136,7 +142,7 @@ it.each(["lantern-barrow", "mistport", "haruka-academy", "last-train"])(
     if (worldId === "lantern-barrow")
       expect(await created.json()).toMatchObject({
         worldDataNotices: expect.arrayContaining([
-          expect.objectContaining({ code: "receiver-missing" }),
+          expect.objectContaining({ code: "receiver-excluded" }),
         ]),
       });
     await h.start(sessionId);

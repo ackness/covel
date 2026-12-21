@@ -1,3 +1,4 @@
+import { createMemoryMediaStore } from "@covel/store/memory";
 import path from "node:path";
 import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
@@ -52,6 +53,7 @@ describe("session creation without installed world-data receivers", () => {
         c.set("store", store);
         c.set("pluginRegistry", registry);
         c.set("worldsDirs", worldsDirs);
+        c.set("mediaStore", createMemoryMediaStore());
         c.set("sessionLock", lock);
         c.set("rpcApprovalGate", gate);
         c.set("activatePluginServerCode", async () => {});
@@ -89,10 +91,10 @@ describe("session creation without installed world-data receivers", () => {
       });
       // Kernel-owned characters still import even though plugin data is skipped.
       expect((await store.listCharacters(id)).length).toBeGreaterThan(0);
-      expect(await store.listWorldDataImportLedger(id)).not.toEqual(
+      expect(await store.listSessionSeedCompletions(id)).not.toEqual(
         expect.arrayContaining([
           expect.objectContaining({
-            target: "contract:character.blueprints@1",
+            contract: "character.blueprints@1",
           }),
         ]),
       );
