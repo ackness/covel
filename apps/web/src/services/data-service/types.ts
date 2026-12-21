@@ -1,6 +1,7 @@
 import type { CursorPage, PageCursor, WorldPatchRequest } from "@covel/shared";
 import type { PlayerArchive } from "@covel/store/player-archive";
 import type {
+  BoundWorldProjection,
   MessageRecord,
   SessionCreateOptions,
   SessionForkResult,
@@ -65,6 +66,8 @@ export interface DataService {
   /** Sessions of one world, or of every world when `worldId` is omitted. */
   listSessions(worldId?: string): Promise<SessionRecord[]>;
   getSession(sessionId: string): Promise<SessionRecord | null>;
+  /** Strictly public projection of a session's bound world revision when stored locally. */
+  getBoundWorld?(sessionId: string): Promise<BoundWorldProjection | null>;
   createSession(
     worldId: string,
     id?: string,

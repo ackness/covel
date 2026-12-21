@@ -107,7 +107,7 @@ Each file under `content/` or `hidden/` holds a list of records (or a single rec
 | `world.dimensions@1` | `public` | Dynamic world dimensions, initial values, update rules, `x-format`, transitions |
 | `world.characters@1` | `public` | Domain character records (without narrator-only secrets)                     |
 | `world.lorebook@1`   | `public` | Constant or keyword-triggered world lorebook entries                         |
-| `world.conditions@1` | `public` | Named reusable conditions referenced via `conditionRef`                      |
+| `world.conditions@1` | `public` / `hidden` | Named reusable conditions referenced via same-domain `conditionRef` |
 | `world.assets@1`     | `public` | Host-managed `assets/` manifest entries                                      |
 
 <a id="hidden-data-visibility-hidden"></a>
@@ -123,7 +123,7 @@ World Content v2 separates four domains across storage, APIs, and prompt assembl
 | Hidden records     | `hidden/` and its locale overlays                | Only active authorized receivers explicitly bound to `(contract, visibility: "hidden")` (via their own `_hidden.<namespace>` view); never broadcast to public receivers or written to characters/lorebook |
 | Author raw editing | Full `WorldRevisionRecord`                       | Only `GET /api/worlds/:id/content` requiring `world.write` (`Cache-Control: no-store`)                                                             |
 
-Public records cannot reference hidden records; `conditionRef` lookups against `world.conditions@1` are strictly same-domain. `@covel/create` public generation steps exclude hidden records and `narrator.md`. Player-facing exports and archives strip `hiddenContent` and `narratorContent`; only authorized private workspace checkpoints (`BROWSER_CHECKPOINT_SCHEMA_VERSION = 4`) retain the bound revision needed to resume play.
+Public and hidden records cannot reference each other across domains; `conditionRef` lookups against `world.conditions@1` are strictly same-domain in both directions (`public -> public`, `hidden -> hidden`). `@covel/create` public generation steps exclude hidden records and `narrator.md`. Player-facing exports and archives strip `hiddenContent` and `narratorContent`; only authorized private workspace checkpoints (`BROWSER_CHECKPOINT_SCHEMA_VERSION = 4`) retain the bound revision needed to resume play.
 
 <a id="narrator-only-lore-narrator-only"></a>
 
@@ -240,7 +240,7 @@ Worlds can declare named conditions in `content/*.yaml` using `world.conditions@
       notEquals: walking
 ```
 
-Reference it with `{ conditionRef: walkers-not-walking }` inside `world.flow@1`, `story.events@1`, `quests@1`, or any condition tree. `conditionRef` is strictly same-domain (public records cannot reference hidden ones).
+Reference it with `{ conditionRef: walkers-not-walking }` inside `world.flow@1`, `story.events@1`, `quests@1`, or any condition tree. `conditionRef` is strictly same-domain in both directions (`public -> public` and `hidden -> hidden`; cross-domain references in either direction are rejected).
 
 The SDK (`@covel/plugin-handlers-utils/conditions`), `world-flow`, `story-events`, `core-quest`, and dimension `transitions` share three-valued evaluation (`"true" | "false" | "undecided"`):
 
@@ -302,7 +302,8 @@ World Content v2 replaces `world_data_import_ledger` and row-by-row sync with im
 2. **`readonly` mode**: Static definitions (such as `world.flow@1`, `world.rules@1`, `story.events@1`, `character.blueprints@1`, `character.secrets@1`, `stage.scenes@1`, `stage.music-tracks@1`) are never duplicated into `plugin_data`. Runtimes read them directly from `R` through the bound read-through facade, which re-checks plugin authorization on every read.
 3. **`seed` mode**: Mutable initial state (such as `quests@1`, `items@1`, `affinity@1`, `character.portraits@1`, `world.dimensions@1`, `world.characters@1`, `world.lorebook@1`) is written once in the session creation transaction alongside `session_seed_completions`. Later world edits, plugin toggles, or forks never overwrite claimed mutable state.
 
-Deleting a world removes only unreferenced revisions; any revision still referenced by `session_world_bindings` stays intact so existing sessions keep running.
+- **Updating or re-publishing a world**: Editing or re-importing a world creates a new immutable revision `R2` while retaining `R` in `world_revisions` for every session still bound to `R`. Low-level `store.deleteWorld` and revision garbage collection never remove a revision still referenced by `session_world_bindings`.
+- **Player-initiated world deletion**: `DELETE /api/worlds/:id` and BrowserVault `deleteWorld` explicitly cascade-delete that world's sessions before removing unreferenced revisions (matching the UI's "Delete world and its sessions" confirmation).
 
 <a id="preflight-and-sync"></a>
 

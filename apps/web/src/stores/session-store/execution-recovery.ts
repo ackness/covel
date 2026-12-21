@@ -8,6 +8,8 @@ import type { SessionWorkspace } from "@/services/data-service.js";
 import {
   enrichGameStateFromSnapshot,
   publishSessionGameState,
+  publishSessionViewMetadata,
+  snapshotWorldRevisionId,
 } from "./game-state.js";
 import { refreshSessionResource } from "./session-resource-reads.js";
 import {
@@ -97,13 +99,21 @@ async function refreshRecoveredExecution(
           return;
         }
         authoritative = snapshot.execution ?? status;
-        options.dispatch({ type: "SET_SESSION", session });
+        const worldRevisionId =
+          session.worldRevisionId ?? snapshotWorldRevisionId(snapshot);
+        options.dispatch({
+          type: "SET_SESSION",
+          session: worldRevisionId
+            ? { ...session, worldRevisionId }
+            : session,
+        });
         publishRecoveredMessages(options.dispatch, snapshot);
         publishSessionGameState(
           options.dispatch,
           sessionId,
           enrichGameStateFromSnapshot(snapshot),
         );
+        publishSessionViewMetadata(options.dispatch, sessionId, snapshot);
         options.dispatch({
           type: "LOAD_EXECUTION_STEPS",
           steps: reconcileExecutionSteps(

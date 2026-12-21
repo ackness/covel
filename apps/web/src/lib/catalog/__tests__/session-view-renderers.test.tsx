@@ -48,6 +48,7 @@ const state = {
 const structure = {
   session: state.session,
   world: state.world,
+  boundWorld: state.boundWorld,
   sessionPlugins: state.sessionPlugins,
   gameState: state.gameState,
 };

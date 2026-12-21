@@ -16,6 +16,7 @@ import { refreshSessionResource } from "./session-resource-reads.js";
 import {
   enrichGameStateFromSnapshot,
   publishSessionGameState,
+  publishSessionViewMetadata,
 } from "./game-state.js";
 import type {
   ExecutionStep,
@@ -77,6 +78,7 @@ export function publishSubmittedInteractions(
 }
 
 async function restoreServerSnapshot(
+  ds: DataService,
   sessionId: string,
   dispatch: SessionDispatch,
   localSteps: readonly ExecutionStep[],
@@ -85,6 +87,7 @@ async function restoreServerSnapshot(
 ): Promise<boolean> {
   try {
     let applied = false;
+    let hasBoundWorld = false;
     await refreshSessionResource(
       dispatch,
       ["game-state", sessionId, "restore"],
@@ -122,6 +125,8 @@ async function restoreServerSnapshot(
             sessionId,
             enrichGameStateFromSnapshot(snapshot),
           );
+          publishSessionViewMetadata(dispatch, sessionId, snapshot);
+          hasBoundWorld = snapshot.boundWorld !== undefined;
 
           dispatch({
             type: "LOAD_EXECUTION_STEPS",
@@ -151,6 +156,17 @@ async function restoreServerSnapshot(
         },
       },
     );
+    if (applied && !hasBoundWorld && ds.getBoundWorld && isCurrent()) {
+      const boundWorld = await ds.getBoundWorld(sessionId).catch(() => null);
+      if (boundWorld && isCurrent()) {
+        dispatch({
+          type: "APPLY_SESSION_VIEW_METADATA",
+          sessionId,
+          worldRevisionId: boundWorld.worldRevisionId,
+          boundWorld,
+        });
+      }
+    }
     return applied;
   } catch {
     return false;
@@ -162,8 +178,9 @@ async function restoreLocalFallback(
   sessionId: string,
   dispatch: SessionDispatch,
 ): Promise<void> {
-  const [messagesResult] = await Promise.allSettled([
+  const [messagesResult, boundWorldResult] = await Promise.allSettled([
     ds.listMessages(sessionId),
+    ds.getBoundWorld ? ds.getBoundWorld(sessionId) : Promise.resolve(null),
   ]);
 
   if (messagesResult.status === "fulfilled") {
@@ -173,6 +190,14 @@ async function restoreLocalFallback(
     });
     // Local fallback restores full history via ds.listMessages; no older page to load.
     dispatch({ type: "SET_OLDER_MESSAGES_CURSOR", cursor: null });
+  }
+  if (boundWorldResult.status === "fulfilled" && boundWorldResult.value) {
+    dispatch({
+      type: "APPLY_SESSION_VIEW_METADATA",
+      sessionId,
+      worldRevisionId: boundWorldResult.value.worldRevisionId,
+      boundWorld: boundWorldResult.value,
+    });
   }
 }
 
@@ -368,7 +393,11 @@ export async function restoreSessionState({
 
   sessionIdRef.current = targetSessionId;
   setActivePluginDataSession(targetSessionId);
-  const freshSession = await api.getSession(session.id).catch(() => session);
+  const serverSession = await api.getSession(session.id).catch(() => session);
+  const freshSession =
+    !serverSession.worldRevisionId && session.worldRevisionId
+      ? { ...serverSession, worldRevisionId: session.worldRevisionId }
+      : serverSession;
   if (!isCurrent()) return;
   const projectedEpoch =
     stateRef && branchingSupported()
@@ -388,6 +417,7 @@ export async function restoreSessionState({
   await restoreSubmittedBlocks(ds, freshSession, dispatchCurrent);
   if (!isCurrent()) return;
   const snapshotLoaded = await restoreServerSnapshot(
+    ds,
     session.id,
     dispatch,
     localSteps,

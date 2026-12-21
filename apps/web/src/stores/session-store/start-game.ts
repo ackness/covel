@@ -8,6 +8,7 @@ import { setActiveSession as setActivePluginDataSession } from "@/stores/plugin-
 import {
   enrichGameStateFromSnapshot,
   publishSessionGameState,
+  publishSessionViewMetadata,
 } from "./game-state.js";
 import { refreshSessionResource } from "./session-resource-reads.js";
 import { hydratePluginDataForUiSpecs } from "./plugin-data-hydration.js";
@@ -29,20 +30,36 @@ interface StartGameOptions {
 }
 
 async function hydrateInitialSnapshot(
+  ds: DataService,
   sessionId: string,
   isCurrent: () => boolean,
   dispatch: SessionDispatch,
 ): Promise<void> {
+  let hasBoundWorld = false;
   await refreshSessionResource(dispatch, ["game-state", sessionId, "start"], {
     isCurrent,
     read: () => api.getSessionView(sessionId),
-    apply: (snapshot) =>
+    apply: (snapshot) => {
       publishSessionGameState(
         dispatch,
         sessionId,
         enrichGameStateFromSnapshot(snapshot),
-      ),
+      );
+      publishSessionViewMetadata(dispatch, sessionId, snapshot);
+      hasBoundWorld = snapshot.boundWorld !== undefined;
+    },
   });
+  if (!hasBoundWorld && ds.getBoundWorld && isCurrent()) {
+    const boundWorld = await ds.getBoundWorld(sessionId).catch(() => null);
+    if (boundWorld && isCurrent()) {
+      dispatch({
+        type: "APPLY_SESSION_VIEW_METADATA",
+        sessionId,
+        worldRevisionId: boundWorld.worldRevisionId,
+        boundWorld,
+      });
+    }
+  }
 }
 
 async function persistPrepRuntimeBindings(
@@ -131,7 +148,7 @@ export async function startGameSession({
       notices: api.takeCreatedWorldDataNotices(session.id),
     });
 
-    await hydrateInitialSnapshot(session.id, isCurrent, dispatch);
+    await hydrateInitialSnapshot(ds, session.id, isCurrent, dispatch);
     void loadInitialBranches(dispatch, session.id, isCurrent);
     if (!isCurrent()) return;
 

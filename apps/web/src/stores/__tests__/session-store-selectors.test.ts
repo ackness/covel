@@ -39,6 +39,7 @@ function stateFor(
     unavailableSessionPlugins: [],
     worldDataNotices: [],
     world: null,
+    boundWorld: null,
     session: baseSession,
     messages: [],
     olderMessagesCursor: null,

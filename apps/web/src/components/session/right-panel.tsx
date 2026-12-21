@@ -390,6 +390,7 @@ function SessionRightPanel({
                 </div>
               )}
               <WorldDocumentPanel
+                boundWorld={sessionState.boundWorld}
                 world={world}
                 locale={sessionState.session?.locale}
               />

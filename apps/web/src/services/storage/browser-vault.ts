@@ -42,6 +42,7 @@ export interface BrowserVaultSession {
     readonly parentId?: string;
     readonly completedPlayerTurns: number;
   };
+  readonly worldRevisionId?: string;
   readonly session: SessionRecord;
   readonly sessionId: string;
   readonly revision: number;
@@ -87,12 +88,14 @@ function sessionHead(checkpoint: BrowserCheckpoint): BrowserVaultSession {
   const fork = checkpoint.snapshots.find(
     (snapshot) => snapshot.kind === "fork",
   );
+  const worldRevisionId = checkpoint.worldBinding?.worldRevisionId;
   return {
     sessionId: checkpoint.sessionId,
     session: checkpoint.session,
     revision: checkpoint.revision,
     updatedAt: checkpoint.committedAt,
     snapshotIds: checkpoint.snapshots.map((snapshot) => snapshot.id),
+    ...(worldRevisionId ? { worldRevisionId } : {}),
     ...(fork && {
       fork: {
         parentId: fork.parentId,

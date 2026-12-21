@@ -6,21 +6,44 @@
 
 import { localizedWorldText } from "@covel/shared";
 import { useTranslation } from "react-i18next";
-import type { WorldSummary } from "@/services/api.js";
+import type { BoundWorldProjection, WorldSummary } from "@/services/api.js";
 import { useWorldRecord } from "@/services/world-records.js";
 import { Markdown } from "@/components/ui/markdown.js";
 import { text as resolveText } from "@/components/world/editor-helpers.js";
 
 export interface WorldDocumentPanelProps {
-  /** The summary paints the description until the full record's lore arrives. */
+  /** Immutable public projection of the session's bound world revision `R`. */
+  boundWorld?: BoundWorldProjection | null;
+  /** Fallback summary when the session has no bound revision projection. */
   world: WorldSummary | null;
   /** The session's content language; the world's own language without one. */
   locale?: string;
 }
 
-export function WorldDocumentPanel({ world, locale }: WorldDocumentPanelProps) {
+export function WorldDocumentPanel({
+  boundWorld,
+  world,
+  locale,
+}: WorldDocumentPanelProps) {
   const { t } = useTranslation();
-  const record = useWorldRecord(world?.id);
+  // Read live global catalog data only for unbound sessions.
+  const record = useWorldRecord(boundWorld ? undefined : world?.id);
+
+  if (boundWorld) {
+    const body = boundWorld.lore.trim() || boundWorld.description.trim();
+    if (!body) {
+      return (
+        <div className="flex items-center justify-center h-20 text-muted-foreground text-xs">
+          {t("session.worldDocumentEmpty", "No world document")}
+        </div>
+      );
+    }
+    return (
+      <article className="prose prose-sm max-w-none text-[12px] leading-relaxed">
+        <Markdown>{body}</Markdown>
+      </article>
+    );
+  }
 
   if (!world) {
     return (

@@ -1082,3 +1082,100 @@ describe("data receiver preparation", () => {
     expect(result.current.enabledPluginIds).toEqual([]);
   });
 });
+
+describe("explicit-only pack preview and submission alignment", () => {
+  it("drops world-recommended plugins when switching to an explicit-only pack and preserves subsequent manual additions", async () => {
+    const narrator = plugin("narrator", {
+      kind: "core",
+      provides: [{ contract: "narrative-engine@2", default: true }],
+    });
+    const worldInit = plugin("world-init", {
+      kind: "core",
+      provides: ["world.dimensions@1"],
+    });
+    const diceCheck = plugin("dice-check");
+    const worldIr = plugin("world-ir");
+    const inventory = plugin("inventory");
+    const allPlugins = [narrator, worldInit, diceCheck, worldIr, inventory];
+    const packs: PluginPack[] = [
+      {
+        id: "traditional-story",
+        label: "Classic Story",
+        requested: ["narrator", "world-init"],
+        recommended: [],
+        tags: [],
+        source: "builtin",
+      },
+      {
+        id: "narrative-only",
+        label: "Story Only",
+        selectionPolicy: "explicit-only",
+        requested: ["narrator"],
+        excluded: ["world-init"],
+        recommended: [],
+        tags: [],
+        source: "builtin",
+      },
+    ];
+    vi.mocked(api.getWorldPluginPlan).mockResolvedValue({
+      worldId: "world-recommended",
+      packs,
+      selectedPackId: "traditional-story",
+      selection: {
+        requestedPluginIds: ["dice-check", "world-ir"],
+        requiredContracts: ["world.dimensions@1"],
+      },
+      defaultPluginIds: ["narrator", "world-init", "dice-check", "world-ir"],
+      diagnostics: [],
+    });
+
+    const { result } = renderHook(() =>
+      usePluginSelection("world-recommended", allPlugins, prepareWorldForServer),
+    );
+    await waitFor(() => expect(result.current.pluginPlanLoading).toBe(false));
+    expect(result.current.enabledPluginIds).toEqual(
+      expect.arrayContaining(["narrator", "world-init", "dice-check", "world-ir"]),
+    );
+
+    // Switching to narrative-only drops world-recommended plugins from BOTH preview and submission.
+    act(() => result.current.applyPack("narrative-only"));
+    expect(result.current.activePluginPack?.id).toBe("narrative-only");
+    expect(result.current.enabledPluginIds).toEqual(["narrator"]);
+    expect([...result.current.selectedPluginIdSet]).toEqual(["narrator"]);
+    expect(result.current.requestedPluginIds).toEqual(["narrator"]);
+
+    // Explicitly adding a plugin AFTER selecting narrative-only preserves ONLY the explicit addition.
+    act(() => result.current.togglePlugin("inventory"));
+    expect(new Set(result.current.enabledPluginIds)).toEqual(
+      new Set(["narrator", "inventory"]),
+    );
+    expect(new Set(result.current.requestedPluginIds)).toEqual(
+      new Set(["narrator", "inventory"]),
+    );
+    expect(result.current.enabledPluginIds).not.toContain("dice-check");
+    expect(result.current.enabledPluginIds).not.toContain("world-ir");
+    expect(result.current.enabledPluginIds).not.toContain("world-init");
+
+    // Explicitly re-adding a world-recommended plugin under explicit-only works too.
+    act(() => result.current.togglePlugin("dice-check"));
+    expect(new Set(result.current.enabledPluginIds)).toEqual(
+      new Set(["narrator", "inventory", "dice-check"]),
+    );
+    expect(new Set(result.current.requestedPluginIds)).toEqual(
+      new Set(["narrator", "inventory", "dice-check"]),
+    );
+    expect(result.current.enabledPluginIds).not.toContain("world-ir");
+
+    // Switching back to a standard pack restores world-recommended plugins.
+    act(() => result.current.applyPack("traditional-story"));
+    expect(result.current.enabledPluginIds).toEqual(
+      expect.arrayContaining([
+        "narrator",
+        "world-init",
+        "dice-check",
+        "world-ir",
+        "inventory",
+      ]),
+    );
+  });
+});

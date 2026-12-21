@@ -5,6 +5,11 @@ import {
   type SeatRole,
 } from "@covel/shared";
 import {
+  worldRevisionDigest,
+  type SessionWorldBindingRecord,
+  type WorldRevisionRecord,
+} from "@covel/shared/world-content";
+import {
   BROWSER_CHECKPOINT_SCHEMA_VERSION,
   type BrowserCheckpoint,
   type SessionCommit,
@@ -20,10 +25,73 @@ export interface ServerSessionSeed {
   readonly excludedPlugins?: string[];
   readonly locale?: string;
   readonly loreOverride?: string;
+  readonly worldLore?: string;
   readonly seatRole?: SeatRole;
   readonly autoAdvanceLimit?: number;
   readonly saveName?: string;
   readonly session?: Partial<BrowserCheckpoint["session"]>;
+}
+
+/** Build an authentic World Content v2 revision + session binding using `worldRevisionDigest`. */
+export function buildAuthenticWorldBinding(
+  seed: Pick<
+    ServerSessionSeed,
+    "sessionId" | "worldId" | "locale" | "loreOverride" | "worldLore"
+  >,
+  createdAt = "2026-09-01T00:00:00.000Z",
+): {
+  readonly worldRevision: WorldRevisionRecord;
+  readonly worldBinding: SessionWorldBindingRecord;
+} {
+  const locale = seed.locale ?? "en-US";
+  const manifest = {
+    schemaVersion: 2 as const,
+    ...(/^[a-z][a-z0-9-]*$/.test(seed.worldId) ? { id: seed.worldId } : {}),
+    name: seed.worldId,
+    summary: "",
+    defaultLocale: locale,
+  };
+  const publicContent = {
+    lore: seed.worldLore ?? "",
+    records: [],
+    assets: [],
+    localeOverlays: {},
+  };
+  const narratorContent = { localeOverlays: {} };
+  const hiddenContent = { records: [], localeOverlays: {} };
+  const { contentDigest, id: worldRevisionId } = worldRevisionDigest({
+    schemaVersion: 2,
+    manifest,
+    publicContent,
+    narratorContent,
+    hiddenContent,
+  });
+  const worldRevision: WorldRevisionRecord = {
+    id: worldRevisionId,
+    worldId: seed.worldId,
+    schemaVersion: 2,
+    contentDigest,
+    defaultLocale: locale,
+    availableLocales: [locale],
+    manifest,
+    publicContent,
+    narratorContent,
+    hiddenContent,
+    createdAt,
+  };
+  const worldBinding: SessionWorldBindingRecord = {
+    sessionId: seed.sessionId,
+    worldId: seed.worldId,
+    worldRevisionId,
+    locale,
+    receiverBindings: [],
+    ...(seed.loreOverride !== undefined
+      ? { loreOverride: seed.loreOverride }
+      : {}),
+    createdAt,
+    updatedAt: createdAt,
+  };
+  return { worldRevision, worldBinding };
 }
 
 /** A fresh server session's export before any player turn: revision 0. */
@@ -32,6 +100,10 @@ export function serverInitialCheckpoint(
   createdAt = "2026-09-01T00:00:00.000Z",
 ): BrowserCheckpoint {
   const activePlugins = seed.activePlugins ?? [];
+  const { worldRevision, worldBinding } = buildAuthenticWorldBinding(
+    seed,
+    createdAt,
+  );
   return {
     schemaVersion: BROWSER_CHECKPOINT_SCHEMA_VERSION,
     sessionId: seed.sessionId,
@@ -44,7 +116,7 @@ export function serverInitialCheckpoint(
       completedPlayerTurns: 0,
       setupRuntimes: {},
       seats: defaultSessionSeats(seed.seatRole),
-      locale: seed.locale ?? "en",
+      locale: seed.locale ?? "en-US",
       activePlugins,
       metadata: {
         ...(seed.saveName?.trim() ? { saveName: seed.saveName.trim() } : {}),
@@ -80,8 +152,8 @@ export function serverInitialCheckpoint(
     playerInputs: [],
     suspensions: [],
     snapshots: [],
-    worldRevision: null,
-    worldBinding: null,
+    worldRevision,
+    worldBinding,
     seedCompletions: [],
     logicalTurnLedger: [],
     setupAttempts: [],
@@ -159,6 +231,9 @@ export function fakeSessionServer(options: FakeSessionServerOptions = {}) {
         return {
           ...session,
           worldId,
+          ...(checkpoint.worldBinding?.worldRevisionId
+            ? { worldRevisionId: checkpoint.worldBinding.worldRevisionId }
+            : {}),
           autoAdvanceLimit: resolveAutoAdvanceLimit(
             _metadata?.autoAdvanceLimit,
           ),

@@ -40,6 +40,8 @@ import { reconcileExecutionSteps } from "./snapshot-execution-steps.js";
 import {
   enrichGameStateFromSnapshot,
   publishSessionGameState,
+  publishSessionViewMetadata,
+  snapshotWorldRevisionId,
 } from "./game-state.js";
 import {
   buildDeferredExecutionStep,
@@ -451,6 +453,7 @@ export async function rehydrateSessionSideState(
             sessionId,
             enrichGameStateFromSnapshot(snapshot),
           );
+          publishSessionViewMetadata(dispatch, sessionId, snapshot);
           executionObservation?.onSnapshotApplied?.();
           if (
             execution &&
@@ -462,6 +465,9 @@ export async function rehydrateSessionSideState(
             // Only confirmed interruption of that exact turn transfers ownership;
             // disconnected/refresh sessions can adopt every server state.
             if (!ownsStream || interruptedCurrentStream) {
+              const worldRevisionId =
+                snapshotWorldRevisionId(snapshot) ??
+                state.session.worldRevisionId;
               dispatch({
                 type: "LOAD_EXECUTION_STEPS",
                 steps: reconcileExecutionSteps(
@@ -472,7 +478,11 @@ export async function rehydrateSessionSideState(
               });
               dispatch({
                 type: "SET_SESSION",
-                session: { ...state.session, ...snapshot.session },
+                session: {
+                  ...state.session,
+                  ...snapshot.session,
+                  ...(worldRevisionId ? { worldRevisionId } : {}),
+                },
               });
               dispatch({
                 type: "SET_EXECUTION_RECOVERY",
