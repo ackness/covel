@@ -1,4 +1,4 @@
-/** Single log reducer (`apply`) and `foldLog`, plus small shared value helpers. */
+/** Single log reducer (`apply`), `foldLog`, and small value helpers. */
 import type {
   Actor,
   AppliedChange,
@@ -16,23 +16,19 @@ export interface StoryTurn {
   readonly text: string;
   readonly choices: readonly string[];
 }
-
 export interface TriggerStatus {
   readonly armed: boolean;
   readonly firedEver: boolean;
   readonly lastFiredTurn?: number;
 }
-
 export interface PendingTell {
   readonly from: string;
   readonly text: string;
 }
-
 export interface RecordedChange {
   readonly by: Actor;
   readonly change: AppliedChange;
 }
-
 export interface RecordedCall {
   readonly ability: string;
   readonly input: Json;
@@ -73,18 +69,25 @@ export const EMPTY_STATE: GameState = {
   recentAbilities: [],
 };
 
-export function copyJson(value: Json): Json {
+export const copyJson = (value: Json): Json => {
   const res = toJson(value);
   return res.ok ? res.value : null;
-}
-
-export function copyItem<T extends Item>(item: T): T {
+};
+export const copyItem = <T extends Item>(item: T): T => {
   const res = toJson(item as unknown);
   return res.ok ? (res.value as unknown as T) : item;
-}
+};
+export const errorMessage = (err: unknown): string =>
+  err instanceof Error ? err.message : String(err);
 
-export function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
+function appendMap<K, V>(
+  map: ReadonlyMap<K, readonly V[]>,
+  key: K,
+  value: V,
+): Map<K, readonly V[]> {
+  const next = new Map(map);
+  next.set(key, [...(map.get(key) ?? []), value]);
+  return next;
 }
 
 /** Applies one log event, returning the next immutable GameState. */
@@ -95,72 +98,75 @@ export function apply(
   seq = state.seq,
 ): GameState {
   const nextTurn = Math.max(state.turn, turn);
-  const baseTells = turn > state.turn ? [] : state.pendingTells;
+  const tells = turn > state.turn ? [] : state.pendingTells;
   const base: GameState = {
     ...state,
     turn: nextTurn,
     seq: Math.max(state.seq, seq),
-    pendingTells: baseTells,
+    pendingTells: tells,
   };
 
   switch (event.type) {
     case "change": {
       const { change } = event;
-      const changesByTurn = new Map(state.changesByTurn);
-      changesByTurn.set(turn, [
-        ...(changesByTurn.get(turn) ?? []),
-        { by: event.by, change },
-      ]);
+      const changesByTurn = appendMap(state.changesByTurn, turn, {
+        by: event.by,
+        change,
+      });
       if (change.key !== undefined) {
         const eachValues = new Map(state.eachValues);
-        const perChar = new Map(eachValues.get(change.state));
-        perChar.set(change.key, change.after);
-        eachValues.set(change.state, perChar);
+        eachValues.set(
+          change.state,
+          new Map(eachValues.get(change.state)).set(change.key, change.after),
+        );
         return { ...base, eachValues, changesByTurn };
       }
-      const values = new Map(state.values);
-      values.set(change.state, change.after);
-      return { ...base, values, changesByTurn };
+      return {
+        ...base,
+        values: new Map(state.values).set(change.state, change.after),
+        changesByTurn,
+      };
     }
-    case "create": {
-      const created = new Map(state.created);
-      created.set(event.item.ref, event.item);
-      return { ...base, created };
-    }
-    case "call": {
-      const recentAbilities = [
-        event.ability,
-        ...state.recentAbilities.filter((r) => r !== event.ability),
-      ];
-      const callsByTurn = new Map(state.callsByTurn);
-      callsByTurn.set(turn, [
-        ...(callsByTurn.get(turn) ?? []),
-        { ability: event.ability, input: event.input, output: event.output },
-      ]);
-      return { ...base, recentAbilities, callsByTurn };
-    }
+    case "create":
+      return {
+        ...base,
+        created: new Map(state.created).set(event.item.ref, event.item),
+      };
+    case "call":
+      return {
+        ...base,
+        recentAbilities: [
+          event.ability,
+          ...state.recentAbilities.filter((r) => r !== event.ability),
+        ],
+        callsByTurn: appendMap(state.callsByTurn, turn, {
+          ability: event.ability,
+          input: event.input,
+          output: event.output,
+        }),
+      };
     case "trigger": {
-      const triggers = new Map(state.triggers);
-      const prev = triggers.get(event.trigger);
-      triggers.set(
-        event.trigger,
+      const prev = state.triggers.get(event.trigger);
+      const status: TriggerStatus =
         event.status === "fired"
           ? { armed: false, firedEver: true, lastFiredTurn: turn }
           : {
               armed: true,
               firedEver: prev?.firedEver ?? false,
               lastFiredTurn: prev?.lastFiredTurn,
-            },
-      );
-      return { ...base, triggers };
+            };
+      return {
+        ...base,
+        triggers: new Map(state.triggers).set(event.trigger, status),
+      };
     }
     case "tell":
       return {
         ...base,
         pendingTells:
           turn >= nextTurn
-            ? [...baseTells, { from: event.from, text: event.text }]
-            : baseTells,
+            ? [...tells, { from: event.from, text: event.text }]
+            : tells,
       };
     case "plan":
       return { ...base, plan: event.text };
@@ -181,15 +187,12 @@ export function apply(
           : [...state.unkeptTurns, turn],
         unsettledTurn: turn,
       };
-    case "kept": {
-      const summaries = new Map(state.summaries);
-      summaries.set(event.turn, event.summary);
+    case "kept":
       return {
         ...base,
-        summaries,
+        summaries: new Map(state.summaries).set(event.turn, event.summary),
         unkeptTurns: state.unkeptTurns.filter((t) => t !== event.turn),
       };
-    }
     case "settled":
       return {
         ...base,

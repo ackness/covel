@@ -21,11 +21,29 @@ import type {
 } from "../types.js";
 import { isRecord, toJson } from "../values.js";
 import type { TurnBudget } from "./budget.js";
-import { CHANGE_ITEM_SCHEMA, toChangeRequest } from "./host.js";
+import { CHANGE_ITEM_SCHEMA, objSchema, toChangeRequest } from "./host.js";
 import { runAgentLoop, type LoopToolResult } from "./loop.js";
 import { TOOL_TEXT } from "./prompts.js";
 
 const KEEPER_MAX_STEPS = 3;
+const STR = { type: "string" } as const;
+
+const RECORD_TOOL: ModelTool = {
+  name: "record",
+  description: TOOL_TEXT.record,
+  input: objSchema(
+    {
+      changes: { type: "array", items: CHANGE_ITEM_SCHEMA },
+      characters: {
+        type: "array",
+        items: objSchema({ id: STR, name: STR, text: STR }, ["name"]),
+      },
+      happened: { type: "array", items: STR },
+      summary: STR,
+    },
+    ["summary"],
+  ),
+};
 
 export interface KeeperStoryOptions {
   readonly state: GameState;
@@ -37,67 +55,35 @@ export interface KeeperStoryOptions {
   readonly signal: AbortSignal;
 }
 
-export interface KeeperStoryResult {
-  readonly ok: boolean;
-  readonly happened: ReadonlySet<string>;
-  readonly problems: readonly Problem[];
-}
-
-const RECORD_TOOL: ModelTool = {
-  name: "record",
-  description: TOOL_TEXT.record,
-  input: {
-    type: "object",
-    properties: {
-      changes: { type: "array", items: CHANGE_ITEM_SCHEMA },
-      characters: {
-        type: "array",
-        items: {
-          type: "object",
-          properties: {
-            id: { type: "string" },
-            name: { type: "string" },
-            text: { type: "string" },
-          },
-          required: ["name"],
-        },
-      },
-      happened: { type: "array", items: { type: "string" } },
-      summary: { type: "string" },
-    },
-    required: ["summary"],
-  },
-};
-
-function collectBlockedChanges(
+function collectBlocked(
   state: GameState,
   settleDraft: Draft,
   storyTurn: number,
 ): AppliedChange[] {
-  const blocked: AppliedChange[] = [];
+  const out: AppliedChange[] = [];
   for (const [turn, list] of state.changesByTurn) {
-    if (turn >= storyTurn) {
-      for (const rec of list)
-        if (rec.by.kind !== "keeper") blocked.push(rec.change);
-    }
+    if (turn >= storyTurn)
+      for (const r of list) if (r.by.kind !== "keeper") out.push(r.change);
   }
   for (const e of settleDraft.events) {
-    if (e.type === "change" && e.by.kind !== "keeper") blocked.push(e.change);
+    if (e.type === "change" && e.by.kind !== "keeper") out.push(e.change);
   }
-  return blocked;
+  return out;
 }
 
-export async function runKeeperForStory(
-  options: KeeperStoryOptions,
-): Promise<KeeperStoryResult> {
-  const { state, settleDraft, story, model, deps, budget, signal } = options;
+export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
+  readonly ok: boolean;
+  readonly happened: ReadonlySet<string>;
+  readonly problems: readonly Problem[];
+}> {
+  const { state, settleDraft, story, deps } = opts;
   const publicTriggers = watchableSentenceTriggers(settleDraft, false);
   const allowedTriggers = new Set(publicTriggers.map((t) => t.ref));
-  const blockedChanges = collectBlockedChanges(state, settleDraft, story.turn);
+  const blocked = collectBlocked(state, settleDraft, story.turn);
   const storyDraft = settleDraft.fork();
 
-  let hasValidRecord = false;
-  let recordCalls = 0;
+  let hasValid = false;
+  let calls = 0;
   let done = false;
   let summary = "";
   const acceptedHappened = new Set<string>();
@@ -118,18 +104,17 @@ export async function runKeeperForStory(
 
     const rawSummary =
       typeof input.summary === "string" ? input.summary.trim() : "";
-    if (!hasValidRecord && !rawSummary)
+    if (!hasValid && !rawSummary)
       return { text: "Error: record requires a non-empty summary." };
-    for (const key of ["changes", "characters", "happened"] as const) {
-      if (input[key] !== undefined && !Array.isArray(input[key]))
-        return { text: `Error: ${key} must be a list.` };
+    for (const k of ["changes", "characters", "happened"] as const) {
+      if (input[k] !== undefined && !Array.isArray(input[k]))
+        return { text: `Error: ${k} must be a list.` };
     }
 
-    const isCorrection = hasValidRecord;
-    recordCalls++;
-    hasValidRecord = true;
+    const correction = hasValid;
+    calls++;
+    hasValid = true;
     if (rawSummary) summary = rawSummary;
-
     const accepted: string[] = [];
     const refused: string[] = [];
 
@@ -139,7 +124,7 @@ export async function runKeeperForStory(
         continue;
       }
       const norm = raw.name.trim().toLowerCase();
-      if (isCorrection && acceptedChars.has(norm)) continue;
+      if (correction && acceptedChars.has(norm)) continue;
       const dup = storyDraft
         .allItems()
         .filter((i): i is CharacterItem => i.type === "character" && !i.secret)
@@ -187,8 +172,8 @@ export async function runKeeperForStory(
         o.state === target.state.ref &&
         o.key === target.key &&
         pathsOverlap(o.path, target.path);
-      if (isCorrection && acceptedTargets.some(overlaps)) continue;
-      if (blockedChanges.some(overlaps)) {
+      if (correction && acceptedTargets.some(overlaps)) continue;
+      if (blocked.some(overlaps)) {
         refused.push(
           `${raw.state}: already recorded by another actor; do not record it again`,
         );
@@ -207,22 +192,22 @@ export async function runKeeperForStory(
       accepted.push(res.note ? `${raw.state} (${res.note})` : raw.state);
     }
 
-    for (const rawName of Array.isArray(input.happened) ? input.happened : []) {
-      if (typeof rawName !== "string") {
+    for (const raw of Array.isArray(input.happened) ? input.happened : []) {
+      if (typeof raw !== "string") {
         refused.push("happened: event name must be text");
         continue;
       }
-      const trimmed = rawName.trim();
-      if (!allowedTriggers.has(trimmed)) {
-        refused.push(`happened "${rawName}": unknown event`);
+      const name = raw.trim();
+      if (!allowedTriggers.has(name)) {
+        refused.push(`happened "${raw}": unknown event`);
         continue;
       }
-      if (isCorrection && acceptedHappened.has(trimmed)) continue;
-      acceptedHappened.add(trimmed);
-      accepted.push(`happened ${trimmed}`);
+      if (correction && acceptedHappened.has(name)) continue;
+      acceptedHappened.add(name);
+      accepted.push(`happened ${name}`);
     }
 
-    if (refused.length === 0 || recordCalls >= 2) {
+    if (refused.length === 0 || calls >= 2) {
       done = true;
       return {
         text:
@@ -245,8 +230,8 @@ export async function runKeeperForStory(
 
   const problems: Problem[] = [];
   try {
-    const loopRes = await runAgentLoop({
-      model,
+    const res = await runAgentLoop({
+      model: opts.model,
       initialMessages: buildKeeperMessages(
         state,
         storyDraft,
@@ -254,14 +239,14 @@ export async function runKeeperForStory(
         publicTriggers,
       ),
       getTools: () => [RECORD_TOOL],
-      getToolChoice: () => (!hasValidRecord ? { tool: "record" } : "auto"),
+      getToolChoice: () => (!hasValid ? { tool: "record" } : "auto"),
       maxSteps: KEEPER_MAX_STEPS,
-      budget,
-      signal,
+      budget: opts.budget,
+      signal: opts.signal,
       runTool,
       shouldStop: () => done,
     });
-    problems.push(...loopRes.problems);
+    problems.push(...res.problems);
   } catch (err) {
     problems.push({
       level: "error",
@@ -269,7 +254,7 @@ export async function runKeeperForStory(
     });
   }
 
-  if (hasValidRecord) {
+  if (hasValid) {
     storyDraft.push({ type: "kept", turn: story.turn, summary });
     settleDraft.absorb(storyDraft);
     return { ok: true, happened: acceptedHappened, problems };

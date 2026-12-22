@@ -1,4 +1,4 @@
-/** Package code runner (`runCode`), ability/onTurnEnd invocation, tool naming and selection. */
+/** Package code runner (`runCode`), ability/onTurnEnd invocation, and tool naming. */
 import type { CoreDeps, FieldsToJsonSchemaFn } from "../deps.js";
 import {
   copyItem,
@@ -32,8 +32,7 @@ export const HOST_KERNEL_TOOLS = new Set([
   "plan",
   "happened",
 ]);
-
-const VALID_TOOL_NAME = /^[a-zA-Z0-9_-]{1,64}$/;
+const VALID_NAME = /^[a-zA-Z0-9_-]{1,64}$/;
 
 export interface AbilityEnv {
   readonly turn: number;
@@ -64,26 +63,22 @@ export function abortError(reason?: unknown): Error {
 }
 
 export function buildAbilityRegistry(library: Library): AbilityRegistry {
-  const abilities = [...library.abilities.values()].sort((a, b) =>
+  const all = [...library.abilities.values()].sort((a, b) =>
     a.ref.localeCompare(b.ref),
   );
   const counts = new Map<string, number>();
-  for (const a of abilities) counts.set(a.name, (counts.get(a.name) ?? 0) + 1);
-
+  for (const a of all) counts.set(a.name, (counts.get(a.name) ?? 0) + 1);
   const byToolName = new Map<string, Ability>();
   const toolNameOf = new Map<string, string>();
   const used = new Set<string>(HOST_KERNEL_TOOLS);
 
-  for (const ability of abilities) {
+  for (const a of all) {
     const bare =
-      counts.get(ability.name) === 1 &&
-      !used.has(ability.name) &&
-      VALID_TOOL_NAME.test(ability.name);
+      counts.get(a.name) === 1 && !used.has(a.name) && VALID_NAME.test(a.name);
     let name = bare
-      ? ability.name
-      : `${ability.package}_${ability.name}`
-          .replace(/[^a-zA-Z0-9_-]/g, "_")
-          .slice(0, 64) || "ability";
+      ? a.name
+      : `${a.package}_${a.name}`.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64) ||
+        "ability";
     if (used.has(name)) {
       for (let i = 2; ; i++) {
         const next = `${name.slice(0, 63 - String(i).length)}_${i}`;
@@ -94,8 +89,8 @@ export function buildAbilityRegistry(library: Library): AbilityRegistry {
       }
     }
     used.add(name);
-    byToolName.set(name, ability);
-    toolNameOf.set(ability.ref, name);
+    byToolName.set(name, a);
+    toolNameOf.set(a.ref, name);
   }
   return { byToolName, toolNameOf };
 }
@@ -125,27 +120,24 @@ export function selectInitialAbilities(
   return picked;
 }
 
-export function abilityToModelTool(
-  ability: Ability,
-  toolName: string,
+export const abilityToModelTool = (
+  a: Ability,
+  name: string,
   toSchema: FieldsToJsonSchemaFn,
-): ModelTool {
-  return {
-    name: toolName,
-    description: ability.description,
-    input: toSchema(ability.input),
-  };
-}
+): ModelTool => ({
+  name,
+  description: a.description,
+  input: toSchema(a.input),
+});
 
-function makeContext(opts: {
-  readonly pkg: string;
-  readonly actor: Actor;
-  readonly sub: Draft;
-  readonly signal: AbortSignal;
-  readonly closed: () => boolean;
-  readonly env: AbilityEnv;
-}): AbilityContext {
-  const { pkg, actor, sub, signal, closed, env } = opts;
+function makeContext(
+  sub: Draft,
+  actor: Actor,
+  signal: AbortSignal,
+  closed: () => boolean,
+  env: AbilityEnv,
+): AbilityContext {
+  const pkg = ownerPackageOf(actor)!;
   const sees = (i: Item) => !i.secret || i.package === pkg;
   const alive = () => {
     if (closed() || signal.aborted)
@@ -176,15 +168,14 @@ function makeContext(opts: {
     }
     const parsed = env.deps.readFields(fields);
     if (!parsed.ok) throw new Error(parsed.reason);
+    const tool: ModelTool = {
+      name: "answer",
+      description: "Return the structured answer.",
+      input: env.deps.fieldsToJsonSchema(parsed.fields),
+    };
     const r = await env.model({
       messages: [{ role: "user", text: prompt }],
-      tools: [
-        {
-          name: "answer",
-          description: "Return the structured answer.",
-          input: env.deps.fieldsToJsonSchema(parsed.fields),
-        },
-      ],
+      tools: [tool],
       toolChoice: { tool: "answer" },
       signal,
     });
@@ -209,8 +200,8 @@ function makeContext(opts: {
     },
     get(state) {
       alive();
-      const val = sub.get(state, { from: pkg, isVisible: sees });
-      return val === undefined ? undefined : copyJson(val);
+      const v = sub.get(state, { from: pkg, isVisible: sees });
+      return v === undefined ? undefined : copyJson(v);
     },
     change(req) {
       if (closed() || signal.aborted)
@@ -270,7 +261,7 @@ export async function runCode<T>(
 
   const onParent = () => ac.abort(env.signal?.reason ?? abortError());
   env.signal?.addEventListener("abort", onParent, { once: true });
-  const timeoutMs = Math.min(
+  const ms = Math.min(
     ABILITY_TIMEOUT_MS,
     env.budget.remainingMs() ?? ABILITY_TIMEOUT_MS,
   );
@@ -284,17 +275,10 @@ export async function runCode<T>(
     timer = setTimeout(() => {
       timedOut = true;
       ac.abort(new Error(`timed out after ${ABILITY_TIMEOUT_MS / 1000}s`));
-    }, timeoutMs);
+    }, ms);
   });
 
-  const ctx = makeContext({
-    pkg: ownerPackageOf(actor)!,
-    actor,
-    sub,
-    signal: ac.signal,
-    closed: () => closed,
-    env,
-  });
+  const ctx = makeContext(sub, actor, ac.signal, () => closed, env);
   const task = Promise.resolve().then(() => work(ctx));
   task.catch(() => {});
   deadline.catch(() => {});
@@ -358,16 +342,16 @@ export async function invokeAbility(
     { kind: "ability", ref: ability.ref },
     env,
     async (ctx) => {
-      const raw = await ability.run(
-        copyJson(input) as Readonly<Record<string, Json>>,
-        ctx,
+      const out = toJson(
+        await ability.run(
+          copyJson(input) as Readonly<Record<string, Json>>,
+          ctx,
+        ),
       );
-      const out = toJson(raw);
       if (!out.ok) throw new Error(`returned invalid data: ${out.reason}`);
       return out.value;
     },
   );
-
   if ("failure" in res) {
     return {
       error: res.timedOut ? "the ability timed out" : "the ability failed",

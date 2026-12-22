@@ -17,36 +17,26 @@ export interface TurnBudget {
 }
 
 export function createTurnBudget(
-  options: {
-    readonly maxCalls?: number;
-    readonly deadlineMs?: number;
-    readonly signal?: AbortSignal;
-  } = {},
+  opts: { maxCalls?: number; deadlineMs?: number; signal?: AbortSignal } = {},
 ): TurnBudget {
-  const maxCalls = options.maxCalls ?? DEFAULT_MAX_CALLS;
-  const deadlineAt =
-    options.deadlineMs !== undefined
-      ? Date.now() + options.deadlineMs
-      : undefined;
+  const maxCalls = opts.maxCalls ?? DEFAULT_MAX_CALLS;
+  const end =
+    opts.deadlineMs !== undefined ? Date.now() + opts.deadlineMs : undefined;
   let used = 0;
-  const timedOut = () => deadlineAt !== undefined && Date.now() >= deadlineAt;
-
+  const timedOut = () => end !== undefined && Date.now() >= end;
   return {
     maxCalls,
-    signal: options.signal,
+    signal: opts.signal,
     used: () => used,
     remaining: () => Math.max(0, maxCalls - used),
-    expired: () => Boolean(options.signal?.aborted) || timedOut(),
+    expired: () => Boolean(opts.signal?.aborted) || timedOut(),
     spend() {
-      if (options.signal?.aborted || timedOut() || used >= maxCalls)
-        return false;
+      if (opts.signal?.aborted || timedOut() || used >= maxCalls) return false;
       used++;
       return true;
     },
     remainingMs: () =>
-      deadlineAt === undefined
-        ? undefined
-        : Math.max(0, deadlineAt - Date.now()),
+      end === undefined ? undefined : Math.max(0, end - Date.now()),
   };
 }
 
@@ -58,24 +48,20 @@ export interface TurnCallCache {
 export function createTurnCallCache(
   initial: readonly RecordedCall[] = [],
 ): TurnCallCache {
-  const entries = initial.map((c) => ({
+  const rows = initial.map((c) => ({
     ability: c.ability,
     input: copyJson(c.input),
     output: copyJson(c.output),
   }));
   return {
-    find(abilityRef, input) {
-      const hit = entries.find(
-        (e) => e.ability === abilityRef && sameJson(e.input, input),
+    find(ability, input) {
+      const hit = rows.find(
+        (e) => e.ability === ability && sameJson(e.input, input),
       );
       return hit ? copyJson(hit.output) : undefined;
     },
-    record(abilityRef, input, output) {
-      entries.push({
-        ability: abilityRef,
-        input: copyJson(input),
-        output: copyJson(output),
-      });
+    record(ability, input, output) {
+      rows.push({ ability, input: copyJson(input), output: copyJson(output) });
     },
   };
 }

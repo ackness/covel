@@ -32,48 +32,34 @@ export interface AgentLoopOptions {
   readonly shouldStop?: () => boolean;
 }
 
-export interface AgentLoopResult {
+export async function runAgentLoop(opts: AgentLoopOptions): Promise<{
   readonly text: string;
   readonly steps: number;
   readonly messages: readonly ModelMessage[];
   readonly problems: readonly Problem[];
-}
-
-export async function runAgentLoop(
-  options: AgentLoopOptions,
-): Promise<AgentLoopResult> {
-  const {
-    model,
-    getTools,
-    getToolChoice,
-    maxSteps,
-    budget,
-    signal,
-    runTool,
-    shouldStop,
-  } = options;
-  const messages: ModelMessage[] = [...options.initialMessages];
+}> {
+  const messages: ModelMessage[] = [...opts.initialMessages];
   const problems: Problem[] = [];
   let steps = 0;
 
-  for (let step = 0; step < maxSteps; step++) {
-    if (signal.aborted) throw abortError(signal.reason);
-    if (budget.expired()) throw new Error("Turn time limit reached");
+  for (let step = 0; step < opts.maxSteps; step++) {
+    if (opts.signal.aborted) throw abortError(opts.signal.reason);
+    if (opts.budget.expired()) throw new Error("Turn time limit reached");
 
-    const tools = getTools();
+    const tools = opts.getTools();
     const toolChoice =
-      step === maxSteps - 1 || budget.remaining() === 0
+      step === opts.maxSteps - 1 || opts.budget.remaining() === 0
         ? "none"
-        : (getToolChoice?.(step) ?? "auto");
+        : (opts.getToolChoice?.(step) ?? "auto");
 
     steps++;
-    const reply = await model({
+    const reply = await opts.model({
       messages: [...messages],
       tools,
       toolChoice,
-      signal,
+      signal: opts.signal,
     });
-    if (signal.aborted) throw abortError(signal.reason);
+    if (opts.signal.aborted) throw abortError(opts.signal.reason);
 
     messages.push({
       role: "assistant",
@@ -82,7 +68,7 @@ export async function runAgentLoop(
       continuation: reply.continuation,
     });
 
-    if (toolChoice === "none") {
+    if (toolChoice === "none" || reply.toolCalls.length === 0) {
       return {
         text: reply.toolCalls.length === 0 ? reply.text : "",
         steps,
@@ -90,14 +76,11 @@ export async function runAgentLoop(
         problems,
       };
     }
-    if (reply.toolCalls.length === 0) {
-      return { text: reply.text, steps, messages, problems };
-    }
 
     const listed = new Set(tools.map((t) => t.name));
     for (const call of reply.toolCalls) {
-      if (signal.aborted) throw abortError(signal.reason);
-      if (!budget.spend()) {
+      if (opts.signal.aborted) throw abortError(opts.signal.reason);
+      if (!opts.budget.spend()) {
         messages.push({
           role: "tool",
           callId: call.id,
@@ -114,12 +97,12 @@ export async function runAgentLoop(
         continue;
       }
       try {
-        const res = await runTool(call, signal);
-        if (signal.aborted) throw abortError(signal.reason);
+        const res = await opts.runTool(call, opts.signal);
+        if (opts.signal.aborted) throw abortError(opts.signal.reason);
         if (res.problem) problems.push(res.problem);
         messages.push({ role: "tool", callId: call.id, text: res.text });
       } catch (err) {
-        if (signal.aborted) throw abortError(signal.reason);
+        if (opts.signal.aborted) throw abortError(opts.signal.reason);
         problems.push({
           level: "error",
           message: `Tool "${call.name}" threw: ${errorMessage(err)}`,
@@ -131,9 +114,7 @@ export async function runAgentLoop(
         });
       }
     }
-
-    if (shouldStop?.()) return { text: "", steps, messages, problems };
+    if (opts.shouldStop?.()) return { text: "", steps, messages, problems };
   }
-
   return { text: "", steps, messages, problems };
 }

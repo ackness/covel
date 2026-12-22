@@ -1,8 +1,4 @@
-/**
- * Game lifecycle: openGame, turn queue, two-phase atomic storage (host story
- * append then async settle append ending with `settled`), crash recovery,
- * store revisions, and undo.
- */
+/** Game lifecycle: queue, turn, two-phase atomic storage, crash recovery, undo. */
 import {
   abortError,
   buildAbilityRegistry,
@@ -25,6 +21,7 @@ import {
 import {
   buildView,
   createDraft,
+  errorMessage,
   foldLog,
   packageOf,
   type GameView,
@@ -41,7 +38,6 @@ import type {
 } from "./types.js";
 
 const MAX_KEEPER_CATCHUP = 3;
-
 export type { GameView };
 
 export interface OpenGameOptions {
@@ -50,9 +46,7 @@ export interface OpenGameOptions {
   readonly store: GameStore;
   readonly models: { readonly host: Model; readonly keeper: Model };
   readonly language?: string;
-  /** Source of chance in [0, 1), for deterministic tests. */
   readonly random?: () => number;
-  /** Temporary overrides for items/search functions until merged. */
   readonly deps?: Partial<CoreDeps>;
 }
 
@@ -63,7 +57,7 @@ export interface TurnResult {
   /**
    * Resolves when keeper, triggers and onTurnEnd are done and stored.
    * Never rejects. `problems` is for the author's screen, not the player's,
-   * because diagnostics may name secret items.
+   * as diagnostics may name secret items.
    */
   readonly settled: Promise<{
     readonly ok: boolean;
@@ -85,19 +79,17 @@ export interface Game {
   undo(toTurn: number): Promise<void>;
 }
 
-function toEntries(
+const toEntries = (
   afterSeq: number,
   turn: number,
   events: readonly LogEvent[],
-): LogEntry[] {
-  return events.map((event, i) => ({ seq: afterSeq + i + 1, turn, event }));
-}
+): LogEntry[] =>
+  events.map((event, i) => ({ seq: afterSeq + i + 1, turn, event }));
 
 export async function openGame(options: OpenGameOptions): Promise<Game> {
   const { id, library, store, models } = options;
-  if (!library.start || !library.items.has(library.start)) {
+  if (!library.start || !library.items.has(library.start))
     throw new Error("Cannot open game: library has no valid start item");
-  }
 
   const startRef = library.start;
   const worldPkg = packageOf(startRef);
@@ -114,41 +106,38 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
   let revision = initial.revision;
   let entries: LogEntry[] = [...initial.entries];
   let state = foldLog(entries);
-
   let tail: Promise<void> = Promise.resolve();
   let pendingSettle: Promise<{
     readonly ok: boolean;
     readonly problems: readonly Problem[];
   }> = Promise.resolve({ ok: true, problems: [] });
 
-  function enqueue<T>(work: () => Promise<T>): Promise<T> {
+  const enqueue = <T>(work: () => Promise<T>): Promise<T> => {
     const run = tail.then(work, work);
     tail = run.then(
       () => undefined,
       () => undefined,
     );
     return run;
-  }
+  };
 
   async function settleTurn(ctx: {
-    readonly turn: number;
-    readonly hostProblems: readonly Problem[];
-    readonly budget: TurnBudget;
-    readonly callCache: TurnCallCache;
-    readonly throwOnStoreError: boolean;
+    turn: number;
+    hostProblems: readonly Problem[];
+    budget: TurnBudget;
+    callCache: TurnCallCache;
+    throwOnStoreError: boolean;
   }): Promise<{ readonly ok: boolean; readonly problems: readonly Problem[] }> {
     const { turn, budget, callCache, throwOnStoreError } = ctx;
     const problems: Problem[] = [...ctx.hostProblems];
     let keeperOk = true;
     const settleDraft = createDraft(library, state, turn);
-    const settleAc = new AbortController();
+    const ac = new AbortController();
 
     try {
-      const toKeep = state.unkeptTurns.slice(0, MAX_KEEPER_CATCHUP);
       const keeperHappened = new Set<string>();
-      let keeperJudgedCurrent = false;
-
-      for (const storyTurn of toKeep) {
+      let keeperJudged = false;
+      for (const storyTurn of state.unkeptTurns.slice(0, MAX_KEEPER_CATCHUP)) {
         const story = state.stories.find((s) => s.turn === storyTurn);
         if (!story) continue;
         const res = await runKeeperForStory({
@@ -158,14 +147,14 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
           model: models.keeper,
           deps,
           budget,
-          signal: settleAc.signal,
+          signal: ac.signal,
         });
         problems.push(...res.problems);
         if (!res.ok) {
           keeperOk = false;
           break;
         }
-        if (storyTurn === turn) keeperJudgedCurrent = true;
+        if (storyTurn === turn) keeperJudged = true;
         for (const ref of res.happened) keeperHappened.add(ref);
       }
 
@@ -176,36 +165,33 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
         deps,
         budget,
         callCache,
-        signal: settleAc.signal,
+        signal: ac.signal,
       };
       problems.push(
         ...(await runTriggers(settleDraft, {
           turn,
           env,
           keeperHappened,
-          keeperJudged: keeperJudgedCurrent,
+          keeperJudged,
         })),
       );
       problems.push(...(await runTurnEnds(settleDraft, env)));
-      for (const prob of settleDraft.problems) {
-        if (!problems.includes(prob)) problems.push(prob);
-      }
+      for (const p of settleDraft.problems)
+        if (!problems.includes(p)) problems.push(p);
 
       settleDraft.push({ type: "settled" });
-      const settleEntries = toEntries(state.seq, turn, settleDraft.events);
-      revision = await store.append(id, revision, settleEntries);
-      entries = [...entries, ...settleEntries];
+      const nextEntries = toEntries(state.seq, turn, settleDraft.events);
+      revision = await store.append(id, revision, nextEntries);
+      entries = [...entries, ...nextEntries];
       state = foldLog(entries);
     } catch (err) {
       if (throwOnStoreError) throw err;
-      const msg = err instanceof Error ? err.message : String(err);
       problems.push({
         level: "error",
-        message: `Failed to settle turn ${turn}: ${msg}`,
+        message: `Failed to settle turn ${turn}: ${errorMessage(err)}`,
       });
       return { ok: false, problems };
     }
-
     return {
       ok: keeperOk && problems.every((p) => p.level !== "error"),
       problems,
@@ -231,24 +217,24 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
   async function runTurn(
     rawActions: readonly PlayerAction[],
     turnOpts: {
-      readonly signal?: AbortSignal;
-      readonly opening?: { readonly player?: OpeningPlayer };
+      signal?: AbortSignal;
+      opening?: { player?: OpeningPlayer };
     } = {},
   ): Promise<TurnResult> {
     const turn = state.turn + 1;
-    const hostAc = new AbortController();
-    const external = turnOpts.signal;
-    const onAbort = () => hostAc.abort(external?.reason ?? abortError());
-    if (external) {
-      if (external.aborted) throw abortError(external.reason);
-      external.addEventListener("abort", onAbort, { once: true });
+    const ac = new AbortController();
+    const ext = turnOpts.signal;
+    const onAbort = () => ac.abort(ext?.reason ?? abortError());
+    if (ext) {
+      if (ext.aborted) throw abortError(ext.reason);
+      ext.addEventListener("abort", onAbort, { once: true });
     }
 
     const hostDraft = createDraft(library, state, turn);
     const budget = createTurnBudget({
       maxCalls: DEFAULT_MAX_CALLS,
       deadlineMs: DEFAULT_TURN_DEADLINE_MS,
-      signal: hostAc.signal,
+      signal: ac.signal,
     });
     const callCache = createTurnCallCache();
 
@@ -278,12 +264,12 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
         abilityRegistry,
         budget,
         callCache,
-        signal: hostAc.signal,
+        signal: ac.signal,
         opening: prepared
           ? { startItem: prepared.startItem, playerLine: prepared.playerLine }
           : undefined,
       });
-      if (hostAc.signal.aborted) throw abortError(hostAc.signal.reason);
+      if (ac.signal.aborted) throw abortError(ac.signal.reason);
 
       hostDraft.push({
         type: "story",
@@ -296,7 +282,6 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
       entries = [...entries, ...hostEntries];
       state = foldLog(entries);
 
-      // First append is the point of no return; settle runs with remaining turn budget.
       const settled = settleTurn({
         turn,
         hostProblems: hostRes.problems,
@@ -310,20 +295,18 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
       pendingSettle = settled;
       return { turn, story: hostRes.story, choices: hostRes.choices, settled };
     } finally {
-      external?.removeEventListener("abort", onAbort);
+      ext?.removeEventListener("abort", onAbort);
     }
   }
 
   return {
     view: () => buildView(library, state),
-
     start: (player) =>
       enqueue(async () => {
         await ensureSettled();
         if (entries.length > 0) throw new Error("Game has already started");
         return runTurn([], { opening: { player } });
       }),
-
     play: (actions, playOpts) => {
       if (playOpts?.signal?.aborted)
         return Promise.reject(abortError(playOpts.signal.reason));
@@ -334,21 +317,17 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
         return runTurn(actions, { signal: playOpts?.signal });
       });
     },
-
     undo: (toTurn) =>
       enqueue(async () => {
         await ensureSettled();
-        if (!Number.isInteger(toTurn) || toTurn < 0 || toTurn > state.turn) {
+        if (!Number.isInteger(toTurn) || toTurn < 0 || toTurn > state.turn)
           throw new Error(
             `Cannot undo to turn ${toTurn}; current turn is ${state.turn}`,
           );
-        }
         let targetSeq = 0;
-        for (const entry of entries) {
-          if (entry.turn <= toTurn) targetSeq = entry.seq;
-        }
+        for (const e of entries) if (e.turn <= toTurn) targetSeq = e.seq;
         revision = await store.truncate(id, revision, targetSeq);
-        entries = entries.filter((entry) => entry.seq <= targetSeq);
+        entries = entries.filter((e) => e.seq <= targetSeq);
         state = foldLog(entries);
       }),
   };

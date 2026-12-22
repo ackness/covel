@@ -32,7 +32,7 @@ export interface LookContext {
   readonly activeAbilities: Set<string>;
 }
 
-function formatFullItem(
+function formatItem(
   item: Item,
   draft: Draft,
   chars: readonly CharacterItem[],
@@ -80,11 +80,7 @@ export function handleLook(input: Json, ctx: LookContext): string {
       return truncateText(
         wrapPackageBlock(
           ability.package,
-          [
-            `Ability: ${ability.ref} (tool: ${toolName})`,
-            `Description: ${neutralizeTags(ability.description)}`,
-            `Input: ${formatValue(deps.fieldsToJsonSchema(ability.input))}`,
-          ].join("\n"),
+          `Ability: ${ability.ref} (tool: ${toolName})\nDescription: ${neutralizeTags(ability.description)}\nInput: ${formatValue(deps.fieldsToJsonSchema(ability.input))}`,
         ),
         LOOK_BUDGET,
       );
@@ -106,14 +102,13 @@ export function handleLook(input: Json, ctx: LookContext): string {
     const all = draft.allItems();
     const chars = all.filter((i): i is CharacterItem => i.type === "character");
     const item = draft.getItem(res.ref)!;
-    const blocks = [formatFullItem(item, draft, chars)];
+    const blocks = [formatItem(item, draft, chars)];
     const aboutItems = draft.about(item.ref);
-    if (aboutItems.length > 0) {
+    if (aboutItems.length > 0)
       blocks.push(
         "About:\n" +
-          aboutItems.map((a) => formatFullItem(a, draft, chars)).join("\n"),
+          aboutItems.map((a) => formatItem(a, draft, chars)).join("\n"),
       );
-    }
     if (item.type === "character") {
       const charStates = all.filter(
         (i): i is StateItem => i.type === "state" && i.each === "character",
@@ -133,58 +128,58 @@ export function handleLook(input: Json, ctx: LookContext): string {
     return truncateText(blocks.join("\n\n"), LOOK_BUDGET);
   }
 
-  if (query) {
-    const docs: SearchDoc[] = [];
-    const meta = new Map<
-      string,
-      { type: string; secret: boolean; excerpt: string; ability?: string }
-    >();
+  if (!query) return "Error: look requires either ref or query.";
 
-    for (const item of draft.allItems()) {
-      const doc = itemSearchDoc(item);
-      docs.push(doc);
-      meta.set(item.ref, {
-        type: item.type === "other" ? item.typeName : item.type,
-        secret: item.secret,
-        excerpt: doc.text || item.name,
-      });
-    }
-    for (const a of draft.library.abilities.values()) {
-      const key = `ability:${a.ref}`;
-      docs.push({ ref: key, title: a.name, text: a.description });
-      meta.set(key, {
-        type: "ability",
-        secret: false,
-        excerpt: a.description,
-        ability: a.ref,
-      });
-    }
-    for (const s of state.stories) {
-      const key = `turn#${s.turn}`;
-      const sum = state.summaries.get(s.turn) ?? "";
-      docs.push({
-        ref: key,
-        title: `Turn ${s.turn}`,
-        text: sum ? `${sum}\n${s.text}` : s.text,
-      });
-      meta.set(key, { type: "story", secret: false, excerpt: sum || s.text });
-    }
-
-    const hits = deps.createSearch(docs)(query, LOOK_LIMIT);
-    if (hits.length === 0) return `No matches for "${query}".`;
-    const lines = hits.map((hit) => {
-      const info = meta.get(hit.ref)!;
-      if (info.ability) activeAbilities.add(info.ability);
-      const display = info.ability ?? hit.ref;
-      const excerpt = truncateText(
-        neutralizeTags(info.excerpt).replace(/\s+/g, " "),
-        160,
-        "...",
-      );
-      return `- ${display} [${info.type}]${info.secret ? " [secret]" : ""}: ${excerpt}`;
+  const docs: SearchDoc[] = [];
+  const meta = new Map<
+    string,
+    { type: string; secret: boolean; excerpt: string; ability?: string }
+  >();
+  for (const item of draft.allItems()) {
+    const doc = itemSearchDoc(item);
+    docs.push(doc);
+    meta.set(item.ref, {
+      type: item.type === "other" ? item.typeName : item.type,
+      secret: item.secret,
+      excerpt: doc.text || item.name,
     });
-    return truncateText(lines.join("\n"), LOOK_BUDGET);
+  }
+  for (const a of draft.library.abilities.values()) {
+    const key = `ability:${a.ref}`;
+    docs.push({ ref: key, title: a.name, text: a.description });
+    meta.set(key, {
+      type: "ability",
+      secret: false,
+      excerpt: a.description,
+      ability: a.ref,
+    });
+  }
+  for (const s of state.stories) {
+    const key = `turn#${s.turn}`;
+    const sum = state.summaries.get(s.turn) ?? "";
+    docs.push({
+      ref: key,
+      title: `Turn ${s.turn}`,
+      text: sum ? `${sum}\n${s.text}` : s.text,
+    });
+    meta.set(key, { type: "story", secret: false, excerpt: sum || s.text });
   }
 
-  return "Error: look requires either ref or query.";
+  const hits = deps.createSearch(docs)(query, LOOK_LIMIT);
+  if (hits.length === 0) return `No matches for "${query}".`;
+  return truncateText(
+    hits
+      .map((hit) => {
+        const info = meta.get(hit.ref)!;
+        if (info.ability) activeAbilities.add(info.ability);
+        const excerpt = truncateText(
+          neutralizeTags(info.excerpt).replace(/\s+/g, " "),
+          160,
+          "...",
+        );
+        return `- ${info.ability ?? hit.ref} [${info.type}]${info.secret ? " [secret]" : ""}: ${excerpt}`;
+      })
+      .join("\n"),
+    LOOK_BUDGET,
+  );
 }

@@ -1,4 +1,4 @@
-/** Safe wrapping of untrusted text, budget truncation, and shared prompt formatters. */
+/** Safe wrapping of untrusted text, budget truncation, and shared formatters. */
 import type { SearchDoc } from "../deps.js";
 import type { Draft } from "../state/index.js";
 import type {
@@ -10,28 +10,26 @@ import type {
   ValueSpec,
 } from "../types.js";
 
-/** Neutralises XML-like tags in untrusted text so it cannot close wrapper blocks. */
-export function neutralizeTags(text: string): string {
-  return text.replace(/<(\s*\/|[a-zA-Z][\w:-]*)/g, "&lt;$1");
-}
+/** Neutralises XML-like tags so untrusted text cannot close wrapper blocks. */
+export const neutralizeTags = (text: string): string =>
+  text.replace(/<(\s*\/|[a-zA-Z][\w:-]*)/g, "&lt;$1");
 
 export function wrapPackageBlock(
   packageId: string,
   body: string,
-  options: { readonly isWorld?: boolean; readonly name?: string } = {},
+  opts: { isWorld?: boolean; name?: string } = {},
 ): string {
   const head = [
-    options.isWorld ? "[world]" : "",
-    options.name ? neutralizeTags(options.name) : "",
+    opts.isWorld ? "[world]" : "",
+    opts.name ? neutralizeTags(opts.name) : "",
   ]
     .filter(Boolean)
     .join(" ");
   return `<package id="${packageId}">\n${head ? `${head}\n` : ""}${body}\n</package>`;
 }
 
-export function wrapStoryBlock(turn: number, text: string): string {
-  return `<story turn="${turn}">\n${neutralizeTags(text)}\n</story>`;
-}
+export const wrapStoryBlock = (turn: number, text: string): string =>
+  `<story turn="${turn}">\n${neutralizeTags(text)}\n</story>`;
 
 export function truncateText(
   text: string,
@@ -45,19 +43,19 @@ export function truncateText(
 export function joinWithinBudget(
   lines: readonly string[],
   maxChars: number,
-  omittedNotice: (n: number) => string = (n) =>
+  omitted: (n: number) => string = (n) =>
     `... (${n} more omitted; use look to find them)`,
 ): string {
   const kept: string[] = [];
   let used = 0;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
-    const extra = kept.length > 0 ? line.length + 1 : line.length;
     const rem = lines.length - i;
+    const extra = line.length + (kept.length > 0 ? 1 : 0);
     if (used + extra + (rem > 1 ? 64 : 0) > maxChars) {
-      if (kept.length === 0)
-        return truncateText(line, maxChars, omittedNotice(rem));
-      return [...kept, omittedNotice(rem)].join("\n");
+      return kept.length === 0
+        ? truncateText(line, maxChars, omitted(rem))
+        : [...kept, omitted(rem)].join("\n");
     }
     kept.push(line);
     used += extra;
@@ -66,24 +64,22 @@ export function joinWithinBudget(
 }
 
 export function formatSpecSummary(spec: ValueSpec): string {
-  switch (spec.kind) {
-    case "number":
-      return spec.min !== undefined || spec.max !== undefined
-        ? `number ${spec.min ?? "-inf"}..${spec.max ?? "inf"}`
-        : "number";
-    case "text":
-      return spec.options
-        ? `text (${spec.options.map(neutralizeTags).join(" | ")})`
-        : "text";
-    case "flag":
-      return "flag";
-    case "list":
-      return spec.max !== undefined ? `list (max ${spec.max})` : "list";
-    case "record":
-      return spec.fields
-        ? `record { ${Object.keys(spec.fields).join(", ")} }`
-        : "record";
+  if (spec.kind === "number") {
+    return spec.min !== undefined || spec.max !== undefined
+      ? `number ${spec.min ?? "-inf"}..${spec.max ?? "inf"}`
+      : "number";
   }
+  if (spec.kind === "text")
+    return spec.options
+      ? `text (${spec.options.map(neutralizeTags).join(" | ")})`
+      : "text";
+  if (spec.kind === "list")
+    return spec.max !== undefined ? `list (max ${spec.max})` : "list";
+  if (spec.kind === "record")
+    return spec.fields
+      ? `record { ${Object.keys(spec.fields).join(", ")} }`
+      : "record";
+  return "flag";
 }
 
 export const formatValue = (value: Json): string =>
@@ -115,11 +111,11 @@ export function itemSearchDoc(item: Item): SearchDoc {
   return { ref: item.ref, title: item.name, text, keys: item.keys };
 }
 
-export function watchableSentenceTriggers(
+export const watchableSentenceTriggers = (
   draft: Draft,
   secret: boolean,
-): TriggerItem[] {
-  return draft
+): TriggerItem[] =>
+  draft
     .allItems()
     .filter(
       (i): i is TriggerItem =>
@@ -129,4 +125,3 @@ export function watchableSentenceTriggers(
         !(i.once && draft.triggerStatus(i.ref).firedEver),
     )
     .sort((a, b) => a.ref.localeCompare(b.ref));
-}

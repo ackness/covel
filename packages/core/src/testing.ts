@@ -11,39 +11,32 @@ import {
 /** In-memory GameStore with atomic revision checks; revisions are never reused. */
 export function memoryStore(): GameStore {
   const logs = new Map<string, { revision: string; entries: LogEntry[] }>();
-  let revCounter = 0;
-
+  let rev = 0;
   return {
     async read(game) {
-      const record = logs.get(game);
-      return record
-        ? { revision: record.revision, entries: [...record.entries] }
+      const r = logs.get(game);
+      return r
+        ? { revision: r.revision, entries: [...r.entries] }
         : { revision: "0", entries: [] };
     },
-
-    async append(game, revision, newEntries) {
+    async append(game, revision, added) {
       const cur = logs.get(game) ?? { revision: "0", entries: [] };
       if (cur.revision !== revision) throw new StaleGameError();
       const start = (cur.entries.at(-1)?.seq ?? 0) + 1;
-      for (let i = 0; i < newEntries.length; i++) {
-        if (newEntries[i]!.seq !== start + i) {
+      for (let i = 0; i < added.length; i++) {
+        if (added[i]!.seq !== start + i)
           throw new Error(
-            `Invalid log sequence: expected ${start + i}, got ${newEntries[i]!.seq}`,
+            `Invalid log sequence: expected ${start + i}, got ${added[i]!.seq}`,
           );
-        }
       }
-      const next = String(++revCounter);
-      logs.set(game, {
-        revision: next,
-        entries: [...cur.entries, ...newEntries],
-      });
+      const next = String(++rev);
+      logs.set(game, { revision: next, entries: [...cur.entries, ...added] });
       return next;
     },
-
     async truncate(game, revision, seq) {
       const cur = logs.get(game) ?? { revision: "0", entries: [] };
       if (cur.revision !== revision) throw new StaleGameError();
-      const next = String(++revCounter);
+      const next = String(++rev);
       logs.set(game, {
         revision: next,
         entries: cur.entries.filter((e) => e.seq <= seq),
@@ -58,14 +51,12 @@ export interface ScriptedToolCall {
   readonly name: string;
   readonly input: unknown;
 }
-
 export interface ScriptedReply {
   readonly text?: string;
   readonly toolCalls?: readonly ScriptedToolCall[];
   readonly continuation?: unknown;
   readonly usage?: ModelReply["usage"];
 }
-
 export type ScriptedStepResult = string | ScriptedReply;
 export type ScriptedStep =
   | ScriptedStepResult
@@ -80,22 +71,19 @@ export interface ScriptedModel extends Model {
   assertDone(): void;
 }
 
-function normalizeReply(
-  raw: ScriptedStepResult,
-  stepIndex: number,
-): ModelReply {
-  if (typeof raw === "string") return { text: raw, toolCalls: [] };
-  return {
-    text: raw.text ?? "",
-    toolCalls: (raw.toolCalls ?? []).map((call, i) => ({
-      id: call.id ?? `call-${stepIndex + 1}-${i + 1}`,
-      name: call.name,
-      input: call.input,
-    })),
-    continuation: raw.continuation,
-    usage: raw.usage,
-  };
-}
+const toReply = (raw: ScriptedStepResult, idx: number): ModelReply =>
+  typeof raw === "string"
+    ? { text: raw, toolCalls: [] }
+    : {
+        text: raw.text ?? "",
+        toolCalls: (raw.toolCalls ?? []).map((c, i) => ({
+          id: c.id ?? `call-${idx + 1}-${i + 1}`,
+          name: c.name,
+          input: c.input,
+        })),
+        continuation: raw.continuation,
+        usage: raw.usage,
+      };
 
 /** Deterministic Model that replays scripted replies, records requests, and fails loudly when empty. */
 export function scriptedModel(steps: readonly ScriptedStep[]): ScriptedModel {
@@ -103,26 +91,23 @@ export function scriptedModel(steps: readonly ScriptedStep[]): ScriptedModel {
   const requests: ModelRequest[] = [];
   let cursor = 0;
 
-  const model = (async (request: ModelRequest): Promise<ModelReply> => {
-    requests.push(request);
+  const model = (async (req: ModelRequest): Promise<ModelReply> => {
+    requests.push(req);
     if (cursor >= queue.length) {
-      const lastUser = [...request.messages]
-        .reverse()
-        .find((m) => m.role === "user");
+      const last = [...req.messages].reverse().find((m) => m.role === "user");
       throw new Error(
-        `scriptedModel ran out of replies after ${queue.length} step(s): ${lastUser?.text.slice(0, 120) ?? "(no user message)"}`,
+        `scriptedModel ran out of replies after ${queue.length} step(s): ${last?.text.slice(0, 120) ?? "(no user message)"}`,
       );
     }
     const idx = cursor++;
     const step = queue[idx]!;
-    if (typeof step === "function")
-      return normalizeReply(await step(request, idx), idx);
-    if (request.signal.aborted) {
-      throw request.signal.reason instanceof Error
-        ? request.signal.reason
+    if (typeof step === "function") return toReply(await step(req, idx), idx);
+    if (req.signal.aborted) {
+      throw req.signal.reason instanceof Error
+        ? req.signal.reason
         : new Error("Aborted");
     }
-    return normalizeReply(step, idx);
+    return toReply(step, idx);
   }) as ScriptedModel;
 
   return Object.assign(model, {

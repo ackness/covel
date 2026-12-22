@@ -8,27 +8,16 @@ import { resolveAbility, type Draft } from "../state/index.js";
 import type { Actor, Problem, TriggerAction, TriggerItem } from "../types.js";
 import { evaluateCondition } from "./eval.js";
 
-export interface RunTriggersOptions {
-  readonly turn: number;
-  readonly env: AbilityEnv;
-  readonly keeperHappened: ReadonlySet<string>;
-  readonly keeperJudged: boolean;
-}
-
-export function canTriggerFire(
-  trigger: TriggerItem,
+export const canTriggerFire = (
+  t: TriggerItem,
   draft: Draft,
   turn: number,
-): boolean {
-  const status = draft.triggerStatus(trigger.ref);
-  return (
-    !(trigger.once && status.firedEver) &&
-    status.armed &&
-    status.lastFiredTurn !== turn
-  );
-}
+): boolean => {
+  const s = draft.triggerStatus(t.ref);
+  return !(t.once && s.firedEver) && s.armed && s.lastFiredTurn !== turn;
+};
 
-/** Logs `fired`, runs actions in order, and skips the rest of this trigger if an action fails. */
+/** Logs `fired`, runs actions in order, and stops this trigger if an action fails. */
 export async function fireTrigger(
   trigger: TriggerItem,
   draft: Draft,
@@ -47,11 +36,7 @@ async function runAction(
   trigger: TriggerItem,
   actor: Actor,
   action: TriggerAction,
-  ctx: {
-    readonly draft: Draft;
-    readonly env: AbilityEnv;
-    readonly problems: Problem[];
-  },
+  ctx: { draft: Draft; env: AbilityEnv; problems: Problem[] },
 ): Promise<boolean> {
   const { draft, env, problems } = ctx;
   const fail = (message: string) => {
@@ -63,13 +48,12 @@ async function runAction(
     });
     return false;
   };
-
   if (action.kind === "tell") {
     draft.push({ type: "tell", from: trigger.ref, text: action.text });
     return true;
   }
   if (action.kind === "set" || action.kind === "add") {
-    const beforeProblems = draft.problems.length;
+    const before = draft.problems.length;
     const res = draft.change(actor, {
       state: action.state,
       set: action.kind === "set" ? action.value : undefined,
@@ -77,13 +61,12 @@ async function runAction(
       why: `trigger ${trigger.ref}`,
     });
     if (typeof res !== "string") return true;
-    // Guard errors were already recorded on draft.problems.
-    if (draft.problems.length > beforeProblems) return false;
-    return fail(
-      `Trigger "${trigger.ref}" failed to ${action.kind} "${action.state}": ${res}`,
-    );
+    return draft.problems.length > before
+      ? false
+      : fail(
+          `Trigger "${trigger.ref}" failed to ${action.kind} "${action.state}": ${res}`,
+        );
   }
-
   const ability = resolveAbility(
     draft.library,
     action.ability,
@@ -108,70 +91,60 @@ async function runAction(
 
 export async function runTriggers(
   draft: Draft,
-  options: RunTriggersOptions,
+  opts: {
+    turn: number;
+    env: AbilityEnv;
+    keeperHappened: ReadonlySet<string>;
+    keeperJudged: boolean;
+  },
 ): Promise<readonly Problem[]> {
-  const { turn, env, keeperHappened, keeperJudged } = options;
+  const { turn, env, keeperHappened, keeperJudged } = opts;
   const problems: Problem[] = [];
   const triggers = draft
     .allItems()
     .filter((i): i is TriggerItem => i.type === "trigger")
     .sort((a, b) => a.ref.localeCompare(b.ref));
-
   const codeTriggers = triggers.filter((t) => typeof t.when !== "string");
 
-  // 1. Public sentence triggers judged by the keeper (secret ones already ran during host happened).
   if (keeperJudged) {
-    for (const trigger of triggers) {
-      if (typeof trigger.when !== "string" || trigger.secret) continue;
-      if (keeperHappened.has(trigger.ref)) {
-        if (canTriggerFire(trigger, draft, turn))
-          await fireTrigger(trigger, draft, env, problems);
-      } else if (!trigger.once && !draft.triggerStatus(trigger.ref).armed) {
-        draft.push({ type: "trigger", trigger: trigger.ref, status: "reset" });
+    for (const t of triggers) {
+      if (typeof t.when !== "string" || t.secret) continue;
+      if (keeperHappened.has(t.ref)) {
+        if (canTriggerFire(t, draft, turn))
+          await fireTrigger(t, draft, env, problems);
+      } else if (!t.once && !draft.triggerStatus(t.ref).armed) {
+        draft.push({ type: "trigger", trigger: t.ref, status: "reset" });
       }
     }
   }
 
   const resetFalse = () => {
-    for (const trigger of codeTriggers) {
+    for (const t of codeTriggers) {
       if (
-        trigger.once ||
-        draft.triggerStatus(trigger.ref).armed ||
-        typeof trigger.when === "string"
+        t.once ||
+        draft.triggerStatus(t.ref).armed ||
+        typeof t.when === "string"
       )
         continue;
-      if (
-        evaluateCondition(trigger.when, draft, turn, trigger.package) ===
-        "false"
-      ) {
-        draft.push({ type: "trigger", trigger: trigger.ref, status: "reset" });
+      if (evaluateCondition(t.when, draft, turn, t.package) === "false") {
+        draft.push({ type: "trigger", trigger: t.ref, status: "reset" });
       }
     }
   };
 
-  // 2. Reset already-false triggers so a chain in this turn can fire them on a new edge.
   resetFalse();
-
-  // 3. Fire code triggers repeatedly until fixed point; each fires at most once a turn.
   let fired = true;
   while (fired) {
     fired = false;
-    for (const trigger of codeTriggers) {
-      if (
-        typeof trigger.when === "string" ||
-        !canTriggerFire(trigger, draft, turn)
-      )
+    for (const t of codeTriggers) {
+      if (typeof t.when === "string" || !canTriggerFire(t, draft, turn))
         continue;
-      if (
-        evaluateCondition(trigger.when, draft, turn, trigger.package) !== "true"
-      )
+      if (evaluateCondition(t.when, draft, turn, t.package) !== "true")
         continue;
       fired = true;
-      await fireTrigger(trigger, draft, env, problems);
+      await fireTrigger(t, draft, env, problems);
     }
   }
-
-  // 4. Reset triggers whose condition is false once actions settle.
   resetFalse();
   return problems;
 }
