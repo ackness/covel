@@ -246,7 +246,7 @@ describe("covel rules & covel check integration", () => {
     writeFileSync(thingsPath, origThings, "utf-8");
     const conf13 = await runCli(["rules", dir, "--confirm", "1,3"]);
     expect(conf13.exitCode).toBe(0);
-    expect(conf13.stdout).toContain("刚生效的规则：");
+    expect(conf13.stdout).toContain("刚确认的：");
     expect(conf13.stdout).toContain("其余规则：");
     expect(conf13.stdout.indexOf("3. [已确认]")).toBeLessThan(
       conf13.stdout.indexOf("2. [缺东西]"),
@@ -556,7 +556,7 @@ describe("covel rules & covel check integration", () => {
       ]),
     });
     expect(extTr.exitCode).toBe(0);
-    expect(extTr.stdout).toContain("当：天色 为 雾");
+    expect(extTr.stdout).toContain("当：天色 为 「雾」");
     expect(extTr.stdout).toContain(
       `covel rules ${quoteShellArg(extDir)} --with ${quoteShellArg(worldDir)} --confirm all`,
     );
@@ -1119,11 +1119,12 @@ describe("covel rules & covel check integration", () => {
       expect(tr.stdout).toBe(
         [
           "1. [待确认] 雾大时不能开船。",
-          "   当：天色 为 雾",
+          "   当：天色 为 「雾」",
           "     提醒主持人不要让它发生：开船",
           "",
           "已使用 1 次请求。",
-          `确认请运行：covel rules ${dir} --confirm all（或指定编号，如 --confirm 1,3）`,
+          `确认请运行：covel rules ${dir} --confirm all`,
+          "也可以只确认几条，把 all 换成编号，例如 --confirm 1,3",
         ].join("\n"),
       );
 
@@ -1131,9 +1132,9 @@ describe("covel rules & covel check integration", () => {
       expect(conf.exitCode).toBe(0);
       expect(conf.stdout).toBe(
         [
-          "刚生效的规则：",
+          "刚确认的：",
           "1. [已确认] 雾大时不能开船。",
-          "   当：天色 为 雾",
+          "   当：天色 为 「雾」",
           "     提醒主持人不要让它发生：开船",
           "",
           "已确认第 1 条，已记下。",
@@ -1147,7 +1148,7 @@ describe("covel rules & covel check integration", () => {
       expect(noPending.stdout).toBe(
         [
           "1. [已确认] 雾大时不能开船。",
-          "   当：天色 为 雾",
+          "   当：天色 为 「雾」",
           "     提醒主持人不要让它发生：开船",
           "",
           "没有待确认的规则。",
@@ -2107,6 +2108,187 @@ describe("covel rules & covel check integration", () => {
         const item = chkRestored.library.items.get(`w#${id}`) as OtherItem;
         expect(item.effects?.deal).toBeDefined();
       }
+    });
+
+    it("fix-6 #6 & #7: keeps --config across confirm flow, separates numbered confirm example, adds --with to ordinary rule check hints, uses Just confirmed heading, and detects code-bearing plugin consent", async () => {
+      const tmp = makeTempDir();
+      const cfgPath = path.join(tmp, "my llm.toml");
+      const p1Dir = writePlugin(
+        path.join(tmp, "p1"),
+        "kind: plugin\nid: p1\nname: 插件甲\nitems:\n  - { type: state, id: s1, name: 甲值, value: 0 }\n",
+      );
+      const p2Dir = writePlugin(
+        path.join(tmp, "p2"),
+        "kind: plugin\nid: p2\nname: 插件乙\nitems:\n  - { type: state, id: s2, name: 乙值, value: 0 }\n",
+      );
+      const worldDir = writeWorld(path.join(tmp, "world"), {
+        "package.yaml":
+          "kind: world\nid: w\nname: 港口\nlanguage: zh-CN\nstart: pier\n",
+        "rules.md": [
+          "---",
+          "type: rule",
+          "---",
+          "- 玩家拍手时，提醒主持人鼓掌。",
+          "- 玩家吹哨时，做未知的事。",
+        ].join("\n"),
+      });
+
+      // Item 6c: covel check hints for untranslated/missing/pending ordinary rules include BOTH --with plugins!
+      const chkUntr = checkPackages([worldDir], [p1Dir, p2Dir]);
+      expect(chkUntr.output).toContain(
+        `covel rules ${worldDir} --with ${p1Dir} --with ${p2Dir} --model <slot>`,
+      );
+
+      // Translate rule #1 (pending) and rule #2 (missing) with --config ->
+      // Item 6a & 6b: confirm command carries --config and has NOTHING glued after it; numbered example is on its own line!
+      const tr = await runRules({
+        dir: worldDir,
+        withDirs: [p1Dir, p2Dir],
+        configPath: cfgPath,
+        model: scriptedModel([
+          {
+            toolCalls: [
+              {
+                name: "translate",
+                input: {
+                  results: [
+                    {
+                      rule: 1,
+                      items: [
+                        {
+                          type: "trigger",
+                          id: "clap",
+                          event: "玩家拍手",
+                          do: [{ tell: "鼓掌" }],
+                        },
+                      ],
+                    },
+                    { rule: 2, missing: "缺少对象" },
+                  ],
+                },
+              },
+            ],
+          },
+        ]),
+      });
+      expect(tr.exitCode, tr.stderr).toBe(0);
+      const confirmLine = tr.stdout
+        .split("\n")
+        .find((l) => l.includes("--confirm all"))!;
+      expect(confirmLine).toBe(
+        `确认请运行：covel rules ${worldDir} --with ${p1Dir} --with ${p2Dir} --confirm all --config '${cfgPath}'`,
+      );
+      expect(tr.stdout).toContain("--confirm 1,3");
+
+      // Check hints for pending and missing ordinary rules ALSO include both --with plugins!
+      const chkAfterTr = checkPackages([worldDir], [p1Dir, p2Dir]);
+      expect(chkAfterTr.output).toContain(
+        `covel rules ${worldDir} --with ${p1Dir} --with ${p2Dir}" to review`,
+      );
+      expect(chkAfterTr.output).toContain(
+        `covel rules ${worldDir} --with ${p1Dir} --with ${p2Dir} --model <slot>`,
+      );
+
+      // Copy-paste confirm command via runCli -> Item 6a: post-confirm play/next command keeps --config!
+      // Item 7a: heading is "刚确认的：" (never "刚生效的")!
+      const confirmArgs = splitShellLikeArgs(
+        confirmLine.slice(confirmLine.indexOf("covel ") + "covel ".length),
+      );
+      const confRes = await runCli(confirmArgs);
+      expect(confRes.exitCode, confRes.stderr).toBe(0);
+      expect(confRes.stdout).toContain("刚确认的：");
+      expect(confRes.stdout).not.toContain("刚生效的");
+      expect(confRes.stdout).toContain(`--config '${cfgPath}'`);
+
+      // Item 7b: cross-package plugin WITH code/index.js confirmed via covel rules still reports player consent needed!
+      const codePlugDir = writePlugin(
+        path.join(tmp, "code-plug"),
+        [
+          "kind: plugin",
+          "id: code-plug",
+          "name: 带代码扩展",
+          "language: zh-CN",
+          "needs: [w]",
+          "items:",
+          "  - { type: rule, text: 玩家拍手时，给码头加分。 }",
+        ].join("\n"),
+      );
+      const { mkdirSync } = await import("node:fs");
+      mkdirSync(path.join(codePlugDir, "code"), { recursive: true });
+      writeFileSync(
+        path.join(codePlugDir, "code", "index.js"),
+        "export default {};\n",
+      );
+      // Add a score state to world for code-plug to modify (places.yaml already defines pier)
+      writeFileSync(
+        path.join(worldDir, "package.yaml"),
+        [
+          "kind: world",
+          "id: w",
+          "name: 港口",
+          "language: zh-CN",
+          "start: pier",
+          "items:",
+          "  - { type: state, id: score, name: 分数, value: 0 }",
+        ].join("\n"),
+      );
+      writeFileSync(
+        path.join(codePlugDir, LOCK_FILE),
+        [
+          "rules:",
+          "  - sentence: 玩家拍手时，给码头加分。",
+          "    confirmed: false",
+          "    items:",
+          "      - type: trigger",
+          "        id: add-score",
+          "        event: 玩家拍手",
+          '        do: [{ add: { "w#score": 1 } }]',
+        ].join("\n"),
+      );
+      const confCodePlug = await runRules({
+        dir: codePlugDir,
+        withDirs: [worldDir],
+        confirm: "all",
+      });
+      expect(confCodePlug.exitCode, confCodePlug.stderr).toBe(0);
+      expect(confCodePlug.stdout).toContain("刚确认的：");
+      expect(confCodePlug.stdout).not.toContain("刚生效的");
+      expect(confCodePlug.stdout).toContain(
+        "会改世界的那几条，开局时还要问玩家同不同意",
+      );
+    });
+
+    it("fix-6 #10: covel rules --with <second-world> --confirm all matches covel play playability by skipping the second world", async () => {
+      const tmp = makeTempDir();
+      const w1 = writeWorld(path.join(tmp, "w1"), {
+        "package.yaml":
+          "kind: world\nid: w1\nname: 世界一\nlanguage: zh-CN\nstart: pier\n",
+        "rules.md": "---\ntype: rule\n---\n- 玩家挥手时，提醒主持人回应。\n",
+        [LOCK_FILE]: [
+          "rules:",
+          "  - sentence: 玩家挥手时，提醒主持人回应。",
+          "    confirmed: false",
+          "    items:",
+          "      - type: trigger",
+          "        id: wave",
+          "        event: 玩家挥手",
+          '        do: [{ tell: "回应" }]',
+        ].join("\n"),
+      });
+      const w2 = writeWorld(path.join(tmp, "w2"), {
+        "package.yaml":
+          "kind: world\nid: w2\nname: 世界二\nlanguage: zh-CN\nstart: pier\n",
+      });
+
+      const conf = await runRules({
+        dir: w1,
+        withDirs: [w2],
+        confirm: "all",
+      });
+      expect(conf.exitCode, conf.stderr).toBe(0);
+      expect(conf.stdout).toContain("现在可以玩了。");
+      expect(conf.stdout).not.toContain("还不能开局");
+      expect(conf.stdout).not.toContain("没有合格的开局起点");
     });
   });
 });

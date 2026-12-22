@@ -19,6 +19,7 @@ import {
   formatRuleListing,
   GENERATED_ITEMS_FILE,
   GENERATED_PACKAGE_FILE,
+  hashPluginDefinitions,
   IDEA_FILE,
   inspectRuleLock,
   loadPackage,
@@ -652,17 +653,31 @@ function readRecordIfPresent(
 export function resolveOrigPlugins(
   record: CreateRecord,
   withPkgs: readonly LoadedPackage[],
-): { readonly missing: string[]; readonly origTypes: TypeItem[] } {
-  const loadedIds = new Set(
-    withPkgs.flatMap((p) => (p.info ? [p.info.id] : [])),
+): {
+  readonly missing: string[];
+  readonly origTypes: TypeItem[];
+  readonly changedPlugins: ReadonlySet<string>;
+} {
+  const byId = new Map(
+    withPkgs.flatMap((p) => (p.info ? [[p.info.id, p] as const] : [])),
   );
   const recordedIds = Object.keys(record.plugins).sort();
-  const origSet = new Set(recordedIds);
+  const missing = recordedIds.filter((id) => !byId.has(id));
+  const origPkgs = recordedIds.flatMap((id) => {
+    const pkg = byId.get(id);
+    return pkg ? [pkg] : [];
+  });
+  const changedPlugins = new Set<string>();
+  for (const pkg of origPkgs) {
+    const id = pkg.info!.id;
+    if (hashPluginDefinitions(pkg) !== record.plugins[id]) {
+      changedPlugins.add(id);
+    }
+  }
   return {
-    missing: recordedIds.filter((id) => !loadedIds.has(id)),
-    origTypes: extractPluginTypes(
-      withPkgs.filter((p) => p.info && origSet.has(p.info.id)),
-    ),
+    missing,
+    origTypes: extractPluginTypes(origPkgs),
+    changedPlugins,
   };
 }
 
@@ -675,11 +690,19 @@ function checkRecordPlugins(
 ):
   | { readonly ok: true; readonly record: CreateRecord }
   | { readonly ok: false; readonly error: string } {
-  const { missing, origTypes } = resolveOrigPlugins(record, withPkgs);
+  const { missing, origTypes, changedPlugins } = resolveOrigPlugins(
+    record,
+    withPkgs,
+  );
   if (missing.length > 0) {
     return errResult(formatMissingPluginsError(missing, dir, lang));
   }
-  const qual = qualifyRecordPluginTypes(record, origTypes, activePluginTypes);
+  const qual = qualifyRecordPluginTypes(
+    record,
+    origTypes,
+    activePluginTypes,
+    changedPlugins,
+  );
   return qual.ok
     ? { ok: true, record: qual.record }
     : errResult(invalidRecordError(qual.error));
@@ -1419,6 +1442,7 @@ export function formatPostConfirmMessage(opts: {
   const readiness = assessWorldReadiness(
     {
       inspection,
+      withPackages: withPkgs,
       record,
       ideaModified,
       unorganizedParagraphs,

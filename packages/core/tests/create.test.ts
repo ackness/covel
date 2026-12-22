@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
   applyChoices,
+  assessWorldReadiness,
   buildLibrary,
   commitPendingAppend,
   countUnorganizedParagraphs,
@@ -1071,7 +1072,7 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
       commands: { dir: "my world/$50", modelSlot: "main" },
     });
     expect(listQ).toContain("--defaults");
-    expect(listQ).toContain('想自己答：加上 --answer "1=你的回答"');
+    expect(listQ).toContain('--answer "编号=回答"');
     expect(listQ.split("6. 下一步")[1]).not.toContain("奖励 $50");
 
     // 2. Unorganized appended paragraphs -> first line says "有 1 段还没整理进去", gives --model command, never playable!
@@ -1277,9 +1278,9 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
     expect(listZh).not.toContain("outcome:");
     expect(listZh).toContain("[在 院子，主角]");
     expect(listZh).not.toContain("可选主角");
-    expect(listZh).toContain("--keep 5,7 --drop 6,8");
+    expect(listZh).not.toContain("--keep 5");
     expect(listZh).toContain(
-      "编号用逗号隔开，这几样可以写在同一行，--answer 可以写多次；在终端里直接运行会逐条问你",
+      '直接运行会在终端逐条问；也可以在后面加参数：--answer "编号=回答"、--keep 编号、--drop 编号、--defaults（问题都按建议）。',
     );
     expect(listZh).toContain("--model <模型>");
     expect(listZh).toContain("llm.toml");
@@ -1385,7 +1386,10 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
     expect(listEn).toContain("In order: Ask around -> Find proof");
     expect(listEn).toContain("Once done: Hall is saved");
     expect(listEn).toContain("main character");
-    expect(listEn).toContain("--keep 5,7 --drop 6,8");
+    expect(listEn).not.toContain("--keep 5");
+    expect(listEn).toContain(
+      '--answer "<n>=<answer>", --keep <n>, --drop <n>, --defaults',
+    );
     expect(listEn).toContain("--model <model>");
     expect(listEn).toContain("llm.toml");
     expect(listEn).toContain("This world changed.");
@@ -1479,5 +1483,162 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
     });
     expect(listSecretPlayEn).toContain("[at 院子, main character]");
     expect(listSecretPlayEn).not.toContain("playable character");
+  });
+
+  it("fix-6 #5 & #8: emits neutral interactive command with placeholder hint, accurate not-included wording, and inactiveEffects notice", () => {
+    const idea = "# 茶馆\n\n院子在城南。\n";
+    const baseRecord: CreateRecord = {
+      ideaHash: sha256Hex(idea),
+      paragraphHashes: [sha256Hex("# 茶馆"), sha256Hex("院子在城南。")],
+      plugins: {},
+      world: { id: "tea", name: "茶馆", language: "zh-CN" },
+      start: { item: "yard", from: ["院子在城南。"] },
+      suggests: [],
+      items: [
+        {
+          from: ["院子在城南。"],
+          item: { type: "place", id: "yard", name: "院子" },
+        },
+      ],
+      nextNumber: 5,
+      questions: [
+        {
+          number: 1,
+          question: "起点在哪？",
+          why: "未写",
+          suggest: "在院子。",
+          blocking: true,
+        },
+      ],
+      suggestions: [
+        { number: 2, title: "猫", text: "院子里有一只猫。", why: "生动" },
+        { number: 3, title: "鸟", text: "檐下有一只鸟。", why: "有趣" },
+      ],
+      rejected: [],
+    };
+
+    // Item 5: neutral command without --defaults / --keep / --drop, plus placeholder hint line!
+    const listZh = formatCreateListing({
+      idea,
+      record: baseRecord,
+      commands: { dir: "worlds/tea", modelSlot: "main", configPath: "my.toml" },
+    });
+    const nextZh = listZh.split("6. 下一步")[1]!;
+    expect(nextZh).toContain(
+      "处理问题或补充并继续整理：covel create worlds/tea --model main --config my.toml",
+    );
+    expect(nextZh).not.toMatch(/--model main --config my\.toml\s+--/);
+    expect(nextZh).not.toContain("--keep 2");
+    expect(nextZh).not.toContain("--drop 3");
+    expect(nextZh).toContain('--answer "编号=回答"');
+    expect(nextZh).toContain("--keep 编号");
+    expect(nextZh).toContain("--drop 编号");
+    expect(nextZh).toContain("--defaults");
+
+    const listEn = formatCreateListing({
+      idea: "# Tea\n\nYard.\n",
+      record: {
+        ...baseRecord,
+        ideaHash: sha256Hex("# Tea\n\nYard.\n"),
+        paragraphHashes: [sha256Hex("# Tea"), sha256Hex("Yard.")],
+        world: { id: "tea", name: "Tea", language: "en" },
+      },
+      commands: { dir: "worlds/tea", modelSlot: "main" },
+    });
+    const nextEn = listEn.split("6. Next steps")[1]!;
+    expect(nextEn).toContain("covel create worlds/tea --model main\n");
+    expect(nextEn).not.toContain("--keep 2");
+    expect(nextEn).toContain('--answer "<n>=<answer>"');
+    expect(nextEn).toContain("--keep <n>");
+    expect(nextEn).toContain("--drop <n>");
+    expect(nextEn).toContain("--defaults");
+
+    // Item 8: playable world with unorganized paragraph, blocking question, and inactiveEffects!
+    const pkgFiles = new Map([
+      [
+        "package.yaml",
+        "kind: world\nid: tea\nname: 茶馆\nlanguage: zh-CN\nstart: yard\nsuggests: [quests]\n",
+      ],
+      [
+        "items.yaml",
+        [
+          "items:",
+          "  - { type: place, id: yard, name: 院子 }",
+          "  - { type: quest, id: q1, name: 任务, steps: [去院子], reward: 给玩家铜币 }",
+        ].join("\n"),
+      ],
+      [
+        "covel.lock.yaml",
+        [
+          "effects:",
+          "  - item: q1",
+          "    field: reward",
+          "    sentence: 给玩家铜币",
+          "    confirmed: true",
+          "    effect:",
+          "      repeat: once",
+          '      do: [{ tell: "ok" }]',
+        ].join("\n"),
+      ],
+    ]);
+    const textRewardPlugin = loadPackage(
+      new Map([
+        [
+          "package.yaml",
+          [
+            "kind: plugin",
+            "id: quests",
+            "name: 任务",
+            "items:",
+            "  - type: type",
+            "    id: quest",
+            "    fields:",
+            "      steps: [event]",
+            "      reward: text",
+          ].join("\n"),
+        ],
+      ]),
+    );
+    const insp = inspectRuleLock(pkgFiles, [textRewardPlugin]);
+    expect(insp.inactiveEffects).toBe(1);
+
+    const list8Zh = formatCreateListing({
+      idea: `${idea}\n新加一段茶客。\n`,
+      record: baseRecord,
+      ruleInspection: insp,
+      ideaModified: true,
+      commands: { dir: "worlds/tea", modelSlot: "main" },
+    });
+    expect(list8Zh).toContain("现在玩的内容里还没有这些");
+    expect(list8Zh).toContain("答了才会写进世界");
+    expect(list8Zh).not.toContain("上一版");
+    expect(list8Zh).toContain("1 条已译效果现在用不上");
+
+    const readyInactive = assessWorldReadiness(
+      {
+        inspection: insp,
+        record: { ...baseRecord, questions: [], suggestions: [] },
+      },
+      "zh",
+    );
+    expect(readyInactive.allReady).toBe(false);
+    expect(readyInactive.needsOrganize).toBe(true);
+    expect(readyInactive.statusLines.join("\n")).toContain("1 条已译效果");
+
+    const readyEn = assessWorldReadiness(
+      {
+        inspection: insp,
+        record: baseRecord,
+        unorganizedParagraphs: 1,
+      },
+      "en",
+    );
+    const enText = readyEn.statusLines.join("\n");
+    expect(enText).toContain("what you play now does not include them yet");
+    expect(enText).toContain(
+      "answers will be written into the world once given",
+    );
+    expect(enText).not.toContain("previous version");
+    expect(enText).toContain("1 translated effect");
   });
 });

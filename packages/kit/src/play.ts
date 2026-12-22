@@ -7,6 +7,7 @@ import path from "node:path";
 import { createInterface } from "node:readline/promises";
 import {
   checkWorldPlayability,
+  extraPackageRejection,
   foldLog,
   libraryInPlay,
   loadPackage,
@@ -116,17 +117,11 @@ function loadExtraPackage(
       error:
         errs.length > 0
           ? errs.join("; ")
-          : "package manifest could not be read",
+          : extraPackageRejection(pkg, worldId)!,
     };
   }
-  if (pkg.info.kind === "world") {
-    return { error: `cannot attach a second world package ("${pkg.info.id}")` };
-  }
-  if (worldId !== undefined && pkg.info.id === worldId) {
-    return {
-      error: `package id "${pkg.info.id}" collides with the world package`,
-    };
-  }
+  const rejection = extraPackageRejection(pkg, worldId);
+  if (rejection) return { error: rejection };
   return { entry: { dir, pkg } };
 }
 
@@ -236,7 +231,6 @@ export async function runPlay(
     );
     await handlePendingConsent({
       game,
-      loaded,
       agreeFlags: options.agree,
       interactive,
       lang: uiLang,
@@ -283,12 +277,10 @@ export async function runPlay(
 
 function formatPendingPackage(
   pkg: PendingPackage,
-  pkgNames: ReadonlyMap<string, string>,
   lang: PlainLanguage,
 ): string {
   const zh = lang === "zh";
-  const targetsText = pkg.targets
-    .map((id) => pkgNames.get(id) ?? id)
+  const targetsText = pkg.targetNames
     .map((n) => (zh ? `「${n}」` : `"${n}"`))
     .join(zh ? "、" : ", ");
   const head = zh
@@ -316,19 +308,13 @@ function formatPendingPackage(
 
 async function handlePendingConsent(params: {
   readonly game: Game;
-  readonly loaded: readonly PackageWithDir[];
   readonly agreeFlags?: readonly string[];
   readonly interactive: boolean;
   readonly lang: PlainLanguage;
   readonly io: PlayIO;
 }): Promise<void> {
-  const { game, loaded, agreeFlags, interactive, lang, io } = params;
+  const { game, agreeFlags, interactive, lang, io } = params;
   const zh = lang === "zh";
-  const pkgNames = new Map(
-    loaded
-      .filter((e) => e.pkg.info)
-      .map((e) => [e.pkg.info!.id, e.pkg.info!.name] as const),
-  );
   const agreedFlagSet = new Set(
     (agreeFlags ?? [])
       .flatMap((raw) => raw.split(","))
@@ -345,7 +331,7 @@ async function handlePendingConsent(params: {
     const chosen: string[] = [];
     for (const pkg of pending.packages) {
       const alreadyActive = activeIds.has(pkg.id);
-      io.write(formatPendingPackage(pkg, pkgNames, lang));
+      io.write(formatPendingPackage(pkg, lang));
       if (agreedFlagSet.has(pkg.id)) {
         chosen.push(pkg.id);
       } else if (interactive && io.readLine && agreeFlags === undefined) {
@@ -394,8 +380,8 @@ async function handlePendingConsent(params: {
       if (interactive && io.readLine) {
         io.write(
           zh
-            ? `多个扩展都要替换「${conflict.targetName}」（${conflict.target}）：`
-            : `Multiple extensions replace "${conflict.targetName}" (${conflict.target}):`,
+            ? `多个扩展都要替换「${conflict.targetName}」：`
+            : `Multiple extensions replace "${conflict.targetName}":`,
         );
         io.write(zh ? "  原来：" : "  Before:");
         for (const l of conflict.original.split("\n")) io.write(`    ${l}`);
@@ -423,8 +409,8 @@ async function handlePendingConsent(params: {
         for (const opt of activeOpts) chosenSet.delete(opt.package);
         io.error(
           zh
-            ? `多个扩展都要替换「${conflict.targetName}」（${conflict.target}），非交互模式无法选择，相关待启用扩展暂不启用。`
-            : `Multiple extensions replace "${conflict.targetName}" (${conflict.target}); cannot choose non-interactively, skipping conflicting pending extensions.`,
+            ? `多个扩展都要替换「${conflict.targetName}」，非交互模式无法选择，相关待启用扩展暂不启用。`
+            : `Multiple extensions replace "${conflict.targetName}"; cannot choose non-interactively, skipping conflicting pending extensions.`,
         );
       }
     }

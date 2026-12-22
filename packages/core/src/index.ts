@@ -11,6 +11,7 @@ export {
   buildLibrary,
   checkWorldPlayability,
   extendLibrary,
+  extraPackageRejection,
   fieldsToJsonSchema,
   loadPackage,
   locate,

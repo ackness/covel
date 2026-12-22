@@ -8,6 +8,7 @@ export {
   buildLibrary,
   checkWorldPlayability,
   extendLibrary,
+  extraPackageRejection,
   findEffectEntrypoints,
   locate,
   makeLibrary,

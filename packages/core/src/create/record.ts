@@ -15,15 +15,18 @@ import { parseDocs } from "../items/yaml.js";
 import { isItemId, isPackageId, parseRef } from "../refs.js";
 import {
   SESSION,
-  type FieldSpecs,
   type Json,
   type LoadedPackage,
   type PackageFiles,
   type Problem,
   type TypeItem,
-  type ValueSpec,
 } from "../types.js";
-import { allMisfits, isRecord, toJson } from "../values.js";
+import {
+  allMisfits,
+  canonicalFieldSpecs,
+  isRecord,
+  toJson,
+} from "../values.js";
 import { hasControlChars } from "./choices.js";
 import { sha256Hex } from "./hash.js";
 import {
@@ -108,51 +111,6 @@ function canonicalJson(value: Json): Json {
     Object.entries(value)
       .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
       .map(([k, v]) => [k, canonicalJson(v)]),
-  );
-}
-
-function canonicalValueSpec(spec: ValueSpec): Json {
-  switch (spec.kind) {
-    case "flag":
-      return { kind: "flag" };
-    case "text":
-      return {
-        kind: "text",
-        ...(spec.options !== undefined ? { options: [...spec.options] } : {}),
-      };
-    case "number":
-      return {
-        kind: "number",
-        ...(spec.min !== undefined ? { min: spec.min } : {}),
-        ...(spec.max !== undefined ? { max: spec.max } : {}),
-      };
-    case "list":
-      return {
-        kind: "list",
-        ...(spec.max !== undefined ? { max: spec.max } : {}),
-      };
-    case "record":
-      return {
-        kind: "record",
-        ...(spec.fields !== undefined
-          ? { fields: canonicalFieldSpecs(spec.fields) }
-          : {}),
-      };
-  }
-}
-
-function canonicalFieldSpecs(fields: FieldSpecs): Json {
-  return Object.fromEntries(
-    Object.entries(fields)
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-      .map(([k, f]) => [
-        k,
-        {
-          spec: canonicalValueSpec(f.spec),
-          ...(f.optional ? { optional: true } : {}),
-          ...(f.means !== undefined ? { means: f.means } : {}),
-        },
-      ]),
   );
 }
 
@@ -589,15 +547,57 @@ export function validateDraftItem(
       };
 }
 
+function stalePluginMatch(
+  entry: RecordedItem,
+  label: string,
+  worldId: string,
+  origPluginTypes: readonly TypeItem[],
+  recordedPlugins: readonly string[],
+  changedPlugins: ReadonlySet<string> | undefined,
+):
+  | { readonly ok: true; readonly matchedType?: TypeItem }
+  | { readonly ok: false } {
+  if (!changedPlugins || changedPlugins.size === 0) return { ok: false };
+  const rawType = String(entry.item.type).trim();
+  const parsed = parseRef(rawType);
+  if (!parsed || parsed.key !== undefined || parsed.path.length > 0) {
+    return { ok: false };
+  }
+  // Keep strict validation on item structure (id, disallowed kernel types, common fields).
+  const shape = validateDraftItem(entry.item, label, worldId, undefined, {
+    plugins: recordedPlugins,
+  });
+  if (!shape.ok) return { ok: false };
+  if (parsed.package !== undefined) {
+    return changedPlugins.has(parsed.package) ? { ok: true } : { ok: false };
+  }
+  const found = findType(origPluginTypes, rawType, worldId);
+  if (found.ok) {
+    return changedPlugins.has(found.type.package)
+      ? { ok: true, matchedType: found.type }
+      : { ok: false };
+  }
+  if (found.kind === "ambiguous") {
+    return found.candidates.some((t) => changedPlugins.has(t.package))
+      ? { ok: true }
+      : { ok: false };
+  }
+  return { ok: true };
+}
+
 /**
  * Validates every non-kernel item in `record` against `origPluginTypes` (the
- * plugins recorded in `record.plugins`). When `activePluginTypes` introduces a
- * same-named table conflict, rewrites affected bare types to `pkg#id`.
+ * plugins recorded in `record.plugins`). Items belonging to a plugin whose
+ * definition hash changed (`changedPlugins`) are allowed through for
+ * re-organization instead of failing as a corrupted record. When
+ * `activePluginTypes` introduces a same-named table conflict, rewrites
+ * affected bare types to `pkg#id`.
  */
 export function qualifyRecordPluginTypes(
   record: CreateRecord,
   origPluginTypes: readonly TypeItem[],
   activePluginTypes?: readonly TypeItem[],
+  changedPlugins?: ReadonlySet<string>,
 ):
   | {
       readonly ok: true;
@@ -606,6 +606,7 @@ export function qualifyRecordPluginTypes(
     }
   | { readonly ok: false; readonly error: string } {
   let changed = false;
+  const recordedPlugins = Object.keys(record.plugins);
   const nextItems: RecordedItem[] = [];
   for (let i = 0; i < record.items.length; i++) {
     const entry = record.items[i]!;
@@ -614,21 +615,36 @@ export function qualifyRecordPluginTypes(
       nextItems.push(entry);
       continue;
     }
+    const label = `items[${i}].item`;
     const checked = validateDraftItem(
       entry.item,
-      `items[${i}].item`,
+      label,
       record.world.id,
       origPluginTypes,
     );
-    if (!checked.ok) {
-      return {
-        ok: false,
-        error: `${RECORD_FILE} is invalid: ${checked.errors.join("; ")}`,
-      };
+    let matchedType: TypeItem | undefined;
+    if (checked.ok) {
+      matchedType = checked.matchedType;
+    } else {
+      const stale = stalePluginMatch(
+        entry,
+        label,
+        record.world.id,
+        origPluginTypes,
+        recordedPlugins,
+        changedPlugins,
+      );
+      if (!stale.ok) {
+        return {
+          ok: false,
+          error: `${RECORD_FILE} is invalid: ${checked.errors.join("; ")}`,
+        };
+      }
+      matchedType = stale.matchedType;
     }
     if (
       activePluginTypes &&
-      checked.matchedType &&
+      matchedType &&
       !findType(activePluginTypes, rawType, record.world.id).ok
     ) {
       changed = true;
@@ -636,7 +652,7 @@ export function qualifyRecordPluginTypes(
         from: entry.from,
         item: canonicalItemRecord({
           ...entry.item,
-          type: checked.matchedType.ref,
+          type: matchedType.ref,
         }),
       });
     } else {
@@ -654,8 +670,14 @@ export function qualifyRecordPluginTypes(
 export function validateRecordPluginTypes(
   record: CreateRecord,
   pluginTypes: readonly TypeItem[],
+  changedPlugins?: ReadonlySet<string>,
 ): string | undefined {
-  const res = qualifyRecordPluginTypes(record, pluginTypes);
+  const res = qualifyRecordPluginTypes(
+    record,
+    pluginTypes,
+    undefined,
+    changedPlugins,
+  );
   return res.ok ? undefined : res.error;
 }
 

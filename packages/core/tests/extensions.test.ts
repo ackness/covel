@@ -5318,5 +5318,175 @@ describe("Step 5 audit-2 fixes: multi-package consent (M1), effect executors (M2
       expect(activeIds(gn)).toEqual(["e", "w"]);
       expect(gn.pending().packages.map((x) => x.id)).toEqual(["p"]);
     });
+
+    it("fix-6 #1: redacts extension secrets in replaced original sentences, conflicts, state paths, and targetNames", async () => {
+      const world = loadPackage(
+        files({
+          "package.yaml": [
+            "kind: world",
+            "id: w",
+            "name: 金匣山谷",
+            "language: zh-CN",
+            "start: well",
+            "items:",
+            "  - { type: place, id: well, name: 古井 }",
+            "  - { type: state, id: rep, name: 声望, value: 0 }",
+            "  - { type: state, id: details, name: 细节, kind: record }",
+          ].join("\n"),
+          "rules.md": [
+            "---",
+            "type: rule",
+            "---",
+            "- 在井边找到金匣时，声望加一。",
+          ].join("\n"),
+          [LOCK_FILE]: formatRuleLock({
+            rules: [
+              {
+                sentence: "在井边找到金匣时，声望加一。",
+                confirmed: true,
+                items: [
+                  {
+                    type: "trigger",
+                    id: "find-gold",
+                    name: "井边奇遇",
+                    event: "在井边找到金匣",
+                    do: [{ add: { rep: 1 } }],
+                  },
+                ],
+              },
+            ],
+            effects: [],
+          }),
+        }),
+      );
+
+      const extA = loadPackage(
+        files({
+          "package.yaml": [
+            "kind: plugin",
+            "id: ext-a",
+            "name: 扩展甲",
+            "language: zh-CN",
+            "needs: [w]",
+            "items:",
+            "  - { type: note, id: secret-box, name: 金匣, secret: true, text: 藏在井底的宝盒。 }",
+            "  - type: trigger",
+            "    id: repl-a",
+            "    name: 改写甲",
+            '    replaces: "w#find-gold"',
+            '    do: [{ add: { "w#rep": 2 } }, { set: { "w#details.金匣": 1 } }]',
+          ].join("\n"),
+        }),
+      );
+
+      const extB = loadPackage(
+        files({
+          "package.yaml": [
+            "kind: plugin",
+            "id: ext-b",
+            "name: 扩展乙",
+            "language: zh-CN",
+            "needs: [w]",
+            "items:",
+            "  - type: trigger",
+            "    id: repl-b",
+            "    name: 改写乙",
+            '    replaces: "w#find-gold"',
+            '    do: [{ add: { "w#rep": 3 } }]',
+          ].join("\n"),
+        }),
+      );
+
+      const g = await openGame({
+        id: "fix6-secret-leak",
+        packages: [world, extA, extB],
+        store: memoryStore(),
+        models: { host: scriptedModel([]), keeper: scriptedModel([]) },
+      });
+      const pending = g.pending();
+      expect(pending.packages.map((p) => p.id)).toEqual(["ext-a", "ext-b"]);
+      for (const p of pending.packages) {
+        expect(p.targets).toEqual(["w"]);
+        expect(p.targetNames).toEqual(["一项秘密内容"]);
+        for (const item of p.items) {
+          expect(item.text).not.toContain("金匣");
+        }
+      }
+      expect(pending.packages[0]!.items[0]!.text).toContain(
+        "细节.一项秘密内容",
+      );
+      expect(pending.conflicts).toHaveLength(1);
+      const conflict = pending.conflicts[0]!;
+      expect(conflict.original).not.toContain("金匣");
+      expect(conflict.original).toContain("一项秘密内容");
+      for (const opt of conflict.options) {
+        expect(opt.text).not.toContain("金匣");
+      }
+    });
+
+    it("fix-6 #13: builds consent manifest for 400 notes, 40 cross-package triggers, and 80 secrets rapidly", async () => {
+      const noteLines = Array.from(
+        { length: 400 },
+        (_, i) =>
+          `  - { type: note, id: n-${i}, name: 档案${i}, text: 公开资料第${i}条。 }`,
+      );
+      const secretLines = Array.from(
+        { length: 80 },
+        (_, i) =>
+          `  - { type: note, id: s-${i}, name: 机密代号${i}, secret: true, text: 机密内容${i}。 }`,
+      );
+      const world = loadPackage(
+        files({
+          "package.yaml": [
+            "kind: world",
+            "id: big-w",
+            "name: 大港",
+            "language: zh-CN",
+            "start: pier",
+            "items:",
+            "  - { type: place, id: pier, name: 码头 }",
+            "  - { type: state, id: score, name: 声望, value: 0 }",
+            ...noteLines,
+            ...secretLines,
+          ].join("\n"),
+        }),
+      );
+      const triggerLines = Array.from(
+        { length: 40 },
+        (_, i) =>
+          `  - { type: trigger, id: tr-${i}, name: 规则${i}, event: 玩家触发事件${i}, do: [{ add: { "big-w#score": 1 } }] }`,
+      );
+      const ext = loadPackage(
+        files({
+          "package.yaml": [
+            "kind: plugin",
+            "id: big-ext",
+            "name: 批量扩展",
+            "language: zh-CN",
+            "needs: [big-w]",
+            "items:",
+            ...triggerLines,
+          ].join("\n"),
+        }),
+      );
+
+      const samples: number[] = [];
+      for (let run = 0; run < 3; run++) {
+        const t0 = performance.now();
+        const g = await openGame({
+          id: `perf-${run}`,
+          packages: [world, ext],
+          store: memoryStore(),
+          models: { host: scriptedModel([]), keeper: scriptedModel([]) },
+        });
+        const pending = g.pending();
+        samples.push(performance.now() - t0);
+        expect(pending.packages).toHaveLength(1);
+        expect(pending.packages[0]!.items).toHaveLength(40);
+      }
+      samples.sort((a, b) => a - b);
+      // Previously ~871ms due to O(N^2 * S) regex recompilation; should now stay well under 200ms.
+      expect(samples[1]!).toBeLessThan(200);
+    });
   });
 });

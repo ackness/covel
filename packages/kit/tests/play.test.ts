@@ -2469,4 +2469,117 @@ items:
     expect(agreeBuf.err.join("\n")).toBe("");
     expect(agreeBuf.out.join("\n")).toContain("铜板 x4");
   });
+
+  it("fix-6 #1: play consent uses sanitized targetNames and hides internal conflict target refs", async () => {
+    const tmp = makeTempDir();
+    const { mkdirSync } = await import("node:fs");
+    const worldDir = path.join(tmp, "w");
+    const extADir = path.join(tmp, "ext-a");
+    const extBDir = path.join(tmp, "ext-b");
+    mkdirSync(worldDir, { recursive: true });
+    mkdirSync(extADir, { recursive: true });
+    mkdirSync(extBDir, { recursive: true });
+
+    writeFileSync(
+      path.join(worldDir, "package.yaml"),
+      [
+        "kind: world",
+        "id: w",
+        "name: 金匣山谷",
+        "language: zh-CN",
+        "start: well",
+        "items:",
+        "  - { type: place, id: well, name: 古井 }",
+        "  - { type: state, id: rep, name: 声望, value: 0 }",
+        "  - type: trigger",
+        "    id: 发现-金匣",
+        "    name: 井边事件",
+        "    event: 在井边搜索",
+        "    do: [{ add: { rep: 1 } }]",
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(extADir, "package.yaml"),
+      [
+        "kind: plugin",
+        "id: ext-a",
+        "name: 扩展甲",
+        "language: zh-CN",
+        "needs: [w]",
+        "items:",
+        "  - { type: note, id: secret-box, name: 金匣, secret: true, text: 井底秘宝。 }",
+        "  - type: trigger",
+        "    id: repl-a",
+        '    replaces: "w#发现-金匣"',
+        '    do: [{ add: { "w#rep": 2 } }]',
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(extBDir, "package.yaml"),
+      [
+        "kind: plugin",
+        "id: ext-b",
+        "name: 扩展乙",
+        "language: zh-CN",
+        "needs: [w]",
+        "items:",
+        "  - type: trigger",
+        "    id: repl-b",
+        '    replaces: "w#发现-金匣"',
+        '    do: [{ add: { "w#rep": 3 } }]',
+      ].join("\n"),
+    );
+
+    const buf = makeBufferIO();
+    const res = await runPlay({
+      dir: worldDir,
+      withDirs: [extADir, extBDir],
+      agree: ["ext-a", "ext-b"],
+      say: ["/quit"],
+      models: {
+        host: scriptedModel(["开场。"]),
+        keeper: scriptedModel([
+          { toolCalls: [{ name: "record", input: { summary: "开场" } }] },
+        ]),
+        judge: silentJudge,
+      },
+      io: buf.io,
+    });
+    expect(res.exitCode).toBe(0);
+    const allText = `${buf.out.join("\n")}\n${buf.err.join("\n")}`;
+    expect(allText).toContain("「一项秘密内容」");
+    expect(allText).toContain("多个扩展都要替换「井边事件」，");
+    expect(allText).not.toContain("金匣");
+    expect(allText).not.toContain("w#发现-金匣");
+
+    // Interactive conflict prompt also omits `(w#...)` and uses sanitized targetName
+    const interOut: string[] = [];
+    const interErr: string[] = [];
+    const replies = ["y", "y", "1", "/quit"];
+    const resInt = await runPlay({
+      dir: worldDir,
+      withDirs: [extADir, extBDir],
+      models: {
+        host: scriptedModel(["开场。"]),
+        keeper: scriptedModel([
+          { toolCalls: [{ name: "record", input: { summary: "开场" } }] },
+        ]),
+        judge: silentJudge,
+      },
+      io: {
+        interactive: true,
+        write: (t) => interOut.push(t),
+        error: (t) => interErr.push(t),
+        readLine: async (prompt) => {
+          interOut.push(prompt);
+          return replies.shift() ?? null;
+        },
+      },
+    });
+    expect(resInt.exitCode).toBe(0);
+    const intText = `${interOut.join("\n")}\n${interErr.join("\n")}`;
+    expect(intText).toContain("多个扩展都要替换「井边事件」：");
+    expect(intText).not.toContain("金匣");
+    expect(intText).not.toContain("w#发现-金匣");
+  });
 });

@@ -85,11 +85,18 @@ function checkCreateRecordWritable(
     return `Package write is in progress or was interrupted; run \`covel create ${quoteShellArg(dir)}\` first before running \`covel rules\`.`;
   }
   if (withPkgs !== undefined && Object.keys(parsed.record.plugins).length > 0) {
-    const { missing, origTypes } = resolveOrigPlugins(parsed.record, withPkgs);
+    const { missing, origTypes, changedPlugins } = resolveOrigPlugins(
+      parsed.record,
+      withPkgs,
+    );
     if (missing.length > 0) {
       return `Missing plugin(s) ${missing.join(", ")} recorded in ${RECORD_FILE}; pass them with --with <dir>.`;
     }
-    const typeErr = validateRecordPluginTypes(parsed.record, origTypes);
+    const typeErr = validateRecordPluginTypes(
+      parsed.record,
+      origTypes,
+      changedPlugins,
+    );
     if (typeErr) return bad(typeErr);
   }
   return undefined;
@@ -366,10 +373,14 @@ export async function runRules(options: RulesOptions): Promise<RulesResult> {
         : `Used ${requests} ${requests === 1 ? "request" : "requests"}.`,
     ];
     if (inspection.sentences.some((s) => s.status === "pending")) {
+      const configFlag = options.configPath
+        ? ` --config ${quoteShellArg(options.configPath)}`
+        : "";
+      const confirmCmd = `${cmdBase} --confirm all${configFlag}`;
       footer.push(
         lang === "zh"
-          ? `确认请运行：${cmdBase} --confirm all（或指定编号，如 --confirm 1,3）`
-          : `To confirm, run: ${cmdBase} --confirm all (or specific numbers, e.g. --confirm 1,3)`,
+          ? `确认请运行：${confirmCmd}\n也可以只确认几条，把 all 换成编号，例如 --confirm 1,3`
+          : `To confirm, run: ${confirmCmd}\nOr confirm specific entries by replacing all with numbers, e.g. --confirm 1,3`,
       );
     }
     const unloaded = formatInactiveHint(inspection, lang);
@@ -557,12 +568,7 @@ function formatConfirmedListing(
       others.push(formatRuleSentenceBlock(i, inspection));
     }
   }
-  const activeHead =
-    uiLang === "zh"
-      ? hasEffects
-        ? "刚生效的："
-        : "刚生效的规则："
-      : "Now in force:";
+  const activeHead = uiLang === "zh" ? "刚确认的：" : "Just confirmed:";
   const otherHead =
     uiLang === "zh"
       ? hasEffects

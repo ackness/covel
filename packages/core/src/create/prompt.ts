@@ -6,7 +6,13 @@
 import { objSchema } from "../agents/schemas.js";
 import { formatSpecSummary, neutralizeTags } from "../context/index.js";
 import { KERNEL_TYPES } from "../items/index.js";
-import type { FieldSpecs, ModelTool, TypeItem, ValueSpec } from "../types.js";
+import type {
+  FieldSpecs,
+  LoadedPackage,
+  ModelTool,
+  TypeItem,
+  ValueSpec,
+} from "../types.js";
 import { cleanSingleLine } from "./choices.js";
 import type { IdeaParagraph } from "./split.js";
 import type { CreateRecord, RecordedItem } from "./types.js";
@@ -155,6 +161,27 @@ function formatFieldType(spec: ValueSpec, means?: "event" | "effect"): string {
   return formatSpecSummary(spec);
 }
 
+function formatPluginSection(
+  pluginTypes: readonly TypeItem[],
+  plugins: readonly LoadedPackage[] = [],
+): string {
+  const descLines = plugins
+    .filter((p) => p.info?.description?.trim())
+    .sort((a, b) =>
+      a.info!.id < b.info!.id ? -1 : a.info!.id > b.info!.id ? 1 : 0,
+    )
+    .map(
+      (p) =>
+        `- \`${p.info!.id}\`: ${neutralizeTags(cleanSingleLine(p.info!.description!))}`,
+    );
+  const parts: string[] = [];
+  if (descLines.length > 0) {
+    parts.push(["Active plugins:", ...descLines].join("\n"));
+  }
+  parts.push(formatPluginTables(pluginTypes));
+  return parts.join("\n\n");
+}
+
 function formatPluginTables(pluginTypes: readonly TypeItem[]): string {
   if (pluginTypes.length === 0) {
     return "No plugin tables are loaded. Do NOT invent custom types (such as quest or offer); write player objectives as `note` items and mandatory outcomes as `rule` items.";
@@ -197,11 +224,12 @@ function formatFieldsLine(fields: FieldSpecs): string {
 
 export function buildOrganizeSystemPrompt(opts: {
   readonly pluginTypes: readonly TypeItem[];
+  readonly plugins?: readonly LoadedPackage[];
   readonly followUp: boolean;
   readonly hasPrevious: boolean;
   readonly hasOpenItems: boolean;
 }): string {
-  const tableSection = formatPluginTables(opts.pluginTypes);
+  const tableSection = formatPluginSection(opts.pluginTypes, opts.plugins);
   const withdrawTail = opts.hasOpenItems
     ? ", and `withdraw` any open question or suggestion that is now answered or whose reason is no longer in `<idea>`"
     : "";
@@ -348,11 +376,12 @@ export function buildOrganizeUserPrompt(opts: {
     }
     if (opts.droppedStaleItems.length > 0) {
       sections.push(
-        `# Source changed — removed from draft (compare each against the updated <idea>: if it still holds, re-submit with the SAME \`id\` and only change what changed in the text)\n${opts.droppedStaleItems
-          .map(
-            ({ item }) =>
-              `- \`${typeof item.id === "string" ? item.id : "?"}\` | ${JSON.stringify(item).replace(/</g, "\\u003c")}`,
-          )
+        `# Source or plugin table changed — removed from draft (compare each against <idea> and active plugin tables: if it still holds, re-submit with the SAME \`id\` and update only what changed)\n${opts.droppedStaleItems
+          .map(({ from, item }) => {
+            const nums = quoteNums(from);
+            const fromTag = nums ? ` | from: [${nums}]` : "";
+            return `- \`${typeof item.id === "string" ? item.id : "?"}\`${fromTag} | ${JSON.stringify(item).replace(/</g, "\\u003c")}`;
+          })
           .join("\n")}`,
       );
     }

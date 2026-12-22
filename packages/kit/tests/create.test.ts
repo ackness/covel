@@ -3747,7 +3747,7 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
     expect(rInter2.exitCode, rInter2.stderr).toBe(0);
     expect(rInter2.stdout).toContain("这个世界改过了");
 
-    // 6. Fix-5 #2 (edited idea.md without re-organizing): listing says "可以开局" + "现在玩的是上一版" + both commands!
+    // 6. Fix-5 #2 / Fix-6 #8 (edited idea.md without re-organizing): listing says "可以开局" + "现在玩的内容里还没有这些" + both commands!
     writeFileSync(
       path.join(firstInterDir, IDEA_FILE),
       `${readFileSync(path.join(firstInterDir, IDEA_FILE), "utf-8")}\n码头边新增一条旧木船。\n`,
@@ -3755,7 +3755,8 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
     const viewEdited = await runCreate({ dir: firstInterDir });
     expect(viewEdited.exitCode, viewEdited.stderr).toBe(0);
     expect(viewEdited.stdout).toContain("可以开局，但还有没生效的内容");
-    expect(viewEdited.stdout).toContain("现在玩的是上一版");
+    expect(viewEdited.stdout).toContain("现在玩的内容里还没有这些");
+    expect(viewEdited.stdout).not.toContain("上一版");
     expect(viewEdited.stdout).toContain(
       `covel create ${firstInterDir} --model <模型>`,
     );
@@ -3826,5 +3827,166 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
         (p) => p.level === "notice" && p.message.includes("金匣"),
       ),
     ).toBe(true);
+  });
+
+  it("fix-6 #4: allows re-organizing when an upgraded plugin adds required fields while keeping strict checks for unchanged plugins", async () => {
+    const tmp = makeTempDir();
+    const worldDir = path.join(tmp, "world");
+    const plugDir = path.join(tmp, "plug-p");
+    mkdirSync(worldDir, { recursive: true });
+    mkdirSync(plugDir, { recursive: true });
+
+    writeFileSync(
+      path.join(plugDir, "package.yaml"),
+      [
+        "kind: plugin",
+        "id: p",
+        "name: 任务插件",
+        "language: zh-CN",
+        "items:",
+        "  - type: type",
+        "    id: quest",
+        "    name: 任务",
+        "    fields:",
+        "      steps: [event]",
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(worldDir, IDEA_FILE),
+      "开局在广场。\n\n任务是找到银钥匙。\n\n广场中央有座石碑。\n",
+    );
+
+    const r1 = await runCreate({
+      dir: worldDir,
+      withDirs: [plugDir],
+      model: scriptedModel([
+        {
+          toolCalls: [
+            {
+              name: "draft",
+              input: {
+                world: { id: "sq-w", name: "广场世界", language: "zh-CN" },
+                start: { item: "yard", from: [1] },
+                items: [
+                  {
+                    from: [1],
+                    item: { type: "place", id: "yard", name: "广场" },
+                  },
+                  {
+                    from: [2],
+                    item: {
+                      type: "quest",
+                      id: "find-key",
+                      name: "找钥匙",
+                      steps: ["找到银钥匙"],
+                    },
+                  },
+                  {
+                    from: [3],
+                    item: {
+                      type: "note",
+                      id: "stele",
+                      name: "石碑",
+                      text: "广场中央有座石碑。",
+                    },
+                  },
+                ],
+                done: true,
+              },
+            },
+          ],
+        },
+      ]),
+    });
+    expect(r1.exitCode, r1.stderr).toBe(0);
+
+    // Upgrade plugin `p` (same ID) to require `goal: text`
+    writeFileSync(
+      path.join(plugDir, "package.yaml"),
+      [
+        "kind: plugin",
+        "id: p",
+        "name: 任务插件",
+        "language: zh-CN",
+        "items:",
+        "  - type: type",
+        "    id: quest",
+        "    name: 任务",
+        "    fields:",
+        "      steps: [event]",
+        "      goal: text",
+      ].join("\n"),
+    );
+
+    // View-only must NOT claim idea.record.yaml is broken!
+    const viewUpgraded = await runCreate({
+      dir: worldDir,
+      withDirs: [plugDir],
+    });
+    expect(viewUpgraded.exitCode, viewUpgraded.stderr).toBe(0);
+    expect(viewUpgraded.stderr).not.toContain("idea.record.yaml is invalid");
+
+    // Re-organizing fixes `find-key` in 1 call, showing old JSON to model and preserving id & middle order!
+    const mUpgrade = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              items: [
+                {
+                  from: [2],
+                  item: {
+                    type: "quest",
+                    id: "find-key",
+                    name: "找钥匙",
+                    steps: ["找到银钥匙"],
+                    goal: "拿到银钥匙",
+                  },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+    ]);
+    const r2 = await runCreate({
+      dir: worldDir,
+      withDirs: [plugDir],
+      model: mUpgrade,
+    });
+    expect(r2.exitCode, r2.stderr).toBe(0);
+    expect(r2.requests).toBe(1);
+    const userPrompt = mUpgrade.requests[0]!.messages[1]!.text;
+    expect(userPrompt).toContain("find-key");
+    expect(userPrompt).toContain("找到银钥匙");
+    const parsedRec = parseCreateRecord(
+      readFileSync(path.join(worldDir, RECORD_FILE), "utf-8"),
+    );
+    expect(parsedRec.ok).toBe(true);
+    if (parsedRec.ok) {
+      expect(parsedRec.record.items.map((e) => e.item.id)).toEqual([
+        "yard",
+        "find-key",
+        "stele",
+      ]);
+    }
+
+    // With plugin UNCHANGED, tampering with idea.record.yaml (removing required `goal`) MUST still fail strictly!
+    const recPath = path.join(worldDir, RECORD_FILE);
+    const tampered = readFileSync(recPath, "utf-8").replace(
+      /\s+goal: 拿到银钥匙\n/,
+      "\n",
+    );
+    writeFileSync(recPath, tampered, "utf-8");
+    const rTampered = await runCreate({
+      dir: worldDir,
+      withDirs: [plugDir],
+      model: scriptedModel([]),
+    });
+    expect(rTampered.exitCode).toBe(1);
+    expect(rTampered.requests).toBe(0);
+    expect(rTampered.stderr).toContain("idea.record.yaml is invalid");
   });
 });

@@ -4,7 +4,12 @@
  * and effect translations share the exact same wording and numbering as
  * `covel rules`.
  */
-import { checkWorldPlayability, findType } from "../items/index.js";
+import {
+  buildLibrary,
+  checkWorldPlayability,
+  extraPackageRejection,
+  findType,
+} from "../items/index.js";
 import {
   flatText,
   formatRuleListing,
@@ -12,7 +17,13 @@ import {
   type PlainLanguage,
   type RuleLockInspection,
 } from "../rules/index.js";
-import { PLAYER, type Json, type Problem, type TypeItem } from "../types.js";
+import {
+  PLAYER,
+  type Json,
+  type LoadedPackage,
+  type Problem,
+  type TypeItem,
+} from "../types.js";
 import { isRecord } from "../values.js";
 import { countUnorganizedParagraphs, say } from "./choices.js";
 import { splitIdea } from "./split.js";
@@ -42,6 +53,8 @@ export interface CreateListingOptions {
 
 export interface WorldReadinessInput {
   readonly inspection?: RuleLockInspection;
+  /** Extra `--with` packages loaded alongside the target, filtered the same way as `covel play`. */
+  readonly withPackages?: readonly LoadedPackage[];
   readonly record?: CreateRecord;
   readonly ideaModified?: boolean;
   readonly unorganizedParagraphs?: number;
@@ -102,6 +115,7 @@ export function assessWorldReadiness(
   const nPend = countOf("pending");
   const nUntr = countOf("untranslated");
   const nMiss = countOf("missing");
+  const nInactive = inspection?.inactiveEffects ?? 0;
   const isPlugin = inspection?.package.info?.kind === "plugin";
 
   const formatErr = (p: Problem): string => {
@@ -132,6 +146,14 @@ export function assessWorldReadiness(
         t(
           `还有 ${nMiss} 条没看懂，玩的时候不会生效，请把原句写明白后再${hasRecord ? "整理" : "翻译"}。`,
           `${nMiss} rule(s)/effect(s) could not be understood and will not take effect during play; clarify them and ${hasRecord ? "re-organize" : "re-translate"}.`,
+        ),
+      );
+    }
+    if (nInactive > 0) {
+      reasons.push(
+        t(
+          `还有 ${nInactive} 条已译效果现在用不上（插件表变了或没加载），玩的时候不会生效${hasRecord ? "，请重新整理" : ""}。`,
+          `${nInactive} translated effect(s) are currently inactive (plugin table changed or not loaded) and will not take effect during play${hasRecord ? "; re-organize to update" : ""}.`,
         ),
       );
     }
@@ -194,10 +216,22 @@ export function assessWorldReadiness(
   let hasErrors = false;
   const cantOpenReasons: string[] = [];
   if (inspection) {
-    const playability = checkWorldPlayability(
-      inspection.package,
-      inspection.library,
-    );
+    const worldId = inspection.package.info?.id;
+    const withPackages = input.withPackages;
+    const playLibrary =
+      withPackages &&
+      withPackages.some((p) => extraPackageRejection(p, worldId) !== undefined)
+        ? buildLibrary(
+            [
+              inspection.package,
+              ...withPackages.filter(
+                (p) => extraPackageRejection(p, worldId) === undefined,
+              ),
+            ],
+            { code: "unchecked" },
+          )
+        : inspection.library;
+    const playability = checkWorldPlayability(inspection.package, playLibrary);
     canOpen = playability.playable;
     hasErrors = playability.worldErrors.length > 0 || playability.missingStart;
     if (!canOpen) {
@@ -241,15 +275,15 @@ export function assessWorldReadiness(
   if (unorganized > 0) {
     inactiveReasons.push(
       t(
-        `idea.md 有 ${unorganized} 段还没整理进去${canOpen ? "；现在玩的是上一版" : ""}。`,
-        `idea.md has ${unorganized} paragraph(s) not organized yet${canOpen ? "; playing now uses the previous version" : ""}.`,
+        `idea.md 有 ${unorganized} 段还没整理进去${canOpen ? "；现在玩的内容里还没有这些" : ""}。`,
+        `idea.md has ${unorganized} paragraph(s) not organized yet${canOpen ? "; what you play now does not include them yet" : ""}.`,
       ),
     );
   } else if (ideaModified) {
     inactiveReasons.push(
       t(
-        `idea.md 改过，还没整理进去${canOpen ? "；现在玩的是上一版" : ""}。`,
-        `idea.md was edited and has not been organized yet${canOpen ? "; playing now uses the previous version" : ""}.`,
+        `idea.md 改过，还没整理进去${canOpen ? "；现在玩的内容里还没有这些" : ""}。`,
+        `idea.md was edited and has not been organized yet${canOpen ? "; what you play now does not include them yet" : ""}.`,
       ),
     );
   }
@@ -259,8 +293,8 @@ export function assessWorldReadiness(
       .join(t("；", "; "));
     inactiveReasons.push(
       t(
-        `还有 ${blocking.length} 个必须回答的问题（${detail}）；现在玩的是上一版。`,
-        `${blocking.length} required question(s) still need an answer (${detail}); playing now uses the previous version.`,
+        `还有 ${blocking.length} 个必须回答的问题（${detail}）；答了才会写进世界。`,
+        `${blocking.length} required question(s) still need an answer (${detail}); answers will be written into the world once given.`,
       ),
     );
   }
@@ -303,6 +337,7 @@ export function assessWorldReadiness(
     hasRecord &&
     (ideaModified ||
       unorganized > 0 ||
+      nInactive > 0 ||
       (!hasBlocking && record.start !== undefined && !inspection));
 
   return {
@@ -347,50 +382,28 @@ export function formatNextStepLines(opts: {
   const modelFlag = ` --model ${unknownModel ? t("<模型>", "<model>") : quoteShellArg(commands!.modelSlot!)}`;
   const createCmd = `covel create ${dir}${withFlags}${modelFlag}${configFlag}`;
   const rulesModelCmd = `covel rules ${dir}${withFlags}${modelFlag}${configFlag}`;
-  const rulesConfirmCmd = `covel rules ${dir}${withFlags} --confirm all`;
+  const rulesConfirmCmd = `covel rules ${dir}${withFlags} --confirm all${configFlag}`;
   const playCmd = `covel play ${dir}${withFlags}${configFlag}`;
   const checkCmd = `covel check ${dir}${withFlags}`;
   let usedModelFlag = false;
   let emittedPlay = false;
 
-  const pushChoiceLines = (rec: CreateRecord) => {
+  const pushChoiceLines = () => {
     usedModelFlag = true;
-    const flags: string[] = [];
-    const firstQ = rec.questions[0];
-    if (firstQ) flags.push("--defaults");
-    const keepNums = rec.suggestions
-      .filter((_, i) => i % 2 === 0)
-      .map((s) => s.number);
-    const dropNums = rec.suggestions
-      .filter((_, i) => i % 2 === 1)
-      .map((s) => s.number);
-    if (keepNums.length > 0) flags.push(`--keep ${keepNums.join(",")}`);
-    if (dropNums.length > 0) flags.push(`--drop ${dropNums.join(",")}`);
-    const suffix = flags.length > 0 ? ` ${flags.join(" ")}` : "";
     lines.push(
       opts.includeChoiceDetails
         ? t(
-            `处理问题或补充并继续整理：${createCmd}${suffix}`,
-            `Apply choices and re-organize: ${createCmd}${suffix}`,
+            `处理问题或补充并继续整理：${createCmd}`,
+            `Handle questions/suggestions and re-organize: ${createCmd}`,
           )
-        : t(`下一步：${createCmd}${suffix}`, `Next: ${createCmd}${suffix}`),
+        : t(`下一步：${createCmd}`, `Next: ${createCmd}`),
     );
-    if (opts.includeChoiceDetails) {
-      if (firstQ) {
-        lines.push(
-          t(
-            `想自己答：加上 --answer "${firstQ.number}=你的回答"`,
-            `To answer yourself: add --answer "${firstQ.number}=your answer"`,
-          ),
-        );
-      }
-      lines.push(
-        t(
-          "编号用逗号隔开，这几样可以写在同一行，--answer 可以写多次；在终端里直接运行会逐条问你。",
-          "Separate numbers with commas; these options can be combined on one line, and --answer can be passed multiple times. Running directly in a terminal asks you one by one.",
-        ),
-      );
-    }
+    lines.push(
+      t(
+        '直接运行会在终端逐条问；也可以在后面加参数：--answer "编号=回答"、--keep 编号、--drop 编号、--defaults（问题都按建议）。',
+        'Run as-is to answer interactively in the terminal, or append: --answer "<n>=<answer>", --keep <n>, --drop <n>, --defaults (use suggested answers).',
+      ),
+    );
   };
 
   if (readiness.isPlugin) {
@@ -422,7 +435,7 @@ export function formatNextStepLines(opts: {
         : t(`下一步：${createCmd}`, `Next: ${createCmd}`),
     );
   } else if (readiness.hasBlocking && record) {
-    pushChoiceLines(record);
+    pushChoiceLines();
   } else if (!readiness.canOpen) {
     if (readiness.hasRecord) {
       usedModelFlag = true;
@@ -443,7 +456,7 @@ export function formatNextStepLines(opts: {
     const hasChoices = Boolean(
       record && (record.questions.length > 0 || record.suggestions.length > 0),
     );
-    if (hasChoices && record) pushChoiceLines(record);
+    if (hasChoices) pushChoiceLines();
     if (readiness.nPend > 0) {
       lines.push(
         t(

@@ -1,5 +1,7 @@
 export {
   collectOriginalSentences,
+  createPlayerNameIndex,
+  createSecretMatcher,
   describeEffect,
   describeRule,
   describeRuleItems,
@@ -18,6 +20,8 @@ export {
   type DescribeContext,
   type DuplicateGiveOverlap,
   type PlainLanguage,
+  type PlayerNameIndex,
+  type SecretMatcher,
 } from "./describe.js";
 export {
   confirmRules,

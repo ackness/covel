@@ -25,6 +25,13 @@ import { createReporter, lineAt, reader, reportAt } from "./report.js";
 import { parseDocs } from "./yaml.js";
 
 export const LOCK_FILE = "covel.lock.yaml";
+export const RULE_HINTS = {
+  untranslated: 'run "covel rules <dir> --with <plugin-dir> --model <slot>"',
+  missing:
+    'fix the package or sentence, then run "covel rules <dir> --with <plugin-dir> --model <slot>"',
+  pending:
+    'run "covel rules <dir> --with <plugin-dir>" to review, then "--confirm all" or "--confirm <n>"',
+} as const;
 const LOCK_HEADER =
   '# Written by "covel rules". Change the sentence, not this file.\n';
 const MAX_RULE_SENTENCE = 300;
@@ -785,7 +792,7 @@ export function applyRuleLock(params: {
         "rule is not translated yet",
         {
           notice: true,
-          hint: 'run "covel rules <dir> --model <slot>"',
+          hint: RULE_HINTS.untranslated,
         },
       );
       return { ...rule, status: "untranslated", items: [] };
@@ -799,7 +806,7 @@ export function applyRuleLock(params: {
         `rule could not be translated: ${entry.missing}`,
         {
           notice: true,
-          hint: 'fix the package or sentence, then run "covel rules <dir> --model <slot>"',
+          hint: RULE_HINTS.missing,
         },
       );
       return {
@@ -837,7 +844,7 @@ export function applyRuleLock(params: {
       "rule is not confirmed yet",
       {
         notice: true,
-        hint: 'run "covel rules <dir>" to review, then "--confirm all" or "--confirm <n>"',
+        hint: RULE_HINTS.pending,
       },
     );
     return { ...rule, status: "pending", items: parsed };

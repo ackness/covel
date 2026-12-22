@@ -31,6 +31,23 @@ import type { LoadedEffect } from "./sentences.js";
 
 export type PlainLanguage = "zh" | "en";
 
+export interface SecretMatcher {
+  readonly matches: (text: string) => boolean;
+  readonly safe: (
+    text: string,
+    lang: PlainLanguage,
+    forceRedact?: boolean,
+  ) => string;
+}
+
+export interface PlayerNameIndex {
+  readonly language: PlainLanguage;
+  readonly secretMatcher: SecretMatcher;
+  readonly byName: ReadonlyMap<string, readonly Item[]>;
+  readonly displayNameByRef: ReadonlyMap<string, string>;
+  readonly pkgLabelById: ReadonlyMap<string, string>;
+}
+
 export interface DescribeContext {
   readonly library?: Library;
   readonly package?: LoadedPackage;
@@ -38,6 +55,10 @@ export interface DescribeContext {
   readonly language: PlainLanguage;
   /** Redact all secret items (own and foreign) as a generic placeholder for player-facing text. */
   readonly redactSecrets?: boolean;
+  /** Precompiled secret matcher covering all packages in the current manifest. */
+  readonly secretMatcher?: SecretMatcher;
+  /** Pre-indexed non-secret display names scoped to the current manifest's library. */
+  readonly playerIndex?: PlayerNameIndex;
   /** Pre-replacement world triggers so `replaces` can render original vs replacement. */
   readonly originals?: ReadonlyMap<string, TriggerItem>;
   /** Safe public source sentence per original world trigger ref (for `replaces` "Before:"). */
@@ -50,16 +71,16 @@ export const secretLabel = (lang: PlainLanguage): string =>
   lang === "zh" ? SECRET_ZH : SECRET_EN;
 
 /**
- * Formats the optional event-list header shown beside an effect in player consent
- * manifests (`firstOnly: true` hides steps 2+, `redactAll: true` hides secret steps).
+ * Formats the optional event-list header shown beside an effect in player
+ * consent manifests (first step + remaining count when public, redacted when secret).
  */
 export function formatEffectWaitSuffix(
   steps: readonly string[],
   lang: PlainLanguage,
-  opts?: { readonly firstOnly?: boolean; readonly redactAll?: boolean },
+  secret = false,
 ): string {
   if (steps.length === 0) return "";
-  if (opts?.redactAll) {
+  if (secret) {
     return lang === "zh"
       ? `（要发生：${secretLabel("zh")}）`
       : ` (must happen: ${secretLabel("en")})`;
@@ -69,15 +90,10 @@ export function formatEffectWaitSuffix(
       ? `（要发生：${steps[0]}）`
       : ` (must happen: ${steps[0]})`;
   }
-  if (opts?.firstOnly) {
-    const rest = steps.length - 1;
-    return lang === "zh"
-      ? `（依次要发生：${steps[0]}，之后还有 ${rest} 步）`
-      : ` (in order: ${steps[0]}, then ${rest} more ${rest === 1 ? "step" : "steps"})`;
-  }
+  const rest = steps.length - 1;
   return lang === "zh"
-    ? `（依次要发生：${steps.join(" → ")}）`
-    : ` (in order: ${steps.join(" -> ")})`;
+    ? `（依次要发生：${steps[0]}，之后还有 ${rest} 步）`
+    : ` (in order: ${steps[0]}, then ${rest} more ${rest === 1 ? "step" : "steps"})`;
 }
 
 /** Shared effect heading formatter used by `covel rules`, `covel create`, and player consent. */
@@ -107,6 +123,88 @@ export function formatEffectHeading(opts: {
     : `${itemTitle}${fieldTag}`;
 }
 
+/** Precompiles secret item name/id regexes once for a single manifest or lookup. */
+export function createSecretMatcher(items: Iterable<Item>): SecretMatcher {
+  const seen = new Set<string>();
+  const patterns: RegExp[] = [];
+  for (const item of items) {
+    if (!item.secret) continue;
+    for (const raw of [item.name, item.id]) {
+      const key = raw.trim().toLowerCase();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      const re = buildNameMatcher(raw);
+      if (re) patterns.push(re);
+    }
+  }
+  const matches = (text: string): boolean => {
+    if (patterns.length === 0) return false;
+    const trimmed = text.trim();
+    if (!trimmed) return false;
+    for (const re of patterns) {
+      if (re.test(trimmed)) return true;
+    }
+    return false;
+  };
+  const safe = (
+    text: string,
+    lang: PlainLanguage,
+    forceRedact = false,
+  ): string =>
+    forceRedact || matches(text) ? secretLabel(lang) : flatText(text);
+  return { matches, safe };
+}
+
+/** Shared O(1) name-collision & package-label index builder (no cross-call cache). */
+function buildNameIndex(
+  items: Iterable<Item>,
+  packages: Iterable<{ readonly id: string; readonly name: string }>,
+  language: PlainLanguage,
+  redactSecrets: boolean,
+  isHidden: (item: Item) => boolean,
+  matcher: SecretMatcher,
+): PlayerNameIndex {
+  const byName = new Map<string, Item[]>();
+  const displayNameByRef = new Map<string, string>();
+  const display = (raw: string) =>
+    redactSecrets ? matcher.safe(raw, language) : flatText(raw);
+  for (const item of items) {
+    if (isHidden(item)) continue;
+    const name = display(item.name);
+    displayNameByRef.set(item.ref, name);
+    const list = byName.get(name);
+    if (list) list.push(item);
+    else byName.set(name, [item]);
+  }
+  const pkgLabelById = new Map<string, string>();
+  for (const p of packages) {
+    if (!pkgLabelById.has(p.id)) pkgLabelById.set(p.id, display(p.name));
+  }
+  return {
+    language,
+    secretMatcher: matcher,
+    byName,
+    displayNameByRef,
+    pkgLabelById,
+  };
+}
+
+/** Pre-indexes non-secret item names and package names once per library in a player manifest. */
+export function createPlayerNameIndex(
+  library: Library,
+  language: PlainLanguage,
+  secretMatcher: SecretMatcher,
+): PlayerNameIndex {
+  return buildNameIndex(
+    library.items.values(),
+    library.packages,
+    language,
+    true,
+    (item) => item.secret,
+    secretMatcher,
+  );
+}
+
 /** Single choke point for plain-language text: hides secrets and collapses whitespace. */
 export function safeText(
   text: string,
@@ -124,16 +222,7 @@ export function mentionsAnySecret(
   text: string,
   items: Iterable<Item>,
 ): boolean {
-  const trimmed = text.trim();
-  if (!trimmed) return false;
-  for (const item of items) {
-    if (!item.secret) continue;
-    for (const label of [item.name, item.id]) {
-      const re = buildNameMatcher(label);
-      if (re && re.test(trimmed)) return true;
-    }
-  }
-  return false;
+  return createSecretMatcher(items).matches(text);
 }
 
 /** Finds the confirmed world `LoadedRule` that compiled `triggerRef`, if any. */
@@ -255,37 +344,36 @@ function ruleReferencesSecretItem(
 /**
  * Maps each replaceable world trigger ref to its safe public source sentence
  * when it came from a non-secret `type: rule` whose sentence mentions no
- * secret item of that world and whose compiled items reference no secret item.
+ * secret item across the manifest's packages and whose compiled items
+ * reference no secret item.
  */
 export function collectOriginalSentences(
   packages: Iterable<LoadedPackage>,
   library: Library,
   originals: ReadonlyMap<string, TriggerItem>,
+  secretMatcher?: SecretMatcher,
 ): Map<string, string> {
   const out = new Map<string, string>();
   if (originals.size === 0) return out;
+  const pkgList = [...packages];
   const pkgById = new Map<string, LoadedPackage>();
-  for (const pkg of packages) {
+  for (const pkg of pkgList) {
     if (pkg.info) pkgById.set(pkg.info.id, pkg);
   }
-  const worldItemsCache = new Map<string, readonly Item[]>();
-  const worldItemsOf = (worldPkg: LoadedPackage): readonly Item[] => {
-    const id = worldPkg.info!.id;
-    let cached = worldItemsCache.get(id);
-    if (!cached) {
-      cached = [
-        ...worldPkg.items,
-        ...[...library.items.values()].filter((i) => i.package === id),
-      ];
-      worldItemsCache.set(id, cached);
-    }
-    return cached;
-  };
+  const matcher =
+    secretMatcher ??
+    createSecretMatcher([
+      ...library.items.values(),
+      ...pkgList.flatMap((p) => [
+        ...p.items,
+        ...p.rules.flatMap((r) => r.items),
+      ]),
+    ]);
   for (const [ref, orig] of originals) {
     const worldPkg = pkgById.get(orig.package);
     const rule = findConfirmedWorldRuleForTrigger(worldPkg, ref);
     if (!rule || rule.secret || !worldPkg) continue;
-    if (mentionsAnySecret(rule.sentence, worldItemsOf(worldPkg))) continue;
+    if (matcher.matches(rule.sentence)) continue;
     if (ruleReferencesSecretItem(rule, library, originals)) continue;
     out.set(ref, flatText(rule.sentence));
   }
@@ -327,6 +415,8 @@ interface DescribeItemOptions {
   readonly language?: string;
   readonly stuck?: StuckRule;
   readonly redactSecrets?: boolean;
+  readonly secretMatcher?: SecretMatcher;
+  readonly playerIndex?: PlayerNameIndex;
   readonly originals?: ReadonlyMap<string, TriggerItem>;
   readonly originalSentences?: ReadonlyMap<string, string>;
 }
@@ -576,6 +666,7 @@ export function describeRuleItems(
 interface NameLookup {
   readonly resolveItem: (rawRef: string) => Item | undefined;
   readonly isHiddenRef: (rawRef: string) => boolean;
+  readonly mentionsSecret: (text: string) => boolean;
   readonly safeText: (text: string, forceRedact?: boolean) => string;
   readonly labelItem: (item: Item) => string;
   readonly labelRef: (rawRef: string) => string;
@@ -598,28 +689,15 @@ function buildLookup(
   ctx: DescribeContext,
 ): NameLookup {
   const localItems = new Map<string, RuleItem>();
-  const allByRef = new Map<string, Item>();
-  if (ctx.library) {
-    for (const [ref, item] of ctx.library.items) allByRef.set(ref, item);
-  }
-  if (ctx.package) {
-    for (const item of ctx.package.items) {
-      if (!allByRef.has(item.ref)) allByRef.set(item.ref, item);
-    }
-  }
   for (const item of localList) {
     localItems.set(item.id, item);
     localItems.set(item.ref, item);
-    if (!allByRef.has(item.ref)) allByRef.set(item.ref, item);
   }
-  const allItems = [...allByRef.values()];
   const zh = ctx.language === "zh";
-  const pkgInfoById = new Map(
-    (ctx.library?.packages ?? []).map((p) => [p.id, p]),
-  );
-  if (ctx.package?.info && !pkgInfoById.has(ctx.package.info.id)) {
-    pkgInfoById.set(ctx.package.info.id, ctx.package.info);
-  }
+  const playerIdx =
+    ctx.redactSecrets === true && ctx.playerIndex?.language === ctx.language
+      ? ctx.playerIndex
+      : undefined;
 
   const resolveItem = (rawRef: string): Item | undefined => {
     const trimmed = rawRef.trim();
@@ -643,7 +721,52 @@ function buildLookup(
     return undefined;
   };
 
-  const hiddenItems = allItems.filter((item) => isHiddenItem(item, ctx));
+  let index: PlayerNameIndex;
+  let extraLocalItems: readonly Item[] = [];
+  if (playerIdx) {
+    index =
+      ctx.secretMatcher && ctx.secretMatcher !== playerIdx.secretMatcher
+        ? { ...playerIdx, secretMatcher: ctx.secretMatcher }
+        : playerIdx;
+    extraLocalItems = localList.filter(
+      (item) => !item.secret && !ctx.library?.items.has(item.ref),
+    );
+  } else {
+    const allByRef = new Map<string, Item>();
+    if (ctx.library) {
+      for (const [ref, item] of ctx.library.items) allByRef.set(ref, item);
+    }
+    if (ctx.package) {
+      for (const item of ctx.package.items) {
+        if (!allByRef.has(item.ref)) allByRef.set(item.ref, item);
+      }
+    }
+    for (const item of localList) {
+      if (!allByRef.has(item.ref)) allByRef.set(item.ref, item);
+    }
+    const allItems = [...allByRef.values()];
+    const matcher =
+      ctx.secretMatcher ??
+      createSecretMatcher(allItems.filter((item) => isHiddenItem(item, ctx)));
+    const pkgs = [
+      ...(ctx.library?.packages ?? []),
+      ...(ctx.package?.info ? [ctx.package.info] : []),
+    ];
+    index = buildNameIndex(
+      allItems,
+      pkgs,
+      ctx.language,
+      ctx.redactSecrets === true,
+      (item) => isHiddenItem(item, ctx),
+      matcher,
+    );
+  }
+  const {
+    secretMatcher: matcher,
+    byName,
+    displayNameByRef,
+    pkgLabelById,
+  } = index;
 
   const isHiddenRef = (rawRef: string): boolean => {
     const item = resolveItem(rawRef);
@@ -653,28 +776,36 @@ function buildLookup(
   // Single choke point for all string values written into plain language:
   // hides all secrets when `redactSecrets` is true, and always hides foreign secrets.
   const safe = (text: string, forceRedact = false): string =>
-    safeText(text, hiddenItems, ctx.language, forceRedact);
+    matcher.safe(text, ctx.language, forceRedact);
 
   const labelPackage = (pkgId: string): string => {
-    const info = pkgInfoById.get(pkgId);
-    const raw = info ? info.name : pkgId;
+    const cached = pkgLabelById.get(pkgId);
+    if (cached !== undefined) return cached;
+    const raw = ctx.package?.info?.id === pkgId ? ctx.package.info.name : pkgId;
     return ctx.redactSecrets === true ? safe(raw) : flatText(raw);
   };
 
   const labelItem = (item: Item): string => {
     if (isHiddenItem(item, ctx)) return secretLabel(ctx.language);
     const name =
-      ctx.redactSecrets === true ? safe(item.name) : flatText(item.name);
+      displayNameByRef?.get(item.ref) ??
+      (ctx.redactSecrets === true ? safe(item.name) : flatText(item.name));
     // Ignore hidden items so a secret item can never leak through disambiguation.
-    const collisions = allItems.filter(
-      (other) =>
+    const candidates = byName.get(name) ?? [];
+    const collisions: Item[] = [];
+    for (const other of candidates) {
+      if (
         other.ref !== item.ref &&
-        !isHiddenItem(other, ctx) &&
-        (ctx.redactSecrets === true || sameItemType(other, item)) &&
-        (ctx.redactSecrets === true
-          ? safe(other.name)
-          : flatText(other.name)) === name,
-    );
+        (ctx.redactSecrets === true || sameItemType(other, item))
+      ) {
+        collisions.push(other);
+      }
+    }
+    for (const other of extraLocalItems) {
+      if (other.ref !== item.ref && safe(other.name) === name) {
+        collisions.push(other);
+      }
+    }
     if (collisions.length === 0) return name;
     const crossPkg = collisions.some((o) => o.package !== item.package);
     let tag: string;
@@ -705,6 +836,7 @@ function buildLookup(
   return {
     resolveItem,
     isHiddenRef,
+    mentionsSecret: matcher.matches,
     safeText: safe,
     labelItem,
     labelRef,
@@ -794,7 +926,7 @@ function formatTrigger(
       })();
     const targetName = orig
       ? lookup.safeText(orig.name, isHiddenItem(orig, ctx))
-      : flatText(targetRef);
+      : lookup.safeText(targetRef);
     const pkgLabel = targetPkg ? lookup.labelPackage(targetPkg) : undefined;
     const head = pkgLabel
       ? zh
@@ -829,7 +961,7 @@ function formatTrigger(
     }
     const origSentence = ctx.originalSentences?.get(targetRef);
     const origLines =
-      origSentence !== undefined
+      origSentence !== undefined && !lookup.mentionsSecret(origSentence)
         ? [origSentence]
         : formatTriggerBody(orig, lookup, ctx);
     const nowLines = formatTriggerBody(effectiveNow, lookup, ctx);
@@ -857,8 +989,8 @@ function formatTriggerBody(
     const typeItem = resolveTypeItem(trigger.each.type, lookup, ctx);
     const typeLabel = typeItem
       ? lookup.labelItem(typeItem)
-      : flatText(trigger.each.type);
-    const evField = flatText(trigger.each.event);
+      : lookup.safeText(trigger.each.type);
+    const evField = lookup.safeText(trigger.each.event);
     const isSingle = typeItem?.fields[evField]?.spec.kind === "text";
     const secretPart =
       trigger.secret && !ctx.redactSecrets ? (zh ? "，秘密" : ", secret") : "";
@@ -907,8 +1039,8 @@ function formatTriggerBody(
   } else {
     modifiers.push(
       zh
-        ? "变成了这样的每一回合都算一次"
-        : "counts once in every turn this holds",
+        ? "每次变成这样时算一次（同一回合最多一次）"
+        : "once each time this becomes true (at most once per turn)",
     );
   }
   if (trigger.chance !== undefined) {
@@ -1293,11 +1425,11 @@ function formatComparison(
   const clauses: string[] = [];
 
   if (test.is !== undefined) {
-    const val = formatPlainValue(test.is, lookup, lang);
+    const val = formatPlainValue(test.is, lookup, lang, true);
     clauses.push(zh ? `为 ${val}` : `is ${val}`);
   }
   if (test.not !== undefined) {
-    const val = formatPlainValue(test.not, lookup, lang);
+    const val = formatPlainValue(test.not, lookup, lang, true);
     clauses.push(zh ? `不是 ${val}` : `is not ${val}`);
   }
   if (test.min !== undefined && test.max !== undefined) {
@@ -1317,12 +1449,12 @@ function formatComparison(
   }
   if (test.in !== undefined) {
     const list = test.in
-      .map((v) => formatPlainValue(v, lookup, lang))
+      .map((v) => formatPlainValue(v, lookup, lang, true))
       .join(zh ? "、" : ", ");
     clauses.push(zh ? `是 ${list} 之一` : `is one of ${list}`);
   }
   if (test.has !== undefined) {
-    const val = formatPlainValue(test.has, lookup, lang);
+    const val = formatPlainValue(test.has, lookup, lang, true);
     clauses.push(zh ? `包含 ${val}` : `contains ${val}`);
   }
 
@@ -1342,7 +1474,10 @@ function formatStateRef(
 
   const baseRef = parsed.package ? `${parsed.package}#${parsed.id}` : parsed.id;
   const stateName = lookup.labelRef(baseRef);
-  const pathPart = parsed.path.length > 0 ? `.${parsed.path.join(".")}` : "";
+  const pathPart =
+    parsed.path.length > 0
+      ? `.${parsed.path.map((seg) => lookup.safeText(seg)).join(".")}`
+      : "";
   if (parsed.key === undefined) return `${stateName}${pathPart}`;
   if (parsed.key === "*") {
     return zh
@@ -1359,6 +1494,7 @@ function formatPlainValue(
   value: Json,
   lookup: NameLookup,
   lang: PlainLanguage,
+  quoteStrings = false,
 ): string {
   const zh = lang === "zh";
   if (value === null) return zh ? "空" : "empty";
@@ -1367,14 +1503,17 @@ function formatPlainValue(
   if (typeof value === "number") return String(value);
   if (typeof value === "string") {
     const clean = flatText(value);
-    return clean.length > 0 ? lookup.safeText(value) : zh ? "空文本" : '""';
+    if (clean.length === 0) return zh ? "空文本" : '""';
+    if (lookup.mentionsSecret(value)) return secretLabel(lang);
+    return quoteStrings ? (zh ? `「${clean}」` : `"${clean}"`) : clean;
   }
   if (Array.isArray(value)) {
-    return `[${value.map((v) => formatPlainValue(v, lookup, lang)).join(zh ? "、" : ", ")}]`;
+    return `[${value.map((v) => formatPlainValue(v, lookup, lang, quoteStrings)).join(zh ? "、" : ", ")}]`;
   }
   return `{${Object.entries(value)
     .map(
-      ([k, v]) => `${lookup.safeText(k)}: ${formatPlainValue(v, lookup, lang)}`,
+      ([k, v]) =>
+        `${lookup.safeText(k)}: ${formatPlainValue(v, lookup, lang, quoteStrings)}`,
     )
     .join(zh ? "，" : ", ")}}`;
 }

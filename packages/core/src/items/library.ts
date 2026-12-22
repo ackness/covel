@@ -40,6 +40,7 @@ import {
   effectSentenceInItem,
   LOCK_FILE,
   normalizeSentence,
+  RULE_HINTS,
   ruleCounterRefs,
 } from "./rule-read.js";
 import { stuckTriggers } from "./stuck.js";
@@ -1175,7 +1176,7 @@ function resolveEffects(
             reportAt(problems, itemWho(item), "effect is not translated yet", {
               field: fieldName,
               notice: true,
-              hint: 'run "covel rules <dir> --with <plugin-dir> --model <slot>"',
+              hint: RULE_HINTS.untranslated,
             });
           }
           continue;
@@ -1189,7 +1190,7 @@ function resolveEffects(
             {
               field: fieldName,
               notice: true,
-              hint: 'fix the package or sentence, then run "covel rules <dir> --with <plugin-dir> --model <slot>"',
+              hint: RULE_HINTS.missing,
             },
           );
           continue;
@@ -1202,7 +1203,7 @@ function resolveEffects(
             {
               field: fieldName,
               notice: true,
-              hint: 'run "covel rules <dir> --with <plugin-dir>" to review, then "--confirm all" or "--confirm <n>"',
+              hint: RULE_HINTS.pending,
             },
           );
           continue;
@@ -1211,7 +1212,7 @@ function resolveEffects(
           reportAt(problems, itemWho(item), "effect is not confirmed yet", {
             field: fieldName,
             notice: true,
-            hint: 'run "covel rules <dir> --with <plugin-dir>" to review, then "--confirm all" or "--confirm <n>"',
+            hint: RULE_HINTS.pending,
           });
           continue;
         }
@@ -1536,4 +1537,22 @@ export function checkWorldPlayability(
     worldErrors,
     missingStart,
   };
+}
+
+/**
+ * Shared extra (`--with`) package filter used by `covel play` and playability
+ * checks: rejects unreadable manifests, a second world, or a world-ID collision.
+ */
+export function extraPackageRejection(
+  pkg: LoadedPackage,
+  worldId: string | undefined,
+): string | undefined {
+  if (!pkg.info) return "package manifest could not be read";
+  if (pkg.info.kind === "world") {
+    return `cannot attach a second world package ("${pkg.info.id}")`;
+  }
+  if (worldId !== undefined && pkg.info.id === worldId) {
+    return `package id "${pkg.info.id}" collides with the world package`;
+  }
+  return undefined;
 }

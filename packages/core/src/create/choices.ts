@@ -248,14 +248,17 @@ function endsUnderConfirmedHeading(idea: string): boolean {
   return lastHeading === ZH_HEADING || lastHeading === EN_HEADING;
 }
 
-/** Counts non-heading paragraphs in `idea` whose hash was not in the last organize. */
+/** Counts paragraphs in `idea` whose hash was not in the last organize (excluding auto-appended headings). */
 export function countUnorganizedParagraphs(
   idea: string | readonly IdeaParagraph[],
   record: Pick<CreateRecord, "paragraphHashes">,
 ): number {
   const seen = new Set(record.paragraphHashes);
   return (typeof idea === "string" ? splitIdea(idea) : idea).filter(
-    (p) => !p.heading && !seen.has(sha256Hex(p.text)),
+    (p) =>
+      p.text !== ZH_HEADING &&
+      p.text !== EN_HEADING &&
+      !seen.has(sha256Hex(p.text)),
   ).length;
 }
 
