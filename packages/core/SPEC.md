@@ -20,6 +20,22 @@ suggests: [covel/dice] # goes well together, not required
 
 Only `id` is required. A package that extends others lists them in
 `needs: [mist-harbor, covel/weather]`; it stays inactive while one is missing.
+A game has exactly one package with a `start`: its world.
+
+A small package fits in this one file. `package.yaml` can have `items` of its
+own, each with its `type`:
+
+```yaml
+id: night-train
+start: departure
+items:
+  - type: note
+    id: departure
+    text: The last train leaves at midnight. Nobody else is on the platform.
+  - type: character
+    id: conductor
+    text: Punches every ticket twice and never says why.
+```
 
 ## Items
 
@@ -85,11 +101,13 @@ items:
     each: character
     value: { hp: 10, wounds: [] }
     fields: { hp: { min: 0, max: 10 } }
-    by: code # only this package's abilities may change it
+    by: code # only this package's code and triggers may change it
 ```
 
 A value is a number, text, a flag (`true`/`false`), a list or a record. Without a
 `value`, give its `kind`: `number`, `text`, `flag`, `list` or `record`; it starts empty.
+A record with `fields` has exactly the fields of its `value` and `fields`; a
+kind that `value` already shows need not be repeated.
 `rule` says in plain words when it changes. The host and the keeper follow it.
 
 ### trigger
@@ -119,6 +137,12 @@ items:
 - `do` has four actions: `set`, `add`, `tell` (the host must bring it into the next
   turn) and `call: { ability: check, input: {...} }`.
 
+- Triggers run in the order of their names, actions in the order written. When
+  an action fails, the rest of that trigger is skipped and the problem reported.
+- A comparison with a state that has no value yet is neither true nor false, so
+  nothing fires on it, also not inside `not`.
+- In YAML, quote names with brackets: `when: { "trust[mara]": { min: 3 } }`.
+
 There is no arithmetic and there are no variables. For more, write a `playbook`
 or code.
 
@@ -133,13 +157,15 @@ items:
       danger: { kind: number, min: 0, max: 3, optional: true }
 ```
 
-Others then write `type: weather`. If two active packages define the same type,
+`fields` describes the additional fields; `name`, `text` and the other common
+ones are always there. Others then write `type: weather`. If two active packages define the same type,
 write its full name, `covel/weather#weather`.
 
 ## Naming other items
 
-Inside a package use the bare `id`. For another package's item write
-`package#id`. `health[mara].hp` reaches into one character's record.
+Inside a package use the bare `id`; it only ever means an item of the same
+package. For another package's item write `package#id`. Type names are the
+exception: a bare type name finds the one active package that defines it. `health[mara].hp` reaches into one character's record.
 
 Extensions only add. No package can change or remove another package's items.
 

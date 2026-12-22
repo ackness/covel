@@ -11,6 +11,50 @@ const MAX_DEPTH = 6;
 
 type JsonRecord = Readonly<Record<string, Json>>;
 
+/**
+ * A plain copy of a value from outside: package files, model input, results
+ * of package code. Everything else in the core relies on values that survive
+ * being stored, and on nobody outside holding a reference to them.
+ */
+export function toJson(
+  value: unknown,
+  depth = 0,
+): { ok: true; value: Json } | { ok: false; reason: string } {
+  if (value === undefined || value === null) return { ok: true, value: null };
+  if (typeof value === "string" || typeof value === "boolean")
+    return { ok: true, value };
+  if (typeof value === "number")
+    return Number.isFinite(value)
+      ? { ok: true, value }
+      : {
+          ok: false,
+          reason: "holds a number that is too large or not a number",
+        };
+  // Also ends circular values, which YAML aliases can build.
+  if (depth > 32) return { ok: false, reason: "is nested too deeply" };
+  if (Array.isArray(value)) {
+    const list: Json[] = [];
+    for (const item of value) {
+      const copy = toJson(item, depth + 1);
+      if (!copy.ok) return copy;
+      list.push(copy.value);
+    }
+    return { ok: true, value: list };
+  }
+  const prototype =
+    typeof value === "object" ? Object.getPrototypeOf(value) : undefined;
+  if (prototype !== null && prototype !== Object.prototype)
+    return { ok: false, reason: "holds something other than plain data" };
+  const entries: [string, Json][] = [];
+  for (const [key, item] of Object.entries(value)) {
+    if (item === undefined) continue;
+    const copy = toJson(item, depth + 1);
+    if (!copy.ok) return copy;
+    entries.push([key, copy.value]);
+  }
+  return { ok: true, value: Object.fromEntries(entries) };
+}
+
 export function isRecord(value: unknown): value is JsonRecord {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -72,8 +116,10 @@ export function misfitFields(
     if (!Object.hasOwn(fields, key))
       return `has no field "${key}"; it has: ${Object.keys(fields).join(", ")}`;
   for (const [key, field] of Object.entries(fields)) {
-    if (value[key] === undefined && field.optional) continue;
-    const reason = misfit(field.spec, value[key]);
+    // Not value[key] alone: "constructor" exists on every object.
+    const own = Object.hasOwn(value, key) ? value[key] : undefined;
+    if (own === undefined && field.optional) continue;
+    const reason = misfit(field.spec, own);
     if (reason) return `field "${key}" ${reason}`;
   }
   return undefined;
@@ -106,7 +152,7 @@ type Operation = Pick<ChangeRequest, "set" | "add" | "push" | "remove">;
 /**
  * The whole new value after one operation at a path. Adding past a limit stops
  * at the limit: "use 5 oil" with 3 left leaves 0. Setting past a limit is a
- * mistake and is refused.
+ * mistake and is refused. Values must have gone through toJson.
  */
 export function applyChange(
   spec: ValueSpec,
@@ -114,17 +160,19 @@ export function applyChange(
   path: readonly string[],
   operation: Operation,
 ): ChangeResult {
+  if (path.length > MAX_DEPTH)
+    return { ok: false, reason: `is nested deeper than ${MAX_DEPTH} levels` };
   const [head, ...rest] = path;
   if (head === undefined) return applyHere(spec, current, operation);
 
-  if (spec.kind !== "record")
+  if (spec.kind !== "record" || (current !== null && !isRecord(current)))
     return { ok: false, reason: `is not a record, so it has no "${head}"` };
   if (spec.fields && !Object.hasOwn(spec.fields, head))
     return {
       ok: false,
       reason: `has no field "${head}"; it has: ${Object.keys(spec.fields).join(", ")}`,
     };
-  const record = isRecord(current) ? current : {};
+  const record = current ?? {};
   const child = Object.hasOwn(record, head) ? record[head]! : null;
   const result = applyChange(
     spec.fields?.[head]?.spec ?? specOf(child, operation, rest.length > 0),
@@ -139,7 +187,8 @@ export function applyChange(
     ...Object.entries(record).filter(([key]) => key !== head),
     [head, result.value],
   ]);
-  const reason = spec.fields ? undefined : tooLarge(value);
+  // The whole record: a first field does not make up for the missing others.
+  const reason = misfit(spec, value);
   return reason ? { ok: false, reason } : { ...result, value };
 }
 
@@ -181,7 +230,7 @@ function applyHere(
   const list = Array.isArray(current) ? current : [];
   if (operation.push !== undefined)
     return checked(spec, [...list, operation.push]);
-  const index = list.findIndex((item) => isNamed(item, operation.remove!));
+  const index = findEntry(list, operation.remove!);
   return index < 0
     ? { ok: false, reason: `does not hold ${JSON.stringify(operation.remove)}` }
     : { ok: true, value: list.filter((_, i) => i !== index) };
@@ -192,14 +241,18 @@ function checked(spec: ValueSpec, value: Json): ChangeResult {
   return reason ? { ok: false, reason } : { ok: true, value };
 }
 
-/** An entry is found by its value, or by its id or name when it is a record. */
-function isNamed(item: Json, wanted: Json): boolean {
-  if (sameJson(item, wanted)) return true;
-  return (
-    typeof wanted === "string" &&
-    isRecord(item) &&
-    (item.id === wanted || item.name === wanted)
-  );
+/** An entry is found by its value, else by its id, else by its name. */
+function findEntry(list: readonly Json[], wanted: Json): number {
+  const tests: ((item: Json) => boolean)[] = [
+    (item) => sameJson(item, wanted),
+    (item) => isRecord(item) && item.id === wanted,
+    (item) => isRecord(item) && item.name === wanted,
+  ];
+  for (const test of tests) {
+    const index = list.findIndex(test);
+    if (index >= 0) return index;
+  }
+  return -1;
 }
 
 /** The kind of a value no field describes: what it holds, or what the operation needs. */
