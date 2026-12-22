@@ -21,6 +21,7 @@ import {
 } from "../src/types.js";
 import {
   buildTestLibrary,
+  makeTestPackages,
   keep,
   makeChar,
   makeNote,
@@ -36,7 +37,7 @@ const verdictCall = (verdicts: readonly Record<string, unknown>[]) => ({
 
 describe("post-story judge (LLM and DecisionModel)", () => {
   it("catches missed events for both LLM and DecisionModel, puts tells in next-turn Must happen, blocks keeper double-recording, and defaults judge to keeper", async () => {
-    const library = buildTestLibrary([
+    const library = makeTestPackages([
       {
         id: "w",
         start: "pier",
@@ -97,7 +98,7 @@ describe("post-story judge (LLM and DecisionModel)", () => {
 
     const gameA = await openGame({
       id: "default-keeper-judge",
-      library,
+      ...library,
       store: memoryStore(),
       models: { host: hostA, keeper: keeperAsJudge },
     });
@@ -152,7 +153,7 @@ describe("post-story judge (LLM and DecisionModel)", () => {
     const storeB = memoryStore();
     const gameB = await openGame({
       id: "decision-judge",
-      library,
+      ...library,
       store: storeB,
       models: {
         host: hostB,
@@ -252,7 +253,7 @@ describe("post-story judge (LLM and DecisionModel)", () => {
     expect(judgeUnused.requests).toHaveLength(0);
 
     // Also zero calls in a world without any event triggers, and zero judge calls for catch-up stories.
-    const catchLib = buildTestLibrary([
+    const catchLib = makeTestPackages([
       {
         id: "w",
         start: "s",
@@ -275,7 +276,7 @@ describe("post-story judge (LLM and DecisionModel)", () => {
     };
     const catchGame = await openGame({
       id: "catch-no-rejudge",
-      library: catchLib,
+      ...catchLib,
       store: memoryStore(),
       models: {
         host: scriptedModel([
@@ -376,7 +377,6 @@ describe("post-story judge (LLM and DecisionModel)", () => {
           actions: [{ text: "Earlier action" }],
           text: "Earlier story.",
           choices: [],
-          packages: [{ id: "w" }],
         },
       },
       {
@@ -728,7 +728,7 @@ describe("post-story judge (LLM and DecisionModel)", () => {
   });
 
   it("holds spoiling verdicts (reveal, end, secret thing) for host confirm/deny next turn and hides secret events from keeper and player", async () => {
-    const library = buildTestLibrary([
+    const library = makeTestPackages([
       {
         id: "w",
         start: "pier",
@@ -810,7 +810,7 @@ describe("post-story judge (LLM and DecisionModel)", () => {
 
     const game = await openGame({
       id: "spoil-hold",
-      library,
+      ...library,
       store,
       models: { host, keeper, judge },
     });
@@ -863,7 +863,7 @@ describe("post-story judge (LLM and DecisionModel)", () => {
   });
 
   it("retries atomically on judge failure or keeper-after-judge failure leaving an identical log, continues without judge on lastTry, and gives judge and keeper separate timeouts", async () => {
-    const library = buildTestLibrary([
+    const library = makeTestPackages([
       {
         id: "w",
         start: "s",
@@ -891,7 +891,7 @@ describe("post-story judge (LLM and DecisionModel)", () => {
 
       const game = await openGame({
         id: mode,
-        library,
+        ...library,
         store,
         models: {
           host: scriptedModel([
@@ -931,7 +931,11 @@ describe("post-story judge (LLM and DecisionModel)", () => {
         expect(s1.ok).toBe(false);
         // Nothing from settle (including judge results!) was written on failed try 1!
         const mid = (await store.read(mode)).entries;
-        expect(mid.every((e) => e.event.type === "story")).toBe(true);
+        expect(
+          mid.every(
+            (e) => e.event.type === "packages" || e.event.type === "story",
+          ),
+        ).toBe(true);
       }
 
       const t2 = await game.play([{ text: "Next" }]);
@@ -954,7 +958,7 @@ describe("post-story judge (LLM and DecisionModel)", () => {
     let failCount = 2;
     const lastTryGame = await openGame({
       id: "judge-last-try",
-      library,
+      ...library,
       store: lastTryStore,
       models: {
         host: scriptedModel([
@@ -986,7 +990,7 @@ describe("post-story judge (LLM and DecisionModel)", () => {
     const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
     const timeoutGame = await openGame({
       id: "separate-timeouts",
-      library,
+      ...library,
       store: memoryStore(),
       limits: { settleMs: 60 },
       models: {
@@ -1011,7 +1015,7 @@ describe("post-story judge (LLM and DecisionModel)", () => {
   });
 
   it("prevents re-recording previous-turn late trigger transfers across keeper, host, and judge without blocking unrelated transfers or state changes", async () => {
-    const library = buildTestLibrary([
+    const library = makeTestPackages([
       {
         id: "w",
         start: "pier",
@@ -1109,7 +1113,7 @@ describe("post-story judge (LLM and DecisionModel)", () => {
 
     const game1 = await openGame({
       id: "late-once",
-      library,
+      ...library,
       store: memoryStore(),
       models: { host: host1, keeper: keeper1, judge: judge1 },
     });
@@ -1158,7 +1162,7 @@ describe("post-story judge (LLM and DecisionModel)", () => {
 
     // Case 2: repeatable swap late-fired on Turn 1 -> Turn 2 judge does not re-ask,
     // while host apart: true still works and explicit host settle can still fire a genuine 2nd swap!
-    const repeatLib = buildTestLibrary([
+    const repeatLib = makeTestPackages([
       {
         id: "w",
         start: "pier",
@@ -1195,7 +1199,7 @@ describe("post-story judge (LLM and DecisionModel)", () => {
     ]);
     const gameRep = await openGame({
       id: "late-repeat",
-      library: repeatLib,
+      ...repeatLib,
       store: memoryStore(),
       models: {
         host: scriptedModel([
@@ -1230,7 +1234,7 @@ describe("post-story judge (LLM and DecisionModel)", () => {
     // And host can explicitly settle a second swap on Turn 2 itself when it genuinely happens again!
     const gameRep2 = await openGame({
       id: "late-repeat-settle-t2",
-      library: repeatLib,
+      ...repeatLib,
       store: memoryStore(),
       models: {
         host: scriptedModel([
@@ -1278,7 +1282,7 @@ describe("post-story judge (LLM and DecisionModel)", () => {
   it("prevents split handovers when conditions change mid-turn across host, judge, and keeper", async () => {
     const xIs = (is: number): Condition => ({ state: "w#x", test: { is } });
     const makeSwapLib = (when: Condition) =>
-      buildTestLibrary([
+      makeTestPackages([
         {
           id: "w",
           start: "pier",
@@ -1318,7 +1322,7 @@ describe("post-story judge (LLM and DecisionModel)", () => {
     const storeA = memoryStore();
     const gameA = await openGame({
       id: "split-host-first",
-      library: makeSwapLib(xIs(1)),
+      ...makeSwapLib(xIs(1)),
       store: storeA,
       models: {
         host: scriptedModel([
@@ -1371,7 +1375,7 @@ describe("post-story judge (LLM and DecisionModel)", () => {
 
     // 2B: Two judge yes verdicts in one turn: earlier-ref `a-drop` chains a condition
     // trigger setting x=1, invalidating `b-swap`'s `when: x == 0` -> `b-swap` STILL runs!
-    const libB = buildTestLibrary([
+    const libB = makeTestPackages([
       {
         id: "w",
         start: "pier",
@@ -1424,7 +1428,7 @@ describe("post-story judge (LLM and DecisionModel)", () => {
     ]);
     const gameB = await openGame({
       id: "judge-no-when-recheck",
-      library: libB,
+      ...libB,
       store: memoryStore(),
       models: {
         host: scriptedModel([
@@ -1454,7 +1458,7 @@ describe("post-story judge (LLM and DecisionModel)", () => {
     const storeC = memoryStore();
     const gameC = await openGame({
       id: "keeper-initial-eligible",
-      library: makeSwapLib(xIs(0)),
+      ...makeSwapLib(xIs(0)),
       store: storeC,
       models: {
         host: scriptedModel(["You hand Mara a lamp as the bell tolls."]),
@@ -1499,7 +1503,7 @@ describe("post-story judge (LLM and DecisionModel)", () => {
     const storeD = memoryStore();
     const gameD = await openGame({
       id: "after-apart",
-      library: makeSwapLib(xIs(1)),
+      ...makeSwapLib(xIs(1)),
       store: storeD,
       models: {
         host: scriptedModel([
@@ -1542,7 +1546,7 @@ describe("post-story judge (LLM and DecisionModel)", () => {
     const storeE = memoryStore();
     const gameE = await openGame({
       id: "keeper-move-first",
-      library: makeSwapLib({ at: { who: PLAYER, place: "w#cabin" } }),
+      ...makeSwapLib({ at: { who: PLAYER, place: "w#cabin" } }),
       store: storeE,
       models: {
         host: scriptedModel(["In the cabin you trade a lamp for the key."]),
@@ -1566,7 +1570,7 @@ describe("post-story judge (LLM and DecisionModel)", () => {
   });
 
   it("refuses switching cases on a held event that already recorded an outcome, while allowing deny + re-report or picking a case for an undecided held event", async () => {
-    const library = buildTestLibrary([
+    const library = makeTestPackages([
       {
         id: "w",
         start: "pier",
@@ -1648,7 +1652,7 @@ describe("post-story judge (LLM and DecisionModel)", () => {
     ]);
     const game = await openGame({
       id: "held-case-lock",
-      library,
+      ...library,
       store,
       models: {
         host,

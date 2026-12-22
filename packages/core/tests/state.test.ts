@@ -157,7 +157,6 @@ describe("foldLog", () => {
           actions: [{ character: "world#hero", text: "Look around" }],
           text: "Turn 1 story.",
           choices: ["Go in"],
-          packages: [{ id: "world" }],
         },
       },
       {
@@ -191,7 +190,6 @@ describe("foldLog", () => {
           ],
           text: "Turn 2 story.",
           choices: [],
-          packages: [{ id: "world" }],
         },
       },
       {
@@ -811,7 +809,7 @@ describe("things ledger, Draft.give, Draft.move, and libraryInPlay", () => {
     const lib = makeInventoryLib();
     const draft = new Draft(lib, foldLog([]));
 
-    // Locked thing refused for host, keeper, and foreign plugin trigger; allowed for owning trigger.
+    // Locked thing refused for host, keeper, and triggers outside `needs`; allowed for owning and `needs` extension triggers.
     const req = {
       gives: [{ thing: "w#key", from: "w#mara", to: "player", count: 1 }],
       why: "handover",
@@ -820,10 +818,14 @@ describe("things ledger, Draft.give, Draft.move, and libraryInPlay", () => {
     expect(draft.give({ kind: "keeper" }, req)).toContain(
       'unknown thing "w#key"',
     );
-    expect(draft.give({ kind: "trigger", ref: "ext#t" }, req)).toContain(
+    expect(draft.give({ kind: "trigger", ref: "other#t" }, req)).toContain(
       "locked",
     );
     expect(typeof draft.give({ kind: "trigger", ref: "w#t" }, req)).toBe(
+      "object",
+    );
+    const draft2 = new Draft(lib, foldLog([]));
+    expect(typeof draft2.give({ kind: "trigger", ref: "ext#t" }, req)).toBe(
       "object",
     );
 

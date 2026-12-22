@@ -215,7 +215,7 @@ export function readItem(
       break;
     }
     case "trigger": {
-      const fields = readTriggerFields(r, rep.report, opts.pkgKind);
+      const fields = readTriggerFields(r, rep.report, opts.pkgKind, opts.pkg);
       if (fields) item = { ...base, type: "trigger", ...fields };
       break;
     }

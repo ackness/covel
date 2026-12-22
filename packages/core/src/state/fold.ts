@@ -3,6 +3,7 @@ import {
   NONE,
   PLAYER,
   type Actor,
+  type Addition,
   type AppliedChange,
   type EventBasis,
   type Give,
@@ -41,6 +42,8 @@ export interface HeldTrigger {
   readonly outcome?: number;
   readonly basis?: EventBasis;
   readonly turn: number;
+  /** Set when a replacement left this `held` under the world trigger's ref. */
+  readonly package?: string;
 }
 
 export interface TriggerStatus {
@@ -49,6 +52,8 @@ export interface TriggerStatus {
   /** Turn and outcome of the last handling (never set by `unsure` or `reset`). */
   readonly handled?: TriggerHandled;
   readonly held?: HeldTrigger;
+  /** Held entries left by other packages that occupied this ref; thawed when that package returns. */
+  readonly frozenHeld?: ReadonlyMap<string, HeldTrigger>;
 }
 export interface Ending {
   readonly turn: number;
@@ -82,6 +87,15 @@ export interface RecordedCall {
   readonly output: Json;
 }
 
+/** Active package configuration at a point in the log, with cumulative brought entities. */
+export interface PackagesSnapshot {
+  readonly use: readonly StoryPackage[];
+  readonly agreed: Readonly<Record<string, readonly Json[]>>;
+  readonly replacing: Readonly<Record<string, string>>;
+  readonly brought: ReadonlyMap<string, Item>;
+  readonly mine: readonly Addition[];
+}
+
 export interface GameState {
   readonly turn: number;
   readonly seq: number;
@@ -108,8 +122,10 @@ export interface GameState {
   readonly ending?: Ending;
   readonly notices: readonly Notice[];
   readonly stories: readonly StoryTurn[];
-  /** Sorted active packages recorded on each turn's story event. */
-  readonly storyPackages: ReadonlyMap<number, readonly StoryPackage[]>;
+  /** Latest `packages` snapshot in the log. */
+  readonly packages?: PackagesSnapshot;
+  /** `packages` snapshot in effect right before each turn's story event. */
+  readonly storyPackages: ReadonlyMap<number, PackagesSnapshot>;
   readonly summaries: ReadonlyMap<number, string>;
   readonly unkeptTurns: readonly number[];
   /** Unkept turns whose `settled` skipped rules because rule-bearing packages were missing. */
@@ -215,6 +231,20 @@ export function readStateValue(
 
 const pushMap = <K, V>(m: ReadonlyMap<K, readonly V[]>, k: K, v: V) =>
   new Map(m).set(k, [...(m.get(k) ?? []), v]);
+
+/** Returns the `held` entry belonging to `trigger`'s current package, if any. */
+export function heldFor(
+  status: TriggerStatus,
+  trigger: { readonly ref: string; readonly package: string },
+): HeldTrigger | undefined {
+  if (
+    status.held &&
+    (status.held.package ?? packageOf(trigger.ref)) === trigger.package
+  ) {
+    return status.held;
+  }
+  return status.frozenHeld?.get(trigger.package);
+}
 
 /** Story turn in which a fired trigger happened, accounting for earlier-turn confirmation. */
 export const firedStoryTurn = (status: TriggerStatus): number | undefined =>
@@ -379,12 +409,30 @@ export function apply(
       // `unsure` is logged for traceability only and never affects state or eligibility.
       if (event.status === "unsure") return base;
       const prev = state.triggers.get(event.trigger) ?? DEFAULT_TRIGGER_STATUS;
+      const refPkg = packageOf(event.trigger) ?? "";
+      const evPkg = event.package ?? refPkg;
+      const allHeld = new Map<string, HeldTrigger>(prev.frozenHeld);
+      if (prev.held) allHeld.set(prev.held.package ?? refPkg, prev.held);
+      const prevPkgHeld = allHeld.get(evPkg);
+
       const handled = (status: HandledStatus): TriggerHandled => ({
         turn,
         status,
         ...(event.outcome !== undefined ? { outcome: event.outcome } : {}),
         ...(afterStory ? { late: true } : {}),
       });
+      const packHeld = (): Pick<TriggerStatus, "held" | "frozenHeld"> => {
+        if (allHeld.size === 0) return {};
+        const primaryKey = allHeld.has(evPkg)
+          ? evPkg
+          : allHeld.keys().next().value!;
+        const held = allHeld.get(primaryKey)!;
+        if (allHeld.size === 1) return { held };
+        const frozenHeld = new Map(allHeld);
+        frozenHeld.delete(primaryKey);
+        return { held, frozenHeld };
+      };
+
       let status: TriggerStatus;
       switch (event.status) {
         case "fired": {
@@ -393,9 +441,10 @@ export function apply(
             event.basis.turn !== undefined &&
             event.basis.turn < turn
               ? event.basis.turn
-              : prev.held && prev.held.turn < turn
-                ? prev.held.turn
+              : prevPkgHeld && prevPkgHeld.turn < turn
+                ? prevPkgHeld.turn
                 : undefined;
+          allHeld.delete(evPkg);
           status = {
             armed: false,
             firedEver: true,
@@ -405,49 +454,57 @@ export function apply(
                 ? { storyTurn: earlierTurn, fromEarlierTurn: true }
                 : {}),
             },
+            ...packHeld(),
           };
           break;
         }
         case "missed":
+          allHeld.delete(evPkg);
           status = {
             armed: false,
             firedEver: prev.firedEver,
             handled: handled("missed"),
+            ...packHeld(),
           };
           break;
         case "refused":
+          allHeld.delete(evPkg);
           status = {
             armed: prev.armed,
             firedEver: prev.firedEver,
             handled: handled("refused"),
+            ...packHeld(),
           };
           break;
         case "held":
+          allHeld.set(evPkg, {
+            ...(event.outcome !== undefined ? { outcome: event.outcome } : {}),
+            ...(event.basis !== undefined ? { basis: event.basis } : {}),
+            turn,
+            ...(evPkg !== refPkg ? { package: evPkg } : {}),
+          });
           status = {
             armed: prev.armed,
             firedEver: prev.firedEver,
             handled: handled("held"),
-            held: {
-              ...(event.outcome !== undefined
-                ? { outcome: event.outcome }
-                : {}),
-              ...(event.basis !== undefined ? { basis: event.basis } : {}),
-              turn,
-            },
+            ...packHeld(),
           };
           break;
         case "dropped":
+          allHeld.delete(evPkg);
           status =
-            prev.held && prev.held.turn < turn
+            prevPkgHeld && prevPkgHeld.turn < turn
               ? {
                   armed: prev.armed,
                   firedEver: prev.firedEver,
                   handled: prev.handled,
+                  ...packHeld(),
                 }
               : {
                   armed: prev.armed,
                   firedEver: prev.firedEver,
                   handled: handled("dropped"),
+                  ...packHeld(),
                 };
           break;
         case "reset":
@@ -511,6 +568,23 @@ export function apply(
       };
     case "plan":
       return { ...base, plan: event.text };
+    case "packages": {
+      const brought = new Map<string, Item>(state.packages?.brought);
+      for (const item of event.brought) {
+        // First-seen wins: initial stock and starting place stay fixed for the game.
+        if (!brought.has(item.ref)) brought.set(item.ref, item);
+      }
+      return {
+        ...base,
+        packages: {
+          use: event.use,
+          agreed: event.agreed,
+          replacing: event.replacing,
+          brought,
+          mine: event.mine,
+        },
+      };
+    }
     case "story":
       return {
         ...base,
@@ -529,7 +603,9 @@ export function apply(
             choices: event.choices,
           },
         ],
-        storyPackages: new Map(state.storyPackages).set(turn, event.packages),
+        storyPackages: state.packages
+          ? new Map(state.storyPackages).set(turn, state.packages)
+          : state.storyPackages,
         unkeptTurns: state.summaries.has(turn)
           ? state.unkeptTurns
           : [...state.unkeptTurns, turn],

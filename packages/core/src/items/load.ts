@@ -1,6 +1,7 @@
 /** Reads a single package's files into a LoadedPackage without ever throwing. */
 import { isItemId, isPackageId, parseRef } from "../refs.js";
 import {
+  MINE,
   SESSION,
   type Item,
   type Json,
@@ -200,8 +201,8 @@ function readManifest(text: string, problems: Problem[]) {
       'package "id" must be lowercase letters, digits and "-", optionally "owner/name"',
       { field: "id" },
     );
-  else if (rawId === SESSION)
-    rep.report(`package id "${SESSION}" is reserved`, { field: "id" });
+  else if (rawId === SESSION || rawId === MINE)
+    rep.report(`package id "${rawId}" is reserved`, { field: "id" });
   else {
     id = rawId;
     rep.setPackage(id);
@@ -328,7 +329,10 @@ function readPkgIds(
       notice,
     });
   const valid = (entry: Json): entry is string =>
-    typeof entry === "string" && isPackageId(entry) && entry !== SESSION;
+    typeof entry === "string" &&
+    isPackageId(entry) &&
+    entry !== SESSION &&
+    entry !== MINE;
   const wrong = raw.filter((entry) => !valid(entry));
   for (const entry of wrong)
     report(

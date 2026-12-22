@@ -10,7 +10,7 @@ import {
   type ThingItem,
 } from "../src/types.js";
 import {
-  buildTestLibrary,
+  makeTestPackages,
   keep,
   makeChar,
   makeNote,
@@ -20,14 +20,14 @@ import {
   makeTrigger,
 } from "./helpers.js";
 
-function makeWorldLibrary(
+function makeWorldPackages(
   opts: {
     readonly throwAbility?: boolean;
     readonly throwGuard?: boolean;
     readonly throwTurnEnd?: boolean;
   } = {},
 ) {
-  return buildTestLibrary([
+  return makeTestPackages([
     {
       id: "harbor",
       name: "Mist Harbor",
@@ -159,7 +159,7 @@ function makeWorldLibrary(
 
 describe("openGame and full turn lifecycle", () => {
   it("runs a whole turn with ability, clamped change, same-turn created character, secret trigger, keeper, and identical system message over three turns", async () => {
-    const library = makeWorldLibrary();
+    const library = makeWorldPackages();
     const store = memoryStore();
 
     const host = scriptedModel([
@@ -234,7 +234,7 @@ describe("openGame and full turn lifecycle", () => {
 
     const game = await openGame({
       id: "g1",
-      library,
+      ...library,
       store,
       models: { host, keeper, judge: silentJudge },
       random: () => 0.75, // floor(0.75 * 20) + 1 = 16
@@ -360,7 +360,7 @@ describe("openGame and full turn lifecycle", () => {
   });
 
   it("catches up keeper one story at a time (oldest first, max 3) after failures while code triggers still run", async () => {
-    const library = makeWorldLibrary();
+    const library = makeWorldPackages();
     const store = memoryStore();
 
     const noEvents = { toolCalls: [{ name: "settle", input: {} }] };
@@ -400,7 +400,7 @@ describe("openGame and full turn lifecycle", () => {
 
     const game = await openGame({
       id: "catchup",
-      library,
+      ...library,
       store,
       models: { host, keeper, judge: silentJudge },
     });
@@ -443,7 +443,7 @@ describe("openGame and full turn lifecycle", () => {
   });
 
   it("prevents double recording, rejects forged keeper secrets, deduplicates correction resends, and keeps accepted entries if correction fails", async () => {
-    const library = makeWorldLibrary();
+    const library = makeWorldPackages();
     const store = memoryStore();
 
     const host = scriptedModel([
@@ -501,7 +501,7 @@ describe("openGame and full turn lifecycle", () => {
 
     const game = await openGame({
       id: "dedupe",
-      library,
+      ...library,
       store,
       models: { host, keeper, judge: silentJudge },
     });
@@ -543,7 +543,7 @@ describe("openGame and full turn lifecycle", () => {
   });
 
   it("handles undo (waiting for settle, keeping target turn's second append), playing on, stale revisions, and crash recovery", async () => {
-    const library = makeWorldLibrary();
+    const library = makeWorldPackages();
     const store = memoryStore();
 
     let releaseTurn2Keeper!: () => void;
@@ -576,7 +576,7 @@ describe("openGame and full turn lifecycle", () => {
 
     const game = await openGame({
       id: "undo-test",
-      library,
+      ...library,
       store,
       models: { host, keeper, judge: silentJudge },
     });
@@ -625,7 +625,7 @@ describe("openGame and full turn lifecycle", () => {
   });
 
   it("recovers an unsettled crashed turn on the next play without calling any model during openGame", async () => {
-    const library = makeWorldLibrary();
+    const library = makeWorldPackages();
     const store = memoryStore();
     const { revision } = await store.read("crash");
 
@@ -639,10 +639,6 @@ describe("openGame and full turn lifecycle", () => {
           actions: [{ text: "arrive" }],
           text: "The boat docks.",
           choices: [],
-          packages: library.packages
-            .map((p) => p.id)
-            .sort()
-            .map((id) => ({ id })),
         },
       },
     ];
@@ -662,7 +658,7 @@ describe("openGame and full turn lifecycle", () => {
     // openGame must NOT call any model.
     const game = await openGame({
       id: "crash",
-      library,
+      ...library,
       store,
       models: { host, keeper, judge: silentJudge },
     });
@@ -693,7 +689,7 @@ describe("openGame and full turn lifecycle", () => {
     ]);
     const game2 = await openGame({
       id: "crash-undo",
-      library,
+      ...library,
       store: store2,
       models: { host: host2, keeper: keeper2, judge: silentJudge },
     });
@@ -714,7 +710,7 @@ describe("openGame and full turn lifecycle", () => {
     await store3.append("crash-undo-zero", rev3, crashedEntries);
     const game3 = await openGame({
       id: "crash-undo-zero",
-      library,
+      ...library,
       store: store3,
       models: { host: scriptedModel([]), keeper: scriptedModel([]) },
     });
@@ -725,7 +721,7 @@ describe("openGame and full turn lifecycle", () => {
 
   it("deduplicates identical ability calls with different key order within one turn", async () => {
     let rollCalls = 0;
-    const lib = buildTestLibrary([
+    const lib = makeTestPackages([
       {
         id: "w",
         start: "s",
@@ -765,7 +761,7 @@ describe("openGame and full turn lifecycle", () => {
     const store = memoryStore();
     const game = await openGame({
       id: "same-turn",
-      library: lib,
+      ...lib,
       store,
       models: { host, keeper },
     });
@@ -783,7 +779,7 @@ describe("openGame and full turn lifecycle", () => {
     const store = memoryStore();
     const ac = new AbortController();
 
-    const library = buildTestLibrary([
+    const library = makeTestPackages([
       {
         id: "w",
         start: "s",
@@ -817,7 +813,7 @@ describe("openGame and full turn lifecycle", () => {
     const keeper = scriptedModel([]);
     const game = await openGame({
       id: "abort-test",
-      library,
+      ...library,
       store,
       models: { host, keeper },
     });
@@ -833,7 +829,7 @@ describe("openGame and full turn lifecycle", () => {
   });
 
   it("reports throwing ability, throwing guard, and throwing onTurnEnd as problems without crashing the turn", async () => {
-    const library = makeWorldLibrary({
+    const library = makeWorldPackages({
       throwAbility: true,
       throwGuard: true,
       throwTurnEnd: true,
@@ -856,7 +852,7 @@ describe("openGame and full turn lifecycle", () => {
 
     const game = await openGame({
       id: "faults",
-      library,
+      ...library,
       store,
       models: { host, keeper, judge: silentJudge },
     });
@@ -874,7 +870,7 @@ describe("openGame and full turn lifecycle", () => {
   });
 
   it("retries once on an empty story with provider-valid history, accepts toolChoice none text with stray tool calls, and fails with nothing stored if still empty", async () => {
-    const library = makeWorldLibrary();
+    const library = makeWorldPackages();
     const store = memoryStore();
 
     const host = scriptedModel([
@@ -899,7 +895,7 @@ describe("openGame and full turn lifecycle", () => {
 
     const game = await openGame({
       id: "empty",
-      library,
+      ...library,
       store,
       limits: { hostCalls: 1 },
       models: { host, keeper, judge: silentJudge },
@@ -937,7 +933,7 @@ describe("openGame and full turn lifecycle", () => {
   });
 
   it("creates nobody twice, and answers the same for a hidden character", async () => {
-    const library = makeWorldLibrary();
+    const library = makeWorldPackages();
     const store = memoryStore();
 
     const host = scriptedModel(["A shadowy figure slips past the dockhand."]);
@@ -963,7 +959,7 @@ describe("openGame and full turn lifecycle", () => {
 
     const game = await openGame({
       id: "hidden-char",
-      library,
+      ...library,
       store,
       models: { host, keeper, judge: silentJudge },
     });
@@ -1034,7 +1030,7 @@ describe("openGame and full turn lifecycle", () => {
     ]);
     const game = await openGame({
       id: "as-written",
-      library: makeWorldLibrary(),
+      ...makeWorldPackages(),
       store,
       models: { host, keeper, judge: silentJudge },
     });
@@ -1075,22 +1071,22 @@ describe("openGame and full turn lifecycle", () => {
   });
 
   it("rejects libraries without start and rejects non-playable or secret player characters", async () => {
-    const noStart = buildTestLibrary([
+    const noStart = makeTestPackages([
       { id: "plugin", items: [makeNote("plugin", "n")] },
     ]);
     await expect(
       openGame({
         id: "no-start",
-        library: noStart,
+        ...noStart,
         store: memoryStore(),
         models: { host: scriptedModel([]), keeper: scriptedModel([]) },
       }),
     ).rejects.toThrow("no valid start");
 
-    const library = makeWorldLibrary();
+    const library = makeWorldPackages();
     const game = await openGame({
       id: "char-check",
-      library,
+      ...library,
       store: memoryStore(),
       models: {
         host: scriptedModel(["Opened."]),
@@ -1120,7 +1116,7 @@ describe("openGame and full turn lifecycle", () => {
   });
 
   it("serializes concurrent play calls so the second waits for the first turn's settle", async () => {
-    const library = makeWorldLibrary();
+    const library = makeWorldPackages();
     const store = memoryStore();
     const order: string[] = [];
 
@@ -1150,7 +1146,7 @@ describe("openGame and full turn lifecycle", () => {
 
     const game = await openGame({
       id: "serial",
-      library,
+      ...library,
       store,
       models: { host, keeper, judge: silentJudge },
     });
@@ -1168,13 +1164,13 @@ describe("openGame and full turn lifecycle", () => {
   });
 
   it("enforces per-half limits and cuts off a hanging model without storing anything", async () => {
-    const library = makeWorldLibrary();
+    const library = makeWorldPackages();
 
     // Hanging host model ignores signal -> hostMs cuts it off with nothing stored.
     const hangStore = memoryStore();
     const hangGame = await openGame({
       id: "hang",
-      library,
+      ...library,
       store: hangStore,
       limits: { hostMs: 40 },
       models: {
@@ -1203,7 +1199,7 @@ describe("openGame and full turn lifecycle", () => {
     ]);
     const budgetGame = await openGame({
       id: "per-half",
-      library,
+      ...library,
       store: budgetStore,
       limits: { hostCalls: 2, settleCalls: 2 },
       models: { host, keeper, judge: silentJudge },
@@ -1219,7 +1215,7 @@ describe("openGame and full turn lifecycle", () => {
 
   it("handles real settle timeout without losing accepted records or leaving an unsettled tail", async () => {
     let hookCalls = 0;
-    const library = buildTestLibrary([
+    const library = makeTestPackages([
       {
         id: "w",
         start: "s",
@@ -1251,7 +1247,7 @@ describe("openGame and full turn lifecycle", () => {
     const storeA = memoryStore();
     const gameA = await openGame({
       id: "settle-to-a",
-      library,
+      ...library,
       store: storeA,
       limits: { settleMs: 35, codeMs: 1_000 },
       models: {
@@ -1283,7 +1279,7 @@ describe("openGame and full turn lifecycle", () => {
     ).toBe(true);
 
     // Case B: hanging onTurnEnd cut off by settleMs=30 (codeMs=1000); settled is stored so next play works!
-    const hangLib = buildTestLibrary([
+    const hangLib = makeTestPackages([
       {
         id: "w",
         start: "s",
@@ -1302,7 +1298,7 @@ describe("openGame and full turn lifecycle", () => {
     const hostB = scriptedModel(["Turn 1.", "Turn 2."]);
     const gameB = await openGame({
       id: "settle-to-b",
-      library: hangLib,
+      ...hangLib,
       store: storeB,
       limits: { settleMs: 30, codeMs: 1_000 },
       models: {
@@ -1323,7 +1319,7 @@ describe("openGame and full turn lifecycle", () => {
   });
 
   it("processes catch-up condition triggers per story so failure or false-after-true does not drop resets", async () => {
-    const library = buildTestLibrary([
+    const library = makeTestPackages([
       {
         id: "w",
         start: "s",
@@ -1363,7 +1359,7 @@ describe("openGame and full turn lifecycle", () => {
 
     const game = await openGame({
       id: "per-story-catchup",
-      library,
+      ...library,
       store,
       models: { host, keeper },
     });
@@ -1389,7 +1385,7 @@ describe("openGame and full turn lifecycle", () => {
   });
 
   it("keeps push/remove distinct during keeper correction and treats multiple record calls in one reply as one round", async () => {
-    const library = buildTestLibrary([
+    const library = makeTestPackages([
       {
         id: "w",
         start: "s",
@@ -1459,7 +1455,7 @@ describe("openGame and full turn lifecycle", () => {
 
     const game = await openGame({
       id: "keeper-batch",
-      library,
+      ...library,
       store,
       models: { host, keeper },
     });
@@ -1516,7 +1512,7 @@ describe("openGame and full turn lifecycle", () => {
   });
 
   it("shows the keeper the characters that matter first and omits triggers from keeper prompts", async () => {
-    const library = buildTestLibrary([
+    const library = makeTestPackages([
       {
         id: "w",
         start: "s",
@@ -1541,7 +1537,7 @@ describe("openGame and full turn lifecycle", () => {
     const keeper = scriptedModel([keep("Mara waves.")]);
     const game = await openGame({
       id: "cut",
-      library,
+      ...library,
       store,
       models: {
         host: scriptedModel(["Mara waves at you."]),
@@ -1564,7 +1560,7 @@ describe("openGame and full turn lifecycle", () => {
 
   it("shows both agents every state of many packages, and says so when some do not fit", async () => {
     const play = async (packages: number) => {
-      const library = buildTestLibrary([
+      const library = makeTestPackages([
         {
           id: "world",
           start: "s",
@@ -1607,7 +1603,7 @@ describe("openGame and full turn lifecycle", () => {
       const keeper = scriptedModel([keep("One."), keep("Two.")]);
       const game = await openGame({
         id: "g",
-        library,
+        ...library,
         store: memoryStore(),
         models: { host, keeper },
       });
@@ -1644,7 +1640,7 @@ describe("openGame and full turn lifecycle", () => {
   });
 
   it("validates limits and language before reading store, isolates choices, rejects start on non-empty log without settling, and survives null-proto throws", async () => {
-    const library = makeWorldLibrary();
+    const library = makeWorldPackages();
 
     // Invalid limits and invalid language throw BEFORE store.read is ever called.
     let reads = 0;
@@ -1668,7 +1664,7 @@ describe("openGame and full turn lifecycle", () => {
       await expect(
         openGame({
           id: "bad-opts",
-          library,
+          ...library,
           store: countingStore,
           models: { host: scriptedModel([]), keeper: scriptedModel([]) },
           ...opts,
@@ -1680,7 +1676,7 @@ describe("openGame and full turn lifecycle", () => {
     // Explicit undefined in limits uses defaults.
     const okGame = await openGame({
       id: "undef-limits",
-      library,
+      ...library,
       store: memoryStore(),
       limits: { hostCalls: undefined, settleMs: undefined },
       models: {
@@ -1706,17 +1702,13 @@ describe("openGame and full turn lifecycle", () => {
           actions: [{ text: "go" }],
           text: "First.",
           choices: [],
-          packages: library.packages
-            .map((p) => p.id)
-            .sort()
-            .map((id) => ({ id })),
         },
       },
     ]);
     const keeperUnused = scriptedModel([]);
     const crashGame = await openGame({
       id: "unsettled-start",
-      library,
+      ...library,
       store: crashStore,
       models: { host: scriptedModel([]), keeper: keeperUnused },
     });
@@ -1725,7 +1717,7 @@ describe("openGame and full turn lifecycle", () => {
     expect((await crashStore.read("unsettled-start")).entries).toHaveLength(1);
 
     // Null-prototype thrown by onTurnEnd still settles; null-prototype rejected by store.append keeps settled non-rejecting & undo working.
-    const nullErrLib = buildTestLibrary([
+    const nullErrLib = makeTestPackages([
       {
         id: "w",
         start: "s",
@@ -1752,7 +1744,7 @@ describe("openGame and full turn lifecycle", () => {
     };
     const nullGame = await openGame({
       id: "null-err",
-      library: nullErrLib,
+      ...nullErrLib,
       store: flakyStore,
       models: {
         host: scriptedModel(["Story."]),
@@ -1769,7 +1761,7 @@ describe("openGame and full turn lifecycle", () => {
 
   it("strips hidden about links from both loaded and newly created public characters in view() and other packages' ctx.items", async () => {
     let seenByOther: (string | undefined)[] = [];
-    const library = buildTestLibrary([
+    const library = makeTestPackages([
       {
         id: "w",
         start: "s",
@@ -1822,7 +1814,7 @@ describe("openGame and full turn lifecycle", () => {
 
     const game = await openGame({
       id: "strip-about",
-      library,
+      ...library,
       store: memoryStore(),
       models: { host, keeper: scriptedModel([keep("Ok.")]) },
     });
@@ -1859,7 +1851,7 @@ describe("openGame and full turn lifecycle", () => {
         }),
       ],
     };
-    const lib1 = buildTestLibrary([baseWorld]);
+    const lib1 = makeTestPackages([baseWorld]);
     const store = memoryStore();
 
     const host1 = scriptedModel([
@@ -1896,7 +1888,7 @@ describe("openGame and full turn lifecycle", () => {
 
     const game1 = await openGame({
       id: "stock-reopen",
-      library: lib1,
+      ...lib1,
       store,
       models: { host: host1, keeper: keeper1 },
     });
@@ -1910,9 +1902,10 @@ describe("openGame and full turn lifecycle", () => {
     expect(host1.requests[0]!.messages.at(-1)!.text).toContain(
       "player (Mara, w#mara): Coin (w#coin) x3",
     );
-    // Log starts with `player` event before the opening turn's give/move.
+    // Log starts with `packages`, then `player` before the opening turn's give/move.
     const logAfter1 = (await store.read("stock-reopen")).entries;
-    expect(logAfter1[0]!.event).toEqual({
+    expect(logAfter1[0]!.event.type).toBe("packages");
+    expect(logAfter1[1]!.event).toEqual({
       type: "player",
       character: "w#mara",
     });
@@ -1937,7 +1930,7 @@ describe("openGame and full turn lifecycle", () => {
     ]);
 
     // Reopen the same store with an extra plugin added mid-game -> its opening stock takes effect immediately!
-    const lib2 = buildTestLibrary([
+    const lib2 = makeTestPackages([
       baseWorld,
       {
         id: "gear",
@@ -1952,7 +1945,7 @@ describe("openGame and full turn lifecycle", () => {
     ]);
     const game2 = await openGame({
       id: "stock-reopen",
-      library: lib2,
+      ...lib2,
       store,
       models: { host: scriptedModel([]), keeper: scriptedModel([]) },
     });
@@ -1964,7 +1957,7 @@ describe("openGame and full turn lifecycle", () => {
   });
 
   it("reveals a secret thing uniformly across host prompt, look, keeper prompt, and GameView once held by player and stays public afterwards", async () => {
-    const library = buildTestLibrary([
+    const library = makeTestPackages([
       {
         id: "w",
         start: "pier",
@@ -2028,7 +2021,7 @@ describe("openGame and full turn lifecycle", () => {
 
     const game = await openGame({
       id: "secret-thing-visibility",
-      library,
+      ...library,
       store,
       models: { host, keeper },
     });
@@ -2095,7 +2088,7 @@ describe("openGame and full turn lifecycle", () => {
     const replayKeeper = scriptedModel([keep("Quiet.")]);
     const reopened = await openGame({
       id: "secret-thing-visibility",
-      library,
+      ...library,
       store,
       models: { host: replayHost, keeper: replayKeeper },
     });
@@ -2114,7 +2107,7 @@ describe("openGame and full turn lifecycle", () => {
     const openingKeeper = scriptedModel([keep("Opening.")]);
     const openedAsLin = await openGame({
       id: "secret-opening-as-holder",
-      library,
+      ...library,
       store: memoryStore(),
       models: { host: openingHost, keeper: openingKeeper },
     });
@@ -2128,7 +2121,7 @@ describe("openGame and full turn lifecycle", () => {
   });
 
   it("uses live settleDraft state during catch-up so keeper sees and blocks trigger gives/changes", async () => {
-    const library = buildTestLibrary([
+    const library = makeTestPackages([
       {
         id: "w",
         start: "s",
@@ -2178,7 +2171,7 @@ describe("openGame and full turn lifecycle", () => {
     ]);
     const game = await openGame({
       id: "catchup-trigger-dedupe",
-      library,
+      ...library,
       store,
       models: { host: scriptedModel(["Turn 1.", "Turn 2."]), keeper },
     });
@@ -2201,7 +2194,7 @@ describe("openGame and full turn lifecycle", () => {
   });
 
   it("writes player event before host runs when first character is chosen on a later play() turn", async () => {
-    const library = buildTestLibrary([
+    const library = makeTestPackages([
       {
         id: "w",
         start: "intro",
@@ -2263,7 +2256,7 @@ describe("openGame and full turn lifecycle", () => {
 
     const game = await openGame({
       id: "late-player",
-      library,
+      ...library,
       store,
       models: { host, keeper },
     });
@@ -2321,7 +2314,7 @@ describe("openGame and full turn lifecycle", () => {
   ])(
     "settles a turn again before the next one when the keeper failed, leaving the same log: $name",
     async ({ turn1, record, character, turn2, expected }) => {
-      const library = buildTestLibrary([
+      const library = makeTestPackages([
         {
           id: "w",
           start: "intro",
@@ -2351,7 +2344,9 @@ describe("openGame and full turn lifecycle", () => {
           },
         },
       ]);
-      const coin = library.items.get("w#coin") as ThingItem;
+      const coin = library.packages[0]!.items.find(
+        (i) => i.ref === "w#coin",
+      ) as ThingItem;
       const run = { state: "energy", add: -3, why: "ran" };
       const logs: LogEntry[][] = [];
       const hostTurn = (
@@ -2369,7 +2364,7 @@ describe("openGame and full turn lifecycle", () => {
         const store = memoryStore();
         const game = await openGame({
           id: "made-up",
-          library,
+          ...library,
           store,
           models: {
             host: scriptedModel(
@@ -2413,7 +2408,7 @@ describe("openGame and full turn lifecycle", () => {
   );
 
   it("chains condition triggers at turn start (including opening and turn: N), host writes, keeper, onTurnEnd, and every-turn", async () => {
-    const library = buildTestLibrary([
+    const library = makeTestPackages([
       {
         id: "w",
         start: "pier",
@@ -2514,7 +2509,7 @@ describe("openGame and full turn lifecycle", () => {
 
     const game = await openGame({
       id: "four-chains",
-      library,
+      ...library,
       store,
       models: { host, keeper },
     });
@@ -2549,7 +2544,7 @@ describe("openGame and full turn lifecycle", () => {
   });
 
   it("defers post-story reveal/end/secret-thing to next turn start Must happen, handles keeper held -> host settle, and restores exact state after undo and reopen", async () => {
-    const library = buildTestLibrary([
+    const library = makeTestPackages([
       {
         id: "w",
         start: "pier",
@@ -2685,7 +2680,7 @@ describe("openGame and full turn lifecycle", () => {
 
     const game = await openGame({
       id: "deferred-and-undo",
-      library,
+      ...library,
       store,
       models: { host, keeper, judge: silentJudge },
     });
@@ -2753,7 +2748,7 @@ describe("openGame and full turn lifecycle", () => {
     await game.undo(1);
     const reopened = await openGame({
       id: "deferred-and-undo",
-      library,
+      ...library,
       store,
       models: {
         host: scriptedModel([
@@ -2795,7 +2790,7 @@ describe("openGame and full turn lifecycle", () => {
   });
 
   it("shows refused event trigger in # Did not take effect after story and preserves held once/ending checks", async () => {
-    const library = buildTestLibrary([
+    const library = makeTestPackages([
       {
         id: "w",
         start: "s",
@@ -2835,7 +2830,6 @@ describe("openGame and full turn lifecycle", () => {
           actions: [],
           text: "Turn 1.",
           choices: [],
-          packages: [{ id: "w" }],
         },
       },
       {
@@ -2880,7 +2874,7 @@ describe("openGame and full turn lifecycle", () => {
     const keeper = scriptedModel([keep("Turn 2.")]);
     const game = await openGame({
       id: "refuse-check",
-      library,
+      ...library,
       store,
       models: { host, keeper },
     });

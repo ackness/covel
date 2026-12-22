@@ -20,9 +20,11 @@ import {
   buildLibrary,
   loadPackage,
   type DecisionModel,
-  type BuiltLibrary,
+  type Library,
+  type LoadedPackage,
   type Model,
   type OpeningPlayer,
+  type PackageCode,
 } from "@covel/core";
 import { formatProblem } from "./check.js";
 import {
@@ -305,16 +307,17 @@ export async function runTrial(options: TrialOptions): Promise<TrialRunResult> {
     let workerError: string | undefined;
 
     if (pending.length > 0 && !counter.stopped) {
-      const libraries = await buildArmLibraries(loadedArms, pendingArms);
-      if (typeof libraries === "string") {
-        options.print?.(libraries);
-        return { exitCode: 1, output: libraries };
+      const armInputs = await prepareArmInputs(loadedArms, pendingArms);
+      if (typeof armInputs === "string") {
+        options.print?.(armInputs);
+        return { exitCode: 1, output: armInputs };
       }
 
       let cursor = 0;
       const worker = async (): Promise<void> => {
         while (cursor < pending.length && !counter.stopped) {
           const job = pending[cursor++]!;
+          const input = armInputs.get(job.arm)!;
           try {
             results.set(
               job.runDir,
@@ -326,7 +329,8 @@ export async function runTrial(options: TrialOptions): Promise<TrialRunResult> {
                 arm: job.arm,
                 run: job.run,
                 runDir: job.runDir,
-                library: libraries.get(job.arm)!,
+                packages: input.packages,
+                code: input.code,
                 modelsConfig: options,
                 counter,
               }),
@@ -541,7 +545,7 @@ function uniqueCodePackages(
 function collectLibraryErrors(
   arm: string,
   entries: readonly PackageWithDir[],
-  lib: BuiltLibrary,
+  lib: Library,
 ): string[] {
   const dirByPkg = new Map(
     entries
@@ -557,23 +561,26 @@ function collectLibraryErrors(
   return msgs;
 }
 
-async function buildArmLibraries(
+interface ArmInput {
+  readonly packages: readonly LoadedPackage[];
+  readonly code: ReadonlyMap<string, PackageCode>;
+}
+
+async function prepareArmInputs(
   loadedArms: ReadonlyMap<string, PackageWithDir[]>,
   neededArms: ReadonlySet<string>,
-): Promise<Map<string, BuiltLibrary> | string> {
-  const libraries = new Map<string, BuiltLibrary>();
+): Promise<Map<string, ArmInput> | string> {
+  const inputs = new Map<string, ArmInput>();
   for (const arm of neededArms) {
     const entries = loadedArms.get(arm) ?? [];
     const code = await loadPackageCode(entries, { allowCode: true });
-    const lib = buildLibrary(
-      entries.map((e) => e.pkg),
-      { code },
-    );
+    const packages = entries.map((e) => e.pkg);
+    const lib = buildLibrary(packages, { code });
     const errors = collectLibraryErrors(arm, entries, lib);
     if (errors.length > 0) return errors.join("\n");
-    libraries.set(arm, lib);
+    inputs.set(arm, { packages, code });
   }
-  return libraries;
+  return inputs;
 }
 
 function readCallsLog(filePath: string): {

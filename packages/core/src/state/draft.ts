@@ -87,6 +87,30 @@ export const ownerPackageOf = (by: Actor): string | undefined =>
       ? packageOf(by.ref)
       : undefined;
 
+/**
+ * Resolves the acting package for permission checks. Replaced triggers keep
+ * the world's ref for bookkeeping while carrying the extension's `.package`.
+ */
+export const actorPackageOf = (
+  by: Actor,
+  library: Library,
+): string | undefined =>
+  by.kind === "trigger"
+    ? (library.triggers.get(by.ref)?.package ?? packageOf(by.ref))
+    : ownerPackageOf(by);
+
+/** True when a plugin trigger/effect may write public locked items of `targetPkg`. */
+function triggerCanWritePackage(
+  fromPkg: string | undefined,
+  targetPkg: string,
+  library: Library,
+): boolean {
+  if (!fromPkg) return false;
+  if (fromPkg === targetPkg) return true;
+  const info = library.packages.find((p) => p.id === fromPkg);
+  return info?.kind === "plugin" && info.needs.includes(targetPkg);
+}
+
 /** The single place that decides which library items an actor can see. */
 export function libraryForActor(library: Library, by: Actor): Library {
   if (by.kind === "keeper")
@@ -166,7 +190,12 @@ export class Draft {
 
   /** The state that `by` means, among those it can see. */
   private locate(by: Actor, name: string) {
-    return locate(this.viewFor(by), name, ownerPackageOf(by), isCode(by));
+    return locate(
+      this.viewFor(by),
+      name,
+      actorPackageOf(by, this.library),
+      isCode(by),
+    );
   }
 
   /** Reads a state value through `by`'s visibility and package scope. */
@@ -202,14 +231,24 @@ export class Draft {
     if (typeof raw.state !== "string") return "change needs a state name";
     if (typeof raw.why !== "string") return "a change must say why";
 
-    const from = ownerPackageOf(by);
+    const from = actorPackageOf(by, this.library);
     const loc = this.locate(by, raw.state);
     if (!loc.ok) return formatUnresolved(loc, by.kind === "host");
     if (loc.key === "*")
       return `state "${loc.state.ref}" needs one character in [...], not "*"`;
 
     const { state: st, key, path } = loc;
-    if (st.byOwner && from !== st.package)
+    if (by.kind === "trigger" && st.secret && from !== st.package)
+      return "target is not available";
+    if (
+      st.byOwner &&
+      from !== st.package &&
+      !(
+        by.kind === "trigger" &&
+        !st.secret &&
+        triggerCanWritePackage(from, st.package, this.library)
+      )
+    )
       return `state "${st.ref}" is locked (by: owner) and can only be changed by code or triggers of package "${st.package}"`;
     const why = raw.why.trim();
     if (!why && by.kind !== "trigger") return "a change must say why";
@@ -292,7 +331,7 @@ export class Draft {
     if (!why && by.kind !== "trigger") return "give must say why";
 
     const lib = view ?? this.viewFor(by);
-    const fromPkg = ownerPackageOf(by);
+    const fromPkg = actorPackageOf(by, this.library);
     const withHint = by.kind === "host";
     const resolved: Give[] = [];
 
@@ -319,7 +358,17 @@ export class Draft {
       const thing = lib.items.get(tRes.ref)!;
       if (thing.type !== "thing")
         return `"${entry.thing}" is a ${thing.type}, not a thing`;
-      if (thing.byOwner && fromPkg !== thing.package)
+      if (by.kind === "trigger" && thing.secret && fromPkg !== thing.package)
+        return "target is not available";
+      if (
+        thing.byOwner &&
+        fromPkg !== thing.package &&
+        !(
+          by.kind === "trigger" &&
+          !thing.secret &&
+          triggerCanWritePackage(fromPkg, thing.package, this.library)
+        )
+      )
         return `thing "${thing.ref}" is locked (by: owner) and can only be given by package "${thing.package}"`;
 
       const fRes = resolveHolder(lib, entry.from, {

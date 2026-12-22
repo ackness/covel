@@ -6,7 +6,7 @@
 import { createCallBudget, runAgentLoop } from "../agents/index.js";
 import { objSchema } from "../agents/schemas.js";
 import { neutralizeTags } from "../context/index.js";
-import { buildLibrary } from "../items/index.js";
+import { assembleLibrary } from "../items/index.js";
 import { errorMessage } from "../state/index.js";
 import type {
   Json,
@@ -30,6 +30,7 @@ import {
 } from "./lock.js";
 import {
   buildEffectSystemPrompt,
+  buildReplaceableWorldRules,
   buildTranslateSystemPrompt,
   buildTriggerInventory,
 } from "./prompt.js";
@@ -137,9 +138,10 @@ export async function translateRules(
   // Unreadable source files in the package or any --with package would hide names or break types.
   if (lock.loadErrors.length > 0)
     throw new Error(formatLoadErrors(lock.loadErrors));
-  const library = buildLibrary([pkg, ...(options.withPackages ?? [])], {
+  const assembled = assembleLibrary([pkg, ...(options.withPackages ?? [])], {
     code: "unchecked",
   });
+  const library = assembled.library;
   if (!library.packages.some((p) => p.id === info.id)) {
     const fault = library.problems.find(
       (p) => p.level === "error" && p.package === info.id,
@@ -158,11 +160,18 @@ export async function translateRules(
   }
 
   const inventory = buildTriggerInventory(pkg, library);
+  const replaceableRules = buildReplaceableWorldRules(
+    pkg,
+    options.withPackages ?? [],
+    library,
+    assembled.originals,
+  );
   const groups = [
     {
       kind: "rule" as const,
       queue: toTranslate.filter((s) => s.kind === "rule"),
-      buildPrompt: buildTranslateSystemPrompt,
+      buildPrompt: (p: typeof info, inv: string) =>
+        buildTranslateSystemPrompt(p, inv, replaceableRules),
     },
     {
       kind: "effect" as const,

@@ -489,7 +489,6 @@ describe("runConditionTriggers", () => {
       actions: [],
       text: "T1.",
       choices: [],
-      packages: [{ id: "w" }],
     });
     hd1.change(
       { kind: "keeper" },
@@ -635,7 +634,6 @@ describe("runConditionTriggers", () => {
           actions: [],
           text: "Turn 1 story.",
           choices: [],
-          packages: [{ id: "w" }],
         },
       },
     ]);
@@ -696,7 +694,6 @@ describe("runConditionTriggers", () => {
             actions: [],
             text: "Turn 1 story.",
             choices: [],
-            packages: [{ id: "w" }],
           },
         },
       ],

@@ -339,7 +339,7 @@ export function runAfterLastStep(
       ? draft.state.storyPackages.get(storyTurn)
       : undefined;
   const allowedEachPkgs = earlierPkgs
-    ? new Set(earlierPkgs.map((p) => p.id))
+    ? new Set(earlierPkgs.use.map((p) => p.id))
     : undefined;
 
   const applied = new Set<string>();

@@ -173,11 +173,12 @@ const FRAMEWORK_CHINESE_LINES = {
   "apps/server/src/routes/api/session/action-kinds.ts": 6,
   "apps/server/src/routes/api/session/commands.ts": 4,
   "apps/server/src/routes/misc-api/plugin-flow.ts": 6,
-  // Author-facing Chinese/English plain-language create/rule rendering and CLI output.
+  // Author-facing and player-facing Chinese/English plain-language rendering and CLI output.
   "packages/core/src/create/choices.ts": 14,
   "packages/core/src/create/listing.ts": 70,
-  "packages/core/src/rules/describe.ts": 85,
+  "packages/core/src/rules/describe.ts": 94,
   "packages/kit/src/create.ts": 34,
+  "packages/kit/src/play.ts": 12,
   "packages/kit/src/rules.ts": 14,
   // Player-name locale pair written into imported world content.
   "apps/server/src/world-import/st/macros.ts": 1,

@@ -34,6 +34,7 @@ const TRIGGER_ALLOWED_FIELDS = [
   "about",
   "keys",
   "each",
+  "replaces",
   "when",
   "event",
   "repeat",
@@ -54,7 +55,14 @@ const WORLD_TRIGGER_HINT = 'in a world, use "tell" or write a "rule"';
 
 export type TriggerFields = Pick<
   TriggerItem,
-  "each" | "when" | "event" | "repeat" | "chance" | "outcomes" | "forbid"
+  | "each"
+  | "replaces"
+  | "when"
+  | "event"
+  | "repeat"
+  | "chance"
+  | "outcomes"
+  | "forbid"
 >;
 
 export interface ReadDoOptions {
@@ -85,8 +93,10 @@ export function readTriggerFields(
   r: RecordReader,
   report: Report,
   pkgKind?: PackageInfo["kind"],
+  pkg?: string,
 ): TriggerFields | undefined {
   const rawEach = r.raw("each");
+  const rawReplaces = r.raw("replaces");
   const rawWhen = r.raw("when");
   const rawEvent = r.raw("event");
   const rawRepeat = r.raw("repeat");
@@ -99,6 +109,7 @@ export function readTriggerFields(
     return readEachTriggerFields(
       {
         rawEach,
+        rawReplaces,
         rawWhen,
         rawEvent,
         rawRepeat,
@@ -112,6 +123,41 @@ export function readTriggerFields(
     );
   }
 
+  let replaces: string | undefined;
+  if (rawReplaces !== undefined) {
+    if (pkgKind === "world") {
+      report('a world package cannot use "replaces" in a trigger', {
+        field: "replaces",
+        hint: WORLD_TRIGGER_HINT,
+      });
+    } else {
+      const rp =
+        typeof rawReplaces === "string" ? parseRef(rawReplaces) : undefined;
+      if (
+        typeof rawReplaces !== "string" ||
+        !rp ||
+        !rp.package ||
+        rp.key !== undefined ||
+        rp.path.length > 0
+      ) {
+        report(
+          '"replaces" must be a full trigger reference like "world#trigger-id"',
+          { field: "replaces" },
+        );
+      } else if (pkg !== undefined && rp.package === pkg) {
+        report(
+          `"replaces" cannot target a trigger of the same package "${pkg}"`,
+          {
+            field: "replaces",
+          },
+        );
+      } else {
+        replaces = `${rp.package}#${rp.id}`;
+      }
+    }
+  }
+  const hasReplaces = rawReplaces !== undefined;
+
   const repeat = r.oneOf("repeat", ["every-turn", "once"] as const);
   const when = rawWhen !== undefined ? readWhen(rawWhen, report) : undefined;
   const event =
@@ -121,7 +167,7 @@ export function readTriggerFields(
   const chance =
     rawChance !== undefined ? readChance(rawChance, report) : undefined;
 
-  if (rawWhen === undefined && rawEvent === undefined) {
+  if (!hasReplaces && rawWhen === undefined && rawEvent === undefined) {
     report('trigger needs "when" or "event"');
   }
 
@@ -149,14 +195,14 @@ export function readTriggerFields(
     if (actions) outcomes = [{ do: actions }];
   }
   if (hasCases) {
-    if (rawEvent === undefined)
+    if (!hasReplaces && rawEvent === undefined)
       report('"cases" requires "event"', { field: "cases" });
     const parsed = readCases(rawCases, report, doOpts);
     if (parsed && !hasDo) outcomes = parsed;
   }
   if (hasForbid) {
     forbid = readBoundedText(rawForbid, "forbid", "forbid", MAX_FORBID, report);
-    if (rawWhen === undefined)
+    if (!hasReplaces && rawWhen === undefined)
       report('"forbid" requires "when"', { field: "forbid" });
     if (rawEvent !== undefined)
       report('"forbid" cannot be used with "event"', { field: "event" });
@@ -180,8 +226,11 @@ export function readTriggerFields(
     }
   }
 
+  if (hasReplaces && replaces === undefined) return undefined;
+
   if (hasForbid && effectCount === 1 && forbid !== undefined) {
     return {
+      ...(replaces !== undefined ? { replaces } : {}),
       ...(when !== undefined ? { when } : {}),
       outcomes: [],
       forbid,
@@ -189,6 +238,7 @@ export function readTriggerFields(
   }
   if (effectCount === 1 && outcomes !== undefined) {
     return {
+      ...(replaces !== undefined ? { replaces } : {}),
       ...(when !== undefined ? { when } : {}),
       ...(event !== undefined ? { event } : {}),
       ...(repeat !== undefined ? { repeat } : {}),
@@ -202,6 +252,7 @@ export function readTriggerFields(
 function readEachTriggerFields(
   raw: {
     readonly rawEach: Json;
+    readonly rawReplaces: Json | undefined;
     readonly rawWhen: Json | undefined;
     readonly rawEvent: Json | undefined;
     readonly rawRepeat: Json | undefined;
@@ -238,6 +289,7 @@ function readEachTriggerFields(
   }
 
   for (const [name, value] of [
+    ["replaces", raw.rawReplaces],
     ["when", raw.rawWhen],
     ["repeat", raw.rawRepeat],
     ["chance", raw.rawChance],

@@ -1,0 +1,7 @@
+kind: plugin
+id: harbor-fog
+name: 雾港海雾
+version: 1.0.0
+language: zh-CN
+needs: [mist-harbor]
+description: 给雾港加上浓雾、信号箭与起雾时的额外耗油。

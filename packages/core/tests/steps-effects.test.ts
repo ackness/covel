@@ -141,7 +141,8 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     ).toBeUndefined();
 
     const quests = loadPackage(files({ "package.yaml": QUEST_PLUGIN_YAML }));
-    const libWith = buildLibrary([world, quests]);
+    const pkgsWith = [world, quests];
+    const libWith = buildLibrary(pkgsWith);
     expect(libWith.problems.filter((p) => p.level === "error")).toEqual([]);
     expect([...libWith.triggers.keys()]).toEqual([
       "harbor#lens.steps.1",
@@ -161,7 +162,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     ]);
     const game = await openGame({
       id: "no-steps-in-look",
-      library: libWith,
+      packages: pkgsWith,
       store: memoryStore(),
       models: {
         host,
@@ -190,7 +191,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
       effects: [LENS_EFFECT],
     });
     const quests = loadPackage(files({ "package.yaml": QUEST_PLUGIN_YAML }));
-    const library = buildLibrary([world, quests]);
+    const pkgs = [world, quests];
     const store = memoryStore();
 
     const host = scriptedModel([
@@ -205,7 +206,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     ]);
     const game = await openGame({
       id: "order-test",
-      library,
+      packages: pkgs,
       store,
       models: {
         host,
@@ -244,7 +245,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     // Reopen save -> identical state & notices!
     const reopened = await openGame({
       id: "order-test",
-      library,
+      packages: pkgs,
       store,
       models: { host: scriptedModel([]), keeper: scriptedModel([]) },
     });
@@ -267,7 +268,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
       effects: [LENS_EFFECT],
     });
     const quests = loadPackage(files({ "package.yaml": QUEST_PLUGIN_YAML }));
-    const library = buildLibrary([world, quests]);
+    const pkgs = [world, quests];
 
     // Case A: DecisionModel — Turn 1 nothing happens (1 call); Turn 2 both steps happen (2 calls, 2nd has AFTER + separate).
     const decisionRequests: DecisionRequest[] = [];
@@ -288,7 +289,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     };
     const gameD = await openGame({
       id: "judge-dec",
-      library,
+      packages: pkgs,
       store: memoryStore(),
       models: {
         host: scriptedModel([
@@ -344,7 +345,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     ]);
     const gameL = await openGame({
       id: "judge-llm",
-      library,
+      packages: pkgs,
       store: memoryStore(),
       models: {
         host: scriptedModel([
@@ -382,7 +383,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
 `;
     const world = makeHarborWorld({ extraItems: fourSteps });
     const quests = loadPackage(files({ "package.yaml": QUEST_PLUGIN_YAML }));
-    const library = buildLibrary([world, quests]);
+    const pkgs = [world, quests];
     const store = memoryStore();
 
     let judgeCalls = 0;
@@ -407,7 +408,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     ]);
     const game = await openGame({
       id: "budget-reserve",
-      library,
+      packages: pkgs,
       store,
       limits: { settleCalls: 6 },
       models: {
@@ -463,7 +464,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
       ],
       [quests, "short 3 of 铜币 (harbor#coin) (do not grant it yourself)"],
     ] as const) {
-      const poorLib = buildLibrary([poorWorld, plugin]);
+      const poorPkgs = [poorWorld, plugin];
       const hostPoor = scriptedModel([
         "开场。",
         settleCall([
@@ -474,7 +475,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
       ]);
       const gamePoor = await openGame({
         id: "poor",
-        library: poorLib,
+        packages: poorPkgs,
         store: memoryStore(),
         models: {
           host: hostPoor,
@@ -512,7 +513,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     ]);
     const gameUnconf = await openGame({
       id: "unconf",
-      library: buildLibrary([unconfWorld, quests]),
+      packages: [unconfWorld, quests],
       store: memoryStore(),
       models: {
         host: hostUnconf,
@@ -565,10 +566,10 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
       }),
     );
     const storeTwo = memoryStore();
-    const libTwo = buildLibrary([manyWorld, quests, pluginB]);
+    const pkgsTwo = [manyWorld, quests, pluginB];
     const gameTwo = await openGame({
       id: "two-each",
-      library: libTwo,
+      packages: pkgsTwo,
       store: storeTwo,
       models: {
         host: scriptedModel([
@@ -596,10 +597,10 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     ]);
 
     // 4. Uninstall plugin, play a turn, reinstall plugin -> never re-fires or re-grants!
-    const libUninstalled = buildLibrary([manyWorld]);
+    const pkgsUninstalled = [manyWorld];
     const gameOff = await openGame({
       id: "two-each",
-      library: libUninstalled,
+      packages: pkgsUninstalled,
       store: storeTwo,
       models: {
         host: scriptedModel(["无插件回合。"]),
@@ -613,7 +614,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
 
     const gameBack = await openGame({
       id: "two-each",
-      library: libTwo,
+      packages: pkgsTwo,
       store: storeTwo,
       models: {
         host: scriptedModel(["装回插件。"]),
@@ -658,13 +659,13 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
       (badLib.items.get("harbor#lens") as OtherItem).effects,
     ).toBeUndefined();
 
-    // Plugin `each` trigger trying to touch world's locked state is rejected at buildLibrary.
-    const greedyPlugin = loadPackage(
+    // Plugin `each` trigger without `harbor` in `needs` cannot touch world items;
+    // with `needs: [harbor]`, it CAN target public locked items (gated by consent in openGame).
+    const greedyPluginNoNeed = loadPackage(
       files({
         "package.yaml": [
           "kind: plugin",
           "id: greedy",
-          "needs: [harbor]",
           "items:",
           "  - { type: type, id: quest, fields: { steps: [event], reward: effect } }",
           '  - { type: trigger, id: steal, each: quest, event: steps, do: [{ set: { "harbor#score": 99 } }, { apply: reward }] }',
@@ -675,7 +676,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
       extraItems: LENS_QUEST_ITEM,
       effects: [LENS_EFFECT],
     });
-    const greedyLib = buildLibrary([okWorld, greedyPlugin]);
+    const greedyLib = buildLibrary([okWorld, greedyPluginNoNeed]);
     expect(greedyLib.items.has("greedy#steal")).toBe(false);
     expect(
       greedyLib.problems.some((p) => p.level === "error" && p.item === "steal"),
@@ -697,14 +698,15 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
         },
       ],
     });
-    const goodLib = buildLibrary([
+    const goodPkgs = [
       lockedEffWorld,
       loadPackage(files({ "package.yaml": QUEST_PLUGIN_YAML })),
-    ]);
+    ];
+    const goodLib = buildLibrary(goodPkgs);
     expect(goodLib.problems.filter((p) => p.level === "error")).toEqual([]);
     const g = await openGame({
       id: "world-locked-eff",
-      library: goodLib,
+      packages: goodPkgs,
       store: memoryStore(),
       models: {
         host: scriptedModel([
@@ -774,7 +776,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
         },
       ],
     ]);
-    const library = buildLibrary([world, quests], { code });
+    const pkgs = [world, quests];
 
     const judgeHitsHidden = scriptedDecisionModel([
       { answers: { e0: { kind: "boolean", probability: 0.96 } } },
@@ -798,7 +800,8 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
 
     const game = await openGame({
       id: "secret-quest",
-      library,
+      packages: pkgs,
+      code,
       store: memoryStore(),
       models: { host, keeper, judge: judgeHitsHidden },
     });
@@ -855,22 +858,22 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     const seen: Record<string, string[]> = {};
     const game = await openGame({
       id: "type-name",
-      library: buildLibrary([world, quests], {
-        code: new Map<string, PackageCode>([
-          [
-            "quests",
-            {
-              onTurnEnd(ctx) {
-                for (const type of ["quest", "character", "quests#profile"])
-                  seen[type] = ctx
-                    .items(type)
-                    .map((i) => i.ref)
-                    .sort();
-              },
+      packages: [world, quests],
+      code: new Map<string, PackageCode>([
+        [
+          "quests",
+          {
+            onTurnEnd(ctx) {
+              for (const type of ["quest", "character", "quests#profile"])
+                seen[type] = ctx
+                  .items(type)
+                  .map((i) => i.ref)
+                  .sort();
             },
-          ],
-        ]),
-      }),
+          },
+        ],
+      ]),
+
       store: memoryStore(),
       models: {
         host: scriptedModel(["开场。"]),
@@ -915,14 +918,14 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
           },
         ],
       });
-      const library = buildLibrary([
+      const pkgs = [
         world,
         loadPackage(files({ "package.yaml": QUEST_PLUGIN_YAML })),
-      ]);
+      ];
       const store = memoryStore();
       const game = await openGame({
         id: `spoil-${kind}`,
-        library,
+        packages: pkgs,
         store,
         models: {
           host: scriptedModel([
@@ -1011,7 +1014,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     });
     const quests = loadPackage(files({ "package.yaml": QUEST_PLUGIN_YAML }));
     const shop = loadPackage(files({ "package.yaml": SHOP_PLUGIN_YAML }));
-    const library = buildLibrary([world, quests, shop]);
+    const pkgs = [world, quests, shop];
 
     // A: Host tries standalone give for unfinished quest reward (5 badges), shop offer (1 rope),
     // different count (2 badges -> allowed!), and apart: true (allowed without consuming quest/offer!).
@@ -1053,7 +1056,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     ]);
     const gameA = await openGame({
       id: "host-no-double",
-      library,
+      packages: pkgs,
       store: memoryStore(),
       models: {
         host: hostA,
@@ -1103,7 +1106,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     ]);
     const gameB = await openGame({
       id: "keeper-no-double",
-      library,
+      packages: pkgs,
       store: storeB,
       models: {
         host: scriptedModel([
@@ -1139,7 +1142,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     const storeC = memoryStore();
     const gameC = await openGame({
       id: "catchup-no-double",
-      library,
+      packages: pkgs,
       store: storeC,
       models: {
         host: scriptedModel([
@@ -1215,7 +1218,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     ]);
     const gameAfterFired = await openGame({
       id: "after-fired",
-      library,
+      packages: pkgs,
       store: memoryStore(),
       models: {
         host: hostAfterFired,
@@ -1275,7 +1278,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
         },
       ],
     });
-    const shortLib = buildLibrary([shortBadgeWorld, quests]);
+    const shortPkgs = [shortBadgeWorld, quests];
     const hostPending = scriptedModel([
       "开场。",
       settleCall([{ event: "lens.steps.1", because: "a" }]),
@@ -1295,7 +1298,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     const storePending = memoryStore();
     const gamePending = await openGame({
       id: "pending-claim",
-      library: shortLib,
+      packages: shortPkgs,
       store: storePending,
       models: {
         host: hostPending,
@@ -1368,13 +1371,16 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     ]);
     const gameEachGive = await openGame({
       id: "each-give-protect",
-      library: buildLibrary([deedWorld, eachOwnGivePlugin]),
+      packages: [deedWorld, eachOwnGivePlugin],
       store: memoryStore(),
       models: {
         host: hostEachGive,
         keeper: scriptedModel([keep("开场")]),
         judge: silentJudge,
       },
+    });
+    expect(await gameEachGive.agree(gameEachGive.pending())).toEqual({
+      ok: true,
     });
     await (
       await gameEachGive.start()
@@ -1410,7 +1416,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     const hostShop = scriptedModel(["开场。"]);
     const gameShop = await openGame({
       id: "shop-only",
-      library: buildLibrary([shopOnlyWorld, shop]),
+      packages: [shopOnlyWorld, shop],
       store: memoryStore(),
       models: { host: hostShop, keeper: scriptedModel([keep("开场")]) },
     });
@@ -1430,11 +1436,11 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     // 1. Empty each plugin (no items of its type) never fires and causes zero errors.
     const plainWorld = makeHarborWorld();
     const quests = loadPackage(files({ "package.yaml": QUEST_PLUGIN_YAML }));
-    const emptyLib = buildLibrary([plainWorld, quests]);
+    const emptyPkgs = [plainWorld, quests];
     const emptyHost = scriptedModel(["开场。", "二。"]);
     const emptyGame = await openGame({
       id: "empty-each",
-      library: emptyLib,
+      packages: emptyPkgs,
       store: memoryStore(),
       models: {
         host: emptyHost,
@@ -1501,7 +1507,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     });
     const chainGame = await openGame({
       id: "chain-between",
-      library: buildLibrary([chainWorld, chainPlugin]),
+      packages: [chainWorld, chainPlugin],
       store: memoryStore(),
       models: {
         host: scriptedModel([
@@ -1548,12 +1554,13 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
         },
       ],
     });
-    const retryLib = buildLibrary([retryWorld, quests]);
+    const retryPkgs = [retryWorld, quests];
+    const retryLib = buildLibrary(retryPkgs);
     const retryStore = memoryStore();
     const retryHost = scriptedModel(["你完成了任务。", "下回合。"]);
     const retryGame = await openGame({
       id: "refused-then-ok",
-      library: retryLib,
+      packages: retryPkgs,
       store: retryStore,
       models: {
         host: retryHost,
@@ -1595,7 +1602,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
 
     const retryGame2 = await openGame({
       id: "refused-then-ok",
-      library: retryLib,
+      packages: retryPkgs,
       store: retryStore,
       models: {
         host: retryHost,
@@ -1733,14 +1740,14 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
         },
       ],
     });
-    const stLib = buildLibrary([
+    const stPkgs = [
       stateOnlyWorld,
       loadPackage(files({ "package.yaml": QUEST_PLUGIN_YAML })),
-    ]);
+    ];
     const stHost = scriptedModel(["开场帮助了玛拉并吹响了号角。", "下回合。"]);
     const stGame = await openGame({
       id: "state-only-and-ended",
-      library: stLib,
+      packages: stPkgs,
       store: memoryStore(),
       models: {
         host: stHost,
@@ -1815,7 +1822,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     const storeA = memoryStore();
     const gameA1 = await openGame({
       id: "unsettled-add-plugin",
-      library: buildLibrary([world]),
+      packages: [world],
       store: storeA,
       models: {
         host: scriptedModel([
@@ -1862,7 +1869,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     };
     const gameA2 = await openGame({
       id: "unsettled-add-plugin",
-      library: buildLibrary([world, quests]),
+      packages: [world, quests],
       store: storeA,
       models: {
         host: scriptedModel([settleCall(), "第二回合：你再次向玛拉打招呼。"]),
@@ -1901,7 +1908,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     const storeB = memoryStore();
     const gameB1 = await openGame({
       id: "unsettled-remove-plugin",
-      library: buildLibrary([world, quests]),
+      packages: [world, quests],
       store: storeB,
       models: {
         host: scriptedModel(["开场。"]),
@@ -1919,7 +1926,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
 
     const gameB2 = await openGame({
       id: "unsettled-remove-plugin",
-      library: buildLibrary([world]),
+      packages: [world],
       store: storeB,
       models: {
         host: scriptedModel(["第二回合。"]),
@@ -1979,7 +1986,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
         ].join("\n"),
       }),
     );
-    const library = buildLibrary([world, broker]);
+    const pkgs = [world, broker];
 
     // Path A: host settles step -> each exchange refused (no pass); same-turn standalone give refused, apart succeeds.
     const hostA = scriptedModel([
@@ -2012,7 +2019,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     ]);
     const gameA = await openGame({
       id: "each-refused-host",
-      library,
+      packages: pkgs,
       store: memoryStore(),
       models: {
         host: hostA,
@@ -2020,6 +2027,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
         judge: silentJudge,
       },
     });
+    expect(await gameA.agree(gameA.pending())).toEqual({ ok: true });
     await (
       await gameA.start()
     ).settled;
@@ -2050,7 +2058,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     ]);
     const gameB = await openGame({
       id: "each-refused-keeper",
-      library,
+      packages: pkgs,
       store: storeB,
       models: {
         host: hostB,
@@ -2073,6 +2081,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
         ]),
       },
     });
+    expect(await gameB.agree(gameB.pending())).toEqual({ ok: true });
     await (
       await gameB.start()
     ).settled;
@@ -2127,14 +2136,15 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     );
     const quests = loadPackage(files({ "package.yaml": QUEST_PLUGIN_YAML }));
 
-    const lib1 = buildLibrary([world, eventOnReward]);
+    const pkgs1 = [world, eventOnReward];
+    const lib1 = buildLibrary(pkgs1);
     expect(lib1.triggers.has("harbor#q.reward.1")).toBe(true);
     expect(lib1.triggers.has("harbor#q.reward")).toBe(false);
 
     const store = memoryStore();
     const g1 = await openGame({
       id: "swap-single-step",
-      library: lib1,
+      packages: pkgs1,
       store,
       models: {
         host: scriptedModel([
@@ -2157,7 +2167,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     // Swap back to quests plugin (steps: [event], reward: effect) -> reward has NEVER fired and MUST grant 5 coins!
     const g2 = await openGame({
       id: "swap-single-step",
-      library: buildLibrary([world, quests]),
+      packages: [world, quests],
       store,
       models: {
         host: scriptedModel([
@@ -2228,13 +2238,13 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
         ].join("\n"),
       }),
     );
-    const lib = buildLibrary([world, protoPlugin]);
+    const protoPkgs = [world, protoPlugin];
 
     // Host path
     const storeHost = memoryStore();
     const gHost = await openGame({
       id: "proto-host",
-      library: lib,
+      packages: protoPkgs,
       store: storeHost,
       models: {
         host: scriptedModel([
@@ -2268,7 +2278,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     // Judge path
     const gJudge = await openGame({
       id: "proto-judge",
-      library: lib,
+      packages: protoPkgs,
       store: memoryStore(),
       models: {
         host: scriptedModel(["你完成了测试。"]),
@@ -2355,7 +2365,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     const storeA = memoryStore();
     const gA = await openGame({
       id: "keeper-tip-then-reward",
-      library: buildLibrary([worldNoSide, quests]),
+      packages: [worldNoSide, quests],
       store: storeA,
       models: {
         host: scriptedModel([
@@ -2411,7 +2421,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     const storeB = memoryStore();
     const gB = await openGame({
       id: "keeper-event-and-effect",
-      library: buildLibrary([world, quests]),
+      packages: [world, quests],
       store: storeB,
       models: {
         host: scriptedModel([
@@ -2453,7 +2463,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     // C: Reward already gave 5 badges; keeper miscounts as 2 badges -> dismissed (balance stays 5).
     const gC = await openGame({
       id: "keeper-miscount-after-reward",
-      library: buildLibrary([worldNoSide, quests]),
+      packages: [worldNoSide, quests],
       store: memoryStore(),
       models: {
         host: scriptedModel([
@@ -2500,7 +2510,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
 `,
     });
     const quests = loadPackage(files({ "package.yaml": QUEST_PLUGIN_YAML }));
-    const library = buildLibrary([world, quests]);
+    const pkgs = [world, quests];
 
     // Subcase 1 (DecisionModel): Turn 1 fires A and holds B (budget=5).
     // Turn 2 confirms B via held, gets hint telling host to report C under "held", then confirms C under "held".
@@ -2528,7 +2538,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     const storeDec = memoryStore();
     const gDec = await openGame({
       id: "held-followup-dec",
-      library,
+      packages: pkgs,
       store: storeDec,
       limits: { settleCalls: 5 },
       models: {
@@ -2589,7 +2599,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     ]);
     const gLlm = await openGame({
       id: "held-followup-llm",
-      library,
+      packages: pkgs,
       store: memoryStore(),
       limits: { settleCalls: 5 },
       models: {
@@ -2628,7 +2638,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     const decReqs3: DecisionRequest[] = [];
     const gEventsDec = await openGame({
       id: "events-followup-dec",
-      library,
+      packages: pkgs,
       store: memoryStore(),
       limits: { settleCalls: 5 },
       models: {
@@ -2684,7 +2694,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     ]);
     const gEventsLlm = await openGame({
       id: "events-followup-llm",
-      library,
+      packages: pkgs,
       store: memoryStore(),
       limits: { settleCalls: 5 },
       models: {
@@ -2729,7 +2739,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     ]);
     const g = await openGame({
       id: "held-same-turn-order",
-      library: buildLibrary([world, quests]),
+      packages: [world, quests],
       store: memoryStore(),
       limits: { settleCalls: 5 },
       models: {
@@ -2803,7 +2813,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     const store1 = memoryStore();
     const g1 = await openGame({
       id: "doomed-each-end",
-      library: buildLibrary([world, doomedPlugin]),
+      packages: [world, doomedPlugin],
       store: store1,
       models: {
         host: scriptedModel(["警报拉响了。"]),
@@ -2851,7 +2861,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     const store2 = memoryStore();
     const g2 = await openGame({
       id: "doomed-plus-spoiling",
-      library: buildLibrary([world, doomedPlugin, independentPlugin]),
+      packages: [world, doomedPlugin, independentPlugin],
       store: store2,
       models: {
         host: scriptedModel(["警报拉响了。"]),
@@ -2919,7 +2929,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     const host = scriptedModel(["开场完成了两个任务。", "下回合。"]);
     const g = await openGame({
       id: "long-sentence-and-dollar",
-      library: buildLibrary([world, quests]),
+      packages: [world, quests],
       store: memoryStore(),
       models: {
         host,
@@ -3011,7 +3021,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     const controlQuestions: DecisionRequest["questions"][] = [];
     const controlGame = await openGame({
       id: "collision-control",
-      library: buildLibrary([world, p2]),
+      packages: [world, p2],
       store: memoryStore(),
       models: {
         host: scriptedModel(["第一回合：你向玛拉打招呼。"]),
@@ -3041,7 +3051,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     const store = memoryStore();
     const g1 = await openGame({
       id: "collision-reopen",
-      library: buildLibrary([world, p2]),
+      packages: [world, p2],
       store,
       models: {
         host: scriptedModel(["第一回合：你向玛拉打招呼。"]),
@@ -3060,7 +3070,8 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     ).settled;
     expect(thingsOf(g1).badge).toBeUndefined();
 
-    const reopenedLib = buildLibrary([world, p1, p2]);
+    const reopenedPkgs = [world, p1, p2];
+    const reopenedLib = buildLibrary(reopenedPkgs);
     // In the full reopened library, bare `quest` is ambiguous so `definedBy` is gone.
     expect(
       (reopenedLib.items.get("harbor#greet") as OtherItem).definedBy,
@@ -3069,7 +3080,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     const reopenedJudgeReqs: DecisionRequest[] = [];
     const g2 = await openGame({
       id: "collision-reopen",
-      library: reopenedLib,
+      packages: reopenedPkgs,
       store,
       models: {
         host: scriptedModel(["第二回合：你在码头散步。"]),
@@ -3129,7 +3140,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     const store = memoryStore();
     const g1 = await openGame({
       id: "catchup-old-packages",
-      library: buildLibrary([world]),
+      packages: [world],
       store,
       models: {
         host: scriptedModel(["第一回合：你向玛拉热情打招呼。"]),
@@ -3161,7 +3172,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     ]);
     const g2 = await openGame({
       id: "catchup-old-packages",
-      library: buildLibrary([world, scorePlugin]),
+      packages: [world, scorePlugin],
       store,
       models: {
         host: scriptedModel(["第二回合：你在码头看海。"]),
@@ -3221,7 +3232,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
       ],
     });
     const quests = loadPackage(files({ "package.yaml": QUEST_PLUGIN_YAML }));
-    const library = buildLibrary([world, quests]);
+    const pkgs = [world, quests];
 
     const alwaysYes: DecisionModel = {
       async decide(req) {
@@ -3253,7 +3264,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     ]);
     const g1 = await openGame({
       id: "deny-then-confirm-held",
-      library,
+      packages: pkgs,
       store: store1,
       limits: { settleCalls: 5 },
       models: {
@@ -3307,7 +3318,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     ]);
     const g2 = await openGame({
       id: "confirm-then-deny-held",
-      library,
+      packages: pkgs,
       store: store2,
       limits: { settleCalls: 5 },
       models: {
@@ -3347,7 +3358,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     ]);
     const g3 = await openGame({
       id: "deny-held-then-events",
-      library,
+      packages: pkgs,
       store: store3,
       limits: { settleCalls: 5 },
       models: {
@@ -3397,7 +3408,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
 
     const g1 = await openGame({
       id: "recovery-problems-survive-host-error",
-      library: buildLibrary([world, lore]),
+      packages: [world, lore],
       store,
       models: {
         host: scriptedModel(["开场。"]),
@@ -3417,7 +3428,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     // second play succeeds and delivers the notice; third play no longer includes it.
     const g2 = await openGame({
       id: "recovery-problems-survive-host-error",
-      library: buildLibrary([world]),
+      packages: [world],
       store,
       models: {
         host: scriptedModel([
@@ -3481,7 +3492,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     ) =>
       openGame({
         id: "recovery-problems-and-undo",
-        library: buildLibrary(packages),
+        packages: packages,
         store,
         models: {
           host: scriptedModel(host),
@@ -3532,12 +3543,13 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
       }),
     );
 
-    const lib1a = buildLibrary([world1, tradeExt]);
+    const pkgs1a = [world1, tradeExt];
+    const lib1a = buildLibrary(pkgs1a);
     expect(lib1a.problems.filter((p) => p.level === "error")).toEqual([]);
     const store1 = memoryStore();
     const g1a = await openGame({
       id: "missing-rule-give",
-      library: lib1a,
+      packages: pkgs1a,
       store: store1,
       models: {
         host: scriptedModel(["你付了 3 枚铜币向玛拉买了一捆绳子。"]),
@@ -3549,6 +3561,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
         judge: silentJudge,
       },
     });
+    expect(await g1a.agree(g1a.pending())).toEqual({ ok: true });
     await (
       await g1a.start()
     ).settled;
@@ -3571,7 +3584,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     let judge1bCalls = 0;
     const g1b = await openGame({
       id: "missing-rule-give",
-      library: buildLibrary([world1]),
+      packages: [world1],
       store: store1,
       models: {
         host: scriptedModel(["第二回合。"]),
@@ -3636,12 +3649,13 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
         ].join("\n"),
       }),
     );
-    const lib2a = buildLibrary([world1, gateExt]);
+    const pkgs2a = [world1, gateExt];
+    const lib2a = buildLibrary(pkgs2a);
     expect(lib2a.problems.filter((p) => p.level === "error")).toEqual([]);
     const store2 = memoryStore();
     const g2a = await openGame({
       id: "missing-rule-state",
-      library: lib2a,
+      packages: pkgs2a,
       store: store2,
       models: {
         host: scriptedModel(["你买了一张船票。"]),
@@ -3653,13 +3667,14 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
         judge: silentJudge,
       },
     });
+    expect(await g2a.agree(g2a.pending())).toEqual({ ok: true });
     await (
       await g2a.start()
     ).settled;
 
     const g2b = await openGame({
       id: "missing-rule-state",
-      library: buildLibrary([world1]),
+      packages: [world1],
       store: store2,
       models: {
         host: scriptedModel(["第二回合。"]),
@@ -3747,7 +3762,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     const store3 = memoryStore();
     const g3a = await openGame({
       id: "missing-ambiguous-type",
-      library: buildLibrary([questWorld, p1, p2]),
+      packages: [questWorld, p1, p2],
       store: store3,
       models: {
         host: scriptedModel(["第一回合：你向玛拉打招呼。"]),
@@ -3766,7 +3781,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     const judged3: string[] = [];
     const g3b = await openGame({
       id: "missing-ambiguous-type",
-      library: buildLibrary([questWorld, p2]),
+      packages: [questWorld, p2],
       store: store3,
       models: {
         host: scriptedModel([settleCall(), "第二回合：安静散步。"]),
@@ -3823,7 +3838,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     const storeA = memoryStore();
     const gAa = await openGame({
       id: "pure-material-removed",
-      library: buildLibrary([everyWorld, lorePlugin]),
+      packages: [everyWorld, lorePlugin],
       store: storeA,
       models: {
         host: scriptedModel(["开场。"]),
@@ -3840,7 +3855,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
 
     const gAb = await openGame({
       id: "pure-material-removed",
-      library: buildLibrary([everyWorld]),
+      packages: [everyWorld],
       store: storeA,
       models: {
         host: scriptedModel(["第二回合。"]),
@@ -3874,7 +3889,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     const storeB = memoryStore();
     const gBa = await openGame({
       id: "mixed-unkept-catchup",
-      library: buildLibrary([everyWorld, rulePlugin]),
+      packages: [everyWorld, rulePlugin],
       store: storeB,
       models: {
         host: scriptedModel(["第一回合。"]),
@@ -3910,7 +3925,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     ]);
     const gBb = await openGame({
       id: "mixed-unkept-catchup",
-      library: buildLibrary([everyWorld]),
+      packages: [everyWorld],
       store: storeB,
       models: {
         host: scriptedModel(["第二回合。", "第三回合。"]),
@@ -3981,7 +3996,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     const storeC = memoryStore();
     const gCa = await openGame({
       id: "older-unkept-reopen-missing",
-      library: buildLibrary([everyWorld, rulePlugin, rulePlugin2]),
+      packages: [everyWorld, rulePlugin, rulePlugin2],
       store: storeC,
       models: {
         host: scriptedModel(["第一回合。", "第二回合。"]),
@@ -4006,7 +4021,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     ).settled;
     const gCb = await openGame({
       id: "older-unkept-reopen-missing",
-      library: buildLibrary([everyWorld]),
+      packages: [everyWorld],
       store: storeC,
       models: {
         host: scriptedModel(["第三回合。"]),
@@ -4097,7 +4112,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     const storeA = memoryStore();
     const gA1 = await openGame({
       id: "held-step-new-plugin",
-      library: buildLibrary([world, qtype]),
+      packages: [world, qtype],
       store: storeA,
       models: {
         host: scriptedModel(["第一回合：你看到了裂痕。"]),
@@ -4113,7 +4128,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
 
     const gA2 = await openGame({
       id: "held-step-new-plugin",
-      library: buildLibrary([world, qtype, qpayer]),
+      packages: [world, qtype, qpayer],
       store: storeA,
       models: {
         host: scriptedModel([
@@ -4135,7 +4150,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     const storeB = memoryStore();
     const gB1 = await openGame({
       id: "held-step-existing-plugin",
-      library: buildLibrary([world, qtype, qpayer]),
+      packages: [world, qtype, qpayer],
       store: storeB,
       models: {
         host: scriptedModel(["第一回合：你看到了裂痕。"]),
@@ -4150,7 +4165,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     ).settled;
     const gB2 = await openGame({
       id: "held-step-existing-plugin",
-      library: buildLibrary([world, qtype, qpayer]),
+      packages: [world, qtype, qpayer],
       store: storeB,
       models: {
         host: scriptedModel([
@@ -4172,7 +4187,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     const storeC = memoryStore();
     const gC1 = await openGame({
       id: "held-step-denied-then-current-turn",
-      library: buildLibrary([world, qtype]),
+      packages: [world, qtype],
       store: storeC,
       models: {
         host: scriptedModel(["第一回合：只是错觉。"]),
@@ -4187,7 +4202,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     ).settled;
     const gC2 = await openGame({
       id: "held-step-denied-then-current-turn",
-      library: buildLibrary([world, qtype, qpayer]),
+      packages: [world, qtype, qpayer],
       store: storeC,
       models: {
         host: scriptedModel([
@@ -4272,12 +4287,13 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
         }),
       }),
     );
-    const lib1 = buildLibrary([world, offerPlugin, extOffer]);
+    const pkgsExt1 = [world, offerPlugin, extOffer];
+    const lib1 = buildLibrary(pkgsExt1);
     expect(lib1.problems.filter((p) => p.level === "error")).toEqual([]);
     const store1 = memoryStore();
     const g1a = await openGame({
       id: "data-only-offer-ext",
-      library: lib1,
+      packages: pkgsExt1,
       store: store1,
       models: {
         host: scriptedModel(["第一回合买了绳子。"]),
@@ -4289,6 +4305,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
         judge: silentJudge,
       },
     });
+    expect(await g1a.agree(g1a.pending())).toEqual({ ok: true });
     await (
       await g1a.start()
     ).settled;
@@ -4303,7 +4320,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     ]);
     const g1b = await openGame({
       id: "data-only-offer-ext",
-      library: buildLibrary([world, offerPlugin]),
+      packages: [world, offerPlugin],
       store: store1,
       models: {
         host: scriptedModel(["第二回合。"]),
@@ -4371,12 +4388,13 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
         }),
       }),
     );
-    const lib2 = buildLibrary([world, offerPlugin, extStep]);
+    const pkgsExt2 = [world, offerPlugin, extStep];
+    const lib2 = buildLibrary(pkgsExt2);
     expect(lib2.problems.filter((p) => p.level === "error")).toEqual([]);
     const store2 = memoryStore();
     const g2a = await openGame({
       id: "data-only-step-ext",
-      library: lib2,
+      packages: pkgsExt2,
       store: store2,
       models: {
         host: scriptedModel(["第一回合谈妥价格。"]),
@@ -4388,12 +4406,13 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
         judge: silentJudge,
       },
     });
+    expect(await g2a.agree(g2a.pending())).toEqual({ ok: true });
     await (
       await g2a.start()
     ).settled;
     const g2b = await openGame({
       id: "data-only-step-ext",
-      library: buildLibrary([world, offerPlugin]),
+      packages: [world, offerPlugin],
       store: store2,
       models: {
         host: scriptedModel(["第二回合。"]),
@@ -4441,7 +4460,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     const store3 = memoryStore();
     const g3a = await openGame({
       id: "pure-material-control",
-      library: buildLibrary([world, lore]),
+      packages: [world, lore],
       store: store3,
       models: {
         host: scriptedModel(["开场。"]),
@@ -4457,7 +4476,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     ).settled;
     const g3b = await openGame({
       id: "pure-material-control",
-      library: buildLibrary([world]),
+      packages: [world],
       store: store3,
       models: {
         host: scriptedModel(["第二回合。"]),
@@ -4497,7 +4516,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     // Turn 1 with [world] only: keeper fails #1.
     const g1 = await openGame({
       id: "outer-missing-rules",
-      library: buildLibrary([world]),
+      packages: [world],
       store,
       models: {
         host: scriptedModel(["第一回合。"]),
@@ -4516,7 +4535,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     // Turn 2's catch-up of Turn 1 fails #3 -> Turn 2 stays unsettled!
     const g2 = await openGame({
       id: "outer-missing-rules",
-      library: buildLibrary([world, rule]),
+      packages: [world, rule],
       store,
       models: {
         host: scriptedModel(["第二回合。"]),
@@ -4538,7 +4557,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     // Catch-up Turn 1 legally sets flag=1, but Turn 2's `bonus-t2` (when: turn=2 & flag=1) MUST NOT run!
     const g3 = await openGame({
       id: "outer-missing-rules",
-      library: buildLibrary([world]),
+      packages: [world],
       store,
       models: {
         host: scriptedModel(["第三回合。"]),
@@ -4612,7 +4631,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     };
     const gA1 = await openGame({
       id: "without-append-fail",
-      library: buildLibrary([world, rulep]),
+      packages: [world, rulep],
       store: flakyStore,
       models: {
         host: scriptedModel(["开场。"]),
@@ -4629,7 +4648,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
 
     const gA2 = await openGame({
       id: "without-append-fail",
-      library: buildLibrary([world]),
+      packages: [world],
       store: flakyStore,
       models: {
         host: scriptedModel(["第二回合。"]),
@@ -4654,7 +4673,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     const storeB = memoryStore();
     const gB1 = await openGame({
       id: "without-undo-replay",
-      library: buildLibrary([world, rulep]),
+      packages: [world, rulep],
       store: storeB,
       models: {
         host: scriptedModel(["一。", "二。"]),
@@ -4680,7 +4699,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
 
     const gB2 = await openGame({
       id: "without-undo-replay",
-      library: buildLibrary([world]),
+      packages: [world],
       store: storeB,
       models: {
         host: scriptedModel([
@@ -4740,7 +4759,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     ]);
     const game = await openGame({
       id: "secret-counterparty-must-happen",
-      library: buildLibrary([world]),
+      packages: [world],
       store: memoryStore(),
       models: {
         host,
@@ -4821,7 +4840,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     const storeA = memoryStore();
     const gA1 = await openGame({
       id: "settled-without-keeper-fail",
-      library: buildLibrary([world, ext]),
+      packages: [world, ext],
       store: storeA,
       models: {
         host: scriptedModel(["你买了票。"]),
@@ -4844,6 +4863,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
         },
       },
     });
+    expect(await gA1.agree(gA1.pending())).toEqual({ ok: true });
     await (
       await gA1.start()
     ).settled;
@@ -4851,7 +4871,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     // Reopen WITHOUT `ext`, play Turn 2 where BOTH Turn 1 retry keeper and Turn 2's catch-up keeper fail!
     const gA2 = await openGame({
       id: "settled-without-keeper-fail",
-      library: buildLibrary([world]),
+      packages: [world],
       store: storeA,
       models: {
         host: scriptedModel(["第二回合。"]),
@@ -4890,7 +4910,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     ]);
     const gA3 = await openGame({
       id: "settled-without-keeper-fail",
-      library: buildLibrary([world, ext]),
+      packages: [world, ext],
       store: storeA,
       models: {
         host: scriptedModel([settleCall(), "第三回合。"]),
@@ -4936,9 +4956,16 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     const failKeeper = () => {
       throw new Error("keeper down");
     };
+    const gB0 = await openGame({
+      id: "settled-without-quota",
+      packages: [world, ext],
+      store: storeB,
+      models: { host: scriptedModel([]), keeper: scriptedModel([]) },
+    });
+    expect(await gB0.agree(gB0.pending())).toEqual({ ok: true });
     const gB1 = await openGame({
       id: "settled-without-quota",
-      library: buildLibrary([world]),
+      packages: [world],
       store: storeB,
       models: {
         host: scriptedModel(["一。", "二。", "三。"]),
@@ -4966,7 +4993,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     // Turn 4 with `ext` active: Turn 3 settles unkept (unkeptTurns=[1,2,3]), Turn 4 fails initial settle (unkeptTurns=[1,2,3,4]).
     const gB4 = await openGame({
       id: "settled-without-quota",
-      library: buildLibrary([world, ext]),
+      packages: [world, ext],
       store: storeB,
       models: {
         host: scriptedModel([settleCall(), "四：买票。"]),
@@ -4982,7 +5009,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     // then Turn 5 itself catches up Turn 4... so fail Turn 5's host right after Turn 4 settles to leave Turn 4 unkept!
     const gB5 = await openGame({
       id: "settled-without-quota",
-      library: buildLibrary([world]),
+      packages: [world],
       store: storeB,
       models: {
         host: scriptedModel([
@@ -5013,7 +5040,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     // Reopen WITH `ext` reinstalled, play Turn 5 -> Turn 4 catch-up MUST still be summary-only!
     const gB6 = await openGame({
       id: "settled-without-quota",
-      library: buildLibrary([world, ext]),
+      packages: [world, ext],
       store: storeB,
       models: {
         host: scriptedModel([settleCall(), "五。"]),
@@ -5068,12 +5095,13 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
       }),
     );
 
-    const lib1 = buildLibrary([world, ext]);
+    const pkgsExt3 = [world, ext];
+    const lib1 = buildLibrary(pkgsExt3);
     expect(lib1.problems.filter((p) => p.level === "error")).toEqual([]);
     const store = memoryStore();
     const g1 = await openGame({
       id: "missing-counterparty-must-happen",
-      library: lib1,
+      packages: pkgsExt3,
       store,
       models: {
         host: scriptedModel(["开场。"]),
@@ -5085,6 +5113,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
         judge: silentJudge,
       },
     });
+    expect(await g1.agree(g1.pending())).toEqual({ ok: true });
     await (
       await g1.start()
     ).settled;
@@ -5103,7 +5132,8 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
 
     // Direct check on `describeLogEventsForHost` with `ext` removed:
     // private `effects` keeps the full transfer lines, while `mustHappen` hides missing refs!
-    const worldOnlyLib = buildLibrary([world]);
+    const worldOnlyPkgs = [world];
+    const worldOnlyLib = buildLibrary(worldOnlyPkgs);
     const stAfter1 = foldLog(entriesAfter1);
     const { describeLogEventsForHost } = await import("../src/context/wrap.js");
     const desc = describeLogEventsForHost(
@@ -5126,7 +5156,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     const host2 = scriptedModel(["第二回合。"]);
     const g2 = await openGame({
       id: "missing-counterparty-must-happen",
-      library: worldOnlyLib,
+      packages: worldOnlyPkgs,
       store,
       models: {
         host: host2,

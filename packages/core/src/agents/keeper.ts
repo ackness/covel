@@ -19,6 +19,7 @@ import {
   sameGiveExact,
   sameGiveRoute,
   triggerIneligibleReason,
+  triggerOwnerMeta,
 } from "../triggers/index.js";
 import {
   NONE,
@@ -312,6 +313,7 @@ function addGive(entry: Json, rec: RecordState): string | undefined {
         rec.draft.push({
           type: "trigger",
           trigger: m.trigger.ref,
+          ...triggerOwnerMeta(m.trigger),
           status: "held",
         });
       }

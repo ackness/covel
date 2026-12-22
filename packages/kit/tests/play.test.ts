@@ -1597,4 +1597,298 @@ items:
     expect(intNotes).toHaveLength(1);
     expect(intOut.join("\n")).toContain("summary-only catch-up");
   });
+
+  it("harbor-fog lifecycle in covel play: stays inactive without consent, drains lamp-oil by 5 when fog holds after consent, retains arrows & oil across uninstall, and resumes cleanly on reinstall (Acceptance #1)", async () => {
+    const savePath = path.join(makeTempDir(), "fog-save.jsonl");
+    const rec = (summary: string) => ({
+      toolCalls: [{ name: "record", input: { summary } }],
+    });
+
+    // 1. Without --agree (non-interactive): shows manifest, leaves harbor-fog inactive, world plays fine!
+    const bufNoAgree = makeBufferIO();
+    const resNoAgree = await runPlay({
+      dir: libDir("mist-harbor"),
+      withDirs: [libDir("harbor-fog")],
+      savePath,
+      say: ["/state", "/quit"],
+      models: {
+        host: scriptedModel(["浓雾笼罩码头。"]),
+        keeper: scriptedModel([rec("抵港")]),
+        judge: silentJudge,
+      },
+      io: bufNoAgree.io,
+    });
+    expect(resNoAgree.exitCode).toBe(0);
+    const outNoAgree = bufNoAgree.out.join("\n");
+    expect(outNoAgree).toContain(
+      "扩展「雾港海雾」（harbor-fog）会改动「雾港」",
+    );
+    expect(outNoAgree).toContain("当：海雾 为 真（每回合末）");
+    expect(outNoAgree).toContain("灯油 -5");
+    expect(outNoAgree).toContain("不含代码");
+    expect(outNoAgree).toContain("--agree harbor-fog");
+    expect(outNoAgree).toContain("灯油: 40");
+    expect(outNoAgree).not.toContain("信号箭");
+
+    // 2. Reopen WITH interactive consent (y): harbor-fog activates; turn 2 sets fog=true -> lamp-oil drops 40 -> 35, player carries 3 arrows!
+    const intOut: string[] = [];
+    const intErr: string[] = [];
+    const intQueue = ["y", "海雾压进港湾", "/state", "/quit"];
+    const resAgree = await runPlay({
+      dir: libDir("mist-harbor"),
+      withDirs: [libDir("harbor-fog")],
+      savePath,
+      models: {
+        host: scriptedModel([
+          { toolCalls: [{ name: "settle", input: {} }] },
+          {
+            toolCalls: [
+              {
+                name: "change",
+                input: { state: "fog", set: true, why: "起雾了" },
+              },
+            ],
+          },
+          "厚重的海雾压进航道，灯塔把灯芯拨高了一格。",
+        ]),
+        keeper: scriptedModel([rec("起雾")]),
+        judge: silentJudge,
+      },
+      io: {
+        interactive: true,
+        write: (t) => intOut.push(t),
+        error: (t) => intErr.push(t),
+        readLine: async (prompt) => {
+          if (prompt !== "\n> ") intOut.push(prompt);
+          return intQueue.length > 0 ? intQueue.shift()! : null;
+        },
+      },
+    });
+    expect(resAgree.exitCode).toBe(0);
+    const outAgree = intOut.join("\n");
+    expect(outAgree).toContain("是否启用「雾港海雾」？[y/N]");
+    expect(outAgree).toContain("灯油: 35");
+    expect(outAgree).toContain("信号箭 x3");
+
+    // 3. Uninstall harbor-fog: arrows stay in player inventory, oil stays 35 (no drain!), and use 1 arrow!
+    const bufUninstalled = makeBufferIO();
+    const resUninstalled = await runPlay({
+      dir: libDir("mist-harbor"),
+      savePath,
+      say: ["放出一支信号箭", "/state", "/quit"],
+      models: {
+        host: scriptedModel([
+          { toolCalls: [{ name: "settle", input: {} }] },
+          {
+            toolCalls: [
+              {
+                name: "give",
+                input: {
+                  gives: [
+                    {
+                      thing: "harbor-fog#arrow",
+                      from: "player",
+                      to: "none",
+                      count: 1,
+                    },
+                  ],
+                  why: "放出信号箭",
+                },
+              },
+            ],
+          },
+          "一支红光信号箭划破夜空。",
+        ]),
+        keeper: scriptedModel([rec("放箭")]),
+        judge: silentJudge,
+      },
+      io: bufUninstalled.io,
+    });
+    expect(resUninstalled.exitCode).toBe(0);
+    const outUninstalled = bufUninstalled.out.join("\n");
+    expect(outUninstalled).toContain("灯油: 35");
+    expect(outUninstalled).toContain("信号箭 x2");
+
+    // 4. Reinstall harbor-fog: NO re-ask (already agreed!), fog is still true in log so oil drops 35 -> 30, arrows stay 2!
+    const bufReinstalled = makeBufferIO();
+    const resReinstalled = await runPlay({
+      dir: libDir("mist-harbor"),
+      withDirs: [libDir("harbor-fog")],
+      savePath,
+      say: ["守夜", "/state", "/quit"],
+      models: {
+        host: scriptedModel([
+          { toolCalls: [{ name: "settle", input: {} }] },
+          "浓雾未散，灯塔继续耗油。",
+        ]),
+        keeper: scriptedModel([rec("继续守夜")]),
+        judge: silentJudge,
+      },
+      io: bufReinstalled.io,
+    });
+    expect(resReinstalled.exitCode).toBe(0);
+    const outReinstalled = bufReinstalled.out.join("\n");
+    expect(outReinstalled).not.toContain("是否启用");
+    expect(outReinstalled).not.toContain("--agree");
+    expect(outReinstalled).toContain("灯油: 30");
+    expect(outReinstalled).toContain("信号箭 x2");
+
+    // 5. Non-interactive `--agree harbor-fog` activates harbor-fog on a fresh game immediately!
+    const bufFlagAgree = makeBufferIO();
+    const resFlagAgree = await runPlay({
+      dir: libDir("mist-harbor"),
+      withDirs: [libDir("harbor-fog")],
+      agree: ["harbor-fog"],
+      say: ["/state", "/quit"],
+      models: {
+        host: scriptedModel(["雾港开场。"]),
+        keeper: scriptedModel([rec("开场")]),
+        judge: silentJudge,
+      },
+      io: bufFlagAgree.io,
+    });
+    expect(resFlagAgree.exitCode).toBe(0);
+    expect(bufFlagAgree.out.join("\n")).toContain("信号箭 x3");
+    expect(bufFlagAgree.out.join("\n")).not.toContain("未同意");
+  });
+
+  it("warns and continues on unreadable --with dir, and never leaks world secret names on stdout or stderr for bad extensions (Acceptance #4)", async () => {
+    const tmp = makeTempDir();
+    const { mkdirSync } = await import("node:fs");
+    const worldDir = path.join(tmp, "world");
+    const badExtDir = path.join(tmp, "bad-ext");
+    mkdirSync(worldDir, { recursive: true });
+    mkdirSync(badExtDir, { recursive: true });
+    writeFileSync(
+      path.join(worldDir, "package.yaml"),
+      [
+        "kind: world",
+        "id: harbor",
+        "name: 雾港",
+        "language: zh-CN",
+        "start: pier",
+        "items:",
+        "  - { type: place, id: pier, name: 码头 }",
+        "  - { type: state, id: vault-secret, name: 绝密暗格密码, value: 0, secret: true }",
+        "  - type: trigger",
+        "    id: secret-trap",
+        "    name: 绝密机关",
+        "    secret: true",
+        "    event: 触发秘密机关",
+        '    do: [{ tell: "秘密" }]',
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(badExtDir, "package.yaml"),
+      [
+        "kind: plugin",
+        "id: bad-ext",
+        "needs: [harbor]",
+        "items:",
+        "  - type: trigger",
+        "    id: steal-secret",
+        "    when: { turn: 1 }",
+        '    do: [{ set: { "harbor#vault-secret": 9 } }]',
+        "  - type: trigger",
+        "    id: hijack-trap",
+        '    replaces: "harbor#secret-trap"',
+        '    do: [{ tell: "改机关" }]',
+      ].join("\n"),
+    );
+
+    const buf = makeBufferIO();
+    const res = await runPlay({
+      dir: worldDir,
+      withDirs: [badExtDir, path.join(tmp, "does-not-exist")],
+      say: ["/quit"],
+      models: {
+        host: scriptedModel(["开场。"]),
+        keeper: scriptedModel([
+          { toolCalls: [{ name: "record", input: { summary: "一" } }] },
+        ]),
+        judge: silentJudge,
+      },
+      io: buf.io,
+    });
+    expect(res.exitCode).toBe(0);
+    const combined = `${buf.out.join("\n")}\n${buf.err.join("\n")}`;
+    expect(buf.out.join("\n")).toContain("开场。");
+    expect(buf.err.join("\n")).toContain("target is not available");
+    expect(buf.err.join("\n")).toContain("does-not-exist");
+    expect(combined).not.toMatch(
+      /vault-secret|绝密暗格密码|secret-trap|绝密机关/,
+    );
+  });
+
+  it("supports --agree in CLI help and covel trial runs an arm with harbor-fog", async () => {
+    const help = await runCli(["--help"]);
+    expect(help.exitCode).toBe(0);
+    expect(help.stdout).toContain("--agree <id>");
+
+    const tmp = makeTempDir();
+    const trialFile = path.join(tmp, "fog-trial.yaml");
+    const outDir = path.join(tmp, "out");
+    writeFileSync(
+      trialFile,
+      [
+        "name: fog-test",
+        "arms:",
+        `  with-fog: [${JSON.stringify(libDir("mist-harbor"))}, ${JSON.stringify(libDir("harbor-fog"))}]`,
+        "lines:",
+        "  - 守夜",
+      ].join("\n"),
+    );
+    const { runTrial } = await import("../src/trial.js");
+    writeFileSync(
+      path.join(tmp, "llm.toml"),
+      [
+        "[covel.story]",
+        'provider = "p"',
+        'model = "m"',
+        'baseUrl = "https://example.invalid/v1"',
+        'protocol = "openai-chat-v1"',
+        "[covel.utility]",
+        'provider = "p"',
+        'model = "m"',
+        'baseUrl = "https://example.invalid/v1"',
+        'protocol = "openai-chat-v1"',
+      ].join("\n"),
+    );
+    const trialOk = await runTrial({
+      file: trialFile,
+      hostSlot: "story",
+      keeperSlot: "utility",
+      outDir,
+      yes: true,
+      configPath: path.join(tmp, "llm.toml"),
+      createModels: () => ({
+        host: scriptedModel([
+          {
+            toolCalls: [
+              {
+                name: "change",
+                input: { state: "fog", set: true, why: "起雾" },
+              },
+            ],
+          },
+          "开场起雾。",
+          { toolCalls: [{ name: "settle", input: {} }] },
+          "浓雾守夜。",
+        ]),
+        keeper: scriptedModel([
+          { toolCalls: [{ name: "record", input: { summary: "开场" } }] },
+          { toolCalls: [{ name: "record", input: { summary: "守夜" } }] },
+        ]),
+        judge: silentJudge,
+      }),
+    });
+    expect(trialOk.exitCode).toBe(0);
+    const turnsMd = readFileSync(
+      path.join(outDir, "with-fog", "run-1", "turns.md"),
+      "utf-8",
+    );
+    expect(turnsMd).toContain("灯油");
+    expect(turnsMd).toContain("35");
+    expect(turnsMd).toContain("30");
+  });
 });

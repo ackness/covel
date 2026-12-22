@@ -7,7 +7,6 @@ import {
   PLAYER,
   type Ability,
   type AbilityCode,
-  type BuiltLibrary,
   type Effect,
   type Item,
   type Library,
@@ -17,6 +16,7 @@ import {
   type PackageCode,
   type PackageInfo,
   type Problem,
+  type TriggerItem,
   type TypeItem,
   type ViewItem,
 } from "../types.js";
@@ -45,9 +45,11 @@ import {
 import { stuckTriggers } from "./stuck.js";
 import { readEffectBody } from "./trigger-read.js";
 import {
+  mergeReplacedTrigger,
   resolveAction,
   resolveCond,
   resolveTrigger,
+  type InheritedFields,
   type TriggerScope,
 } from "./trigger-resolve.js";
 import { findType, formatScopedTypeError } from "./type-lookup.js";
@@ -57,6 +59,7 @@ const ABILITY_NAME = /^[a-z][a-zA-Z0-9_-]{0,40}$/;
 export {
   extendLibrary,
   locate,
+  makeLibrary,
   resolveHolder,
   resolvePlace,
   restrictLibrary,
@@ -70,32 +73,164 @@ export interface BuildLibraryOptions {
   readonly code?: ReadonlyMap<string, PackageCode> | "unchecked";
 }
 
-export function buildLibrary(
+/** Pre-read code exports so a package's getters are read once across rebuilds. */
+export interface PreparedCode {
+  readonly exports: ReadonlyMap<string, Exports>;
+  readonly faults: ReadonlyMap<string, string>;
+}
+
+export interface ResolvedReplacement {
+  readonly package: string;
+  readonly sourceRef: string;
+  readonly target: string;
+  readonly trigger: TriggerItem;
+  readonly inherited: InheritedFields;
+}
+
+export interface AssembleLibraryOptions extends BuildLibraryOptions {
+  /** Reuse already-read code exports instead of re-reading `code` getters. */
+  readonly preparedCode?: PreparedCode;
+  /** Keep the world package active when a plugin collides with the world's ID. */
+  readonly keepWorldOnIdCollision?: boolean;
+  /** First-seen non-world characters, places and things retained from the game log. */
+  readonly brought?: ReadonlyMap<string, Item>;
+  /** Explicit target-trigger -> extension-package selections; undefined applies single replacements automatically. */
+  readonly replacing?: Readonly<Record<string, string>>;
+  /** Redact foreign-target refs in plugin problems so players never see secret names or IDs. */
+  readonly sanitizeForPlayer?: boolean;
+}
+
+export interface AssembledLibrary {
+  readonly library: Library;
+  readonly active: ReadonlyMap<string, LoadedPackage>;
+  /** Resolved public ordinary world triggers before any replacement is applied. */
+  readonly originals: ReadonlyMap<string, TriggerItem>;
+  /** Resolved replacement candidates grouped by target world trigger ref. */
+  readonly replacements: ReadonlyMap<string, readonly ResolvedReplacement[]>;
+}
+
+/** Reads every plugin's code exports once so later rebuilds run what was checked. */
+export function prepareCode(
   packages: readonly LoadedPackage[],
-  options?: BuildLibraryOptions,
-): BuiltLibrary {
+  code?: ReadonlyMap<string, PackageCode>,
+): PreparedCode {
+  const exports = new Map<string, Exports>();
+  const faults = new Map<string, string>();
+  for (const pkg of packages) {
+    const info = pkg.info;
+    if (!info || info.kind === "world" || !pkg.hasCode) continue;
+    if (exports.has(info.id) || faults.has(info.id)) continue;
+    const read = readExports(code?.get(info.id));
+    if (typeof read === "string") faults.set(info.id, read);
+    else exports.set(info.id, read);
+  }
+  return { exports, faults };
+}
+
+export function assembleLibrary(
+  packages: readonly LoadedPackage[],
+  options?: AssembleLibraryOptions,
+): AssembledLibrary {
   const problems: Problem[] = [];
   const unchecked = options?.code === "unchecked";
   const codeMap =
     options?.code && options.code !== "unchecked" ? options.code : undefined;
+  const prepared = options?.preparedCode;
 
   // Also those of packages that stay inactive: their authors need them most.
   for (const pkg of packages)
     for (const problem of pkg.problems) problems.push(problem);
   const exported = new Map<string, Exports>();
-  const active = chooseActive(packages, problems, (pkg) => {
-    if (pkg.info!.kind === "world") return undefined;
-    if (unchecked || !pkg.hasCode) return undefined;
-    const read = readExports(codeMap?.get(pkg.info!.id));
-    if (typeof read === "string") return read;
-    exported.set(pkg.info!.id, read);
-    return undefined;
-  });
+  const active = chooseActive(
+    packages,
+    problems,
+    (pkg) => {
+      if (pkg.info!.kind === "world") return undefined;
+      if (unchecked || !pkg.hasCode) return undefined;
+      if (prepared) {
+        const fault = prepared.faults.get(pkg.info!.id);
+        if (fault !== undefined) return fault;
+        const exp = prepared.exports.get(pkg.info!.id);
+        if (exp) {
+          exported.set(pkg.info!.id, exp);
+          return undefined;
+        }
+        return "its code/ was not provided";
+      }
+      const read = readExports(codeMap?.get(pkg.info!.id));
+      if (typeof read === "string") return read;
+      exported.set(pkg.info!.id, read);
+      return undefined;
+    },
+    options?.keepWorldOnIdCollision === true,
+  );
 
-  return assemble(
+  const result = assemble(
     active,
     loadCode(active, exported, unchecked, problems),
     problems,
+    options?.brought,
+    options?.replacing,
+    options?.sanitizeForPlayer === true,
+  );
+  return {
+    library: result.library,
+    active,
+    originals: result.originals,
+    replacements: result.replacements,
+  };
+}
+
+export function buildLibrary(
+  packages: readonly LoadedPackage[],
+  options?: BuildLibraryOptions,
+): Library {
+  return assembleLibrary(packages, options).library;
+}
+
+const FOREIGN_REF_RE =
+  /([a-z0-9][a-z0-9-]*(?:\/[a-z0-9][a-z0-9-]*)?)#[^\s"',;)]+/g;
+
+/**
+ * Scrubs foreign item references from one non-world plugin problem so players
+ * and translation models see missing and secret foreign targets identically.
+ */
+export function sanitizePluginProblem(p: Problem, pkgId: string): Problem {
+  const hasForeign = (text: string | undefined): boolean => {
+    if (!text) return false;
+    for (const m of text.matchAll(FOREIGN_REF_RE)) {
+      if (m[1] !== pkgId) return true;
+    }
+    return false;
+  };
+  if (!hasForeign(p.message) && !hasForeign(p.field) && !hasForeign(p.hint)) {
+    return p;
+  }
+  const cleanField = p.field
+    ? p.field
+        .split(".")
+        .filter((seg) => !hasForeign(seg))
+        .join(".") || undefined
+    : undefined;
+  return {
+    level: p.level,
+    message: "target is not available",
+    ...(p.package !== undefined ? { package: p.package } : {}),
+    ...(p.file !== undefined ? { file: p.file } : {}),
+    ...(p.line !== undefined ? { line: p.line } : {}),
+    ...(p.item !== undefined ? { item: p.item } : {}),
+    ...(cleanField !== undefined ? { field: cleanField } : {}),
+  };
+}
+
+function sanitizeProblemsForPlayer(
+  problems: readonly Problem[],
+  worldId: string | undefined,
+): Problem[] {
+  return problems.map((p) =>
+    !p.package || p.package === worldId
+      ? p
+      : sanitizePluginProblem(p, p.package),
   );
 }
 
@@ -103,7 +238,14 @@ function assemble(
   active: ReadonlyMap<string, LoadedPackage>,
   code: ReturnType<typeof loadCode>,
   problems: Problem[],
-): BuiltLibrary {
+  brought?: ReadonlyMap<string, Item>,
+  replacing?: Readonly<Record<string, string>>,
+  sanitizeForPlayer = false,
+): {
+  readonly library: Library;
+  readonly originals: ReadonlyMap<string, TriggerItem>;
+  readonly replacements: ReadonlyMap<string, readonly ResolvedReplacement[]>;
+} {
   const items = new Map<string, Item>();
   for (const pkg of active.values()) {
     for (const item of pkg.items) {
@@ -123,6 +265,28 @@ function assemble(
     }
   }
 
+  // Restore missing brought entities before resolving `stock` and `at` so active
+  // packages can still reference them; strip `byOwner` on restored uninstalled things.
+  const restoredRefs = new Set<string>();
+  if (brought) {
+    for (const [ref, entity] of brought) {
+      if (
+        entity.type !== "character" &&
+        entity.type !== "place" &&
+        entity.type !== "thing"
+      ) {
+        continue;
+      }
+      if (items.has(ref)) continue;
+      restoredRefs.add(ref);
+      const restored: Item =
+        entity.type === "thing"
+          ? { ...entity, byOwner: false, source: undefined }
+          : { ...entity, source: undefined };
+      items.set(ref, restored);
+    }
+  }
+
   const base = {
     packages: [...active.values()].map((p) => p.info!),
     problems,
@@ -137,6 +301,8 @@ function assemble(
     items,
     makeLibrary({ ...base, items: new Map(items) }),
     problems,
+    brought,
+    restoredRefs,
   );
   const types = [...items.values()]
     .filter((item): item is TypeItem => item.type === "type")
@@ -169,8 +335,14 @@ function assemble(
     }
     return scope;
   };
+  const rawReplaces: TriggerItem[] = [];
   for (const item of names.items.values()) {
     if (item.type !== "trigger") continue;
+    if (item.replaces !== undefined) {
+      rawReplaces.push(item);
+      items.delete(item.ref);
+      continue;
+    }
     const resolved = resolveTrigger(
       item,
       triggerScopeFor(item.package),
@@ -180,6 +352,52 @@ function assemble(
     if (resolved) items.set(item.ref, resolved);
     else items.delete(item.ref);
   }
+
+  const originals = new Map<string, TriggerItem>();
+  for (const item of items.values()) {
+    if (
+      item.type === "trigger" &&
+      !item.secret &&
+      item.each === undefined &&
+      pkgById.get(item.package)?.kind === "world"
+    ) {
+      originals.set(item.ref, item);
+    }
+  }
+
+  const replacements = resolveReplacements(
+    rawReplaces,
+    names,
+    originals,
+    pkgById,
+    triggerScopeFor,
+    types,
+    problems,
+  );
+  for (const [targetRef, candidates] of replacements) {
+    if (replacing !== undefined) {
+      const chosenPkg = Object.hasOwn(replacing, targetRef)
+        ? replacing[targetRef]
+        : undefined;
+      const chosen = chosenPkg
+        ? candidates.find((c) => c.package === chosenPkg)
+        : undefined;
+      if (chosen) items.set(targetRef, chosen.trigger);
+    } else if (candidates.length === 1) {
+      items.set(targetRef, candidates[0]!.trigger);
+    } else if (candidates.length > 1) {
+      const pkgs = candidates.map((c) => c.package).join(", ");
+      for (const cand of candidates) {
+        reportAt(
+          problems,
+          itemWho(cand.trigger),
+          `multiple packages (${pkgs}) replace "${targetRef}"; the player will choose one during play`,
+          { field: "replaces", notice: true },
+        );
+      }
+    }
+  }
+
   reportUnusedEffectFields(items, types, problems);
   resolveEffects(active, items, triggerScopeFor, problems);
   for (const stuck of stuckTriggers(
@@ -211,23 +429,136 @@ function assemble(
       );
     }
   }
-  resolveAbout(items, makeLibrary(base), problems);
+  resolveAbout(items, makeLibrary(base), problems, restoredRefs);
+  const starts = resolveStarts(active, makeLibrary(base), problems);
+  const worldId = starts.packages.find((p) => p.kind === "world")?.id;
   return {
-    ...makeLibrary({
+    library: makeLibrary({
       ...base,
-      ...resolveStarts(active, makeLibrary(base), problems),
+      ...starts,
+      problems: sanitizeForPlayer
+        ? sanitizeProblemsForPlayer(problems, worldId)
+        : problems,
     }),
-    only: (ids) => {
-      const fresh: Problem[] = [];
-      const wanted = [...active.values()].filter((p) => ids.has(p.info!.id));
-      // The code stays as it was read: what was checked has to be what runs.
-      return assemble(
-        chooseActive(wanted, fresh, () => undefined),
-        code,
-        fresh,
-      );
-    },
+    originals,
+    replacements,
   };
+}
+
+/** Validates, resolves and merges `replaces` triggers against public ordinary world triggers. */
+function resolveReplacements(
+  rawReplaces: readonly TriggerItem[],
+  names: Library,
+  originals: ReadonlyMap<string, TriggerItem>,
+  pkgById: ReadonlyMap<string, PackageInfo>,
+  triggerScopeFor: (pkg: string) => TriggerScope,
+  types: readonly TypeItem[],
+  problems: Problem[],
+): Map<string, readonly ResolvedReplacement[]> {
+  const sorted = [...rawReplaces].sort((a, b) =>
+    a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0,
+  );
+  const byPkgTarget = new Map<string, TriggerItem[]>();
+  for (const item of sorted) {
+    const key = `${item.package}\0${item.replaces!}`;
+    const list = byPkgTarget.get(key);
+    if (list) list.push(item);
+    else byPkgTarget.set(key, [item]);
+  }
+
+  const dupKeys = new Set<string>();
+  for (const [key, list] of byPkgTarget) {
+    if (list.length <= 1) continue;
+    dupKeys.add(key);
+    for (const item of list) {
+      reportAt(
+        problems,
+        itemWho(item),
+        `multiple triggers in "${item.package}" replace "${item.replaces!}"`,
+        { field: "replaces" },
+      );
+    }
+  }
+
+  const byTarget = new Map<string, ResolvedReplacement[]>();
+  for (const item of sorted) {
+    const targetRef = item.replaces!;
+    if (dupKeys.has(`${item.package}\0${targetRef}`)) continue;
+    const targetPkgId = parseRef(targetRef)?.package;
+    const scope = triggerScopeFor(item.package);
+    if (!targetPkgId || !scope.needs.has(targetPkgId)) {
+      reportAt(
+        problems,
+        itemWho(item),
+        `trigger in "${item.package}" cannot replace "${targetRef}" because "${targetPkgId ?? targetRef}" is not in "needs"`,
+        { field: "replaces" },
+      );
+      continue;
+    }
+    const targetPkgInfo = pkgById.get(targetPkgId);
+    if (!targetPkgInfo || targetPkgInfo.kind !== "world") {
+      reportAt(
+        problems,
+        itemWho(item),
+        `"replaces" can only target a world trigger, not package "${targetPkgId}"`,
+        { field: "replaces" },
+      );
+      continue;
+    }
+    const rawTarget = names.items.get(targetRef);
+    if (!rawTarget) {
+      reportAt(
+        problems,
+        itemWho(item),
+        `replaced trigger "${targetRef}" does not exist; skipping this replacement`,
+        { field: "replaces", notice: true },
+      );
+      continue;
+    }
+    if (rawTarget.secret) {
+      // Never disclose the secret trigger's name or ID in diagnostics.
+      reportAt(problems, itemWho(item), "target is not available", {
+        field: "replaces",
+      });
+      continue;
+    }
+    if (rawTarget.type !== "trigger") {
+      reportAt(
+        problems,
+        itemWho(item),
+        `replaced target "${targetRef}" is a ${rawTarget.type}, not a trigger`,
+        { field: "replaces" },
+      );
+      continue;
+    }
+    const orig = originals.get(targetRef);
+    if (!orig) continue;
+
+    const resolvedExt = resolveTrigger(item, scope, types, problems);
+    if (!resolvedExt) continue;
+
+    const rep = createReporter(problems, itemWho(item));
+    const merged = mergeReplacedTrigger(resolvedExt, orig, rep.report);
+    if (!merged) continue;
+
+    const entry: ResolvedReplacement = {
+      package: item.package,
+      sourceRef: item.ref,
+      target: targetRef,
+      trigger: merged.trigger,
+      inherited: merged.inherited,
+    };
+    const list = byTarget.get(targetRef);
+    if (list) list.push(entry);
+    else byTarget.set(targetRef, [entry]);
+  }
+
+  for (const list of byTarget.values()) {
+    list.sort((a, b) =>
+      a.package < b.package ? -1 : a.package > b.package ? 1 : 0,
+    );
+  }
+  return byTarget;
 }
 
 /** Lightweight scoped lookup view for build-time resolution and hints. */
@@ -258,14 +589,36 @@ function chooseActive(
   packages: readonly LoadedPackage[],
   problems: Problem[],
   codeFault: (pkg: LoadedPackage) => string | undefined,
+  keepWorldOnIdCollision = false,
 ) {
   const usable = packages.filter((pkg) => pkg.info);
   const ids = usable.map((pkg) => pkg.info!.id);
+  const worldsById = new Map<string, LoadedPackage[]>();
+  for (const pkg of usable) {
+    if (pkg.info!.kind === "world") {
+      const list = worldsById.get(pkg.info!.id) ?? [];
+      list.push(pkg);
+      worldsById.set(pkg.info!.id, list);
+    }
+  }
   const active = new Map<string, LoadedPackage>();
   for (const pkg of usable) {
     const info = pkg.info!;
     if (ids.indexOf(info.id) !== ids.lastIndexOf(info.id)) {
-      if (usable[ids.indexOf(info.id)] === pkg)
+      const uniqueWorld =
+        keepWorldOnIdCollision &&
+        info.kind === "world" &&
+        worldsById.get(info.id)?.length === 1;
+      if (uniqueWorld) {
+        active.set(info.id, pkg);
+        continue;
+      }
+      if (
+        (keepWorldOnIdCollision &&
+          worldsById.get(info.id)?.length === 1 &&
+          info.kind === "plugin") ||
+        usable[ids.indexOf(info.id)] === pkg
+      )
         reportAt(
           problems,
           { package: info.id, source: info.source },
@@ -433,11 +786,20 @@ function resolvePlacesAndThings(
   items: Map<string, Item>,
   names: Library,
   problems: Problem[],
+  brought?: ReadonlyMap<string, Item>,
+  restoredRefs?: ReadonlySet<string>,
 ) {
   const visibleFor = makeVisibleCache(names);
 
   for (const item of [...items.values()]) {
-    if (item.type !== "character" || item.at === undefined) continue;
+    if (item.type !== "character") continue;
+    if (restoredRefs?.has(item.ref)) continue;
+    const pinned = brought?.get(item.ref);
+    if (pinned?.type === "character") {
+      items.set(item.ref, { ...item, at: pinned.at });
+      continue;
+    }
+    if (item.at === undefined) continue;
     const res = resolvePlace(visibleFor(item.package), item.at, {
       from: item.package,
     });
@@ -455,6 +817,19 @@ function resolvePlacesAndThings(
 
   for (const item of [...items.values()]) {
     if (item.type !== "thing") continue;
+    if (restoredRefs?.has(item.ref)) continue;
+    const pinned = brought?.get(item.ref);
+    if (pinned?.type === "thing") {
+      // Pin opening stock to the first-seen snapshot without failing on absent holders.
+      const startsWithPlayer = Object.hasOwn(pinned.stock, PLAYER);
+      const secret = item.secret && !startsWithPlayer;
+      items.set(item.ref, {
+        ...item,
+        secret,
+        stock: { ...pinned.stock },
+      });
+      continue;
+    }
     const visible = visibleFor(item.package);
     const resolvedEntries: [string, number][] = [];
     const seenResolved = new Set<string>();
@@ -506,13 +881,14 @@ function resolveAbout(
   items: Map<string, Item>,
   names: Library,
   problems: Problem[],
+  restoredRefs?: ReadonlySet<string>,
 ) {
   const visibleFor = makeVisibleCache(names);
   for (const item of [...items.values()]) {
     if (item.about === undefined) continue;
     const target = visibleFor(item.package).resolve(item.about, item.package);
     items.set(item.ref, { ...item, about: target.ok ? target.ref : undefined });
-    if (target.ok) continue;
+    if (target.ok || restoredRefs?.has(item.ref)) continue;
     const { reason, hint } = unresolved('"about" target', item.about, target);
     reportAt(problems, itemWho(item), reason, {
       field: "about",

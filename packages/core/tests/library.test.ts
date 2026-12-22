@@ -494,10 +494,8 @@ describe("buildLibrary, extendLibrary, restrictLibrary and locate", () => {
       code: new Map([["covel/dice", changing]]),
     });
     expect(once.guards.get("covel/dice")?.({} as never)).toBe("no");
-    const again = once.only(new Set(["covel/dice"]));
-    expect(again.guards.get("covel/dice")?.({} as never)).toBe("no");
-    expect(once.only(new Set()).guards.size).toBe(0);
-    // Rebuilt from a view, what the view hides would be back.
+    // BuiltLibrary / only are no longer public on Library.
+    expect(once).not.toHaveProperty("only");
     expect(restrictLibrary(once, () => true)).not.toHaveProperty("only");
     expect(extendLibrary(once, [])).not.toHaveProperty("only");
     for (const broken of [null, "code", { guard: false }, throwing]) {
@@ -707,11 +705,6 @@ describe("buildLibrary: triggers", () => {
       "cannot use [*]",
     ],
     [
-      "set on another package's by: owner state",
-      'when: { turn: 2 }\n    do: [{ set: { "harbor#health[harbor#mara].hp": 5 } }]',
-      "by: owner",
-    ],
-    [
       "bare cross-package state ref",
       "when: { sky: fog }\n    do: [{ tell: x }]",
       'unknown state "sky"',
@@ -918,11 +911,11 @@ describe("buildLibrary: triggers", () => {
         "    id: secret-at",
         '    when: { at: { who: "w#spy", place: "w#vault" } }',
         "    do: [{ tell: x }]",
-        // Forbidden: locked thing of needs package in give.
+        // Allowed: locked thing and locked state of needs package in plugin triggers.
         "  - type: trigger",
         "    id: locked-thing",
         "    when: { turn: 1 }",
-        '    do: [{ give: { thing: "w#crown", from: "w#mara", to: player } }]',
+        '    do: [{ give: { thing: "w#crown", from: "w#mara", to: player } }, { set: { "w#locked-s": 9 } }]',
         // Forbidden: reveal another package's item or a type.
         "  - type: trigger",
         "    id: reveal-foreign",
@@ -938,6 +931,7 @@ describe("buildLibrary: triggers", () => {
     const lib = buildLibrary([world, other, ext], { code: "unchecked" });
     expect(lib.items.has("w#ok-world")).toBe(true);
     expect(lib.items.has("ext#ok")).toBe(true);
+    expect(lib.items.has("ext#locked-thing")).toBe(true);
     for (const bad of [
       "w#world-peeks",
       "w#at-place-who",
@@ -949,7 +943,6 @@ describe("buildLibrary: triggers", () => {
       "ext#secret-thing",
       "ext#secret-has",
       "ext#secret-at",
-      "ext#locked-thing",
       "ext#reveal-foreign",
       "ext#reveal-type",
     ]) {
@@ -972,7 +965,6 @@ describe("buildLibrary: triggers", () => {
     expect(
       lib.problems.filter((p) => p.item === "secret-at").map((p) => p.message),
     ).toEqual(['unknown character "w#spy"', 'unknown place "w#vault"']);
-    expect(msgOf("locked-thing")).toContain("by: owner");
     expect(msgOf("reveal-foreign")).toContain('only target an item of "ext"');
     expect(msgOf("reveal-type")).toContain("cannot target a type");
   });

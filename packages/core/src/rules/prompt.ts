@@ -15,12 +15,20 @@ import {
   type Item,
   type Library,
   type LoadedPackage,
+  type LoadedRule,
   type PackageInfo,
   type PlaceItem,
   type StateItem,
   type ThingItem,
+  type TriggerItem,
   type ValueSpec,
 } from "../types.js";
+import {
+  describeRuleItems,
+  mentionsAnySecret,
+  pickPlainLanguage,
+  secretLabel,
+} from "./describe.js";
 
 /** Lists every item in the target package's trigger lookup scope for the prompt. */
 export function buildTriggerInventory(
@@ -111,8 +119,7 @@ export function buildTriggerInventory(
             .filter((entry): entry is string => entry !== undefined);
           const stock =
             stockEntries.length > 0 ? stockEntries.join(", ") : "(none)";
-          const ro = t.byOwner && t.package !== pkgId ? " [read-only]" : "";
-          return `- ${nameOf(t)} (${oneLine(t.name)}) [thing] | opening stock: ${stock}${ro}${secretNote(t)}`;
+          return `- ${nameOf(t)} (${oneLine(t.name)}) [thing] | opening stock: ${stock}${secretNote(t)}`;
         })
         .join("\n")}`,
     );
@@ -125,11 +132,7 @@ export function buildTriggerInventory(
             formatDetailedSpec(s.spec),
             s.each ? `each: ${s.each}` : "",
             `initial: ${neutralizeTags(JSON.stringify(s.initial))}`,
-            !s.byOwner
-              ? ""
-              : s.package === pkgId
-                ? "[only triggers change it]"
-                : "[read-only]",
+            s.byOwner ? "[only triggers change it]" : "",
             secretNote(s).trim(),
           ].filter(Boolean);
           return `- ${nameOf(s)} (${oneLine(s.name)}) [state] | ${parts.join(" | ")}`;
@@ -158,6 +161,118 @@ export function buildTriggerInventory(
   );
 
   return sections.join("\n\n");
+}
+
+/**
+ * Lists public ordinary world triggers that a plugin in `needs` can target with
+ * `replaces`. For multi-trigger counting rules, omits internal counter-increment
+ * triggers and shows only the outcome trigger. Any sentence mentioning a secret
+ * item (or any hand-written trigger without a sentence) falls back to secret-redacted
+ * plain language.
+ */
+export function buildReplaceableWorldRules(
+  basePkg: LoadedPackage,
+  withPackages: readonly LoadedPackage[],
+  baseLib: Library,
+  originals: ReadonlyMap<string, TriggerItem>,
+): string {
+  const info = basePkg.info;
+  if (!info || info.kind !== "plugin") return "";
+  const needs = new Set(info.needs);
+  const worlds = withPackages
+    .filter((p) => p.info?.kind === "world" && needs.has(p.info.id))
+    .sort((a, b) => cmpRef(a.info!.id, b.info!.id));
+  if (worlds.length === 0) return "";
+
+  const lines: string[] = [];
+  for (const worldPkg of worlds) {
+    const worldId = worldPkg.info!.id;
+    const worldAllItems: Item[] = [
+      ...worldPkg.items,
+      ...[...baseLib.items.values()].filter((i) => i.package === worldId),
+    ];
+
+    const ruleByTriggerRef = new Map<string, LoadedRule>();
+    const skippedCounterHelpers = new Set<string>();
+    for (const rule of worldPkg.rules) {
+      if (rule.status !== "confirmed") continue;
+      const counters = new Set(
+        rule.items.filter((i) => i.type === "state").map((i) => i.ref),
+      );
+      const triggers = rule.items.filter(
+        (i): i is TriggerItem => i.type === "trigger",
+      );
+      for (const t of triggers) ruleByTriggerRef.set(t.ref, rule);
+      if (counters.size > 0 && triggers.length > 1) {
+        const helpers = triggers.filter((t) => {
+          const actions = t.outcomes.flatMap((o) => o.do);
+          return (
+            actions.length > 0 &&
+            actions.every(
+              (a) =>
+                (a.kind === "set" || a.kind === "add") &&
+                (counters.has(a.state) ||
+                  counters.has(`${worldId}#${a.state}`)),
+            )
+          );
+        });
+        if (helpers.length < triggers.length) {
+          for (const h of helpers) skippedCounterHelpers.add(h.ref);
+        }
+      }
+    }
+
+    const candidates = [...originals.values()]
+      .filter(
+        (t) =>
+          t.package === worldId &&
+          !t.secret &&
+          t.each === undefined &&
+          !skippedCounterHelpers.has(t.ref),
+      )
+      .sort((a, b) => cmpRef(a.ref, b.ref));
+
+    const lang = pickPlainLanguage(
+      info.language ?? worldPkg.info!.language,
+      worldPkg.info!.name,
+    );
+    const hiddenLabel = secretLabel(lang);
+
+    for (const tr of candidates) {
+      const safeName = mentionsAnySecret(tr.name, worldAllItems, {
+        includeOwn: true,
+      })
+        ? hiddenLabel
+        : oneLine(tr.name);
+      const rule = ruleByTriggerRef.get(tr.ref);
+      const canUseSentence =
+        rule !== undefined &&
+        !rule.secret &&
+        !mentionsAnySecret(rule.sentence, worldAllItems, { includeOwn: true });
+      if (canUseSentence) {
+        lines.push(
+          `- ${tr.ref} (${neutralizeTags(safeName)}): ${neutralizeTags(oneLine(rule.sentence))}`,
+        );
+      } else {
+        const plain = describeRuleItems([tr], {
+          library: baseLib,
+          package: worldPkg,
+          packageId: worldId,
+          language: lang,
+          redactSecrets: true,
+        });
+        const indented = plain
+          .split("\n")
+          .map((l) => `  ${neutralizeTags(l)}`)
+          .join("\n");
+        lines.push(`- ${tr.ref} (${neutralizeTags(safeName)}):\n${indented}`);
+      }
+    }
+  }
+
+  return lines.length > 0
+    ? `## Replaceable world rules\n${lines.join("\n")}`
+    : "";
 }
 
 function formatDetailedSpec(spec: ValueSpec): string {
@@ -195,10 +310,24 @@ const doActionsFormat = (forRule: boolean) =>
 export function buildTranslateSystemPrompt(
   info: PackageInfo,
   inventory: string,
+  replaceableRules = "",
 ): string {
   const langNote = info.language
     ? `Package language is "${info.language}". Write event, if, forbid, tell, end, counter state name, and missing explanations in the author's language.`
     : "Write event, if, forbid, tell, end, counter state name, and missing explanations in the same language as each rule sentence.";
+  const hasReplaces = replaceableRules.trim().length > 0;
+  const fullInventory = hasReplaces
+    ? `${inventory}\n\n${replaceableRules}`
+    : inventory;
+  const replacesFormatLine = hasReplaces
+    ? '\n- **Replacing a world rule** (optional): `replaces: "<world>#<trigger-id>"` (only a ref listed under "## Replaceable world rules"). Omit `event`, `when`, `repeat`, and `chance` to inherit them from the original rule (you cannot relax `repeat: "once"`); write only what changes (e.g. `do`, `cases`, or `forbid`).'
+    : "";
+  const replacesExample = hasReplaces
+    ? `\n8. Replacing a world rule (omit unchanged \`event\`/\`when\`/\`repeat\` to inherit them; include BOTH sides of an exchange in \`give\`):\n   \`{ "rule": 8, "items": [{ "type": "trigger", "id": "alt-exchange", "name": "Return lantern for coins", "replaces": "mist-harbor#exchange", "do": [{ "give": { "thing": "mist-harbor#lamp", "from": "player", "to": "mist-harbor#mara" } }, { "give": { "thing": "mist-harbor#coin", "from": "mist-harbor#mara", "to": "player", "count": 2 } }] }] }\``
+    : "";
+  const replacesRule = hasReplaces
+    ? '\n- **Replacing a world rule:** when a sentence changes or overrides a rule listed under "## Replaceable world rules", emit a trigger with `replaces: "<world>#<id>"` and omit unchanged `event`/`when`/`repeat`/`chance`. Never target a rule not listed there.'
+    : "";
 
   return `You translate plain-language author rules for package "${info.id}" (${info.kind}) into Covel trigger definitions.
 ${langNote}
@@ -209,15 +338,15 @@ Call the \`translate\` tool once with one result entry for every numbered rule: 
 
 Use bare IDs for this package's own items, and full \`package#id\` names for items of other packages as listed below.
 
-${inventory}
+${fullInventory}
 
 # Trigger format
 
 Each object in \`items\` has \`type: "trigger"\` (or \`type: "state"\` only for a hidden counter) and a short unique \`id\` (letters, digits, "-" or "_"). Give each a \`name\` of a few words in the author's language: players can see it as the reason of a change, so it gives no secret away. Omit \`text\`.
 
-- **What triggers it** (at least one of \`when\` or \`event\`):
+- **What triggers it** (at least one of \`when\` or \`event\`, unless omitted with \`replaces\`):
 ${WHEN_FORMAT}
-  - \`event\`: one sentence (<= 300 chars) of what happened. Can combine with \`when\` as precondition.
+  - \`event\`: one sentence (<= 300 chars) of what happened. Can combine with \`when\` as precondition.${replacesFormatLine}
 - **How often**:
   - Omit \`repeat\`: each time \`when\` becomes true, or each time \`event\` happens.
   - \`repeat: "once"\`: at most once per game (never write \`once: true\`).
@@ -244,17 +373,17 @@ ${doActionsFormat(true)}
 6. Counting N times (counter state with initial \`value: 0\` + increment trigger + threshold trigger):
    \`{ "rule": 6, "items": [{ "type": "state", "id": "lie-count", "name": "Times lied to Mara", "value": 0, "min": 0 }, { "type": "trigger", "id": "count-lie", "event": "Player lies to Mara", "do": [{ "add": { "lie-count": 1 } }] }, { "type": "trigger", "id": "third-lie", "when": { "lie-count": { "min": 3 } }, "repeat": "once", "do": [{ "tell": "Mara sees through your lies and stops trusting you." }] }] }\`
 7. Missing item or unsupported rule:
-   \`{ "rule": 7, "missing": "There is no thing named \\"ferry ticket\\"." }\`
+   \`{ "rule": 7, "missing": "There is no thing named \\"ferry ticket\\"." }\`${replacesExample}
 
 # Rules
 
-- **Never invent names.** If a sentence refers to a character, place, thing, state, option, or secret item that is not in "# Available names" — or requires modifying a \`[read-only]\` item or revealing a non-secret item — answer \`missing\` in the author's language stating what is missing. Also answer \`missing\` for anything triggers cannot do (such as "once per day", arithmetic/formulas, or variables).
+- **Never invent names.** If a sentence refers to a character, place, thing, state, option, or secret item that is not in "# Available names" — or requires revealing a non-secret item or an item of another package — answer \`missing\` in the author's language stating what is missing. Also answer \`missing\` for anything triggers cannot do (such as "once per day", arithmetic/formulas, or variables).
 - **Events describe only what happened.** Write full character and thing names in \`event\`, without consequences. Put all consequences in \`do\` (or \`cases\`). \`do\` must never be empty.
 - **Use \`when\` whenever existing states, \`has\`, \`at\`, or \`turn\` already express the condition.** Do not turn a condition on states/items/places into an \`event\`.
 - **CRITICAL — Every handover in an event MUST also be in \`give\`.** Whenever an \`event\` involves someone giving, returning, paying, handing over, or consuming a thing, you MUST include a \`give\` action for that thing in \`do\` (e.g. both the item the player hands over AND the item they receive). Never omit the item the player gives away or spends.
 - **\`[only triggers change it]\`:** such a state keeps its initial value until a trigger uses \`set\` or \`add\`. When a sentence tells how it comes about ("when the player reads the letter"), write that as an \`event\` and \`set\` the state in \`do\`. Wait for it in \`when\` only where another sentence or trigger sets it.
 - **Counting N times:** produce three items: a counter \`state\` starting at \`value: 0\` (\`min: 0\`) with a human-readable \`name\`, a trigger that adds \`1\` each time, and a trigger with \`when: { "<counter>": { "min": N } }\` that executes the outcome.
-- **"Cannot do X" / "not allowed to do X":** write \`when\` + \`forbid\`.`;
+- **"Cannot do X" / "not allowed to do X":** write \`when\` + \`forbid\`.${replacesRule}`;
 }
 
 export function buildEffectSystemPrompt(
@@ -301,7 +430,7 @@ Do NOT write \`event\`, \`chance\`, \`cases\`, \`forbid\`, \`type\`, \`id\`, \`n
 
 # Rules
 
-- **Never invent names.** If a sentence refers to a character, place, thing, state, option, or secret item that is not in "# Available names" — or requires modifying a \`[read-only]\` item or revealing a non-secret item — answer \`missing\` in the author's language stating what is missing. Also answer \`missing\` for anything effects cannot do (arithmetic, formulas, variables, or waiting on an unmodeled event).
+- **Never invent names.** If a sentence refers to a character, place, thing, state, option, or secret item that is not in "# Available names" — or requires revealing a non-secret item or an item of another package — answer \`missing\` in the author's language stating what is missing. Also answer \`missing\` for anything effects cannot do (arithmetic, formulas, variables, or waiting on an unmodeled event).
 - **Waiting for the item's own steps/events is automatic — NEVER write it in \`when\`.** If the item has an event or steps field, the kernel already waits until all of them have happened before the effect can run.
 - **\`repeat\` is required:** write \`"many"\` only when the sentence says it can happen more than once (e.g. "can be repeated" / "can buy multiple times"); otherwise always write \`"once"\`.
 - **CRITICAL — Every trade or exchange MUST include BOTH sides in \`give\`.** If the player pays or hands over something and receives something back, include BOTH the \`give\` from the player AND the \`give\` to the player in \`do\`.

@@ -136,7 +136,16 @@ export function stuckTriggers(
       }
     }
   }
-  return [...waiting].map(([node, states]) => node.toResult(states));
+  return [...waiting]
+    .map(([node, states]) => node.toResult(states))
+    .filter(
+      (s) =>
+        !(
+          s.kind === "trigger" &&
+          s.trigger.whenPackage !== undefined &&
+          s.trigger.whenPackage !== s.trigger.package
+        ),
+    );
 }
 
 function split(ref: string): { state: string; path: readonly string[] } {

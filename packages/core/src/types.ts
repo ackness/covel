@@ -99,6 +99,14 @@ export interface RuleLock {
   readonly effects: readonly LockEffectEntry[];
 }
 
+/** One mid-game addition owned by `MINE` (created during play, see step 5 section 4). */
+export interface Addition {
+  readonly n: number;
+  readonly note: string;
+  readonly items: readonly Readonly<Record<string, Json>>[];
+  readonly lock: RuleLock;
+}
+
 export interface LoadedPackage {
   /** Absent when package.yaml cannot be used; then there are only problems. */
   readonly info?: PackageInfo;
@@ -200,6 +208,13 @@ export interface TriggerItem extends ItemBase {
   };
   /** Not written by anybody: the library makes one of each event in an item. */
   readonly step?: Step;
+  /** Full ref of a world's public ordinary trigger that this plugin trigger replaces. */
+  readonly replaces?: string;
+  /**
+   * Package whose permissions evaluate `when` (the world when a replacement
+   * inherits `when` from the original trigger; absent means `this.package`).
+   */
+  readonly whenPackage?: string;
   /** Checked by code. Next to an event: it must hold for the event to count. */
   readonly when?: Condition;
   /** What must have happened, in a sentence. An agent or a judge answers it. */
@@ -483,15 +498,6 @@ export interface Library {
   about(ref: string): readonly Item[];
 }
 
-/** Straight from the packages. Views and extensions of it cannot be rebuilt. */
-export interface BuiltLibrary extends Library {
-  /**
-   * What it would be with only these of its packages. Built anew, because two
-   * packages that define the same type cost an item its type for good.
-   */
-  only(ids: ReadonlySet<string>): BuiltLibrary;
-}
-
 // ------------------------------------------------------------- state and log
 
 /** Exactly one of set, add, push, remove. */
@@ -583,6 +589,11 @@ export type LogEvent =
       readonly basis?: EventBasis;
       /** refused: why. */
       readonly reason?: string;
+      /**
+       * Package whose rule produced this entry when it differs from the ref's
+       * own package (i.e. a replacement trigger). Scopes `held` to its owner.
+       */
+      readonly package?: string;
     }
   /** The host brings it into the next story written after it. */
   | { readonly type: "tell"; readonly from: string; readonly text: string }
@@ -593,16 +604,23 @@ export type LogEvent =
   /** The host's private notes. Replaces the earlier ones. */
   | { readonly type: "plan"; readonly text: string }
   | {
+      readonly type: "packages";
+      /** Sorted active packages from here on, flagging rule-bearing ones for old-turn recovery. */
+      readonly use: readonly StoryPackage[];
+      /** Packages requiring consent -> their agreed canonical rule/effect entries. */
+      readonly agreed: Readonly<Record<string, readonly Json[]>>;
+      /** Target trigger ref -> chosen extension package ID. */
+      readonly replacing: Readonly<Record<string, string>>;
+      /** Newly appearing non-world characters, places and things. */
+      readonly brought: readonly Item[];
+      /** Mid-game additions for the reserved `mine` package. */
+      readonly mine: readonly Addition[];
+    }
+  | {
       readonly type: "story";
       readonly actions: readonly PlayerAction[];
       readonly text: string;
       readonly choices: readonly string[];
-      /**
-       * Sorted packages active during this turn, flagging those with triggers,
-       * types, active effects, or code so catch-up settlement knows if any rule
-       * package is missing.
-       */
-      readonly packages: readonly StoryPackage[];
     }
   /**
    * The keeper has recorded the story of this turn, which can be an earlier
@@ -766,3 +784,5 @@ export type DecisionAnswer =
 
 /** Package ID of what is created during play. No package may use it. */
 export const SESSION = "session";
+/** Package ID of a game's own mid-game extension. No external package may use it. */
+export const MINE = "mine";
