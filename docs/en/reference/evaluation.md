@@ -34,7 +34,7 @@ The settings page puts the four evaluation interfaces under **Evaluation**. When
 | Provider example | Base URL                          | Model ID example    | Evaluation model protocol |
 | ---------------- | --------------------------------- | ------------------- | ------------------------- |
 | `typesafe`       | `https://api.typesafe.ai/v1`      | `jev-latest`        | `typesafe-systemone-v1`   |
-| `openrouter`     | `https://openrouter.ai/api/v1`    | `typesafe/jev-1.13` | `openrouter-decisions-v1` |
+| `openrouter`     | `https://openrouter.ai/api/v1`    | `typesafe/jev-1.16` | `openrouter-decisions-v1` |
 | `vercel`         | `https://ai-gateway.vercel.sh/v1` | `typesafe-ai/jev`   | `vercel-evaluation-v4`    |
 | `openai`         | `https://api.openai.com/v1`       | `gpt-6-luna`        | `openai-decisions-v1`     |
 
@@ -62,9 +62,12 @@ provider = "typesafe"
 model = "jev-latest"
 baseUrl = "https://api.typesafe.ai/v1"
 protocol = "typesafe-systemone-v1"
+# Optional: cap questions per request when a provider or gateway limits batch size.
+# maxQuestions = 16
 ```
 
 - Setting an evaluation protocol automatically gives you `output = ["evaluation"]`, `supportedModes = ["evaluate"]`, and `tag = "evaluation"`.
+- `maxQuestions` accepts a positive integer limiting how many questions go in one request. It follows each target model, so fallback models use their own limit. When omitted, `openai-decisions-v1` defaults to `400`, and other protocols do not batch.
 - The built-in `typesafe` connection can also be added directly on the provider settings page.
 - The key variables are `TYPESAFE_API_KEY`, `OPENROUTER_API_KEY`, and `VERCEL_API_KEY`, named the same way as for other providers. Put the Vercel AI Gateway key in this project's `vercel` connection.
 - Where keys go: in development, use `.env.llm`. In the desktop app, use `keys.env`. In the browser, save them through the provider settings. Do not put keys in the TOML.
@@ -120,11 +123,19 @@ const risk = result.answers.risk.score;
 - Cancelling stops the current request and any retries. It does not try a backup model.
 - If there is no evaluation role, a text role is not borrowed automatically.
 
+**Batching and refusal handling**
+
+- When the question count stays within the effective limit, the single request sent is byte-for-byte identical to an unbatched call.
+- When questions exceed the limit, the adapter slices them in their original order, sends batches in parallel, runs full response validation on each batch, and merges the results: `answers` are merged, `usage` counts are summed, `confidence` maps in `providerMetadata` are merged, and other fields (such as `model`, rounding, and metadata fields) come from the first batch.
+- If any batch fails, the whole target attempt fails and all other in-flight batches are cancelled immediately. Retries, fallback models, and caller `signal` cancellation follow the same rules as single-batch calls.
+- Optional `onRefusal` controls how model refusals are handled: `"fail"` (default) rejects the whole call with `REFUSAL`; `"omit"` drops refused questions from `answers` and lists their names in `result.refused`. If every question is refused, or if a refusal has no question name or names a question that was not requested, the call still throws `REFUSAL`.
+
 **Keys, timeouts, and transport**
 
 - `apiKeys` are the keys this request provides explicitly. They take priority over `envApiKeys`.
 - Server keys are still limited by trusted origins. If a request changes the base URL to another origin, the original provider's server key is not sent.
 - The protocol adapters reuse the existing HTTP transport. This includes the desktop proxy, DNS protection, refusing redirects, and retries for 429 / 5xx responses.
+- Non-2xx HTTP responses use the same error parser as text requests (`adapters/http/response.ts`), keeping the provider's error message (bounded preview), status code, provider error code/type, and account or rate-limit classification instead of discarding the body.
 - The caller sets timeouts and cancellation through `signal`.
 
 ## Public contract
@@ -143,7 +154,7 @@ const risk = result.answers.risk.score;
 
 **Return**
 
-- The result contains `provider`, `answers`, and a summarized `usage.inputTokens / outputTokens`.
+- The result contains `provider`, `answers`, and a summarized `usage.inputTokens / outputTokens`. When `onRefusal: "omit"` is used and at least one question is refused, it also includes `refused` (the list of refused question names; omitted when none were refused).
 - The returned `model` is the actual version the provider reports. If the provider does not report one, the ID from the request is used.
 - The option type for `choice` is inferred from the question.
 
@@ -162,7 +173,7 @@ const risk = result.answers.risk.score;
 
 ### Conversion for OpenAI Decisions
 
-The request shape of OpenAI Decisions (`openai-decisions-v1`, public beta from 2026-10, currently only `gpt-6-luna`) is different from the other three. The adapter converts at the boundary, and the shared contract does not change:
+The request shape of OpenAI Decisions (`openai-decisions-v1`, for example `gpt-6-luna`) is different from the other three. The adapter converts at the boundary, and the shared contract does not change:
 
 | Shared contract                           | OpenAI wire                                                                                                                                       |
 | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -173,7 +184,10 @@ The request shape of OpenAI Decisions (`openai-decisions-v1`, public beta from 2
 | `criteria` of `score`                     | `levels: [{ label, description }]`. `label` is the index of the level                                                                             |
 | `probabilities` map                       | An array of `[{ value, probability }]`. After it is converted to a map, it is checked by the same rules                                           |
 
-- When the model refuses a question (there is a `refusal` in `answers`), the whole call fails with a `REFUSAL` error that cannot be retried. `error.details.question` is the name of the refused question. The shared contract requires an answer for every question, so no partial result is returned.
+- When `maxQuestions` is not configured on the slot, requests are split automatically into parallel batches of up to `400` questions.
+- When the model refuses a question (there is a `refusal` in `answers`):
+  - By default (`onRefusal: "fail"`), the whole call fails with a non-retriable `REFUSAL` error, and `error.details.question` is the refused question name.
+  - With `onRefusal: "omit"`, refused questions are left out of `answers` and listed in `result.refused`. If every question is refused, or if a refusal has no question name or does not match a requested question, the call still fails with `REFUSAL`.
 - `usage` brings back `cachedInputTokens` / `cacheWriteInputTokens`.
 - The `confidence` for each question is stored in `providerMetadata.openai.confidence`.
 - The request sends only `model`, `input`, and `questions`. It does not send `safety_identifier`, and it does not send images (the shared contract's `state` has no image type).
@@ -201,7 +215,7 @@ The existing provider registration interface allows the adapter to be replaced. 
 
 **Using it in a plugin**
 
-- A function runtime provides `ctx.gateway.evaluate({ presetId, state, questions, signal })`. It inherits the request configuration, cancellation, and the gateway trace.
+- A function runtime provides `ctx.gateway.evaluate({ presetId, state, questions, onRefusal, signal })`. It inherits the request configuration, cancellation, and the gateway trace.
 - The optional [Jev recommendation demo](https://github.com/covel-ai/covel-plugins/tree/main/examples/jev-choice-demo) calls it through the plugin's public service, and includes a UI that shows probabilities. The default gameplay does not turn it on automatically.
 - A brand-new interface can also be wrapped in a [plugin service](./plugin-extensions.md#models-and-new-protocols), without first extending the framework's standard protocol enum. When it needs to become a native protocol of the framework, use the adapter entry point above.
 
@@ -220,12 +234,12 @@ It is recommended to start with "side evaluation": the evaluation result does no
 > Most of Covel's content is in Chinese, and the official notes say Jev currently has the best accuracy in English. First measure the error rate, probability thresholds, end-to-end latency, and failure rate on Chinese samples. Only then decide whether it is worth putting into the main flow. Do not treat the performance numbers the provider advertises as measured results for this project.
 
 - Fix the model version based on calibrated results, and record the actual version that appears in the answers. `jev-latest` moves with each release.
-- As of 2026-09-19, the official documentation lists `jev-1.13.0`, a total request limit of 64k tokens, a limit of 32k for state plus the longest question, and input at $0.042 per million tokens, with output free. Prices and aliases may change.
+- According to official documentation, TypeSafe Jev offers pinned versions including `1.14` and `1.16`, with no question-count cap, a default total request limit of 64k tokens, a 32k limit for state plus a single question, and input priced at $0.042 per million tokens. OpenAI Decisions (`gpt-6-luna`) accepts up to 400 questions per request at $0.10 per million input tokens (with cache discounts). Prices, limits, and aliases may change.
 - The model catalog records the total request limit. There is no local tokenizer to estimate the second limit, so the server checks it.
 - `maxOutputTokens = 0` means no text-generation budget is provided. It does not mean the request's output token usage is necessarily zero.
 
 > [!NOTE]
-> Online latency, Chinese-language performance, and cost have not yet been verified with real keys. OpenAI Decisions is also implemented only from the official reference documentation and simulated answers. It has not been called with a real key.
+> Online latency, Chinese-language performance, and cost of Jev and OpenAI Decisions have not yet been verified with real keys. Both interfaces are implemented only from the official reference documentation and simulated answers.
 
 References:
 

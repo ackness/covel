@@ -1,20 +1,28 @@
 import { z } from "zod";
-import { trimTrailingSlashes } from "@covel/shared";
+import {
+  assertLlmRequestBudget,
+  trimTrailingSlashes,
+  type EvaluationAnswer,
+  type EvaluationParams,
+  type EvaluationQuestions,
+  type EvaluationResult,
+  type LLMRequestBudget,
+} from "@covel/shared";
 import type { ModelProviderAdapter } from "./adapter.js";
 import type { ProviderConfig, ModelRequestContext } from "../types.js";
-import type {
-  EvaluationParams,
-  EvaluationQuestions,
-  EvaluationResult,
-} from "@covel/shared";
 import { AiProviderError } from "../errors.js";
 import { postJson } from "./http/request.js";
 import {
+  assertSuccess,
+  parseJson,
   ProviderResponseTooLargeError,
   readResponseJson,
 } from "./http/response.js";
-import { normalizeTokenUsage } from "./usage.js";
-import { parseEvaluationResponse } from "./evaluation-response.js";
+import { normalizeTokenUsage, sumTokenCounts } from "./usage.js";
+import {
+  createEvaluationRefusalError,
+  parseEvaluationResponse,
+} from "./evaluation-response.js";
 
 const value = z.union([
   z.string(),
@@ -25,6 +33,7 @@ const value = z.union([
 const requestSchema = z.object({
   model: z.string().min(1),
   state: value,
+  onRefusal: z.enum(["fail", "omit"]).optional(),
   questions: z
     .record(
       z.string().min(1),
@@ -64,6 +73,17 @@ export type EvaluationProtocol =
   | "openai-decisions-v1";
 
 type EvaluationRequest = z.infer<typeof requestSchema>;
+type BatchEvaluationResult = EvaluationResult<
+  EvaluationQuestions,
+  "fail" | "omit"
+>;
+
+/** Protocol-level default question cap when the slot sets no `maxQuestions`. */
+const PROTOCOL_DEFAULT_MAX_QUESTIONS: Partial<
+  Record<EvaluationProtocol, number>
+> = {
+  "openai-decisions-v1": 400,
+};
 
 /** The Decisions API takes text; state and rubrics that are JSON go as JSON. */
 function decisionText(input: z.infer<typeof value>): string {
@@ -74,11 +94,15 @@ function decisionText(input: z.infer<typeof value>): string {
  * OpenAI Decisions (`POST /v1/decisions`): questions are a list that carries
  * each name, a boolean is a `predicate`, choices and score levels are lists.
  */
-function openAiDecisionsBody(request: EvaluationRequest) {
+function openAiDecisionsBody(
+  model: string,
+  state: EvaluationRequest["state"],
+  questions: EvaluationRequest["questions"],
+) {
   return {
-    model: request.model,
-    input: decisionText(request.state),
-    questions: Object.entries(request.questions).map(([name, question]) => {
+    model,
+    input: decisionText(state),
+    questions: Object.entries(questions).map(([name, question]) => {
       const instructions = decisionText(question.instructions ?? "");
       if (question.type === "boolean") {
         // A predicate has one text field, so the two rubrics join it.
@@ -127,15 +151,107 @@ function openAiDecisionsBody(request: EvaluationRequest) {
   };
 }
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function mergeProviderMetadata(
+  batchResults: readonly BatchEvaluationResult[],
+): Record<string, unknown> | undefined {
+  const first = batchResults[0]?.providerMetadata;
+  const merged: Record<string, unknown> = first ? { ...first } : {};
+  const confidences = new Map<string, Record<string, number>>();
+  for (const batch of batchResults) {
+    if (!batch.providerMetadata) continue;
+    for (const [namespace, entry] of Object.entries(batch.providerMetadata)) {
+      if (!isPlainRecord(entry) || !isPlainRecord(entry.confidence)) continue;
+      const map =
+        confidences.get(namespace) ??
+        (Object.create(null) as Record<string, number>);
+      confidences.set(namespace, map);
+      for (const [question, score] of Object.entries(entry.confidence)) {
+        if (typeof score === "number") map[question] = score;
+      }
+    }
+  }
+  for (const [namespace, confidence] of confidences) {
+    const base =
+      Object.hasOwn(merged, namespace) && isPlainRecord(merged[namespace])
+        ? merged[namespace]
+        : {};
+    merged[namespace] = { ...base, confidence };
+  }
+  return Object.keys(merged).length > 0 || first ? merged : undefined;
+}
+
+function mergeBatchResults(
+  batchResults: readonly BatchEvaluationResult[],
+  provider: string,
+  requestedModel: string,
+): BatchEvaluationResult {
+  const first = batchResults[0]!;
+  const answers: Record<string, EvaluationAnswer> = Object.create(null);
+  for (const batch of batchResults) {
+    for (const [id, answer] of Object.entries(batch.answers)) {
+      if (answer !== undefined) answers[id] = answer;
+    }
+  }
+  const refused = batchResults.flatMap((batch) => batch.refused ?? []);
+  if (Object.keys(answers).length === 0 && refused.length > 0) {
+    throw createEvaluationRefusalError(provider, requestedModel, { refused });
+  }
+  const hasCached = batchResults.some(
+    (batch) => batch.usage.cachedInputTokens !== undefined,
+  );
+  const hasCacheWrite = batchResults.some(
+    (batch) => batch.usage.cacheWriteInputTokens !== undefined,
+  );
+  const usage = normalizeTokenUsage({
+    inputTokens: sumTokenCounts(
+      ...batchResults.map((batch) => batch.usage.inputTokens),
+    ),
+    outputTokens: sumTokenCounts(
+      ...batchResults.map((batch) => batch.usage.outputTokens),
+    ),
+    ...(hasCached
+      ? {
+          cachedInputTokens: sumTokenCounts(
+            ...batchResults.map((batch) => batch.usage.cachedInputTokens ?? 0),
+          ),
+        }
+      : {}),
+    ...(hasCacheWrite
+      ? {
+          cacheWriteInputTokens: sumTokenCounts(
+            ...batchResults.map(
+              (batch) => batch.usage.cacheWriteInputTokens ?? 0,
+            ),
+          ),
+        }
+      : {}),
+  });
+  const providerMetadata = mergeProviderMetadata(batchResults);
+  return {
+    model: first.model,
+    answers,
+    ...(refused.length > 0 ? { refused } : {}),
+    usage,
+    ...(providerMetadata !== undefined ? { providerMetadata } : {}),
+  };
+}
+
 /** Wire selection depends on configuration, never on provider or model IDs. */
 export function createEvaluationAdapter(
   protocol: EvaluationProtocol,
 ): ModelProviderAdapter {
-  async function evaluate<const Q extends EvaluationQuestions>(
+  async function evaluate<
+    const Q extends EvaluationQuestions,
+    const R extends "fail" | "omit" = "fail",
+  >(
     config: ProviderConfig,
-    params: EvaluationParams<Q>,
+    params: EvaluationParams<Q, R>,
     context?: ModelRequestContext,
-  ): Promise<EvaluationResult<Q>> {
+  ): Promise<EvaluationResult<Q, R>> {
     const provider =
       context?.preset?.provider ?? context?.profile.provider ?? protocol;
     const parsed = requestSchema.safeParse(params);
@@ -168,20 +284,22 @@ export function createEvaluationAdapter(
         retriable: false,
       });
     }
-    const body = openai
-      ? openAiDecisionsBody(request)
-      : {
-          ...(!vercel ? { model: request.model } : {}),
-          state: request.state,
-          questions: Object.fromEntries(
-            Object.entries(request.questions).map(([id, question]) => [
-              id,
-              !vercel && question.type === "boolean"
-                ? { ...question, type: "noul" }
-                : question,
-            ]),
-          ),
-        };
+    const configuredMax = context?.preset?.maxQuestions;
+    if (
+      configuredMax !== undefined &&
+      (!Number.isSafeInteger(configuredMax) || configuredMax < 1)
+    ) {
+      throw new AiProviderError({
+        code: "CONFIG_ERROR",
+        message: "Invalid evaluation maxQuestions: must be a positive integer.",
+        provider,
+        model: params.model,
+        retriable: false,
+      });
+    }
+    const maxQuestions =
+      configuredMax ?? PROTOCOL_DEFAULT_MAX_QUESTIONS[protocol];
+
     let baseUrl = config.baseUrl;
     let path: string | { append: string } = "/v1/systemone";
     if (openai) {
@@ -223,59 +341,148 @@ export function createEvaluationAdapter(
       baseUrl = url.toString();
       path = { append: evalPath };
     }
-    const response = await postJson(
-      { ...config, baseUrl },
-      path,
-      body,
-      undefined,
-      vercel
-        ? {
-            "ai-gateway-protocol-version": "0.0.1",
-            "ai-gateway-auth-method": "api-key",
-            "ai-evaluation-model-specification-version": "4",
-            "ai-model-id": request.model,
-          }
-        : undefined,
-    );
-    // Keep status classification even when an upstream proxy returns HTML.
-    if (!response.ok) {
-      await response.body?.cancel().catch(() => {});
-      throw new AiProviderError({
-        code: response.status === 429 ? "RATE_LIMITED" : "PROVIDER_ERROR",
-        message: `${protocol} request failed (HTTP ${response.status}).`,
+
+    async function evaluateBatch(
+      batchConfig: ProviderConfig,
+      batchQuestions: EvaluationRequest["questions"],
+      allowAllRefused: boolean,
+    ): Promise<BatchEvaluationResult> {
+      const body = openai
+        ? openAiDecisionsBody(request.model, request.state, batchQuestions)
+        : {
+            ...(!vercel ? { model: request.model } : {}),
+            state: request.state,
+            questions: Object.fromEntries(
+              Object.entries(batchQuestions).map(([id, question]) => [
+                id,
+                !vercel && question.type === "boolean"
+                  ? { ...question, type: "noul" }
+                  : question,
+              ]),
+            ),
+          };
+      const response = await postJson(
+        { ...batchConfig, baseUrl },
+        path,
+        body,
+        undefined,
+        vercel
+          ? {
+              "ai-gateway-protocol-version": "0.0.1",
+              "ai-gateway-auth-method": "api-key",
+              "ai-evaluation-model-specification-version": "4",
+              "ai-model-id": request.model,
+            }
+          : undefined,
+      );
+      if (!response.ok) {
+        let payload: Record<string, unknown> = {};
+        try {
+          payload = await parseJson(response);
+        } catch {
+          // An unreadable body must not hide the HTTP status.
+          batchConfig.signal?.throwIfAborted();
+        }
+        assertSuccess(response, payload, provider);
+      }
+      let raw: unknown;
+      try {
+        raw = await readResponseJson(response);
+      } catch (cause) {
+        batchConfig.signal?.throwIfAborted();
+        if (cause instanceof ProviderResponseTooLargeError) throw cause;
+        throw new AiProviderError({
+          code: "SCHEMA_VALIDATION_FAILED",
+          message: `${protocol} returned invalid JSON.`,
+          provider,
+          model: params.model,
+          retriable: false,
+          cause,
+        });
+      }
+      const result = parseEvaluationResponse(
+        raw,
+        batchQuestions,
         provider,
-        model: params.model,
-        statusCode: response.status,
-        retriable: response.status === 429 || response.status >= 500,
-      });
+        params.model,
+        protocol,
+        { onRefusal: request.onRefusal, allowAllRefused },
+      );
+      return {
+        ...result,
+        usage: normalizeTokenUsage(result.usage),
+      };
     }
-    let raw: unknown;
+
+    const questionEntries = Object.entries(request.questions);
+    if (maxQuestions === undefined || questionEntries.length <= maxQuestions) {
+      const single = await evaluateBatch(config, request.questions, false);
+      return single as EvaluationResult<Q, R>;
+    }
+
+    config.signal?.throwIfAborted();
+    const batches: EvaluationRequest["questions"][] = [];
+    for (let i = 0; i < questionEntries.length; i += maxQuestions) {
+      batches.push(
+        Object.fromEntries(questionEntries.slice(i, i + maxQuestions)),
+      );
+    }
+
+    // All parallel batches share one child budget: extra initial slices do not
+    // spend retry quota, while total retries across all slices stay bounded by
+    // the parent's remaining attempts and deadline.
+    const parentBudget = config.requestBudget;
+    const extraBatches = batches.length - 1;
+    let sharedBudget: LLMRequestBudget | undefined;
+    if (parentBudget) {
+      assertLlmRequestBudget(parentBudget, {
+        signal: config.signal,
+        requireAttempt: true,
+      });
+      sharedBudget = {
+        ...parentBudget,
+        maxAttempts: parentBudget.maxAttempts + extraBatches,
+      };
+    }
+
+    const batchController = new AbortController();
+    const batchSignal = config.signal
+      ? AbortSignal.any([config.signal, batchController.signal])
+      : batchController.signal;
+    const sharedBatchConfig: ProviderConfig = {
+      ...config,
+      signal: batchSignal,
+      ...(sharedBudget ? { requestBudget: sharedBudget } : {}),
+    };
+    let batchResults: BatchEvaluationResult[];
     try {
-      raw = await readResponseJson(response);
-    } catch (cause) {
-      config.signal?.throwIfAborted();
-      if (cause instanceof ProviderResponseTooLargeError) throw cause;
-      throw new AiProviderError({
-        code: "SCHEMA_VALIDATION_FAILED",
-        message: `${protocol} returned invalid JSON.`,
-        provider,
-        model: params.model,
-        retriable: false,
-        cause,
-      });
+      batchResults = await Promise.all(
+        batches.map((batchQuestions) =>
+          evaluateBatch(
+            sharedBatchConfig,
+            batchQuestions,
+            request.onRefusal === "omit",
+          ),
+        ),
+      );
+    } catch (error) {
+      batchController.abort(error);
+      if (config.signal?.aborted) throw config.signal.reason;
+      throw error;
+    } finally {
+      if (parentBudget && sharedBudget) {
+        parentBudget.attempts = Math.max(
+          parentBudget.attempts + 1,
+          sharedBudget.attempts - extraBatches,
+        );
+      }
     }
-    const result = parseEvaluationResponse(
-      raw,
-      request.questions,
+
+    return mergeBatchResults(
+      batchResults,
       provider,
       params.model,
-      protocol,
-    );
-    return {
-      ...result,
-      answers: result.answers as EvaluationResult<Q>["answers"],
-      usage: normalizeTokenUsage(result.usage),
-    };
+    ) as EvaluationResult<Q, R>;
   }
 
   const unsupported = (): never => {

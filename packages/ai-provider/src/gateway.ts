@@ -228,10 +228,13 @@ export function createGateway(deps: GatewayDependencies) {
     return targets;
   }
 
-  async function evaluate<const Q extends EvaluationQuestions>(
-    input: Omit<EvaluationParams<Q>, "model"> & { presetId?: string },
+  async function evaluate<
+    const Q extends EvaluationQuestions,
+    const R extends "fail" | "omit" = "fail",
+  >(
+    input: Omit<EvaluationParams<Q, R>, "model"> & { presetId?: string },
     options?: GatewayOptions,
-  ): Promise<EvaluationResult<Q> & { provider: string }> {
+  ): Promise<EvaluationResult<Q, R> & { provider: string }> {
     return runOperation(
       {
         presetId: input.presetId ?? "evaluation",
@@ -261,6 +264,9 @@ export function createGateway(deps: GatewayDependencies) {
               model: targetModel(target),
               state: input.state,
               questions: input.questions,
+              ...(input.onRefusal !== undefined
+                ? { onRefusal: input.onRefusal }
+                : {}),
             },
             {
               profile: target.profile,

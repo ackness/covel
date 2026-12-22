@@ -42,10 +42,16 @@ export function withDefaultGatewaySignal(
 
   if (gateway.evaluate) {
     const evaluate = gateway.evaluate.bind(gateway);
-    facade.evaluate = <const Q extends EvaluationQuestions>(
-      input: PluginEvaluationInput<Q>,
+    facade.evaluate = <
+      const Q extends EvaluationQuestions,
+      const R extends "fail" | "omit" = "fail",
+    >(
+      input: PluginEvaluationInput<Q, R>,
     ) =>
-      evaluate<Q>({ ...input, signal: signalFor(defaultSignal, input.signal) });
+      evaluate<Q, R>({
+        ...input,
+        signal: signalFor(defaultSignal, input.signal),
+      });
   }
   if (gateway.generateImage) {
     const generateImage = gateway.generateImage.bind(gateway);
@@ -172,9 +178,12 @@ export function withStalledCallRetry(
   };
   if (gateway.evaluate) {
     const evaluate = gateway.evaluate.bind(gateway);
-    facade.evaluate = <const Q extends EvaluationQuestions>(
-      input: PluginEvaluationInput<Q>,
-    ) => sendTwice(input, (attempt) => evaluate<Q>(attempt));
+    facade.evaluate = <
+      const Q extends EvaluationQuestions,
+      const R extends "fail" | "omit" = "fail",
+    >(
+      input: PluginEvaluationInput<Q, R>,
+    ) => sendTwice(input, (attempt) => evaluate<Q, R>(attempt));
   }
   return facade;
 }

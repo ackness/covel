@@ -287,6 +287,11 @@ export interface PresetConfig {
    */
   embeddingFormat?: EmbeddingFormat;
   /**
+   * Maximum questions per evaluation request before splitting into parallel
+   * batches. Follows each target model, so fallbacks keep their own limit.
+   */
+  maxQuestions?: number;
+  /**
    * Provenance marker: true when this preset was registered from an
    * untrusted request context (browser `X-Slot-Config` overlay) rather
    * than trusted config (llm.toml / programmatic registration).

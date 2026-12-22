@@ -5,7 +5,11 @@ import { createGoogleGenerativeAiAdapter } from "../src/adapters/google-generati
 import { createOpenAiChatAdapter } from "../src/adapters/openai-chat.js";
 import { createOpenAiResponsesAdapter } from "../src/adapters/openai-responses.js";
 import { ERROR_PREVIEW_MAX_CHARS } from "../src/adapters/http/constants.js";
-import { assertSuccess, parseJson } from "../src/adapters/http/response.js";
+import {
+  assertSuccess,
+  MALFORMED_TOOL_ARGUMENTS,
+  parseJson,
+} from "../src/adapters/http/response.js";
 import { AiProviderError } from "../src/errors.js";
 import { classifyProviderFailure } from "../src/provider-failure.js";
 
@@ -155,5 +159,58 @@ describe("shared HTTP error parsing", () => {
       statusCode: 401,
       message: `[fixture] HTTP 401 — ${"x".repeat(ERROR_PREVIEW_MAX_CHARS)}`,
     });
+  });
+
+  it("extracts error messages in order: error.message, message, string error, detail", async () => {
+    await expect(
+      fail(
+        JSON.stringify({
+          error: { message: "inner error" },
+          message: "outer message",
+          detail: "detail text",
+        }),
+        400,
+      ),
+    ).rejects.toMatchObject({ message: "[fixture] HTTP 400 — inner error" });
+
+    const quota = await fail(
+      JSON.stringify({
+        error: "invalid_request_error",
+        message: "credit balance too low",
+      }),
+      400,
+    ).catch((caught: unknown) => caught);
+    expect(quota).toMatchObject({
+      message: "[fixture] HTTP 400 — credit balance too low",
+    });
+    expect(classifyProviderFailure(quota).kind).toBe("quota");
+
+    await expect(
+      fail(
+        JSON.stringify({
+          error: "invalid_request_error",
+          message: 'The "function.arguments" parameter must be in JSON format.',
+        }),
+        400,
+      ),
+    ).rejects.toMatchObject({
+      details: { requestFault: MALFORMED_TOOL_ARGUMENTS },
+    });
+
+    await expect(
+      fail(
+        JSON.stringify({
+          error: "string_error_code",
+          detail: "detail fallback",
+        }),
+        400,
+      ),
+    ).rejects.toMatchObject({
+      message: "[fixture] HTTP 400 — string_error_code",
+    });
+
+    await expect(
+      fail(JSON.stringify({ detail: "detail only" }), 422),
+    ).rejects.toMatchObject({ message: "[fixture] HTTP 422 — detail only" });
   });
 });

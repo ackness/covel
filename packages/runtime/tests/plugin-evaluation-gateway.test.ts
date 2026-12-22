@@ -82,3 +82,38 @@ it("threads evaluation role, request credentials, overrides and abort signals th
   expect(JSON.stringify(events)).not.toContain("private criterion");
   expect(JSON.stringify(events)).not.toContain("test-only-placeholder");
 });
+
+it("forwards onRefusal and returns refused question names through ctx.gateway.evaluate", async () => {
+  const evaluateSpy = vi.fn(async () => ({
+    model: "gpt-6-luna",
+    answers: { kept: { type: "boolean" as const, probability: 0.9 } },
+    refused: ["blocked"] as const,
+    usage: { inputTokens: 20, outputTokens: 0 },
+  }));
+  const gateway = createPluginRuntimeGateway(
+    {
+      generateText: vi.fn(),
+      generateObject: vi.fn(),
+      resolveSlot: vi.fn(),
+      evaluate: evaluateSpy as FullGatewayLike["evaluate"],
+    },
+    { apiKeys: { openai: "test-only-placeholder" } },
+  );
+  const result = await gateway.evaluate!({
+    presetId: "evaluation",
+    state: "story",
+    questions: {
+      kept: { type: "boolean", instructions: "Did it rain?" },
+      blocked: { type: "boolean", instructions: "Refused item" },
+    },
+    onRefusal: "omit",
+  });
+  expect(evaluateSpy).toHaveBeenCalledWith(
+    expect.objectContaining({ onRefusal: "omit" }),
+    expect.any(Object),
+  );
+  expect(result.answers).toEqual({
+    kept: { type: "boolean", probability: 0.9 },
+  });
+  expect(result.refused).toEqual(["blocked"]);
+});

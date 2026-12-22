@@ -195,6 +195,9 @@ function convertToAiConfig(llm: LlmConfig): AiConfig {
       ...(def.embeddingFormat !== undefined
         ? { embeddingFormat: def.embeddingFormat }
         : {}),
+      ...(def.maxQuestions !== undefined
+        ? { maxQuestions: def.maxQuestions }
+        : {}),
       ...(providerRequestMetadata !== undefined
         ? { providerRequestMetadata }
         : {}),

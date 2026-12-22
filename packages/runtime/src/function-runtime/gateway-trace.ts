@@ -209,8 +209,11 @@ export function withGatewayTrace(
 
   if (gateway.evaluate) {
     const evaluate = gateway.evaluate.bind(gateway);
-    facade.evaluate = <const Q extends EvaluationQuestions>(
-      input: PluginEvaluationInput<Q>,
+    facade.evaluate = <
+      const Q extends EvaluationQuestions,
+      const R extends "fail" | "omit" = "fail",
+    >(
+      input: PluginEvaluationInput<Q, R>,
     ) =>
       traced(
         "evaluate",
@@ -219,7 +222,7 @@ export function withGatewayTrace(
           questionCount: Object.keys(input.questions).length,
           stateChars: JSON.stringify(input.state).length,
         },
-        () => evaluate<Q>(input),
+        () => evaluate<Q, R>(input),
       );
   }
 

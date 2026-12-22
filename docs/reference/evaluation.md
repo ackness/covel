@@ -34,7 +34,7 @@
 | Provider 示例 | Base URL                          | 模型 ID 示例        | 评估模型的协议            |
 | ------------- | --------------------------------- | ------------------- | ------------------------- |
 | `typesafe`    | `https://api.typesafe.ai/v1`      | `jev-latest`        | `typesafe-systemone-v1`   |
-| `openrouter`  | `https://openrouter.ai/api/v1`    | `typesafe/jev-1.13` | `openrouter-decisions-v1` |
+| `openrouter`  | `https://openrouter.ai/api/v1`    | `typesafe/jev-1.16` | `openrouter-decisions-v1` |
 | `vercel`      | `https://ai-gateway.vercel.sh/v1` | `typesafe-ai/jev`   | `vercel-evaluation-v4`    |
 | `openai`      | `https://api.openai.com/v1`       | `gpt-6-luna`        | `openai-decisions-v1`     |
 
@@ -62,9 +62,12 @@ provider = "typesafe"
 model = "jev-latest"
 baseUrl = "https://api.typesafe.ai/v1"
 protocol = "typesafe-systemone-v1"
+# Optional: cap questions per request when a provider or gateway limits batch size.
+# maxQuestions = 16
 ```
 
 - 写了评估协议，就自动得到 `output = ["evaluation"]`、`supportedModes = ["evaluate"]` 和 `tag = "evaluation"`。
+- `maxQuestions` 接受大于 0 的整数，用来限制单次请求最多发送多少道题；它跟着具体模型走，备用模型使用各自配置的上限。不写时，`openai-decisions-v1` 默认按 `400` 分批，其他协议不分批。
 - 内置的 `typesafe` 连接也可以直接在服务商设置页里添加。
 - 密钥变量是 `TYPESAFE_API_KEY`、`OPENROUTER_API_KEY`、`VERCEL_API_KEY`，和其他服务商的命名方式一样。Vercel AI Gateway 的密钥填到本项目的 `vercel` 连接里。
 - 密钥的位置：开发环境放 `.env.llm`，桌面版放 `keys.env`，浏览器通过服务商设置保存。不要把密钥写进 TOML。
@@ -120,11 +123,19 @@ const risk = result.answers.risk.score;
 - 取消会终止当前请求和重试，不再尝试备用模型。
 - 没有评估用途时，不会自动借用文本用途。
 
+**分批与拒答策略**
+
+- 题目数量不超过生效上限时，发出的单个请求和未配置上限时逐字节一致。
+- 题目超过上限时，适配器按原始题目顺序切分并并行发送，每一批仍各自执行完整的响应校验，再合并成一个结果：`answers` 合并、`usage` 相加、`providerMetadata` 里的 `confidence` 合并，其余字段（如 `model`、舍入与统计元信息）取第一批的。
+- 任一批次失败时，整次目标调用失败并立即取消其他尚未返回的批次；重试、备用模型回退以及调用方 `signal` 取消遵循原有规则。
+- 可选的 `onRefusal` 控制模型拒答某题时的行为：默认 `"fail"` 整次抛出 `REFUSAL`；设为 `"omit"` 时，被拒的题不出现在 `answers` 中，并列出在结果的 `refused` 字段里。全部题目都被拒，或拒答未携带题名、无法对应到本次请求中的题目时，仍然抛出 `REFUSAL`。
+
 **密钥、超时和传输**
 
 - `apiKeys` 是这次请求明确提供的密钥，优先于 `envApiKeys`。
 - 服务端密钥仍然受可信来源的约束：请求把 base URL 改到另一个来源时，不会带上原服务商的服务端密钥。
 - 协议适配器复用现有的 HTTP 传输，包括桌面代理、DNS 防护、拒绝重定向，以及 429 / 5xx 重试。
+- 非 2xx HTTP 响应复用文本请求同一套错误解析（`adapters/http/response.ts`），保留服务商返回的错误说明（按统一长度截断）、状态码、错误码与账户/限流分类，不再丢弃正文。
 - 调用方通过 `signal` 设置超时和取消。
 
 ## 公共契约
@@ -143,7 +154,7 @@ const risk = result.answers.risk.score;
 
 **返回**
 
-- 结果包含 `provider`、`answers` 和整理过的 `usage.inputTokens / outputTokens`。
+- 结果包含 `provider`、`answers` 和整理过的 `usage.inputTokens / outputTokens`。使用 `onRefusal: "omit"` 且存在拒答时，还包含 `refused`（被拒题名列表；没有拒答时不出现）。
 - 返回的 `model` 是服务商报告的实际版本；服务商没报告时，使用请求里的 ID。
 - Choice 的选项类型从问题里推断出来。
 
@@ -162,7 +173,7 @@ const risk = result.answers.risk.score;
 
 ### OpenAI Decisions 的转换
 
-OpenAI Decisions（`openai-decisions-v1`，2026-10 公测，当前只有 `gpt-6-luna`）的请求形状和另外三种不同。适配器在边界上转换，公共契约不变：
+OpenAI Decisions（`openai-decisions-v1`，例如 `gpt-6-luna`）的请求形状和另外三种不同。适配器在边界上转换，公共契约不变：
 
 | 公共契约                         | OpenAI wire                                                                                        |
 | -------------------------------- | -------------------------------------------------------------------------------------------------- |
@@ -173,7 +184,10 @@ OpenAI Decisions（`openai-decisions-v1`，2026-10 公测，当前只有 `gpt-6-
 | `score` 的 `criteria`            | `levels: [{ label, description }]`，`label` 取等级下标                                             |
 | `probabilities` map              | `[{ value, probability }]` 数组，转换成 map 后按同一套规则校验                                     |
 
-- 模型拒答某个问题时（`answers` 里有 `refusal`），整次调用以不可重试的 `REFUSAL` 失败，`error.details.question` 是被拒的问题名。公共契约要求每个问题都有答案，不返回部分结果。
+- 未配置 `maxQuestions` 时默认按每批 `400` 题自动分批并行发送。
+- 模型拒答某个问题时（`answers` 里有 `refusal`）：
+  - 默认（`onRefusal: "fail"`）整次调用以不可重试的 `REFUSAL` 失败，`error.details.question` 是被拒的问题名。
+  - 传入 `onRefusal: "omit"` 时，被拒的题从 `answers` 中略去并在 `result.refused` 中列出；如果所有题都被拒，或者拒答未带题名、认不出对应哪一题，仍以 `REFUSAL` 失败。
 - `usage` 带回 `cachedInputTokens` / `cacheWriteInputTokens`。
 - 各题的 `confidence` 存入 `providerMetadata.openai.confidence`。
 - 请求只发送 `model`、`input`、`questions`。不发送 `safety_identifier`，也不发送图片（公共契约的 `state` 没有图片类型）。
@@ -201,7 +215,7 @@ OpenAI Decisions（`openai-decisions-v1`，2026-10 公测，当前只有 `gpt-6-
 
 **在插件里使用**
 
-- function runtime 提供 `ctx.gateway.evaluate({ presetId, state, questions, signal })`。它继承请求配置、取消和 gateway trace。
+- function runtime 提供 `ctx.gateway.evaluate({ presetId, state, questions, onRefusal, signal })`。它继承请求配置、取消和 gateway trace。
 - 可选的 [Jev 推荐 Demo](https://github.com/covel-ai/covel-plugins/tree/main/examples/jev-choice-demo) 通过插件公共服务调用它，并自带显示概率的 UI。默认玩法不会自动启用它。
 - 全新的接口也可以通过[插件服务](./plugin-extensions.md#模型与新协议)封装，不用先扩展框架的标准协议枚举。需要它成为框架的原生协议时，再走上面的适配器入口。
 
@@ -220,12 +234,12 @@ OpenAI Decisions（`openai-decisions-v1`，2026-10 公测，当前只有 `gpt-6-
 > Covel 的主要内容是中文，而官方说明 Jev 目前英语准确率最好。先在中文样本上测量错误率、概率阈值、端到端延迟和失败率，再判断它值不值得进入主流程。不要把服务商宣传的性能数字当成本项目的实测结果。
 
 - 按校准的结果固定模型版本，并记录回答里的实际版本。`jev-latest` 会随着发布移动。
-- 截至 2026-09-19，官方文档列出：`jev-1.13.0`；总请求上限 64k token；state 加最长的问题上限 32k；输入 $0.042 / 百万 token，输出免费。价格和别名可能变化。
+- 根据官方资料，TypeSafe Jev 目前有 `1.14` 和 `1.16` 等可固定版本；不限单次题数，默认总请求上限 64k token，state 加单题上限 32k，输入 $0.042 / 百万 token。OpenAI Decisions（`gpt-6-luna`）单次最多 400 题，输入 $0.10 / 百万 token（带缓存折扣）。价格、上限和别名可能变化。
 - 模型目录里记录的是总请求上限。第二个限制没有本地的 tokenizer 可以估算，由服务端校验。
 - `maxOutputTokens = 0` 表示不提供文本生成的预算，不表示请求的 output token 用量一定为零。
 
 > [!NOTE]
-> 还没有用真实的密钥验证过线上延迟、中文表现或费用。OpenAI Decisions 同样只按官方参考文档和模拟回答实现，没有用真实密钥调用过。
+> 还没有用真实的密钥验证过 Jev 和 OpenAI Decisions 的线上延迟、中文表现或费用。这两种接口只按官方参考文档和模拟回答实现。
 
 参考资料：
 

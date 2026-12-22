@@ -85,4 +85,35 @@ model = "some-model"
 `),
     ).toThrow(/baseUrl is required: .*my-proxy.* is not a built-in provider/);
   });
+
+  it("parses positive integer maxQuestions per slot and rejects invalid values", () => {
+    const { aiConfig } = parseLlmConfig(`
+[covel.evalPrimary]
+provider = "typesafe"
+model = "jev-1.16"
+maxQuestions = 16
+fallback = "evalBackup"
+
+[covel.evalBackup]
+provider = "openai"
+model = "gpt-6-luna"
+protocol = "openai-decisions-v1"
+maxQuestions = 64
+`);
+    expect(aiConfig.presets[0]?.maxQuestions).toBe(16);
+    expect(aiConfig.presets[1]?.maxQuestions).toBe(64);
+
+    for (const invalid of ["0", "-4", "2.5", '"16"', "true"]) {
+      expect(
+        () =>
+          parseLlmConfig(`
+[covel.evaluation]
+provider = "typesafe"
+model = "jev-1.16"
+maxQuestions = ${invalid}
+`),
+        `maxQuestions = ${invalid}`,
+      ).toThrow(/llm\.toml:/);
+    }
+  });
 });

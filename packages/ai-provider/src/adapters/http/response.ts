@@ -268,14 +268,23 @@ export function assertSuccess(
 ): void {
   if (response.ok) return;
 
-  const errorObj = payload.error as Record<string, unknown> | undefined;
+  const errorObj =
+    payload.error !== null &&
+    typeof payload.error === "object" &&
+    !Array.isArray(payload.error)
+      ? (payload.error as Record<string, unknown>)
+      : undefined;
   const errorType = errorObj?.type;
   const errorMessage =
     typeof errorObj?.message === "string"
       ? errorObj.message
       : typeof payload.message === "string"
         ? payload.message
-        : undefined;
+        : typeof payload.error === "string"
+          ? payload.error
+          : typeof payload.detail === "string"
+            ? payload.detail
+            : undefined;
   const details: Record<string, unknown> = {
     ...errorObj,
     ...(errorMessage ? { message: errorMessage } : {}),

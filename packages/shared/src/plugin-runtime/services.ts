@@ -37,7 +37,8 @@ export type PluginGatewayStreamEvent =
 
 export type PluginEvaluationInput<
   Q extends EvaluationQuestions = EvaluationQuestions,
-> = Omit<EvaluationParams<Q>, "model"> & {
+  R extends "fail" | "omit" = "fail",
+> = Omit<EvaluationParams<Q, R>, "model"> & {
   readonly presetId?: string;
   readonly signal?: AbortSignal;
 };
@@ -61,9 +62,12 @@ export type PluginEvaluationInput<
  */
 export interface PluginRuntimeGateway {
   /** Evaluate a closed set of questions; available when the host supports evaluation models. */
-  evaluate?<const Q extends EvaluationQuestions>(
-    input: PluginEvaluationInput<Q>,
-  ): Promise<EvaluationResult<Q> & { provider?: string }>;
+  evaluate?<
+    const Q extends EvaluationQuestions,
+    const R extends "fail" | "omit" = "fail",
+  >(
+    input: PluginEvaluationInput<Q, R>,
+  ): Promise<EvaluationResult<Q, R> & { provider?: string }>;
 
   generateText(input: {
     readonly presetId?: string;

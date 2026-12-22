@@ -441,14 +441,21 @@ export type PluginEvaluationAnswer<Q extends PluginEvaluationQuestion> =
         };
 /** Public methods available on the optional service gateway. */
 export interface PluginServiceGateway {
-  evaluate?<const Q extends PluginEvaluationQuestions>(input: {
+  evaluate?<
+    const Q extends PluginEvaluationQuestions,
+    const R extends "fail" | "omit" = "fail",
+  >(input: {
     readonly state: PluginEvaluationValue;
     readonly questions: Q;
+    readonly onRefusal?: R;
     readonly presetId?: string;
     readonly signal?: AbortSignal;
   }): Promise<{
     readonly model: string;
-    readonly answers: { [K in keyof Q]: PluginEvaluationAnswer<Q[K]> };
+    readonly answers: [R] extends ["fail"]
+      ? { [K in keyof Q]: PluginEvaluationAnswer<Q[K]> }
+      : { [K in keyof Q]?: PluginEvaluationAnswer<Q[K]> };
+    readonly refused?: readonly string[];
     readonly usage: PluginUsageSummary;
     readonly providerMetadata?: Record<string, unknown>;
     readonly provider?: string;

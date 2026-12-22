@@ -51,18 +51,26 @@ export type EvaluationAnswer<
 
 export interface EvaluationParams<
   Q extends EvaluationQuestions = EvaluationQuestions,
+  R extends "fail" | "omit" = "fail",
 > {
   model: string;
   state: EvaluationValue;
   questions: Q;
+  /** Default `"fail"` rejects the whole call on any refusal; `"omit"` omits refused questions into `refused`. */
+  onRefusal?: R;
 }
 
 export interface EvaluationResult<
   Q extends EvaluationQuestions = EvaluationQuestions,
+  R extends "fail" | "omit" = "fail",
 > {
   /** Actual provider-reported model version, preserving resolved aliases. */
   model: string;
-  answers: { [K in keyof Q]: EvaluationAnswer<Q[K]> };
+  answers: [R] extends ["fail"]
+    ? { [K in keyof Q]: EvaluationAnswer<Q[K]> }
+    : { [K in keyof Q]?: EvaluationAnswer<Q[K]> };
+  /** Question names declined by the provider when `onRefusal` is `"omit"`. */
+  refused?: readonly string[];
   usage: LLMUsageSummary;
   /** Provider statistics have no cross-provider calibration guarantee. */
   providerMetadata?: Record<string, unknown>;

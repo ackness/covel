@@ -71,6 +71,7 @@ Schema: `packages/ai-provider/src/config/llm-schema.ts`.
 | `pricing` | — | Price information. It is used only by the cost panel in `/debug` |
 | `reasoningEffort` | — | Thinking level (for example `disabled`, which turns thinking off). It is the default for this model. When Covel sends the request, it becomes each provider's own field. See [Thinking strength](#thinking-strength) |
 | `embeddingFormat` | — | Request format for vector roles: `openai` (default) or `nemotron-multimodal` |
+| `maxQuestions` | — | Maximum questions per request for an evaluation role (positive integer); larger batches are split in order, sent in parallel, and merged. Defaults to `400` for `openai-decisions-v1` and unbatched for other evaluation protocols; see [Model evaluation](./evaluation.md) |
 | `providerRequestMetadata` | — | Free-form key-value pairs sent with generation requests. A value given for a single call takes priority. Evaluation requests do not use it. The keys that choose the image and speech protocols also go here. See the section "Media wire routing keys" below |
 | `providerOptions` | — | Native parameters grouped by provider or protocol. They are used only for text, object, and streaming calls. See [Provider parameters](#provider-parameters) |
 
@@ -1067,6 +1068,7 @@ Each logical gateway call for text, objects, streams, evaluation, or embedding h
 - Each actual call is bound by the execution budget, the logical total time limit, and the cancel signal. Queuing and backoff also count toward the logical total time.
 - A stream that has already produced output is still not allowed to retry.
 - When the budget runs out, it returns a non-retryable `REQUEST_BUDGET_EXCEEDED`.
+- When an evaluation call splits into parallel batches because of `maxQuestions`, the extra initial batch requests do not spend retry quota, while all batches share the remaining retry attempts and the same deadline; on exit, `max(1, actualAttempts − (batches − 1))` is charged to the logical budget.
 - A caller can set a tighter or looser policy explicitly with `createLlmRequestBudget`, and pass it through `GatewayOptions.requestBudget` or the `LLMAdapter` parameters.
 
 AI world creation (generate, revise, translate) works this way. Its answers are long, and some models produce output slowly. So it is limited by "time without a response", and each request passes an explicit 30-minute budget. It is not limited by the default 120 seconds. See `POST /api/ai/generate-world` in [api.md](./api.md).

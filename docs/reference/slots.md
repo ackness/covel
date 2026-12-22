@@ -73,6 +73,7 @@ Schema：`packages/ai-provider/src/config/llm-schema.ts`。
 | `pricing` | — | 计价信息，只用于 `/debug` 的成本面板 |
 | `reasoningEffort` | — | 思考档位（例如 `disabled` 关闭思考）。它是这个模型的默认值，发送时换成各家接口自己的字段，见[思考强度](#思考强度) |
 | `embeddingFormat` | — | 向量用途的请求格式：`openai`（默认）或 `nemotron-multimodal` |
+| `maxQuestions` | — | 评估用途单次请求最多发送的问题数（正整数）；超出时自动按原顺序分批并行发送并合并结果。不写时 `openai-decisions-v1` 默认 `400`，其他评估协议不分批，见[模型评估](./evaluation.md) |
 | `providerRequestMetadata` | — | 随生成请求发出的自由键值，单次调用给的值优先；评估请求不使用。选择图片、语音协议的键也放这里，见下文“媒体 wire 路由键”一节 |
 | `providerOptions` | — | 按服务商或协议分组的原生参数，只用于文本、对象和流式调用，见[供应商参数](#供应商参数) |
 
@@ -1069,6 +1070,7 @@ HTTP 失败响应即使正文为空、纯文本或 HTML，也保留状态码并�
 - 每次实际调用同时受执行预算、逻辑总时限和取消信号约束。排队和退避也计入逻辑总时间。
 - 已经输出内容的流仍然禁止重试。
 - 预算用完时返回不可重试的 `REQUEST_BUDGET_EXCEEDED`。
+- 评估调用因超出 `maxQuestions` 拆成多批并行发送时，多出来的首批请求不占重试名额，但所有批次共用剩余的重试次数和同一个截止时间；结束时按 `max(1, 实际次数 − (批数 − 1))` 计入逻辑预算。
 - 调用方可以用 `createLlmRequestBudget` 明确设置更紧或更宽的策略，并在 `GatewayOptions.requestBudget` / `LLMAdapter` 参数里传递。
 
 AI 世界创作（生成、修订、翻译）就是这样做的：回答长，有的模型输出慢，所以它按“无响应时间”限时，每次请求传入 30 分钟的明确预算，不受默认 120 秒的限制。见 [api.md](./api.md) 的 `POST /api/ai/generate-world`。

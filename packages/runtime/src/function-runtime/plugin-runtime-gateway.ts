@@ -54,10 +54,13 @@ type FullGatewayOptions = GatewayRequestOptions &
  * only the three methods we adapt for plugins.
  */
 export interface FullGatewayLike {
-  evaluate?<const Q extends EvaluationQuestions>(
-    input: Omit<PluginEvaluationInput<Q>, "signal">,
+  evaluate?<
+    const Q extends EvaluationQuestions,
+    const R extends "fail" | "omit" = "fail",
+  >(
+    input: Omit<PluginEvaluationInput<Q, R>, "signal">,
     options?: FullGatewayOptions,
-  ): Promise<EvaluationResult<Q> & { provider?: string }>;
+  ): Promise<EvaluationResult<Q, R> & { provider?: string }>;
 
   generateText(
     input: {
@@ -418,14 +421,20 @@ export function createPluginRuntimeGateway(
 
   if (gateway.evaluate) {
     const evaluate = gateway.evaluate.bind(gateway);
-    facade.evaluate = <const Q extends EvaluationQuestions>(
-      input: PluginEvaluationInput<Q>,
+    facade.evaluate = <
+      const Q extends EvaluationQuestions,
+      const R extends "fail" | "omit" = "fail",
+    >(
+      input: PluginEvaluationInput<Q, R>,
     ) =>
-      evaluate<Q>(
+      evaluate<Q, R>(
         {
           presetId: input.presetId,
           state: input.state,
           questions: input.questions,
+          ...(input.onRefusal !== undefined
+            ? { onRefusal: input.onRefusal }
+            : {}),
         },
         callOptions(input),
       );

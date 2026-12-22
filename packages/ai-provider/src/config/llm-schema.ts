@@ -104,6 +104,8 @@ const slotFieldsSchema = z.object({
   contextWindow: z.number().int().positive().optional(),
   /** Max output tokens */
   maxOutputTokens: z.number().int().nonnegative().optional(),
+  /** Maximum questions per evaluation request before splitting into parallel batches. */
+  maxQuestions: z.number().int().positive().optional(),
   /** Pricing info */
   pricing: pricingSchema,
 

@@ -22,11 +22,14 @@ import type {
  */
 export interface ModelProviderAdapter {
   /** Typed decisions; independent of text generation and tool calling. */
-  evaluate?<const Q extends EvaluationQuestions>(
+  evaluate?<
+    const Q extends EvaluationQuestions,
+    const R extends "fail" | "omit" = "fail",
+  >(
     config: ProviderConfig,
-    params: EvaluationParams<Q>,
+    params: EvaluationParams<Q, R>,
     context?: ModelRequestContext,
-  ): Promise<EvaluationResult<Q>>;
+  ): Promise<EvaluationResult<Q, R>>;
 
   generateText(
     config: ProviderConfig,
