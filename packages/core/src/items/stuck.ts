@@ -1,19 +1,41 @@
 /**
- * Finds triggers whose `when` can never hold, because it needs a value of a
- * locked state that nothing ever sets. Nobody would notice in a game: what can
- * never happen looks like what has not happened yet.
+ * Finds triggers and effects whose `when` can never hold, because it needs a
+ * value of a locked state that nothing ever sets. Nobody would notice in a
+ * game: what can never happen looks like what has not happened yet.
  */
 import { formatRef, parseRef } from "../refs.js";
-import type { Condition, Item, Json, TriggerItem } from "../types.js";
+import type {
+  Condition,
+  Item,
+  Json,
+  OtherItem,
+  TriggerAction,
+  TriggerItem,
+} from "../types.js";
 import { compareValue, isRecord } from "../values.js";
 
-export interface StuckTrigger {
-  readonly trigger: TriggerItem;
-  /** What it waits for in vain, as its `when` names it. */
-  readonly states: readonly string[];
+export type StuckTrigger =
+  | {
+      readonly kind: "trigger";
+      readonly trigger: TriggerItem;
+      /** What it waits for in vain, as its `when` names it. */
+      readonly states: readonly string[];
+    }
+  | {
+      readonly kind: "effect";
+      readonly item: OtherItem;
+      readonly field: string;
+      /** What it waits for in vain, as its `when` names it. */
+      readonly states: readonly string[];
+    };
+
+interface StuckNode {
+  readonly when?: Condition;
+  readonly actions: readonly TriggerAction[];
+  readonly toResult: (states: readonly string[]) => StuckTrigger;
 }
 
-/** For resolved triggers. Code can do anything to the states of its package. */
+/** For resolved triggers and item effects. Code can do anything to the states of its package. */
 export function stuckTriggers(
   items: ReadonlyMap<string, Item>,
   hasCode: (pkg: string) => boolean,
@@ -62,20 +84,47 @@ export function stuckTriggers(
     return false;
   };
 
-  const waiting = new Map<TriggerItem, readonly string[]>();
-  for (const item of items.values())
-    if (item.type === "trigger") waiting.set(item, []);
-  // What one trigger sets can be what the next one waits for.
+  const waiting = new Map<StuckNode, readonly string[]>();
+  for (const item of items.values()) {
+    if (item.type === "trigger") {
+      waiting.set(
+        {
+          when: item.when,
+          actions: item.outcomes.flatMap((o) => o.do),
+          toResult: (states) => ({ kind: "trigger", trigger: item, states }),
+        },
+        [],
+      );
+    } else if (item.type === "other" && item.effects) {
+      for (const [field, effect] of Object.entries(item.effects)) {
+        waiting.set(
+          {
+            when: effect.when,
+            actions: effect.do,
+            toResult: (states) => ({
+              kind: "effect",
+              item,
+              field,
+              states,
+            }),
+          },
+          [],
+        );
+      }
+    }
+  }
+
+  // What one trigger or effect sets can be what the next one waits for.
   for (let left = -1; left !== waiting.size;) {
     left = waiting.size;
-    for (const trigger of waiting.keys()) {
+    for (const node of waiting.keys()) {
       const blame = new Set<string>();
-      if (trigger.when && !canBe(trigger.when, true, blame)) {
-        waiting.set(trigger, [...blame]);
+      if (node.when && !canBe(node.when, true, blame)) {
+        waiting.set(node, [...blame]);
         continue;
       }
-      waiting.delete(trigger);
-      for (const action of trigger.outcomes.flatMap((o) => o.do)) {
+      waiting.delete(node);
+      for (const action of node.actions) {
         if (action.kind !== "set" && action.kind !== "add") continue;
         const { state, path } = split(action.state);
         const known = changes.get(state) ?? [];
@@ -87,7 +136,7 @@ export function stuckTriggers(
       }
     }
   }
-  return [...waiting].map(([trigger, states]) => ({ trigger, states }));
+  return [...waiting].map(([node, states]) => node.toResult(states));
 }
 
 function split(ref: string): { state: string; path: readonly string[] } {

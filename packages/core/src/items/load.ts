@@ -55,10 +55,11 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
       { source: { file: "package.yaml" } },
       "package.yaml is missing",
     );
-    return { items: [], rules: [], hasCode, problems };
+    return { items: [], rules: [], effects: [], hasCode, problems };
   }
   const manifest = readManifest(manifestText, problems);
-  if (!manifest) return { items: [], rules: [], hasCode, problems };
+  if (!manifest)
+    return { items: [], rules: [], effects: [], hasCode, problems };
 
   const { info, inlineItems, doc } = manifest;
   if (info.kind === "world" && hasCode) {
@@ -152,7 +153,7 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
         },
       );
   }
-  const rules = applyRuleLock({
+  const { rules, effects } = applyRuleLock({
     pkg: info.id,
     pkgKind: info.kind,
     lockText: files.get(LOCK_FILE),
@@ -160,7 +161,7 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
     addItem: add,
     problems,
   });
-  return { info, items, rules, hasCode, problems };
+  return { info, items, rules, effects, hasCode, problems };
 }
 
 function readManifest(text: string, problems: Problem[]) {

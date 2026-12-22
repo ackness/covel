@@ -16,6 +16,7 @@ import {
   readStateValue,
   type Ending,
   type GameState,
+  type Notice,
   type StoryTurn,
 } from "./fold.js";
 import { heldBy, libraryInPlay, placeOf } from "./things.js";
@@ -33,6 +34,7 @@ export interface GameView {
   readonly things: readonly HeldThing[];
   readonly revealed: readonly Item[];
   readonly ending?: Ending;
+  readonly notices: readonly Notice[];
   readonly stories: readonly StoryTurn[];
   readonly choices: readonly string[];
 }
@@ -84,6 +86,7 @@ export function buildView(library: Library, state: GameState): GameView {
     things,
     revealed,
     ...(state.ending ? { ending: { ...state.ending } } : {}),
+    notices: state.notices.map((n) => ({ turn: n.turn, text: n.text })),
     stories: state.stories.map((s) => ({
       turn: s.turn,
       actions: s.actions.map((a) => ({ ...a })),

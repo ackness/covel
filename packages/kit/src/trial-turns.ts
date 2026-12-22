@@ -91,9 +91,9 @@ export function renderTurnsMarkdown(params: {
     }
     for (const tr of t.triggers) {
       if (tr.status === "reset") continue;
-      const trig = library.items.get(tr.trigger);
+      const trig = library.triggers.get(tr.trigger);
       const caseTag =
-        trig?.type === "trigger" &&
+        trig !== undefined &&
         tr.outcome !== undefined &&
         trig.outcomes[tr.outcome]?.if
           ? ` [${oneLine(trig.outcomes[tr.outcome]!.if!)}]`

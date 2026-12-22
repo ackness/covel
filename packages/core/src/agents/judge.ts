@@ -15,9 +15,9 @@ import {
   eligibleEventTriggers,
   executeTriggerOutcome,
   isPrevTurnLateFired,
-  outcomeSpoils,
   runConditionTriggers,
   triggerIneligibleReason,
+  triggerSpoils,
 } from "../triggers/index.js";
 import type {
   DecisionAnswer,
@@ -41,6 +41,8 @@ const DEFAULT_DECISION_THRESHOLD = 0.8;
 const UNSURE_FLOOR = 0.5;
 const EARLIER_BUDGET = 4_000;
 const JUDGE_MAX_ATTEMPTS = 2;
+/** Reserve enough settle calls for the keeper (and its correction round). */
+const JUDGE_FOLLOWUP_RESERVE = 4;
 
 type JudgeVerdict =
   | {
@@ -116,18 +118,46 @@ function formatPlayerWords(
   return lines.length > 0 ? lines.join("\n") : "(opening turn)";
 }
 
+/**
+ * If `trigger` is a step whose previous step fired during `storyTurn` (not from
+ * confirming an earlier turn's held event), returns that previous step's sentence
+ * so the judge requires this step to happen after it as a separate event.
+ */
+function prevStepInSameTurn(
+  trigger: TriggerItem,
+  draft: Draft,
+  storyTurn: number,
+): string | undefined {
+  const afterRef = trigger.step?.after;
+  if (!afterRef) return undefined;
+  const prev = draft.triggerStatus(afterRef).handled;
+  if (
+    prev?.turn === storyTurn &&
+    prev.status === "fired" &&
+    !prev.fromEarlierTurn
+  ) {
+    return draft.library.triggers.get(afterRef)?.event;
+  }
+  return undefined;
+}
+
 function buildLlmJudgeMessages(params: {
   readonly earlier: string;
   readonly playerWords: string;
   readonly storyTurn: number;
   readonly paragraphs: readonly string[];
   readonly events: readonly TriggerItem[];
+  readonly afterSentences: ReadonlyMap<string, string>;
 }): readonly ModelMessage[] {
   const storyBody = params.paragraphs
     .map((p, i) => `[${i + 1}] ${neutralizeTags(p)}`)
     .join("\n\n");
   const eventLines = params.events.map((t, i) => {
-    const head = `${i + 1}. ${oneLine(t.event ?? "", 300)}`;
+    const after = params.afterSentences.get(t.ref);
+    const seqNote = after
+      ? ` (must happen AFTER "${oneLine(after, 300)}" in this story, and as a separate event)`
+      : "";
+    const head = `${i + 1}. ${oneLine(t.event ?? "", 300)}${seqNote}`;
     if (t.outcomes.length <= 1) return head;
     const cases = t.outcomes
       .map((o, c) => `   ${c + 1}. ${oneLine(o.if ?? "", 120)}`)
@@ -358,15 +388,19 @@ async function askDecisionJudge(params: {
   readonly playerWords: string;
   readonly storyText: string;
   readonly events: readonly TriggerItem[];
+  readonly afterSentences: ReadonlyMap<string, string>;
   readonly signal: AbortSignal;
 }): Promise<readonly JudgeVerdict[]> {
   const questions: Record<string, DecisionQuestion> = {};
   for (let i = 0; i < params.events.length; i++) {
     const t = params.events[i]!;
+    const after = params.afterSentences.get(t.ref);
     if (t.outcomes.length <= 1) {
       questions[`e${i}`] = {
         kind: "boolean",
-        text: `Did this happen in story_of_this_turn? ${t.event!}`,
+        text: after
+          ? `Did this happen in story_of_this_turn, AFTER "${after}" and as a separate event? ${t.event!}`
+          : `Did this happen in story_of_this_turn? ${t.event!}`,
       };
     } else {
       for (let c = 0; c < t.outcomes.length; c++) {
@@ -412,6 +446,7 @@ async function askLlmJudge(params: {
   readonly playerWords: string;
   readonly story: StoryTurn;
   readonly events: readonly TriggerItem[];
+  readonly afterSentences: ReadonlyMap<string, string>;
   readonly signal: AbortSignal;
   readonly draft: Draft;
 }): Promise<readonly JudgeVerdict[] | undefined> {
@@ -422,6 +457,7 @@ async function askLlmJudge(params: {
     storyTurn: params.story.turn,
     paragraphs,
     events: params.events,
+    afterSentences: params.afterSentences,
   });
 
   let parsed: readonly JudgeVerdict[] | undefined;
@@ -533,7 +569,7 @@ export function applyJudgeVerdicts(
     if (v.kind !== "yes") continue;
     const outcome = v.trigger.outcomes[v.outcome];
     if (!outcome) continue;
-    if (outcomeSpoils(outcome.do, draft)) {
+    if (triggerSpoils(v.trigger, v.outcome, draft)) {
       pushHeld(v);
     } else if (outcome.do.some((a) => a.kind === "give")) {
       withGive.push(v);
@@ -569,10 +605,10 @@ export async function runJudgeForStory(
   opts: JudgeStoryOptions,
 ): Promise<{ readonly ok: boolean }> {
   const { turnDraft, story, model, random, budget, signal } = opts;
-  const events = eligibleEventTriggers(turnDraft).filter(
+  let batch = eligibleEventTriggers(turnDraft).filter(
     (t) => !isPrevTurnLateFired(t, turnDraft),
   );
-  if (events.length === 0) return { ok: true };
+  if (batch.length === 0) return { ok: true };
 
   if (!budget.spend()) {
     turnDraft.problems.push({
@@ -583,36 +619,69 @@ export async function runJudgeForStory(
   }
   const earlier = buildEarlierSummaries(turnDraft.state, story.turn);
   const playerWords = formatPlayerWords(story.actions, turnDraft.library);
+  const asked = new Set<string>();
 
   try {
-    const verdicts =
-      typeof model === "function"
-        ? await askLlmJudge({
-            model,
-            earlier,
-            playerWords,
-            story,
-            events,
-            signal,
-            draft: turnDraft,
-          })
-        : await askDecisionJudge({
-            model,
-            earlier,
-            playerWords,
-            storyText: story.text,
-            events,
-            signal,
+    for (;;) {
+      for (const t of batch) asked.add(t.ref);
+      const afterSentences = new Map<string, string>();
+      for (const t of batch) {
+        const after = prevStepInSameTurn(t, turnDraft, story.turn);
+        if (after) afterSentences.set(t.ref, after);
+      }
+
+      const verdicts =
+        typeof model === "function"
+          ? await askLlmJudge({
+              model,
+              earlier,
+              playerWords,
+              story,
+              events: batch,
+              afterSentences,
+              signal,
+              draft: turnDraft,
+            })
+          : await askDecisionJudge({
+              model,
+              earlier,
+              playerWords,
+              storyText: story.text,
+              events: batch,
+              afterSentences,
+              signal,
+            });
+      if (!verdicts) {
+        turnDraft.problems.push({
+          level: "error",
+          message: `Judge gave no valid verdict on turn ${story.turn}`,
+        });
+        return { ok: false };
+      }
+      applyJudgeVerdicts(verdicts, turnDraft, random);
+
+      const nextSteps = eligibleEventTriggers(turnDraft).filter(
+        (t) =>
+          t.step !== undefined &&
+          !asked.has(t.ref) &&
+          !isPrevTurnLateFired(t, turnDraft),
+      );
+      if (nextSteps.length === 0) return { ok: true };
+
+      if (budget.remaining() <= JUDGE_FOLLOWUP_RESERVE) {
+        // Preserve the keeper's call reserve; the host verifies remaining steps next turn.
+        for (const step of nextSteps) {
+          turnDraft.push({
+            type: "trigger",
+            trigger: step.ref,
+            status: "held",
           });
-    if (!verdicts) {
-      turnDraft.problems.push({
-        level: "error",
-        message: `Judge gave no valid verdict on turn ${story.turn}`,
-      });
-      return { ok: false };
+        }
+        return { ok: true };
+      }
+      if (!budget.spend()) return { ok: true };
+      batch = nextSteps;
     }
-    applyJudgeVerdicts(verdicts, turnDraft, random);
-    return { ok: true };
   } catch (err) {
     turnDraft.problems.push({
       level: "error",

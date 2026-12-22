@@ -10,6 +10,7 @@ import {
 import {
   activeForbidTriggers,
   eligibleEventTriggers,
+  hasEffectFields,
   heldEventTriggers,
   isPrevTurnLateFired,
 } from "../triggers/index.js";
@@ -136,7 +137,10 @@ export function buildHostSystemMessage(
   const rules = hostRules(language, {
     hasThings: all.some((i) => i.type === "thing"),
     hasPlaces: all.some((i) => i.type === "place"),
-    hasEvents: all.some((i) => i.type === "trigger" && i.event !== undefined),
+    hasEvents: [...library.triggers.values()].some(
+      (t) => t.event !== undefined,
+    ),
+    hasEffects: hasEffectFields(library),
   });
   if (library.packages.length === 0) return rules;
 

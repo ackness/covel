@@ -190,6 +190,7 @@ describe("rule reading (Markdown, YAML, limits, deduplication)", () => {
               ],
             },
           ],
+          effects: [],
         }),
       }),
     );
@@ -1354,6 +1355,7 @@ describe("plain-language rule rendering (zh & en snapshots and edge cases)", () 
           items: rawItems as readonly Record<string, never>[],
         },
       ],
+      effects: [],
     });
     const all = new Map([
       ...base,

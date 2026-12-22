@@ -446,7 +446,7 @@ describe("loadPackage", () => {
           "replaces: q",
           "items:",
           "  - { type: state, id: oil, valeu: 3 }",
-          "  - { type: view, id: map }",
+          "  - { type: view, id: map, list: quest, show: [name] }",
           `  - { type: state, id: long, value: 0, rule: ${"x".repeat(501)} }`,
         ].join("\n"),
       }),
@@ -471,7 +471,6 @@ describe("loadPackage", () => {
         'unknown field "valeu"',
         'did you mean "value"?',
       ],
-      ["notice", "map", "type", "custom panels are not shown yet", undefined],
       [
         "notice",
         "long",

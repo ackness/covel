@@ -1,0 +1,4 @@
+kind: world
+id: world-notice
+name: World Notice
+start: intro

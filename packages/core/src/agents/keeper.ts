@@ -13,8 +13,11 @@ import {
 } from "../state/index.js";
 import {
   findAnyGiveEvents,
+  findMatchingEffectGives,
   findMatchingGiveEvents,
+  lastStepOfItem,
   sameGiveRoute,
+  triggerIneligibleReason,
 } from "../triggers/index.js";
 import {
   NONE,
@@ -313,6 +316,36 @@ function addGive(entry: Json, rec: RecordState): string | undefined {
       rec.deferred.push(`${g.thing} (left for the host to settle)`);
       return undefined;
     }
+  }
+
+  const effectMatched = findMatchingEffectGives(prepared.gives, rec.draft, {
+    storyTurn: rec.storyTurn,
+  });
+  if (effectMatched.length > 0) {
+    rec.draft.problems.push({
+      level: "notice",
+      message: `Keeper skipped transfer of ${g.thing} x${g.count} (${g.from} -> ${g.to}) on turn ${rec.storyTurn} because it matches ${effectMatched.map((m) => m.ref).join(", ")}`,
+    });
+    if (rec.storyTurn === rec.draft.turn) {
+      const heldSteps = new Set<string>();
+      for (const m of effectMatched) {
+        const lastStep = lastStepOfItem(m.item.ref, rec.draft.library);
+        if (
+          lastStep &&
+          !heldSteps.has(lastStep.ref) &&
+          triggerIneligibleReason(lastStep, rec.draft) === undefined
+        ) {
+          heldSteps.add(lastStep.ref);
+          rec.draft.push({
+            type: "trigger",
+            trigger: lastStep.ref,
+            status: "held",
+          });
+        }
+      }
+    }
+    rec.deferred.push(`${g.thing} (left for the host to settle)`);
+    return undefined;
   }
 
   const res = rec.draft.commitGive(KEEPER, prepared);

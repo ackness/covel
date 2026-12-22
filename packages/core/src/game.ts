@@ -28,6 +28,7 @@ import {
   type Ending,
   type GameView,
   type HeldThing,
+  type Notice,
 } from "./state/index.js";
 import {
   eligibleEventTriggers,
@@ -53,6 +54,7 @@ export {
   type GameView,
   type HeldThing,
   type Limits,
+  type Notice,
   type OpeningPlayer,
 };
 

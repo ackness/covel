@@ -18,6 +18,7 @@ import {
 } from "./report.js";
 
 const KINDS = ["number", "text", "flag", "list", "record"] as const;
+const TYPE_ONLY_KINDS = ["event", "effect"] as const;
 const SPEC_OPTS = ["min", "max", "options", "fields"] as const;
 const ALLOWED: Record<ValueSpec["kind"], readonly string[]> = {
   number: ["min", "max"],
@@ -51,9 +52,13 @@ export function parseFields(
   value: Json,
   report: Report,
   depth = 1,
+  allowMeans = false,
 ): FieldSpecs | undefined {
   if (!isRecord(value)) return report("fields must be a record");
   if (depth > 6) return report("fields nested deeper than 6 levels");
+  const validStrings = allowMeans
+    ? ([...KINDS, ...TYPE_ONLY_KINDS] as readonly string[])
+    : (KINDS as readonly string[]);
   const entries: [string, FieldSpec][] = [];
   let ok = true;
   for (const [name, raw] of Object.entries(value)) {
@@ -65,13 +70,69 @@ export function parseFields(
     }
     let spec: FieldSpec | undefined;
     if (typeof raw === "string") {
-      spec = (KINDS as readonly string[]).includes(raw)
-        ? { spec: { kind: raw as ValueSpec["kind"] }, optional: false }
-        : sub(`unknown kind "${raw}"`, {
-            hint: hintOf(nearest(raw, KINDS, 1)),
-          });
+      if ((KINDS as readonly string[]).includes(raw)) {
+        spec = { spec: { kind: raw as ValueSpec["kind"] }, optional: false };
+      } else if (raw === "event" || raw === "effect") {
+        if (!allowMeans) {
+          sub(
+            `"${raw}" can only be used as a top-level field of a "type" item`,
+          );
+        } else {
+          spec = { spec: { kind: "text" }, optional: false, means: raw };
+        }
+      } else {
+        sub(`unknown kind "${raw}"`, {
+          hint: hintOf(nearest(raw, validStrings, 1)),
+        });
+      }
+    } else if (Array.isArray(raw)) {
+      if (raw.length === 1 && raw[0] === "event") {
+        if (!allowMeans) {
+          sub(
+            '"[event]" can only be used as a top-level field of a "type" item',
+          );
+        } else {
+          spec = { spec: { kind: "list" }, optional: false, means: "event" };
+        }
+      } else if (raw.length === 1 && raw[0] === "effect") {
+        sub(
+          'only "[event]" can use list shorthand; write "effect" for a single effect sentence',
+        );
+      } else {
+        sub('only "[event]" is allowed as a list shorthand in fields');
+      }
     } else if (!isRecord(raw)) {
       sub("field must be a kind name or spec object");
+    } else if (raw.kind === "event") {
+      if (!allowMeans) {
+        sub('"event" can only be used as a top-level field of a "type" item', {
+          field: "kind",
+        });
+      } else {
+        sub(
+          '"event" has no object form and cannot be optional; write "event" or "[event]"',
+          { field: "kind" },
+        );
+      }
+    } else if (raw.kind === "effect") {
+      if (!allowMeans) {
+        sub('"effect" can only be used as a top-level field of a "type" item', {
+          field: "kind",
+        });
+      } else {
+        const r = reader(raw, sub);
+        r.raw("kind");
+        const optional = r.flag("optional") ?? false;
+        let bad = false;
+        for (const k of SPEC_OPTS) {
+          if (r.raw(k) !== undefined) {
+            sub(`"${k}" cannot be used with kind "effect"`, { field: k });
+            bad = true;
+          }
+        }
+        r.unknown("all", true);
+        if (!bad) spec = { spec: { kind: "text" }, optional, means: "effect" };
+      }
     } else {
       const r = reader(raw, sub);
       const optional = r.flag("optional") ?? false;
@@ -95,9 +156,16 @@ export function readValueSpec(
   depth = 1,
   initial?: Json,
 ): ValueSpec | undefined {
+  const rawKind = r.raw("kind");
+  if (rawKind === "event" || rawKind === "effect") {
+    return report(
+      `"${rawKind}" can only be used as a top-level field of a "type" item`,
+      { field: "kind" },
+    );
+  }
   const explicit = r.oneOf("kind", KINDS);
   const present = SPEC_OPTS.filter((k) => r.raw(k) !== undefined);
-  if (r.raw("kind") !== undefined && !explicit) return undefined;
+  if (rawKind !== undefined && !explicit) return undefined;
 
   const kind =
     explicit ??

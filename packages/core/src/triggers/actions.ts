@@ -1,0 +1,213 @@
+/**
+ * Shared atomic action-group execution and small ref/route helpers used by
+ * regular triggers, `each` triggers, and item effects.
+ */
+import {
+  canonicalHolder,
+  findGiveShortfalls,
+  formatGiveShortfalls,
+  netGiveDeltas,
+  type Draft,
+  type GameState,
+  type GiveShortfall,
+} from "../state/index.js";
+import {
+  PLAYER,
+  type Effect,
+  type Give,
+  type Library,
+  type OtherItem,
+  type TriggerAction,
+} from "../types.js";
+
+export type ActionBatchResult =
+  | { readonly ok: true }
+  | {
+      readonly ok: false;
+      readonly kind: "lacking";
+      readonly lacking: readonly GiveShortfall[];
+      readonly reason: string;
+    }
+  | { readonly ok: false; readonly kind: "refused"; readonly reason: string };
+
+export const effectRef = (itemRef: string, field: string): string =>
+  `${itemRef}.${field}`;
+
+export const eachTriggerRef = (triggerRef: string, itemRef: string): string =>
+  `${triggerRef}[${itemRef}]`;
+
+export interface ParsedEffectRef {
+  readonly item: OtherItem;
+  readonly field: string;
+  readonly sentence: string;
+  readonly effect?: Effect;
+}
+
+/** Resolves an effect log name ("harbor#lens.reward") back to its item and field. */
+export function parseEffectRef(
+  ref: string,
+  library: Library,
+): ParsedEffectRef | undefined {
+  const dot = ref.lastIndexOf(".");
+  if (dot <= 0 || dot >= ref.length - 1) return undefined;
+  const itemRef = ref.slice(0, dot);
+  const field = ref.slice(dot + 1);
+  const item = library.items.get(itemRef);
+  if (item?.type !== "other") return undefined;
+  const raw = Object.hasOwn(item.data, field) ? item.data[field] : undefined;
+  const sentence = typeof raw === "string" ? raw.trim() : "";
+  const effect = item.effects?.[field];
+  return { item, field, sentence, ...(effect ? { effect } : {}) };
+}
+
+/** True when two transfers share the same thing and canonical (from -> to) route. */
+export function sameGiveRoute(
+  a: Pick<Give, "thing" | "from" | "to">,
+  b: Pick<Give, "thing" | "from" | "to">,
+  state: GameState,
+): boolean {
+  return (
+    a.thing === b.thing &&
+    canonicalHolder(a.from, state) === canonicalHolder(b.from, state) &&
+    canonicalHolder(a.to, state) === canonicalHolder(b.to, state)
+  );
+}
+
+/** True when two transfers share the same thing, canonical (from -> to) route, and count. */
+export function sameGiveExact(
+  a: Pick<Give, "thing" | "from" | "to" | "count">,
+  b: Pick<Give, "thing" | "from" | "to" | "count">,
+  state: GameState,
+): boolean {
+  return sameGiveRoute(a, b, state) && a.count === b.count;
+}
+
+export const actionsHaveEnd = (actions: readonly TriggerAction[]): boolean =>
+  actions.some((a) => a.kind === "end");
+
+/**
+ * True when running `actions` after the turn's story would expose a reveal,
+ * an ending, or a currently-secret thing given to the player before the host
+ * can narrate it.
+ */
+export function outcomeSpoils(
+  actions: readonly TriggerAction[],
+  draft: Draft,
+): boolean {
+  for (const action of actions) {
+    if (action.kind === "reveal" && !draft.state.revealed.includes(action.item))
+      return true;
+    if (action.kind === "end") return true;
+    if (
+      action.kind === "give" &&
+      canonicalHolder(action.to, draft.state) === PLAYER
+    ) {
+      const thing = draft.library.items.get(action.thing);
+      if (thing?.type === "thing" && thing.secret) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Runs a group of actions onto a forked draft `sub`. Caller commits or discards
+ * `sub` as a whole. All `give` entries in the group are checked and committed
+ * together as one batch.
+ */
+export function executeActionBatch(
+  sub: Draft,
+  actions: readonly TriggerAction[],
+  ctx: {
+    readonly actor: { readonly kind: "trigger"; readonly ref: string };
+    readonly why: string;
+    /** Present for `each` triggers so `{name}` in `notice` is substituted. */
+    readonly itemName?: string;
+  },
+): ActionBatchResult {
+  const { actor, why, itemName } = ctx;
+  const gives = actions
+    .filter(
+      (a): a is Extract<TriggerAction, { kind: "give" }> => a.kind === "give",
+    )
+    .map(({ thing, from, to, count }) => ({ thing, from, to, count }));
+  let gave = false;
+
+  for (const action of actions) {
+    if (action.kind === "give") {
+      if (gave) continue;
+      gave = true;
+      const prepared = sub.prepareGive(actor, { gives, why });
+      if (typeof prepared === "string") {
+        return { ok: false, kind: "refused", reason: prepared };
+      }
+      const effective = prepared.gives.filter((g) => g.from !== g.to);
+      const deltas = netGiveDeltas(effective);
+      const lacking = findGiveShortfalls(deltas, sub.library, sub.state);
+      if (lacking.length > 0) {
+        return {
+          ok: false,
+          kind: "lacking",
+          lacking,
+          reason: formatGiveShortfalls(lacking, sub.library)!,
+        };
+      }
+      const res = sub.commitGive(actor, prepared);
+      if (typeof res === "string") {
+        return { ok: false, kind: "refused", reason: res };
+      }
+      continue;
+    }
+    if (action.kind === "set" || action.kind === "add") {
+      const res = sub.change(actor, {
+        state: action.state,
+        ...(action.kind === "set"
+          ? { set: action.value }
+          : { add: action.value }),
+        why,
+      });
+      if (typeof res === "string") {
+        return { ok: false, kind: "refused", reason: res };
+      }
+      continue;
+    }
+    if (action.kind === "tell") {
+      sub.push({ type: "tell", from: actor.ref, text: action.text });
+      continue;
+    }
+    if (action.kind === "notice") {
+      const text =
+        itemName !== undefined
+          ? action.text.replaceAll("{name}", itemName)
+          : action.text;
+      sub.push({ type: "notice", from: actor.ref, text });
+      continue;
+    }
+    if (action.kind === "reveal") {
+      const target = sub.library.items.get(action.item);
+      if (!target) {
+        return {
+          ok: false,
+          kind: "refused",
+          reason: `unknown item "${action.item}"`,
+        };
+      }
+      // Record reveal once per item even if an earlier give already cleared `secret`.
+      if (!sub.state.revealed.includes(target.ref)) {
+        sub.push({ type: "reveal", by: actor, item: target.ref });
+      }
+      continue;
+    }
+    if (action.kind === "end") {
+      if (sub.state.ending !== undefined) {
+        return {
+          ok: false,
+          kind: "refused",
+          reason: "the game already has an ending",
+        };
+      }
+      sub.push({ type: "end", by: actor, text: action.text });
+    }
+  }
+
+  return { ok: true };
+}

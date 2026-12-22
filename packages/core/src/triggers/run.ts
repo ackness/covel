@@ -5,22 +5,20 @@
  * protection, and async onTurnEnd hooks.
  */
 import { invokeTurnEnd, type AbilityEnv } from "../agents/ability.js";
+import { cmpRef, type Draft, type HeldTrigger } from "../state/index.js";
 import {
-  canonicalHolder,
-  cmpRef,
-  type Draft,
-  type GameState,
-  type HeldTrigger,
-} from "../state/index.js";
-import {
-  PLAYER,
-  type Actor,
   type EventBasis,
   type Give,
   type Outcome,
-  type TriggerAction,
   type TriggerItem,
 } from "../types.js";
+import {
+  actionsHaveEnd,
+  executeActionBatch,
+  outcomeSpoils,
+  sameGiveRoute,
+} from "./actions.js";
+import { isLastStep, runAfterLastStep, stepSpoils } from "./effects.js";
 import { evaluateCondition } from "./eval.js";
 
 export type TriggerExecutionResult = "fired" | "missed" | "refused" | "skipped";
@@ -60,33 +58,26 @@ export function isPrevTurnLateFired(
   );
 }
 
-/** True when two transfers share the same thing and canonical (from -> to) route. */
-export function sameGiveRoute(
-  a: Pick<Give, "thing" | "from" | "to">,
-  b: Pick<Give, "thing" | "from" | "to">,
-  state: GameState,
-): boolean {
-  return (
-    a.thing === b.thing &&
-    canonicalHolder(a.from, state) === canonicalHolder(b.from, state) &&
-    canonicalHolder(a.to, state) === canonicalHolder(b.to, state)
-  );
-}
-
 export const outcomeHasEnd = (outcome: Outcome): boolean =>
-  outcome.do.some((a) => a.kind === "end");
+  actionsHaveEnd(outcome.do);
 
 export const hasStoryThisTurn = (draft: Draft): boolean =>
   draft.state.stories.some((s) => s.turn === draft.turn);
 
+export const isEachTrigger = (t: TriggerItem): boolean => t.each !== undefined;
+
 export const isConditionTrigger = (t: TriggerItem): boolean =>
-  t.event === undefined && t.repeat !== "every-turn" && t.forbid === undefined;
+  t.when !== undefined &&
+  t.event === undefined &&
+  t.each === undefined &&
+  t.repeat !== "every-turn" &&
+  t.forbid === undefined;
 
 export const isEveryTurnTrigger = (t: TriggerItem): boolean =>
-  t.repeat === "every-turn" && t.forbid === undefined;
+  t.repeat === "every-turn" && t.forbid === undefined && t.each === undefined;
 
 export const isEventTrigger = (t: TriggerItem): boolean =>
-  t.event !== undefined;
+  t.event !== undefined && t.each === undefined;
 
 export const isForbidTrigger = (t: TriggerItem): boolean =>
   t.forbid !== undefined;
@@ -116,12 +107,19 @@ export function triggerIneligibleReason(
   if (trigger.repeat === "once" && status.firedEver) {
     return "already took effect once";
   }
-  if (
-    opts.checkWhen !== false &&
-    trigger.when &&
-    evaluateCondition(trigger.when, draft, trigger.package) !== true
-  ) {
-    return "its precondition does not hold right now";
+  if (opts.checkWhen !== false) {
+    if (
+      trigger.step?.after !== undefined &&
+      !draft.triggerStatus(trigger.step.after).firedEver
+    ) {
+      return "the previous step has not happened yet";
+    }
+    if (
+      trigger.when &&
+      evaluateCondition(trigger.when, draft, trigger.package) !== true
+    ) {
+      return "its precondition does not hold right now";
+    }
   }
   if (opts.outcomeIndex !== undefined) {
     const outcome = trigger.outcomes[opts.outcomeIndex];
@@ -138,28 +136,15 @@ export function triggerIneligibleReason(
   return undefined;
 }
 
-/**
- * True when running `actions` after the turn's story would expose a reveal,
- * an ending, or a currently-secret thing given to the player before the host
- * can narrate it. Shared with the judge.
- */
-export function outcomeSpoils(
-  actions: readonly TriggerAction[],
+/** True when firing `trigger`'s outcome (or a last step's follow-up) after the story would spoil it. */
+export function triggerSpoils(
+  trigger: TriggerItem,
+  outcomeIndex: number,
   draft: Draft,
 ): boolean {
-  for (const action of actions) {
-    if (action.kind === "reveal" && !draft.state.revealed.includes(action.item))
-      return true;
-    if (action.kind === "end") return true;
-    if (
-      action.kind === "give" &&
-      canonicalHolder(action.to, draft.state) === PLAYER
-    ) {
-      const thing = draft.library.items.get(action.thing);
-      if (thing?.type === "thing" && thing.secret) return true;
-    }
-  }
-  return false;
+  if (trigger.step !== undefined) return stepSpoils(trigger, draft);
+  const outcome = trigger.outcomes[outcomeIndex];
+  return outcome ? outcomeSpoils(outcome.do, draft) : false;
 }
 
 /** True when an event trigger can currently take place on `draft`. */
@@ -167,12 +152,9 @@ export const isEventTriggerEligible = (t: TriggerItem, draft: Draft): boolean =>
   isEventTrigger(t) && triggerIneligibleReason(t, draft) === undefined;
 
 export function eligibleEventTriggers(draft: Draft): TriggerItem[] {
-  return [...draft.library.items.values()]
-    .filter(
-      (i): i is TriggerItem =>
-        i.type === "trigger" && isEventTriggerEligible(i, draft),
-    )
-    .sort((a, b) => cmpRef(a.ref, b.ref));
+  return [...draft.library.triggers.values()].filter((t) =>
+    isEventTriggerEligible(t, draft),
+  );
 }
 
 export function heldEventTriggers(
@@ -180,25 +162,21 @@ export function heldEventTriggers(
 ): { readonly trigger: TriggerItem; readonly held: HeldTrigger }[] {
   const out: { readonly trigger: TriggerItem; readonly held: HeldTrigger }[] =
     [];
-  for (const item of draft.library.items.values()) {
-    if (item.type !== "trigger" || !isEventTrigger(item)) continue;
-    const held = draft.triggerStatus(item.ref).held;
-    if (held) out.push({ trigger: item, held });
+  for (const trigger of draft.library.triggers.values()) {
+    if (!isEventTrigger(trigger)) continue;
+    const held = draft.triggerStatus(trigger.ref).held;
+    if (held) out.push({ trigger, held });
   }
-  out.sort((a, b) => cmpRef(a.trigger.ref, b.trigger.ref));
   return out;
 }
 
 export function activeForbidTriggers(draft: Draft): TriggerItem[] {
-  return [...draft.library.items.values()]
-    .filter(
-      (i): i is TriggerItem =>
-        i.type === "trigger" &&
-        isForbidTrigger(i) &&
-        i.when !== undefined &&
-        evaluateCondition(i.when, draft, i.package) === true,
-    )
-    .sort((a, b) => cmpRef(a.ref, b.ref));
+  return [...draft.library.triggers.values()].filter(
+    (t) =>
+      isForbidTrigger(t) &&
+      t.when !== undefined &&
+      evaluateCondition(t.when, draft, t.package) === true,
+  );
 }
 
 /** Outcomes of a trigger that can still execute given the current ending/once state. */
@@ -260,8 +238,8 @@ export function findMatchingGiveEvents(
   if (effective.length === 0) return [];
 
   const matches: GiveEventMatch[] = [];
-  for (const item of draft.library.items.values()) {
-    if (item.type !== "trigger" || !isEventTrigger(item)) continue;
+  for (const item of draft.library.triggers.values()) {
+    if (!isEventTrigger(item)) continue;
     const status = draft.triggerStatus(item.ref);
     const thisTurn =
       status.handled?.turn === draft.turn ? status.handled.status : undefined;
@@ -322,11 +300,10 @@ export function findAnyGiveEvents(
   if (effective.length === 0) return [];
 
   const matches: TriggerItem[] = [];
-  for (const item of draft.library.items.values()) {
-    if (item.type !== "trigger" || !isEventTrigger(item)) continue;
+  for (const item of draft.library.triggers.values()) {
+    if (!isEventTrigger(item)) continue;
     if (outcomesMatchGives(item.outcomes, effective, draft)) matches.push(item);
   }
-  matches.sort((a, b) => cmpRef(a.ref, b.ref));
   return matches;
 }
 
@@ -374,69 +351,12 @@ export function executeTriggerOutcome(
   }
 
   const sub = draft.fork();
-  const actor: Actor = { kind: "trigger", ref: trigger.ref };
-  const gives = outcome.do
-    .filter(
-      (a): a is Extract<TriggerAction, { kind: "give" }> => a.kind === "give",
-    )
-    .map(({ thing, from, to, count }) => ({ thing, from, to, count }));
-  let gave = false;
-  let failureReason: string | undefined;
+  const batch = executeActionBatch(sub, outcome.do, {
+    actor: { kind: "trigger", ref: trigger.ref },
+    why: trigger.secret ? "" : trigger.name,
+  });
 
-  for (const action of outcome.do) {
-    if (action.kind === "give") {
-      if (gave) continue;
-      gave = true;
-      const res = sub.give(actor, {
-        gives,
-        why: trigger.secret ? "" : trigger.name,
-      });
-      if (typeof res === "string") {
-        failureReason = res;
-        break;
-      }
-      continue;
-    }
-    if (action.kind === "set" || action.kind === "add") {
-      const res = sub.change(actor, {
-        state: action.state,
-        ...(action.kind === "set"
-          ? { set: action.value }
-          : { add: action.value }),
-        why: trigger.secret ? "" : trigger.name,
-      });
-      if (typeof res === "string") {
-        failureReason = res;
-        break;
-      }
-      continue;
-    }
-    if (action.kind === "tell") {
-      sub.push({ type: "tell", from: trigger.ref, text: action.text });
-      continue;
-    }
-    if (action.kind === "reveal") {
-      const target = sub.library.items.get(action.item);
-      if (!target) {
-        failureReason = `unknown item "${action.item}"`;
-        break;
-      }
-      // Record reveal once per item even if an earlier give already cleared `secret`.
-      if (!sub.state.revealed.includes(target.ref)) {
-        sub.push({ type: "reveal", by: actor, item: target.ref });
-      }
-      continue;
-    }
-    if (action.kind === "end") {
-      if (sub.state.ending !== undefined) {
-        failureReason = "the game already has an ending";
-        break;
-      }
-      sub.push({ type: "end", by: actor, text: action.text });
-    }
-  }
-
-  if (failureReason !== undefined) {
+  if (!batch.ok) {
     // Keep child diagnostics (e.g. a throwing guard) while rolling back effects.
     draft.problems.push(...sub.problems);
     draft.push({
@@ -444,14 +364,14 @@ export function executeTriggerOutcome(
       trigger: trigger.ref,
       status: "refused",
       ...meta,
-      reason: failureReason,
+      reason: batch.reason,
     });
     if (!isEventTrigger(trigger)) {
       draft.problems.push({
         level: "notice",
         package: trigger.package,
         item: trigger.ref,
-        message: `Trigger "${trigger.ref}" refused: ${failureReason}`,
+        message: `Trigger "${trigger.ref}" refused: ${batch.reason}`,
       });
     }
     return "refused";
@@ -464,6 +384,9 @@ export function executeTriggerOutcome(
     ...meta,
   });
   draft.absorb(sub);
+  if (isLastStep(trigger)) {
+    runAfterLastStep(trigger, draft, () => runConditionTriggers(draft, random));
+  }
   return "fired";
 }
 
@@ -473,12 +396,7 @@ function syncConditionResets(
   triggers?: readonly TriggerItem[],
 ): void {
   const list =
-    triggers ??
-    [...draft.library.items.values()]
-      .filter(
-        (i): i is TriggerItem => i.type === "trigger" && isConditionTrigger(i),
-      )
-      .sort((a, b) => cmpRef(a.ref, b.ref));
+    triggers ?? [...draft.library.triggers.values()].filter(isConditionTrigger);
   for (const t of list) {
     const status = draft.triggerStatus(t.ref);
     if (status.armed || (t.repeat === "once" && status.firedEver)) continue;
@@ -497,14 +415,12 @@ export function runHeldNonEventTriggers(
   draft: Draft,
   random: () => number,
 ): void {
-  const held = [...draft.library.items.values()]
-    .filter(
-      (i): i is TriggerItem =>
-        i.type === "trigger" &&
-        !isEventTrigger(i) &&
-        draft.triggerStatus(i.ref).held !== undefined,
-    )
-    .sort((a, b) => cmpRef(a.ref, b.ref));
+  const held = [...draft.library.triggers.values()].filter(
+    (t) =>
+      !isEventTrigger(t) &&
+      !isEachTrigger(t) &&
+      draft.triggerStatus(t.ref).held !== undefined,
+  );
 
   for (const t of held) {
     if (
@@ -533,11 +449,9 @@ export function runHeldNonEventTriggers(
  */
 export function runConditionTriggers(draft: Draft, random: () => number): void {
   const afterStory = hasStoryThisTurn(draft);
-  const triggers = [...draft.library.items.values()]
-    .filter(
-      (i): i is TriggerItem => i.type === "trigger" && isConditionTrigger(i),
-    )
-    .sort((a, b) => cmpRef(a.ref, b.ref));
+  const triggers = [...draft.library.triggers.values()].filter(
+    isConditionTrigger,
+  );
 
   for (;;) {
     syncConditionResets(draft, triggers);
@@ -572,11 +486,9 @@ export function runConditionTriggers(draft: Draft, random: () => number): void {
 /** Runs `repeat: every-turn` triggers once in ref order at turn end, holding spoilers until next turn. */
 export function runEveryTurnTriggers(draft: Draft, random: () => number): void {
   const afterStory = hasStoryThisTurn(draft);
-  const triggers = [...draft.library.items.values()]
-    .filter(
-      (i): i is TriggerItem => i.type === "trigger" && isEveryTurnTrigger(i),
-    )
-    .sort((a, b) => cmpRef(a.ref, b.ref));
+  const triggers = [...draft.library.triggers.values()].filter(
+    isEveryTurnTrigger,
+  );
 
   for (const t of triggers) {
     if (triggerIneligibleReason(t, draft, { outcomeIndex: 0 }) !== undefined)

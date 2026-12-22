@@ -175,16 +175,22 @@ export function placeOf(
   return ch?.type === "character" ? validPlace(ch.at) : undefined;
 }
 
+export interface GiveShortfall {
+  readonly who: Holder;
+  readonly thing: string;
+  readonly missing: number;
+}
+
 /**
- * Checks whether every holder ends with >= 0 after the whole exchange.
- * Returns a human/agent-readable refusal reason, or undefined.
+ * Finds every holder that would end below 0 after the whole exchange, sorted
+ * deterministically by thing ref then holder (PLAYER first).
  */
-export function checkGiveDeltas(
+export function findGiveShortfalls(
   deltas: ReadonlyMap<string, ReadonlyMap<string, number>>,
   library: Library,
   state: GameState,
-): string | undefined {
-  const errors: string[] = [];
+): GiveShortfall[] {
+  const out: GiveShortfall[] = [];
   for (const thingRef of [...deltas.keys()].sort(cmpRef)) {
     const thing = library.items.get(thingRef);
     if (thing?.type !== "thing") continue;
@@ -194,17 +200,46 @@ export function checkGiveDeltas(
     );
     for (const holder of holders) {
       const after = thingCount(thing, holder, state) + byHolder.get(holder)!;
-      if (after >= 0) continue;
-      const holderItem =
-        holder === PLAYER ? undefined : library.items.get(holder);
-      const who =
-        holder === PLAYER
+      if (after < 0)
+        out.push({ who: holder, thing: thingRef, missing: -after });
+    }
+  }
+  return out;
+}
+
+/** Formats structured give shortfalls as a human/agent-readable refusal sentence. */
+export function formatGiveShortfalls(
+  shortfalls: readonly GiveShortfall[],
+  library: Library,
+): string | undefined {
+  if (shortfalls.length === 0) return undefined;
+  return shortfalls
+    .map(({ who, thing: thingRef, missing }) => {
+      const thing = library.items.get(thingRef);
+      const thingLabel = thing ? `${thing.name} (${thing.ref})` : thingRef;
+      const holderItem = who === PLAYER ? undefined : library.items.get(who);
+      const whoLabel =
+        who === PLAYER
           ? PLAYER
           : holderItem
             ? `${holderItem.name} (${holderItem.ref})`
-            : holder;
-      errors.push(`${who} is short ${-after} of ${thing.name} (${thing.ref})`);
-    }
-  }
-  return errors.length > 0 ? errors.join("; ") : undefined;
+            : who;
+      return `${whoLabel} is short ${missing} of ${thingLabel}`;
+    })
+    .join("; ");
+}
+
+/**
+ * Checks whether every holder ends with >= 0 after the whole exchange.
+ * Returns a human/agent-readable refusal reason, or undefined.
+ */
+export function checkGiveDeltas(
+  deltas: ReadonlyMap<string, ReadonlyMap<string, number>>,
+  library: Library,
+  state: GameState,
+): string | undefined {
+  return formatGiveShortfalls(
+    findGiveShortfalls(deltas, library, state),
+    library,
+  );
 }

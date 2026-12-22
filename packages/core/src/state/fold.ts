@@ -30,6 +30,8 @@ export interface TriggerHandled {
   readonly outcome?: number;
   /** True when recorded after this turn's story (so the next turn narrates it). */
   readonly late?: boolean;
+  /** True when settled by confirming a `held` event from an earlier turn. */
+  readonly fromEarlierTurn?: boolean;
 }
 
 export interface HeldTrigger {
@@ -46,6 +48,10 @@ export interface TriggerStatus {
   readonly held?: HeldTrigger;
 }
 export interface Ending {
+  readonly turn: number;
+  readonly text: string;
+}
+export interface Notice {
   readonly turn: number;
   readonly text: string;
 }
@@ -97,6 +103,7 @@ export interface GameState {
   /** Item refs permanently revealed via `reveal`, in reveal order. */
   readonly revealed: readonly string[];
   readonly ending?: Ending;
+  readonly notices: readonly Notice[];
   readonly stories: readonly StoryTurn[];
   readonly summaries: ReadonlyMap<number, string>;
   readonly unkeptTurns: readonly number[];
@@ -123,6 +130,7 @@ export const EMPTY_STATE: GameState = {
   pendingForHost: [],
   pendingFirstForPlayer: new Set(),
   revealed: [],
+  notices: [],
   stories: [],
   summaries: new Map(),
   unkeptTurns: [],
@@ -368,7 +376,12 @@ export function apply(
           status = {
             armed: false,
             firedEver: true,
-            handled: handled("fired"),
+            handled: {
+              ...handled("fired"),
+              ...(prev.held && prev.held.turn < turn
+                ? { fromEarlierTurn: true }
+                : {}),
+            },
           };
           break;
         case "missed":
@@ -420,11 +433,26 @@ export function apply(
           };
           break;
       }
-      // Only event-trigger refusals (which carry a basis) are queued for the host.
-      const pendingForHost =
-        event.status === "refused" && event.basis !== undefined
-          ? [...state.pendingForHost, event]
-          : state.pendingForHost;
+      // Effects are identified by basis.by ("player" | "trigger"). A later success
+      // supersedes any un-narrated refusal for the same effect, and surfaces state-only effects to the host.
+      const isEffect =
+        event.basis?.by === "player" || event.basis?.by === "trigger";
+      let pendingForHost = state.pendingForHost;
+      if (event.status === "fired" && isEffect) {
+        pendingForHost = [
+          ...pendingForHost.filter(
+            (e) =>
+              !(
+                e.type === "trigger" &&
+                e.status === "refused" &&
+                e.trigger === event.trigger
+              ),
+          ),
+          event,
+        ];
+      } else if (event.status === "refused" && event.basis !== undefined) {
+        pendingForHost = [...pendingForHost, event];
+      }
       return {
         ...base,
         triggers: new Map(state.triggers).set(event.trigger, status),
@@ -451,6 +479,11 @@ export function apply(
         ...base,
         ending: state.ending ?? { turn, text: event.text },
         pendingForHost: [...state.pendingForHost, event],
+      };
+    case "notice":
+      return {
+        ...base,
+        notices: [...state.notices, { turn, text: event.text }],
       };
     case "plan":
       return { ...base, plan: event.text };

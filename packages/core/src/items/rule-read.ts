@@ -4,10 +4,12 @@
  * share the exact same load-time and library-time checks as authored items.
  */
 import { stringify } from "yaml";
+import { isItemId } from "../refs.js";
 import type {
   Item,
   Json,
   LoadedRule,
+  LockEffectEntry,
   LockRuleEntry,
   PackageFiles,
   PackageInfo,
@@ -28,7 +30,18 @@ const MAX_RULE_SENTENCE = 300;
 const MAX_RULES_PER_PACKAGE = 200;
 
 const RULE_ITEM_TYPES = new Set(["trigger", "state"]);
+const LOCK_ROOT_KEYS = new Set(["rules", "effects"]);
 const LOCK_ENTRY_KEYS = new Set(["sentence", "confirmed", "items", "missing"]);
+const LOCK_EFFECT_ENTRY_KEYS = new Set([
+  "item",
+  "field",
+  "sentence",
+  "after",
+  "confirmed",
+  "effect",
+  "missing",
+]);
+const LOCK_EFFECT_BODY_KEYS = new Set(["when", "repeat", "do"]);
 const ATX_HEADING = /^[ \t]{0,3}#{1,6}(?:[ \t]|$)/;
 const SETEXT_UNDERLINE = /^[ \t]{0,3}(?:=+|-+)[ \t]*$/;
 const HAS_WORD_CHAR = /[\p{L}\p{N}]/u;
@@ -47,8 +60,16 @@ export interface ParsedLockEntry extends LockRuleEntry {
   readonly line: number;
 }
 
+export interface ParsedLockEffectEntry extends LockEffectEntry {
+  readonly line: number;
+}
+
 export type ParsedRuleLock =
-  | { readonly ok: true; readonly entries: readonly ParsedLockEntry[] }
+  | {
+      readonly ok: true;
+      readonly entries: readonly ParsedLockEntry[];
+      readonly effects: readonly ParsedLockEffectEntry[];
+    }
   | { readonly ok: false };
 
 /** Normalizes a rule sentence: trims ends and collapses all whitespace runs to one space. */
@@ -297,14 +318,17 @@ function parseRuleLock(
 
   const root = rootPlain.value;
   for (const key of Object.keys(root)) {
-    if (key !== "rules") {
+    if (!LOCK_ROOT_KEYS.has(key)) {
       rep.report(`unknown field "${key}" in ${LOCK_FILE}`, {
         field: key,
         line: doc.fields[key] ?? doc.line,
       });
     }
   }
-  if (!Array.isArray(root.rules)) {
+  const hasRules = Object.hasOwn(root, "rules") && root.rules !== undefined;
+  const hasEffects =
+    Object.hasOwn(root, "effects") && root.effects !== undefined;
+  if (!hasRules && !hasEffects) {
     rep.report(`${LOCK_FILE} needs a "rules" list`, {
       field: "rules",
       line: doc.fields.rules ?? doc.line,
@@ -312,12 +336,29 @@ function parseRuleLock(
     problems.push(...local);
     return { ok: false };
   }
+  if (hasRules && !Array.isArray(root.rules)) {
+    rep.report(`${LOCK_FILE} needs a "rules" list`, {
+      field: "rules",
+      line: doc.fields.rules ?? doc.line,
+    });
+    problems.push(...local);
+    return { ok: false };
+  }
+  if (hasEffects && !Array.isArray(root.effects)) {
+    rep.report(`"effects" in ${LOCK_FILE} must be a list`, {
+      field: "effects",
+      line: doc.fields.effects ?? doc.line,
+    });
+    problems.push(...local);
+    return { ok: false };
+  }
 
+  const rawRules = Array.isArray(root.rules) ? root.rules : [];
   const entries: ParsedLockEntry[] = [];
   const seenNorm = new Set<string>();
 
-  for (let i = 0; i < root.rules.length; i++) {
-    const rawEntry = root.rules[i];
+  for (let i = 0; i < rawRules.length; i++) {
+    const rawEntry = rawRules[i];
     const prefix = `rules[${i}]`;
     const entryLine = doc.fields[prefix] ?? doc.line;
     if (!isRecord(rawEntry)) {
@@ -425,11 +466,204 @@ function parseRuleLock(
     });
   }
 
+  const rawEffects = Array.isArray(root.effects) ? root.effects : [];
+  const effects: ParsedLockEffectEntry[] = [];
+  const seenEffect = new Set<string>();
+
+  for (let i = 0; i < rawEffects.length; i++) {
+    const rawEntry = rawEffects[i];
+    const prefix = `effects[${i}]`;
+    const entryLine = doc.fields[prefix] ?? doc.line;
+    if (!isRecord(rawEntry)) {
+      rep.report(`each entry in "effects" must be a mapping`, {
+        field: prefix,
+        line: entryLine,
+      });
+      continue;
+    }
+    for (const key of Object.keys(rawEntry)) {
+      if (!LOCK_EFFECT_ENTRY_KEYS.has(key)) {
+        rep.report(`unknown field "${key}" in ${LOCK_FILE} effect entry`, {
+          field: `${prefix}.${key}`,
+          line: doc.fields[`${prefix}.${key}`] ?? entryLine,
+        });
+      }
+    }
+
+    const rawItem = rawEntry.item;
+    if (typeof rawItem !== "string" || !isItemId(rawItem.trim())) {
+      rep.report(`effect entry needs a valid "item" id`, {
+        field: `${prefix}.item`,
+        line: doc.fields[`${prefix}.item`] ?? entryLine,
+      });
+      continue;
+    }
+    const item = rawItem.trim();
+
+    const rawField = rawEntry.field;
+    if (typeof rawField !== "string" || !isItemId(rawField.trim())) {
+      rep.report(`effect entry needs a valid "field" name`, {
+        field: `${prefix}.field`,
+        line: doc.fields[`${prefix}.field`] ?? entryLine,
+      });
+      continue;
+    }
+    const field = rawField.trim();
+
+    const rawSentence = rawEntry.sentence;
+    if (typeof rawSentence !== "string" || !rawSentence.trim()) {
+      rep.report(`effect entry needs non-empty "sentence"`, {
+        field: `${prefix}.sentence`,
+        line: doc.fields[`${prefix}.sentence`] ?? entryLine,
+      });
+      continue;
+    }
+    const norm = normalizeSentence(rawSentence);
+    const dedupeKey = `${item}\0${field}\0${norm}`;
+    if (seenEffect.has(dedupeKey)) {
+      rep.report(`duplicate effect entry in ${LOCK_FILE}`, {
+        field: prefix,
+        line: entryLine,
+      });
+      continue;
+    }
+    seenEffect.add(dedupeKey);
+
+    let after: string | undefined;
+    if (Object.hasOwn(rawEntry, "after") && rawEntry.after !== undefined) {
+      if (
+        typeof rawEntry.after !== "string" ||
+        !isItemId(rawEntry.after.trim())
+      ) {
+        rep.report(`"after" must be a valid field name`, {
+          field: `${prefix}.after`,
+          line: doc.fields[`${prefix}.after`] ?? entryLine,
+        });
+        continue;
+      }
+      after = rawEntry.after.trim();
+    }
+
+    const hasEffect =
+      Object.hasOwn(rawEntry, "effect") && rawEntry.effect !== undefined;
+    const hasMissing =
+      Object.hasOwn(rawEntry, "missing") && rawEntry.missing !== undefined;
+    const hasConfirmed =
+      Object.hasOwn(rawEntry, "confirmed") && rawEntry.confirmed !== undefined;
+
+    if (hasConfirmed && typeof rawEntry.confirmed !== "boolean") {
+      rep.report(`"confirmed" must be true or false`, {
+        field: `${prefix}.confirmed`,
+        line: doc.fields[`${prefix}.confirmed`] ?? entryLine,
+      });
+      continue;
+    }
+    if (hasEffect && hasMissing) {
+      rep.report(`effect entry cannot have both "effect" and "missing"`, {
+        field: prefix,
+        line: entryLine,
+      });
+      continue;
+    }
+    if (!hasEffect && !hasMissing) {
+      rep.report(`effect entry needs either "effect" or "missing"`, {
+        field: prefix,
+        line: entryLine,
+      });
+      continue;
+    }
+
+    if (hasMissing) {
+      if (typeof rawEntry.missing !== "string" || !rawEntry.missing.trim()) {
+        rep.report(`"missing" must be non-empty text`, {
+          field: `${prefix}.missing`,
+          line: doc.fields[`${prefix}.missing`] ?? entryLine,
+        });
+        continue;
+      }
+      if (rawEntry.confirmed === true) {
+        rep.report(`an effect with "missing" cannot be confirmed`, {
+          field: `${prefix}.confirmed`,
+          line: doc.fields[`${prefix}.confirmed`] ?? entryLine,
+        });
+        continue;
+      }
+      effects.push({
+        item,
+        field,
+        sentence: norm,
+        ...(after !== undefined ? { after } : {}),
+        missing: normalizeSentence(rawEntry.missing),
+        line: entryLine,
+      });
+      continue;
+    }
+
+    const rawEff = rawEntry.effect;
+    if (!isRecord(rawEff)) {
+      rep.report(`"effect" must be a mapping with "repeat" and "do"`, {
+        field: `${prefix}.effect`,
+        line: doc.fields[`${prefix}.effect`] ?? entryLine,
+      });
+      continue;
+    }
+    let effBad = false;
+    for (const key of Object.keys(rawEff)) {
+      if (!LOCK_EFFECT_BODY_KEYS.has(key)) {
+        rep.report(`unknown field "${key}" in ${LOCK_FILE} effect`, {
+          field: `${prefix}.effect.${key}`,
+          line: doc.fields[`${prefix}.effect.${key}`] ?? entryLine,
+        });
+        effBad = true;
+      }
+    }
+    if (
+      Object.hasOwn(rawEff, "when") &&
+      rawEff.when !== undefined &&
+      !isRecord(rawEff.when)
+    ) {
+      rep.report(`"when" in effect must be a condition mapping`, {
+        field: `${prefix}.effect.when`,
+        line: doc.fields[`${prefix}.effect.when`] ?? entryLine,
+      });
+      effBad = true;
+    }
+    if (rawEff.repeat !== "once" && rawEff.repeat !== "many") {
+      rep.report(`effect requires "repeat" to be "once" or "many"`, {
+        field: `${prefix}.effect.repeat`,
+        line: doc.fields[`${prefix}.effect.repeat`] ?? entryLine,
+      });
+      effBad = true;
+    }
+    if (
+      !Array.isArray(rawEff.do) ||
+      rawEff.do.length === 0 ||
+      !rawEff.do.every((a) => isRecord(a))
+    ) {
+      rep.report(`"do" in effect must be a non-empty list of action mappings`, {
+        field: `${prefix}.effect.do`,
+        line: doc.fields[`${prefix}.effect.do`] ?? entryLine,
+      });
+      effBad = true;
+    }
+    if (effBad) continue;
+
+    effects.push({
+      item,
+      field,
+      sentence: norm,
+      ...(after !== undefined ? { after } : {}),
+      confirmed: rawEntry.confirmed === true,
+      effect: rawEff,
+      line: entryLine,
+    });
+  }
+
   if (rep.failed()) {
     problems.push(...local);
     return { ok: false };
   }
-  return { ok: true, entries };
+  return { ok: true, entries, effects };
 }
 
 /** Reads `covel.lock.yaml` from PackageFiles if present; absent means empty valid lock. */
@@ -439,7 +673,7 @@ export function readRawRuleLock(
   problems: Problem[] = [],
 ): ParsedRuleLock {
   const lockText = files.get(LOCK_FILE);
-  if (lockText === undefined) return { ok: true, entries: [] };
+  if (lockText === undefined) return { ok: true, entries: [], effects: [] };
   return parseRuleLock(lockText, pkg, problems);
 }
 
@@ -502,12 +736,15 @@ export function applyRuleLock(params: {
   readonly authoredRules: readonly AuthoredRule[];
   readonly addItem: (item: Item) => void;
   readonly problems: Problem[];
-}): LoadedRule[] {
+}): {
+  readonly rules: LoadedRule[];
+  readonly effects: LockEffectEntry[];
+} {
   const { pkg, pkgKind, lockText, authoredRules, addItem, problems } = params;
 
   const lock: ParsedRuleLock =
     lockText === undefined
-      ? { ok: true, entries: [] }
+      ? { ok: true, entries: [], effects: [] }
       : parseRuleLock(lockText, pkg, problems);
 
   const byNorm = new Map<string, ParsedLockEntry>();
@@ -606,7 +843,10 @@ export function applyRuleLock(params: {
     }
   }
 
-  return loadedRules;
+  const effects: LockEffectEntry[] = lock.ok
+    ? lock.effects.map(({ line: _line, ...entry }) => entry)
+    : [];
+  return { rules: loadedRules, effects };
 }
 
 /** Serializes a RuleLock to canonical `covel.lock.yaml` text. */
@@ -620,8 +860,33 @@ export function formatRuleLock(lock: RuleLock): string {
           items: entry.items ?? [],
         },
   );
+  if (lock.effects.length === 0) {
+    const body = stringify(
+      { rules },
+      { aliasDuplicateObjects: false, lineWidth: 0 },
+    );
+    return `${LOCK_HEADER}${body}`;
+  }
+  const effects = lock.effects.map((entry) =>
+    entry.missing !== undefined
+      ? {
+          item: entry.item,
+          field: entry.field,
+          sentence: entry.sentence,
+          ...(entry.after !== undefined ? { after: entry.after } : {}),
+          missing: entry.missing,
+        }
+      : {
+          item: entry.item,
+          field: entry.field,
+          sentence: entry.sentence,
+          ...(entry.after !== undefined ? { after: entry.after } : {}),
+          confirmed: entry.confirmed === true,
+          effect: entry.effect ?? {},
+        },
+  );
   const body = stringify(
-    { rules },
+    { rules, effects },
     { aliasDuplicateObjects: false, lineWidth: 0 },
   );
   return `${LOCK_HEADER}${body}`;

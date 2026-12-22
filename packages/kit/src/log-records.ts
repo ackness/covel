@@ -75,6 +75,7 @@ export interface StoryRecords {
   readonly triggersFired: string[];
   readonly reveals: StoryReveal[];
   readonly endings: StoryEnding[];
+  readonly notices: string[];
   readonly extraAbilityCalls: StoryAbilityCall[];
   abilityRan: boolean;
   summary?: string;
@@ -98,6 +99,7 @@ export function recordsByStory(
         triggersFired: [],
         reveals: [],
         endings: [],
+        notices: [],
         extraAbilityCalls: [],
         abilityRan: false,
       };
@@ -175,6 +177,8 @@ export function recordsByStory(
       dst.reveals.push({ by: ev.by, item: ev.item });
     } else if (ev.type === "end") {
       dst.endings.push({ by: ev.by, text: ev.text });
+    } else if (ev.type === "notice") {
+      dst.notices.push(ev.text);
     } else if (ev.type === "call") {
       dst.abilityRan = true;
       if (ev.by.kind !== "host") {
@@ -193,6 +197,8 @@ export function recordsByStory(
 export function formatEventBasis(basis: EventBasis): string {
   if (basis.by === "host")
     return basis.because ? `by host: ${basis.because}` : "by host";
+  if (basis.by === "player") return "by player";
+  if (basis.by === "trigger") return `by trigger ${basis.trigger}`;
   const parts: string[] = [];
   if (basis.probability !== undefined)
     parts.push(`p=${basis.probability.toFixed(2)}`);

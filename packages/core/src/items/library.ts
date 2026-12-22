@@ -7,19 +7,23 @@ import {
   PLAYER,
   type Ability,
   type AbilityCode,
+  type Effect,
   type Item,
   type Library,
   type LoadedPackage,
+  type LockEffectEntry,
+  type OtherItem,
   type PackageCode,
   type PackageInfo,
   type Problem,
   type TypeItem,
+  type ViewItem,
 } from "../types.js";
 import { allMisfits, isRecord } from "../values.js";
 import { readFields } from "./fields.js";
 import { fieldHint, hintOf, nearest } from "./near.js";
 import { KERNEL_TYPES } from "./read-item.js";
-import { createReporter, reportAt, type Report } from "./report.js";
+import { createReporter, reportAt, subReport, type Report } from "./report.js";
 import {
   extendLibrary,
   locate,
@@ -31,8 +35,16 @@ import {
   type LocatedState,
   type ResolvedRef,
 } from "./resolve.js";
+import { LOCK_FILE, normalizeSentence } from "./rule-read.js";
 import { stuckTriggers } from "./stuck.js";
-import { resolveTrigger, type TriggerScope } from "./trigger-resolve.js";
+import { readDo, readWhen } from "./trigger-read.js";
+import {
+  resolveAction,
+  resolveCond,
+  resolveTrigger,
+  type TriggerScope,
+} from "./trigger-resolve.js";
+import { findType, formatScopedTypeError } from "./type-lookup.js";
 
 const ABILITY_NAME = /^[a-z][a-zA-Z0-9_-]{0,40}$/;
 
@@ -107,10 +119,16 @@ export function buildLibrary(
     makeLibrary({ ...base, items: new Map(items) }),
     problems,
   );
-  // Names mean the same for every trigger, also when some of them turn out broken.
+  const types = [...items.values()]
+    .filter((item): item is TypeItem => item.type === "type")
+    .sort((a, b) => (a.ref < b.ref ? -1 : 1));
+  matchTypes(items, types, problems);
+  const pkgById = new Map(base.packages.map((p) => [p.id, p]));
+  resolveViews(items, types, pkgById, problems);
+
+  // Names mean the same for every trigger and effect, also when some turn out broken.
   // Compute each package's trigger lookup scope once rather than per trigger.
   const names = makeLibrary({ ...base, items: new Map(items) });
-  const pkgById = new Map(base.packages.map((p) => [p.id, p]));
   const triggerScopeByPkg = new Map<string, TriggerScope>();
   const triggerScopeFor = (pkg: string): TriggerScope => {
     let scope = triggerScopeByPkg.get(pkg);
@@ -136,27 +154,43 @@ export function buildLibrary(
     const resolved = resolveTrigger(
       item,
       triggerScopeFor(item.package),
+      types,
       problems,
     );
     if (resolved) items.set(item.ref, resolved);
     else items.delete(item.ref);
   }
-  for (const { trigger, states } of stuckTriggers(
+  resolveEffects(active, items, triggerScopeFor, problems);
+  for (const stuck of stuckTriggers(
     items,
     (pkg) => active.get(pkg)?.hasCode ?? false,
-  ))
-    reportAt(
-      problems,
-      itemWho(trigger),
-      `"when" can never hold: nothing ever gives ${states.map((s) => `"${s}"`).join(" or ")} such a value`,
-      {
-        field: "when",
-        hint: 'it is locked with "by: owner", so a trigger of its package has to set it',
-        notice: true,
-      },
-    );
+  )) {
+    const namesText = stuck.states.map((s) => `"${s}"`).join(" or ");
+    if (stuck.kind === "trigger") {
+      reportAt(
+        problems,
+        itemWho(stuck.trigger),
+        `"when" can never hold: nothing ever gives ${namesText} such a value`,
+        {
+          field: "when",
+          hint: 'it is locked with "by: owner", so a trigger of its package has to set it',
+          notice: true,
+        },
+      );
+    } else {
+      reportAt(
+        problems,
+        itemWho(stuck.item),
+        `"when" of effect "${stuck.field}" can never hold: nothing ever gives ${namesText} such a value`,
+        {
+          field: stuck.field,
+          hint: 'it is locked with "by: owner", so a trigger or effect of its package has to set it',
+          notice: true,
+        },
+      );
+    }
+  }
   resolveAbout(items, makeLibrary(base), problems);
-  matchTypes(items, problems);
   return makeLibrary({
     ...base,
     ...resolveStarts(active, makeLibrary(base), problems),
@@ -462,55 +496,261 @@ const itemWho = (item: Item) => ({
 });
 
 /** Marks items that fit a type some active package defines. */
-function matchTypes(items: Map<string, Item>, problems: Problem[]) {
-  const types = [...items.values()]
-    .filter((item): item is TypeItem => item.type === "type")
-    .sort((a, b) => (a.ref < b.ref ? -1 : 1));
-  const known = [...KERNEL_TYPES, ...types.flatMap((t) => [t.id, t.ref])];
+function matchTypes(
+  items: Map<string, Item>,
+  types: readonly TypeItem[],
+  problems: Problem[],
+) {
   for (const item of [...items.values()]) {
     if (item.type !== "other") continue;
-    const full = item.typeName.includes("#")
-      ? item.typeName
-      : `${item.package}#${item.typeName}`;
-    const exact = types.find((type) => type.ref === full);
-    const found = exact
-      ? [exact]
-      : types.filter((type) => type.id === item.typeName);
-    if (found.length > 1)
-      reportAt(
-        problems,
-        itemWho(item),
-        `type "${item.typeName}" is defined by several packages`,
-        {
-          field: "type",
-          notice: true,
-          hint: `use a full name: ${found.map((type) => type.ref).join(", ")}`,
-        },
-      );
-    const [type] = found;
-    if (!type) {
-      // A type nobody defines is fine, a misspelt one is not what was meant.
-      const near = nearest(item.typeName, known, 1);
-      if (near.length)
+    const found = findType(types, item.typeName, item.package, {
+      extraKnown: KERNEL_TYPES,
+    });
+    if (!found.ok) {
+      if (found.kind === "ambiguous") {
+        reportAt(
+          problems,
+          itemWho(item),
+          `type "${item.typeName}" is defined by several packages`,
+          {
+            field: "type",
+            notice: true,
+            hint: `use a full name: ${found.candidates.map((type) => type.ref).join(", ")}`,
+          },
+        );
+      } else if (found.kind === "unknown" && found.near.length > 0) {
+        // A type nobody defines is fine, a misspelt one is not what was meant.
         reportAt(
           problems,
           itemWho(item),
           `no active package defines type "${item.typeName}"`,
-          { field: "type", notice: true, hint: hintOf(near) },
+          { field: "type", notice: true, hint: hintOf(found.near) },
         );
+      }
       continue;
     }
-    if (found.length > 1) continue;
 
+    const { type } = found;
     const misfits = allMisfits(type.fields, item.data);
     if (!misfits.length) items.set(item.ref, { ...item, definedBy: type.ref });
-    for (const { field, reason } of misfits)
+    for (const { field, reason, hint } of misfits)
       reportAt(
         problems,
         itemWho(item),
         `item "${item.id}" does not fit type "${type.ref}": ${reason}`,
-        { field, hint: fieldHint(field, type.fields), notice: true },
+        { field, hint: hint ?? fieldHint(field, type.fields), notice: true },
       );
+  }
+}
+
+/** Resolves each view's `list` type and checks its `show` and `button.apply` fields. */
+function resolveViews(
+  items: Map<string, Item>,
+  types: readonly TypeItem[],
+  pkgById: ReadonlyMap<string, PackageInfo>,
+  problems: Problem[],
+) {
+  for (const item of [...items.values()]) {
+    if (item.type !== "view") continue;
+    const view: ViewItem = item;
+    const rep = createReporter(problems, itemWho(view));
+    const info = pkgById.get(view.package);
+    const allowed = new Set([view.package, ...(info?.needs ?? [])]);
+    const found = findType(types, view.list, view.package, {
+      allowedPackages: allowed,
+    });
+    if (!found.ok) {
+      const { message, hint } = formatScopedTypeError(view.list, found);
+      rep.report(message, { field: "list", hint });
+      items.delete(view.ref);
+      continue;
+    }
+    const { type } = found;
+    const validShow = ["name", "text", ...Object.keys(type.fields)];
+    for (const field of view.show) {
+      if (
+        field !== "name" &&
+        field !== "text" &&
+        !Object.hasOwn(type.fields, field)
+      ) {
+        rep.report(`type "${type.ref}" has no field "${field}"`, {
+          field: "show",
+          hint: hintOf(nearest(field, validShow, 1)),
+        });
+      }
+    }
+    if (view.button) {
+      const btnField = Object.hasOwn(type.fields, view.button.apply)
+        ? type.fields[view.button.apply]
+        : undefined;
+      if (!btnField) {
+        rep.report(`type "${type.ref}" has no field "${view.button.apply}"`, {
+          field: "button.apply",
+          hint: fieldHint(view.button.apply, type.fields),
+        });
+      } else if (btnField.means !== "effect") {
+        rep.report(
+          `field "${view.button.apply}" of type "${type.ref}" is not an "effect" field`,
+          { field: "button.apply" },
+        );
+      }
+    }
+    if (rep.failed()) items.delete(view.ref);
+    else items.set(view.ref, { ...view, list: type.ref });
+  }
+}
+
+/** Matches lock `effects` against items that fit a type, resolving confirmed effects in their authoring package scope. */
+function resolveEffects(
+  active: ReadonlyMap<string, LoadedPackage>,
+  items: Map<string, Item>,
+  triggerScopeFor: (pkg: string) => TriggerScope,
+  problems: Problem[],
+) {
+  for (const pkg of active.values()) {
+    const pkgId = pkg.info!.id;
+    const pkgKind = pkg.info!.kind;
+    const lockBroken = pkg.problems.some(
+      (p) => p.level === "error" && p.file === LOCK_FILE,
+    );
+    const byKey = new Map<string, LockEffectEntry>();
+    for (const entry of pkg.effects) {
+      byKey.set(
+        `${entry.item}\0${entry.field}\0${normalizeSentence(entry.sentence)}`,
+        entry,
+      );
+    }
+    const matched = new Set<LockEffectEntry>();
+    const scope = triggerScopeFor(pkgId);
+
+    for (const item of [...items.values()]) {
+      if (item.package !== pkgId || item.type !== "other" || !item.definedBy)
+        continue;
+      const typeItem = items.get(item.definedBy);
+      if (typeItem?.type !== "type") continue;
+      const expectedAfter = Object.entries(typeItem.fields).find(
+        ([, spec]) => spec.means === "event",
+      )?.[0];
+
+      const resolvedEffects: [string, Effect][] = [];
+      for (const [fieldName, fieldSpec] of Object.entries(typeItem.fields)) {
+        if (fieldSpec.means !== "effect") continue;
+        const rawSentence = Object.hasOwn(item.data, fieldName)
+          ? item.data[fieldName]
+          : undefined;
+        if (typeof rawSentence !== "string" || !rawSentence.trim()) continue;
+        const norm = normalizeSentence(rawSentence);
+        const entry = byKey.get(`${item.id}\0${fieldName}\0${norm}`);
+        if (!entry) {
+          if (!lockBroken) {
+            reportAt(problems, itemWho(item), "effect is not translated yet", {
+              field: fieldName,
+              notice: true,
+              hint: 'run "covel rules <dir> --with <plugin-dir> --model <slot>"',
+            });
+          }
+          continue;
+        }
+        matched.add(entry);
+        if (entry.missing !== undefined) {
+          reportAt(
+            problems,
+            itemWho(item),
+            `effect could not be translated: ${entry.missing}`,
+            {
+              field: fieldName,
+              notice: true,
+              hint: 'fix the package or sentence, then run "covel rules <dir> --with <plugin-dir> --model <slot>"',
+            },
+          );
+          continue;
+        }
+        if (entry.after !== expectedAfter) {
+          reportAt(
+            problems,
+            itemWho(item),
+            `effect in ${LOCK_FILE} was confirmed for event field ${entry.after ? `"${entry.after}"` : "(none)"}, which does not match type "${typeItem.ref}" (${expectedAfter ? `"${expectedAfter}"` : "no event field"}); effect is not active`,
+            { field: fieldName, notice: true },
+          );
+          continue;
+        }
+        if (entry.confirmed !== true) {
+          reportAt(problems, itemWho(item), "effect is not confirmed yet", {
+            field: fieldName,
+            notice: true,
+            hint: 'run "covel rules <dir> --with <plugin-dir>" to review and confirm',
+          });
+          continue;
+        }
+
+        const rawEff = entry.effect;
+        if (!rawEff) continue;
+        const effRep = createReporter(problems, itemWho(item));
+        const sr = subReport(effRep.report, fieldName);
+        const repeat =
+          rawEff.repeat === "once" || rawEff.repeat === "many"
+            ? rawEff.repeat
+            : sr('effect requires "repeat" to be "once" or "many"', {
+                field: "repeat",
+              });
+        const rawWhen =
+          rawEff.when !== undefined ? readWhen(rawEff.when, sr) : undefined;
+        const rawDo = readDo(rawEff.do ?? null, sr, "do", {
+          pkgKind,
+          hasEach: false,
+        });
+        if (effRep.failed() || !rawDo || !repeat) continue;
+
+        const when = rawWhen ? resolveCond(rawWhen, scope, sr) : undefined;
+        const actions = rawDo.flatMap(
+          (action) => resolveAction(action, scope, sr) ?? [],
+        );
+        if (effRep.failed()) continue;
+
+        resolvedEffects.push([
+          fieldName,
+          {
+            ...(when !== undefined ? { when } : {}),
+            repeat,
+            do: actions,
+          },
+        ]);
+      }
+
+      if (resolvedEffects.length > 0) {
+        const next: OtherItem = {
+          ...item,
+          effects: Object.fromEntries(resolvedEffects),
+        };
+        items.set(item.ref, next);
+      }
+    }
+
+    for (const entry of pkg.effects) {
+      if (matched.has(entry)) continue;
+      const existing = items.get(`${pkgId}#${entry.item}`);
+      // Item and sentence are still there, just without an active package defining its type.
+      if (
+        existing?.type === "other" &&
+        existing.definedBy === undefined &&
+        Object.hasOwn(existing.data, entry.field) &&
+        typeof existing.data[entry.field] === "string" &&
+        normalizeSentence(existing.data[entry.field] as string) ===
+          normalizeSentence(entry.sentence)
+      ) {
+        continue;
+      }
+      reportAt(
+        problems,
+        { package: pkgId, item: entry.item, source: { file: LOCK_FILE } },
+        `effect in ${LOCK_FILE} no longer matches any sentence and has no effect`,
+        {
+          field: entry.field,
+          notice: true,
+          hint: 'it will be removed the next time "covel rules" writes the lock file',
+        },
+      );
+    }
   }
 }
 

@@ -7,6 +7,7 @@ import type {
   Json,
   Library,
   LoadedPackage,
+  LockEffectEntry,
   NoteItem,
   PackageCode,
   PackageInfo,
@@ -30,6 +31,7 @@ export interface TestPackageInput {
   readonly needs?: readonly string[];
   readonly suggests?: readonly string[];
   readonly items?: readonly Item[];
+  readonly effects?: readonly LockEffectEntry[];
   readonly code?: PackageCode;
 }
 
@@ -201,6 +203,7 @@ export function buildTestLibrary(
       },
       items: input.items ?? [],
       rules: [],
+      effects: input.effects ?? [],
       hasCode: input.code !== undefined,
       problems: [],
     };

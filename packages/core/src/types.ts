@@ -77,8 +77,26 @@ export interface LockRuleEntry {
   readonly missing?: string;
 }
 
+/** What the sentence in an effect field became. Found by all three of item, field and sentence. */
+export interface LockEffectEntry {
+  /** ID of an item of this package. */
+  readonly item: string;
+  readonly field: string;
+  readonly sentence: string;
+  /**
+   * The field with the events it waits for. Its author confirmed that too, so
+   * another plugin whose type has no such field does not set it free.
+   */
+  readonly after?: string;
+  readonly confirmed?: boolean;
+  /** `when`, `repeat` and `do`, as in Effect. */
+  readonly effect?: Readonly<Record<string, Json>>;
+  readonly missing?: string;
+}
+
 export interface RuleLock {
   readonly rules: readonly LockRuleEntry[];
+  readonly effects: readonly LockEffectEntry[];
 }
 
 export interface LoadedPackage {
@@ -88,6 +106,11 @@ export interface LoadedPackage {
   readonly items: readonly Item[];
   /** Plain-sentence rules from type: rule files and entries. */
   readonly rules: readonly LoadedRule[];
+  /**
+   * From the lock, as written there. Which fields hold effects is only known
+   * next to the package that defines the type, so the library matches them.
+   */
+  readonly effects: readonly LockEffectEntry[];
   readonly hasCode: boolean;
   readonly problems: readonly Problem[];
 }
@@ -104,6 +127,11 @@ export type ValueSpec =
 export interface FieldSpec {
   readonly spec: ValueSpec;
   readonly optional: boolean;
+  /**
+   * Only in a `type`: the kernel acts on the sentences in this field. `spec`
+   * says how they are written: as text, or for steps as a list.
+   */
+  readonly means?: "event" | "effect";
 }
 export type FieldSpecs = Readonly<Record<string, FieldSpec>>;
 
@@ -157,9 +185,21 @@ export interface PlaybookItem extends ItemBase {
   readonly type: "playbook";
   readonly summary: string;
 }
-/** Has `when`, `event` or both, and either outcomes or `forbid`. */
+/**
+ * Has `when`, `event` or both, and either outcomes or `forbid`. One with `each`
+ * has neither `when` nor `event`: it follows the last event of an item.
+ */
 export interface TriggerItem extends ItemBase {
   readonly type: "trigger";
+  /** Acts for every item of this type once its events have all happened. */
+  readonly each?: {
+    /** Ref of the type, once the library resolved it. */
+    readonly type: string;
+    /** Its field with the events. */
+    readonly event: string;
+  };
+  /** Not written by anybody: the library makes one of each event in an item. */
+  readonly step?: Step;
   /** Checked by code. Next to an event: it must hold for the event to count. */
   readonly when?: Condition;
   /** What must have happened, in a sentence. An agent or a judge answers it. */
@@ -177,6 +217,20 @@ export interface TriggerItem extends ItemBase {
   /** While `when` holds, the host is told not to let this happen. */
   readonly forbid?: string;
 }
+/**
+ * Where an event of an item comes from. Its trigger is called after the field,
+ * "harbor#lens.steps.2", or "harbor#lens.goal" when the field holds one
+ * sentence. It has `repeat: once` and does nothing itself.
+ */
+export interface Step {
+  /** Ref of the item. */
+  readonly item: string;
+  /** From 1 to `count`. Each waits for the one before it. */
+  readonly index: number;
+  readonly count: number;
+  /** Ref of the one before it. */
+  readonly after?: string;
+}
 export interface Outcome {
   /** Which way the event went, in a few words. */
   readonly if?: string;
@@ -189,6 +243,15 @@ export interface TypeItem extends ItemBase {
 }
 export interface ViewItem extends ItemBase {
   readonly type: "view";
+  /** Ref of a type, once the library resolved it. */
+  readonly list: string;
+  /** "name", "text" and fields of the type. */
+  readonly show: readonly string[];
+  readonly button?: {
+    readonly text: string;
+    /** The effect field it sets off. */
+    readonly apply: string;
+  };
 }
 /** Any other type, defined by a package or by nobody. */
 export interface OtherItem extends ItemBase {
@@ -197,6 +260,22 @@ export interface OtherItem extends ItemBase {
   readonly typeName: string;
   /** Ref of the defining item when the item fits it. Set by the library. */
   readonly definedBy?: string;
+  /**
+   * What its confirmed effect sentences do, by field. Set by the library. A
+   * filled-in field without an entry here is not in force.
+   */
+  readonly effects?: Readonly<Record<string, Effect>>;
+}
+
+/**
+ * Acts for the package of its item, whoever sets it off. In the log it is called
+ * after its field, "harbor#lens.reward".
+ */
+export interface Effect {
+  /** Must hold at the moment it takes effect. */
+  readonly when?: Condition;
+  readonly repeat: "once" | "many";
+  readonly do: readonly TriggerAction[];
 }
 
 export type Item =
@@ -260,6 +339,10 @@ export type TriggerAction = {
   | { readonly kind: "reveal"; readonly item: string }
   /** The game reaches an ending. It has one at most, and can go on after it. */
   | { readonly kind: "end"; readonly text: string }
+  /** For the player, not for the host. "{name}" is the item's name, with `each`. */
+  | { readonly kind: "notice"; readonly text: string }
+  /** Only with `each`: the effect in this field of the item. */
+  | { readonly kind: "apply"; readonly effect: string }
 );
 
 // ------------------------------------------------------------------ things
@@ -375,6 +458,11 @@ export interface Library {
   /** The opening, when exactly one active package has a start. */
   readonly start?: string;
   readonly items: ReadonlyMap<string, Item>;
+  /**
+   * Every trigger by its ref, in the order of refs, together with the steps of
+   * items that fit a type. Steps are not in `items`: nobody can name or find them.
+   */
+  readonly triggers: ReadonlyMap<string, TriggerItem>;
   readonly abilities: ReadonlyMap<string, Ability>;
   readonly guards: ReadonlyMap<string, NonNullable<PackageCode["guard"]>>;
   readonly turnEnds: ReadonlyMap<string, NonNullable<PackageCode["onTurnEnd"]>>;
@@ -405,7 +493,7 @@ export interface ChangeRequest {
 
 export type Actor =
   | { readonly kind: "host" | "keeper" | "player" | "setup" }
-  /** ref: the trigger, the ability, or the package whose onTurnEnd runs. */
+  /** ref: the trigger or effect, the ability, or the package whose onTurnEnd runs. */
   | { readonly kind: "trigger" | "ability" | "turnEnd"; readonly ref: string };
 
 export interface AppliedChange {
@@ -463,9 +551,10 @@ export type LogEvent =
       readonly input: Json;
       readonly output: Json;
     }
-  /** What became of a trigger. Written before the effects it had. */
+  /** What became of a trigger, or of an effect. Written before the effects it had. */
   | {
       readonly type: "trigger";
+      /** For one with `each`: "quests#finish[harbor#lens]". */
       readonly trigger: string;
       readonly status: TriggerStatusName;
       /** Index into outcomes, when there are several. */
@@ -479,6 +568,8 @@ export type LogEvent =
   | { readonly type: "tell"; readonly from: string; readonly text: string }
   | { readonly type: "reveal"; readonly by: Actor; readonly item: string }
   | { readonly type: "end"; readonly by: Actor; readonly text: string }
+  /** Shown to the player. from: the trigger. */
+  | { readonly type: "notice"; readonly from: string; readonly text: string }
   /** The host's private notes. Replaces the earlier ones. */
   | { readonly type: "plan"; readonly text: string }
   | {
@@ -520,7 +611,10 @@ export type EventBasis =
       readonly probability?: number;
       /** From a language model: the paragraph of the story, from 1. */
       readonly paragraph?: number;
-    };
+    }
+  /** Of an effect: a button, or a trigger with `each`. */
+  | { readonly by: "player" }
+  | { readonly by: "trigger"; readonly trigger: string };
 
 export interface LogEntry {
   /** 1, 2, 3 … without gaps. */

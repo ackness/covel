@@ -16,12 +16,15 @@ import {
 import {
   activeForbidTriggers,
   eligibleEventTriggers,
+  findMatchingEffectGives,
   findMatchingGiveEvents,
+  hasEffectFields,
   isEventTrigger,
   isPrevTurnLateFired,
   runConditionTriggers,
   runHeldNonEventTriggers,
   sameGiveRoute,
+  type EffectGiveMatch,
   type GiveEventMatch,
 } from "../triggers/index.js";
 import {
@@ -122,6 +125,15 @@ function formatGiveRefusal(matches: readonly GiveEventMatch[]): string {
   return `Refused: this transfer belongs to event ${parts.join("; ")}. If this transfer is genuinely separate from it, repeat the same give with apart: true.`;
 }
 
+function formatEffectGiveRefusal(matches: readonly EffectGiveMatch[]): string {
+  const parts = matches.map((m) =>
+    m.kind === "effect"
+      ? `${m.item.ref} (${oneLine(m.item.name)}${m.sentence ? `: "${oneLine(m.sentence, 200)}"` : ""})`
+      : `${m.item.ref} (${oneLine(m.item.name)}, via trigger ${m.trigger.ref})`,
+  );
+  return `Refused: this transfer belongs to ${parts.join("; ")}, which is carried out by rules or a button the player clicks — do not record it with give. If this transfer is genuinely separate from it, repeat the same give with apart: true.`;
+}
+
 function handleGive(input: Json, draft: Draft): string {
   if (!isRecord(input)) return "Error: give input must be an object.";
   if (input.apart !== undefined && typeof input.apart !== "boolean")
@@ -139,6 +151,7 @@ function handleGive(input: Json, draft: Draft): string {
   const matched = findMatchingGiveEvents(prepared.gives, draft, {
     notYet: true,
   });
+  const effectMatched = findMatchingEffectGives(prepared.gives, draft);
   if (!apart) {
     const told = lateTriggerGives(draft.state, draft.turn - 1);
     if (
@@ -148,12 +161,14 @@ function handleGive(input: Json, draft: Draft): string {
     )
       return "Refused: this transfer already took effect after the previous story — only narrate it this turn. If an event genuinely happened again, report it with settle; if this is another transfer, repeat the same give with apart: true.";
     if (matched.length > 0) return formatGiveRefusal(matched);
+    if (effectMatched.length > 0) return formatEffectGiveRefusal(effectMatched);
   }
 
   const res = draft.commitGive({ kind: "host" }, prepared);
   if (typeof res === "string") return `Refused: ${res}`;
   if (res.note) return `No change (${res.note}).`;
   // The judge and the keeper leave these alone now; the host may still report them.
+  // `apart` never consumes or drops effects or item steps.
   const open = matched.filter(
     (m) => m.kind === "eligible" || m.kind === "notYet",
   );
@@ -312,14 +327,16 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
     opening: opts.opening,
   });
 
-  const hasEventTriggers = [...baseLibrary.items.values()].some(
-    (i) => i.type === "trigger" && isEventTrigger(i),
+  const hasEventTriggers = [...baseLibrary.triggers.values()].some(
+    isEventTrigger,
   );
   const mustSettleFirst =
     !opts.opening && (held.length > 0 || events.length > 0);
   let settleDone = !mustSettleFirst;
   let settleReminded = false;
-  const giveTool = buildGiveTool(hasEventTriggers);
+  const giveTool = buildGiveTool(
+    hasEventTriggers || hasEffectFields(baseLibrary),
+  );
   const activeAbilities = new Set(
     selectInitialAbilities(baseLibrary, state.recentAbilities),
   );

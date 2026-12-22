@@ -1,0 +1,12 @@
+items:
+  - type: type
+    id: quest
+    fields:
+      steps: [event]
+      note: text
+  - type: trigger
+    id: finish
+    each: quest
+    event: steps
+    do:
+      - apply: note

@@ -53,8 +53,8 @@ const MAX_RULE = 500;
 const RESERVED_STATES = new Set(["turn", "all", "any", "not", "has", "at"]);
 const RESERVED_HOLDERS = new Set<string>([PLAYER, NONE]);
 const CREATED_TYPES = new Set(["note", "character", "place", "thing", "state"]);
-const OPEN_DATA = new Set(["note", "character", "place", "thing", "view"]);
-const CLOSED_TYPES = new Set(["state", "playbook", "trigger", "type"]);
+const OPEN_DATA = new Set(["note", "character", "place", "thing"]);
+const CLOSED_TYPES = new Set(["state", "playbook", "trigger", "type", "view"]);
 export const KERNEL_TYPES: readonly string[] = [
   ...OPEN_DATA,
   ...CLOSED_TYPES,
@@ -215,7 +215,7 @@ export function readItem(
       break;
     }
     case "trigger": {
-      const fields = readTriggerFields(r, rep.report);
+      const fields = readTriggerFields(r, rep.report, opts.pkgKind);
       if (fields) item = { ...base, type: "trigger", ...fields };
       break;
     }
@@ -228,23 +228,25 @@ export function readItem(
       const fields =
         rf === undefined
           ? rep.report('type item needs "fields"', { field: "fields" })
-          : parseFields(rf, subReport(rep.report, "fields"));
+          : parseFields(rf, subReport(rep.report, "fields"), 1, true);
       if (fields) {
-        for (const k of Object.keys(fields))
+        let eventCount = 0;
+        for (const [k, spec] of Object.entries(fields)) {
           if (COMMON.has(k))
             rep.report(`type field "${k}" repeats a common item field`, {
               field: `fields.${k}`,
             });
+          if (spec.means === "event" && ++eventCount > 1)
+            rep.report('a type can have at most one "event" field', {
+              field: `fields.${k}`,
+            });
+        }
         item = { ...base, type: "type", fields };
       }
       break;
     }
     case "view":
-      rep.report("custom panels are not shown yet", {
-        field: "type",
-        notice: true,
-      });
-      item = { ...base, type: "view" };
+      item = readView(r, base, rep.report);
       break;
     default:
       item = { ...base, type: "other", typeName: rawType };
@@ -253,6 +255,7 @@ export function readItem(
 
   if (OPEN_DATA.has(rawType)) r.unknown("near-only");
   else if (rawType === "trigger") reportUnknownTriggerFields(r, rep.report);
+  else if (rawType === "view") r.unknown("all", true);
   else if (CLOSED_TYPES.has(rawType)) r.unknown("all");
   const skipped = rep.failed() || !item;
   // A mistyped field is often why an item is broken, so its hint stays.
@@ -260,6 +263,77 @@ export function readItem(
     if (!skipped || problem.level === "error" || problem.hint)
       problems.push(problem);
   return skipped ? undefined : { ...item!, data: r.rest() };
+}
+
+function readView(
+  r: RecordReader,
+  base: Omit<Extract<Item, { type: "note" }>, "type" | "always">,
+  report: Report,
+): Item | undefined {
+  if (base.secret) {
+    report("a view cannot be secret", { field: "secret" });
+  }
+  const list = r.ref("list");
+  if (r.raw("list") === undefined) {
+    report('view needs "list"', { field: "list" });
+  }
+  const rawShow = r.texts("show", true);
+  if (r.raw("show") === undefined) {
+    report('view needs "show"', { field: "show" });
+  }
+  const show: string[] = [];
+  if (rawShow) {
+    const seen = new Set<string>();
+    for (const entry of rawShow) {
+      const name = entry.trim();
+      if (!name || !isItemId(name)) {
+        report(`invalid field "${entry}" in "show"`, { field: "show" });
+        continue;
+      }
+      if (seen.has(name)) {
+        report(`duplicate field "${name}" in "show"`, { field: "show" });
+        continue;
+      }
+      seen.add(name);
+      show.push(name);
+    }
+  }
+
+  let button: { readonly text: string; readonly apply: string } | undefined;
+  const rawButton = r.raw("button");
+  if (rawButton !== undefined) {
+    if (!isRecord(rawButton)) {
+      report('"button" must be a mapping with "text" and "apply"', {
+        field: "button",
+      });
+    } else {
+      const br = reader(rawButton, subReport(report, "button"));
+      const text = br.text("text")?.trim();
+      if (br.raw("text") === undefined) {
+        report('button needs "text"', { field: "button.text" });
+      }
+      const rawApply = br.raw("apply");
+      let apply: string | undefined;
+      if (rawApply === undefined) {
+        report('button needs "apply"', { field: "button.apply" });
+      } else if (typeof rawApply === "string" && isItemId(rawApply.trim())) {
+        apply = rawApply.trim();
+      } else {
+        report('"apply" must be a field name', { field: "button.apply" });
+      }
+      br.unknown("all", true);
+      if (text && apply) button = { text, apply };
+    }
+  }
+
+  if (!list || show.length === 0) return undefined;
+  return {
+    ...base,
+    type: "view",
+    list,
+    show,
+    ...(button ? { button } : {}),
+  };
 }
 
 function readThing(

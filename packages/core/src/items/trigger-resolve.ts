@@ -11,12 +11,16 @@ import type {
   StateItem,
   TriggerAction,
   TriggerItem,
+  TypeItem,
   ValueSpec,
 } from "../types.js";
 import { misfit } from "../values.js";
 import { fieldHint, hintOf, nearest } from "./near.js";
 import { locate, resolveHolder, resolvePlace, unresolved } from "./resolve.js";
 import { createReporter, subReport, type Report } from "./report.js";
+import { findType, formatScopedTypeError } from "./type-lookup.js";
+
+const WORLD_TRIGGER_HINT = 'in a world, use "tell" or write a "rule"';
 
 /** What the triggers of one package may name; the same for all of them. */
 export interface TriggerScope {
@@ -29,6 +33,7 @@ export interface TriggerScope {
 export function resolveTrigger(
   trigger: TriggerItem,
   ctx: TriggerScope,
+  types: readonly TypeItem[],
   problems: Problem[],
 ): TriggerItem | undefined {
   const rep = createReporter(problems, {
@@ -36,18 +41,67 @@ export function resolveTrigger(
     item: trigger.id,
     source: trigger.source,
   });
+
+  let eachType: TypeItem | undefined;
+  if (trigger.each !== undefined) {
+    if (ctx.kind === "world") {
+      rep.report('a world package cannot use "each" in a trigger', {
+        field: "each",
+        hint: WORLD_TRIGGER_HINT,
+      });
+    } else {
+      const allowed = new Set([ctx.from, ...ctx.needs]);
+      const found = findType(types, trigger.each.type, ctx.from, {
+        allowedPackages: allowed,
+      });
+      if (!found.ok) {
+        const { message, hint } = formatScopedTypeError(
+          trigger.each.type,
+          found,
+        );
+        rep.report(message, { field: "each", hint });
+      } else {
+        eachType = found.type;
+        const field = Object.hasOwn(eachType.fields, trigger.each.event)
+          ? eachType.fields[trigger.each.event]
+          : undefined;
+        if (!field) {
+          rep.report(
+            `type "${eachType.ref}" has no field "${trigger.each.event}"`,
+            {
+              field: "event",
+              hint: fieldHint(trigger.each.event, eachType.fields),
+            },
+          );
+        } else if (field.means !== "event") {
+          rep.report(
+            `field "${trigger.each.event}" of type "${eachType.ref}" is not an "event" field`,
+            { field: "event" },
+          );
+        }
+      }
+    }
+  }
+
   const when = trigger.when
     ? resolveCond(trigger.when, ctx, rep.report)
     : undefined;
   const outcomes: Outcome[] = trigger.outcomes.map((outcome) => ({
     ...(outcome.if !== undefined ? { if: outcome.if } : {}),
     do: outcome.do.flatMap(
-      (action) => resolveAction(action, ctx, rep.report) ?? [],
+      (action) => resolveAction(action, ctx, rep.report, eachType) ?? [],
     ),
   }));
   return rep.failed()
     ? undefined
-    : { ...trigger, ...(when ? { when } : {}), outcomes };
+    : {
+        ...trigger,
+        ...(eachType && trigger.each
+          ? { each: { type: eachType.ref, event: trigger.each.event } }
+          : {}),
+        ...(when ? { when } : {}),
+        outcomes,
+      };
 }
 
 /** Checks package scope before lookup so out-of-scope errors never leak secrets. */
@@ -76,7 +130,7 @@ function checkScope(
   return true;
 }
 
-function resolveCond(
+export function resolveCond(
   cond: Condition,
   ctx: TriggerScope,
   report: Report,
@@ -162,14 +216,47 @@ function resolveCond(
   return { state: t.ref, test };
 }
 
-function resolveAction(
+export function resolveAction(
   action: TriggerAction,
   ctx: TriggerScope,
   report: Report,
+  eachType?: TypeItem,
 ): TriggerAction | undefined {
   const sr = subReport(report, action.field ?? "do");
   if (action.kind === "tell") return { kind: "tell", text: action.text };
   if (action.kind === "end") return { kind: "end", text: action.text };
+  if (action.kind === "notice") {
+    if (ctx.kind === "world") {
+      return sr('a world trigger cannot use "notice"', {
+        hint: WORLD_TRIGGER_HINT,
+      });
+    }
+    return { kind: "notice", text: action.text };
+  }
+  if (action.kind === "apply") {
+    if (ctx.kind === "world") {
+      return sr('a world trigger cannot use "apply"', {
+        hint: WORLD_TRIGGER_HINT,
+      });
+    }
+    if (!eachType) {
+      return sr('"apply" can only be used in a trigger with "each"');
+    }
+    const field = Object.hasOwn(eachType.fields, action.effect)
+      ? eachType.fields[action.effect]
+      : undefined;
+    if (!field) {
+      return sr(`type "${eachType.ref}" has no field "${action.effect}"`, {
+        hint: fieldHint(action.effect, eachType.fields),
+      });
+    }
+    if (field.means !== "effect") {
+      return sr(
+        `field "${action.effect}" of type "${eachType.ref}" is not an "effect" field`,
+      );
+    }
+    return { kind: "apply", effect: action.effect };
+  }
   if (action.kind === "reveal") {
     const rp = parseRef(action.item);
     if (rp?.package && rp.package !== ctx.from) {

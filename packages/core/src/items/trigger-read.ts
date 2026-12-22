@@ -1,11 +1,12 @@
-/** Load-time reading of trigger `when` conditions, `do`/`cases` outcomes and `forbid`. */
-import { parseRef } from "../refs.js";
+/** Load-time reading of trigger `each`, `when`, `do`/`cases` outcomes and `forbid`. */
+import { isItemId, parseRef } from "../refs.js";
 import {
   NONE,
   type Comparison,
   type Condition,
   type Json,
   type Outcome,
+  type PackageInfo,
   type TriggerAction,
   type TriggerItem,
 } from "../types.js";
@@ -13,7 +14,16 @@ import { isRecord, MAX_THING_COUNT } from "../values.js";
 import { hintOf, nearest } from "./near.js";
 import { reader, subReport, type RecordReader, type Report } from "./report.js";
 
-const ACTION_KINDS = ["set", "add", "give", "tell", "reveal", "end"] as const;
+const ACTION_KINDS = [
+  "set",
+  "add",
+  "give",
+  "tell",
+  "reveal",
+  "end",
+  "notice",
+  "apply",
+] as const;
 const TRIGGER_ALLOWED_FIELDS = [
   "type",
   "id",
@@ -22,6 +32,7 @@ const TRIGGER_ALLOWED_FIELDS = [
   "secret",
   "about",
   "keys",
+  "each",
   "when",
   "event",
   "repeat",
@@ -35,13 +46,20 @@ const MAX_IF = 120;
 const MAX_FORBID = 300;
 const MAX_TELL = 1_000;
 const MAX_END = 1_000;
+const MAX_NOTICE = 300;
 const MIN_CASES = 2;
 const MAX_CASES = 6;
+const WORLD_TRIGGER_HINT = 'in a world, use "tell" or write a "rule"';
 
 export type TriggerFields = Pick<
   TriggerItem,
-  "when" | "event" | "repeat" | "chance" | "outcomes" | "forbid"
+  "each" | "when" | "event" | "repeat" | "chance" | "outcomes" | "forbid"
 >;
+
+export interface ReadDoOptions {
+  readonly pkgKind?: PackageInfo["kind"];
+  readonly hasEach?: boolean;
+}
 
 /** Unknown fields on a trigger are errors so a mistyped `repeat` or `once` never silently changes behavior. */
 export function reportUnknownTriggerFields(
@@ -65,16 +83,35 @@ export function reportUnknownTriggerFields(
 export function readTriggerFields(
   r: RecordReader,
   report: Report,
+  pkgKind?: PackageInfo["kind"],
 ): TriggerFields | undefined {
+  const rawEach = r.raw("each");
   const rawWhen = r.raw("when");
   const rawEvent = r.raw("event");
-  const repeat = r.oneOf("repeat", ["every-turn", "once"] as const);
   const rawRepeat = r.raw("repeat");
   const rawChance = r.raw("chance");
   const rawDo = r.raw("do");
   const rawCases = r.raw("cases");
   const rawForbid = r.raw("forbid");
 
+  if (rawEach !== undefined) {
+    return readEachTriggerFields(
+      {
+        rawEach,
+        rawWhen,
+        rawEvent,
+        rawRepeat,
+        rawChance,
+        rawDo,
+        rawCases,
+        rawForbid,
+      },
+      report,
+      pkgKind,
+    );
+  }
+
+  const repeat = r.oneOf("repeat", ["every-turn", "once"] as const);
   const when = rawWhen !== undefined ? readWhen(rawWhen, report) : undefined;
   const event =
     rawEvent !== undefined
@@ -105,14 +142,15 @@ export function readTriggerFields(
   let outcomes: readonly Outcome[] | undefined;
   let forbid: string | undefined;
 
+  const doOpts: ReadDoOptions = { pkgKind, hasEach: false };
   if (hasDo) {
-    const actions = readDo(rawDo, report, "do");
+    const actions = readDo(rawDo, report, "do", doOpts);
     if (actions) outcomes = [{ do: actions }];
   }
   if (hasCases) {
     if (rawEvent === undefined)
       report('"cases" requires "event"', { field: "cases" });
-    const parsed = readCases(rawCases, report);
+    const parsed = readCases(rawCases, report, doOpts);
     if (parsed && !hasDo) outcomes = parsed;
   }
   if (hasForbid) {
@@ -160,6 +198,89 @@ export function readTriggerFields(
   return undefined;
 }
 
+function readEachTriggerFields(
+  raw: {
+    readonly rawEach: Json;
+    readonly rawWhen: Json | undefined;
+    readonly rawEvent: Json | undefined;
+    readonly rawRepeat: Json | undefined;
+    readonly rawChance: Json | undefined;
+    readonly rawDo: Json | undefined;
+    readonly rawCases: Json | undefined;
+    readonly rawForbid: Json | undefined;
+  },
+  report: Report,
+  pkgKind?: PackageInfo["kind"],
+): TriggerFields | undefined {
+  let ok = true;
+  if (pkgKind === "world") {
+    report('a world package cannot use "each" in a trigger', {
+      field: "each",
+      hint: WORLD_TRIGGER_HINT,
+    });
+    ok = false;
+  }
+
+  const ep =
+    typeof raw.rawEach === "string" ? parseRef(raw.rawEach) : undefined;
+  let eachType: string | undefined;
+  if (
+    typeof raw.rawEach === "string" &&
+    ep &&
+    ep.key === undefined &&
+    ep.path.length === 0
+  ) {
+    eachType = raw.rawEach.trim();
+  } else {
+    report('"each" must be a type reference', { field: "each" });
+    ok = false;
+  }
+
+  for (const [name, value] of [
+    ["when", raw.rawWhen],
+    ["repeat", raw.rawRepeat],
+    ["chance", raw.rawChance],
+    ["cases", raw.rawCases],
+    ["forbid", raw.rawForbid],
+  ] as const) {
+    if (value !== undefined) {
+      report(`"each" trigger cannot have "${name}"`, { field: name });
+      ok = false;
+    }
+  }
+
+  let eventField: string | undefined;
+  if (raw.rawEvent === undefined) {
+    report('"each" trigger needs "event" (the event field name of the type)', {
+      field: "event",
+    });
+    ok = false;
+  } else if (
+    typeof raw.rawEvent === "string" &&
+    isItemId(raw.rawEvent.trim())
+  ) {
+    eventField = raw.rawEvent.trim();
+  } else {
+    report('"event" with "each" must be a field name', { field: "event" });
+    ok = false;
+  }
+
+  let actions: readonly TriggerAction[] | undefined;
+  if (raw.rawDo === undefined) {
+    report('"each" trigger needs "do"', { field: "do" });
+    ok = false;
+  } else {
+    actions = readDo(raw.rawDo, report, "do", { pkgKind, hasEach: true });
+    if (!actions) ok = false;
+  }
+
+  if (!ok || !eachType || !eventField || !actions) return undefined;
+  return {
+    each: { type: eachType, event: eventField },
+    outcomes: [{ do: actions }],
+  };
+}
+
 function readBoundedText(
   raw: Json,
   label: string,
@@ -186,7 +307,11 @@ function readChance(raw: Json, report: Report): number | undefined {
   return raw;
 }
 
-function readCases(raw: Json, report: Report): readonly Outcome[] | undefined {
+function readCases(
+  raw: Json,
+  report: Report,
+  doOpts: ReadDoOptions,
+): readonly Outcome[] | undefined {
   if (!Array.isArray(raw))
     return report('"cases" must be a list of 2 to 6 cases', { field: "cases" });
   if (raw.length < MIN_CASES || raw.length > MAX_CASES)
@@ -236,7 +361,7 @@ function readCases(raw: Json, report: Report): readonly Outcome[] | undefined {
       const actions =
         rawDo === undefined
           ? report('case needs "do"', { field: `${prefix}.do` })
-          : readDo(rawDo, report, `${prefix}.do`);
+          : readDo(rawDo, report, `${prefix}.do`, doOpts);
 
       return label !== undefined && actions !== undefined
         ? { if: label, do: actions }
@@ -389,13 +514,16 @@ export function readDo(
   raw: Json,
   report: Report,
   prefix = "do",
+  opts: ReadDoOptions = {},
 ): readonly TriggerAction[] | undefined {
   if (!Array.isArray(raw) || !raw.length)
     return report('"do" must be a non-empty list of actions', {
       field: prefix,
     });
   const actions = complete(
-    raw.flatMap((entry, i) => readAction(entry, `${prefix}[${i}]`, report)),
+    raw.flatMap((entry, i) =>
+      readAction(entry, `${prefix}[${i}]`, report, opts),
+    ),
   );
   if (!actions) return undefined;
   let ends = 0;
@@ -411,6 +539,7 @@ function readAction(
   entry: Json,
   at: string,
   report: Report,
+  opts: ReadDoOptions,
 ): (TriggerAction | undefined)[] {
   const fail = (message: string, field: string, hint?: string) => [
     report(message, { field, hint }),
@@ -433,6 +562,50 @@ function readAction(
       false,
     );
     return [text !== undefined ? { kind, text, field } : undefined];
+  }
+  if (kind === "notice") {
+    if (opts.pkgKind === "world") {
+      return fail(
+        'a world trigger cannot use "notice"',
+        field,
+        WORLD_TRIGGER_HINT,
+      );
+    }
+    const text = readBoundedText(
+      body,
+      "notice",
+      field,
+      MAX_NOTICE,
+      report,
+      false,
+    );
+    if (text === undefined) return [undefined];
+    const remaining = opts.hasEach ? text.replaceAll("{name}", "") : text;
+    if (/[{}]/.test(remaining)) {
+      report(
+        opts.hasEach
+          ? 'only "{name}" is replaced in "notice"; other braces are shown as written'
+          : 'braces in "notice" are not replaced outside an "each" trigger and are shown as written',
+        { field, notice: true },
+      );
+    }
+    return [{ kind: "notice", text, field }];
+  }
+  if (kind === "apply") {
+    if (opts.pkgKind === "world") {
+      return fail(
+        'a world trigger cannot use "apply"',
+        field,
+        WORLD_TRIGGER_HINT,
+      );
+    }
+    if (!opts.hasEach) {
+      return fail('"apply" can only be used in a trigger with "each"', field);
+    }
+    if (typeof body !== "string" || !isItemId(body.trim())) {
+      return fail('"apply" must be a field name', field);
+    }
+    return [{ kind: "apply", effect: body.trim(), field }];
   }
   if (kind === "reveal") {
     const p = typeof body === "string" ? parseRef(body) : undefined;

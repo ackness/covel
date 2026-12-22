@@ -1,0 +1,7 @@
+type: trigger
+items:
+  - id: finish
+    each: "quests#quest"
+    event: steps
+    do:
+      - notice: "Done {name}"

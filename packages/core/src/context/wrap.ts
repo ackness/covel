@@ -8,6 +8,7 @@ import {
   type GameState,
   type HeldTrigger,
 } from "../state/index.js";
+import { canEffectStillRun, parseEffectRef } from "../triggers/index.js";
 import {
   NONE,
   PLAYER,
@@ -218,12 +219,15 @@ export function formatEventLine(
   opts?: { readonly prevLateFired?: boolean },
 ): string {
   const secret = trigger.secret ? " [secret]" : "";
+  const stepTag = trigger.step
+    ? ` [${oneLine(trigger.name, 80)}, step ${trigger.step.index}/${trigger.step.count}]`
+    : "";
   const cases =
     trigger.outcomes.length > 1 ? ` [cases: ${formatEventCases(trigger)}]` : "";
   const note = opts?.prevLateFired
     ? " [already took effect after the previous story — only narrate it this turn; only report with settle if it genuinely happened again]"
     : "";
-  return `- ${trigger.ref}${secret}: ${oneLine(trigger.event ?? "", 300)}${cases}${note}`;
+  return `- ${trigger.ref}${stepTag}${secret}: ${oneLine(trigger.event ?? "", 300)}${cases}${note}`;
 }
 
 export function formatHeldLine(
@@ -231,6 +235,9 @@ export function formatHeldLine(
   held: HeldTrigger,
 ): string {
   const secret = trigger.secret ? " [secret]" : "";
+  const stepTag = trigger.step
+    ? ` [${oneLine(trigger.name, 80)}, step ${trigger.step.index}/${trigger.step.count}]`
+    : "";
   let suffix = "";
   if (trigger.outcomes.length > 1) {
     const picked =
@@ -239,7 +246,7 @@ export function formatHeldLine(
       ? ` [case: ${held.outcome! + 1}. ${oneLine(picked.if, 120)}]`
       : ` [cases: ${formatEventCases(trigger)} — pick one if it happened]`;
   }
-  return `- ${trigger.ref}${secret} (turn ${held.turn}): ${oneLine(trigger.event ?? "", 300)}${suffix}`;
+  return `- ${trigger.ref}${stepTag}${secret} (turn ${held.turn}): ${oneLine(trigger.event ?? "", 300)}${suffix}`;
 }
 
 export interface HostEventDescription {
@@ -280,6 +287,16 @@ export function describeLogEventsForHost(
   const refused: string[] = [];
   const effects: string[] = [];
   const shownBodies = new Set<string>();
+  const firedEffects = new Set<string>();
+  for (const ev of events) {
+    if (
+      ev.type === "trigger" &&
+      ev.status === "fired" &&
+      (ev.basis?.by === "player" || ev.basis?.by === "trigger")
+    ) {
+      firedEffects.add(ev.trigger);
+    }
+  }
 
   for (const ev of events) {
     if (ev.type === "tell") {
@@ -316,19 +333,47 @@ export function describeLogEventsForHost(
         const body = showBody ? `\n  ${neutralizeTags(thing!.text)}` : "";
         mustHappen.push(`- ${formatGiveForHost(g, library, state)}${body}`);
       }
+    } else if (
+      ev.type === "trigger" &&
+      ev.status === "fired" &&
+      (ev.basis?.by === "player" || ev.basis?.by === "trigger")
+    ) {
+      const parsed = parseEffectRef(ev.trigger, library);
+      if (parsed) {
+        const sentencePart = parsed.sentence
+          ? `: "${oneLine(parsed.sentence, 200)}"`
+          : "";
+        mustHappen.push(
+          `- Effect took effect for ${parsed.item.ref} (${oneLine(parsed.item.name)})${sentencePart}.`,
+        );
+      } else {
+        mustHappen.push(`- Effect ${ev.trigger} took effect.`);
+      }
     } else if (ev.type === "trigger" && ev.status === "refused") {
-      const trig = library.items.get(ev.trigger);
-      const isEvent =
-        trig?.type === "trigger"
-          ? trig.event !== undefined
-          : ev.basis !== undefined;
-      if (!isEvent) continue;
-      const label =
-        trig?.type === "trigger" && trig.event
-          ? `${trig.ref} ("${oneLine(trig.event, 120)}")`
+      if (ev.basis?.by === "trigger") {
+        if (firedEffects.has(ev.trigger)) continue;
+        const parsed = parseEffectRef(ev.trigger, library);
+        const claimNote =
+          parsed && canEffectStillRun(parsed.item, parsed.field, state)
+            ? " (can still be claimed later; do not grant it yourself)"
+            : " (do not grant it yourself)";
+        const label = parsed
+          ? `${ev.trigger} (${oneLine(parsed.item.name)}${parsed.sentence ? `: "${oneLine(parsed.sentence, 160)}"` : ""})`
           : ev.trigger;
+        refused.push(
+          `- ${label}: ${neutralizeTags(ev.reason ?? "could not take effect")}${claimNote}`,
+        );
+        continue;
+      }
+      const trig = library.triggers.get(ev.trigger);
+      const isEvent =
+        trig !== undefined ? trig.event !== undefined : ev.basis !== undefined;
+      if (!isEvent) continue;
+      const label = trig?.event
+        ? `${trig.ref} ("${oneLine(trig.event, 120)}")`
+        : ev.trigger;
       const caseTag =
-        trig?.type === "trigger" &&
+        trig !== undefined &&
         ev.outcome !== undefined &&
         trig.outcomes[ev.outcome]?.if
           ? ` [${oneLine(trig.outcomes[ev.outcome]!.if!, 80)}]`
@@ -337,11 +382,9 @@ export function describeLogEventsForHost(
         `- ${label}${caseTag}: ${neutralizeTags(ev.reason ?? "could not take effect")}`,
       );
     } else if (ev.type === "trigger" && ev.status === "missed") {
-      const trig = library.items.get(ev.trigger);
+      const trig = library.triggers.get(ev.trigger);
       const isEvent =
-        trig?.type === "trigger"
-          ? trig.event !== undefined
-          : ev.basis !== undefined;
+        trig !== undefined ? trig.event !== undefined : ev.basis !== undefined;
       if (!isEvent) continue;
       effects.push(`- ${ev.trigger}: chance draw missed (nothing happened).`);
     } else if (ev.type === "change" && ev.by.kind === "trigger") {

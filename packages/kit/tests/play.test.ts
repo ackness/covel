@@ -825,4 +825,89 @@ items:
     expect(out).toContain("event 鸣笛: fired (by host)");
     expect(out).toContain("event 敲钟: fired (by judge, p=0.95)");
   });
+
+  it("displays newly arrived plugin notices after settle (including undo and catch-up) and in /log", async () => {
+    const tmp = makeTempDir();
+    const worldDir = path.join(tmp, "world");
+    const pluginDir = path.join(tmp, "quests");
+    const { mkdirSync } = await import("node:fs");
+    mkdirSync(worldDir, { recursive: true });
+    mkdirSync(pluginDir, { recursive: true });
+
+    writeFileSync(
+      path.join(worldDir, "package.yaml"),
+      [
+        "kind: world",
+        "id: harbor",
+        "name: Harbor",
+        "start: pier",
+        "items:",
+        "  - { type: place, id: pier, name: 码头 }",
+        "  - type: quest",
+        "    id: lens",
+        "    name: 裂开的镜片",
+        "    steps: [玩家看到裂痕]",
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(pluginDir, "package.yaml"),
+      [
+        "kind: plugin",
+        "id: quests",
+        "name: Quests",
+        "items:",
+        "  - { type: type, id: quest, fields: { steps: [event] } }",
+        "  - type: trigger",
+        "    id: finish",
+        "    each: quest",
+        "    event: steps",
+        '    do: [{ notice: "完成「{name}」" }]',
+      ].join("\n"),
+    );
+
+    const buf = makeBufferIO();
+    const res = await runPlay({
+      dir: worldDir,
+      withDirs: [pluginDir],
+      say: ["看镜片", "/log", "/undo 1", "再看一次", "/quit"],
+      models: {
+        host: scriptedModel([
+          "开场。",
+          {
+            toolCalls: [
+              {
+                name: "settle",
+                input: { events: [{ event: "lens.steps.1" }] },
+              },
+            ],
+          },
+          "你发现了裂痕。",
+          {
+            toolCalls: [
+              {
+                name: "settle",
+                input: { events: [{ event: "lens.steps.1" }] },
+              },
+            ],
+          },
+          "你再次发现了裂痕。",
+        ]),
+        keeper: scriptedModel([
+          { toolCalls: [{ name: "record", input: { summary: "开场" } }] },
+          { toolCalls: [{ name: "record", input: { summary: "看到裂痕" } }] },
+          { toolCalls: [{ name: "record", input: { summary: "再看裂痕" } }] },
+        ]),
+        judge: silentJudge,
+      },
+      io: buf.io,
+    });
+    expect(res.exitCode).toBe(0);
+    const out = buf.out.join("\n");
+    // Notice printed on Turn 2, in /log, and again after /undo 1 + Turn 2 replay!
+    const noticeLines = buf.out.filter((l) =>
+      l.includes("Notice: 完成「裂开的镜片」"),
+    );
+    expect(noticeLines).toHaveLength(3);
+    expect(out).not.toContain("quests#finish");
+  });
 });

@@ -1,0 +1,6 @@
+type: type
+items:
+  - id: quest
+    fields:
+      first: event
+      second: [event]

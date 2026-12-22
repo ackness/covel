@@ -93,12 +93,15 @@ export function handleSettle(
   if (heldList.length === 0 && eventsList.length === 0) return "Settled: none.";
 
   const allEvents = new Map<string, TriggerItem>();
-  for (const item of draft.library.items.values()) {
-    if (item.type === "trigger" && isEventTrigger(item))
-      allEvents.set(item.ref, item);
+  for (const item of draft.library.triggers.values()) {
+    if (isEventTrigger(item)) allEvents.set(item.ref, item);
   }
 
   const lines: string[] = [];
+  const unlockedFromHeld: {
+    readonly step: TriggerItem;
+    readonly turn: number;
+  }[] = [];
 
   // Phase 1: held events from earlier turns (no `when` re-check; still checks once & single ending).
   const seenHeld = new Set<string>();
@@ -176,8 +179,26 @@ export function handleSettle(
       checkNotHeld: false,
     });
     if (res === "fired") {
-      const label = outcome.if ? ` (${oneLine(outcome.if, 80)})` : "";
-      lines.push(`Settled held event ${trigger.ref}${label}.`);
+      if (trigger.step) {
+        if (trigger.step.index === trigger.step.count) {
+          lines.push(
+            `Settled held step ${trigger.ref} (${oneLine(trigger.name, 80)} — completed).`,
+          );
+        } else {
+          lines.push(
+            `Settled held step ${trigger.ref} (${oneLine(trigger.name, 80)}, step ${trigger.step.index}/${trigger.step.count}).`,
+          );
+          const nextStep = [...draft.library.triggers.values()].find(
+            (t) => t.step?.after === trigger.ref,
+          );
+          if (nextStep) {
+            unlockedFromHeld.push({ step: nextStep, turn: heldInfo.turn });
+          }
+        }
+      } else {
+        const label = outcome.if ? ` (${oneLine(outcome.if, 80)})` : "";
+        lines.push(`Settled held event ${trigger.ref}${label}.`);
+      }
       runConditionTriggers(draft, random);
     }
   }
@@ -230,9 +251,31 @@ export function handleSettle(
       checkWhen: false,
     });
     if (res === "fired") {
-      const label = outcome.if ? ` (${oneLine(outcome.if, 80)})` : "";
-      lines.push(`Settled ${trigger.ref}${label}.`);
+      if (trigger.step) {
+        if (trigger.step.index === trigger.step.count) {
+          lines.push(
+            `Settled ${trigger.ref} (${oneLine(trigger.name, 80)} — completed).`,
+          );
+        } else {
+          lines.push(
+            `Settled ${trigger.ref} (${oneLine(trigger.name, 80)}, step ${trigger.step.index}/${trigger.step.count}).`,
+          );
+        }
+      } else {
+        const label = outcome.if ? ` (${oneLine(outcome.if, 80)})` : "";
+        lines.push(`Settled ${trigger.ref}${label}.`);
+      }
       runConditionTriggers(draft, random);
+    }
+  }
+
+  for (const { step, turn } of unlockedFromHeld) {
+    if (
+      triggerIneligibleReason(step, draft, { allowDropped: true }) === undefined
+    ) {
+      lines.push(
+        `Next step ${step.ref} (${oneLine(step.name, 80)}, step ${step.step!.index}/${step.step!.count}: "${oneLine(step.event ?? "", 160)}") is now unlocked; if the turn ${turn} story already showed it happening too, report it with settle as well.`,
+      );
     }
   }
 

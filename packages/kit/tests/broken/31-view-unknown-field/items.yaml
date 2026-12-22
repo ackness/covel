@@ -1,0 +1,11 @@
+items:
+  - type: type
+    id: quest
+    fields:
+      steps: [event]
+      reward: effect
+  - type: view
+    id: board
+    name: Quests
+    list: quest
+    show: [name, reward, ghost]

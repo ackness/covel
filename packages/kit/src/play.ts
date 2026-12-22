@@ -137,8 +137,9 @@ export async function runPlay(
     });
 
     const initial = game.view();
+    const ui = { shownNotices: initial.notices.length };
     if (initial.turn === 0) {
-      await showTurn(await game.start(), library, store, gameId, io);
+      await showTurn(await game.start(), game, library, store, gameId, ui, io);
     } else {
       io.write(`Resumed at turn ${initial.turn}.`);
       const last = initial.stories.at(-1);
@@ -147,7 +148,9 @@ export async function runPlay(
 
     if (options.say && options.say.length > 0) {
       for (const line of options.say) {
-        if (!(await handleLine(line, game, library, store, gameId, io, false)))
+        if (
+          !(await handleLine(line, game, library, store, gameId, ui, io, false))
+        )
           break;
       }
       return { exitCode: 0 };
@@ -157,7 +160,7 @@ export async function runPlay(
     for (;;) {
       const line = await io.readLine("\n> ");
       if (line === null) break;
-      if (!(await handleLine(line, game, library, store, gameId, io, true)))
+      if (!(await handleLine(line, game, library, store, gameId, ui, io, true)))
         break;
     }
     return { exitCode: 0 };
@@ -210,6 +213,7 @@ async function handleLine(
   library: Library,
   store: GameStore,
   gameId: string,
+  ui: { shownNotices: number },
   io: PlayIO,
   recoverErrors: boolean,
 ): Promise<boolean> {
@@ -237,6 +241,7 @@ async function handleLine(
     await game.undo(target);
     io.write(`Rewound to turn ${target}.`);
     const next = game.view();
+    ui.shownNotices = next.notices.length;
     if (next.choices.length > 0) showChoices(next.choices, io);
     return true;
   }
@@ -255,7 +260,15 @@ async function handleLine(
     }
   }
   try {
-    await showTurn(await game.play([{ text }]), library, store, gameId, io);
+    await showTurn(
+      await game.play([{ text }]),
+      game,
+      library,
+      store,
+      gameId,
+      ui,
+      io,
+    );
   } catch (err) {
     if (!recoverErrors) throw err;
     io.error(
@@ -267,9 +280,11 @@ async function handleLine(
 
 async function showTurn(
   res: TurnResult,
+  game: Game,
   library: Library,
   store: GameStore,
   gameId: string,
+  ui: { shownNotices: number },
   io: PlayIO,
 ): Promise<void> {
   showStoryAndChoices(res.story, res.choices, io);
@@ -281,6 +296,11 @@ async function showTurn(
   if (rec) {
     showPublicRecords(rec, full, state, io);
   }
+  const notices = game.view().notices;
+  for (let i = ui.shownNotices; i < notices.length; i++) {
+    io.write(`  Notice: ${notices[i]!.text}`);
+  }
+  ui.shownNotices = notices.length;
   if (!settled.ok) io.error(`Warning: turn ${res.turn} settled with errors.`);
 }
 
@@ -292,6 +312,7 @@ function showPublicRecords(
     readonly reveals: readonly StoryReveal[];
     readonly endings: readonly StoryEnding[];
     readonly triggers: readonly StoryTrigger[];
+    readonly notices?: readonly string[];
   },
   full: Library,
   state: GameState,
@@ -302,6 +323,9 @@ function showPublicRecords(
     for (const tr of rec.triggers) {
       const line = formatPublicTrigger(tr, full);
       if (line) io.write(`  ${line}`);
+    }
+    for (const text of rec.notices ?? []) {
+      io.write(`  Notice: ${text}`);
     }
   }
   for (const { change } of rec.changes) {
@@ -433,9 +457,8 @@ function formatPublicTrigger(
   library: Library,
 ): string | undefined {
   if (tr.status === "reset") return undefined;
-  const item = library.items.get(tr.trigger);
-  if (!item || item.type !== "trigger" || item.secret || !item.event)
-    return undefined;
+  const item = library.triggers.get(tr.trigger);
+  if (!item || item.secret || !item.event) return undefined;
   if (!tr.basis && tr.status !== "held") return undefined;
   const caseText =
     tr.outcome !== undefined && item.outcomes[tr.outcome]?.if

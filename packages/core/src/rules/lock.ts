@@ -23,6 +23,7 @@ import type {
   Json,
   LoadedPackage,
   LoadedRule,
+  LockEffectEntry,
   LockRuleEntry,
   PackageFiles,
   PackageInfo,
@@ -76,6 +77,8 @@ export interface OpenRuleLock {
   readonly entryOf: (rule: LoadedRule) => LockRuleEntry | undefined;
   /** Entries whose sentence is gone. */
   readonly stale: readonly LockRuleEntry[];
+  /** Existing effect entries in the lock, preserved untouched when rewriting rules. */
+  readonly effects: readonly LockEffectEntry[];
   /** What is wrong with the items of one rule, as if only that one was confirmed. */
   readonly check: (
     rule: LoadedRule,
@@ -133,7 +136,10 @@ export function openRuleLock(
   const check: OpenRuleLock["check"] = (rule, items = []) => {
     const { sentence } = rule;
     const { loaded, library, errors } = read(
-      formatRuleLock({ rules: [{ sentence, confirmed: true, items }] }),
+      formatRuleLock({
+        rules: [{ sentence, confirmed: true, items }],
+        effects: [],
+      }),
     );
     if (!library.packages.some((p) => p.id === info.id))
       return errors.filter((p) => p.package === info.id).map(formatProblem);
@@ -164,19 +170,24 @@ export function openRuleLock(
     return found;
   };
 
+  const preservedEffects: LockEffectEntry[] = lock.effects.map(
+    ({ line: _line, ...entry }) => entry,
+  );
+
   const stuck: OpenRuleLock["stuck"] = (some) => {
     const rules = [...some]
       .filter((e) => e.items)
       .map((e) => ({ ...e, confirmed: true }));
-    const { loaded, library } = read(formatRuleLock({ rules }));
+    const { loaded, library } = read(
+      formatRuleLock({ rules, effects: preservedEffects }),
+    );
     const coded = new Set(
       [loaded, ...withPackages].filter((p) => p.hasCode).map((p) => p.info?.id),
     );
     const found = new Map(
-      stuckTriggers(library.items, (id) => coded.has(id)).map((s) => [
-        s.trigger.ref,
-        s.states,
-      ]),
+      stuckTriggers(library.items, (id) => coded.has(id))
+        .filter((s) => s.kind === "trigger")
+        .map((s) => [s.trigger.ref, s.states] as const),
     );
     const out = new Map<string, StuckRule>();
     for (const { sentence, items } of loaded.rules) {
@@ -205,6 +216,7 @@ export function openRuleLock(
     authorNames: wordsIn(plain.loaded.items),
     entryOf: (rule) => entries.get(normalizeSentence(rule.sentence)),
     stale: lock.entries.filter((e) => !seen.has(normalizeSentence(e.sentence))),
+    effects: preservedEffects,
     check,
     stuck,
   };
@@ -325,9 +337,12 @@ function updated(
   entries: readonly (LockRuleEntry | undefined)[],
 ): RuleLockUpdate {
   const rules = entries.filter((e) => e !== undefined);
-  const lockYaml = formatRuleLock({ rules });
+  const lockYaml = formatRuleLock({ rules, effects: lock.effects });
   const before = files.get(LOCK_FILE);
-  const changed = before === undefined ? rules.length > 0 : before !== lockYaml;
+  const changed =
+    before === undefined
+      ? rules.length > 0 || lock.effects.length > 0
+      : before !== lockYaml;
   return {
     ok: true,
     changed,
@@ -419,8 +434,8 @@ const sameEntry = (
   a: LockRuleEntry | undefined,
   b: LockRuleEntry | undefined,
 ): boolean =>
-  formatRuleLock({ rules: a ? [a] : [] }) ===
-  formatRuleLock({ rules: b ? [b] : [] });
+  formatRuleLock({ rules: a ? [a] : [], effects: [] }) ===
+  formatRuleLock({ rules: b ? [b] : [], effects: [] });
 
 const typeOf = (raw: RawRuleItem) =>
   typeof raw.type === "string" ? raw.type.trim() : undefined;

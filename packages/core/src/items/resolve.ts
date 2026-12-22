@@ -8,8 +8,11 @@ import {
   PLAYER,
   type Item,
   type Library,
+  type OtherItem,
   type Resolution,
   type StateItem,
+  type TriggerItem,
+  type TypeItem,
 } from "../types.js";
 import { hintOf, nearest } from "./near.js";
 
@@ -49,7 +52,91 @@ type Entry = {
   readonly name: string;
 };
 
-/** Single constructor for Library; owns resolve, resolveAbility and about. */
+/** Derives step triggers for every item that fits a type with an event field. */
+function buildTriggers(
+  items: ReadonlyMap<string, Item>,
+): ReadonlyMap<string, TriggerItem> {
+  const list: TriggerItem[] = [];
+  for (const item of items.values()) {
+    if (item.type === "trigger") {
+      list.push(item);
+      continue;
+    }
+    if (item.type !== "other" || !item.definedBy) continue;
+    const typeItem = items.get(item.definedBy);
+    if (typeItem?.type !== "type") continue;
+    list.push(...deriveItemSteps(item, typeItem));
+  }
+  list.sort((a, b) => (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0));
+  return new Map(list.map((t) => [t.ref, t]));
+}
+
+function deriveItemSteps(item: OtherItem, typeItem: TypeItem): TriggerItem[] {
+  const eventEntry = Object.entries(typeItem.fields).find(
+    ([, spec]) => spec.means === "event",
+  );
+  if (!eventEntry) return [];
+  const [fieldName, fieldSpec] = eventEntry;
+  const raw = Object.hasOwn(item.data, fieldName)
+    ? item.data[fieldName]
+    : undefined;
+  if (fieldSpec.spec.kind === "text") {
+    if (typeof raw !== "string" || !raw.trim()) return [];
+    const sentence = raw.trim();
+    const id = `${item.id}.${fieldName}`;
+    return [
+      {
+        type: "trigger",
+        ref: `${item.ref}.${fieldName}`,
+        package: item.package,
+        id,
+        name: item.name,
+        text: "",
+        secret: item.secret,
+        keys: [],
+        data: {},
+        event: sentence,
+        repeat: "once",
+        outcomes: [{ do: [] }],
+        step: { item: item.ref, index: 1, count: 1 },
+      },
+    ];
+  }
+  if (fieldSpec.spec.kind === "list" && Array.isArray(raw)) {
+    const sentences = raw
+      .filter((s): s is string => typeof s === "string" && s.trim().length > 0)
+      .map((s) => s.trim());
+    const count = sentences.length;
+    return sentences.map((sentence, i): TriggerItem => {
+      const index = i + 1;
+      const id = `${item.id}.${fieldName}.${index}`;
+      const after = i > 0 ? `${item.ref}.${fieldName}.${i}` : undefined;
+      return {
+        type: "trigger",
+        ref: `${item.ref}.${fieldName}.${index}`,
+        package: item.package,
+        id,
+        name: item.name,
+        text: "",
+        secret: item.secret,
+        keys: [],
+        data: {},
+        event: sentence,
+        repeat: "once",
+        outcomes: [{ do: [] }],
+        step: {
+          item: item.ref,
+          index,
+          count,
+          ...(after !== undefined ? { after } : {}),
+        },
+      };
+    });
+  }
+  return [];
+}
+
+/** Single constructor for Library; owns triggers, resolve, resolveAbility and about. */
 export function makeLibrary(parts: Parts): Library {
   const aboutMap = new Map<string, Item[]>();
   for (const item of parts.items.values()) {
@@ -61,8 +148,10 @@ export function makeLibrary(parts: Parts): Library {
   // Not the order in which packages happened to be given.
   for (const list of aboutMap.values())
     list.sort((a, b) => (a.ref < b.ref ? -1 : 1));
+  const triggers = buildTriggers(parts.items);
   return {
     ...parts,
+    triggers,
     resolve: (name, from) => resolveEntry(parts.items, name, from, true),
     resolveAbility: (name, from) =>
       resolveEntry(parts.abilities, name, from, false),
@@ -108,6 +197,14 @@ export function restrictLibrary(
         ),
       );
       items.set(item.ref, { ...plain, stock });
+    } else if (plain.type === "other") {
+      // Effects may name secrets of their own package; strip them from restricted views.
+      const { effects: _effects, ...rest } = plain;
+      const definedBy = known(plain.definedBy);
+      items.set(item.ref, {
+        ...rest,
+        ...(definedBy !== undefined ? { definedBy } : { definedBy: undefined }),
+      });
     } else {
       items.set(item.ref, plain);
     }

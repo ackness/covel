@@ -1,0 +1,6 @@
+type: trigger
+items:
+  - id: ping
+    when: { turn: 2 }
+    do:
+      - notice: Welcome!

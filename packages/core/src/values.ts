@@ -11,6 +11,8 @@ import type {
 } from "./types.js";
 
 const MAX_TEXT = 4_000;
+const MAX_SENTENCE = 300;
+const MAX_EVENT_STEPS = 20;
 const MAX_LIST = 200;
 const MAX_KEYS = 200;
 const MAX_DEPTH = 6;
@@ -171,8 +173,12 @@ export function misfitFields(
 export function allMisfits(
   fields: FieldSpecs,
   value: JsonRecord,
-): { readonly field: string; readonly reason: string }[] {
-  const found: { field: string; reason: string }[] = [];
+): {
+  readonly field: string;
+  readonly reason: string;
+  readonly hint?: string;
+}[] {
+  const found: { field: string; reason: string; hint?: string }[] = [];
   for (const key of Object.keys(value))
     if (!Object.hasOwn(fields, key))
       found.push({
@@ -183,10 +189,77 @@ export function allMisfits(
     // Not value[key] alone: "constructor" exists on every object.
     const own = Object.hasOwn(value, key) ? value[key] : undefined;
     if (own === undefined && field.optional) continue;
+    if (field.means) {
+      const sentenceErr = misfitSentenceField(key, field.spec.kind, own);
+      if (sentenceErr) found.push(sentenceErr);
+      continue;
+    }
     const reason = misfit(field.spec, own);
     if (reason) found.push({ field: key, reason: `field "${key}" ${reason}` });
   }
   return found;
+}
+
+function misfitSentenceField(
+  key: string,
+  kind: ValueSpec["kind"],
+  value: Json | undefined,
+): { field: string; reason: string; hint?: string } | undefined {
+  if (value === undefined)
+    return { field: key, reason: `field "${key}" is missing` };
+  if (kind === "list") {
+    if (typeof value === "string") {
+      return {
+        field: key,
+        reason: `field "${key}" must be a list of sentences`,
+        hint: `write "${key}" as a list: [${JSON.stringify(value.trim())}]`,
+      };
+    }
+    if (!Array.isArray(value)) {
+      return {
+        field: key,
+        reason: `field "${key}" must be a list of sentences`,
+      };
+    }
+    if (value.length === 0) {
+      return {
+        field: key,
+        reason: `field "${key}" must have at least 1 sentence`,
+      };
+    }
+    if (value.length > MAX_EVENT_STEPS) {
+      return {
+        field: key,
+        reason: `field "${key}" must have at most ${MAX_EVENT_STEPS} sentences`,
+      };
+    }
+    for (let i = 0; i < value.length; i++) {
+      const entry = value[i];
+      if (typeof entry !== "string" || !entry.trim()) {
+        return {
+          field: key,
+          reason: `field "${key}" entry ${i + 1} must be non-empty text`,
+        };
+      }
+      if (entry.trim().length > MAX_SENTENCE) {
+        return {
+          field: key,
+          reason: `field "${key}" entry ${i + 1} must be at most ${MAX_SENTENCE} characters`,
+        };
+      }
+    }
+    return undefined;
+  }
+  if (typeof value !== "string" || !value.trim()) {
+    return { field: key, reason: `field "${key}" must be non-empty text` };
+  }
+  if (value.trim().length > MAX_SENTENCE) {
+    return {
+      field: key,
+      reason: `field "${key}" must be at most ${MAX_SENTENCE} characters`,
+    };
+  }
+  return undefined;
 }
 
 /** Limits of values whose inside no spec describes. */

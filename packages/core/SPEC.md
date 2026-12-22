@@ -22,14 +22,15 @@ suggests: [covel/dice] # goes well together, not required
 
 `kind` and `id` are required. A game has exactly one world and any number of plugins.
 
-|                                                                | World         | Plugin                                                                       |
-| -------------------------------------------------------------- | ------------- | ---------------------------------------------------------------------------- |
-| `start`, the item the game opens with                          | required      | no                                                                           |
-| `needs: [mist-harbor]`; inactive while one of them is missing  | no            | yes                                                                          |
-| `suggests`                                                     | yes           | yes                                                                          |
-| Notes, characters, places, things, states, playbooks, triggers | yes           | yes                                                                          |
-| `type`, `view`, `code/`                                        | no            | yes                                                                          |
-| What its triggers read and change                              | its own items | its own, and those of `needs` that are neither secret nor locked for changes |
+|                                                                 | World         | Plugin                                                                       |
+| --------------------------------------------------------------- | ------------- | ---------------------------------------------------------------------------- |
+| `start`, the item the game opens with                           | required      | no                                                                           |
+| `needs: [mist-harbor]`; inactive while one of them is missing   | no            | yes                                                                          |
+| `suggests`                                                      | yes           | yes                                                                          |
+| Notes, characters, places, things, states, playbooks, triggers  | yes           | yes                                                                          |
+| Filling in the types of plugins, with sentences                 | yes           | yes                                                                          |
+| `type`, `view`, `code/`; `each`, `apply`, `notice` in a trigger | no            | yes                                                                          |
+| What its triggers and effects read and change                   | its own items | its own, and those of `needs` that are neither secret nor locked for changes |
 
 A world works on its own: it never requires a plugin. What a package may not have
 is reported and left out; the rest of it works.
@@ -63,7 +64,7 @@ items:
   and changes nothing. When the judge or the keeper fails, both are tried again
   before the next turn.
 - **Players** see the story, the characters and states that are not secret, where
-  they are and what they carry. Notes, playbooks and triggers are only for the
+  they are and what they carry, and the panels and notices of plugins. Notes, playbooks and triggers are only for the
   agents; mark those secret that the player has to find out.
 
 The player plays a `playable` character or one made at the start. It is a character
@@ -108,7 +109,7 @@ Every item can have:
 | `trigger`   | Something that must happen, when a condition is met or an event took place                                                                                  |
 | `rule`      | What happens, in plain sentences. They become triggers once you have confirmed them                                                                         |
 | `type`      | Defines a new type for others to fill in                                                                                                                    |
-| `view`      | A custom panel; kept for later, has no effect yet                                                                                                           |
+| `view`      | A panel for the player that lists the items of a type, with a button if you like                                                                            |
 
 **A type nobody defines is fine.** The item is material the host can find and
 read. When a package that defines the type is active, matching items are checked
@@ -286,6 +287,31 @@ and nobody has to repeat them:
 There is no arithmetic and there are no variables. For more, write a `playbook`
 or code.
 
+**For every item of a type.** A plugin that defines a type says once what happens to
+all of its items, whoever wrote them:
+
+```yaml
+kind: plugin
+id: quests
+items:
+  - { type: type, id: quest, fields: { steps: [event], reward: effect } }
+  - type: trigger
+    id: finish
+    each: quest
+    event: steps
+    do: [{ notice: 完成「{name}」 }, { apply: reward }]
+```
+
+`each` names a type of this package or of one in `needs`, and `event` the field of it
+that holds the events. The trigger acts one time for each item, when the last of
+its events has happened. It has nothing but `each`, `event` and `do`. Two more
+actions are for plugins:
+
+| Action                   | Meaning                                                                                                                                                    |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apply: reward`          | the effect in this field of the item takes effect, only with `each`. It stands apart: when it cannot, the rest of `do` has happened all the same           |
+| `notice: 完成「{name}」` | shown to the player as it is, at most 300 characters; the host does not tell it. With `each`, `{name}` is the name of the item. In any trigger of a plugin |
+
 ### rule
 
 What happens in a world, in the author's own words:
@@ -325,6 +351,10 @@ that is not there, a thing nobody defined, say, you are told what is missing. Th
 command with `--model` translates again what does not fit the package any more, and you
 confirm it again.
 
+The sentences in `effect` fields, see `type`, are translated and confirmed by the same
+command, in one list with the rules. Give the plugin that defines the type as well:
+`covel rules <dir> --with <dir of the plugin>`.
+
 To be exact, write a `trigger` yourself.
 
 ### type
@@ -341,6 +371,68 @@ items:
 `fields` describes the additional fields; `name`, `text` and the other common
 ones are always there. Others then write `type: weather`. If two active packages define the same type,
 write its full name, `covel/weather#weather`.
+
+Two kinds of fields are filled in with sentences, and the kernel acts on them:
+
+| Kind     | What others write there                                                                                         | What comes of it                                                                                                       |
+| -------- | --------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `event`  | what has to happen, in one sentence of at most 300 characters. `[event]`: a list of up to 20, one after another | host and judge look for it as for the `event` of a trigger, one time in a game each, and only for the one that is next |
+| `effect` | what changes then, in one sentence of at most 300 characters                                                    | fixed actions, once its author has confirmed them like a `rule`. The plugin, or a button, only says when               |
+
+A world that fills in the `quest` from above writes nothing but text:
+
+```yaml
+type: quest
+items:
+  - id: cracked-lens
+    name: 裂开的镜片
+    text: 灯塔的镜片不对劲，查清楚再告诉玛拉。
+    steps: [玩家亲眼看到镜片上的裂痕, 玩家把裂痕的事告诉玛拉]
+    reward: 玛拉给玩家 5 枚铜币
+```
+
+- The plugin knows neither Mara nor the coins. An effect acts for the package that
+  wrote the sentence and may do what a trigger of that package may, also with its locked things.
+- An effect happens as a whole or not at all, and one time in a game unless the
+  sentence says that it can happen again. What it asks for, such as both being at the pier, is
+  checked at that moment.
+- An item with events and an effect: the effect waits until all of the events have
+  happened. Neither a plugin nor a button gets around that. When the effect cannot
+  take effect then, the item is finished all the same, and a button can try again.
+- As long as an effect may still happen, the host and the keeper do not carry out its
+  exact transfers in its place. The host is told so and can say that a transfer is a
+  separate one. So no reward is given twice.
+- No plugin learns of a `secret` item before all of its events have happened. Then it
+  is no longer secret, the way `reveal` does it.
+- A type has at most one field with events, and every item of it fills it in. An effect
+  can be left out where the type says `{ kind: effect, optional: true }`.
+- A saved game remembers how many events have happened, not their words. To start an
+  item over after changing its list, give it a new `id`.
+- While no active package defines the type, the item is material to read and nothing
+  comes of its sentences. What must happen in any case belongs in a `rule`. Name the plugin in
+  `suggests`, so that people and `covel check` know about it.
+
+### view
+
+```yaml
+type: view
+items:
+  - id: board
+    name: 任务
+    list: quest
+    show: [name, text, steps, reward]
+    button: { text: 领取, apply: reward }
+```
+
+A panel for the player with the items of one type that are not secret. `list` names a
+type of this package or of one in `needs`. `show` takes `name`, `text` and fields of the
+type, in the order in which they appear. Of a list of events, the player sees the
+ones that have happened, the next one, and how many are left after it.
+
+`button` lets the player set off the effect in a field. It asks no model. It waits until
+the last turn is recorded, counts as a part of that turn and is undone with it; the
+next story tells of it. The player sees whether it works now and, if not, why. How a
+panel looks is up to the app, and a view holds no script.
 
 ## Naming other items
 

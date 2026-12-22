@@ -400,6 +400,12 @@ function formatAction(
       return zh
         ? `达成结局：${flatText(action.text)}`
         : `reach ending: ${flatText(action.text)}`;
+    case "notice":
+      return zh
+        ? `提示玩家：${flatText(action.text)}`
+        : `Notice player: ${flatText(action.text)}`;
+    case "apply":
+      return zh ? `执行「${action.effect}」的效果` : `apply "${action.effect}"`;
   }
 }
 
