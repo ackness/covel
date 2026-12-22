@@ -490,9 +490,10 @@ states or things or replaces a world rule, the kernel lists every resolved
 change in plain language (one entry per rule sentence, standalone trigger, or
 effect, showing only its first waited step plus the count of remaining steps
 while the key still covers them all; before and after for replacements,
-showing a replaced public rule's source sentence when it mentions no secret;
-any secret name or value written only as a generic placeholder, including in
-type, panel and package names; duplicate names tagged with their package name;
+showing a replaced public rule's source sentence when neither the sentence nor
+its compiled items reference a secret; any secret name or value written only
+as a generic placeholder, including in type, panel and package names;
+duplicate names tagged with their package name;
 and whether `code/` is present) along with a SHA-256 behavior key, and asks the
 player once per package (`--agree <id>` outside a terminal). Raw rule internals
 never leave the kernel. Until the player agrees, the extension and anything

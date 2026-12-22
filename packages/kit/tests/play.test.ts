@@ -2169,4 +2169,304 @@ items:
     expect(warnBuf.out.join("\n")).toContain("Coin x11");
     expect(warnBuf.err.join("\n")).toMatch(/not-loaded.*not enabled/);
   });
+
+  it("enables --agree e when refused p executes e's effect (N1)", async () => {
+    const { mkdirSync } = await import("node:fs");
+    const { LOCK_FILE } = await import("@covel/core");
+    const tmp = makeTempDir();
+    const mk = (name: string, filesMap: Record<string, string>): string => {
+      const dir = path.join(tmp, name);
+      mkdirSync(dir, { recursive: true });
+      for (const [rel, body] of Object.entries(filesMap)) {
+        writeFileSync(path.join(dir, rel), body, "utf-8");
+      }
+      return dir;
+    };
+
+    const worldDir = mk("w", {
+      "package.yaml": [
+        "kind: world",
+        "id: w",
+        "start: pier",
+        "items:",
+        "  - { type: place, id: pier, name: Pier }",
+        "  - { type: thing, id: coin, name: Coin, stock: { player: 10 }, by: owner }",
+      ].join("\n"),
+    });
+    const shopDir = mk("shop", {
+      "package.yaml": [
+        "kind: plugin",
+        "id: shop",
+        "items:",
+        "  - { type: type, id: offer, fields: { step: event, deal: effect } }",
+        "  - { type: view, id: v, name: Trade, list: offer, show: [name], button: { text: Buy, apply: deal } }",
+      ].join("\n"),
+    });
+    const eDir = mk("e", {
+      "package.yaml": [
+        "kind: plugin",
+        "id: e",
+        "needs: [w, shop]",
+        "items:",
+        '  - { type: offer, id: apple, name: Apple, step: "Player waves", deal: "Pay 3 coins" }',
+      ].join("\n"),
+      [LOCK_FILE]: [
+        "rules: []",
+        "effects:",
+        "  - item: apple",
+        "    field: deal",
+        "    sentence: Pay 3 coins",
+        "    after: step",
+        "    confirmed: true",
+        "    effect:",
+        "      repeat: many",
+        "      do:",
+        "        - give:",
+        '            thing: "w#coin"',
+        "            from: player",
+        "            to: none",
+        "            count: 3",
+      ].join("\n"),
+    });
+    const pDir = mk("p", {
+      "package.yaml": [
+        "kind: plugin",
+        "id: p",
+        "needs: [w, shop]",
+        "items:",
+        '  - { type: trigger, id: auto, each: "shop#offer", event: step, do: [{ apply: deal }] }',
+        '  - { type: trigger, id: ping, when: { turn: { min: 1 } }, repeat: once, do: [{ give: { thing: "w#coin", from: none, to: player, count: 1 } }] }',
+      ].join("\n"),
+    });
+
+    const buf = makeBufferIO();
+    const res = await runPlay({
+      dir: worldDir,
+      withDirs: [shopDir, eDir, pDir],
+      agree: ["e"],
+      say: ["wave", "/panels", "/press 1", "/state"],
+      models: {
+        host: scriptedModel([
+          "Opened.",
+          {
+            toolCalls: [
+              {
+                name: "settle",
+                input: {
+                  events: [{ event: "e#apple.step.1", because: "waved" }],
+                },
+              },
+            ],
+          },
+          "Waved.",
+        ]),
+        keeper: scriptedModel([
+          { toolCalls: [{ name: "record", input: { summary: "t1" } }] },
+          { toolCalls: [{ name: "record", input: { summary: "t2" } }] },
+        ]),
+        judge: silentJudge,
+      },
+      io: buf.io,
+    });
+    expect(res.exitCode).toBe(0);
+    expect(buf.err.join("\n")).toBe("");
+    // e's Apple button ran (10 - 3 = 7), and p stayed inactive (no +1 ping or auto-run)
+    expect(buf.out.join("\n")).toContain("Coin x7");
+  });
+
+  it("keeps already-active e working with accurate wording when newly installed zero-consent p (needs e) adds an executor, and enables both on --agree e (N1b)", async () => {
+    const { mkdirSync } = await import("node:fs");
+    const { LOCK_FILE } = await import("@covel/core");
+    const tmp = makeTempDir();
+    const mk = (name: string, filesMap: Record<string, string>): string => {
+      const dir = path.join(tmp, name);
+      mkdirSync(dir, { recursive: true });
+      for (const [rel, body] of Object.entries(filesMap)) {
+        writeFileSync(path.join(dir, rel), body, "utf-8");
+      }
+      return dir;
+    };
+
+    const worldDir = mk("w", {
+      "package.yaml": [
+        "kind: world",
+        "id: w",
+        "name: 雾港",
+        "language: zh-CN",
+        "start: pier",
+        "items:",
+        "  - { type: place, id: pier, name: 码头 }",
+        "  - { type: thing, id: coin, name: 铜板, stock: { player: 10 }, by: owner }",
+      ].join("\n"),
+    });
+    const eDir = mk("e", {
+      "package.yaml": [
+        "kind: plugin",
+        "id: e",
+        "name: 摊位",
+        "language: zh-CN",
+        "needs: [w]",
+        "items:",
+        "  - { type: type, id: offer, fields: { step: event, deal: effect } }",
+        "  - { type: view, id: v, name: 交易, list: offer, show: [name], button: { text: 买, apply: deal } }",
+        '  - { type: offer, id: apple, name: 苹果, step: "玩家挥手", deal: "付 3 枚铜板" }',
+        '  - { type: offer, id: pear, name: 梨子, step: "玩家点头", deal: "付 3 枚铜板" }',
+      ].join("\n"),
+      [LOCK_FILE]: [
+        "rules: []",
+        "effects:",
+        "  - item: apple",
+        "    field: deal",
+        "    sentence: 付 3 枚铜板",
+        "    after: step",
+        "    confirmed: true",
+        "    effect:",
+        "      repeat: many",
+        "      do:",
+        "        - give:",
+        '            thing: "w#coin"',
+        "            from: player",
+        "            to: none",
+        "            count: 3",
+        "  - item: pear",
+        "    field: deal",
+        "    sentence: 付 3 枚铜板",
+        "    after: step",
+        "    confirmed: true",
+        "    effect:",
+        "      repeat: many",
+        "      do:",
+        "        - give:",
+        '            thing: "w#coin"',
+        "            from: player",
+        "            to: none",
+        "            count: 3",
+      ].join("\n"),
+    });
+    const pDir = mk("p", {
+      "package.yaml": [
+        "kind: plugin",
+        "id: p",
+        "name: 自动结账",
+        "language: zh-CN",
+        "needs: [e]",
+        "items:",
+        '  - { type: trigger, id: auto, each: "e#offer", event: step, do: [{ apply: deal }] }',
+      ].join("\n"),
+    });
+    const savePath = path.join(tmp, "save.jsonl");
+    const settleStep = {
+      toolCalls: [
+        {
+          name: "settle",
+          input: { events: [{ event: "e#apple.step.1", because: "waved" }] },
+        },
+      ],
+    };
+
+    // 1. Open and save with e agreed
+    const openBuf = makeBufferIO();
+    const openRes = await runPlay({
+      dir: worldDir,
+      withDirs: [eDir],
+      savePath,
+      agree: ["e"],
+      say: ["/state"],
+      models: {
+        host: scriptedModel(["开场。"]),
+        keeper: scriptedModel([
+          { toolCalls: [{ name: "record", input: { summary: "t1" } }] },
+        ]),
+        judge: silentJudge,
+      },
+      io: openBuf.io,
+    });
+    expect(openRes.exitCode).toBe(0);
+    expect(openBuf.err.join("\n")).toBe("");
+
+    // 2. Reopen with zero-consent p added, WITHOUT --agree e:
+    //    CLI must say e stays active (never "暂不启用" / "未启用" / "已停用"),
+    //    p does not auto-deduct, and e's manual button still works (10 -> 7)!
+    const declineBuf = makeBufferIO();
+    const declineRes = await runPlay({
+      dir: worldDir,
+      withDirs: [eDir, pDir],
+      savePath,
+      say: ["挥手", "/panels", "/press 1", "/state"],
+      models: {
+        host: scriptedModel([settleStep, "挥了手。"]),
+        keeper: scriptedModel([
+          { toolCalls: [{ name: "record", input: { summary: "t2" } }] },
+        ]),
+        judge: silentJudge,
+      },
+      io: declineBuf.io,
+    });
+    expect(declineRes.exitCode).toBe(0);
+    expect(declineBuf.err.join("\n")).toBe("");
+    const declineOut = declineBuf.out.join("\n");
+    expect(declineOut).toContain("自动结账");
+    expect(declineOut).toContain("照旧启用");
+    expect(declineOut).not.toContain("暂不启用");
+    expect(declineOut).not.toContain("已停用");
+    expect(declineOut).toContain("铜板 x7");
+
+    // 3. Reopen interactively and answer "n": wording also confirms e stays active!
+    const interOut: string[] = [];
+    const interErr: string[] = [];
+    const interInputs = ["n"];
+    const interRes = await runPlay({
+      dir: worldDir,
+      withDirs: [eDir, pDir],
+      savePath,
+      models: {
+        host: scriptedModel([]),
+        keeper: scriptedModel([]),
+        judge: silentJudge,
+      },
+      io: {
+        interactive: true,
+        write: (t) => interOut.push(t),
+        error: (t) => interErr.push(t),
+        readLine: async (prompt) => {
+          interOut.push(prompt);
+          return interInputs.shift() ?? null;
+        },
+      },
+    });
+    expect(interRes.exitCode).toBe(0);
+    expect(interErr.join("\n")).toBe("");
+    const interText = interOut.join("\n");
+    expect(interText).toContain("照旧启用");
+    expect(interText).not.toContain("已停用");
+
+    // 4. Reopen with --agree e: both e and p enable, and nodding auto-runs pear's deal (7 -> 4)!
+    const settlePear = {
+      toolCalls: [
+        {
+          name: "settle",
+          input: { events: [{ event: "e#pear.step.1", because: "nodded" }] },
+        },
+      ],
+    };
+    const agreeBuf = makeBufferIO();
+    const agreeRes = await runPlay({
+      dir: worldDir,
+      withDirs: [eDir, pDir],
+      savePath,
+      agree: ["e"],
+      say: ["点头", "/state"],
+      models: {
+        host: scriptedModel([settlePear, "自动扣款。"]),
+        keeper: scriptedModel([
+          { toolCalls: [{ name: "record", input: { summary: "t3" } }] },
+        ]),
+        judge: silentJudge,
+      },
+      io: agreeBuf.io,
+    });
+    expect(agreeRes.exitCode).toBe(0);
+    expect(agreeBuf.err.join("\n")).toBe("");
+    expect(agreeBuf.out.join("\n")).toContain("铜板 x4");
+  });
 });
