@@ -11,9 +11,11 @@ const MAX_FILES = 2_000;
 const UTF8 = new TextDecoder("utf-8", { fatal: true });
 
 export function readPackageDir(dir: string): PackageFiles {
+  // Resolve strips trailing slashes so lstatSync does not dereference a symlink.
+  const root = path.resolve(dir);
   let rootStat;
   try {
-    rootStat = lstatSync(dir);
+    rootStat = lstatSync(root);
   } catch {
     throw new Error(`package directory does not exist: ${dir}`);
   }
@@ -69,6 +71,6 @@ export function readPackageDir(dir: string): PackageFiles {
     }
   };
 
-  walk(dir, "");
+  walk(root, "");
   return files;
 }

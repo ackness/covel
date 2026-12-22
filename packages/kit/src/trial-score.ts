@@ -1,12 +1,11 @@
 /**
- * Formatting and scoring for `covel trial`: renders turns.md, aggregates
- * summary.json and its printed arm table, and parses human labels back for
- * `covel trial --score <dir>`.
+ * Aggregation and label scoring for `covel trial`: builds summary.json and its
+ * printed arm table, and parses filled turns.md labels for `--score <dir>`.
  */
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
-import type { Actor, Json } from "@covel/core";
-import type { GameMetrics, TurnRecord } from "./trial-traffic.js";
+import type { SlotTarget } from "./model.js";
+import type { GameMetrics } from "./trial-traffic.js";
 
 export interface ArmSummary {
   readonly arm: string;
@@ -29,8 +28,8 @@ export interface ArmSummary {
 
 export interface TrialSummary {
   readonly trial: string;
-  readonly hostSlot: string;
-  readonly keeperSlot: string;
+  readonly host: SlotTarget;
+  readonly keeper: SlotTarget;
   readonly runsRequested: number;
   readonly maxCalls: number;
   readonly totalModelCalls: number;
@@ -52,6 +51,7 @@ export interface ArmScore extends Readonly<ScoreCounts> {
   readonly arm: string;
   readonly correctChanges: number;
   readonly recall: number | null;
+  readonly wrongRate: number | null;
 }
 
 export interface ScoreReport {
@@ -60,52 +60,10 @@ export interface ScoreReport {
   readonly total: ArmScore;
 }
 
-export function renderTurnsMarkdown(
-  trialName: string,
-  arm: string,
-  run: number,
-  turns: readonly TurnRecord[],
-): string {
-  const out = [`# Trial: ${trialName} — arm: ${arm}, run: ${run}`, ""];
-  for (const t of turns) {
-    out.push(
-      `## Turn ${t.turn}`,
-      `**Player:** ${t.playerLine ?? "(opening)"}`,
-      "",
-    );
-    out.push(
-      "### Story",
-      t.story || (t.error ? `(failed: ${t.error})` : "(empty)"),
-      "",
-    );
-    out.push("### Tool calls");
-    if (t.toolCalls.length === 0) out.push("- (none)");
-    for (const tc of t.toolCalls) {
-      const res = tc.result
-        ? ` -> ${clip(tc.result.replace(/\s+/g, " "))}`
-        : "";
-      out.push(`- [${tc.role}] ${tc.name}(${clip(toText(tc.input))})${res}`);
-    }
-    out.push("", "### Changes");
-    if (t.changes.length === 0) out.push("- (none)");
-    for (const { by, change } of t.changes) {
-      const who = formatActor(by);
-      const key = change.key ? `[${change.key}]` : "";
-      const field = change.path.length ? `.${change.path.join(".")}` : "";
-      const why = change.why ? ` (${change.why})` : "";
-      out.push(
-        `- [${who}] ${change.state}${key}${field}: ${fmtVal(change.before)} -> ${fmtVal(change.after)}${why}`,
-      );
-    }
-    out.push("", "missing: / wrong: / invented:", "");
-  }
-  return out.join("\n");
-}
-
 export function summarizeTrial(params: {
   readonly trial: string;
-  readonly hostSlot: string;
-  readonly keeperSlot: string;
+  readonly host: SlotTarget;
+  readonly keeper: SlotTarget;
   readonly runsRequested: number;
   readonly maxCalls: number;
   readonly totalModelCalls: number;
@@ -153,8 +111,8 @@ export function summarizeTrial(params: {
   }
   return {
     trial: params.trial,
-    hostSlot: params.hostSlot,
-    keeperSlot: params.keeperSlot,
+    host: params.host,
+    keeper: params.keeper,
     runsRequested: params.runsRequested,
     maxCalls: params.maxCalls,
     totalModelCalls: params.totalModelCalls,
@@ -203,7 +161,7 @@ export function formatSummaryTable(summary: TrialSummary): string {
   return lines.join("\n");
 }
 
-/** Reads filled turns.md files under `<dir>/<arm>/run-N/turns.md` and scores labels. */
+/** Reads filled turns.md files under `<dir>/<arm>/run-N/turns.md` and scores labelled turns only. */
 export function scoreTrialDir(dir: string): ScoreReport {
   if (!existsSync(dir))
     throw new Error(`Trial output directory does not exist: ${dir}`);
@@ -223,12 +181,14 @@ export function scoreTrialDir(dir: string): ScoreReport {
 
   const byArm = new Map<string, ScoreCounts>();
   for (const { arm, filePath } of files) {
+    const rel = path.relative(dir, filePath) || filePath;
     const b = byArm.get(arm) ?? empty();
     b.files += 1;
-    for (const t of parseTurnsMarkdown(readFileSync(filePath, "utf-8"))) {
+    for (const t of parseTurnsMarkdown(readFileSync(filePath, "utf-8"), rel)) {
       b.turns += 1;
-      b.recordedChanges += t.recordedChanges;
-      if (t.labeled) b.labeledTurns += 1;
+      if (!t.labeled) continue;
+      b.labeledTurns += 1;
+      b.recordedChanges += t.recorded;
       b.missingChanges += t.missing;
       b.wrongChanges += t.wrong;
       b.inventedResults += t.invented;
@@ -263,11 +223,15 @@ export function formatScoreReport(report: ScoreReport): string {
       a.recall === null
         ? "n/a (0/0)"
         : `${(a.recall * 100).toFixed(1)}% (${a.correctChanges}/${expected})`;
+    const wrong =
+      a.wrongRate === null
+        ? "n/a (0/0)"
+        : `${(a.wrongRate * 100).toFixed(1)}% (${a.wrongChanges}/${a.recordedChanges})`;
     rows.push([
       a.arm,
       `${a.turns}(${a.labeledTurns})`,
       recall,
-      String(a.wrongChanges),
+      wrong,
       String(a.inventedResults),
     ]);
   }
@@ -275,56 +239,101 @@ export function formatScoreReport(report: ScoreReport): string {
 }
 
 function buildArmScore(arm: string, b: ScoreCounts): ArmScore {
-  const correctChanges = Math.max(0, b.recordedChanges - b.wrongChanges);
+  const correctChanges = b.recordedChanges - b.wrongChanges;
   const expected = correctChanges + b.missingChanges;
   return {
     arm,
     ...b,
     correctChanges,
     recall: expected > 0 ? correctChanges / expected : null,
+    wrongRate:
+      b.recordedChanges > 0 ? b.wrongChanges / b.recordedChanges : null,
   };
 }
 
-function parseTurnsMarkdown(markdown: string) {
-  return markdown
-    .split(/^## Turn \d+\b.*$/m)
-    .slice(1)
-    .map((section) => {
-      const changesBlock =
-        section.match(/### Changes\s*\n([\s\S]*?)(?=\nmissing:|$)/)?.[1] ?? "";
-      const recordedChanges = changesBlock
-        .split("\n")
-        .map((l) => l.trim())
-        .filter((l) => l.startsWith("- ") && l !== "- (none)").length;
-      const line = section.split("\n").find((l) => /^\s*missing:/i.test(l));
-      const m = line?.match(
-        /missing:\s*([^/]*)\/\s*wrong:\s*([^/]*)\/\s*invented:\s*(.*)/i,
+function parseTurnsMarkdown(markdown: string, fileLabel: string) {
+  const headingRe = /^## Turn (\d+)([^\n]*)$/gm;
+  const matches = [...markdown.matchAll(headingRe)];
+  const out: {
+    readonly turn: number;
+    readonly labeled: boolean;
+    readonly recorded: number;
+    readonly missing: number;
+    readonly wrong: number;
+    readonly invented: number;
+  }[] = [];
+
+  for (let i = 0; i < matches.length; i++) {
+    const m = matches[i]!;
+    // Skip failed retry attempts; only succeeded turns carry label blocks.
+    if (m[2]!.trim().length > 0) continue;
+    const turn = Number(m[1]!);
+    const start = m.index! + m[0].length;
+    const end =
+      i + 1 < matches.length ? matches[i + 1]!.index! : markdown.length;
+    const section = markdown.slice(start, end);
+
+    const changesBlock =
+      section.match(/### Changes\s*\n([\s\S]*?)(?=\n### |\nmissing:|$)/)?.[1] ??
+      "";
+    const recordedChanges = changesBlock
+      .split("\n")
+      .map((l) => l.trim())
+      .filter((l) => l.startsWith("- ") && l !== "- (none)").length;
+    const alsoBlock =
+      section.match(/### Also recorded\s*\n([\s\S]*?)(?=\nmissing:|$)/)?.[1] ??
+      "";
+    const recordedCharacters = alsoBlock
+      .split("\n")
+      .map((l) => l.trim())
+      .filter((l) => l.startsWith("- created character ")).length;
+    const recorded = recordedChanges + recordedCharacters;
+
+    const rawM = readLabelField(section, "missing");
+    const rawW = readLabelField(section, "wrong");
+    const rawI = readLabelField(section, "invented");
+    const filled = [rawM, rawW, rawI].filter((v) => v.length > 0).length;
+
+    if (filled === 0) {
+      out.push({
+        turn,
+        labeled: false,
+        recorded,
+        missing: 0,
+        wrong: 0,
+        invented: 0,
+      });
+      continue;
+    }
+    if (filled !== 3) {
+      throw new Error(
+        `Partially labelled turn in ${fileLabel} (turn ${turn}): fill all three of missing, wrong, invented (use 0 or - for none)`,
       );
-      if (!m) {
-        return {
-          recordedChanges,
-          labeled: false,
-          missing: 0,
-          wrong: 0,
-          invented: 0,
-        };
-      }
-      const [rawM, rawW, rawI] = [m[1]!.trim(), m[2]!.trim(), m[3]!.trim()];
-      return {
-        recordedChanges,
-        labeled: Boolean(rawM || rawW || rawI),
-        missing: parseLabelCount(rawM),
-        wrong: parseLabelCount(rawW),
-        invented: parseLabelCount(rawI),
-      };
-    });
+    }
+
+    const missing = parseLabelCount(rawM);
+    const wrong = parseLabelCount(rawW);
+    const invented = parseLabelCount(rawI);
+    if (wrong > recorded) {
+      throw new Error(
+        `Invalid label in ${fileLabel} (turn ${turn}): wrong (${wrong}) exceeds recorded (${recorded})`,
+      );
+    }
+    out.push({ turn, labeled: true, recorded, missing, wrong, invented });
+  }
+  return out;
+}
+
+function readLabelField(section: string, key: string): string {
+  const re = new RegExp(`^\\s*${key}:(.*)$`, "im");
+  return section.match(re)?.[1]?.trim() ?? "";
 }
 
 function parseLabelCount(raw: string): number {
-  if (!raw || raw === "-" || /^none$/i.test(raw)) return 0;
+  if (raw === "0" || raw === "-") return 0;
   if (/^\d+$/.test(raw)) return Number(raw);
   return raw
-    .split(/[,;、]+/)
+    .split(";")
     .map((s) => s.trim())
     .filter(Boolean).length;
 }
@@ -343,11 +352,6 @@ function findTurnsFiles(dir: string): { arm: string; filePath: string }[] {
   return out;
 }
 
-const formatActor = (a: Actor) => ("ref" in a ? `${a.kind} ${a.ref}` : a.kind);
-const fmtVal = (v: Json) => (typeof v === "string" ? v : JSON.stringify(v));
-const toText = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v));
-const clip = (s: string) =>
-  s.trim().length > 160 ? `${s.trim().slice(0, 157)}...` : s.trim();
 const sum = <T>(xs: readonly T[], fn: (x: T) => number) =>
   xs.reduce((acc, x) => acc + fn(x), 0);
 const round2 = (n: number) => Math.round(n * 100) / 100;

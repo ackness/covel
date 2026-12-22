@@ -204,4 +204,56 @@ describe("covel play", () => {
     expect(okRes.exitCode).toBe(0);
     expect(okBuf.out.join("\n")).toContain("开场。");
   });
+
+  it("recovers from a failed turn in interactive play and stops with exit 1 under --say", async () => {
+    let failOnce = true;
+    const interactiveBuf = makeBufferIO(
+      ["去灯塔看灯油", "去灯塔看灯油", "/quit"],
+      true,
+    );
+    const interactiveRes = await runPlay({
+      dir: libDir("mist-harbor"),
+      models: {
+        host: scriptedModel([
+          "驳船靠岸。",
+          () => {
+            if (failOnce) {
+              failOnce = false;
+              throw new Error("ECONNRESET");
+            }
+            return "你走进了灯塔。";
+          },
+          "你走进了灯塔。",
+        ]),
+        keeper: scriptedModel([
+          { toolCalls: [{ name: "record", input: { summary: "开场" } }] },
+          { toolCalls: [{ name: "record", input: { summary: "进灯塔" } }] },
+        ]),
+      },
+      io: interactiveBuf.io,
+    });
+    expect(interactiveRes.exitCode).toBe(0);
+    expect(interactiveBuf.err.join("\n")).toContain("ECONNRESET");
+    expect(interactiveBuf.out.join("\n")).toContain("你走进了灯塔。");
+
+    const sayBuf = makeBufferIO();
+    const sayRes = await runPlay({
+      dir: libDir("mist-harbor"),
+      say: ["去灯塔看灯油"],
+      models: {
+        host: scriptedModel([
+          "驳船靠岸。",
+          () => {
+            throw new Error("network down");
+          },
+        ]),
+        keeper: scriptedModel([
+          { toolCalls: [{ name: "record", input: { summary: "开场" } }] },
+        ]),
+      },
+      io: sayBuf.io,
+    });
+    expect(sayRes.exitCode).toBe(1);
+    expect(sayBuf.err.join("\n")).toContain("network down");
+  });
 });

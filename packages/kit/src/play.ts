@@ -120,7 +120,8 @@ export async function runPlay(
 
     if (options.say && options.say.length > 0) {
       for (const line of options.say) {
-        if (!(await handleLine(line, game, library, store, gameId, io))) break;
+        if (!(await handleLine(line, game, library, store, gameId, io, false)))
+          break;
       }
       return { exitCode: 0 };
     }
@@ -129,7 +130,8 @@ export async function runPlay(
     for (;;) {
       const line = await io.readLine("\n> ");
       if (line === null) break;
-      if (!(await handleLine(line, game, library, store, gameId, io))) break;
+      if (!(await handleLine(line, game, library, store, gameId, io, true)))
+        break;
     }
     return { exitCode: 0 };
   } catch (err) {
@@ -173,6 +175,7 @@ async function handleLine(
   store: GameStore,
   gameId: string,
   io: PlayIO,
+  recoverErrors: boolean,
 ): Promise<boolean> {
   const input = raw.trim();
   if (!input) return true;
@@ -214,7 +217,14 @@ async function handleLine(
       io.write(`> ${text}`);
     }
   }
-  await showTurn(await game.play([{ text }]), library, store, gameId, io);
+  try {
+    await showTurn(await game.play([{ text }]), library, store, gameId, io);
+  } catch (err) {
+    if (!recoverErrors) throw err;
+    io.error(
+      `Turn failed (not saved; you can repeat it): ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
   return true;
 }
 

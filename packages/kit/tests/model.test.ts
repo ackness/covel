@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { GatewayOptions, TextGenerationResult } from "@covel/ai-provider";
 import type { ModelRequest } from "@covel/core";
 import {
+  inspectSlot,
   modelFromGateway,
   modelFromSlot,
   type TextGateway,
@@ -133,9 +134,9 @@ describe("modelFromGateway", () => {
     ]);
   });
 
-  it("maps toolChoice and falls back to auto when a provider cannot force a tool", async () => {
+  it("maps toolChoice, remembers forced-tool refusal, and notifies onRequest for retries", async () => {
     const inputs: TextGatewayInput[] = [];
-    let rejectForcedOnce = true;
+    let requestHooks = 0;
     const gateway: TextGateway = {
       resolveSlot() {
         return {
@@ -150,28 +151,39 @@ describe("modelFromGateway", () => {
       },
       async generateText(input) {
         inputs.push(input);
-        if (rejectForcedOnce && input.defaults?.toolChoice) {
-          rejectForcedOnce = false;
+        if (input.defaults?.toolChoice) {
           throw new Error("400: tool_choice forced function is not supported");
         }
         return baseResult();
       },
     };
 
-    const model = modelFromGateway(gateway, "keeper", { env: {} });
+    const model = modelFromGateway(gateway, "keeper", {
+      env: {},
+      onRequest: () => {
+        requestHooks += 1;
+      },
+    });
 
-    // 1. Forced tool rejected by provider -> automatically retries with auto.
+    // 1. First forced tool call fails, retries with auto -> 2 gateway requests & 2 onRequest hooks.
     await model(baseRequest({ toolChoice: { tool: "look" } }));
     expect(inputs[0]!.defaults).toEqual({ toolChoice: { name: "look" } });
     expect(inputs[1]!.defaults).toBeUndefined();
     expect(inputs[1]!.tools).toHaveLength(1);
+    expect(requestHooks).toBe(2);
 
-    // 2. toolChoice: "none" without tool history omits tools.
-    await model(baseRequest({ toolChoice: "none" }));
-    expect(inputs[2]!.tools).toBeUndefined();
+    // 2. Subsequent forced call remembers the refusal -> straight to auto (1 request only).
+    await model(baseRequest({ toolChoice: { tool: "look" } }));
+    expect(inputs).toHaveLength(3);
     expect(inputs[2]!.defaults).toBeUndefined();
+    expect(requestHooks).toBe(3);
 
-    // 3. Provider without function_calling capability does not force toolChoice.
+    // 3. toolChoice: "none" without tool history omits tools.
+    await model(baseRequest({ toolChoice: "none" }));
+    expect(inputs[3]!.tools).toBeUndefined();
+    expect(inputs[3]!.defaults).toBeUndefined();
+
+    // 4. Provider without function_calling capability does not force toolChoice.
     const noToolsGateway: TextGateway = {
       resolveSlot() {
         return {
@@ -191,9 +203,9 @@ describe("modelFromGateway", () => {
     };
     const model2 = modelFromGateway(noToolsGateway, "story", { env: {} });
     await model2(baseRequest({ toolChoice: { tool: "look" } }));
-    expect(inputs[3]!.defaults).toBeUndefined();
+    expect(inputs[4]!.defaults).toBeUndefined();
 
-    // 4. Anthropic with prior tool history keeps tools + tool_choice: none.
+    // 5. Anthropic with prior tool history keeps tools + tool_choice: none.
     const anthropicGateway: TextGateway = {
       resolveSlot() {
         return { protocol: "anthropic-messages-v1", metadata: {} };
@@ -217,8 +229,8 @@ describe("modelFromGateway", () => {
         ],
       }),
     );
-    expect(inputs[4]!.tools).toHaveLength(1);
-    expect(inputs[4]!.providerRequestMetadata).toEqual({
+    expect(inputs[5]!.tools).toHaveLength(1);
+    expect(inputs[5]!.providerRequestMetadata).toEqual({
       tool_choice: { type: "none" },
     });
   });
@@ -255,6 +267,11 @@ protocol = "openai-chat-v1"
       "utf-8",
     );
 
+    expect(inspectSlot("story", tomlPath)).toEqual({
+      slot: "story",
+      provider: "deepseek",
+      model: "deepseek-chat",
+    });
     const model = modelFromSlot("story", tomlPath);
     expect(typeof model).toBe("function");
     expect(() => modelFromSlot("missing", tomlPath)).toThrow(

@@ -1,21 +1,14 @@
 /**
- * Trial harness (`covel trial`): compares arms across multi-turn games with a
- * shared --max-calls hard cap, crash-safe per-game resume, and --yes guard.
+ * Trial harness (`covel trial`): validates trial specs, packages, slots, and
+ * setup.json on dry run, then schedules games across arms with a persistent
+ * calls.log --max-calls cap and crash-safe resume.
  */
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import {
   buildLibrary,
   loadPackage,
-  openGame,
   type Library,
   type Model,
 } from "@covel/core";
@@ -25,25 +18,21 @@ import {
   loadPackageCode,
   type PackageWithDir,
 } from "./load-code.js";
-import { modelFromSlot } from "./model.js";
+import { inspectSlot, type SlotTarget } from "./model.js";
 import { readPackageDir } from "./read-dir.js";
-import { jsonlStore } from "./store.js";
+import { runTrialGame, writeJsonAtomic } from "./trial-game.js";
 import {
   formatScoreReport,
   formatSummaryTable,
-  renderTurnsMarkdown,
   scoreTrialDir,
   summarizeTrial,
   type TrialSummary,
 } from "./trial-score.js";
 import {
-  buildTurnRecord,
   MaxCallsError,
-  wrapTrialModel,
   type CallCounter,
+  type CallMeta,
   type GameMetrics,
-  type RecordedCall,
-  type TurnRecord,
 } from "./trial-traffic.js";
 
 export const DEFAULT_MAX_CALLS = 450;
@@ -53,6 +42,12 @@ export interface TrialSpec {
   readonly language?: string;
   readonly arms: Readonly<Record<string, readonly string[]>>;
   readonly lines: readonly string[];
+}
+
+export interface TrialSetup {
+  readonly trialContent: string;
+  readonly host: SlotTarget;
+  readonly keeper: SlotTarget;
 }
 
 export interface TrialOptions {
@@ -69,7 +64,14 @@ export interface TrialOptions {
   readonly createModels?: (ctx: {
     readonly arm: string;
     readonly run: number;
+    readonly onHostRequest: () => void;
+    readonly onKeeperRequest: () => void;
   }) => { readonly host: Model; readonly keeper: Model };
+  /** Explicit provider/model metadata for tests when createModels skips llm.toml. */
+  readonly slotTargets?: {
+    readonly host: { readonly provider: string; readonly model: string };
+    readonly keeper: { readonly provider: string; readonly model: string };
+  };
   readonly random?: () => number;
 }
 
@@ -106,8 +108,7 @@ export function loadTrialSpec(filePath: string): TrialSpec {
     arms[armName] = dirs.map((d) => {
       if (typeof d !== "string" || !d.trim())
         throw new Error(`Trial arm "${armName}" has an invalid package path`);
-      const fromFile = path.resolve(baseDir, d);
-      return existsSync(fromFile) ? fromFile : path.resolve(process.cwd(), d);
+      return path.resolve(baseDir, d);
     });
   }
   if (Object.keys(arms).length === 0)
@@ -134,16 +135,27 @@ export async function runTrial(options: TrialOptions): Promise<TrialRunResult> {
       return { exitCode: 1, output: `${flag} must be a positive integer` };
   }
 
-  const spec = loadTrialSpec(options.file);
+  const absFile = path.resolve(options.file);
+  const trialContent = readFileSync(absFile, "utf-8");
+  const spec = loadTrialSpec(absFile);
   const armNames = Object.keys(spec.arms);
+
   const loadedArms = new Map<string, PackageWithDir[]>();
   const codePackages: PackageWithDir[] = [];
   const seenCodeDirs = new Set<string>();
+  const checkErrors: string[] = [];
+
   for (const arm of armNames) {
-    const entries = spec.arms[arm]!.map((dir) => ({
-      dir,
-      pkg: loadPackage(readPackageDir(dir)),
-    }));
+    const entries: PackageWithDir[] = [];
+    for (const dir of spec.arms[arm]!) {
+      try {
+        entries.push({ dir, pkg: loadPackage(readPackageDir(dir)) });
+      } catch (err) {
+        checkErrors.push(
+          `${dir} ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
     loadedArms.set(arm, entries);
     for (const e of entries) {
       if (e.pkg.hasCode && e.pkg.info && !seenCodeDirs.has(e.dir)) {
@@ -151,7 +163,27 @@ export async function runTrial(options: TrialOptions): Promise<TrialRunResult> {
         codePackages.push(e);
       }
     }
+    // Validate packages statically during dry run too (never executes code/).
+    const lib = buildLibrary(
+      entries.map((e) => e.pkg),
+      { code: "unchecked" },
+    );
+    checkErrors.push(...collectLibraryErrors(arm, entries, lib));
   }
+
+  const slotTargets = resolveSlotTargets(options, checkErrors);
+  if (checkErrors.length > 0 || !slotTargets) {
+    return { exitCode: 1, output: checkErrors.join("\n") };
+  }
+
+  const setup: TrialSetup = {
+    trialContent,
+    host: slotTargets.host,
+    keeper: slotTargets.keeper,
+  };
+  const setupPath = path.join(options.outDir, "setup.json");
+  const setupErr = checkExistingSetup(setupPath, setup);
+  if (setupErr) return { exitCode: 1, output: setupErr };
 
   const jobs = armNames.flatMap((arm) =>
     Array.from({ length: runs }, (_, i) => ({
@@ -165,12 +197,16 @@ export async function runTrial(options: TrialOptions): Promise<TrialRunResult> {
     const cached = readCompletedMetrics(job.runDir);
     if (cached) existing.set(job.runDir, cached);
   }
+  const callsLogPath = path.join(options.outDir, "calls.log");
+  const priorCalls = countLogLines(callsLogPath);
 
   const planLines = [
     `Trial: ${spec.name}`,
     `Arms: ${armNames.map((a) => `${a} (${runs} ${runs === 1 ? "run" : "runs"})`).join(", ")} — ${jobs.length} games total (${spec.lines.length} player lines each)`,
-    `Slots: host=${options.hostSlot}, keeper=${options.keeperSlot}`,
-    `Max model calls: ${maxCalls}`,
+    `Slots: host=${setup.host.slot} (${setup.host.provider}/${setup.host.model}), keeper=${setup.keeper.slot} (${setup.keeper.provider}/${setup.keeper.model})`,
+    priorCalls > 0
+      ? `Max model calls: ${maxCalls} (${priorCalls} already used)`
+      : `Max model calls: ${maxCalls}`,
     `Output: ${options.outDir}`,
   ];
   if (existing.size > 0) {
@@ -188,31 +224,47 @@ export async function runTrial(options: TrialOptions): Promise<TrialRunResult> {
   const libraries = await buildArmLibraries(loadedArms);
   if (typeof libraries === "string") return { exitCode: 1, output: libraries };
 
-  const sharedModels = options.createModels
-    ? undefined
-    : buildSlotModels(options.hostSlot, options.keeperSlot, options.configPath);
-  const counter: CallCounter = { count: 0, max: maxCalls, stopped: false };
+  mkdirSync(options.outDir, { recursive: true });
+  if (!existsSync(setupPath)) {
+    writeJsonAtomic(setupPath, `${JSON.stringify(setup, null, 2)}\n`);
+  }
+
   const results = new Map<string, GameMetrics>(existing);
   const pending = jobs.filter((j) => !existing.has(j.runDir));
+  const counter: CallCounter = {
+    count: priorCalls,
+    max: maxCalls,
+    stopped: pending.length > 0 && priorCalls >= maxCalls,
+    take(meta: CallMeta) {
+      if (this.count >= this.max) {
+        this.stopped = true;
+        throw new MaxCallsError(this.max);
+      }
+      this.count += 1;
+      appendFileSync(
+        callsLogPath,
+        `${JSON.stringify({ ts: new Date().toISOString(), ...meta })}\n`,
+        "utf-8",
+      );
+    },
+  };
 
   let cursor = 0;
   const worker = async (): Promise<void> => {
     while (cursor < pending.length && !counter.stopped) {
       const job = pending[cursor++]!;
-      const models = options.createModels
-        ? options.createModels({ arm: job.arm, run: job.run })
-        : sharedModels!;
       results.set(
         job.runDir,
-        await runOneGame({
-          spec,
+        await runTrialGame({
+          trialName: spec.name,
+          language: spec.language,
+          lines: spec.lines,
           arm: job.arm,
           run: job.run,
           runDir: job.runDir,
           library: libraries.get(job.arm)!,
-          models,
+          modelsConfig: options,
           counter,
-          random: options.random,
         }),
       );
     }
@@ -229,8 +281,8 @@ export async function runTrial(options: TrialOptions): Promise<TrialRunResult> {
     .filter((g): g is GameMetrics => g !== undefined);
   const summary = summarizeTrial({
     trial: spec.name,
-    hostSlot: options.hostSlot,
-    keeperSlot: options.keeperSlot,
+    host: setup.host,
+    keeper: setup.keeper,
     runsRequested: runs,
     maxCalls,
     totalModelCalls: counter.count,
@@ -238,8 +290,6 @@ export async function runTrial(options: TrialOptions): Promise<TrialRunResult> {
     armNames,
     games,
   });
-
-  mkdirSync(options.outDir, { recursive: true });
   writeJsonAtomic(
     path.join(options.outDir, "summary.json"),
     `${JSON.stringify(summary, null, 2)}\n`,
@@ -265,6 +315,94 @@ export function runTrialScore(dir: string): {
   }
 }
 
+function resolveSlotTargets(
+  options: TrialOptions,
+  errors: string[],
+): { readonly host: SlotTarget; readonly keeper: SlotTarget } | undefined {
+  if (options.createModels && !options.configPath) {
+    return {
+      host: {
+        slot: options.hostSlot,
+        provider: options.slotTargets?.host.provider ?? "scripted",
+        model: options.slotTargets?.host.model ?? "scripted",
+      },
+      keeper: {
+        slot: options.keeperSlot,
+        provider: options.slotTargets?.keeper.provider ?? "scripted",
+        model: options.slotTargets?.keeper.model ?? "scripted",
+      },
+    };
+  }
+  let host: SlotTarget | undefined;
+  let keeper: SlotTarget | undefined;
+  try {
+    host = inspectSlot(options.hostSlot, options.configPath);
+  } catch (err) {
+    errors.push(err instanceof Error ? err.message : String(err));
+  }
+  try {
+    keeper = inspectSlot(options.keeperSlot, options.configPath);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (!errors.includes(msg)) errors.push(msg);
+  }
+  return host && keeper ? { host, keeper } : undefined;
+}
+
+function checkExistingSetup(
+  setupPath: string,
+  current: TrialSetup,
+): string | undefined {
+  if (!existsSync(setupPath)) return undefined;
+  let saved: TrialSetup;
+  try {
+    saved = JSON.parse(readFileSync(setupPath, "utf-8")) as TrialSetup;
+  } catch {
+    return `Cannot read existing ${setupPath}; use a new --out directory.`;
+  }
+  const diffs: string[] = [];
+  if (saved.trialContent !== current.trialContent) diffs.push("trial file");
+  if (
+    saved.host?.slot !== current.host.slot ||
+    saved.host?.provider !== current.host.provider ||
+    saved.host?.model !== current.host.model
+  ) {
+    diffs.push(
+      `host (${saved.host?.slot} ${saved.host?.provider}/${saved.host?.model} vs ${current.host.slot} ${current.host.provider}/${current.host.model})`,
+    );
+  }
+  if (
+    saved.keeper?.slot !== current.keeper.slot ||
+    saved.keeper?.provider !== current.keeper.provider ||
+    saved.keeper?.model !== current.keeper.model
+  ) {
+    diffs.push(
+      `keeper (${saved.keeper?.slot} ${saved.keeper?.provider}/${saved.keeper?.model} vs ${current.keeper.slot} ${current.keeper.provider}/${current.keeper.model})`,
+    );
+  }
+  return diffs.length === 0
+    ? undefined
+    : `Output directory setup differs (${diffs.join("; ")}); use a new --out directory.`;
+}
+
+function collectLibraryErrors(
+  arm: string,
+  entries: readonly PackageWithDir[],
+  lib: Library,
+): string[] {
+  const errors = lib.problems.filter((p) => p.level === "error");
+  const dirByPkg = new Map(
+    entries
+      .filter((e) => e.pkg.info)
+      .map((e) => [e.pkg.info!.id, e.dir] as const),
+  );
+  const msgs = errors.map((p) =>
+    formatProblem(p, p.package ? dirByPkg.get(p.package) : undefined),
+  );
+  if (!lib.start) msgs.push(`Arm "${arm}" has no valid start item.`);
+  return msgs;
+}
+
 async function buildArmLibraries(
   loadedArms: ReadonlyMap<string, PackageWithDir[]>,
 ): Promise<Map<string, Library> | string> {
@@ -276,151 +414,18 @@ async function buildArmLibraries(
       entries.map((e) => e.pkg),
       { code },
     );
-    const errors = lib.problems.filter((p) => p.level === "error");
-    if (errors.length > 0 || !lib.start) {
-      const dirByPkg = new Map(
-        entries
-          .filter((e) => e.pkg.info)
-          .map((e) => [e.pkg.info!.id, e.dir] as const),
-      );
-      const msgs = errors.map((p) =>
-        formatProblem(p, p.package ? dirByPkg.get(p.package) : undefined),
-      );
-      if (!lib.start) msgs.push(`Arm "${arm}" has no valid start item.`);
-      return msgs.join("\n");
-    }
+    const errors = collectLibraryErrors(arm, entries, lib);
+    if (errors.length > 0) return errors.join("\n");
     libraries.set(arm, lib);
   }
   return libraries;
 }
 
-function buildSlotModels(
-  hostSlot: string,
-  keeperSlot: string,
-  configPath?: string,
-): { readonly host: Model; readonly keeper: Model } {
-  const host = modelFromSlot(hostSlot, configPath);
-  const keeper =
-    keeperSlot === hostSlot ? host : modelFromSlot(keeperSlot, configPath);
-  return { host, keeper };
-}
-
-async function runOneGame(params: {
-  readonly spec: TrialSpec;
-  readonly arm: string;
-  readonly run: number;
-  readonly runDir: string;
-  readonly library: Library;
-  readonly models: { readonly host: Model; readonly keeper: Model };
-  readonly counter: CallCounter;
-  readonly random?: () => number;
-}): Promise<GameMetrics> {
-  const { spec, arm, run, runDir, library, counter } = params;
-  // Reset any partial leftover from an earlier crashed attempt of this game.
-  rmSync(runDir, { recursive: true, force: true });
-  mkdirSync(runDir, { recursive: true });
-
-  const store = jsonlStore(path.join(runDir, "game.jsonl"));
-  const gameId = `${arm}-run-${run}`;
-  const calls: RecordedCall[] = [];
-  let activeTurn = 1;
-  let turnCapped = false;
-  const wrap = (role: "host" | "keeper", inner: Model) =>
-    wrapTrialModel({
-      role,
-      inner,
-      counter,
-      calls,
-      getTurn: () => activeTurn,
-      onCapped: () => {
-        turnCapped = true;
-      },
-    });
-
-  const game = await openGame({
-    id: gameId,
-    library,
-    store,
-    models: {
-      host: wrap("host", params.models.host),
-      keeper: wrap("keeper", params.models.keeper),
-    },
-    language: spec.language,
-    random: params.random,
-  });
-
-  const turns: TurnRecord[] = [];
-  let stoppedByMaxCalls = false;
-  let fatalError: string | undefined;
-  const steps: (string | undefined)[] = [undefined, ...spec.lines];
-
-  for (let i = 0; i < steps.length; i++) {
-    activeTurn = i + 1;
-    turnCapped = false;
-    const playerLine = steps[i];
-    const callStart = calls.length;
-    const t0 = Date.now();
-    let story = "";
-    let storyMs = 0;
-    let settledOk = false;
-    let turnNum = activeTurn;
-    let turnErr: string | undefined;
-    try {
-      const res = playerLine
-        ? await game.play([{ text: playerLine }])
-        : await game.start();
-      turnNum = res.turn;
-      story = res.story;
-      storyMs = Date.now() - t0;
-      settledOk = (await res.settled).ok;
-      if (turnCapped) turnErr = `Reached --max-calls limit (${counter.max})`;
-    } catch (err) {
-      storyMs = Date.now() - t0;
-      turnErr = err instanceof Error ? err.message : String(err);
-      fatalError = turnErr;
-      if (err instanceof MaxCallsError) turnCapped = true;
-    }
-    const settledMs = Date.now() - t0;
-    const { entries } = await store.read(gameId);
-    turns.push(
-      buildTurnRecord({
-        turn: turnNum,
-        playerLine,
-        ok: turnErr === undefined,
-        error: turnErr,
-        story,
-        storyMs,
-        settledMs,
-        turnCalls: calls.slice(callStart),
-        entries,
-        settledOk,
-      }),
-    );
-    if (turnCapped || counter.stopped) stoppedByMaxCalls = true;
-    if (stoppedByMaxCalls || fatalError !== undefined) break;
-  }
-
-  const complete = !stoppedByMaxCalls && fatalError === undefined;
-  const metrics: GameMetrics = {
-    arm,
-    run,
-    complete,
-    ...(stoppedByMaxCalls ? { stoppedByMaxCalls: true } : {}),
-    ...(fatalError ? { error: fatalError } : {}),
-    turns,
-  };
-  writeFileSync(
-    path.join(runDir, "turns.md"),
-    renderTurnsMarkdown(spec.name, arm, run, turns),
-    "utf-8",
-  );
-  if (complete) {
-    writeJsonAtomic(
-      path.join(runDir, "metrics.json"),
-      `${JSON.stringify(metrics, null, 2)}\n`,
-    );
-  }
-  return metrics;
+function countLogLines(filePath: string): number {
+  if (!existsSync(filePath)) return 0;
+  return readFileSync(filePath, "utf-8")
+    .split("\n")
+    .filter((l) => l.trim().length > 0).length;
 }
 
 function readCompletedMetrics(runDir: string): GameMetrics | undefined {
@@ -432,10 +437,4 @@ function readCompletedMetrics(runDir: string): GameMetrics | undefined {
   } catch {
     return undefined;
   }
-}
-
-function writeJsonAtomic(target: string, content: string): void {
-  const tmp = `${target}.tmp-${process.pid}-${Date.now()}`;
-  writeFileSync(tmp, content, "utf-8");
-  renameSync(tmp, target);
 }

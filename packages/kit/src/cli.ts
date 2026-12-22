@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 /**
  * CLI entry point for `covel check`, `covel play`, and `covel trial`.
  * Uses node:util parseArgs with one option table per command.
@@ -61,6 +60,33 @@ const fail = (msg: string): CliResult => ({
   stderr: `${msg}\n${USAGE}`,
 });
 
+function parseCommand<T extends NonNullable<ParseArgsConfig["options"]>>(
+  args: readonly string[],
+  options: T,
+) {
+  try {
+    const parsed = parseArgs({
+      args: [...args],
+      options,
+      allowPositionals: true,
+      strict: true,
+    });
+    if ((parsed.values as { help?: boolean }).help) {
+      return { ok: false as const, result: ok(USAGE) };
+    }
+    return {
+      ok: true as const,
+      values: parsed.values,
+      positionals: parsed.positionals,
+    };
+  } catch (err) {
+    return {
+      ok: false as const,
+      result: fail(err instanceof Error ? err.message : String(err)),
+    };
+  }
+}
+
 export async function runCli(argv: readonly string[]): Promise<CliResult> {
   const [cmd, ...rest] = argv;
   if (!cmd) return { exitCode: 1, stdout: "", stderr: USAGE };
@@ -73,18 +99,8 @@ export async function runCli(argv: readonly string[]): Promise<CliResult> {
 }
 
 function runCheckCmd(args: readonly string[]): CliResult {
-  let parsed;
-  try {
-    parsed = parseArgs({
-      args: [...args],
-      options: CHECK_OPTIONS,
-      allowPositionals: true,
-      strict: true,
-    });
-  } catch (err) {
-    return fail(err instanceof Error ? err.message : String(err));
-  }
-  if (parsed.values.help) return ok(USAGE);
+  const parsed = parseCommand(args, CHECK_OPTIONS);
+  if (!parsed.ok) return parsed.result;
   if (parsed.positionals.length === 0)
     return fail("Provide at least one package directory");
 
@@ -93,18 +109,8 @@ function runCheckCmd(args: readonly string[]): CliResult {
 }
 
 async function runPlayCmd(args: readonly string[]): Promise<CliResult> {
-  let parsed;
-  try {
-    parsed = parseArgs({
-      args: [...args],
-      options: PLAY_OPTIONS,
-      allowPositionals: true,
-      strict: true,
-    });
-  } catch (err) {
-    return fail(err instanceof Error ? err.message : String(err));
-  }
-  if (parsed.values.help) return ok(USAGE);
+  const parsed = parseCommand(args, PLAY_OPTIONS);
+  if (!parsed.ok) return parsed.result;
   if (parsed.positionals.length !== 1)
     return fail("covel play takes exactly one package directory");
 
@@ -123,18 +129,8 @@ async function runPlayCmd(args: readonly string[]): Promise<CliResult> {
 }
 
 async function runTrialCmd(args: readonly string[]): Promise<CliResult> {
-  let parsed;
-  try {
-    parsed = parseArgs({
-      args: [...args],
-      options: TRIAL_OPTIONS,
-      allowPositionals: true,
-      strict: true,
-    });
-  } catch (err) {
-    return fail(err instanceof Error ? err.message : String(err));
-  }
-  if (parsed.values.help) return ok(USAGE);
+  const parsed = parseCommand(args, TRIAL_OPTIONS);
+  if (!parsed.ok) return parsed.result;
 
   if (parsed.values.score) {
     const res = runTrialScore(parsed.values.score);
@@ -142,7 +138,6 @@ async function runTrialCmd(args: readonly string[]): Promise<CliResult> {
       ? ok(res.output)
       : { exitCode: 1, stdout: "", stderr: res.output };
   }
-
   if (parsed.positionals.length !== 1)
     return fail("covel trial takes one trial YAML file (or --score <dir>)");
   if (!parsed.values.host || !parsed.values.keeper || !parsed.values.out) {
@@ -189,9 +184,8 @@ function parseOptionalInt(
   flag: string,
 ): number | undefined | string {
   if (raw === undefined) return undefined;
-  if (!/^\d+$/.test(raw) || Number(raw) < 1) {
+  if (!/^\d+$/.test(raw) || Number(raw) < 1)
     return `${flag} must be a positive integer`;
-  }
   return Number(raw);
 }
 
