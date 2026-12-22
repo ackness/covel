@@ -22,8 +22,8 @@ import type {
 
 const ZH_HEADING = "## 已确认的补充";
 const EN_HEADING = "## Confirmed additions";
-const ANSWERED_QA_ZH = /^(?:[-*+]\s+)?问[：:]\s*([^\n]+?)\s*答[：:]\s*\S/;
-const ANSWERED_QA_EN = /^(?:[-*+]\s+)?Q:\s*([^\n]+?)\s+A:\s*\S/i;
+const QA_ZH = { q: /^问[：:]\s*/, a: /^\s*答[：:]\s*\S/ };
+const QA_EN = { q: /^q:\s*/i, a: /^\s*a:\s*\S/i };
 // Non-global pattern for .test() checks; global copy for replacement (newlines/tabs are kept/collapsed by flatText).
 const HAS_CONTROL_CHAR = new RegExp("[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f]");
 const CONTROL_CHARS = new RegExp(HAS_CONTROL_CHAR.source, "g");
@@ -228,7 +228,7 @@ function formatAppendChunk(
   const body = `${bullets.join("\n")}\n`;
   if (existingIdea.length === 0) return `${heading}\n\n${body}`;
   const endsWithNewline = existingIdea.endsWith("\n");
-  if (endsUnderConfirmedHeading(existingIdea, heading)) {
+  if (endsUnderConfirmedHeading(existingIdea)) {
     return `${endsWithNewline ? "" : "\n"}${body}`;
   }
   const endsWithBlankLine = /\r?\n[ \t]*\r?\n$/.test(existingIdea);
@@ -236,18 +236,16 @@ function formatAppendChunk(
   return `${sep}${heading}\n\n${body}`;
 }
 
-function endsUnderConfirmedHeading(idea: string, heading: string): boolean {
-  const clean = idea.startsWith("\uFEFF") ? idea.slice(1) : idea;
+const splitDocLines = (idea: string): string[] =>
+  (idea.startsWith("\uFEFF") ? idea.slice(1) : idea).split(/\r\n?|\n/);
+
+function endsUnderConfirmedHeading(idea: string): boolean {
   let lastHeading: string | undefined;
-  for (const line of clean.replace(/\r\n?/g, "\n").split("\n")) {
+  for (const line of splitDocLines(idea)) {
     const trimmed = line.trim();
     if (/^#{1,6}(?:\s|$)/.test(trimmed)) lastHeading = trimmed;
   }
-  return (
-    lastHeading === heading ||
-    lastHeading === ZH_HEADING ||
-    lastHeading === EN_HEADING
-  );
+  return lastHeading === ZH_HEADING || lastHeading === EN_HEADING;
 }
 
 /** Counts non-heading paragraphs in `idea` whose hash was not in the last organize. */
@@ -256,27 +254,23 @@ export function countUnorganizedParagraphs(
   record: Pick<CreateRecord, "paragraphHashes">,
 ): number {
   const seen = new Set(record.paragraphHashes);
-  const paragraphs = typeof idea === "string" ? splitIdea(idea) : idea;
-  let count = 0;
-  for (const p of paragraphs) {
-    if (!p.heading && !seen.has(sha256Hex(p.text))) count++;
-  }
-  return count;
+  return (typeof idea === "string" ? splitIdea(idea) : idea).filter(
+    (p) => !p.heading && !seen.has(sha256Hex(p.text)),
+  ).length;
 }
 
 /** Applies a finished PendingAppend (or direct choice batch) to a CreateRecord. */
-export function commitPendingAppend(
+export const commitPendingAppend = (
   record: CreateRecord,
   pending: PendingAppend,
-  nextIdeaHash?: string,
-): CreateRecord {
-  return applyProcessedToRecord(
+  nextIdeaHash = record.ideaHash,
+): CreateRecord =>
+  applyProcessedToRecord(
     record,
     pending.processedNumbers,
     pending.rejected,
-    nextIdeaHash ?? record.ideaHash,
+    nextIdeaHash,
   );
-}
 
 function applyProcessedToRecord(
   record: CreateRecord,
@@ -310,18 +304,26 @@ export function normalizeChoiceKey(text: string): string {
   return cleanSingleLine(text).toLowerCase();
 }
 
-/** Extracts normalized question keys already answered in `idea.md` (`问：... 答：` / `Q: ... A:`). */
-export function extractAnsweredQuestions(
-  paragraphs: readonly IdeaParagraph[],
-): Set<string> {
-  const out = new Set<string>();
-  const scan = (s: string) => {
-    const m = ANSWERED_QA_ZH.exec(s) ?? ANSWERED_QA_EN.exec(s);
-    if (m?.[1]) out.add(normalizeChoiceKey(m[1]));
-  };
-  for (const p of paragraphs) {
-    scan(p.text);
-    for (const line of p.text.split("\n")) scan(line.trim());
+/** Returns true if any single line of `idea` answers `question` (Q/A prefix + non-empty answer). */
+export function isAnswered(idea: string, question: string): boolean {
+  const qKey = normalizeChoiceKey(question);
+  if (!qKey) return false;
+  for (const rawLine of splitDocLines(idea)) {
+    const line = cleanSingleLine(rawLine).replace(/^[-*+]\s+/, "");
+    const pair = QA_ZH.q.test(line)
+      ? QA_ZH
+      : QA_EN.q.test(line)
+        ? QA_EN
+        : undefined;
+    if (!pair) continue;
+    const rest = line.replace(pair.q, "").toLowerCase();
+    if (!rest.startsWith(qKey)) continue;
+    const after = rest.slice(qKey.length);
+    if (
+      pair.a.test(after) &&
+      (pair === QA_ZH || !/^[a-z0-9]/.test(after) || !/[a-z0-9]$/.test(qKey))
+    )
+      return true;
   }
-  return out;
+  return false;
 }

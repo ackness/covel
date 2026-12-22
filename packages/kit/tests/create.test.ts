@@ -26,6 +26,7 @@ import {
   openGame,
   parseCreateRecord,
   RECORD_FILE,
+  sha256Hex,
   thingCount,
 } from "@covel/core";
 import { memoryStore, scriptedModel, silentJudge } from "@covel/core/testing";
@@ -2760,5 +2761,289 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
       "utf-8",
     );
     expect(itemsAfterQual).toContain("type: plug-a#task");
+  });
+
+  it("fix-3: rejects missing plugin on locked re-read (preserving startup resume), keeps pendingAppend on write EIO, and qualifies bare types after interactive wait", async () => {
+    const plugA = makeTempDir();
+    writeFileSync(
+      path.join(plugA, "package.yaml"),
+      [
+        "kind: plugin",
+        "id: plug-a",
+        "items:",
+        "  - type: type",
+        "    id: task",
+        "    fields:",
+        "      goal: text",
+      ].join("\n"),
+    );
+    const plugB = makeTempDir();
+    writeFileSync(
+      path.join(plugB, "package.yaml"),
+      [
+        "kind: plugin",
+        "id: plug-b",
+        "items:",
+        "  - type: type",
+        "    id: task",
+        "    fields:",
+        "      detail: text",
+      ].join("\n"),
+    );
+
+    // 1. Item 2: Window A waits without plugins; Window B adds plug-a + task `mission` (keeping #1 open).
+    // When Window A answers #1, locked re-read MUST reject immediately (missing plug-a) and write NOTHING!
+    const dir2 = makeTempDir();
+    writeFileSync(
+      path.join(dir2, IDEA_FILE),
+      "旧码头在雾里。\n\n还有个找信的委托，细节未定。\n",
+    );
+    const baseDraft = {
+      world: { id: "dock-race", name: "旧码头", language: "zh-CN" },
+      start: { item: "dock", from: [1] },
+      items: [{ from: [1], item: { type: "place", id: "dock", name: "码头" } }],
+      questions: [
+        {
+          question: "委托交给谁？",
+          why: "需要明确接委托的人",
+          suggest: "交给老船夫。",
+        },
+      ],
+      done: true,
+    };
+    const modelB = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              ...baseDraft,
+              items: [
+                ...baseDraft.items,
+                {
+                  from: [2],
+                  item: {
+                    type: "task",
+                    id: "mission",
+                    name: "找信",
+                    goal: "找到丢失的信",
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    ]);
+    let snapshotAfterB = { idea: "", record: "", items: "" };
+    const winAModel = scriptedModel([
+      { toolCalls: [{ name: "draft", input: baseDraft }] },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+    ]);
+    const winA = await runCreate({
+      dir: dir2,
+      model: winAModel,
+      io: {
+        interactive: true,
+        write() {},
+        error() {},
+        async readLine() {
+          const winB = await runCreate({
+            dir: dir2,
+            withDirs: [plugA],
+            model: modelB,
+          });
+          expect(winB.exitCode, winB.stderr).toBe(0);
+          snapshotAfterB = {
+            idea: readFileSync(path.join(dir2, IDEA_FILE), "utf-8"),
+            record: readFileSync(path.join(dir2, RECORD_FILE), "utf-8"),
+            items: readFileSync(path.join(dir2, GENERATED_ITEMS_FILE), "utf-8"),
+          };
+          return "交给老船夫。";
+        },
+      },
+    });
+    expect(winA.exitCode).toBe(1);
+    expect(winA.stderr).toContain("plug-a");
+    expect(winA.stderr).toContain("--with");
+    expect(winAModel.requests).toHaveLength(1);
+    expect(readFileSync(path.join(dir2, IDEA_FILE), "utf-8")).toBe(
+      snapshotAfterB.idea,
+    );
+    expect(readFileSync(path.join(dir2, RECORD_FILE), "utf-8")).toBe(
+      snapshotAfterB.record,
+    );
+    expect(readFileSync(path.join(dir2, GENERATED_ITEMS_FILE), "utf-8")).toBe(
+      snapshotAfterB.items,
+    );
+
+    // Startup resume order preserved: interrupted pendingAppend with `plugins: ["plug-a"]` still finishes resuming first even without `--with plug-a`.
+    const recB = parseCreateRecord(snapshotAfterB.record);
+    expect(recB.ok).toBe(true);
+    if (!recB.ok) return;
+    const beforeBuf = readFileSync(path.join(dir2, IDEA_FILE));
+    const pendingText =
+      "\n## 已确认的补充\n\n- 问：委托交给谁？ 答：老船夫。\n";
+    writeFileSync(
+      path.join(dir2, RECORD_FILE),
+      formatCreateRecord({
+        ...recB.record,
+        pendingAppend: {
+          beforeHash: sha256Hex(beforeBuf),
+          beforeSize: beforeBuf.length,
+          text: pendingText,
+          processedNumbers: [1],
+          rejected: [],
+        },
+      }),
+    );
+    const resumedWithoutWith = await runCreate({ dir: dir2 });
+    expect(resumedWithoutWith.stdout).toContain("#1");
+    expect(readFileSync(path.join(dir2, IDEA_FILE), "utf-8")).toContain(
+      "问：委托交给谁？ 答：老船夫。",
+    );
+    expect(resumedWithoutWith.exitCode).toBe(1);
+    expect(resumedWithoutWith.stderr).toContain("plug-a");
+
+    // 2. Same-class check: existing record has `plugins: ["plug-a"]` + bare `task` `mission` + open #1;
+    // passing `--with plug-a --with plug-b --answer 1=... --model` re-qualifies `task` -> `plug-a#task` after appendChoicesLocked!
+    const dirQual = makeTempDir();
+    writeFileSync(
+      path.join(dirQual, IDEA_FILE),
+      "旧码头在雾里。\n\n还有个找信的委托，细节未定。\n",
+    );
+    const initQual = await runCreate({
+      dir: dirQual,
+      withDirs: [plugA],
+      model: scriptedModel([
+        {
+          toolCalls: [
+            {
+              name: "draft",
+              input: {
+                ...baseDraft,
+                items: [
+                  ...baseDraft.items,
+                  {
+                    from: [2],
+                    item: {
+                      type: "task",
+                      id: "mission",
+                      name: "找信",
+                      goal: "找到丢失的信",
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ]),
+    });
+    expect(initQual.exitCode, initQual.stderr).toBe(0);
+    const winAQual = await runCreate({
+      dir: dirQual,
+      withDirs: [plugA, plugB],
+      answer: ["1=交给老船夫。"],
+      model: scriptedModel([
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+      ]),
+    });
+    expect(winAQual.exitCode, winAQual.stderr).toBe(0);
+    expect(
+      readFileSync(path.join(dirQual, GENERATED_ITEMS_FILE), "utf-8"),
+    ).toContain("plug-a#task");
+
+    // 3. Item 4: Case 3 complete-line commit write failure (EIO) must NOT be caught as decode error or clear pendingAppend!
+    const dir4 = makeTempDir();
+    const ideaOrig = "盐井村在山脚。\n";
+    writeFileSync(path.join(dir4, IDEA_FILE), ideaOrig);
+    const setup4 = await runCreate({
+      dir: dir4,
+      model: scriptedModel([
+        {
+          toolCalls: [
+            {
+              name: "draft",
+              input: {
+                world: { id: "salt-eio", name: "盐井村", language: "zh-CN" },
+                start: { item: "village", from: [1] },
+                items: [
+                  {
+                    from: [1],
+                    item: { type: "place", id: "village", name: "盐井村" },
+                  },
+                ],
+                questions: [
+                  {
+                    question: "井水咸吗？",
+                    why: "需要设定",
+                    suggest: "很咸。",
+                  },
+                ],
+                suggestions: [
+                  {
+                    title: "添一口古钟",
+                    text: "村口添一口古钟。",
+                    why: "丰富场景",
+                  },
+                ],
+                done: true,
+              },
+            },
+          ],
+        },
+      ]),
+    });
+    expect(setup4.exitCode, setup4.stderr).toBe(0);
+    const rec4 = parseCreateRecord(
+      readFileSync(path.join(dir4, RECORD_FILE), "utf-8"),
+    );
+    expect(rec4.ok).toBe(true);
+    if (!rec4.ok) return;
+    const origBuf4 = readFileSync(path.join(dir4, IDEA_FILE));
+    const pending4 = "\n## 已确认的补充\n\n- 问：井水咸吗？ 答：很咸。\n";
+    writeFileSync(
+      path.join(dir4, IDEA_FILE),
+      `${ideaOrig}${pending4}\n作者自己又补了一句。\n`,
+    );
+    writeFileSync(
+      path.join(dir4, RECORD_FILE),
+      formatCreateRecord({
+        ...rec4.record,
+        pendingAppend: {
+          beforeHash: sha256Hex(origBuf4),
+          beforeSize: origBuf4.length,
+          text: pending4,
+          processedNumbers: [1, 2],
+          rejected: [{ kind: "suggestion", text: "村口添一口古钟。" }],
+        },
+      }),
+    );
+
+    let writeCalls = 0;
+    const eioRes = await runCreate({
+      dir: dir4,
+      fsHooks: {
+        writeAtomic(filePath, content) {
+          writeCalls++;
+          if (writeCalls === 1) throw new Error("EIO: disk write failed");
+          writeFileSync(filePath, content);
+        },
+      },
+    });
+    expect(eioRes.exitCode).toBe(1);
+    expect(eioRes.stderr).toContain("EIO: disk write failed");
+    expect(eioRes.stderr).not.toContain("未自动追加");
+    expect(writeCalls).toBe(1);
+    const recAfterEio = parseCreateRecord(
+      readFileSync(path.join(dir4, RECORD_FILE), "utf-8"),
+    );
+    expect(recAfterEio.ok).toBe(true);
+    if (!recAfterEio.ok) return;
+    expect(recAfterEio.record.pendingAppend?.rejected).toEqual([
+      { kind: "suggestion", text: "村口添一口古钟。" },
+    ]);
   });
 });

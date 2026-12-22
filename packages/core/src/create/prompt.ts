@@ -316,7 +316,7 @@ export function buildOrganizeUserPrompt(opts: {
         `# Surviving items from previous draft (already loaded; re-submit with ALL fields and copy unchanged fields verbatim when updating)\n${opts.survivingItems
           .map(
             ({ from, item }) =>
-              `- \`${typeof item.id === "string" ? item.id : "?"}\` | from: [${quoteNums(from)}] | ${neutralizeTags(JSON.stringify(item))}`,
+              `- \`${typeof item.id === "string" ? item.id : "?"}\` | from: [${quoteNums(from)}] | ${JSON.stringify(item).replace(/</g, "\\u003c")}`,
           )
           .join("\n")}`,
       );

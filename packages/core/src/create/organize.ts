@@ -24,11 +24,7 @@ import {
   type TypeItem,
 } from "../types.js";
 import { isRecord, parsePositiveInt, sameJson, toJson } from "../values.js";
-import {
-  cleanSingleLine,
-  extractAnsweredQuestions,
-  normalizeChoiceKey,
-} from "./choices.js";
+import { cleanSingleLine, isAnswered, normalizeChoiceKey } from "./choices.js";
 import { sha256Hex } from "./hash.js";
 import {
   buildOrganizeSystemPrompt,
@@ -140,24 +136,19 @@ export async function organize(
     (prev.plugins.length !== pluginIds.length ||
       prev.plugins.some((id, i) => id !== pluginIds[i]));
 
-  const answeredQuestionKeys = extractAnsweredQuestions(paragraphs);
   const openQuestions: OpenQuestion[] = prev
-    ? prev.questions.filter(
-        (q) => !answeredQuestionKeys.has(normalizeChoiceKey(q.question)),
-      )
+    ? prev.questions.filter((q) => !isAnswered(options.idea, q.question))
     : [];
   const openSuggestions: OpenSuggestion[] = prev ? [...prev.suggestions] : [];
   const rejected: readonly RejectedEntry[] = prev ? [...prev.rejected] : [];
-  const rejectedQuestionKeys = new Set(
-    rejected
-      .filter((r) => r.kind === "question")
-      .map((r) => normalizeChoiceKey(r.text)),
-  );
-  const rejectedSuggestionKeys = new Set(
-    rejected
-      .filter((r) => r.kind === "suggestion")
-      .map((r) => normalizeChoiceKey(r.text)),
-  );
+  const rejectedKeys = (kind: RejectedEntry["kind"]) =>
+    new Set(
+      rejected
+        .filter((r) => r.kind === kind)
+        .map((r) => normalizeChoiceKey(r.text)),
+    );
+  const rejectedQuestionKeys = rejectedKeys("question");
+  const rejectedSuggestionKeys = rejectedKeys("suggestion");
   let nextNumber = prev?.nextNumber ?? 1;
 
   const followUp = options.followUp === true;
@@ -341,19 +332,18 @@ export async function organize(
           from: snap.world.id,
         });
         if (!resolved.ok) continue;
-        if (resolved.ref === PLAYER) {
+        const ch = publicPlayable.get(resolved.ref);
+        const holderDesc =
+          resolved.ref === PLAYER
+            ? '"player" stock (items held by the player are immediately public)'
+            : ch
+              ? `public playable character "${ch.id}" (${ch.name}) stock (picking that character immediately reveals it to the player)`
+              : undefined;
+        if (holderDesc) {
           pushIssue({
             itemId: item.id,
-            message: `thing "${item.id}": a secret thing cannot start in "player" stock (items held by the player are immediately public); give it to a non-playable character or place, or remove secret: true`,
+            message: `thing "${item.id}": a secret thing cannot start in ${holderDesc}; give it to a non-playable character or place, or remove secret: true`,
           });
-        } else {
-          const ch = publicPlayable.get(resolved.ref);
-          if (ch) {
-            pushIssue({
-              itemId: item.id,
-              message: `thing "${item.id}": a secret thing cannot start in public playable character "${ch.id}" (${ch.name}) stock (picking that character immediately reveals it to the player); give it to a non-playable character or place, or remove secret: true`,
-            });
-          }
         }
       }
     }
@@ -473,15 +463,15 @@ export async function organize(
                 return;
               }
               const trimmed = id.trim();
-              if (removeSet.has(trimmed)) removeDupes.add(trimmed);
-              else removeSet.add(trimmed);
+              if (!removeSet.has(trimmed)) removeSet.add(trimmed);
+              else if (!removeDupes.has(trimmed)) {
+                removeDupes.add(trimmed);
+                callUnattributed.push(
+                  `remove: duplicate item id "${trimmed}" in the same call`,
+                );
+              }
             });
           }
-        }
-        for (const dup of removeDupes) {
-          callUnattributed.push(
-            `remove: duplicate item id "${dup}" in the same call`,
-          );
         }
 
         const rawItems = raw.items;
@@ -575,30 +565,32 @@ export async function organize(
               return;
             }
 
-            const current = draftItems.get(validated.id);
+            const prevAccepted = survivingById.get(validated.id);
             if (
-              current &&
-              survivingById.has(validated.id) &&
-              !sameRecordedItem(current, validated.recorded) &&
+              prevAccepted &&
+              !sameRecordedItem(prevAccepted, validated.recorded) &&
               !pluginsChanged &&
               !flaggedIds.has(validated.id)
             ) {
               const hasNewBasis =
                 validated.recorded.from.some((q) => newParagraphTexts.has(q)) &&
-                current.from.every(
+                prevAccepted.from.every(
                   (q) =>
                     !newParagraphTexts.has(q) ||
                     validated.recorded.from.includes(q),
                 );
               if (!hasNewBasis) {
+                draftItems.set(validated.id, prevAccepted);
                 notes.push(
-                  `Kept current draft item "${validated.id}" unchanged because the resubmission had no new source basis (cite all new paragraphs already supporting it).`,
+                  `Restored last accepted item "${validated.id}" unchanged because the resubmission had no new source basis (cite all new paragraphs already supporting it).`,
                 );
                 return;
               }
             }
 
             draftItems.set(validated.id, validated.recorded);
+            if (prevAccepted)
+              survivingById.set(validated.id, validated.recorded);
             acceptedItems++;
           });
         }
@@ -665,7 +657,13 @@ export async function organize(
               });
               return;
             }
-            if (seenKeys.has(parsed.key)) return;
+            if (
+              seenKeys.has(parsed.key) ||
+              (parsed.question &&
+                isAnswered(options.idea, parsed.question.question))
+            ) {
+              return;
+            }
             if (target.length >= max) {
               callRejected.push({
                 id: label,
@@ -693,7 +691,6 @@ export async function organize(
             raw.questions,
             new Set([
               ...rejectedQuestionKeys,
-              ...answeredQuestionKeys,
               ...openQuestions.map((q) => normalizeChoiceKey(q.question)),
             ]),
             MAX_OPEN_QUESTIONS,
@@ -736,8 +733,13 @@ export async function organize(
             !warnedUnusedNew,
           );
           if (check.triggeredUnusedNew) warnedUnusedNew = true;
-          for (const iss of check.issues) {
-            if (iss.itemId) flaggedIds.add(iss.itemId);
+          if (
+            newParagraphs.length > 0 &&
+            [...survivingById.keys()].every((id) => draftItems.has(id))
+          ) {
+            for (const iss of check.issues) {
+              if (iss.itemId) flaggedIds.add(iss.itemId);
+            }
           }
 
           const allDoneErrors = [
@@ -880,31 +882,21 @@ function inspectPlugins(plugins: readonly LoadedPackage[]):
     }
   | { readonly ok: false; readonly error: string } {
   if (plugins.length === 0) return { ok: true, pluginTypes: [], pluginIds: [] };
+  const fail = (error: string) => ({ ok: false as const, error });
   for (const pkg of plugins) {
     const err = pkg.problems.find((p) => p.level === "error");
-    if (!pkg.info) {
-      return {
-        ok: false,
-        error: `Plugin package failed to load: ${err?.message ?? "invalid package.yaml"}`,
-      };
-    }
-    if (pkg.info.kind !== "plugin") {
-      return {
-        ok: false,
-        error: `--with package "${pkg.info.id}" is a world, not a plugin`,
-      };
-    }
-    if (err) {
-      return {
-        ok: false,
-        error: `Plugin "${pkg.info.id}" has load error: ${err.message}`,
-      };
-    }
+    if (!pkg.info)
+      return fail(
+        `Plugin package failed to load: ${err?.message ?? "invalid package.yaml"}`,
+      );
+    if (pkg.info.kind !== "plugin")
+      return fail(`--with package "${pkg.info.id}" is a world, not a plugin`);
+    if (err)
+      return fail(`Plugin "${pkg.info.id}" has load error: ${err.message}`);
   }
   const lib = buildLibrary(plugins, { code: "unchecked" });
   const libErr = lib.problems.find((p) => p.level === "error");
-  if (libErr)
-    return { ok: false, error: `Plugin library error: ${libErr.message}` };
+  if (libErr) return fail(`Plugin library error: ${libErr.message}`);
   return {
     ok: true,
     pluginTypes: [...lib.items.values()]

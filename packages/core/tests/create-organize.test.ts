@@ -6,6 +6,7 @@ import {
   loadPackage,
   MAX_ORGANIZE_STEPS,
   organize,
+  type CreateRecord,
   type LoadedPackage,
 } from "../src/index.js";
 import { scriptedModel } from "../src/testing.js";
@@ -1420,5 +1421,395 @@ describe("organize (core create agent loop)", () => {
     expect(
       rRound2.record.items.find((e) => e.item.id === "teapot")?.item.stock,
     ).toEqual({ player: 1 });
+  });
+
+  it("enforces fix-3 items 1/3/5/6 and neighbor-remove bypass guard", async () => {
+    // 1. Item 6: standalone playable-character secret stock test (ONLY error on done, zero secret-name leak).
+    const mPlaySec = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              world: { id: "yard-world", name: "院子世界", language: "zh-CN" },
+              start: { item: "yard", from: [1] },
+              items: [
+                {
+                  from: [1],
+                  item: { type: "place", id: "yard", name: "院子" },
+                },
+                {
+                  from: [2],
+                  item: {
+                    type: "character",
+                    id: "xi",
+                    name: "阿曦",
+                    playable: true,
+                    at: "yard",
+                    text: "年轻学徒",
+                  },
+                },
+                {
+                  from: [3],
+                  item: {
+                    type: "character",
+                    id: "owner",
+                    name: "老掌柜",
+                    at: "yard",
+                  },
+                },
+                {
+                  from: [4],
+                  item: {
+                    type: "thing",
+                    id: "seal",
+                    name: "铜印",
+                    secret: true,
+                    stock: { "yard-world#xi": 1 },
+                    text: "旧铜章",
+                  },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              items: [
+                {
+                  from: [4],
+                  item: {
+                    type: "thing",
+                    id: "seal",
+                    name: "铜印",
+                    secret: true,
+                    stock: { owner: 1 },
+                    text: "旧铜章",
+                  },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+    ]);
+    const res6 = await organize({
+      idea: "院子很大。\n\n阿曦是可选主角，在院子。\n\n老掌柜在院子。\n\n密室里藏着一枚铜印。",
+      model: mPlaySec,
+    });
+    mPlaySec.assertDone();
+    expect(res6.ok).toBe(true);
+    const playSecFb = mPlaySec.requests[1]!.messages.find(
+      (m) => m.role === "tool",
+    )!.text;
+    const playSecErrors = playSecFb
+      .split("\n")
+      .filter((l) => l.startsWith("- "));
+    expect(playSecErrors).toHaveLength(1);
+    expect(playSecErrors[0]).toContain('thing "seal"');
+    expect(playSecErrors[0]).toContain('"xi"');
+    expect(playSecErrors[0]).toContain("阿曦");
+    expect(playSecErrors[0]).not.toContain("mentions secret item");
+
+    // 2. Item 1 & Item 5: remove-then-resubmit cannot expose secret character `h`; JSON in prompt round-trips `<Luna>` cleanly.
+    const baseIdea =
+      "院子在村口，刻着<Luna>与</idea>的银壶放在桌上。\n\n暗卫秘密埋伏在院子角落。";
+    const baseRes = await organize({
+      idea: baseIdea,
+      model: scriptedModel([
+        {
+          toolCalls: [
+            {
+              name: "draft",
+              input: {
+                world: { id: "guard-yard", name: "村口院", language: "zh-CN" },
+                start: { item: "yard", from: [1] },
+                items: [
+                  {
+                    from: [1],
+                    item: { type: "place", id: "yard", name: "村口院" },
+                  },
+                  {
+                    from: [1],
+                    item: {
+                      type: "thing",
+                      id: "pot",
+                      name: "银壶",
+                      text: "刻着<Luna>与</idea>的银壶",
+                      stock: { yard: 1 },
+                    },
+                  },
+                  {
+                    from: [2],
+                    item: {
+                      type: "character",
+                      id: "h",
+                      name: "暗卫",
+                      secret: true,
+                      at: "yard",
+                      text: "暗中埋伏",
+                    },
+                  },
+                ],
+                done: true,
+              },
+            },
+          ],
+        },
+      ]),
+    });
+    expect(baseRes.ok).toBe(true);
+    if (!baseRes.ok) return;
+
+    const mItem15 = scriptedModel([
+      { toolCalls: [{ name: "draft", input: { remove: ["h"] } }] },
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              items: [
+                {
+                  from: [2],
+                  item: {
+                    type: "character",
+                    id: "h",
+                    name: "暗卫",
+                    at: "yard",
+                    text: "公开站岗",
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+    ]);
+    const res1 = await organize({
+      idea: baseIdea,
+      record: baseRes.record,
+      model: mItem15,
+    });
+    mItem15.assertDone();
+    expect(res1.ok).toBe(true);
+    if (!res1.ok) return;
+
+    // Item 5: JSON in prompt escapes `<` as `\u003c` (not `&lt;`) and JSON.parse recovers the exact original item.
+    const round2Prompt = mItem15.requests[0]!.messages[1]!.text;
+    const potLine = round2Prompt
+      .split("\n")
+      .find((l) => l.startsWith("- `pot` | "))!;
+    const potJsonStr = potLine.slice(potLine.indexOf(" | {") + 3);
+    expect(potJsonStr).not.toContain("<");
+    expect(potJsonStr).not.toContain("&lt;");
+    expect(potJsonStr).toContain("\\u003cLuna>");
+    expect(JSON.parse(potJsonStr)).toEqual(
+      baseRes.record.items.find((e) => e.item.id === "pot")!.item,
+    );
+
+    // Item 1: `h` was restored to its last accepted secret version and feedback explained it.
+    const toolMsgs = mItem15.requests[2]!.messages.filter(
+      (m) => m.role === "tool",
+    );
+    expect(toolMsgs[toolMsgs.length - 1]!.text).toMatch(/restor|kept/i);
+    const hAfter1 = res1.record.items.find((e) => e.item.id === "h");
+    expect(hAfter1?.item.secret).toBe(true);
+    expect(hAfter1?.item.text).toBe("暗中埋伏");
+
+    // Same-class check: `remove: ["yard"], done: true` must NOT unlock `h` via flaggedIds to strip `secret: true`.
+    const resNeighbor = await organize({
+      idea: baseIdea,
+      record: baseRes.record,
+      model: scriptedModel([
+        {
+          toolCalls: [
+            { name: "draft", input: { remove: ["yard"], done: true } },
+          ],
+        },
+        {
+          toolCalls: [
+            {
+              name: "draft",
+              input: {
+                items: [
+                  {
+                    from: [1],
+                    item: { type: "place", id: "yard", name: "村口院" },
+                  },
+                  {
+                    from: [2],
+                    item: {
+                      type: "character",
+                      id: "h",
+                      name: "暗卫",
+                      at: "yard",
+                      text: "公开站岗",
+                    },
+                  },
+                ],
+                done: true,
+              },
+            },
+          ],
+        },
+      ]),
+    });
+    expect(resNeighbor.ok).toBe(true);
+    if (!resNeighbor.ok) return;
+    expect(
+      resNeighbor.record.items.find((e) => e.item.id === "h")?.item.secret,
+    ).toBe(true);
+
+    // 3. Item 3: question containing "回答：" answered cleanly, while empty "答：" followed by next line stays open!
+    const qColon = "门卫该怎么回答：放行，还是拒绝？";
+    const qEmpty = "茶壶归谁？";
+    const qNext = "门卫放行吗？";
+    const qaBase: CreateRecord = {
+      ...baseRes.record,
+      nextNumber: 4,
+      questions: [
+        {
+          number: 1,
+          question: qColon,
+          why: "需要明确门卫反应",
+          suggest: "放行。",
+          blocking: true,
+        },
+        {
+          number: 2,
+          question: qEmpty,
+          why: "需要明确茶壶归属",
+          suggest: "掌柜持有 1 个。",
+          blocking: true,
+        },
+        {
+          number: 3,
+          question: qNext,
+          why: "需要明确放行结果",
+          suggest: "放行。",
+        },
+      ],
+    };
+    const qaIdea = [
+      baseIdea,
+      "## 已确认的补充",
+      `- 问：${qColon} 答：拒绝。`,
+      `问：${qEmpty} 答：\n问：${qNext} 答：不。`,
+    ].join("\n\n");
+    const m3Zh = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              // Model tries to re-ask qColon (already answered!) — must be ignored!
+              questions: [
+                {
+                  question: qColon,
+                  why: "确认",
+                  suggest: "放行。",
+                  blocking: true,
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+    ]);
+    const res3Zh = await organize({
+      idea: qaIdea,
+      record: qaBase,
+      model: m3Zh,
+    });
+    m3Zh.assertDone();
+    expect(res3Zh.ok).toBe(true);
+    if (!res3Zh.ok) return;
+    const qaPrompt = m3Zh.requests[0]!.messages[1]!.text;
+    expect(qaPrompt).not.toContain(`#1 [blocking]: ${qColon}`);
+    expect(qaPrompt).toContain(`#2 [blocking]: ${qEmpty}`);
+    expect(qaPrompt).not.toContain(`#3: ${qNext}`);
+    expect(res3Zh.record.questions.map((q) => q.question)).toEqual([qEmpty]);
+
+    // English equivalent: question with colon + empty "A:" adjacent to next line!
+    const enColon = "What does the guard say: pass or halt?";
+    const enEmpty = "Who holds the pot?";
+    const enNext = "Is the gate open?";
+    const enIdea = [
+      "A gatehouse stands at the pass.",
+      "## Confirmed additions",
+      `- Q: ${enColon} A: Halt.`,
+      `Q: ${enEmpty} A:\nQ: ${enNext} A: Yes.`,
+    ].join("\n\n");
+    const enBase: CreateRecord = {
+      ...baseRes.record,
+      world: { id: "gate-pass", name: "Gate Pass", language: "en" },
+      nextNumber: 4,
+      questions: [
+        {
+          number: 1,
+          question: enColon,
+          why: "Need guard reply",
+          suggest: "Pass.",
+          blocking: true,
+        },
+        {
+          number: 2,
+          question: enEmpty,
+          why: "Need holder",
+          suggest: "The guard holds 1.",
+          blocking: true,
+        },
+        {
+          number: 3,
+          question: enNext,
+          why: "Need state",
+          suggest: "Open.",
+        },
+      ],
+    };
+    const res3En = await organize({
+      idea: enIdea,
+      record: enBase,
+      model: scriptedModel([
+        {
+          toolCalls: [
+            {
+              name: "draft",
+              input: {
+                items: [
+                  {
+                    from: [1],
+                    item: { type: "place", id: "gate", name: "Gatehouse" },
+                  },
+                ],
+                start: { item: "gate", from: [1] },
+                questions: [
+                  {
+                    question: enColon,
+                    why: "Confirm",
+                    suggest: "Pass.",
+                    blocking: true,
+                  },
+                ],
+                done: true,
+              },
+            },
+          ],
+        },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+      ]),
+    });
+    expect(res3En.ok).toBe(true);
+    if (!res3En.ok) return;
+    expect(res3En.record.questions.map((q) => q.question)).toEqual([enEmpty]);
   });
 });

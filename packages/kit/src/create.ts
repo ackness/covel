@@ -218,14 +218,10 @@ export async function runCreate(options: CreateOptions): Promise<CreateResult> {
     if (!pluginsRes.ok) return fail(pluginsRes.error);
     const { withPkgs, pluginTypes } = pluginsRes;
 
+    const qualify = (rec: CreateRecord) =>
+      checkRecordPlugins(rec, withPkgs, pluginTypes, options.dir, uiLang);
     if (record) {
-      const checked = checkRecordPlugins(
-        record,
-        withPkgs,
-        pluginTypes,
-        options.dir,
-        uiLang,
-      );
+      const checked = qualify(record);
       if (!checked.ok) return fail(checked.error);
       record = checked.record;
     }
@@ -311,16 +307,6 @@ export async function runCreate(options: CreateOptions): Promise<CreateResult> {
         emitListing(readIdea(), record);
         return finish(0);
       }
-      // Re-qualify bare plugin table names in memory after re-reading disk record.
-      const rechecked = checkRecordPlugins(
-        record,
-        withPkgs,
-        pluginTypes,
-        options.dir,
-        uiLang,
-      );
-      if (!rechecked.ok) return fail(rechecked.error);
-      record = rechecked.record;
     }
 
     // 9. Build model (counted requests, outside any lock).
@@ -341,6 +327,11 @@ export async function runCreate(options: CreateOptions): Promise<CreateResult> {
     const interactive = Boolean(io?.interactive && io.readLine);
 
     for (;;) {
+      if (record) {
+        const checked = qualify(record);
+        if (!checked.ok) return fail(checked.error);
+        record = checked.record;
+      }
       const ideaBeforeModel = readIdea();
       const unseenChoicesOnly =
         record !== undefined &&
@@ -435,7 +426,11 @@ export async function runCreate(options: CreateOptions): Promise<CreateResult> {
             options.dir,
             options.signal,
             () => {
-              const latestRec = readRecordIfPresent(root, withPkgs);
+              const latestRec = readRecordIfPresent(
+                root,
+                withPkgs,
+                options.dir,
+              );
               if (!latestRec.ok) return latestRec.error;
               if (latestRec.record?.writing) return midWriteError(options.dir);
               const snap = readPackageDirStats(root);
@@ -582,7 +577,7 @@ function validateCreateDir(
     return { ok: false, error: errorText(err) };
   }
 
-  const recRes = readRecordIfPresent(root, withPkgs);
+  const recRes = readRecordIfPresent(root, withPkgs, displayDir);
   if (!recRes.ok) return recRes;
   return {
     ok: true,
@@ -601,6 +596,7 @@ const sizeLimitError = (name: string, bytes: number) =>
 function readRecordIfPresent(
   root: string,
   withPkgs?: readonly LoadedPackage[],
+  displayDir?: string,
 ):
   | {
       readonly ok: true;
@@ -621,11 +617,14 @@ function readRecordIfPresent(
   const parsed = parseCreateRecord(raw);
   if (!parsed.ok) return errResult(invalidRecordError(parsed.error));
   if (withPkgs && parsed.record.plugins.length > 0) {
-    const { missing, origTypes } = resolveOrigPlugins(parsed.record, withPkgs);
-    if (missing.length === 0) {
-      const qual = qualifyRecordPluginTypes(parsed.record, origTypes);
-      if (!qual.ok) return errResult(invalidRecordError(qual.error));
-    }
+    const checked = checkRecordPlugins(
+      parsed.record,
+      withPkgs,
+      undefined,
+      displayDir ?? root,
+      pickPlainLanguage(parsed.record.world.language, ""),
+    );
+    if (!checked.ok) return checked;
   }
   return { ok: true, record: parsed.record, raw };
 }
@@ -649,7 +648,7 @@ export function resolveOrigPlugins(
 function checkRecordPlugins(
   record: CreateRecord,
   withPkgs: readonly LoadedPackage[],
-  activePluginTypes: readonly TypeItem[],
+  activePluginTypes: readonly TypeItem[] | undefined,
   dir: string,
   lang: PlainLanguage,
 ):
@@ -901,16 +900,17 @@ function finishPendingAppendInLock(
   const expectedLines = splitTrimmedLines(pending.text).filter(
     (l) => l.length > 0 && !/^#{1,6}(?:\s|$)/.test(l),
   );
+  let decodedDoc: string | undefined;
   try {
-    const docLines = new Set(splitTrimmedLines(UTF8_KEEP_BOM.decode(rawBuf)));
-    if (
-      expectedLines.length > 0 &&
-      expectedLines.every((line) => docLines.has(line))
-    ) {
-      return commit(pending.beforeHash);
-    }
+    decodedDoc = UTF8_KEEP_BOM.decode(rawBuf);
   } catch {
     // Undecodable bytes fall through to conflict handling.
+  }
+  if (decodedDoc !== undefined && expectedLines.length > 0) {
+    const docLines = new Set(splitTrimmedLines(decodedDoc));
+    if (expectedLines.every((line) => docLines.has(line))) {
+      return commit(pending.beforeHash);
+    }
   }
 
   // Case 4: diverged without complete lines — deliver unwritten text FIRST, then clear pendingAppend.
@@ -1378,7 +1378,7 @@ async function promptConfirmRulesInteractive(opts: {
         const freshFiles = freshSnap.files;
         const freshPluginFiles = withDirs.map((d) => readPackageDir(d));
         const freshWithPkgs = freshPluginFiles.map((f) => loadPackage(f));
-        const latestRec = readRecordIfPresent(root, freshWithPkgs);
+        const latestRec = readRecordIfPresent(root, freshWithPkgs, dir);
         if (!latestRec.ok) return latestRec.error;
         if (latestRec.record?.writing) return midWriteError(dir);
 
