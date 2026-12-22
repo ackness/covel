@@ -204,6 +204,8 @@ export default {
 Field shorthand is the same everywhere: a kind, or an object with `kind` and its
 limits.
 
+The reason a `guard` gives is read by every agent; keep secrets out of it.
+
 Keep everything a game must remember in states. A variable of the module is shared
 by all games, gone after a restart and not touched by undo.
 

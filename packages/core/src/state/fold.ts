@@ -81,10 +81,7 @@ export const copyJson = (value: Json): Json => {
   return r.ok ? r.value : null;
 };
 
-export const copyItem = <T extends Item>(item: T): T => {
-  const r = toJson(item as unknown);
-  return r.ok ? (r.value as unknown as T) : item;
-};
+export const copyItem = <T extends Item>(item: T): T => structuredClone(item);
 
 /** Formats any thrown value without ever throwing itself. */
 export function errorMessage(err: unknown): string {

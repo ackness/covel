@@ -154,7 +154,7 @@ function readRef(ref: string, ctx: LookContext): string {
             charStates
               .map(
                 (st) =>
-                  `- ${st.ref} (${neutralizeTags(st.name)})${st.secret ? " [secret]" : ""}: ${formatValue(draft.read(st, item.ref))}`,
+                  `- ${st.ref} (${capName(st.name)})${st.secret ? " [secret]" : ""}: ${formatValue(draft.read(st, item.ref))}`,
               )
               .join("\n"),
         });

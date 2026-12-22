@@ -1,12 +1,14 @@
 /** Shared tool-calling loop for both the host and keeper agents. */
 import { errorMessage } from "../state/index.js";
 import type {
+  Json,
   Model,
   ModelMessage,
   ModelTool,
   ModelToolCall,
   Problem,
 } from "../types.js";
+import { sameJson } from "../values.js";
 import { abortError, callModel, type CallBudget } from "./budget.js";
 
 export interface AgentLoopOptions {
@@ -63,42 +65,48 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<{
     });
 
     const listed = new Set(tools.map((t) => t.name));
+    const answered: { readonly call: ModelToolCall; readonly text: string }[] =
+      [];
     for (const call of reply.toolCalls) {
-      if (opts.signal.aborted) throw abortError(opts.signal.reason);
-      if (!opts.budget.spend()) {
-        messages.push({
-          role: "tool",
-          callId: call.id,
-          text: "Error: call limit reached; finish without more tool calls.",
-        });
-        continue;
-      }
-      if (!listed.has(call.name)) {
-        messages.push({
-          role: "tool",
-          callId: call.id,
-          text: `Error: unknown tool "${call.name}".`,
-        });
-        continue;
-      }
-      try {
-        const text = await opts.runTool(call, opts.signal, step);
-        if (opts.signal.aborted) throw abortError(opts.signal.reason);
-        messages.push({ role: "tool", callId: call.id, text });
-      } catch (err) {
-        if (opts.signal.aborted) throw abortError(opts.signal.reason);
-        opts.report({
-          level: "error",
-          message: `Tool "${call.name}" threw: ${errorMessage(err)}`,
-        });
-        messages.push({
-          role: "tool",
-          callId: call.id,
-          text: "Error: the tool failed.",
-        });
-      }
+      // Some models stutter; the same call twice in one reply runs once.
+      const twin = answered.find(
+        (a) =>
+          a.call.name === call.name &&
+          sameJson(a.call.input as Json, call.input as Json),
+      );
+      const text = twin
+        ? twin.text
+        : await answerCall(call, listed.has(call.name), step, opts);
+      answered.push({ call, text });
+      messages.push({ role: "tool", callId: call.id, text });
     }
     if (opts.shouldStop?.()) return { text: "", messages };
   }
   return { text: "", messages };
+}
+
+async function answerCall(
+  call: ModelToolCall,
+  listed: boolean,
+  step: number,
+  opts: AgentLoopOptions,
+): Promise<string> {
+  const { signal } = opts;
+  if (signal.aborted) throw abortError(signal.reason);
+  if (!opts.budget.spend())
+    return "Error: call limit reached; finish without more tool calls.";
+  if (!listed) return `Error: unknown tool "${call.name}".`;
+  let text: string;
+  try {
+    text = await opts.runTool(call, signal, step);
+  } catch (err) {
+    text = "Error: the tool failed.";
+    if (!signal.aborted)
+      opts.report({
+        level: "error",
+        message: `Tool "${call.name}" threw: ${errorMessage(err)}`,
+      });
+  }
+  if (signal.aborted) throw abortError(signal.reason);
+  return text;
 }

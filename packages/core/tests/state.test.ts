@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { Draft, errorMessage, foldLog } from "../src/state/index.js";
+import { copyItem, Draft, errorMessage, foldLog } from "../src/state/index.js";
 import { memoryStore, scriptedModel } from "../src/testing.js";
 import {
   StaleGameError,
   type Actor,
   type ChangeRequest,
   type GuardedChange,
+  type Json,
   type LogEntry,
 } from "../src/types.js";
 import { buildTestLibrary, makeChar, makeNote, makeState } from "./helpers.js";
@@ -290,6 +291,16 @@ describe("Draft", () => {
     expect(thrown).toBe('guard for "world#throwing" failed');
     expect(draft.problems[0]?.message).toContain("boom in guard");
     expect(draft.value({ kind: "host" }, "world#throwing")).toBe(5);
+  });
+
+  it("copies items however deeply their data is nested", () => {
+    let nested: Json = "end";
+    for (let i = 0; i < 40; i++) nested = [nested];
+    const item = makeChar("w", "c", { data: { nested, role: "keeper" } });
+    const copy = copyItem(item);
+    expect(copy).toEqual(item);
+    (copy.data as Record<string, Json>).role = "changed";
+    expect(item.data.role).toBe("keeper");
   });
 
   it("omits why from guards and omits key when the character is hidden from the guard's package", () => {

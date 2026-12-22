@@ -9,6 +9,7 @@ import type {
   TriggerItem,
 } from "../types.js";
 import {
+  capName,
   fitStoryBlock,
   formatSpecSummary,
   formatStateValues,
@@ -32,6 +33,10 @@ export function buildKeeperMessages(
   const items = [...keeperLib.items.values()];
   const chars = items.filter((i): i is CharacterItem => i.type === "character");
   const players = new Set(state.players);
+  // The list may be cut, so those the keeper needs most come first.
+  const rank = (ch: CharacterItem) =>
+    players.has(ch.ref) ? 0 : story.text.includes(ch.name) ? 1 : 2;
+  const known = [...chars].sort((a, b) => rank(a) - rank(b));
   const states = items.filter((i): i is StateItem => i.type === "state");
   const omit = (label: string) => (n: number) =>
     `... (${n} more ${label} omitted)`;
@@ -66,19 +71,19 @@ export function buildKeeperMessages(
       states.map((st) => {
         const meta = `${formatSpecSummary(st.spec)}${st.each ? ", each character" : ""}`;
         const rule = st.rule ? ` — ${neutralizeTags(st.rule)}` : "";
-        return `- ${st.ref} (${neutralizeTags(st.name)}) [${meta}]: ${formatStateValues(st, draft, chars)}${rule}`;
+        return `- ${st.ref} (${capName(st.name)}) [${meta}]: ${formatStateValues(st, draft, chars)}${rule}`;
       }),
       4_000,
       omit("states"),
     ),
     section(
       "# Known characters",
-      chars.map((ch) => {
+      known.map((ch) => {
         const tag = players.has(ch.ref) ? " [player]" : "";
         const blurb = ch.text
           ? `: ${truncateText(neutralizeTags(ch.text).replace(/\s+/g, " "), 120, "...")}`
           : "";
-        return `- ${ch.ref} (${neutralizeTags(ch.name)})${tag}${blurb}`;
+        return `- ${ch.ref} (${capName(ch.name)})${tag}${blurb}`;
       }),
       3_000,
       omit("characters"),

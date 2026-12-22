@@ -232,7 +232,7 @@ export function formatStateValues(
   return chars
     .map(
       (c) =>
-        `${neutralizeTags(c.name)} (${c.ref}): ${formatValue(draft.read(st, c.ref))}`,
+        `${capName(c.name)} (${c.ref}): ${formatValue(draft.read(st, c.ref))}`,
     )
     .join(", ");
 }

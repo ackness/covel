@@ -135,7 +135,7 @@ function formatActions(actions: readonly PlayerAction[], lib: Library): string {
     .map((a) => {
       if (!a.character) return neutralizeTags(a.text);
       const item = lib.items.get(a.character);
-      return `${item ? `${neutralizeTags(item.name)} (${item.ref})` : a.character}: ${neutralizeTags(a.text)}`;
+      return `${item ? `${capName(item.name)} (${item.ref})` : a.character}: ${neutralizeTags(a.text)}`;
     })
     .join("\n");
 }
@@ -252,14 +252,14 @@ export function buildHostMessages(opts: {
       const blurb = ch.text.trim()
         ? `: ${truncateText(neutralizeTags(ch.text).replace(/\s+/g, " "), 300, "...")}`
         : "";
-      return `- ${ch.ref} (${neutralizeTags(ch.name)})${blurb}`;
+      return `- ${ch.ref} (${capName(ch.name)})${blurb}`;
     });
 
   const createdLines = [...draft.state.created.values()]
     .reverse()
     .map(
       (i) =>
-        `- ${i.ref} [${typeOf(i)}]: ${neutralizeTags(i.name)}${secretTag(i.secret)}`,
+        `- ${i.ref} [${typeOf(i)}]: ${capName(i.name)}${secretTag(i.secret)}`,
     );
 
   const secretBlock = renderTriggerSection(
@@ -279,7 +279,7 @@ export function buildHostMessages(opts: {
             !baseLibrary.items.has(st.ref) && st.rule
               ? ` | ${formatSpecSummary(st.spec)} — ${neutralizeTags(st.rule)}`
               : "";
-          return `- ${st.ref} (${neutralizeTags(st.name)})${secretTag(st.secret)}: ${formatStateValues(st, draft, chars)}${extra}`;
+          return `- ${st.ref} (${capName(st.name)})${secretTag(st.secret)}: ${formatStateValues(st, draft, chars)}${extra}`;
         }),
       4_000,
     ),

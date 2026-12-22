@@ -173,6 +173,13 @@ function addHappened(raw: Json, rec: RecordState): string | undefined {
   return undefined;
 }
 
+/** Characters first: a change can name one from the same call. */
+const RECORD_FIELDS = [
+  ["characters", addCharacter],
+  ["changes", addChange],
+  ["happened", addHappened],
+] as const;
+
 export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
   readonly ok: boolean;
   readonly watched: ReadonlySet<string>;
@@ -221,11 +228,6 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
       return "Error: record input must be an object.";
     const input = clean.value;
 
-    for (const k of ["changes", "characters", "happened"] as const) {
-      if (input[k] !== undefined && !Array.isArray(input[k]))
-        return `Error: ${k} must be a list.`;
-    }
-
     // All record calls in one model reply belong to the same round.
     if (step !== roundStep) {
       roundStep = step;
@@ -241,17 +243,14 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
       summaries.push(summary);
 
     const refused: string[] = [];
-    const lists: readonly [
-      Json | undefined,
-      (raw: Json, r: RecordState) => string | undefined,
-    ][] = [
-      [input.characters, addCharacter],
-      [input.changes, addChange],
-      [input.happened, addHappened],
-    ];
-    for (const [entries, applyEntry] of lists) {
-      for (const entry of Array.isArray(entries) ? entries : []) {
-        const err = applyEntry(entry, rec);
+    for (const [field, add] of RECORD_FIELDS) {
+      const entries = input[field] ?? [];
+      if (!Array.isArray(entries)) {
+        refused.push(`${field}: must be a list`);
+        continue;
+      }
+      for (const entry of entries) {
+        const err = add(entry, rec);
         if (err) refused.push(err);
       }
     }

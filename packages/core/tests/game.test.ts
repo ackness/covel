@@ -1267,7 +1267,8 @@ describe("openGame and full turn lifecycle", () => {
     const store = memoryStore();
 
     const plum = { changes: [{ state: "bag", push: "plum", why: "taken" }] };
-    const host = scriptedModel(["Turn 1.", "Turn 2.", "Turn 3."]);
+    const fig = { changes: [{ state: "bag", push: "fig", why: "taken" }] };
+    const host = scriptedModel(["Turn 1.", "Turn 2.", "Turn 3.", "Turn 4."]);
     const keeper = scriptedModel([
       // Turn 1 round 1: pushes apple + invalid >4000-char entry.
       keep("Initial.", {
@@ -1310,6 +1311,15 @@ describe("openGame and full turn lifecycle", () => {
       },
       { toolCalls: [{ name: "record", input: plum }] },
       keep("A plum was taken.", plum),
+      // Turn 4: one call twice, and one whose list is not a list.
+      {
+        toolCalls: [
+          { name: "record", input: { summary: "More fruit.", ...fig } },
+          { name: "record", input: { summary: "More fruit.", ...fig } },
+          { name: "record", input: { changes: fig.changes[0] } },
+        ],
+      },
+      keep("Corrected."),
     ]);
 
     const game = await openGame({
@@ -1347,7 +1357,79 @@ describe("openGame and full turn lifecycle", () => {
     );
     expect(keeper.requests.at(-1)!.toolChoice).toEqual({ tool: "record" });
     expect(game.view().values["w#bag"]).toEqual(["apple", "pear", "plum"]);
+
+    await (
+      await game.play([{ text: "take a fig" }])
+    ).settled;
+    expect(
+      keeper.requests
+        .at(-1)!
+        .messages.slice(-3)
+        .map((m) => m.text),
+    ).toEqual([
+      "Recorded: bag.",
+      "Recorded: bag.",
+      expect.stringContaining("- changes: must be a list"),
+    ]);
+    expect(game.view().values["w#bag"]).toEqual([
+      "apple",
+      "pear",
+      "plum",
+      "fig",
+    ]);
     keeper.assertDone();
+  });
+
+  it("shows the keeper the characters that matter first and takes no answer about an event it was not shown", async () => {
+    const library = buildTestLibrary([
+      {
+        id: "w",
+        start: "s",
+        items: [
+          makeNote("w", "s"),
+          ...Array.from({ length: 150 }, (_, i) =>
+            makeChar("w", `c${i}`, { name: `Extra ${i} of many` }),
+          ),
+          makeChar("w", "smith", { name: "Mara", text: "x".repeat(200) }),
+          makeChar("w", "hero", {
+            name: "Hero",
+            playable: true,
+          }),
+          ...Array.from({ length: 12 }, (_, i) =>
+            makeTrigger("w", `m${10 + i}`, "x".repeat(280), []),
+          ),
+          makeTrigger("w", "z-cut", "Not shown any more.", [
+            { kind: "tell", text: "never" },
+          ]),
+        ],
+      },
+    ]);
+    const store = memoryStore();
+    const keeper = scriptedModel([
+      keep("Mara waves.", { happened: ["z-cut"] }),
+      keep("Mara waves."),
+    ]);
+    const game = await openGame({
+      id: "cut",
+      library,
+      store,
+      models: { host: scriptedModel(["Mara waves at you."]), keeper },
+    });
+    await (
+      await game.start({ character: "w#hero" })
+    ).settled;
+
+    const prompt = keeper.requests[0]!.messages.at(-1)!.text;
+    const known = prompt.split("# Known characters\n")[1]!.split("\n");
+    expect(known[0]).toBe("- w#hero (Hero) [player]");
+    expect(known[1]).toContain("- w#smith (Mara): xxx");
+    expect(prompt).toContain("more characters omitted");
+    expect(prompt).not.toContain("z-cut");
+    expect(keeper.requests[1]!.messages.at(-1)!.text).toContain(
+      'happened "z-cut": unknown event',
+    );
+    const { entries } = await store.read("cut");
+    expect(entries.some((e) => e.event.type === "trigger")).toBe(false);
   });
 
   it("validates limits and language before reading store, isolates choices, rejects start on non-empty log without settling, and survives null-proto throws", async () => {
