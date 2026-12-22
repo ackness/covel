@@ -108,21 +108,34 @@ export function misfit(
   }
 }
 
+/** The first reason a record does not fit its fields, for whoever wrote it in play. */
 export function misfitFields(
   fields: FieldSpecs,
   value: JsonRecord,
 ): string | undefined {
+  return allMisfits(fields, value)[0]?.reason;
+}
+
+/** Every field that does not fit, so that an author sees all mistakes at once. */
+export function allMisfits(
+  fields: FieldSpecs,
+  value: JsonRecord,
+): { readonly field: string; readonly reason: string }[] {
+  const found: { field: string; reason: string }[] = [];
   for (const key of Object.keys(value))
     if (!Object.hasOwn(fields, key))
-      return `has no field "${key}"; it has: ${Object.keys(fields).join(", ")}`;
+      found.push({
+        field: key,
+        reason: `has no field "${key}"; it has: ${Object.keys(fields).join(", ")}`,
+      });
   for (const [key, field] of Object.entries(fields)) {
     // Not value[key] alone: "constructor" exists on every object.
     const own = Object.hasOwn(value, key) ? value[key] : undefined;
     if (own === undefined && field.optional) continue;
     const reason = misfit(field.spec, own);
-    if (reason) return `field "${key}" ${reason}`;
+    if (reason) found.push({ field: key, reason: `field "${key}" ${reason}` });
   }
-  return undefined;
+  return found;
 }
 
 /** Limits of values whose inside no spec describes. */

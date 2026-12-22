@@ -1,7 +1,13 @@
 /** Player-facing game view without secrets or author problems. */
 import { extendLibrary, restrictLibrary } from "../items/index.js";
 import type { CharacterItem, Json, Library, StateItem } from "../types.js";
-import { copyItem, copyJson, readStateValue, type GameState, type StoryTurn } from "./fold.js";
+import {
+  copyItem,
+  copyJson,
+  readStateValue,
+  type GameState,
+  type StoryTurn,
+} from "./fold.js";
 
 export interface GameView {
   readonly turn: number;
@@ -26,7 +32,12 @@ export function buildView(library: Library, state: GameState): GameView {
       .map((st): [string, Json] => [
         st.ref,
         st.each === "character"
-          ? Object.fromEntries(chars.map((c) => [c.ref, copyJson(readStateValue(st, state, c.ref))]))
+          ? Object.fromEntries(
+              chars.map((c) => [
+                c.ref,
+                copyJson(readStateValue(st, state, c.ref)),
+              ]),
+            )
           : copyJson(readStateValue(st, state)),
       ]),
   );

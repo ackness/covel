@@ -157,7 +157,7 @@ describe("openGame and full turn lifecycle", () => {
             input: {
               changes: [
                 {
-                  state: "Lamp Oil",
+                  state: "oil",
                   add: -5,
                   why: "SECRET_REASON_SHOULD_NOT_LEAK",
                 },
@@ -601,6 +601,89 @@ describe("openGame and full turn lifecycle", () => {
     expect(host.requests[0]!.messages.at(-1)!.text).toContain("25");
     await t2.settled;
     keeper.assertDone();
+
+    // Crash recovery also settles before undo when reopening an unsettled turn.
+    const store2 = memoryStore();
+    const { revision: rev2 } = await store2.read("crash-undo");
+    await store2.append("crash-undo", rev2, crashedEntries);
+    const keeper2 = scriptedModel([
+      keep("Recovered before undo.", {
+        changes: [{ state: "oil", set: 42, why: "recovered" }],
+      }),
+    ]);
+    const game2 = await openGame({
+      id: "crash-undo",
+      library,
+      store: store2,
+      models: { host: scriptedModel([]), keeper: keeper2 },
+    });
+    await game2.undo(1);
+    expect(game2.view().values["harbor#oil"]).toBe(42);
+    keeper2.assertDone();
+  });
+
+  it("deduplicates the same ability call between host and trigger within one turn", async () => {
+    let rollCalls = 0;
+    const lib = buildTestLibrary([
+      {
+        id: "w",
+        start: "s",
+        items: [
+          makeNote("w", "s", { text: "Start." }),
+          makeState("w", "go", { kind: "flag" }, false),
+          makeTrigger("w", "t", { state: "w#go", test: { is: true } }, [
+            { kind: "call", ability: "d#roll", input: { b: 2, a: 1 } },
+          ]),
+        ],
+      },
+      {
+        id: "d",
+        code: {
+          abilities: {
+            roll: {
+              description: "roll once",
+              input: { a: "number", b: "number" },
+              run(input) {
+                rollCalls++;
+                return {
+                  total: (input.a as number) + (input.b as number),
+                  rollCalls,
+                };
+              },
+            },
+          },
+        },
+      },
+    ]);
+
+    const host = scriptedModel([
+      {
+        toolCalls: [
+          { name: "roll", input: { a: 1, b: 2 } },
+          {
+            name: "change",
+            input: { changes: [{ state: "go", set: true, why: "trigger" }] },
+          },
+        ],
+      },
+      "Rolled once.",
+    ]);
+    const keeper = scriptedModel([keep("Kept.")]);
+    const store = memoryStore();
+    const game = await openGame({
+      id: "same-turn",
+      library: lib,
+      store,
+      models: { host, keeper },
+    });
+    const t1 = await game.start();
+    const s1 = await t1.settled;
+    expect(s1).toEqual({ ok: true, problems: [] });
+    expect(rollCalls).toBe(1);
+    const loggedCalls = (await store.read("same-turn")).entries.filter(
+      (e) => e.event.type === "call",
+    );
+    expect(loggedCalls).toHaveLength(2);
   });
 
   it("aborts cleanly in the middle of a tool call leaving the log untouched", async () => {

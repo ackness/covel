@@ -1,5 +1,9 @@
 /** Package code runner (`runCode`), ability/onTurnEnd invocation, and tool naming. */
-import { fieldsToJsonSchema, readFields, restrictLibrary } from "../items/index.js";
+import {
+  fieldsToJsonSchema,
+  readFields,
+  restrictLibrary,
+} from "../items/index.js";
 import {
   copyItem,
   copyJson,
@@ -23,7 +27,13 @@ import type { TurnBudget, TurnCallCache } from "./budget.js";
 
 export const ABILITY_TIMEOUT_MS = 20_000;
 export const DIRECT_ABILITY_LIMIT = 12;
-export const HOST_KERNEL_TOOLS = new Set(["look", "change", "create", "plan", "happened"]);
+export const HOST_KERNEL_TOOLS = new Set([
+  "look",
+  "change",
+  "create",
+  "plan",
+  "happened",
+]);
 const VALID_NAME = /^[a-zA-Z0-9_-]{1,64}$/;
 
 export interface AbilityEnv {
@@ -46,13 +56,17 @@ export type AbilityCallOutcome =
 
 export function abortError(reason?: unknown): Error {
   if (reason instanceof Error) return reason;
-  const err = new Error(typeof reason === "string" && reason ? reason : "Aborted");
+  const err = new Error(
+    typeof reason === "string" && reason ? reason : "Aborted",
+  );
   err.name = "AbortError";
   return err;
 }
 
 export function buildAbilityRegistry(library: Library): AbilityRegistry {
-  const all = [...library.abilities.values()].sort((a, b) => a.ref.localeCompare(b.ref));
+  const all = [...library.abilities.values()].sort((a, b) =>
+    a.ref.localeCompare(b.ref),
+  );
   const counts = new Map<string, number>();
   for (const a of all) counts.set(a.name, (counts.get(a.name) ?? 0) + 1);
   const byToolName = new Map<string, Ability>();
@@ -60,10 +74,12 @@ export function buildAbilityRegistry(library: Library): AbilityRegistry {
   const used = new Set<string>(HOST_KERNEL_TOOLS);
 
   for (const a of all) {
-    const bare = counts.get(a.name) === 1 && !used.has(a.name) && VALID_NAME.test(a.name);
+    const bare =
+      counts.get(a.name) === 1 && !used.has(a.name) && VALID_NAME.test(a.name);
     let name = bare
       ? a.name
-      : `${a.package}_${a.name}`.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64) || "ability";
+      : `${a.package}_${a.name}`.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64) ||
+        "ability";
     if (used.has(name)) {
       for (let i = 2; ; i++) {
         const next = `${name.slice(0, 63 - String(i).length)}_${i}`;
@@ -85,12 +101,18 @@ export function selectInitialAbilities(
   recent: readonly string[],
   limit = DIRECT_ABILITY_LIMIT,
 ): string[] {
-  const all = [...library.abilities.values()].sort((a, b) => a.ref.localeCompare(b.ref));
+  const all = [...library.abilities.values()].sort((a, b) =>
+    a.ref.localeCompare(b.ref),
+  );
   if (all.length <= limit) return all.map((a) => a.ref);
   const suggested = new Set(library.packages.flatMap((p) => p.suggests));
   const picked: string[] = [];
   const add = (ref: string) => {
-    if (picked.length < limit && !picked.includes(ref) && library.abilities.has(ref))
+    if (
+      picked.length < limit &&
+      !picked.includes(ref) &&
+      library.abilities.has(ref)
+    )
       picked.push(ref);
   };
   for (const ref of recent) add(ref);
@@ -113,9 +135,11 @@ function makeContext(
   env: AbilityEnv,
 ): AbilityContext {
   const pkg = ownerPackageOf(actor)!;
-  const view = () => restrictLibrary(sub.library, (i) => !i.secret || i.package === pkg);
+  const view = () =>
+    restrictLibrary(sub.library, (i) => !i.secret || i.package === pkg);
   const alive = () => {
-    if (closed() || signal.aborted) throw new Error("AbilityContext is no longer active");
+    if (closed() || signal.aborted)
+      throw new Error("AbilityContext is no longer active");
   };
 
   async function ask(prompt: string): Promise<string>;
@@ -128,7 +152,8 @@ function makeContext(
     fields?: Readonly<Record<string, Json>>,
   ): Promise<string | Readonly<Record<string, Json>>> {
     alive();
-    if (!env.budget.spend()) throw new Error("Turn call limit or deadline reached");
+    if (!env.budget.spend())
+      throw new Error("Turn call limit or deadline reached");
     if (!fields) {
       const r = await env.model({
         messages: [{ role: "user", text: prompt }],
@@ -200,7 +225,8 @@ function makeContext(
       return [...lib.items.values()]
         .filter((i) =>
           i.type === "other"
-            ? i.typeName === type || (typeRef !== undefined && i.definedBy === typeRef)
+            ? i.typeName === type ||
+              (typeRef !== undefined && i.definedBy === typeRef)
             : i.type === type,
         )
         .map(copyItem);
@@ -215,7 +241,10 @@ export async function runCode<T>(
   actor: Actor,
   env: AbilityEnv,
   work: (ctx: AbilityContext) => Promise<T> | T,
-): Promise<{ readonly value: T } | { readonly failure: string; readonly timedOut: boolean }> {
+): Promise<
+  | { readonly value: T }
+  | { readonly failure: string; readonly timedOut: boolean }
+> {
   if (env.signal?.aborted) throw abortError(env.signal.reason);
   const sub = draft.fork();
   const ac = new AbortController();
@@ -224,10 +253,17 @@ export async function runCode<T>(
 
   const onParent = () => ac.abort(env.signal?.reason ?? abortError());
   env.signal?.addEventListener("abort", onParent, { once: true });
-  const ms = Math.min(ABILITY_TIMEOUT_MS, env.budget.remainingMs() ?? ABILITY_TIMEOUT_MS);
+  const ms = Math.min(
+    ABILITY_TIMEOUT_MS,
+    env.budget.remainingMs() ?? ABILITY_TIMEOUT_MS,
+  );
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<never>((_, reject) => {
-    ac.signal.addEventListener("abort", () => reject(abortError(ac.signal.reason)), { once: true });
+    ac.signal.addEventListener(
+      "abort",
+      () => reject(abortError(ac.signal.reason)),
+      { once: true },
+    );
     timer = setTimeout(() => {
       timedOut = true;
       ac.abort(new Error(`timed out after ${ABILITY_TIMEOUT_MS / 1000}s`));
@@ -263,14 +299,22 @@ export async function invokeAbility(
 ): Promise<AbilityCallOutcome> {
   const cleanIn = toJson(rawInput);
   if (!cleanIn.ok || !isRecord(cleanIn.value))
-    return { error: cleanIn.ok ? "input must be a JSON object" : cleanIn.reason };
+    return {
+      error: cleanIn.ok ? "input must be a JSON object" : cleanIn.reason,
+    };
   const input = cleanIn.value;
   const bad = misfitFields(ability.input, input);
   if (bad) return { error: bad };
 
   const cached = env.callCache.find(ability.ref, input);
   if (cached !== undefined) {
-    draft.push({ type: "call", by, ability: ability.ref, input, output: cached });
+    draft.push({
+      type: "call",
+      by,
+      ability: ability.ref,
+      input,
+      output: cached,
+    });
     return { output: cached, cached: true };
   }
   if (env.spendBudget && !env.budget.spend()) {
@@ -285,11 +329,21 @@ export async function invokeAbility(
     };
   }
 
-  const res = await runCode(draft, { kind: "ability", ref: ability.ref }, env, async (ctx) => {
-    const out = toJson(await ability.run(copyJson(input) as Readonly<Record<string, Json>>, ctx));
-    if (!out.ok) throw new Error(`returned invalid data: ${out.reason}`);
-    return out.value;
-  });
+  const res = await runCode(
+    draft,
+    { kind: "ability", ref: ability.ref },
+    env,
+    async (ctx) => {
+      const out = toJson(
+        await ability.run(
+          copyJson(input) as Readonly<Record<string, Json>>,
+          ctx,
+        ),
+      );
+      if (!out.ok) throw new Error(`returned invalid data: ${out.reason}`);
+      return out.value;
+    },
+  );
   if ("failure" in res) {
     return {
       error: res.timedOut ? "the ability timed out" : "the ability failed",
@@ -301,7 +355,13 @@ export async function invokeAbility(
       },
     };
   }
-  draft.push({ type: "call", by, ability: ability.ref, input, output: res.value });
+  draft.push({
+    type: "call",
+    by,
+    ability: ability.ref,
+    input,
+    output: res.value,
+  });
   env.callCache.record(ability.ref, input, res.value);
   return { output: res.value, cached: false };
 }
@@ -312,7 +372,12 @@ export async function invokeTurnEnd(
   fn: NonNullable<PackageCode["onTurnEnd"]>,
   env: AbilityEnv,
 ): Promise<Problem | undefined> {
-  const res = await runCode(draft, { kind: "turnEnd", ref: packageId }, env, (ctx) => fn(ctx));
+  const res = await runCode(
+    draft,
+    { kind: "turnEnd", ref: packageId },
+    env,
+    (ctx) => fn(ctx),
+  );
   return "failure" in res
     ? {
         level: "error",

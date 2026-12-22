@@ -80,10 +80,10 @@ export function reader(
   defaultNotice = false,
 ) {
   const seen = new Set<string>();
-  const get = (k: string): Json | undefined => (
-    seen.add(k),
-    Object.hasOwn(data, k) ? data[k] : undefined
-  );
+  const get = (k: string): Json | undefined => {
+    seen.add(k);
+    return Object.hasOwn(data, k) ? data[k] : undefined;
+  };
   const bad = (field: string, msg: string, hint?: string) =>
     report(msg, { field, hint, notice: defaultNotice || undefined });
 

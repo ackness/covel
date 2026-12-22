@@ -13,14 +13,18 @@ export interface PreparedOpening {
   readonly actions: readonly PlayerAction[];
 }
 
-export function resolvePlayableCharacter(raw: string, library: Library): CharacterItem {
-  const pub = restrictLibrary(
-    library,
-    (i) => !i.secret && i.type === "character" && i.playable,
-  );
+export function resolvePlayableCharacter(
+  raw: string,
+  library: Library,
+): CharacterItem {
+  const pub = restrictLibrary(library, (i) => !i.secret);
   const res = pub.resolve(raw);
-  if (!res.ok) throw new Error(`Unknown or unavailable player character "${raw}"`);
-  return pub.items.get(res.ref) as CharacterItem;
+  if (!res.ok)
+    throw new Error(`Unknown or unavailable player character "${raw}"`);
+  const item = pub.items.get(res.ref)!;
+  if (item.type !== "character" || !item.playable)
+    throw new Error(`Character "${raw}" is not a playable character`);
+  return item;
 }
 
 export function prepareOpening(
@@ -33,12 +37,23 @@ export function prepareOpening(
 
   if (player && "character" in player) {
     const ch = resolvePlayableCharacter(player.character, draft.library);
-    return { startItem, playerLine: `Player character: ${ch.name} (${ch.ref})`, actions: [] };
+    return {
+      startItem,
+      playerLine: `Player character: ${ch.name} (${ch.ref})`,
+      actions: [],
+    };
   }
   if (player && "name" in player) {
-    if (!player.name.trim()) throw new Error("Player character needs a non-empty name");
+    if (!player.name.trim())
+      throw new Error("Player character needs a non-empty name");
     const created = parseCreated(
-      { type: "character", name: player.name, text: player.text, playable: true, secret: false },
+      {
+        type: "character",
+        name: player.name,
+        text: player.text,
+        playable: true,
+        secret: false,
+      },
       (ref) => draft.library.items.has(ref),
     );
     if (!created.ok) throw new Error(created.reason);
@@ -60,6 +75,9 @@ export function normalizeActions(
   return actions.map((a) =>
     a.character === undefined
       ? { text: a.text }
-      : { character: resolvePlayableCharacter(a.character, library).ref, text: a.text },
+      : {
+          character: resolvePlayableCharacter(a.character, library).ref,
+          text: a.text,
+        },
   );
 }

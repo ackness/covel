@@ -11,7 +11,6 @@ import {
   selectInitialAbilities,
 } from "../src/agents/index.js";
 import { buildHostSystemMessage } from "../src/context/index.js";
-import { defaultDeps } from "../src/deps.js";
 import { createDraft, foldLog } from "../src/state/index.js";
 import { scriptedModel } from "../src/testing.js";
 import type { AbilityCode, ModelTool } from "../src/types.js";
@@ -164,7 +163,6 @@ describe("runAgentLoop", () => {
         turn: 1,
         model: askModel,
         random: () => 0.5,
-        deps: defaultDeps,
         budget,
         callCache: createTurnCallCache(),
         spendBudget: true,
@@ -297,7 +295,6 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
         turn: 1,
         model: scriptedModel([]),
         random: () => 0.5,
-        deps: defaultDeps,
         budget: createTurnBudget(),
         callCache: createTurnCallCache(),
       },
@@ -362,7 +359,6 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
         turn: 1,
         model: scriptedModel([]),
         random: () => 0.5,
-        deps: defaultDeps,
         budget: createTurnBudget(),
         callCache: createTurnCallCache(),
       },
@@ -445,14 +441,13 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
 
     const res = await runHostTurn({
       turn: 1,
-      library,
+      baseLibrary: library,
       state: foldLog([]),
       draft,
       language: "English",
       actions: [{ text: "Try alchemy" }],
       model,
       random: () => 0.5,
-      deps: defaultDeps,
       abilityRegistry: reg,
       budget: createTurnBudget(),
       callCache: createTurnCallCache(),

@@ -7,7 +7,7 @@ import type {
   Problem,
   ValueSpec,
 } from "../types.js";
-import { isRecord, toJson } from "../values.js";
+import { isRecord, kindOf, toJson } from "../values.js";
 import { hintOf, nearest } from "./near.js";
 import {
   createReporter,
@@ -85,13 +85,15 @@ export function parseFields(
   return ok ? Object.fromEntries(entries) : undefined;
 }
 
-/** Reads kind/min/max/options/fields from an existing RecordReader. */
+/**
+ * Reads kind/min/max/options/fields from an existing RecordReader. A state's
+ * first value stands in for the kinds that are not written out.
+ */
 export function readValueSpec(
   r: RecordReader,
   report: Report,
   depth = 1,
-  fallbackKind?: ValueSpec["kind"],
-  adjustFields?: (raw: Json) => Json,
+  initial: Json = null,
 ): ValueSpec | undefined {
   const explicit = r.oneOf("kind", KINDS);
   const present = SPEC_OPTS.filter((k) => r.raw(k) !== undefined);
@@ -99,7 +101,7 @@ export function readValueSpec(
 
   const kind =
     explicit ??
-    fallbackKind ??
+    kindOf(initial) ??
     (present.includes("options")
       ? "text"
       : present.includes("fields")
@@ -134,11 +136,32 @@ export function readValueSpec(
   const rawFields = r.raw("fields");
   if (rawFields === undefined) return { kind: "record" };
   const fields = parseFields(
-    adjustFields ? adjustFields(rawFields) : rawFields,
+    isRecord(initial) ? withKindsOf(initial, rawFields) : rawFields,
     subReport(report, "fields"),
     depth + 1,
   );
   return fields ? { kind: "record", fields } : undefined;
+}
+
+/** Field shorthand completed with the kinds that a first value shows. */
+function withKindsOf(
+  initial: Readonly<Record<string, Json>>,
+  fields: Json,
+): Json {
+  if (!isRecord(fields)) return fields;
+  const shown = Object.entries(initial).flatMap(([name, value]) => {
+    const kind = kindOf(value);
+    return kind ? [[name, { kind }] as const] : [];
+  });
+  const kinds = new Map(shown);
+  const written = Object.entries(fields).map(([name, spec]) => [
+    name,
+    isRecord(spec) ? { ...kinds.get(name), ...spec } : spec,
+  ]);
+  return Object.fromEntries([
+    ...written,
+    ...shown.filter(([name]) => !Object.hasOwn(fields, name)),
+  ]);
 }
 
 /** Converts FieldSpecs to a JSON Schema object for model tool definitions. */

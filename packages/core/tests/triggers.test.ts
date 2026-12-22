@@ -4,7 +4,6 @@ import {
   createTurnCallCache,
   type AbilityEnv,
 } from "../src/agents/index.js";
-import { defaultDeps } from "../src/deps.js";
 import { createDraft, foldLog } from "../src/state/index.js";
 import { scriptedModel } from "../src/testing.js";
 import {
@@ -26,7 +25,6 @@ function makeEnv(turn: number): AbilityEnv {
     turn,
     model: scriptedModel([]),
     random: () => 0.5,
-    deps: defaultDeps,
     budget: createTurnBudget(),
     callCache: createTurnCallCache(),
   };

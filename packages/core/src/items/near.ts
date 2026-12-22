@@ -61,6 +61,15 @@ export function nearest(
   return hits.slice(0, limit).map((h) => h.name);
 }
 
+/** Hint for a field name that a spec does not have; undefined when it has it. */
+export const fieldHint = (
+  name: string,
+  fields: Readonly<Record<string, unknown>>,
+): string | undefined =>
+  Object.hasOwn(fields, name)
+    ? undefined
+    : hintOf(nearest(name, Object.keys(fields), 1));
+
 export const hintOf = (names: readonly string[]): string | undefined =>
   !names.length
     ? undefined

@@ -1,4 +1,4 @@
-/** Single log reducer (`apply`), `foldLog`, and small state/path helpers. */
+/** Single log reducer (`apply`), `foldLog`, and small value/path helpers. */
 import type {
   Actor,
   AppliedChange,
@@ -87,13 +87,19 @@ export const packageOf = (ref: string): string | undefined => {
 };
 
 /** True when two record paths touch the same or nested fields. */
-export function pathsOverlap(a: readonly string[], b: readonly string[]): boolean {
-  const len = Math.min(a.length, b.length);
-  for (let i = 0; i < len; i++) if (a[i] !== b[i]) return false;
+export const pathsOverlap = (
+  a: readonly string[],
+  b: readonly string[],
+): boolean => {
+  for (let i = 0; i < Math.min(a.length, b.length); i++)
+    if (a[i] !== b[i]) return false;
   return true;
-}
+};
 
-export function traversePath(value: Json, path: readonly string[]): Json | undefined {
+export function traversePath(
+  value: Json,
+  path: readonly string[],
+): Json | undefined {
   let cur: Json = value;
   for (const part of path) {
     if (!isRecord(cur) || !Object.hasOwn(cur, part)) return undefined;
@@ -103,27 +109,21 @@ export function traversePath(value: Json, path: readonly string[]): Json | undef
 }
 
 export function readStateValue(
-  stateItem: StateItem,
+  st: StateItem,
   state: GameState,
   charRef?: string,
 ): Json {
-  if (stateItem.each === "character") {
-    if (!charRef) return stateItem.initial;
-    const perChar = state.eachValues.get(stateItem.ref);
-    return perChar?.has(charRef) ? perChar.get(charRef)! : stateItem.initial;
+  if (st.each === "character") {
+    const perChar = charRef ? state.eachValues.get(st.ref) : undefined;
+    return charRef && perChar?.has(charRef)
+      ? perChar.get(charRef)!
+      : st.initial;
   }
-  return state.values.has(stateItem.ref)
-    ? state.values.get(stateItem.ref)!
-    : stateItem.initial;
+  return state.values.has(st.ref) ? state.values.get(st.ref)! : st.initial;
 }
 
-function appendMap<K, V>(
-  map: ReadonlyMap<K, readonly V[]>,
-  key: K,
-  value: V,
-): Map<K, readonly V[]> {
-  return new Map(map).set(key, [...(map.get(key) ?? []), value]);
-}
+const pushMap = <K, V>(m: ReadonlyMap<K, readonly V[]>, k: K, v: V) =>
+  new Map(m).set(k, [...(m.get(k) ?? []), v]);
 
 /** Applies one log event, returning the next immutable GameState. */
 export function apply(
@@ -144,15 +144,17 @@ export function apply(
   switch (event.type) {
     case "change": {
       const { change } = event;
-      const changesByTurn = appendMap(state.changesByTurn, turn, {
+      const changesByTurn = pushMap(state.changesByTurn, turn, {
         by: event.by,
         change,
       });
       if (change.key !== undefined) {
-        const eachValues = new Map(state.eachValues);
-        eachValues.set(
+        const eachValues = new Map(state.eachValues).set(
           change.state,
-          new Map(eachValues.get(change.state)).set(change.key, change.after),
+          new Map(state.eachValues.get(change.state)).set(
+            change.key,
+            change.after,
+          ),
         );
         return { ...base, eachValues, changesByTurn };
       }
@@ -174,7 +176,7 @@ export function apply(
           event.ability,
           ...state.recentAbilities.filter((r) => r !== event.ability),
         ],
-        callsByTurn: appendMap(state.callsByTurn, turn, {
+        callsByTurn: pushMap(state.callsByTurn, turn, {
           ability: event.ability,
           input: event.input,
           output: event.output,
@@ -190,13 +192,18 @@ export function apply(
               firedEver: prev?.firedEver ?? false,
               lastFiredTurn: prev?.lastFiredTurn,
             };
-      return { ...base, triggers: new Map(state.triggers).set(event.trigger, status) };
+      return {
+        ...base,
+        triggers: new Map(state.triggers).set(event.trigger, status),
+      };
     }
     case "tell":
       return {
         ...base,
         pendingTells:
-          turn >= nextTurn ? [...tells, { from: event.from, text: event.text }] : tells,
+          turn >= nextTurn
+            ? [...tells, { from: event.from, text: event.text }]
+            : tells,
       };
     case "plan":
       return { ...base, plan: event.text };
@@ -205,7 +212,12 @@ export function apply(
         ...base,
         stories: [
           ...state.stories,
-          { turn, actions: event.actions, text: event.text, choices: event.choices },
+          {
+            turn,
+            actions: event.actions,
+            text: event.text,
+            choices: event.choices,
+          },
         ],
         unkeptTurns: state.summaries.has(turn)
           ? state.unkeptTurns
@@ -221,7 +233,8 @@ export function apply(
     case "settled":
       return {
         ...base,
-        unsettledTurn: state.unsettledTurn === turn ? undefined : state.unsettledTurn,
+        unsettledTurn:
+          state.unsettledTurn === turn ? undefined : state.unsettledTurn,
       };
   }
 }

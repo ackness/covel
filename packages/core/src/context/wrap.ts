@@ -1,7 +1,15 @@
 /** Safe wrapping of untrusted text, budget truncation, and shared formatters. */
-import type { SearchDoc } from "../deps.js";
+import type { SearchDoc } from "../search.js";
 import type { Draft } from "../state/index.js";
-import type { CharacterItem, Item, Json, Library, StateItem, TriggerItem, ValueSpec } from "../types.js";
+import type {
+  CharacterItem,
+  Item,
+  Json,
+  Library,
+  StateItem,
+  TriggerItem,
+  ValueSpec,
+} from "../types.js";
 
 /** Neutralises XML-like tags so untrusted text cannot close wrapper blocks. */
 export const neutralizeTags = (text: string): string =>
@@ -12,7 +20,10 @@ export function wrapPackageBlock(
   body: string,
   opts: { isWorld?: boolean; name?: string } = {},
 ): string {
-  const head = [opts.isWorld ? "[world]" : "", opts.name ? neutralizeTags(opts.name) : ""]
+  const head = [
+    opts.isWorld ? "[world]" : "",
+    opts.name ? neutralizeTags(opts.name) : "",
+  ]
     .filter(Boolean)
     .join(" ");
   return `<package id="${packageId}">\n${head ? `${head}\n` : ""}${body}\n</package>`;
@@ -26,14 +37,16 @@ export function truncateText(
   maxChars: number,
   notice = "... (more omitted; use look to find it)",
 ): string {
-  if (text.length <= maxChars) return text;
-  return `${text.slice(0, Math.max(0, maxChars - notice.length - 1)).trimEnd()}\n${notice}`;
+  return text.length <= maxChars
+    ? text
+    : `${text.slice(0, Math.max(0, maxChars - notice.length - 1)).trimEnd()}\n${notice}`;
 }
 
 export function joinWithinBudget(
   lines: readonly string[],
   maxChars: number,
-  omitted: (n: number) => string = (n) => `... (${n} more omitted; use look to find them)`,
+  omitted: (n: number) => string = (n) =>
+    `... (${n} more omitted; use look to find them)`,
 ): string {
   const kept: string[] = [];
   let used = 0;
@@ -52,44 +65,64 @@ export function joinWithinBudget(
   return kept.join("\n");
 }
 
+export const section = (
+  heading: string,
+  lines: readonly string[],
+  maxChars: number,
+  omitted?: (n: number) => string,
+): string | undefined =>
+  lines.length > 0
+    ? `${heading}\n${joinWithinBudget(lines, maxChars, omitted)}`
+    : undefined;
+
 export function formatSpecSummary(spec: ValueSpec): string {
-  if (spec.kind === "number") {
+  if (spec.kind === "number")
     return spec.min !== undefined || spec.max !== undefined
       ? `number ${spec.min ?? "-inf"}..${spec.max ?? "inf"}`
       : "number";
-  }
   if (spec.kind === "text")
-    return spec.options ? `text (${spec.options.map(neutralizeTags).join(" | ")})` : "text";
-  if (spec.kind === "list") return spec.max !== undefined ? `list (max ${spec.max})` : "list";
+    return spec.options
+      ? `text (${spec.options.map(neutralizeTags).join(" | ")})`
+      : "text";
+  if (spec.kind === "list")
+    return spec.max !== undefined ? `list (max ${spec.max})` : "list";
   if (spec.kind === "record")
-    return spec.fields ? `record { ${Object.keys(spec.fields).join(", ")} }` : "record";
+    return spec.fields
+      ? `record { ${Object.keys(spec.fields).join(", ")} }`
+      : "record";
   return "flag";
 }
 
-export const formatValue = (value: Json): string => neutralizeTags(JSON.stringify(value));
+export const formatValue = (value: Json): string =>
+  neutralizeTags(JSON.stringify(value));
 
 export function formatStateValues(
-  state: StateItem,
+  st: StateItem,
   draft: Draft,
   chars: readonly CharacterItem[],
 ): string {
-  if (state.each !== "character") return formatValue(draft.getWhole(state));
-  if (chars.length === 0) return `default ${formatValue(state.initial)}`;
+  if (st.each !== "character") return formatValue(draft.getWhole(st));
+  if (chars.length === 0) return `default ${formatValue(st.initial)}`;
   return chars
-    .map((c) => `${neutralizeTags(c.name)} (${c.ref}): ${formatValue(draft.getWhole(state, c.ref))}`)
+    .map(
+      (c) =>
+        `${neutralizeTags(c.name)} (${c.ref}): ${formatValue(draft.getWhole(st, c.ref))}`,
+    )
     .join(", ");
 }
 
-export function itemSearchDoc(item: Item): SearchDoc {
-  const text = [
+export const itemSearchDoc = (item: Item): SearchDoc => ({
+  ref: item.ref,
+  title: item.name,
+  text: [
     item.text,
     item.type === "state" ? item.rule : undefined,
     item.type === "playbook" ? item.summary : undefined,
   ]
     .filter(Boolean)
-    .join("\n");
-  return { ref: item.ref, title: item.name, text, keys: item.keys };
-}
+    .join("\n"),
+  keys: item.keys,
+});
 
 export const watchableSentenceTriggers = (
   library: Library,

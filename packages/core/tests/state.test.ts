@@ -37,7 +37,7 @@ function makeFixtureLibrary() {
           { kind: "number", min: 0, max: 100 },
           3,
           {
-            name: "Lamp Oil",
+            name: "灯油",
           },
         ),
         makeState("world", "trust", { kind: "number", min: -5, max: 5 }, 0, {
@@ -184,10 +184,10 @@ describe("createDraft", () => {
     const library = makeFixtureLibrary();
     const draft = createDraft(library, foldLog([]));
 
-    // Display name with space and clamped add
+    // Display name (no spaces) and clamped add
     const clamped = draft.change(
       { kind: "host" },
-      { state: "Lamp Oil", add: -5, why: "burned out" },
+      { state: "灯油", add: -5, why: "burned out" },
     );
     expect(clamped).toMatchObject({
       note: "stopped at the limit 0",
@@ -297,7 +297,7 @@ describe("createDraft", () => {
       "ambiguous state",
       { kind: "host" },
       { state: "dup", set: 1, why: "x" },
-      "ambiguous state",
+      'state "dup" is ambiguous',
     ],
     [
       "target is not a state",
@@ -333,7 +333,7 @@ describe("createDraft", () => {
       "ambiguous character name in bracket",
       { kind: "host" },
       { state: "trust[Twin]", set: 1, why: "x" },
-      "ambiguous character",
+      'character "Twin" is ambiguous',
     ],
     [
       "non-character in bracket",

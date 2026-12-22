@@ -8,6 +8,7 @@ export {
   extendLibrary,
   locate,
   restrictLibrary,
+  unresolved,
   type BuildLibraryOptions,
   type LocatedState,
 } from "./library.js";

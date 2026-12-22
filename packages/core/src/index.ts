@@ -16,11 +16,13 @@ export {
   parseCreated,
   readFields,
   restrictLibrary,
+  unresolved,
   type BuildLibraryOptions,
   type LocatedState,
   type ParseCreatedResult,
   type ReadFieldsResult,
 } from "./items/index.js";
+export { createSearch, type SearchDoc, type SearchHit } from "./search.js";
 export {
   openGame,
   type Game,

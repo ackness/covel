@@ -30,16 +30,18 @@ export interface ChangeApplied {
 
 export interface Draft {
   readonly turn: number;
-  /** Extended library containing base items plus all items created up to this point. */
   library: Library;
   state: GameState;
   readonly events: LogEvent[];
   readonly problems: Problem[];
-
   push(event: LogEvent): void;
   get(stateRef: string, view?: Library, from?: string): Json | undefined;
   getWhole(stateItem: StateItem, charRef?: string): Json;
-  change(by: Actor, request: ChangeRequest, view?: Library): ChangeApplied | string;
+  change(
+    by: Actor,
+    request: ChangeRequest,
+    view?: Library,
+  ): ChangeApplied | string;
   triggerStatus(triggerRef: string): TriggerStatus;
   fork(): Draft;
   absorb(child: Draft): void;
@@ -47,17 +49,20 @@ export interface Draft {
 
 const DEFAULT_TRIGGER: TriggerStatus = { armed: true, firedEver: false };
 
-export function ownerPackageOf(by: Actor): string | undefined {
-  if (by.kind === "turnEnd") return by.ref;
-  return by.kind === "ability" || by.kind === "trigger"
-    ? packageOf(by.ref)
-    : undefined;
-}
+export const ownerPackageOf = (by: Actor): string | undefined =>
+  by.kind === "turnEnd"
+    ? by.ref
+    : by.kind === "ability" || by.kind === "trigger"
+      ? packageOf(by.ref)
+      : undefined;
 
 /** Restricted library view for an actor: hidden items do not exist in it. */
 export function libraryForActor(library: Library, by: Actor): Library {
   if (by.kind === "keeper")
-    return restrictLibrary(library, (i) => !i.secret && (i.type !== "state" || !i.byCode));
+    return restrictLibrary(
+      library,
+      (i) => !i.secret && (i.type !== "state" || !i.byCode),
+    );
   if (by.kind === "ability" || by.kind === "turnEnd") {
     const pkg = ownerPackageOf(by);
     return restrictLibrary(library, (i) => !i.secret || i.package === pkg);
@@ -65,10 +70,18 @@ export function libraryForActor(library: Library, by: Actor): Library {
   return library;
 }
 
+export const formatUnresolved = (
+  res: { readonly reason: string; readonly hint?: string },
+  withHint = true,
+): string =>
+  withHint && res.hint ? `${res.reason} (${res.hint})` : res.reason;
+
 function sanitizeOp(
   req: ChangeRequest,
 ): Pick<ChangeRequest, "set" | "add" | "push" | "remove"> | string {
-  const op: { set?: Json; add?: number; push?: Json; remove?: Json } = { add: req.add };
+  const op: { set?: Json; add?: number; push?: Json; remove?: Json } = {
+    add: req.add,
+  };
   for (const field of ["set", "push", "remove"] as const) {
     if (req[field] === undefined) continue;
     const clean = toJson(req[field]);
@@ -98,14 +111,13 @@ export function createDraft(
     push(event) {
       draft.state = apply(draft.state, event, turn);
       draft.events.push(event);
-      if (event.type === "create") {
+      if (event.type === "create")
         draft.library = extendLibrary(draft.library, [event.item]);
-      }
     },
 
     get(stateRef, view, from) {
       const loc = locate(view ?? draft.library, stateRef, from);
-      if (typeof loc === "string" || loc.key === "*") return undefined;
+      if (!loc.ok || loc.key === "*") return undefined;
       const whole = readStateValue(loc.state, draft.state, loc.key);
       return loc.path.length === 0 ? whole : traversePath(whole, loc.path);
     },
@@ -114,9 +126,12 @@ export function createDraft(
 
     change(by, request, view) {
       const from = ownerPackageOf(by);
-      const lib = view ?? libraryForActor(draft.library, by);
-      const loc = locate(lib, request.state, from);
-      if (typeof loc === "string") return loc;
+      const loc = locate(
+        view ?? libraryForActor(draft.library, by),
+        request.state,
+        from,
+      );
+      if (!loc.ok) return formatUnresolved(loc, by.kind === "host");
       if (loc.key === "*")
         return `state "${loc.state.ref}" needs one character in [...], not "*"`;
 
@@ -134,8 +149,14 @@ export function createDraft(
         return `${formatRef({ package: st.package, id: st.id, key, path })}: ${applied.reason}`;
 
       const after = copyJson(applied.value);
-      const change: AppliedChange = { state: st.ref, key, path: [...path], before, after, why };
-
+      const change: AppliedChange = {
+        state: st.ref,
+        key,
+        path: [...path],
+        before,
+        after,
+        why,
+      };
       const guard = draft.library.guards.get(st.package);
       if (guard) {
         try {

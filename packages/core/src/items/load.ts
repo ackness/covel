@@ -166,25 +166,22 @@ function readPkgIds(
   raw: Json | undefined,
   field: "needs" | "suggests",
   report: Report,
-) {
+): string[] {
   if (raw === undefined) return [];
-  if (!Array.isArray(raw))
-    return (
-      report(`"${field}" must be a list of package ids`, {
-        field,
-        notice: true,
-      }),
-      []
-    );
-  return raw.filter((e): e is string =>
-    typeof e === "string" && isPackageId(e) && e !== SESSION
-      ? true
-      : (report(
-          `entry ${JSON.stringify(e)} in "${field}" is not a valid package id`,
-          { field, notice: true },
-        ),
-        false),
-  );
+  if (!Array.isArray(raw)) {
+    report(`"${field}" must be a list of package ids`, { field, notice: true });
+    return [];
+  }
+  const ids: string[] = [];
+  for (const entry of raw)
+    if (typeof entry === "string" && isPackageId(entry) && entry !== SESSION)
+      ids.push(entry);
+    else
+      report(
+        `entry ${JSON.stringify(entry)} in "${field}" is not a valid package id`,
+        { field, notice: true },
+      );
+  return ids;
 }
 
 function readMarkdown(

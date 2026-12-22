@@ -1,5 +1,8 @@
 /** Host agent turn: kernel tools, dynamic abilities, empty-story retry, <choices>. */
-import { buildHostMessages, watchableSentenceTriggers } from "../context/index.js";
+import {
+  buildHostMessages,
+  watchableSentenceTriggers,
+} from "../context/index.js";
 import { parseCreated } from "../items/index.js";
 import type { Draft, GameState } from "../state/index.js";
 import { canTriggerFire, fireTrigger } from "../triggers/index.js";
@@ -51,7 +54,9 @@ export const CHANGE_ITEM_SCHEMA = objSchema(
   ["state", "why"],
 );
 
-export const toChangeRequest = (raw: Readonly<Record<string, Json>>): ChangeRequest => ({
+export const toChangeRequest = (
+  raw: Readonly<Record<string, Json>>,
+): ChangeRequest => ({
   state: raw.state as string,
   set: raw.set,
   add: typeof raw.add === "number" ? raw.add : undefined,
@@ -61,8 +66,19 @@ export const toChangeRequest = (raw: Readonly<Record<string, Json>>): ChangeRequ
 });
 
 const HOST_TOOLS: readonly ModelTool[] = [
-  { name: "look", description: TOOL_TEXT.look, input: objSchema({ ref: STR, query: STR }, undefined, true) },
-  { name: "change", description: TOOL_TEXT.change, input: objSchema({ changes: { type: "array", items: CHANGE_ITEM_SCHEMA } }, ["changes"]) },
+  {
+    name: "look",
+    description: TOOL_TEXT.look,
+    input: objSchema({ ref: STR, query: STR }, undefined, true),
+  },
+  {
+    name: "change",
+    description: TOOL_TEXT.change,
+    input: objSchema(
+      { changes: { type: "array", items: CHANGE_ITEM_SCHEMA } },
+      ["changes"],
+    ),
+  },
   {
     name: "create",
     description: TOOL_TEXT.create,
@@ -76,7 +92,10 @@ const HOST_TOOLS: readonly ModelTool[] = [
         about: STR,
         keys: STR_LIST,
         value: {},
-        kind: { type: "string", enum: ["number", "text", "flag", "list", "record"] },
+        kind: {
+          type: "string",
+          enum: ["number", "text", "flag", "list", "record"],
+        },
         min: NUM,
         max: NUM,
         options: STR_LIST,
@@ -86,7 +105,11 @@ const HOST_TOOLS: readonly ModelTool[] = [
       ["type", "name"],
     ),
   },
-  { name: "plan", description: TOOL_TEXT.plan, input: objSchema({ text: STR }, ["text"], true) },
+  {
+    name: "plan",
+    description: TOOL_TEXT.plan,
+    input: objSchema({ text: STR }, ["text"], true),
+  },
 ];
 
 const HAPPENED_TOOL: ModelTool = {
@@ -181,10 +204,16 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
   readonly problems: readonly Problem[];
 }> {
   const { draft, baseLibrary, state, abilityRegistry, budget, signal } = opts;
-  const watchableSecrets = watchableSentenceTriggers(draft.library, draft, true);
+  const watchableSecrets = watchableSentenceTriggers(
+    draft.library,
+    draft,
+    true,
+  );
   const allowedSecrets = new Map(watchableSecrets.map((t) => [t.ref, t]));
   const reportedSecrets = new Set<string>();
-  const activeAbilities = new Set(selectInitialAbilities(baseLibrary, state.recentAbilities));
+  const activeAbilities = new Set(
+    selectInitialAbilities(baseLibrary, state.recentAbilities),
+  );
   const extraProblems: Problem[] = [];
   const env: AbilityEnv = {
     turn: opts.turn,
@@ -204,7 +233,11 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
       })
       .filter((t): t is ModelTool => t !== undefined)
       .sort((a, b) => a.name.localeCompare(b.name));
-    return [...HOST_TOOLS, ...(allowedSecrets.size > 0 ? [HAPPENED_TOOL] : []), ...abilityTools];
+    return [
+      ...HOST_TOOLS,
+      ...(allowedSecrets.size > 0 ? [HAPPENED_TOOL] : []),
+      ...abilityTools,
+    ];
   };
 
   const runTool = async (call: ModelToolCall): Promise<LoopToolResult> => {
@@ -212,11 +245,20 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
     if (!clean.ok) return { text: `Error: ${clean.reason}` };
     switch (call.name) {
       case "look":
-        return { text: handleLook(clean.value, { draft, state, registry: abilityRegistry, activeAbilities }) };
+        return {
+          text: handleLook(clean.value, {
+            draft,
+            state,
+            registry: abilityRegistry,
+            activeAbilities,
+          }),
+        };
       case "change":
         return { text: handleChange(clean.value, draft) };
       case "create": {
-        const parsed = parseCreated(clean.value, (ref) => draft.library.items.has(ref));
+        const parsed = parseCreated(clean.value, (ref) =>
+          draft.library.items.has(ref),
+        );
         if (!parsed.ok) return { text: `Error: ${parsed.reason}` };
         let item = parsed.item;
         if (item.about) {
@@ -244,7 +286,13 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
       default: {
         const ability = abilityRegistry.byToolName.get(call.name);
         if (!ability) return { text: `Error: unknown tool "${call.name}".` };
-        const res = await invokeAbility(draft, ability, { kind: "host" }, clean.value, env);
+        const res = await invokeAbility(
+          draft,
+          ability,
+          { kind: "host" },
+          clean.value,
+          env,
+        );
         return "error" in res
           ? { text: `Error: ${res.error}.`, problem: res.problem }
           : { text: JSON.stringify(res.output) };
@@ -283,12 +331,20 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
       signal,
     });
     if (signal.aborted) throw abortError(signal.reason);
-    parsed = retry.toolCalls.length === 0 ? parseChoices(retry.text) : { story: "", choices: [] };
-    if (parsed.story.length === 0) throw new Error("Host returned an empty story");
+    parsed =
+      retry.toolCalls.length === 0
+        ? parseChoices(retry.text)
+        : { story: "", choices: [] };
+    if (parsed.story.length === 0)
+      throw new Error("Host returned an empty story");
   }
 
   for (const t of watchableSecrets) {
-    if (!reportedSecrets.has(t.ref) && !t.once && !draft.triggerStatus(t.ref).armed) {
+    if (
+      !reportedSecrets.has(t.ref) &&
+      !t.once &&
+      !draft.triggerStatus(t.ref).armed
+    ) {
       draft.push({ type: "trigger", trigger: t.ref, status: "reset" });
     }
   }

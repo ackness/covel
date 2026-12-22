@@ -62,26 +62,22 @@ function readComp(raw: Json, report: Report): Comparison | undefined {
   if (!Object.keys(raw).length)
     return report("comparison object cannot be empty");
   const r = reader(raw, report);
-  const [isVal, notVal, hasVal, inRaw] = [
-    r.raw("is"),
-    r.raw("not"),
-    r.raw("has"),
-    r.raw("in"),
-  ];
-  const [min, max] = [r.number("min"), r.number("max")];
+  const test = {
+    is: r.raw("is"),
+    not: r.raw("not"),
+    min: r.number("min"),
+    max: r.number("max"),
+    has: r.raw("has"),
+  };
+  const oneOf = r.raw("in");
   r.unknown("all", true);
+  const { min, max } = test;
   if (min !== undefined && max !== undefined && min > max)
     return report(`min (${min}) cannot exceed max (${max})`, { field: "min" });
-  if (inRaw !== undefined && (!Array.isArray(inRaw) || !inRaw.length))
-    return report('"in" must be a non-empty list', { field: "in" });
-  return {
-    ...(Object.hasOwn(raw, "is") ? { is: isVal } : {}),
-    ...(Object.hasOwn(raw, "not") ? { not: notVal } : {}),
-    min,
-    max,
-    in: inRaw as readonly Json[] | undefined,
-    ...(Object.hasOwn(raw, "has") ? { has: hasVal } : {}),
-  };
+  if (oneOf === undefined) return test;
+  return Array.isArray(oneOf) && oneOf.length
+    ? { ...test, in: oneOf }
+    : report('"in" must be a non-empty list', { field: "in" });
 }
 
 export function readDo(

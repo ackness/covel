@@ -5,13 +5,12 @@
 import { formatRef, idFromName, isItemId, parseRef } from "../refs.js";
 import {
   SESSION,
-  type FieldSpec,
   type Item,
   type Json,
   type Problem,
   type Source,
 } from "../types.js";
-import { isRecord, kindOf, misfit, toJson } from "../values.js";
+import { isRecord, misfit, toJson } from "../values.js";
 import { parseFields, readValueSpec } from "./fields.js";
 import {
   createReporter,
@@ -81,21 +80,11 @@ export function readItem(
   },
 ): Item | undefined {
   const local: Problem[] = [];
-  const label =
-    typeof raw.id === "string"
-      ? raw.id.trim()
-      : typeof raw.name === "string"
-        ? idFromName(raw.name)
-        : opts.fallbackId
-          ? idFromName(opts.fallbackId)
-          : "";
   const rep = createReporter(local, {
     package: opts.pkg,
-    item: label || undefined,
     source: opts.source,
   });
   const r = reader(raw, rep.report);
-  const rawType = readType(r, rep.report, opts.allowedTypes);
   const { id, name } = readIdentity(
     r,
     rep.report,
@@ -103,6 +92,7 @@ export function readItem(
     opts.dedupeId,
   );
   if (id) rep.setItem(id);
+  const rawType = readType(r, rep.report, opts.allowedTypes);
 
   const base = {
     ref: id ? formatRef({ package: opts.pkg, id, path: [] }) : "",
@@ -133,18 +123,13 @@ export function readItem(
       item = readState(r, base, rep.report);
       break;
     case "playbook": {
-      const s = r.text("summary", true);
-      if (s === undefined && r.raw("summary") === undefined)
+      const summary = r.text("summary", true)?.trim();
+      if (!summary)
         rep.report('playbook has no "summary"; using its name', {
           field: "summary",
           notice: true,
         });
-      else if (s !== undefined && !s.trim())
-        rep.report('playbook "summary" is empty', {
-          field: "summary",
-          notice: true,
-        });
-      item = { ...base, type: "playbook", summary: s ?? name };
+      item = { ...base, type: "playbook", summary: summary || name };
       break;
     }
     case "trigger": {
@@ -210,44 +195,7 @@ function readState(
   if (by === "code" && base.package === SESSION)
     report('created states cannot use "by: code"', { field: "by" });
 
-  let spec = readValueSpec(
-    r,
-    report,
-    1,
-    initial !== null ? kindOf(initial) : undefined,
-    (rf) => {
-      if (!isRecord(rf) || !isRecord(initial)) return rf;
-      const out: [string, Json][] = [];
-      for (const [k, v] of Object.entries(rf)) {
-        const hasK =
-          isRecord(v) &&
-          ["kind", "min", "options", "fields"].some((p) => Object.hasOwn(v, p));
-        const kKind =
-          isRecord(v) && !hasK && Object.hasOwn(initial, k)
-            ? kindOf(initial[k]!)
-            : undefined;
-        out.push([
-          k,
-          kKind
-            ? Object.fromEntries([
-                ...Object.entries(v as Record<string, Json>),
-                ["kind", kKind],
-              ])
-            : v,
-        ]);
-      }
-      return Object.fromEntries(out);
-    },
-  );
-
-  if (spec?.kind === "record" && spec.fields && isRecord(initial)) {
-    const merged: [string, FieldSpec][] = Object.entries(spec.fields);
-    for (const [k, v] of Object.entries(initial)) {
-      const kKind = !Object.hasOwn(spec.fields, k) ? kindOf(v) : undefined;
-      if (kKind) merged.push([k, { spec: { kind: kKind }, optional: false }]);
-    }
-    spec = { kind: "record", fields: Object.fromEntries(merged) };
-  }
+  const spec = readValueSpec(r, report, 1, initial);
   if (spec && initial !== null) {
     const reason = misfit(spec, initial);
     if (reason) report(`initial value ${reason}`, { field: "value" });
