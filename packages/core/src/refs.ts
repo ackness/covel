@@ -10,10 +10,13 @@ export interface Ref {
 
 const NAME = String.raw`[\p{L}\p{N}_-]+`;
 const PACKAGE = "[a-z0-9][a-z0-9-]*(?:/[a-z0-9][a-z0-9-]*)?";
+/** A character: an ID, a full name, or a display name that an agent uses. */
+const KEY = `(?:${PACKAGE}#)?[^\\[\\]#]*[^\\[\\]#\\s][^\\[\\]#]*`;
 const REF = new RegExp(
-  `^(?:(${PACKAGE})#)?(${NAME})(?:\\[([^\\]]+)\\])?((?:\\.${NAME})*)$`,
+  `^(?:(${PACKAGE})#)?(${NAME})(?:\\[(${KEY})\\])?((?:\\.${NAME})*)$`,
   "u",
 );
+const MAX_LENGTH = 300;
 const ID = new RegExp(`^${NAME}$`, "u");
 const PACKAGE_ID = new RegExp(`^${PACKAGE}$`);
 
@@ -26,6 +29,7 @@ export function isPackageId(text: string): boolean {
 }
 
 export function parseRef(text: string): Ref | undefined {
+  if (text.length > MAX_LENGTH) return undefined;
   const match = REF.exec(text.trim());
   if (!match) return undefined;
   const [, owner, id, key, path] = match;

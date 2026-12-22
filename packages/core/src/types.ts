@@ -46,7 +46,8 @@ export interface PackageInfo {
 }
 
 export interface LoadedPackage {
-  readonly info: PackageInfo;
+  /** Absent when package.yaml cannot be used; then there are only problems. */
+  readonly info?: PackageInfo;
   /** Items as written, not yet matched against other packages. */
   readonly items: readonly Item[];
   readonly hasCode: boolean;
@@ -99,7 +100,7 @@ export interface StateItem extends ItemBase {
   readonly initial: Json;
   readonly each?: "character";
   readonly rule?: string;
-  /** Only abilities and triggers of its own package change it. */
+  /** Only code and triggers of its own package change it. */
   readonly byCode: boolean;
 }
 export interface PlaybookItem extends ItemBase {
@@ -171,7 +172,12 @@ export interface AbilityContext {
   readonly signal: AbortSignal;
   /** A whole number from 1 to sides. The only source of chance. */
   random(sides: number): number;
-  /** Current value, including changes of this turn. Bare names mean own states. */
+  /**
+   * Everything read here is a copy. Secrets of other packages do not exist for
+   * an ability: get and item give undefined, items leaves them out, and change
+   * answers as for an unknown name. The context stops working when run ends.
+   */
+  /** Current value, including changes of this turn. */
   get(state: string): Json | undefined;
   /** Rejects with the reason when the change is not allowed. */
   change(change: ChangeRequest): Promise<Json>;
@@ -191,7 +197,7 @@ export interface AbilityCode {
   /** Field shorthand, as in SPEC.md. */
   readonly input?: Readonly<Record<string, Json>>;
   run(
-    input: Readonly<Record<string, never>>,
+    input: Readonly<Record<string, Json>>,
     ctx: AbilityContext,
   ): Json | undefined | Promise<Json | undefined>;
 }
@@ -228,13 +234,16 @@ export type Resolution =
 export interface Library {
   readonly packages: readonly PackageInfo[];
   readonly problems: readonly Problem[];
+  /** The opening, when exactly one active package has a start. */
+  readonly start?: string;
   readonly items: ReadonlyMap<string, Item>;
   readonly abilities: ReadonlyMap<string, Ability>;
   readonly guards: ReadonlyMap<string, NonNullable<PackageCode["guard"]>>;
   readonly turnEnds: ReadonlyMap<string, NonNullable<PackageCode["onTurnEnd"]>>;
   /**
-   * The item a name means, without key or path. Order: a full ref; the item of
-   * package "from"; the only match among all active packages.
+   * The item a name means, without key or path. A full ref means itself. A
+   * bare ID means an item of package "from", for what authors write; without
+   * "from" the only match among all packages, for what agents say.
    */
   resolve(name: string, from?: string): Resolution;
   resolveAbility(name: string, from?: string): Resolution;
@@ -257,7 +266,8 @@ export interface ChangeRequest {
 
 export type Actor =
   | { readonly kind: "host" | "keeper" | "player" | "setup" }
-  | { readonly kind: "trigger" | "ability"; readonly ref: string };
+  /** ref: the trigger, the ability, or the package whose onTurnEnd runs. */
+  | { readonly kind: "trigger" | "ability" | "turnEnd"; readonly ref: string };
 
 export interface AppliedChange {
   /** Full ref of the state item. */
@@ -268,6 +278,7 @@ export interface AppliedChange {
   /** Whole value of the state (of that character) before and after. */
   readonly before: Json;
   readonly after: Json;
+  /** Shown to players. */
   readonly why: string;
 }
 
@@ -308,8 +319,13 @@ export type LogEvent =
       readonly text: string;
       readonly choices: readonly string[];
     }
-  /** The keeper has recorded every story up to and including this turn. */
-  | { readonly type: "kept"; readonly summary: string };
+  /**
+   * The keeper has recorded the story of this turn, which can be an earlier
+   * one than the entry's own turn when it catches up.
+   */
+  | { readonly type: "kept"; readonly turn: number; readonly summary: string }
+  /** Ends the second append of a turn, whether or not the keeper succeeded. */
+  | { readonly type: "settled" };
 
 export interface LogEntry {
   /** 1, 2, 3 … without gaps. */
@@ -318,17 +334,30 @@ export interface LogEntry {
   readonly event: LogEvent;
 }
 
-/** One append is atomic. */
+/**
+ * Both writes are atomic, give the new revision, and reject with a
+ * StaleGameError when the game is no longer at the given revision. A revision
+ * is never used twice, also not after truncate. An unknown game is empty.
+ */
 export interface GameStore {
-  read(game: string): Promise<readonly LogEntry[]>;
-  /** Rejects when the log no longer ends at afterSeq. */
+  read(game: string): Promise<{
+    readonly revision: string;
+    readonly entries: readonly LogEntry[];
+  }>;
   append(
     game: string,
-    afterSeq: number,
+    revision: string,
     entries: readonly LogEntry[],
-  ): Promise<void>;
+  ): Promise<string>;
   /** Drops every entry after this seq. */
-  truncate(game: string, seq: number): Promise<void>;
+  truncate(game: string, revision: string, seq: number): Promise<string>;
+}
+
+export class StaleGameError extends Error {
+  override readonly name = "StaleGameError";
+  constructor() {
+    super("This game was changed elsewhere. Open it again to go on.");
+  }
 }
 
 // ------------------------------------------------------------------- models

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyChange, misfit, sameJson } from "../src/values.js";
+import { applyChange, misfit, sameJson, toJson } from "../src/values.js";
 import { formatRef, idFromName, parseRef } from "../src/refs.js";
 import type { ValueSpec } from "../src/types.js";
 
@@ -76,6 +76,62 @@ describe("applyChange", () => {
   });
 });
 
+describe("applyChange on incomplete or unexpected values", () => {
+  it("does not start a record with fields missing", () => {
+    expect(applyChange(health, null, ["hp"], { set: 4 })).toEqual({
+      ok: false,
+      reason: 'field "wounds" is missing',
+    });
+  });
+
+  it("does not replace a list by reaching into it", () => {
+    expect(
+      applyChange({ kind: "record" }, { bag: ["gem"] }, ["bag", "tag"], {
+        set: true,
+      }),
+    ).toEqual({
+      ok: false,
+      reason: 'field "bag" is not a record, so it has no "tag"',
+    });
+  });
+
+  it("refuses a path that no value could have", () => {
+    const path = Array.from({ length: 6000 }, () => "x");
+    expect(applyChange({ kind: "record" }, {}, path, { set: 1 }).ok).toBe(
+      false,
+    );
+  });
+
+  it("prefers an id over a name when it removes", () => {
+    const key = { id: "key", name: "rope" };
+    const rope = { id: "rope", name: "Red cord" };
+    expect(
+      applyChange({ kind: "list" }, [key, rope], [], { remove: "rope" }),
+    ).toEqual({ ok: true, value: [key] });
+  });
+});
+
+describe("toJson", () => {
+  it("copies, so that later edits outside change nothing", () => {
+    const outside = { hp: 1, wounds: ["cut"] };
+    const inside = toJson(outside);
+    outside.wounds.push("burn");
+    expect(inside).toEqual({ ok: true, value: { hp: 1, wounds: ["cut"] } });
+  });
+
+  const circular: unknown[] = [];
+  circular.push(circular);
+  it.each([
+    ["an endless number", { n: [Infinity] }],
+    ["a date", { at: new Date(0) }],
+    ["a big integer", [1n]],
+    ["a function", { run: () => 1 }],
+    ["a circle", circular],
+  ])("refuses %s", (_, value) => {
+    expect(toJson(value).ok).toBe(false);
+  });
+});
+
 describe("misfit", () => {
   it("accepts optional fields that are absent", () => {
     const spec: ValueSpec = {
@@ -84,6 +140,22 @@ describe("misfit", () => {
     };
     expect(misfit(spec, {})).toBeUndefined();
     expect(misfit(spec, { note: 1 })).toBe('field "note" must be text');
+  });
+
+  it("does not take inherited properties for fields", () => {
+    const text = { kind: "text" } as const;
+    const needed: ValueSpec = {
+      kind: "record",
+      fields: Object.fromEntries([
+        ["__proto__", { spec: { kind: "record" }, optional: false }],
+      ]),
+    };
+    expect(misfit(needed, {})).toBe('field "__proto__" is missing');
+    const optional: ValueSpec = {
+      kind: "record",
+      fields: { constructor: { spec: text, optional: true } } as never,
+    };
+    expect(misfit(optional, {})).toBeUndefined();
   });
 
   it("limits what nobody described", () => {
@@ -108,16 +180,25 @@ describe("refs", () => {
     "trust[mist-harbor#mara]",
     "health[mara].hp",
     "trust[*]",
+    "trust[Old Tom]",
   ])("reads and writes %s", (text) => {
     expect(formatRef(parseRef(text)!)).toBe(text);
   });
 
-  it.each(["", "a b", "#x", "Team/pack#x", "a.b[c]", "a[]"])(
-    "refuses %j",
-    (text) => {
-      expect(parseRef(text)).toBeUndefined();
-    },
-  );
+  it.each([
+    "",
+    "a b",
+    "#x",
+    "Team/pack#x",
+    "a.b[c]",
+    "a[]",
+    "a[  ]",
+    "a[b[c]",
+    "a[b#c#d]",
+    "a" + ".x".repeat(6000),
+  ])("refuses %j", (text) => {
+    expect(parseRef(text)).toBeUndefined();
+  });
 
   it("makes an ID from a name", () => {
     expect(idFromName("  Old Lighthouse! ")).toBe("old-lighthouse");
