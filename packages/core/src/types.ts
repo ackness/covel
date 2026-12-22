@@ -19,8 +19,6 @@ export type PackageFiles = ReadonlyMap<string, string>;
 export interface Problem {
   /** error: the item (or package) is left out. notice: it works, but look. */
   readonly level: "error" | "notice";
-  /** Stable kebab-case name of the kind of problem. */
-  readonly code: string;
   /** One sentence for the author, naming the wrong value. */
   readonly message: string;
   /** What to do, when that is known, e.g. a near-miss name. */
@@ -30,6 +28,14 @@ export interface Problem {
   readonly line?: number;
   readonly item?: string;
   readonly field?: string;
+}
+
+/** Where something was written, to point authors at it. */
+export interface Source {
+  readonly file: string;
+  readonly line?: number;
+  /** Line of each field by dotted path: "when", "fields.hp", "do[0].set". */
+  readonly fields?: Readonly<Record<string, number>>;
 }
 
 export interface PackageInfo {
@@ -43,6 +49,7 @@ export interface PackageInfo {
   readonly needs: readonly string[];
   readonly suggests: readonly string[];
   readonly replaces?: string;
+  readonly source?: Source;
 }
 
 export interface LoadedPackage {
@@ -82,7 +89,7 @@ interface ItemBase {
   readonly keys: readonly string[];
   /** Fields the kernel gives no meaning to, as written. */
   readonly data: Readonly<Record<string, Json>>;
-  readonly source?: { readonly file: string; readonly line?: number };
+  readonly source?: Source;
 }
 
 export interface NoteItem extends ItemBase {
@@ -230,7 +237,14 @@ export type Resolution =
       readonly candidates: readonly string[];
     };
 
-/** Everything the active packages of a game contain. Immutable. */
+/**
+ * Everything the active packages of a game contain. Immutable.
+ *
+ * Two functions derive one from another, and all lookups work on the result:
+ * extendLibrary(library, items) adds what was created during play, and
+ * restrictLibrary(library, sees) leaves out what somebody must not know, so
+ * that hidden items are unknown items without any further check.
+ */
 export interface Library {
   readonly packages: readonly PackageInfo[];
   readonly problems: readonly Problem[];
@@ -242,8 +256,9 @@ export interface Library {
   readonly turnEnds: ReadonlyMap<string, NonNullable<PackageCode["onTurnEnd"]>>;
   /**
    * The item a name means, without key or path. A full ref means itself. A
-   * bare ID means an item of package "from", for what authors write; without
-   * "from" the only match among all packages, for what agents say.
+   * bare ID means an item of package "from", for what authors write. Without
+   * "from", for what agents say, it is the only item with that ID, else the
+   * only one with that name, whatever its case.
    */
   resolve(name: string, from?: string): Resolution;
   resolveAbility(name: string, from?: string): Resolution;
