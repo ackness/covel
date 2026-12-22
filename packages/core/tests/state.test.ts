@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { resolvePlayableCharacter } from "../src/opening.js";
 import {
   copyItem,
   Draft,
@@ -757,6 +758,53 @@ describe("things ledger, Draft.give, Draft.move, and libraryInPlay", () => {
     expect(thingCount(coin, PLAYER, draft.state)).toBe(0);
     expect(thingCount(coin, "w#mara", draft.state)).toBe(1);
     expect(thingCount(coin, "w#lin", draft.state)).toBe(3);
+  });
+
+  it("takes a name that several kinds of items share for the kind it needs", () => {
+    const lib = buildTestLibrary([
+      {
+        id: "w",
+        start: "intro",
+        items: [
+          makeNote("w", "intro", {}),
+          makeNote("w", "sell-rope", { name: "Rope" }),
+          // Written without an ID, so its ID is the name.
+          makeNote("w", "Rope", { name: "Rope" }),
+          makeThing("w", "rope-coil", { name: "Rope", stock: { "w#lin": 2 } }),
+          makeNote("w", "about-lin", { name: "Lin" }),
+          makeChar("w", "lin", { name: "Lin", at: "pier", playable: true }),
+          makeNote("w", "about-pier", { name: "Old Pier" }),
+          makePlace("w", "pier", { name: "Old Pier" }),
+          makeThing("w", "seal-a", { name: "Seal", stock: { player: 1 } }),
+          makeThing("w", "seal-b", { name: "Seal", stock: { player: 1 } }),
+        ],
+      },
+    ]);
+    const rope = lib.items.get("w#rope-coil") as ThingItem;
+    for (const kind of ["host", "keeper"] as const) {
+      const draft = new Draft(lib, foldLog([]));
+      const hand = (thing: string, to: string) =>
+        draft.give(
+          { kind },
+          { gives: [{ thing, from: "Lin", to }], why: "handed over" },
+        );
+      expect(typeof hand("Rope", "Old Pier")).toBe("object");
+      expect(thingCount(rope, "w#pier", draft.state)).toBe(1);
+      expect(typeof draft.move({ kind }, { who: "Lin", to: "Old Pier" })).toBe(
+        "object",
+      );
+      // Two things of one name stay ambiguous.
+      expect(hand("Seal", "Old Pier")).toContain('thing "Seal" is ambiguous');
+    }
+    expect(resolvePlayableCharacter("Lin", lib).ref).toBe("w#lin");
+    expect(lib.resolve("Lin")).toMatchObject({ reason: "ambiguous" });
+    // Nothing that fits: say what the name is instead.
+    expect(
+      new Draft(lib, foldLog([])).give(
+        { kind: "host" },
+        { gives: [{ thing: "intro", from: "Lin", to: "player" }], why: "x" },
+      ),
+    ).toBe('"intro" is a note, not a thing');
   });
 
   it("enforces actor permissions for locked things and none endpoints", () => {

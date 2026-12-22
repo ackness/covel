@@ -1,0 +1,36 @@
+kind: plugin
+id: covel/quests
+name: 任务
+version: 1.0.0
+language: zh-CN
+description: 通用的多步骤任务类型、完成发奖规则与任务面板。
+items:
+  - type: type
+    id: quest
+    name: 任务
+    text: |
+      写一条按步骤推进的任务：`steps` 按顺序列出每一步要发生的事件句子，`reward` 可选，用一句话写全部做完后的奖励（`name` 为任务名，`text` 为说明，`secret: true` 可隐藏至完成）。
+      例：`{ type: quest, id: lost-parcel, name: 失落的包裹, text: 驿站丢了一只旧木匣，找到后送回去。, steps: [玩家在集市找到旧木匣, 玩家把旧木匣交还给驿丞], reward: 驿丞给玩家 5 枚银币 }`。
+    fields:
+      steps: [event]
+      reward:
+        kind: effect
+        optional: true
+
+  - type: trigger
+    id: finish
+    name: 完成任务
+    each: quest
+    event: steps
+    do:
+      - notice: "完成「{name}」"
+      - apply: reward
+
+  - type: view
+    id: board
+    name: 任务
+    list: quest
+    show: [name, text, steps, reward]
+    button:
+      text: 领取
+      apply: reward

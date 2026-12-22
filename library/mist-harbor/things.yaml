@@ -16,3 +16,19 @@ items:
     stock: { lin-cheng: 1 }
     keys: [货单, 旧货单, 货簿]
     text: 被海水泡皱又阴干的半本纸册，边角发黄，几页墨迹晕开但仍辨得出船名与批号。
+  - id: copper-coin
+    name: 铜币
+    stock: { player: 5 }
+    by: owner
+    keys: [铜币, 零钱, 铜钱]
+    text: 港里日常找零用的旧铜币，边缘被海水和掌心磨得发圆。
+  - id: refined-oil
+    name: 精炼灯油
+    stock: { mara: 1 }
+    keys: [精炼灯油, 油壶, 细油]
+    text: 封着蜡口的铜嘴小油壶，装满滤过杂质的清亮灯油，添进风灯里也不起黑烟。
+  - id: hemp-rope
+    name: 浸油麻绳
+    stock: { lin-cheng: 3 }
+    keys: [麻绳, 缆绳, 绳子]
+    text: 浸过桐油防潮的粗麻绳，盘得整整齐齐，走湿滑礁石或系小艇都用得上。

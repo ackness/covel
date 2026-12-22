@@ -99,7 +99,7 @@ function refuseName(
 ): string {
   const label = name.toLowerCase();
   const { items } = rec.view;
-  const found = rec.view.resolve(name);
+  const found = rec.view.resolve(name, undefined, [type]);
   const meant = found.ok
     ? items.get(found.ref)!.type === type
     : found.candidates.some((ref) => items.get(ref)?.type === type) ||

@@ -403,8 +403,8 @@ items:
 - As long as an effect may still happen, the host and the keeper do not carry out its
   exact transfers in its place. The host is told so and can say that a transfer is a
   separate one. So no reward is given twice.
-- No plugin learns of a `secret` item before all of its events have happened. Then it
-  is no longer secret, the way `reveal` does it.
+- Other packages do not learn of a `secret` item before all of its events have
+  happened, unless a trigger does `reveal` it earlier. Then it is no longer secret.
 - A type has at most one field with events, and every item of it fills it in. An effect
   can be left out where the type says `{ kind: effect, optional: true }`.
 - A saved game remembers how many events have happened, not their words. To start an
