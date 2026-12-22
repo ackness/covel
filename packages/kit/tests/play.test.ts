@@ -10,7 +10,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { StaleGameError, type LogEntry } from "@covel/core";
-import { scriptedModel } from "@covel/core/testing";
+import {
+  scriptedDecisionModel,
+  scriptedModel,
+  silentJudge,
+} from "@covel/core/testing";
+import { runCli } from "../src/cli.js";
 import { lockFile } from "../src/lock.js";
 import { runPlay, type PlayIO } from "../src/play.js";
 import { jsonlStore } from "../src/store.js";
@@ -187,7 +192,7 @@ describe("covel play", () => {
       dir: libDir("mist-harbor"),
       savePath,
       say: ["1"],
-      models: { host: host1, keeper: keeper1 },
+      models: { host: host1, keeper: keeper1, judge: silentJudge },
       io: buf1.io,
     });
     expect(res1.exitCode).toBe(0);
@@ -393,6 +398,7 @@ items:
           { toolCalls: [{ name: "record", input: { summary: "开场" } }] },
           { toolCalls: [{ name: "record", input: { summary: "进灯塔" } }] },
         ]),
+        judge: silentJudge,
       },
       io: interactiveBuf.io,
     });
@@ -744,5 +750,79 @@ items:
     expect(logOut).not.toContain("short 1");
     expect(logOut).not.toContain("延时规则");
     expect(logOut).not.toContain("暗中密谋");
+  });
+
+  it("shows live judge-caught events alongside host-settled events in /log and documents --judge in CLI help", async () => {
+    const help = await runCli(["--help"]);
+    expect(help.exitCode).toBe(0);
+    expect(help.stdout).toContain("--judge <slot>");
+
+    const tmp = makeTempDir();
+    const pkgDir = path.join(tmp, "world");
+    const savePath = path.join(tmp, "save.jsonl");
+    const { mkdirSync } = await import("node:fs");
+    mkdirSync(pkgDir, { recursive: true });
+    writeFileSync(
+      path.join(pkgDir, "package.yaml"),
+      "kind: world\nid: harbor\nname: Harbor\nstart: intro\n",
+    );
+    writeFileSync(
+      path.join(pkgDir, "items.yaml"),
+      [
+        "items:",
+        "  - { type: note, id: intro, text: Fog at the pier. }",
+        "  - { type: state, id: bell, name: 钟声, value: false }",
+        "  - { type: state, id: horn, name: 雾笛, value: false }",
+        "  - type: trigger",
+        "    id: ring-bell",
+        "    name: 敲钟",
+        "    event: 玩家敲响港钟",
+        "    do: [{ set: { bell: true } }]",
+        "  - type: trigger",
+        "    id: blow-horn",
+        "    name: 鸣笛",
+        "    event: 远处雾笛响起",
+        "    do: [{ set: { horn: true } }]",
+      ].join("\n"),
+    );
+
+    const buf = makeBufferIO();
+    const res = await runPlay({
+      dir: pkgDir,
+      savePath,
+      say: ["敲钟", "/log", "/quit"],
+      models: {
+        host: scriptedModel([
+          "开场浓雾。",
+          // Host settles blow-horn itself, but forgets ring-bell -> judge catches ring-bell!
+          {
+            toolCalls: [
+              { name: "settle", input: { events: [{ event: "blow-horn" }] } },
+            ],
+          },
+          "雾笛低鸣，你拉响了港钟。",
+        ]),
+        keeper: scriptedModel([
+          { toolCalls: [{ name: "record", input: { summary: "开场" } }] },
+          { toolCalls: [{ name: "record", input: { summary: "鸣笛敲钟" } }] },
+        ]),
+        judge: scriptedDecisionModel([
+          // Turn 1: neither happened
+          {
+            answers: {
+              e0: { kind: "boolean", probability: 0.1 },
+              e1: { kind: "boolean", probability: 0.1 },
+            },
+          },
+          // Turn 2: only ring-bell is still eligible (blow-horn already settled by host); judge catches it!
+          { answers: { e0: { kind: "boolean", probability: 0.95 } } },
+        ]),
+      },
+      io: buf.io,
+    });
+    expect(res.exitCode).toBe(0);
+    const out = buf.out.join("\n");
+    expect(out).toContain("event 鸣笛: fired (by host)");
+    expect(out).toContain("event 敲钟: fired (by judge, p=0.95)");
   });
 });

@@ -15,8 +15,8 @@ import { runTrial, runTrialScore } from "./trial.js";
 const USAGE = [
   "Usage:",
   "  covel check <dir>... [--with <dir>]... [--allow-code]",
-  "  covel play <dir> [--with <dir>]... [--host <slot>] [--keeper <slot>] [--save <file>] [--say <text>]... [--language <tag>] [--allow-code]",
-  "  covel trial <file> --host <slot> --keeper <slot> --out <dir> [--runs n] [--parallel n] [--max-calls n] [--yes]",
+  "  covel play <dir> [--with <dir>]... [--host <slot>] [--keeper <slot>] [--judge <slot>] [--save <file>] [--say <text>]... [--language <tag>] [--allow-code]",
+  "  covel trial <file> --host <slot> --keeper <slot> [--judge <slot>] --out <dir> [--runs n] [--parallel n] [--max-calls n] [--yes]",
   "  covel trial --score <dir>",
 ].join("\n");
 
@@ -30,6 +30,7 @@ const PLAY_OPTIONS = {
   with: { type: "string", multiple: true },
   host: { type: "string" },
   keeper: { type: "string" },
+  judge: { type: "string" },
   config: { type: "string" },
   save: { type: "string" },
   say: { type: "string", multiple: true },
@@ -41,6 +42,7 @@ const PLAY_OPTIONS = {
 const TRIAL_OPTIONS = {
   host: { type: "string" },
   keeper: { type: "string" },
+  judge: { type: "string" },
   config: { type: "string" },
   out: { type: "string" },
   runs: { type: "string" },
@@ -137,6 +139,7 @@ async function runPlayCmd(args: readonly string[]): Promise<CliResult> {
     withDirs: parsed.values.with,
     hostSlot: parsed.values.host,
     keeperSlot: parsed.values.keeper,
+    judgeSlot: parsed.values.judge,
     configPath: parsed.values.config,
     savePath: parsed.values.save,
     say: parsed.values.say,
@@ -177,6 +180,7 @@ async function runTrialCmd(args: readonly string[]): Promise<CliResult> {
       file: parsed.positionals[0]!,
       hostSlot: parsed.values.host,
       keeperSlot: parsed.values.keeper,
+      judgeSlot: parsed.values.judge,
       configPath: parsed.values.config,
       outDir: parsed.values.out,
       runs,

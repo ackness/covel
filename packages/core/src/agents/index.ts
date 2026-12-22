@@ -3,6 +3,7 @@ export * from "./ability.js";
 export * from "./budget.js";
 export * from "./choices.js";
 export * from "./host.js";
+export * from "./judge.js";
 export * from "./keeper.js";
 export * from "./look.js";
 export * from "./loop.js";

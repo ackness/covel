@@ -1,10 +1,14 @@
 export { checkPackages, formatProblem, type CheckResult } from "./check.js";
 export {
+  decisionModelFromGateway,
+  inspectJudgeSlot,
   inspectSlot,
+  judgeFromSlot,
   listConfiguredTextSlots,
   ModelError,
   modelFromGateway,
   modelFromSlot,
+  type EvaluationGateway,
   type ModelBridgeOptions,
   type SlotTarget,
   type TextGateway,

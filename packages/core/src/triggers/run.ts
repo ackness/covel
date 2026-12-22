@@ -9,6 +9,7 @@ import {
   canonicalHolder,
   cmpRef,
   type Draft,
+  type GameState,
   type HeldTrigger,
 } from "../state/index.js";
 import {
@@ -29,6 +30,8 @@ export interface CheckTriggerOptions {
   readonly checkWhen?: boolean;
   /** Require `status.held === undefined` (default true; false when running a `held` trigger). */
   readonly checkNotHeld?: boolean;
+  /** Let the host report an event after it said a transfer was apart from it. */
+  readonly allowDropped?: boolean;
   /** Require `status.armed` (condition triggers only). */
   readonly checkArmed?: boolean;
   /** Specific outcome index to check; when omitted, checks whether any outcome can run. */
@@ -36,15 +39,38 @@ export interface CheckTriggerOptions {
 }
 
 export type GiveEventMatchKind =
-  | "eligible"
-  | "held"
-  | "fired"
-  | "missed"
-  | "refused";
+  "eligible" | "notYet" | "held" | "fired" | "missed" | "refused";
 
 export interface GiveEventMatch {
   readonly trigger: TriggerItem;
   readonly kind: GiveEventMatchKind;
+}
+
+/** True when `trigger` fired after the previous turn's story (so this turn only narrates it). */
+export function isPrevTurnLateFired(
+  trigger: TriggerItem,
+  draft: Draft,
+): boolean {
+  const h = draft.triggerStatus(trigger.ref).handled;
+  return (
+    h !== undefined &&
+    h.turn === draft.turn - 1 &&
+    h.status === "fired" &&
+    h.late === true
+  );
+}
+
+/** True when two transfers share the same thing and canonical (from -> to) route. */
+export function sameGiveRoute(
+  a: Pick<Give, "thing" | "from" | "to">,
+  b: Pick<Give, "thing" | "from" | "to">,
+  state: GameState,
+): boolean {
+  return (
+    a.thing === b.thing &&
+    canonicalHolder(a.from, state) === canonicalHolder(b.from, state) &&
+    canonicalHolder(a.to, state) === canonicalHolder(b.to, state)
+  );
 }
 
 export const outcomeHasEnd = (outcome: Outcome): boolean =>
@@ -54,9 +80,7 @@ export const hasStoryThisTurn = (draft: Draft): boolean =>
   draft.state.stories.some((s) => s.turn === draft.turn);
 
 export const isConditionTrigger = (t: TriggerItem): boolean =>
-  t.event === undefined &&
-  t.repeat !== "every-turn" &&
-  t.forbid === undefined;
+  t.event === undefined && t.repeat !== "every-turn" && t.forbid === undefined;
 
 export const isEveryTurnTrigger = (t: TriggerItem): boolean =>
   t.repeat === "every-turn" && t.forbid === undefined;
@@ -80,7 +104,10 @@ export function triggerIneligibleReason(
   if (opts.checkNotHeld !== false && status.held !== undefined) {
     return 'this event is held from an earlier turn; settle it under "held"';
   }
-  if (status.handled?.turn === draft.turn) {
+  if (
+    status.handled?.turn === draft.turn &&
+    !(opts.allowDropped && status.handled.status === "dropped")
+  ) {
     return "already handled this turn";
   }
   if (opts.checkArmed && !status.armed) {
@@ -121,10 +148,7 @@ export function outcomeSpoils(
   draft: Draft,
 ): boolean {
   for (const action of actions) {
-    if (
-      action.kind === "reveal" &&
-      !draft.state.revealed.includes(action.item)
-    )
+    if (action.kind === "reveal" && !draft.state.revealed.includes(action.item))
       return true;
     if (action.kind === "end") return true;
     if (
@@ -139,10 +163,8 @@ export function outcomeSpoils(
 }
 
 /** True when an event trigger can currently take place on `draft`. */
-export const isEventTriggerEligible = (
-  t: TriggerItem,
-  draft: Draft,
-): boolean => isEventTrigger(t) && triggerIneligibleReason(t, draft) === undefined;
+export const isEventTriggerEligible = (t: TriggerItem, draft: Draft): boolean =>
+  isEventTrigger(t) && triggerIneligibleReason(t, draft) === undefined;
 
 export function eligibleEventTriggers(draft: Draft): TriggerItem[] {
   return [...draft.library.items.values()]
@@ -211,14 +233,7 @@ function outcomesMatchGives(
     outcome.do.some(
       (action) =>
         action.kind === "give" &&
-        effective.some(
-          (g) =>
-            action.thing === g.thing &&
-            canonicalHolder(action.from, draft.state) ===
-              canonicalHolder(g.from, draft.state) &&
-            canonicalHolder(action.to, draft.state) ===
-              canonicalHolder(g.to, draft.state),
-        ),
+        effective.some((g) => sameGiveRoute(action, g, draft.state)),
     ),
   );
 }
@@ -227,11 +242,19 @@ function outcomesMatchGives(
  * Finds event triggers whose executable outcomes contain a `give` with the same
  * thing, from and to as any transfer in `gives`, among triggers that are
  * currently eligible, still held, or already handled this turn (fired, missed,
- * refused — never dropped).
+ * refused). One `dropped` this turn still counts as eligible: a transfer that was
+ * apart from it says nothing about the next one. `assumeWhenTrue` names events
+ * that could happen when the story was told, whatever became of their `when`
+ * since. With `notYet`, events only kept back by their `when` match too: the turn
+ * may still make it true.
  */
 export function findMatchingGiveEvents(
   gives: readonly Give[],
   draft: Draft,
+  opts?: {
+    readonly assumeWhenTrue?: ReadonlySet<string>;
+    readonly notYet?: boolean;
+  },
 ): GiveEventMatch[] {
   const effective = gives.filter((g) => g.from !== g.to);
   if (effective.length === 0) return [];
@@ -242,23 +265,44 @@ export function findMatchingGiveEvents(
     const status = draft.triggerStatus(item.ref);
     const thisTurn =
       status.handled?.turn === draft.turn ? status.handled.status : undefined;
-    if (thisTurn === "dropped") continue;
 
-    let kind: GiveEventMatchKind | undefined;
-    if (status.held !== undefined) kind = "held";
-    else if (
+    const matchesKind = (kind: GiveEventMatchKind): boolean =>
+      outcomesMatchGives(
+        activeOutcomesForGiveCheck(item, kind, draft),
+        effective,
+        draft,
+      );
+
+    if (status.held !== undefined) {
+      if (matchesKind("held")) matches.push({ trigger: item, kind: "held" });
+      continue;
+    }
+    if (
       thisTurn === "fired" ||
       thisTurn === "missed" ||
       thisTurn === "refused"
+    ) {
+      if (matchesKind(thisTurn))
+        matches.push({ trigger: item, kind: thisTurn });
+      continue;
+    }
+    if (!matchesKind("eligible")) continue;
+    const assumed = opts?.assumeWhenTrue?.has(item.ref) === true;
+    if (
+      triggerIneligibleReason(item, draft, {
+        allowDropped: true,
+        checkWhen: !assumed,
+      }) === undefined
     )
-      kind = thisTurn;
-    else if (triggerIneligibleReason(item, draft) === undefined)
-      kind = "eligible";
-    if (!kind) continue;
-
-    const outcomes = activeOutcomesForGiveCheck(item, kind, draft);
-    if (outcomesMatchGives(outcomes, effective, draft))
-      matches.push({ trigger: item, kind });
+      matches.push({ trigger: item, kind: "eligible" });
+    else if (
+      opts?.notYet &&
+      triggerIneligibleReason(item, draft, {
+        allowDropped: true,
+        checkWhen: false,
+      }) === undefined
+    )
+      matches.push({ trigger: item, kind: "notYet" });
   }
   matches.sort((a, b) => cmpRef(a.trigger.ref, b.trigger.ref));
   return matches;
@@ -299,6 +343,7 @@ export function executeTriggerOutcome(
     readonly basis?: EventBasis;
     readonly checkWhen?: boolean;
     readonly checkNotHeld?: boolean;
+    readonly allowDropped?: boolean;
   } = {},
 ): TriggerExecutionResult {
   if (
@@ -306,6 +351,7 @@ export function executeTriggerOutcome(
       outcomeIndex,
       checkWhen: opts.checkWhen,
       checkNotHeld: opts.checkNotHeld,
+      allowDropped: opts.allowDropped,
     }) !== undefined
   )
     return "skipped";
@@ -329,9 +375,11 @@ export function executeTriggerOutcome(
 
   const sub = draft.fork();
   const actor: Actor = { kind: "trigger", ref: trigger.ref };
-  const gives = outcome.do.filter(
-    (a): a is Extract<TriggerAction, { kind: "give" }> => a.kind === "give",
-  );
+  const gives = outcome.do
+    .filter(
+      (a): a is Extract<TriggerAction, { kind: "give" }> => a.kind === "give",
+    )
+    .map(({ thing, from, to, count }) => ({ thing, from, to, count }));
   let gave = false;
   let failureReason: string | undefined;
 
@@ -340,12 +388,7 @@ export function executeTriggerOutcome(
       if (gave) continue;
       gave = true;
       const res = sub.give(actor, {
-        gives: gives.map(({ thing, from, to, count }) => ({
-          thing,
-          from,
-          to,
-          count,
-        })),
+        gives,
         why: trigger.secret ? "" : trigger.name,
       });
       if (typeof res === "string") {
@@ -488,13 +531,12 @@ export function runHeldNonEventTriggers(
  * now false and restarts from the first ref. After the turn's story, spoiling
  * triggers are logged as `held` (without drawing) to run at the next turn start.
  */
-export function runConditionTriggers(
-  draft: Draft,
-  random: () => number,
-): void {
+export function runConditionTriggers(draft: Draft, random: () => number): void {
   const afterStory = hasStoryThisTurn(draft);
   const triggers = [...draft.library.items.values()]
-    .filter((i): i is TriggerItem => i.type === "trigger" && isConditionTrigger(i))
+    .filter(
+      (i): i is TriggerItem => i.type === "trigger" && isConditionTrigger(i),
+    )
     .sort((a, b) => cmpRef(a.ref, b.ref));
 
   for (;;) {
@@ -528,13 +570,12 @@ export function runConditionTriggers(
 }
 
 /** Runs `repeat: every-turn` triggers once in ref order at turn end, holding spoilers until next turn. */
-export function runEveryTurnTriggers(
-  draft: Draft,
-  random: () => number,
-): void {
+export function runEveryTurnTriggers(draft: Draft, random: () => number): void {
   const afterStory = hasStoryThisTurn(draft);
   const triggers = [...draft.library.items.values()]
-    .filter((i): i is TriggerItem => i.type === "trigger" && isEveryTurnTrigger(i))
+    .filter(
+      (i): i is TriggerItem => i.type === "trigger" && isEveryTurnTrigger(i),
+    )
     .sort((a, b) => cmpRef(a.ref, b.ref));
 
   for (const t of triggers) {

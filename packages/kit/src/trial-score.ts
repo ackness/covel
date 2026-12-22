@@ -24,6 +24,11 @@ export interface ArmSummary {
   readonly outputTokensPerTurn: number;
   readonly avgStoryMs: number;
   readonly avgSettledMs: number;
+  readonly judgeCalls: number;
+  readonly judgeMs: number;
+  readonly judgeCaught: number;
+  readonly judgeUnsure: number;
+  readonly judgeHeldDenied: number;
   readonly toolCallsByName: Readonly<Record<string, number>>;
   readonly refusedChanges: number;
   readonly keeperFailures: number;
@@ -35,6 +40,7 @@ export interface TrialSummary {
   readonly trial: string;
   readonly host: SlotTarget;
   readonly keeper: SlotTarget;
+  readonly judge: SlotTarget;
   readonly runsRequested: number;
   readonly maxCalls: number;
   readonly totalModelCalls: number;
@@ -70,10 +76,12 @@ export function summarizeTrial(params: {
   readonly trial: string;
   readonly host: SlotTarget;
   readonly keeper: SlotTarget;
+  readonly judge: SlotTarget;
   readonly runsRequested: number;
   readonly maxCalls: number;
   readonly totalModelCalls: number;
   readonly callsByArm: ReadonlyMap<string, number>;
+  readonly judgeCallsByArm: ReadonlyMap<string, number>;
   readonly stopped?: string;
   readonly armNames: readonly string[];
   readonly games: readonly GameMetrics[];
@@ -86,6 +94,7 @@ export function summarizeTrial(params: {
     const finished = turns.filter((t) => t.ok);
     const denom = finished.length || turns.length || 1;
     const armCalls = params.callsByArm.get(arm) ?? 0;
+    const judgeCalls = params.judgeCallsByArm.get(arm) ?? 0;
     const toolCounts = new Map<string, number>();
     for (const t of turns) {
       for (const tc of t.toolCalls) {
@@ -111,6 +120,11 @@ export function summarizeTrial(params: {
       avgSettledMs: finished.length
         ? Math.round(sum(finished, (t) => t.settledMs) / finished.length)
         : 0,
+      judgeCalls,
+      judgeMs: sum(turns, (t) => t.judgeMs),
+      judgeCaught: sum(finished, (t) => t.judgeCaught),
+      judgeUnsure: sum(finished, (t) => t.judgeUnsure),
+      judgeHeldDenied: sum(finished, (t) => t.judgeHeldDenied),
       toolCallsByName: Object.fromEntries(toolCounts),
       refusedChanges: sum(turns, (t) => t.refusedChanges),
       keeperFailures: turns.filter((t) => t.keeperFailed).length,
@@ -122,6 +136,7 @@ export function summarizeTrial(params: {
     trial: params.trial,
     host: params.host,
     keeper: params.keeper,
+    judge: params.judge,
     runsRequested: params.runsRequested,
     maxCalls: params.maxCalls,
     totalModelCalls: params.totalModelCalls,
@@ -139,6 +154,7 @@ export function formatSummaryTable(summary: TrialSummary): string {
       "calls(tot/t)",
       "tok(in/cache/out)/t",
       "ms(story/settle)",
+      "judge(c/ms/hit/u/deny)",
       "refused",
       "keeper-fail",
       "problems",
@@ -157,6 +173,7 @@ export function formatSummaryTable(summary: TrialSummary): string {
       `${a.modelCalls}/${a.modelCallsPerTurn}`,
       `${a.inputTokensPerTurn}/${a.cachedInputTokensPerTurn}/${a.outputTokensPerTurn}`,
       `${a.avgStoryMs}/${a.avgSettledMs}`,
+      `${a.judgeCalls}/${a.judgeMs}/${a.judgeCaught}/${a.judgeUnsure}/${a.judgeHeldDenied}`,
       String(a.refusedChanges),
       String(a.keeperFailures),
       String(a.problems),

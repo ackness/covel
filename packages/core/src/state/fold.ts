@@ -28,6 +28,8 @@ export interface TriggerHandled {
   readonly turn: number;
   readonly status: HandledStatus;
   readonly outcome?: number;
+  /** True when recorded after this turn's story (so the next turn narrates it). */
+  readonly late?: boolean;
 }
 
 export interface HeldTrigger {
@@ -50,11 +52,15 @@ export interface Ending {
 export interface RecordedChange {
   readonly by: Actor;
   readonly change: AppliedChange;
+  /** True when recorded after this turn's story. */
+  readonly late?: boolean;
 }
 export interface RecordedGive {
   readonly by: Actor;
   readonly gives: readonly Give[];
   readonly why: string;
+  /** True when recorded after this turn's story. */
+  readonly late?: boolean;
 }
 export interface RecordedMove {
   readonly by: Actor;
@@ -193,6 +199,15 @@ export function readStateValue(
 const pushMap = <K, V>(m: ReadonlyMap<K, readonly V[]>, k: K, v: V) =>
   new Map(m).set(k, [...(m.get(k) ?? []), v]);
 
+/** What triggers handed over after the story of `turn`: the next story tells it. */
+export const lateTriggerGives = (
+  state: GameState,
+  turn: number,
+): readonly Give[] =>
+  (state.givesByTurn.get(turn) ?? [])
+    .filter((r) => r.by.kind === "trigger" && r.late)
+    .flatMap((r) => r.gives);
+
 /** Net non-zero deltas per (thing, holder) for one exchange, skipping NONE. */
 export function netGiveDeltas(
   gives: readonly Give[],
@@ -233,6 +248,7 @@ export function apply(
   seq = state.seq,
 ): GameState {
   const nextTurn = Math.max(state.turn, turn);
+  const afterStory = state.stories.some((s) => s.turn === turn);
   const base: GameState = {
     ...state,
     turn: nextTurn,
@@ -245,6 +261,7 @@ export function apply(
       const changesByTurn = pushMap(state.changesByTurn, turn, {
         by: event.by,
         change,
+        ...(afterStory ? { late: true } : {}),
       });
       if (change.key !== undefined) {
         const eachValues = new Map(state.eachValues).set(
@@ -300,6 +317,7 @@ export function apply(
           by: event.by,
           gives: event.gives,
           why: event.why,
+          ...(afterStory ? { late: true } : {}),
         }),
       };
     }
@@ -342,6 +360,7 @@ export function apply(
         turn,
         status,
         ...(event.outcome !== undefined ? { outcome: event.outcome } : {}),
+        ...(afterStory ? { late: true } : {}),
       });
       let status: TriggerStatus;
       switch (event.status) {

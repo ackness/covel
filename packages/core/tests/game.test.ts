@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { openGame } from "../src/game.js";
 import { foldLog, thingCount } from "../src/state/index.js";
-import { memoryStore, scriptedModel } from "../src/testing.js";
+import { memoryStore, scriptedModel, silentJudge } from "../src/testing.js";
 import {
   PLAYER,
   StaleGameError,
@@ -236,7 +236,7 @@ describe("openGame and full turn lifecycle", () => {
       id: "g1",
       library,
       store,
-      models: { host, keeper },
+      models: { host, keeper, judge: silentJudge },
       random: () => 0.75, // floor(0.75 * 20) + 1 = 16
     });
 
@@ -402,7 +402,7 @@ describe("openGame and full turn lifecycle", () => {
       id: "catchup",
       library,
       store,
-      models: { host, keeper },
+      models: { host, keeper, judge: silentJudge },
     });
 
     const t1 = await game.start();
@@ -502,7 +502,7 @@ describe("openGame and full turn lifecycle", () => {
       id: "dedupe",
       library,
       store,
-      models: { host, keeper },
+      models: { host, keeper, judge: silentJudge },
     });
 
     const t1 = await game.start();
@@ -577,7 +577,7 @@ describe("openGame and full turn lifecycle", () => {
       id: "undo-test",
       library,
       store,
-      models: { host, keeper },
+      models: { host, keeper, judge: silentJudge },
     });
 
     const t1 = await game.start();
@@ -659,7 +659,7 @@ describe("openGame and full turn lifecycle", () => {
       id: "crash",
       library,
       store,
-      models: { host, keeper },
+      models: { host, keeper, judge: silentJudge },
     });
     expect(host.requests).toHaveLength(0);
     expect(keeper.requests).toHaveLength(0);
@@ -690,7 +690,7 @@ describe("openGame and full turn lifecycle", () => {
       id: "crash-undo",
       library,
       store: store2,
-      models: { host: host2, keeper: keeper2 },
+      models: { host: host2, keeper: keeper2, judge: silentJudge },
     });
     await game2.undo(1);
     expect(host2.requests).toHaveLength(0);
@@ -853,7 +853,7 @@ describe("openGame and full turn lifecycle", () => {
       id: "faults",
       library,
       store,
-      models: { host, keeper },
+      models: { host, keeper, judge: silentJudge },
     });
 
     const t1 = await game.start();
@@ -897,7 +897,7 @@ describe("openGame and full turn lifecycle", () => {
       library,
       store,
       limits: { hostCalls: 1 },
-      models: { host, keeper },
+      models: { host, keeper, judge: silentJudge },
     });
 
     const t1 = await game.start();
@@ -960,7 +960,7 @@ describe("openGame and full turn lifecycle", () => {
       id: "hidden-char",
       library,
       store,
-      models: { host, keeper },
+      models: { host, keeper, judge: silentJudge },
     });
 
     const t1 = await game.start();
@@ -1034,7 +1034,7 @@ describe("openGame and full turn lifecycle", () => {
       id: "as-written",
       library: makeWorldLibrary(),
       store,
-      models: { host, keeper },
+      models: { host, keeper, judge: silentJudge },
     });
     const { problems } = await (await game.start()).settled;
 
@@ -1155,7 +1155,7 @@ describe("openGame and full turn lifecycle", () => {
       id: "serial",
       library,
       store,
-      models: { host, keeper },
+      models: { host, keeper, judge: silentJudge },
     });
 
     const [r1, r2] = await Promise.all([
@@ -1209,7 +1209,7 @@ describe("openGame and full turn lifecycle", () => {
       library,
       store: budgetStore,
       limits: { hostCalls: 2, settleCalls: 2 },
-      models: { host, keeper },
+      models: { host, keeper, judge: silentJudge },
     });
 
     const t1 = await budgetGame.start();
@@ -1359,7 +1359,9 @@ describe("openGame and full turn lifecycle", () => {
       },
       // Before turn 3: story 2 sets bell=false (resets on-bell!). Story 3 sets bell=true (fires again!).
       keep("K2.", { changes: [{ state: "bell", set: false, why: "quiet" }] }),
-      keep("K3.", { changes: [{ state: "bell", set: true, why: "rang again" }] }),
+      keep("K3.", {
+        changes: [{ state: "bell", set: true, why: "rang again" }],
+      }),
     ]);
 
     const game = await openGame({
@@ -1383,8 +1385,7 @@ describe("openGame and full turn lifecycle", () => {
     expect(game.view().values["w#rings"]).toBe(2);
     const bellEvents = (await store.read("per-story-catchup")).entries
       .filter(
-        (e) =>
-          e.event.type === "trigger" && e.event.trigger === "w#on-bell",
+        (e) => e.event.type === "trigger" && e.event.trigger === "w#on-bell",
       )
       .map((e) => (e.event as { status: string }).status);
     expect(bellEvents).toEqual(["fired", "reset", "fired"]);
@@ -1545,7 +1546,11 @@ describe("openGame and full turn lifecycle", () => {
       id: "cut",
       library,
       store,
-      models: { host: scriptedModel(["Mara waves at you."]), keeper },
+      models: {
+        host: scriptedModel(["Mara waves at you."]),
+        keeper,
+        judge: silentJudge,
+      },
     });
     await (
       await game.start({ character: "w#hero" })
@@ -2522,9 +2527,9 @@ describe("openGame and full turn lifecycle", () => {
       "OPENING_MUST_HAPPEN",
     );
     // Host move tool return reported t-on-move's state change immediately!
-    const moveReply = host.requests[1]!.messages
-      .filter((m) => m.role === "tool")
-      .at(-1)!.text;
+    const moveReply = host.requests[1]!.messages.filter(
+      (m) => m.role === "tool",
+    ).at(-1)!.text;
     expect(moveReply).toContain("w#t-on-move changed w#visited: false -> true");
 
     // Keeper -> condition -> onTurnEnd (+1) -> every-turn (+1 = 2) -> condition (end-chained=true)!
@@ -2681,7 +2686,7 @@ describe("openGame and full turn lifecycle", () => {
       id: "deferred-and-undo",
       library,
       store,
-      models: { host, keeper },
+      models: { host, keeper, judge: silentJudge },
     });
 
     // Turn 1: opening does NOT force settle!
@@ -2736,11 +2741,12 @@ describe("openGame and full turn lifecycle", () => {
       turn: 2,
       text: "The ferry docks safely.",
     });
-    expect(game.view().things.map((t) => t.thing.ref).sort()).toEqual([
-      "w#daily-chart",
-      "w#hidden-note",
-      "w#key",
-    ]);
+    expect(
+      game
+        .view()
+        .things.map((t) => t.thing.ref)
+        .sort(),
+    ).toEqual(["w#daily-chart", "w#hidden-note", "w#key"]);
 
     // Undo to Turn 1 and reopen from store -> exact Turn 1 state restored!
     await game.undo(1);
@@ -2750,10 +2756,18 @@ describe("openGame and full turn lifecycle", () => {
       store,
       models: {
         host: scriptedModel([
-          { toolCalls: [{ name: "settle", input: { held: [{ event: "b-exchange", happened: false }] } }] },
+          {
+            toolCalls: [
+              {
+                name: "settle",
+                input: { held: [{ event: "b-exchange", happened: false }] },
+              },
+            ],
+          },
           "Replayed Turn 2.",
         ]),
         keeper: scriptedModel([keep("Replayed T2.")]),
+        judge: silentJudge,
       },
     });
     expect(reopened.view().revealed).toEqual([]);
@@ -2771,11 +2785,12 @@ describe("openGame and full turn lifecycle", () => {
       text: "The ferry docks safely.",
     });
     // Because we answered happened: false for b-exchange, player kept lamp and didn't get key!
-    expect(reopened.view().things.map((t) => t.thing.ref).sort()).toEqual([
-      "w#daily-chart",
-      "w#hidden-note",
-      "w#lamp",
-    ]);
+    expect(
+      reopened
+        .view()
+        .things.map((t) => t.thing.ref)
+        .sort(),
+    ).toEqual(["w#daily-chart", "w#hidden-note", "w#lamp"]);
   });
 
   it("shows refused event trigger in # Did not take effect after story and preserves held once/ending checks", async () => {

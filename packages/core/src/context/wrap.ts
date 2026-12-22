@@ -36,12 +36,11 @@ const DEFAULT_OMIT_NOTICE = "... (more omitted; use look to find it)";
 export const neutralizeTags = (text: string): string =>
   text.replace(/<(\s*\/|[a-zA-Z][\w:-]*)/g, "&lt;$1");
 
-/** Untrusted text as one line of at most `max` characters. */
+/** Untrusted text as one line, cut to at most `max` raw characters before escaping tags. */
 export function oneLine(text: string, max = 100): string {
-  const clean = neutralizeTags(text).replace(/\s+/g, " ").trim();
-  return clean.length <= max
-    ? clean
-    : `${clean.slice(0, max - 3).trimEnd()}...`;
+  const raw = text.replace(/\s+/g, " ").trim();
+  const cut = raw.length <= max ? raw : `${raw.slice(0, max - 3).trimEnd()}...`;
+  return neutralizeTags(cut);
 }
 
 export interface PackageBlockOpts {
@@ -214,13 +213,17 @@ export function formatEventCases(trigger: TriggerItem): string {
     .join(" | ");
 }
 
-export function formatEventLine(trigger: TriggerItem): string {
+export function formatEventLine(
+  trigger: TriggerItem,
+  opts?: { readonly prevLateFired?: boolean },
+): string {
   const secret = trigger.secret ? " [secret]" : "";
   const cases =
-    trigger.outcomes.length > 1
-      ? ` [cases: ${formatEventCases(trigger)}]`
-      : "";
-  return `- ${trigger.ref}${secret}: ${oneLine(trigger.event ?? "", 300)}${cases}`;
+    trigger.outcomes.length > 1 ? ` [cases: ${formatEventCases(trigger)}]` : "";
+  const note = opts?.prevLateFired
+    ? " [already took effect after the previous story — only narrate it this turn; only report with settle if it genuinely happened again]"
+    : "";
+  return `- ${trigger.ref}${secret}: ${oneLine(trigger.event ?? "", 300)}${cases}${note}`;
 }
 
 export function formatHeldLine(
@@ -284,7 +287,8 @@ export function describeLogEventsForHost(
     } else if (ev.type === "reveal") {
       const item = library.items.get(ev.item);
       if (item) {
-        const showBody = Boolean(item.text.trim()) && !shownBodies.has(item.ref);
+        const showBody =
+          Boolean(item.text.trim()) && !shownBodies.has(item.ref);
         if (showBody) shownBodies.add(item.ref);
         const body = showBody ? `\n  ${neutralizeTags(item.text)}` : "";
         mustHappen.push(
@@ -378,6 +382,7 @@ export interface HostFollowUpContext {
   readonly newlyActiveForbids: readonly ActiveForbid[];
   readonly liftedForbids: readonly ActiveForbid[];
   readonly newlySecretToPlayer?: ReadonlySet<string>;
+  readonly prevLateFiredRefs?: ReadonlySet<string>;
 }
 
 export function formatHostFollowUp(
@@ -403,7 +408,13 @@ export function formatHostFollowUp(
       ? `Did not take effect:\n${desc.refused.join("\n")}`
       : "",
     ctx.newlyEligible.length > 0
-      ? `Now possible events:\n${ctx.newlyEligible.map(formatEventLine).join("\n")}`
+      ? `Now possible events:\n${ctx.newlyEligible
+          .map((t) =>
+            formatEventLine(t, {
+              prevLateFired: ctx.prevLateFiredRefs?.has(t.ref),
+            }),
+          )
+          .join("\n")}`
       : "",
     ctx.newlyActiveForbids.length > 0
       ? `Not now (new restrictions):\n${ctx.newlyActiveForbids.map(formatForbid).join("\n")}`

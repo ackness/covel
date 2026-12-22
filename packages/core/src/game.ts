@@ -7,6 +7,7 @@ import {
   DEFAULT_LIMITS,
   resolveLimits,
   runHostTurn,
+  runJudgeForStory,
   runKeeperForStory,
   type AbilityEnv,
   type Limits,
@@ -29,11 +30,13 @@ import {
   type HeldThing,
 } from "./state/index.js";
 import {
+  eligibleEventTriggers,
   runConditionTriggers,
   runEveryTurnTriggers,
   runTurnEnds,
 } from "./triggers/index.js";
 import type {
+  DecisionModel,
   GameStore,
   Library,
   LogEntry,
@@ -57,7 +60,11 @@ export interface OpenGameOptions {
   readonly id: string;
   readonly library: Library;
   readonly store: GameStore;
-  readonly models: { readonly host: Model; readonly keeper: Model };
+  readonly models: {
+    readonly host: Model;
+    readonly keeper: Model;
+    readonly judge?: Model | DecisionModel;
+  };
   readonly language?: string;
   readonly random?: () => number;
   readonly limits?: Partial<Limits>;
@@ -120,6 +127,7 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
     library.packages.find((p) => p.language)?.language ??
     "English";
   const random = options.random ?? Math.random;
+  const judgeModel = models.judge ?? models.keeper;
   const abilityRegistry = buildAbilityRegistry(library);
 
   const initial = await store.read(id);
@@ -145,51 +153,110 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
     turn: number;
     hostProblems: readonly Problem[];
     callCache: TurnCallCache;
-    /** On the last try, go on without the keeper when it fails. */
+    /** On the last try, go on without the judge or keeper when they fail. */
     lastTry: boolean;
   }): Promise<{ readonly ok: boolean; readonly problems: readonly Problem[] }> {
     const { turn, callCache, lastTry } = ctx;
     const settleDraft = new Draft(library, state, turn);
     settleDraft.problems.push(...ctx.hostProblems);
     const budget = createCallBudget(limits.settleCalls);
-    const signal = AbortSignal.timeout(limits.settleMs);
+    let judgeOk = true;
     let keeperOk = true;
 
-    const env: AbilityEnv = {
-      model: models.host,
-      random,
-      budget,
-      callCache,
-      signal,
-      codeMs: limits.codeMs,
-    };
-
     try {
-      for (const storyTurn of state.unkeptTurns.slice(0, MAX_KEEPER_CATCHUP)) {
-        const story = state.stories.find((s) => s.turn === storyTurn);
-        if (!story) continue;
-        const res = await runKeeperForStory({
-          settleDraft,
-          story,
-          model: models.keeper,
-          budget,
-          signal,
-        });
-        if (!res.ok) {
-          keeperOk = false;
-          break;
+      const toKeep = state.unkeptTurns.slice(0, MAX_KEEPER_CATCHUP);
+      const catchUpTurns = toKeep.filter((t) => t < turn);
+      const keepCurrent = toKeep.includes(turn);
+
+      // Older catch-up stories run only the keeper (never re-judged).
+      if (catchUpTurns.length > 0) {
+        const catchUpSignal = AbortSignal.timeout(limits.settleMs);
+        for (const storyTurn of catchUpTurns) {
+          const story = state.stories.find((s) => s.turn === storyTurn);
+          if (!story) continue;
+          const res = await runKeeperForStory({
+            settleDraft,
+            story,
+            model: models.keeper,
+            budget,
+            signal: catchUpSignal,
+          });
+          if (!res.ok) {
+            keeperOk = false;
+            break;
+          }
+          runConditionTriggers(settleDraft, random);
         }
-        runConditionTriggers(settleDraft, random);
       }
 
-      // Condition triggers, onTurnEnd and every-turn build on the records, so they wait for a retry.
       if (keeperOk || lastTry) {
-        runConditionTriggers(settleDraft, random);
-        await runTurnEnds(settleDraft, env);
-        runEveryTurnTriggers(settleDraft, random);
-        runConditionTriggers(settleDraft, random);
-        settleDraft.push({ type: "settled" });
+        let turnDraft = settleDraft.fork();
+        const currentStory = state.stories.find((s) => s.turn === turn);
+        const possibleEvents = new Set(
+          eligibleEventTriggers(turnDraft).map((t) => t.ref),
+        );
+
+        // Judge and keeper each get their own timeout so a slow judge cannot starve the keeper.
+        if (currentStory) {
+          const judgeSignal = AbortSignal.timeout(limits.settleMs);
+          const judgeRes = await runJudgeForStory({
+            turnDraft,
+            story: currentStory,
+            model: judgeModel,
+            random,
+            budget,
+            signal: judgeSignal,
+          });
+          if (!judgeRes.ok) {
+            judgeOk = false;
+            settleDraft.problems.push(...turnDraft.problems);
+            if (lastTry) {
+              // On the last try, drop partial judge work and proceed with the keeper.
+              turnDraft = settleDraft.fork();
+            }
+          }
+        }
+
+        const settleSignal = AbortSignal.timeout(limits.settleMs);
+        if (judgeOk || lastTry) {
+          if (keepCurrent && keeperOk && currentStory) {
+            const keeperRes = await runKeeperForStory({
+              settleDraft: turnDraft,
+              possibleEvents,
+              story: currentStory,
+              model: models.keeper,
+              budget,
+              signal: settleSignal,
+            });
+            if (!keeperRes.ok) keeperOk = false;
+          }
+
+          // When the keeper fails before the last try, drop judge results too so retry starts clean.
+          if (keeperOk || lastTry) {
+            settleDraft.absorb(turnDraft);
+          } else {
+            settleDraft.problems.push(...turnDraft.problems);
+          }
+        }
+
+        // Condition triggers, onTurnEnd and every-turn build on the records, so they wait for a retry.
+        if ((judgeOk && keeperOk) || lastTry) {
+          const env: AbilityEnv = {
+            model: models.host,
+            random,
+            budget,
+            callCache,
+            signal: settleSignal,
+            codeMs: limits.codeMs,
+          };
+          runConditionTriggers(settleDraft, random);
+          await runTurnEnds(settleDraft, env);
+          runEveryTurnTriggers(settleDraft, random);
+          runConditionTriggers(settleDraft, random);
+          settleDraft.push({ type: "settled" });
+        }
       }
+
       if (settleDraft.events.length > 0) {
         const nextEntries = toEntries(state.seq, turn, settleDraft.events);
         revision = await store.append(id, revision, nextEntries);
@@ -205,7 +272,10 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
       return { ok: false, problems: settleDraft.problems };
     }
     return {
-      ok: keeperOk && settleDraft.problems.every((p) => p.level !== "error"),
+      ok:
+        judgeOk &&
+        keeperOk &&
+        settleDraft.problems.every((p) => p.level !== "error"),
       problems: settleDraft.problems,
     };
   }

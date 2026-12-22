@@ -224,6 +224,48 @@ export const SETTLE_TOOL: ModelTool = {
   ),
 };
 
+export const VERDICT_TOOL: ModelTool = {
+  name: "verdict",
+  description:
+    "Report for each numbered event whether it actually happened in this turn's story.",
+  input: objSchema(
+    {
+      verdicts: {
+        type: "array",
+        description: "One entry per numbered event.",
+        items: objSchema(
+          {
+            event: {
+              type: "integer",
+              minimum: 1,
+              description: "1-based event number from the list.",
+            },
+            answer: {
+              type: "string",
+              enum: ["yes", "no", "unsure"],
+            },
+            paragraph: {
+              type: "integer",
+              minimum: 1,
+              description:
+                "1-based paragraph number in this turn's story that shows it happened (required when answer is yes).",
+            },
+            case: {
+              type: "integer",
+              minimum: 1,
+              description:
+                "1-based case number, required when answer is yes and the event lists cases.",
+            },
+          },
+          ["event", "answer"],
+        ),
+      },
+    },
+    ["verdicts"],
+    true,
+  ),
+};
+
 export function buildRecordTool(
   opts: { readonly hasThings?: boolean; readonly hasPlaces?: boolean } = {},
 ): ModelTool {

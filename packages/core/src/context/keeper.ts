@@ -4,7 +4,9 @@ import { cmpRef, type Draft, type StoryTurn } from "../state/index.js";
 import {
   NONE,
   PLAYER,
+  type AppliedChange,
   type CharacterItem,
+  type Give,
   type Library,
   type ModelMessage,
   type PlaceItem,
@@ -58,6 +60,39 @@ export function buildKeeperMessages(
   const visibleEnd = (ref: string) =>
     ref === PLAYER || ref === NONE || keeperLib.items.has(ref);
 
+  const pushChange = (t: number, c: AppliedChange) => {
+    if (!keeperLib.items.has(c.state)) return;
+    if (c.key && !keeperLib.items.has(c.key)) return;
+    const target =
+      c.state +
+      (c.key ? `[${c.key}]` : "") +
+      c.path.map((p) => `.${p}`).join("");
+    recorded.push(
+      `- Turn ${t}: ${target} ${formatValue(c.before)} -> ${formatValue(c.after)}`,
+    );
+  };
+  const pushGives = (t: number, gives: readonly Give[]) => {
+    for (const g of gives) {
+      if (
+        !keeperLib.items.has(g.thing) ||
+        !visibleEnd(g.from) ||
+        !visibleEnd(g.to)
+      )
+        continue;
+      recorded.push(
+        `- Turn ${t}: give ${g.thing} x${g.count} (${g.from} -> ${g.to})`,
+      );
+    }
+  };
+
+  const prevTurn = story.turn - 1;
+  if (prevTurn >= 1) {
+    for (const { by, change, late } of state.changesByTurn.get(prevTurn) ?? [])
+      if (by.kind === "trigger" && late) pushChange(prevTurn, change);
+    for (const { by, gives, late } of state.givesByTurn.get(prevTurn) ?? [])
+      if (by.kind === "trigger" && late) pushGives(prevTurn, gives);
+  }
+
   const turns = [
     ...new Set([
       ...state.changesByTurn.keys(),
@@ -69,31 +104,10 @@ export function buildKeeperMessages(
     .sort((a, b) => a - b);
 
   for (const t of turns) {
-    for (const { by, change: c } of state.changesByTurn.get(t) ?? []) {
-      if (by.kind === "keeper" || !keeperLib.items.has(c.state)) continue;
-      if (c.key && !keeperLib.items.has(c.key)) continue;
-      const target =
-        c.state +
-        (c.key ? `[${c.key}]` : "") +
-        c.path.map((p) => `.${p}`).join("");
-      recorded.push(
-        `- Turn ${t}: ${target} ${formatValue(c.before)} -> ${formatValue(c.after)}`,
-      );
-    }
-    for (const { by, gives } of state.givesByTurn.get(t) ?? []) {
-      if (by.kind === "keeper") continue;
-      for (const g of gives) {
-        if (
-          !keeperLib.items.has(g.thing) ||
-          !visibleEnd(g.from) ||
-          !visibleEnd(g.to)
-        )
-          continue;
-        recorded.push(
-          `- Turn ${t}: give ${g.thing} x${g.count} (${g.from} -> ${g.to})`,
-        );
-      }
-    }
+    for (const { by, change } of state.changesByTurn.get(t) ?? [])
+      if (by.kind !== "keeper") pushChange(t, change);
+    for (const { by, gives } of state.givesByTurn.get(t) ?? [])
+      if (by.kind !== "keeper") pushGives(t, gives);
     for (const { by, who, to } of state.movesByTurn.get(t) ?? []) {
       if (by.kind === "keeper") continue;
       if (who !== PLAYER && !keeperLib.items.has(who)) continue;

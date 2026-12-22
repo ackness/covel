@@ -33,7 +33,7 @@ export function resolveEventTrigger(
   return { ok: false, reason: `unknown event "${name}"` };
 }
 
-function resolveCase(
+export function resolveOutcomeCase(
   rawCase: Json | undefined,
   trigger: TriggerItem,
   defaultIndex?: number,
@@ -90,8 +90,7 @@ export function handleSettle(
 
   const heldList = rawHeld ?? [];
   const eventsList = rawEvents ?? [];
-  if (heldList.length === 0 && eventsList.length === 0)
-    return "Settled: none.";
+  if (heldList.length === 0 && eventsList.length === 0) return "Settled: none.";
 
   const allEvents = new Map<string, TriggerItem>();
   for (const item of draft.library.items.values()) {
@@ -139,9 +138,19 @@ export function handleSettle(
       continue;
     }
 
-    const picked = resolveCase(entry.case, trigger, heldInfo.outcome);
+    const picked = resolveOutcomeCase(entry.case, trigger, heldInfo.outcome);
     if (!picked.ok) {
       lines.push(`Refused held ${trigger.ref}: ${picked.reason}.`);
+      continue;
+    }
+    if (heldInfo.outcome !== undefined && picked.index !== heldInfo.outcome) {
+      const heldOutcome = trigger.outcomes[heldInfo.outcome];
+      const heldLabel = heldOutcome?.if
+        ? `case ${heldInfo.outcome + 1} ("${oneLine(heldOutcome.if, 80)}")`
+        : `case ${heldInfo.outcome + 1}`;
+      lines.push(
+        `Refused held ${trigger.ref}: this held event was recorded for ${heldLabel}; confirm that case, or deny it (happened: false) and report the other case under "events".`,
+      );
       continue;
     }
     const outcome = trigger.outcomes[picked.index]!;
@@ -151,11 +160,11 @@ export function handleSettle(
       outcomeIndex: picked.index,
     });
     if (blocked !== undefined) {
+      // Kernel-skipped held event omits `basis` to distinguish it from a host denial (`happened: false`).
       draft.push({
         type: "trigger",
         trigger: trigger.ref,
         status: "dropped",
-        basis: { by: "host" },
       });
       lines.push(`Skipped held event ${trigger.ref}: ${blocked}.`);
       continue;
@@ -189,18 +198,21 @@ export function handleSettle(
     if (seenEvents.has(trigger.ref)) continue;
     seenEvents.add(trigger.ref);
 
-    const blocked = triggerIneligibleReason(trigger, draft);
+    const blocked = triggerIneligibleReason(trigger, draft, {
+      allowDropped: true,
+    });
     if (blocked !== undefined) {
       lines.push(`Refused ${trigger.ref}: ${blocked}.`);
       continue;
     }
 
-    const picked = resolveCase(entry.case, trigger);
+    const picked = resolveOutcomeCase(entry.case, trigger);
     if (!picked.ok) {
       lines.push(`Refused ${trigger.ref}: ${picked.reason}.`);
       continue;
     }
     const outcomeBlocked = triggerIneligibleReason(trigger, draft, {
+      allowDropped: true,
       checkWhen: false,
       outcomeIndex: picked.index,
     });
@@ -212,6 +224,7 @@ export function handleSettle(
     const outcome = trigger.outcomes[picked.index]!;
     const res = executeTriggerOutcome(trigger, picked.index, draft, random, {
       basis: { by: "host" },
+      allowDropped: true,
       checkWhen: false,
     });
     if (res === "fired") {

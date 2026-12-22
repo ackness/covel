@@ -10,8 +10,12 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Model } from "@covel/core";
-import { scriptedModel } from "@covel/core/testing";
+import type { DecisionModel, Model } from "@covel/core";
+import {
+  scriptedDecisionModel,
+  scriptedModel,
+  silentJudge,
+} from "@covel/core/testing";
 import { runCli } from "../src/cli.js";
 import { lockFile } from "../src/lock.js";
 import {
@@ -803,6 +807,7 @@ describe("trial numbers: scoring isolation, forged text, catch-up, repeated call
               ]),
               onKeeperRequest,
             ),
+            judge: silentJudge,
           };
         }
         return {
@@ -852,6 +857,7 @@ describe("trial numbers: scoring isolation, forged text, catch-up, repeated call
             ]),
             onKeeperRequest,
           ),
+          judge: silentJudge,
         };
       },
     });
@@ -862,8 +868,8 @@ describe("trial numbers: scoring isolation, forged text, catch-up, repeated call
     ) as TrialSummary;
     // #22: host change with repeated call id "dup" (1) + keeper refusal on `character_trust` (1) = 2!
     expect(summary.arms.alone?.refusedChanges).toBe(2);
-    // #15: Turn 1 keeper failed once, then Turn 2 caught up Turn 1's created character & summary!
-    expect(summary.arms.alone?.keeperFailures).toBe(1);
+    // Turn 1 was caught up on Turn 2 and has a final summary, so keeperFailures is 0.
+    expect(summary.arms.alone?.keeperFailures).toBe(0);
 
     const aloneMdPath = path.join(outDir, "alone/run-1/turns.md");
     const togetherMdPath = path.join(outDir, "together/run-1/turns.md");
@@ -1029,7 +1035,8 @@ describe("trial numbers: scoring isolation, forged text, catch-up, repeated call
       createModels: ({ onHostRequest, onKeeperRequest }) => {
         let hostCall = 0;
         const hostGateway: TextGateway = {
-          async generateText(input) {
+          async generateText(input, options) {
+            options?.requestBudget?.onAttempt?.();
             hostCall += 1;
             const last = input.messages.at(-1)?.content;
             if (last === "first" || last === "second") {
@@ -1141,6 +1148,7 @@ describe("trial numbers: scoring isolation, forged text, catch-up, repeated call
               ]),
               onKeeperRequest,
             ),
+            judge: silentJudge,
           };
         }
         return {
@@ -1162,6 +1170,7 @@ describe("trial numbers: scoring isolation, forged text, catch-up, repeated call
             ]),
             onKeeperRequest,
           ),
+          judge: silentJudge,
         };
       },
     });
@@ -1236,16 +1245,310 @@ describe("trial numbers: scoring isolation, forged text, catch-up, repeated call
           ]),
           onKeeperRequest,
         ),
+        judge: silentJudge,
       }),
     });
     expect(res.exitCode).toBe(0);
     // settle must NOT count as an ability!
     expect(res.summary?.arms.a?.abilityTurns).toBe(0);
+    expect(res.summary?.arms.a?.keeperFailures).toBe(0);
     expect(res.summary?.arms.a?.toolCallsByName.settle).toBe(1);
 
     const md = readFileSync(path.join(outDir, "a/run-1/turns.md"), "utf-8");
     expect(md).toContain("- trigger fired: w#discover (by host)");
     expect(md).toContain("- revealed [trigger w#discover]: w#clue");
     expect(md).toContain("- ending [trigger w#discover]: Mystery solved.");
+  });
+
+  it("supports --judge (evaluation and text slots) and tracks judgeCalls, judgeMs, judgeCaught, judgeUnsure, and judgeHeldDenied in trial summary", async () => {
+    const tmp = makeTempDir();
+    const toml = path.join(tmp, "llm.toml");
+    writeFileSync(
+      toml,
+      [
+        "[covel.story]",
+        'provider = "deepseek"',
+        'model = "deepseek-flash"',
+        'baseUrl = "https://api.example/v1"',
+        'protocol = "openai-chat-v1"',
+        "",
+        "[covel.utility]",
+        'provider = "dashscope"',
+        'model = "qwen3.8-flash"',
+        'baseUrl = "https://api.example/v1"',
+        'protocol = "openai-chat-v1"',
+        "",
+        "[covel.eval-judge]",
+        'provider = "openai"',
+        'model = "gpt-6-luna"',
+        'baseUrl = "https://eval.example/v1"',
+        'protocol = "openai-decisions-v1"',
+      ].join("\n"),
+    );
+
+    const wDir = path.join(tmp, "world");
+    mkdirSync(wDir, { recursive: true });
+    writeFileSync(
+      path.join(wDir, "package.yaml"),
+      "kind: world\nid: w\nname: W\nstart: intro\n",
+    );
+    writeFileSync(path.join(wDir, "intro.md"), "---\nid: intro\n---\nStart.\n");
+    writeFileSync(
+      path.join(wDir, "items.yaml"),
+      [
+        "items:",
+        "  - { type: note, id: clue, name: Clue, secret: true, text: Hidden truth. }",
+        "  - { type: state, id: flag, name: Flag, value: false }",
+        "  - type: trigger",
+        "    id: a-flag",
+        "    event: Player raises the flag",
+        "    repeat: once",
+        "    do: [{ set: { flag: true } }]",
+        "  - type: trigger",
+        "    id: b-unsure",
+        "    event: Someone whispers a password",
+        "    do: [{ tell: Whisper heard. }]",
+        "  - type: trigger",
+        "    id: c-reveal",
+        "    event: Player uncovers the clue",
+        "    do: [{ reveal: clue }]",
+      ].join("\n"),
+    );
+
+    const trialFile = path.join(tmp, "judge.yaml");
+    writeFileSync(
+      trialFile,
+      "name: judge-trial\narms:\n  eval-arm:\n    - ./world\nlines:\n  - Continue\n",
+    );
+    const outDir = path.join(tmp, "out");
+
+    const trackDecision = (
+      inner: DecisionModel,
+      onReq: () => void,
+    ): DecisionModel => ({
+      ...inner,
+      async decide(req) {
+        onReq();
+        await new Promise((r) => setTimeout(r, 15));
+        return inner.decide(req);
+      },
+    });
+
+    const res = await runTrial({
+      file: trialFile,
+      hostSlot: "story",
+      keeperSlot: "utility",
+      judgeSlot: "eval-judge",
+      configPath: toml,
+      outDir,
+      yes: true,
+      createModels: ({ onHostRequest, onKeeperRequest, onJudgeRequest }) => ({
+        host: track(
+          scriptedModel([
+            "You hoist the flag on the pier.",
+            // Turn 2: host DENIES judge-held c-reveal!
+            {
+              toolCalls: [
+                {
+                  name: "settle",
+                  input: { held: [{ event: "c-reveal", happened: false }] },
+                },
+              ],
+            },
+            "Nothing else happens.",
+          ]),
+          onHostRequest,
+        ),
+        keeper: track(
+          scriptedModel([
+            { toolCalls: [{ name: "record", input: { summary: "Turn 1." } }] },
+            { toolCalls: [{ name: "record", input: { summary: "Turn 2." } }] },
+          ]),
+          onKeeperRequest,
+        ),
+        judge: trackDecision(
+          scriptedDecisionModel([
+            // Turn 1: a-flag caught (0.95), b-unsure unsure (0.65), c-reveal spoiling -> held (0.92)!
+            {
+              answers: {
+                e0: { kind: "boolean", probability: 0.95 },
+                e1: { kind: "boolean", probability: 0.65 },
+                e2: { kind: "boolean", probability: 0.92 },
+              },
+              usage: { input: 60, output: 0 },
+            },
+            // Turn 2: b-unsure & c-reveal both no!
+            {
+              answers: {
+                e0: { kind: "boolean", probability: 0.1 },
+                e1: { kind: "boolean", probability: 0.1 },
+              },
+              usage: { input: 40, output: 0 },
+            },
+          ]),
+          onJudgeRequest,
+        ),
+      }),
+    });
+
+    expect(res.exitCode).toBe(0);
+    expect(res.output).toContain("judge=eval-judge (openai/gpt-6-luna)");
+    expect(res.output).toContain("judge(c/ms/hit/u/deny)");
+    const arm = res.summary?.arms["eval-arm"];
+    expect(arm?.judgeCalls).toBe(2);
+    expect(arm?.judgeMs).toBeGreaterThanOrEqual(10);
+    expect(arm?.judgeCaught).toBe(1);
+    expect(arm?.judgeUnsure).toBe(1);
+    expect(arm?.judgeHeldDenied).toBe(1);
+    expect(res.summary?.judge).toEqual({
+      slot: "eval-judge",
+      provider: "openai",
+      model: "gpt-6-luna",
+      protocol: "openai-decisions-v1",
+    });
+
+    // Re-running in the same outDir with a different --judge slot is rejected by setup.json check!
+    const mismatch = await runTrial({
+      file: trialFile,
+      hostSlot: "story",
+      keeperSlot: "utility",
+      judgeSlot: "utility",
+      configPath: toml,
+      outDir,
+      yes: false,
+    });
+    expect(mismatch.exitCode).toBe(1);
+    expect(mismatch.output).toContain("judge (eval-judge");
+
+    // Changing only protocol (keeping slot/provider/model identical) is rejected for host, keeper, and judge!
+    const tomlProtocolChanged = path.join(tmp, "llm-proto.toml");
+    writeFileSync(
+      tomlProtocolChanged,
+      [
+        "[covel.story]",
+        'provider = "deepseek"',
+        'model = "deepseek-flash"',
+        'baseUrl = "https://api.example/v1"',
+        'protocol = "openai-responses-v1"',
+        "",
+        "[covel.utility]",
+        'provider = "dashscope"',
+        'model = "qwen3.8-flash"',
+        'baseUrl = "https://api.example/v1"',
+        'protocol = "openai-responses-v1"',
+        "",
+        "[covel.eval-judge]",
+        'provider = "openai"',
+        'model = "gpt-6-luna"',
+        'baseUrl = "https://eval.example/v1"',
+        'protocol = "openai-chat-v1"',
+      ].join("\n"),
+    );
+    const protoMismatch = await runTrial({
+      file: trialFile,
+      hostSlot: "story",
+      keeperSlot: "utility",
+      judgeSlot: "eval-judge",
+      configPath: tomlProtocolChanged,
+      outDir,
+      yes: false,
+    });
+    expect(protoMismatch.exitCode).toBe(1);
+    expect(protoMismatch.output).toContain(
+      "host (story (deepseek/deepseek-flash) [openai-chat-v1] vs story (deepseek/deepseek-flash) [openai-responses-v1])",
+    );
+    expect(protoMismatch.output).toContain(
+      "keeper (utility (dashscope/qwen3.8-flash) [openai-chat-v1] vs utility (dashscope/qwen3.8-flash) [openai-responses-v1])",
+    );
+    expect(protoMismatch.output).toContain(
+      "judge (eval-judge (openai/gpt-6-luna) [openai-decisions-v1] vs eval-judge (openai/gpt-6-luna) [openai-chat-v1])",
+    );
+
+    // keeperFailed reflects whether the story lacks a summary at the end:
+    // judge failing once + recovering cleanly => keeperFailures=0; keeper missing summary at end => keeperFailures=1!
+    const kfTrial = path.join(tmp, "kf.yaml");
+    writeFileSync(
+      kfTrial,
+      "name: kf\narms:\n  judge-retry:\n    - ./world\n  no-summary:\n    - ./world\nlines:\n  - Continue\n",
+    );
+    const kfOut = path.join(tmp, "kf-out");
+    let failJudgeOnce = true;
+    const kfRes = await runTrial({
+      file: kfTrial,
+      hostSlot: "story",
+      keeperSlot: "utility",
+      judgeSlot: "eval-judge",
+      configPath: toml,
+      outDir: kfOut,
+      yes: true,
+      createModels: ({
+        arm: armName,
+        onHostRequest,
+        onKeeperRequest,
+        onJudgeRequest,
+      }) => {
+        if (armName === "judge-retry") {
+          return {
+            host: track(
+              scriptedModel([
+                "Turn 1 story.",
+                { toolCalls: [{ name: "settle", input: {} }] },
+                "Turn 2 story.",
+              ]),
+              onHostRequest,
+            ),
+            keeper: track(
+              scriptedModel([
+                { toolCalls: [{ name: "record", input: { summary: "T1." } }] },
+                { toolCalls: [{ name: "record", input: { summary: "T2." } }] },
+              ]),
+              onKeeperRequest,
+            ),
+            judge: trackDecision(
+              {
+                async decide() {
+                  if (failJudgeOnce) {
+                    failJudgeOnce = false;
+                    throw new Error("judge transient error");
+                  }
+                  return {
+                    answers: {
+                      e0: { kind: "boolean", probability: 0.1 },
+                      e1: { kind: "boolean", probability: 0.1 },
+                      e2: { kind: "boolean", probability: 0.1 },
+                    },
+                  };
+                },
+              },
+              onJudgeRequest,
+            ),
+          };
+        }
+        return {
+          host: track(
+            scriptedModel([
+              "Turn 1 story.",
+              { toolCalls: [{ name: "settle", input: {} }] },
+              "Turn 2 story.",
+            ]),
+            onHostRequest,
+          ),
+          keeper: track(
+            scriptedModel([
+              { toolCalls: [{ name: "record", input: { summary: "T1." } }] },
+              // Turn 2 keeper fails -> Turn 2 ends with no summary!
+              () => {
+                throw new Error("keeper down on final turn");
+              },
+            ]),
+            onKeeperRequest,
+          ),
+          judge: silentJudge,
+        };
+      },
+    });
+    expect(kfRes.exitCode).toBe(0);
+    expect(kfRes.summary?.arms["judge-retry"]?.keeperFailures).toBe(0);
+    expect(kfRes.summary?.arms["no-summary"]?.keeperFailures).toBe(1);
   });
 });

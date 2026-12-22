@@ -1,6 +1,9 @@
 /** Helpers for tests of this package and of packages built on it. */
 import {
   StaleGameError,
+  type DecisionModel,
+  type DecisionReply,
+  type DecisionRequest,
   type GameStore,
   type LogEntry,
   type Model,
@@ -135,3 +138,72 @@ export function scriptedModel(steps: readonly ScriptedStep[]): ScriptedModel {
   });
   return model;
 }
+
+export type ScriptedDecisionStep =
+  | DecisionReply
+  | ((
+      request: DecisionRequest,
+      index: number,
+    ) => DecisionReply | Promise<DecisionReply>);
+
+export interface ScriptedDecisionModel extends DecisionModel {
+  readonly requests: readonly DecisionRequest[];
+  assertDone(): void;
+}
+
+/** Deterministic DecisionModel that replays scripted replies and records requests. */
+export function scriptedDecisionModel(
+  steps: readonly ScriptedDecisionStep[],
+  threshold?: number,
+): ScriptedDecisionModel {
+  const queue = [...steps];
+  const requests: DecisionRequest[] = [];
+  let cursor = 0;
+
+  return {
+    ...(threshold !== undefined ? { threshold } : {}),
+    get requests() {
+      return requests;
+    },
+    assertDone() {
+      if (cursor < queue.length) {
+        throw new Error(
+          `scriptedDecisionModel expected all ${queue.length} step(s) to be used, but ${queue.length - cursor} remained`,
+        );
+      }
+    },
+    async decide(req: DecisionRequest): Promise<DecisionReply> {
+      requests.push(req);
+      if (cursor >= queue.length) {
+        throw new Error(
+          `scriptedDecisionModel ran out of replies after ${queue.length} step(s)`,
+        );
+      }
+      const idx = cursor++;
+      const step = queue[idx]!;
+      if (typeof step === "function") return step(req, idx);
+      if (req.signal.aborted) {
+        throw req.signal.reason instanceof Error
+          ? req.signal.reason
+          : new Error("Aborted");
+      }
+      return step;
+    },
+  };
+}
+
+/** DecisionModel that cleanly answers "no" to every question for tests not exercising the judge. */
+export const silentJudge: DecisionModel = {
+  async decide(req) {
+    return {
+      answers: Object.fromEntries(
+        Object.entries(req.questions).map(([k, q]) => [
+          k,
+          q.kind === "boolean"
+            ? { kind: "boolean" as const, probability: 0.01 }
+            : { kind: "choice" as const, choice: "none" },
+        ]),
+      ),
+    };
+  },
+};

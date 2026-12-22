@@ -19,14 +19,24 @@ import {
   loadLlmConfig,
   setModelDatabase,
   type AiConfig,
+  type EvaluationQuestion,
+  type EvaluationQuestions,
+  type EvaluationResult,
+  type EvaluationValue,
   type GatewayOptions,
   type ModelSlotConfig,
   type ResolvedSlotConfig,
   type TextGenerationResult,
   type TextMessage,
   type ToolDefinition,
+  type UsageSummary,
 } from "@covel/ai-provider";
 import type {
+  DecisionAnswer,
+  DecisionModel,
+  DecisionQuestion,
+  DecisionReply,
+  DecisionRequest,
   Model,
   ModelMessage,
   ModelReply,
@@ -61,17 +71,31 @@ export interface TextGateway {
   resolveSlot?(presetId?: string, options?: GatewayOptions): SlotMeta | null;
 }
 
+export interface EvaluationGateway {
+  evaluate(
+    input: {
+      readonly presetId?: string;
+      readonly state: EvaluationValue;
+      readonly questions: EvaluationQuestions;
+      readonly onRefusal?: "omit";
+    },
+    options?: GatewayOptions,
+  ): Promise<EvaluationResult<EvaluationQuestions, "omit">>;
+  resolveSlot?(presetId?: string, options?: GatewayOptions): SlotMeta | null;
+}
+
 export interface SlotTarget {
   readonly slot: string;
   readonly provider: string;
   readonly model: string;
+  readonly protocol: string;
 }
 
 export interface ModelBridgeOptions {
   readonly env?: Readonly<Record<string, string | undefined>>;
   /**
-   * Called once per wire request, before it is sent. The one request an adapter
-   * may repeat on its own is reported right after it.
+   * Called once right before each wire request is sent. Throwing aborts the
+   * attempt before sending and propagates verbatim without retrying or redacting.
    */
   readonly onRequest?: () => void;
 }
@@ -126,7 +150,11 @@ function loadAiConfig(
   );
 }
 
-function requireTextSlot(aiConfig: AiConfig, slot: string) {
+function resolveConfiguredSlot(
+  aiConfig: AiConfig,
+  slot: string,
+  allowedModes: readonly ("text" | "evaluate")[],
+) {
   const slotRegistry = createSlotRegistry();
   const slots: Record<string, ModelSlotConfig> = {};
   for (const p of aiConfig.presets) {
@@ -150,10 +178,29 @@ function requireTextSlot(aiConfig: AiConfig, slot: string) {
       `Unknown model slot "${slot}"${names.length ? ` (available: ${names.join(", ")})` : ""}`,
     );
   }
-  if (!preset.supportedModes.includes("text")) {
-    throw new Error(`Model slot "${slot}" does not support text generation`);
+  const mode = allowedModes.find((m) => preset.supportedModes.includes(m));
+  if (!mode) {
+    throw new Error(
+      `Model slot "${slot}" does not support ${allowedModes.join(" or ")}`,
+    );
   }
-  return { slotRegistry, preset };
+  return { slotRegistry, preset, mode };
+}
+
+function createAiGateway(
+  aiConfig: AiConfig,
+  slotRegistry: ReturnType<typeof createSlotRegistry>,
+) {
+  return createGateway({
+    providerRegistry: createProviderRegistry({
+      providerDefaults: aiConfig.providers,
+    }),
+    presetRegistry: createPresetRegistry({
+      profiles: aiConfig.profiles,
+      presets: aiConfig.presets,
+    }),
+    slotRegistry,
+  });
 }
 
 export const listConfiguredTextSlots = (
@@ -166,14 +213,42 @@ export const listConfiguredTextSlots = (
     )
     .map((p) => p.defaultSlot!);
 
-/** Validates that `slot` exists, supports text, and returns its provider/model. */
+const toSlotTarget = (
+  slot: string,
+  preset: AiConfig["presets"][number],
+): SlotTarget => ({
+  slot,
+  provider: preset.provider,
+  model: preset.model,
+  protocol: preset.protocol ?? "openai-chat-v1",
+});
+
+/** Validates that `slot` exists, supports text, and returns its target. */
 export function inspectSlot(
   slot: string,
   configPath?: string,
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): SlotTarget {
-  const { preset } = requireTextSlot(loadAiConfig(configPath, env), slot);
-  return { slot, provider: preset.provider, model: preset.model };
+  const { preset } = resolveConfiguredSlot(
+    loadAiConfig(configPath, env),
+    slot,
+    ["text"],
+  );
+  return toSlotTarget(slot, preset);
+}
+
+/** Validates that `slot` exists and supports either evaluation or text generation. */
+export function inspectJudgeSlot(
+  slot: string,
+  configPath?: string,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): SlotTarget {
+  const { preset } = resolveConfiguredSlot(
+    loadAiConfig(configPath, env),
+    slot,
+    ["evaluate", "text"],
+  );
+  return toSlotTarget(slot, preset);
 }
 
 /** Creates a @covel/core Model backed by a named text slot from llm.toml. */
@@ -183,18 +258,106 @@ export function modelFromSlot(
   options?: ModelBridgeOptions,
 ): Model {
   const aiConfig = loadAiConfig(configPath, options?.env);
-  const { slotRegistry } = requireTextSlot(aiConfig, slot);
-  const gateway = createGateway({
-    providerRegistry: createProviderRegistry({
-      providerDefaults: aiConfig.providers,
-    }),
-    presetRegistry: createPresetRegistry({
-      profiles: aiConfig.profiles,
-      presets: aiConfig.presets,
-    }),
-    slotRegistry,
-  });
-  return modelFromGateway(gateway, slot, options);
+  const { slotRegistry } = resolveConfiguredSlot(aiConfig, slot, ["text"]);
+  return modelFromGateway(
+    createAiGateway(aiConfig, slotRegistry),
+    slot,
+    options,
+  );
+}
+
+/**
+ * Creates a judge backed by a named slot from llm.toml: returns a DecisionModel
+ * for evaluation slots (`gateway.evaluate`) and a normal Model for text slots.
+ */
+export function judgeFromSlot(
+  slot: string,
+  configPath?: string,
+  options?: ModelBridgeOptions,
+): Model | DecisionModel {
+  const aiConfig = loadAiConfig(configPath, options?.env);
+  const { slotRegistry, mode } = resolveConfiguredSlot(aiConfig, slot, [
+    "evaluate",
+    "text",
+  ]);
+  const gateway = createAiGateway(aiConfig, slotRegistry);
+  return mode === "evaluate"
+    ? decisionModelFromGateway(gateway, slot, options)
+    : modelFromGateway(gateway, slot, options);
+}
+
+/** Shared retry, request counting, timeout, and key-redaction runner for text & evaluation calls. */
+async function callGatewayWithRetry<T>(params: {
+  readonly gateway: { resolveSlot?: TextGateway["resolveSlot"] };
+  readonly slot: string;
+  readonly signal: AbortSignal;
+  readonly options?: ModelBridgeOptions;
+  readonly prepare?: (slotInfo: SlotMeta | undefined) => void;
+  readonly run: (callOptions: GatewayOptions) => Promise<T>;
+  readonly onError?: (err: unknown, statusCode: number | undefined) => boolean;
+}): Promise<T> {
+  const apiKeys = readEnvApiKeys(params.options?.env ?? process.env);
+  let slotInfo: SlotMeta | undefined;
+  try {
+    slotInfo =
+      params.gateway.resolveSlot?.(params.slot, { apiKeys }) ?? undefined;
+  } catch {
+    slotInfo = undefined;
+  }
+  params.prepare?.(slotInfo);
+
+  let retries = 0;
+  for (;;) {
+    params.signal.throwIfAborted();
+    let requestError: { readonly error: unknown } | undefined;
+    const onRequest = params.options?.onRequest;
+    const onAttempt = onRequest
+      ? () => {
+          try {
+            onRequest();
+          } catch (err) {
+            requestError ??= { error: err };
+            throw err;
+          }
+        }
+      : undefined;
+    const deadline = Date.now() + SINGLE_CALL_TIMEOUT_MS;
+    // The second attempt is for adapters that repeat once internally (e.g. Responses).
+    const budget: NonNullable<GatewayOptions["requestBudget"]> = {
+      maxAttempts: 2,
+      attempts: 0,
+      deadline,
+      ceiling: deadline,
+      ...(onAttempt ? { onAttempt } : {}),
+    };
+    const callOptions: GatewayOptions = {
+      apiKeys,
+      signal: params.signal,
+      allowFallback: false,
+      transportRetry: false,
+      requestBudget: budget,
+    };
+
+    try {
+      return await params.run(callOptions);
+    } catch (err) {
+      if (requestError) throw requestError.error;
+      params.signal.throwIfAborted();
+      const statusCode = readStatusCode(err);
+
+      if (params.onError?.(err, statusCode)) continue;
+      if (
+        isTransientFailure(err, statusCode) &&
+        retries < RETRY_DELAYS_MS.length
+      ) {
+        await timers.setTimeout(RETRY_DELAYS_MS[retries++]!, undefined, {
+          signal: params.signal,
+        });
+        continue;
+      }
+      throw sanitizeError(err, apiKeys, slotInfo?.apiKey, statusCode);
+    }
+  }
 }
 
 /** Wraps an ai-provider TextGateway as a @covel/core Model. Used by tests too. */
@@ -203,54 +366,27 @@ export function modelFromGateway(
   slot: string,
   options?: ModelBridgeOptions,
 ): Model {
-  const getEnv = () => options?.env ?? process.env;
   let forcedToolRefused = false;
 
   return async (req: ModelRequest): Promise<ModelReply> => {
-    const apiKeys = readEnvApiKeys(getEnv());
-    let slotInfo: SlotMeta | undefined;
-    try {
-      slotInfo = gateway.resolveSlot?.(slot, { apiKeys }) ?? undefined;
-    } catch {
-      slotInfo = undefined;
-    }
-
-    let request = buildGatewayInput(
+    let request!: TextGatewayInput;
+    const res = await callGatewayWithRetry({
+      gateway,
       slot,
-      req.messages.map(mapMessage),
-      mapTools(req.tools),
-      req,
-      slotInfo,
-      forcedToolRefused,
-    );
-
-    let retries = 0;
-    for (;;) {
-      req.signal.throwIfAborted();
-      options?.onRequest?.();
-      const deadline = Date.now() + SINGLE_CALL_TIMEOUT_MS;
-      // The second attempt is for the Responses adapter, which sends a request
-      // again without encrypted reasoning when the model refuses it.
-      const budget = {
-        maxAttempts: 2,
-        attempts: 0,
-        deadline,
-        ceiling: deadline,
-      };
-      const callOptions: GatewayOptions = {
-        apiKeys,
-        signal: req.signal,
-        allowFallback: false,
-        transportRetry: false,
-        requestBudget: budget,
-      };
-
-      try {
-        return mapReply(await gateway.generateText(request, callOptions));
-      } catch (err) {
-        req.signal.throwIfAborted();
-        const statusCode = readStatusCode(err);
-
+      signal: req.signal,
+      options,
+      prepare: (slotInfo) => {
+        request = buildGatewayInput(
+          slot,
+          req.messages.map(mapMessage),
+          mapTools(req.tools),
+          req,
+          slotInfo,
+          forcedToolRefused,
+        );
+      },
+      run: (callOptions) => gateway.generateText(request, callOptions),
+      onError: (err, statusCode) => {
         if (
           request.defaults?.toolChoice &&
           !NO_RETRY_STATUSES.has(statusCode ?? 0) &&
@@ -258,23 +394,78 @@ export function modelFromGateway(
         ) {
           forcedToolRefused = true;
           request = { ...request, defaults: undefined };
-          continue;
+          return true;
         }
-        if (
-          isTransientFailure(err, statusCode) &&
-          retries < RETRY_DELAYS_MS.length
-        ) {
-          await timers.setTimeout(RETRY_DELAYS_MS[retries++]!, undefined, {
-            signal: req.signal,
-          });
-          continue;
-        }
-        throw sanitizeError(err, apiKeys, slotInfo?.apiKey, statusCode);
-      } finally {
-        if (budget.attempts > 1) options?.onRequest?.();
-      }
-    }
+        return false;
+      },
+    });
+    return mapReply(res);
   };
+}
+
+/** Wraps an ai-provider EvaluationGateway as a @covel/core DecisionModel using `onRefusal: "omit"`. */
+export function decisionModelFromGateway(
+  gateway: EvaluationGateway,
+  slot: string,
+  options?: ModelBridgeOptions,
+): DecisionModel {
+  return {
+    async decide(req: DecisionRequest): Promise<DecisionReply> {
+      const questions = mapDecisionQuestions(req.questions);
+      const res = await callGatewayWithRetry({
+        gateway,
+        slot,
+        signal: req.signal,
+        options,
+        run: async (callOptions) => {
+          try {
+            return await gateway.evaluate(
+              {
+                presetId: slot,
+                state: req.state,
+                questions,
+                onRefusal: "omit",
+              },
+              callOptions,
+            );
+          } catch (err) {
+            // "omit" still throws when no question was answered. That is an
+            // answer about these questions, and asking again would not help.
+            if (err instanceof AiProviderError && err.code === "REFUSAL")
+              return undefined;
+            throw err;
+          }
+        },
+      });
+      if (!res) return { answers: {} };
+      const answers: Record<string, DecisionAnswer | undefined> = {};
+      for (const [id, ans] of Object.entries(res.answers)) {
+        if (!ans) continue;
+        if (ans.type === "boolean") {
+          answers[id] = { kind: "boolean", probability: ans.probability };
+        } else if (ans.type === "choice") {
+          answers[id] = { kind: "choice", choice: ans.choice };
+        }
+      }
+      return {
+        answers,
+        ...(res.usage ? { usage: mapUsage(res.usage) } : {}),
+      };
+    },
+  };
+}
+
+function mapDecisionQuestions(
+  questions: Readonly<Record<string, DecisionQuestion>>,
+): EvaluationQuestions {
+  const out: Record<string, EvaluationQuestion> = {};
+  for (const [id, q] of Object.entries(questions)) {
+    out[id] =
+      q.kind === "boolean"
+        ? { type: "boolean", instructions: q.text }
+        : { type: "choice", instructions: q.text, criteria: q.options };
+  }
+  return out;
 }
 
 function buildGatewayInput(
@@ -358,6 +549,14 @@ function mapMessage(msg: ModelMessage): TextMessage {
   };
 }
 
+const mapUsage = (usage: UsageSummary): NonNullable<ModelReply["usage"]> => ({
+  input: usage.inputTokens,
+  ...(usage.cachedInputTokens !== undefined
+    ? { cachedInput: usage.cachedInputTokens }
+    : {}),
+  output: usage.outputTokens,
+});
+
 function mapReply(res: TextGenerationResult): ModelReply {
   const toolCalls = (res.toolCalls ?? []).map((tc) => {
     let input: unknown = tc.arguments;
@@ -382,17 +581,7 @@ function mapReply(res: TextGenerationResult): ModelReply {
           },
         }
       : {}),
-    ...(res.usage
-      ? {
-          usage: {
-            input: res.usage.inputTokens,
-            ...(res.usage.cachedInputTokens !== undefined
-              ? { cachedInput: res.usage.cachedInputTokens }
-              : {}),
-            output: res.usage.outputTokens,
-          },
-        }
-      : {}),
+    ...(res.usage ? { usage: mapUsage(res.usage) } : {}),
   };
 }
 

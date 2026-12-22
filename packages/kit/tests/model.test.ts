@@ -6,10 +6,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GatewayOptions, TextGenerationResult } from "@covel/ai-provider";
 import type { ModelRequest } from "@covel/core";
 import {
+  decisionModelFromGateway,
+  inspectJudgeSlot,
   inspectSlot,
+  judgeFromSlot,
   ModelError,
   modelFromGateway,
   modelFromSlot,
+  type EvaluationGateway,
   type TextGateway,
   type TextGatewayInput,
 } from "../src/model.js";
@@ -203,7 +207,8 @@ describe("modelFromGateway", () => {
           },
         };
       },
-      async generateText(input) {
+      async generateText(input, options) {
+        options?.requestBudget?.onAttempt?.();
         inputs.push(input);
         if (input.defaults?.toolChoice) {
           throw new Error("400: tool_choice forced function is not supported");
@@ -265,7 +270,8 @@ describe("modelFromGateway", () => {
     let hooks = 0;
     const secret = "sk-live-do-not-leak-abcdef1234";
     const gateway: TextGateway = {
-      async generateText() {
+      async generateText(_input, options) {
+        options?.requestBudget?.onAttempt?.();
         throw new ModelError(`Upstream rejected Bearer ${secret}`, 401);
       },
     };
@@ -323,6 +329,7 @@ output = ["image"]
       slot: "story",
       provider: "openai",
       model: "gpt-5",
+      protocol: "openai-chat-v1",
     });
     expect(() => inspectSlot("paint", tomlPath)).toThrow(
       /does not support text/i,
@@ -356,6 +363,13 @@ features = ["function_calling"]
 provider = "mockp"
 model = "o3-test"
 baseUrl = "https://resp.example/v1"
+protocol = "openai-responses-v1"
+features = ["function_calling"]
+
+[covel.resp-cap]
+provider = "mockp"
+model = "o3-cap-test"
+baseUrl = "https://resp-cap.example/v1"
 protocol = "openai-responses-v1"
 features = ["function_calling"]
 `);
@@ -446,6 +460,37 @@ features = ["function_calling"]
     expect(respBodies[0]?.include).toContain("reasoning.encrypted_content");
     expect(respUrls).toHaveLength(2);
     expect(respHooks).toBe(2);
+
+    // 4. Cap reached before the Responses internal resend stops the 2nd send and propagates the cap error verbatim.
+    const capRespUrls: string[] = [];
+    let capRespAllowed = 1;
+    class CapError extends Error {
+      readonly code = "CAP";
+    }
+    const respCapErr = new CapError("cap hit on resend");
+    vi.stubGlobal("fetch", async (url: string) => {
+      capRespUrls.push(url);
+      return jsonResponse(
+        {
+          error: {
+            message:
+              "Unknown value 'reasoning.encrypted_content' for parameter 'include'",
+          },
+        },
+        400,
+      );
+    });
+    const mRespCap = modelFromSlot("resp-cap", tomlPath, {
+      env: { MOCKP_API_KEY: "test-key" },
+      onRequest: () => {
+        if (capRespAllowed-- <= 0) throw respCapErr;
+      },
+    });
+    const caughtRespCap = await mRespCap(baseRequest()).catch(
+      (e: unknown) => e,
+    );
+    expect(caughtRespCap).toBe(respCapErr);
+    expect(capRespUrls).toHaveLength(1);
   });
 
   it("stops waiting immediately when req.signal aborts during retry backoff", async () => {
@@ -507,5 +552,316 @@ features = ["function_calling"]
       baseRequest({ signal: AbortSignal.timeout(20) }),
     ).catch((e: unknown) => e);
     expect((timedOut as Error).name).toBe("TimeoutError");
+  });
+
+  it("connects evaluation slots as DecisionModel with onRefusal: omit, text slots as Model, and shares retry/counting/redaction", async () => {
+    const tomlPath = writeConfig(`
+[covel.story]
+provider = "openai"
+model = "gpt-5"
+baseUrl = "https://provider.example/v1"
+protocol = "openai-chat-v1"
+
+[covel.eval]
+provider = "openai"
+model = "gpt-6-luna"
+baseUrl = "https://eval.example/v1"
+protocol = "openai-decisions-v1"
+
+[covel.eval-batched]
+provider = "openai"
+model = "gpt-6-luna"
+baseUrl = "https://eval.example/v1"
+protocol = "openai-decisions-v1"
+maxQuestions = 2
+
+[covel.paint]
+provider = "openai"
+model = "gpt-image-1"
+baseUrl = "https://provider.example/v1"
+output = ["image"]
+`);
+
+    // inspectSlot rejects evaluation slots; inspectJudgeSlot accepts both evaluation and text slots!
+    expect(() => inspectSlot("eval", tomlPath)).toThrow(
+      /does not support text/i,
+    );
+    expect(inspectJudgeSlot("eval", tomlPath)).toEqual({
+      slot: "eval",
+      provider: "openai",
+      model: "gpt-6-luna",
+      protocol: "openai-decisions-v1",
+    });
+    expect(inspectJudgeSlot("story", tomlPath)).toEqual({
+      slot: "story",
+      provider: "openai",
+      model: "gpt-5",
+      protocol: "openai-chat-v1",
+    });
+    expect(() => inspectJudgeSlot("paint", tomlPath)).toThrow(
+      /does not support evaluate or text/i,
+    );
+
+    // Text slot returns a Model function; evaluation slot returns a DecisionModel with .decide()!
+    const textJudge = judgeFromSlot("story", tomlPath);
+    expect(typeof textJudge).toBe("function");
+
+    const secret = "sk-eval-secret-98765";
+    let evalHooks = 0;
+    const evalJudge = judgeFromSlot("eval", tomlPath, {
+      env: { OPENAI_API_KEY: secret },
+      onRequest: () => {
+        evalHooks += 1;
+      },
+    });
+    expect(typeof evalJudge).toBe("object");
+    if (typeof evalJudge === "function")
+      expect.unreachable("expected DecisionModel");
+
+    // First attempt returns 503 (retries via shared retry loop); second succeeds with 1 refused question + 1 answered question!
+    let fetchCalls = 0;
+    vi.stubGlobal("fetch", async () => {
+      fetchCalls++;
+      if (fetchCalls === 1) {
+        return jsonResponse({ error: { message: "try again" } }, 503);
+      }
+      return jsonResponse({
+        model: "gpt-6-luna",
+        answers: [
+          { name: "e0", type: "predicate", probability: 0.93 },
+          { name: "e1", type: "refusal", refusal: "policy" },
+        ],
+        usage: {
+          input_tokens: 50,
+          output_tokens: 0,
+          input_tokens_details: { cached_tokens: 10 },
+        },
+      });
+    });
+
+    const reply = await evalJudge.decide({
+      state: {
+        earlier: "(the game begins)",
+        player_words: "Ring bell",
+        story_of_this_turn: "The bell rings.",
+      },
+      questions: {
+        e0: { kind: "boolean", text: "Did the bell ring?" },
+        e1: { kind: "boolean", text: "Did the second thing happen?" },
+      },
+      signal: new AbortController().signal,
+    });
+    expect(fetchCalls).toBe(2);
+    expect(evalHooks).toBe(2);
+    expect(waits).toEqual([1_000]);
+    // Refusing e1 omits ONLY e1 while preserving e0!
+    expect(reply.answers).toEqual({
+      e0: { kind: "boolean", probability: 0.93 },
+    });
+    expect(reply.answers.e1).toBeUndefined();
+    expect(reply.usage).toEqual({ input: 50, cachedInput: 10, output: 0 });
+
+    // decisionModelFromGateway scrubs API keys on 401 without retrying and passes onRefusal: "omit".
+    const seenInputs: unknown[] = [];
+    let dmHooks = 0;
+    const fakeGateway: EvaluationGateway = {
+      async evaluate(input, options) {
+        options?.requestBudget?.onAttempt?.();
+        seenInputs.push(input);
+        throw new ModelError(`Rejected Bearer ${secret}`, 401);
+      },
+    };
+    const dm = decisionModelFromGateway(fakeGateway, "eval", {
+      env: { OPENAI_API_KEY: secret },
+      onRequest: () => {
+        dmHooks += 1;
+      },
+    });
+    const err = await dm
+      .decide({
+        state: {
+          earlier: "(the game begins)",
+          player_words: "Go",
+          story_of_this_turn: "Go.",
+        },
+        questions: {
+          q1: {
+            kind: "choice",
+            text: "Pick",
+            options: { none: "No", case_1: "Yes" },
+          },
+        },
+        signal: new AbortController().signal,
+      })
+      .catch((e: unknown) => e);
+    expect(dmHooks).toBe(1);
+    expect(seenInputs[0]).toMatchObject({
+      presetId: "eval",
+      onRefusal: "omit",
+    });
+    expect((err as ModelError).statusCode).toBe(401);
+    expect((err as Error).message).toContain("[REDACTED]");
+    expect((err as Error).message).not.toContain(secret);
+
+    // Real fetch batching: 5 questions with maxQuestions = 2 sends 3 HTTP requests (2, 2, 1) and counts 3 hooks.
+    const batchSizes: number[] = [];
+    let batchHooks = 0;
+    vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as {
+        questions: { name: string }[];
+      };
+      batchSizes.push(body.questions.length);
+      return jsonResponse({
+        model: "gpt-6-luna",
+        answers: body.questions.map((q) => ({
+          name: q.name,
+          type: "predicate",
+          probability: 0.9,
+        })),
+        usage: { input_tokens: 10, output_tokens: 0 },
+      });
+    });
+    const batchedJudge = judgeFromSlot("eval-batched", tomlPath, {
+      env: { OPENAI_API_KEY: secret },
+      onRequest: () => {
+        batchHooks += 1;
+      },
+    });
+    if (typeof batchedJudge === "function")
+      expect.unreachable("expected DecisionModel");
+    const fiveQuestions = Object.fromEntries(
+      [1, 2, 3, 4, 5].map((i) => [
+        `q${i}`,
+        { kind: "boolean" as const, text: `Question ${i}?` },
+      ]),
+    );
+    const batchedReply = await batchedJudge.decide({
+      state: { story_of_this_turn: "Go." },
+      questions: fiveQuestions,
+      signal: new AbortController().signal,
+    });
+    expect(batchSizes).toEqual([2, 2, 1]);
+    expect(batchHooks).toBe(3);
+    expect(Object.keys(batchedReply.answers).sort()).toEqual([
+      "q1",
+      "q2",
+      "q3",
+      "q4",
+      "q5",
+    ]);
+
+    // Cap = 2 on a 3-batch evaluation: stops at 2 requests, never sends the 3rd, and rethrows verbatim without retrying!
+    let cappedSent = 0;
+    let allowed = 2;
+    const batchCapErr = Object.assign(new Error(`cap hit ${secret}`), {
+      tag: "verbatim",
+    });
+    vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) => {
+      cappedSent += 1;
+      const body = JSON.parse(String(init?.body ?? "{}")) as {
+        questions: { name: string }[];
+      };
+      return jsonResponse({
+        model: "gpt-6-luna",
+        answers: body.questions.map((q) => ({
+          name: q.name,
+          type: "predicate",
+          probability: 0.9,
+        })),
+        usage: { input_tokens: 10, output_tokens: 0 },
+      });
+    });
+    const cappedJudge = judgeFromSlot("eval-batched", tomlPath, {
+      env: { OPENAI_API_KEY: secret },
+      onRequest: () => {
+        if (allowed-- <= 0) throw batchCapErr;
+      },
+    });
+    if (typeof cappedJudge === "function")
+      expect.unreachable("expected DecisionModel");
+    const caughtCap = await cappedJudge
+      .decide({
+        state: { story_of_this_turn: "Go." },
+        questions: fiveQuestions,
+        signal: new AbortController().signal,
+      })
+      .catch((e: unknown) => e);
+    expect(caughtCap).toBe(batchCapErr);
+    expect(cappedSent).toBe(2);
+
+    // Protocol default maxQuestions (400 on openai-decisions-v1): 401 questions send 2 requests (400 + 1) and count 2.
+    const defaultBatchSizes: number[] = [];
+    let defaultBatchHooks = 0;
+    vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as {
+        questions: { name: string }[];
+      };
+      defaultBatchSizes.push(body.questions.length);
+      return jsonResponse({
+        model: "gpt-6-luna",
+        answers: body.questions.map((q) => ({
+          name: q.name,
+          type: "predicate",
+          probability: 0.1,
+        })),
+        usage: { input_tokens: 10, output_tokens: 0 },
+      });
+    });
+    const defaultBatched = judgeFromSlot("eval", tomlPath, {
+      env: { OPENAI_API_KEY: secret },
+      onRequest: () => {
+        defaultBatchHooks += 1;
+      },
+    });
+    if (typeof defaultBatched === "function")
+      expect.unreachable("expected DecisionModel");
+    await defaultBatched.decide({
+      state: { story_of_this_turn: "Go." },
+      questions: Object.fromEntries(
+        Array.from({ length: 401 }, (_, i) => [
+          `q${i}`,
+          { kind: "boolean" as const, text: `?` },
+        ]),
+      ),
+      signal: new AbortController().signal,
+    });
+    expect(defaultBatchSizes).toEqual([400, 1]);
+    expect(defaultBatchHooks).toBe(2);
+
+    // Pre-wire failure (CONFIG_ERROR before postJson) never charges onRequest!
+    let preWireHooks = 0;
+    const badReqJudge = judgeFromSlot("eval", tomlPath, {
+      env: { OPENAI_API_KEY: secret },
+      onRequest: () => {
+        preWireHooks += 1;
+      },
+    });
+    if (typeof badReqJudge === "function")
+      expect.unreachable("expected DecisionModel");
+    await expect(
+      badReqJudge.decide({
+        state: { story_of_this_turn: "Go." },
+        questions: {
+          q0: { kind: "choice", text: "?", options: { only_one: "A" } },
+        },
+        signal: new AbortController().signal,
+      }),
+    ).rejects.toThrow();
+    expect(preWireHooks).toBe(0);
+
+    // Refusing the only question leaves it unanswered; the judge did not fail.
+    vi.stubGlobal("fetch", async () =>
+      jsonResponse({
+        model: "gpt-6-luna",
+        answers: [{ name: "e0", type: "refusal", refusal: "policy" }],
+        usage: { input_tokens: 5, output_tokens: 0 },
+      }),
+    );
+    const refused = await evalJudge.decide({
+      state: { story_of_this_turn: "Go." },
+      questions: { e0: { kind: "boolean", text: "?" } },
+      signal: new AbortController().signal,
+    });
+    expect(refused.answers).toEqual({});
   });
 });

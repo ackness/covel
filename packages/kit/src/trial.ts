@@ -19,6 +19,7 @@ import { parse as parseYaml } from "yaml";
 import {
   buildLibrary,
   loadPackage,
+  type DecisionModel,
   type Library,
   type Model,
   type OpeningPlayer,
@@ -30,7 +31,7 @@ import {
   type PackageWithDir,
 } from "./load-code.js";
 import { lockFile, type FileLock } from "./lock.js";
-import { inspectSlot, type SlotTarget } from "./model.js";
+import { inspectJudgeSlot, inspectSlot, type SlotTarget } from "./model.js";
 import { readPackageDir } from "./read-dir.js";
 import { runTrialGame, writeJsonAtomic } from "./trial-game.js";
 import {
@@ -63,6 +64,7 @@ export interface TrialSetup {
   readonly trialContent: string;
   readonly host: SlotTarget;
   readonly keeper: SlotTarget;
+  readonly judge: SlotTarget;
   /** SHA-256 over relative path and raw bytes of every file in each arm's packages. */
   readonly packages: Readonly<Record<string, string>>;
 }
@@ -71,6 +73,7 @@ export interface TrialOptions {
   readonly file: string;
   readonly hostSlot: string;
   readonly keeperSlot: string;
+  readonly judgeSlot?: string;
   readonly outDir: string;
   readonly configPath?: string;
   readonly runs?: number;
@@ -84,7 +87,12 @@ export interface TrialOptions {
     readonly run: number;
     readonly onHostRequest: () => void;
     readonly onKeeperRequest: () => void;
-  }) => { readonly host: Model; readonly keeper: Model };
+    readonly onJudgeRequest: () => void;
+  }) => {
+    readonly host: Model;
+    readonly keeper: Model;
+    readonly judge?: Model | DecisionModel;
+  };
   readonly random?: () => number;
 }
 
@@ -204,6 +212,7 @@ export async function runTrial(options: TrialOptions): Promise<TrialRunResult> {
     trialContent,
     host: slotTargets.host,
     keeper: slotTargets.keeper,
+    judge: slotTargets.judge,
     packages: hashArmPackages(spec.arms),
   };
 
@@ -238,7 +247,7 @@ export async function runTrial(options: TrialOptions): Promise<TrialRunResult> {
     const planLines = [
       `Trial: ${spec.name}`,
       `Arms: ${armNames.map((a) => `${a} (${runs} ${runs === 1 ? "run" : "runs"})`).join(", ")} — ${jobs.length} games total (${spec.lines.length} player lines each)`,
-      `Slots: host=${fmtSlot(setup.host)}, keeper=${fmtSlot(setup.keeper)}`,
+      `Slots: host=${fmtSlot(setup.host)}, keeper=${fmtSlot(setup.keeper)}, judge=${fmtSlot(setup.judge)}`,
       ledger.total > 0
         ? `Max model calls: ${maxCalls} (${ledger.total} already used)`
         : `Max model calls: ${maxCalls}`,
@@ -346,10 +355,12 @@ export async function runTrial(options: TrialOptions): Promise<TrialRunResult> {
       trial: spec.name,
       host: setup.host,
       keeper: setup.keeper,
+      judge: setup.judge,
       runsRequested: runs,
       maxCalls,
       totalModelCalls: finalLedger.total,
       callsByArm: finalLedger.byArm,
+      judgeCallsByArm: finalLedger.judgeByArm,
       stopped: counter.stopped,
       armNames,
       games,
@@ -388,25 +399,46 @@ export function runTrialScore(dir: string): {
 
 const fmtSlot = (s: SlotTarget | undefined) =>
   `${s?.slot} (${s?.provider}/${s?.model})`;
+const fmtSlotDiff = (a: SlotTarget | undefined, b: SlotTarget) =>
+  a?.protocol !== b.protocol
+    ? `${fmtSlot(a)} [${a?.protocol ?? "unknown"}] vs ${fmtSlot(b)} [${b.protocol}]`
+    : `${fmtSlot(a)} vs ${fmtSlot(b)}`;
 const sameSlot = (a: SlotTarget | undefined, b: SlotTarget) =>
-  a?.slot === b.slot && a?.provider === b.provider && a?.model === b.model;
+  a?.slot === b.slot &&
+  a?.provider === b.provider &&
+  a?.model === b.model &&
+  a?.protocol === b.protocol;
 
 function resolveSlotTargets(
   options: TrialOptions,
   errors: string[],
-): { readonly host: SlotTarget; readonly keeper: SlotTarget } | undefined {
-  const get = (slot: string): SlotTarget | undefined => {
+):
+  | {
+      readonly host: SlotTarget;
+      readonly keeper: SlotTarget;
+      readonly judge: SlotTarget;
+    }
+  | undefined {
+  const get = (
+    slot: string,
+    inspect: typeof inspectSlot,
+  ): SlotTarget | undefined => {
     try {
-      return inspectSlot(slot, options.configPath);
+      return inspect(slot, options.configPath);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (!errors.includes(msg)) errors.push(msg);
       return undefined;
     }
   };
-  const host = get(options.hostSlot);
-  const keeper = get(options.keeperSlot);
-  return host && keeper ? { host, keeper } : undefined;
+  const host = get(options.hostSlot, inspectSlot);
+  const keeper = get(options.keeperSlot, inspectSlot);
+  const judgeSlot = options.judgeSlot ?? options.keeperSlot;
+  const judge =
+    judgeSlot === options.keeperSlot && keeper
+      ? keeper
+      : get(judgeSlot, inspectJudgeSlot);
+  return host && keeper && judge ? { host, keeper, judge } : undefined;
 }
 
 function checkOutDirIntegrity(
@@ -471,11 +503,11 @@ function checkExistingSetup(
   const diffs: string[] = [];
   if (saved.trialContent !== current.trialContent) diffs.push("trial file");
   if (!sameSlot(saved.host, current.host))
-    diffs.push(`host (${fmtSlot(saved.host)} vs ${fmtSlot(current.host)})`);
+    diffs.push(`host (${fmtSlotDiff(saved.host, current.host)})`);
   if (!sameSlot(saved.keeper, current.keeper))
-    diffs.push(
-      `keeper (${fmtSlot(saved.keeper)} vs ${fmtSlot(current.keeper)})`,
-    );
+    diffs.push(`keeper (${fmtSlotDiff(saved.keeper, current.keeper)})`);
+  if (!sameSlot(saved.judge, current.judge))
+    diffs.push(`judge (${fmtSlotDiff(saved.judge, current.judge)})`);
   const changedArms = [
     ...new Set([
       ...Object.keys(saved.packages ?? {}),
@@ -547,10 +579,13 @@ async function buildArmLibraries(
 function readCallsLog(filePath: string): {
   readonly total: number;
   readonly byArm: Map<string, number>;
+  readonly judgeByArm: Map<string, number>;
   readonly needsNewline: boolean;
 } {
   const byArm = new Map<string, number>();
-  if (!existsSync(filePath)) return { total: 0, byArm, needsNewline: false };
+  const judgeByArm = new Map<string, number>();
+  if (!existsSync(filePath))
+    return { total: 0, byArm, judgeByArm, needsNewline: false };
   const buf = readFileSync(filePath);
   const needsNewline = buf.length > 0 && buf[buf.length - 1] !== 0x0a;
   let total = 0;
@@ -559,14 +594,18 @@ function readCallsLog(filePath: string): {
     if (!line) continue;
     total += 1;
     try {
-      const rec = JSON.parse(line) as { arm?: unknown };
-      if (typeof rec.arm === "string")
+      const rec = JSON.parse(line) as { arm?: unknown; role?: unknown };
+      if (typeof rec.arm === "string") {
         byArm.set(rec.arm, (byArm.get(rec.arm) ?? 0) + 1);
+        if (rec.role === "judge") {
+          judgeByArm.set(rec.arm, (judgeByArm.get(rec.arm) ?? 0) + 1);
+        }
+      }
     } catch {
       // Unparseable line still counts as a spent call against total.
     }
   }
-  return { total, byArm, needsNewline };
+  return { total, byArm, judgeByArm, needsNewline };
 }
 
 function readCompletedMetrics(runDir: string): GameMetrics | undefined {

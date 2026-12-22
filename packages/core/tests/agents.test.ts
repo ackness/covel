@@ -1099,7 +1099,12 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
       {
         seq: 1,
         turn: 1,
-        event: { type: "move", by: { kind: "host" }, who: PLAYER, to: "w#tower" },
+        event: {
+          type: "move",
+          by: { kind: "host" },
+          who: PLAYER,
+          to: "w#tower",
+        },
       },
       {
         seq: 2,
@@ -1273,7 +1278,7 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
           },
         ],
       },
-      // Trying to settle exchange now in the same turn must be refused because apart: true dropped it!
+      // The host may still report the exchange itself: then both happened.
       {
         toolCalls: [
           { name: "settle", input: { events: [{ event: "exchange" }] } },
@@ -1296,19 +1301,17 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
       codeMs: 5_000,
     });
 
-    const giveRefusal = hostModel.requests[2]!.messages
-      .filter((m) => m.role === "tool")
-      .at(-1)!.text;
+    const giveRefusal = hostModel.requests[2]!.messages.filter(
+      (m) => m.role === "tool",
+    ).at(-1)!.text;
     expect(giveRefusal).toContain("w#exchange");
     expect(giveRefusal).toContain("Player returns the lamp to Mara");
     expect(giveRefusal).toContain("apart: true");
 
-    const settleAfterApart = hostModel.requests[4]!.messages
-      .filter((m) => m.role === "tool")
-      .at(-1)!.text;
-    expect(settleAfterApart).toContain(
-      "Refused w#exchange: already handled this turn.",
-    );
+    const settleAfterApart = hostModel.requests[4]!.messages.filter(
+      (m) => m.role === "tool",
+    ).at(-1)!.text;
+    expect(settleAfterApart).toContain("Settled w#exchange");
     expect(
       hostDraft.events.some(
         (e) =>
@@ -1320,8 +1323,8 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
     ).toBe(true);
     const lamp = library.items.get("w#lamp") as ThingItem;
     const key = library.items.get("w#key") as ThingItem;
-    expect(thingCount(lamp, PLAYER, hostDraft.state)).toBe(1);
-    expect(thingCount(key, PLAYER, hostDraft.state)).toBe(0);
+    expect(thingCount(lamp, PLAYER, hostDraft.state)).toBe(0);
+    expect(thingCount(key, PLAYER, hostDraft.state)).toBe(1);
 
     // Part B: Keeper sees both halves of the exchange in a story -> commits NEITHER, records ONE held, leaks NO rule name!
     const keeperDraft = new Draft(library, foldLog([]), 1);
@@ -1420,8 +1423,14 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
           makeTrigger("w", "held-cases", {
             event: "Player asks Mara for help",
             outcomes: [
-              { if: "kindly", do: [{ kind: "add", state: "w#trust", value: 2 }] },
-              { if: "harshly", do: [{ kind: "add", state: "w#trust", value: -2 }] },
+              {
+                if: "kindly",
+                do: [{ kind: "add", state: "w#trust", value: 2 }],
+              },
+              {
+                if: "harshly",
+                do: [{ kind: "add", state: "w#trust", value: -2 }],
+              },
             ],
           }),
           makeTrigger("w", "held-chance", {
@@ -1536,17 +1545,22 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
     const step0Tool = model.requests[1]!.messages.find(
       (m) => m.role === "tool",
     )!.text;
-    expect(step0Tool).toContain("Refused held w#held-cases: specify which case");
+    expect(step0Tool).toContain(
+      "Refused held w#held-cases: specify which case",
+    );
     expect(step0Tool).toContain("w#held-chance: chance draw missed");
     expect(step0Tool).toContain("Did not take effect:");
     expect(step0Tool).toContain("w#big-trade");
     expect(step0Tool).toContain("player is short 1");
 
-    const step1Tools = model.requests[2]!.messages
-      .filter((m) => m.role === "tool")
+    const step1Tools = model.requests[2]!.messages.filter(
+      (m) => m.role === "tool",
+    )
       .slice(-2)
       .map((m) => m.text);
-    expect(step1Tools[0]).toContain("Settled held event w#held-cases (harshly).");
+    expect(step1Tools[0]).toContain(
+      "Settled held event w#held-cases (harshly).",
+    );
     expect(step1Tools[1]).toContain("belongs to event w#big-trade");
 
     // Final state: trust = -2, held-chance missed (not firedEver, held cleared), lamp transferred via apart!
@@ -1562,7 +1576,7 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
     expect(thingCount(lamp, "w#mara", draft.state)).toBe(1);
   });
 
-  it("protects handovers across eligible/held/fired/missed/refused, skips dropped and ineligible end cases, and keeps non-eligible states intact on apart", async () => {
+  it("protects handovers across eligible/dropped/held/fired/missed/refused, skips ineligible end cases, and keeps non-eligible states intact on apart", async () => {
     const library = buildTestLibrary([
       {
         id: "w",
@@ -1580,23 +1594,59 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
           makeTrigger("w", "ev-fired", {
             event: "Player trades a lamp for a key",
             do: [
-              { kind: "give", thing: "w#lamp", from: PLAYER, to: "w#mara", count: 1 },
-              { kind: "give", thing: "w#key", from: "w#mara", to: PLAYER, count: 1 },
+              {
+                kind: "give",
+                thing: "w#lamp",
+                from: PLAYER,
+                to: "w#mara",
+                count: 1,
+              },
+              {
+                kind: "give",
+                thing: "w#key",
+                from: "w#mara",
+                to: PLAYER,
+                count: 1,
+              },
             ],
           }),
           makeTrigger("w", "ev-missed", {
             event: "Player tosses a rope across",
             chance: 0.2,
             do: [
-              { kind: "give", thing: "w#rope", from: PLAYER, to: "w#mara", count: 1 },
-              { kind: "give", thing: "w#key", from: "w#mara", to: PLAYER, count: 1 },
+              {
+                kind: "give",
+                thing: "w#rope",
+                from: PLAYER,
+                to: "w#mara",
+                count: 1,
+              },
+              {
+                kind: "give",
+                thing: "w#key",
+                from: "w#mara",
+                to: PLAYER,
+                count: 1,
+              },
             ],
           }),
           makeTrigger("w", "ev-held", {
             event: "Player hands Mara a bell",
             do: [
-              { kind: "give", thing: "w#bell", from: PLAYER, to: "w#mara", count: 1 },
-              { kind: "give", thing: "w#key", from: "w#mara", to: PLAYER, count: 1 },
+              {
+                kind: "give",
+                thing: "w#bell",
+                from: PLAYER,
+                to: "w#mara",
+                count: 1,
+              },
+              {
+                kind: "give",
+                thing: "w#key",
+                from: "w#mara",
+                to: PLAYER,
+                count: 1,
+              },
             ],
           }),
           makeTrigger("w", "ev-end-branch", {
@@ -1605,7 +1655,13 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
               {
                 if: "final departure",
                 do: [
-                  { kind: "give", thing: "w#token", from: PLAYER, to: "w#mara", count: 1 },
+                  {
+                    kind: "give",
+                    thing: "w#token",
+                    from: PLAYER,
+                    to: "w#mara",
+                    count: 1,
+                  },
                   { kind: "end", text: "Departed." },
                 ],
               },
@@ -1620,8 +1676,20 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
             secret: true,
             when: { state: "turn", test: { is: 1 } },
             do: [
-              { kind: "give", thing: "w#badge", from: PLAYER, to: "w#mara", count: 1 },
-              { kind: "give", thing: "w#key", from: "w#mara", to: PLAYER, count: 1 },
+              {
+                kind: "give",
+                thing: "w#badge",
+                from: PLAYER,
+                to: "w#mara",
+                count: 1,
+              },
+              {
+                kind: "give",
+                thing: "w#key",
+                from: "w#mara",
+                to: PLAYER,
+                count: 1,
+              },
             ],
           }),
         ],
@@ -1630,8 +1698,20 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
 
     // Turn 1 had ev-held held and an ending already reached -> ev-end-branch case 1 (with `end`) is ineligible!
     const prevState = foldLog([
-      { seq: 1, turn: 1, event: { type: "trigger", trigger: "w#ev-held", status: "held" } },
-      { seq: 2, turn: 1, event: { type: "end", by: { kind: "trigger", ref: "w#other" }, text: "Already ended." } },
+      {
+        seq: 1,
+        turn: 1,
+        event: { type: "trigger", trigger: "w#ev-held", status: "held" },
+      },
+      {
+        seq: 2,
+        turn: 1,
+        event: {
+          type: "end",
+          by: { kind: "trigger", ref: "w#other" },
+          text: "Already ended.",
+        },
+      },
     ]);
     const draft = new Draft(library, prevState, 2);
     const model = scriptedModel([
@@ -1648,18 +1728,63 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
       // and matching ev-end-branch case 1 (SUCCEEDS because `end` case is ineligible!).
       {
         toolCalls: [
-          { name: "give", input: { gives: [{ thing: "lamp", from: "player", to: "mara", count: 1 }], why: "again" } },
-          { name: "give", input: { gives: [{ thing: "rope", from: "player", to: "mara", count: 1 }], why: "manual" } },
-          { name: "give", input: { gives: [{ thing: "bell", from: "player", to: "mara", count: 1 }], why: "early" } },
-          { name: "give", input: { gives: [{ thing: "token", from: "player", to: "mara", count: 1 }], why: "normal gift" } },
+          {
+            name: "give",
+            input: {
+              gives: [{ thing: "lamp", from: "player", to: "mara", count: 1 }],
+              why: "again",
+            },
+          },
+          {
+            name: "give",
+            input: {
+              gives: [{ thing: "rope", from: "player", to: "mara", count: 1 }],
+              why: "manual",
+            },
+          },
+          {
+            name: "give",
+            input: {
+              gives: [{ thing: "bell", from: "player", to: "mara", count: 1 }],
+              why: "early",
+            },
+          },
+          {
+            name: "give",
+            input: {
+              gives: [{ thing: "token", from: "player", to: "mara", count: 1 }],
+              why: "normal gift",
+            },
+          },
         ],
       },
       // Step 2: repeat fired, missed, held gives with apart: true -> all succeed while keeping fired/missed/held intact!
       {
         toolCalls: [
-          { name: "give", input: { gives: [{ thing: "lamp", from: "player", to: "mara", count: 1 }], why: "extra", apart: true } },
-          { name: "give", input: { gives: [{ thing: "rope", from: "player", to: "mara", count: 1 }], why: "extra", apart: true } },
-          { name: "give", input: { gives: [{ thing: "bell", from: "player", to: "mara", count: 1 }], why: "extra", apart: true } },
+          {
+            name: "give",
+            input: {
+              gives: [{ thing: "lamp", from: "player", to: "mara", count: 1 }],
+              why: "extra",
+              apart: true,
+            },
+          },
+          {
+            name: "give",
+            input: {
+              gives: [{ thing: "rope", from: "player", to: "mara", count: 1 }],
+              why: "extra",
+              apart: true,
+            },
+          },
+          {
+            name: "give",
+            input: {
+              gives: [{ thing: "bell", from: "player", to: "mara", count: 1 }],
+              why: "extra",
+              apart: true,
+            },
+          },
         ],
       },
       "All settled cleanly.",
@@ -1680,8 +1805,9 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
       codeMs: 5_000,
     });
 
-    const step1Replies = model.requests[2]!.messages
-      .filter((m) => m.role === "tool")
+    const step1Replies = model.requests[2]!.messages.filter(
+      (m) => m.role === "tool",
+    )
       .slice(-4)
       .map((m) => m.text);
     expect(step1Replies[0]).toContain("already took effect this turn");
@@ -1690,16 +1816,45 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
     expect(step1Replies[3]).toContain("Gave: w#token");
 
     // apart: true kept fired, missed, and held completely untouched (did NOT overwrite them with dropped)!
-    expect(draft.triggerStatus("w#ev-fired").handled).toEqual({ turn: 2, status: "fired" });
-    expect(draft.triggerStatus("w#ev-missed").handled).toEqual({ turn: 2, status: "missed" });
+    expect(draft.triggerStatus("w#ev-fired").handled).toEqual({
+      turn: 2,
+      status: "fired",
+    });
+    expect(draft.triggerStatus("w#ev-missed").handled).toEqual({
+      turn: 2,
+      status: "missed",
+    });
     expect(draft.triggerStatus("w#ev-held").held).toEqual({ turn: 1 });
 
-    // After an eligible event is dropped this turn, another standalone give succeeds WITHOUT apart: true.
+    // A gift apart from the event says nothing about the next one: that needs apart: true again.
     const dropDraft = new Draft(library, foldLog([]), 2);
-    dropDraft.push({ type: "trigger", trigger: "w#ev-fired", status: "dropped", basis: { by: "host" } });
+    dropDraft.push({
+      type: "trigger",
+      trigger: "w#ev-fired",
+      status: "dropped",
+      basis: { by: "host" },
+    });
     const dropModel = scriptedModel([
       { toolCalls: [{ name: "settle", input: {} }] },
-      { toolCalls: [{ name: "give", input: { gives: [{ thing: "lamp", from: "player", to: "mara", count: 1 }], why: "free" } }] },
+      {
+        toolCalls: [
+          {
+            name: "give",
+            input: {
+              gives: [{ thing: "lamp", from: "player", to: "mara", count: 1 }],
+              why: "free",
+            },
+          },
+          {
+            name: "give",
+            input: {
+              gives: [{ thing: "lamp", from: "player", to: "mara", count: 1 }],
+              why: "free",
+              apart: true,
+            },
+          },
+        ],
+      },
       "Given freely.",
     ]);
     await runHostTurn({
@@ -1716,22 +1871,66 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
       signal: new AbortController().signal,
       codeMs: 5_000,
     });
-    const dropReply = dropModel.requests[2]!.messages.filter((m) => m.role === "tool").at(-1)!.text;
-    expect(dropReply).toContain("Gave: w#lamp");
+    const dropReplies = dropModel.requests[2]!.messages.filter(
+      (m) => m.role === "tool",
+    )
+      .slice(-2)
+      .map((m) => m.text);
+    expect(dropReplies[0]).toContain("not settled yet");
+    expect(dropReplies[1]).toContain("Gave: w#lamp");
 
     // Keeper: missed & held events are deferred WITHOUT pushing `held`; ineligible end-case token commits normally!
     const keeperSeed = foldLog([
-      { seq: 1, turn: 1, event: { type: "trigger", trigger: "w#ev-held", status: "held" } },
-      { seq: 2, turn: 1, event: { type: "end", by: { kind: "trigger", ref: "w#other" }, text: "Ended." } },
-      { seq: 3, turn: 2, event: { type: "trigger", trigger: "w#ev-missed", status: "missed", basis: { by: "host" } } },
+      {
+        seq: 1,
+        turn: 1,
+        event: { type: "trigger", trigger: "w#ev-held", status: "held" },
+      },
+      {
+        seq: 2,
+        turn: 1,
+        event: {
+          type: "end",
+          by: { kind: "trigger", ref: "w#other" },
+          text: "Ended.",
+        },
+      },
+      {
+        seq: 3,
+        turn: 2,
+        event: {
+          type: "trigger",
+          trigger: "w#ev-missed",
+          status: "missed",
+          basis: { by: "host" },
+        },
+      },
     ]);
     const kDraft = new Draft(library, keeperSeed, 2);
     const kModel = scriptedModel([
       keep("Recorded.", {
         gives: [
-          { thing: "rope", from: "player", to: "mara", count: 1, why: "missed event" },
-          { thing: "bell", from: "player", to: "mara", count: 1, why: "held event" },
-          { thing: "token", from: "player", to: "mara", count: 1, why: "ineligible end branch" },
+          {
+            thing: "rope",
+            from: "player",
+            to: "mara",
+            count: 1,
+            why: "missed event",
+          },
+          {
+            thing: "bell",
+            from: "player",
+            to: "mara",
+            count: 1,
+            why: "held event",
+          },
+          {
+            thing: "token",
+            from: "player",
+            to: "mara",
+            count: 1,
+            why: "ineligible end branch",
+          },
         ],
       }),
     ]);
@@ -1742,24 +1941,71 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
       budget: createCallBudget(5),
       signal: new AbortController().signal,
     });
-    expect(kDraft.events.filter((e) => e.type === "trigger" && e.status === "held")).toEqual([]);
-    expect(thingCount(library.items.get("w#rope") as ThingItem, PLAYER, kDraft.state)).toBe(3);
-    expect(thingCount(library.items.get("w#bell") as ThingItem, PLAYER, kDraft.state)).toBe(3);
-    expect(thingCount(library.items.get("w#token") as ThingItem, PLAYER, kDraft.state)).toBe(2);
+    expect(
+      kDraft.events.filter((e) => e.type === "trigger" && e.status === "held"),
+    ).toEqual([]);
+    expect(
+      thingCount(
+        library.items.get("w#rope") as ThingItem,
+        PLAYER,
+        kDraft.state,
+      ),
+    ).toBe(3);
+    expect(
+      thingCount(
+        library.items.get("w#bell") as ThingItem,
+        PLAYER,
+        kDraft.state,
+      ),
+    ).toBe(3);
+    expect(
+      thingCount(
+        library.items.get("w#token") as ThingItem,
+        PLAYER,
+        kDraft.state,
+      ),
+    ).toBe(2);
 
     // Keeper catching up an earlier story (turn 1 during turn 2): skips EVERY transfer matching ANY
     // event (even expired `when: { turn: 1 }` or eligible `ev-missed`), writes NO `held`, logs notices
     // for authors, tells keeper only "left for the host to settle", and still commits unrelated gives!
     const catchUpSeed = foldLog([
-      { seq: 1, turn: 1, event: { type: "trigger", trigger: "w#ev-missed", status: "missed", basis: { by: "host" } } },
+      {
+        seq: 1,
+        turn: 1,
+        event: {
+          type: "trigger",
+          trigger: "w#ev-missed",
+          status: "missed",
+          basis: { by: "host" },
+        },
+      },
     ]);
     const catchDraft = new Draft(library, catchUpSeed, 2);
     const catchModel = scriptedModel([
       keep("Turn 1 caught up.", {
         gives: [
-          { thing: "badge", from: "player", to: "mara", count: 1, why: "turn 1 timed event" },
-          { thing: "rope", from: "player", to: "mara", count: 1, why: "turn 1 missed event" },
-          { thing: "chalk", from: "player", to: "mara", count: 1, why: "unrelated gift" },
+          {
+            thing: "badge",
+            from: "player",
+            to: "mara",
+            count: 1,
+            why: "turn 1 timed event",
+          },
+          {
+            thing: "rope",
+            from: "player",
+            to: "mara",
+            count: 1,
+            why: "turn 1 missed event",
+          },
+          {
+            thing: "chalk",
+            from: "player",
+            to: "mara",
+            count: 1,
+            why: "unrelated gift",
+          },
         ],
         changes: [{ state: "no-such", set: 1, why: "inspect keeper reply" }],
       }),
@@ -1772,15 +2018,43 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
       budget: createCallBudget(6),
       signal: new AbortController().signal,
     });
-    expect(catchDraft.events.filter((e) => e.type === "trigger" && e.status === "held")).toEqual([]);
-    expect(thingCount(library.items.get("w#badge") as ThingItem, PLAYER, catchDraft.state)).toBe(2);
-    expect(thingCount(library.items.get("w#rope") as ThingItem, PLAYER, catchDraft.state)).toBe(3);
-    expect(thingCount(library.items.get("w#chalk") as ThingItem, PLAYER, catchDraft.state)).toBe(1);
+    expect(
+      catchDraft.events.filter(
+        (e) => e.type === "trigger" && e.status === "held",
+      ),
+    ).toEqual([]);
+    expect(
+      thingCount(
+        library.items.get("w#badge") as ThingItem,
+        PLAYER,
+        catchDraft.state,
+      ),
+    ).toBe(2);
+    expect(
+      thingCount(
+        library.items.get("w#rope") as ThingItem,
+        PLAYER,
+        catchDraft.state,
+      ),
+    ).toBe(3);
+    expect(
+      thingCount(
+        library.items.get("w#chalk") as ThingItem,
+        PLAYER,
+        catchDraft.state,
+      ),
+    ).toBe(1);
     expect(catchDraft.problems).toContainEqual(
-      expect.objectContaining({ level: "notice", message: expect.stringContaining("w#ev-timed") }),
+      expect.objectContaining({
+        level: "notice",
+        message: expect.stringContaining("w#ev-timed"),
+      }),
     );
     expect(catchDraft.problems).toContainEqual(
-      expect.objectContaining({ level: "notice", message: expect.stringContaining("w#ev-missed") }),
+      expect.objectContaining({
+        level: "notice",
+        message: expect.stringContaining("w#ev-missed"),
+      }),
     );
     const catchReply = catchModel.requests[1]!.messages.at(-1)!.text;
     expect(catchReply).toContain("left for the host to settle");
@@ -1808,7 +2082,9 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
     const d1 = new Draft(library, foldLog([]), 2);
     const m1 = scriptedModel([
       "I ring the bell right away.",
-      { toolCalls: [{ name: "settle", input: { events: [{ event: "ring" }] } }] },
+      {
+        toolCalls: [{ name: "settle", input: { events: [{ event: "ring" }] } }],
+      },
       "The bronze bell echoes across the harbor.",
     ]);
     const r1 = await runHostTurn({
@@ -1828,7 +2104,9 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
     expect(r1.story).toBe("The bronze bell echoes across the harbor.");
     expect(d1.value({ kind: "host" }, "w#bell")).toBe(1);
     expect(m1.requests[1]!.toolChoice).toEqual({ tool: "settle" });
-    expect(m1.requests[1]!.messages.at(-1)!.text).toContain("call settle first");
+    expect(m1.requests[1]!.messages.at(-1)!.text).toContain(
+      "call settle first",
+    );
 
     // Case 2: ignores reminder too -> proceeds normally without failing the turn!
     const d2 = new Draft(library, foldLog([]), 2);
@@ -1857,7 +2135,9 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
     const d3 = new Draft(library, foldLog([]), 2);
     const m3 = scriptedModel([
       { toolCalls: [{ name: "look", input: { ref: "pier" } }] },
-      { toolCalls: [{ name: "settle", input: { events: [{ event: "ring" }] } }] },
+      {
+        toolCalls: [{ name: "settle", input: { events: [{ event: "ring" }] } }],
+      },
       "After checking the pier, the bell rings.",
     ]);
     const r3 = await runHostTurn({
@@ -1877,7 +2157,9 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
     expect(r3.story).toBe("After checking the pier, the bell rings.");
     expect(d3.value({ kind: "host" }, "w#bell")).toBe(1);
     expect(m3.requests[1]!.toolChoice).toEqual({ tool: "settle" });
-    expect(m3.requests[1]!.messages.at(-1)!.text).toContain("call settle first");
+    expect(m3.requests[1]!.messages.at(-1)!.text).toContain(
+      "call settle first",
+    );
   });
 
   it("syncs forbid changes by text, keeps secret gives out of Must happen, hides when-only misses/refusals from host, deduplicates secret give+reveal bodies, and refreshes system rules for created things/places", async () => {
@@ -1915,7 +2197,13 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
             when: { state: "w#fog", test: { is: true } },
             repeat: "once",
             do: [
-              { kind: "give", thing: "w#relic", from: "w#mara", to: "w#pier", count: 1 },
+              {
+                kind: "give",
+                thing: "w#relic",
+                from: "w#mara",
+                to: "w#pier",
+                count: 1,
+              },
             ],
           }),
           makeTrigger("w", "when-miss", {
@@ -1925,12 +2213,26 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
           }),
           makeTrigger("w", "when-short", {
             when: { state: "w#fog", test: { is: true } },
-            do: [{ kind: "give", thing: "w#map", from: PLAYER, to: "w#mara", count: 5 }],
+            do: [
+              {
+                kind: "give",
+                thing: "w#map",
+                from: PLAYER,
+                to: "w#mara",
+                count: 5,
+              },
+            ],
           }),
           makeTrigger("w", "ev-give-reveal", {
             event: "Mara shares the secret map",
             do: [
-              { kind: "give", thing: "w#map", from: "w#mara", to: PLAYER, count: 1 },
+              {
+                kind: "give",
+                thing: "w#map",
+                from: "w#mara",
+                to: PLAYER,
+                count: 1,
+              },
               { kind: "reveal", item: "w#map" },
             ],
           }),
@@ -1941,16 +2243,54 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
     const draft = new Draft(library, foldLog([]), 2);
     const model = scriptedModel([
       // Step 0: settle ev-give-reveal (gives secret map + reveals it in one outcome -> body appears once!).
-      { toolCalls: [{ name: "settle", input: { events: [{ event: "ev-give-reveal" }] } }] },
+      {
+        toolCalls: [
+          { name: "settle", input: { events: [{ event: "ev-give-reveal" }] } },
+        ],
+      },
       // Step 1: raise fog -> activates forbid, moves secret relic Mara->Pier (still secret: Triggered [secret], NOT Must happen!),
       // misses when-miss, refuses when-short (must NOT show either when-only to host!).
-      { toolCalls: [{ name: "change", input: { changes: [{ state: "fog", set: true, why: "fog rises" }] } }] },
+      {
+        toolCalls: [
+          {
+            name: "change",
+            input: { changes: [{ state: "fog", set: true, why: "fog rises" }] },
+          },
+        ],
+      },
       // Step 2: raise gale -> same forbid text already active -> must NOT repeat Not now!
-      { toolCalls: [{ name: "change", input: { changes: [{ state: "gale", set: true, why: "gale rises" }] } }] },
+      {
+        toolCalls: [
+          {
+            name: "change",
+            input: {
+              changes: [{ state: "gale", set: true, why: "gale rises" }],
+            },
+          },
+        ],
+      },
       // Step 3: clear fog while gale still holds -> must NOT report Restrictions lifted!
-      { toolCalls: [{ name: "change", input: { changes: [{ state: "fog", set: false, why: "fog clears" }] } }] },
+      {
+        toolCalls: [
+          {
+            name: "change",
+            input: {
+              changes: [{ state: "fog", set: false, why: "fog clears" }],
+            },
+          },
+        ],
+      },
       // Step 4: clear gale (last supporting condition) -> NOW reports Restrictions lifted!
-      { toolCalls: [{ name: "change", input: { changes: [{ state: "gale", set: false, why: "gale clears" }] } }] },
+      {
+        toolCalls: [
+          {
+            name: "change",
+            input: {
+              changes: [{ state: "gale", set: false, why: "gale clears" }],
+            },
+          },
+        ],
+      },
       "The fog and gale rose and cleared.",
     ]);
     await runHostTurn({
@@ -1968,14 +2308,24 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
       codeMs: 5_000,
     });
 
-    const settleOut = model.requests[1]!.messages.filter((m) => m.role === "tool").at(-1)!.text;
-    expect(settleOut).toContain("Mara (w#mara) gave Secret Map (w#map) x1 to player.");
-    expect(settleOut).toContain("Revealed w#map (Secret Map): now public for the player.");
+    const settleOut = model.requests[1]!.messages.filter(
+      (m) => m.role === "tool",
+    ).at(-1)!.text;
+    expect(settleOut).toContain(
+      "Mara (w#mara) gave Secret Map (w#map) x1 to player.",
+    );
+    expect(settleOut).toContain(
+      "Revealed w#map (Secret Map): now public for the player.",
+    );
     expect(settleOut.match(/UNIQUE_MAP_BODY_MARKER/g)).toHaveLength(1);
 
-    const fogUpOut = model.requests[2]!.messages.filter((m) => m.role === "tool").at(-1)!.text;
+    const fogUpOut = model.requests[2]!.messages.filter(
+      (m) => m.role === "tool",
+    ).at(-1)!.text;
     expect(fogUpOut).toContain("Triggered:");
-    expect(fogUpOut).toContain("Mara (w#mara) gave Hidden Relic (w#relic) x1 [secret] to Pier (w#pier).");
+    expect(fogUpOut).toContain(
+      "Mara (w#mara) gave Hidden Relic (w#relic) x1 [secret] to Pier (w#pier).",
+    );
     expect(fogUpOut).not.toContain("Must happen in the story:");
     expect(fogUpOut).not.toContain("SECRET_RELIC_BODY");
     expect(fogUpOut).toContain("Not now (new restrictions):");
@@ -1987,22 +2337,60 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
       expect.objectContaining({ level: "notice", item: "w#when-short" }),
     );
 
-    const galeUpOut = model.requests[3]!.messages.filter((m) => m.role === "tool").at(-1)!.text;
+    const galeUpOut = model.requests[3]!.messages.filter(
+      (m) => m.role === "tool",
+    ).at(-1)!.text;
     expect(galeUpOut).not.toContain("Not now (new restrictions):");
 
-    const fogDownOut = model.requests[4]!.messages.filter((m) => m.role === "tool").at(-1)!.text;
+    const fogDownOut = model.requests[4]!.messages.filter(
+      (m) => m.role === "tool",
+    ).at(-1)!.text;
     expect(fogDownOut).not.toContain("Restrictions lifted:");
 
-    const galeDownOut = model.requests[5]!.messages.filter((m) => m.role === "tool").at(-1)!.text;
+    const galeDownOut = model.requests[5]!.messages.filter(
+      (m) => m.role === "tool",
+    ).at(-1)!.text;
     expect(galeDownOut).toContain("Restrictions lifted:");
     expect(galeDownOut).toContain("Sail out of the harbor");
 
     // Next-turn host prompt: still-secret trigger transfer after story stays out of `# Must happen`,
     // and duplicate active forbids with the same text appear once under `# Not now`.
     const postStory = foldLog([
-      { seq: 1, turn: 1, event: { type: "story", actions: [], text: "T1.", choices: [] } },
-      { seq: 2, turn: 1, event: { type: "change", by: { kind: "host" }, change: { state: "w#fog", path: [], before: false, after: true, why: "fog" } } },
-      { seq: 3, turn: 1, event: { type: "change", by: { kind: "host" }, change: { state: "w#gale", path: [], before: false, after: true, why: "gale" } } },
+      {
+        seq: 1,
+        turn: 1,
+        event: { type: "story", actions: [], text: "T1.", choices: [] },
+      },
+      {
+        seq: 2,
+        turn: 1,
+        event: {
+          type: "change",
+          by: { kind: "host" },
+          change: {
+            state: "w#fog",
+            path: [],
+            before: false,
+            after: true,
+            why: "fog",
+          },
+        },
+      },
+      {
+        seq: 3,
+        turn: 1,
+        event: {
+          type: "change",
+          by: { kind: "host" },
+          change: {
+            state: "w#gale",
+            path: [],
+            before: false,
+            after: true,
+            why: "gale",
+          },
+        },
+      },
       {
         seq: 4,
         turn: 1,
@@ -2032,8 +2420,16 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
     expect(buildHostSystemMessage(bareLib, "English")).not.toContain("- give:");
     expect(buildHostSystemMessage(bareLib, "English")).not.toContain("- move:");
     const bareDraft = new Draft(bareLib, foldLog([]), 1);
-    bareDraft.push({ type: "create", by: { kind: "host" }, item: makeThing("session", "coin", { stock: { player: 1 } }) });
-    bareDraft.push({ type: "create", by: { kind: "host" }, item: makePlace("session", "dock") });
+    bareDraft.push({
+      type: "create",
+      by: { kind: "host" },
+      item: makeThing("session", "coin", { stock: { player: 1 } }),
+    });
+    bareDraft.push({
+      type: "create",
+      by: { kind: "host" },
+      item: makePlace("session", "dock"),
+    });
     const updatedSys = buildHostSystemMessage(bareDraft.library, "English");
     expect(updatedSys).toContain("- give:");
     expect(updatedSys).toContain("- move:");

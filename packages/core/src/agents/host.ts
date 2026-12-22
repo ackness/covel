@@ -9,6 +9,7 @@ import { parseCreated, resolveHolder, resolvePlace } from "../items/index.js";
 import {
   cmpRef,
   formatUnresolved,
+  lateTriggerGives,
   type Draft,
   type GameState,
 } from "../state/index.js";
@@ -17,8 +18,10 @@ import {
   eligibleEventTriggers,
   findMatchingGiveEvents,
   isEventTrigger,
+  isPrevTurnLateFired,
   runConditionTriggers,
   runHeldNonEventTriggers,
+  sameGiveRoute,
   type GiveEventMatch,
 } from "../triggers/index.js";
 import {
@@ -104,6 +107,8 @@ function formatGiveRefusal(matches: readonly GiveEventMatch[]): string {
     switch (kind) {
       case "eligible":
         return `${label} (not settled yet — report it with settle if it happened)`;
+      case "notYet":
+        return `${label} (cannot happen yet — its condition does not hold)`;
       case "held":
         return `${label} (held from an earlier turn — confirm it with settle under "held" first)`;
       case "fired":
@@ -131,27 +136,39 @@ function handleGive(input: Json, draft: Draft): string {
   const prepared = draft.prepareGive({ kind: "host" }, request);
   if (typeof prepared === "string") return `Refused: ${prepared}`;
 
-  const matched = findMatchingGiveEvents(prepared.gives, draft);
-  if (matched.length > 0 && !apart) {
-    return formatGiveRefusal(matched);
+  const matched = findMatchingGiveEvents(prepared.gives, draft, {
+    notYet: true,
+  });
+  if (!apart) {
+    const told = lateTriggerGives(draft.state, draft.turn - 1);
+    if (
+      prepared.gives.some((g) =>
+        told.some((t) => sameGiveRoute(g, t, draft.state)),
+      )
+    )
+      return "Refused: this transfer already took effect after the previous story — only narrate it this turn. If an event genuinely happened again, report it with settle; if this is another transfer, repeat the same give with apart: true.";
+    if (matched.length > 0) return formatGiveRefusal(matched);
   }
 
   const res = draft.commitGive({ kind: "host" }, prepared);
   if (typeof res === "string") return `Refused: ${res}`;
   if (res.note) return `No change (${res.note}).`;
-  if (apart) {
-    for (const m of matched) {
-      if (m.kind === "eligible") {
-        draft.push({
-          type: "trigger",
-          trigger: m.trigger.ref,
-          status: "dropped",
-          basis: { by: "host" },
-        });
-      }
-    }
-  }
-  return `Gave: ${res.gives.map((g) => `${g.thing} x${g.count} (${g.from} -> ${g.to})`).join(", ")}.`;
+  // The judge and the keeper leave these alone now; the host may still report them.
+  const open = matched.filter(
+    (m) => m.kind === "eligible" || m.kind === "notYet",
+  );
+  for (const m of open)
+    draft.push({
+      type: "trigger",
+      trigger: m.trigger.ref,
+      status: "dropped",
+      basis: { by: "host" },
+    });
+  const note =
+    open.length > 0
+      ? ` Recorded apart from ${open.map((m) => m.trigger.ref).join(", ")}: settle that only if it happened as well.`
+      : "";
+  return `Gave: ${res.gives.map((g) => `${g.thing} x${g.count} (${g.from} -> ${g.to})`).join(", ")}.${note}`;
 }
 
 function handleMove(input: Json, draft: Draft): string {
@@ -225,9 +242,7 @@ async function withFollowUp(
 ): Promise<string> {
   const beforeIdx = draft.events.length;
   const beforeSecret = new Set(
-    [...draft.library.items.values()]
-      .filter((i) => i.secret)
-      .map((i) => i.ref),
+    [...draft.library.items.values()].filter((i) => i.secret).map((i) => i.ref),
   );
   const beforeEligible = new Set(
     eligibleEventTriggers(draft).map((t) => t.ref),
@@ -259,6 +274,11 @@ async function withFollowUp(
       newlyActiveForbids,
       liftedForbids,
       newlySecretToPlayer: beforeSecret,
+      prevLateFiredRefs: new Set(
+        newlyEligible
+          .filter((t) => isPrevTurnLateFired(t, draft))
+          .map((t) => t.ref),
+      ),
     },
     draft.library,
     draft.state,

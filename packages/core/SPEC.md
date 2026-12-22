@@ -265,10 +265,17 @@ and nobody has to repeat them:
   in the conditions.
 - A handover that belongs to an event happens as a whole. When the host or the keeper
   records only one part of it, before the event was settled or in the same turn
-  after it, it is sent back.
+  after it, it is sent back. So it is when the host does it while the `when` of the
+  event does not hold yet. The host can say that it is another handover; then only
+  the host can report the event in that turn.
+- What a trigger did after a story is told in the next one, and is recorded already.
+  Nobody records it again while it is told, and the judge does not look for the
+  same event there.
+- When a trigger and an agent both change the same state for the same reason, it
+  counts twice. Lock a state with `by: owner` when only your triggers should change it.
 - What comes after the story waits for the next turn when it would give something
   away: `reveal`, `end`, and a secret thing for the player. Of an event, the host
-  first says whether it really happened. The rest takes effect as the next turn
+  first says whether it really happened, the way it was found. The rest takes effect as the next turn
   begins, also when its `when` no longer holds by then.
 - When it cannot take effect, because somebody lacks the thing, say, nothing of it
   does. Of an event, the host learns why. One with only a `when` tries again in the

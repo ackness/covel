@@ -8,16 +8,18 @@ import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
   openGame,
+  type DecisionModel,
   type Library,
   type Model,
   type OpeningPlayer,
   type Problem,
 } from "@covel/core";
-import { modelFromSlot } from "./model.js";
+import { judgeFromSlot, modelFromSlot } from "./model.js";
 import { jsonlStore } from "./store.js";
 import {
   attachStoryRecords,
   buildTurnRecord,
+  createJudgeWrapper,
   createRoleWrapper,
   TrialStoppedError,
   type CallCounter,
@@ -30,13 +32,19 @@ import { renderTurnsMarkdown } from "./trial-turns.js";
 export interface RunGameModelsConfig {
   readonly hostSlot: string;
   readonly keeperSlot: string;
+  readonly judgeSlot?: string;
   readonly configPath?: string;
   readonly createModels?: (ctx: {
     readonly arm: string;
     readonly run: number;
     readonly onHostRequest: () => void;
     readonly onKeeperRequest: () => void;
-  }) => { readonly host: Model; readonly keeper: Model };
+    readonly onJudgeRequest: () => void;
+  }) => {
+    readonly host: Model;
+    readonly keeper: Model;
+    readonly judge?: Model | DecisionModel;
+  };
   readonly random?: () => number;
 }
 
@@ -74,16 +82,20 @@ export async function runTrialGame(params: {
   const calls: RecordedCall[] = [];
   let activeTurn = 1;
   let turnRequests = 0;
+  let turnJudgeRequests = 0;
   let stepStopped: string | undefined;
   let hostOnRequest = () => {};
   let keeperOnRequest = () => {};
+  let judgeOnRequest = () => {};
 
+  const effectiveJudgeSlot = modelsConfig.judgeSlot ?? modelsConfig.keeperSlot;
   const rawModels = modelsConfig.createModels
     ? modelsConfig.createModels({
         arm,
         run,
         onHostRequest: () => hostOnRequest(),
         onKeeperRequest: () => keeperOnRequest(),
+        onJudgeRequest: () => judgeOnRequest(),
       })
     : {
         host: modelFromSlot(modelsConfig.hostSlot, modelsConfig.configPath, {
@@ -94,6 +106,9 @@ export async function runTrialGame(params: {
           modelsConfig.configPath,
           { onRequest: () => keeperOnRequest() },
         ),
+        judge: judgeFromSlot(effectiveJudgeSlot, modelsConfig.configPath, {
+          onRequest: () => judgeOnRequest(),
+        }),
       };
 
   const wrap = (role: "host" | "keeper", inner: Model) =>
@@ -114,14 +129,34 @@ export async function runTrialGame(params: {
     });
   const hostWrapped = wrap("host", rawModels.host);
   const keeperWrapped = wrap("keeper", rawModels.keeper);
+  const judgeWrapped = createJudgeWrapper({
+    arm,
+    run,
+    inner: rawModels.judge ?? rawModels.keeper,
+    counter,
+    calls,
+    getTurn: () => activeTurn,
+    onRequestTaken: () => {
+      turnRequests += 1;
+      turnJudgeRequests += 1;
+    },
+    onStopped: (reason) => {
+      stepStopped ??= reason;
+    },
+  });
   hostOnRequest = hostWrapped.onRequest;
   keeperOnRequest = keeperWrapped.onRequest;
+  judgeOnRequest = judgeWrapped.onRequest;
 
   const game = await openGame({
     id: gameId,
     library,
     store,
-    models: { host: hostWrapped.model, keeper: keeperWrapped.model },
+    models: {
+      host: hostWrapped.model,
+      keeper: keeperWrapped.model,
+      judge: judgeWrapped.judge,
+    },
     language,
     random: modelsConfig.random,
   });
@@ -148,6 +183,7 @@ export async function runTrialGame(params: {
       }
       activeTurn = game.view().turn + 1;
       turnRequests = 0;
+      turnJudgeRequests = 0;
       stepStopped = undefined;
       const callStart = calls.length;
       const t0 = Date.now();
@@ -172,7 +208,6 @@ export async function runTrialGame(params: {
         if (err instanceof TrialStoppedError) stepStopped ??= err.reason;
       }
       const settledMs = Date.now() - t0;
-      const { entries } = await store.read(gameId);
       rawTurns.push(
         buildTurnRecord({
           turn: turnNum,
@@ -183,8 +218,8 @@ export async function runTrialGame(params: {
           storyMs,
           settledMs,
           requestCount: turnRequests,
+          judgeRequestCount: turnJudgeRequests,
           turnCalls: calls.slice(callStart),
-          entries,
           settledProblems,
         }),
       );

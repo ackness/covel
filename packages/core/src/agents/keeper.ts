@@ -5,6 +5,7 @@ import { idFromName } from "../refs.js";
 import {
   errorMessage,
   formatUnresolved,
+  lateTriggerGives,
   pathsOverlap,
   type Draft,
   type GameState,
@@ -13,6 +14,7 @@ import {
 import {
   findAnyGiveEvents,
   findMatchingGiveEvents,
+  sameGiveRoute,
 } from "../triggers/index.js";
 import {
   NONE,
@@ -34,6 +36,11 @@ const CHANGE_OPS = ["set", "add", "push", "remove"] as const;
 
 export interface KeeperStoryOptions {
   readonly settleDraft: Draft;
+  /**
+   * Events that could happen when the story was told. Their handovers stay
+   * whole even if the judge or this record changes a `when` first.
+   */
+  readonly possibleEvents?: ReadonlySet<string>;
   readonly story: StoryTurn;
   readonly model: Model;
   readonly budget: CallBudget;
@@ -55,7 +62,10 @@ interface RecordState {
   readonly storyTurn: number;
   readonly blocked: readonly AppliedChange[];
   readonly blockedGives: readonly Give[];
+  /** Transfers of triggers after the previous story, told in this one. */
+  readonly toldGives: readonly Give[];
   readonly blockedMoves: ReadonlySet<string>;
+  readonly possibleEvents?: ReadonlySet<string>;
   readonly acceptedTargets: AcceptedChange[];
   readonly acceptedGives: Give[];
   readonly acceptedMoves: Set<string>;
@@ -222,6 +232,9 @@ function addGive(entry: Json, rec: RecordState): string | undefined {
   // Another actor's transfer blocks overlapping sides for the same thing.
   if (rec.blockedGives.some((b) => sameGiveSide(b, g.thing, g.from, g.to)))
     return `${g.thing}: already recorded by another actor; do not record it again`;
+  // A post-story trigger transfer from the previous turn blocks only exact (thing, from, to) matches.
+  if (rec.toldGives.some((b) => sameGiveRoute(b, g, rec.draft.state)))
+    return `${g.thing}: already recorded after the previous story; do not record it again`;
 
   // When catching up an earlier turn's story, skip any transfer matching any
   // event's give without marking `held` (asking the host turns later is stale).
@@ -238,7 +251,9 @@ function addGive(entry: Json, rec: RecordState): string | undefined {
   } else {
     // A transfer belonging to an eligible/held/handled event is left to the host
     // without revealing which rule matched; only currently-eligible ones become `held`.
-    const matched = findMatchingGiveEvents(prepared.gives, rec.draft);
+    const matched = findMatchingGiveEvents(prepared.gives, rec.draft, {
+      assumeWhenTrue: rec.possibleEvents,
+    });
     if (matched.length > 0) {
       for (const m of matched) {
         if (m.kind === "eligible") {
@@ -289,12 +304,15 @@ function addMove(entry: Json, rec: RecordState): string | undefined {
   return undefined;
 }
 
-/** Characters first: a change, give or move can name one from the same call. */
+/**
+ * Characters first: the others can name one from the same call. Handovers last:
+ * a change or a move can make the event possible that they belong to.
+ */
 const RECORD_FIELDS = [
   ["characters", addCharacter],
   ["changes", addChange],
-  ["gives", addGive],
   ["moves", addMove],
+  ["gives", addGive],
 ] as const;
 
 export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
@@ -328,7 +346,9 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
     storyTurn: story.turn,
     blocked: blocked.changes,
     blockedGives: blocked.gives,
+    toldGives: lateTriggerGives(storyDraft.state, story.turn - 1),
     blockedMoves: blocked.moved,
+    possibleEvents: opts.possibleEvents,
     acceptedTargets: [],
     acceptedGives: [],
     acceptedMoves: new Set(),

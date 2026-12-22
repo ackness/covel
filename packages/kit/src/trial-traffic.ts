@@ -6,6 +6,9 @@
  */
 import type {
   Actor,
+  DecisionModel,
+  DecisionReply,
+  DecisionRequest,
   Item,
   LogEntry,
   Model,
@@ -31,12 +34,15 @@ const KERNEL_TOOLS = new Set([
   "create",
   "plan",
   "settle",
+  "verdict",
   "record",
 ]);
 const FATAL_STATUSES = new Set([401, 402, 403, 429]);
 
+export type TrafficRole = "host" | "keeper" | "judge";
+
 export interface TurnToolTrace {
-  readonly role: "host" | "keeper";
+  readonly role: TrafficRole;
   readonly name: string;
   readonly input: unknown;
   readonly result?: string;
@@ -60,6 +66,11 @@ export interface TurnRecord {
   readonly storyMs: number;
   readonly settledMs: number;
   readonly modelCalls: number;
+  readonly judgeCalls: number;
+  readonly judgeMs: number;
+  readonly judgeCaught: number;
+  readonly judgeUnsure: number;
+  readonly judgeHeldDenied: number;
   readonly inputTokens: number;
   readonly cachedInputTokens: number;
   readonly outputTokens: number;
@@ -90,7 +101,7 @@ export interface GameMetrics {
 export interface CallMeta {
   readonly arm: string;
   readonly run: number;
-  readonly role: "host" | "keeper";
+  readonly role: TrafficRole;
   readonly turn: number;
 }
 
@@ -112,7 +123,7 @@ export class TrialStoppedError extends Error {
 }
 
 export interface RecordedCall {
-  readonly role: "host" | "keeper";
+  readonly role: TrafficRole;
   readonly turn: number;
   readonly toolCalls: {
     readonly id: string;
@@ -121,41 +132,52 @@ export interface RecordedCall {
     result?: string;
   }[];
   readonly usage?: ModelReply["usage"];
+  readonly durationMs?: number;
 }
 
-export function createRoleWrapper(params: {
+interface WrapperBaseParams {
   readonly arm: string;
   readonly run: number;
-  readonly role: "host" | "keeper";
-  readonly inner: Model;
+  readonly role: TrafficRole;
   readonly counter: CallCounter;
   readonly calls: RecordedCall[];
   readonly getTurn: () => number;
   readonly onRequestTaken: () => void;
   readonly onStopped: (reason: string) => void;
-}): { readonly model: Model; readonly onRequest: () => void } {
-  const {
-    arm,
-    run,
-    role,
-    inner,
-    counter,
-    calls,
-    getTurn,
-    onRequestTaken,
-    onStopped,
-  } = params;
-  let lastCalls: RecordedCall["toolCalls"] = [];
+}
 
-  const onRequest = (): void => {
+function makeOnRequest(params: WrapperBaseParams): () => void {
+  return () => {
     try {
-      counter.take({ arm, run, role, turn: getTurn() });
-      onRequestTaken();
+      params.counter.take({
+        arm: params.arm,
+        run: params.run,
+        role: params.role,
+        turn: params.getTurn(),
+      });
+      params.onRequestTaken();
     } catch (err) {
-      if (err instanceof TrialStoppedError) onStopped(err.reason);
+      if (err instanceof TrialStoppedError) params.onStopped(err.reason);
       throw err;
     }
   };
+}
+
+function noteFatalStatus(err: unknown, params: WrapperBaseParams): void {
+  const status = (err as { statusCode?: number } | null)?.statusCode;
+  if (status !== undefined && FATAL_STATUSES.has(status)) {
+    const reason = `the provider refused with ${status}`;
+    params.counter.stop(reason);
+    params.onStopped(reason);
+  }
+}
+
+export function createRoleWrapper(
+  params: WrapperBaseParams & { readonly inner: Model },
+): { readonly model: Model; readonly onRequest: () => void } {
+  const { role, inner, calls, getTurn } = params;
+  const onRequest = makeOnRequest(params);
+  let lastCalls: RecordedCall["toolCalls"] = [];
 
   const model: Model = async (req: ModelRequest): Promise<ModelReply> => {
     // Match tool results only from messages after the last assistant turn so
@@ -163,6 +185,7 @@ export function createRoleWrapper(params: {
     if (lastCalls.length > 0 && matchToolResults(req.messages, lastCalls)) {
       lastCalls = [];
     }
+    const t0 = Date.now();
     try {
       const reply = await inner(req);
       const recorded: RecordedCall = {
@@ -174,22 +197,59 @@ export function createRoleWrapper(params: {
           input: tc.input,
         })),
         usage: reply.usage,
+        durationMs: Date.now() - t0,
       };
       if (recorded.toolCalls.length > 0) lastCalls = recorded.toolCalls;
       calls.push(recorded);
       return reply;
     } catch (err) {
-      const status = (err as { statusCode?: number } | null)?.statusCode;
-      if (status !== undefined && FATAL_STATUSES.has(status)) {
-        const reason = `the provider refused with ${status}`;
-        counter.stop(reason);
-        onStopped(reason);
-      }
+      noteFatalStatus(err, params);
       throw err;
     }
   };
 
   return { model, onRequest };
+}
+
+/** Wraps either a text Model or a DecisionModel judge using the shared traffic hooks. */
+export function createJudgeWrapper(
+  params: Omit<WrapperBaseParams, "role"> & {
+    readonly inner: Model | DecisionModel;
+  },
+): {
+  readonly judge: Model | DecisionModel;
+  readonly onRequest: () => void;
+} {
+  const full = { ...params, role: "judge" as const };
+  if (typeof params.inner === "function") {
+    const wrapped = createRoleWrapper({ ...full, inner: params.inner });
+    return { judge: wrapped.model, onRequest: wrapped.onRequest };
+  }
+  const decisionInner = params.inner;
+  const onRequest = makeOnRequest(full);
+  const judge: DecisionModel = {
+    ...(decisionInner.threshold !== undefined
+      ? { threshold: decisionInner.threshold }
+      : {}),
+    async decide(req: DecisionRequest): Promise<DecisionReply> {
+      const t0 = Date.now();
+      try {
+        const reply = await decisionInner.decide(req);
+        params.calls.push({
+          role: "judge",
+          turn: params.getTurn(),
+          toolCalls: [],
+          usage: reply.usage,
+          durationMs: Date.now() - t0,
+        });
+        return reply;
+      } catch (err) {
+        noteFatalStatus(err, full);
+        throw err;
+      }
+    },
+  };
+  return { judge, onRequest };
 }
 
 function matchToolResults(
@@ -232,15 +292,19 @@ export function buildTurnRecord(params: {
   readonly storyMs: number;
   readonly settledMs: number;
   readonly requestCount: number;
+  readonly judgeRequestCount: number;
   readonly turnCalls: readonly RecordedCall[];
-  readonly entries: readonly LogEntry[];
   readonly settledProblems: readonly Problem[];
 }): TurnRecord {
   const toolCalls: TurnToolTrace[] = [];
   let inputTokens = 0;
   let cachedInputTokens = 0;
   let outputTokens = 0;
+  let judgeMs = 0;
   for (const c of params.turnCalls) {
+    if (c.role === "judge" && c.durationMs !== undefined) {
+      judgeMs += c.durationMs;
+    }
     if (c.usage) {
       inputTokens += c.usage.input;
       cachedInputTokens += c.usage.cachedInput ?? 0;
@@ -257,11 +321,6 @@ export function buildTurnRecord(params: {
       });
     }
   }
-  const keptNow =
-    params.ok &&
-    params.entries.some(
-      (e) => e.event.type === "kept" && e.event.turn === params.turn,
-    );
   return {
     turn: params.turn,
     ...(params.playerLine !== undefined
@@ -273,6 +332,11 @@ export function buildTurnRecord(params: {
     storyMs: params.storyMs,
     settledMs: params.settledMs,
     modelCalls: params.requestCount,
+    judgeCalls: params.judgeRequestCount,
+    judgeMs,
+    judgeCaught: 0,
+    judgeUnsure: 0,
+    judgeHeldDenied: 0,
     inputTokens,
     cachedInputTokens,
     outputTokens,
@@ -286,7 +350,7 @@ export function buildTurnRecord(params: {
     extraAbilityCalls: [],
     problems: params.settledProblems.map((p) => p.message),
     refusedChanges: countRefusedChanges(toolCalls),
-    keeperFailed: params.ok && !keptNow,
+    keeperFailed: false,
     abilityRan: false,
   };
 }
@@ -297,9 +361,11 @@ export function attachStoryRecords(
   entries: readonly LogEntry[],
 ): TurnRecord[] {
   const byStory = recordsByStory(entries);
+  const judgeStats = collectJudgeCountsByTurn(entries);
   return turns.map((t) => {
     const rec = t.ok ? byStory.get(t.turn) : undefined;
-    if (!rec) return t;
+    if (!rec) return t.ok ? { ...t, keeperFailed: true } : t;
+    const stats = judgeStats.get(t.turn);
     return {
       ...t,
       changes: rec.changes,
@@ -316,9 +382,53 @@ export function attachStoryRecords(
       endings: rec.endings,
       ...(rec.summary !== undefined ? { keeperSummary: rec.summary } : {}),
       extraAbilityCalls: rec.extraAbilityCalls,
+      keeperFailed: rec.summary === undefined,
       abilityRan: rec.abilityRan,
+      judgeCaught: stats?.caught ?? 0,
+      judgeUnsure: stats?.unsure ?? 0,
+      judgeHeldDenied: stats?.heldDenied ?? 0,
     };
   });
+}
+
+function collectJudgeCountsByTurn(
+  entries: readonly LogEntry[],
+): Map<number, { caught: number; unsure: number; heldDenied: number }> {
+  const byTurn = new Map<
+    number,
+    { caught: number; unsure: number; heldDenied: number }
+  >();
+  const get = (turn: number) => {
+    let row = byTurn.get(turn);
+    if (!row) {
+      row = { caught: 0, unsure: 0, heldDenied: 0 };
+      byTurn.set(turn, row);
+    }
+    return row;
+  };
+  const heldByJudge = new Map<string, boolean>();
+  for (const e of entries) {
+    if (e.event.type !== "trigger") continue;
+    const ev = e.event;
+    if (ev.status === "held") {
+      heldByJudge.set(ev.trigger, ev.basis?.by === "judge");
+    } else if (ev.status === "dropped") {
+      if (heldByJudge.get(ev.trigger) && ev.basis?.by === "host") {
+        get(e.turn).heldDenied += 1;
+      }
+      heldByJudge.delete(ev.trigger);
+    } else if (
+      ev.status === "fired" ||
+      ev.status === "missed" ||
+      ev.status === "refused"
+    ) {
+      if (ev.basis?.by === "judge") get(e.turn).caught += 1;
+      heldByJudge.delete(ev.trigger);
+    } else if (ev.status === "unsure") {
+      if (ev.basis?.by === "judge") get(e.turn).unsure += 1;
+    }
+  }
+  return byTurn;
 }
 
 // Counts only refusals explicitly reported in tool results. A keeper refusal

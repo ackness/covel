@@ -14,6 +14,7 @@ import {
   openGame,
   PLAYER,
   type AppliedChange,
+  type DecisionModel,
   type Game,
   type GameState,
   type GameStore,
@@ -37,7 +38,11 @@ import {
   type StoryReveal,
   type StoryTrigger,
 } from "./log-records.js";
-import { listConfiguredTextSlots, modelFromSlot } from "./model.js";
+import {
+  judgeFromSlot,
+  listConfiguredTextSlots,
+  modelFromSlot,
+} from "./model.js";
 import { readPackageDir } from "./read-dir.js";
 import { ephemeralStore, jsonlStore } from "./store.js";
 
@@ -53,13 +58,18 @@ export interface PlayOptions {
   readonly withDirs?: readonly string[];
   readonly hostSlot?: string;
   readonly keeperSlot?: string;
+  readonly judgeSlot?: string;
   readonly configPath?: string;
   readonly savePath?: string;
   readonly say?: readonly string[];
   readonly language?: string;
   readonly allowCode?: boolean;
   /** Injected models for tests (skips llm.toml loading). */
-  readonly models?: { readonly host: Model; readonly keeper: Model };
+  readonly models?: {
+    readonly host: Model;
+    readonly keeper: Model;
+    readonly judge?: Model | DecisionModel;
+  };
   readonly io?: PlayIO;
 }
 
@@ -163,6 +173,7 @@ export async function runPlay(
 function resolvePlayModels(options: PlayOptions): {
   readonly host: Model;
   readonly keeper: Model;
+  readonly judge: Model | DecisionModel;
 } {
   let hostSlot = options.hostSlot;
   let keeperSlot = options.keeperSlot;
@@ -183,7 +194,14 @@ function resolvePlayModels(options: PlayOptions): {
     keeperSlot === hostSlot
       ? host
       : modelFromSlot(keeperSlot, options.configPath);
-  return { host, keeper };
+  const judgeSlot = options.judgeSlot ?? keeperSlot;
+  const judge =
+    judgeSlot === keeperSlot
+      ? keeper
+      : judgeSlot === hostSlot
+        ? host
+        : judgeFromSlot(judgeSlot, options.configPath);
+  return { host, keeper, judge };
 }
 
 async function handleLine(

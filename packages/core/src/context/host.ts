@@ -11,6 +11,7 @@ import {
   activeForbidTriggers,
   eligibleEventTriggers,
   heldEventTriggers,
+  isPrevTurnLateFired,
 } from "../triggers/index.js";
 import {
   PLAYER,
@@ -335,7 +336,9 @@ export function buildHostMessages(opts: {
 
   const eventsBlock = section(
     "# Events",
-    events.map(formatEventLine),
+    events.map((t) =>
+      formatEventLine(t, { prevLateFired: isPrevTurnLateFired(t, draft) }),
+    ),
     EVENTS_BUDGET,
     (n) => `... (${n} more events omitted)`,
   );
