@@ -205,12 +205,10 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
     accepted: [],
   };
 
-  let hasValid = false;
+  const summaries: string[] = [];
   let roundStep: number | undefined;
   let rounds = 0;
   let roundRefused = false;
-  let roundSummaries: string[] = [];
-  let summary = "";
 
   const runTool = (
     call: ModelToolCall,
@@ -223,10 +221,6 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
       return "Error: record input must be an object.";
     const input = clean.value;
 
-    const rawSummary =
-      typeof input.summary === "string" ? input.summary.trim() : "";
-    if (!hasValid && !rawSummary)
-      return "Error: record requires a non-empty summary.";
     for (const k of ["changes", "characters", "happened"] as const) {
       if (input[k] !== undefined && !Array.isArray(input[k]))
         return `Error: ${k} must be a list.`;
@@ -238,14 +232,13 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
       rounds++;
       rec.correction = rounds > 1;
       roundRefused = false;
-      roundSummaries = [];
     }
     rec.accepted = [];
-    hasValid = true;
-    if (rawSummary) {
-      if (!roundSummaries.includes(rawSummary)) roundSummaries.push(rawSummary);
-      summary = roundSummaries.join(" ");
-    }
+    const summary =
+      typeof input.summary === "string" ? input.summary.trim() : "";
+    // A correction tends to sum up the correction, not the story.
+    if (summary && !(rec.correction && summaries.length > 0))
+      summaries.push(summary);
 
     const refused: string[] = [];
     const lists: readonly [
@@ -264,19 +257,20 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
     }
 
     if (refused.length > 0) roundRefused = true;
-    if (refused.length === 0 || rounds >= 2) {
-      return rec.accepted.length > 0
-        ? `Recorded: ${rec.accepted.join(", ")}.`
-        : "Recorded.";
-    }
-    return [
+    const lines = [
       rec.accepted.length > 0
-        ? `Accepted (already recorded): ${rec.accepted.join(", ")}.`
-        : "Nothing accepted yet.",
-      "Refused:",
-      ...refused.map((line) => `- ${line}`),
-      "Call record once more with only the corrected entries (or leave them out).",
-    ].join("\n");
+        ? `Recorded: ${rec.accepted.join(", ")}.`
+        : "Nothing recorded by this call.",
+    ];
+    if (refused.length > 0 && rounds < 2)
+      lines.push(
+        "Refused:",
+        ...refused.map((line) => `- ${line}`),
+        "Call record once more with only the corrected entries (or leave them out).",
+      );
+    if (summaries.length === 0)
+      lines.push("The summary is missing: call record once more with it.");
+    return lines.join("\n");
   };
 
   const beforeProblems = storyDraft.problems.length;
@@ -285,13 +279,14 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
       model: opts.model,
       initialMessages,
       getTools: () => [RECORD_TOOL],
-      getToolChoice: () => (!hasValid ? { tool: "record" } : "auto"),
+      getToolChoice: () =>
+        summaries.length === 0 ? { tool: "record" } : "auto",
       maxSteps: KEEPER_MAX_STEPS,
       budget: opts.budget,
       signal: opts.signal,
       runTool,
       report: (p) => storyDraft.problems.push(p),
-      shouldStop: () => hasValid && (!roundRefused || rounds >= 2),
+      shouldStop: () => summaries.length > 0 && (!roundRefused || rounds >= 2),
     });
   } catch (err) {
     storyDraft.problems.push({
@@ -300,7 +295,8 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
     });
   }
 
-  if (hasValid) {
+  if (summaries.length > 0) {
+    const summary = [...new Set(summaries)].join(" ");
     storyDraft.push({ type: "kept", turn: story.turn, summary });
     settleDraft.absorb(storyDraft);
     return {
@@ -312,7 +308,7 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
   if (storyDraft.problems.length === beforeProblems) {
     storyDraft.problems.push({
       level: "error",
-      message: `Keeper did not call record for turn ${story.turn}`,
+      message: `Keeper gave no summary of turn ${story.turn}`,
     });
   }
   settleDraft.problems.push(...storyDraft.problems);

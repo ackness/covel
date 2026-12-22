@@ -502,13 +502,13 @@ describe("openGame and full turn lifecycle", () => {
       "harbor#mara": { hp: 8, wounds: ["scrape"] },
     });
 
-    // Second summary replaced first summary in kept event.
+    // The correction's summary does not replace the one of the story.
     const log1 = await store.read("dedupe");
     const kept1 = log1.entries.find((e) => e.event.type === "kept");
     expect(kept1?.event).toEqual({
       type: "kept",
       turn: 1,
-      summary: "Corrected summary.",
+      summary: "First summary.",
     });
 
     // Turn 2: correction threw, but round 1's oil -1 and kept WERE stored together!
@@ -942,7 +942,7 @@ describe("openGame and full turn lifecycle", () => {
     // Accepted lines name what the keeper wrote (no refs), so new and hidden are indistinguishable.
     const toolReply = keeper.requests[1]!.messages.at(-1)!.text;
     expect(toolReply).toContain(
-      "Accepted (already recorded): character Dockhand, character SECRET_SPY_NAME, character Fog Ghost.",
+      "Recorded: character Dockhand, character SECRET_SPY_NAME, character Fog Ghost.",
     );
     expect(toolReply).not.toContain("session#");
     expect(toolReply).not.toContain("harbor#spy");
@@ -1266,7 +1266,8 @@ describe("openGame and full turn lifecycle", () => {
     ]);
     const store = memoryStore();
 
-    const host = scriptedModel(["Turn 1.", "Turn 2."]);
+    const plum = { changes: [{ state: "bag", push: "plum", why: "taken" }] };
+    const host = scriptedModel(["Turn 1.", "Turn 2.", "Turn 3."]);
     const keeper = scriptedModel([
       // Turn 1 round 1: pushes apple + invalid >4000-char entry.
       keep("Initial.", {
@@ -1282,13 +1283,12 @@ describe("openGame and full turn lifecycle", () => {
           { state: "bag", push: "pear", why: "also picked" },
         ],
       }),
-      // Turn 2: ONE reply split across three record tool calls -> all run in one round, summaries joined!
+      // Turn 2: one reply split across three calls, the first without a summary: one round, summaries joined.
       {
         toolCalls: [
           {
             name: "record",
             input: {
-              summary: "one",
               characters: [{ name: "Alice", text: "A" }],
             },
           },
@@ -1308,6 +1308,8 @@ describe("openGame and full turn lifecycle", () => {
           },
         ],
       },
+      { toolCalls: [{ name: "record", input: plum }] },
+      keep("A plum was taken.", plum),
     ]);
 
     const game = await openGame({
@@ -1333,8 +1335,18 @@ describe("openGame and full turn lifecycle", () => {
     expect(kept2?.event).toEqual({
       type: "kept",
       turn: 2,
-      summary: "one two three",
+      summary: "two three",
     });
+
+    // Turn 3: the changes came without a summary; asked for it, the keeper sends them again.
+    await (
+      await game.play([{ text: "take a plum" }])
+    ).settled;
+    expect(keeper.requests.at(-1)!.messages.at(-1)!.text).toBe(
+      "Recorded: bag.\nThe summary is missing: call record once more with it.",
+    );
+    expect(keeper.requests.at(-1)!.toolChoice).toEqual({ tool: "record" });
+    expect(game.view().values["w#bag"]).toEqual(["apple", "pear", "plum"]);
     keeper.assertDone();
   });
 

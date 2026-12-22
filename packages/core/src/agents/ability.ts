@@ -17,7 +17,6 @@ import type {
 } from "../types.js";
 import { isRecord, misfitFields, toJson } from "../values.js";
 import {
-  abortError,
   callModel,
   withSignal,
   type CallBudget,
@@ -31,8 +30,6 @@ export interface AbilityEnv {
   readonly callCache: TurnCallCache;
   readonly signal: AbortSignal;
   readonly codeMs: number;
-  /** Default true (host cancels the turn); false during settle so timeouts become problems. */
-  readonly throwOnAbort?: boolean;
 }
 
 export type AbilityCallOutcome =
@@ -146,7 +143,8 @@ function makeContext(
 /**
  * Forks draft, bounds execution with `AbortSignal.any([env.signal, timeout])`,
  * closes context on exit, absorbs events only on success, and always forwards
- * any child problems (e.g. a throwing guard) to the parent draft.
+ * any child problems (e.g. a throwing guard) to the parent draft. Running out
+ * of time is a failure like any other; cancelling the host is the loop's job.
  */
 export async function runCode<T>(
   draft: Draft,
@@ -157,10 +155,7 @@ export async function runCode<T>(
   | { readonly value: T }
   | { readonly failure: string; readonly timedOut: boolean }
 > {
-  if (env.signal.aborted) {
-    if (env.throwOnAbort !== false) throw abortError(env.signal.reason);
-    return { failure: "timed out", timedOut: true };
-  }
+  if (env.signal.aborted) return { failure: "timed out", timedOut: true };
   const sub = draft.fork();
   const timeout = AbortSignal.timeout(env.codeMs);
   const signal = AbortSignal.any([env.signal, timeout]);
@@ -179,15 +174,8 @@ export async function runCode<T>(
     closed = true;
     // Keep child diagnostics (e.g. throwing guard) even though child events are dropped.
     draft.problems.push(...sub.problems);
-    if (env.signal.aborted) {
-      if (env.throwOnAbort !== false) throw abortError(env.signal.reason);
-      return { failure: "timed out", timedOut: true };
-    }
-    const timedOut = timeout.aborted;
-    return {
-      failure: timedOut ? `timed out after ${env.codeMs}ms` : errorMessage(err),
-      timedOut,
-    };
+    const timedOut = signal.aborted;
+    return { failure: timedOut ? "timed out" : errorMessage(err), timedOut };
   }
 }
 
@@ -219,15 +207,6 @@ export async function invokeAbility(
       output: cached,
     });
     return { output: cached };
-  }
-  if (env.signal.aborted && env.throwOnAbort === false) {
-    draft.problems.push({
-      level: "error",
-      package: pkg,
-      item: ref,
-      message: `Ability "${ref}" skipped: timed out`,
-    });
-    return { error: "the ability timed out" };
   }
   if (env.spendBudget && !env.budget.spend()) {
     draft.problems.push({

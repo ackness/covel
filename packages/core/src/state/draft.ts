@@ -203,14 +203,8 @@ export class Draft {
         if (typeof refusal === "string") {
           return refusal.trim() || `guard for "${st.ref}" refused the change`;
         }
-        if (
-          typeof refusal === "object" &&
-          refusal !== null &&
-          "then" in refusal &&
-          typeof (refusal as { then?: unknown }).then === "function"
-        ) {
-          Promise.resolve(refusal).catch(() => {});
-        }
+        // An async guard answers too late; its rejection must not go unhandled.
+        Promise.resolve(refusal).catch(() => {});
         this.problems.push({
           level: "error",
           package: st.package,

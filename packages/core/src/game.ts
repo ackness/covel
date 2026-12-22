@@ -99,12 +99,11 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
 
   const startRef = library.start;
   const worldPkg = packageOf(startRef);
-  const pkgLang =
-    library.packages.find((p) => p.id === worldPkg)?.language ??
-    library.packages.find((p) => p.language)?.language;
   const language =
     options.language ??
-    (pkgLang !== undefined && isValidLanguage(pkgLang) ? pkgLang : "English");
+    library.packages.find((p) => p.id === worldPkg)?.language ??
+    library.packages.find((p) => p.language)?.language ??
+    "English";
   const random = options.random ?? Math.random;
   const abilityRegistry = buildAbilityRegistry(library);
 
@@ -147,7 +146,6 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
       callCache,
       signal,
       codeMs: limits.codeMs,
-      throwOnAbort: false,
     };
 
     try {
