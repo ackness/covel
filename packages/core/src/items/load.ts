@@ -31,7 +31,12 @@ import {
 import { parseDocs, splitFrontmatter, type ParsedDoc } from "./yaml.js";
 
 const IGNORED_DIRS = new Set(["code", "assets", "locales"]);
-const IGNORED_ROOT = new Set(["readme.md", "setup.md"]);
+const IGNORED_ROOT = new Set([
+  "readme.md",
+  "setup.md",
+  "idea.md",
+  "idea.record.yaml",
+]);
 const VALID_LANGUAGE = /^[\p{L}\p{M}\p{N} _()-]{1,40}$/u;
 
 /** One line of at most 40 letters, marks, digits, spaces, "-", "_", "(" or ")". */

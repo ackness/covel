@@ -5,17 +5,27 @@
  * with `--confirm` after checking them. Writes only `covel.lock.yaml`,
  * atomically via temp file + rename and within the package file size limit.
  */
-import { renameSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import {
   confirmRules,
-  describeEffect,
-  describeRule,
+  formatDuplicateGiveHints,
+  formatRuleListing,
+  formatRuleSentenceBlock,
   inspectRuleLock,
   loadPackage,
   LOCK_FILE,
   mergeRuleLock,
+  parseCreateRecord,
   pickPlainLanguage,
+  RECORD_FILE,
   translateRules,
   type ConfirmFailure,
   type LoadedPackage,
@@ -24,10 +34,9 @@ import {
   type PlainLanguage,
   type Problem,
   type RuleLockInspection,
-  type RuleStatus,
 } from "@covel/core";
 import { formatProblem, quoteArg } from "./check.js";
-import { lockFile, type FileLock } from "./lock.js";
+import { acquirePackageLock, type FileLock } from "./lock.js";
 import { modelFromSlot } from "./model.js";
 import { MAX_PACKAGE_FILE_BYTES, readPackageDir } from "./read-dir.js";
 
@@ -49,9 +58,24 @@ export interface RulesResult {
   readonly requests?: number;
 }
 
-const LOCK_RETRY_MS = 100;
-const LOCK_WAIT_MS = 5_000;
 let tmpSeq = 0;
+
+/** Returns an error message when `idea.record.yaml` marks an interrupted `covel create` package write. */
+function checkNotMidCreateWrite(dir: string): string | undefined {
+  const recPath = path.join(path.resolve(dir), RECORD_FILE);
+  if (!existsSync(recPath)) return undefined;
+  try {
+    const stat = lstatSync(recPath);
+    if (!stat.isFile() || stat.size > MAX_PACKAGE_FILE_BYTES) return undefined;
+    const parsed = parseCreateRecord(readFileSync(recPath, "utf-8"));
+    if (parsed.ok && parsed.record.writing) {
+      return `Package write is in progress or was interrupted; run \`covel create ${quoteArg(dir)}\` first before running \`covel rules\`.`;
+    }
+  } catch {
+    // Ignore unreadable record here; `covel create` owns record validation.
+  }
+  return undefined;
+}
 
 export async function runRules(options: RulesOptions): Promise<RulesResult> {
   const wantsTranslate =
@@ -74,11 +98,15 @@ export async function runRules(options: RulesOptions): Promise<RulesResult> {
     const parsed = parseConfirmSelector(options.confirm!);
     if (!parsed.ok) return { exitCode: 1, stdout: "", stderr: parsed.error };
 
-    // Validate the package directory before creating any lock file inside it.
+    // Validate the package directory and unfinished create writes before taking any lock.
     try {
       readPackageDir(options.dir);
     } catch (err) {
       return { exitCode: 1, stdout: "", stderr: errorText(err) };
+    }
+    const midWriteBefore = checkNotMidCreateWrite(options.dir);
+    if (midWriteBefore) {
+      return { exitCode: 1, stdout: "", stderr: midWriteBefore };
     }
 
     let fileLock: FileLock;
@@ -93,6 +121,10 @@ export async function runRules(options: RulesOptions): Promise<RulesResult> {
     let withPkgs: LoadedPackage[];
     let confirmedNums: readonly number[];
     try {
+      const midWriteLocked = checkNotMidCreateWrite(options.dir);
+      if (midWriteLocked) {
+        return { exitCode: 1, stdout: "", stderr: midWriteLocked };
+      }
       const inputs = readPackageInputs(options.dir, withDirs);
       if (!inputs.ok) return { exitCode: 1, stdout: "", stderr: inputs.error };
       const { targetFiles } = inputs;
@@ -172,6 +204,10 @@ export async function runRules(options: RulesOptions): Promise<RulesResult> {
   const { targetFiles, targetPkg, withPkgs } = initial;
 
   if (wantsTranslate) {
+    const midWriteBefore = checkNotMidCreateWrite(options.dir);
+    if (midWriteBefore) {
+      return { exitCode: 1, stdout: "", stderr: midWriteBefore, requests: 0 };
+    }
     const pre = inspectRuleLock(targetFiles, withPkgs);
     if (pre.loadErrors.length > 0) {
       return {
@@ -221,11 +257,21 @@ export async function runRules(options: RulesOptions): Promise<RulesResult> {
       return { exitCode: 1, stdout: "", stderr: errorText(err), requests };
     }
 
-    // Re-read, merge, and atomically write inside the package lock so concurrent confirmations cannot be lost.
+    // Re-read, merge, and atomically write inside the package lock only when there is something to write.
     let finalFiles = targetFiles;
     let finalWithPkgs = withPkgs;
 
-    if (translated.translations.size > 0 || translated.errors.length === 0) {
+    const dryMerge =
+      translated.translations.size > 0 || translated.errors.length === 0
+        ? mergeRuleLock({
+            files: targetFiles,
+            withPackages: withPkgs,
+            translations: translated.translations,
+          })
+        : undefined;
+    const needsWrite = dryMerge ? !dryMerge.ok || dryMerge.changed : false;
+
+    if (needsWrite) {
       let fileLock: FileLock;
       try {
         fileLock = await acquirePackageLock(options.dir, options.signal);
@@ -235,6 +281,10 @@ export async function runRules(options: RulesOptions): Promise<RulesResult> {
       }
 
       try {
+        const midWriteLocked = checkNotMidCreateWrite(options.dir);
+        if (midWriteLocked) {
+          return { exitCode: 1, stdout: "", stderr: midWriteLocked, requests };
+        }
         const reread = readPackageInputs(options.dir, withDirs);
         if (!reread.ok) {
           return { exitCode: 1, stdout: "", stderr: reread.error, requests };
@@ -380,38 +430,6 @@ function formatDirLoadErrors(
   });
 }
 
-async function acquirePackageLock(
-  dir: string,
-  signal?: AbortSignal,
-): Promise<FileLock> {
-  // Dot-prefixed inside the package so readPackageDir ignores it.
-  const lockTarget = path.join(path.resolve(dir), ".covel-rules");
-  const deadline = Date.now() + LOCK_WAIT_MS;
-  for (;;) {
-    if (signal?.aborted) {
-      throw signal.reason instanceof Error
-        ? signal.reason
-        : new Error("Aborted");
-    }
-    try {
-      return lockFile(lockTarget);
-    } catch (err) {
-      const msg = errorText(err);
-      const busy =
-        msg.includes("Already locked by running process") ||
-        msg.includes("Could not acquire lock");
-      if (!busy) throw err;
-      const left = deadline - Date.now();
-      if (left <= 0) {
-        throw new Error(
-          `Timed out waiting for package lock (${lockTarget}.lock): ${msg}`,
-        );
-      }
-      await new Promise((r) => setTimeout(r, Math.min(LOCK_RETRY_MS, left)));
-    }
-  }
-}
-
 function formatRulesCommand(dir: string, withDirs?: readonly string[]): string {
   const withFlags = (withDirs ?? [])
     .map((d) => ` --with ${quoteArg(d)}`)
@@ -479,109 +497,8 @@ function packageUiLanguage(inspection: RuleLockInspection): PlainLanguage {
   return pickPlainLanguage(inspection.package.info?.language, sample);
 }
 
-function statusLabel(status: RuleStatus, lang: PlainLanguage): string {
-  if (lang === "zh") {
-    switch (status) {
-      case "untranslated":
-        return "未翻译";
-      case "pending":
-        return "待确认";
-      case "confirmed":
-        return "已确认";
-      case "missing":
-        return "缺东西";
-    }
-  }
-  return status;
-}
-
-const flat = (text: string): string => text.replace(/\s+/g, " ").trim();
-
-function formatEffectTitle(
-  itemId: string,
-  itemName: string,
-  inspection: RuleLockInspection,
-  lang: PlainLanguage,
-): string {
-  const name = flat(itemName);
-  const duplicate = inspection.package.items.some(
-    (other) =>
-      other.type === "other" &&
-      other.id !== itemId &&
-      flat(other.name) === name,
-  );
-  if (!duplicate) return name;
-  return lang === "zh" ? `${name}（${itemId}）` : `${name} (${itemId})`;
-}
-
-function formatSentenceBlock(
-  index: number,
-  inspection: RuleLockInspection,
-): string {
-  const pkg = inspection.package;
-  const lib = inspection.library;
-  const info = pkg.info!;
-  const sentence = inspection.sentences[index]!;
-  const findings = inspection.findings.get(index);
-  const lang = pickPlainLanguage(info.language, sentence.sentence);
-
-  const head =
-    sentence.kind === "rule"
-      ? `${index + 1}. [${statusLabel(sentence.status, lang)}] ${sentence.sentence}`
-      : (() => {
-          const title = formatEffectTitle(
-            sentence.effect.itemId,
-            sentence.effect.itemName,
-            inspection,
-            lang,
-          );
-          return lang === "zh"
-            ? `${index + 1}. [${statusLabel(sentence.status, lang)}] ${title} · ${sentence.effect.field}：${sentence.sentence}`
-            : `${index + 1}. [${statusLabel(sentence.status, lang)}] ${title} · ${sentence.effect.field}: ${sentence.sentence}`;
-        })();
-  const lines = [head];
-
-  if (sentence.status === "missing" && sentence.missing) {
-    const cleanMissing = flat(sentence.missing);
-    lines.push(
-      lang === "zh"
-        ? `   缺少：${cleanMissing}`
-        : `   Missing: ${cleanMissing}`,
-    );
-  } else {
-    const describeCtx = {
-      library: lib,
-      package: pkg,
-      packageId: info.id,
-      language: info.language,
-      stuck: findings?.stuck,
-    };
-    const plain =
-      sentence.kind === "rule"
-        ? describeRule(sentence.rule, describeCtx)
-        : describeEffect(sentence.effect, describeCtx);
-    if (plain) {
-      for (const line of plain.split("\n")) lines.push(`   ${line}`);
-    }
-  }
-
-  for (const err of findings?.errors ?? []) {
-    lines.push(lang === "zh" ? `   错误：${err}` : `   Error: ${err}`);
-  }
-  return lines.join("\n");
-}
-
 function formatSentencesListing(inspection: RuleLockInspection): string {
-  const info = inspection.package.info!;
-  const uiLang = packageUiLanguage(inspection);
-  if (inspection.sentences.length === 0) {
-    return uiLang === "zh"
-      ? `${info.id} 中没有规则。`
-      : `No rules in ${info.id}.`;
-  }
-  return inspection.sentences
-    .map((_, i) => formatSentenceBlock(i, inspection))
-    .join("\n");
+  return formatRuleListing(inspection);
 }
 
 /** Shows newly confirmed entries first, followed by any remaining entries. */
@@ -593,12 +510,12 @@ function formatConfirmedListing(
   const hasEffects = inspection.sentences.some((s) => s.kind === "effect");
   const confirmedSet = new Set(confirmedNums);
   const newlyActive = confirmedNums.map((num) =>
-    formatSentenceBlock(num - 1, inspection),
+    formatRuleSentenceBlock(num - 1, inspection),
   );
   const others: string[] = [];
   for (let i = 0; i < inspection.sentences.length; i++) {
     if (!confirmedSet.has(i + 1)) {
-      others.push(formatSentenceBlock(i, inspection));
+      others.push(formatRuleSentenceBlock(i, inspection));
     }
   }
   const activeHead =
@@ -618,6 +535,10 @@ function formatConfirmedListing(
   const sections = [`${activeHead}\n${newlyActive.join("\n")}`];
   if (others.length > 0) {
     sections.push(`${otherHead}\n${others.join("\n")}`);
+  }
+  const dupHints = formatDuplicateGiveHints(inspection, uiLang);
+  if (dupHints.length > 0) {
+    sections.push(dupHints.join("\n"));
   }
   return sections.join("\n\n");
 }

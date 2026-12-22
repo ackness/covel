@@ -1,5 +1,18 @@
 export { checkPackages, formatProblem, type CheckResult } from "./check.js";
 export {
+  runCreate,
+  type CreateFsHooks,
+  type CreateIO,
+  type CreateOptions,
+  type CreateResult,
+} from "./create.js";
+export {
+  acquirePackageLock,
+  LockBusyError,
+  lockFile,
+  type FileLock,
+} from "./lock.js";
+export {
   decisionModelFromGateway,
   inspectJudgeSlot,
   inspectSlot,

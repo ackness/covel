@@ -24,7 +24,7 @@ import {
   type TriggerItem,
   type TypeItem,
 } from "../types.js";
-import type { StuckRule } from "./lock.js";
+import type { RuleLockInspection, StuckRule } from "./lock.js";
 import type { LoadedEffect } from "./sentences.js";
 
 export type PlainLanguage = "zh" | "en";
@@ -774,3 +774,277 @@ function formatPlainValue(value: Json, lang: PlainLanguage): string {
 
 const wrapParen = (text: string, zh: boolean): string =>
   zh ? `（${text}）` : `(${text})`;
+
+export interface DuplicateGiveOverlap {
+  readonly ruleNumber: number;
+  readonly effectNumber: number;
+  readonly thing: string;
+  readonly from: string;
+  readonly to: string;
+  readonly count: number;
+}
+
+function canonicalGiveRef(
+  raw: string,
+  pkgId: string,
+  library: Library,
+): string {
+  const trimmed = raw.trim();
+  if (trimmed === PLAYER || trimmed === NONE) return trimmed;
+  const res = library.resolve(trimmed, pkgId);
+  if (res.ok) return res.ref;
+  return trimmed.includes("#") ? trimmed : `${pkgId}#${trimmed}`;
+}
+
+/**
+ * Finds transfers with identical thing, sender, receiver, and count appearing
+ * in both a translated rule and a translated effect of the same package.
+ */
+export function findDuplicateGiveOverlaps(
+  inspection: RuleLockInspection,
+): DuplicateGiveOverlap[] {
+  const pkgId = inspection.package.info?.id;
+  if (!pkgId) return [];
+  const lib = inspection.library;
+
+  interface GiveEntry {
+    readonly num: number;
+    readonly key: string;
+    readonly thing: string;
+    readonly from: string;
+    readonly to: string;
+    readonly count: number;
+  }
+
+  const ruleGives: GiveEntry[] = [];
+  const effectGives: GiveEntry[] = [];
+
+  inspection.sentences.forEach((sentence, idx) => {
+    const num = idx + 1;
+    if (sentence.kind === "rule") {
+      if (sentence.status !== "pending" && sentence.status !== "confirmed")
+        return;
+      for (const item of sentence.rule.items) {
+        if (item.type !== "trigger") continue;
+        for (const outcome of item.outcomes) {
+          for (const action of outcome.do) {
+            if (action.kind !== "give") continue;
+            const thing = canonicalGiveRef(action.thing, pkgId, lib);
+            const from = canonicalGiveRef(action.from, pkgId, lib);
+            const to = canonicalGiveRef(action.to, pkgId, lib);
+            ruleGives.push({
+              num,
+              key: `${thing}\0${from}\0${to}\0${action.count}`,
+              thing,
+              from,
+              to,
+              count: action.count,
+            });
+          }
+        }
+      }
+      return;
+    }
+
+    if (
+      (sentence.status !== "pending" && sentence.status !== "confirmed") ||
+      !sentence.effect.effect
+    ) {
+      return;
+    }
+    for (const action of sentence.effect.effect.do) {
+      if (action.kind !== "give") continue;
+      const thing = canonicalGiveRef(action.thing, pkgId, lib);
+      const from = canonicalGiveRef(action.from, pkgId, lib);
+      const to = canonicalGiveRef(action.to, pkgId, lib);
+      effectGives.push({
+        num,
+        key: `${thing}\0${from}\0${to}\0${action.count}`,
+        thing,
+        from,
+        to,
+        count: action.count,
+      });
+    }
+  });
+
+  if (ruleGives.length === 0 || effectGives.length === 0) return [];
+
+  const overlaps: DuplicateGiveOverlap[] = [];
+  const seen = new Set<string>();
+  for (const rg of ruleGives) {
+    for (const eg of effectGives) {
+      if (rg.key !== eg.key) continue;
+      const dedupe = `${rg.num}\0${eg.num}\0${rg.key}`;
+      if (seen.has(dedupe)) continue;
+      seen.add(dedupe);
+      overlaps.push({
+        ruleNumber: rg.num,
+        effectNumber: eg.num,
+        thing: rg.thing,
+        from: rg.from,
+        to: rg.to,
+        count: rg.count,
+      });
+    }
+  }
+  return overlaps;
+}
+
+/** Formats duplicate rule/effect reward warnings in plain author language. */
+export function formatDuplicateGiveHints(
+  inspection: RuleLockInspection,
+  language: PlainLanguage,
+): string[] {
+  const pkgId = inspection.package.info?.id;
+  if (!pkgId) return [];
+  const overlaps = findDuplicateGiveOverlaps(inspection);
+  if (overlaps.length === 0) return [];
+
+  const ctx: DescribeContext = {
+    library: inspection.library,
+    package: inspection.package,
+    packageId: pkgId,
+    language,
+  };
+  const lookup = buildLookup([], ctx);
+  const zh = language === "zh";
+
+  return overlaps.map((o) => {
+    const thing = lookup.labelRef(o.thing);
+    const transfer =
+      o.from === NONE
+        ? zh
+          ? `凭空新增 ${thing} ×${o.count} 给 ${lookup.labelHolder(o.to)}`
+          : `create ${thing} x${o.count} for ${lookup.labelHolder(o.to)}`
+        : o.to === NONE
+          ? zh
+            ? `${lookup.labelHolder(o.from)} 用掉 ${thing} ×${o.count}`
+            : `${lookup.labelHolder(o.from)} uses up ${thing} x${o.count}`
+          : zh
+            ? `${lookup.labelHolder(o.from)} → ${lookup.labelHolder(o.to)} ${thing} ×${o.count}`
+            : `${lookup.labelHolder(o.from)} -> ${lookup.labelHolder(o.to)}: ${thing} x${o.count}`;
+    return zh
+      ? `提示：第 ${o.ruleNumber} 条规则和第 ${o.effectNumber} 条效果都会执行「${transfer}」，可能会给两次。`
+      : `Note: #${o.ruleNumber} (rule) and #${o.effectNumber} (effect) both transfer "${transfer}"; this may be granted twice.`;
+  });
+}
+
+function ruleStatusLabel(
+  status: "untranslated" | "pending" | "confirmed" | "missing",
+  lang: PlainLanguage,
+): string {
+  if (lang === "zh") {
+    switch (status) {
+      case "untranslated":
+        return "未翻译";
+      case "pending":
+        return "待确认";
+      case "confirmed":
+        return "已确认";
+      case "missing":
+        return "缺东西";
+    }
+  }
+  return status;
+}
+
+function formatEffectTitle(
+  itemId: string,
+  itemName: string,
+  inspection: RuleLockInspection,
+  lang: PlainLanguage,
+): string {
+  const name = flatText(itemName);
+  const duplicate = inspection.package.items.some(
+    (other) =>
+      other.type === "other" &&
+      other.id !== itemId &&
+      flatText(other.name) === name,
+  );
+  if (!duplicate) return name;
+  return lang === "zh" ? `${name}（${itemId}）` : `${name} (${itemId})`;
+}
+
+/** Formats one numbered rule or effect entry from a RuleLockInspection. */
+export function formatRuleSentenceBlock(
+  index: number,
+  inspection: RuleLockInspection,
+): string {
+  const pkg = inspection.package;
+  const lib = inspection.library;
+  const info = pkg.info!;
+  const sentence = inspection.sentences[index]!;
+  const findings = inspection.findings.get(index);
+  const lang = pickPlainLanguage(info.language, sentence.sentence);
+
+  const head =
+    sentence.kind === "rule"
+      ? `${index + 1}. [${ruleStatusLabel(sentence.status, lang)}] ${sentence.sentence}`
+      : (() => {
+          const title = formatEffectTitle(
+            sentence.effect.itemId,
+            sentence.effect.itemName,
+            inspection,
+            lang,
+          );
+          return lang === "zh"
+            ? `${index + 1}. [${ruleStatusLabel(sentence.status, lang)}] ${title} · ${sentence.effect.field}：${sentence.sentence}`
+            : `${index + 1}. [${ruleStatusLabel(sentence.status, lang)}] ${title} · ${sentence.effect.field}: ${sentence.sentence}`;
+        })();
+  const lines = [head];
+
+  if (sentence.status === "missing" && sentence.missing) {
+    const cleanMissing = flatText(sentence.missing);
+    lines.push(
+      lang === "zh"
+        ? `   缺少：${cleanMissing}`
+        : `   Missing: ${cleanMissing}`,
+    );
+  } else {
+    const describeCtx = {
+      library: lib,
+      package: pkg,
+      packageId: info.id,
+      language: info.language,
+      stuck: findings?.stuck,
+    };
+    const plain =
+      sentence.kind === "rule"
+        ? describeRule(sentence.rule, describeCtx)
+        : describeEffect(sentence.effect, describeCtx);
+    if (plain) {
+      for (const line of plain.split("\n")) lines.push(`   ${line}`);
+    }
+  }
+
+  for (const err of findings?.errors ?? []) {
+    lines.push(lang === "zh" ? `   错误：${err}` : `   Error: ${err}`);
+  }
+  return lines.join("\n");
+}
+
+/**
+ * Formats the unified numbered list of rules and effects (with any duplicate
+ * rule/effect transfer hints), shared by `covel rules` and `covel create`.
+ */
+export function formatRuleListing(
+  inspection: RuleLockInspection,
+  language?: PlainLanguage,
+): string {
+  const info = inspection.package.info!;
+  const sample = inspection.sentences.map((s) => s.sentence).join(" ");
+  const uiLang = language ?? pickPlainLanguage(info.language, sample);
+  if (inspection.sentences.length === 0) {
+    return uiLang === "zh"
+      ? `${info.id} 中没有规则。`
+      : `No rules in ${info.id}.`;
+  }
+  const blocks = inspection.sentences.map((_, i) =>
+    formatRuleSentenceBlock(i, inspection),
+  );
+  const hints = formatDuplicateGiveHints(inspection, uiLang);
+  return hints.length > 0
+    ? `${blocks.join("\n")}\n\n${hints.join("\n")}`
+    : blocks.join("\n");
+}

@@ -674,6 +674,37 @@ export function confirmRules(
   };
 }
 
+/** Clears every `confirmed: true` in `covel.lock.yaml` while preserving all translations. */
+export function stripLockConfirmations(
+  lockYaml: string,
+  pkgId: string,
+):
+  | { readonly ok: true; readonly changed: boolean; readonly lockYaml: string }
+  | { readonly ok: false; readonly error: string } {
+  const problems: Problem[] = [];
+  const parsed = readRawRuleLock(
+    new Map([[LOCK_FILE, lockYaml]]),
+    pkgId,
+    problems,
+  );
+  if (!parsed.ok) {
+    const why = problems[0] ? `: ${problems[0].message}` : "";
+    return {
+      ok: false,
+      error: `${LOCK_FILE} is broken${why}. Fix or delete ${LOCK_FILE} and try again.`,
+    };
+  }
+  const rules: LockRuleEntry[] = parsed.entries.map(({ line: _line, ...e }) =>
+    e.confirmed === true ? { ...e, confirmed: false } : e,
+  );
+  const effects: LockEffectEntry[] = parsed.effects.map(
+    ({ line: _line, ...e }) =>
+      e.confirmed === true ? { ...e, confirmed: false } : e,
+  );
+  const next = formatRuleLock({ rules, effects });
+  return { ok: true, changed: next !== lockYaml, lockYaml: next };
+}
+
 export function formatLoadErrors(errors: readonly Problem[]): string {
   const lines = errors.map((p) => {
     const pkg = p.package ? `[${p.package}] ` : "";

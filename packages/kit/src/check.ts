@@ -7,6 +7,7 @@ import path from "node:path";
 import {
   buildLibrary,
   loadPackage,
+  secretLeakProblems,
   type Library,
   type LoadedPackage,
   type PackageCode,
@@ -38,9 +39,11 @@ export function checkPackages(
   const all = [...targets, ...extras];
   const pkgs = all.flatMap((e) => (e.pkg ? [e.pkg] : []));
   const library = buildLibrary(pkgs, { code: code ?? "unchecked" });
+  const leakProblems = pkgs.flatMap((pkg) => secretLeakProblems(pkg));
+  const allLibraryProblems = [...library.problems, ...leakProblems];
   const problems = [
     ...all.flatMap((e) => (e.readError ? [e.readError] : [])),
-    ...library.problems,
+    ...allLibraryProblems,
   ];
 
   const allDirs = [...targetDirs, ...withDirs];
@@ -60,7 +63,7 @@ export function checkPackages(
   const lines: string[] = [];
 
   const renderEntry = (entry: Entry, alwaysShow: boolean): void => {
-    const own = entryProblems(entry, library.problems, claimed);
+    const own = entryProblems(entry, allLibraryProblems, claimed);
     if (!alwaysShow && own.length === 0) return;
     const id = entry.pkg?.info?.id;
     const count = entry.pkg?.items.length ?? 0;
@@ -74,7 +77,7 @@ export function checkPackages(
   for (const entry of targets) renderEntry(entry, true);
   for (const entry of extras) renderEntry(entry, false);
 
-  const rest = library.problems.filter((p) => !claimed.has(p));
+  const rest = allLibraryProblems.filter((p) => !claimed.has(p));
   for (const p of sortProblems(rest)) lines.push(formatProblem(p));
 
   if (!code && pkgs.some((p) => p.hasCode))

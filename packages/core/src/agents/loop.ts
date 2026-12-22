@@ -28,6 +28,10 @@ export interface AgentLoopOptions {
   ) => Promise<string> | string;
   readonly report: (problem: Problem) => void;
   readonly shouldStop?: () => boolean;
+  /** Stops immediately after a tool call finishes without running remaining calls in the same reply. */
+  readonly stopAfterCall?: () => boolean;
+  /** Deduplicate identical tool calls within a single reply (default true). */
+  readonly dedupeCalls?: boolean;
   /** Called when a forced tool choice was skipped; returning text appends a user reminder and continues. */
   readonly onSkippedTool?: (
     toolName: string,
@@ -91,12 +95,15 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<{
     const answered: { readonly call: ModelToolCall; readonly text: string }[] =
       [];
     for (const call of reply.toolCalls) {
-      // Some models stutter; the same call twice in one reply runs once.
-      const twin = answered.find(
-        (a) =>
-          a.call.name === call.name &&
-          sameJson(a.call.input as Json, call.input as Json),
-      );
+      // Some models stutter; the same call twice in one reply runs once unless disabled.
+      const twin =
+        opts.dedupeCalls === false
+          ? undefined
+          : answered.find(
+              (a) =>
+                a.call.name === call.name &&
+                sameJson(a.call.input as Json, call.input as Json),
+            );
       const text = twin
         ? twin.text
         : await answerCall(
@@ -107,6 +114,7 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<{
           );
       answered.push({ call, text });
       messages.push({ role: "tool", callId: call.id, text });
+      if (opts.stopAfterCall?.()) return { text: "", messages };
     }
     if (
       typeof toolChoice === "object" &&

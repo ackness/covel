@@ -4,11 +4,15 @@
  */
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import type { PackageFiles } from "@covel/core";
+import { IDEA_FILE, RECORD_FILE, type PackageFiles } from "@covel/core";
 
 export const MAX_PACKAGE_FILE_BYTES = 1_048_576;
 const MAX_FILES = 2_000;
 const UTF8 = new TextDecoder("utf-8", { fatal: true });
+const IGNORED_ROOT_FILES = new Set([
+  IDEA_FILE.toLowerCase(),
+  RECORD_FILE.toLowerCase(),
+]);
 
 export function readPackageDir(dir: string): PackageFiles {
   // Resolve strips trailing slashes so lstatSync does not dereference a symlink.
@@ -43,6 +47,9 @@ export function readPackageDir(dir: string): PackageFiles {
       }
       if (!stat.isFile())
         throw new Error(`unsupported file type is not allowed: ${rel}`);
+      if (!relDir && IGNORED_ROOT_FILES.has(entry.name.toLowerCase())) {
+        continue;
+      }
 
       count += 1;
       if (count > MAX_FILES)

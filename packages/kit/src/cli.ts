@@ -7,6 +7,7 @@ import { pathToFileURL } from "node:url";
 import { parseArgs, type ParseArgsConfig } from "node:util";
 import { loadPackage } from "@covel/core";
 import { checkPackages } from "./check.js";
+import { createTerminalCreateIO, runCreate } from "./create.js";
 import { loadPackageCode } from "./load-code.js";
 import { runPlay } from "./play.js";
 import { readPackageDir } from "./read-dir.js";
@@ -16,6 +17,7 @@ import { runTrial, runTrialScore } from "./trial.js";
 const USAGE = [
   "Usage:",
   "  covel check <dir>... [--with <dir>]... [--allow-code]",
+  "  covel create <dir> [--model <slot>] [--with <dir>]... [--config <file>] [--keep <1,3>]... [--drop <2>]... [--answer <n=text>]... [--defaults] [--overwrite]",
   "  covel rules <dir> [--with <dir>]... [--model <slot>] [--config <file>] [--confirm <all|1,3>]",
   "  covel play <dir> [--with <dir>]... [--host <slot>] [--keeper <slot>] [--judge <slot>] [--save <file>] [--say <text>]... [--language <tag>] [--allow-code]",
   "  covel trial <file> --host <slot> --keeper <slot> [--judge <slot>] --out <dir> [--runs n] [--parallel n] [--max-calls n] [--yes]",
@@ -25,6 +27,18 @@ const USAGE = [
 const CHECK_OPTIONS = {
   with: { type: "string", multiple: true },
   "allow-code": { type: "boolean" },
+  help: { type: "boolean", short: "h" },
+} as const satisfies NonNullable<ParseArgsConfig["options"]>;
+
+const CREATE_OPTIONS = {
+  with: { type: "string", multiple: true },
+  model: { type: "string" },
+  config: { type: "string" },
+  keep: { type: "string", multiple: true },
+  drop: { type: "string", multiple: true },
+  answer: { type: "string", multiple: true },
+  defaults: { type: "boolean" },
+  overwrite: { type: "boolean" },
   help: { type: "boolean", short: "h" },
 } as const satisfies NonNullable<ParseArgsConfig["options"]>;
 
@@ -109,10 +123,39 @@ export async function runCli(argv: readonly string[]): Promise<CliResult> {
   if (cmd === "-h" || cmd === "--help") return ok(USAGE);
 
   if (cmd === "check") return runCheckCmd(rest);
+  if (cmd === "create") return runCreateCmd(rest);
   if (cmd === "rules") return runRulesCmd(rest);
   if (cmd === "play") return runPlayCmd(rest);
   if (cmd === "trial") return runTrialCmd(rest);
   return fail(`Unknown command: ${cmd}`);
+}
+
+async function runCreateCmd(args: readonly string[]): Promise<CliResult> {
+  const parsed = parseCommand(args, CREATE_OPTIONS);
+  if (!parsed.ok) return parsed.result;
+  if (parsed.positionals.length !== 1)
+    return fail("covel create takes exactly one package directory");
+
+  const isTty = Boolean(process.stdin.isTTY && process.stdout.isTTY);
+  const term = isTty ? createTerminalCreateIO() : undefined;
+  try {
+    const res = await runCreate({
+      dir: parsed.positionals[0]!,
+      withDirs: parsed.values.with,
+      modelSlot: parsed.values.model,
+      configPath: parsed.values.config,
+      keep: parsed.values.keep,
+      drop: parsed.values.drop,
+      answer: parsed.values.answer,
+      defaults: parsed.values.defaults,
+      overwrite: parsed.values.overwrite,
+      io: term?.io,
+    });
+    if (term) return { exitCode: res.exitCode, stdout: "", stderr: "" };
+    return { exitCode: res.exitCode, stdout: res.stdout, stderr: res.stderr };
+  } finally {
+    term?.close();
+  }
 }
 
 async function runRulesCmd(args: readonly string[]): Promise<CliResult> {

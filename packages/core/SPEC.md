@@ -82,7 +82,8 @@ Everything in a package is an item: a `type`, an `id` and content.
   supported.
 
 File and folder names mean nothing, except `code/`, `README.md`, which is for
-people, and `covel.lock.yaml`, which `covel rules` writes. `assets/`, `locales/`
+people, `covel.lock.yaml`, which `covel rules` writes, and root `idea.md` and
+`idea.record.yaml`, which `covel create` uses. `assets/`, `locales/`
 and `setup.md` are kept for later and not read yet.
 
 Every item can have:
@@ -529,8 +530,39 @@ but its own files in `code/`.
 Keep everything a game must remember in states. A variable of the module is shared
 by all games, gone after a restart and not touched by undo.
 
+## covel create
+
+To build a world without learning YAML, put a folder with a single `idea.md` and
+write your world any way you like — notes, headings, bullets, rough scenes, even
+things you have not decided yet.
+
+```bash
+covel create <dir> --model <slot> [--with <plugin-dir>]...
+covel create <dir> # review the checklist without calling a model
+```
+
+`covel create` has a model organize `idea.md` into items and rules, lists what it
+extracted beside your original lines, asks about unclear or missing points, and
+offers optional suggestions separately. In a terminal it walks through each
+question (Enter accepts the suggestion) and each suggestion (Enter drops it),
+appends your choices to the end of `idea.md`, organizes again, and translates
+rules and effects for you to confirm. Outside a terminal, apply choices with:
+
+```bash
+covel create <dir> --model <slot> --keep 1,3 --drop 2 --answer "4=on the second floor" --defaults
+```
+
+`--answer` also edits a suggestion before keeping it; `--defaults` accepts the
+suggested answer for every unanswered question.
+
+Edit `idea.md` as your source of truth and re-run `covel create` whenever it
+changes. Do not edit the generated `package.yaml`, `items.yaml`, `idea.record.yaml`
+or `covel.lock.yaml` by hand; if a generated file was changed outside the tool,
+`covel create` stops unless you pass `--overwrite`.
+
 ## When something is wrong
 
 One broken item is skipped, and the report names its file, line, item and field.
-The rest of the package still works. `covel check <folder>` lists every problem;
+The rest of the package still works. `covel check <folder>` lists every problem
+(including a notice when public text mentions a secret item's name);
 with `--allow-code` it also loads `code/index.js` and checks what that exports.
