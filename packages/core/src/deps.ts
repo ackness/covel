@@ -11,7 +11,7 @@ import {
   type Json,
   type ValueSpec,
 } from "./types.js";
-import { isRecord, kindOf, misfit } from "./values.js";
+import { isRecord, kindOf, misfit, toJson } from "./values.js";
 
 export type ParseCreatedFn = (
   input: Json,
@@ -58,6 +58,18 @@ const KINDS = new Set<ValueSpec["kind"]>([
   "list",
   "record",
 ]);
+const RESERVED_STATE_IDS = new Set(["turn", "all", "any", "not"]);
+const COMMON_KEYS = new Set([
+  "type",
+  "id",
+  "name",
+  "text",
+  "secret",
+  "about",
+  "keys",
+  "always",
+  "playable",
+]);
 
 function readValueSpec(
   raw: Json,
@@ -74,81 +86,78 @@ function readValueSpec(
   if (typeof kind !== "string" || !KINDS.has(kind as ValueSpec["kind"]))
     return { ok: false, reason: "needs a valid kind" };
   const optional = raw.optional === true;
-  switch (kind as ValueSpec["kind"]) {
-    case "number": {
-      if (raw.min !== undefined && typeof raw.min !== "number")
-        return { ok: false, reason: "min must be a number" };
-      if (raw.max !== undefined && typeof raw.max !== "number")
-        return { ok: false, reason: "max must be a number" };
-      if (
-        typeof raw.min === "number" &&
-        typeof raw.max === "number" &&
-        raw.min > raw.max
-      )
-        return { ok: false, reason: "min must not exceed max" };
-      return {
-        ok: true,
-        spec: {
-          kind: "number",
-          ...(typeof raw.min === "number" ? { min: raw.min } : {}),
-          ...(typeof raw.max === "number" ? { max: raw.max } : {}),
-        },
-        optional,
-      };
-    }
-    case "text": {
-      if (
-        raw.options !== undefined &&
-        (!Array.isArray(raw.options) ||
-          !raw.options.every((o): o is string => typeof o === "string"))
-      )
-        return { ok: false, reason: "options must be a list of text" };
-      return {
-        ok: true,
-        spec: {
-          kind: "text",
-          ...(Array.isArray(raw.options)
-            ? { options: raw.options as readonly string[] }
-            : {}),
-        },
-        optional,
-      };
-    }
-    case "flag":
-      return { ok: true, spec: { kind: "flag" }, optional };
-    case "list": {
-      if (raw.max !== undefined && typeof raw.max !== "number")
-        return { ok: false, reason: "max must be a number" };
-      return {
-        ok: true,
-        spec: {
-          kind: "list",
-          ...(typeof raw.max === "number" ? { max: raw.max } : {}),
-        },
-        optional,
-      };
-    }
-    case "record": {
-      if (raw.fields === undefined)
-        return { ok: true, spec: { kind: "record" }, optional };
-      const inner = fallbackReadFields(raw.fields);
-      if (!inner.ok) return { ok: false, reason: inner.reason };
-      return {
-        ok: true,
-        spec: { kind: "record", fields: inner.fields },
-        optional,
-      };
-    }
+  if (kind === "number") {
+    if (raw.min !== undefined && typeof raw.min !== "number")
+      return { ok: false, reason: "min must be a number" };
+    if (raw.max !== undefined && typeof raw.max !== "number")
+      return { ok: false, reason: "max must be a number" };
+    if (
+      typeof raw.min === "number" &&
+      typeof raw.max === "number" &&
+      raw.min > raw.max
+    )
+      return { ok: false, reason: "min must not exceed max" };
+    return {
+      ok: true,
+      spec: {
+        kind: "number",
+        ...(typeof raw.min === "number" ? { min: raw.min } : {}),
+        ...(typeof raw.max === "number" ? { max: raw.max } : {}),
+      },
+      optional,
+    };
   }
+  if (kind === "text") {
+    if (
+      raw.options !== undefined &&
+      (!Array.isArray(raw.options) ||
+        !raw.options.every((o): o is string => typeof o === "string"))
+    )
+      return { ok: false, reason: "options must be a list of text" };
+    return {
+      ok: true,
+      spec: {
+        kind: "text",
+        ...(Array.isArray(raw.options)
+          ? { options: raw.options as readonly string[] }
+          : {}),
+      },
+      optional,
+    };
+  }
+  if (kind === "flag") return { ok: true, spec: { kind: "flag" }, optional };
+  if (kind === "list") {
+    if (raw.max !== undefined && typeof raw.max !== "number")
+      return { ok: false, reason: "max must be a number" };
+    return {
+      ok: true,
+      spec: {
+        kind: "list",
+        ...(typeof raw.max === "number" ? { max: raw.max } : {}),
+      },
+      optional,
+    };
+  }
+  if (raw.fields === undefined)
+    return { ok: true, spec: { kind: "record" }, optional };
+  const inner = fallbackReadFields(raw.fields);
+  if (!inner.ok) return { ok: false, reason: inner.reason };
+  return {
+    ok: true,
+    spec: { kind: "record", fields: inner.fields },
+    optional,
+  };
 }
 
 export const fallbackReadFields: ReadFieldsFn = (value) => {
-  if (!isRecord(value)) return { ok: false, reason: "fields must be a record" };
+  const clean = toJson(value);
+  if (!clean.ok) return { ok: false, reason: clean.reason };
+  if (!isRecord(clean.value))
+    return { ok: false, reason: "fields must be a record" };
   const entries: [string, FieldSpec][] = [];
-  for (const [key, raw] of Object.entries(value)) {
+  for (const [key, raw] of Object.entries(clean.value)) {
     const parsed = readValueSpec(raw);
-    if (!parsed.ok)
-      return { ok: false, reason: parsed.reason, field: key };
+    if (!parsed.ok) return { ok: false, reason: parsed.reason, field: key };
     entries.push([key, { spec: parsed.spec, optional: parsed.optional }]);
   }
   return { ok: true, fields: Object.fromEntries(entries) };
@@ -196,18 +205,6 @@ export const fallbackFieldsToJsonSchema: FieldsToJsonSchemaFn = (fields) => {
   };
 };
 
-const KNOWN_BASE_KEYS = new Set([
-  "type",
-  "id",
-  "name",
-  "text",
-  "secret",
-  "about",
-  "keys",
-  "always",
-  "playable",
-]);
-
 function uniqueSessionId(base: string, taken: (ref: string) => boolean): string {
   if (!taken(`${SESSION}#${base}`)) return base;
   for (let i = 2; ; i++) {
@@ -216,7 +213,10 @@ function uniqueSessionId(base: string, taken: (ref: string) => boolean): string 
   }
 }
 
-export const fallbackParseCreated: ParseCreatedFn = (input, taken) => {
+export const fallbackParseCreated: ParseCreatedFn = (rawInput, taken) => {
+  const clean = toJson(rawInput);
+  if (!clean.ok) return { ok: false, reason: clean.reason };
+  const input = clean.value;
   if (!isRecord(input)) return { ok: false, reason: "item must be an object" };
   const type = input.type;
   if (type !== "note" && type !== "character" && type !== "state")
@@ -228,8 +228,11 @@ export const fallbackParseCreated: ParseCreatedFn = (input, taken) => {
   const rawName = typeof input.name === "string" ? input.name.trim() : "";
   const rawId = typeof input.id === "string" ? input.id.trim() : "";
   const baseId = rawId || (rawName ? idFromName(rawName) : "");
-  if (!baseId || !isItemId(baseId))
-    return { ok: false, reason: "needs a valid id or name" };
+  if (!baseId) return { ok: false, reason: "needs an explicit id" };
+  if (!isItemId(baseId))
+    return { ok: false, reason: `invalid id "${baseId}"` };
+  if (type === "state" && RESERVED_STATE_IDS.has(baseId))
+    return { ok: false, reason: `state id "${baseId}" is reserved` };
 
   const id = uniqueSessionId(baseId, taken);
   const name = rawName || id;
@@ -242,7 +245,6 @@ export const fallbackParseCreated: ParseCreatedFn = (input, taken) => {
   const keys = Array.isArray(input.keys)
     ? input.keys.filter((k): k is string => typeof k === "string")
     : [];
-
   const base = {
     ref: `${SESSION}#${id}`,
     package: SESSION,
@@ -254,31 +256,28 @@ export const fallbackParseCreated: ParseCreatedFn = (input, taken) => {
     keys,
   };
 
-  if (type === "note") {
+  if (type === "note" || type === "character") {
     const data = Object.fromEntries(
-      Object.entries(input).filter(([k]) => !KNOWN_BASE_KEYS.has(k)),
+      Object.entries(input).filter(([k]) => !COMMON_KEYS.has(k)),
     );
-    return {
-      ok: true,
-      item: { ...base, type: "note", always: input.always === true, data },
-    };
-  }
-  if (type === "character") {
-    const data = Object.fromEntries(
-      Object.entries(input).filter(([k]) => !KNOWN_BASE_KEYS.has(k)),
-    );
-    return {
-      ok: true,
-      item: {
-        ...base,
-        type: "character",
-        playable: input.playable === true,
-        data,
-      },
-    };
+    return type === "note"
+      ? {
+          ok: true,
+          item: { ...base, type: "note", always: input.always === true, data },
+        }
+      : {
+          ok: true,
+          item: {
+            ...base,
+            type: "character",
+            playable: input.playable === true,
+            data,
+          },
+        };
   }
 
-  // State item
+  if (input.by === "code" || input.byCode === true)
+    return { ok: false, reason: "created states cannot use by: code" };
   const hasValue = input.value !== undefined && input.value !== null;
   const derivedKind =
     typeof input.kind === "string"
@@ -288,14 +287,13 @@ export const fallbackParseCreated: ParseCreatedFn = (input, taken) => {
         : undefined;
   if (!derivedKind)
     return { ok: false, reason: "state needs a value or a kind" };
-  const specObj: Record<string, Json> = {
+  const parsedSpec = readValueSpec({
     kind: derivedKind,
     ...(input.min !== undefined ? { min: input.min } : {}),
     ...(input.max !== undefined ? { max: input.max } : {}),
     ...(input.options !== undefined ? { options: input.options } : {}),
     ...(input.fields !== undefined ? { fields: input.fields } : {}),
-  };
-  const parsedSpec = readValueSpec(specObj);
+  });
   if (!parsedSpec.ok) return { ok: false, reason: parsedSpec.reason };
   const initial: Json = hasValue ? input.value! : null;
   if (initial !== null) {
@@ -323,14 +321,13 @@ export const fallbackParseCreated: ParseCreatedFn = (input, taken) => {
   };
 };
 
-const CJK_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+const CJK_RE =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 
 function tokenize(text: string): string[] {
   const tokens: string[] = [];
-  const lower = text.normalize("NFKC").toLowerCase();
   let word = "";
-  let cjkRun = "";
-
+  let cjk = "";
   const flushWord = () => {
     if (word) {
       tokens.push(word);
@@ -338,19 +335,16 @@ function tokenize(text: string): string[] {
     }
   };
   const flushCjk = () => {
-    if (cjkRun.length === 1) {
-      tokens.push(cjkRun);
-    } else if (cjkRun.length > 1) {
-      for (let i = 0; i < cjkRun.length - 1; i++)
-        tokens.push(cjkRun.slice(i, i + 2));
+    if (cjk.length === 1) tokens.push(cjk);
+    else {
+      for (let i = 0; i < cjk.length - 1; i++) tokens.push(cjk.slice(i, i + 2));
     }
-    cjkRun = "";
+    cjk = "";
   };
-
-  for (const ch of lower) {
+  for (const ch of text.normalize("NFKC").toLowerCase()) {
     if (CJK_RE.test(ch)) {
       flushWord();
-      cjkRun += ch;
+      cjk += ch;
     } else if (/[\p{L}\p{N}_-]/u.test(ch)) {
       flushCjk();
       word += ch;
@@ -374,15 +368,15 @@ export const fallbackCreateSearch: CreateSearchFn = (docs) => {
       bodyCounts.set(token, (bodyCounts.get(token) ?? 0) + 1);
     return { ref: doc.ref, titleTerms, keyTerms, bodyCounts, len: bodyTokens.length };
   });
-
   const df = new Map<string, number>();
   for (const doc of indexed) {
-    const seen = new Set([
+    for (const term of new Set([
       ...doc.titleTerms,
       ...doc.keyTerms,
       ...doc.bodyCounts.keys(),
-    ]);
-    for (const term of seen) df.set(term, (df.get(term) ?? 0) + 1);
+    ])) {
+      df.set(term, (df.get(term) ?? 0) + 1);
+    }
   }
   const avgLen =
     indexed.length > 0
@@ -399,12 +393,18 @@ export const fallbackCreateSearch: CreateSearchFn = (docs) => {
       for (const term of terms) {
         const docFreq = df.get(term);
         if (!docFreq) continue;
-        const idf = Math.log(1 + (indexed.length - docFreq + 0.5) / (docFreq + 0.5));
+        const idf = Math.log(
+          1 + (indexed.length - docFreq + 0.5) / (docFreq + 0.5),
+        );
         const tf = doc.bodyCounts.get(term) ?? 0;
         const bodyScore =
-          tf > 0 ? (tf * 2.2) / (tf + 1.2 * (0.25 + 0.75 * (doc.len / Math.max(avgLen, 1)))) : 0;
+          tf > 0
+            ? (tf * 2.2) /
+              (tf + 1.2 * (0.25 + 0.75 * (doc.len / Math.max(avgLen, 1))))
+            : 0;
         const boost =
-          (doc.titleTerms.has(term) ? 3 : 0) + (doc.keyTerms.has(term) ? 2.5 : 0);
+          (doc.titleTerms.has(term) ? 3 : 0) +
+          (doc.keyTerms.has(term) ? 2.5 : 0);
         if (bodyScore > 0 || boost > 0) score += idf * (bodyScore + boost);
       }
       if (score > 0) results.push({ ref: doc.ref, score });

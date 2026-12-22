@@ -1,7 +1,7 @@
 /**
  * The working copy of one turn (or settle phase). Reads see its own changes,
- * every write goes through values.ts and the owning package's guard, and a
- * draft never touches the store.
+ * every write goes through toJson, values.ts and the owning package's guard,
+ * and a draft never touches the store.
  */
 import { formatRef, parseRef, type Ref } from "../refs.js";
 import type {
@@ -16,7 +16,7 @@ import type {
   Problem,
   StateItem,
 } from "../types.js";
-import { applyChange } from "../values.js";
+import { applyChange, toJson } from "../values.js";
 import type { GameState, TriggerStatus } from "./fold.js";
 import {
   aboutItemsOf,
@@ -54,21 +54,21 @@ export interface Draft {
   readonly events: readonly LogEvent[];
   readonly problems: readonly Problem[];
 
-  /** Reads a state value (optionally with [character] and .path), seeing draft changes. */
   get(
     stateRef: string,
-    options?: { readonly from?: string; readonly lenient?: boolean },
+    options?: {
+      readonly from?: string;
+      readonly lenient?: boolean;
+      readonly isVisible?: (item: Item) => boolean;
+    },
   ): Json | undefined;
-  /** Reads the whole value of a known StateItem (and optional character ref). */
   getWhole(stateItem: StateItem, charRef?: string): Json;
-  /** Resolves a state request target (used for overlap checks before changing). */
   resolveChangeTarget(
     by: Actor,
     stateText: string,
   ):
     | { readonly ok: true; readonly target: ResolvedTarget }
     | { readonly ok: false; readonly reason: string };
-  /** Validates, checks permissions & guard, applies values.ts, and appends a change event. */
   change(by: Actor, request: ChangeRequest): DraftChangeResult;
   create(by: Actor, item: Item): void;
   setPlan(text: string): void;
@@ -80,15 +80,14 @@ export interface Draft {
     text: string,
     choices: readonly string[],
   ): void;
-  recordKept(summary: string): void;
+  recordKept(storyTurn: number, summary: string): void;
+  recordSettled(): void;
   triggerStatus(triggerRef: string): TriggerStatus;
   hasItem(ref: string): boolean;
   getItem(ref: string): Item | undefined;
   allItems(): Item[];
   about(ref: string): Item[];
-  /** Creates an isolated child draft that sees current changes without mutating this draft. */
   fork(): Draft;
-  /** Commits a forked child draft's events and problems into this draft. */
   absorb(child: Draft): void;
 }
 
@@ -102,17 +101,33 @@ function isAgent(by: Actor): boolean {
 }
 
 function ownerPackageOf(by: Actor): string | undefined {
-  return by.kind === "ability" || by.kind === "trigger"
-    ? packageOf(by.ref)
-    : undefined;
+  if (by.kind === "turnEnd") return by.ref;
+  if (by.kind === "ability" || by.kind === "trigger") return packageOf(by.ref);
+  return undefined;
 }
 
-function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
+/** Visibility filter for a given actor: hidden items look identical to unknown items. */
+export function visibilityForActor(by: Actor): (item: Item) => boolean {
+  if (by.kind === "keeper") {
+    return (item) =>
+      !item.secret && (item.type !== "state" || !item.byCode);
+  }
+  if (by.kind === "ability" || by.kind === "turnEnd") {
+    const pkg = ownerPackageOf(by);
+    return (item) => !item.secret || item.package === pkg;
+  }
+  return () => true;
 }
 
-function formatCandidates(candidates: readonly string[]): string {
-  return candidates.length > 0 ? ` (did you mean: ${candidates.join(", ")})` : "";
+function copyJson(value: Json): Json {
+  const res = toJson(value);
+  return res.ok ? res.value : null;
+}
+
+function formatHints(candidates: readonly string[]): string {
+  return candidates.length > 0
+    ? ` (did you mean: ${candidates.join(", ")})`
+    : "";
 }
 
 function cloneEachMap(
@@ -121,6 +136,36 @@ function cloneEachMap(
   const out = new Map<string, Map<string, Json>>();
   for (const [stateRef, inner] of src) out.set(stateRef, new Map(inner));
   return out;
+}
+
+function sanitizeOperation(
+  request: ChangeRequest,
+):
+  | { readonly ok: true; readonly op: Pick<ChangeRequest, "set" | "add" | "push" | "remove"> }
+  | { readonly ok: false; readonly reason: string } {
+  const op: {
+    set?: Json;
+    add?: number;
+    push?: Json;
+    remove?: Json;
+  } = {};
+  if (request.set !== undefined) {
+    const clean = toJson(request.set);
+    if (!clean.ok) return { ok: false, reason: `set ${clean.reason}` };
+    op.set = clean.value;
+  }
+  if (request.add !== undefined) op.add = request.add;
+  if (request.push !== undefined) {
+    const clean = toJson(request.push);
+    if (!clean.ok) return { ok: false, reason: `push ${clean.reason}` };
+    op.push = clean.value;
+  }
+  if (request.remove !== undefined) {
+    const clean = toJson(request.remove);
+    if (!clean.ok) return { ok: false, reason: `remove ${clean.reason}` };
+    op.remove = clean.value;
+  }
+  return { ok: true, op };
 }
 
 export function createDraft(library: Library, state: GameState): Draft {
@@ -165,44 +210,6 @@ function buildDraft(
     }
   }
 
-  function applyEventToOverlay(event: LogEvent, turn: number): void {
-    switch (event.type) {
-      case "change":
-        setStateValue(event.change.state, event.change.key, event.change.after);
-        break;
-      case "create":
-        created.set(event.item.ref, event.item);
-        break;
-      case "plan":
-        plan = event.text;
-        break;
-      case "trigger": {
-        const prev = triggers.get(event.trigger);
-        if (event.status === "fired") {
-          triggers.set(event.trigger, {
-            armed: false,
-            firedEver: true,
-            lastFiredTurn: turn,
-          });
-        } else {
-          triggers.set(event.trigger, {
-            armed: true,
-            firedEver: prev?.firedEver ?? false,
-            ...(prev?.lastFiredTurn !== undefined
-              ? { lastFiredTurn: prev.lastFiredTurn }
-              : {}),
-          });
-        }
-        break;
-      }
-      case "call":
-      case "tell":
-      case "story":
-      case "kept":
-        break;
-    }
-  }
-
   function resolveChangeTarget(
     by: Actor,
     stateText: string,
@@ -210,8 +217,10 @@ function buildDraft(
     | { readonly ok: true; readonly target: ResolvedTarget }
     | { readonly ok: false; readonly reason: string } {
     const lenient = isAgent(by);
-    const includeSecrets = by.kind !== "keeper";
     const from = ownerPackageOf(by);
+    const isVisible = visibilityForActor(by);
+    // Keeper and cross-package code must never receive near-miss hints that could leak hidden items.
+    const includeCandidates = by.kind === "host";
 
     const parsed: Ref | undefined = lenient
       ? parseAgentRef(stateText)
@@ -225,23 +234,27 @@ function buildDraft(
     const stateRes = resolveItem(library, created, rawStateName, {
       ...(from ? { from } : {}),
       lenient,
-      includeSecrets,
+      isVisible,
+      includeCandidates,
       expectedType: "state",
     });
     if (!stateRes.ok) {
       if (stateRes.reason === "ambiguous")
         return {
           ok: false,
-          reason: `ambiguous state "${rawStateName}"; use one of: ${stateRes.candidates.join(", ")}`,
+          reason:
+            stateRes.candidates.length > 0
+              ? `ambiguous state "${rawStateName}"; use one of: ${stateRes.candidates.join(", ")}`
+              : `ambiguous state "${rawStateName}"`,
         };
       return {
         ok: false,
-        reason: `unknown state "${rawStateName}"${formatCandidates(stateRes.candidates)}`,
+        reason: `unknown state "${rawStateName}"${formatHints(stateRes.candidates)}`,
       };
     }
 
     const item = getItemByRef(library, created, stateRes.ref);
-    if (!item || (!includeSecrets && item.secret))
+    if (!item || !isVisible(item))
       return { ok: false, reason: `unknown state "${rawStateName}"` };
     if (item.type !== "state")
       return {
@@ -264,22 +277,26 @@ function buildDraft(
       const charRes = resolveItem(library, created, parsed.key, {
         ...(from ? { from } : {}),
         lenient,
-        includeSecrets,
+        isVisible,
+        includeCandidates,
         expectedType: "character",
       });
       if (!charRes.ok) {
         if (charRes.reason === "ambiguous")
           return {
             ok: false,
-            reason: `ambiguous character "${parsed.key}"; use one of: ${charRes.candidates.join(", ")}`,
+            reason:
+              charRes.candidates.length > 0
+                ? `ambiguous character "${parsed.key}"; use one of: ${charRes.candidates.join(", ")}`
+                : `ambiguous character "${parsed.key}"`,
           };
         return {
           ok: false,
-          reason: `unknown character "${parsed.key}"${formatCandidates(charRes.candidates)}`,
+          reason: `unknown character "${parsed.key}"${formatHints(charRes.candidates)}`,
         };
       }
       const charItem = getItemByRef(library, created, charRes.ref);
-      if (!charItem || (!includeSecrets && charItem.secret))
+      if (!charItem || !isVisible(charItem))
         return { ok: false, reason: `unknown character "${parsed.key}"` };
       if (charItem.type !== "character")
         return {
@@ -304,7 +321,7 @@ function buildDraft(
     };
   }
 
-  const draft: Draft = {
+  return {
     library,
     baseState,
     values,
@@ -318,6 +335,7 @@ function buildDraft(
     problems,
 
     get(stateRef, options = {}) {
+      const isVisible = options.isVisible ?? (() => true);
       const parsed = options.lenient
         ? parseAgentRef(stateRef)
         : parseRef(stateRef);
@@ -328,11 +346,13 @@ function buildDraft(
       const stateRes = resolveItem(library, created, rawStateName, {
         ...(options.from ? { from: options.from } : {}),
         lenient: options.lenient ?? false,
+        isVisible,
+        includeCandidates: false,
         expectedType: "state",
       });
       if (!stateRes.ok) return undefined;
       const item = getItemByRef(library, created, stateRes.ref);
-      if (!item || item.type !== "state") return undefined;
+      if (!item || item.type !== "state" || !isVisible(item)) return undefined;
 
       let charRef: string | undefined;
       if (item.each === "character") {
@@ -340,11 +360,14 @@ function buildDraft(
         const charRes = resolveItem(library, created, parsed.key, {
           ...(options.from ? { from: options.from } : {}),
           lenient: options.lenient ?? false,
+          isVisible,
+          includeCandidates: false,
           expectedType: "character",
         });
         if (!charRes.ok) return undefined;
         const charItem = getItemByRef(library, created, charRes.ref);
-        if (!charItem || charItem.type !== "character") return undefined;
+        if (!charItem || charItem.type !== "character" || !isVisible(charItem))
+          return undefined;
         charRef = charItem.ref;
       } else if (parsed.key) {
         return undefined;
@@ -367,25 +390,23 @@ function buildDraft(
       if (!resolved.ok) return resolved;
 
       const { state: stateItem, key: charRef, path } = resolved.target;
-
-      // byCode states can only be changed by abilities and triggers of their owning package.
-      if (stateItem.byCode) {
-        const actorPkg = ownerPackageOf(by);
-        if (actorPkg !== stateItem.package) {
-          return {
-            ok: false,
-            reason: `state "${stateItem.ref}" can only be changed by abilities or triggers of package "${stateItem.package}"`,
-          };
-        }
+      if (stateItem.byCode && ownerPackageOf(by) !== stateItem.package) {
+        return {
+          ok: false,
+          reason: `state "${stateItem.ref}" can only be changed by code or triggers of package "${stateItem.package}"`,
+        };
       }
 
       const why = request.why.trim();
-      if (!why) {
-        return { ok: false, reason: "a change must say why" };
-      }
+      if (!why) return { ok: false, reason: "a change must say why" };
 
-      const before = readStateWholeValue(stateItem, values, eachValues, charRef);
-      const applied = applyChange(stateItem.spec, before, path, request);
+      const opRes = sanitizeOperation(request);
+      if (!opRes.ok) return opRes;
+
+      const before = copyJson(
+        readStateWholeValue(stateItem, values, eachValues, charRef),
+      );
+      const applied = applyChange(stateItem.spec, before, path, opRes.op);
       if (!applied.ok) {
         const label = formatRef({
           package: stateItem.package,
@@ -396,12 +417,13 @@ function buildDraft(
         return { ok: false, reason: `${label}: ${applied.reason}` };
       }
 
+      const after = copyJson(applied.value);
       const appliedChange: AppliedChange = {
         state: stateItem.ref,
         ...(charRef ? { key: charRef } : {}),
-        path,
+        path: [...path],
         before,
-        after: applied.value,
+        after,
         why,
       };
 
@@ -409,14 +431,21 @@ function buildDraft(
       if (guard) {
         let refusal: string | undefined;
         try {
-          refusal = guard(appliedChange);
+          // Hand fresh copies to the guard so it cannot mutate stored values.
+          refusal = guard({
+            ...appliedChange,
+            path: [...path],
+            before: copyJson(before),
+            after: copyJson(after),
+          });
         } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
           const problem: Problem = {
             level: "error",
             code: "guard-error",
             package: stateItem.package,
             item: stateItem.ref,
-            message: `Guard for package "${stateItem.package}" threw while checking "${stateItem.ref}": ${errorMessage(err)}`,
+            message: `Guard for package "${stateItem.package}" threw while checking "${stateItem.ref}": ${msg}`,
           };
           problems.push(problem);
           return {
@@ -430,7 +459,7 @@ function buildDraft(
         }
       }
 
-      setStateValue(stateItem.ref, charRef, applied.value);
+      setStateValue(stateItem.ref, charRef, after);
       events.push({ type: "change", by, change: appliedChange });
       return {
         ok: true,
@@ -450,13 +479,33 @@ function buildDraft(
     },
 
     recordCall(by, ability, input, output) {
-      events.push({ type: "call", by, ability, input, output });
+      events.push({
+        type: "call",
+        by,
+        ability,
+        input: copyJson(input),
+        output: copyJson(output),
+      });
     },
 
     recordTrigger(trigger, status, turn) {
-      const event: LogEvent = { type: "trigger", trigger, status };
-      applyEventToOverlay(event, turn);
-      events.push(event);
+      const prev = triggers.get(trigger);
+      if (status === "fired") {
+        triggers.set(trigger, {
+          armed: false,
+          firedEver: true,
+          lastFiredTurn: turn,
+        });
+      } else {
+        triggers.set(trigger, {
+          armed: true,
+          firedEver: prev?.firedEver ?? false,
+          ...(prev?.lastFiredTurn !== undefined
+            ? { lastFiredTurn: prev.lastFiredTurn }
+            : {}),
+        });
+      }
+      events.push({ type: "trigger", trigger, status });
     },
 
     tell(from, text) {
@@ -467,8 +516,12 @@ function buildDraft(
       events.push({ type: "story", actions, text, choices });
     },
 
-    recordKept(summary) {
-      events.push({ type: "kept", summary });
+    recordKept(storyTurn, summary) {
+      events.push({ type: "kept", turn: storyTurn, summary });
+    },
+
+    recordSettled() {
+      events.push({ type: "settled" });
     },
 
     triggerStatus(triggerRef) {
@@ -505,19 +558,19 @@ function buildDraft(
 
     absorb(child) {
       for (const event of child.events) {
-        if (event.type === "trigger") {
+        if (event.type === "change") {
+          setStateValue(event.change.state, event.change.key, event.change.after);
+        } else if (event.type === "create") {
+          created.set(event.item.ref, event.item);
+        } else if (event.type === "plan") {
+          plan = event.text;
+        } else if (event.type === "trigger") {
           const status = child.triggers.get(event.trigger);
           if (status) triggers.set(event.trigger, status);
-        } else {
-          applyEventToOverlay(event, baseState.turn);
         }
         events.push(event);
       }
-      for (const problem of child.problems) {
-        problems.push(problem);
-      }
+      for (const problem of child.problems) problems.push(problem);
     },
   };
-
-  return draft;
 }

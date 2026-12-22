@@ -1,0 +1,783 @@
+import { describe, expect, it } from "vitest";
+import { openGame } from "../src/game.js";
+import { memoryStore, scriptedModel } from "../src/testing.js";
+import { StaleGameError, type LogEntry } from "../src/types.js";
+import {
+  buildTestLibrary,
+  keep,
+  makeChar,
+  makeNote,
+  makeState,
+  makeTrigger,
+} from "./helpers.js";
+
+function makeWorldLibrary(opts: {
+  readonly throwAbility?: boolean;
+  readonly throwGuard?: boolean;
+  readonly throwTurnEnd?: boolean;
+} = {}) {
+  return buildTestLibrary([
+    {
+      id: "harbor",
+      name: "Mist Harbor",
+      language: "English",
+      start: "arrival",
+      suggests: ["dice"],
+      items: [
+        makeNote("harbor", "arrival", {
+          text: "The fog horn echoes across the pier.",
+        }),
+        makeNote("harbor", "rules-note", {
+          always: true,
+          text: "Fog makes sailors lose their way.",
+        }),
+        makeNote("harbor", "secret-clue", {
+          secret: true,
+          text: "SECRET_NOTE_TOKEN: Mara sank the ferry.",
+        }),
+        makeChar("harbor", "hero", {
+          name: "Traveler",
+          playable: true,
+          text: "A stranger on the pier.",
+        }),
+        makeChar("harbor", "mara", {
+          name: "Mara",
+          playable: false,
+          text: "Lighthouse keeper.",
+        }),
+        makeChar("harbor", "spy", {
+          name: "SECRET_SPY_NAME",
+          secret: true,
+          playable: true,
+          text: "SECRET_SPY_BIO",
+        }),
+        makeState("harbor", "oil", { kind: "number", min: 0, max: 100 }, 3, {
+          name: "Lamp Oil",
+          rule: "Drops by 5 per hour.",
+        }),
+        makeState("harbor", "trust", { kind: "number", min: -5, max: 5 }, 0, {
+          name: "Trust",
+          each: "character",
+          rule: "Changes by 1 when trust is earned or broken.",
+        }),
+        makeState(
+          "harbor",
+          "health",
+          {
+            kind: "record",
+            fields: {
+              hp: { spec: { kind: "number", min: 0, max: 10 }, optional: false },
+              wounds: { spec: { kind: "list" }, optional: false },
+            },
+          },
+          { hp: 10, wounds: [] },
+          { each: "character" },
+        ),
+        makeState(
+          "harbor",
+          "secret-dread",
+          { kind: "number", min: 0, max: 10 },
+          1,
+          { name: "SECRET_STATE_NAME", secret: true },
+        ),
+        makeState("harbor", "bell-rung", { kind: "flag" }, false),
+        makeTrigger(
+          "harbor",
+          "lamp-out",
+          { state: "harbor#oil", test: { max: 0 } },
+          [{ kind: "tell", text: "The lighthouse lamp goes dark." }],
+        ),
+        makeTrigger(
+          "harbor",
+          "secret-omen",
+          "The traveler steps inside alone.",
+          [
+            { kind: "set", state: "harbor#secret-dread", value: 5 },
+            { kind: "tell", text: "Footsteps echo upstairs." },
+          ],
+          { secret: true, once: true },
+        ),
+        makeTrigger(
+          "harbor",
+          "public-bell",
+          "Someone rings the harbor bell.",
+          [{ kind: "set", state: "harbor#bell-rung", value: true }],
+        ),
+      ],
+      code: {
+        guard(change) {
+          if (opts.throwGuard && change.state === "harbor#oil") {
+            throw new Error("guard crashed on oil");
+          }
+          return undefined;
+        },
+        onTurnEnd() {
+          if (opts.throwTurnEnd) throw new Error("onTurnEnd exploded");
+        },
+      },
+    },
+    {
+      id: "dice",
+      name: "Dice",
+      code: {
+        abilities: {
+          check: {
+            description: "Roll 1d20 for an uncertain action.",
+            input: { action: "text" },
+            async run(input, ctx) {
+              if (opts.throwAbility) throw new Error("dice jammed");
+              const roll = ctx.random(20);
+              return { action: input.action, roll, success: roll >= 10 };
+            },
+          },
+        },
+      },
+    },
+  ]);
+}
+
+describe("openGame and full turn lifecycle", () => {
+  it("runs a whole turn with ability, clamped change, same-turn created character, secret trigger, keeper, and identical system message over three turns", async () => {
+    const library = makeWorldLibrary();
+    const store = memoryStore();
+
+    const host = scriptedModel([
+      // Turn 1 (start): ability check, clamped change, create two guards & update guard-2, plan, secret happened.
+      {
+        toolCalls: [
+          { name: "check", input: { action: "climb the wet ladder" } },
+          {
+            name: "change",
+            input: {
+              changes: [{ state: "Lamp Oil", add: -5, why: "SECRET_REASON_SHOULD_NOT_LEAK" }],
+            },
+          },
+          { name: "create", input: { type: "character", name: "Guard", text: "At the gate" } },
+          { name: "create", input: { type: "character", name: "Guard", text: "On the roof" } },
+          {
+            name: "change",
+            input: {
+              changes: [
+                { state: "trust[session#guard-2]", add: 1, why: "nodded politely" },
+                { state: "trust[harbor#spy]", add: 1, why: "secret spy trust" },
+              ],
+            },
+          },
+          { name: "plan", input: { text: "SECRET_PLAN_TOKEN: ambush at dawn" } },
+          { name: "happened", input: { triggers: ["harbor#secret-omen"] } },
+        ],
+      },
+      "You step onto the fog-wrapped pier.\n<choices>\n1. Call out\n2. Climb the stairs\n</choices>",
+      // Turn 2
+      "Footsteps fade upstairs as the dark lighthouse looms.",
+      // Turn 3
+      "Dawn breaks weakly through the mist.",
+    ]);
+
+    const keeper = scriptedModel([
+      keep("Traveler arrived at Mist Harbor.", {
+        happened: ["harbor#public-bell"],
+      }),
+      keep("Darkness settled over the pier."),
+      keep("Morning arrived."),
+    ]);
+
+    const game = await openGame({
+      id: "g1",
+      library,
+      store,
+      models: { host, keeper },
+      random: () => 0.75, // floor(0.75 * 20) + 1 = 16
+    });
+
+    const t1 = await game.start({ character: "harbor#hero" });
+    expect(t1.turn).toBe(1);
+    expect(t1.story).toBe("You step onto the fog-wrapped pier.");
+    expect(t1.choices).toEqual(["Call out", "Climb the stairs"]);
+    const s1 = await t1.settled;
+    expect(s1).toEqual({ ok: true, problems: [] });
+
+    // Clamped addition was reported back to the host.
+    const hostToolResults = host.requests[1]!.messages
+      .filter((m) => m.role === "tool")
+      .map((m) => m.text);
+    expect(hostToolResults[0]).toBe('{"action":"climb the wet ladder","roll":16,"success":true}');
+    expect(hostToolResults[1]).toContain("stopped at the limit 0");
+    expect(hostToolResults[3]).toContain("session#guard-2");
+
+    // View reflects public state and created guards, with ZERO secrets and NO problems field.
+    const view = game.view();
+    expect(view.values["harbor#oil"]).toBe(0);
+    expect(view.values["harbor#bell-rung"]).toBe(true);
+    expect(
+      (view.values["harbor#trust"] as Record<string, number>)["session#guard-2"],
+    ).toBe(1);
+    expect("problems" in view).toBe(false);
+    const viewJson = JSON.stringify(view);
+    for (const secret of [
+      "SECRET_NOTE_TOKEN",
+      "SECRET_SPY_NAME",
+      "SECRET_SPY_BIO",
+      "SECRET_STATE_NAME",
+      "harbor#secret-dread",
+      "harbor#spy",
+      "SECRET_PLAN_TOKEN",
+    ]) {
+      expect(viewJson).not.toContain(secret);
+    }
+
+    // Turn 2 receives must-happen tells from both the secret trigger and code trigger (lamp-out).
+    const t2 = await game.play([{ character: "harbor#hero", text: "Wait" }]);
+    await t2.settled;
+    const t2User = host.requests[2]!.messages.at(-1)!.text;
+    expect(t2User).toContain("Footsteps echo upstairs.");
+    expect(t2User).toContain("The lighthouse lamp goes dark.");
+
+    // Turn 3
+    const t3 = await game.play([{ character: "harbor#hero", text: "Look east" }]);
+    await t3.settled;
+
+    // System message is byte-for-byte identical across all three turns!
+    const sys1 = host.requests[0]!.messages[0]!.text;
+    const sys2 = host.requests[2]!.messages[0]!.text;
+    const sys3 = host.requests[3]!.messages[0]!.text;
+    expect(sys1).toBe(sys2);
+    expect(sys2).toBe(sys3);
+    expect(sys1).toContain("[world]");
+
+    // Secrets AND change reasons are absent from every keeper request!
+    for (const req of keeper.requests) {
+      const dump = JSON.stringify(req.messages);
+      for (const secret of [
+        "SECRET_NOTE_TOKEN",
+        "SECRET_SPY_NAME",
+        "SECRET_SPY_BIO",
+        "SECRET_STATE_NAME",
+        "harbor#secret-dread",
+        "harbor#spy",
+        "harbor#secret-omen",
+        "SECRET_PLAN_TOKEN",
+        "SECRET_REASON_SHOULD_NOT_LEAK",
+      ]) {
+        expect(dump).not.toContain(secret);
+      }
+    }
+  });
+
+  it("catches up keeper one story at a time (oldest first, max 3) after failures while code triggers still run", async () => {
+    const library = makeWorldLibrary();
+    const store = memoryStore();
+
+    const host = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "change",
+            input: { changes: [{ state: "oil", set: 0, why: "spilled" }] },
+          },
+        ],
+      },
+      "Turn 1 story.",
+      "Turn 2 story.",
+      "Turn 3 story.",
+      "Turn 4 story.",
+      "Turn 5 story.",
+    ]);
+
+    const keeper = scriptedModel([
+      // Turns 1, 2, 3 keeper fails on story 1!
+      () => {
+        throw new Error("keeper outage 1");
+      },
+      () => {
+        throw new Error("keeper outage 2");
+      },
+      () => {
+        throw new Error("keeper outage 3");
+      },
+      // Turn 4 settle: catches up stories 1, 2, 3 (max 3!), leaving story 4 unkept.
+      keep("Summary 1."),
+      keep("Summary 2."),
+      keep("Summary 3."),
+      // Turn 5 settle: catches up story 4, then story 5.
+      keep("Summary 4."),
+      keep("Summary 5."),
+    ]);
+
+    const game = await openGame({
+      id: "catchup",
+      library,
+      store,
+      models: { host, keeper },
+    });
+
+    const t1 = await game.start();
+    const s1 = await t1.settled;
+    expect(s1.ok).toBe(false);
+    // Code trigger lamp-out STILL ran despite keeper failure -> tell arrives on turn 2!
+    const t2 = await game.play([{ text: "a2" }]);
+    expect(host.requests[2]!.messages.at(-1)!.text).toContain(
+      "The lighthouse lamp goes dark.",
+    );
+    await t2.settled;
+
+    const t3 = await game.play([{ text: "a3" }]);
+    await t3.settled;
+
+    const t4 = await game.play([{ text: "a4" }]);
+    const s4 = await t4.settled;
+    expect(s4.ok).toBe(true);
+
+    // After turn 4 settle, turns 1, 2, 3 are kept, turn 4 is NOT yet skipped/kept.
+    const after4 = await store.read("catchup");
+    const keptAfter4 = after4.entries
+      .filter((e) => e.event.type === "kept")
+      .map((e) => (e.event as { type: "kept"; turn: number }).turn);
+    expect(keptAfter4).toEqual([1, 2, 3]);
+
+    const t5 = await game.play([{ text: "a5" }]);
+    const s5 = await t5.settled;
+    expect(s5.ok).toBe(true);
+
+    const after5 = await store.read("catchup");
+    const keptAfter5 = after5.entries
+      .filter((e) => e.event.type === "kept")
+      .map((e) => (e.event as { type: "kept"; turn: number }).turn);
+    expect(keptAfter5).toEqual([1, 2, 3, 4, 5]);
+    keeper.assertDone();
+  });
+
+  it("prevents double recording, rejects forged keeper secrets, deduplicates correction resends, and keeps accepted entries if correction fails", async () => {
+    const library = makeWorldLibrary();
+    const store = memoryStore();
+
+    const host = scriptedModel([
+      // Turn 1: host changes health[mara].hp -> keeper cannot overwrite health[mara].hp or health[mara],
+      // CAN change sibling field health[mara].wounds and health[hero].hp.
+      {
+        toolCalls: [
+          {
+            name: "change",
+            input: {
+              changes: [
+                { state: "health[mara].hp", add: -2, why: "scraped knee" },
+              ],
+            },
+          },
+        ],
+      },
+      "Mara scrapes her knee while the traveler gets a bruise.",
+      // Turn 2: correction round throws after round 1 accepted oil -1.
+      "Oil burns low while the wind howls.",
+    ]);
+
+    const keeper = scriptedModel([
+      // Turn 1 round 1: accepts oil -1 & wounds push; refuses overlapping health[mara].hp,
+      // forged secret state, and forged secret trigger in happened.
+      keep("First summary.", {
+        changes: [
+          { state: "oil", add: -1, why: "time passed" },
+          { state: "health[mara].wounds", push: "scrape", why: "scraped" },
+          { state: "health[mara].hp", add: -2, why: "duplicate" },
+          { state: "harbor#secret-dread", set: 9, why: "forged secret" },
+        ],
+        happened: ["harbor#secret-omen", "harbor#lamp-out"],
+      }),
+      // Turn 1 round 2 (correction): mistakenly resends oil -1 AND sends valid hero hp + new summary.
+      keep("Corrected summary.", {
+        changes: [
+          { state: "oil", add: -1, why: "resent by mistake" },
+          { state: "health[hero].hp", add: -1, why: "bruise" },
+        ],
+      }),
+      // Turn 2 round 1: accepts oil -1 and refuses a bad state, triggering correction round.
+      keep("Turn 2 initial.", {
+        changes: [
+          { state: "oil", add: -1, why: "more time" },
+          { state: "nonexistent", set: 1, why: "typo" },
+        ],
+      }),
+      // Turn 2 round 2 (correction) throws! Accepted oil -1 and kept must STILL be stored together.
+      () => {
+        throw new Error("correction timed out");
+      },
+    ]);
+
+    const game = await openGame({
+      id: "dedupe",
+      library,
+      store,
+      models: { host, keeper },
+    });
+
+    const t1 = await game.start();
+    const s1 = await t1.settled;
+    expect(s1.ok).toBe(true);
+
+    // Correction round did not leak any secret hints or candidates.
+    const corrMsg = keeper.requests[1]!.messages.at(-1)!.text;
+    expect(corrMsg).toContain('unknown state "harbor#secret-dread"');
+    expect(corrMsg).toContain('happened "harbor#secret-omen": unknown event');
+    expect(corrMsg).toContain('happened "harbor#lamp-out": unknown event');
+    expect(corrMsg).not.toContain("did you mean");
+
+    // oil went 3 -> 2 (ONLY subtracted once despite being resent in correction round!).
+    expect(game.view().values["harbor#oil"]).toBe(2);
+    expect(game.view().values["harbor#health"]).toEqual({
+      "harbor#hero": { hp: 9, wounds: [] },
+      "harbor#mara": { hp: 8, wounds: ["scrape"] },
+    });
+
+    // Second summary replaced first summary in kept event.
+    const log1 = await store.read("dedupe");
+    const kept1 = log1.entries.find((e) => e.event.type === "kept");
+    expect(kept1?.event).toEqual({
+      type: "kept",
+      turn: 1,
+      summary: "Corrected summary.",
+    });
+
+    // Turn 2: correction threw, but round 1's oil -1 and kept WERE stored together!
+    const t2 = await game.play([{ text: "Listen to the wind" }]);
+    const s2 = await t2.settled;
+    expect(s2.ok).toBe(false);
+    expect(game.view().values["harbor#oil"]).toBe(1);
+    const log2 = await store.read("dedupe");
+    expect(
+      log2.entries.some((e) => e.event.type === "kept" && e.event.turn === 2),
+    ).toBe(true);
+  });
+
+  it("handles undo (waiting for settle, keeping target turn's second append), playing on, stale revisions, and crash recovery", async () => {
+    const library = makeWorldLibrary();
+    const store = memoryStore();
+
+    let releaseTurn2Keeper!: () => void;
+    const turn2KeeperGate = new Promise<void>((r) => {
+      releaseTurn2Keeper = r;
+    });
+
+    const host = scriptedModel([
+      "Turn 1.",
+      "Turn 2.",
+      "Turn 2 rewritten.",
+    ]);
+    const keeper = scriptedModel([
+      keep("Keep 1.", { changes: [{ state: "oil", set: 10, why: "refill" }] }),
+      async () => {
+        await turn2KeeperGate;
+        return keep("Keep 2.", {
+          changes: [{ state: "oil", set: 20, why: "more" }],
+        });
+      },
+      keep("Keep 2 rewritten.", {
+        changes: [{ state: "oil", set: 15, why: "alt" }],
+      }),
+    ]);
+
+    const game = await openGame({
+      id: "undo-test",
+      library,
+      store,
+      models: { host, keeper },
+    });
+
+    const t1 = await game.start();
+    await t1.settled;
+    expect(game.view().values["harbor#oil"]).toBe(10);
+
+    const t2 = await game.play([{ text: "go" }]);
+    // Start undo(1) while turn 2's settle is still running; undo must wait for it.
+    let undoDone = false;
+    const undoPromise = game.undo(1).then(() => {
+      undoDone = true;
+    });
+    await Promise.resolve();
+    expect(undoDone).toBe(false);
+
+    releaseTurn2Keeper();
+    await undoPromise;
+    await t2.settled;
+
+    // Turn 1 (including its keeper oil=10) is completely intact; turn 2 is completely gone.
+    expect(game.view().turn).toBe(1);
+    expect(game.view().values["harbor#oil"]).toBe(10);
+    expect(game.view().stories).toHaveLength(1);
+
+    // Playing on produces a fresh turn 2.
+    const t2b = await game.play([{ text: "other way" }]);
+    expect(t2b.turn).toBe(2);
+    await t2b.settled;
+    expect(game.view().values["harbor#oil"]).toBe(15);
+
+    // Another writer modifies the store -> stale instance rejects with StaleGameError.
+    const raw = await store.read("undo-test");
+    await store.append("undo-test", raw.revision, [
+      {
+        seq: raw.entries.at(-1)!.seq + 1,
+        turn: 2,
+        event: { type: "plan", text: "external write" },
+      },
+    ]);
+    await expect(game.play([{ text: "stale" }])).rejects.toBeInstanceOf(
+      StaleGameError,
+    );
+    await expect(game.undo(1)).rejects.toBeInstanceOf(StaleGameError);
+  });
+
+  it("recovers an unsettled crashed turn on the next play without calling any model during openGame", async () => {
+    const library = makeWorldLibrary();
+    const store = memoryStore();
+    const { revision } = await store.read("crash");
+
+    // Simulate process stopping right after append #1 (story present, no settled event).
+    const crashedEntries: LogEntry[] = [
+      {
+        seq: 1,
+        turn: 1,
+        event: {
+          type: "story",
+          actions: [{ text: "arrive" }],
+          text: "The boat docks.",
+          choices: [],
+        },
+      },
+    ];
+    await store.append("crash", revision, crashedEntries);
+
+    const host = scriptedModel(["Turn 2 after recovery."]);
+    const keeper = scriptedModel([
+      keep("Recovered turn 1.", {
+        changes: [{ state: "oil", set: 25, why: "recovered" }],
+      }),
+      keep("Turn 2 kept."),
+    ]);
+
+    // openGame must NOT call any model.
+    const game = await openGame({
+      id: "crash",
+      library,
+      store,
+      models: { host, keeper },
+    });
+    expect(host.requests).toHaveLength(0);
+    expect(keeper.requests).toHaveLength(0);
+
+    // Next play first settles turn 1, then runs turn 2 seeing oil=25.
+    const t2 = await game.play([{ text: "walk" }]);
+    expect(t2.turn).toBe(2);
+    expect(host.requests[0]!.messages.at(-1)!.text).toContain("25");
+    await t2.settled;
+    keeper.assertDone();
+  });
+
+  it("aborts cleanly in the middle of a tool call leaving the log untouched", async () => {
+    const store = memoryStore();
+    const ac = new AbortController();
+
+    const library = buildTestLibrary([
+      {
+        id: "w",
+        start: "s",
+        items: [makeNote("w", "s"), makeState("w", "x", { kind: "number" }, 0)],
+        code: {
+          abilities: {
+            waitForAbort: {
+              description: "waits until aborted",
+              async run(_input, ctx) {
+                await ctx.change({ state: "x", set: 9, why: "in progress" });
+                ac.abort(new Error("player cancelled"));
+                await new Promise((_, reject) => {
+                  ctx.signal.addEventListener("abort", () =>
+                    reject(new Error("aborted")),
+                  );
+                });
+                return null;
+              },
+            },
+          },
+        },
+      },
+    ]);
+
+    const host = scriptedModel([
+      { toolCalls: [{ name: "waitForAbort", input: {} }] },
+    ]);
+    const keeper = scriptedModel([]);
+    const game = await openGame({
+      id: "abort-test",
+      library,
+      store,
+      models: { host, keeper },
+    });
+
+    await expect(
+      game.play([{ text: "go" }], { signal: ac.signal }),
+    ).rejects.toThrow("player cancelled");
+
+    // Log is 100% untouched.
+    const stored = await store.read("abort-test");
+    expect(stored.entries).toEqual([]);
+    expect(game.view().values["w#x"]).toBe(0);
+  });
+
+  it("reports throwing ability, throwing guard, and throwing onTurnEnd as problems without crashing the turn", async () => {
+    const library = makeWorldLibrary({
+      throwAbility: true,
+      throwGuard: true,
+      throwTurnEnd: true,
+    });
+    const store = memoryStore();
+
+    const host = scriptedModel([
+      {
+        toolCalls: [
+          { name: "check", input: { action: "jump" } },
+          {
+            name: "change",
+            input: { changes: [{ state: "oil", set: 1, why: "try" }] },
+          },
+        ],
+      },
+      "The turn continues despite broken code.",
+    ]);
+    const keeper = scriptedModel([keep("Everything survived.")]);
+
+    const game = await openGame({
+      id: "faults",
+      library,
+      store,
+      models: { host, keeper },
+    });
+
+    const t1 = await game.start();
+    expect(t1.story).toBe("The turn continues despite broken code.");
+    const settled = await t1.settled;
+    expect(settled.ok).toBe(false);
+    const codes = settled.problems.map((p) => p.code);
+    expect(codes).toContain("ability-error");
+    expect(codes).toContain("guard-error");
+    expect(codes).toContain("turn-end-error");
+    // Guard threw -> oil change was refused (stays 3).
+    expect(game.view().values["harbor#oil"]).toBe(3);
+  });
+
+  it("retries once on an empty story and fails with nothing stored if still empty", async () => {
+    const library = makeWorldLibrary();
+    const store = memoryStore();
+
+    const host = scriptedModel([
+      // Turn 1: empty first, then succeeds on retry.
+      "   ",
+      "Recovered story.",
+      // Turn 2: empty twice -> fails, nothing stored.
+      "<choices>\nOnly markup\n</choices>",
+      "   ",
+    ]);
+    const keeper = scriptedModel([keep("Turn 1 kept.")]);
+
+    const game = await openGame({
+      id: "empty",
+      library,
+      store,
+      models: { host, keeper },
+    });
+
+    const t1 = await game.start();
+    expect(t1.story).toBe("Recovered story.");
+    await t1.settled;
+
+    const beforeFail = await store.read("empty");
+    await expect(game.play([{ text: "next" }])).rejects.toThrow("empty story");
+    const afterFail = await store.read("empty");
+    expect(afterFail).toEqual(beforeFail);
+  });
+
+  it("rejects libraries without start and rejects non-playable or secret player characters", async () => {
+    const noStart = buildTestLibrary([
+      { id: "plugin", items: [makeNote("plugin", "n")] },
+    ]);
+    await expect(
+      openGame({
+        id: "no-start",
+        library: noStart,
+        store: memoryStore(),
+        models: { host: scriptedModel([]), keeper: scriptedModel([]) },
+      }),
+    ).rejects.toThrow("no valid start");
+
+    const library = makeWorldLibrary();
+    const game = await openGame({
+      id: "char-check",
+      library,
+      store: memoryStore(),
+      models: { host: scriptedModel(["Opened."]), keeper: scriptedModel([keep("Ok.")]) },
+    });
+
+    await expect(game.start({ character: "harbor#mara" })).rejects.toThrow(
+      "playable",
+    );
+    await expect(game.start({ character: "harbor#spy" })).rejects.toThrow(
+      "Unknown or unavailable",
+    );
+    await expect(
+      game.play([{ character: "harbor#mara", text: "act" }]),
+    ).rejects.toThrow("playable");
+    await expect(
+      game.play([{ character: "harbor#spy", text: "act" }]),
+    ).rejects.toThrow("Unknown or unavailable");
+
+    // Creating a player from name and text works and produces a public playable character.
+    const t1 = await game.start({ name: "Rowan", text: "A curious sailor." });
+    await t1.settled;
+    expect(game.view().characters.some((c) => c.name === "Rowan" && c.playable)).toBe(
+      true,
+    );
+  });
+
+  it("serializes concurrent play calls so the second waits for the first turn's settle", async () => {
+    const library = makeWorldLibrary();
+    const store = memoryStore();
+    const order: string[] = [];
+
+    const host = scriptedModel([
+      () => {
+        order.push("host-1");
+        return "Story 1.";
+      },
+      () => {
+        order.push("host-2");
+        return "Story 2.";
+      },
+    ]);
+    const keeper = scriptedModel([
+      async () => {
+        await new Promise((r) => setTimeout(r, 15));
+        order.push("keeper-1");
+        return keep("Kept 1.");
+      },
+      () => {
+        order.push("keeper-2");
+        return keep("Kept 2.");
+      },
+    ]);
+
+    const game = await openGame({
+      id: "serial",
+      library,
+      store,
+      models: { host, keeper },
+    });
+
+    const [r1, r2] = await Promise.all([
+      game.play([{ text: "first" }]),
+      game.play([{ text: "second" }]),
+    ]);
+    await r1.settled;
+    await r2.settled;
+
+    expect(r1.turn).toBe(1);
+    expect(r2.turn).toBe(2);
+    expect(order).toEqual(["host-1", "keeper-1", "host-2", "keeper-2"]);
+  });
+});

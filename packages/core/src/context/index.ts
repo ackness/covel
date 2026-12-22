@@ -6,7 +6,6 @@ export {
 } from "./host.js";
 export {
   buildKeeperMessages,
-  getUncoveredStories,
   getWatchablePublicTriggers,
 } from "./keeper.js";
 export {

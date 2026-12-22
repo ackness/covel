@@ -35,6 +35,12 @@ export interface RecordedChange {
   readonly change: AppliedChange;
 }
 
+export interface RecordedCall {
+  readonly ability: string;
+  readonly input: Json;
+  readonly output: Json;
+}
+
 export interface GameState {
   readonly turn: number;
   readonly seq: number;
@@ -49,12 +55,16 @@ export interface GameState {
   /** Tells logged in the last finished turn, to be brought into the next turn. */
   readonly pendingTells: readonly PendingTell[];
   readonly stories: readonly StoryTurn[];
-  /** Keeper summaries keyed by the turn of the "kept" event. */
+  /** Keeper summaries keyed by the story turn each kept event covers. */
   readonly summaries: ReadonlyMap<number, string>;
-  /** Turns with a story that no "kept" event covers yet. */
+  /** Turns with a story that no "kept" event covers yet, oldest first. */
   readonly unkeptTurns: readonly number[];
+  /** Turn number if the log ends with a story whose "settled" event has not been stored yet. */
+  readonly unsettledTurn?: number;
   /** Changes recorded in each turn, for keeper de-duplication. */
   readonly changesByTurn: ReadonlyMap<number, readonly RecordedChange[]>;
+  /** Executed ability calls per turn, for same-turn deduplication across host and triggers. */
+  readonly callsByTurn: ReadonlyMap<number, readonly RecordedCall[]>;
   /** Ability refs called in the log, most recent first. */
   readonly recentAbilities: readonly string[];
 }
@@ -70,9 +80,11 @@ export function foldLog(entries: readonly LogEntry[]): GameState {
   const tellsByTurn = new Map<number, PendingTell[]>();
   const stories: StoryTurn[] = [];
   const summaries = new Map<number, string>();
+  const keptTurns = new Set<number>();
+  let unsettledTurn: number | undefined;
   const changesByTurn = new Map<number, RecordedChange[]>();
+  const callsByTurn = new Map<number, RecordedCall[]>();
   const recentAbilityOrder: string[] = [];
-  let keptUpTo = 0;
 
   for (const entry of entries) {
     if (entry.turn > turn) turn = entry.turn;
@@ -108,6 +120,16 @@ export function foldLog(entries: readonly LogEntry[]): GameState {
         const idx = recentAbilityOrder.indexOf(event.ability);
         if (idx >= 0) recentAbilityOrder.splice(idx, 1);
         recentAbilityOrder.unshift(event.ability);
+        let calls = callsByTurn.get(entry.turn);
+        if (!calls) {
+          calls = [];
+          callsByTurn.set(entry.turn, calls);
+        }
+        calls.push({
+          ability: event.ability,
+          input: event.input,
+          output: event.output,
+        });
         break;
       }
       case "trigger": {
@@ -149,11 +171,16 @@ export function foldLog(entries: readonly LogEntry[]): GameState {
           text: event.text,
           choices: event.choices,
         });
+        unsettledTurn = entry.turn;
         break;
       }
       case "kept": {
-        summaries.set(entry.turn, event.summary);
-        if (entry.turn > keptUpTo) keptUpTo = entry.turn;
+        keptTurns.add(event.turn);
+        summaries.set(event.turn, event.summary);
+        break;
+      }
+      case "settled": {
+        if (unsettledTurn === entry.turn) unsettledTurn = undefined;
         break;
       }
     }
@@ -161,7 +188,7 @@ export function foldLog(entries: readonly LogEntry[]): GameState {
 
   const pendingTells = turn > 0 ? (tellsByTurn.get(turn) ?? []) : [];
   const unkeptTurns = stories
-    .filter((story) => story.turn > keptUpTo)
+    .filter((story) => !keptTurns.has(story.turn))
     .map((story) => story.turn);
 
   return {
@@ -176,7 +203,9 @@ export function foldLog(entries: readonly LogEntry[]): GameState {
     stories,
     summaries,
     unkeptTurns,
+    ...(unsettledTurn !== undefined ? { unsettledTurn } : {}),
     changesByTurn,
+    callsByTurn,
     recentAbilities: recentAbilityOrder,
   };
 }

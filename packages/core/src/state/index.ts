@@ -2,12 +2,14 @@ export {
   foldLog,
   type GameState,
   type PendingTell,
+  type RecordedCall,
   type RecordedChange,
   type StoryTurn,
   type TriggerStatus,
 } from "./fold.js";
 export {
   createDraft,
+  visibilityForActor,
   type Draft,
   type DraftChangeResult,
   type ResolvedTarget,

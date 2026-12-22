@@ -1,11 +1,8 @@
 /**
- * Ability execution, AbilityContext construction, tool naming and selection.
+ * Ability execution, isolated AbilityContext, tool naming and selection.
  */
 import type { CoreDeps, FieldsToJsonSchemaFn } from "../deps.js";
-import {
-  resolveItem,
-  type Draft,
-} from "../state/index.js";
+import { resolveItem, type Draft } from "../state/index.js";
 import type {
   Ability,
   AbilityContext,
@@ -18,7 +15,8 @@ import type {
   PackageCode,
   Problem,
 } from "../types.js";
-import { isRecord, misfitFields } from "../values.js";
+import { isRecord, misfitFields, toJson } from "../values.js";
+import type { TurnBudget, TurnCallCache } from "./budget.js";
 
 export const ABILITY_TIMEOUT_MS = 20_000;
 export const DIRECT_ABILITY_LIMIT = 12;
@@ -32,21 +30,32 @@ export const HOST_KERNEL_TOOLS = new Set([
 ]);
 
 const VALID_TOOL_NAME = /^[a-zA-Z0-9_-]{1,64}$/;
+const KERNEL_ITEM_TYPES = new Set([
+  "note",
+  "character",
+  "state",
+  "playbook",
+  "trigger",
+  "type",
+  "view",
+]);
 
 export interface AbilityEnv {
   readonly turn: number;
   readonly model: Model;
   readonly random: () => number;
   readonly deps: CoreDeps;
+  readonly budget: TurnBudget;
+  readonly callCache: TurnCallCache;
   /** Turn-level abort signal. When this aborts, execution rethrows abort instead of continuing. */
   readonly signal?: AbortSignal;
 }
 
 export type AbilityRunResult =
-  | { readonly ok: true; readonly output: Json }
+  | { readonly ok: true; readonly output: Json; readonly cached: boolean }
   | {
       readonly ok: false;
-      readonly kind: "invalid-input" | "timeout" | "error";
+      readonly kind: "invalid-input" | "timeout" | "budget" | "error";
       readonly message: string;
       readonly problem?: Problem;
     };
@@ -69,15 +78,25 @@ export function abortError(reason?: unknown): Error {
   return err;
 }
 
+function copyJson(value: Json): Json {
+  const res = toJson(value);
+  return res.ok ? res.value : null;
+}
+
+function copyItem(item: Item): Item {
+  // Items contain plain fields and Json data; toJson deep-copies all nested data.
+  const cloned = toJson(item as unknown);
+  return cloned.ok ? (cloned.value as unknown as Item) : item;
+}
+
 function sanitizeToolName(pkg: string, name: string): string {
-  const joined = `${pkg}_${name}`.replace(/[^a-zA-Z0-9_-]/g, "_");
-  return joined.slice(0, 64);
+  return `${pkg}_${name}`.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64);
 }
 
 /**
- * Assigns deterministic, valid model tool names to all abilities in a library.
- * Uses the bare ability name when unique and not a kernel tool; otherwise
- * package and name joined with "_" in the allowed alphabet.
+ * Assigns deterministic, valid model tool names once per game from all
+ * abilities in the order of their refs. Kernel names are reserved; collisions
+ * and overlong names get a short numeric suffix.
  */
 export function buildAbilityRegistry(library: Library): AbilityRegistry {
   const abilities = [...library.abilities.values()].sort((a, b) =>
@@ -104,15 +123,13 @@ export function buildAbilityRegistry(library: Library): AbilityRegistry {
     if (!candidate) candidate = "ability";
 
     if (used.has(candidate)) {
-      let suffix = 2;
-      while (true) {
+      for (let suffix = 2; ; suffix++) {
         const tag = `_${suffix}`;
         const next = `${candidate.slice(0, 64 - tag.length)}${tag}`;
         if (!used.has(next)) {
           candidate = next;
           break;
         }
-        suffix++;
       }
     }
 
@@ -124,10 +141,6 @@ export function buildAbilityRegistry(library: Library): AbilityRegistry {
   return { byToolName, toolNameOf };
 }
 
-/**
- * Picks up to `limit` abilities to expose directly to the host. When more exist,
- * recently used abilities and abilities from suggested packages come first.
- */
 export function selectInitialAbilities(
   library: Library,
   recentAbilities: readonly string[],
@@ -157,7 +170,6 @@ export function selectInitialAbilities(
     if (suggestedPackages.has(ability.package)) add(ability.ref);
   }
   for (const ability of all) add(ability.ref);
-
   return picked;
 }
 
@@ -181,6 +193,15 @@ function createAbilityContext(
   isClosed: () => boolean,
   env: AbilityEnv,
 ): AbilityContext {
+  const isVisible = (item: Item) =>
+    !item.secret || item.package === ownerPackage;
+
+  const ensureActive = () => {
+    if (isClosed() || signal.aborted) {
+      throw new Error("AbilityContext is no longer active");
+    }
+  };
+
   async function ask(prompt: string): Promise<string>;
   async function ask(
     prompt: string,
@@ -190,7 +211,10 @@ function createAbilityContext(
     prompt: string,
     fields?: Readonly<Record<string, Json>>,
   ): Promise<string | Readonly<Record<string, Json>>> {
-    if (signal.aborted || isClosed()) throw abortError(signal.reason);
+    ensureActive();
+    if (!env.budget.spend()) {
+      throw new Error("Turn call limit or deadline reached");
+    }
     if (!fields) {
       const reply = await env.model({
         messages: [{ role: "user", text: prompt }],
@@ -198,6 +222,7 @@ function createAbilityContext(
         toolChoice: "none",
         signal,
       });
+      ensureActive();
       return reply.text;
     }
 
@@ -220,71 +245,72 @@ function createAbilityContext(
       toolChoice: { tool: "answer" },
       signal,
     });
+    ensureActive();
     const call = reply.toolCalls.find((c) => c.name === "answer");
-    if (!call || !isRecord(call.input)) {
+    if (!call) throw new Error("Model did not return a structured answer");
+    const clean = toJson(call.input);
+    if (!clean.ok || !isRecord(clean.value))
       throw new Error("Model did not return a structured answer");
-    }
-    const bad = misfitFields(parsed.fields, call.input);
-    if (bad) {
-      throw new Error(`Model answer did not fit fields: ${bad}`);
-    }
-    return call.input;
+    const bad = misfitFields(parsed.fields, clean.value);
+    if (bad) throw new Error(`Model answer did not fit fields: ${bad}`);
+    return clean.value;
   }
 
   return {
     turn: env.turn,
     signal,
     random(sides: number): number {
-      if (!Number.isInteger(sides) || sides < 1) {
+      ensureActive();
+      if (!Number.isInteger(sides) || sides < 1)
         throw new Error("random(sides) requires a whole number of at least 1");
-      }
       const value = Math.floor(env.random() * sides) + 1;
       return Math.min(sides, Math.max(1, value));
     },
     get(state: string): Json | undefined {
-      return subDraft.get(state, { from: ownerPackage });
+      ensureActive();
+      const val = subDraft.get(state, { from: ownerPackage, isVisible });
+      return val === undefined ? undefined : copyJson(val);
     },
     change(changeRequest): Promise<Json> {
-      if (isClosed() || signal.aborted) {
-        return Promise.reject(new Error("ability is no longer active"));
-      }
+      if (isClosed() || signal.aborted)
+        return Promise.reject(new Error("AbilityContext is no longer active"));
       const res = subDraft.change(actor, changeRequest);
       if (!res.ok) return Promise.reject(new Error(res.reason));
-      return Promise.resolve(res.change.after);
+      return Promise.resolve(copyJson(res.change.after));
     },
     item(ref: string): Item | undefined {
+      ensureActive();
       const res = resolveItem(subDraft.library, subDraft.created, ref, {
         from: ownerPackage,
+        isVisible,
+        includeCandidates: false,
       });
-      return res.ok ? subDraft.getItem(res.ref) : undefined;
+      if (!res.ok) return undefined;
+      const found = subDraft.getItem(res.ref);
+      return found && isVisible(found) ? copyItem(found) : undefined;
     },
     items(type: string): readonly Item[] {
-      const all = subDraft.allItems();
-      const kernelTypes = new Set([
-        "note",
-        "character",
-        "state",
-        "playbook",
-        "trigger",
-        "type",
-        "view",
-      ]);
-      if (kernelTypes.has(type)) {
-        return all.filter((item) => item.type === type);
+      ensureActive();
+      const visible = subDraft.allItems().filter(isVisible);
+      if (KERNEL_ITEM_TYPES.has(type)) {
+        return visible.filter((item) => item.type === type).map(copyItem);
       }
+      // Bare custom type names resolve across all active packages per SPEC.md.
       const resolvedType = resolveItem(
         subDraft.library,
         subDraft.created,
         type,
-        { from: ownerPackage, expectedType: "type" },
+        { isVisible, includeCandidates: false, expectedType: "type" },
       );
       const typeRef = resolvedType.ok ? resolvedType.ref : undefined;
-      return all.filter(
-        (item) =>
-          item.type === "other" &&
-          (item.typeName === type ||
-            (typeRef !== undefined && item.definedBy === typeRef)),
-      );
+      return visible
+        .filter(
+          (item) =>
+            item.type === "other" &&
+            (item.typeName === type ||
+              (typeRef !== undefined && item.definedBy === typeRef)),
+        )
+        .map(copyItem);
     },
     ask,
   };
@@ -294,15 +320,14 @@ async function runWithTimeout<T>(
   work: (signal: AbortSignal) => Promise<T>,
   timeoutMs: number,
   parentSignal?: AbortSignal,
-): Promise<{ readonly timedOut: false; readonly value: T } | { readonly timedOut: true }> {
+): Promise<
+  { readonly timedOut: false; readonly value: T } | { readonly timedOut: true }
+> {
   if (parentSignal?.aborted) throw abortError(parentSignal.reason);
 
   const ac = new AbortController();
   let timedOut = false;
-
-  const onParentAbort = () => {
-    ac.abort(parentSignal?.reason ?? abortError());
-  };
+  const onParentAbort = () => ac.abort(parentSignal?.reason ?? abortError());
   parentSignal?.addEventListener("abort", onParentAbort, { once: true });
 
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -318,7 +343,6 @@ async function runWithTimeout<T>(
     }, timeoutMs);
   });
 
-  // Prevent unhandled rejections if work resolves before abortPromise or vice versa.
   const workPromise = Promise.resolve().then(() => work(ac.signal));
   workPromise.catch(() => {});
   abortPromise.catch(() => {});
@@ -337,9 +361,8 @@ async function runWithTimeout<T>(
 }
 
 /**
- * Runs one ability in an isolated child draft with a 20s timeout.
- * On failure or timeout, all changes made by the ability are discarded and a
- * Problem is returned; turn-level aborts propagate so the whole turn cancels.
+ * Runs one ability with input validation, same-turn deduplication, isolated
+ * draft changes, and a 20s timeout (bounded by the shared turn deadline).
  */
 export async function invokeAbility(
   ability: Ability,
@@ -347,22 +370,47 @@ export async function invokeAbility(
   rawInput: unknown,
   draft: Draft,
   env: AbilityEnv,
+  options: { readonly spendBudget?: boolean } = {},
 ): Promise<AbilityRunResult> {
-  if (!isRecord(rawInput)) {
+  const cleanIn = toJson(rawInput);
+  if (!cleanIn.ok || !isRecord(cleanIn.value)) {
     return {
       ok: false,
       kind: "invalid-input",
-      message: "input must be a JSON object",
+      message: cleanIn.ok ? "input must be a JSON object" : cleanIn.reason,
     };
   }
-  const bad = misfitFields(ability.input, rawInput);
-  if (bad) {
+  const checkedInput = cleanIn.value;
+  const bad = misfitFields(ability.input, checkedInput);
+  if (bad) return { ok: false, kind: "invalid-input", message: bad };
+
+  // Same ability + same checked input in the same turn returns the cached output without re-running.
+  const cached = env.callCache.find(ability.ref, checkedInput);
+  if (cached !== undefined) {
+    draft.recordCall(by, ability.ref, checkedInput, cached);
+    return { ok: true, output: cached, cached: true };
+  }
+
+  if (options.spendBudget && !env.budget.spend()) {
     return {
       ok: false,
-      kind: "invalid-input",
-      message: bad,
+      kind: "budget",
+      message: "turn call limit or deadline reached",
+      problem: {
+        level: "error",
+        code: "budget-exceeded",
+        package: ability.package,
+        item: ability.ref,
+        message: `Ability "${ability.ref}" skipped: turn call limit or deadline reached`,
+      },
     };
   }
+
+  const remaining = env.budget.remainingMs();
+  const timeoutMs =
+    remaining !== undefined
+      ? Math.min(ABILITY_TIMEOUT_MS, remaining)
+      : ABILITY_TIMEOUT_MS;
 
   const subDraft = draft.fork();
   let closed = false;
@@ -379,9 +427,13 @@ export async function invokeAbility(
           () => closed,
           env,
         );
-        return await ability.run(rawInput as Readonly<Record<string, never>>, ctx);
+        // Pass a separate copy so mutating input inside run() cannot affect the log or cache.
+        const runInput = copyJson(checkedInput) as Readonly<
+          Record<string, Json>
+        >;
+        return await ability.run(runInput, ctx);
       },
-      ABILITY_TIMEOUT_MS,
+      timeoutMs,
       env.signal,
     );
     closed = true;
@@ -401,10 +453,26 @@ export async function invokeAbility(
       };
     }
 
-    const output: Json = raced.value === undefined ? null : raced.value;
+    const cleanOut = toJson(raced.value);
+    if (!cleanOut.ok) {
+      return {
+        ok: false,
+        kind: "error",
+        message: "the ability failed",
+        problem: {
+          level: "error",
+          code: "ability-error",
+          package: ability.package,
+          item: ability.ref,
+          message: `Ability "${ability.ref}" returned invalid data: ${cleanOut.reason}`,
+        },
+      };
+    }
+
     draft.absorb(subDraft);
-    draft.recordCall(by, ability.ref, rawInput, output);
-    return { ok: true, output };
+    draft.recordCall(by, ability.ref, checkedInput, cleanOut.value);
+    env.callCache.record(ability.ref, checkedInput, cleanOut.value);
+    return { ok: true, output: cleanOut.value, cached: false };
   } catch (err) {
     closed = true;
     if (env.signal?.aborted) throw abortError(env.signal.reason);
@@ -423,19 +491,21 @@ export async function invokeAbility(
   }
 }
 
-/**
- * Runs one package's onTurnEnd hook in an isolated child draft with a 20s timeout.
- * Failures become problems and drop that hook's own changes.
- */
 export async function invokeTurnEnd(
   packageId: string,
   fn: NonNullable<PackageCode["onTurnEnd"]>,
   draft: Draft,
   env: AbilityEnv,
 ): Promise<readonly Problem[]> {
+  const remaining = env.budget.remainingMs();
+  const timeoutMs =
+    remaining !== undefined
+      ? Math.min(ABILITY_TIMEOUT_MS, remaining)
+      : ABILITY_TIMEOUT_MS;
+
   const subDraft = draft.fork();
   let closed = false;
-  const actor: Actor = { kind: "ability", ref: `${packageId}#onTurnEnd` };
+  const actor: Actor = { kind: "turnEnd", ref: packageId };
 
   try {
     const raced = await runWithTimeout(
@@ -450,7 +520,7 @@ export async function invokeTurnEnd(
         );
         await fn(ctx);
       },
-      ABILITY_TIMEOUT_MS,
+      timeoutMs,
       env.signal,
     );
     closed = true;
@@ -465,7 +535,6 @@ export async function invokeTurnEnd(
         },
       ];
     }
-
     draft.absorb(subDraft);
     return [];
   } catch (err) {

@@ -1,5 +1,7 @@
-export { evaluateCondition } from "./eval.js";
+export { evaluateCondition, type Tri } from "./eval.js";
 export {
+  canTriggerFire,
+  fireTrigger,
   runTriggers,
   runTurnEnds,
   type RunTriggersOptions,

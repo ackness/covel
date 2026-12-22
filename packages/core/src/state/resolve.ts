@@ -1,7 +1,9 @@
 /**
  * Resolves item, character, state and ability references across the library and
- * session-created items, supporting strict package scoping for code and lenient
- * name matching for agents.
+ * session-created items.
+ * - With `from` (package code / triggers): bare IDs only mean items of `from`,
+ *   with no fallback to other packages.
+ * - Without `from` (agents): a unique match among all visible items counts.
  */
 import { idFromName, parseRef, type Ref } from "../refs.js";
 import {
@@ -14,6 +16,9 @@ import {
   type StateItem,
 } from "../types.js";
 import { isRecord } from "../values.js";
+
+const MAX_REF_LENGTH = 300;
+const TAIL_PATH = /^((?:\.[\p{L}\p{N}_-]+)*)$/u;
 
 export function packageOf(ref: string): string | undefined {
   const hash = ref.indexOf("#");
@@ -44,24 +49,22 @@ export function traversePath(
   return current;
 }
 
-const TAIL_PATH = /^((?:\.[\p{L}\p{N}_-]+)*)$/u;
-
 /**
  * Parses a ref from an agent, allowing display names (including spaces) as the
  * base item name or inside [brackets].
  */
 export function parseAgentRef(text: string): Ref | undefined {
+  if (text.length > MAX_REF_LENGTH) return undefined;
   const trimmed = text.trim();
   if (!trimmed) return undefined;
   const strict = parseRef(trimmed);
   if (strict) return strict;
 
-  // Reject malformed brackets or leading hash.
   if (trimmed.startsWith("#")) return undefined;
   const open = trimmed.indexOf("[");
   const close = trimmed.indexOf("]");
-  if ((open >= 0) !== (close >= 0)) return undefined;
-  if (open >= 0 && close < open) return undefined;
+  if ((open >= 0) !== (close >= 0) || (open >= 0 && close < open))
+    return undefined;
 
   let head: string;
   let key: string | undefined;
@@ -71,23 +74,22 @@ export function parseAgentRef(text: string): Ref | undefined {
     head = trimmed.slice(0, open).trim();
     key = trimmed.slice(open + 1, close).trim();
     pathStr = trimmed.slice(close + 1);
-    if (!key || trimmed.indexOf("[", close) >= 0 || trimmed.indexOf("]", close + 1) >= 0)
+    if (
+      !key ||
+      key.includes("[") ||
+      trimmed.indexOf("[", close) >= 0 ||
+      trimmed.indexOf("]", close + 1) >= 0
+    )
       return undefined;
   } else {
-    // Allow trailing .path only when dots separate valid path segments.
     const dot = trimmed.indexOf(".");
-    if (dot >= 0) {
-      head = trimmed.slice(0, dot).trim();
-      pathStr = trimmed.slice(dot);
-    } else {
-      head = trimmed;
-    }
+    head = dot >= 0 ? trimmed.slice(0, dot).trim() : trimmed;
+    pathStr = dot >= 0 ? trimmed.slice(dot) : "";
   }
 
-  if (!head) return undefined;
-  if (pathStr && !TAIL_PATH.test(pathStr)) return undefined;
-
+  if (!head || (pathStr && !TAIL_PATH.test(pathStr))) return undefined;
   const hash = head.indexOf("#");
+  if (hash >= 0 && head.indexOf("#", hash + 1) >= 0) return undefined;
   const pkg = hash > 0 ? head.slice(0, hash).trim() : undefined;
   const id = hash > 0 ? head.slice(hash + 1).trim() : head;
   if (!id) return undefined;
@@ -101,9 +103,13 @@ export function parseAgentRef(text: string): Ref | undefined {
 }
 
 export interface ResolveOptions {
+  /** Package scope for code/triggers: bare IDs only look in this package. */
   readonly from?: string;
   readonly lenient?: boolean;
-  readonly includeSecrets?: boolean;
+  /** Visibility filter; hidden items behave identically to unknown items. */
+  readonly isVisible?: (item: Item) => boolean;
+  /** Set false when unknown and hidden items must return no near-miss hints. */
+  readonly includeCandidates?: boolean;
   readonly expectedType?: Item["type"];
 }
 
@@ -135,14 +141,15 @@ export function resolveItem(
   const {
     from,
     lenient = false,
-    includeSecrets = true,
+    isVisible = () => true,
+    includeCandidates = true,
     expectedType,
   } = options;
   const name = rawName.trim();
   if (!name) return { ok: false, reason: "unknown", candidates: [] };
 
   const visible = (item: Item | undefined): item is Item =>
-    item !== undefined && (includeSecrets || !item.secret);
+    item !== undefined && isVisible(item);
 
   // 1. Full ref ("package#id")
   const hash = name.indexOf("#");
@@ -152,7 +159,6 @@ export function resolveItem(
     const exact =
       pkg === SESSION ? created.get(name) : library.items.get(name);
     if (visible(exact)) return { ok: true, ref: exact.ref };
-    // In lenient mode, also check name match inside that specific package.
     if (lenient && id) {
       const lower = id.toLowerCase();
       const inPkg = allItemsOf(library, created).filter(
@@ -167,28 +173,43 @@ export function resolveItem(
         return {
           ok: false,
           reason: "ambiguous",
-          candidates: picked.map((i) => i.ref),
+          candidates: includeCandidates ? picked.map((i) => i.ref) : [],
         };
     }
     return {
       ok: false,
       reason: "unknown",
-      candidates: nearMissItems(library, created, name, includeSecrets, expectedType),
+      candidates: includeCandidates
+        ? nearMissItems(library, created, name, isVisible, expectedType)
+        : [],
     };
   }
 
-  // 2. Own package first (when `from` is provided)
+  // 2. Package-scoped bare name: ONLY items in `from`, never falling back to other packages.
   if (from) {
     const own =
       from === SESSION
         ? created.get(`${SESSION}#${name}`)
         : library.items.get(`${from}#${name}`);
     if (visible(own)) return { ok: true, ref: own.ref };
+    return {
+      ok: false,
+      reason: "unknown",
+      candidates: includeCandidates
+        ? nearMissItems(
+            library,
+            created,
+            name,
+            (item) => item.package === from && isVisible(item),
+            expectedType,
+          )
+        : [],
+    };
   }
 
   const pool = allItemsOf(library, created).filter(visible);
 
-  // 3. Exact ID match across all active packages + session items
+  // 3. Unique exact ID match among all visible items
   const byId = narrowByType(
     pool.filter((item) => item.id === name),
     expectedType,
@@ -198,10 +219,10 @@ export function resolveItem(
     return {
       ok: false,
       reason: "ambiguous",
-      candidates: byId.map((i) => i.ref),
+      candidates: includeCandidates ? byId.map((i) => i.ref) : [],
     };
 
-  // 4. Lenient agent matching: display name (case-insensitive) or slugified id
+  // 4. Lenient agent matching: unique display name or slugified ID
   if (lenient) {
     const lower = name.toLowerCase();
     const byName = narrowByType(
@@ -213,7 +234,7 @@ export function resolveItem(
       return {
         ok: false,
         reason: "ambiguous",
-        candidates: byName.map((i) => i.ref),
+        candidates: includeCandidates ? byName.map((i) => i.ref) : [],
       };
 
     const slug = idFromName(name);
@@ -227,7 +248,7 @@ export function resolveItem(
         return {
           ok: false,
           reason: "ambiguous",
-          candidates: bySlug.map((i) => i.ref),
+          candidates: includeCandidates ? bySlug.map((i) => i.ref) : [],
         };
     }
   }
@@ -235,7 +256,9 @@ export function resolveItem(
   return {
     ok: false,
     reason: "unknown",
-    candidates: nearMissItems(library, created, name, includeSecrets, expectedType),
+    candidates: includeCandidates
+      ? nearMissItems(library, created, name, isVisible, expectedType)
+      : [],
   };
 }
 
@@ -245,8 +268,7 @@ export function resolveAbility(
   from?: string,
 ): Ability | undefined {
   const res = library.resolveAbility(rawName.trim(), from);
-  if (res.ok) return library.abilities.get(res.ref);
-  return undefined;
+  return res.ok ? library.abilities.get(res.ref) : undefined;
 }
 
 export function aboutItemsOf(
@@ -276,10 +298,13 @@ export function readStateWholeValue(
   if (stateItem.each === "character") {
     if (!charRef) return stateItem.initial;
     const perChar = eachValues.get(stateItem.ref);
-    if (perChar && perChar.has(charRef)) return perChar.get(charRef)!;
-    return stateItem.initial;
+    return perChar && perChar.has(charRef)
+      ? perChar.get(charRef)!
+      : stateItem.initial;
   }
-  return values.has(stateItem.ref) ? values.get(stateItem.ref)! : stateItem.initial;
+  return values.has(stateItem.ref)
+    ? values.get(stateItem.ref)!
+    : stateItem.initial;
 }
 
 function narrowByType(
@@ -295,20 +320,23 @@ function nearMissItems(
   library: Library,
   created: ReadonlyMap<string, Item>,
   query: string,
-  includeSecrets: boolean,
+  isVisible: (item: Item) => boolean,
   expectedType?: Item["type"],
 ): string[] {
   const q = query.toLowerCase();
   const candidates: { ref: string; dist: number }[] = [];
   for (const item of allItemsOf(library, created)) {
-    if (!includeSecrets && item.secret) continue;
+    if (!isVisible(item)) continue;
     if (expectedType && item.type !== expectedType) continue;
     const d = Math.min(
       editDistance(q, item.id.toLowerCase()),
       editDistance(q, item.name.toLowerCase()),
       editDistance(q, item.ref.toLowerCase()),
     );
-    const limit = Math.max(2, Math.floor(Math.max(q.length, item.id.length) / 3));
+    const limit = Math.max(
+      2,
+      Math.floor(Math.max(q.length, item.id.length) / 3),
+    );
     if (d <= limit) candidates.push({ ref: item.ref, dist: d });
   }
   candidates.sort((a, b) => a.dist - b.dist || a.ref.localeCompare(b.ref));

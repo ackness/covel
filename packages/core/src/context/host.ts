@@ -1,16 +1,15 @@
 /**
  * Builds the host agent's messages for caching:
  * - system: host rules + one tagged block per package (marked [world] when it
- *   has a start) holding always notes, states with rules, playbook summaries,
+ *   owns library.start) with always notes, states + rules, playbook summaries,
  *   and item/ability index. Identical every turn while the library is unchanged.
- * - history: recent stories as user/assistant pairs (up to 8 turns), older ones
- *   as their summaries.
- * - user: current values, must-happen lines, relevant searched material (max 6
- *   items), secret sentences to watch, private plan, and players' actions last.
+ * - history: up to 8 recent stories as user/assistant pairs, older ones as summaries.
+ * - user: current values, must-happen lines, searched material (at most 6 items),
+ *   secret sentences to watch, private plan, and players' actions last.
  */
 import { hostRules } from "../agents/prompts.js";
 import type { CreateSearchFn, SearchDoc } from "../deps.js";
-import type { Draft, GameState } from "../state/index.js";
+import { packageOf, type Draft, type GameState } from "../state/index.js";
 import type {
   CharacterItem,
   Item,
@@ -51,17 +50,18 @@ const BUDGET = {
   actions: 4_000,
 } as const;
 
-function itemTypeLabel(item: Item): string {
-  return item.type === "other" ? item.typeName : item.type;
-}
+const typeLabel = (item: Item) =>
+  item.type === "other" ? item.typeName : item.type;
+const secretMark = (secret: boolean) => (secret ? " [secret]" : "");
 
-function secretTag(secret: boolean): string {
-  return secret ? " [secret]" : "";
+function isWorldPackage(pkg: PackageInfo, library: Library): boolean {
+  if (library.start) return packageOf(library.start) === pkg.id;
+  return pkg.start !== undefined;
 }
 
 function formatStateLine(state: StateItem): string {
   const parts = [
-    `${state.ref} (${neutralizeTags(state.name)})${secretTag(state.secret)}:`,
+    `${state.ref} (${neutralizeTags(state.name)})${secretMark(state.secret)}:`,
     formatSpecSummary(state.spec),
   ];
   if (state.each) parts.push(`each ${state.each}`);
@@ -70,38 +70,27 @@ function formatStateLine(state: StateItem): string {
   return `- ${parts.join(" | ")}`;
 }
 
-function formatPackageSystemSection(
-  pkg: PackageInfo,
-  library: Library,
-): string {
-  const items = [...library.items.values()].filter(
-    (item) => item.package === pkg.id,
-  );
+function formatPackageBlock(pkg: PackageInfo, library: Library): string {
+  const items = [...library.items.values()].filter((i) => i.package === pkg.id);
   const abilities = [...library.abilities.values()].filter(
-    (ability) => ability.package === pkg.id,
+    (a) => a.package === pkg.id,
   );
-
   const sections: string[] = [];
-  if (pkg.description) {
-    sections.push(neutralizeTags(pkg.description));
-  }
+
+  if (pkg.description) sections.push(neutralizeTags(pkg.description));
 
   const alwaysNotes = items.filter(
-    (item): item is NoteItem => item.type === "note" && item.always,
+    (i): i is NoteItem => i.type === "note" && i.always,
   );
   if (alwaysNotes.length > 0) {
     const lines = alwaysNotes.map(
-      (note) =>
-        `### ${neutralizeTags(note.name)} (${note.ref})${secretTag(note.secret)}\n${neutralizeTags(note.text)}`,
+      (n) =>
+        `### ${neutralizeTags(n.name)} (${n.ref})${secretMark(n.secret)}\n${neutralizeTags(n.text)}`,
     );
-    sections.push(
-      `## Always\n${joinWithinBudget(lines, BUDGET.pkgAlways)}`,
-    );
+    sections.push(`## Always\n${joinWithinBudget(lines, BUDGET.pkgAlways)}`);
   }
 
-  const states = items.filter(
-    (item): item is StateItem => item.type === "state",
-  );
+  const states = items.filter((i): i is StateItem => i.type === "state");
   if (states.length > 0) {
     sections.push(
       `## States\n${joinWithinBudget(states.map(formatStateLine), BUDGET.pkgStates)}`,
@@ -109,12 +98,12 @@ function formatPackageSystemSection(
   }
 
   const playbooks = items.filter(
-    (item): item is PlaybookItem => item.type === "playbook",
+    (i): i is PlaybookItem => i.type === "playbook",
   );
   if (playbooks.length > 0) {
     const lines = playbooks.map(
       (pb) =>
-        `- ${pb.ref} (${neutralizeTags(pb.name)})${secretTag(pb.secret)}: ${neutralizeTags(pb.summary)}`,
+        `- ${pb.ref} (${neutralizeTags(pb.name)})${secretMark(pb.secret)}: ${neutralizeTags(pb.summary)}`,
     );
     sections.push(
       `## Playbooks\n${joinWithinBudget(lines, BUDGET.pkgPlaybooks)}`,
@@ -123,11 +112,16 @@ function formatPackageSystemSection(
 
   const indexLines: string[] = [];
   for (const item of items) {
-    if (item.type === "note" && item.always) continue;
-    if (item.type === "state" || item.type === "playbook") continue;
-    if (item.type === "trigger" || item.type === "type") continue;
+    if (
+      (item.type === "note" && item.always) ||
+      item.type === "state" ||
+      item.type === "playbook" ||
+      item.type === "trigger" ||
+      item.type === "type"
+    )
+      continue;
     indexLines.push(
-      `- ${item.ref} [${itemTypeLabel(item)}]: ${neutralizeTags(item.name)}${secretTag(item.secret)}`,
+      `- ${item.ref} [${typeLabel(item)}]: ${neutralizeTags(item.name)}${secretMark(item.secret)}`,
     );
   }
   for (const ability of abilities) {
@@ -139,37 +133,29 @@ function formatPackageSystemSection(
     indexLines.push(`- ${ability.ref} [ability]: ${desc}`);
   }
   if (indexLines.length > 0) {
-    sections.push(
-      `## Index\n${joinWithinBudget(indexLines, BUDGET.pkgIndex)}`,
-    );
+    sections.push(`## Index\n${joinWithinBudget(indexLines, BUDGET.pkgIndex)}`);
   }
 
-  const body =
-    sections.length > 0 ? sections.join("\n\n") : "(no items)";
-  return wrapPackageBlock(pkg.id, body, {
-    isWorld: pkg.start !== undefined,
-    name: `${pkg.name} (${pkg.id})`,
-  });
+  return wrapPackageBlock(
+    pkg.id,
+    sections.length > 0 ? sections.join("\n\n") : "(no items)",
+    { isWorld: isWorldPackage(pkg, library), name: `${pkg.name} (${pkg.id})` },
+  );
 }
 
-/**
- * Pure system prompt for the host. Depends only on the immutable Library and
- * language, so it stays byte-for-byte identical across turns for prompt caching.
- */
+/** Pure system prompt for the host; byte-for-byte identical while library is unchanged. */
 export function buildHostSystemMessage(
   library: Library,
   language: string,
 ): string {
   const rules = hostRules(language);
   if (library.packages.length === 0) return rules;
-
-  const packageBlocks = library.packages.map((pkg) =>
-    formatPackageSystemSection(pkg, library),
+  const blocks = library.packages.map((pkg) =>
+    formatPackageBlock(pkg, library),
   );
-  const packagesBudget = Math.max(2_000, BUDGET.systemTotal - rules.length);
   const packagesText = joinWithinBudget(
-    packageBlocks,
-    packagesBudget,
+    blocks,
+    Math.max(2_000, BUDGET.systemTotal - rules.length),
     (n) => `... (${n} package blocks omitted; use look to find their items)`,
   );
   return `${rules}\n\n${packagesText}`;
@@ -181,55 +167,33 @@ function formatActionLines(
 ): string {
   if (actions.length === 0) return "(no player action)";
   return actions
-    .map((action) => {
-      if (!action.character) return neutralizeTags(action.text);
-      const item = draft.getItem(action.character);
-      const label = item ? `${neutralizeTags(item.name)} (${item.ref})` : action.character;
-      return `${label}: ${neutralizeTags(action.text)}`;
+    .map((a) => {
+      if (!a.character) return neutralizeTags(a.text);
+      const item = draft.getItem(a.character);
+      const label = item
+        ? `${neutralizeTags(item.name)} (${item.ref})`
+        : a.character;
+      return `${label}: ${neutralizeTags(a.text)}`;
     })
     .join("\n");
 }
 
-function buildHistoryMessages(
-  state: GameState,
-  draft: Draft,
-): ModelMessage[] {
+function buildHistoryMessages(state: GameState, draft: Draft): ModelMessage[] {
   if (state.stories.length === 0) return [];
-
   const split = Math.max(0, state.stories.length - RECENT_TURNS);
   const older = state.stories.slice(0, split);
   const recent = state.stories.slice(split);
 
   let earlierBlock = "";
   if (older.length > 0) {
-    const lastOlderTurn = older.at(-1)!.turn;
-    const summaryLines: string[] = [];
-    const coveredBySummary = new Set<number>();
-
-    const sortedSummaries = [...state.summaries.entries()]
-      .filter(([turn]) => turn <= lastOlderTurn)
-      .sort(([a], [b]) => a - b);
-
-    let prevCovered = 0;
-    for (const [turn, summary] of sortedSummaries) {
-      const start = prevCovered + 1;
-      const label = start < turn ? `Turns ${start}-${turn}` : `Turn ${turn}`;
-      summaryLines.push(`- ${label}: ${neutralizeTags(summary)}`);
-      for (let t = start; t <= turn; t++) coveredBySummary.add(t);
-      prevCovered = turn;
-    }
-
-    for (const story of older) {
-      if (!coveredBySummary.has(story.turn)) {
-        summaryLines.push(
-          `- Turn ${story.turn}: ${truncateText(neutralizeTags(story.text), 200, "...")}`,
-        );
-      }
-    }
-
-    if (summaryLines.length > 0) {
-      earlierBlock = `# Earlier turns\n${joinWithinBudget(summaryLines, BUDGET.earlierSummaries)}\n\n`;
-    }
+    const lines = older.map((s) => {
+      const sum = state.summaries.get(s.turn);
+      const text = sum
+        ? neutralizeTags(sum)
+        : truncateText(neutralizeTags(s.text), 200, "...");
+      return `- Turn ${s.turn}: ${text}`;
+    });
+    earlierBlock = `# Earlier turns\n${joinWithinBudget(lines, BUDGET.earlierSummaries)}\n\n`;
   }
 
   const messages: ModelMessage[] = [];
@@ -249,78 +213,43 @@ function buildHistoryMessages(
       toolCalls: [],
     });
   }
-
   return messages;
 }
 
 function formatCurrentValues(draft: Draft): string {
   const all = draft.allItems();
-  const states = all.filter((item): item is StateItem => item.type === "state");
+  const states = all.filter((i): i is StateItem => i.type === "state");
   if (states.length === 0) return "";
+  const characters = all.filter((i): i is CharacterItem => i.type === "character");
 
-  const characters = all.filter(
-    (item): item is CharacterItem => item.type === "character",
-  );
-  const lines: string[] = [];
-
-  for (const state of states) {
+  const lines = states.map((state) => {
     const isSession = !draft.library.items.has(state.ref);
     const extraRule =
       isSession && state.rule
         ? ` | ${formatSpecSummary(state.spec)} — ${neutralizeTags(state.rule)}`
         : "";
-    if (state.each === "character") {
-      const charRefs = new Set<string>(characters.map((c) => c.ref));
-      const stored = draft.eachValues.get(state.ref);
-      if (stored) {
-        for (const key of stored.keys()) charRefs.add(key);
-      }
-      if (charRefs.size === 0) {
-        lines.push(
-          `- ${state.ref} (${neutralizeTags(state.name)})${secretTag(state.secret)}: default ${formatValue(state.initial)}${extraRule}`,
-        );
-      } else {
-        const entries = [...charRefs].map((charRef) => {
-          const charItem = draft.getItem(charRef);
-          const charLabel = charItem ? neutralizeTags(charItem.name) : charRef;
-          return `${charLabel}: ${formatValue(draft.getWhole(state, charRef))}`;
-        });
-        lines.push(
-          `- ${state.ref} (${neutralizeTags(state.name)})${secretTag(state.secret)}: ${entries.join(", ")}${extraRule}`,
-        );
-      }
-    } else {
-      lines.push(
-        `- ${state.ref} (${neutralizeTags(state.name)})${secretTag(state.secret)}: ${formatValue(draft.getWhole(state))}${extraRule}`,
-      );
+    if (state.each !== "character") {
+      return `- ${state.ref} (${neutralizeTags(state.name)})${secretMark(state.secret)}: ${formatValue(draft.getWhole(state))}${extraRule}`;
     }
-  }
-
+    const charRefs = new Set<string>(characters.map((c) => c.ref));
+    const stored = draft.eachValues.get(state.ref);
+    if (stored) for (const k of stored.keys()) charRefs.add(k);
+    const valStr =
+      charRefs.size === 0
+        ? `default ${formatValue(state.initial)}`
+        : [...charRefs]
+            .map((charRef) => {
+              const c = draft.getItem(charRef);
+              return `${c ? neutralizeTags(c.name) : charRef}: ${formatValue(draft.getWhole(state, charRef))}`;
+            })
+            .join(", ");
+    return `- ${state.ref} (${neutralizeTags(state.name)})${secretMark(state.secret)}: ${valStr}${extraRule}`;
+  });
   return `# Current values\n${joinWithinBudget(lines, BUDGET.values)}`;
 }
 
-function formatItemForMaterial(item: Item): string {
-  const parts = [
-    `### ${neutralizeTags(item.name)} (${item.ref}) [${itemTypeLabel(item)}]${secretTag(item.secret)}`,
-  ];
-  if (item.type === "playbook" && item.summary) {
-    parts.push(`Summary: ${neutralizeTags(item.summary)}`);
-  }
-  if (item.text) parts.push(neutralizeTags(item.text));
-  if (Object.keys(item.data).length > 0) {
-    parts.push(`Data: ${formatValue(item.data)}`);
-  }
-  return parts.join("\n");
-}
-
-function formatMaterialByPackage(
-  items: readonly Item[],
-  library: Library,
-): string {
+function formatMaterialByPackage(items: readonly Item[], library: Library): string {
   if (items.length === 0) return "";
-  const worldPkgs = new Set(
-    library.packages.filter((p) => p.start !== undefined).map((p) => p.id),
-  );
   const byPkg = new Map<string, Item[]>();
   for (const item of items) {
     let list = byPkg.get(item.package);
@@ -333,10 +262,22 @@ function formatMaterialByPackage(
   const blocks: string[] = [];
   for (const [pkgId, pkgItems] of byPkg) {
     const pkgInfo = library.packages.find((p) => p.id === pkgId);
-    const body = pkgItems.map(formatItemForMaterial).join("\n\n");
+    const body = pkgItems
+      .map((item) => {
+        const parts = [
+          `### ${neutralizeTags(item.name)} (${item.ref}) [${typeLabel(item)}]${secretMark(item.secret)}`,
+        ];
+        if (item.type === "playbook" && item.summary)
+          parts.push(`Summary: ${neutralizeTags(item.summary)}`);
+        if (item.text) parts.push(neutralizeTags(item.text));
+        if (Object.keys(item.data).length > 0)
+          parts.push(`Data: ${formatValue(item.data)}`);
+        return parts.join("\n");
+      })
+      .join("\n\n");
     blocks.push(
       wrapPackageBlock(pkgId, body, {
-        isWorld: worldPkgs.has(pkgId),
+        isWorld: pkgInfo ? isWorldPackage(pkgInfo, library) : false,
         ...(pkgInfo ? { name: pkgInfo.name } : {}),
       }),
     );
@@ -345,12 +286,15 @@ function formatMaterialByPackage(
 }
 
 export function getWatchableSecretTriggers(draft: Draft): TriggerItem[] {
-  return draft.allItems().filter((item): item is TriggerItem => {
-    if (item.type !== "trigger" || !item.secret) return false;
-    if (typeof item.when !== "string") return false;
-    const status = draft.triggerStatus(item.ref);
-    return !(item.once && status.firedEver);
-  });
+  return draft
+    .allItems()
+    .filter((item): item is TriggerItem => {
+      if (item.type !== "trigger" || !item.secret) return false;
+      if (typeof item.when !== "string") return false;
+      const status = draft.triggerStatus(item.ref);
+      return !(item.once && status.firedEver);
+    })
+    .sort((a, b) => a.ref.localeCompare(b.ref));
 }
 
 export interface HostMessagesOptions {
@@ -371,54 +315,45 @@ export function buildHostMessages(
 ): readonly ModelMessage[] {
   const { library, state, draft, language, actions, createSearch, opening } =
     options;
-
   const messages: ModelMessage[] = [
     { role: "system", text: buildHostSystemMessage(library, language) },
     ...buildHistoryMessages(state, draft),
   ];
 
-  const turnSections: string[] = [];
-
-  // 1. Current values
+  const sections: string[] = [];
   const valuesSection = formatCurrentValues(draft);
-  if (valuesSection) turnSections.push(valuesSection);
+  if (valuesSection) sections.push(valuesSection);
 
-  // 2. Must-happen lines
   if (state.pendingTells.length > 0) {
-    const tellLines = state.pendingTells.map(
-      (tell) => `- ${neutralizeTags(tell.text)}`,
-    );
-    turnSections.push(
-      `# Must happen\n${joinWithinBudget(tellLines, BUDGET.tells)}`,
-    );
+    const lines = state.pendingTells.map((t) => `- ${neutralizeTags(t.text)}`);
+    sections.push(`# Must happen\n${joinWithinBudget(lines, BUDGET.tells)}`);
   }
 
-  // 3. Relevant material (opening item + searched material, at most 6 items)
-  const selectedItems: Item[] = [];
+  const selected: Item[] = [];
   const selectedRefs = new Set<string>();
   if (opening) {
-    selectedItems.push(opening.startItem);
+    selected.push(opening.startItem);
     selectedRefs.add(opening.startItem.ref);
   }
 
-  const lastStoryText = state.stories.at(-1)?.text ?? "";
   const query = [
     ...actions.map((a) => a.text),
     opening?.playerLine ?? "",
     opening?.startItem.text ?? "",
-    lastStoryText,
+    state.stories.at(-1)?.text ?? "",
   ]
     .join(" ")
     .trim();
 
-  if (query && selectedItems.length < MAX_RELEVANT_ITEMS) {
-    const searchable = draft.allItems().filter((item) => {
-      if (selectedRefs.has(item.ref)) return false;
-      if (item.type === "note" && item.always) return false;
-      if (item.type === "trigger" || item.type === "type" || item.type === "view")
-        return false;
-      return true;
-    });
+  if (query && selected.length < MAX_RELEVANT_ITEMS) {
+    const searchable = draft.allItems().filter(
+      (item) =>
+        !selectedRefs.has(item.ref) &&
+        !(item.type === "note" && item.always) &&
+        item.type !== "trigger" &&
+        item.type !== "type" &&
+        item.type !== "view",
+    );
     const docs: SearchDoc[] = searchable.map((item) => ({
       ref: item.ref,
       title: item.name,
@@ -431,51 +366,42 @@ export function buildHostMessages(
         .join("\n"),
       keys: item.keys,
     }));
-    const search = createSearch(docs);
-    const hits = search(query, MAX_RELEVANT_ITEMS - selectedItems.length);
-    for (const hit of hits) {
+    for (const hit of createSearch(docs)(query, MAX_RELEVANT_ITEMS - selected.length)) {
       const item = draft.getItem(hit.ref);
       if (item && !selectedRefs.has(item.ref)) {
-        selectedItems.push(item);
+        selected.push(item);
         selectedRefs.add(item.ref);
       }
     }
   }
 
-  const materialSection = formatMaterialByPackage(selectedItems, library);
-  if (materialSection) turnSections.push(materialSection);
+  const materialSection = formatMaterialByPackage(selected, library);
+  if (materialSection) sections.push(materialSection);
 
-  // 4. Secret sentences to watch
   const secretTriggers = getWatchableSecretTriggers(draft);
   if (secretTriggers.length > 0) {
     const lines = secretTriggers.map(
       (t) => `- ${t.ref}: ${neutralizeTags(t.when as string)}`,
     );
-    turnSections.push(
+    sections.push(
       `# Secret sentences to watch\n${joinWithinBudget(lines, BUDGET.secretTriggers)}`,
     );
   }
 
-  // 5. Private plan
   if (draft.plan && draft.plan.trim()) {
-    turnSections.push(
-      `# Your plan\n${truncateText(draft.plan, BUDGET.plan)}`,
-    );
+    sections.push(`# Your plan\n${truncateText(draft.plan, BUDGET.plan)}`);
   }
 
-  // 6. Players' actions (always last)
   if (opening) {
-    const openingLines = ["Begin the story using the opening material above."];
-    if (opening.playerLine) openingLines.push(opening.playerLine);
-    turnSections.push(
-      `# Opening\n${truncateText(openingLines.join("\n"), BUDGET.actions)}`,
-    );
+    const lines = ["Begin the story using the opening material above."];
+    if (opening.playerLine) lines.push(opening.playerLine);
+    sections.push(`# Opening\n${truncateText(lines.join("\n"), BUDGET.actions)}`);
   } else {
-    turnSections.push(
+    sections.push(
       `# Players' actions\n${truncateText(formatActionLines(actions, draft), BUDGET.actions)}`,
     );
   }
 
-  messages.push({ role: "user", text: turnSections.join("\n\n") });
+  messages.push({ role: "user", text: sections.join("\n\n") });
   return messages;
 }
