@@ -1,9 +1,9 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
-  ABILITY_TIMEOUT_MS,
   buildAbilityRegistry,
-  createTurnBudget,
+  createCallBudget,
   createTurnCallCache,
+  handleLook,
   invokeAbility,
   parseChoices,
   runAgentLoop,
@@ -13,7 +13,7 @@ import {
 import { buildHostSystemMessage } from "../src/context/index.js";
 import { createDraft, foldLog } from "../src/state/index.js";
 import { scriptedModel } from "../src/testing.js";
-import type { AbilityCode, ModelTool } from "../src/types.js";
+import type { AbilityCode, ModelTool, Problem } from "../src/types.js";
 import {
   buildTestLibrary,
   makeChar,
@@ -21,10 +21,6 @@ import {
   makePlaybook,
   makeState,
 } from "./helpers.js";
-
-afterEach(() => {
-  vi.useRealTimers();
-});
 
 describe("parseChoices", () => {
   it.each([
@@ -83,24 +79,26 @@ describe("runAgentLoop", () => {
       { name: "boom", description: "throws", input: { type: "object" } },
     ];
     const ac = new AbortController();
+    const problems: Problem[] = [];
     const res = await runAgentLoop({
       model,
       initialMessages: [{ role: "user", text: "go" }],
       getTools: () => tools,
       maxSteps: 2,
-      budget: createTurnBudget({ maxCalls: 30 }),
+      budget: createCallBudget(30),
       signal: ac.signal,
       runTool(call) {
         executed.push(call.name);
         if (call.name === "boom") throw new Error("secret stack detail");
-        return { text: "pong" };
+        return "pong";
       },
+      report: (p) => problems.push(p),
     });
 
     expect(executed).toEqual(["ping", "boom"]);
     expect(res.text).toBe("");
-    expect(res.problems).toHaveLength(1);
-    expect(res.problems[0]!.message).toContain("secret stack detail");
+    expect(problems).toHaveLength(1);
+    expect(problems[0]!.message).toContain("secret stack detail");
 
     // Second request had tools still listed, toolChoice "none", continuation preserved, and plain tool error.
     const req2 = model.requests[1]!;
@@ -148,7 +146,7 @@ describe("runAgentLoop", () => {
       },
     ]);
 
-    const budget = createTurnBudget({ maxCalls: 4 });
+    const budget = createCallBudget(4);
     const askModel = scriptedModel(["a1", "a2", "a3"]);
     const draft = createDraft(library, foldLog([]));
     const ability = library.abilities.get("w#spam")!;
@@ -160,11 +158,12 @@ describe("runAgentLoop", () => {
       { kind: "host" },
       {},
       {
-        turn: 1,
         model: askModel,
         random: () => 0.5,
         budget,
         callCache: createTurnCallCache(),
+        signal: new AbortController().signal,
+        codeMs: 20_000,
         spendBudget: true,
       },
     );
@@ -292,11 +291,12 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
       { kind: "host" },
       {},
       {
-        turn: 1,
         model: scriptedModel([]),
         random: () => 0.5,
-        budget: createTurnBudget(),
+        budget: createCallBudget(30),
         callCache: createTurnCallCache(),
+        signal: new AbortController().signal,
+        codeMs: 20_000,
       },
     );
 
@@ -313,7 +313,7 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
       },
     });
     // Mutating returned array from ctx.get did not alter stored state.
-    expect(draft.get("world#bag")).toEqual(["rope"]);
+    expect(draft.value({ kind: "host" }, "world#bag")).toEqual(["rope"]);
     // Context stops working after run ends.
     expect(() => leakedCtx!.get("own-secret")).toThrow("no longer active");
     await expect(
@@ -321,8 +321,7 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
     ).rejects.toThrow("no longer active");
   });
 
-  it("drops changes and reports a problem when an ability times out after 20s", async () => {
-    vi.useFakeTimers();
+  it("drops changes and reports a problem when an ability times out", async () => {
     let lateCtx: Parameters<AbilityCode["run"]>[1] | undefined;
 
     const library = buildTestLibrary([
@@ -350,32 +349,84 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
     ]);
 
     const draft = createDraft(library, foldLog([]));
-    const pending = invokeAbility(
+    const res = await invokeAbility(
       draft,
       library.abilities.get("w#slow")!,
       { kind: "host" },
       {},
       {
-        turn: 1,
         model: scriptedModel([]),
         random: () => 0.5,
-        budget: createTurnBudget(),
+        budget: createCallBudget(30),
         callCache: createTurnCallCache(),
+        signal: new AbortController().signal,
+        codeMs: 40,
       },
     );
 
-    await vi.advanceTimersByTimeAsync(ABILITY_TIMEOUT_MS + 10);
-    const res = await pending;
-
     expect("error" in res).toBe(true);
-    if ("error" in res) {
-      expect(res.error).toContain("timed out");
-      expect(res.problem?.message).toContain("timed out");
-    }
-    expect(draft.get("w#oil")).toBe(10);
+    if ("error" in res) expect(res.error).toContain("timed out");
+    expect(draft.problems.some((p) => p.message.includes("timed out"))).toBe(
+      true,
+    );
+    expect(draft.value({ kind: "host" }, "w#oil")).toBe(10);
     await expect(
       lateCtx!.change({ state: "oil", set: 1, why: "late write" }),
     ).rejects.toThrow("no longer active");
+  });
+
+  it("keeps child problems (such as a throwing guard) when failed code drops its events", async () => {
+    const library = buildTestLibrary([
+      {
+        id: "w",
+        start: "s",
+        items: [
+          makeNote("w", "s"),
+          makeState("w", "oil", { kind: "number" }, 10),
+          makeState("w", "fragile", { kind: "number" }, 5),
+        ],
+        code: {
+          guard(change) {
+            if (change.state === "w#fragile") throw new Error("guard exploded");
+            return undefined;
+          },
+          abilities: {
+            risky: {
+              description: "triggers a throwing guard then fails",
+              async run(_input, ctx) {
+                await ctx.change({ state: "oil", set: 1, why: "dropped" });
+                await ctx.change({ state: "fragile", set: 2, why: "boom" });
+                return null;
+              },
+            },
+          },
+        },
+      },
+    ]);
+
+    const draft = createDraft(library, foldLog([]));
+    const res = await invokeAbility(
+      draft,
+      library.abilities.get("w#risky")!,
+      { kind: "host" },
+      {},
+      {
+        model: scriptedModel([]),
+        random: () => 0.5,
+        budget: createCallBudget(30),
+        callCache: createTurnCallCache(),
+        signal: new AbortController().signal,
+        codeMs: 20_000,
+      },
+    );
+
+    expect("error" in res).toBe(true);
+    // Child events were dropped...
+    expect(draft.value({ kind: "host" }, "w#oil")).toBe(10);
+    // ...but child's guard problem reached the parent draft alongside the ability error.
+    const msgs = draft.problems.map((p) => p.message).join("\n");
+    expect(msgs).toContain("guard exploded");
+    expect(msgs).toContain('Ability "w#risky" threw');
   });
 
   it("deduplicates same ability + sameJson input within a turn regardless of key order, and look adds hidden abilities on the next step", async () => {
@@ -440,7 +491,6 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
     ]);
 
     const res = await runHostTurn({
-      turn: 1,
       baseLibrary: library,
       state: foldLog([]),
       draft,
@@ -449,9 +499,10 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
       model,
       random: () => 0.5,
       abilityRegistry: reg,
-      budget: createTurnBudget(),
+      budget: createCallBudget(30),
       callCache: createTurnCallCache(),
       signal: new AbortController().signal,
+      codeMs: 20_000,
     });
 
     expect(res.story).toBe("The alchemy works.");
@@ -513,5 +564,130 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
     // Only the world package block carries [world].
     const addonStart = sys.indexOf('<package id="addon">');
     expect(sys.slice(addonStart)).not.toContain("[world]");
+  });
+
+  it("shares the 32,000-char system budget fairly so small packages stay complete beside a 60,000-char world", () => {
+    const huge = "The tide rises around the sunken breakwater. ".repeat(1_400);
+    expect(huge.length).toBeGreaterThan(60_000);
+
+    const library = buildTestLibrary([
+      {
+        id: "world",
+        name: "Endless Sea",
+        start: "arrival",
+        items: [makeNote("world", "arrival", { always: true, text: huge })],
+      },
+      {
+        id: "weather",
+        name: "Weather",
+        items: [
+          makeNote("weather", "rain-rule", {
+            always: true,
+            text: "WEATHER_FULL_MARKER: Rain dampens every lantern.",
+          }),
+        ],
+      },
+      {
+        id: "dice",
+        name: "Dice",
+        items: [
+          makeNote("dice", "roll-rule", {
+            always: true,
+            text: "DICE_FULL_MARKER: Roll 1d20 for risky acts.",
+          }),
+        ],
+      },
+    ]);
+
+    const sys = buildHostSystemMessage(library, "English");
+    expect(sys.length).toBeLessThanOrEqual(32_000);
+    expect(sys).toContain("WEATHER_FULL_MARKER: Rain dampens every lantern.");
+    expect(sys).toContain("DICE_FULL_MARKER: Roll 1d20 for risky acts.");
+    expect(sys).toContain("... (more omitted; use look to find it)");
+    // All three package blocks have intact closing tags.
+    expect(sys.match(/<\/package>/g)).toHaveLength(3);
+  });
+
+  it("look reads back story refs returned by search and locates state refs with [character] and .path", () => {
+    const library = buildTestLibrary([
+      {
+        id: "w",
+        start: "s",
+        items: [
+          makeNote("w", "s"),
+          makeChar("w", "mara", { name: "Mara" }),
+          makeChar("w", "vance", { name: "Dr. Vance" }),
+          makeState("w", "trust", { kind: "number" }, 4, { each: "character" }),
+          makeState(
+            "w",
+            "health",
+            {
+              kind: "record",
+              fields: {
+                hp: { spec: { kind: "number" }, optional: false },
+              },
+            },
+            { hp: 7 },
+            { each: "character" },
+          ),
+        ],
+      },
+    ]);
+
+    const state = foldLog([
+      {
+        seq: 1,
+        turn: 1,
+        event: {
+          type: "story",
+          actions: [{ text: "wait" }],
+          text: "Quiet morning on the wharf.",
+          choices: [],
+        },
+      },
+      {
+        seq: 2,
+        turn: 3,
+        event: {
+          type: "story",
+          actions: [{ text: "climb" }],
+          text: "The lighthouse beacon flashes green through the fog.",
+          choices: [],
+        },
+      },
+      {
+        seq: 3,
+        turn: 3,
+        event: { type: "kept", turn: 3, summary: "Green beacon seen." },
+      },
+    ]);
+    const draft = createDraft(library, state, 4);
+    const ctx = {
+      draft,
+      state,
+      registry: buildAbilityRegistry(library),
+      activeAbilities: new Set<string>(),
+    };
+
+    const hits = handleLook({ query: "lighthouse beacon" }, ctx);
+    expect(hits).toContain("- turn 3 [story]:");
+    expect(hits).not.toContain("turn#3");
+
+    const story = handleLook({ ref: "turn 3" }, ctx);
+    expect(story).toContain("Green beacon seen.");
+    expect(story).toContain('<story turn="3">');
+    expect(story).toContain("beacon flashes green");
+
+    const trust = handleLook({ ref: "trust[mara]" }, ctx);
+    expect(trust).toContain("w#trust");
+    expect(trust).toContain("trust[mara]: 4");
+
+    const hp = handleLook({ ref: "health[mara].hp" }, ctx);
+    expect(hp).toContain("w#health");
+    expect(hp).toContain("health[mara].hp: 7");
+
+    // Display name with a dot still resolves as an item.
+    const doc = handleLook({ ref: "Dr. Vance" }, ctx);
+    expect(doc).toContain("w#vance (Dr. Vance)");
   });
 });

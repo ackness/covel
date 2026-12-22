@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  createTurnBudget,
+  createCallBudget,
   createTurnCallCache,
   type AbilityEnv,
 } from "../src/agents/index.js";
@@ -20,13 +20,14 @@ import {
   makeTrigger,
 } from "./helpers.js";
 
-function makeEnv(turn: number): AbilityEnv {
+function makeEnv(): AbilityEnv {
   return {
-    turn,
     model: scriptedModel([]),
     random: () => 0.5,
-    budget: createTurnBudget(),
+    budget: createCallBudget(30),
     callCache: createTurnCallCache(),
+    signal: new AbortController().signal,
+    codeMs: 20_000,
   };
 }
 
@@ -59,15 +60,11 @@ describe("evaluateCondition (three-valued)", () => {
     const draft = createDraft(library, foldLog([]));
 
     expect(
-      evaluateCondition({ state: "w#empty", test: { is: 1 } }, draft, 1),
-    ).toBe("unknown");
+      evaluateCondition({ state: "w#empty", test: { is: 1 } }, draft),
+    ).toBeUndefined();
     expect(
-      evaluateCondition(
-        { not: { state: "w#empty", test: { is: 1 } } },
-        draft,
-        1,
-      ),
-    ).toBe("unknown");
+      evaluateCondition({ not: { state: "w#empty", test: { is: 1 } } }, draft),
+    ).toBeUndefined();
     expect(
       evaluateCondition(
         {
@@ -77,9 +74,8 @@ describe("evaluateCondition (three-valued)", () => {
           ],
         },
         draft,
-        1,
       ),
-    ).toBe("false");
+    ).toBe(false);
     expect(
       evaluateCondition(
         {
@@ -89,37 +85,31 @@ describe("evaluateCondition (three-valued)", () => {
           ],
         },
         draft,
-        1,
       ),
-    ).toBe("true");
+    ).toBe(true);
     expect(
-      evaluateCondition({ state: "w#bag", test: { has: "k1" } }, draft, 1),
-    ).toBe("true");
+      evaluateCondition({ state: "w#bag", test: { has: "k1" } }, draft),
+    ).toBe(true);
     expect(
       evaluateCondition(
         { state: "w#flags", test: { has: "__proto__" } },
         draft,
-        1,
       ),
-    ).toBe("false");
+    ).toBe(false);
     expect(
-      evaluateCondition(
-        { state: "w#flags", test: { has: "visited" } },
-        draft,
-        1,
-      ),
-    ).toBe("true");
+      evaluateCondition({ state: "w#flags", test: { has: "visited" } }, draft),
+    ).toBe(true);
     expect(
-      evaluateCondition({ state: "w#trust[*]", test: { min: 1 } }, draft, 1),
-    ).toBe("false");
+      evaluateCondition({ state: "w#trust[*]", test: { min: 1 } }, draft),
+    ).toBe(false);
 
     draft.change(
       { kind: "host" },
       { state: "w#trust[w#b]", set: 2, why: "ok" },
     );
     expect(
-      evaluateCondition({ state: "w#trust[*]", test: { min: 1 } }, draft, 1),
-    ).toBe("true");
+      evaluateCondition({ state: "w#trust[*]", test: { min: 1 } }, draft),
+    ).toBe(true);
   });
 });
 
@@ -157,8 +147,7 @@ describe("runTriggers", () => {
         );
       }
       await runTriggers(draft, {
-        turn,
-        env: makeEnv(turn),
+        env: makeEnv(),
         keeperHappened: new Set(),
         keeperJudged: false,
       });
@@ -198,21 +187,68 @@ describe("runTriggers", () => {
     ]);
 
     const draft = createDraft(library, foldLog([]));
-    const problems = await runTriggers(draft, {
-      turn: 1,
-      env: makeEnv(1),
+    await runTriggers(draft, {
+      env: makeEnv(),
       keeperHappened: new Set(),
       keeperJudged: false,
     });
 
-    expect(problems).toEqual([]);
-    expect(draft.get("w#chained")).toBe(true);
+    expect(draft.problems).toEqual([]);
+    expect(draft.value({ kind: "host" }, "w#chained")).toBe(true);
     // b-step1 fired once (0 -> 1), a-step2 fired once (1 -> 0); b-step1 did NOT fire a second time.
-    expect(draft.get("w#x")).toBe(0);
+    expect(draft.value({ kind: "host" }, "w#x")).toBe(0);
     const fired = draft.events.filter(
       (e) => e.type === "trigger" && e.status === "fired",
     );
     expect(fired).toHaveLength(2);
+  });
+
+  it("resets and re-fires a trigger whose condition turns false then true again within one chain", async () => {
+    const library = buildTestLibrary([
+      {
+        id: "w",
+        start: "s",
+        items: [
+          makeNote("w", "s"),
+          makeState("w", "x", { kind: "number" }, 0),
+          makeState("w", "pulse", { kind: "flag" }, false),
+          makeTrigger("w", "a-watch", { state: "w#x", test: { is: 0 } }, [
+            { kind: "tell", text: "x returned to zero" },
+          ]),
+          makeTrigger("w", "b-restore", { state: "w#x", test: { is: 1 } }, [
+            { kind: "set", state: "w#x", value: 0 },
+          ]),
+          makeTrigger(
+            "w",
+            "c-pulse",
+            { state: "w#pulse", test: { is: true } },
+            [{ kind: "set", state: "w#x", value: 1 }],
+          ),
+        ],
+      },
+    ]);
+
+    // Turn 1: a-watch fires and disarms while x stays 0.
+    const d1 = createDraft(library, foldLog([]), 1);
+    await runTriggers(d1, {
+      env: makeEnv(),
+      keeperHappened: new Set(),
+      keeperJudged: false,
+    });
+    const entries = appendDraftEvents([], 1, d1.events);
+
+    // Turn 2: c-pulse sets x=1 (a-watch resets on next pass), b-restore sets x=0, a-watch re-fires once.
+    const d2 = createDraft(library, foldLog(entries), 2);
+    d2.change({ kind: "host" }, { state: "w#pulse", set: true, why: "pulse" });
+    await runTriggers(d2, {
+      env: makeEnv(),
+      keeperHappened: new Set(),
+      keeperJudged: false,
+    });
+
+    const tells = d2.events.filter((e) => e.type === "tell").map((e) => e.text);
+    expect(tells).toEqual(["x returned to zero"]);
+    expect(d2.value({ kind: "host" }, "w#x")).toBe(0);
   });
 
   it("stops a failing trigger's remaining actions without stopping other triggers", async () => {
@@ -250,15 +286,14 @@ describe("runTriggers", () => {
     ]);
 
     const draft = createDraft(library, foldLog([]));
-    const problems = await runTriggers(draft, {
-      turn: 1,
-      env: makeEnv(1),
+    await runTriggers(draft, {
+      env: makeEnv(),
       keeperHappened: new Set(),
       keeperJudged: false,
     });
 
-    expect(problems).toHaveLength(1);
-    expect(problems[0]!.message).toContain("locked is frozen");
+    expect(draft.problems).toHaveLength(1);
+    expect(draft.problems[0]!.message).toContain("locked is frozen");
     const tells = draft.events.filter((e) => e.type === "tell");
     expect(tells).toEqual([
       { type: "tell", from: "w#b-healthy", text: "Other trigger still runs" },
@@ -295,12 +330,12 @@ describe("runTriggers", () => {
     ]);
 
     const draft = createDraft(library, foldLog([]));
-    const problems = await runTurnEnds(draft, makeEnv(1));
+    await runTurnEnds(draft, makeEnv());
 
-    expect(problems).toHaveLength(1);
-    expect(problems[0]!.message).toContain("turnEnd exploded");
+    expect(draft.problems).toHaveLength(1);
+    expect(draft.problems[0]!.message).toContain("turnEnd exploded");
     // Bad hook's change was dropped; good hook's byCode change succeeded.
-    expect(draft.get("a-bad#count")).toBe(0);
-    expect(draft.get("b-good#ticks")).toBe(1);
+    expect(draft.value({ kind: "host" }, "a-bad#count")).toBe(0);
+    expect(draft.value({ kind: "host" }, "b-good#ticks")).toBe(1);
   });
 });

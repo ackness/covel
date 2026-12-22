@@ -189,7 +189,9 @@ describe("openGame and full turn lifecycle", () => {
             name: "plan",
             input: { text: "SECRET_PLAN_TOKEN: ambush at dawn" },
           },
-          { name: "happened", input: { triggers: ["harbor#secret-omen"] } },
+          // Bare trigger id resolves to harbor#secret-omen; old alias { trigger } is rejected.
+          { name: "happened", input: { trigger: "harbor#secret-omen" } },
+          { name: "happened", input: { triggers: ["secret-omen"] } },
         ],
       },
       "You step onto the fog-wrapped pier.\n<choices>\n1. Call out\n2. Climb the stairs\n</choices>",
@@ -200,8 +202,9 @@ describe("openGame and full turn lifecycle", () => {
     ]);
 
     const keeper = scriptedModel([
+      // Bare trigger id resolves to harbor#public-bell for keeper too.
       keep("Traveler arrived at Mist Harbor.", {
-        happened: ["harbor#public-bell"],
+        happened: ["public-bell"],
       }),
       keep("Darkness settled over the pier."),
       keep("Morning arrived."),
@@ -231,6 +234,8 @@ describe("openGame and full turn lifecycle", () => {
     );
     expect(hostToolResults[1]).toContain("stopped at the limit 0");
     expect(hostToolResults[3]).toContain("session#guard-2");
+    expect(hostToolResults[6]).toContain("non-empty triggers list");
+    expect(hostToolResults[7]).toContain("Recorded: harbor#secret-omen");
 
     // View reflects public state and created guards, with ZERO secrets and NO problems field.
     const view = game.view();
@@ -255,12 +260,18 @@ describe("openGame and full turn lifecycle", () => {
       expect(viewJson).not.toContain(secret);
     }
 
-    // Turn 2 receives must-happen tells from both the secret trigger and code trigger (lamp-out).
+    // Turn 2 receives must-happen tells AND lists created session items newest first.
     const t2 = await game.play([{ character: "harbor#hero", text: "Wait" }]);
     await t2.settled;
     const t2User = host.requests[2]!.messages.at(-1)!.text;
     expect(t2User).toContain("Footsteps echo upstairs.");
     expect(t2User).toContain("The lighthouse lamp goes dark.");
+    expect(t2User).toContain("# Created during play");
+    const createdBlock = t2User.slice(t2User.indexOf("# Created during play"));
+    expect(createdBlock.indexOf("session#guard-2")).toBeGreaterThan(-1);
+    expect(createdBlock.indexOf("session#guard-2")).toBeLessThan(
+      createdBlock.indexOf("- session#guard ["),
+    );
 
     // Turn 3
     const t3 = await game.play([
@@ -602,24 +613,48 @@ describe("openGame and full turn lifecycle", () => {
     await t2.settled;
     keeper.assertDone();
 
-    // Crash recovery also settles before undo when reopening an unsettled turn.
+    // Undo settles nothing: reopening an unsettled turn and calling undo calls ZERO models;
+    // the next play then settles the target turn before running turn 2.
     const store2 = memoryStore();
     const { revision: rev2 } = await store2.read("crash-undo");
     await store2.append("crash-undo", rev2, crashedEntries);
+    const host2 = scriptedModel(["Turn 2 after undo."]);
     const keeper2 = scriptedModel([
-      keep("Recovered before undo.", {
+      keep("Settled on next play.", {
         changes: [{ state: "oil", set: 42, why: "recovered" }],
       }),
+      keep("Turn 2 kept."),
     ]);
     const game2 = await openGame({
       id: "crash-undo",
       library,
       store: store2,
-      models: { host: scriptedModel([]), keeper: keeper2 },
+      models: { host: host2, keeper: keeper2 },
     });
     await game2.undo(1);
-    expect(game2.view().values["harbor#oil"]).toBe(42);
+    expect(host2.requests).toHaveLength(0);
+    expect(keeper2.requests).toHaveLength(0);
+    expect(game2.view().values["harbor#oil"]).toBe(3);
+
+    const afterUndo = await game2.play([{ text: "continue" }]);
+    expect(afterUndo.turn).toBe(2);
+    expect(host2.requests[0]!.messages.at(-1)!.text).toContain("42");
+    await afterUndo.settled;
     keeper2.assertDone();
+
+    // Undoing to 0 on an unsettled game also calls ZERO models.
+    const store3 = memoryStore();
+    const { revision: rev3 } = await store3.read("crash-undo-zero");
+    await store3.append("crash-undo-zero", rev3, crashedEntries);
+    const game3 = await openGame({
+      id: "crash-undo-zero",
+      library,
+      store: store3,
+      models: { host: scriptedModel([]), keeper: scriptedModel([]) },
+    });
+    await game3.undo(0);
+    expect(game3.view().turn).toBe(0);
+    expect((await store3.read("crash-undo-zero")).entries).toEqual([]);
   });
 
   it("deduplicates the same ability call between host and trigger within one turn", async () => {
@@ -897,5 +932,55 @@ describe("openGame and full turn lifecycle", () => {
     expect(r1.turn).toBe(1);
     expect(r2.turn).toBe(2);
     expect(order).toEqual(["host-1", "keeper-1", "host-2", "keeper-2"]);
+  });
+
+  it("enforces per-half limits and cuts off a hanging model without storing anything", async () => {
+    const library = makeWorldLibrary();
+
+    // Hanging host model ignores signal -> hostMs cuts it off with nothing stored.
+    const hangStore = memoryStore();
+    const hangGame = await openGame({
+      id: "hang",
+      library,
+      store: hangStore,
+      limits: { hostMs: 40 },
+      models: {
+        host: scriptedModel([() => new Promise(() => {})]),
+        keeper: scriptedModel([]),
+      },
+    });
+    await expect(hangGame.start()).rejects.toThrow();
+    expect((await hangStore.read("hang")).entries).toEqual([]);
+
+    // Host exhausting hostCalls still leaves settle its own settleCalls for keeper.
+    const budgetStore = memoryStore();
+    const host = scriptedModel([
+      {
+        toolCalls: [
+          { name: "plan", input: { text: "p1" } },
+          { name: "plan", input: { text: "p2" } },
+        ],
+      },
+      "Story written after host budget hit zero.",
+    ]);
+    const keeper = scriptedModel([
+      keep("Keeper had its own calls.", {
+        changes: [{ state: "oil", set: 7, why: "recorded in settle half" }],
+      }),
+    ]);
+    const budgetGame = await openGame({
+      id: "per-half",
+      library,
+      store: budgetStore,
+      limits: { hostCalls: 2, settleCalls: 2 },
+      models: { host, keeper },
+    });
+
+    const t1 = await budgetGame.start();
+    const s1 = await t1.settled;
+    expect(s1).toEqual({ ok: true, problems: [] });
+    expect(host.requests[1]!.toolChoice).toBe("none");
+    expect(budgetGame.view().values["harbor#oil"]).toBe(7);
+    keeper.assertDone();
   });
 });
