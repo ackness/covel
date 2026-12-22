@@ -116,7 +116,8 @@ export function buildDraftTool(hasOpenItems: boolean): ModelTool {
         remove: {
           type: "array",
           items: { type: "string" },
-          description: "Item IDs to delete from the draft.",
+          description:
+            'Item IDs (or rejected entry keys like "!1") to remove from the draft.',
         },
         ...(hasOpenItems
           ? {

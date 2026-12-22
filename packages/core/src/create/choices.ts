@@ -248,18 +248,18 @@ function endsUnderConfirmedHeading(idea: string): boolean {
   return lastHeading === ZH_HEADING || lastHeading === EN_HEADING;
 }
 
-/** Counts paragraphs in `idea` whose hash was not in the last organize (excluding auto-appended headings). */
+/** Counts paragraphs in `idea` whose hash was not in the last organize or is queued in `retry`. */
 export function countUnorganizedParagraphs(
   idea: string | readonly IdeaParagraph[],
-  record: Pick<CreateRecord, "paragraphHashes">,
+  record: Pick<CreateRecord, "paragraphHashes" | "retry">,
 ): number {
   const seen = new Set(record.paragraphHashes);
-  return (typeof idea === "string" ? splitIdea(idea) : idea).filter(
-    (p) =>
-      p.text !== ZH_HEADING &&
-      p.text !== EN_HEADING &&
-      !seen.has(sha256Hex(p.text)),
-  ).length;
+  const retry = new Set(record.retry ?? []);
+  return (typeof idea === "string" ? splitIdea(idea) : idea).filter((p) => {
+    if (p.text === ZH_HEADING || p.text === EN_HEADING) return false;
+    const hash = sha256Hex(p.text);
+    return !seen.has(hash) || retry.has(hash);
+  }).length;
 }
 
 /** Applies a finished PendingAppend (or direct choice batch) to a CreateRecord. */

@@ -5,6 +5,7 @@ import {
   assessWorldReadiness,
   buildLibrary,
   commitPendingAppend,
+  computePluginHashes,
   countUnorganizedParagraphs,
   derivePackageFiles,
   findDuplicateGiveOverlaps,
@@ -23,7 +24,6 @@ import {
   sha256Hex,
   splitIdea,
   stripLockConfirmations,
-  validateRecordPluginTypes,
   type CreateRecord,
   type TypeItem,
 } from "../src/index.js";
@@ -411,20 +411,29 @@ describe("record parsing, canonical serialization, and package derivation", () =
       expect(res.ok, label).toBe(false);
     }
 
-    // Active plugin type validation catches unknown plugin table names when plugins are loaded.
-    const withUnknownPluginType: CreateRecord = {
+    // Record shape checks reject unrecorded plugin refs while accepting mistyped rows of recorded plugins.
+    const unknownPluginRec = formatCreateRecord({
       ...sampleRecord,
       items: [
         ...sampleRecord.items,
         {
           from: ["院子里有老井。"],
-          item: { type: "ghost-table", id: "g1", name: "幽灵" },
+          item: { type: "ghost#table", id: "g1", name: "幽灵" },
         },
       ],
-    };
-    expect(validateRecordPluginTypes(withUnknownPluginType, [])).toContain(
-      "ghost-table",
-    );
+    });
+    expect(parseCreateRecord(unknownPluginRec).ok).toBe(false);
+    const mistypedRecordedPlugRec = formatCreateRecord({
+      ...sampleRecord,
+      items: [
+        ...sampleRecord.items,
+        {
+          from: ["院子里有老井。"],
+          item: { type: "covel/quests#qest", id: "g2", name: "错表行" },
+        },
+      ],
+    });
+    expect(parseCreateRecord(mistypedRecordedPlugRec).ok).toBe(true);
   });
 
   it("derives byte-deterministic package.yaml and items.yaml stripping rule ids", () => {
@@ -1485,7 +1494,7 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
     expect(listSecretPlayEn).not.toContain("playable character");
   });
 
-  it("fix-6 #5 & #8: emits neutral interactive command with placeholder hint, accurate not-included wording, and inactiveEffects notice", () => {
+  it("emits neutral interactive command with placeholder hint, accurate not-included wording, and inactiveEffects notice", () => {
     const idea = "# 茶馆\n\n院子在城南。\n";
     const baseRecord: CreateRecord = {
       ideaHash: sha256Hex(idea),
@@ -1617,6 +1626,7 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
     const readyInactive = assessWorldReadiness(
       {
         inspection: insp,
+        withPackages: [textRewardPlugin],
         record: { ...baseRecord, questions: [], suggestions: [] },
       },
       "zh",
@@ -1640,5 +1650,171 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
     );
     expect(enText).not.toContain("previous version");
     expect(enText).toContain("1 translated effect");
+  });
+
+  it("lists unmatched plugin table items as material-only, separates inactive effects from rule confirm commands, ignores missing-only inactive effects, and prefixes dash paths with ./", () => {
+    const plugV2 = loadPackage(
+      new Map([
+        [
+          "package.yaml",
+          [
+            "kind: plugin",
+            "id: p",
+            "name: 任务",
+            "items:",
+            "  - type: type",
+            "    id: quest",
+            "    name: 任务",
+            "    fields:",
+            "      steps: [event]",
+            "      goal: text",
+          ].join("\n"),
+        ],
+      ]),
+    );
+    const idea = "开局在广场，任务是找到银钥匙。\n";
+    const worldFiles = new Map([
+      [
+        "package.yaml",
+        "kind: world\nid: sq\nname: 广场\nlanguage: zh-CN\nstart: yard\nsuggests: [p]\n",
+      ],
+      [
+        "items.yaml",
+        [
+          "items:",
+          "  - { type: place, id: yard, name: 广场 }",
+          "  - { type: p#quest, id: find-key, name: 找钥匙, steps: [找到银钥匙] }",
+        ].join("\n"),
+      ],
+    ]);
+    const inspUnmatched = inspectRuleLock(worldFiles, [plugV2]);
+    const recOldHash: CreateRecord = {
+      ideaHash: sha256Hex(idea),
+      paragraphHashes: [sha256Hex("开局在广场，任务是找到银钥匙。")],
+      plugins: { p: "0".repeat(64) },
+      world: { id: "sq", name: "广场", language: "zh-CN" },
+      start: { item: "yard", from: ["开局在广场，任务是找到银钥匙。"] },
+      suggests: ["p"],
+      items: [
+        {
+          from: ["开局在广场，任务是找到银钥匙。"],
+          item: { type: "place", id: "yard", name: "广场" },
+        },
+        {
+          from: ["开局在广场，任务是找到银钥匙。"],
+          item: {
+            type: "p#quest",
+            id: "find-key",
+            name: "找钥匙",
+            steps: ["找到银钥匙"],
+          },
+        },
+      ],
+      nextNumber: 1,
+      questions: [],
+      suggestions: [],
+      rejected: [],
+    };
+    const readyUnmatched = assessWorldReadiness(
+      { inspection: inspUnmatched, withPackages: [plugV2], record: recOldHash },
+      "zh",
+    );
+    expect(readyUnmatched.canOpen).toBe(true);
+    expect(readyUnmatched.allReady).toBe(false);
+    expect(readyUnmatched.needsOrganize).toBe(true);
+    const unmatchedText = readyUnmatched.statusLines.join("\n");
+    expect(unmatchedText).toContain("「找钥匙」");
+    expect(unmatchedText).toContain("只当资料");
+    expect(unmatchedText).not.toContain("现在可以玩了");
+
+    // Report #9: reward changed to text, record ALREADY synced with new plugin hash, ordinary rule still pending ->
+    // needsOrganize is FALSE, wording says rewrite/switch back, and next steps give confirm command!
+    const textRewardPlug = loadPackage(
+      new Map([
+        [
+          "package.yaml",
+          [
+            "kind: plugin",
+            "id: quests",
+            "name: 任务",
+            "items:",
+            "  - type: type",
+            "    id: quest",
+            "    fields:",
+            "      steps: [event]",
+            "      reward: text",
+          ].join("\n"),
+        ],
+      ]),
+    );
+    const syncedHash = computePluginHashes([textRewardPlug]);
+    const filesPendingAndInactive = new Map([
+      [
+        "package.yaml",
+        "kind: world\nid: sq\nname: 广场\nlanguage: zh-CN\nstart: yard\nsuggests: [quests]\n",
+      ],
+      [
+        "items.yaml",
+        [
+          "items:",
+          "  - { type: place, id: yard, name: 广场 }",
+          "  - { type: quests#quest, id: q1, name: 找钥匙, steps: [找到钥匙], reward: 给玩家铜币 }",
+          "  - { type: quests#quest, id: q2, name: 缺译任务, steps: [进屋], reward: 模糊的奖励 }",
+          "  - { type: rule, text: 玩家敲钟时，提醒主持人回应。 }",
+        ].join("\n"),
+      ],
+      [
+        "covel.lock.yaml",
+        [
+          "rules:",
+          "  - sentence: 玩家敲钟时，提醒主持人回应。",
+          "    confirmed: false",
+          "    items:",
+          "      - { type: trigger, id: bell, event: 玩家敲钟, do: [{ tell: 回应 }] }",
+          "effects:",
+          "  - item: q1",
+          "    field: reward",
+          "    sentence: 给玩家铜币",
+          "    confirmed: true",
+          "    effect: { repeat: once, do: [{ tell: ok }] }",
+          "  - item: q2",
+          "    field: reward",
+          "    sentence: 模糊的奖励",
+          "    missing: 没写给多少",
+        ].join("\n"),
+      ],
+    ]);
+    const inspSynced = inspectRuleLock(filesPendingAndInactive, [
+      textRewardPlug,
+    ]);
+    // Only q1 has an actual translation; q2 is missing-only and must NOT be counted as translated!
+    expect(inspSynced.inactiveEffects).toBe(1);
+
+    const syncedRecord: CreateRecord = {
+      ...recOldHash,
+      plugins: syncedHash,
+      suggests: ["quests"],
+    };
+    const listingSynced = formatCreateListing({
+      idea,
+      record: syncedRecord,
+      withPackages: [textRewardPlug],
+      ruleInspection: inspSynced,
+      commands: {
+        dir: "-my-world",
+        withDirs: ["-plug"],
+        modelSlot: "main",
+        configPath: "-offline.toml",
+      },
+    });
+    expect(listingSynced).toContain("可以把那句话改写一下，或者换回原来的插件");
+    expect(listingSynced).not.toContain("请重新整理");
+    // Pending ordinary rule gets its confirm command AND dash paths get `./` prefix!
+    expect(listingSynced).toContain(
+      "covel rules ./-my-world --with ./-plug --confirm all --config ./-offline.toml",
+    );
+    expect(listingSynced).toContain(
+      "covel play ./-my-world --with ./-plug --config ./-offline.toml",
+    );
   });
 });

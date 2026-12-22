@@ -470,7 +470,7 @@ describe("organize (core create agent loop)", () => {
           {
             name: "draft",
             input: {
-              remove: ["bad-trig", "nowhere"],
+              remove: ["bad-trig", "nowhere", "dup"],
               start: { item: "yard", from: [2] },
               items: [
                 {
@@ -2341,7 +2341,8 @@ describe("organize (core create agent loop)", () => {
     expect(rDrop1.ok).toBe(true);
     if (!rDrop1.ok) return;
     expect(rDrop1.dropped.some((d) => d.id === "wallet")).toBe(true);
-    expect(rDrop1.record.paragraphHashes).toEqual([]);
+    expect(rDrop1.record.paragraphHashes).toHaveLength(1);
+    expect(rDrop1.record.retry).toEqual(rDrop1.record.paragraphHashes);
     // Re-running organize with identical idea MUST call model (not skip) and tag [1] [NEW/CHANGED]!
     const mDrop2 = scriptedModel([
       {
@@ -2483,10 +2484,10 @@ describe("organize (core create agent loop)", () => {
     expect(mPlug2.requests).toHaveLength(1);
     expect(
       rPlug2.record.items.find((e) => e.item.id === "goal")?.item.type,
-    ).toBe("quest");
+    ).toBe("p#quest");
   });
 
-  it("fix-6 #2: tracks unresolved rejected items across batches, clears on fix or remove, and drops with heading hashes excluded", async () => {
+  it("tracks rejected items on the pending ledger across batches, clears on fix or remove, and keeps dropped heading hashes in retry", async () => {
     const idea = "# 银币钱包\n\n广场上有个钱包。\n";
 
     // (a) Batch 1 submits valid square + invalid wallet (no done); batch 2 sends done alone ->
@@ -2610,7 +2611,7 @@ describe("organize (core create agent loop)", () => {
     expect(rRetry.ok).toBe(true);
     expect(mRetry.requests).toHaveLength(1);
 
-    // An entry with neither id nor name is dropped by the label the feedback names.
+    // Non-object and idless entries receive distinct bang keys (`!1`) cleared only via `remove`.
     const mNameless = scriptedModel([
       {
         toolCalls: [
@@ -2631,16 +2632,14 @@ describe("organize (core create agent loop)", () => {
         ],
       },
       {
-        toolCalls: [
-          { name: "draft", input: { remove: ["items[1]"], done: true } },
-        ],
+        toolCalls: [{ name: "draft", input: { remove: ["!1"], done: true } }],
       },
     ]);
     const rNameless = await organize({ idea, model: mNameless });
     mNameless.assertDone();
     expect(rNameless).toMatchObject({ ok: true, dropped: [] });
 
-    // (c) Idless rejected item tracked by type + name, blocks done, cleared once resubmitted with valid id.
+    // (c) Idless rejected item gets `!1`, blocks done, and is cleared by resubmitting with id AND removing `!1`.
     const mIdless = scriptedModel([
       {
         toolCalls: [
@@ -2680,6 +2679,7 @@ describe("organize (core create agent loop)", () => {
                   },
                 },
               ],
+              remove: ["!1"],
               done: true,
             },
           },
@@ -2694,10 +2694,10 @@ describe("organize (core create agent loop)", () => {
     const idlessFb = mIdless.requests[2]!.messages.filter(
       (m) => m.role === "tool",
     ).at(-1)!.text;
-    expect(idlessFb).toContain("皮钱包");
+    expect(idlessFb).toContain("!1");
   });
 
-  it("fix-6 #3: rejects done once when deleted or edited paragraphs leave carried questions un-withdrawn, and accepts second done", async () => {
+  it("rejects done once when deleted or edited paragraphs leave carried questions un-withdrawn, and accepts second done", async () => {
     const idea1 = "开局在院子。\n\n门要不要上锁还没定。\n";
     const r1 = await organize({
       idea: idea1,
@@ -2782,7 +2782,7 @@ describe("organize (core create agent loop)", () => {
     expect(rKeep.record.questions.map((q) => q.number)).toEqual([1]);
   });
 
-  it("fix-6 #12: includes loaded plugin package descriptions in organize system prompt", async () => {
+  it("includes loaded plugin package descriptions in organize system prompt", async () => {
     const weatherPlug = loadPackage(
       new Map([
         [
@@ -2827,5 +2827,408 @@ describe("organize (core create agent loop)", () => {
     expect(sysPrompt).toContain("Active plugins:");
     expect(sysPrompt).toContain("weather-desc");
     expect(sysPrompt).toContain("追踪港口天气与迷雾变化，适合航海世界。");
+  });
+
+  it("records duplicate ids and items-plus-remove conflicts on the pending ledger until fixed or removed", async () => {
+    const idea = "广场上有两个钱袋。\n";
+
+    // (a) Same paragraph submits square + two `id: purse`, then bare `done: true` x4 ->
+    //     done is rejected listing purse; after 4 retries purse is dropped and paragraph hash is in retry.
+    const mDup = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              world: { id: "sq", name: "广场", language: "zh-CN" },
+              start: { item: "square", from: [1] },
+              items: [
+                {
+                  from: [1],
+                  item: { type: "place", id: "square", name: "广场" },
+                },
+                {
+                  from: [1],
+                  item: {
+                    type: "thing",
+                    id: "purse",
+                    name: "布钱袋",
+                    stock: { square: 1 },
+                  },
+                },
+                {
+                  from: [1],
+                  item: {
+                    type: "thing",
+                    id: "purse",
+                    name: "皮钱袋",
+                    stock: { square: 1 },
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+    ]);
+    const rDup = await organize({ idea, model: mDup });
+    mDup.assertDone();
+    expect(rDup.ok).toBe(true);
+    if (!rDup.ok) return;
+    expect(rDup.dropped.map((d) => d.id)).toEqual(["purse"]);
+    expect(rDup.record.paragraphHashes).toHaveLength(1);
+    expect(rDup.record.retry).toHaveLength(1);
+    expect(countUnorganizedParagraphs(idea, rDup.record)).toBe(1);
+
+    // (b) Same id in both `items` and `remove` -> bare `done` rejected listing purse; valid resubmit clears it.
+    const mBoth = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              world: { id: "sq", name: "广场", language: "zh-CN" },
+              start: { item: "square", from: [1] },
+              items: [
+                {
+                  from: [1],
+                  item: { type: "place", id: "square", name: "广场" },
+                },
+                {
+                  from: [1],
+                  item: {
+                    type: "thing",
+                    id: "purse",
+                    name: "钱袋",
+                    stock: { square: 1 },
+                  },
+                },
+              ],
+              remove: ["purse"],
+            },
+          },
+        ],
+      },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              items: [
+                {
+                  from: [1],
+                  item: {
+                    type: "thing",
+                    id: "purse",
+                    name: "钱袋",
+                    stock: { square: 1 },
+                  },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+    ]);
+    const rBoth = await organize({ idea, model: mBoth });
+    mBoth.assertDone();
+    expect(rBoth.ok).toBe(true);
+    if (!rBoth.ok) return;
+    expect(rBoth.dropped).toEqual([]);
+    const bothFb = mBoth.requests[2]!.messages.filter(
+      (m) => m.role === "tool",
+    ).at(-1)!.text;
+    expect(bothFb).toContain("purse");
+  });
+
+  it("assigns distinct bang keys to idless rejected items without clearing them by type or deleting accepted items of the same name", async () => {
+    const idea = "广场上有茶叶和铃铛。\n";
+
+    // (a) Two nameless idless things get !1 and !2; submitting a valid tea (`type: thing`) clears NEITHER;
+    //     bare done rejects listing BOTH !1 and !2; removing ["!1", "!2"] clears both.
+    const mTwoAnon = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              world: { id: "sq", name: "广场", language: "zh-CN" },
+              start: { item: "square", from: [1] },
+              items: [
+                {
+                  from: [1],
+                  item: { type: "place", id: "square", name: "广场" },
+                },
+                { from: [1], item: { type: "thing", stock: { square: 1 } } },
+                { from: [1], item: { type: "thing", stock: { square: 2 } } },
+              ],
+            },
+          },
+        ],
+      },
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              items: [
+                {
+                  from: [1],
+                  item: {
+                    type: "thing",
+                    id: "tea",
+                    name: "茶叶",
+                    stock: { square: 1 },
+                  },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              remove: ["!1", "!2"],
+              done: true,
+            },
+          },
+        ],
+      },
+    ]);
+    const rTwoAnon = await organize({ idea, model: mTwoAnon });
+    mTwoAnon.assertDone();
+    expect(rTwoAnon.ok).toBe(true);
+    if (!rTwoAnon.ok) return;
+    const anonFb = mTwoAnon.requests[2]!.messages.filter(
+      (m) => m.role === "tool",
+    ).at(-1)!.text;
+    expect(anonFb).toContain("!1");
+    expect(anonFb).toContain("!2");
+    expect(rTwoAnon.record.items.map((e) => e.item.id)).toEqual([
+      "square",
+      "tea",
+    ]);
+
+    // (b) Accepted `id: bell` + idless rejected item `{ type: thing, name: bell }` (`!1`):
+    //     `remove: ["!1"]` removes ONLY `!1` while preserving accepted `id: bell`!
+    const mBell = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              world: { id: "sq", name: "广场", language: "zh-CN" },
+              start: { item: "square", from: [1] },
+              items: [
+                {
+                  from: [1],
+                  item: { type: "place", id: "square", name: "广场" },
+                },
+                {
+                  from: [1],
+                  item: {
+                    type: "thing",
+                    id: "bell",
+                    name: "bell",
+                    stock: { square: 1 },
+                  },
+                },
+                {
+                  from: [1],
+                  item: { type: "thing", name: "bell", stock: { square: 1 } },
+                },
+              ],
+            },
+          },
+        ],
+      },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+      { toolCalls: [{ name: "draft", input: { remove: ["!1"], done: true } }] },
+    ]);
+    const rBell = await organize({ idea, model: mBell });
+    mBell.assertDone();
+    expect(rBell.ok).toBe(true);
+    if (!rBell.ok) return;
+    expect(rBell.record.items.map((e) => e.item.id)).toEqual([
+      "square",
+      "bell",
+    ]);
+  });
+
+  it("keeps paragraphHashes complete and tracks dropped paragraphs in retry so deleting a dropped paragraph triggers re-organize and question review", async () => {
+    const idea1 = "开局在广场。\n\n门要不要上锁还没定，旁边有个坏钱包。\n";
+    const m1 = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              world: { id: "sq", name: "广场", language: "zh-CN" },
+              items: [
+                {
+                  from: [1],
+                  item: { type: "place", id: "square", name: "广场" },
+                },
+                {
+                  from: [2],
+                  item: {
+                    type: "thing",
+                    id: "wallet",
+                    name: "钱包",
+                    stock: { square: -1 },
+                  },
+                },
+              ],
+              questions: [
+                {
+                  question: "门要上锁吗？",
+                  why: "第 2 段未定。",
+                  suggest: "默认上锁。",
+                  blocking: true,
+                },
+              ],
+            },
+          },
+        ],
+      },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+    ]);
+    const r1 = await organize({ idea: idea1, model: m1 });
+    m1.assertDone();
+    expect(r1.ok).toBe(true);
+    if (!r1.ok) return;
+    expect(r1.dropped.map((d) => d.id)).toEqual(["wallet"]);
+    expect(r1.record.paragraphHashes).toHaveLength(2);
+    expect(r1.record.retry).toHaveLength(1);
+    expect(countUnorganizedParagraphs(idea1, r1.record)).toBe(1);
+
+    // Delete paragraph 2 -> MUST NOT skip with 0 requests; rejects bare done for #1 then accepts withdraw + start!
+    const idea2 = "开局在广场。\n";
+    const m2 = scriptedModel([
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              withdraw: [1],
+              start: { item: "square", from: [1] },
+              done: true,
+            },
+          },
+        ],
+      },
+    ]);
+    const r2 = await organize({ idea: idea2, record: r1.record, model: m2 });
+    m2.assertDone();
+    expect(r2.ok).toBe(true);
+    if (!r2.ok) return;
+    expect(m2.requests).toHaveLength(2);
+    expect(r2.record.questions).toEqual([]);
+    expect(r2.record.retry).toBeUndefined();
+  });
+
+  it("places stale plugin-table rows with intact quotes on the pending ledger so bare done cannot drop them silently", async () => {
+    const plugV1 = loadPackage(
+      new Map([
+        [
+          "package.yaml",
+          [
+            "kind: plugin",
+            "id: p",
+            "name: 任务插件",
+            "items:",
+            "  - { type: type, id: quest, name: 任务, fields: { steps: [event] } }",
+          ].join("\n"),
+        ],
+      ]),
+    );
+    const plugV2 = loadPackage(
+      new Map([
+        [
+          "package.yaml",
+          [
+            "kind: plugin",
+            "id: p",
+            "name: 任务插件",
+            "items:",
+            "  - { type: type, id: quest, name: 任务, fields: { steps: [event], goal: text } }",
+          ].join("\n"),
+        ],
+      ]),
+    );
+    const idea = "开局在广场，任务是找到银钥匙。\n";
+    const r1 = await organize({
+      idea,
+      plugins: [plugV1],
+      model: scriptedModel([
+        {
+          toolCalls: [
+            {
+              name: "draft",
+              input: {
+                world: { id: "sq", name: "广场", language: "zh-CN" },
+                start: { item: "square", from: [1] },
+                items: [
+                  {
+                    from: [1],
+                    item: { type: "place", id: "square", name: "广场" },
+                  },
+                  {
+                    from: [1],
+                    item: {
+                      type: "quest",
+                      id: "find-key",
+                      name: "找钥匙",
+                      steps: ["找到银钥匙"],
+                    },
+                  },
+                ],
+                done: true,
+              },
+            },
+          ],
+        },
+      ]),
+    });
+    expect(r1.ok).toBe(true);
+    if (!r1.ok) return;
+    // Rule 2: plugin table type stored as qualified full ref `p#quest`!
+    expect(
+      r1.record.items.find((e) => e.item.id === "find-key")?.item.type,
+    ).toBe("p#quest");
+
+    // Plugin upgrades requiring `goal`; model sends bare `done: true` x4 -> MUST reject & report dropped + retry!
+    const m2 = scriptedModel([
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+    ]);
+    const r2 = await organize({
+      idea,
+      record: r1.record,
+      plugins: [plugV2],
+      model: m2,
+    });
+    m2.assertDone();
+    expect(r2.ok).toBe(true);
+    if (!r2.ok) return;
+    expect(r2.dropped.map((d) => d.id)).toEqual(["find-key"]);
+    expect(r2.record.retry).toHaveLength(1);
+    expect(countUnorganizedParagraphs(idea, r2.record)).toBe(1);
   });
 });

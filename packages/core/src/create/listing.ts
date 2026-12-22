@@ -10,6 +10,7 @@ import {
   extraPackageRejection,
   findType,
 } from "../items/index.js";
+import { parseRef } from "../refs.js";
 import {
   flatText,
   formatRuleListing,
@@ -21,11 +22,13 @@ import {
   PLAYER,
   type Json,
   type LoadedPackage,
+  type OtherItem,
   type Problem,
   type TypeItem,
 } from "../types.js";
 import { isRecord } from "../values.js";
 import { countUnorganizedParagraphs, say } from "./choices.js";
+import { computePluginHashes, samePluginHashes } from "./record.js";
 import { splitIdea } from "./split.js";
 import type { CreateRecord, DroppedItem, RecordedItem } from "./types.js";
 
@@ -40,6 +43,8 @@ export interface CreateListingOptions {
   readonly idea: string;
   readonly record: CreateRecord;
   readonly ruleInspection?: RuleLockInspection;
+  /** Active `--with` packages loaded alongside the world. */
+  readonly withPackages?: readonly LoadedPackage[];
   /** Active plugin type definitions for rendering table names and event/effect field meanings. */
   readonly pluginTypes?: readonly TypeItem[];
   /** Broken items or invalid draft entries skipped after 3 done retries. */
@@ -77,10 +82,11 @@ export interface WorldReadinessSummary {
   readonly hasErrors: boolean;
 }
 
-/** POSIX-literal single-quoting so `$`, backticks, or spaces never expand in shells. */
-export function quoteShellArg(arg: string): string {
-  if (/^[\w./:@%+=,-]+$/.test(arg)) return arg;
-  return `'${arg.replace(/'/g, "'\\''")}'`;
+/** POSIX-literal single-quoting; path arguments starting with `-` get `./` prefixed. */
+export function quoteShellArg(arg: string, asPath = true): string {
+  const value = asPath && arg.startsWith("-") ? `./${arg}` : arg;
+  if (/^[\w./:@%+=,-]+$/.test(value)) return value;
+  return `'${value.replace(/'/g, "'\\''")}'`;
 }
 
 /** Shared `<模型>` explanation line placed on its own line after any command using `<模型>`. */
@@ -117,6 +123,13 @@ export function assessWorldReadiness(
   const nMiss = countOf("missing");
   const nInactive = inspection?.inactiveEffects ?? 0;
   const isPlugin = inspection?.package.info?.kind === "plugin";
+  const activePlugins = input.withPackages?.filter(
+    (p) => p.info?.kind === "plugin",
+  );
+  const pluginsChanged =
+    record !== undefined &&
+    activePlugins !== undefined &&
+    !samePluginHashes(record.plugins, computePluginHashes(activePlugins));
 
   const formatErr = (p: Problem): string => {
     const target = [p.item, p.field].filter(Boolean).join(".");
@@ -151,10 +164,15 @@ export function assessWorldReadiness(
     }
     if (nInactive > 0) {
       reasons.push(
-        t(
-          `还有 ${nInactive} 条已译效果现在用不上（插件表变了或没加载），玩的时候不会生效${hasRecord ? "，请重新整理" : ""}。`,
-          `${nInactive} translated effect(s) are currently inactive (plugin table changed or not loaded) and will not take effect during play${hasRecord ? "; re-organize to update" : ""}.`,
-        ),
+        pluginsChanged
+          ? t(
+              `还有 ${nInactive} 条已译效果现在用不上（插件表变了或没加载），玩的时候不会生效，请重新整理。`,
+              `${nInactive} translated effect(s) are currently inactive (plugin table changed or not loaded) and will not take effect during play; re-organize to update.`,
+            )
+          : t(
+              `还有 ${nInactive} 条已译效果现在用不上（插件表变了或没加载），玩的时候不会生效；可以把那句话改写一下，或者换回原来的插件。`,
+              `${nInactive} translated effect(s) are currently inactive (plugin table changed or not loaded) and will not take effect during play; rewrite that sentence or switch back to the previous plugin.`,
+            ),
       );
     }
     return reasons;
@@ -215,6 +233,7 @@ export function assessWorldReadiness(
   let canOpen = false;
   let hasErrors = false;
   const cantOpenReasons: string[] = [];
+  let unmatchedTableItems: OtherItem[] = [];
   if (inspection) {
     const worldId = inspection.package.info?.id;
     const withPackages = input.withPackages;
@@ -247,6 +266,27 @@ export function assessWorldReadiness(
         );
       }
     }
+    const activePkgIds = new Set(playLibrary.packages.map((p) => p.id));
+    const activeTypes = [...playLibrary.items.values()].filter(
+      (i): i is TypeItem => i.type === "type",
+    );
+    unmatchedTableItems = [...playLibrary.items.values()].filter(
+      (i): i is OtherItem => {
+        if (
+          i.package !== worldId ||
+          i.type !== "other" ||
+          i.definedBy !== undefined
+        ) {
+          return false;
+        }
+        const pkg = parseRef(i.typeName)?.package;
+        if (pkg) return activePkgIds.has(pkg);
+        // With a record every plugin it names is loaded, so a bare name fits none.
+        if (record !== undefined) return true;
+        const found = findType(activeTypes, i.typeName, worldId ?? "");
+        return found.ok || found.kind === "ambiguous";
+      },
+    );
   } else {
     if (blocking.length > 0) {
       for (const q of blocking) {
@@ -272,6 +312,17 @@ export function assessWorldReadiness(
   }
 
   const inactiveReasons = inactiveRuleReasons();
+  if (unmatchedTableItems.length > 0) {
+    const names = unmatchedTableItems
+      .map((i) => t(`「${flatText(i.name)}」`, `"${flatText(i.name)}"`))
+      .join(t("、", ", "));
+    inactiveReasons.push(
+      t(
+        `${names} 和插件的表对不上，玩的时候只当资料，不会推进也不给奖励。`,
+        `${names} ${unmatchedTableItems.length === 1 ? "does" : "do"} not match the plugin table; during play ${unmatchedTableItems.length === 1 ? "it is" : "they are"} only read as material (no progress or rewards).`,
+      ),
+    );
+  }
   if (unorganized > 0) {
     inactiveReasons.push(
       t(
@@ -337,7 +388,7 @@ export function assessWorldReadiness(
     hasRecord &&
     (ideaModified ||
       unorganized > 0 ||
-      nInactive > 0 ||
+      pluginsChanged ||
       (!hasBlocking && record.start !== undefined && !inspection));
 
   return {
@@ -379,7 +430,7 @@ export function formatNextStepLines(opts: {
     ? ` --config ${quoteShellArg(commands.configPath)}`
     : "";
   const unknownModel = commands?.modelSlot === undefined;
-  const modelFlag = ` --model ${unknownModel ? t("<模型>", "<model>") : quoteShellArg(commands!.modelSlot!)}`;
+  const modelFlag = ` --model ${unknownModel ? t("<模型>", "<model>") : quoteShellArg(commands!.modelSlot!, false)}`;
   const createCmd = `covel create ${dir}${withFlags}${modelFlag}${configFlag}`;
   const rulesModelCmd = `covel rules ${dir}${withFlags}${modelFlag}${configFlag}`;
   const rulesConfirmCmd = `covel rules ${dir}${withFlags} --confirm all${configFlag}`;
@@ -571,6 +622,7 @@ export function formatCreateListing(options: CreateListingOptions): string {
   const readiness = assessWorldReadiness(
     {
       inspection: ruleInspection,
+      withPackages: options.withPackages,
       record,
       ideaModified: options.ideaModified === true,
       unorganizedParagraphs: unorganized,

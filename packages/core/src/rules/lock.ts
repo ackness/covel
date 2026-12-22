@@ -377,7 +377,7 @@ export function openRuleLock(
     // Staleness depends only on the source package; any sentence still in source stays verbatim.
     if (!effectSentenceInItem(entry, ownItemsById.get(entry.item))) {
       staleEffectKeys.add(key);
-    } else {
+    } else if (entry.effect !== undefined) {
       inactiveEffects++;
     }
   }

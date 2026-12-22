@@ -19,7 +19,6 @@ import {
   formatRuleListing,
   GENERATED_ITEMS_FILE,
   GENERATED_PACKAGE_FILE,
-  hashPluginDefinitions,
   IDEA_FILE,
   inspectRuleLock,
   loadPackage,
@@ -30,7 +29,6 @@ import {
   packageNeedsConsent,
   parseCreateRecord,
   pickPlainLanguage,
-  qualifyRecordPluginTypes,
   quoteShellArg,
   RECORD_FILE,
   say,
@@ -223,17 +221,20 @@ export async function runCreate(options: CreateOptions): Promise<CreateResult> {
       : ({ ok: true, choices: undefined } as const);
     if (!parsedChoices.ok) return fail(parsedChoices.error);
 
-    // 5. Load --with plugins, validate record against its recorded plugins, and qualify conflicting bare table names.
+    // 5. Load --with plugins and ensure every plugin recorded in idea.record.yaml is present.
     const pluginsRes = loadWithPlugins(withDirs);
     if (!pluginsRes.ok) return fail(pluginsRes.error);
     const { withPkgs, pluginTypes } = pluginsRes;
 
-    const qualify = (rec: CreateRecord) =>
-      checkRecordPlugins(rec, withPkgs, pluginTypes, options.dir, uiLang);
+    const checkMissing = (rec: CreateRecord) => {
+      const missing = missingRecordPlugins(rec, withPkgs);
+      return missing.length > 0
+        ? formatMissingPluginsError(missing, options.dir, uiLang)
+        : undefined;
+    };
     if (record) {
-      const checked = qualify(record);
-      if (!checked.ok) return fail(checked.error);
-      record = checked.record;
+      const missErr = checkMissing(record);
+      if (missErr) return fail(missErr);
     }
 
     const emitListing = (
@@ -249,6 +250,7 @@ export async function runCreate(options: CreateOptions): Promise<CreateResult> {
         formatCreateListing({
           idea: ideaFile.text,
           record: rec,
+          withPackages: withPkgs,
           pluginTypes,
           ruleInspection:
             extra && "inspection" in extra
@@ -347,9 +349,8 @@ export async function runCreate(options: CreateOptions): Promise<CreateResult> {
 
     for (;;) {
       if (record) {
-        const checked = qualify(record);
-        if (!checked.ok) return fail(checked.error);
-        record = checked.record;
+        const missErr = checkMissing(record);
+        if (missErr) return fail(missErr);
       }
       const ideaBeforeModel = readIdea();
       const unseenChoicesOnly =
@@ -637,75 +638,30 @@ function readRecordIfPresent(
   }
   const parsed = parseCreateRecord(raw);
   if (!parsed.ok) return errResult(invalidRecordError(parsed.error));
-  if (withPkgs && Object.keys(parsed.record.plugins).length > 0) {
-    const checked = checkRecordPlugins(
-      parsed.record,
-      withPkgs,
-      undefined,
-      displayDir ?? root,
-      pickPlainLanguage(parsed.record.world.language, ""),
-    );
-    if (!checked.ok) return checked;
+  if (withPkgs) {
+    const missing = missingRecordPlugins(parsed.record, withPkgs);
+    if (missing.length > 0) {
+      return errResult(
+        formatMissingPluginsError(
+          missing,
+          displayDir ?? root,
+          pickPlainLanguage(parsed.record.world.language, ""),
+        ),
+      );
+    }
   }
   return { ok: true, record: parsed.record, raw };
 }
 
-export function resolveOrigPlugins(
+/** Returns recorded plugin IDs missing from the currently provided `--with` packages. */
+export function missingRecordPlugins(
   record: CreateRecord,
   withPkgs: readonly LoadedPackage[],
-): {
-  readonly missing: string[];
-  readonly origTypes: TypeItem[];
-  readonly changedPlugins: ReadonlySet<string>;
-} {
-  const byId = new Map(
-    withPkgs.flatMap((p) => (p.info ? [[p.info.id, p] as const] : [])),
-  );
-  const recordedIds = Object.keys(record.plugins).sort();
-  const missing = recordedIds.filter((id) => !byId.has(id));
-  const origPkgs = recordedIds.flatMap((id) => {
-    const pkg = byId.get(id);
-    return pkg ? [pkg] : [];
-  });
-  const changedPlugins = new Set<string>();
-  for (const pkg of origPkgs) {
-    const id = pkg.info!.id;
-    if (hashPluginDefinitions(pkg) !== record.plugins[id]) {
-      changedPlugins.add(id);
-    }
-  }
-  return {
-    missing,
-    origTypes: extractPluginTypes(origPkgs),
-    changedPlugins,
-  };
-}
-
-function checkRecordPlugins(
-  record: CreateRecord,
-  withPkgs: readonly LoadedPackage[],
-  activePluginTypes: readonly TypeItem[] | undefined,
-  dir: string,
-  lang: PlainLanguage,
-):
-  | { readonly ok: true; readonly record: CreateRecord }
-  | { readonly ok: false; readonly error: string } {
-  const { missing, origTypes, changedPlugins } = resolveOrigPlugins(
-    record,
-    withPkgs,
-  );
-  if (missing.length > 0) {
-    return errResult(formatMissingPluginsError(missing, dir, lang));
-  }
-  const qual = qualifyRecordPluginTypes(
-    record,
-    origTypes,
-    activePluginTypes,
-    changedPlugins,
-  );
-  return qual.ok
-    ? { ok: true, record: qual.record }
-    : errResult(invalidRecordError(qual.error));
+): string[] {
+  const loaded = new Set(withPkgs.flatMap((p) => (p.info ? [p.info.id] : [])));
+  return Object.keys(record.plugins)
+    .sort()
+    .filter((id) => !loaded.has(id));
 }
 
 const errResult = (error: string) => ({ ok: false as const, error });

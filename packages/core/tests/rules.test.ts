@@ -1860,7 +1860,7 @@ describe("plain-language rule rendering (zh & en snapshots and edge cases)", () 
     expect(en).toContain('"登记.ok" does not hold');
   });
 
-  it("fix-6 #9: describes condition-only triggers as firing once each time the condition becomes true", () => {
+  it("describes condition-only triggers as firing once each time the condition becomes true", () => {
     const pkgFiles = files({
       "package.yaml": "kind: world\nid: w\nlanguage: zh-CN\nstart: room\n",
       "items.yaml": [
@@ -1893,7 +1893,7 @@ describe("plain-language rule rendering (zh & en snapshots and edge cases)", () 
     );
   });
 
-  it("fix-6 #11: quotes string values in comparisons to distinguish booleans from text while keeping secrets unquoted", () => {
+  it("quotes string values in comparisons to distinguish booleans from text while keeping secrets unquoted", () => {
     const pkgFiles = files({
       "package.yaml": "kind: world\nid: w\nlanguage: zh-CN\nstart: room\n",
       "items.yaml": [

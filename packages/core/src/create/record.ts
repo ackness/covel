@@ -67,6 +67,7 @@ export const DISALLOWED_KERNEL_TYPES = new Set(
 const ROOT_KEYS = [
   "ideaHash",
   "paragraphHashes",
+  "retry",
   "plugins",
   "world",
   "start",
@@ -175,11 +176,8 @@ export type ParseRecordResult =
   | { readonly ok: true; readonly record: CreateRecord }
   | { readonly ok: false; readonly error: string };
 
-/** Strictly parses and validates `idea.record.yaml`; never guesses on broken data. */
-export function parseCreateRecord(
-  text: string,
-  pluginTypes?: readonly TypeItem[],
-): ParseRecordResult {
+/** Strictly parses and validates `idea.record.yaml` shape; never checks live plugin tables. */
+export function parseCreateRecord(text: string): ParseRecordResult {
   const parseProblems: Problem[] = [];
   const docs = parseDocs(text, "yaml", (message, at) => {
     parseProblems.push({
@@ -229,6 +227,10 @@ export function parseCreateRecord(
     errors,
     readHash,
   );
+  const retry =
+    root.retry === undefined
+      ? undefined
+      : readList(root.retry, "retry", errors, readHash);
   const plugins = readPluginHashes(root.plugins, errors);
   const suggests = readList(root.suggests, "suggests", errors, readPkgId);
   const world = readWorld(root.world, errors);
@@ -238,7 +240,6 @@ export function parseCreateRecord(
     root.items,
     world?.id,
     plugins ? Object.keys(plugins) : undefined,
-    pluginTypes,
     errors,
   );
   const nextNumber = readPosInt(root.nextNumber, "nextNumber", errors);
@@ -336,6 +337,7 @@ export function parseCreateRecord(
     record: {
       ideaHash: ideaHash!,
       paragraphHashes: paragraphHashes!,
+      ...(retry && retry.length > 0 ? { retry } : {}),
       plugins: plugins!,
       world: world!,
       ...(start !== undefined ? { start } : {}),
@@ -537,148 +539,17 @@ export function validateDraftItem(
       );
     }
   }
+  const finalItem = matchedType
+    ? { ...normalizedRaw, type: matchedType.ref }
+    : normalizedRaw;
   return errors.length > 0
     ? { ok: false, errors }
     : {
         ok: true,
         id: rawId,
-        item: canonicalItemRecord(normalizedRaw),
+        item: canonicalItemRecord(finalItem),
         matchedType,
       };
-}
-
-function stalePluginMatch(
-  entry: RecordedItem,
-  label: string,
-  worldId: string,
-  origPluginTypes: readonly TypeItem[],
-  recordedPlugins: readonly string[],
-  changedPlugins: ReadonlySet<string> | undefined,
-):
-  | { readonly ok: true; readonly matchedType?: TypeItem }
-  | { readonly ok: false } {
-  if (!changedPlugins || changedPlugins.size === 0) return { ok: false };
-  const rawType = String(entry.item.type).trim();
-  const parsed = parseRef(rawType);
-  if (!parsed || parsed.key !== undefined || parsed.path.length > 0) {
-    return { ok: false };
-  }
-  // Keep strict validation on item structure (id, disallowed kernel types, common fields).
-  const shape = validateDraftItem(entry.item, label, worldId, undefined, {
-    plugins: recordedPlugins,
-  });
-  if (!shape.ok) return { ok: false };
-  if (parsed.package !== undefined) {
-    return changedPlugins.has(parsed.package) ? { ok: true } : { ok: false };
-  }
-  const found = findType(origPluginTypes, rawType, worldId);
-  if (found.ok) {
-    return changedPlugins.has(found.type.package)
-      ? { ok: true, matchedType: found.type }
-      : { ok: false };
-  }
-  if (found.kind === "ambiguous") {
-    return found.candidates.some((t) => changedPlugins.has(t.package))
-      ? { ok: true }
-      : { ok: false };
-  }
-  return { ok: true };
-}
-
-/**
- * Validates every non-kernel item in `record` against `origPluginTypes` (the
- * plugins recorded in `record.plugins`). Items belonging to a plugin whose
- * definition hash changed (`changedPlugins`) are allowed through for
- * re-organization instead of failing as a corrupted record. When
- * `activePluginTypes` introduces a same-named table conflict, rewrites
- * affected bare types to `pkg#id`.
- */
-export function qualifyRecordPluginTypes(
-  record: CreateRecord,
-  origPluginTypes: readonly TypeItem[],
-  activePluginTypes?: readonly TypeItem[],
-  changedPlugins?: ReadonlySet<string>,
-):
-  | {
-      readonly ok: true;
-      readonly record: CreateRecord;
-      readonly changed: boolean;
-    }
-  | { readonly ok: false; readonly error: string } {
-  let changed = false;
-  const recordedPlugins = Object.keys(record.plugins);
-  const nextItems: RecordedItem[] = [];
-  for (let i = 0; i < record.items.length; i++) {
-    const entry = record.items[i]!;
-    const rawType = String(entry.item.type).trim();
-    if (KERNEL_DRAFT_TYPES.has(rawType)) {
-      nextItems.push(entry);
-      continue;
-    }
-    const label = `items[${i}].item`;
-    const checked = validateDraftItem(
-      entry.item,
-      label,
-      record.world.id,
-      origPluginTypes,
-    );
-    let matchedType: TypeItem | undefined;
-    if (checked.ok) {
-      matchedType = checked.matchedType;
-    } else {
-      const stale = stalePluginMatch(
-        entry,
-        label,
-        record.world.id,
-        origPluginTypes,
-        recordedPlugins,
-        changedPlugins,
-      );
-      if (!stale.ok) {
-        return {
-          ok: false,
-          error: `${RECORD_FILE} is invalid: ${checked.errors.join("; ")}`,
-        };
-      }
-      matchedType = stale.matchedType;
-    }
-    if (
-      activePluginTypes &&
-      matchedType &&
-      !findType(activePluginTypes, rawType, record.world.id).ok
-    ) {
-      changed = true;
-      nextItems.push({
-        from: entry.from,
-        item: canonicalItemRecord({
-          ...entry.item,
-          type: matchedType.ref,
-        }),
-      });
-    } else {
-      nextItems.push(entry);
-    }
-  }
-  return {
-    ok: true,
-    record: changed ? { ...record, items: nextItems } : record,
-    changed,
-  };
-}
-
-/** Validates that every non-kernel item in an already-parsed record matches `pluginTypes`. */
-export function validateRecordPluginTypes(
-  record: CreateRecord,
-  pluginTypes: readonly TypeItem[],
-  changedPlugins?: ReadonlySet<string>,
-): string | undefined {
-  const res = qualifyRecordPluginTypes(
-    record,
-    pluginTypes,
-    undefined,
-    changedPlugins,
-  );
-  return res.ok ? undefined : res.error;
 }
 
 /** Serializes a CreateRecord to canonical deterministic `idea.record.yaml` text. */
@@ -686,6 +557,9 @@ export function formatCreateRecord(record: CreateRecord): string {
   const payload: Record<string, unknown> = {
     ideaHash: record.ideaHash,
     paragraphHashes: [...record.paragraphHashes],
+    ...(record.retry && record.retry.length > 0
+      ? { retry: [...record.retry] }
+      : {}),
     plugins: Object.fromEntries(
       Object.entries(record.plugins).sort(([a], [b]) =>
         a < b ? -1 : a > b ? 1 : 0,
@@ -906,7 +780,6 @@ function readRecordedItems(
   val: Json | undefined,
   worldId: string | undefined,
   plugins: readonly string[] | undefined,
-  pluginTypes: readonly TypeItem[] | undefined,
   errors: string[],
 ): RecordedItem[] | undefined {
   const seenIds = new Set<string>();
@@ -920,7 +793,7 @@ function readRecordedItems(
       obj.item,
       `${where}.item`,
       worldId ?? "world",
-      pluginTypes,
+      undefined,
       { plugins },
     );
     if (!checked.ok) {

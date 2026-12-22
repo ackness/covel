@@ -874,30 +874,33 @@ export function resolveGameLibraries(opts: {
     "English";
   const lang = pickPlainLanguage(language, worldInfo?.name ?? "");
 
-  // Build ONE secret matcher covering every secret across all packages in this manifest.
-  const allSecretsMatcher = createSecretMatcher([
-    ...allRes.library.items.values(),
-    ...packages.flatMap((p) => [
-      ...p.items,
-      ...p.rules.flatMap((r) => r.items),
-    ]),
-  ]);
+  // Build ONE secret matcher lazily only when a plugin manifest or conflict actually needs it.
+  let cachedSecretMatcher: SecretMatcher | undefined;
+  const getSecretMatcher = (): SecretMatcher =>
+    (cachedSecretMatcher ??= createSecretMatcher([
+      ...allRes.library.items.values(),
+      ...packages.flatMap((p) => [
+        ...p.items,
+        ...p.rules.flatMap((r) => r.items),
+      ]),
+    ]));
   const scopeCache = new Map<AssembledLibrary, ConsentScope>();
   const scopeFor = (assembled: AssembledLibrary): ConsentScope => {
     let cached = scopeCache.get(assembled);
     if (!cached) {
+      const matcher = getSecretMatcher();
       const { active, library, originals } = assembled;
       cached = {
         assembled,
         allItems: [...library.items.values()],
         lang,
-        secretMatcher: allSecretsMatcher,
-        playerIndex: createPlayerNameIndex(library, lang, allSecretsMatcher),
+        secretMatcher: matcher,
+        playerIndex: createPlayerNameIndex(library, lang, matcher),
         originalSentences: collectOriginalSentences(
           active.values(),
           library,
           originals,
-          allSecretsMatcher,
+          matcher,
         ),
       };
       scopeCache.set(assembled, cached);
@@ -1044,11 +1047,13 @@ export function resolveGameLibraries(opts: {
 
   // Build sorted PendingPackage list.
   const safeAny = (text: string, forceRedact = false) =>
-    allSecretsMatcher.safe(text, lang, forceRedact);
+    getSecretMatcher().safe(text, lang, forceRedact);
   const pkgNameById = new Map<string, string>();
-  for (const p of packages) {
-    if (p.info && !pkgNameById.has(p.info.id)) {
-      pkgNameById.set(p.info.id, safeAny(p.info.name));
+  if (unagreed.size > 0) {
+    for (const p of packages) {
+      if (p.info && !pkgNameById.has(p.info.id)) {
+        pkgNameById.set(p.info.id, safeAny(p.info.name));
+      }
     }
   }
   const pendingPackages: PendingPackage[] = [...unagreed.values()]
@@ -1066,7 +1071,6 @@ export function resolveGameLibraries(opts: {
 
   // Build replacement conflicts across active + pending candidate packages.
   const conflicts: ReplaceConflict[] = [];
-  const allScope = scopeFor(allRes);
   const allTargets = [...extraRepls.keys()].sort(cmpRef);
   for (const target of allTargets) {
     const byPkg = extraRepls.get(target)!;
@@ -1087,6 +1091,7 @@ export function resolveGameLibraries(opts: {
 
     const orig = allRes.originals.get(target) ?? cur.originals.get(target);
     if (!orig) continue;
+    const allScope = scopeFor(allRes);
     const targetName = safeAny(orig.name, orig.secret);
     const originalText =
       allScope.originalSentences.get(target) ??

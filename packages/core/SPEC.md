@@ -494,7 +494,8 @@ showing a replaced public rule's source sentence when neither the sentence nor
 its compiled items mention or reference any secret across the manifest's
 packages; any secret name or value written only as a generic placeholder,
 including in state paths, type, panel and target package names;
-duplicate names tagged with their package name;
+duplicate names tagged with their package name (or an ordinal by ref when
+package names do not separate them, never internal IDs);
 and whether `code/` is present) along with a SHA-256 behavior key, and asks the
 player once per package (`--agree <id>` outside a terminal). Raw rule internals
 never leave the kernel. Until the player agrees, the extension and anything
@@ -663,8 +664,10 @@ whenever it changes (keep passing the same `--with` plugins; to drop a plugin, c
 order, the `--with` plugins and their table definitions and descriptions have not
 changed, no items were dropped or paragraphs left unused, and validation passes,
 `covel create` skips calling the organize model and goes straight to translating
-rules and effects. If any item is dropped after retries, its source paragraphs are
-left unrecorded so the next run re-organizes them. Do not edit the generated
+rules and effects. Plugin table types are stored as full names (`pkg#type`) in
+the record and `items.yaml`. If any item is dropped after retries,
+`paragraphHashes` stays complete while its source paragraphs are kept in `retry`
+so deletions, reorders, and retries are all detected cleanly. Do not edit the generated
 `package.yaml`, `items.yaml`, `idea.record.yaml` or `covel.lock.yaml` by hand; if
 `package.yaml` or `items.yaml` was changed outside the tool, `covel create` stops
 unless you pass `--overwrite`.

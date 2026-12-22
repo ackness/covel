@@ -2568,7 +2568,7 @@ items:
     expect(agreeBuf.out.join("\n")).toContain("铜板 x4");
   });
 
-  it("fix-6 #1: play consent uses sanitized targetNames and hides internal conflict target refs", async () => {
+  it("uses sanitized targetNames in play consent and hides internal conflict target refs", async () => {
     const tmp = makeTempDir();
     const { mkdirSync } = await import("node:fs");
     const worldDir = path.join(tmp, "w");

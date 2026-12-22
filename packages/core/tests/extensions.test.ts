@@ -5711,7 +5711,7 @@ describe("Step 5 audit-2 fixes: multi-package consent (M1), effect executors (M2
       }
     });
 
-    it("fix-6 #1: redacts extension secrets in replaced original sentences, conflicts, state paths, and targetNames", async () => {
+    it("redacts extension secrets in replaced original sentences, conflicts, state paths, and targetNames", async () => {
       const world = loadPackage(
         files({
           "package.yaml": [
@@ -5816,7 +5816,7 @@ describe("Step 5 audit-2 fixes: multi-package consent (M1), effect executors (M2
       }
     });
 
-    it("fix-6 #13: builds consent manifest for 400 notes, 40 cross-package triggers, and 80 secrets rapidly", async () => {
+    it("builds consent manifest for 400 notes, 40 cross-package triggers, and 80 secrets rapidly", async () => {
       const noteLines = Array.from(
         { length: 400 },
         (_, i) =>
@@ -5879,6 +5879,235 @@ describe("Step 5 audit-2 fixes: multi-package consent (M1), effect executors (M2
       samples.sort((a, b) => a - b);
       // Previously ~871ms due to O(N^2 * S) regex recompilation; should now stay well under 200ms.
       expect(samples[1]!).toBeLessThan(200);
+    });
+
+    it("disambiguates same-package duplicate names in player consent by ordinal instead of internal id", async () => {
+      const worldZh = loadPackage(
+        files({
+          "package.yaml": [
+            "kind: world",
+            "id: w",
+            "name: 港城",
+            "language: zh-CN",
+            "start: pier",
+            "items:",
+            "  - { type: place, id: pier, name: 码头 }",
+            "  - { type: state, id: score, name: 声望, value: 0 }",
+            "  - { type: state, id: 金匣积分, name: 声望, value: 0 }",
+          ].join("\n"),
+        }),
+      );
+      const extZh = loadPackage(
+        files({
+          "package.yaml": [
+            "kind: plugin",
+            "id: ext",
+            "name: 暗流",
+            "language: zh-CN",
+            "needs: [w]",
+            "items:",
+            "  - { type: note, id: box, name: 金匣, secret: true, text: 秘密 }",
+            "  - type: trigger",
+            "    id: add-fame",
+            "    event: 玩家敲钟",
+            '    do: [{ add: { "w#金匣积分": 3 } }]',
+          ].join("\n"),
+        }),
+      );
+      const gZh = await openGame({
+        id: "dup-same-pkg-zh",
+        packages: [worldZh, extZh],
+        store: memoryStore(),
+        models: { host: scriptedModel([]), keeper: scriptedModel([]) },
+      });
+      const textZh = gZh.pending().packages[0]!.items[0]!.text;
+      expect(textZh).toContain("声望（第 2 个） +3");
+      expect(textZh).not.toContain("金匣");
+
+      const worldEn = loadPackage(
+        files({
+          "package.yaml": [
+            "kind: world",
+            "id: w",
+            "name: Harbor",
+            "language: en",
+            "start: pier",
+            "items:",
+            "  - { type: place, id: pier, name: Pier }",
+            "  - { type: state, id: a-fame, name: Fame, value: 0 }",
+            "  - { type: state, id: z-secret-fame, name: Fame, value: 0 }",
+          ].join("\n"),
+        }),
+      );
+      const extEn = loadPackage(
+        files({
+          "package.yaml": [
+            "kind: plugin",
+            "id: ext",
+            "name: Tide",
+            "language: en",
+            "needs: [w]",
+            "items:",
+            "  - type: trigger",
+            "    id: add-fame",
+            "    event: Player rings bell",
+            '    do: [{ add: { "w#z-secret-fame": 2 } }]',
+          ].join("\n"),
+        }),
+      );
+      const gEn = await openGame({
+        id: "dup-same-pkg-en",
+        packages: [worldEn, extEn],
+        store: memoryStore(),
+        models: { host: scriptedModel([]), keeper: scriptedModel([]) },
+      });
+      const textEn = gEn.pending().packages[0]!.items[0]!.text;
+      expect(textEn).toContain("Fame (no. 2) +2");
+      expect(textEn).not.toContain("z-secret-fame");
+    });
+
+    it("redacts secret names in conditions, assignments, lists, and records even when whitespace differs", async () => {
+      const world = loadPackage(
+        files({
+          "package.yaml": [
+            "kind: world",
+            "id: w",
+            "name: Harbor",
+            "language: en",
+            "start: pier",
+            "items:",
+            "  - { type: place, id: pier, name: Pier }",
+            "  - { type: state, id: details, name: Details, kind: record }",
+            "  - { type: state, id: tags, name: Tags, kind: list }",
+            "  - { type: note, id: gbox, name: 'Gold Box', secret: true, text: hidden }",
+          ].join("\n"),
+        }),
+      );
+      const ext = loadPackage(
+        files({
+          "package.yaml": [
+            "kind: plugin",
+            "id: ext",
+            "name: Ext",
+            "language: en",
+            "needs: [w]",
+            "items:",
+            "  - type: trigger",
+            "    id: t-ws",
+            '    when: { "w#details.a": "Gold  Box" }',
+            "    do:",
+            '      - { set: { "w#details.b": "Gold   Box" } }',
+            '      - { set: { "w#tags": ["Gold\\nBox"] } }',
+            '      - { set: { "w#details": { "Gold  Box": "Gold\\tBox" } } }',
+          ].join("\n"),
+        }),
+      );
+      const g = await openGame({
+        id: "ws-secret-redact",
+        packages: [world, ext],
+        store: memoryStore(),
+        models: { host: scriptedModel([]), keeper: scriptedModel([]) },
+      });
+      const text = g.pending().packages[0]!.items[0]!.text;
+      expect(text).not.toContain("Gold");
+      expect(text).not.toContain("Box");
+      expect(text).toContain("Details.a is a secret item");
+      expect(text).toContain("set Details.b to a secret item");
+      expect(text).toContain("[a secret item]");
+      expect(text).toContain("{a secret item: a secret item}");
+    });
+
+    it("looks up each-trigger event field cardinality by raw key even when a secret shares the field name", async () => {
+      const world = loadPackage(
+        files({
+          "package.yaml": [
+            "kind: world",
+            "id: w",
+            "name: 港城",
+            "language: zh-CN",
+            "start: pier",
+            "items:",
+            "  - { type: place, id: pier, name: 码头 }",
+            "  - { type: state, id: score, name: 声望, value: 0 }",
+            "  - { type: note, id: step, name: 密步, secret: true, text: 暗门步法 }",
+          ].join("\n"),
+        }),
+      );
+      const ext = loadPackage(
+        files({
+          "package.yaml": [
+            "kind: plugin",
+            "id: ext",
+            "name: 委托插件",
+            "language: zh-CN",
+            "needs: [w]",
+            "items:",
+            "  - type: type",
+            "    id: task",
+            "    name: 委托",
+            "    fields:",
+            "      step: event",
+            "  - type: trigger",
+            "    id: run-task",
+            "    each: task",
+            "    event: step",
+            '    do: [{ add: { "w#score": 1 } }]',
+          ].join("\n"),
+        }),
+      );
+      const g = await openGame({
+        id: "each-secret-field-name",
+        packages: [world, ext],
+        store: memoryStore(),
+        models: { host: scriptedModel([]), keeper: scriptedModel([]) },
+      });
+      const text = g.pending().packages[0]!.items[0]!.text;
+      expect(text).toContain("发生对应事件时");
+      expect(text).not.toContain("完成全部步骤时");
+    });
+
+    it("skips player index and secret matcher work when a large world has no pending consent or conflicts", async () => {
+      const notes = Array.from(
+        { length: 3200 },
+        (_, i) =>
+          `  - { type: note, id: n-${i}, name: 档案${i}, text: 资料${i} }`,
+      );
+      const secrets = Array.from(
+        { length: 800 },
+        (_, i) =>
+          `  - { type: note, id: s-${i}, name: 机密${i}, secret: true, text: 密${i} }`,
+      );
+      const world = loadPackage(
+        files({
+          "package.yaml": [
+            "kind: world",
+            "id: huge-w",
+            "name: 大世界",
+            "language: zh-CN",
+            "start: pier",
+            "items:",
+            "  - { type: place, id: pier, name: 码头 }",
+            ...notes,
+            ...secrets,
+          ].join("\n"),
+        }),
+      );
+      const samples: number[] = [];
+      for (let i = 0; i < 3; i++) {
+        const t0 = performance.now();
+        const g = await openGame({
+          id: `huge-${i}`,
+          packages: [world],
+          store: memoryStore(),
+          models: { host: scriptedModel([]), keeper: scriptedModel([]) },
+        });
+        expect(g.pending().packages).toEqual([]);
+        expect(g.pending().conflicts).toEqual([]);
+        samples.push(performance.now() - t0);
+      }
+      samples.sort((a, b) => a - b);
+      // Previously ~385ms due to eager scopeFor(allRes) & createSecretMatcher; should stay well under 80ms.
+      expect(samples[1]!).toBeLessThan(80);
     });
   });
 });

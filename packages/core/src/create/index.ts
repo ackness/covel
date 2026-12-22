@@ -25,9 +25,7 @@ export {
   formatCreateRecord,
   hashPluginDefinitions,
   parseCreateRecord,
-  qualifyRecordPluginTypes,
   samePluginHashes,
-  validateRecordPluginTypes,
   type DerivedPackage,
   type ParseRecordResult,
 } from "./record.js";

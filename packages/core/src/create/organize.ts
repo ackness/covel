@@ -83,10 +83,11 @@ interface DraftIssue {
   readonly message: string;
 }
 
-interface UnresolvedRejection {
-  readonly key: string;
-  readonly id?: string;
-  readonly item: DroppedItem;
+interface LedgerEntry {
+  readonly id: string;
+  readonly type: string;
+  readonly name?: string;
+  readonly reason: string;
   readonly fromHashes: readonly string[];
 }
 
@@ -111,6 +112,39 @@ export async function organize(
   const defaultLanguage = /\p{Script=Han}/u.test(options.idea) ? "zh-CN" : "en";
   const fallbackId = fallbackWorldId(options.idea);
 
+  // Single ledger for every pending/unresolved item (keyed by valid id, or "!1", "!2", ...).
+  const ledger = new Map<string, LedgerEntry>();
+  let nextAnonKey = 1;
+  const recordLedger = (entry: {
+    readonly id?: string;
+    readonly type: string;
+    readonly name?: string;
+    readonly reason: string;
+    readonly fromHashes: readonly string[];
+  }): string => {
+    const key = entry.id && isItemId(entry.id) ? entry.id : `!${nextAnonKey++}`;
+    const prevEntry = ledger.get(key);
+    const fromHashes = prevEntry
+      ? [...new Set([...prevEntry.fromHashes, ...entry.fromHashes])]
+      : [...new Set(entry.fromHashes)];
+    ledger.set(key, {
+      id: key,
+      type: entry.type,
+      ...(entry.name
+        ? { name: entry.name }
+        : prevEntry?.name
+          ? { name: prevEntry.name }
+          : {}),
+      reason: entry.reason,
+      fromHashes,
+    });
+    return key;
+  };
+  const formatLedgerLine = (entry: LedgerEntry): string =>
+    entry.id.startsWith("!")
+      ? `[${entry.id}] ${entry.reason} — resubmit with a valid "id" and pass "${entry.id}" in "remove", or pass "${entry.id}" in "remove" to drop it`
+      : `${entry.reason} — fix and resubmit with id "${entry.id}", or pass "${entry.id}" in "remove" to drop it`;
+
   // Start from surviving items whose source quotes are intact AND whose plugin table still fits.
   const draftItems = new Map<string, RecordedItem>();
   const survivingById = new Map<string, RecordedItem>();
@@ -120,19 +154,39 @@ export async function organize(
     prev.items.forEach((entry, idx) => {
       const id = String(entry.item.id);
       originalOrder.set(id, idx);
-      const quotesIntact = entry.from.every((q) =>
-        currentParagraphTexts.has(q),
-      );
-      const rawType = String(entry.item.type).trim();
-      const fitsTables =
-        KERNEL_DRAFT_TYPES.has(rawType) ||
-        validateDraftItem(entry.item, id, prev.world.id, pluginTypes).ok;
-      if (quotesIntact && fitsTables) {
-        draftItems.set(id, entry);
-        survivingById.set(id, entry);
-      } else {
+      if (!entry.from.every((q) => currentParagraphTexts.has(q))) {
         droppedStaleItems.push(entry);
+        return;
       }
+      const rawType = String(entry.item.type).trim();
+      if (!KERNEL_DRAFT_TYPES.has(rawType)) {
+        const fit = validateDraftItem(
+          entry.item,
+          id,
+          prev.world.id,
+          pluginTypes,
+        );
+        if (!fit.ok) {
+          droppedStaleItems.push(entry);
+          recordLedger({
+            id,
+            type: rawType,
+            name:
+              typeof entry.item.name === "string"
+                ? entry.item.name.trim() || undefined
+                : undefined,
+            reason: fit.errors.join("; "),
+            fromHashes: entry.from.map(sha256Hex),
+          });
+          return;
+        }
+        const normalized: RecordedItem = { from: entry.from, item: fit.item };
+        draftItems.set(id, normalized);
+        survivingById.set(id, normalized);
+        return;
+      }
+      draftItems.set(id, entry);
+      survivingById.set(id, entry);
     });
   }
 
@@ -145,9 +199,13 @@ export async function organize(
     : {};
 
   const prevHashSet = new Set(prev?.paragraphHashes ?? []);
+  const prevRetrySet = new Set(prev?.retry ?? []);
   const currentHashSet = new Set(currentParagraphHashes);
   const newParagraphs: IdeaParagraph[] = prev
-    ? paragraphs.filter((_, i) => !prevHashSet.has(currentParagraphHashes[i]!))
+    ? paragraphs.filter((_, i) => {
+        const h = currentParagraphHashes[i]!;
+        return !prevHashSet.has(h) || prevRetrySet.has(h);
+      })
     : [];
   const newNonHeadingParagraphs = newParagraphs.filter((p) => !p.heading);
   const newParagraphTexts = new Set(newParagraphs.map((p) => p.text));
@@ -222,51 +280,6 @@ export async function organize(
   let textOnlySkips = 0;
   // Surviving items flagged by validation may be edited without citing new paragraphs.
   const flaggedIds = new Set<string>();
-  // Rejected draft items stay tracked across calls until fixed, removed, or dropped after retries.
-  const unresolvedRejections = new Map<string, UnresolvedRejection>();
-  const rejectionName = (
-    item: Readonly<Record<string, Json>> | undefined,
-    type: string,
-  ): string | undefined => {
-    if (!item) return undefined;
-    if (typeof item.name === "string" && item.name.trim()) {
-      return item.name.trim();
-    }
-    return type === "rule" && typeof item.text === "string" && item.text.trim()
-      ? item.text.trim()
-      : undefined;
-  };
-  const rejectionKey = (
-    id: string | undefined,
-    type: string,
-    name: string | undefined,
-  ): string =>
-    id ? `id:${id}` : `tn:${type.toLowerCase()}\0${(name ?? "").toLowerCase()}`;
-  const rejectionLabel = (u: UnresolvedRejection): string =>
-    u.id ?? (u.item.name || u.item.id);
-  const clearUnresolvedForItem = (
-    id: string,
-    item: Readonly<Record<string, Json>>,
-  ): void => {
-    unresolvedRejections.delete(`id:${id}`);
-    const type =
-      typeof item.type === "string" ? item.type.trim().toLowerCase() : "";
-    if (!type) return;
-    const rawName = rejectionName(item, type);
-    if (rawName) {
-      unresolvedRejections.delete(`tn:${type}\0${rawName.toLowerCase()}`);
-    }
-    unresolvedRejections.delete(`tn:${type}\0`);
-  };
-  const clearUnresolvedByRemove = (id: string): boolean => {
-    const lower = id.toLowerCase();
-    for (const [k, u] of unresolvedRejections) {
-      if (rejectionLabel(u).toLowerCase() === lower) {
-        return unresolvedRejections.delete(k);
-      }
-    }
-    return false;
-  };
 
   const effectiveWorldId = (): string =>
     prev ? prev.world.id : (draftWorld.id ?? fallbackId);
@@ -288,7 +301,7 @@ export async function organize(
   const buildRecordSnapshot = (
     itemsMap: ReadonlyMap<string, RecordedItem>,
     start: RecordedStart | undefined,
-    excludeParagraphHashes?: ReadonlySet<string>,
+    retryHashes?: ReadonlySet<string>,
   ): CreateRecord => {
     const worldId = effectiveWorldId();
     const world: WorldMeta = {
@@ -297,13 +310,14 @@ export async function organize(
       language: draftWorld.language ?? defaultLanguage,
     };
     const items = orderItems(itemsMap);
-    const paragraphHashes =
-      excludeParagraphHashes && excludeParagraphHashes.size > 0
-        ? currentParagraphHashes.filter((h) => !excludeParagraphHashes.has(h))
-        : currentParagraphHashes;
+    const retry =
+      retryHashes && retryHashes.size > 0
+        ? [...new Set(currentParagraphHashes.filter((h) => retryHashes.has(h)))]
+        : [];
     return {
       ideaHash,
-      paragraphHashes,
+      paragraphHashes: currentParagraphHashes,
+      ...(retry.length > 0 ? { retry } : {}),
       plugins: pluginHashes,
       world,
       ...(start !== undefined ? { start } : {}),
@@ -528,6 +542,7 @@ export async function organize(
   if (
     prev !== undefined &&
     sameParagraphOrder &&
+    prevRetrySet.size === 0 &&
     droppedStaleItems.length === 0 &&
     (prev.start === undefined || draftStart !== undefined) &&
     !hasUnused &&
@@ -642,17 +657,16 @@ export async function organize(
           }
         }
 
-        const conflictedIds = new Set<string>();
+        const conflictedReasons = new Map<string, string>();
         for (const [id, count] of itemIdCounts) {
           if (count > 1) {
-            conflictedIds.add(id);
-            callUnattributed.push(
+            conflictedReasons.set(
+              id,
               `items: duplicate item id "${id}" in the same call; submit each id once per call`,
             );
-          }
-          if (removeSet.has(id)) {
-            conflictedIds.add(id);
-            callUnattributed.push(
+          } else if (removeSet.has(id)) {
+            conflictedReasons.set(
+              id,
               `item id "${id}" appears in both "items" and "remove" in the same call`,
             );
           }
@@ -660,11 +674,13 @@ export async function organize(
 
         let removedCount = 0;
         for (const id of removeSet) {
-          if (conflictedIds.has(id) || removeDupes.has(id)) continue;
-          const inDraft = draftItems.delete(id);
-          const clearedRejected = clearUnresolvedByRemove(id);
-          if (!inDraft && !clearedRejected) {
-            const hint = hintOf(nearest(id, draftItems.keys(), 1));
+          if (conflictedReasons.has(id) || removeDupes.has(id)) continue;
+          const clearedLedger = ledger.delete(id);
+          const inDraft = !id.startsWith("!") && draftItems.delete(id);
+          if (!inDraft && !clearedLedger) {
+            const hint = hintOf(
+              nearest(id, [...draftItems.keys(), ...ledger.keys()], 1),
+            );
             callUnattributed.push(
               `remove: item "${id}" does not exist in draft${hint ? ` (${hint})` : ""}`,
             );
@@ -675,19 +691,18 @@ export async function organize(
 
         // Validate and upsert items.
         let acceptedItems = 0;
+        const reportedConflictIds = new Set<string>();
         const worldId = effectiveWorldId();
         if (Array.isArray(rawItems)) {
           rawItems.forEach((entry, i) => {
             const label = `items[${i}]`;
             if (!isRecord(entry)) {
-              const key = rejectionKey(undefined, "item", undefined);
-              const reason = `${label}: must be an object with "from" and "item"`;
-              unresolvedRejections.set(key, {
-                key,
-                item: { id: label, type: "item", reason },
+              const key = recordLedger({
+                type: "item",
+                reason: `${label}: must be an object with "from" and "item"`,
                 fromHashes: [],
               });
-              thisCallItemErrors.push(reason);
+              thisCallItemErrors.push(formatLedgerLine(ledger.get(key)!));
               return;
             }
             const rawItemObj = isRecord(entry.item) ? entry.item : undefined;
@@ -695,7 +710,36 @@ export async function organize(
               rawItemObj && typeof rawItemObj.id === "string"
                 ? rawItemObj.id.trim() || undefined
                 : undefined;
-            if (entryId && conflictedIds.has(entryId)) return;
+            const rawType =
+              rawItemObj && typeof rawItemObj.type === "string"
+                ? rawItemObj.type.trim() || "unknown"
+                : "unknown";
+            const rawName =
+              rawItemObj && typeof rawItemObj.name === "string"
+                ? rawItemObj.name.trim() || undefined
+                : undefined;
+
+            if (entryId && conflictedReasons.has(entryId)) {
+              const reason = conflictedReasons.get(entryId)!;
+              const fromHashes = [
+                ...extractValidFromHashes(entry.from, paragraphs),
+                ...(removeSet.has(entryId)
+                  ? (draftItems.get(entryId)?.from.map(sha256Hex) ?? [])
+                  : []),
+              ];
+              const key = recordLedger({
+                id: entryId,
+                type: rawType,
+                name: rawName,
+                reason,
+                fromHashes,
+              });
+              if (!reportedConflictIds.has(entryId)) {
+                reportedConflictIds.add(entryId);
+                thisCallItemErrors.push(formatLedgerLine(ledger.get(key)!));
+              }
+              return;
+            }
 
             const validated = validateItemEntry(
               entry,
@@ -705,32 +749,18 @@ export async function organize(
               worldId,
             );
             if (!validated.ok) {
-              const rawType =
-                rawItemObj && typeof rawItemObj.type === "string"
-                  ? rawItemObj.type.trim() || "unknown"
-                  : "unknown";
-              const rawName = rejectionName(rawItemObj, rawType);
-              const key = rejectionKey(entryId, rawType, rawName);
-              const nextHashes = extractValidFromHashes(entry.from, paragraphs);
-              const prevHashes =
-                unresolvedRejections.get(key)?.fromHashes ?? [];
-              const reason = validated.errors.join("; ");
-              unresolvedRejections.set(key, {
-                key,
-                ...(entryId ? { id: entryId } : {}),
-                item: {
-                  id: entryId ?? label,
-                  type: rawType,
-                  ...(rawName ? { name: rawName } : {}),
-                  reason,
-                },
-                fromHashes: nextHashes.length > 0 ? nextHashes : prevHashes,
+              const key = recordLedger({
+                id: entryId,
+                type: rawType,
+                name: rawName,
+                reason: validated.errors.join("; "),
+                fromHashes: extractValidFromHashes(entry.from, paragraphs),
               });
-              thisCallItemErrors.push(reason);
+              thisCallItemErrors.push(formatLedgerLine(ledger.get(key)!));
               return;
             }
 
-            clearUnresolvedForItem(validated.id, validated.recorded.item);
+            ledger.delete(validated.id);
             const prevAccepted = survivingById.get(validated.id);
             if (
               prevAccepted &&
@@ -911,15 +941,7 @@ export async function organize(
             }
           }
 
-          const unresolvedErrors = [...unresolvedRejections.values()].map(
-            (u) => {
-              const target = rejectionLabel(u);
-              const prefix = u.item.reason.includes(target)
-                ? ""
-                : `item "${target}": `;
-              return `${prefix}${u.item.reason} — fix and resubmit, or pass "${target}" in "remove" to drop it`;
-            },
-          );
+          const unresolvedErrors = [...ledger.values()].map(formatLedgerLine);
           const allDoneErrors = [
             ...callUnattributed,
             ...callPromptRejected.map((r) => r.reason),
@@ -952,10 +974,15 @@ export async function organize(
 
           const dropped: DroppedItem[] = [
             ...callPromptRejected,
-            ...[...unresolvedRejections.values()].map((u) => u.item),
+            ...[...ledger.values()].map(({ id, type, name, reason }) => ({
+              id,
+              type,
+              ...(name ? { name } : {}),
+              reason,
+            })),
           ];
           const droppedFromHashes = new Set<string>(
-            [...unresolvedRejections.values()].flatMap((u) => u.fromHashes),
+            [...ledger.values()].flatMap((u) => u.fromHashes),
           );
           const trimmedItems = new Map(draftItems);
           for (let round = 0; round <= 4; round++) {

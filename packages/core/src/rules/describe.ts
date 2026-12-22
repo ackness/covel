@@ -130,19 +130,20 @@ export function createSecretMatcher(items: Iterable<Item>): SecretMatcher {
   for (const item of items) {
     if (!item.secret) continue;
     for (const raw of [item.name, item.id]) {
-      const key = raw.trim().toLowerCase();
+      const flat = flatText(raw);
+      const key = flat.toLowerCase();
       if (!key || seen.has(key)) continue;
       seen.add(key);
-      const re = buildNameMatcher(raw);
+      const re = buildNameMatcher(flat);
       if (re) patterns.push(re);
     }
   }
   const matches = (text: string): boolean => {
     if (patterns.length === 0) return false;
-    const trimmed = text.trim();
-    if (!trimmed) return false;
+    const flat = flatText(text);
+    if (!flat) return false;
     for (const re of patterns) {
-      if (re.test(trimmed)) return true;
+      if (re.test(flat)) return true;
     }
     return false;
   };
@@ -150,8 +151,10 @@ export function createSecretMatcher(items: Iterable<Item>): SecretMatcher {
     text: string,
     lang: PlainLanguage,
     forceRedact = false,
-  ): string =>
-    forceRedact || matches(text) ? secretLabel(lang) : flatText(text);
+  ): string => {
+    const flat = flatText(text);
+    return forceRedact || matches(flat) ? secretLabel(lang) : flat;
+  };
   return { matches, safe };
 }
 
@@ -799,34 +802,36 @@ function buildLookup(
   const labelItem = (item: Item): string => {
     if (isHiddenItem(item, ctx)) return secretLabel(ctx.language);
     const name =
-      displayNameByRef?.get(item.ref) ??
+      displayNameByRef.get(item.ref) ??
       (ctx.redactSecrets === true ? safe(item.name) : flatText(item.name));
     // Ignore hidden items so a secret item can never leak through disambiguation.
-    const candidates = byName.get(name) ?? [];
-    const collisions: Item[] = [];
-    for (const other of candidates) {
-      if (
-        other.ref !== item.ref &&
-        (ctx.redactSecrets === true || sameItemType(other, item))
-      ) {
-        collisions.push(other);
-      }
-    }
-    for (const other of extraLocalItems) {
-      if (other.ref !== item.ref && safe(other.name) === name) {
-        collisions.push(other);
-      }
-    }
-    if (collisions.length === 0) return name;
-    const crossPkg = collisions.some((o) => o.package !== item.package);
+    const rawGroup = [
+      ...(byName.get(name) ?? []),
+      ...extraLocalItems.filter((o) => safe(o.name) === name),
+    ];
+    const group =
+      ctx.redactSecrets === true
+        ? rawGroup
+        : rawGroup.filter((o) => o.ref === item.ref || sameItemType(o, item));
+    if (group.every((o) => o.ref === item.ref)) return name;
+    const crossPkg = group.some((o) => o.package !== item.package);
     let tag: string;
-    if (crossPkg && ctx.redactSecrets === true) {
+    if (ctx.redactSecrets === true) {
       const myPkgName = labelPackage(item.package);
-      const samePkgName = collisions.some(
-        (o) =>
-          o.package !== item.package && labelPackage(o.package) === myPkgName,
-      );
-      tag = samePkgName ? safe(item.package) : myPkgName;
+      const uniquePkg =
+        crossPkg &&
+        group.every(
+          (o) => o.ref === item.ref || labelPackage(o.package) !== myPkgName,
+        );
+      if (uniquePkg) {
+        tag = myPkgName;
+      } else {
+        const refs = [...new Set([item.ref, ...group.map((o) => o.ref)])].sort(
+          (a, b) => (a < b ? -1 : a > b ? 1 : 0),
+        );
+        const pos = refs.indexOf(item.ref) + 1;
+        tag = zh ? `第 ${pos} 个` : `no. ${pos}`;
+      }
     } else {
       tag = crossPkg ? item.ref : item.id;
     }
@@ -1001,8 +1006,7 @@ function formatTriggerBody(
     const typeLabel = typeItem
       ? lookup.labelItem(typeItem)
       : lookup.safeText(trigger.each.type);
-    const evField = lookup.safeText(trigger.each.event);
-    const isSingle = typeItem?.fields[evField]?.spec.kind === "text";
+    const isSingle = typeItem?.fields[trigger.each.event]?.spec.kind === "text";
     const secretPart =
       trigger.secret && !ctx.redactSecrets ? (zh ? "，秘密" : ", secret") : "";
     const head = isSingle
@@ -1513,10 +1517,10 @@ function formatPlainValue(
     return zh ? (value ? "成立" : "不成立") : value ? "yes" : "no";
   if (typeof value === "number") return String(value);
   if (typeof value === "string") {
-    const clean = flatText(value);
-    if (clean.length === 0) return zh ? "空文本" : '""';
+    if (flatText(value).length === 0) return zh ? "空文本" : '""';
     if (lookup.mentionsSecret(value)) return secretLabel(lang);
-    return quoteStrings ? (zh ? `「${clean}」` : `"${clean}"`) : clean;
+    const safe = lookup.safeText(value);
+    return quoteStrings ? (zh ? `「${safe}」` : `"${safe}"`) : safe;
   }
   if (Array.isArray(value)) {
     return `[${value.map((v) => formatPlainValue(v, lookup, lang, quoteStrings)).join(zh ? "、" : ", ")}]`;

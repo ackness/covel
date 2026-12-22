@@ -21,7 +21,6 @@ import {
   quoteShellArg,
   RECORD_FILE,
   translateRules,
-  validateRecordPluginTypes,
   type ConfirmFailure,
   type LoadedPackage,
   type Model,
@@ -31,7 +30,7 @@ import {
   type RuleLockInspection,
 } from "@covel/core";
 import { formatProblem } from "./check.js";
-import { formatPostConfirmMessage, resolveOrigPlugins } from "./create.js";
+import { formatPostConfirmMessage, missingRecordPlugins } from "./create.js";
 import { acquirePackageLock, writeFileAtomic, type FileLock } from "./lock.js";
 import { modelFromSlot } from "./model.js";
 import {
@@ -84,20 +83,11 @@ function checkCreateRecordWritable(
   if (parsed.record.writing) {
     return `Package write is in progress or was interrupted; run \`covel create ${quoteShellArg(dir)}\` first before running \`covel rules\`.`;
   }
-  if (withPkgs !== undefined && Object.keys(parsed.record.plugins).length > 0) {
-    const { missing, origTypes, changedPlugins } = resolveOrigPlugins(
-      parsed.record,
-      withPkgs,
-    );
+  if (withPkgs !== undefined) {
+    const missing = missingRecordPlugins(parsed.record, withPkgs);
     if (missing.length > 0) {
       return `Missing plugin(s) ${missing.join(", ")} recorded in ${RECORD_FILE}; pass them with --with <dir>.`;
     }
-    const typeErr = validateRecordPluginTypes(
-      parsed.record,
-      origTypes,
-      changedPlugins,
-    );
-    if (typeErr) return bad(typeErr);
   }
   return undefined;
 }

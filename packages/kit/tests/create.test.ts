@@ -3829,7 +3829,7 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
     ).toBe(true);
   });
 
-  it("fix-6 #4: allows re-organizing when an upgraded plugin adds required fields while keeping strict checks for unchanged plugins", async () => {
+  it("allows re-organizing when an upgraded plugin adds required fields while still rejecting broken record shape", async () => {
     const tmp = makeTempDir();
     const worldDir = path.join(tmp, "world");
     const plugDir = path.join(tmp, "plug-p");
@@ -3973,11 +3973,11 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
       ]);
     }
 
-    // With plugin UNCHANGED, tampering with idea.record.yaml (removing required `goal`) MUST still fail strictly!
+    // Breaking record shape itself (e.g. disallowed kernel type `trigger` in record) MUST still fail strictly!
     const recPath = path.join(worldDir, RECORD_FILE);
     const tampered = readFileSync(recPath, "utf-8").replace(
-      /\s+goal: 拿到银钥匙\n/,
-      "\n",
+      "type: p#quest",
+      "type: trigger",
     );
     writeFileSync(recPath, tampered, "utf-8");
     const rTampered = await runCreate({
@@ -3988,5 +3988,159 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
     expect(rTampered.exitCode).toBe(1);
     expect(rTampered.requests).toBe(0);
     expect(rTampered.stderr).toContain("idea.record.yaml is invalid");
+  });
+
+  it("stores full plugin type refs, allows rules confirm with mistyped record type, and tracks mistyped record rows on organize ledger", async () => {
+    const tmp = makeTempDir();
+    const worldDir = path.join(tmp, "world");
+    const plugA = path.join(tmp, "plug-a");
+    const plugA2 = path.join(tmp, "plug-a2");
+    const plugB = path.join(tmp, "plug-b");
+    mkdirSync(worldDir, { recursive: true });
+    mkdirSync(plugA, { recursive: true });
+    mkdirSync(plugA2, { recursive: true });
+    mkdirSync(plugB, { recursive: true });
+
+    writeFileSync(
+      path.join(plugA, "package.yaml"),
+      [
+        "kind: plugin",
+        "id: a",
+        "name: 插件甲",
+        "items:",
+        "  - { type: type, id: quest, name: 任务, fields: { steps: [event] } }",
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(plugA2, "package.yaml"),
+      [
+        "kind: plugin",
+        "id: a2",
+        "name: 插件甲二",
+        "items:",
+        "  - { type: type, id: quest, name: 任务二, fields: { goal: text } }",
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(plugB, "package.yaml"),
+      "kind: plugin\nid: b\nname: 插件乙\ndescription: 第一版说明\n",
+    );
+    writeFileSync(
+      path.join(worldDir, IDEA_FILE),
+      "开局在广场，任务是找到银钥匙。玩家吹哨时，提醒主持人回应。\n",
+    );
+
+    const r1 = await runCreate({
+      dir: worldDir,
+      withDirs: [plugA, plugB],
+      model: scriptedModel([
+        {
+          toolCalls: [
+            {
+              name: "draft",
+              input: {
+                world: { id: "sq-w", name: "广场", language: "zh-CN" },
+                start: { item: "yard", from: [1] },
+                items: [
+                  {
+                    from: [1],
+                    item: { type: "place", id: "yard", name: "广场" },
+                  },
+                  {
+                    from: [1],
+                    item: {
+                      type: "quest",
+                      id: "find-key",
+                      name: "找钥匙",
+                      steps: ["找到银钥匙"],
+                    },
+                  },
+                  {
+                    from: [1],
+                    item: {
+                      type: "rule",
+                      id: "r1",
+                      text: "玩家吹哨时，提醒主持人回应。",
+                    },
+                  },
+                ],
+                done: true,
+              },
+            },
+          ],
+        },
+        {
+          toolCalls: [
+            {
+              name: "translate",
+              input: {
+                results: [
+                  {
+                    rule: 1,
+                    items: [
+                      {
+                        type: "trigger",
+                        id: "whistle",
+                        event: "玩家吹哨",
+                        do: [{ tell: "回应" }],
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ]),
+    });
+    expect(r1.exitCode, r1.stderr).toBe(0);
+    // Both record and items.yaml store qualified `a#quest`!
+    expect(readFileSync(path.join(worldDir, RECORD_FILE), "utf-8")).toContain(
+      "type: a#quest",
+    );
+    expect(
+      readFileSync(path.join(worldDir, GENERATED_ITEMS_FILE), "utf-8"),
+    ).toContain("type: a#quest");
+
+    // Adding a second plugin defining `quest` leaves the existing `a#quest` row valid and unchanged!
+    const viewWithA2 = await runCreate({
+      dir: worldDir,
+      withDirs: [plugA, plugB, plugA2],
+    });
+    expect(viewWithA2.exitCode, viewWithA2.stderr).toBe(0);
+    expect(viewWithA2.stdout).not.toContain("对不上");
+
+    // Hand-edit record to mistype `a#quest` -> `a#qest` AND change unrelated plugin `b`'s description:
+    const recPath = path.join(worldDir, RECORD_FILE);
+    writeFileSync(
+      recPath,
+      readFileSync(recPath, "utf-8").replace("type: a#quest", "type: a#qest"),
+    );
+    writeFileSync(
+      path.join(plugB, "package.yaml"),
+      "kind: plugin\nid: b\nname: 插件乙\ndescription: 第二版说明\n",
+    );
+
+    // `covel rules --confirm all` is NOT refused because record shape itself is valid!
+    const conf = await runRules({
+      dir: worldDir,
+      withDirs: [plugA, plugB],
+      confirm: "all",
+    });
+    expect(conf.exitCode, conf.stderr).toBe(0);
+
+    // `covel create --model` puts mistyped `find-key` on the ledger: bare `done: true` x4 CANNOT silently drop it!
+    const rDrop = await runCreate({
+      dir: worldDir,
+      withDirs: [plugA, plugB],
+      model: scriptedModel([
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+      ]),
+    });
+    expect(rDrop.exitCode, rDrop.stderr).toBe(0);
+    expect(rDrop.stdout).toContain("没有收下「找钥匙」");
   });
 });

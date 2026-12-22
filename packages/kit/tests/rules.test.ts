@@ -2110,7 +2110,7 @@ describe("covel rules & covel check integration", () => {
       }
     });
 
-    it("fix-6 #6 & #7: keeps --config across confirm flow, separates numbered confirm example, adds --with to ordinary rule check hints, uses Just confirmed heading, and detects code-bearing plugin consent", async () => {
+    it("keeps --config across confirm flow, separates numbered confirm example, adds --with to ordinary rule check hints, uses Just confirmed heading, and detects code-bearing plugin consent", async () => {
       const tmp = makeTempDir();
       const cfgPath = path.join(tmp, "my llm.toml");
       const p1Dir = writePlugin(
@@ -2258,7 +2258,7 @@ describe("covel rules & covel check integration", () => {
       );
     });
 
-    it("fix-6 #10: covel rules --with <second-world> --confirm all matches covel play playability by skipping the second world", async () => {
+    it("matches covel play playability on covel rules --with <second-world> --confirm all by skipping the second world", async () => {
       const tmp = makeTempDir();
       const w1 = writeWorld(path.join(tmp, "w1"), {
         "package.yaml":
@@ -2289,6 +2289,68 @@ describe("covel rules & covel check integration", () => {
       expect(conf.stdout).toContain("现在可以玩了。");
       expect(conf.stdout).not.toContain("还不能开局");
       expect(conf.stdout).not.toContain("没有合格的开局起点");
+    });
+
+    it("prefixes dash-leading paths with ./ so copy-pasted confirm commands execute without parseArgs ambiguity", async () => {
+      const tmp = makeTempDir();
+      const origCwd = process.cwd();
+      process.chdir(tmp);
+      try {
+        writeWorld(path.join(tmp, "-my-world"), {
+          "package.yaml":
+            "kind: world\nid: dash-w\nname: 港口\nlanguage: zh-CN\nstart: pier\n",
+          "rules.md": "---\ntype: rule\n---\n- 玩家挥手时，提醒主持人回应。\n",
+        });
+        writeFileSync(path.join(tmp, "-offline.toml"), "");
+
+        const tr = await runRules({
+          dir: "-my-world",
+          configPath: "-offline.toml",
+          model: scriptedModel([
+            {
+              toolCalls: [
+                {
+                  name: "translate",
+                  input: {
+                    results: [
+                      {
+                        rule: 1,
+                        items: [
+                          {
+                            type: "trigger",
+                            id: "wave",
+                            event: "玩家挥手",
+                            do: [{ tell: "回应" }],
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          ]),
+        });
+        expect(tr.exitCode, tr.stderr).toBe(0);
+        const confirmLine = tr.stdout
+          .split("\n")
+          .find((l) => l.includes("--confirm all"))!;
+        expect(confirmLine).toBe(
+          "确认请运行：covel rules ./-my-world --confirm all --config ./-offline.toml",
+        );
+
+        // Execute the exact copy-pasted confirm command through runCli!
+        const confirmArgs = splitShellLikeArgs(
+          confirmLine.slice(confirmLine.indexOf("covel ") + "covel ".length),
+        );
+        const conf = await runCli(confirmArgs);
+        expect(conf.exitCode, conf.stderr).toBe(0);
+        expect(conf.stdout).toContain(
+          "covel play ./-my-world --config ./-offline.toml",
+        );
+      } finally {
+        process.chdir(origCwd);
+      }
     });
   });
 });
