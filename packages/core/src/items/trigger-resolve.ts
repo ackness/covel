@@ -11,9 +11,9 @@ import type {
   TriggerItem,
   ValueSpec,
 } from "../types.js";
-import { misfit, misfitFields } from "../values.js";
-import { locate } from "./resolve.js";
-import { hintOf, nearest } from "./near.js";
+import { allMisfits, misfit } from "../values.js";
+import { fieldHint, hintOf, nearest } from "./near.js";
+import { locate, unresolved } from "./resolve.js";
 import { createReporter, subReport, type Report } from "./report.js";
 
 export const ABILITY_NAME = /^[a-z][a-zA-Z0-9_-]{0,40}$/;
@@ -117,29 +117,19 @@ function resolveAction(
 
   const res = ctx.library.resolveAbility(action.ability, ctx.from);
   if (!res.ok) {
-    const amb = res.reason === "ambiguous";
-    return cr(
-      amb
-        ? `ability "${action.ability}" is ambiguous`
-        : `unknown ability "${action.ability}"`,
-      {
-        field: "ability",
-        hint: amb
-          ? `use a full name: ${res.candidates.join(", ")}`
-          : hintOf(res.candidates),
-      },
-    );
+    const { reason, hint } = unresolved("ability", action.ability, res);
+    return cr(reason, { field: "ability", hint });
   }
   const ability = ctx.library.abilities.get(res.ref)!;
-  const err = misfitFields(ability.input, action.input);
-  if (!err) return { kind: "call", ability: ability.ref, input: action.input };
-  const bad = Object.keys(action.input).find(
-    (k) => !Object.hasOwn(ability.input, k),
-  );
-  return cr(`input for ability "${ability.ref}" ${err}`, {
-    field: "input",
-    hint: bad ? hintOf(nearest(bad, Object.keys(ability.input), 1)) : undefined,
-  });
+  const misfits = allMisfits(ability.input, action.input);
+  for (const { field, reason } of misfits)
+    cr(`input for ability "${ability.ref}" ${reason}`, {
+      field: `input.${field}`,
+      hint: fieldHint(field, ability.input),
+    });
+  return misfits.length
+    ? undefined
+    : { kind: "call", ability: ability.ref, input: action.input };
 }
 
 /** Resolves a state ref via locate() and walks its ValueSpec along `.path`. */
@@ -152,10 +142,7 @@ function resolveState(
   | { ref: string; state: StateItem; spec?: ValueSpec; path: readonly string[] }
   | undefined {
   const loc = locate(ctx.library, rawState, ctx.from);
-  if (typeof loc === "string") {
-    const m = /^(.*) \(([^()]+)\)$/.exec(loc);
-    return m ? report(m[1]!, { hint: m[2] }) : report(loc);
-  }
+  if (!loc.ok) return report(loc.reason, { hint: loc.hint });
   if (loc.key === "*" && !allowWildcard)
     return report(
       `cannot use [*] on "${loc.state.ref}" here; name a specific character`,
@@ -174,7 +161,7 @@ function resolveState(
     }
     if (!Object.hasOwn(spec.fields, seg))
       return report(`state "${loc.state.ref}" has no field "${seg}"`, {
-        hint: hintOf(nearest(seg, Object.keys(spec.fields), 1)),
+        hint: fieldHint(seg, spec.fields),
       });
     spec = spec.fields[seg]!.spec;
   }
@@ -238,7 +225,7 @@ function checkComp(
         report(`"has" on record "${label}" must be a field name`);
       else if (spec.fields && !Object.hasOwn(spec.fields, test.has))
         report(`record "${label}" has no field "${test.has}"`, {
-          hint: hintOf(nearest(test.has, Object.keys(spec.fields), 1)),
+          hint: fieldHint(test.has, spec.fields),
         });
     }
   }

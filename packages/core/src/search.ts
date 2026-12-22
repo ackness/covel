@@ -18,105 +18,63 @@ export interface SearchHit {
 
 const K1 = 1.2;
 const B = 0.75;
-const W_TITLE = 3;
-const W_KEYS = 2.5;
-const W_TEXT = 1;
+const FIELDS: readonly {
+  readonly weight: number;
+  readonly read: (doc: SearchDoc) => string;
+}[] = [
+  { weight: 3, read: (doc) => doc.title },
+  { weight: 2.5, read: (doc) => (doc.keys ?? []).join(" ") },
+  { weight: 1, read: (doc) => doc.text },
+];
 
 const CJK_RUN =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]+/gu;
 const WORD_RUN =
   /[^\s\p{P}\p{S}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]+/gu;
 
-interface IndexedDoc {
-  readonly ref: string;
-  readonly title: ReadonlyMap<string, number>;
-  readonly keys: ReadonlyMap<string, number>;
-  readonly text: ReadonlyMap<string, number>;
-  readonly titleLen: number;
-  readonly keysLen: number;
-  readonly textLen: number;
-}
-
 export function createSearch(
   docs: readonly SearchDoc[],
 ): (query: string, limit: number) => SearchHit[] {
-  const n = docs.length;
-  if (n === 0) return () => [];
-
-  const indexed: IndexedDoc[] = [];
-  const df = new Map<string, number>();
-  let totalTitle = 0;
-  let totalKeys = 0;
-  let totalText = 0;
-
-  for (const doc of docs) {
-    const title = countTokens(tokenize(doc.title, true));
-    const keys = countTokens(tokenize((doc.keys ?? []).join(" "), true));
-    const text = countTokens(tokenize(doc.text, true));
-
-    totalTitle += title.len;
-    totalKeys += keys.len;
-    totalText += text.len;
-
-    const seen = new Set<string>([
-      ...title.counts.keys(),
-      ...keys.counts.keys(),
-      ...text.counts.keys(),
-    ]);
-    for (const term of seen) df.set(term, (df.get(term) ?? 0) + 1);
-
-    indexed.push({
-      ref: doc.ref,
-      title: title.counts,
-      keys: keys.counts,
-      text: text.counts,
-      titleLen: title.len,
-      keysLen: keys.len,
-      textLen: text.len,
-    });
-  }
-
-  const avgTitle = totalTitle / n || 1;
-  const avgKeys = totalKeys / n || 1;
-  const avgText = totalText / n || 1;
-
-  return (query: string, limit: number): SearchHit[] => {
-    if (limit <= 0) return [];
-    const terms = [...new Set(tokenize(query, false))];
-    if (terms.length === 0) return [];
-
-    const hits: SearchHit[] = [];
-    for (const doc of indexed) {
-      let score = 0;
-      const bTitle = 1 - B + B * (doc.titleLen / avgTitle);
-      const bKeys = 1 - B + B * (doc.keysLen / avgKeys);
-      const bText = 1 - B + B * (doc.textLen / avgText);
-
-      for (const term of terms) {
-        const docFreq = df.get(term);
-        if (docFreq === undefined) continue;
-        const tfTitle = doc.title.get(term) ?? 0;
-        const tfKeys = doc.keys.get(term) ?? 0;
-        const tfText = doc.text.get(term) ?? 0;
-        if (tfTitle === 0 && tfKeys === 0 && tfText === 0) continue;
-
-        const weightedTf =
-          (W_TITLE * tfTitle) / bTitle +
-          (W_KEYS * tfKeys) / bKeys +
-          (W_TEXT * tfText) / bText;
-        // +1 keeps IDF positive even in tiny corpora where a term is in every doc.
-        const idf = Math.log(1 + (n - docFreq + 0.5) / (docFreq + 0.5));
-        score += (idf * weightedTf * (K1 + 1)) / (weightedTf + K1);
+  const indexed = docs.map((doc) => ({
+    ref: doc.ref,
+    fields: FIELDS.map(({ read }) => tokenize(read(doc), true)),
+  }));
+  const averages = FIELDS.map(
+    (_, i) =>
+      indexed.reduce((sum, doc) => sum + doc.fields[i]!.length, 0) /
+        docs.length || 1,
+  );
+  // Per term, how often each document has it, weighted by field and length.
+  const postings = new Map<string, Map<string, number>>();
+  for (const { ref, fields } of indexed)
+    fields.forEach((tokens, i) => {
+      const length = 1 - B + B * (tokens.length / averages[i]!);
+      for (const token of tokens) {
+        const found = postings.get(token) ?? new Map<string, number>();
+        postings.set(token, found);
+        found.set(ref, (found.get(ref) ?? 0) + FIELDS[i]!.weight / length);
       }
+    });
 
-      if (score > 0) hits.push({ ref: doc.ref, score });
+  return (query, limit) => {
+    const scores = new Map<string, number>();
+    for (const term of new Set(tokenize(query, false))) {
+      const found = postings.get(term);
+      if (!found) continue;
+      // +1 keeps this positive in tiny corpora where every document matches.
+      const rarity = Math.log(
+        1 + (docs.length - found.size + 0.5) / (found.size + 0.5),
+      );
+      for (const [ref, count] of found)
+        scores.set(
+          ref,
+          (scores.get(ref) ?? 0) + (rarity * count * (K1 + 1)) / (count + K1),
+        );
     }
-
-    hits.sort(
-      (a, b) =>
-        b.score - a.score || (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0),
-    );
-    return hits.slice(0, limit);
+    return [...scores]
+      .map(([ref, score]) => ({ ref, score }))
+      .sort((a, b) => b.score - a.score || (a.ref < b.ref ? -1 : 1))
+      .slice(0, Math.max(0, limit));
   };
 }
 
@@ -148,13 +106,4 @@ function tokenize(input: string, forIndex: boolean): string[] {
   }
 
   return tokens;
-}
-
-function countTokens(tokens: readonly string[]): {
-  readonly counts: Map<string, number>;
-  readonly len: number;
-} {
-  const counts = new Map<string, number>();
-  for (const token of tokens) counts.set(token, (counts.get(token) ?? 0) + 1);
-  return { counts, len: tokens.length };
 }

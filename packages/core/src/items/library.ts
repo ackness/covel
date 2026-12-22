@@ -3,8 +3,8 @@
  * Re-exports extendLibrary, restrictLibrary and locate.
  */
 import {
-  SESSION,
   type Ability,
+  type AbilityCode,
   type Item,
   type Library,
   type LoadedPackage,
@@ -13,21 +13,27 @@ import {
   type Problem,
   type TypeItem,
 } from "../types.js";
-import { misfitFields } from "../values.js";
+import { allMisfits } from "../values.js";
 import { readFields } from "./fields.js";
-import { hintOf, nearest } from "./near.js";
-import { reportAt } from "./report.js";
+import { fieldHint, hintOf, nearest } from "./near.js";
+import { createReporter, reportAt, type Report } from "./report.js";
 import {
   extendLibrary,
   locate,
   makeLibrary,
   restrictLibrary,
-  splitUnresolved,
+  unresolved,
   type LocatedState,
 } from "./resolve.js";
 import { ABILITY_NAME, resolveTrigger } from "./trigger-resolve.js";
 
-export { extendLibrary, locate, restrictLibrary, type LocatedState };
+export {
+  extendLibrary,
+  locate,
+  restrictLibrary,
+  unresolved,
+  type LocatedState,
+};
 
 export interface BuildLibraryOptions {
   /** Loaded code modules when playing, or "unchecked" for static check. */
@@ -43,8 +49,9 @@ export function buildLibrary(
   const codeMap =
     options?.code && options.code !== "unchecked" ? options.code : undefined;
 
+  // Also those of packages that stay inactive: their authors need them most.
+  for (const pkg of packages) problems.push(...pkg.problems);
   const active = chooseActive(packages, codeMap, unchecked, problems);
-  for (const pkg of active.values()) problems.push(...pkg.problems);
 
   const code = loadCode(active, codeMap, unchecked, problems);
   const items = new Map<string, Item>();
@@ -59,39 +66,16 @@ export function buildLibrary(
     guards: code.guards,
     turnEnds: code.turnEnds,
   };
-  const preLib = makeLibrary(base);
+  const names = makeLibrary(base);
   for (const item of [...items.values()]) {
     if (item.type !== "trigger") continue;
-    const resolved = resolveTrigger(item, preLib, code.uncheckedCode, problems);
+    const resolved = resolveTrigger(item, names, code.uncheckedCode, problems);
     if (resolved) items.set(item.ref, resolved);
     else items.delete(item.ref);
   }
-
-  const lib = makeLibrary(base);
-  for (const item of [...items.values()]) {
-    if (item.about === undefined) continue;
-    const res = lib.resolve(
-      item.about,
-      item.package === SESSION ? undefined : item.package,
-    );
-    if (res.ok) {
-      if (res.ref !== item.about)
-        items.set(item.ref, { ...item, about: res.ref });
-      continue;
-    }
-    const [msg, hint] = splitUnresolved('"about" target', item.about, res);
-    reportAt(
-      problems,
-      { package: item.package, item: item.id, source: item.source },
-      msg,
-      { field: "about", hint, notice: true },
-    );
-    const { about: _drop, ...rest } = item;
-    items.set(item.ref, rest);
-  }
-
+  resolveAbout(items, names, problems);
   matchTypes(items, problems);
-  const { packageInfos, start } = resolveStarts(active, lib, problems);
+  const { packageInfos, start } = resolveStarts(active, names, problems);
   return makeLibrary({ ...base, packages: packageInfos, start });
 }
 
@@ -101,26 +85,19 @@ function chooseActive(
   unchecked: boolean,
   problems: Problem[],
 ) {
-  const counts = new Map<string, number>();
-  const usable = packages.filter((p) =>
-    p.info
-      ? (counts.set(p.info.id, (counts.get(p.info.id) ?? 0) + 1), true)
-      : (problems.push(...p.problems), false),
-  );
-  const dup = new Set<string>();
+  const usable = packages.filter((pkg) => pkg.info);
+  const ids = usable.map((pkg) => pkg.info!.id);
   const active = new Map<string, LoadedPackage>();
   for (const pkg of usable) {
     const info = pkg.info!;
-    if ((counts.get(info.id) ?? 0) > 1) {
-      if (!dup.has(info.id)) {
-        dup.add(info.id);
+    if (ids.indexOf(info.id) !== ids.lastIndexOf(info.id)) {
+      if (usable[ids.indexOf(info.id)] === pkg)
         reportAt(
           problems,
           { package: info.id, source: info.source },
           `duplicate package id "${info.id}"`,
           { field: "id" },
         );
-      }
       continue;
     }
     // Playing requires code/ modules so package guards are never silently skipped.
@@ -143,7 +120,6 @@ function chooseActive(
       }))
       .filter((x) => x.missing.length);
     if (!drop.length) break;
-    const ids = [...active.keys()];
     for (const { pkg, missing } of drop)
       reportAt(
         problems,
@@ -197,88 +173,106 @@ function loadCode(
         });
     }
     for (const [name, def] of Object.entries(mod.abilities ?? {})) {
-      const who = { ...src, item: name };
-      if (!ABILITY_NAME.test(name))
-        reportAt(problems, who, `invalid ability name "${name}"`);
-      else if (typeof def?.description !== "string" || !def.description.trim())
-        reportAt(problems, who, `ability "${name}" needs a description`, {
-          field: "description",
-        });
-      else if (typeof def.run !== "function")
-        reportAt(problems, who, `ability "${name}" needs a run function`, {
-          field: "run",
-        });
-      else {
-        const parsed =
-          def.input !== undefined
-            ? readFields(def.input)
-            : { ok: true as const, fields: {} };
-        if (!parsed.ok)
-          reportAt(problems, who, parsed.reason, {
-            field: parsed.field ? `input.${parsed.field}` : "input",
-          });
-        else
-          abilities.set(`${id}#${name}`, {
-            ref: `${id}#${name}`,
-            package: id,
-            name,
-            description: def.description,
-            input: parsed.fields,
-            run: def.run,
-          });
-      }
+      const rep = createReporter(problems, { ...src, item: name });
+      const ability = readAbility(id, name, def, rep.report);
+      if (ability) abilities.set(ability.ref, ability);
     }
   }
   return { abilities, guards, turnEnds, uncheckedCode };
 }
 
+/** Package code comes from outside, so nothing about its shape is certain. */
+function readAbility(
+  pkg: string,
+  name: string,
+  def: AbilityCode,
+  report: Report,
+): Ability | undefined {
+  if (!ABILITY_NAME.test(name)) return report(`invalid ability name "${name}"`);
+  if (typeof def?.description !== "string" || !def.description.trim())
+    return report(`ability "${name}" needs a description`, {
+      field: "description",
+    });
+  if (typeof def.run !== "function")
+    return report(`ability "${name}" needs a run function`, { field: "run" });
+  const input = readFields(def.input ?? {});
+  if (!input.ok)
+    return report(input.reason, {
+      field: input.field ? `input.${input.field}` : "input",
+    });
+  return {
+    ref: `${pkg}#${name}`,
+    package: pkg,
+    name,
+    description: def.description,
+    input: input.fields,
+    run: def.run,
+  };
+}
+
+/** An `about` that means nothing is dropped; the item itself stays readable. */
+function resolveAbout(
+  items: Map<string, Item>,
+  names: Library,
+  problems: Problem[],
+) {
+  for (const item of [...items.values()]) {
+    if (item.about === undefined) continue;
+    const target = names.resolve(item.about, item.package);
+    items.set(item.ref, { ...item, about: target.ok ? target.ref : undefined });
+    if (target.ok) continue;
+    const { reason, hint } = unresolved('"about" target', item.about, target);
+    reportAt(problems, itemWho(item), reason, {
+      field: "about",
+      hint,
+      notice: true,
+    });
+  }
+}
+
+const itemWho = (item: Item) => ({
+  package: item.package,
+  item: item.id,
+  source: item.source,
+});
+
+/** Marks items that fit a type some active package defines. */
 function matchTypes(items: Map<string, Item>, problems: Problem[]) {
-  const types = [...items.values()].filter(
-    (i): i is TypeItem => i.type === "type",
-  );
-  const byRef = new Map(types.map((t) => [t.ref, t]));
+  const types = [...items.values()]
+    .filter((item): item is TypeItem => item.type === "type")
+    .sort((a, b) => (a.ref < b.ref ? -1 : 1));
   for (const item of [...items.values()]) {
     if (item.type !== "other") continue;
-    const who = { package: item.package, item: item.id, source: item.source };
-    let def = item.typeName.includes("#")
-      ? byRef.get(item.typeName)
-      : byRef.get(`${item.package}#${item.typeName}`);
-    if (!def && !item.typeName.includes("#")) {
-      const hits = types
-        .filter((t) => t.id === item.typeName)
-        .sort((a, b) => (a.ref < b.ref ? -1 : 1));
-      if (hits.length > 1) {
-        reportAt(
-          problems,
-          who,
-          `type "${item.typeName}" is defined by several packages`,
-          {
-            field: "type",
-            notice: true,
-            hint: `use a full name: ${hits.map((h) => h.ref).join(", ")}`,
-          },
-        );
-        continue;
-      }
-      def = hits[0];
-    }
-    if (!def) continue;
-    const reason = misfitFields(def.fields, item.data);
-    if (!reason) {
-      items.set(item.ref, { ...item, definedBy: def.ref });
-      continue;
-    }
-    const field = /field "([^"]+)"/.exec(reason)?.[1];
-    const hint =
-      field && !Object.hasOwn(def.fields, field)
-        ? hintOf(nearest(field, Object.keys(def.fields), 1))
-        : undefined;
-    reportAt(
-      problems,
-      who,
-      `item "${item.id}" does not fit type "${def.ref}": ${reason}`,
-      { field, hint, notice: true },
-    );
+    const full = item.typeName.includes("#")
+      ? item.typeName
+      : `${item.package}#${item.typeName}`;
+    const exact = types.find((type) => type.ref === full);
+    const found = exact
+      ? [exact]
+      : types.filter((type) => type.id === item.typeName);
+    if (found.length > 1)
+      reportAt(
+        problems,
+        itemWho(item),
+        `type "${item.typeName}" is defined by several packages`,
+        {
+          field: "type",
+          notice: true,
+          hint: `use a full name: ${found.map((type) => type.ref).join(", ")}`,
+        },
+      );
+    const [type] = found;
+    if (!type || found.length > 1) continue;
+
+    const misfits = allMisfits(type.fields, item.data);
+    if (!misfits.length) items.set(item.ref, { ...item, definedBy: type.ref });
+    for (const { field, reason } of misfits)
+      reportAt(
+        problems,
+        itemWho(item),
+        `item "${item.id}" does not fit type "${type.ref}": ${reason}`,
+        { field, hint: fieldHint(field, type.fields), notice: true },
+      );
   }
 }
 

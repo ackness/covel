@@ -102,7 +102,10 @@ describe("buildLibrary: packages, needs, start and order independence", () => {
   });
 
   it("cascades missing needs while allowing cycles", () => {
-    const mid = pack({ "package.yaml": "id: mid\nneeds: [missing]\n" });
+    const mid = pack({
+      "package.yaml": "id: mid\nneeds: [missing]\n",
+      "oil.yaml": "items:\n  - { type: state, id: oil, min: 0, max: -1 }\n",
+    });
     const top = pack({ "package.yaml": "id: top\nneeds: [mid]\n" });
     const cycA = pack({ "package.yaml": "id: cyc-a\nneeds: [cyc-b]\n" });
     const cycB = pack({ "package.yaml": "id: cyc-b\nneeds: [cyc-a]\n" });
@@ -115,6 +118,8 @@ describe("buildLibrary: packages, needs, start and order independence", () => {
         .map((p) => p.package)
         .sort(),
     ).toEqual(["mid", "top"]);
+    // Its author still learns what else is wrong with the inactive package.
+    expect(lib.problems.map((p) => p.item)).toContain("oil");
   });
 
   it("errors when start is missing or multiple packages define start", () => {
@@ -240,9 +245,10 @@ describe("buildLibrary, extendLibrary, restrictLibrary and locate", () => {
     expect(pub.about("harbor#mara").map((i) => i.ref)).toEqual([
       "harbor-weather#mara-rain",
     ]);
-    expect(locate(pub, "trust[Fog Ghost]")).toBe(
-      'unknown character "Fog Ghost"',
-    );
+    expect(locate(pub, "trust[Fog Ghost]")).toEqual({
+      ok: false,
+      reason: 'unknown character "Fog Ghost"',
+    });
   });
 
   it("locates states, character keys (by ID or agent display name), wildcards and paths", () => {
@@ -251,25 +257,34 @@ describe("buildLibrary, extendLibrary, restrictLibrary and locate", () => {
     const trust = lib.items.get("harbor#trust")!;
 
     expect(locate(lib, "health[Old Mara].hp")).toEqual({
+      ok: true,
       state: health,
       key: "harbor#mara",
       path: ["hp"],
     });
     expect(locate(lib, "trust[*]")).toEqual({
+      ok: true,
       state: trust,
       key: "*",
       path: [],
     });
     expect(locate(lib, "harbor#trust[harbor#mara]", "other")).toEqual({
+      ok: true,
       state: trust,
       key: "harbor#mara",
       path: [],
     });
-    expect(locate(lib, "trust")).toContain("needs [character]");
-    expect(locate(lib, "lamp-oil[mara]")).toContain("not per character");
-    expect(locate(lib, "lamp-oli")).toContain(
-      'did you mean "harbor#lamp-oil"?',
-    );
+    expect(locate(lib, "trust")).toMatchObject({
+      reason: expect.stringContaining("needs [character]"),
+    });
+    expect(locate(lib, "lamp-oil[mara]")).toMatchObject({
+      reason: expect.stringContaining("not per character"),
+    });
+    expect(locate(lib, "lamp-oli")).toEqual({
+      ok: false,
+      reason: 'unknown state "lamp-oli"',
+      hint: 'did you mean "harbor#lamp-oil"?',
+    });
   });
 
   it("matches custom types, notices misfits and ambiguous short names", () => {
@@ -325,6 +340,9 @@ describe("buildLibrary, extendLibrary, restrictLibrary and locate", () => {
         hint: 'did you mean "effect"?',
       }),
     );
+    expect(
+      lib.problems.filter((p) => p.item === "w-bad").map((p) => p.field),
+    ).toEqual(["efect", "effect"]);
     expect(lib.problems.some((p) => p.item === "myth")).toBe(false);
   });
 

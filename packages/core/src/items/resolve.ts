@@ -6,11 +6,21 @@ import { parseRef } from "../refs.js";
 import type { Item, Library, Resolution, StateItem } from "../types.js";
 import { hintOf, nearest } from "./near.js";
 
-export interface LocatedState {
-  readonly state: StateItem;
-  readonly key?: string;
-  readonly path: readonly string[];
+/** Why a name means nothing. `hint` holds suggestions, if there are any. */
+export interface Unresolved {
+  readonly ok: false;
+  readonly reason: string;
+  readonly hint?: string;
 }
+
+export type LocatedState =
+  | {
+      readonly ok: true;
+      readonly state: StateItem;
+      readonly key?: string;
+      readonly path: readonly string[];
+    }
+  | Unresolved;
 
 type Parts = Pick<
   Library,
@@ -70,60 +80,58 @@ export function restrictLibrary(
 }
 
 /**
- * Resolves a state reference such as "trust[mara].hp", or explains why it
- * means nothing (with candidates). Checks `each: character` against
- * `[character]`; `"*"` is left to the caller.
+ * What a state reference such as "trust[mara].hp" points at. Checks
+ * `each: character` against `[character]`; `"*"` is left to the caller.
  */
 export function locate(
   library: Library,
   text: string,
   from?: string,
-): LocatedState | string {
+): LocatedState {
   const p = parseRef(text);
-  if (!p) return `invalid state reference "${text}"`;
+  if (!p) return no(`invalid state reference "${text}"`);
   const base = p.package ? `${p.package}#${p.id}` : p.id;
-  const res = library.resolve(base, from);
-  if (!res.ok) return unresolvedText("state", base, res);
+  const found = library.resolve(base, from);
+  if (!found.ok) return unresolved("state", base, found);
 
-  const state = library.items.get(res.ref)!;
+  const state = library.items.get(found.ref)!;
   if (state.type !== "state")
-    return `"${base}" is a ${state.type}, not a state`;
+    return no(`"${base}" is a ${state.type}, not a state`);
   if (state.each !== "character")
-    return p.key !== undefined
-      ? `state "${state.ref}" is not per character`
-      : { state, path: p.path };
+    return p.key === undefined
+      ? { ok: true, state, path: p.path }
+      : no(`state "${state.ref}" is not per character`);
   if (p.key === undefined)
-    return `state "${state.ref}" is per character and needs [character]`;
-  if (p.key === "*") return { state, key: "*", path: p.path };
+    return no(`state "${state.ref}" is per character and needs [character]`);
+  if (p.key === "*") return { ok: true, state, key: "*", path: p.path };
 
-  const charRes = library.resolve(p.key, from);
-  if (!charRes.ok) return unresolvedText("character", p.key, charRes);
-  const char = library.items.get(charRes.ref)!;
-  return char.type === "character"
-    ? { state, key: char.ref, path: p.path }
-    : `"${p.key}" is a ${char.type}, not a character`;
+  const who = library.resolve(p.key, from);
+  if (!who.ok) return unresolved("character", p.key, who);
+  const character = library.items.get(who.ref)!;
+  return character.type === "character"
+    ? { ok: true, state, key: character.ref, path: p.path }
+    : no(`"${p.key}" is a ${character.type}, not a character`);
 }
 
-export function splitUnresolved(
-  kind: string,
-  name: string,
-  res: Extract<Resolution, { ok: false }>,
-): [string, string | undefined] {
-  return res.reason === "ambiguous"
-    ? [
-        `${kind} "${name}" is ambiguous`,
-        `use a full name: ${res.candidates.join(", ")}`,
-      ]
-    : [`unknown ${kind} "${name}"`, hintOf(res.candidates)];
-}
+const no = (reason: string): Unresolved => ({ ok: false, reason });
 
-function unresolvedText(
+/** Words a failed Resolution for authors and models alike. */
+export function unresolved(
   kind: string,
   name: string,
-  res: Extract<Resolution, { ok: false }>,
-): string {
-  const [msg, hint] = splitUnresolved(kind, name, res);
-  return hint ? `${msg} (${hint})` : msg;
+  { reason, candidates }: Extract<Resolution, { ok: false }>,
+): Unresolved {
+  return reason === "ambiguous"
+    ? {
+        ok: false,
+        reason: `${kind} "${name}" is ambiguous`,
+        hint: `use a full name: ${candidates.join(", ")}`,
+      }
+    : {
+        ok: false,
+        reason: `unknown ${kind} "${name}"`,
+        hint: hintOf(candidates),
+      };
 }
 
 function resolveEntry(
@@ -165,35 +173,32 @@ function resolveEntry(
     if (hit) return hit;
   }
 
-  const entries = [...map.values()].sort(
-    (a, b) =>
-      +(from !== undefined && a.package !== from) -
-        +(from !== undefined && b.package !== from) || (a.ref < b.ref ? -1 : 1),
-  );
-  const short = name.includes("#") ? name.slice(name.indexOf("#") + 1) : name;
-  const candidates: string[] = [];
-  const push = (r: string) => {
-    if (candidates.length < 3 && !candidates.includes(r)) candidates.push(r);
+  return {
+    ok: false,
+    reason: "unknown",
+    candidates: closest([...map.values()], name, from),
   };
-  if (name.includes("#"))
-    for (const r of nearest(
-      name,
-      entries.map((e) => e.ref),
-      3,
-    ))
-      push(r);
-  for (const l of nearest(
-    short,
-    entries.map((e) => e.id ?? e.name),
-    3,
-  ))
-    for (const e of entries) if ((e.id ?? e.name) === l) push(e.ref);
-  if (byName && from === undefined && !name.includes("#"))
-    for (const l of nearest(
-      name,
-      entries.map((e) => e.name),
-      3,
-    ))
-      for (const e of entries) if (e.name === l) push(e.ref);
-  return { ok: false, reason: "unknown", candidates };
+}
+
+/** Up to three refs whose id, ref or display name is close to a wrong name. */
+function closest(
+  all: readonly Entry[],
+  name: string,
+  from: string | undefined,
+): string[] {
+  const foreign = (e: Entry) =>
+    Number(from !== undefined && e.package !== from);
+  const entries = [...all].sort(
+    (a, b) => foreign(a) - foreign(b) || (a.ref < b.ref ? -1 : 1),
+  );
+  const labels = (e: Entry) => [e.ref, e.id ?? e.name, e.name];
+  const known = entries.flatMap(labels);
+  const near = [
+    ...nearest(name, known),
+    ...nearest(name.slice(name.indexOf("#") + 1), known),
+  ];
+  const refs = near.flatMap((label) =>
+    entries.filter((e) => labels(e).includes(label)).map((e) => e.ref),
+  );
+  return [...new Set(refs)].slice(0, 3);
 }
