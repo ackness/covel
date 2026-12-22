@@ -1,0 +1,183 @@
+/** SPEC.md field shorthand (types, state fields, ability inputs) and JSON Schema. */
+import { isItemId } from "../refs.js";
+import type {
+  FieldSpec,
+  FieldSpecs,
+  Json,
+  Problem,
+  ValueSpec,
+} from "../types.js";
+import { isRecord, toJson } from "../values.js";
+import { hintOf, nearest } from "./near.js";
+import {
+  createReporter,
+  reader,
+  subReport,
+  type RecordReader,
+  type Report,
+} from "./report.js";
+
+const KINDS = ["number", "text", "flag", "list", "record"] as const;
+const SPEC_OPTS = ["min", "max", "options", "fields"] as const;
+const ALLOWED: Record<ValueSpec["kind"], readonly string[]> = {
+  number: ["min", "max"],
+  text: ["options"],
+  flag: [],
+  list: ["max"],
+  record: ["fields"],
+};
+
+export type ReadFieldsResult =
+  | { readonly ok: true; readonly fields: FieldSpecs }
+  | { readonly ok: false; readonly reason: string; readonly field?: string };
+
+export function readFields(value: Json): ReadFieldsResult {
+  const clean = toJson(value);
+  if (!clean.ok) return { ok: false, reason: clean.reason };
+  const problems: Problem[] = [];
+  const rep = createReporter(problems);
+  const fields = parseFields(clean.value, rep.report);
+  if (fields && !rep.failed()) return { ok: true, fields };
+  const err = problems.find((p) => p.level === "error");
+  const reason = err
+    ? err.hint
+      ? `${err.message} (${err.hint})`
+      : err.message
+    : "invalid fields";
+  return { ok: false, reason, field: err?.field };
+}
+
+export function parseFields(
+  value: Json,
+  report: Report,
+  depth = 1,
+): FieldSpecs | undefined {
+  if (!isRecord(value)) return report("fields must be a record");
+  if (depth > 6) return report("fields nested deeper than 6 levels");
+  const entries: [string, FieldSpec][] = [];
+  let ok = true;
+  for (const [name, raw] of Object.entries(value)) {
+    const sub = subReport(report, name);
+    if (!isItemId(name)) {
+      sub(`invalid field name "${name}"`);
+      ok = false;
+      continue;
+    }
+    let spec: FieldSpec | undefined;
+    if (typeof raw === "string") {
+      spec = (KINDS as readonly string[]).includes(raw)
+        ? { spec: { kind: raw as ValueSpec["kind"] }, optional: false }
+        : sub(`unknown kind "${raw}"`, {
+            hint: hintOf(nearest(raw, KINDS, 1)),
+          });
+    } else if (!isRecord(raw)) {
+      sub("field must be a kind name or spec object");
+    } else {
+      const r = reader(raw, sub);
+      const optional = r.flag("optional") ?? false;
+      const vs = readValueSpec(r, sub, depth);
+      r.unknown("all", true);
+      if (vs) spec = { spec: vs, optional };
+    }
+    if (spec) entries.push([name, spec]);
+    else ok = false;
+  }
+  return ok ? Object.fromEntries(entries) : undefined;
+}
+
+/** Reads kind/min/max/options/fields from an existing RecordReader. */
+export function readValueSpec(
+  r: RecordReader,
+  report: Report,
+  depth = 1,
+  fallbackKind?: ValueSpec["kind"],
+  adjustFields?: (raw: Json) => Json,
+): ValueSpec | undefined {
+  const explicit = r.oneOf("kind", KINDS);
+  const present = SPEC_OPTS.filter((k) => r.raw(k) !== undefined);
+  if (r.raw("kind") !== undefined && !explicit) return undefined;
+
+  const kind =
+    explicit ??
+    fallbackKind ??
+    (present.includes("options")
+      ? "text"
+      : present.includes("fields")
+        ? "record"
+        : present.includes("min")
+          ? "number"
+          : undefined);
+  if (!kind)
+    return report(
+      present.includes("max")
+        ? 'needs "kind" (number or list)'
+        : 'needs "kind"',
+      { field: "kind" },
+    );
+  for (const k of present)
+    if (!ALLOWED[kind].includes(k))
+      return report(`"${k}" cannot be used with kind "${kind}"`, { field: k });
+
+  if (kind === "number") {
+    const [min, max] = [r.number("min"), r.number("max")];
+    if (min !== undefined && max !== undefined && min > max)
+      return report(`min (${min}) cannot exceed max (${max})`, {
+        field: "min",
+      });
+    return { kind: "number", min, max };
+  }
+  if (kind === "text")
+    return { kind: "text", options: r.texts("options", true) };
+  if (kind === "flag") return { kind: "flag" };
+  if (kind === "list") return { kind: "list", max: r.number("max", true, 0) };
+
+  const rawFields = r.raw("fields");
+  if (rawFields === undefined) return { kind: "record" };
+  const fields = parseFields(
+    adjustFields ? adjustFields(rawFields) : rawFields,
+    subReport(report, "fields"),
+    depth + 1,
+  );
+  return fields ? { kind: "record", fields } : undefined;
+}
+
+/** Converts FieldSpecs to a JSON Schema object for model tool definitions. */
+export function fieldsToJsonSchema(
+  fields: FieldSpecs,
+): Readonly<Record<string, Json>> {
+  const properties = Object.fromEntries(
+    Object.entries(fields).map(([n, f]) => [n, specToSchema(f.spec)]),
+  );
+  const required = Object.entries(fields)
+    .filter(([, f]) => !f.optional)
+    .map(([n]) => n);
+  return {
+    type: "object",
+    properties,
+    ...(required.length ? { required } : {}),
+    additionalProperties: false,
+  };
+}
+
+function specToSchema(spec: ValueSpec): Readonly<Record<string, Json>> {
+  if (spec.kind === "number")
+    return {
+      type: "number",
+      ...(spec.min !== undefined ? { minimum: spec.min } : {}),
+      ...(spec.max !== undefined ? { maximum: spec.max } : {}),
+    };
+  if (spec.kind === "text")
+    return {
+      type: "string",
+      ...(spec.options ? { enum: [...spec.options] } : {}),
+    };
+  if (spec.kind === "flag") return { type: "boolean" };
+  if (spec.kind === "list")
+    return {
+      type: "array",
+      ...(spec.max !== undefined ? { maxItems: spec.max } : {}),
+    };
+  return spec.fields
+    ? fieldsToJsonSchema(spec.fields)
+    : { type: "object", additionalProperties: true };
+}
