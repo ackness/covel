@@ -1,8 +1,5 @@
-/**
- * Shared tool-calling loop for both the host and keeper agents.
- * Enforces step limits, shared call budget/deadline, AbortSignal, listed-tool
- * checks, toolChoice "none" on the final step, and error isolation.
- */
+/** Shared tool-calling loop for both the host and keeper agents. */
+import { errorMessage } from "../state/index.js";
 import type {
   Model,
   ModelMessage,
@@ -21,7 +18,6 @@ export interface LoopToolResult {
 export interface AgentLoopOptions {
   readonly model: Model;
   readonly initialMessages: readonly ModelMessage[];
-  /** Evaluated before each step so tools discovered via look join the next step. */
   readonly getTools: () => readonly ModelTool[];
   readonly getToolChoice?: (
     step: number,
@@ -37,15 +33,10 @@ export interface AgentLoopOptions {
 }
 
 export interface AgentLoopResult {
-  /** Final text when the model answered without tool calls; empty otherwise. */
   readonly text: string;
   readonly steps: number;
   readonly messages: readonly ModelMessage[];
   readonly problems: readonly Problem[];
-}
-
-function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }
 
 export async function runAgentLoop(
@@ -70,10 +61,10 @@ export async function runAgentLoop(
     if (budget.expired()) throw new Error("Turn time limit reached");
 
     const tools = getTools();
-    const isLast = step === maxSteps - 1 || budget.remaining() === 0;
-    const toolChoice = isLast
-      ? "none"
-      : (getToolChoice?.(step) ?? "auto");
+    const toolChoice =
+      step === maxSteps - 1 || budget.remaining() === 0
+        ? "none"
+        : (getToolChoice?.(step) ?? "auto");
 
     steps++;
     const reply = await model({
@@ -88,12 +79,9 @@ export async function runAgentLoop(
       role: "assistant",
       text: reply.text,
       toolCalls: reply.toolCalls,
-      ...(reply.continuation !== undefined
-        ? { continuation: reply.continuation }
-        : {}),
+      continuation: reply.continuation,
     });
 
-    // When toolChoice is "none", never execute returned tool calls.
     if (toolChoice === "none") {
       return {
         text: reply.toolCalls.length === 0 ? reply.text : "",
@@ -102,17 +90,13 @@ export async function runAgentLoop(
         problems,
       };
     }
-
-    // Text without tool calls is the final answer; text with tool calls is thinking.
     if (reply.toolCalls.length === 0) {
       return { text: reply.text, steps, messages, problems };
     }
 
-    const listedNames = new Set(tools.map((t) => t.name));
-
+    const listed = new Set(tools.map((t) => t.name));
     for (const call of reply.toolCalls) {
       if (signal.aborted) throw abortError(signal.reason);
-
       if (!budget.spend()) {
         messages.push({
           role: "tool",
@@ -121,8 +105,7 @@ export async function runAgentLoop(
         });
         continue;
       }
-
-      if (!listedNames.has(call.name)) {
+      if (!listed.has(call.name)) {
         messages.push({
           role: "tool",
           callId: call.id,
@@ -130,7 +113,6 @@ export async function runAgentLoop(
         });
         continue;
       }
-
       try {
         const res = await runTool(call, signal);
         if (signal.aborted) throw abortError(signal.reason);
@@ -140,7 +122,6 @@ export async function runAgentLoop(
         if (signal.aborted) throw abortError(signal.reason);
         problems.push({
           level: "error",
-          code: "tool-error",
           message: `Tool "${call.name}" threw: ${errorMessage(err)}`,
         });
         messages.push({
@@ -151,9 +132,7 @@ export async function runAgentLoop(
       }
     }
 
-    if (shouldStop?.()) {
-      return { text: "", steps, messages, problems };
-    }
+    if (shouldStop?.()) return { text: "", steps, messages, problems };
   }
 
   return { text: "", steps, messages, problems };

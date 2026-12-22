@@ -63,8 +63,7 @@ export function parseAgentRef(text: string): Ref | undefined {
   if (trimmed.startsWith("#")) return undefined;
   const open = trimmed.indexOf("[");
   const close = trimmed.indexOf("]");
-  if ((open >= 0) !== (close >= 0) || (open >= 0 && close < open))
-    return undefined;
+  if (open >= 0 !== close >= 0 || (open >= 0 && close < open)) return undefined;
 
   let head: string;
   let key: string | undefined;
@@ -156,8 +155,7 @@ export function resolveItem(
   if (hash > 0) {
     const pkg = name.slice(0, hash);
     const id = name.slice(hash + 1);
-    const exact =
-      pkg === SESSION ? created.get(name) : library.items.get(name);
+    const exact = pkg === SESSION ? created.get(name) : library.items.get(name);
     if (visible(exact)) return { ok: true, ref: exact.ref };
     if (lenient && id) {
       const lower = id.toLowerCase();

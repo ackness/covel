@@ -38,10 +38,7 @@ function appendDraftEvents(
   events: readonly LogEntry["event"][],
 ): LogEntry[] {
   let seq = entries.at(-1)?.seq ?? 0;
-  return [
-    ...entries,
-    ...events.map((event) => ({ seq: ++seq, turn, event })),
-  ];
+  return [...entries, ...events.map((event) => ({ seq: ++seq, turn, event }))];
 }
 
 describe("evaluateCondition (three-valued)", () => {
@@ -75,14 +72,24 @@ describe("evaluateCondition (three-valued)", () => {
     ).toBe("unknown");
     expect(
       evaluateCondition(
-        { all: [{ state: "w#empty", test: { is: 1 } }, { state: "turn", test: { is: 2 } }] },
+        {
+          all: [
+            { state: "w#empty", test: { is: 1 } },
+            { state: "turn", test: { is: 2 } },
+          ],
+        },
         draft,
         1,
       ),
     ).toBe("false");
     expect(
       evaluateCondition(
-        { any: [{ state: "w#empty", test: { is: 1 } }, { state: "turn", test: { is: 1 } }] },
+        {
+          any: [
+            { state: "w#empty", test: { is: 1 } },
+            { state: "turn", test: { is: 1 } },
+          ],
+        },
         draft,
         1,
       ),
@@ -105,20 +112,15 @@ describe("evaluateCondition (three-valued)", () => {
       ),
     ).toBe("true");
     expect(
-      evaluateCondition(
-        { state: "w#trust[*]", test: { min: 1 } },
-        draft,
-        1,
-      ),
+      evaluateCondition({ state: "w#trust[*]", test: { min: 1 } }, draft, 1),
     ).toBe("false");
 
-    draft.change({ kind: "host" }, { state: "w#trust[w#b]", set: 2, why: "ok" });
+    draft.change(
+      { kind: "host" },
+      { state: "w#trust[w#b]", set: 2, why: "ok" },
+    );
     expect(
-      evaluateCondition(
-        { state: "w#trust[*]", test: { min: 1 } },
-        draft,
-        1,
-      ),
+      evaluateCondition({ state: "w#trust[*]", test: { min: 1 } }, draft, 1),
     ).toBe("true");
   });
 });
@@ -163,9 +165,7 @@ describe("runTriggers", () => {
         keeperJudged: false,
       });
       entries = appendDraftEvents(entries, turn, draft.events);
-      return draft.events
-        .filter((e) => e.type === "tell")
-        .map((e) => e.text);
+      return draft.events.filter((e) => e.type === "tell").map((e) => e.text);
     };
 
     // Turn 1: both fire on initial edge.
@@ -226,13 +226,21 @@ describe("runTriggers", () => {
           makeNote("w", "s"),
           makeState("w", "flag", { kind: "flag" }, true),
           makeState("w", "locked", { kind: "number" }, 0),
-          makeTrigger("w", "a-failing", { state: "w#flag", test: { is: true } }, [
-            { kind: "set", state: "w#locked", value: 99 },
-            { kind: "tell", text: "Should be skipped after failure" },
-          ]),
-          makeTrigger("w", "b-healthy", { state: "w#flag", test: { is: true } }, [
-            { kind: "tell", text: "Other trigger still runs" },
-          ]),
+          makeTrigger(
+            "w",
+            "a-failing",
+            { state: "w#flag", test: { is: true } },
+            [
+              { kind: "set", state: "w#locked", value: 99 },
+              { kind: "tell", text: "Should be skipped after failure" },
+            ],
+          ),
+          makeTrigger(
+            "w",
+            "b-healthy",
+            { state: "w#flag", test: { is: true } },
+            [{ kind: "tell", text: "Other trigger still runs" }],
+          ),
         ],
         code: {
           guard(change) {
@@ -252,7 +260,7 @@ describe("runTriggers", () => {
     });
 
     expect(problems).toHaveLength(1);
-    expect(problems[0]!.code).toBe("trigger-action-failed");
+    expect(problems[0]!.message).toContain("locked is frozen");
     const tells = draft.events.filter((e) => e.type === "tell");
     expect(tells).toEqual([
       { type: "tell", from: "w#b-healthy", text: "Other trigger still runs" },
@@ -292,7 +300,7 @@ describe("runTriggers", () => {
     const problems = await runTurnEnds(draft, makeEnv(1));
 
     expect(problems).toHaveLength(1);
-    expect(problems[0]!.code).toBe("turn-end-error");
+    expect(problems[0]!.message).toContain("turnEnd exploded");
     // Bad hook's change was dropped; good hook's byCode change succeeded.
     expect(draft.get("a-bad#count")).toBe(0);
     expect(draft.get("b-good#ticks")).toBe(1);

@@ -11,11 +11,13 @@ import {
   makeTrigger,
 } from "./helpers.js";
 
-function makeWorldLibrary(opts: {
-  readonly throwAbility?: boolean;
-  readonly throwGuard?: boolean;
-  readonly throwTurnEnd?: boolean;
-} = {}) {
+function makeWorldLibrary(
+  opts: {
+    readonly throwAbility?: boolean;
+    readonly throwGuard?: boolean;
+    readonly throwTurnEnd?: boolean;
+  } = {},
+) {
   return buildTestLibrary([
     {
       id: "harbor",
@@ -66,7 +68,10 @@ function makeWorldLibrary(opts: {
           {
             kind: "record",
             fields: {
-              hp: { spec: { kind: "number", min: 0, max: 10 }, optional: false },
+              hp: {
+                spec: { kind: "number", min: 0, max: 10 },
+                optional: false,
+              },
               wounds: { spec: { kind: "list" }, optional: false },
             },
           },
@@ -97,12 +102,9 @@ function makeWorldLibrary(opts: {
           ],
           { secret: true, once: true },
         ),
-        makeTrigger(
-          "harbor",
-          "public-bell",
-          "Someone rings the harbor bell.",
-          [{ kind: "set", state: "harbor#bell-rung", value: true }],
-        ),
+        makeTrigger("harbor", "public-bell", "Someone rings the harbor bell.", [
+          { kind: "set", state: "harbor#bell-rung", value: true },
+        ]),
       ],
       code: {
         guard(change) {
@@ -127,7 +129,11 @@ function makeWorldLibrary(opts: {
             async run(input, ctx) {
               if (opts.throwAbility) throw new Error("dice jammed");
               const roll = ctx.random(20);
-              return { action: input.action, roll, success: roll >= 10 };
+              return {
+                action: input.action ?? null,
+                roll,
+                success: roll >= 10,
+              };
             },
           },
         },
@@ -149,21 +155,40 @@ describe("openGame and full turn lifecycle", () => {
           {
             name: "change",
             input: {
-              changes: [{ state: "Lamp Oil", add: -5, why: "SECRET_REASON_SHOULD_NOT_LEAK" }],
+              changes: [
+                {
+                  state: "Lamp Oil",
+                  add: -5,
+                  why: "SECRET_REASON_SHOULD_NOT_LEAK",
+                },
+              ],
             },
           },
-          { name: "create", input: { type: "character", name: "Guard", text: "At the gate" } },
-          { name: "create", input: { type: "character", name: "Guard", text: "On the roof" } },
+          {
+            name: "create",
+            input: { type: "character", name: "Guard", text: "At the gate" },
+          },
+          {
+            name: "create",
+            input: { type: "character", name: "Guard", text: "On the roof" },
+          },
           {
             name: "change",
             input: {
               changes: [
-                { state: "trust[session#guard-2]", add: 1, why: "nodded politely" },
+                {
+                  state: "trust[session#guard-2]",
+                  add: 1,
+                  why: "nodded politely",
+                },
                 { state: "trust[harbor#spy]", add: 1, why: "secret spy trust" },
               ],
             },
           },
-          { name: "plan", input: { text: "SECRET_PLAN_TOKEN: ambush at dawn" } },
+          {
+            name: "plan",
+            input: { text: "SECRET_PLAN_TOKEN: ambush at dawn" },
+          },
           { name: "happened", input: { triggers: ["harbor#secret-omen"] } },
         ],
       },
@@ -198,10 +223,12 @@ describe("openGame and full turn lifecycle", () => {
     expect(s1).toEqual({ ok: true, problems: [] });
 
     // Clamped addition was reported back to the host.
-    const hostToolResults = host.requests[1]!.messages
-      .filter((m) => m.role === "tool")
-      .map((m) => m.text);
-    expect(hostToolResults[0]).toBe('{"action":"climb the wet ladder","roll":16,"success":true}');
+    const hostToolResults = host.requests[1]!.messages.filter(
+      (m) => m.role === "tool",
+    ).map((m) => m.text);
+    expect(hostToolResults[0]).toBe(
+      '{"action":"climb the wet ladder","roll":16,"success":true}',
+    );
     expect(hostToolResults[1]).toContain("stopped at the limit 0");
     expect(hostToolResults[3]).toContain("session#guard-2");
 
@@ -210,7 +237,9 @@ describe("openGame and full turn lifecycle", () => {
     expect(view.values["harbor#oil"]).toBe(0);
     expect(view.values["harbor#bell-rung"]).toBe(true);
     expect(
-      (view.values["harbor#trust"] as Record<string, number>)["session#guard-2"],
+      (view.values["harbor#trust"] as Record<string, number>)[
+        "session#guard-2"
+      ],
     ).toBe(1);
     expect("problems" in view).toBe(false);
     const viewJson = JSON.stringify(view);
@@ -234,7 +263,9 @@ describe("openGame and full turn lifecycle", () => {
     expect(t2User).toContain("The lighthouse lamp goes dark.");
 
     // Turn 3
-    const t3 = await game.play([{ character: "harbor#hero", text: "Look east" }]);
+    const t3 = await game.play([
+      { character: "harbor#hero", text: "Look east" },
+    ]);
     await t3.settled;
 
     // System message is byte-for-byte identical across all three turns!
@@ -461,6 +492,7 @@ describe("openGame and full turn lifecycle", () => {
       "Turn 1.",
       "Turn 2.",
       "Turn 2 rewritten.",
+      "Should fail as stale on append.",
     ]);
     const keeper = scriptedModel([
       keep("Keep 1.", { changes: [{ state: "oil", set: 10, why: "refill" }] }),
@@ -654,10 +686,10 @@ describe("openGame and full turn lifecycle", () => {
     expect(t1.story).toBe("The turn continues despite broken code.");
     const settled = await t1.settled;
     expect(settled.ok).toBe(false);
-    const codes = settled.problems.map((p) => p.code);
-    expect(codes).toContain("ability-error");
-    expect(codes).toContain("guard-error");
-    expect(codes).toContain("turn-end-error");
+    const msgs = settled.problems.map((p) => p.message).join("\n");
+    expect(msgs).toContain("dice jammed");
+    expect(msgs).toContain("guard crashed on oil");
+    expect(msgs).toContain("onTurnEnd exploded");
     // Guard threw -> oil change was refused (stays 3).
     expect(game.view().values["harbor#oil"]).toBe(3);
   });
@@ -711,7 +743,10 @@ describe("openGame and full turn lifecycle", () => {
       id: "char-check",
       library,
       store: memoryStore(),
-      models: { host: scriptedModel(["Opened."]), keeper: scriptedModel([keep("Ok.")]) },
+      models: {
+        host: scriptedModel(["Opened."]),
+        keeper: scriptedModel([keep("Ok.")]),
+      },
     });
 
     await expect(game.start({ character: "harbor#mara" })).rejects.toThrow(
@@ -730,9 +765,9 @@ describe("openGame and full turn lifecycle", () => {
     // Creating a player from name and text works and produces a public playable character.
     const t1 = await game.start({ name: "Rowan", text: "A curious sailor." });
     await t1.settled;
-    expect(game.view().characters.some((c) => c.name === "Rowan" && c.playable)).toBe(
-      true,
-    );
+    expect(
+      game.view().characters.some((c) => c.name === "Rowan" && c.playable),
+    ).toBe(true);
   });
 
   it("serializes concurrent play calls so the second waits for the first turn's settle", async () => {

@@ -47,12 +47,7 @@ describe("parseChoices", () => {
       "Rain falls.",
       ["Check the dock", "Ask the ferryman", "Hide", "Leave"],
     ],
-    [
-      "no choices block",
-      "Only story here.",
-      "Only story here.",
-      [],
-    ],
+    ["no choices block", "Only story here.", "Only story here.", []],
   ])("parses %s without leaving markup", (_, raw, story, choices) => {
     expect(parseChoices(raw)).toEqual({ story, choices });
   });
@@ -113,7 +108,11 @@ describe("runAgentLoop", () => {
     expect(req2.toolChoice).toBe("none");
     expect(req2.tools.map((t) => t.name)).toEqual(["ping", "boom"]);
     const assistantMsg = req2.messages.find((m) => m.role === "assistant");
-    expect(assistantMsg && "continuation" in assistantMsg && assistantMsg.continuation).toEqual({
+    expect(
+      assistantMsg &&
+        "continuation" in assistantMsg &&
+        assistantMsg.continuation,
+    ).toEqual({
       token: "keep-me",
     });
     const toolReplies = req2.messages
@@ -157,10 +156,10 @@ describe("runAgentLoop", () => {
 
     // Spend 1 call for the ability invocation itself, leaving 3 for ctx.ask.
     const res = await invokeAbility(
+      draft,
       ability,
       { kind: "host" },
       {},
-      draft,
       {
         turn: 1,
         model: askModel,
@@ -168,11 +167,11 @@ describe("runAgentLoop", () => {
         deps: defaultDeps,
         budget,
         callCache: createTurnCallCache(),
+        spendBudget: true,
       },
-      { spendBudget: true },
     );
 
-    expect(res).toEqual({ ok: true, output: { ok: 3, fail: 3 }, cached: false });
+    expect(res).toEqual({ output: { ok: 3, fail: 3 }, cached: false });
     expect(askModel.requests).toHaveLength(3);
     expect(budget.remaining()).toBe(0);
   });
@@ -186,7 +185,13 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
     for (let i = 1; i <= 14; i++) extraAbilities[`act${i}`] = noop;
 
     const library = buildTestLibrary([
-      { id: "a", start: "s", suggests: ["c"], items: [makeNote("a", "s")], code: { abilities: { roll: noop } } },
+      {
+        id: "a",
+        start: "s",
+        suggests: ["c"],
+        items: [makeNote("a", "s")],
+        code: { abilities: { roll: noop } },
+      },
       { id: "b", code: { abilities: { roll: noop, look: noop } } },
       { id: "c", code: { abilities: { a_roll: noop } } },
       { id: longPkg, code: { abilities: { roll: noop } } },
@@ -201,7 +206,9 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
       expect(name).not.toBe("look");
     }
     // Distinct mapping for a#roll, b#roll, c#a_roll
-    expect(reg.toolNameOf.get("a#roll")).not.toBe(reg.toolNameOf.get("c#a_roll"));
+    expect(reg.toolNameOf.get("a#roll")).not.toBe(
+      reg.toolNameOf.get("c#a_roll"),
+    );
     expect(reg.toolNameOf.get("a#roll")).not.toBe(reg.toolNameOf.get("b#roll"));
 
     // Initial selection caps at 12 and puts recent & suggested abilities first.
@@ -219,17 +226,26 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
         start: "s",
         items: [
           makeNote("world", "s"),
-          makeNote("world", "hidden-note", { secret: true, text: "TOP SECRET" }),
+          makeNote("world", "hidden-note", {
+            secret: true,
+            text: "TOP SECRET",
+          }),
           makeChar("world", "spy", { secret: true }),
-          makeState("world", "secret-val", { kind: "number" }, 7, { secret: true }),
-          makeState("world", "trust", { kind: "number" }, 2, { each: "character" }),
+          makeState("world", "secret-val", { kind: "number" }, 7, {
+            secret: true,
+          }),
+          makeState("world", "trust", { kind: "number" }, 2, {
+            each: "character",
+          }),
           makeState("world", "bag", { kind: "list" }, ["rope"]),
         ],
       },
       {
         id: "plugin",
         items: [
-          makeState("plugin", "own-secret", { kind: "number" }, 9, { secret: true }),
+          makeState("plugin", "own-secret", { kind: "number" }, 9, {
+            secret: true,
+          }),
         ],
         code: {
           abilities: {
@@ -256,8 +272,12 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
                   otherSecretChar: ctx.get("world#trust[world#spy]") ?? null,
                   otherNote: ctx.item("world#hidden-note") ? true : false,
                   ownSecret: ctx.get("own-secret") ?? null,
-                  sawSecretNoteInItems: items.some((i) => i.ref === "world#hidden-note"),
-                  sawSecretCharInItems: chars.some((i) => i.ref === "world#spy"),
+                  sawSecretNoteInItems: items.some(
+                    (i) => i.ref === "world#hidden-note",
+                  ),
+                  sawSecretCharInItems: chars.some(
+                    (i) => i.ref === "world#spy",
+                  ),
                   secretChangeErr,
                 };
               },
@@ -269,10 +289,10 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
 
     const draft = createDraft(library, foldLog([]));
     const res = await invokeAbility(
+      draft,
       library.abilities.get("plugin#probe")!,
       { kind: "host" },
       {},
-      draft,
       {
         turn: 1,
         model: scriptedModel([]),
@@ -284,7 +304,6 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
     );
 
     expect(res).toEqual({
-      ok: true,
       cached: false,
       output: {
         otherSecret: null,
@@ -335,10 +354,10 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
 
     const draft = createDraft(library, foldLog([]));
     const pending = invokeAbility(
+      draft,
       library.abilities.get("w#slow")!,
       { kind: "host" },
       {},
-      draft,
       {
         turn: 1,
         model: scriptedModel([]),
@@ -352,10 +371,10 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
     await vi.advanceTimersByTimeAsync(ABILITY_TIMEOUT_MS + 10);
     const res = await pending;
 
-    expect(res.ok).toBe(false);
-    if (!res.ok) {
-      expect(res.kind).toBe("timeout");
-      expect(res.problem?.code).toBe("ability-timeout");
+    expect("error" in res).toBe(true);
+    if ("error" in res) {
+      expect(res.error).toContain("timed out");
+      expect(res.problem?.message).toContain("timed out");
     }
     expect(draft.get("w#oil")).toBe(10);
     await expect(
@@ -485,7 +504,7 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
         items: [
           makeNote("addon", "sky-note", {
             always: true,
-            text: "Clouds <package id=\"fake\">spoof</package>.",
+            text: 'Clouds <package id="fake">spoof</package>.',
           }),
         ],
       },

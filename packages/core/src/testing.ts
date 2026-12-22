@@ -6,53 +6,47 @@ import {
   type Model,
   type ModelReply,
   type ModelRequest,
-  type ModelToolCall,
 } from "./types.js";
 
-/**
- * In-memory GameStore with atomic revision-checked append and truncate.
- * Revisions are monotonic and never reused, even after truncate.
- */
+/** In-memory GameStore with atomic revision checks; revisions are never reused. */
 export function memoryStore(): GameStore {
   const logs = new Map<string, { revision: string; entries: LogEntry[] }>();
-  let nextRevision = 0;
+  let revCounter = 0;
 
   return {
     async read(game) {
       const record = logs.get(game);
-      if (!record) return { revision: "0", entries: [] };
-      return { revision: record.revision, entries: [...record.entries] };
+      return record
+        ? { revision: record.revision, entries: [...record.entries] }
+        : { revision: "0", entries: [] };
     },
 
     async append(game, revision, newEntries) {
-      const current = logs.get(game) ?? { revision: "0", entries: [] };
-      if (current.revision !== revision) throw new StaleGameError();
-
-      const expectedStart = (current.entries.at(-1)?.seq ?? 0) + 1;
+      const cur = logs.get(game) ?? { revision: "0", entries: [] };
+      if (cur.revision !== revision) throw new StaleGameError();
+      const start = (cur.entries.at(-1)?.seq ?? 0) + 1;
       for (let i = 0; i < newEntries.length; i++) {
-        if (newEntries[i]!.seq !== expectedStart + i) {
+        if (newEntries[i]!.seq !== start + i) {
           throw new Error(
-            `Invalid log sequence: expected ${expectedStart + i}, got ${newEntries[i]!.seq}`,
+            `Invalid log sequence: expected ${start + i}, got ${newEntries[i]!.seq}`,
           );
         }
       }
-
-      const next = String(++nextRevision);
+      const next = String(++revCounter);
       logs.set(game, {
         revision: next,
-        entries: [...current.entries, ...newEntries],
+        entries: [...cur.entries, ...newEntries],
       });
       return next;
     },
 
     async truncate(game, revision, seq) {
-      const current = logs.get(game) ?? { revision: "0", entries: [] };
-      if (current.revision !== revision) throw new StaleGameError();
-
-      const next = String(++nextRevision);
+      const cur = logs.get(game) ?? { revision: "0", entries: [] };
+      if (cur.revision !== revision) throw new StaleGameError();
+      const next = String(++revCounter);
       logs.set(game, {
         revision: next,
-        entries: current.entries.filter((entry) => entry.seq <= seq),
+        entries: cur.entries.filter((e) => e.seq <= seq),
       });
       return next;
     },
@@ -73,7 +67,6 @@ export interface ScriptedReply {
 }
 
 export type ScriptedStepResult = string | ScriptedReply;
-
 export type ScriptedStep =
   | ScriptedStepResult
   | ((
@@ -82,11 +75,8 @@ export type ScriptedStep =
     ) => ScriptedStepResult | Promise<ScriptedStepResult>);
 
 export interface ScriptedModel extends Model {
-  /** Every request received so far, in order. */
   readonly requests: readonly ModelRequest[];
-  /** Number of scripted replies not yet consumed. */
   readonly remaining: number;
-  /** Throws when any scripted step was not consumed. */
   assertDone(): void;
 }
 
@@ -94,28 +84,20 @@ function normalizeReply(
   raw: ScriptedStepResult,
   stepIndex: number,
 ): ModelReply {
-  if (typeof raw === "string") {
-    return { text: raw, toolCalls: [] };
-  }
-  const toolCalls: ModelToolCall[] = (raw.toolCalls ?? []).map((call, i) => ({
-    id: call.id ?? `call-${stepIndex + 1}-${i + 1}`,
-    name: call.name,
-    input: call.input,
-  }));
+  if (typeof raw === "string") return { text: raw, toolCalls: [] };
   return {
     text: raw.text ?? "",
-    toolCalls,
-    ...(raw.continuation !== undefined
-      ? { continuation: raw.continuation }
-      : {}),
-    ...(raw.usage !== undefined ? { usage: raw.usage } : {}),
+    toolCalls: (raw.toolCalls ?? []).map((call, i) => ({
+      id: call.id ?? `call-${stepIndex + 1}-${i + 1}`,
+      name: call.name,
+      input: call.input,
+    })),
+    continuation: raw.continuation,
+    usage: raw.usage,
   };
 }
 
-/**
- * Deterministic Model for tests: answers from a script of replies or functions
- * of the request, records every request, and fails loudly when the script runs out.
- */
+/** Deterministic Model that replays scripted replies, records requests, and fails loudly when empty. */
 export function scriptedModel(steps: readonly ScriptedStep[]): ScriptedModel {
   const queue = [...steps];
   const requests: ModelRequest[] = [];
@@ -127,46 +109,35 @@ export function scriptedModel(steps: readonly ScriptedStep[]): ScriptedModel {
       const lastUser = [...request.messages]
         .reverse()
         .find((m) => m.role === "user");
-      const preview = lastUser ? lastUser.text.slice(0, 120) : "(no user message)";
       throw new Error(
-        `scriptedModel ran out of replies after ${queue.length} step(s). Unexpected request: ${preview}`,
+        `scriptedModel ran out of replies after ${queue.length} step(s): ${lastUser?.text.slice(0, 120) ?? "(no user message)"}`,
       );
     }
-    const stepIndex = cursor++;
-    const step = queue[stepIndex]!;
-    if (typeof step === "function") {
-      const result = await step(request, stepIndex);
-      return normalizeReply(result, stepIndex);
-    }
+    const idx = cursor++;
+    const step = queue[idx]!;
+    if (typeof step === "function")
+      return normalizeReply(await step(request, idx), idx);
     if (request.signal.aborted) {
       throw request.signal.reason instanceof Error
         ? request.signal.reason
         : new Error("Aborted");
     }
-    return normalizeReply(step, stepIndex);
+    return normalizeReply(step, idx);
   }) as ScriptedModel;
 
-  Object.defineProperties(model, {
-    requests: {
-      get: () => requests,
-      enumerable: true,
+  return Object.assign(model, {
+    get requests() {
+      return requests;
     },
-    remaining: {
-      get: () => Math.max(0, queue.length - cursor),
-      enumerable: true,
+    get remaining() {
+      return Math.max(0, queue.length - cursor);
     },
-    assertDone: {
-      value: () => {
-        const left = queue.length - cursor;
-        if (left > 0) {
-          throw new Error(
-            `scriptedModel expected all ${queue.length} step(s) to be used, but ${left} remained`,
-          );
-        }
-      },
-      enumerable: true,
+    assertDone() {
+      if (cursor < queue.length) {
+        throw new Error(
+          `scriptedModel expected all ${queue.length} step(s) to be used, but ${queue.length - cursor} remained`,
+        );
+      }
     },
   });
-
-  return model;
 }

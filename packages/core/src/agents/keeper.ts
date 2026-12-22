@@ -1,18 +1,11 @@
-/**
- * Keeper agent execution for ONE uncovered story at a time.
- * - Never sees secrets, byCode states, or change reasons.
- * - Refuses any change overlapping a non-keeper change in story.turn or later.
- * - Unknown and hidden names return the exact same error with no candidates.
- * - Allows one correction round where only new entries count and a second
- *   summary replaces the first. Accepted changes and `kept` are stored together,
- *   even if the correction round fails or times out.
- */
+/** Keeper agent for ONE story: no secrets, no double-recording, one correction round. */
 import {
   buildKeeperMessages,
-  getWatchablePublicTriggers,
+  watchableSentenceTriggers,
 } from "../context/index.js";
 import type { CoreDeps } from "../deps.js";
 import {
+  errorMessage,
   pathsOverlap,
   type Draft,
   type GameState,
@@ -20,7 +13,6 @@ import {
 } from "../state/index.js";
 import type {
   AppliedChange,
-  ChangeRequest,
   CharacterItem,
   Model,
   ModelTool,
@@ -29,6 +21,7 @@ import type {
 } from "../types.js";
 import { isRecord, toJson } from "../values.js";
 import type { TurnBudget } from "./budget.js";
+import { CHANGE_ITEM_SCHEMA, toChangeRequest } from "./host.js";
 import { runAgentLoop, type LoopToolResult } from "./loop.js";
 import { TOOL_TEXT } from "./prompts.js";
 
@@ -56,21 +49,7 @@ const RECORD_TOOL: ModelTool = {
   input: {
     type: "object",
     properties: {
-      changes: {
-        type: "array",
-        items: {
-          type: "object",
-          properties: {
-            state: { type: "string" },
-            set: {},
-            add: { type: "number" },
-            push: {},
-            remove: {},
-            why: { type: "string" },
-          },
-          required: ["state", "why"],
-        },
-      },
+      changes: { type: "array", items: CHANGE_ITEM_SCHEMA },
       characters: {
         type: "array",
         items: {
@@ -97,38 +76,25 @@ function collectBlockedChanges(
 ): AppliedChange[] {
   const blocked: AppliedChange[] = [];
   for (const [turn, list] of state.changesByTurn) {
-    if (turn < storyTurn) continue;
-    for (const rec of list) {
-      if (rec.by.kind !== "keeper") blocked.push(rec.change);
+    if (turn >= storyTurn) {
+      for (const rec of list)
+        if (rec.by.kind !== "keeper") blocked.push(rec.change);
     }
   }
-  for (const event of settleDraft.events) {
-    if (event.type === "change" && event.by.kind !== "keeper") {
-      blocked.push(event.change);
-    }
+  for (const e of settleDraft.events) {
+    if (e.type === "change" && e.by.kind !== "keeper") blocked.push(e.change);
   }
   return blocked;
-}
-
-function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }
 
 export async function runKeeperForStory(
   options: KeeperStoryOptions,
 ): Promise<KeeperStoryResult> {
   const { state, settleDraft, story, model, deps, budget, signal } = options;
-  const publicTriggers = getWatchablePublicTriggers(settleDraft);
+  const publicTriggers = watchableSentenceTriggers(settleDraft, false);
   const allowedTriggers = new Set(publicTriggers.map((t) => t.ref));
   const blockedChanges = collectBlockedChanges(state, settleDraft, story.turn);
-
   const storyDraft = settleDraft.fork();
-  const initialMessages = buildKeeperMessages(
-    state,
-    storyDraft,
-    story,
-    publicTriggers,
-  );
 
   let hasValidRecord = false;
   let recordCalls = 0;
@@ -140,30 +106,23 @@ export async function runKeeperForStory(
     key?: string;
     path: readonly string[];
   }[] = [];
-  const acceptedCharKeys = new Set<string>();
+  const acceptedChars = new Set<string>();
 
   const runTool = (call: ModelToolCall): LoopToolResult => {
-    if (call.name !== "record") {
+    if (call.name !== "record")
       return { text: `Error: unknown tool "${call.name}".` };
-    }
     const clean = toJson(call.input);
-    if (!clean.ok || !isRecord(clean.value)) {
+    if (!clean.ok || !isRecord(clean.value))
       return { text: "Error: record input must be an object." };
-    }
     const input = clean.value;
 
-    const rawSummary = typeof input.summary === "string" ? input.summary.trim() : "";
-    if (!hasValidRecord && !rawSummary) {
+    const rawSummary =
+      typeof input.summary === "string" ? input.summary.trim() : "";
+    if (!hasValidRecord && !rawSummary)
       return { text: "Error: record requires a non-empty summary." };
-    }
-    if (input.changes !== undefined && !Array.isArray(input.changes)) {
-      return { text: "Error: changes must be a list." };
-    }
-    if (input.characters !== undefined && !Array.isArray(input.characters)) {
-      return { text: "Error: characters must be a list." };
-    }
-    if (input.happened !== undefined && !Array.isArray(input.happened)) {
-      return { text: "Error: happened must be a list." };
+    for (const key of ["changes", "characters", "happened"] as const) {
+      if (input[key] !== undefined && !Array.isArray(input[key]))
+        return { text: `Error: ${key} must be a list.` };
     }
 
     const isCorrection = hasValidRecord;
@@ -171,149 +130,114 @@ export async function runKeeperForStory(
     hasValidRecord = true;
     if (rawSummary) summary = rawSummary;
 
-    const acceptedLines: string[] = [];
-    const refusedLines: string[] = [];
+    const accepted: string[] = [];
+    const refused: string[] = [];
 
-    // 1. Characters first so changes in the same record can reference them.
-    const characters = Array.isArray(input.characters) ? input.characters : [];
-    for (const rawChar of characters) {
-      if (!isRecord(rawChar) || typeof rawChar.name !== "string" || !rawChar.name.trim()) {
-        refusedLines.push("character: needs a non-empty name");
+    for (const raw of Array.isArray(input.characters) ? input.characters : []) {
+      if (!isRecord(raw) || typeof raw.name !== "string" || !raw.name.trim()) {
+        refused.push("character: needs a non-empty name");
         continue;
       }
-      const normName = rawChar.name.trim().toLowerCase();
-      if (isCorrection && acceptedCharKeys.has(normName)) continue;
-
-      const existingPublic = storyDraft
+      const norm = raw.name.trim().toLowerCase();
+      if (isCorrection && acceptedChars.has(norm)) continue;
+      const dup = storyDraft
         .allItems()
-        .filter(
-          (i): i is CharacterItem => i.type === "character" && !i.secret,
-        )
+        .filter((i): i is CharacterItem => i.type === "character" && !i.secret)
         .find(
           (c) =>
-            c.name.trim().toLowerCase() === normName ||
-            (typeof rawChar.id === "string" && c.id === rawChar.id.trim()),
+            c.name.trim().toLowerCase() === norm ||
+            (typeof raw.id === "string" && c.id === raw.id.trim()),
         );
-      if (existingPublic) {
-        refusedLines.push(
-          `character "${rawChar.name}": already exists as ${existingPublic.ref}`,
-        );
+      if (dup) {
+        refused.push(`character "${raw.name}": already exists as ${dup.ref}`);
         continue;
       }
-
       const created = deps.parseCreated(
-        { ...rawChar, type: "character", secret: false },
+        { ...raw, type: "character", secret: false },
         (ref) => storyDraft.hasItem(ref),
       );
       if (!created.ok) {
-        refusedLines.push(`character "${rawChar.name}": ${created.reason}`);
+        refused.push(`character "${raw.name}": ${created.reason}`);
         continue;
       }
-      storyDraft.create({ kind: "keeper" }, created.item);
-      acceptedCharKeys.add(normName);
-      acceptedLines.push(`character ${created.item.ref}`);
+      storyDraft.push({
+        type: "create",
+        by: { kind: "keeper" },
+        item: created.item,
+      });
+      acceptedChars.add(norm);
+      accepted.push(`character ${created.item.ref}`);
     }
 
-    // 2. Changes
-    const changes = Array.isArray(input.changes) ? input.changes : [];
-    for (const rawChange of changes) {
-      if (!isRecord(rawChange) || typeof rawChange.state !== "string") {
-        refusedLines.push("change: needs a state name");
+    for (const raw of Array.isArray(input.changes) ? input.changes : []) {
+      if (!isRecord(raw) || typeof raw.state !== "string") {
+        refused.push("change: needs a state name");
         continue;
       }
-      const targetRes = storyDraft.resolveChangeTarget(
-        { kind: "keeper" },
-        rawChange.state,
-      );
-      if (!targetRes.ok) {
-        refusedLines.push(`${rawChange.state}: ${targetRes.reason}`);
+      const target = storyDraft.resolveTarget({ kind: "keeper" }, raw.state);
+      if (typeof target === "string") {
+        refused.push(`${raw.state}: ${target}`);
         continue;
       }
-      const { target } = targetRes;
-
-      // In correction round, ignore re-sent entries already accepted in round 1.
-      if (
-        isCorrection &&
-        acceptedTargets.some(
-          (prev) =>
-            prev.state === target.state.ref &&
-            prev.key === target.key &&
-            pathsOverlap(prev.path, target.path),
-        )
-      ) {
-        continue;
-      }
-
-      // Refuse any state/character/overlapping path changed by non-keeper in story.turn or later.
-      const blocked = blockedChanges.some(
-        (bc) =>
-          bc.state === target.state.ref &&
-          bc.key === target.key &&
-          pathsOverlap(bc.path, target.path),
-      );
-      if (blocked) {
-        refusedLines.push(
-          `${rawChange.state}: already recorded by another actor; do not record it again`,
+      const overlaps = (o: {
+        state: string;
+        key?: string;
+        path: readonly string[];
+      }) =>
+        o.state === target.state.ref &&
+        o.key === target.key &&
+        pathsOverlap(o.path, target.path);
+      if (isCorrection && acceptedTargets.some(overlaps)) continue;
+      if (blockedChanges.some(overlaps)) {
+        refused.push(
+          `${raw.state}: already recorded by another actor; do not record it again`,
         );
         continue;
       }
-
-      const req: ChangeRequest = {
-        state: rawChange.state,
-        ...(rawChange.set !== undefined ? { set: rawChange.set } : {}),
-        ...(typeof rawChange.add === "number" ? { add: rawChange.add } : {}),
-        ...(rawChange.push !== undefined ? { push: rawChange.push } : {}),
-        ...(rawChange.remove !== undefined ? { remove: rawChange.remove } : {}),
-        why: typeof rawChange.why === "string" ? rawChange.why : "",
-      };
-      const res = storyDraft.change({ kind: "keeper" }, req);
-      if (!res.ok) {
-        refusedLines.push(`${rawChange.state}: ${res.reason}`);
+      const res = storyDraft.change({ kind: "keeper" }, toChangeRequest(raw));
+      if (typeof res === "string") {
+        refused.push(`${raw.state}: ${res}`);
         continue;
       }
       acceptedTargets.push({
         state: target.state.ref,
-        ...(target.key ? { key: target.key } : {}),
+        key: target.key,
         path: target.path,
       });
-      const note = res.note ? ` (${res.note})` : "";
-      acceptedLines.push(`${rawChange.state}${note}`);
+      accepted.push(res.note ? `${raw.state} (${res.note})` : raw.state);
     }
 
-    // 3. Happened: only exact names from the "Did this happen?" list given in this request.
-    const happened = Array.isArray(input.happened) ? input.happened : [];
-    for (const rawName of happened) {
+    for (const rawName of Array.isArray(input.happened) ? input.happened : []) {
       if (typeof rawName !== "string") {
-        refusedLines.push("happened: event name must be text");
+        refused.push("happened: event name must be text");
         continue;
       }
       const trimmed = rawName.trim();
       if (!allowedTriggers.has(trimmed)) {
-        refusedLines.push(`happened "${rawName}": unknown event`);
+        refused.push(`happened "${rawName}": unknown event`);
         continue;
       }
       if (isCorrection && acceptedHappened.has(trimmed)) continue;
       acceptedHappened.add(trimmed);
-      acceptedLines.push(`happened ${trimmed}`);
+      accepted.push(`happened ${trimmed}`);
     }
 
-    if (refusedLines.length === 0 || recordCalls >= 2) {
+    if (refused.length === 0 || recordCalls >= 2) {
       done = true;
       return {
         text:
-          acceptedLines.length > 0
-            ? `Recorded: ${acceptedLines.join(", ")}.`
+          accepted.length > 0
+            ? `Recorded: ${accepted.join(", ")}.`
             : "Recorded.",
       };
     }
-
     return {
       text: [
-        acceptedLines.length > 0
-          ? `Accepted (already recorded): ${acceptedLines.join(", ")}.`
+        accepted.length > 0
+          ? `Accepted (already recorded): ${accepted.join(", ")}.`
           : "Nothing accepted yet.",
         "Refused:",
-        ...refusedLines.map((line) => `- ${line}`),
+        ...refused.map((line) => `- ${line}`),
         "Call record once more with only the corrected entries (or leave them out).",
       ].join("\n"),
     };
@@ -323,7 +247,12 @@ export async function runKeeperForStory(
   try {
     const loopRes = await runAgentLoop({
       model,
-      initialMessages,
+      initialMessages: buildKeeperMessages(
+        state,
+        storyDraft,
+        story,
+        publicTriggers,
+      ),
       getTools: () => [RECORD_TOOL],
       getToolChoice: () => (!hasValidRecord ? { tool: "record" } : "auto"),
       maxSteps: KEEPER_MAX_STEPS,
@@ -336,22 +265,18 @@ export async function runKeeperForStory(
   } catch (err) {
     problems.push({
       level: "error",
-      code: "keeper-error",
       message: `Keeper failed on turn ${story.turn}: ${errorMessage(err)}`,
     });
   }
 
-  // Accepted entries and kept are stored together, even if the correction round failed/timed out.
   if (hasValidRecord) {
-    storyDraft.recordKept(story.turn, summary);
+    storyDraft.push({ type: "kept", turn: story.turn, summary });
     settleDraft.absorb(storyDraft);
     return { ok: true, happened: acceptedHappened, problems };
   }
-
   if (problems.length === 0) {
     problems.push({
       level: "error",
-      code: "keeper-error",
       message: `Keeper did not call record for turn ${story.turn}`,
     });
   }

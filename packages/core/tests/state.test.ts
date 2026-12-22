@@ -13,7 +13,10 @@ function makeFixtureLibrary() {
   const healthSpec = {
     kind: "record" as const,
     fields: {
-      hp: { spec: { kind: "number" as const, min: 0, max: 10 }, optional: false },
+      hp: {
+        spec: { kind: "number" as const, min: 0, max: 10 },
+        optional: false,
+      },
       wounds: { spec: { kind: "list" as const }, optional: false },
     },
   };
@@ -28,16 +31,19 @@ function makeFixtureLibrary() {
         makeChar("world", "mara", { name: "Mara Vance", playable: false }),
         makeChar("world", "hero", { name: "Hero", playable: true }),
         makeChar("world", "spy", { name: "Shadow Spy", secret: true }),
-        makeState("world", "lamp-oil", { kind: "number", min: 0, max: 100 }, 3, {
-          name: "Lamp Oil",
-        }),
         makeState(
           "world",
-          "trust",
-          { kind: "number", min: -5, max: 5 },
-          0,
-          { name: "Trust", each: "character" },
+          "lamp-oil",
+          { kind: "number", min: 0, max: 100 },
+          3,
+          {
+            name: "Lamp Oil",
+          },
         ),
+        makeState("world", "trust", { kind: "number", min: -5, max: 5 }, 0, {
+          name: "Trust",
+          each: "character",
+        }),
         makeState(
           "world",
           "health",
@@ -45,17 +51,26 @@ function makeFixtureLibrary() {
           { hp: 10, wounds: [] },
           { each: "character", byCode: true },
         ),
-        makeState("world", "secret-plot", { kind: "number", min: 0, max: 10 }, 1, {
-          name: "Secret Plot",
-          secret: true,
-        }),
+        makeState(
+          "world",
+          "secret-plot",
+          { kind: "number", min: 0, max: 10 },
+          1,
+          {
+            name: "Secret Plot",
+            secret: true,
+          },
+        ),
         makeState("world", "dup", { kind: "number" }, 0),
         makeState("world", "guarded", { kind: "number", min: 0, max: 10 }, 5),
         makeState("world", "throwing", { kind: "number", min: 0, max: 10 }, 5),
       ],
       code: {
         guard(change) {
-          if (change.state === "world#guarded" && (change.after as number) < 2) {
+          if (
+            change.state === "world#guarded" &&
+            (change.after as number) < 2
+          ) {
             return "guarded cannot drop below 2";
           }
           if (change.state === "world#throwing") {
@@ -175,7 +190,6 @@ describe("createDraft", () => {
       { state: "Lamp Oil", add: -5, why: "burned out" },
     );
     expect(clamped).toMatchObject({
-      ok: true,
       note: "stopped at the limit 0",
       change: { state: "world#lamp-oil", before: 3, after: 0 },
     });
@@ -187,7 +201,6 @@ describe("createDraft", () => {
       { state: "Trust[Mara Vance]", add: 2, why: "kept a promise" },
     );
     expect(byName).toMatchObject({
-      ok: true,
       change: { state: "world#trust", key: "world#mara", before: 0, after: 2 },
     });
     expect(draft.get("world#trust[world#mara]")).toBe(2);
@@ -203,24 +216,28 @@ describe("createDraft", () => {
       why: "fell",
     };
 
-    expect(draft.change({ kind: "host" }, req).ok).toBe(false);
-    expect(draft.change({ kind: "keeper" }, req).ok).toBe(false);
-    expect(draft.change({ kind: "ability", ref: "other#strike" }, req).ok).toBe(
-      false,
+    expect(typeof draft.change({ kind: "host" }, req)).toBe("string");
+    expect(typeof draft.change({ kind: "keeper" }, req)).toBe("string");
+    expect(
+      typeof draft.change({ kind: "ability", ref: "other#strike" }, req),
+    ).toBe("string");
+    expect(
+      typeof draft.change({ kind: "trigger", ref: "other#trap" }, req),
+    ).toBe("string");
+    expect(typeof draft.change({ kind: "turnEnd", ref: "other" }, req)).toBe(
+      "string",
     );
-    expect(draft.change({ kind: "trigger", ref: "other#trap" }, req).ok).toBe(
-      false,
-    );
-    expect(draft.change({ kind: "turnEnd", ref: "other" }, req).ok).toBe(false);
 
     // Owning package ability, trigger, and turnEnd all succeed.
-    expect(draft.change({ kind: "ability", ref: "world#strike" }, req).ok).toBe(
-      true,
+    expect(
+      typeof draft.change({ kind: "ability", ref: "world#strike" }, req),
+    ).toBe("object");
+    expect(
+      typeof draft.change({ kind: "trigger", ref: "world#trap" }, req),
+    ).toBe("object");
+    expect(typeof draft.change({ kind: "turnEnd", ref: "world" }, req)).toBe(
+      "object",
     );
-    expect(draft.change({ kind: "trigger", ref: "world#trap" }, req).ok).toBe(
-      true,
-    );
-    expect(draft.change({ kind: "turnEnd", ref: "world" }, req).ok).toBe(true);
     expect(draft.get("world#health[world#mara].hp")).toBe(1);
   });
 
@@ -233,8 +250,7 @@ describe("createDraft", () => {
       { kind: "ability", ref: "other#act" },
       { state: "lamp-oil", set: 1, why: "cross" },
     );
-    expect(res.ok).toBe(false);
-    if (!res.ok) expect(res.reason).toContain("unknown state");
+    expect(res).toContain("unknown state");
   });
 
   it("protects stored state from external mutation and throwing guards", () => {
@@ -246,7 +262,7 @@ describe("createDraft", () => {
       { kind: "ability", ref: "world#heal" },
       { state: "world#health[world#mara]", set: external, why: "patched up" },
     );
-    expect(ok.ok).toBe(true);
+    expect(typeof ok).toBe("object");
     external.hp = -50;
     external.wounds.push("mutated");
     // Neither external mutation nor guard's mutation altered the stored value.
@@ -259,11 +275,8 @@ describe("createDraft", () => {
       { kind: "host" },
       { state: "world#throwing", set: 1, why: "test" },
     );
-    expect(thrown.ok).toBe(false);
-    if (!thrown.ok) {
-      expect(thrown.reason).toBe('guard for "world#throwing" failed');
-      expect(thrown.problem?.code).toBe("guard-error");
-    }
+    expect(thrown).toBe('guard for "world#throwing" failed');
+    expect(draft.problems[0]?.message).toContain("boom in guard");
     expect(draft.get("world#throwing")).toBe(5);
   });
 
@@ -386,8 +399,8 @@ describe("createDraft", () => {
     const library = makeFixtureLibrary();
     const draft = createDraft(library, foldLog([]));
     const res = draft.change(by, req);
-    expect(res.ok).toBe(false);
-    if (!res.ok) expect(res.reason).toContain(expected);
+    expect(typeof res).toBe("string");
+    expect(res).toContain(expected);
   });
 });
 
@@ -395,7 +408,11 @@ describe("memoryStore", () => {
   it("enforces monotonic revisions across append and truncate", async () => {
     const store = memoryStore();
     const { revision: r0 } = await store.read("g1");
-    const entry1: LogEntry = { seq: 1, turn: 1, event: { type: "plan", text: "a" } };
+    const entry1: LogEntry = {
+      seq: 1,
+      turn: 1,
+      event: { type: "plan", text: "a" },
+    };
     const r1 = await store.append("g1", r0, [entry1]);
 
     // Stale append using old revision fails atomically.

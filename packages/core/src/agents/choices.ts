@@ -11,8 +11,7 @@ export interface ParsedStory {
 
 const CHOICES_BLOCK = /<\s*choices\s*>([\s\S]*?)(?:<\s*\/\s*choices\s*>|$)/gi;
 const STRAY_TAGS = /<\s*\/?\s*choices\s*>/gi;
-const LEADING_DECORATION =
-  /^(?:[-*•–—]\s+|\(?\d+[.):、]\s*)/;
+const LEADING_DECORATION = /^(?:[-*•–—]\s+|\(?\d+[.):、]\s*)/;
 
 function parseChoiceLines(raw: string): string[] {
   const out: string[] = [];

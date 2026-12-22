@@ -79,7 +79,11 @@ function readValueSpec(
   if (typeof raw === "string") {
     if (!KINDS.has(raw as ValueSpec["kind"]))
       return { ok: false, reason: `unknown kind "${raw}"` };
-    return { ok: true, spec: { kind: raw as ValueSpec["kind"] }, optional: false };
+    return {
+      ok: true,
+      spec: { kind: raw as ValueSpec["kind"] },
+      optional: false,
+    };
   }
   if (!isRecord(raw)) return { ok: false, reason: "must be a kind or object" };
   const kind = raw.kind;
@@ -163,7 +167,9 @@ export const fallbackReadFields: ReadFieldsFn = (value) => {
   return { ok: true, fields: Object.fromEntries(entries) };
 };
 
-function valueSpecToJsonSchema(spec: ValueSpec): Readonly<Record<string, Json>> {
+function valueSpecToJsonSchema(
+  spec: ValueSpec,
+): Readonly<Record<string, Json>> {
   switch (spec.kind) {
     case "number":
       return {
@@ -205,7 +211,10 @@ export const fallbackFieldsToJsonSchema: FieldsToJsonSchemaFn = (fields) => {
   };
 };
 
-function uniqueSessionId(base: string, taken: (ref: string) => boolean): string {
+function uniqueSessionId(
+  base: string,
+  taken: (ref: string) => boolean,
+): string {
   if (!taken(`${SESSION}#${base}`)) return base;
   for (let i = 2; ; i++) {
     const candidate = `${base}-${i}`;
@@ -229,8 +238,7 @@ export const fallbackParseCreated: ParseCreatedFn = (rawInput, taken) => {
   const rawId = typeof input.id === "string" ? input.id.trim() : "";
   const baseId = rawId || (rawName ? idFromName(rawName) : "");
   if (!baseId) return { ok: false, reason: "needs an explicit id" };
-  if (!isItemId(baseId))
-    return { ok: false, reason: `invalid id "${baseId}"` };
+  if (!isItemId(baseId)) return { ok: false, reason: `invalid id "${baseId}"` };
   if (type === "state" && RESERVED_STATE_IDS.has(baseId))
     return { ok: false, reason: `state id "${baseId}" is reserved` };
 
@@ -366,7 +374,13 @@ export const fallbackCreateSearch: CreateSearchFn = (docs) => {
     const bodyTokens = tokenize(doc.text);
     for (const token of bodyTokens)
       bodyCounts.set(token, (bodyCounts.get(token) ?? 0) + 1);
-    return { ref: doc.ref, titleTerms, keyTerms, bodyCounts, len: bodyTokens.length };
+    return {
+      ref: doc.ref,
+      titleTerms,
+      keyTerms,
+      bodyCounts,
+      len: bodyTokens.length,
+    };
   });
   const df = new Map<string, number>();
   for (const doc of indexed) {

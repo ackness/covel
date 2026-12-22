@@ -152,7 +152,9 @@ export function makeTrigger(
 }
 
 function toAbility(pkg: string, name: string, code: AbilityCode): Ability {
-  const parsed = code.input ? fallbackReadFields(code.input) : { ok: true as const, fields: {} };
+  const parsed = code.input
+    ? fallbackReadFields(code.input)
+    : { ok: true as const, fields: {} };
   if (!parsed.ok) throw new Error(`Bad test ability input: ${parsed.reason}`);
   return {
     ref: `${pkg}#${name}`,
@@ -220,7 +222,13 @@ export function buildTestLibrary(
     list.push(item);
   }
 
-  const resolveInMap = <T extends { readonly ref: string; readonly id?: string; readonly name: string }>(
+  const resolveInMap = <
+    T extends {
+      readonly ref: string;
+      readonly id?: string;
+      readonly name: string;
+    },
+  >(
     map: ReadonlyMap<string, T>,
     keyProp: "id" | "name",
     raw: string,
