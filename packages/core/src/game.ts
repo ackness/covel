@@ -821,90 +821,86 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
           language,
         });
 
-        // Every chosen package must have its effective keys covered by what the player saw.
+        // Keep already-satisfied chosen packages in a returned manifest so
+        // re-submitting the same choices does not silently drop them.
         const stillPending = new Set(sim.pending.packages.map((p) => p.id));
+        const toReview = (conflicts: PendingConsent["conflicts"]) =>
+          clonePending({
+            ...sim.pending,
+            packages: [
+              ...sim.pending.packages,
+              ...chosenPkgIds
+                .filter((pid) => !stillPending.has(pid))
+                .map((pid) => manifestById.get(pid)!),
+            ].sort((a, b) => cmpRef(a.id, b.id)),
+            conflicts,
+          });
+
+        // Every chosen package must have its effective keys covered by what the player saw.
         const missingConsent = chosenPkgIds.find((pid) =>
           stillPending.has(pid),
         );
         if (missingConsent !== undefined) {
-          // Keep already-satisfied chosen packages in the returned manifest so
-          // re-submitting the same choices does not silently drop them.
-          const stalePackages = [
-            ...sim.pending.packages,
-            ...chosenPkgIds
-              .filter((pid) => !stillPending.has(pid))
-              .map((pid) => manifestById.get(pid)!),
-          ].sort((a, b) => cmpRef(a.id, b.id));
           return {
             ok: false,
             reason: "stale",
-            pending: clonePending({
-              ...sim.pending,
-              packages: stalePackages,
-            }),
+            pending: toReview(sim.pending.conflicts),
             message: `Pending consent for "${missingConsent}" changed; review the updated manifest before agreeing.`,
           };
         }
 
-        const conflictTargets = new Set(
-          [...current.conflicts, ...manifest.conflicts].map((c) => c.target),
-        );
-        if (choices?.replacing) {
-          for (const target of Object.keys(choices.replacing)) {
-            if (!sim.active.replacements.has(target)) {
-              return {
-                ok: false,
-                reason: "conflict",
-                pending: clonePending(current),
-                message: `No active replacement conflict for "${target}".`,
-              };
-            }
-          }
-        }
-
+        // Only packages this choice really enables can clash: one may still be
+        // waiting for something it needs, and picking it decides nothing.
+        const activeBefore = new Set(library.packages.map((p) => p.id));
         const nextReplacing: Record<string, string> = { ...prevReplacing };
+        const undecided = new Map<string, readonly string[]>();
         for (const [target, candidates] of sim.active.replacements) {
           const candIds = candidates.map((c) => c.package);
-          const explicit =
+          const picked =
             choices?.replacing && Object.hasOwn(choices.replacing, target)
               ? choices.replacing[target]
               : undefined;
-          if (explicit !== undefined) {
-            if (!candIds.includes(explicit)) {
-              return {
-                ok: false,
-                reason: "conflict",
-                pending: clonePending(current),
-                message: `Invalid replacement choice "${explicit}" for "${target}".`,
-              };
-            }
-            nextReplacing[target] = explicit;
-          } else if (candidates.length === 1) {
-            const onlyPkg = candidates[0]!.package;
+          if (picked !== undefined && candIds.includes(picked)) {
+            nextReplacing[target] = picked;
+          } else if (candIds.length === 1) {
             // Preserve a prior choice for an uninstalled extension rather than letting another silently take over.
             if (
               !Object.hasOwn(nextReplacing, target) ||
-              chosenPkgIds.includes(onlyPkg)
+              chosenPkgIds.includes(candIds[0]!)
             ) {
-              nextReplacing[target] = onlyPkg;
+              nextReplacing[target] = candIds[0]!;
             }
-          } else if (candidates.length > 1) {
-            const existing = Object.hasOwn(nextReplacing, target)
-              ? nextReplacing[target]
-              : undefined;
-            if (
-              conflictTargets.has(target) ||
-              existing === undefined ||
-              !candIds.includes(existing)
-            ) {
-              return {
-                ok: false,
-                reason: "conflict",
-                pending: clonePending(current),
-                message: `Choose one extension to replace "${target}": ${candIds.join(", ")}.`,
-              };
-            }
+          } else if (candIds.some((pid) => !activeBefore.has(pid))) {
+            undecided.set(target, candIds);
           }
+        }
+        if (undecided.size > 0) {
+          const conflicts = [
+            ...new Map(
+              [...current.conflicts, ...sim.pending.conflicts].map((c) => [
+                c.target,
+                c,
+              ]),
+            ).values(),
+          ].flatMap((c) => {
+            const candIds = undecided.get(c.target);
+            return candIds
+              ? [
+                  {
+                    ...c,
+                    options: c.options.filter((o) =>
+                      candIds.includes(o.package),
+                    ),
+                  },
+                ]
+              : [];
+          });
+          return {
+            ok: false,
+            reason: "conflict",
+            pending: toReview(conflicts),
+            message: `Choose one extension for each replaced rule: ${[...undecided].map(([target, ids]) => `"${target}" (${ids.join(", ")})`).join("; ")}.`,
+          };
         }
 
         const finalRes = sameStringRecord(nextReplacing, candidateReplacing)

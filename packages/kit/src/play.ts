@@ -16,6 +16,7 @@ import {
   parseRef,
   pickPlainLanguage,
   PLAYER,
+  type AgreeResult,
   type AppliedChange,
   type DecisionModel,
   type Game,
@@ -36,6 +37,7 @@ import {
   type PendingPackage,
   type PlainLanguage,
   type PressRefusal,
+  type ReplaceConflict,
   type TurnResult,
 } from "@covel/core";
 import { formatProblem } from "./check.js";
@@ -306,13 +308,109 @@ function formatPendingPackage(
   return lines.join("\n");
 }
 
-async function handlePendingConsent(params: {
+interface ConsentParams {
   readonly game: Game;
   readonly agreeFlags?: readonly string[];
   readonly interactive: boolean;
   readonly lang: PlainLanguage;
   readonly io: PlayIO;
-}): Promise<void> {
+}
+
+/** Asks which extension replaces a rule; undefined when nobody answers. */
+async function askReplacement(
+  conflict: ReplaceConflict,
+  { interactive, lang, io }: ConsentParams,
+): Promise<string | undefined> {
+  const zh = lang === "zh";
+  const { options } = conflict;
+  if (!interactive || !io.readLine) {
+    io.error(
+      zh
+        ? `多个扩展都要替换「${conflict.targetName}」，非交互模式无法选择，相关待启用扩展暂不启用。`
+        : `Multiple extensions replace "${conflict.targetName}"; cannot choose non-interactively, skipping conflicting pending extensions.`,
+    );
+    return undefined;
+  }
+  io.write(
+    zh
+      ? `多个扩展都要替换「${conflict.targetName}」：`
+      : `Multiple extensions replace "${conflict.targetName}":`,
+  );
+  io.write(zh ? "  原来：" : "  Before:");
+  for (const l of conflict.original.split("\n")) io.write(`    ${l}`);
+  options.forEach((opt, i) => {
+    io.write(`  ${i + 1}. ${opt.packageName}（${opt.package}）`);
+    for (const l of opt.text.split("\n")) io.write(`     ${l}`);
+  });
+  const ans = await io.readLine(
+    zh
+      ? `请选择要使用哪一个 [1-${options.length}]：`
+      : `Choose one [1-${options.length}]: `,
+  );
+  const pick = options[Number(ans?.trim() || NaN) - 1];
+  if (!pick) {
+    io.write(
+      zh
+        ? `未选择「${conflict.targetName}」的替换扩展，相关待启用扩展暂不启用。`
+        : `No choice made for "${conflict.targetName}"; conflicting pending extensions stay inactive.`,
+    );
+  }
+  return pick?.package;
+}
+
+/** Agrees to `chosen`, asking about clashing replacements; undefined when nothing is left to agree to. */
+async function submitChosen(
+  pending: PendingConsent,
+  chosen: readonly string[],
+  activeIds: ReadonlySet<string>,
+  params: ConsentParams,
+): Promise<AgreeResult | undefined> {
+  const { game, lang, io } = params;
+  const packages = new Set(chosen);
+  const replacing: Record<string, string> = {};
+  // Questions left open from earlier. Clashes among newly enabled extensions
+  // come back from `agree`: only it knows which ones can really be enabled.
+  let conflicts = pending.conflicts.filter((c) =>
+    c.options.every((o) => activeIds.has(o.package)),
+  );
+  for (;;) {
+    for (const conflict of conflicts) {
+      const pick = await askReplacement(conflict, params);
+      if (pick !== undefined) {
+        replacing[conflict.target] = pick;
+        continue;
+      }
+      const waiting = conflict.options.filter((o) => !activeIds.has(o.package));
+      const dropped = waiting.filter((o) => packages.delete(o.package));
+      // Agreed to earlier and only enabled by something chosen now.
+      if (waiting.length > 0 && dropped.length === 0) packages.clear();
+    }
+    if (packages.size === 0 && Object.keys(replacing).length === 0) return;
+    const res = await game.agree(pending, {
+      packages: [...packages],
+      replacing,
+    });
+    if (!res.ok && res.reason === "conflict" && res.pending.conflicts.length) {
+      pending = res.pending;
+      conflicts = [...pending.conflicts];
+      continue;
+    }
+    if (res.ok) {
+      const on = new Set(game.library.packages.map((p) => p.id));
+      for (const pkg of pending.packages) {
+        if (!packages.has(pkg.id) || on.has(pkg.id)) continue;
+        io.write(
+          lang === "zh"
+            ? `「${pkg.name}」要等它依赖的扩展启用以后才会启用。`
+            : `"${pkg.name}" stays inactive until the extensions it needs are enabled.`,
+        );
+      }
+    }
+    return res;
+  }
+}
+
+async function handlePendingConsent(params: ConsentParams): Promise<void> {
   const { game, agreeFlags, interactive, lang, io } = params;
   const zh = lang === "zh";
   const agreedFlagSet = new Set(
@@ -369,60 +467,8 @@ async function handlePendingConsent(params: {
       }
     }
 
-    const chosenSet = new Set(chosen);
-    const replacing: Record<string, string> = {};
-    for (const conflict of pending.conflicts) {
-      const activeOpts = conflict.options.filter(
-        (o) => activeIds.has(o.package) || chosenSet.has(o.package),
-      );
-      if (activeOpts.length < 2) continue;
-
-      if (interactive && io.readLine) {
-        io.write(
-          zh
-            ? `多个扩展都要替换「${conflict.targetName}」：`
-            : `Multiple extensions replace "${conflict.targetName}":`,
-        );
-        io.write(zh ? "  原来：" : "  Before:");
-        for (const l of conflict.original.split("\n")) io.write(`    ${l}`);
-        activeOpts.forEach((opt, i) => {
-          io.write(`  ${i + 1}. ${opt.packageName}（${opt.package}）`);
-          for (const l of opt.text.split("\n")) io.write(`     ${l}`);
-        });
-        const ans = await io.readLine(
-          zh
-            ? `请选择要使用哪一个 [1-${activeOpts.length}]：`
-            : `Choose one [1-${activeOpts.length}]: `,
-        );
-        const pick = ans ? Number(ans.trim()) : NaN;
-        if (Number.isInteger(pick) && pick >= 1 && pick <= activeOpts.length) {
-          replacing[conflict.target] = activeOpts[pick - 1]!.package;
-        } else {
-          for (const opt of activeOpts) chosenSet.delete(opt.package);
-          io.write(
-            zh
-              ? `未选择「${conflict.targetName}」的替换扩展，相关待启用扩展暂不启用。`
-              : `No choice made for "${conflict.targetName}"; conflicting pending extensions stay inactive.`,
-          );
-        }
-      } else {
-        for (const opt of activeOpts) chosenSet.delete(opt.package);
-        io.error(
-          zh
-            ? `多个扩展都要替换「${conflict.targetName}」，非交互模式无法选择，相关待启用扩展暂不启用。`
-            : `Multiple extensions replace "${conflict.targetName}"; cannot choose non-interactively, skipping conflicting pending extensions.`,
-        );
-      }
-    }
-
-    const finalChosen = [...chosenSet];
-    if (finalChosen.length === 0 && Object.keys(replacing).length === 0) break;
-
-    const res = await game.agree(pending, {
-      packages: finalChosen,
-      replacing,
-    });
-    if (res.ok) break;
+    const res = await submitChosen(pending, chosen, activeIds, params);
+    if (!res || res.ok) break;
     if (res.reason === "unsettled") {
       io.write(
         zh
