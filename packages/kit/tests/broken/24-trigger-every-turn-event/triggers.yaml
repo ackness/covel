@@ -1,0 +1,6 @@
+type: trigger
+items:
+  - id: bad-repeat
+    event: Player enters the tower
+    repeat: every-turn
+    do: [{ tell: The wind howls. }]

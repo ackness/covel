@@ -34,7 +34,10 @@ import {
   type RecordReader,
   type Report,
 } from "./report.js";
-import { readDo, readWhen } from "./trigger-read.js";
+import {
+  readTriggerFields,
+  reportUnknownTriggerFields,
+} from "./trigger-read.js";
 
 const COMMON = new Set([
   "type",
@@ -47,7 +50,7 @@ const COMMON = new Set([
 ]);
 /** The keeper reads the rules of all states every turn. */
 const MAX_RULE = 500;
-const RESERVED_STATES = new Set(["turn", "all", "any", "not"]);
+const RESERVED_STATES = new Set(["turn", "all", "any", "not", "has", "at"]);
 const RESERVED_HOLDERS = new Set<string>([PLAYER, NONE]);
 const CREATED_TYPES = new Set(["note", "character", "place", "thing", "state"]);
 const OPEN_DATA = new Set(["note", "character", "place", "thing", "view"]);
@@ -208,18 +211,8 @@ export function readItem(
       break;
     }
     case "trigger": {
-      const once = r.flag("once") ?? false;
-      const [w, d] = [r.raw("when"), r.raw("do")];
-      const when =
-        w === undefined
-          ? rep.report('trigger needs "when"', { field: "when" })
-          : readWhen(w, rep.report);
-      const actions =
-        d === undefined
-          ? rep.report('trigger needs "do"', { field: "do" })
-          : readDo(d, rep.report);
-      if (when !== undefined && actions !== undefined)
-        item = { ...base, type: "trigger", when, once, do: actions };
+      const fields = readTriggerFields(r, rep.report);
+      if (fields) item = { ...base, type: "trigger", ...fields };
       break;
     }
     case "type": {
@@ -255,6 +248,7 @@ export function readItem(
   }
 
   if (OPEN_DATA.has(rawType)) r.unknown("near-only");
+  else if (rawType === "trigger") reportUnknownTriggerFields(r, rep.report);
   else if (CLOSED_TYPES.has(rawType)) r.unknown("all");
   const skipped = rep.failed() || !item;
   // A mistyped field is often why an item is broken, so its hint stays.

@@ -142,7 +142,8 @@ export class Draft {
     if (
       event.type === "create" ||
       event.type === "give" ||
-      event.type === "player"
+      event.type === "player" ||
+      event.type === "reveal"
     ) {
       this.library = libraryInPlay(this.library, this.state);
     }

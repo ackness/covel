@@ -191,16 +191,55 @@ describe("foldLog", () => {
           choices: [],
         },
       },
+      {
+        seq: 9,
+        turn: 2,
+        event: {
+          type: "tell",
+          from: "world#t3",
+          text: "Must happen in turn 3",
+        },
+      },
+      {
+        seq: 10,
+        turn: 2,
+        event: {
+          type: "reveal",
+          by: { kind: "trigger", ref: "world#t3" },
+          item: "world#truth",
+        },
+      },
+      {
+        seq: 11,
+        turn: 2,
+        event: {
+          type: "end",
+          by: { kind: "trigger", ref: "world#t3" },
+          text: "Safe harbor.",
+        },
+      },
     ];
 
     const state = foldLog(entries);
     expect(state.turn).toBe(2);
-    expect(state.seq).toBe(8);
+    expect(state.seq).toBe(11);
     expect(state.values.get("world#lamp-oil")).toBe(35);
     expect(state.plan).toBe("Second plan");
-    expect(state.pendingTells).toEqual([
-      { from: "world#t2", text: "Must happen in turn 3" },
+    expect(state.pendingForHost).toEqual([
+      { type: "tell", from: "world#t3", text: "Must happen in turn 3" },
+      {
+        type: "reveal",
+        by: { kind: "trigger", ref: "world#t3" },
+        item: "world#truth",
+      },
+      {
+        type: "end",
+        by: { kind: "trigger", ref: "world#t3" },
+        text: "Safe harbor.",
+      },
     ]);
+    expect(state.revealed).toEqual(["world#truth"]);
+    expect(state.ending).toEqual({ turn: 2, text: "Safe harbor." });
     expect(state.stories.map((s) => s.turn)).toEqual([1, 2]);
     expect(state.players).toEqual(["world#hero", "world#ally"]);
     expect(state.summaries.get(1)).toBe("Turn 1 happened.");

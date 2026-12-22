@@ -3,6 +3,7 @@ import { restrictLibrary } from "../items/index.js";
 import {
   PLAYER,
   type CharacterItem,
+  type Item,
   type Json,
   type Library,
   type PlaceItem,
@@ -13,6 +14,7 @@ import {
   copyItem,
   copyJson,
   readStateValue,
+  type Ending,
   type GameState,
   type StoryTurn,
 } from "./fold.js";
@@ -29,6 +31,8 @@ export interface GameView {
   readonly characters: readonly CharacterItem[];
   readonly place?: PlaceItem;
   readonly things: readonly HeldThing[];
+  readonly revealed: readonly Item[];
+  readonly ending?: Ending;
   readonly stories: readonly StoryTurn[];
   readonly choices: readonly string[];
 }
@@ -67,12 +71,19 @@ export function buildView(library: Library, state: GameState): GameView {
       count,
     }));
 
+  const revealed = state.revealed
+    .map((ref) => pub.items.get(ref))
+    .filter((i): i is Item => i !== undefined)
+    .map(copyItem);
+
   return {
     turn: state.turn,
     values,
     characters: chars.map(copyItem),
     ...(place ? { place } : {}),
     things,
+    revealed,
+    ...(state.ending ? { ending: { ...state.ending } } : {}),
     stories: state.stories.map((s) => ({
       turn: s.turn,
       actions: s.actions.map((a) => ({ ...a })),

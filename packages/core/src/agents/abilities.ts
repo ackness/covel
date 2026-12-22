@@ -11,7 +11,7 @@ export const HOST_KERNEL_TOOLS = new Set([
   "move",
   "create",
   "plan",
-  "happened",
+  "settle",
 ]);
 const VALID_NAME = /^[a-zA-Z0-9_-]{1,64}$/;
 

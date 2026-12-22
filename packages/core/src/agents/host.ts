@@ -1,5 +1,10 @@
-/** Host agent turn: kernel tools, dynamic abilities, empty-story retry, <choices>. */
-import { buildHostMessages } from "../context/index.js";
+/** Host agent turn: turn-start triggers, settle-first, kernel tools, abilities, <choices>. */
+import {
+  buildHostMessages,
+  formatHostFollowUp,
+  oneLine,
+  uniqueForbids,
+} from "../context/index.js";
 import { parseCreated, resolveHolder, resolvePlace } from "../items/index.js";
 import {
   cmpRef,
@@ -7,7 +12,15 @@ import {
   type Draft,
   type GameState,
 } from "../state/index.js";
-import { canTriggerFire, fireTrigger } from "../triggers/index.js";
+import {
+  activeForbidTriggers,
+  eligibleEventTriggers,
+  findMatchingGiveEvents,
+  isEventTrigger,
+  runConditionTriggers,
+  runHeldNonEventTriggers,
+  type GiveEventMatch,
+} from "../triggers/index.js";
 import {
   NONE,
   type Item,
@@ -17,7 +30,6 @@ import {
   type ModelTool,
   type ModelToolCall,
   type PlayerAction,
-  type TriggerItem,
 } from "../types.js";
 import { isRecord, MAX_THING_COUNT, toJson } from "../values.js";
 import {
@@ -36,14 +48,14 @@ import { parseChoices } from "./choices.js";
 import { handleLook } from "./look.js";
 import { runAgentLoop } from "./loop.js";
 import {
-  GIVE_TOOL,
-  HAPPENED_TOOL,
+  buildGiveTool,
   HOST_TOOLS,
-  matchAllowedTrigger,
   MOVE_TOOL,
+  SETTLE_TOOL,
   withCharacter,
   withoutId,
 } from "./schemas.js";
+import { handleSettle } from "./settle.js";
 
 const HOST_MAX_STEPS = 12;
 
@@ -86,16 +98,59 @@ function handleChange(input: Json, draft: Draft): string {
     .join("\n");
 }
 
+function formatGiveRefusal(matches: readonly GiveEventMatch[]): string {
+  const parts = matches.map(({ trigger, kind }) => {
+    const label = `${trigger.ref} ("${oneLine(trigger.event!, 200)}")`;
+    switch (kind) {
+      case "eligible":
+        return `${label} (not settled yet — report it with settle if it happened)`;
+      case "held":
+        return `${label} (held from an earlier turn — confirm it with settle under "held" first)`;
+      case "fired":
+        return `${label} (already took effect this turn — do not record its transfer again)`;
+      case "missed":
+        return `${label} (chance draw missed this turn — do not record its transfer manually)`;
+      case "refused":
+        return `${label} (already refused this turn — do not record its transfer separately)`;
+    }
+  });
+  return `Refused: this transfer belongs to event ${parts.join("; ")}. If this transfer is genuinely separate from it, repeat the same give with apart: true.`;
+}
+
 function handleGive(input: Json, draft: Draft): string {
   if (!isRecord(input)) return "Error: give input must be an object.";
+  if (input.apart !== undefined && typeof input.apart !== "boolean")
+    return 'Error: "apart" must be true or false.';
+  const apart = input.apart === true;
   const request =
     (!Object.hasOwn(input, "gives") || input.gives === undefined) &&
     typeof input.thing === "string"
       ? { gives: [input], why: input.why }
       : input;
-  const res = draft.give({ kind: "host" }, request);
+
+  const prepared = draft.prepareGive({ kind: "host" }, request);
+  if (typeof prepared === "string") return `Refused: ${prepared}`;
+
+  const matched = findMatchingGiveEvents(prepared.gives, draft);
+  if (matched.length > 0 && !apart) {
+    return formatGiveRefusal(matched);
+  }
+
+  const res = draft.commitGive({ kind: "host" }, prepared);
   if (typeof res === "string") return `Refused: ${res}`;
   if (res.note) return `No change (${res.note}).`;
+  if (apart) {
+    for (const m of matched) {
+      if (m.kind === "eligible") {
+        draft.push({
+          type: "trigger",
+          trigger: m.trigger.ref,
+          status: "dropped",
+          basis: { by: "host" },
+        });
+      }
+    }
+  }
   return `Gave: ${res.gives.map((g) => `${g.thing} x${g.count} (${g.from} -> ${g.to})`).join(", ")}.`;
 }
 
@@ -162,54 +217,73 @@ function handleCreate(input: Json, draft: Draft): string {
   return `Created ${item.type} ${item.ref} (${item.name}).`;
 }
 
-async function handleHappened(
-  input: Json,
-  allowed: ReadonlyMap<string, TriggerItem>,
-  reported: Set<string>,
+async function withFollowUp(
   draft: Draft,
-  env: AbilityEnv,
+  random: () => number,
+  run: () => Promise<string> | string,
+  chain = true,
 ): Promise<string> {
-  if (
-    !isRecord(input) ||
-    !Array.isArray(input.triggers) ||
-    input.triggers.length === 0
-  )
-    return "Error: happened requires a non-empty triggers list.";
+  const beforeIdx = draft.events.length;
+  const beforeSecret = new Set(
+    [...draft.library.items.values()]
+      .filter((i) => i.secret)
+      .map((i) => i.ref),
+  );
+  const beforeEligible = new Set(
+    eligibleEventTriggers(draft).map((t) => t.ref),
+  );
+  const beforeForbids = uniqueForbids(activeForbidTriggers(draft));
+  const beforeForbidTexts = new Set(beforeForbids.map((f) => f.text));
 
-  const lines: string[] = [];
-  const matched = new Map<string, TriggerItem>();
-  for (const entry of input.triggers) {
-    if (typeof entry !== "string") {
-      lines.push("Refused: trigger name must be text.");
-      continue;
-    }
-    const trigger = matchAllowedTrigger(entry, allowed);
-    if (!trigger) {
-      lines.push(`Refused: unknown event "${entry}".`);
-      continue;
-    }
-    matched.set(trigger.ref, trigger);
+  const primary = await run();
+  if (chain && draft.events.length > beforeIdx) {
+    runConditionTriggers(draft, random);
   }
-  for (const trigger of [...matched.values()].sort((a, b) =>
-    cmpRef(a.ref, b.ref),
-  )) {
-    reported.add(trigger.ref);
-    if (canTriggerFire(trigger, draft)) {
-      await fireTrigger(trigger, draft, env);
-      lines.push(`Recorded: ${trigger.ref}.`);
-    } else {
-      lines.push(`Already active: ${trigger.ref}.`);
-    }
-  }
-  return lines.join("\n");
+  const added = draft.events.slice(beforeIdx);
+  const newlyEligible = eligibleEventTriggers(draft).filter(
+    (t) => !beforeEligible.has(t.ref),
+  );
+  const afterForbids = uniqueForbids(activeForbidTriggers(draft));
+  const afterForbidTexts = new Set(afterForbids.map((f) => f.text));
+  const newlyActiveForbids = afterForbids.filter(
+    (f) => !beforeForbidTexts.has(f.text),
+  );
+  const liftedForbids = beforeForbids.filter(
+    (f) => !afterForbidTexts.has(f.text),
+  );
+
+  const followUp = formatHostFollowUp(
+    added,
+    {
+      newlyEligible,
+      newlyActiveForbids,
+      liftedForbids,
+      newlySecretToPlayer: beforeSecret,
+    },
+    draft.library,
+    draft.state,
+  );
+  if (!primary) return followUp || "Settled: none.";
+  return followUp ? `${primary}\n\n${followUp}` : primary;
 }
 
 export async function runHostTurn(opts: HostTurnOptions): Promise<{
   readonly story: string;
   readonly choices: readonly string[];
 }> {
-  const { draft, baseLibrary, state, abilityRegistry, budget, signal } = opts;
-  const { messages: initialMessages, watchedSecrets } = buildHostMessages({
+  const { draft, baseLibrary, state, abilityRegistry, budget, signal, random } =
+    opts;
+
+  // Run held non-event spoilers first (without re-checking `when`), then
+  // normal turn-start condition triggers before building the host prompt.
+  runHeldNonEventTriggers(draft, random);
+  runConditionTriggers(draft, random);
+
+  const {
+    messages: initialMessages,
+    held,
+    events,
+  } = buildHostMessages({
     baseLibrary,
     state,
     draft,
@@ -217,14 +291,21 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
     actions: opts.actions,
     opening: opts.opening,
   });
-  const allowedSecrets = new Map(watchedSecrets.map((t) => [t.ref, t]));
-  const reportedSecrets = new Set<string>();
+
+  const hasEventTriggers = [...baseLibrary.items.values()].some(
+    (i) => i.type === "trigger" && isEventTrigger(i),
+  );
+  const mustSettleFirst =
+    !opts.opening && (held.length > 0 || events.length > 0);
+  let settleDone = !mustSettleFirst;
+  let settleReminded = false;
+  const giveTool = buildGiveTool(hasEventTriggers);
   const activeAbilities = new Set(
     selectInitialAbilities(baseLibrary, state.recentAbilities),
   );
   const env: AbilityEnv = {
     model: opts.model,
-    random: opts.random,
+    random,
     budget,
     callCache: opts.callCache,
     signal,
@@ -245,9 +326,9 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
       .sort((a, b) => cmpRef(a.name, b.name));
     return [
       ...HOST_TOOLS,
-      ...(hasThings ? [GIVE_TOOL] : []),
+      ...(hasThings ? [giveTool] : []),
       ...(hasPlaces ? [MOVE_TOOL] : []),
-      ...(allowedSecrets.size > 0 ? [HAPPENED_TOOL] : []),
+      ...(hasEventTriggers ? [SETTLE_TOOL] : []),
       ...abilityTools,
     ];
   };
@@ -259,44 +340,54 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
       case "look":
         return handleLook(clean.value, {
           draft,
-          state,
+          state: draft.state,
           registry: abilityRegistry,
           activeAbilities,
         });
       case "change":
-        return handleChange(clean.value, draft);
+        return withFollowUp(draft, random, () =>
+          handleChange(clean.value, draft),
+        );
       case "give":
-        return handleGive(clean.value, draft);
+        return withFollowUp(draft, random, () =>
+          handleGive(clean.value, draft),
+        );
       case "move":
-        return handleMove(clean.value, draft);
+        return withFollowUp(draft, random, () =>
+          handleMove(clean.value, draft),
+        );
       case "create":
-        return handleCreate(clean.value, draft);
+        return withFollowUp(draft, random, () =>
+          handleCreate(clean.value, draft),
+        );
       case "plan":
         if (!isRecord(clean.value) || typeof clean.value.text !== "string")
           return "Error: plan requires text.";
         draft.push({ type: "plan", text: clean.value.text });
         return "Plan updated.";
-      case "happened":
-        return handleHappened(
-          clean.value,
-          allowedSecrets,
-          reportedSecrets,
+      case "settle":
+        settleDone = true;
+        return withFollowUp(
           draft,
-          env,
+          random,
+          () => handleSettle(clean.value, draft, random),
+          false,
         );
       default: {
         const ability = abilityRegistry.byToolName.get(call.name);
         if (!ability) return `Error: unknown tool "${call.name}".`;
-        const res = await invokeAbility(
-          draft,
-          ability,
-          { kind: "host" },
-          clean.value,
-          env,
-        );
-        return "error" in res
-          ? `Error: ${res.error}.`
-          : JSON.stringify(res.output);
+        return withFollowUp(draft, random, async () => {
+          const res = await invokeAbility(
+            draft,
+            ability,
+            { kind: "host" },
+            clean.value,
+            env,
+          );
+          return "error" in res
+            ? `Error: ${res.error}.`
+            : JSON.stringify(res.output);
+        });
       }
     }
   };
@@ -305,6 +396,19 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
     model: opts.model,
     initialMessages,
     getTools,
+    getToolChoice: (step) =>
+      !settleDone && (step === 0 || settleReminded)
+        ? { tool: "settle" }
+        : "auto",
+    onSkippedTool: (tool) => {
+      if (tool !== "settle") return undefined;
+      if (settleReminded) {
+        settleDone = true;
+        return undefined;
+      }
+      settleReminded = true;
+      return "Before writing the story, call settle first to confirm any held events and report any events that happened (pass empty lists if none happened).";
+    },
     maxSteps: HOST_MAX_STEPS,
     budget,
     signal,
@@ -328,16 +432,6 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
     parsed = parseChoices(retry.text);
     if (parsed.story.length === 0)
       throw new Error("Host returned an empty story");
-  }
-
-  for (const t of watchedSecrets) {
-    if (
-      !reportedSecrets.has(t.ref) &&
-      !t.once &&
-      !draft.triggerStatus(t.ref).armed
-    ) {
-      draft.push({ type: "trigger", trigger: t.ref, status: "reset" });
-    }
   }
 
   return { story: parsed.story, choices: parsed.choices };

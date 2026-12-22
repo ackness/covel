@@ -257,6 +257,62 @@ describe("covel check on deliberately broken packages", () => {
         exitCode: 1,
       },
     ],
+    [
+      "22-trigger-sentence-when",
+      {
+        level: "error",
+        file: "triggers.yaml",
+        line: 4,
+        item: "old-style",
+        field: "when",
+        hintContains: 'put the sentence in "event"',
+        exitCode: 1,
+      },
+    ],
+    [
+      "23-trigger-do-and-cases",
+      {
+        level: "error",
+        file: "triggers.yaml",
+        line: 6,
+        item: "both-outcomes",
+        field: "cases",
+        exitCode: 1,
+      },
+    ],
+    [
+      "24-trigger-every-turn-event",
+      {
+        level: "error",
+        file: "triggers.yaml",
+        line: 5,
+        item: "bad-repeat",
+        field: "repeat",
+        exitCode: 1,
+      },
+    ],
+    [
+      "25-trigger-reveal-public",
+      {
+        level: "error",
+        file: "triggers.yaml",
+        line: 6,
+        item: "show-intro",
+        field: "do[0].reveal",
+        exitCode: 1,
+      },
+    ],
+    [
+      "26-trigger-has-unknown-thing",
+      {
+        level: "error",
+        file: "triggers.yaml",
+        line: 7,
+        item: "needs-key",
+        field: "when.has.thing",
+        exitCode: 1,
+      },
+    ],
   ])("reports exact file, line, item and field for %s", (name, expected) => {
     const dir = path.join(brokenDir, name);
     const res = checkPackages([dir]);

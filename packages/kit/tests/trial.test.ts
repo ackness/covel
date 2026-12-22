@@ -741,7 +741,9 @@ describe("trial numbers: scoring isolation, forged text, catch-up, repeated call
                   usage,
                 },
                 { text: "雾气漫上码头。", usage },
+                { toolCalls: [{ name: "settle", input: {} }], usage },
                 { text: "你摸上湿滑黑礁，遇见老船工。", usage },
+                { toolCalls: [{ name: "settle", input: {} }], usage },
                 { text: forgedStory, usage },
               ]),
               onHostRequest,
@@ -807,6 +809,7 @@ describe("trial numbers: scoring isolation, forged text, catch-up, repeated call
           host: track(
             scriptedModel([
               { text: "浓雾笼罩雾港。", usage },
+              { toolCalls: [{ name: "settle", input: {} }], usage },
               {
                 toolCalls: [
                   {
@@ -817,6 +820,7 @@ describe("trial numbers: scoring isolation, forged text, catch-up, repeated call
                 usage,
               },
               { text: "你稳住了脚跟。", usage },
+              { toolCalls: [{ name: "settle", input: {} }], usage },
               { text: "塔顶的灯一直亮着。", usage },
             ]),
             onHostRequest,
@@ -1121,6 +1125,7 @@ describe("trial numbers: scoring isolation, forged text, catch-up, repeated call
                 () => {
                   throw new Error("ECONNRESET");
                 },
+                { toolCalls: [{ name: "settle", input: {} }] },
                 "灯油还够烧一整夜。",
               ]),
               onHostRequest,
@@ -1169,5 +1174,78 @@ describe("trial numbers: scoring isolation, forged text, catch-up, repeated call
     expect(res.summary?.arms.giveup?.gamesComplete).toBe(0);
     expect(res.summary?.arms.giveup?.gamesIncomplete).toBe(1);
     expect(res.summary?.arms.giveup?.modelCalls).toBe(4);
+  });
+
+  it("treats settle as a kernel tool (not ability) and renders log trigger results, reveals and endings in turns.md", async () => {
+    const tmp = makeTempDir();
+    const toml = writeTestToml(tmp);
+    const wDir = path.join(tmp, "world");
+    mkdirSync(wDir, { recursive: true });
+    writeFileSync(
+      path.join(wDir, "package.yaml"),
+      "kind: world\nid: w\nname: W\nstart: intro\n",
+    );
+    writeFileSync(path.join(wDir, "intro.md"), "---\nid: intro\n---\nStart.\n");
+    writeFileSync(
+      path.join(wDir, "items.yaml"),
+      [
+        "items:",
+        "  - { type: note, id: clue, name: Clue, secret: true, text: Secret clue. }",
+        "  - type: trigger",
+        "    id: discover",
+        "    event: Player checks the desk",
+        "    do:",
+        "      - reveal: clue",
+        "      - end: Mystery solved.",
+      ].join("\n"),
+    );
+    const trialFile = path.join(tmp, "t.yaml");
+    writeFileSync(
+      trialFile,
+      "name: triggers-trial\narms:\n  a:\n    - ./world\nlines:\n  - Check the desk\n",
+    );
+    const outDir = path.join(tmp, "out");
+
+    const res = await runTrial({
+      file: trialFile,
+      hostSlot: "story",
+      keeperSlot: "utility",
+      configPath: toml,
+      outDir,
+      yes: true,
+      createModels: ({ onHostRequest, onKeeperRequest }) => ({
+        host: track(
+          scriptedModel([
+            "You stand before the desk.",
+            {
+              toolCalls: [
+                {
+                  name: "settle",
+                  input: { events: [{ event: "discover" }] },
+                },
+              ],
+            },
+            "You discover the clue and solve the mystery.",
+          ]),
+          onHostRequest,
+        ),
+        keeper: track(
+          scriptedModel([
+            { toolCalls: [{ name: "record", input: { summary: "Open." } }] },
+            { toolCalls: [{ name: "record", input: { summary: "Solved." } }] },
+          ]),
+          onKeeperRequest,
+        ),
+      }),
+    });
+    expect(res.exitCode).toBe(0);
+    // settle must NOT count as an ability!
+    expect(res.summary?.arms.a?.abilityTurns).toBe(0);
+    expect(res.summary?.arms.a?.toolCallsByName.settle).toBe(1);
+
+    const md = readFileSync(path.join(outDir, "a/run-1/turns.md"), "utf-8");
+    expect(md).toContain("- trigger fired: w#discover (by host)");
+    expect(md).toContain("- revealed [trigger w#discover]: w#clue");
+    expect(md).toContain("- ending [trigger w#discover]: Mystery solved.");
   });
 });

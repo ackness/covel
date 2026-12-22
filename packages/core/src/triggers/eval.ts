@@ -1,7 +1,7 @@
 /** Three-valued trigger condition evaluation (`boolean | undefined`). */
 import { locate } from "../items/index.js";
-import type { Draft } from "../state/index.js";
-import type { Comparison, Condition, Json } from "../types.js";
+import { placeOf, thingCount, type Draft } from "../state/index.js";
+import { PLAYER, type Comparison, type Condition, type Json } from "../types.js";
 import { isRecord, sameJson } from "../values.js";
 
 export type Truth = boolean | undefined;
@@ -58,6 +58,30 @@ export function evaluateCondition(
     );
   if ("not" in condition)
     return not(evaluateCondition(condition.not, draft, triggerPackage));
+
+  if ("has" in condition) {
+    const thing = draft.library.items.get(condition.has.thing);
+    if (!thing || thing.type !== "thing") return undefined;
+    if (
+      condition.has.who !== PLAYER &&
+      !draft.library.items.has(condition.has.who)
+    )
+      return undefined;
+    const count = thingCount(thing, condition.has.who, draft.state);
+    const min =
+      condition.has.min ?? (condition.has.max === undefined ? 1 : undefined);
+    const max = condition.has.max;
+    if (min !== undefined && count < min) return false;
+    if (max !== undefined && count > max) return false;
+    return true;
+  }
+
+  if ("at" in condition) {
+    // Unknown location is false (not undefined), so `not: { at: ... }` holds.
+    return placeOf(condition.at.who, draft.library, draft.state) ===
+      condition.at.place;
+  }
+
   if (condition.state === "turn") return compare(draft.turn, condition.test);
 
   const loc = locate(draft.library, condition.state);

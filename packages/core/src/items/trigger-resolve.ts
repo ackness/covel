@@ -1,10 +1,11 @@
-/** Library-time resolution and checking of trigger `when` and `do`, via locate(). */
+/** Library-time resolution and checking of trigger `when` and `outcomes`, via locate(). */
 import { formatRef, parseRef } from "../refs.js";
 import type {
   Comparison,
   Condition,
   Json,
   Library,
+  Outcome,
   PackageInfo,
   Problem,
   StateItem,
@@ -12,12 +13,10 @@ import type {
   TriggerItem,
   ValueSpec,
 } from "../types.js";
-import { allMisfits, misfit } from "../values.js";
+import { misfit } from "../values.js";
 import { fieldHint, hintOf, nearest } from "./near.js";
-import { locate, resolveHolder, unresolved } from "./resolve.js";
+import { locate, resolveHolder, resolvePlace, unresolved } from "./resolve.js";
 import { createReporter, subReport, type Report } from "./report.js";
-
-export const ABILITY_NAME = /^[a-z][a-zA-Z0-9_-]{0,40}$/;
 
 /** What the triggers of one package may name; the same for all of them. */
 export interface TriggerScope {
@@ -25,7 +24,6 @@ export interface TriggerScope {
   readonly kind: PackageInfo["kind"];
   readonly needs: ReadonlySet<string>;
   readonly library: Library;
-  readonly uncheckedCode: ReadonlySet<string>;
 }
 
 export function resolveTrigger(
@@ -38,14 +36,18 @@ export function resolveTrigger(
     item: trigger.id,
     source: trigger.source,
   });
-  const when =
-    typeof trigger.when === "string"
-      ? trigger.when
-      : resolveCond(trigger.when, ctx, rep.report);
-  const actions = trigger.do.flatMap(
-    (action) => resolveAction(action, ctx, rep.report) ?? [],
-  );
-  return rep.failed() ? undefined : { ...trigger, when, do: actions };
+  const when = trigger.when
+    ? resolveCond(trigger.when, ctx, rep.report)
+    : undefined;
+  const outcomes: Outcome[] = trigger.outcomes.map((outcome) => ({
+    ...(outcome.if !== undefined ? { if: outcome.if } : {}),
+    do: outcome.do.flatMap(
+      (action) => resolveAction(action, ctx, rep.report) ?? [],
+    ),
+  }));
+  return rep.failed()
+    ? undefined
+    : { ...trigger, ...(when ? { when } : {}), outcomes };
 }
 
 /** Checks package scope before lookup so out-of-scope errors never leak secrets. */
@@ -85,8 +87,66 @@ function resolveCond(
     return { any: cond.any.map((c) => resolveCond(c, ctx, report)) };
   if ("not" in cond) return { not: resolveCond(cond.not, ctx, report) };
 
+  if ("has" in cond) {
+    const sr = subReport(report, cond.field ?? "when.has");
+    const thingRef = resolveThingRef(cond.has.thing, ctx, sr, false);
+
+    let whoRef: string | undefined;
+    const wp = parseRef(cond.has.who);
+    if (checkScope(cond.has.who, wp?.package, ctx, sr, "who")) {
+      const res = resolveHolder(ctx.library, cond.has.who, {
+        from: ctx.from,
+        allowNone: false,
+        places: true,
+      });
+      if (!res.ok) sr(res.reason, { field: "who", hint: res.hint });
+      else whoRef = res.ref;
+    }
+
+    return thingRef && whoRef
+      ? {
+          has: {
+            who: whoRef,
+            thing: thingRef,
+            ...(cond.has.min !== undefined ? { min: cond.has.min } : {}),
+            ...(cond.has.max !== undefined ? { max: cond.has.max } : {}),
+          },
+        }
+      : cond;
+  }
+
+  if ("at" in cond) {
+    const sr = subReport(report, cond.field ?? "when.at");
+    let whoRef: string | undefined;
+    const wp = parseRef(cond.at.who);
+    if (checkScope(cond.at.who, wp?.package, ctx, sr, "who")) {
+      const res = resolveHolder(ctx.library, cond.at.who, {
+        from: ctx.from,
+        allowNone: false,
+        places: false,
+      });
+      if (!res.ok) sr(res.reason, { field: "who", hint: res.hint });
+      else whoRef = res.ref;
+    }
+
+    let placeRef: string | undefined;
+    const pp = parseRef(cond.at.place);
+    if (checkScope(cond.at.place, pp?.package, ctx, sr, "place")) {
+      const res = resolvePlace(ctx.library, cond.at.place, {
+        from: ctx.from,
+        allowNone: false,
+      });
+      if (!res.ok) sr(res.reason, { field: "place", hint: res.hint });
+      else placeRef = res.ref;
+    }
+
+    return whoRef && placeRef
+      ? { at: { who: whoRef, place: placeRef } }
+      : cond;
+  }
+
   const { state, test } = cond;
-  const sr = subReport(report, cond.at ?? "when");
+  const sr = subReport(report, cond.field ?? "when");
   if (state === "turn") {
     checkComp(test, { kind: "number" }, false, "turn", sr);
     return { state, test };
@@ -109,8 +169,33 @@ function resolveAction(
   ctx: TriggerScope,
   report: Report,
 ): TriggerAction | undefined {
-  const sr = subReport(report, action.at ?? "do");
+  const sr = subReport(report, action.field ?? "do");
   if (action.kind === "tell") return { kind: "tell", text: action.text };
+  if (action.kind === "end") return { kind: "end", text: action.text };
+  if (action.kind === "reveal") {
+    const rp = parseRef(action.item);
+    if (rp?.package && rp.package !== ctx.from) {
+      return sr(
+        `"reveal" can only target an item of "${ctx.from}", not "${rp.package}"`,
+      );
+    }
+    const res = ctx.library.resolve(action.item, ctx.from);
+    if (!res.ok) {
+      const { reason, hint } = unresolved("item", action.item, res);
+      return sr(reason, { hint });
+    }
+    const item = ctx.library.items.get(res.ref)!;
+    if (item.package !== ctx.from) {
+      return sr(`"reveal" can only target an item of "${ctx.from}"`);
+    }
+    if (item.type === "trigger" || item.type === "type") {
+      return sr(`"reveal" cannot target a ${item.type} ("${item.ref}")`);
+    }
+    if (!item.secret) {
+      return sr(`"reveal" target "${item.ref}" is not secret`);
+    }
+    return { kind: "reveal", item: item.ref };
+  }
   if (action.kind === "set" || action.kind === "add") {
     const t = resolveState(action.state, ctx, false, sr);
     if (!t) return undefined;
@@ -129,77 +214,59 @@ function resolveAction(
         })
       : { kind: "set", state: t.ref, value: action.value };
   }
-  if (action.kind === "give") {
-    let thingRef: string | undefined;
-    const tp = parseRef(action.thing);
-    if (checkScope(action.thing, tp?.package, ctx, sr, "thing")) {
-      const res = ctx.library.resolve(action.thing, ctx.from);
-      if (!res.ok) {
-        const { reason, hint } = unresolved("thing", action.thing, res);
-        sr(reason, { field: "thing", hint });
-      } else {
-        const item = ctx.library.items.get(res.ref)!;
-        if (item.type !== "thing")
-          sr(`"${action.thing}" is a ${item.type}, not a thing`, {
-            field: "thing",
-          });
-        else if (item.byOwner && item.package !== ctx.from)
-          sr(
-            `thing "${item.ref}" has by: owner and can only be given by "${item.package}"`,
-            { field: "thing" },
-          );
-        else thingRef = item.ref;
-      }
-    }
+  // give
+  const thingRef = resolveThingRef(action.thing, ctx, sr, true);
 
-    const resolveEnd = (
-      raw: string,
-      field: "from" | "to",
-    ): string | undefined => {
-      const ep = parseRef(raw);
-      if (!checkScope(raw, ep?.package, ctx, sr, field)) return undefined;
-      const res = resolveHolder(ctx.library, raw, {
-        from: ctx.from,
-        allowNone: true,
-      });
-      if (!res.ok) {
-        sr(res.reason, { field, hint: res.hint });
-        return undefined;
-      }
-      return res.ref;
-    };
-    const from = resolveEnd(action.from, "from");
-    const to = resolveEnd(action.to, "to");
-    return thingRef && from && to
-      ? { kind: "give", thing: thingRef, from, to, count: action.count }
-      : undefined;
-  }
-
-  if (ctx.kind === "world") return sr('a world trigger cannot use "call"');
-  const p = parseRef(action.ability);
-  if (!checkScope(action.ability, p?.package, ctx, sr, "ability"))
-    return undefined;
-  const owner = p?.package ?? ctx.from;
-  if (p && !p.key && !p.path.length && ctx.uncheckedCode.has(owner))
-    return ABILITY_NAME.test(p.id)
-      ? { kind: "call", ability: `${owner}#${p.id}`, input: action.input }
-      : sr(`ability name "${p.id}" is not valid`, { field: "ability" });
-
-  const res = ctx.library.resolveAbility(action.ability, ctx.from);
-  if (!res.ok) {
-    const { reason, hint } = unresolved("ability", action.ability, res);
-    return sr(reason, { field: "ability", hint });
-  }
-  const ability = ctx.library.abilities.get(res.ref)!;
-  const misfits = allMisfits(ability.input, action.input);
-  for (const { field, reason } of misfits)
-    sr(`input for ability "${ability.ref}" ${reason}`, {
-      field: `input.${field}`,
-      hint: fieldHint(field, ability.input),
+  const resolveEnd = (
+    raw: string,
+    field: "from" | "to",
+  ): string | undefined => {
+    const ep = parseRef(raw);
+    if (!checkScope(raw, ep?.package, ctx, sr, field)) return undefined;
+    const res = resolveHolder(ctx.library, raw, {
+      from: ctx.from,
+      allowNone: true,
     });
-  return misfits.length
-    ? undefined
-    : { kind: "call", ability: ability.ref, input: action.input };
+    if (!res.ok) {
+      sr(res.reason, { field, hint: res.hint });
+      return undefined;
+    }
+    return res.ref;
+  };
+  const from = resolveEnd(action.from, "from");
+  const to = resolveEnd(action.to, "to");
+  return thingRef && from && to
+    ? { kind: "give", thing: thingRef, from, to, count: action.count }
+    : undefined;
+}
+
+function resolveThingRef(
+  raw: string,
+  ctx: TriggerScope,
+  sr: Report,
+  checkOwner: boolean,
+): string | undefined {
+  const tp = parseRef(raw);
+  if (!checkScope(raw, tp?.package, ctx, sr, "thing")) return undefined;
+  const res = ctx.library.resolve(raw, ctx.from);
+  if (!res.ok) {
+    const { reason, hint } = unresolved("thing", raw, res);
+    sr(reason, { field: "thing", hint });
+    return undefined;
+  }
+  const item = ctx.library.items.get(res.ref)!;
+  if (item.type !== "thing") {
+    sr(`"${raw}" is a ${item.type}, not a thing`, { field: "thing" });
+    return undefined;
+  }
+  if (checkOwner && item.byOwner && item.package !== ctx.from) {
+    sr(
+      `thing "${item.ref}" has by: owner and can only be given by "${item.package}"`,
+      { field: "thing" },
+    );
+    return undefined;
+  }
+  return item.ref;
 }
 
 /** Resolves a state ref via locate() and walks its ValueSpec along `.path`. */

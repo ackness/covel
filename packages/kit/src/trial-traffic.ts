@@ -18,6 +18,9 @@ import {
   recordsByStory,
   type StoryAbilityCall,
   type StoryChange,
+  type StoryEnding,
+  type StoryReveal,
+  type StoryTrigger,
 } from "./log-records.js";
 
 const KERNEL_TOOLS = new Set([
@@ -27,7 +30,7 @@ const KERNEL_TOOLS = new Set([
   "move",
   "create",
   "plan",
-  "happened",
+  "settle",
   "record",
 ]);
 const FATAL_STATUSES = new Set([401, 402, 403, 429]);
@@ -63,7 +66,10 @@ export interface TurnRecord {
   readonly toolCalls: readonly TurnToolTrace[];
   readonly changes: readonly StoryChange[];
   readonly created: readonly TurnCreatedTrace[];
+  readonly triggers: readonly StoryTrigger[];
   readonly triggersFired: readonly string[];
+  readonly reveals: readonly StoryReveal[];
+  readonly endings: readonly StoryEnding[];
   readonly keeperSummary?: string;
   readonly extraAbilityCalls: readonly StoryAbilityCall[];
   readonly problems: readonly string[];
@@ -273,7 +279,10 @@ export function buildTurnRecord(params: {
     toolCalls,
     changes: [],
     created: [],
+    triggers: [],
     triggersFired: [],
+    reveals: [],
+    endings: [],
     extraAbilityCalls: [],
     problems: params.settledProblems.map((p) => p.message),
     refusedChanges: countRefusedChanges(toolCalls),
@@ -301,7 +310,10 @@ export function attachStoryRecords(
         name: item.name,
         text: item.text,
       })),
+      triggers: rec.triggers,
       triggersFired: rec.triggersFired,
+      reveals: rec.reveals,
+      endings: rec.endings,
       ...(rec.summary !== undefined ? { keeperSummary: rec.summary } : {}),
       extraAbilityCalls: rec.extraAbilityCalls,
       abilityRan: rec.abilityRan,
@@ -329,9 +341,7 @@ function countRefusedChanges(toolCalls: readonly TurnToolTrace[]): number {
             (l) =>
               l.startsWith("- ") &&
               !l.startsWith('- character "') &&
-              !l.startsWith("- character:") &&
-              !l.startsWith('- happened "') &&
-              !l.startsWith("- happened:"),
+              !l.startsWith("- character:"),
           ).length;
       }
     }

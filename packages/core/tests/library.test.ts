@@ -312,7 +312,7 @@ describe("buildLibrary, extendLibrary, restrictLibrary and locate", () => {
         "  - { type: trigger, id: poor, when: { hoard: 0 }, do: [{ tell: x }] }",
         "  - id: seen",
         "    type: trigger",
-        "    when: Somebody sees the light.",
+        "    event: Somebody sees the light.",
         "    do: [{ add: { hoard: 1 } }]",
         "  - { id: typo, about: gohst }",
         "  - { id: remark, about: poor }",
@@ -328,8 +328,7 @@ describe("buildLibrary, extendLibrary, restrictLibrary and locate", () => {
       (item) => !item.secret,
     );
     const text = JSON.stringify([[...pub.items.values()], pub.problems]);
-    expect(text).toContain("Somebody sees the light.");
-    expect(text).not.toMatch(/ghost|hoard|poor/);
+    expect(text).not.toMatch(/ghost|hoard|poor|seen/);
     // Each package keeps its own start as it was written, if it can be seen.
     expect(pub.packages.map((info) => info.start)).toEqual([
       "arrival",
@@ -465,12 +464,10 @@ describe("buildLibrary, extendLibrary, restrictLibrary and locate", () => {
     const usesDice = pack({
       "package.yaml": "kind: plugin\nid: uses-dice\nneeds: [covel/dice]\n",
       "t.yaml": [
-        "type: trigger",
+        "type: note",
         "items:",
-        "  - id: roll-on-turn-2",
-        "    when: { turn: 2 }",
-        "    do:",
-        '      - call: { ability: "covel/dice#check", input: { action: "jump" } }',
+        "  - id: uses-note",
+        "    text: Relies on dice.",
       ].join("\n"),
     });
 
@@ -507,10 +504,7 @@ describe("buildLibrary, extendLibrary, restrictLibrary and locate", () => {
 
     const unchecked = buildLibrary([dice, usesDice], { code: "unchecked" });
     expect(unchecked.problems).toEqual([]);
-    const trig = unchecked.items.get("uses-dice#roll-on-turn-2") as TriggerItem;
-    expect(trig.do).toEqual([
-      { kind: "call", ability: "covel/dice#check", input: { action: "jump" } },
-    ]);
+    expect(unchecked.items.has("uses-dice#uses-note")).toBe(true);
 
     const diceCode: PackageCode = {
       abilities: {
@@ -567,8 +561,10 @@ describe("buildLibrary: triggers", () => {
         { state: "harbor#health[harbor#mara].hp", test: { max: 5 } },
       ],
     });
-    expect(trig.do).toEqual([
-      { kind: "add", state: "harbor#health[harbor#mara].hp", value: -1 },
+    expect(trig.outcomes).toEqual([
+      {
+        do: [{ kind: "add", state: "harbor#health[harbor#mara].hp", value: -1 }],
+      },
     ]);
   });
 
@@ -751,57 +747,84 @@ describe("buildLibrary: triggers", () => {
     expect(resolveHolder(lib, "Pier").ok).toBe(true);
   });
 
-  it("enforces trigger package scope, secret opacity, by: owner read/write, and world call bans", () => {
+  it("enforces trigger package scope, secret opacity, by: owner read/write, has/at holder types, and reveal restrictions", () => {
     const world = pack({
       "package.yaml": "kind: world\nid: w\nstart: pier\n",
       "items.yaml": [
         "items:",
         "  - { type: place, id: pier }",
+        "  - { type: place, id: vault, secret: true }",
         "  - { type: character, id: mara }",
         "  - { type: character, id: spy, secret: true }",
+        "  - { type: note, id: truth, secret: true, text: Real story. }",
+        "  - { type: note, id: public-note, text: Everyone knows. }",
         "  - { type: state, id: oil, value: 10 }",
         "  - { type: state, id: locked-s, value: 5, by: owner }",
         "  - { type: state, id: secret-s, value: 1, secret: true }",
-        "  - { type: thing, id: rope, stock: { mara: 1 } }",
+        "  - { type: thing, id: rope, stock: { mara: 1, pier: 2 } }",
         "  - { type: thing, id: crown, stock: { mara: 1 }, by: owner }",
         "  - { type: thing, id: secret-t, stock: { mara: 1 }, secret: true }",
         "  - type: trigger",
-        "    id: world-calls",
-        "    when: { turn: 1 }",
-        '    do: [{ call: { ability: "dice#roll" } }]',
+        "    id: ok-world",
+        "    when:",
+        "      all:",
+        "        - has: { who: pier, thing: rope, min: 1 }",
+        "        - at: { who: mara, place: pier }",
+        "    do: [{ reveal: truth }]",
         "  - type: trigger",
         "    id: world-peeks",
         '    when: { "other#flag": true }',
         "    do: [{ tell: x }]",
+        "  - type: trigger",
+        "    id: at-place-who",
+        "    when: { at: { who: pier, place: pier } }",
+        "    do: [{ tell: x }]",
+        "  - type: trigger",
+        "    id: has-none-who",
+        "    when: { has: { who: none, thing: rope } }",
+        "    do: [{ tell: x }]",
+        "  - type: trigger",
+        "    id: reveal-public",
+        "    when: { turn: 1 }",
+        "    do: [{ reveal: public-note }]",
+        "  - type: trigger",
+        "    id: reveal-trigger",
+        "    secret: true",
+        "    when: { turn: 1 }",
+        "    do: [{ reveal: reveal-trigger }]",
       ].join("\n"),
     });
     const other = pack({
       "package.yaml": "kind: plugin\nid: other\n",
-      "items.yaml": "items:\n  - { type: state, id: flag, value: true }\n",
-    });
-    const dice = pack({
-      "package.yaml": "kind: plugin\nid: dice\n",
-      "code/index.js": "",
+      "items.yaml": [
+        "items:",
+        "  - { type: state, id: flag, value: true }",
+        "  - { type: note, id: other-sec, secret: true, text: hidden }",
+      ].join("\n"),
     });
     const ext = pack({
       "package.yaml": "kind: plugin\nid: ext\nneeds: [w]\n",
       "items.yaml": [
         "items:",
-        // Allowed: read locked state of needs package, give unlocked public thing of needs package.
+        "  - { type: type, id: custom, fields: { note: text } }",
+        "  - { type: note, id: ext-sec, secret: true, text: own secret }",
+        // Allowed: read locked state/thing, check has on place, check at on character, reveal own secret.
         "  - type: trigger",
         "    id: ok",
-        '    when: { "w#locked-s": 5 }',
-        '    do: [{ give: { thing: "w#rope", from: "w#mara", to: player } }]',
+        "    when:",
+        "      all:",
+        '        - "w#locked-s": 5',
+        '        - has: { who: "w#pier", thing: "w#crown" }',
+        '        - at: { who: "w#mara", place: "w#pier" }',
+        "    do:",
+        '      - give: { thing: "w#rope", from: "w#mara", to: player }',
+        "      - reveal: ext-sec",
         // Forbidden: outside needs.
         "  - type: trigger",
         "    id: no-need-state",
         '    when: { "other#flag": true }',
         "    do: [{ tell: x }]",
-        "  - type: trigger",
-        "    id: no-need-call",
-        "    when: { turn: 1 }",
-        '    do: [{ call: { ability: "dice#roll" } }]',
-        // Forbidden: secret item of needs package reports as unknown (no leak).
+        // Forbidden: secret items of needs package report as unknown (no leak).
         "  - type: trigger",
         "    id: secret-state",
         '    when: { "w#secret-s": 1 }',
@@ -810,37 +833,75 @@ describe("buildLibrary: triggers", () => {
         "    id: secret-thing",
         "    when: { turn: 1 }",
         '    do: [{ give: { thing: "w#secret-t", from: "w#mara", to: player } }]',
-        // Forbidden: locked thing of needs package.
+        "  - type: trigger",
+        "    id: secret-has",
+        '    when: { has: { who: "w#spy", thing: "w#secret-t" } }',
+        "    do: [{ tell: x }]",
+        "  - type: trigger",
+        "    id: secret-at",
+        '    when: { at: { who: "w#spy", place: "w#vault" } }',
+        "    do: [{ tell: x }]",
+        // Forbidden: locked thing of needs package in give.
         "  - type: trigger",
         "    id: locked-thing",
         "    when: { turn: 1 }",
         '    do: [{ give: { thing: "w#crown", from: "w#mara", to: player } }]',
+        // Forbidden: reveal another package's item or a type.
+        "  - type: trigger",
+        "    id: reveal-foreign",
+        "    when: { turn: 1 }",
+        '    do: [{ reveal: "w#truth" }]',
+        "  - type: trigger",
+        "    id: reveal-type",
+        "    when: { turn: 1 }",
+        "    do: [{ reveal: custom }]",
       ].join("\n"),
     });
 
-    const lib = buildLibrary([world, other, dice, ext], { code: "unchecked" });
+    const lib = buildLibrary([world, other, ext], { code: "unchecked" });
+    expect(lib.items.has("w#ok-world")).toBe(true);
     expect(lib.items.has("ext#ok")).toBe(true);
     for (const bad of [
-      "w#world-calls",
       "w#world-peeks",
+      "w#at-place-who",
+      "w#has-none-who",
+      "w#reveal-public",
+      "w#reveal-trigger",
       "ext#no-need-state",
-      "ext#no-need-call",
       "ext#secret-state",
       "ext#secret-thing",
+      "ext#secret-has",
+      "ext#secret-at",
       "ext#locked-thing",
+      "ext#reveal-foreign",
+      "ext#reveal-type",
     ]) {
-      expect(lib.items.has(bad)).toBe(false);
+      expect(lib.items.has(bad), `expected ${bad} dropped`).toBe(false);
     }
 
     const msgOf = (item: string) =>
       lib.problems.find((p) => p.item === item)?.message ?? "";
-    expect(msgOf("world-calls")).toContain('cannot use "call"');
     expect(msgOf("world-peeks")).toContain("world trigger cannot reference");
+    expect(msgOf("at-place-who")).toContain("not a character");
+    expect(msgOf("has-none-who")).toContain('"none" is not a holder');
+    expect(msgOf("reveal-public")).toContain("not secret");
+    expect(msgOf("reveal-trigger")).toContain("cannot target a trigger");
     expect(msgOf("no-need-state")).toContain('not in "needs"');
-    expect(msgOf("no-need-call")).toContain('not in "needs"');
     expect(msgOf("secret-state")).toBe('unknown state "w#secret-s"');
     expect(msgOf("secret-thing")).toBe('unknown thing "w#secret-t"');
+    expect(
+      lib.problems
+        .filter((p) => p.item === "secret-has")
+        .map((p) => p.message),
+    ).toEqual(['unknown thing "w#secret-t"', 'unknown holder "w#spy"']);
+    expect(
+      lib.problems
+        .filter((p) => p.item === "secret-at")
+        .map((p) => p.message),
+    ).toEqual(['unknown character "w#spy"', 'unknown place "w#vault"']);
     expect(msgOf("locked-thing")).toContain("by: owner");
+    expect(msgOf("reveal-foreign")).toContain('only target an item of "ext"');
+    expect(msgOf("reveal-type")).toContain("cannot target a type");
   });
 
   it("keeps start within its own world, hides foreign secrets from about hints, and rejects multiple active worlds even without start", () => {

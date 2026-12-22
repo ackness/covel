@@ -1,7 +1,7 @@
 /** Shared tool schemas and small tool-input helpers used by host and keeper. */
 import { locate } from "../items/index.js";
 import { formatRef, parseRef } from "../refs.js";
-import type { Json, Library, ModelTool, TriggerItem } from "../types.js";
+import type { Json, Library, ModelTool } from "../types.js";
 import { MAX_THING_COUNT } from "../values.js";
 import { TOOL_TEXT } from "./prompts.js";
 
@@ -140,17 +140,26 @@ export const HOST_TOOLS: readonly ModelTool[] = [
   },
 ];
 
-export const GIVE_TOOL: ModelTool = {
-  name: "give",
-  description: TOOL_TEXT.give,
-  input: objSchema(
-    {
-      gives: { type: "array", items: GIVE_ITEM_SCHEMA },
-      why: STR,
-    },
-    ["gives", "why"],
-  ),
-};
+export function buildGiveTool(hasEvents = false): ModelTool {
+  const props: Record<string, Json> = {
+    gives: { type: "array", items: GIVE_ITEM_SCHEMA },
+    why: STR,
+    ...(hasEvents
+      ? {
+          apart: {
+            type: "boolean",
+            description:
+              "Set true only when repeating a refused give because this transfer is separate from the named event.",
+          },
+        }
+      : {}),
+  };
+  return {
+    name: "give",
+    description: TOOL_TEXT.give,
+    input: objSchema(props, ["gives", "why"]),
+  };
+}
 
 export const MOVE_TOOL: ModelTool = {
   name: "move",
@@ -171,10 +180,48 @@ export const MOVE_TOOL: ModelTool = {
   ),
 };
 
-export const HAPPENED_TOOL: ModelTool = {
-  name: "happened",
-  description: TOOL_TEXT.happened,
-  input: objSchema({ triggers: STR_LIST }, ["triggers"], true),
+export const SETTLE_TOOL: ModelTool = {
+  name: "settle",
+  description: TOOL_TEXT.settle,
+  input: objSchema(
+    {
+      held: {
+        type: "array",
+        description:
+          "Confirm held events from earlier turns: whether each happened, and which case if it has cases.",
+        items: objSchema(
+          {
+            event: STR,
+            happened: { type: "boolean" },
+            case: {
+              type: "integer",
+              minimum: 1,
+              description: "1-based case number, when the event has cases.",
+            },
+          },
+          ["event", "happened"],
+        ),
+      },
+      events: {
+        type: "array",
+        description:
+          "Events that the players' actions just caused to happen now.",
+        items: objSchema(
+          {
+            event: STR,
+            case: {
+              type: "integer",
+              minimum: 1,
+              description: "1-based case number, when the event has cases.",
+            },
+          },
+          ["event"],
+        ),
+      },
+    },
+    undefined,
+    true,
+  ),
 };
 
 export function buildRecordTool(
@@ -204,7 +251,6 @@ export function buildRecordTool(
       type: "array",
       items: objSchema(charProps, ["name"]),
     },
-    happened: STR_LIST,
     summary: STR,
   };
   return {
@@ -233,15 +279,3 @@ export const withoutId = (
   item: Readonly<Record<string, Json>>,
 ): Readonly<Record<string, Json>> =>
   Object.fromEntries(Object.entries(item).filter(([field]) => field !== "id"));
-
-/** Matches a full trigger ref or a unique bare trigger id on `allowed`. */
-export function matchAllowedTrigger(
-  raw: string,
-  allowed: ReadonlyMap<string, TriggerItem>,
-): TriggerItem | undefined {
-  const name = raw.trim();
-  const direct = allowed.get(name);
-  if (direct) return direct;
-  const byId = [...allowed.values()].filter((t) => t.id === name);
-  return byId.length === 1 ? byId[0] : undefined;
-}

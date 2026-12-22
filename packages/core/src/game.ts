@@ -24,10 +24,15 @@ import {
   errorMessage,
   foldLog,
   packageOf,
+  type Ending,
   type GameView,
   type HeldThing,
 } from "./state/index.js";
-import { runTriggers, runTurnEnds } from "./triggers/index.js";
+import {
+  runConditionTriggers,
+  runEveryTurnTriggers,
+  runTurnEnds,
+} from "./triggers/index.js";
 import type {
   GameStore,
   Library,
@@ -41,6 +46,7 @@ import type {
 const MAX_KEEPER_CATCHUP = 3;
 export {
   DEFAULT_LIMITS,
+  type Ending,
   type GameView,
   type HeldThing,
   type Limits,
@@ -173,16 +179,15 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
           keeperOk = false;
           break;
         }
-        await runTriggers(settleDraft, env, {
-          watched: res.watched,
-          happened: res.happened,
-        });
+        runConditionTriggers(settleDraft, random);
       }
 
-      // Code conditions and onTurnEnd build on the records, so they wait for a retry.
+      // Condition triggers, onTurnEnd and every-turn build on the records, so they wait for a retry.
       if (keeperOk || lastTry) {
-        await runTriggers(settleDraft, env);
+        runConditionTriggers(settleDraft, random);
         await runTurnEnds(settleDraft, env);
+        runEveryTurnTriggers(settleDraft, random);
+        runConditionTriggers(settleDraft, random);
         settleDraft.push({ type: "settled" });
       }
       if (settleDraft.events.length > 0) {

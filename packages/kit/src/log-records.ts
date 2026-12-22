@@ -6,12 +6,14 @@
 import type {
   Actor,
   AppliedChange,
+  EventBasis,
   Give,
   Holder,
   Item,
   Json,
   LogEntry,
   PlayerAction,
+  TriggerStatusName,
 } from "@covel/core";
 
 export interface StoryChange {
@@ -36,6 +38,24 @@ export interface StoryCreated {
   readonly item: Item;
 }
 
+export interface StoryTrigger {
+  readonly trigger: string;
+  readonly status: TriggerStatusName;
+  readonly outcome?: number;
+  readonly basis?: EventBasis;
+  readonly reason?: string;
+}
+
+export interface StoryReveal {
+  readonly by: Actor;
+  readonly item: string;
+}
+
+export interface StoryEnding {
+  readonly by: Actor;
+  readonly text: string;
+}
+
 export interface StoryAbilityCall {
   readonly by: Actor;
   readonly ability: string;
@@ -51,7 +71,10 @@ export interface StoryRecords {
   readonly gives: StoryGive[];
   readonly moves: StoryMove[];
   readonly created: StoryCreated[];
+  readonly triggers: StoryTrigger[];
   readonly triggersFired: string[];
+  readonly reveals: StoryReveal[];
+  readonly endings: StoryEnding[];
   readonly extraAbilityCalls: StoryAbilityCall[];
   abilityRan: boolean;
   summary?: string;
@@ -71,7 +94,10 @@ export function recordsByStory(
         gives: [],
         moves: [],
         created: [],
+        triggers: [],
         triggersFired: [],
+        reveals: [],
+        endings: [],
         extraAbilityCalls: [],
         abilityRan: false,
       };
@@ -136,8 +162,19 @@ export function recordsByStory(
       dst.moves.push({ by: ev.by, who: ev.who, to: ev.to });
     } else if (ev.type === "create") {
       dst.created.push({ by: ev.by, item: ev.item });
-    } else if (ev.type === "trigger" && ev.status === "fired") {
-      dst.triggersFired.push(ev.trigger);
+    } else if (ev.type === "trigger") {
+      dst.triggers.push({
+        trigger: ev.trigger,
+        status: ev.status,
+        ...(ev.outcome !== undefined ? { outcome: ev.outcome } : {}),
+        ...(ev.basis !== undefined ? { basis: ev.basis } : {}),
+        ...(ev.reason !== undefined ? { reason: ev.reason } : {}),
+      });
+      if (ev.status === "fired") dst.triggersFired.push(ev.trigger);
+    } else if (ev.type === "reveal") {
+      dst.reveals.push({ by: ev.by, item: ev.item });
+    } else if (ev.type === "end") {
+      dst.endings.push({ by: ev.by, text: ev.text });
     } else if (ev.type === "call") {
       dst.abilityRan = true;
       if (ev.by.kind !== "host") {
@@ -151,4 +188,14 @@ export function recordsByStory(
     }
   }
   return byTurn;
+}
+
+export function formatEventBasis(basis: EventBasis): string {
+  if (basis.by === "host") return "by host";
+  const parts: string[] = [];
+  if (basis.probability !== undefined)
+    parts.push(`p=${basis.probability.toFixed(2)}`);
+  if (basis.paragraph !== undefined)
+    parts.push(`paragraph ${basis.paragraph}`);
+  return parts.length > 0 ? `by judge, ${parts.join(", ")}` : "by judge";
 }

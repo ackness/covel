@@ -1,36 +1,50 @@
 /** Builds host messages for prompt caching (fair-share static system + history + turn user). */
 import { hostRules } from "../agents/prompts.js";
 import { createSearch } from "../search.js";
-import type { Draft, GameState } from "../state/index.js";
-import type {
-  CharacterItem,
-  Item,
-  Library,
-  ModelMessage,
-  NoteItem,
-  PackageInfo,
-  PlaybookItem,
-  PlayerAction,
-  StateItem,
-  TriggerItem,
+import {
+  openingStock,
+  type Draft,
+  type GameState,
+  type HeldTrigger,
+} from "../state/index.js";
+import {
+  activeForbidTriggers,
+  eligibleEventTriggers,
+  heldEventTriggers,
+} from "../triggers/index.js";
+import {
+  PLAYER,
+  type CharacterItem,
+  type Item,
+  type Library,
+  type ModelMessage,
+  type NoteItem,
+  type PackageInfo,
+  type PlaybookItem,
+  type PlayerAction,
+  type StateItem,
+  type TriggerItem,
 } from "../types.js";
 import {
   buildHoldingLines,
   buildLocationLines,
-  oneLine,
+  describeLogEventsForHost,
+  EVENTS_BUDGET,
   fitPackageBlocks,
+  formatEventLine,
+  formatHeldLine,
   formatSpecSummary,
   formatStateValues,
   formatValue,
   itemSearchDoc,
   neutralizeTags,
+  oneLine,
   PLACES_BUDGET,
-  renderTriggerSection,
   section,
   STATES_BUDGET,
   THINGS_BUDGET,
   truncateText,
-  watchableSentenceTriggers,
+  uniqueForbids,
 } from "./wrap.js";
 
 const RECENT_TURNS = 8;
@@ -121,6 +135,7 @@ export function buildHostSystemMessage(
   const rules = hostRules(language, {
     hasThings: all.some((i) => i.type === "thing"),
     hasPlaces: all.some((i) => i.type === "place"),
+    hasEvents: all.some((i) => i.type === "trigger" && i.event !== undefined),
   });
   if (library.packages.length === 0) return rules;
 
@@ -218,7 +233,11 @@ export function buildHostMessages(opts: {
   readonly opening?: { readonly startItem: Item; readonly playerLine?: string };
 }): {
   readonly messages: readonly ModelMessage[];
-  readonly watchedSecrets: readonly TriggerItem[];
+  readonly held: readonly {
+    readonly trigger: TriggerItem;
+    readonly held: HeldTrigger;
+  }[];
+  readonly events: readonly TriggerItem[];
 } {
   const { baseLibrary, state, draft, language, actions, opening } = opts;
   const all = [...draft.library.items.values()];
@@ -282,11 +301,57 @@ export function buildHostMessages(opts: {
     { showTags: true },
   );
 
-  const secretBlock = renderTriggerSection(
-    "# Secret sentences to watch",
-    watchableSentenceTriggers(draft.library, draft, true),
-    2_000,
+  const newlySecretToPlayer = new Set<string>();
+  for (const ref of draft.state.pendingFirstForPlayer) {
+    const raw = baseLibrary.items.get(ref) ?? draft.state.created.get(ref);
+    if (
+      raw?.type === "thing" &&
+      raw.secret &&
+      openingStock(raw, PLAYER, draft.state) === 0
+    ) {
+      newlySecretToPlayer.add(ref);
+    }
+  }
+  const pending = describeLogEventsForHost(
+    draft.state.pendingForHost,
+    draft.library,
+    draft.state,
+    newlySecretToPlayer,
   );
+  const held = heldEventTriggers(draft);
+  const events = eligibleEventTriggers(draft);
+  const forbids = uniqueForbids(activeForbidTriggers(draft));
+
+  const settleFirstBlock =
+    held.length > 0
+      ? [
+          "# Settle first",
+          "Confirm with settle whether each event actually happened in the turn noted (pick a case if it has cases and none is chosen yet):",
+          ...held.map(({ trigger, held: info }) =>
+            formatHeldLine(trigger, info),
+          ),
+        ].join("\n")
+      : undefined;
+
+  const eventsBlock = section(
+    "# Events",
+    events.map(formatEventLine),
+    EVENTS_BUDGET,
+    (n) => `... (${n} more events omitted)`,
+  );
+
+  const notNowBlock =
+    forbids.length > 0
+      ? section(
+          "# Not now",
+          [
+            "Do not let these happen in the story while conditions hold:",
+            ...forbids.map((f) => `- ${f.text}${secretTag(f.secret)}`),
+          ],
+          2_000,
+          (n) => `... (${n} more restrictions omitted)`,
+        )
+      : undefined;
 
   const sections = [
     section("# Player characters", playerLines, 2_000),
@@ -306,11 +371,16 @@ export function buildHostMessages(opts: {
     section("# Where everyone is", locationLines, PLACES_BUDGET),
     section("# Who has what", holdingLines, THINGS_BUDGET),
     section("# Created during play", createdLines, 1_500),
-    state.pendingTells.length > 0
-      ? `# Must happen\n${state.pendingTells.map((t) => `- ${neutralizeTags(t.text)}`).join("\n")}`
+    pending.mustHappen.length > 0
+      ? `# Must happen\n${pending.mustHappen.join("\n")}`
       : undefined,
+    pending.refused.length > 0
+      ? `# Did not take effect\nThese events could not take effect; weave the failure naturally into the story:\n${pending.refused.join("\n")}`
+      : undefined,
+    settleFirstBlock,
+    eventsBlock,
+    notNowBlock,
     formatMaterial(selected, baseLibrary),
-    secretBlock.text,
     draft.state.plan?.trim()
       ? `# Your plan\n${truncateText(neutralizeTags(draft.state.plan), 2_000)}`
       : undefined,
@@ -322,9 +392,10 @@ export function buildHostMessages(opts: {
   return {
     messages: [
       { role: "system", text: buildHostSystemMessage(draft.library, language) },
-      ...buildHistory(state, draft.library),
+      ...buildHistory(draft.state, draft.library),
       { role: "user", text: sections.join("\n\n") },
     ],
-    watchedSecrets: secretBlock.watched,
+    held,
+    events,
   };
 }

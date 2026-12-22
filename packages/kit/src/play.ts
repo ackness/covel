@@ -29,9 +29,13 @@ import { formatProblem } from "./check.js";
 import { loadPackageCode, type PackageWithDir } from "./load-code.js";
 import { lockFile, type FileLock } from "./lock.js";
 import {
+  formatEventBasis,
   recordsByStory,
+  type StoryEnding,
   type StoryGive,
   type StoryMove,
+  type StoryReveal,
+  type StoryTrigger,
 } from "./log-records.js";
 import { listConfiguredTextSlots, modelFromSlot } from "./model.js";
 import { readPackageDir } from "./read-dir.js";
@@ -267,11 +271,21 @@ function showPublicRecords(
     readonly changes: readonly { readonly change: AppliedChange }[];
     readonly gives: readonly StoryGive[];
     readonly moves: readonly StoryMove[];
+    readonly reveals: readonly StoryReveal[];
+    readonly endings: readonly StoryEnding[];
+    readonly triggers: readonly StoryTrigger[];
   },
   full: Library,
   state: GameState,
   io: PlayIO,
+  showTriggers = false,
 ): void {
+  if (showTriggers) {
+    for (const tr of rec.triggers) {
+      const line = formatPublicTrigger(tr, full);
+      if (line) io.write(`  ${line}`);
+    }
+  }
   for (const { change } of rec.changes) {
     if (isPublicChange(change, full))
       io.write(`  ${formatChange(change, full)}`);
@@ -283,6 +297,15 @@ function showPublicRecords(
   for (const move of rec.moves) {
     if (isPublicMove(move, full))
       io.write(`  ${formatMove(move, full, state)}`);
+  }
+  for (const rev of rec.reveals) {
+    const item = full.items.get(rev.item);
+    if (!item || item.secret) continue;
+    io.write(`  Revealed: ${item.name}`);
+    if (item.text.trim()) io.write(`    ${item.text.trim()}`);
+  }
+  for (const end of rec.endings) {
+    io.write(`  Ending: ${end.text}`);
   }
 }
 
@@ -316,16 +339,6 @@ function showState(view: GameView, library: Library, io: PlayIO): void {
     );
   }
   const entries = Object.entries(view.values);
-  if (entries.length === 0) {
-    if (
-      !view.place &&
-      !hasPublicPlaces &&
-      view.things.length === 0 &&
-      !hasPublicThings
-    )
-      io.write("  (no states)");
-    return;
-  }
   for (const [ref, value] of entries) {
     const item = library.items.get(ref);
     const label = item?.name ?? ref;
@@ -343,6 +356,27 @@ function showState(view: GameView, library: Library, io: PlayIO): void {
     } else {
       io.write(`  ${label}: ${formatValue(value)}`);
     }
+  }
+  if (view.revealed.length > 0) {
+    io.write("  Revealed:");
+    for (const item of view.revealed) {
+      const body = item.text.replace(/\s+/g, " ").trim();
+      io.write(body ? `    ${item.name} — ${body}` : `    ${item.name}`);
+    }
+  }
+  if (view.ending) {
+    io.write(`  Ending (turn ${view.ending.turn}): ${view.ending.text}`);
+  }
+  if (
+    entries.length === 0 &&
+    !view.place &&
+    !hasPublicPlaces &&
+    view.things.length === 0 &&
+    !hasPublicThings &&
+    view.revealed.length === 0 &&
+    !view.ending
+  ) {
+    io.write("  (no states)");
   }
 }
 
@@ -372,8 +406,25 @@ async function showLog(
     } else if (rec.story) {
       io.write(`  story: ${rec.story.replace(/\s+/g, " ").slice(0, 120)}`);
     }
-    showPublicRecords(rec, full, state, io);
+    showPublicRecords(rec, full, state, io, true);
   }
+}
+
+function formatPublicTrigger(
+  tr: StoryTrigger,
+  library: Library,
+): string | undefined {
+  if (tr.status === "reset") return undefined;
+  const item = library.items.get(tr.trigger);
+  if (!item || item.type !== "trigger" || item.secret || !item.event)
+    return undefined;
+  if (!tr.basis && tr.status !== "held") return undefined;
+  const caseText =
+    tr.outcome !== undefined && item.outcomes[tr.outcome]?.if
+      ? ` [${item.outcomes[tr.outcome]!.if}]`
+      : "";
+  const who = tr.basis ? ` (${formatEventBasis(tr.basis)})` : "";
+  return `event ${item.name}${caseText}: ${tr.status}${who}`;
 }
 
 /** Hide changes whose state or character is secret or no longer defined in any active package. */

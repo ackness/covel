@@ -1,8 +1,5 @@
 /** Keeper agent for ONE story: restricted view, no double-recording, one correction round. */
-import {
-  buildKeeperMessages,
-  watchableSentenceTriggers,
-} from "../context/index.js";
+import { buildKeeperMessages } from "../context/index.js";
 import { locate, parseCreated, resolvePlace } from "../items/index.js";
 import { idFromName } from "../refs.js";
 import {
@@ -14,6 +11,10 @@ import {
   type StoryTurn,
 } from "../state/index.js";
 import {
+  findAnyGiveEvents,
+  findMatchingGiveEvents,
+} from "../triggers/index.js";
+import {
   NONE,
   type AppliedChange,
   type Give,
@@ -21,17 +22,11 @@ import {
   type Library,
   type Model,
   type ModelToolCall,
-  type TriggerItem,
 } from "../types.js";
 import { isRecord, sameJson, toJson } from "../values.js";
 import type { CallBudget } from "./budget.js";
 import { runAgentLoop } from "./loop.js";
-import {
-  buildRecordTool,
-  matchAllowedTrigger,
-  withCharacter,
-  withoutId,
-} from "./schemas.js";
+import { buildRecordTool, withCharacter, withoutId } from "./schemas.js";
 
 const KEEPER_MAX_STEPS = 3;
 const KEEPER = { kind: "keeper" } as const;
@@ -61,14 +56,13 @@ interface RecordState {
   readonly blocked: readonly AppliedChange[];
   readonly blockedGives: readonly Give[];
   readonly blockedMoves: ReadonlySet<string>;
-  readonly allowedTriggers: ReadonlyMap<string, TriggerItem>;
   readonly acceptedTargets: AcceptedChange[];
   readonly acceptedGives: Give[];
   readonly acceptedMoves: Set<string>;
   readonly acceptedChars: Set<string>;
-  readonly acceptedHappened: Set<string>;
   correction: boolean;
   accepted: string[];
+  deferred: string[];
 }
 
 const samePath = (a: readonly string[], b: readonly string[]) =>
@@ -229,6 +223,37 @@ function addGive(entry: Json, rec: RecordState): string | undefined {
   if (rec.blockedGives.some((b) => sameGiveSide(b, g.thing, g.from, g.to)))
     return `${g.thing}: already recorded by another actor; do not record it again`;
 
+  // When catching up an earlier turn's story, skip any transfer matching any
+  // event's give without marking `held` (asking the host turns later is stale).
+  if (rec.storyTurn < rec.draft.turn) {
+    const matched = findAnyGiveEvents(prepared.gives, rec.draft);
+    if (matched.length > 0) {
+      rec.draft.problems.push({
+        level: "notice",
+        message: `Keeper skipped transfer of ${g.thing} (${g.from} -> ${g.to}) while catching up turn ${rec.storyTurn} because it matches event ${matched.map((t) => t.ref).join(", ")}`,
+      });
+      rec.deferred.push(`${g.thing} (left for the host to settle)`);
+      return undefined;
+    }
+  } else {
+    // A transfer belonging to an eligible/held/handled event is left to the host
+    // without revealing which rule matched; only currently-eligible ones become `held`.
+    const matched = findMatchingGiveEvents(prepared.gives, rec.draft);
+    if (matched.length > 0) {
+      for (const m of matched) {
+        if (m.kind === "eligible") {
+          rec.draft.push({
+            type: "trigger",
+            trigger: m.trigger.ref,
+            status: "held",
+          });
+        }
+      }
+      rec.deferred.push(`${g.thing} (left for the host to settle)`);
+      return undefined;
+    }
+  }
+
   const res = rec.draft.commitGive(KEEPER, prepared);
   if (typeof res === "string") return `${label}: ${res}`;
   rec.acceptedGives.push(...res.gives);
@@ -264,29 +289,16 @@ function addMove(entry: Json, rec: RecordState): string | undefined {
   return undefined;
 }
 
-function addHappened(raw: Json, rec: RecordState): string | undefined {
-  if (typeof raw !== "string") return "happened: event name must be text";
-  const trigger = matchAllowedTrigger(raw, rec.allowedTriggers);
-  if (!trigger) return `happened "${raw}": unknown event`;
-  if (rec.correction && rec.acceptedHappened.has(trigger.ref)) return undefined;
-  rec.acceptedHappened.add(trigger.ref);
-  rec.accepted.push(`happened ${trigger.ref}`);
-  return undefined;
-}
-
 /** Characters first: a change, give or move can name one from the same call. */
 const RECORD_FIELDS = [
   ["characters", addCharacter],
   ["changes", addChange],
   ["gives", addGive],
   ["moves", addMove],
-  ["happened", addHappened],
 ] as const;
 
 export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
   readonly ok: boolean;
-  readonly watched: ReadonlySet<string>;
-  readonly happened: ReadonlySet<string>;
 }> {
   const { settleDraft, story } = opts;
   const storyDraft = settleDraft.fork();
@@ -295,16 +307,11 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
   const hasThings = visibleItems.some((i) => i.type === "thing");
   const hasPlaces = visibleItems.some((i) => i.type === "place");
   const recordTool = buildRecordTool({ hasThings, hasPlaces });
-  const publicTriggers = watchableSentenceTriggers(
+  const { messages: initialMessages, unseenStates } = buildKeeperMessages(
     initialView,
     storyDraft,
-    false,
+    story,
   );
-  const {
-    messages: initialMessages,
-    watched,
-    unseenStates,
-  } = buildKeeperMessages(initialView, storyDraft, story, publicTriggers);
 
   if (unseenStates > 0)
     storyDraft.problems.push({
@@ -322,14 +329,13 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
     blocked: blocked.changes,
     blockedGives: blocked.gives,
     blockedMoves: blocked.moved,
-    allowedTriggers: new Map(watched.map((t) => [t.ref, t])),
     acceptedTargets: [],
     acceptedGives: [],
     acceptedMoves: new Set(),
     acceptedChars: new Set(),
-    acceptedHappened: new Set(),
     correction: false,
     accepted: [],
+    deferred: [],
   };
 
   const summaries: string[] = [];
@@ -356,6 +362,7 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
       roundRefused = false;
     }
     rec.accepted = [];
+    rec.deferred = [];
     const summary =
       typeof input.summary === "string" ? input.summary.trim() : "";
     // A correction tends to sum up the correction, not the story.
@@ -391,11 +398,13 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
           level: "notice",
           message: `Keeper's entry for turn ${story.turn} was refused: ${line}`,
         });
-    const lines = [
-      rec.accepted.length > 0
-        ? `Recorded: ${rec.accepted.join(", ")}.`
-        : "Nothing recorded by this call.",
-    ];
+    const lines: string[] = [];
+    if (rec.accepted.length > 0)
+      lines.push(`Recorded: ${rec.accepted.join(", ")}.`);
+    else if (rec.deferred.length === 0)
+      lines.push("Nothing recorded by this call.");
+    if (rec.deferred.length > 0)
+      lines.push(`Left for the host to settle: ${rec.deferred.join(", ")}.`);
     if (refused.length > 0 && rounds < 2)
       lines.push(
         "Refused:",
@@ -433,11 +442,7 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
     const summary = [...new Set(summaries)].join(" ");
     storyDraft.push({ type: "kept", turn: story.turn, summary });
     settleDraft.absorb(storyDraft);
-    return {
-      ok: true,
-      watched: new Set(watched.map((t) => t.ref)),
-      happened: rec.acceptedHappened,
-    };
+    return { ok: true };
   }
   if (storyDraft.problems.length === beforeProblems) {
     storyDraft.problems.push({
@@ -446,5 +451,5 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
     });
   }
   settleDraft.problems.push(...storyDraft.problems);
-  return { ok: false, watched: new Set(), happened: new Set() };
+  return { ok: false };
 }

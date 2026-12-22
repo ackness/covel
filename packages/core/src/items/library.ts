@@ -31,11 +31,9 @@ import {
   type LocatedState,
   type ResolvedRef,
 } from "./resolve.js";
-import {
-  ABILITY_NAME,
-  resolveTrigger,
-  type TriggerScope,
-} from "./trigger-resolve.js";
+import { resolveTrigger, type TriggerScope } from "./trigger-resolve.js";
+
+const ABILITY_NAME = /^[a-z][a-zA-Z0-9_-]{0,40}$/;
 
 export {
   extendLibrary,
@@ -126,9 +124,7 @@ export function buildLibrary(
         library: filterLibrary(
           names,
           (i) => i.package === pkg || (needs.has(i.package) && !i.secret),
-          (a) => a.package === pkg || needs.has(a.package),
         ),
-        uncheckedCode: code.uncheckedCode,
       };
       triggerScopeByPkg.set(pkg, scope);
     }
@@ -156,18 +152,12 @@ export function buildLibrary(
 function filterLibrary(
   library: Library,
   keepItem: (item: Item) => boolean,
-  keepAbility?: (ability: Ability) => boolean,
 ): Library {
   const items = new Map<string, Item>();
   for (const [ref, item] of library.items) {
     if (keepItem(item)) items.set(ref, item);
   }
-  if (!keepAbility) return makeLibrary({ ...library, items });
-  const abilities = new Map<string, Ability>();
-  for (const [ref, ability] of library.abilities) {
-    if (keepAbility(ability)) abilities.set(ref, ability);
-  }
-  return makeLibrary({ ...library, items, abilities });
+  return makeLibrary({ ...library, items });
 }
 
 function makeVisibleCache(library: Library): (pkg: string) => Library {
@@ -279,7 +269,6 @@ function loadCode(
   const abilities = new Map<string, Ability>();
   const guards = new Map<string, NonNullable<PackageCode["guard"]>>();
   const turnEnds = new Map<string, NonNullable<PackageCode["onTurnEnd"]>>();
-  const uncheckedCode = new Set<string>();
 
   for (const pkg of active.values()) {
     const id = pkg.info!.id;
@@ -292,10 +281,7 @@ function loadCode(
         );
       continue;
     }
-    if (unchecked) {
-      if (pkg.hasCode) uncheckedCode.add(id);
-      continue;
-    }
+    if (unchecked) continue;
     const own = exported.get(id);
     if (!own) continue;
     const src = { package: id, source: { file: "code/index.js" } };
@@ -327,7 +313,7 @@ function loadCode(
       }
     }
   }
-  return { abilities, guards, turnEnds, uncheckedCode };
+  return { abilities, guards, turnEnds };
 }
 
 /** Package code comes from outside, so nothing about its shape is certain. */

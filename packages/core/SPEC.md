@@ -30,7 +30,6 @@ suggests: [covel/dice] # goes well together, not required
 | Notes, characters, places, things, states, playbooks, triggers | yes           | yes                                                                          |
 | `type`, `view`, `code/`                                        | no            | yes                                                                          |
 | What its triggers read and change                              | its own items | its own, and those of `needs` that are neither secret nor locked for changes |
-| `call` in a trigger                                            | no            | yes                                                                          |
 
 A world works on its own: it never requires a plugin. What a package may not have
 is reported and left out; the rest of it works.
@@ -58,8 +57,11 @@ items:
   its own words.
 - The **keeper** is a second agent. After each story it records what changed and
   the host did not write down: states by their `rule`, who went where, and things
-  that changed hands. It sees no secrets and nothing that is locked. Triggers of
-  the turn run after it. When it fails, both are tried again before the next turn.
+  that changed hands. It sees no secrets and nothing that is locked.
+- The **judge** says which events of triggers happened in the story, if the host has
+  not reported them. It can be a decision model or a language model, writes nothing
+  and changes nothing. When the judge or the keeper fails, both are tried again
+  before the next turn.
 - **Players** see the story, the characters and states that are not secret, where
   they are and what they carry. Notes, playbooks and triggers are only for the
   agents; mark those secret that the player has to find out.
@@ -102,7 +104,7 @@ Every item can have:
 | `thing`     | Something that can be had, given and used up                                                                                                                |
 | `state`     | Something that changes during play                                                                                                                          |
 | `playbook`  | How to run a kind of scene. The host sees `summary` and reads `text` when it fits                                                                           |
-| `trigger`   | Something that must happen when a condition is met                                                                                                          |
+| `trigger`   | Something that must happen, when a condition is met or an event took place                                                                                  |
 | `type`      | Defines a new type for others to fill in                                                                                                                    |
 | `view`      | A custom panel; kept for later, has no effect yet                                                                                                           |
 
@@ -188,37 +190,89 @@ Without any of this it is unknown where somebody is, and that is fine.
 type: trigger
 items:
   - id: lamp-out
-    when: { lamp-oil: { max: 0 } } # an object: checked by code
+    when: { lamp-oil: { max: 0 } }
     do:
       - set: { harbor-open: false }
       - tell: 灯灭了。港外传来撞船的声音。
-  - id: first-alone
-    when: 玩家第一次独自走进灯塔 # a sentence: judged by an agent
-    once: true
+  - id: exchange
+    event: 玩家把航标灯还给玛拉
+    repeat: once
     do:
-      - tell: 楼上有脚步声。
+      - give: { thing: lamp, from: player, to: mara }
+      - give: { thing: key, from: mara, to: player }
+  - id: drifting-boat
+    when: { tide: 涨 }
+    chance: 0.3
+    do: [{ tell: 一条没人的渡船撞上木桩。 }]
+  - id: persuade
+    event: 玩家请求林澄开船
+    when: { at: { who: player, place: pier } }
+    cases:
+      - { if: 说得诚恳, do: [{ add: { "trust[lin-cheng]": 1 } }] }
+      - { if: 出言威胁, do: [{ add: { "trust[lin-cheng]": -2 } }] }
+  - id: fog-stops-boats
+    when: { sky: 雾 }
+    forbid: 开船出港
 ```
 
-- A condition object compares states: `lamp-oil: 0` (equal), or `is`, `not`,
-  `min`, `max`, `in`, `has`. Several entries must all hold. Combine with `all`, `any` and
-  `not`. `turn` is the number of the current turn. `trust[mara]` names one character,
-  `trust[*]` means any of them: it holds as long as one of them meets it. Secret characters of other packages do not count. A sentence `when` is at most 300 characters.
-- It fires when the condition becomes true, and again only after it was false in
-  between. `once: true` limits it to one time per game. A trigger fires at most once a
-  turn. Conditions are looked at again after each pass over the triggers; a value
-  that changes back within a pass goes unnoticed.
-- `do` has five actions: `set`, `add` (`add: { lamp-oil: -5 }`), `give`, `tell` (the host must bring it into the next
-  turn; at most 1,000 characters) and `call: { ability: check, input: {...} }`.
-- `give: { thing: key, from: mara, to: player, count: 1 }` hands something over; `count`
-  is 1 when left out. `from` and `to` are always written: `to: none` uses it up,
-  `from: none` makes a new one. All `give`s of one trigger are one exchange: they
-  happen together or not at all.
+**What sets it off.** At least one of:
 
-- Triggers run in the order of their full names, `package#id`, actions in the order written. When
-  an action fails, the rest of that trigger is skipped and the problem reported.
-- A comparison with a state that has no value yet is neither true nor false, so
-  nothing fires on it, also not inside `not`.
-- In YAML, quote names with brackets: `when: { "trust[mara]": { min: 3 } }`.
+- `when`: what must be true. Checked by code.
+- `event`: what must have happened, in one sentence of at most 300 characters. The
+  host reports it while it settles the turn; a judge looks for what the host missed
+  once the story is told. With a `when` next to it, the event only counts while
+  that holds.
+
+| In `when`                                    | Holds when                                                                     |
+| -------------------------------------------- | ------------------------------------------------------------------------------ |
+| `lamp-oil: 0`                                | the state has this value                                                       |
+| `lamp-oil: { min: 1, max: 9 }`               | it is within; also `is`, `not`, `in: [a, b]`, and `has` for an entry of a list |
+| `"trust[mara]": { min: 3 }`, `"trust[*]": …` | one character's value; `*` means at least one of them                          |
+| `has: { who: player, thing: lamp, min: 1 }`  | somebody, or a place, has so many; `min` is 1 when neither is given            |
+| `at: { who: player, place: pier }`           | the player or a character is there; not while that is unknown                  |
+| `turn: { min: 5 }`                           | the number of the current turn                                                 |
+
+Several entries must all hold. Combine with `all`, `any` and `not`. Quote names with
+brackets. A comparison with a state that has no value yet is neither true nor
+false, so nothing comes of it, also not inside `not`. Secret characters of other
+packages do not count for `*`.
+
+**How often.** Without `repeat`, each time `when` becomes true, or each time the
+event happens. `repeat: every-turn` acts at the end of every turn in which `when`
+holds; it cannot have an `event`. `repeat: once` ends after it has taken effect one
+time in a game. `chance: 0.3` lets the kernel draw each time. A trigger is dealt
+with at most once a turn, also when the draw failed or it could not take effect.
+
+**What it does.** `do` is a list of actions. They take effect together or not at all,
+and nobody has to repeat them:
+
+| Action                                                 | Meaning                                                                                                                     |
+| ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| `set: { harbor-open: false }`, `add: { lamp-oil: -5 }` | changes states                                                                                                              |
+| `give: { thing: key, from: mara, to: player }`         | hands over `count` of a thing, 1 when left out. Always write both ends: `to: none` uses it up, `from: none` makes a new one |
+| `tell: 灯灭了。`                                       | the host brings this into the story; at most 1,000 characters                                                               |
+| `reveal: clock-truth`                                  | a secret item of this package is no longer secret; the player can read it from then on                                      |
+| `end: 渡轮靠岸，你平安到达。`                          | an ending; a game has one at most and can go on after it                                                                    |
+
+- `cases` stands in for `do` when an event can go several ways: two to six of them,
+  each with a short `if` and its own `do`. At most one is chosen, none when it is
+  not clear which.
+- `forbid` stands in for `do` when something should not happen: the host reads it as
+  long as `when` holds. It is advice for the story, nobody checks the text. What
+  must not happen needs its own `when`: take the ticket only once the fog is gone.
+- After any change, whoever made it, the triggers whose `when` became true act at
+  once, in the order of their full names, `package#id`. If the order matters, say so
+  in the conditions.
+- A handover that belongs to an event happens as a whole. When the host or the keeper
+  records only one part of it, before the event was settled or in the same turn
+  after it, it is sent back.
+- What comes after the story waits for the next turn when it would give something
+  away: `reveal`, `end`, and a secret thing for the player. Of an event, the host
+  first says whether it really happened. The rest takes effect as the next turn
+  begins, also when its `when` no longer holds by then.
+- When it cannot take effect, because somebody lacks the thing, say, nothing of it
+  does. Of an event, the host learns why. One with only a `when` tries again in the
+  next turn while that still holds, and its author gets a notice.
 
 There is no arithmetic and there are no variables. For more, write a `playbook`
 or code.

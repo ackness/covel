@@ -1,0 +1,8 @@
+type: trigger
+items:
+  - id: both-outcomes
+    event: Player speaks to Mara
+    do: [{ tell: Mara nods. }]
+    cases:
+      - { if: polite, do: [{ tell: Mara smiles. }] }
+      - { if: rude, do: [{ tell: Mara frowns. }] }

@@ -45,8 +45,11 @@ export {
   libraryInPlay,
   placeOf,
   thingCount,
+  type Ending,
   type GameState,
-  type PendingTell,
+  type HandledStatus,
+  type HeldTrigger,
   type StoryTurn,
+  type TriggerHandled,
   type TriggerStatus,
 } from "./state/index.js";

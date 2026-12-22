@@ -164,6 +164,7 @@ describe("covel play", () => {
 
     const host1 = scriptedModel([
       "驳船靠岸，雾气漫过石阶。\n<choices>\n1. 去灯塔找玛拉\n2. 在码头问林澄\n</choices>",
+      { toolCalls: [{ name: "settle", input: {} }] },
       "你替玛拉把灯芯拨高了一格，油槽肉眼可见地低了下去。\n<choices>\n1. 继续守夜\n</choices>",
     ]);
     const keeper1 = scriptedModel([
@@ -383,8 +384,9 @@ items:
               failOnce = false;
               throw new Error("ECONNRESET");
             }
-            return "你走进了灯塔。";
+            return { toolCalls: [{ name: "settle", input: {} }] };
           },
+          { toolCalls: [{ name: "settle", input: {} }] },
           "你走进了灯塔。",
         ]),
         keeper: scriptedModel([
@@ -612,5 +614,135 @@ items:
     expect(out).toContain("A -> player: Coin x1");
     expect(out).not.toContain("BlackDiary");
     expect(out).not.toContain("A trades BlackDiary");
+  });
+
+  it("shows public trigger changes, revealed items, and endings per turn and in /state, and shows event judge basis while hiding secret triggers in /log", async () => {
+    const tmp = makeTempDir();
+    const pkgDir = path.join(tmp, "world");
+    const savePath = path.join(tmp, "save.jsonl");
+    const { mkdirSync } = await import("node:fs");
+    mkdirSync(pkgDir, { recursive: true });
+    writeFileSync(
+      path.join(pkgDir, "package.yaml"),
+      "kind: world\nid: harbor\nname: Harbor\nstart: intro\n",
+    );
+    writeFileSync(
+      path.join(pkgDir, "items.yaml"),
+      [
+        "items:",
+        "  - { type: note, id: intro, text: Fog at the pier. }",
+        "  - { type: note, id: truth, name: 裂镜真相, secret: true, text: 西南角镜片裂了。 }",
+        "  - { type: state, id: open, name: 航道, value: true }",
+        "  - type: trigger",
+        "    id: ring-bell",
+        "    name: 敲钟示警",
+        "    event: 玩家敲响港钟",
+        "    do:",
+        "      - set: { open: false }",
+        "      - reveal: truth",
+        "      - end: 渡轮停靠码头。",
+        "  - type: trigger",
+        "    id: hidden-plot",
+        "    name: 暗中密谋",
+        "    secret: true",
+        "    event: 暗线启动",
+        "    do: [{ tell: 暗中起了变化。 }]",
+        "  - type: trigger",
+        "    id: delayed-rule",
+        "    name: 延时规则",
+        "    when: { turn: 99 }",
+        "    do: [{ end: 结束。 }]",
+      ].join("\n"),
+    );
+
+    const buf = makeBufferIO();
+    const res = await runPlay({
+      dir: pkgDir,
+      savePath,
+      say: ["敲钟", "/state", "/log", "/quit"],
+      models: {
+        host: scriptedModel([
+          "浓雾笼罩码头。",
+          {
+            toolCalls: [
+              {
+                name: "settle",
+                input: {
+                  events: [{ event: "ring-bell" }, { event: "hidden-plot" }],
+                },
+              },
+            ],
+          },
+          "钟声响起，渡轮缓缓靠岸。",
+        ]),
+        keeper: scriptedModel([
+          { toolCalls: [{ name: "record", input: { summary: "开场" } }] },
+          { toolCalls: [{ name: "record", input: { summary: "敲钟靠岸" } }] },
+        ]),
+      },
+      io: buf.io,
+    });
+    expect(res.exitCode).toBe(0);
+
+    // Append a judge-basis refusal whose reason names a secret item, plus a non-event held trigger:
+    // /log must hide both the refusal reason and non-event held triggers from players.
+    const store = jsonlStore(savePath);
+    const snap = await store.read("save.jsonl");
+    const nextSeq = (snap.entries.at(-1)?.seq ?? 0) + 1;
+    await store.append("save.jsonl", snap.revision, [
+      {
+        seq: nextSeq,
+        turn: 2,
+        event: {
+          type: "trigger",
+          trigger: "harbor#ring-bell",
+          status: "refused",
+          basis: { by: "judge", probability: 0.92, paragraph: 2 },
+          reason: "harbor#secret-gem is short 1",
+        },
+      },
+      {
+        seq: nextSeq + 1,
+        turn: 2,
+        event: {
+          type: "trigger",
+          trigger: "harbor#delayed-rule",
+          status: "held",
+        },
+      },
+    ]);
+
+    const logBuf = makeBufferIO();
+    const res2 = await runPlay({
+      dir: pkgDir,
+      savePath,
+      say: ["/log", "/quit"],
+      models: { host: scriptedModel([]), keeper: scriptedModel([]) },
+      io: logBuf.io,
+    });
+    expect(res2.exitCode).toBe(0);
+
+    const out = buf.out.join("\n");
+    // Turn 2 output shows public trigger state change, revealed item + body, and ending!
+    expect(out).toContain("航道: true -> false — 敲钟示警");
+    expect(out).toContain("Revealed: 裂镜真相");
+    expect(out).toContain("西南角镜片裂了。");
+    expect(out).toContain("Ending: 渡轮停靠码头。");
+    // /state shows revealed items and ending!
+    expect(out).toContain("裂镜真相 — 西南角镜片裂了。");
+    expect(out).toContain("Ending (turn 2): 渡轮停靠码头。");
+    // /log shows who judged the public event and hides secret triggers!
+    expect(out).toContain("event 敲钟示警: fired (by host)");
+    expect(out).not.toContain("暗中密谋");
+    expect(out).not.toContain("hidden-plot");
+
+    const logOut = logBuf.out.join("\n");
+    expect(logOut).toContain(
+      "event 敲钟示警: refused (by judge, p=0.92, paragraph 2)",
+    );
+    expect(logOut).not.toContain("secret-gem");
+    expect(logOut).not.toContain("short 1");
+    expect(logOut).not.toContain("延时规则");
+    expect(logOut).not.toContain("暗中密谋");
   });
 });

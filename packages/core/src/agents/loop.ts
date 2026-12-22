@@ -28,6 +28,8 @@ export interface AgentLoopOptions {
   ) => Promise<string> | string;
   readonly report: (problem: Problem) => void;
   readonly shouldStop?: () => boolean;
+  /** Called when a forced tool choice was skipped; returning text appends a user reminder and continues. */
+  readonly onSkippedTool?: (toolName: string, step: number) => string | undefined;
 }
 
 export async function runAgentLoop(opts: AgentLoopOptions): Promise<{
@@ -53,7 +55,26 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<{
     });
     if (opts.signal.aborted) throw abortError(opts.signal.reason);
 
-    if (toolChoice === "none" || reply.toolCalls.length === 0) {
+    if (toolChoice === "none") {
+      return { text: reply.text, messages };
+    }
+    if (reply.toolCalls.length === 0) {
+      const reminder =
+        typeof toolChoice === "object"
+          ? opts.onSkippedTool?.(toolChoice.tool, step)
+          : undefined;
+      if (reminder !== undefined) {
+        if (reply.text.trim().length > 0 || reply.continuation !== undefined) {
+          messages.push({
+            role: "assistant",
+            text: reply.text,
+            toolCalls: [],
+            continuation: reply.continuation,
+          });
+        }
+        messages.push({ role: "user", text: reminder });
+        continue;
+      }
       return { text: reply.text, messages };
     }
 
@@ -83,6 +104,15 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<{
           );
       answered.push({ call, text });
       messages.push({ role: "tool", callId: call.id, text });
+    }
+    if (
+      typeof toolChoice === "object" &&
+      !reply.toolCalls.some((c) => c.name === toolChoice.tool)
+    ) {
+      const reminder = opts.onSkippedTool?.(toolChoice.tool, step);
+      if (reminder !== undefined) {
+        messages.push({ role: "user", text: reminder });
+      }
     }
     if (opts.shouldStop?.()) return { text: "", messages };
   }

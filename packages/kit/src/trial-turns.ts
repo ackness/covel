@@ -4,6 +4,7 @@
  * unclipped ability outputs, log-backed records, problems, and 3-line labels.
  */
 import type { Actor, Json, Library, StateItem } from "@covel/core";
+import { formatEventBasis } from "./log-records.js";
 import type { TurnRecord } from "./trial-traffic.js";
 
 export function renderTurnsMarkdown(params: {
@@ -88,7 +89,29 @@ export function renderTurnsMarkdown(params: {
         `- created ${c.type} [${formatActor(c.by)}]: ${c.ref} (${oneLine(c.name)})${desc}`,
       );
     }
-    for (const trig of t.triggersFired) extras.push(`- trigger fired: ${trig}`);
+    for (const tr of t.triggers) {
+      if (tr.status === "reset") continue;
+      const trig = library.items.get(tr.trigger);
+      const caseTag =
+        trig?.type === "trigger" &&
+        tr.outcome !== undefined &&
+        trig.outcomes[tr.outcome]?.if
+          ? ` [${oneLine(trig.outcomes[tr.outcome]!.if!)}]`
+          : "";
+      const basisTag = tr.basis ? ` (${formatEventBasis(tr.basis)})` : "";
+      const reasonTag = tr.reason ? ` — ${oneLine(tr.reason)}` : "";
+      extras.push(
+        `- trigger ${tr.status}: ${tr.trigger}${caseTag}${basisTag}${reasonTag}`,
+      );
+    }
+    for (const rev of t.reveals) {
+      extras.push(`- revealed [${formatActor(rev.by)}]: ${rev.item}`);
+    }
+    for (const end of t.endings) {
+      extras.push(
+        `- ending [${formatActor(end.by)}]: ${oneLine(end.text)}`,
+      );
+    }
     if (t.keeperSummary !== undefined) {
       extras.push(`- keeper summary: ${oneLine(t.keeperSummary)}`);
     }

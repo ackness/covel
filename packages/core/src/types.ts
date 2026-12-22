@@ -128,10 +128,30 @@ export interface PlaybookItem extends ItemBase {
   readonly type: "playbook";
   readonly summary: string;
 }
+/** Has `when`, `event` or both, and either outcomes or `forbid`. */
 export interface TriggerItem extends ItemBase {
   readonly type: "trigger";
-  readonly when: Condition | string;
-  readonly once: boolean;
+  /** Checked by code. Next to an event: it must hold for the event to count. */
+  readonly when?: Condition;
+  /** What must have happened, in a sentence. An agent or a judge answers it. */
+  readonly event?: string;
+  /**
+   * Absent: each time `when` becomes true, or each time the event happens.
+   * every-turn: at the end of every turn in which `when` holds.
+   * once: until it has taken effect one time in this game.
+   */
+  readonly repeat?: "every-turn" | "once";
+  /** Above 0 and below 1. Drawn by the kernel. Absent: always. */
+  readonly chance?: number;
+  /** One without `if`, or two to six with it. At most one takes effect. */
+  readonly outcomes: readonly Outcome[];
+  /** While `when` holds, the host is told not to let this happen. */
+  readonly forbid?: string;
+}
+export interface Outcome {
+  /** Which way the event went, in a few words. */
+  readonly if?: string;
+  /** Takes effect as a whole or not at all. */
   readonly do: readonly TriggerAction[];
 }
 export interface TypeItem extends ItemBase {
@@ -180,22 +200,37 @@ export type Condition =
       readonly state: string;
       readonly test: Comparison;
       /** Field it was written in, until the library has resolved it. */
-      readonly at?: string;
+      readonly field?: string;
+    }
+  /** How many of a thing somebody has. */
+  | {
+      readonly has: {
+        readonly who: Holder;
+        readonly thing: string;
+        /** 1 when neither min nor max is written. */
+        readonly min?: number;
+        readonly max?: number;
+      };
+      readonly field?: string;
+    }
+  /** Where the player or a character is. False while that is unknown. */
+  | {
+      readonly at: { readonly who: Holder; readonly place: string };
+      readonly field?: string;
     };
 
 export type TriggerAction = {
   /** Field it was written in, until the library has resolved it. */
-  readonly at?: string;
+  readonly field?: string;
 } & (
   | { readonly kind: "set"; readonly state: string; readonly value: Json }
   | { readonly kind: "add"; readonly state: string; readonly value: number }
   | ({ readonly kind: "give" } & Give)
   | { readonly kind: "tell"; readonly text: string }
-  | {
-      readonly kind: "call";
-      readonly ability: string;
-      readonly input: Readonly<Record<string, Json>>;
-    }
+  /** Makes a secret item of the trigger's own package public for good. */
+  | { readonly kind: "reveal"; readonly item: string }
+  /** The game reaches an ending. It has one at most, and can go on after it. */
+  | { readonly kind: "end"; readonly text: string }
 );
 
 // ------------------------------------------------------------------ things
@@ -399,14 +434,22 @@ export type LogEvent =
       readonly input: Json;
       readonly output: Json;
     }
+  /** What became of a trigger. Written before the effects it had. */
   | {
       readonly type: "trigger";
       readonly trigger: string;
-      /** reset: the condition is false again, so it can fire again. */
-      readonly status: "fired" | "reset";
+      readonly status: TriggerStatusName;
+      /** Index into outcomes, when there are several. */
+      readonly outcome?: number;
+      /** Who said that the event happened. */
+      readonly basis?: EventBasis;
+      /** refused: why. */
+      readonly reason?: string;
     }
-  /** The host must bring this into the turn after the one it was logged in. */
+  /** The host brings it into the next story written after it. */
   | { readonly type: "tell"; readonly from: string; readonly text: string }
+  | { readonly type: "reveal"; readonly by: Actor; readonly item: string }
+  | { readonly type: "end"; readonly by: Actor; readonly text: string }
   /** The host's private notes. Replaces the earlier ones. */
   | { readonly type: "plan"; readonly text: string }
   | {
@@ -422,6 +465,32 @@ export type LogEvent =
   | { readonly type: "kept"; readonly turn: number; readonly summary: string }
   /** Ends the second append of a turn, whether or not the keeper succeeded. */
   | { readonly type: "settled" };
+
+export type TriggerStatusName =
+  /** An outcome took effect. */
+  | "fired"
+  /** The draw failed. */
+  | "missed"
+  /** Nothing of it took effect, because a part of it could not. */
+  | "refused"
+  /** It came after the story and waits for the next turn. Of an event, the host says first whether it happened. */
+  | "held"
+  /** The host says that it did not happen, or it can no longer take effect. */
+  | "dropped"
+  /** The judge could not tell. */
+  | "unsure"
+  /** `when` is false again, so it can become true again. */
+  | "reset";
+
+export type EventBasis =
+  | { readonly by: "host" }
+  | {
+      readonly by: "judge";
+      /** From a decision model. Not a chance of success in the game. */
+      readonly probability?: number;
+      /** From a language model: the paragraph of the story, from 1. */
+      readonly paragraph?: number;
+    };
 
 export interface LogEntry {
   /** 1, 2, 3 … without gaps. */
@@ -497,8 +566,36 @@ export interface ModelReply {
     readonly output: number;
   };
 }
-/** The only way the core reaches a model. */
+/** The only way the core reaches a model that writes. */
 export type Model = (request: ModelRequest) => Promise<ModelReply>;
+
+/** A model that answers closed questions about a text and writes nothing. */
+export interface DecisionModel {
+  decide(request: DecisionRequest): Promise<DecisionReply>;
+  /** A probability from here on counts as yes. Absent: 0.8. */
+  readonly threshold?: number;
+}
+export interface DecisionRequest {
+  readonly state: Readonly<Record<string, string>>;
+  readonly questions: Readonly<Record<string, DecisionQuestion>>;
+  readonly signal: AbortSignal;
+}
+export type DecisionQuestion =
+  | { readonly kind: "boolean"; readonly text: string }
+  | {
+      readonly kind: "choice";
+      readonly text: string;
+      /** What each option means, by its name. */
+      readonly options: Readonly<Record<string, string>>;
+    };
+export interface DecisionReply {
+  /** A question it refused or left out has no entry. */
+  readonly answers: Readonly<Record<string, DecisionAnswer | undefined>>;
+  readonly usage?: ModelReply["usage"];
+}
+export type DecisionAnswer =
+  | { readonly kind: "boolean"; readonly probability: number }
+  | { readonly kind: "choice"; readonly choice: string };
 
 /** Package ID of what is created during play. No package may use it. */
 export const SESSION = "session";

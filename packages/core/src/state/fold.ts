@@ -4,6 +4,7 @@ import {
   PLAYER,
   type Actor,
   type AppliedChange,
+  type EventBasis,
   type Give,
   type Holder,
   type Item,
@@ -21,13 +22,29 @@ export interface StoryTurn {
   readonly text: string;
   readonly choices: readonly string[];
 }
+export type HandledStatus = "fired" | "missed" | "refused" | "held" | "dropped";
+
+export interface TriggerHandled {
+  readonly turn: number;
+  readonly status: HandledStatus;
+  readonly outcome?: number;
+}
+
+export interface HeldTrigger {
+  readonly outcome?: number;
+  readonly basis?: EventBasis;
+  readonly turn: number;
+}
+
 export interface TriggerStatus {
   readonly armed: boolean;
   readonly firedEver: boolean;
-  readonly lastFiredTurn?: number;
+  /** Turn and outcome of the last handling (never set by `unsure` or `reset`). */
+  readonly handled?: TriggerHandled;
+  readonly held?: HeldTrigger;
 }
-export interface PendingTell {
-  readonly from: string;
+export interface Ending {
+  readonly turn: number;
   readonly text: string;
 }
 export interface RecordedChange {
@@ -67,7 +84,13 @@ export interface GameState {
   readonly players: readonly string[];
   readonly plan?: string;
   readonly triggers: ReadonlyMap<string, TriggerStatus>;
-  readonly pendingTells: readonly PendingTell[];
+  /** Events since the last story that the host has not yet narrated. */
+  readonly pendingForHost: readonly LogEvent[];
+  /** Thing refs first transferred to PLAYER by a trigger since the last story. */
+  readonly pendingFirstForPlayer: ReadonlySet<string>;
+  /** Item refs permanently revealed via `reveal`, in reveal order. */
+  readonly revealed: readonly string[];
+  readonly ending?: Ending;
   readonly stories: readonly StoryTurn[];
   readonly summaries: ReadonlyMap<number, string>;
   readonly unkeptTurns: readonly number[];
@@ -91,7 +114,9 @@ export const EMPTY_STATE: GameState = {
   createdIn: new Map(),
   players: [],
   triggers: new Map(),
-  pendingTells: [],
+  pendingForHost: [],
+  pendingFirstForPlayer: new Set(),
+  revealed: [],
   stories: [],
   summaries: new Map(),
   unkeptTurns: [],
@@ -198,6 +223,8 @@ const union = (a: readonly string[], b: readonly string[]): string[] => [
   ...new Set([...a, ...b]),
 ];
 
+const DEFAULT_TRIGGER_STATUS: TriggerStatus = { armed: true, firedEver: false };
+
 /** Applies one log event, returning the next immutable GameState. */
 export function apply(
   state: GameState,
@@ -206,12 +233,10 @@ export function apply(
   seq = state.seq,
 ): GameState {
   const nextTurn = Math.max(state.turn, turn);
-  const tells = turn > state.turn ? [] : state.pendingTells;
   const base: GameState = {
     ...state,
     turn: nextTurn,
     seq: Math.max(state.seq, seq),
-    pendingTells: tells,
   };
 
   switch (event.type) {
@@ -246,13 +271,31 @@ export function apply(
         thingDeltas.set(thing, next);
       }
       const playerTouchedThings = new Set(state.playerTouchedThings);
-      for (const g of event.gives)
+      const pendingFirstForPlayer =
+        event.by.kind === "trigger"
+          ? new Set(state.pendingFirstForPlayer)
+          : state.pendingFirstForPlayer;
+      for (const g of event.gives) {
+        if (
+          event.by.kind === "trigger" &&
+          g.to === PLAYER &&
+          !state.playerTouchedThings.has(g.thing) &&
+          !state.revealed.includes(g.thing)
+        ) {
+          (pendingFirstForPlayer as Set<string>).add(g.thing);
+        }
         if (g.from === PLAYER || g.to === PLAYER)
           playerTouchedThings.add(g.thing);
+      }
       return {
         ...base,
         thingDeltas,
         playerTouchedThings,
+        pendingForHost:
+          event.by.kind === "trigger"
+            ? [...state.pendingForHost, event]
+            : state.pendingForHost,
+        pendingFirstForPlayer,
         givesByTurn: pushMap(state.givesByTurn, turn, {
           by: event.by,
           gives: event.gives,
@@ -292,33 +335,111 @@ export function apply(
         }),
       };
     case "trigger": {
-      const prev = state.triggers.get(event.trigger);
-      const status: TriggerStatus =
-        event.status === "fired"
-          ? { armed: false, firedEver: true, lastFiredTurn: turn }
-          : {
-              armed: true,
-              firedEver: prev?.firedEver ?? false,
-              lastFiredTurn: prev?.lastFiredTurn,
-            };
+      // `unsure` is logged for traceability only and never affects state or eligibility.
+      if (event.status === "unsure") return base;
+      const prev = state.triggers.get(event.trigger) ?? DEFAULT_TRIGGER_STATUS;
+      const handled = (status: HandledStatus): TriggerHandled => ({
+        turn,
+        status,
+        ...(event.outcome !== undefined ? { outcome: event.outcome } : {}),
+      });
+      let status: TriggerStatus;
+      switch (event.status) {
+        case "fired":
+          status = {
+            armed: false,
+            firedEver: true,
+            handled: handled("fired"),
+          };
+          break;
+        case "missed":
+          status = {
+            armed: false,
+            firedEver: prev.firedEver,
+            handled: handled("missed"),
+          };
+          break;
+        case "refused":
+          status = {
+            armed: prev.armed,
+            firedEver: prev.firedEver,
+            handled: handled("refused"),
+          };
+          break;
+        case "held":
+          status = {
+            armed: prev.armed,
+            firedEver: prev.firedEver,
+            handled: handled("held"),
+            held: {
+              ...(event.outcome !== undefined
+                ? { outcome: event.outcome }
+                : {}),
+              ...(event.basis !== undefined ? { basis: event.basis } : {}),
+              turn,
+            },
+          };
+          break;
+        case "dropped":
+          status =
+            prev.held && prev.held.turn < turn
+              ? {
+                  armed: prev.armed,
+                  firedEver: prev.firedEver,
+                  handled: prev.handled,
+                }
+              : {
+                  armed: prev.armed,
+                  firedEver: prev.firedEver,
+                  handled: handled("dropped"),
+                };
+          break;
+        case "reset":
+          status = {
+            ...prev,
+            armed: true,
+          };
+          break;
+      }
+      // Only event-trigger refusals (which carry a basis) are queued for the host.
+      const pendingForHost =
+        event.status === "refused" && event.basis !== undefined
+          ? [...state.pendingForHost, event]
+          : state.pendingForHost;
       return {
         ...base,
         triggers: new Map(state.triggers).set(event.trigger, status),
+        pendingForHost,
       };
     }
     case "tell":
       return {
         ...base,
-        pendingTells:
-          turn >= nextTurn
-            ? [...tells, { from: event.from, text: event.text }]
-            : tells,
+        pendingForHost: [...state.pendingForHost, event],
+      };
+    case "reveal": {
+      const revealed = state.revealed.includes(event.item)
+        ? state.revealed
+        : [...state.revealed, event.item];
+      return {
+        ...base,
+        revealed,
+        pendingForHost: [...state.pendingForHost, event],
+      };
+    }
+    case "end":
+      return {
+        ...base,
+        ending: state.ending ?? { turn, text: event.text },
+        pendingForHost: [...state.pendingForHost, event],
       };
     case "plan":
       return { ...base, plan: event.text };
     case "story":
       return {
         ...base,
+        pendingForHost: [],
+        pendingFirstForPlayer: new Set(),
         players: union(
           state.players,
           event.actions.flatMap((a) => a.character ?? []),

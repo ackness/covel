@@ -323,6 +323,12 @@ describe("loadPackage", () => {
           "  - type: state",
           "    id: turn",
           "    value: 1",
+          "  - type: state",
+          "    id: has",
+          "    value: 1",
+          "  - type: state",
+          "    id: at",
+          "    value: 1",
           "  - type: type",
           "    id: weather",
           "    fields:",
@@ -335,21 +341,26 @@ describe("loadPackage", () => {
           "  - type: trigger",
           "    id: ring",
           "    when: { turn: 1 }",
-          "    do: [{ call: { ability: ping, input: null } }]",
+          "    do: [{ call: { ability: ping } }]",
         ].join("\n"),
       }),
     );
     expect(pkg.items).toEqual([]);
     expect(pkg.problems.map((p) => p.field)).toEqual([
       "id",
+      "id",
+      "id",
       "fields.name",
       "id",
       "secret",
-      "do[0].call.input",
+      "do[0].call",
     ]);
     expect(pkg.problems[0]?.message).toContain("reserved");
-    expect(pkg.problems[1]?.message).toContain("common");
-    expect(pkg.problems[2]?.message).toContain('explicit "id"');
+    expect(pkg.problems[1]?.message).toContain("reserved");
+    expect(pkg.problems[2]?.message).toContain("reserved");
+    expect(pkg.problems[3]?.message).toContain("common");
+    expect(pkg.problems[4]?.message).toContain('explicit "id"');
+    expect(pkg.problems[6]?.message).toContain('unknown trigger action "call"');
   });
 
   it("keeps everything around a broken document, item or value", () => {
@@ -554,22 +565,31 @@ describe("loadPackage", () => {
     expect(({} as { polluted?: boolean }).polluted).toBeUndefined();
   });
 
-  it("enforces trigger sentence (300) and tell (1,000) length limits", () => {
+  it("enforces trigger length limits for event (300), if (120), forbid (300), tell (1,000) and end (1,000)", () => {
     const ok = loadPackage(
       files({
         "package.yaml": "kind: plugin\nid: lim\n",
         "t.yaml": [
           "type: trigger",
           "items:",
-          `  - id: exact`,
-          `    when: "${"a".repeat(300)}"`,
-          `    do:`,
+          "  - id: exact-do",
+          `    event: "${"a".repeat(300)}"`,
+          "    do:",
           `      - tell: "${"b".repeat(1_000)}"`,
+          `      - end: "${"c".repeat(1_000)}"`,
+          "  - id: exact-cases",
+          `    event: "${"a".repeat(300)}"`,
+          "    cases:",
+          `      - { if: "${"i".repeat(120)}", do: [{ tell: ok }] }`,
+          `      - { if: "${"j".repeat(120)}", do: [{ tell: ok }] }`,
+          "  - id: exact-forbid",
+          "    when: { turn: 1 }",
+          `    forbid: "${"f".repeat(300)}"`,
         ].join("\n"),
       }),
     );
     expect(ok.problems).toEqual([]);
-    expect(ok.items).toHaveLength(1);
+    expect(ok.items).toHaveLength(3);
 
     const bad = loadPackage(
       files({
@@ -577,15 +597,172 @@ describe("loadPackage", () => {
         "t.yaml": [
           "type: trigger",
           "items:",
-          `  - id: too-long`,
-          `    when: "${"a".repeat(301)}"`,
-          `    do:`,
+          "  - id: too-long-do",
+          `    event: "${"a".repeat(301)}"`,
+          "    do:",
           `      - tell: "${"b".repeat(1_001)}"`,
+          `      - end: "${"c".repeat(1_001)}"`,
+          "  - id: too-long-if",
+          "    event: ok",
+          "    cases:",
+          `      - { if: "${"i".repeat(121)}", do: [{ tell: ok }] }`,
+          "      - { if: short, do: [{ tell: ok }] }",
+          "  - id: too-long-forbid",
+          "    when: { turn: 1 }",
+          `    forbid: "${"f".repeat(301)}"`,
         ].join("\n"),
       }),
     );
     expect(bad.items).toEqual([]);
-    expect(bad.problems.map((p) => p.field)).toEqual(["when", "do[0].tell"]);
+    expect(bad.problems.map((p) => p.field)).toEqual([
+      "event",
+      "do[0].tell",
+      "do[1].end",
+      "cases[0].if",
+      "forbid",
+    ]);
+  });
+
+  it("validates new trigger fields, rejects invalid combinations, and hints event on sentence when", () => {
+    const valid = loadPackage(
+      files({
+        "package.yaml": "kind: world\nid: w\nstart: s\n",
+        "s.md": "Start.",
+        "t.yaml": [
+          "type: trigger",
+          "items:",
+          "  - id: full-event",
+          "    event: Player speaks",
+          "    when:",
+          "      all:",
+          "        - has: { who: player, thing: lamp, min: 1, max: 3 }",
+          "        - at: { who: player, place: pier }",
+          "    repeat: once",
+          "    chance: 0.5",
+          "    cases:",
+          "      - { if: polite, do: [{ reveal: secret-note }] }",
+          "      - { if: rude, do: [{ end: Turned away. }] }",
+          "  - id: ban",
+          "    when: { turn: { min: 1 } }",
+          "    forbid: Sail out in fog",
+          "  - id: tick",
+          "    when: { turn: { min: 1 } }",
+          "    repeat: every-turn",
+          "    chance: 0.25",
+          "    do: [{ tell: Wind blows. }]",
+          "  - id: two-end-cases",
+          "    event: Final choice is made",
+          "    cases:",
+          "      - { if: stay, do: [{ end: You stay. }] }",
+          "      - { if: leave, do: [{ end: You leave. }] }",
+        ].join("\n"),
+      }),
+    );
+    expect(valid.problems).toEqual([]);
+    expect(valid.items.map((i) => i.id)).toEqual([
+      "s",
+      "full-event",
+      "ban",
+      "tick",
+      "two-end-cases",
+    ]);
+
+    const bad = loadPackage(
+      files({
+        "package.yaml": "kind: plugin\nid: p\n",
+        "t.yaml": [
+          "type: trigger",
+          "items:",
+          '  - { id: old-when, when: "Player enters alone.", do: [{ tell: x }] }',
+          "  - { id: neither, do: [{ tell: x }] }",
+          "  - { id: no-effect, when: { turn: 1 } }",
+          "  - { id: every-event, event: E, repeat: every-turn, do: [{ tell: x }] }",
+          "  - { id: every-reveal, when: { turn: 1 }, repeat: every-turn, do: [{ reveal: s }] }",
+          "  - { id: every-end, when: { turn: 1 }, repeat: every-turn, do: [{ end: Over. }] }",
+          "  - { id: cases-no-event, when: { turn: 1 }, cases: [{ if: a, do: [{ tell: 1 }] }, { if: b, do: [{ tell: 2 }] }] }",
+          "  - { id: cases-1, event: E, cases: [{ if: a, do: [{ tell: 1 }] }] }",
+          "  - { id: cases-7, event: E, cases: [{ if: a, do: [{ tell: 1 }] }, { if: b, do: [{ tell: 2 }] }, { if: c, do: [{ tell: 3 }] }, { if: d, do: [{ tell: 4 }] }, { if: e, do: [{ tell: 5 }] }, { if: f, do: [{ tell: 6 }] }, { if: g, do: [{ tell: 7 }] }] }",
+          '  - { id: cases-empty-if, event: E, cases: [{ if: "  ", do: [{ tell: 1 }] }, { if: b, do: [{ tell: 2 }] }] }',
+          "  - { id: cases-dup-if, event: E, cases: [{ if: Yes, do: [{ tell: 1 }] }, { if: yes, do: [{ tell: 2 }] }] }",
+          "  - { id: do-and-cases, event: E, do: [{ tell: 1 }], cases: [{ if: a, do: [{ tell: 1 }] }, { if: b, do: [{ tell: 2 }] }] }",
+          "  - { id: do-and-forbid, when: { turn: 1 }, do: [{ tell: 1 }], forbid: Stop }",
+          "  - { id: forbid-no-when, forbid: Stop }",
+          "  - { id: forbid-event, when: { turn: 1 }, event: E, forbid: Stop }",
+          "  - { id: forbid-repeat, when: { turn: 1 }, repeat: once, forbid: Stop }",
+          "  - { id: forbid-chance, when: { turn: 1 }, chance: 0.5, forbid: Stop }",
+          "  - { id: chance-0, when: { turn: 1 }, chance: 0, do: [{ tell: 1 }] }",
+          "  - { id: chance-1, when: { turn: 1 }, chance: 1, do: [{ tell: 1 }] }",
+          "  - { id: has-bad-bounds, when: { has: { who: player, thing: lamp, min: 3, max: 1 } }, do: [{ tell: 1 }] }",
+          '  - { id: old-once, when: { turn: 1 }, once: true, do: [{ tell: "ok" }] }',
+          '  - { id: typo-repeat, when: { turn: 1 }, repaet: once, do: [{ tell: "ok" }] }',
+          '  - { id: two-ends, when: { turn: 1 }, do: [{ end: "One." }, { end: "Two." }] }',
+        ].join("\n"),
+      }),
+    );
+    // Every broken trigger (including unknown fields and duplicate end) is dropped as an error.
+    expect(bad.items).toEqual([]);
+    expect(bad.problems).toContainEqual(
+      expect.objectContaining({
+        level: "error",
+        item: "old-when",
+        field: "when",
+        message: expect.stringContaining('"event"'),
+      }),
+    );
+    expect(bad.problems).toContainEqual(
+      expect.objectContaining({
+        level: "error",
+        item: "old-once",
+        field: "once",
+        message: expect.stringContaining("repeat"),
+        hint: 'use "repeat: once"',
+      }),
+    );
+    expect(bad.problems).toContainEqual(
+      expect.objectContaining({
+        level: "error",
+        item: "typo-repeat",
+        field: "repaet",
+        message: expect.stringContaining("type, id, name"),
+        hint: 'did you mean "repeat"?',
+      }),
+    );
+    expect(bad.problems).toContainEqual(
+      expect.objectContaining({
+        level: "error",
+        item: "two-ends",
+        message: expect.stringContaining('at most one "end"'),
+      }),
+    );
+    for (const id of [
+      "neither",
+      "no-effect",
+      "every-event",
+      "every-reveal",
+      "every-end",
+      "cases-no-event",
+      "cases-1",
+      "cases-7",
+      "cases-empty-if",
+      "cases-dup-if",
+      "do-and-cases",
+      "do-and-forbid",
+      "forbid-no-when",
+      "forbid-event",
+      "forbid-repeat",
+      "forbid-chance",
+      "chance-0",
+      "chance-1",
+      "has-bad-bounds",
+      "old-once",
+      "typo-repeat",
+      "two-ends",
+    ]) {
+      expect(
+        bad.problems.some((p) => p.level === "error" && p.item === id),
+        `expected error for ${id}`,
+      ).toBe(true);
+    }
   });
 
   it.each([

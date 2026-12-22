@@ -6,14 +6,18 @@ import {
   placeOf,
   type Draft,
   type GameState,
+  type HeldTrigger,
 } from "../state/index.js";
 import {
+  NONE,
   PLAYER,
   type CharacterItem,
+  type Give,
   type Holder,
   type Item,
   type Json,
   type Library,
+  type LogEvent,
   type StateItem,
   type ThingItem,
   type TriggerItem,
@@ -25,6 +29,7 @@ import { sameJson } from "../values.js";
 export const STATES_BUDGET = 12_000;
 export const PLACES_BUDGET = 3_000;
 export const THINGS_BUDGET = 4_000;
+export const EVENTS_BUDGET = 3_000;
 const DEFAULT_OMIT_NOTICE = "... (more omitted; use look to find it)";
 
 /** Neutralises XML-like tags so untrusted text cannot close wrapper blocks. */
@@ -203,20 +208,211 @@ export function countedSection(
   return { text: `${heading}\n${text}`, count };
 }
 
-/** Renders sentence triggers within `maxChars`, returning only the triggers shown in full. */
-export function renderTriggerSection(
-  heading: string,
+export function formatEventCases(trigger: TriggerItem): string {
+  return trigger.outcomes
+    .map((o, i) => `${i + 1}. ${oneLine(o.if ?? "", 120)}`)
+    .join(" | ");
+}
+
+export function formatEventLine(trigger: TriggerItem): string {
+  const secret = trigger.secret ? " [secret]" : "";
+  const cases =
+    trigger.outcomes.length > 1
+      ? ` [cases: ${formatEventCases(trigger)}]`
+      : "";
+  return `- ${trigger.ref}${secret}: ${oneLine(trigger.event ?? "", 300)}${cases}`;
+}
+
+export function formatHeldLine(
+  trigger: TriggerItem,
+  held: HeldTrigger,
+): string {
+  const secret = trigger.secret ? " [secret]" : "";
+  let suffix = "";
+  if (trigger.outcomes.length > 1) {
+    const picked =
+      held.outcome !== undefined ? trigger.outcomes[held.outcome] : undefined;
+    suffix = picked?.if
+      ? ` [case: ${held.outcome! + 1}. ${oneLine(picked.if, 120)}]`
+      : ` [cases: ${formatEventCases(trigger)} — pick one if it happened]`;
+  }
+  return `- ${trigger.ref}${secret} (turn ${held.turn}): ${oneLine(trigger.event ?? "", 300)}${suffix}`;
+}
+
+export interface HostEventDescription {
+  readonly mustHappen: readonly string[];
+  readonly refused: readonly string[];
+  readonly effects: readonly string[];
+}
+
+function formatGiveForHost(
+  g: Give,
+  library: Library,
+  state: GameState,
+): string {
+  const thing = library.items.get(g.thing);
+  const thingLabel = thing
+    ? `${oneLine(thing.name)} (${thing.ref}) x${g.count}${thing.secret ? " [secret]" : ""}`
+    : `${g.thing} x${g.count}`;
+  if (g.from === NONE) {
+    return `${formatHolderLabel(g.to, library, state, true)} received ${thingLabel}.`;
+  }
+  if (g.to === NONE) {
+    return `${formatHolderLabel(g.from, library, state, true)} used up ${thingLabel}.`;
+  }
+  return `${formatHolderLabel(g.from, library, state, true)} gave ${thingLabel} to ${formatHolderLabel(g.to, library, state, true)}.`;
+}
+
+/**
+ * Turns a sequence of log events into host-facing narration lines. Shared by
+ * the turn prompt (`# Must happen`, `# Did not take effect`) and tool returns.
+ */
+export function describeLogEventsForHost(
+  events: readonly LogEvent[],
+  library: Library,
+  state: GameState,
+  newlySecretToPlayer?: ReadonlySet<string>,
+): HostEventDescription {
+  const mustHappen: string[] = [];
+  const refused: string[] = [];
+  const effects: string[] = [];
+  const shownBodies = new Set<string>();
+
+  for (const ev of events) {
+    if (ev.type === "tell") {
+      mustHappen.push(`- ${neutralizeTags(ev.text)}`);
+    } else if (ev.type === "reveal") {
+      const item = library.items.get(ev.item);
+      if (item) {
+        const showBody = Boolean(item.text.trim()) && !shownBodies.has(item.ref);
+        if (showBody) shownBodies.add(item.ref);
+        const body = showBody ? `\n  ${neutralizeTags(item.text)}` : "";
+        mustHappen.push(
+          `- Revealed ${item.ref} (${oneLine(item.name)}): now public for the player.${body}`,
+        );
+      } else {
+        mustHappen.push(`- Revealed ${ev.item}: now public for the player.`);
+      }
+    } else if (ev.type === "end") {
+      mustHappen.push(`- Ending reached: ${neutralizeTags(ev.text)}`);
+    } else if (ev.type === "give" && ev.by.kind === "trigger") {
+      for (const g of ev.gives) {
+        const thing = library.items.get(g.thing);
+        // Still-secret transfers stay private to the host in tool returns, never `# Must happen`.
+        if (thing?.secret) {
+          effects.push(`- ${formatGiveForHost(g, library, state)}`);
+          continue;
+        }
+        const showBody =
+          g.to === PLAYER &&
+          newlySecretToPlayer?.has(g.thing) === true &&
+          Boolean(thing?.text.trim()) &&
+          !shownBodies.has(g.thing);
+        if (showBody) shownBodies.add(g.thing);
+        const body = showBody ? `\n  ${neutralizeTags(thing!.text)}` : "";
+        mustHappen.push(`- ${formatGiveForHost(g, library, state)}${body}`);
+      }
+    } else if (ev.type === "trigger" && ev.status === "refused") {
+      const trig = library.items.get(ev.trigger);
+      const isEvent =
+        trig?.type === "trigger"
+          ? trig.event !== undefined
+          : ev.basis !== undefined;
+      if (!isEvent) continue;
+      const label =
+        trig?.type === "trigger" && trig.event
+          ? `${trig.ref} ("${oneLine(trig.event, 120)}")`
+          : ev.trigger;
+      const caseTag =
+        trig?.type === "trigger" &&
+        ev.outcome !== undefined &&
+        trig.outcomes[ev.outcome]?.if
+          ? ` [${oneLine(trig.outcomes[ev.outcome]!.if!, 80)}]`
+          : "";
+      refused.push(
+        `- ${label}${caseTag}: ${neutralizeTags(ev.reason ?? "could not take effect")}`,
+      );
+    } else if (ev.type === "trigger" && ev.status === "missed") {
+      const trig = library.items.get(ev.trigger);
+      const isEvent =
+        trig?.type === "trigger"
+          ? trig.event !== undefined
+          : ev.basis !== undefined;
+      if (!isEvent) continue;
+      effects.push(`- ${ev.trigger}: chance draw missed (nothing happened).`);
+    } else if (ev.type === "change" && ev.by.kind === "trigger") {
+      const c = ev.change;
+      const target =
+        c.state +
+        (c.key ? `[${c.key}]` : "") +
+        c.path.map((p) => `.${p}`).join("");
+      effects.push(
+        `- ${ev.by.ref} changed ${target}: ${formatValue(c.before)} -> ${formatValue(c.after)}`,
+      );
+    }
+  }
+  return { mustHappen, refused, effects };
+}
+
+export interface ActiveForbid {
+  readonly text: string;
+  readonly secret: boolean;
+}
+
+/** Deduplicates active forbid triggers by normalized text, preserving first-seen ref order. */
+export function uniqueForbids(
   triggers: readonly TriggerItem[],
-  maxChars: number,
-  omitted?: (n: number) => string,
-): { readonly text?: string; readonly watched: readonly TriggerItem[] } {
-  const { text, count } = countedSection(
-    heading,
-    triggers.map((t) => `- ${t.ref}: ${neutralizeTags(t.when as string)}`),
-    maxChars,
-    omitted,
+): ActiveForbid[] {
+  const byText = new Map<string, boolean>();
+  for (const t of triggers) {
+    if (!t.forbid) continue;
+    const text = oneLine(t.forbid, 300);
+    const prev = byText.get(text);
+    byText.set(text, prev === undefined ? t.secret : prev && t.secret);
+  }
+  return [...byText.entries()].map(([text, secret]) => ({ text, secret }));
+}
+
+export interface HostFollowUpContext {
+  readonly newlyEligible: readonly TriggerItem[];
+  readonly newlyActiveForbids: readonly ActiveForbid[];
+  readonly liftedForbids: readonly ActiveForbid[];
+  readonly newlySecretToPlayer?: ReadonlySet<string>;
+}
+
+export function formatHostFollowUp(
+  events: readonly LogEvent[],
+  ctx: HostFollowUpContext,
+  library: Library,
+  state: GameState,
+): string {
+  const desc = describeLogEventsForHost(
+    events,
+    library,
+    state,
+    ctx.newlySecretToPlayer,
   );
-  return { text, watched: triggers.slice(0, count) };
+  const formatForbid = (f: ActiveForbid) =>
+    `- ${f.text}${f.secret ? " [secret]" : ""}`;
+  const parts = [
+    desc.effects.length > 0 ? `Triggered:\n${desc.effects.join("\n")}` : "",
+    desc.mustHappen.length > 0
+      ? `Must happen in the story:\n${desc.mustHappen.join("\n")}`
+      : "",
+    desc.refused.length > 0
+      ? `Did not take effect:\n${desc.refused.join("\n")}`
+      : "",
+    ctx.newlyEligible.length > 0
+      ? `Now possible events:\n${ctx.newlyEligible.map(formatEventLine).join("\n")}`
+      : "",
+    ctx.newlyActiveForbids.length > 0
+      ? `Not now (new restrictions):\n${ctx.newlyActiveForbids.map(formatForbid).join("\n")}`
+      : "",
+    ctx.liftedForbids.length > 0
+      ? `Restrictions lifted:\n${ctx.liftedForbids.map(formatForbid).join("\n")}`
+      : "",
+  ].filter(Boolean);
+  return parts.join("\n\n");
 }
 
 export function formatSpecSummary(spec: ValueSpec): string {
@@ -272,21 +468,6 @@ export const itemSearchDoc = (item: Item): SearchDoc => ({
     .join("\n"),
   keys: item.keys,
 });
-
-export const watchableSentenceTriggers = (
-  library: Library,
-  draft: Draft,
-  secret: boolean,
-): TriggerItem[] =>
-  [...library.items.values()]
-    .filter(
-      (i): i is TriggerItem =>
-        i.type === "trigger" &&
-        i.secret === secret &&
-        typeof i.when === "string" &&
-        !(i.once && draft.triggerStatus(i.ref).firedEver),
-    )
-    .sort((a, b) => cmpRef(a.ref, b.ref));
 
 export function formatPlaceLabel(
   placeRef: string | undefined,

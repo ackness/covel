@@ -82,16 +82,15 @@ export function extendLibrary(
 
 /**
  * A view containing only items for which `sees` is true. What is left does not
- * name hidden items either: links to them are gone, and of the triggers only
- * the sentences remain, since only those are read by anyone but the kernel.
+ * name hidden items either: links to them are gone, and triggers are left out
+ * because only the kernel and host read them.
  */
 export function restrictLibrary(
   library: Library,
   sees: (item: Item) => boolean,
 ): Library {
   const shown = [...library.items.values()].filter(
-    (item) =>
-      sees(item) && (item.type !== "trigger" || typeof item.when === "string"),
+    (item) => sees(item) && item.type !== "trigger",
   );
   const refs = new Set(shown.map((item) => item.ref));
   const known = (ref?: string) => (ref && refs.has(ref) ? ref : undefined);
@@ -100,9 +99,7 @@ export function restrictLibrary(
   for (const item of shown) {
     // The source lists every written field, for reports to the author only.
     const plain = { ...item, about: known(item.about), source: undefined };
-    if (plain.type === "trigger") {
-      items.set(item.ref, { ...plain, do: [] });
-    } else if (plain.type === "character") {
+    if (plain.type === "character") {
       items.set(item.ref, { ...plain, at: known(plain.at) });
     } else if (plain.type === "thing") {
       const stock = Object.fromEntries(

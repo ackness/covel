@@ -14,6 +14,7 @@ import type {
   PlaybookItem,
   StateItem,
   ThingItem,
+  TriggerAction,
   TriggerItem,
   ValueSpec,
 } from "../src/types.js";
@@ -156,11 +157,9 @@ export const makePlaybook = (
 export const makeTrigger = (
   pkg: string,
   id: string,
-  when: TriggerItem["when"],
-  actions: TriggerItem["do"],
-  opts: Partial<
-    Omit<TriggerItem, "type" | "ref" | "package" | "id" | "when" | "do">
-  > = {},
+  opts: Partial<Omit<TriggerItem, "type" | "ref" | "package" | "id">> & {
+    readonly do?: readonly TriggerAction[];
+  } = {},
 ): TriggerItem => ({
   type: "trigger",
   ref: `${pkg}#${id}`,
@@ -172,9 +171,14 @@ export const makeTrigger = (
   about: opts.about,
   keys: opts.keys ?? [],
   data: opts.data ?? {},
-  when,
-  once: opts.once ?? false,
-  do: actions,
+  ...(opts.when !== undefined ? { when: opts.when } : {}),
+  ...(opts.event !== undefined ? { event: opts.event } : {}),
+  ...(opts.repeat !== undefined ? { repeat: opts.repeat } : {}),
+  ...(opts.chance !== undefined ? { chance: opts.chance } : {}),
+  outcomes:
+    opts.outcomes ??
+    (opts.forbid !== undefined ? [] : [{ do: opts.do ?? [] }]),
+  ...(opts.forbid !== undefined ? { forbid: opts.forbid } : {}),
 });
 
 export function buildTestLibrary(
@@ -212,7 +216,6 @@ export const keep = (
     readonly characters?: readonly Record<string, unknown>[];
     readonly gives?: readonly Record<string, unknown>[];
     readonly moves?: readonly Record<string, unknown>[];
-    readonly happened?: readonly string[];
   } = {},
 ): ScriptedReply => ({
   toolCalls: [
@@ -224,7 +227,6 @@ export const keep = (
         characters: extra.characters ?? [],
         ...(extra.gives ? { gives: extra.gives } : {}),
         ...(extra.moves ? { moves: extra.moves } : {}),
-        happened: extra.happened ?? [],
       },
     },
   ],

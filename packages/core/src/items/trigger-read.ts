@@ -1,42 +1,263 @@
-/** Load-time reading of trigger `when` conditions and `do` action lists. */
+/** Load-time reading of trigger `when` conditions, `do`/`cases` outcomes and `forbid`. */
 import { parseRef } from "../refs.js";
 import {
   NONE,
   type Comparison,
   type Condition,
   type Json,
+  type Outcome,
   type TriggerAction,
+  type TriggerItem,
 } from "../types.js";
 import { isRecord, MAX_THING_COUNT } from "../values.js";
 import { hintOf, nearest } from "./near.js";
-import { reader, subReport, type Report } from "./report.js";
+import { reader, subReport, type RecordReader, type Report } from "./report.js";
 
-const ACTION_KINDS = ["set", "add", "give", "tell", "call"] as const;
-const MAX_SENTENCE = 300;
+const ACTION_KINDS = ["set", "add", "give", "tell", "reveal", "end"] as const;
+const TRIGGER_ALLOWED_FIELDS = [
+  "type",
+  "id",
+  "name",
+  "text",
+  "secret",
+  "about",
+  "keys",
+  "when",
+  "event",
+  "repeat",
+  "chance",
+  "do",
+  "cases",
+  "forbid",
+] as const;
+const MAX_EVENT = 300;
+const MAX_IF = 120;
+const MAX_FORBID = 300;
 const MAX_TELL = 1_000;
+const MAX_END = 1_000;
+const MIN_CASES = 2;
+const MAX_CASES = 6;
 
-export function readWhen(
-  raw: Json,
+export type TriggerFields = Pick<
+  TriggerItem,
+  "when" | "event" | "repeat" | "chance" | "outcomes" | "forbid"
+>;
+
+/** Unknown fields on a trigger are errors so a mistyped `repeat` or `once` never silently changes behavior. */
+export function reportUnknownTriggerFields(
+  r: RecordReader,
   report: Report,
-): Condition | string | undefined {
+): void {
+  const allowed = TRIGGER_ALLOWED_FIELDS.join(", ");
+  for (const key of Object.keys(r.rest())) {
+    const hint =
+      key === "once"
+        ? 'use "repeat: once"'
+        : hintOf(nearest(key, TRIGGER_ALLOWED_FIELDS, 1));
+    report(`unknown field "${key}" on trigger; allowed fields: ${allowed}`, {
+      field: key,
+      hint,
+    });
+  }
+}
+
+/** Reads all trigger-specific fields from `r` and validates their combinations. */
+export function readTriggerFields(
+  r: RecordReader,
+  report: Report,
+): TriggerFields | undefined {
+  const rawWhen = r.raw("when");
+  const rawEvent = r.raw("event");
+  const repeat = r.oneOf("repeat", ["every-turn", "once"] as const);
+  const rawRepeat = r.raw("repeat");
+  const rawChance = r.raw("chance");
+  const rawDo = r.raw("do");
+  const rawCases = r.raw("cases");
+  const rawForbid = r.raw("forbid");
+
+  const when = rawWhen !== undefined ? readWhen(rawWhen, report) : undefined;
+  const event =
+    rawEvent !== undefined
+      ? readBoundedText(rawEvent, "event", "event", MAX_EVENT, report)
+      : undefined;
+  const chance =
+    rawChance !== undefined ? readChance(rawChance, report) : undefined;
+
+  if (rawWhen === undefined && rawEvent === undefined) {
+    report('trigger needs "when" or "event"');
+  }
+
+  const hasDo = rawDo !== undefined;
+  const hasCases = rawCases !== undefined;
+  const hasForbid = rawForbid !== undefined;
+  const effectCount = Number(hasDo) + Number(hasCases) + Number(hasForbid);
+  if (effectCount === 0) {
+    report('trigger needs one of "do", "cases" or "forbid"');
+  } else if (effectCount > 1) {
+    if (hasDo && hasCases)
+      report('trigger cannot have both "do" and "cases"', { field: "cases" });
+    if (hasForbid)
+      report('trigger cannot combine "forbid" with "do" or "cases"', {
+        field: "forbid",
+      });
+  }
+
+  let outcomes: readonly Outcome[] | undefined;
+  let forbid: string | undefined;
+
+  if (hasDo) {
+    const actions = readDo(rawDo, report, "do");
+    if (actions) outcomes = [{ do: actions }];
+  }
+  if (hasCases) {
+    if (rawEvent === undefined)
+      report('"cases" requires "event"', { field: "cases" });
+    const parsed = readCases(rawCases, report);
+    if (parsed && !hasDo) outcomes = parsed;
+  }
+  if (hasForbid) {
+    forbid = readBoundedText(rawForbid, "forbid", "forbid", MAX_FORBID, report);
+    if (rawWhen === undefined)
+      report('"forbid" requires "when"', { field: "forbid" });
+    if (rawEvent !== undefined)
+      report('"forbid" cannot be used with "event"', { field: "event" });
+    if (rawRepeat !== undefined)
+      report('"forbid" cannot be used with "repeat"', { field: "repeat" });
+    if (rawChance !== undefined)
+      report('"forbid" cannot be used with "chance"', { field: "chance" });
+  }
+
+  if (repeat === "every-turn") {
+    if (rawEvent !== undefined)
+      report('"every-turn" cannot be used with "event"', { field: "repeat" });
+    for (const outcome of outcomes ?? []) {
+      for (const action of outcome.do) {
+        if (action.kind === "reveal" || action.kind === "end") {
+          report(`"every-turn" trigger cannot use "${action.kind}"`, {
+            field: action.field,
+          });
+        }
+      }
+    }
+  }
+
+  if (hasForbid && effectCount === 1 && forbid !== undefined) {
+    return {
+      ...(when !== undefined ? { when } : {}),
+      outcomes: [],
+      forbid,
+    };
+  }
+  if (effectCount === 1 && outcomes !== undefined) {
+    return {
+      ...(when !== undefined ? { when } : {}),
+      ...(event !== undefined ? { event } : {}),
+      ...(repeat !== undefined ? { repeat } : {}),
+      ...(chance !== undefined ? { chance } : {}),
+      outcomes,
+    };
+  }
+  return undefined;
+}
+
+function readBoundedText(
+  raw: Json,
+  label: string,
+  field: string,
+  max: number,
+  report: Report,
+  trim = true,
+): string | undefined {
+  if (typeof raw !== "string" || !raw.trim())
+    return report(`"${label}" must be non-empty text`, { field });
+  const text = trim ? raw.trim() : raw;
+  if (text.length > max)
+    return report(`"${label}" must be at most ${max} characters`, { field });
+  return text;
+}
+
+function readChance(raw: Json, report: Report): number | undefined {
+  if (typeof raw !== "number" || !Number.isFinite(raw))
+    return report('"chance" must be a number', { field: "chance" });
+  if (raw <= 0 || raw >= 1)
+    return report('"chance" must be greater than 0 and less than 1', {
+      field: "chance",
+    });
+  return raw;
+}
+
+function readCases(raw: Json, report: Report): readonly Outcome[] | undefined {
+  if (!Array.isArray(raw))
+    return report('"cases" must be a list of 2 to 6 cases', { field: "cases" });
+  if (raw.length < MIN_CASES || raw.length > MAX_CASES)
+    return report(
+      `"cases" must have between ${MIN_CASES} and ${MAX_CASES} entries`,
+      { field: "cases" },
+    );
+
+  const seenIf = new Set<string>();
+  return complete(
+    raw.map((entry, i): Outcome | undefined => {
+      const prefix = `cases[${i}]`;
+      if (!isRecord(entry))
+        return report(
+          'each entry in "cases" must be a mapping with "if" and "do"',
+          { field: prefix },
+        );
+      const r = reader(entry, subReport(report, prefix));
+      const rawIf = r.raw("if");
+      const rawDo = r.raw("do");
+      r.unknown("all", true);
+
+      let label: string | undefined;
+      if (rawIf === undefined) {
+        report('case needs "if"', { field: `${prefix}.if` });
+      } else {
+        const trimmed = readBoundedText(
+          rawIf,
+          "if",
+          `${prefix}.if`,
+          MAX_IF,
+          report,
+        );
+        if (trimmed !== undefined) {
+          const norm = trimmed.toLowerCase();
+          if (seenIf.has(norm)) {
+            report(`duplicate "if" "${trimmed}" in "cases"`, {
+              field: `${prefix}.if`,
+            });
+          } else {
+            seenIf.add(norm);
+            label = trimmed;
+          }
+        }
+      }
+
+      const actions =
+        rawDo === undefined
+          ? report('case needs "do"', { field: `${prefix}.do` })
+          : readDo(rawDo, report, `${prefix}.do`);
+
+      return label !== undefined && actions !== undefined
+        ? { if: label, do: actions }
+        : undefined;
+    }),
+  );
+}
+
+export function readWhen(raw: Json, report: Report): Condition | undefined {
   if (typeof raw === "string") {
-    const trimmed = raw.trim();
-    if (!trimmed) return report('"when" cannot be empty', { field: "when" });
-    if (trimmed.length > MAX_SENTENCE)
-      return report(
-        `"when" sentence must be at most ${MAX_SENTENCE} characters`,
-        { field: "when" },
-      );
-    return trimmed;
+    return report(
+      '"when" must be a condition object; write a sentence in "event"',
+      { field: "when", hint: 'put the sentence in "event"' },
+    );
   }
   return isRecord(raw)
     ? readCond(raw, "when", report)
-    : report('"when" must be a condition object or a sentence', {
-        field: "when",
-      });
+    : report('"when" must be a condition object', { field: "when" });
 }
 
-/** `at` is the field a part was written in, kept for reports after resolution. */
+/** `at` is the field path a part was written in, kept for reports after resolution. */
 function readCond(
   raw: Json,
   at: string,
@@ -63,13 +284,76 @@ function readCond(
       const not = readCond(val, field, report);
       return not && { not };
     }
+    if (key === "has") return readHas(val, field, report);
+    if (key === "at") return readAt(val, field, report);
     if (key !== "turn" && !parseRef(key))
       return report(`invalid state reference "${key}"`, { field });
     const test = readComp(val, subReport(report, field));
-    return test && { state: key.trim(), test, at: field };
+    return test && { state: key.trim(), test, field };
   });
   const all = complete(parts);
   return all?.length === 1 ? all[0] : all && { all };
+}
+
+function readHas(
+  raw: Json,
+  field: string,
+  report: Report,
+): Condition | undefined {
+  if (!isRecord(raw))
+    return report('"has" must be a mapping with "who" and "thing"', { field });
+  const r = reader(raw, subReport(report, field));
+  const who = r.ref("who");
+  const thing = r.ref("thing");
+  const hasMin = r.raw("min") !== undefined;
+  const min = r.number("min", true, 0, MAX_THING_COUNT);
+  const hasMax = r.raw("max") !== undefined;
+  const max = r.number("max", true, 0, MAX_THING_COUNT);
+  r.unknown("all", true);
+  if (r.raw("who") === undefined)
+    report('"has" needs "who"', { field: `${field}.who` });
+  if (r.raw("thing") === undefined)
+    report('"has" needs "thing"', { field: `${field}.thing` });
+  if (min !== undefined && max !== undefined && min > max) {
+    report(`min (${min}) cannot exceed max (${max})`, {
+      field: `${field}.min`,
+    });
+    return undefined;
+  }
+  if (
+    !who ||
+    !thing ||
+    (hasMin && min === undefined) ||
+    (hasMax && max === undefined)
+  )
+    return undefined;
+  return {
+    has: {
+      who,
+      thing,
+      ...(min !== undefined ? { min } : {}),
+      ...(max !== undefined ? { max } : {}),
+    },
+    field,
+  };
+}
+
+function readAt(
+  raw: Json,
+  field: string,
+  report: Report,
+): Condition | undefined {
+  if (!isRecord(raw))
+    return report('"at" must be a mapping with "who" and "place"', { field });
+  const r = reader(raw, subReport(report, field));
+  const who = r.ref("who");
+  const place = r.ref("place");
+  r.unknown("all", true);
+  if (r.raw("who") === undefined)
+    report('"at" needs "who"', { field: `${field}.who` });
+  if (r.raw("place") === undefined)
+    report('"at" needs "place"', { field: `${field}.place` });
+  return who && place ? { at: { who, place }, field } : undefined;
 }
 
 /** The list when nothing in it failed. Every entry has reported by then. */
@@ -104,12 +388,23 @@ function readComp(raw: Json, report: Report): Comparison | undefined {
 export function readDo(
   raw: Json,
   report: Report,
+  prefix = "do",
 ): readonly TriggerAction[] | undefined {
   if (!Array.isArray(raw) || !raw.length)
-    return report('"do" must be a non-empty list of actions', { field: "do" });
-  return complete(
-    raw.flatMap((entry, i) => readAction(entry, `do[${i}]`, report)),
+    return report('"do" must be a non-empty list of actions', {
+      field: prefix,
+    });
+  const actions = complete(
+    raw.flatMap((entry, i) => readAction(entry, `${prefix}[${i}]`, report)),
   );
+  if (!actions) return undefined;
+  let ends = 0;
+  for (const action of actions) {
+    if (action.kind === "end" && ++ends > 1) {
+      report('"do" can have at most one "end" action', { field: action.field });
+    }
+  }
+  return ends > 1 ? undefined : actions;
 }
 
 function readAction(
@@ -123,17 +418,32 @@ function readAction(
   const [only, ...others] = isRecord(entry) ? Object.entries(entry) : [];
   if (!only || others.length)
     return fail(
-      'each action in "do" must have exactly one of: set, add, give, tell, call',
+      `each action in "do" must have exactly one of: ${ACTION_KINDS.join(", ")}`,
       at,
     );
   const [kind, body] = only;
   const field = `${at}.${kind}`;
-  if (kind === "tell") {
-    if (typeof body !== "string" || !body.trim())
-      return fail('"tell" must be non-empty text', field);
-    if (body.length > MAX_TELL)
-      return fail(`"tell" must be at most ${MAX_TELL} characters`, field);
-    return [{ kind, text: body, at: field }];
+  if (kind === "tell" || kind === "end") {
+    const text = readBoundedText(
+      body,
+      kind,
+      field,
+      kind === "tell" ? MAX_TELL : MAX_END,
+      report,
+      false,
+    );
+    return [text !== undefined ? { kind, text, field } : undefined];
+  }
+  if (kind === "reveal") {
+    const p = typeof body === "string" ? parseRef(body) : undefined;
+    if (
+      typeof body !== "string" ||
+      !p ||
+      p.key !== undefined ||
+      p.path.length > 0
+    )
+      return fail('"reveal" must be an item reference', field);
+    return [{ kind: "reveal", item: body.trim(), field }];
   }
   if (kind === "set" || kind === "add") {
     if (!isRecord(body) || !Object.keys(body).length)
@@ -143,9 +453,9 @@ function readAction(
       if (!parseRef(name))
         return report(`invalid state reference "${name}"`, { field: own });
       const state = name.trim();
-      if (kind === "set") return { kind, state, value, at: own };
+      if (kind === "set") return { kind, state, value, field: own };
       return typeof value === "number"
-        ? { kind, state, value, at: own }
+        ? { kind, state, value, field: own }
         : report(`"add" value for "${name}" must be a number`, {
             field: own,
           });
@@ -180,26 +490,11 @@ function readAction(
       (hasCount && count === undefined)
     )
       return [undefined];
-    return [{ kind: "give", thing, from, to, count: count ?? 1, at: field }];
+    return [{ kind: "give", thing, from, to, count: count ?? 1, field }];
   }
-  if (kind !== "call")
-    return fail(
-      `unknown trigger action "${kind}"`,
-      field,
-      hintOf(nearest(kind, ACTION_KINDS, 1)),
-    );
-
-  if (!isRecord(body))
-    return fail('"call" must be a mapping with "ability"', field);
-  const r = reader(body, subReport(report, field));
-  const ability = r.ref("ability");
-  const input = r.raw("input");
-  r.unknown("all", true);
-  if (r.raw("ability") === undefined)
-    return fail('"call" needs "ability"', `${field}.ability`);
-  if (input !== undefined && !isRecord(input))
-    return fail('"call.input" must be a record', `${field}.input`);
-  return [
-    ability ? { kind, ability, input: input ?? {}, at: field } : undefined,
-  ];
+  return fail(
+    `unknown trigger action "${kind}"`,
+    field,
+    hintOf(nearest(kind, ACTION_KINDS, 1)),
+  );
 }

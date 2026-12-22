@@ -1,0 +1,8 @@
+type: trigger
+items:
+  - id: needs-key
+    when:
+      has:
+        who: player
+        thing: brass-key
+    do: [{ tell: The lock turns. }]

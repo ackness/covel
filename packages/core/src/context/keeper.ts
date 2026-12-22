@@ -9,19 +9,17 @@ import {
   type ModelMessage,
   type PlaceItem,
   type StateItem,
-  type TriggerItem,
 } from "../types.js";
 import {
   buildHoldingLines,
   buildLocationLines,
-  oneLine,
   countedSection,
   fitStoryBlock,
   formatSpecSummary,
   formatStateValues,
   formatValue,
   neutralizeTags,
-  renderTriggerSection,
+  oneLine,
   section,
   STATES_BUDGET,
 } from "./wrap.js";
@@ -30,10 +28,8 @@ export function buildKeeperMessages(
   keeperLib: Library,
   draft: Draft,
   story: StoryTurn,
-  publicTriggers: readonly TriggerItem[],
 ): {
   readonly messages: readonly ModelMessage[];
-  readonly watched: readonly TriggerItem[];
   /** States that did not fit, so nobody can record changes of them. */
   readonly unseenStates: number;
 } {
@@ -106,13 +102,6 @@ export function buildKeeperMessages(
     }
   }
 
-  const triggerBlock = renderTriggerSection(
-    "# Did this happen?",
-    publicTriggers,
-    2_000,
-    omit("items"),
-  );
-
   const stateBlock = countedSection(
     "# States",
     states.map((st) => {
@@ -158,7 +147,6 @@ export function buildKeeperMessages(
       omit("characters"),
     ),
     section("# Already recorded", recorded, 2_000, omit("entries")),
-    triggerBlock.text,
     `# Story (turn ${story.turn})\n${fitStoryBlock(story.turn, story.text, 6_000, "... (truncated)")}`,
   ].filter((p): p is string => Boolean(p));
 
@@ -167,7 +155,6 @@ export function buildKeeperMessages(
       { role: "system", text: keeperRules({ hasThings, hasPlaces }) },
       { role: "user", text: parts.join("\n\n") },
     ],
-    watched: triggerBlock.watched,
     unseenStates: states.length - stateBlock.count,
   };
 }

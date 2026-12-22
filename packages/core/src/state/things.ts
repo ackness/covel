@@ -1,6 +1,7 @@
 /**
- * Pure inventory, location and secret-thing visibility calculations.
- * `libraryInPlay` is the single place that turns revealed secret things public.
+ * Pure inventory, location and secret-item visibility calculations.
+ * `libraryInPlay` is the single place that turns revealed items and
+ * player-held secret things public.
  */
 import { extendLibrary } from "../items/index.js";
 import {
@@ -47,14 +48,15 @@ export function hasPlayerEverHeld(thing: ThingItem, state: GameState): boolean {
 
 function isItemSecret(item: Item, state: GameState): boolean {
   if (!item.secret) return false;
+  if (state.revealed.includes(item.ref)) return false;
   if (item.type !== "thing") return true;
   return !hasPlayerEverHeld(item, state);
 }
 
 /**
  * The library as it stands in play: includes created items, and clears `secret`
- * on any thing the player has ever held. Everything else only checks `item.secret`.
- * Returns `library` unchanged when no item is added or flipped.
+ * on any revealed item or thing the player has ever held. Everything else only
+ * checks `item.secret`. Returns `library` unchanged when no item is added or flipped.
  */
 export function libraryInPlay(library: Library, state: GameState): Library {
   const updates: Item[] = [];

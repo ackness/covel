@@ -1,0 +1,6 @@
+type: trigger
+items:
+  - id: show-intro
+    when: { turn: 2 }
+    do:
+      - reveal: intro

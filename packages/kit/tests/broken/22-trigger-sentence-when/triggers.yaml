@@ -1,0 +1,5 @@
+type: trigger
+items:
+  - id: old-style
+    when: Someone rings the bell.
+    do: [{ tell: A chime echoes. }]
