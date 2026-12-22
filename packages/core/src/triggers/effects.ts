@@ -105,12 +105,16 @@ export function prevStepSentenceInTurn(
 }
 
 export function eachTriggersFor(
-  typeRef: string,
+  item: Pick<OtherItem, "ref" | "definedBy">,
   library: Library,
 ): TriggerItem[] {
+  if (!item.definedBy) return [];
   const out: TriggerItem[] = [];
+  const blocked = library.unagreedEachRuns;
   for (const t of library.triggers.values()) {
-    if (t.each?.type === typeRef) out.push(t);
+    if (t.each?.type !== item.definedBy) continue;
+    if (blocked?.has(eachTriggerRef(t.ref, item.ref))) continue;
+    out.push(t);
   }
   return out;
 }
@@ -289,7 +293,7 @@ export function stepSpoils(trigger: TriggerItem, draft: Draft): boolean {
   if (item?.type !== "other" || !item.definedBy) return false;
   if (item.secret && !draft.state.revealed.includes(item.ref)) return true;
 
-  for (const eachTrigger of eachTriggersFor(item.definedBy, draft.library)) {
+  for (const eachTrigger of eachTriggersFor(item, draft.library)) {
     const actions = eachTrigger.outcomes[0]?.do ?? [];
     const ownActions = actions.filter((a) => a.kind !== "apply");
     // Once an ending exists, an `each` group with `end` is refused before any of its `apply` actions run.
@@ -343,7 +347,7 @@ export function runAfterLastStep(
     : undefined;
 
   const applied = new Set<string>();
-  for (const eachTrigger of eachTriggersFor(current.definedBy, draft.library)) {
+  for (const eachTrigger of eachTriggersFor(current, draft.library)) {
     if (allowedEachPkgs && !allowedEachPkgs.has(eachTrigger.package)) continue;
     const eachRef = eachTriggerRef(eachTrigger.ref, current.ref);
     const actions = eachTrigger.outcomes[0]?.do ?? [];
@@ -412,31 +416,6 @@ export function findMatchingEffectGives(
   if (effective.length === 0) return [];
   const sinceTurn = opts?.storyTurn ?? draft.turn;
 
-  // Scan triggers once to keep only `each` triggers whose own `give` matches `effective`.
-  const matchingEachByType = new Map<
-    string,
-    {
-      readonly trigger: TriggerItem;
-      readonly ownActions: readonly TriggerAction[];
-    }[]
-  >();
-  for (const trigger of draft.library.triggers.values()) {
-    if (!trigger.each) continue;
-    const ownActions = (trigger.outcomes[0]?.do ?? []).filter(
-      (a) => a.kind !== "apply",
-    );
-    const hits = ownActions.some(
-      (a) =>
-        a.kind === "give" &&
-        effective.some((g) => sameGiveExact(a, g, draft.state)),
-    );
-    if (!hits) continue;
-    const list = matchingEachByType.get(trigger.each.type);
-    const entry = { trigger, ownActions };
-    if (list) list.push(entry);
-    else matchingEachByType.set(trigger.each.type, [entry]);
-  }
-
   const matches: EffectGiveMatch[] = [];
 
   for (const item of draft.library.items.values()) {
@@ -470,11 +449,18 @@ export function findMatchingEffectGives(
       }
     }
 
-    const eachHits = matchingEachByType.get(item.definedBy);
-    if (!eachHits) continue;
     let lastStep: TriggerItem | undefined;
     let lookedUpLastStep = false;
-    for (const { trigger: eachTrigger, ownActions } of eachHits) {
+    for (const eachTrigger of eachTriggersFor(item, draft.library)) {
+      const ownActions = (eachTrigger.outcomes[0]?.do ?? []).filter(
+        (a) => a.kind !== "apply",
+      );
+      const hits = ownActions.some(
+        (a) =>
+          a.kind === "give" &&
+          effective.some((g) => sameGiveExact(a, g, draft.state)),
+      );
+      if (!hits) continue;
       const ref = eachTriggerRef(eachTrigger.ref, item.ref);
       const status = draft.triggerStatus(ref);
       // Include `refused` so a failed exchange of this turn still blocks a standalone half-transfer.

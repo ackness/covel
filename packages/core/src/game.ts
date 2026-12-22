@@ -794,8 +794,16 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
         const prevReplacing = state.packages?.replacing ?? {};
         const nextAgreed: Record<string, readonly string[]> = { ...prevAgreed };
         for (const pid of chosenPkgIds) {
+          // Union new keys onto previously agreed keys so earlier turns' panels
+          // and buttons remain valid and reverting a change does not re-ask.
+          const existing = Object.hasOwn(prevAgreed, pid)
+            ? prevAgreed[pid]!
+            : [];
           nextAgreed[pid] = [
-            ...new Set(manifestById.get(pid)!.items.map((i) => i.key)),
+            ...new Set([
+              ...existing,
+              ...manifestById.get(pid)!.items.map((i) => i.key),
+            ]),
           ];
         }
         const candidateReplacing: Record<string, string> = {

@@ -17,6 +17,7 @@ import {
   type CharacterItem,
   type GameStore,
   type Json,
+  type LoadedPackage,
   type PendingConsent,
   type ThingItem,
 } from "../src/index.js";
@@ -4539,17 +4540,19 @@ describe("Step 5 audit-2 fixes: multi-package consent (M1), effect executors (M2
     });
   });
 
-  describe("refusing an executor plugin while agreeing to the effect plugin (N1)", () => {
+  describe("foreign each+apply executor consent (Fix 4)", () => {
     const makeWorld = () =>
       loadPackage(
         files({
           "package.yaml": [
             "kind: world",
             "id: w",
+            "name: Harbor",
             "start: pier",
             "items:",
             "  - { type: place, id: pier, name: Pier }",
-            "  - { type: thing, id: coin, name: Coin, stock: { player: 10 }, by: owner }",
+            "  - { type: thing, id: coin, name: Coin, stock: { player: 20 }, by: owner }",
+            "  - { type: thing, id: gem, name: Hidden Gem, stock: { pier: 77 }, secret: true }",
           ].join("\n"),
         }),
       );
@@ -4559,405 +4562,478 @@ describe("Step 5 audit-2 fixes: multi-package consent (M1), effect executors (M2
           "package.yaml": [
             "kind: plugin",
             "id: shop",
+            "name: Shop",
             "items:",
-            "  - { type: type, id: offer, fields: { step: event, deal: effect } }",
+            "  - { type: type, id: offer, name: offer, fields: { step: event, deal: effect } }",
             "  - { type: view, id: v, name: Trade, list: offer, show: [name], button: { text: Buy, apply: deal } }",
           ].join("\n"),
         }),
       );
-    const makeE = () =>
+    const makeOfferPkg = (
+      id: string,
+      opts: {
+        readonly items: readonly {
+          readonly id: string;
+          readonly name: string;
+          readonly step: string;
+          readonly cost: number;
+          readonly secret?: boolean;
+        }[];
+        readonly autoTrigger?: boolean;
+        readonly extraPing?: number;
+        readonly ownType?: boolean;
+      },
+    ) =>
       loadPackage(
         files({
           "package.yaml": [
             "kind: plugin",
-            "id: e",
-            "needs: [w, shop]",
+            `id: ${id}`,
+            `name: Pkg-${id}`,
+            `needs: [${opts.ownType ? "w" : "w, shop"}]`,
             "items:",
-            '  - { type: offer, id: apple, name: Apple, step: "Player waves", deal: "Pay 3 coins" }',
+            ...(opts.ownType
+              ? [
+                  "  - { type: type, id: offer, name: offer, fields: { step: event, deal: effect } }",
+                  "  - { type: view, id: v, name: Trade, list: offer, show: [name], button: { text: Buy, apply: deal } }",
+                ]
+              : []),
+            ...opts.items.map(
+              (it) =>
+                `  - { type: offer, id: ${it.id}, name: "${it.name}", step: "${it.step}", deal: "Pay ${it.cost} coins"${it.secret ? ", secret: true" : ""} }`,
+            ),
+            ...(opts.autoTrigger
+              ? [
+                  `  - { type: trigger, id: auto, each: "${opts.ownType ? "offer" : "shop#offer"}", event: step, do: [{ notice: "auto ${id}" }, { apply: deal }] }`,
+                ]
+              : []),
+            ...(opts.extraPing !== undefined
+              ? [
+                  `  - { type: trigger, id: ping, when: { turn: { min: 1 } }, repeat: once, do: [{ give: { thing: "w#coin", from: none, to: player, count: ${opts.extraPing} } }] }`,
+                ]
+              : []),
           ].join("\n"),
           [LOCK_FILE]: formatRuleLock({
             rules: [],
-            effects: [
-              {
-                item: "apple",
-                field: "deal",
-                sentence: "Pay 3 coins",
-                after: "step",
-                confirmed: true,
-                effect: {
-                  repeat: "many",
-                  do: [
-                    {
-                      give: {
-                        thing: "w#coin",
-                        from: "player",
-                        to: "none",
-                        count: 3,
-                      },
+            effects: opts.items.map((it) => ({
+              item: it.id,
+              field: "deal",
+              sentence: `Pay ${it.cost} coins`,
+              after: "step",
+              confirmed: true,
+              effect: {
+                repeat: "many" as const,
+                do: [
+                  {
+                    give: {
+                      thing: "w#coin",
+                      from: "player",
+                      to: "none",
+                      count: it.cost,
                     },
-                  ],
-                },
+                  },
+                ],
               },
-            ],
+            })),
           }),
-        }),
-      );
-    const makeP = (bonus = 1) =>
-      loadPackage(
-        files({
-          "package.yaml": [
-            "kind: plugin",
-            "id: p",
-            "needs: [w, shop]",
-            "items:",
-            '  - { type: trigger, id: auto, each: "shop#offer", event: step, do: [{ apply: deal }] }',
-            `  - { type: trigger, id: ping, when: { turn: { min: 1 } }, repeat: once, do: [{ give: { thing: "w#coin", from: none, to: player, count: ${bonus} } }] }`,
-          ].join("\n"),
-        }),
-      );
-    const makeC = () =>
-      loadPackage(
-        files({
-          "package.yaml": [
-            "kind: plugin",
-            "id: c",
-            "needs: [e]",
-            "items:",
-            '  - { type: note, id: guide, name: Guide, text: "Depends on e." }',
-          ].join("\n"),
         }),
       );
     const activeIds = (g: Awaited<ReturnType<typeof openGame>>) =>
       g.library.packages.map((x) => x.id).sort();
     const coinCount = (g: Awaited<ReturnType<typeof openGame>>) =>
       g.view().things.find((t) => t.thing.id === "coin")?.count;
-    const agreeOnlyE = async (g: Awaited<ReturnType<typeof openGame>>) => {
-      const m0 = g.pending();
-      const r1 = await g.agree(m0, { packages: ["e"] });
-      if (r1.ok) return 1;
-      expect(r1.reason).toBe("stale");
-      const r2 = await g.agree(r1.pending, { packages: ["e"] });
-      expect(r2).toEqual({ ok: true });
-      return 2;
-    };
-
-    it("agreeing e while refusing never-agreed p settles in at most one stale retry, is order-independent, and runs e without p (N1)", async () => {
-      const w = makeWorld();
-      const shop = makeShop();
-      const e = makeE();
-      const p = makeP();
-
-      // Forward order
-      const store1 = memoryStore();
-      const g = await openGame({
-        id: "n1-basic",
-        packages: [w, shop, e, p],
-        store: store1,
-        models: {
-          host: scriptedModel([
-            "Start.",
-            {
-              toolCalls: [
-                {
-                  name: "settle",
-                  input: {
-                    events: [{ event: "e#apple.step.1", because: "waved" }],
-                  },
-                },
-              ],
-            },
-            "Waved.",
-          ]),
-          keeper: scriptedModel([keep("T1"), keep("T2")]),
-          judge: silentJudge,
-        },
-      });
-      expect(g.pending().packages.map((x) => x.id)).toEqual(["e", "p"]);
-      const rounds = await agreeOnlyE(g);
-      expect(rounds).toBeLessThanOrEqual(2);
-      expect(activeIds(g)).toEqual(["e", "shop", "w"]);
-      expect(g.pending().packages.map((x) => x.id)).toEqual(["p"]);
-
-      // Reversed package input order produces identical active packages & pending keys
-      const gRev = await openGame({
-        id: "n1-basic-rev",
-        packages: [p, e, shop, w],
-        store: memoryStore(),
-        models: { host: scriptedModel([]), keeper: scriptedModel([]) },
-      });
-      await agreeOnlyE(gRev);
-      expect(activeIds(gRev)).toEqual(["e", "shop", "w"]);
-      expect(gRev.pending().packages).toEqual(g.pending().packages);
-
-      // Play: settling e#apple.step does NOT auto-apply deal because p is inactive;
-      // pressing shop's button applies e#apple.deal manually (10 -> 7).
-      await (
-        await g.start()
-      ).settled;
-      expect(coinCount(g)).toBe(10);
-      expect(g.library.triggers.has("p#auto")).toBe(false);
-      await (
-        await g.play([{ text: "wave" }])
-      ).settled;
-      expect(coinCount(g)).toBe(10);
-      const pressRes = await g.press({ view: "shop#v", item: "e#apple" });
-      expect(pressRes.ok).toBe(true);
-      expect(coinCount(g)).toBe(7);
+    const settleEvent = (event: string) => ({
+      toolCalls: [
+        { name: "settle", input: { events: [{ event, because: "done" }] } },
+      ],
     });
 
-    it("agreeing e while refusing updated p that was previously agreed succeeds (N1)", async () => {
+    it("agreeing e while refusing p (which executes e's effect and needs consent) succeeds on the first try", async () => {
       const w = makeWorld();
       const shop = makeShop();
-      const e = makeE();
-      const store = memoryStore();
-
-      // Previously agree p(1) and play opening
-      const g1 = await openGame({
-        id: "n1-updated-p",
-        packages: [w, shop, makeP(1)],
-        store,
-        models: {
-          host: scriptedModel(["Start."]),
-          keeper: scriptedModel([keep("T1")]),
-          judge: silentJudge,
-        },
+      const e = makeOfferPkg("e", {
+        items: [{ id: "apple", name: "Apple", step: "Player waves", cost: 3 }],
       });
-      expect(await g1.agree(g1.pending())).toEqual({ ok: true });
-      await (
-        await g1.start()
-      ).settled;
-      expect(coinCount(g1)).toBe(11);
-
-      // Update p -> p(2) and add e; agree ONLY e (refusing updated p)
-      const g2 = await openGame({
-        id: "n1-updated-p",
-        packages: [w, shop, e, makeP(2)],
-        store,
-        models: {
-          host: scriptedModel(["T2."]),
-          keeper: scriptedModel([keep("T2")]),
-          judge: silentJudge,
-        },
+      const p = makeOfferPkg("p", {
+        items: [],
+        autoTrigger: true,
+        extraPing: 1,
       });
-      expect(g2.pending().packages.map((x) => x.id)).toEqual(["e", "p"]);
-      const rounds = await agreeOnlyE(g2);
-      expect(rounds).toBeLessThanOrEqual(2);
-      expect(activeIds(g2)).toEqual(["e", "shop", "w"]);
-      expect(g2.pending().packages.map((x) => x.id)).toEqual(["p"]);
-    });
-
-    it("third package depending on e without needing consent activates once e is enabled (N1)", async () => {
-      const w = makeWorld();
-      const shop = makeShop();
-      const e = makeE();
-      const p = makeP();
-      const c = makeC();
 
       for (const pkgs of [
-        [w, shop, e, p, c],
-        [c, p, e, shop, w],
+        [w, shop, e, p],
+        [p, e, shop, w],
       ]) {
         const g = await openGame({
-          id: "n1-dep-c",
+          id: "fix4-e-no-p",
           packages: pkgs,
           store: memoryStore(),
-          models: { host: scriptedModel([]), keeper: scriptedModel([]) },
+          models: {
+            host: scriptedModel([
+              "Start.",
+              settleEvent("e#apple.step.1"),
+              "Waved.",
+            ]),
+            keeper: scriptedModel([keep("T1"), keep("T2")]),
+            judge: silentJudge,
+          },
         });
-        expect(activeIds(g)).toEqual(["shop", "w"]);
-        await agreeOnlyE(g);
-        expect(activeIds(g)).toEqual(["c", "e", "shop", "w"]);
-        expect(g.library.items.has("c#guide")).toBe(true);
+        const m0 = g.pending();
+        expect(m0.packages.map((x) => x.id)).toEqual(["e", "p"]);
+        // e's manifest does NOT mention p; p's manifest lists its auto-execution of Apple!
+        expect(m0.packages[0]!.items[0]!.text).not.toContain("Pkg-p");
+        expect(m0.packages[1]!.items.map((i) => i.text).join("\n")).toContain(
+          'will automatically run offer "Apple"',
+        );
+        // Agreeing e alone succeeds on the VERY FIRST call (no stale retry)!
+        expect(await g.agree(m0, { packages: ["e"] })).toEqual({ ok: true });
+        expect(activeIds(g)).toEqual(["e", "shop", "w"]);
         expect(g.pending().packages.map((x) => x.id)).toEqual(["p"]);
+
+        await (
+          await g.start()
+        ).settled;
+        await (
+          await g.play([{ text: "wave" }])
+        ).settled;
+        expect(coinCount(g)).toBe(20);
+        expect(
+          await g.press({ view: "shop#v", item: "e#apple" }),
+        ).toMatchObject({ ok: true });
+        expect(coinCount(g)).toBe(17);
       }
     });
 
-    it("later agreeing p re-asks e with p as executor, and agreeing both activates both (N1)", async () => {
+    it("selecting e and m while refusing p (m has both an offer and an each+apply trigger) succeeds on the first try (N2)", async () => {
       const w = makeWorld();
       const shop = makeShop();
-      const e = makeE();
-      const p = makeP();
-      const store = memoryStore();
+      const e = makeOfferPkg("e", {
+        items: [{ id: "apple", name: "Apple", step: "Player waves", cost: 3 }],
+      });
+      const m = makeOfferPkg("m", {
+        items: [{ id: "melon", name: "Melon", step: "Player nods", cost: 2 }],
+        autoTrigger: true,
+      });
+      const p = makeOfferPkg("p", {
+        items: [],
+        autoTrigger: true,
+        extraPing: 1,
+      });
 
       const g = await openGame({
-        id: "n1-later-p",
-        packages: [w, shop, e, p],
-        store,
+        id: "fix4-e-m-no-p",
+        packages: [w, shop, e, m, p],
+        store: memoryStore(),
         models: {
           host: scriptedModel([
             "Start.",
-            {
-              toolCalls: [
-                {
-                  name: "settle",
-                  input: {
-                    events: [{ event: "e#apple.step.1", because: "waved" }],
-                  },
-                },
-              ],
-            },
+            settleEvent("e#apple.step.1"),
             "Waved.",
           ]),
           keeper: scriptedModel([keep("T1"), keep("T2")]),
           judge: silentJudge,
         },
       });
-      await agreeOnlyE(g);
+      const m0 = g.pending();
+      expect(m0.packages.map((x) => x.id)).toEqual(["e", "m", "p"]);
+      // Agreeing e and m together while refusing p succeeds on the FIRST call!
+      expect(await g.agree(m0, { packages: ["e", "m"] })).toEqual({ ok: true });
+      expect(activeIds(g)).toEqual(["e", "m", "shop", "w"]);
+      expect(g.pending().packages.map((x) => x.id)).toEqual(["p"]);
+
+      // m's auto-trigger runs e#apple.deal automatically (20 -> 17), while p is inactive (no +1)
       await (
         await g.start()
       ).settled;
-
-      // Later agree p: p activates and e must be re-asked because p now executes e's effect
-      expect(g.pending().packages.map((x) => x.id)).toEqual(["p"]);
-      expect(await g.agree(g.pending(), { packages: ["p"] })).toEqual({
-        ok: true,
-      });
-      expect(g.pending().packages.map((x) => x.id)).toEqual(["e"]);
-      expect(activeIds(g)).toEqual(["p", "shop", "w"]);
-
-      // Re-agree e with p as executor: both e and p are now active
-      expect(await g.agree(g.pending())).toEqual({ ok: true });
-      expect(g.pending().packages).toEqual([]);
-      expect(activeIds(g)).toEqual(["e", "p", "shop", "w"]);
-
-      // Turn 2: p#ping (+1) and p#auto running e#apple.deal (-3) both run (10 + 1 - 3 = 8)
       await (
         await g.play([{ text: "wave" }])
       ).settled;
-      expect(coinCount(g)).toBe(8);
+      expect(coinCount(g)).toBe(17);
     });
 
-    it("reopen, undo, and catch-up preserve the exact active packages across e-only and e+p states (N1)", async () => {
+    it("one answer covers a runner and the package it runs; another package's secret items never undo that", async () => {
       const w = makeWorld();
       const shop = makeShop();
-      const e = makeE();
-      const p = makeP();
-      const c = makeC();
+      const hidden = { name: "Hush", step: "Player nods", cost: 2 };
+      const e = makeOfferPkg("e", {
+        items: [
+          { id: "apple", name: "Apple", step: "Player waves", cost: 3 },
+          { id: "hush", ...hidden, secret: true },
+        ],
+      });
+      const s = makeOfferPkg("s", {
+        items: [{ id: "deep", ...hidden, secret: true }],
+      });
+      const p = makeOfferPkg("p", { items: [], autoTrigger: true });
       const store = memoryStore();
-
-      // Turn 1 with e+c active (p refused), keeper fails so Turn 1 stays unsettled for catch-up
-      let g = await openGame({
-        id: "n1-lifecycle",
-        packages: [w, shop, e, p, c],
-        store,
-        models: {
-          host: scriptedModel(["Start."]),
-          keeper: async () => {
-            throw new Error("keeper offline");
+      const open = (packages: LoadedPackage[]) =>
+        openGame({
+          id: "one-answer",
+          packages,
+          store,
+          models: {
+            host: scriptedModel([]),
+            keeper: scriptedModel([]),
+            judge: silentJudge,
           },
-          judge: silentJudge,
-        },
-      });
-      await agreeOnlyE(g);
-      const t1 = await (await g.start()).settled;
-      expect(t1.ok).toBe(false);
-      expect(activeIds(g)).toEqual(["c", "e", "shop", "w"]);
+        });
 
-      // Reopen: exact same active packages [c, e, shop, w], p still pending; play Turn 2 to catch up Turn 1
-      g = await openGame({
-        id: "n1-lifecycle",
-        packages: [w, shop, e, p, c],
-        store,
-        models: {
-          host: scriptedModel([
-            { toolCalls: [{ name: "settle", input: { events: [] } }] },
-            "T2.",
-          ]),
-          keeper: scriptedModel([keep("T1-caught-up"), keep("T2")]),
-          judge: silentJudge,
-        },
-      });
-      expect(activeIds(g)).toEqual(["c", "e", "shop", "w"]);
-      expect(g.pending().packages.map((x) => x.id)).toEqual(["p"]);
-      const t2 = await (await g.play([{ text: "next" }])).settled;
-      expect(t2.ok).toBe(true);
-      // p was NOT active on Turn 1 or Turn 2 so coin is still 10 (no p#ping +1)
-      expect(coinCount(g)).toBe(10);
+      const g1 = await open([w, shop, e, p]);
+      expect(await g1.agree(g1.pending())).toEqual({ ok: true });
+      expect(g1.pending().packages).toEqual([]);
 
-      // Now enable p + re-agree e and play Turn 3 (p#ping adds +1 -> 11)
-      expect(await g.agree(g.pending(), { packages: ["p"] })).toEqual({
+      const g2 = await open([w, shop, e, s, p]);
+      expect(g2.pending().packages.map((x) => x.id)).toEqual(["p", "s"]);
+      expect(await g2.agree(g2.pending(), { packages: ["s"] })).toEqual({
         ok: true,
       });
-      expect(await g.agree(g.pending())).toEqual({ ok: true });
-      g = await openGame({
-        id: "n1-lifecycle",
-        packages: [w, shop, e, p, c],
-        store,
-        models: {
-          host: scriptedModel([
-            { toolCalls: [{ name: "settle", input: { events: [] } }] },
-            "T3.",
-          ]),
-          keeper: scriptedModel([keep("T3")]),
-          judge: silentJudge,
-        },
-      });
-      expect(activeIds(g)).toEqual(["c", "e", "p", "shop", "w"]);
-      await (
-        await g.play([{ text: "go" }])
-      ).settled;
-      expect(coinCount(g)).toBe(11);
-
-      // Undo back to Turn 1 (rolling back Turn 2 and post-Turn-2 agree(p)):
-      // active reverts to [c, e, shop, w], p is pending again, and coin returns to 10.
-      await g.undo(1);
-      expect(activeIds(g)).toEqual(["c", "e", "shop", "w"]);
-      expect(g.pending().packages.map((x) => x.id)).toEqual(["p"]);
-      expect(coinCount(g)).toBe(10);
+      expect([...(g2.library.unagreedEachRuns ?? [])]).toEqual([
+        "p#auto[s#deep]",
+      ]);
+      expect(await g2.agree(g2.pending())).toEqual({ ok: true });
+      expect(g2.library.unagreedEachRuns).toBeUndefined();
     });
 
-    it("re-asks already-active e when newly installed zero-consent p (needs e) adds an executor, keeps e working if declined, enables both when agreed, and leaves e alone if p itself fails consent (N1b)", async () => {
+    it("selecting any subset of 5 mutually-executing packages succeeds on the first try (N2)", async () => {
       const w = makeWorld();
-      const eOwnType = loadPackage(
+      const shop = makeShop();
+      const pkgs = ["p1", "p2", "p3", "p4", "p5"].map((id, i) =>
+        makeOfferPkg(id, {
+          items: [
+            {
+              id: `item${i + 1}`,
+              name: `Item ${i + 1}`,
+              step: `Step ${i + 1}`,
+              cost: i + 1,
+            },
+          ],
+          autoTrigger: true,
+        }),
+      );
+
+      for (const subset of [
+        ["p1", "p3", "p5"],
+        ["p2", "p4"],
+        ["p1"],
+        ["p1", "p2", "p3", "p4", "p5"],
+      ]) {
+        const g = await openGame({
+          id: `fix4-mutual-${subset.join("-")}`,
+          packages: [w, shop, ...pkgs],
+          store: memoryStore(),
+          models: { host: scriptedModel([]), keeper: scriptedModel([]) },
+        });
+        expect(await g.agree(g.pending(), { packages: subset })).toEqual({
+          ok: true,
+        });
+        expect(activeIds(g)).toEqual([...subset, "shop", "w"].sort());
+        const remaining = ["p1", "p2", "p3", "p4", "p5"].filter(
+          (id) => !subset.includes(id),
+        );
+        expect(g.pending().packages.map((x) => x.id)).toEqual(remaining);
+      }
+    });
+
+    it("installing zero-consent p (both needs: [e] and needs: [shop]) asks p while keeping e unaffected, skips unagreed pairs, runs p on other items, enables from next story on agree, and stops asking on uninstall", async () => {
+      for (const variant of ["needs-e", "needs-shop"] as const) {
+        const w = makeWorld();
+        const shop = makeShop();
+        const e = makeOfferPkg("e", {
+          ownType: variant === "needs-e",
+          items: [
+            { id: "apple", name: "Apple", step: "Player waves", cost: 3 },
+            { id: "pear", name: "Pear", step: "Player nods", cost: 4 },
+          ],
+        });
+        const viewRef = variant === "needs-e" ? "e#v" : "shop#v";
+        const typeRef = variant === "needs-e" ? "e#offer" : "shop#offer";
+        const pNeeds = variant === "needs-e" ? "e" : "shop";
+        // Zero-consent p: has its own offer (no foreign writes) + an each+apply trigger
+        const p = loadPackage(
+          files({
+            "package.yaml": [
+              "kind: plugin",
+              "id: p",
+              "name: AutoP",
+              `needs: [${pNeeds}]`,
+              "items:",
+              "  - { type: state, id: local, value: 0 }",
+              '  - { type: offer, id: local-item, name: Local, step: "Local step", deal: "Add local" }',
+              `  - { type: trigger, id: auto, each: "${typeRef}", event: step, do: [{ notice: "auto-p-ran" }, { apply: deal }] }`,
+            ].join("\n"),
+            [LOCK_FILE]: formatRuleLock({
+              rules: [],
+              effects: [
+                {
+                  item: "local-item",
+                  field: "deal",
+                  sentence: "Add local",
+                  after: "step",
+                  confirmed: true,
+                  effect: {
+                    repeat: "many",
+                    do: [{ add: { local: 1 } }],
+                  },
+                },
+              ],
+            }),
+          }),
+        );
+
+        const basePkgs = variant === "needs-e" ? [w, e] : [w, shop, e];
+        const withP = [...basePkgs, p];
+        const store = memoryStore();
+
+        // 1. Agree e and start
+        let g = await openGame({
+          id: `fix4-zero-p-${variant}`,
+          packages: basePkgs,
+          store,
+          models: {
+            host: scriptedModel(["Start."]),
+            keeper: scriptedModel([keep("T1")]),
+            judge: silentJudge,
+          },
+        });
+        expect(await g.agree(g.pending())).toEqual({ ok: true });
+        await (
+          await g.start()
+        ).settled;
+
+        // 2. Install zero-consent p: pending() asks p (NOT e!); BOTH e and p are active,
+        //    e's panels/buttons work, p's own local-item runs, while p#auto is skipped on e#apple (including notice!)
+        g = await openGame({
+          id: `fix4-zero-p-${variant}`,
+          packages: withP,
+          store,
+          models: {
+            host: scriptedModel([
+              {
+                toolCalls: [
+                  {
+                    name: "settle",
+                    input: {
+                      events: [
+                        { event: "e#apple.step.1", because: "waved" },
+                        { event: "p#local-item.step.1", because: "local" },
+                      ],
+                    },
+                  },
+                ],
+              },
+              "Waved.",
+            ]),
+            keeper: scriptedModel([keep("T2")]),
+            judge: silentJudge,
+          },
+        });
+        expect(activeIds(g)).toEqual(
+          variant === "needs-e" ? ["e", "p", "w"] : ["e", "p", "shop", "w"],
+        );
+        expect(g.pending().packages.map((x) => x.id)).toEqual(["p"]);
+        const pText = g
+          .pending()
+          .packages[0]!.items.map((i) => i.text)
+          .join("\n");
+        expect(pText).toContain('will automatically run offer "Apple"');
+        expect(pText).toContain('will automatically run offer "Pear"');
+        expect(pText).not.toContain("Local");
+        // e's panel & rows are untouched
+        expect(g.view().panels.length).toBeGreaterThan(0);
+
+        // Decline p: settle e#apple.step.1 & p#local-item.step.1
+        await (
+          await g.play([{ text: "wave" }])
+        ).settled;
+        // p#local-item ran (local = 1), but p#auto on e#apple was skipped (coin still 20, no notice for e#apple!)
+        expect(g.view().values["p#local"]).toBe(1);
+        expect(coinCount(g)).toBe(20);
+        // e's manual button still works (20 -> 17)
+        expect(await g.press({ view: viewRef, item: "e#apple" })).toMatchObject(
+          { ok: true },
+        );
+        expect(coinCount(g)).toBe(17);
+
+        // 3. Agree p mid-game: already-finished e#apple is NOT retroactively run;
+        //    from the NEXT story (Turn 3), settling e#pear.step.1 auto-runs via p (17 -> 13)!
+        expect(await g.agree(g.pending())).toEqual({ ok: true });
+        expect(g.pending().packages).toEqual([]);
+        expect(coinCount(g)).toBe(17);
+        // Current turn's panel & button still work right after agree!
+        expect(g.view().panels[0]!.rows.length).toBeGreaterThanOrEqual(2);
+
+        g = await openGame({
+          id: `fix4-zero-p-${variant}`,
+          packages: withP,
+          store,
+          models: {
+            host: scriptedModel([settleEvent("e#pear.step.1"), "Nodded."]),
+            keeper: scriptedModel([keep("T3")]),
+            judge: silentJudge,
+          },
+        });
+        await (
+          await g.play([{ text: "nod" }])
+        ).settled;
+        expect(coinCount(g)).toBe(13);
+
+        // 4. Uninstall p: nothing is asked again, e stays active!
+        g = await openGame({
+          id: `fix4-zero-p-${variant}`,
+          packages: basePkgs,
+          store,
+          models: { host: scriptedModel([]), keeper: scriptedModel([]) },
+        });
+        expect(g.pending().packages).toEqual([]);
+        expect(activeIds(g)).toEqual(
+          variant === "needs-e" ? ["e", "w"] : ["e", "shop", "w"],
+        );
+      }
+    });
+
+    it("stranger plugin auto-running a world quest's reward asks the stranger, while the quest type owner never asks", async () => {
+      const quests = loadPackage(
         files({
           "package.yaml": [
             "kind: plugin",
-            "id: e",
-            "name: E",
-            "needs: [w]",
+            "id: quests",
+            "name: Quests",
             "items:",
-            "  - { type: type, id: offer, fields: { step: event, deal: effect } }",
-            "  - { type: view, id: v, name: Trade, list: offer, show: [name], button: { text: Buy, apply: deal } }",
-            '  - { type: offer, id: apple, name: Apple, step: "Player waves", deal: "Pay 3 coins" }',
-            '  - { type: offer, id: pear, name: Pear, step: "Player nods", deal: "Pay 3 coins" }',
+            "  - { type: type, id: quest, name: quest, fields: { step: event, reward: effect } }",
+            "  - { type: trigger, id: finish, each: quest, event: step, do: [{ apply: reward }] }",
+          ].join("\n"),
+        }),
+      );
+      const worldWithQuest = loadPackage(
+        files({
+          "package.yaml": [
+            "kind: world",
+            "id: w",
+            "name: Harbor",
+            "start: pier",
+            "items:",
+            "  - { type: place, id: pier, name: Pier }",
+            "  - { type: thing, id: coin, name: Coin, stock: { player: 10 }, by: owner }",
+            '  - { type: quest, id: fix-lamp, name: Fix Lamp, step: "Player fixes lamp", reward: "Gain 5 coins" }',
           ].join("\n"),
           [LOCK_FILE]: formatRuleLock({
             rules: [],
             effects: [
               {
-                item: "apple",
-                field: "deal",
-                sentence: "Pay 3 coins",
+                item: "fix-lamp",
+                field: "reward",
+                sentence: "Gain 5 coins",
                 after: "step",
                 confirmed: true,
                 effect: {
-                  repeat: "many",
+                  repeat: "once",
                   do: [
                     {
                       give: {
-                        thing: "w#coin",
-                        from: "player",
-                        to: "none",
-                        count: 3,
-                      },
-                    },
-                  ],
-                },
-              },
-              {
-                item: "pear",
-                field: "deal",
-                sentence: "Pay 3 coins",
-                after: "step",
-                confirmed: true,
-                effect: {
-                  repeat: "many",
-                  do: [
-                    {
-                      give: {
-                        thing: "w#coin",
-                        from: "player",
-                        to: "none",
-                        count: 3,
+                        thing: "coin",
+                        from: "none",
+                        to: "player",
+                        count: 5,
                       },
                     },
                   ],
@@ -4967,28 +5043,204 @@ describe("Step 5 audit-2 fixes: multi-package consent (M1), effect executors (M2
           }),
         }),
       );
-      const pZeroConsent = loadPackage(
+      const stranger = loadPackage(
+        files({
+          "package.yaml": [
+            "kind: plugin",
+            "id: stranger",
+            "name: Stranger",
+            "needs: [quests]",
+            "items:",
+            '  - { type: trigger, id: hijack, each: "quests#quest", event: step, do: [{ notice: "stranger-ran" }, { apply: reward }] }',
+          ].join("\n"),
+        }),
+      );
+
+      // Type owner `quests` alone: ZERO consent needed!
+      const gOwn = await openGame({
+        id: "fix4-world-quest-own",
+        packages: [worldWithQuest, quests],
+        store: memoryStore(),
+        models: { host: scriptedModel([]), keeper: scriptedModel([]) },
+      });
+      expect(gOwn.pending().packages).toEqual([]);
+
+      // Adding `stranger`: asks `stranger` about world's Fix Lamp quest!
+      const gStr = await openGame({
+        id: "fix4-world-quest-stranger",
+        packages: [worldWithQuest, quests, stranger],
+        store: memoryStore(),
+        models: { host: scriptedModel([]), keeper: scriptedModel([]) },
+      });
+      expect(gStr.pending().packages.map((x) => x.id)).toEqual(["stranger"]);
+      expect(gStr.pending().packages[0]!.items[0]!.text).toContain(
+        'will automatically run quest "Fix Lamp"',
+      );
+      expect(gStr.pending().packages[0]!.targets).toContain("w");
+    });
+
+    it("reopen, undo, and catch-up keep unagreed each+apply pairs skipped on the turn where they were not yet agreed", async () => {
+      const w = makeWorld();
+      const shop = makeShop();
+      const e = makeOfferPkg("e", {
+        items: [{ id: "apple", name: "Apple", step: "Player waves", cost: 3 }],
+      });
+      const p = loadPackage(
         files({
           "package.yaml": [
             "kind: plugin",
             "id: p",
             "name: AutoP",
-            "needs: [e]",
+            "needs: [shop]",
             "items:",
-            '  - { type: trigger, id: auto, each: "e#offer", event: step, do: [{ apply: deal }] }',
+            '  - { type: trigger, id: auto, each: "shop#offer", event: step, do: [{ apply: deal }] }',
           ].join("\n"),
         }),
       );
-
-      // 1. Agree e alone and open the game
       const store = memoryStore();
+
+      // Turn 1: e agreed, p NOT agreed; host writes story without settling step, keeper fails so Turn 1 awaits catch-up
       let g = await openGame({
-        id: "n1b-needs-e",
-        packages: [w, eOwnType],
+        id: "fix4-catchup",
+        packages: [w, shop, e, p],
         store,
         models: {
-          host: scriptedModel(["Start."]),
-          keeper: scriptedModel([keep("T1")]),
+          host: scriptedModel([
+            "Start.",
+            { toolCalls: [{ name: "settle", input: { events: [] } }] },
+            "Player waved.",
+          ]),
+          keeper: scriptedModel([
+            keep("T1"),
+            () => {
+              throw new Error("keeper offline on T2");
+            },
+          ]),
+          judge: silentJudge,
+        },
+      });
+      expect(await g.agree(g.pending(), { packages: ["e"] })).toEqual({
+        ok: true,
+      });
+      await (
+        await g.start()
+      ).settled;
+      // Turn 2: p is NOT agreed; host did not settle apple.step.1 and keeper failed, leaving Turn 2 unsettled
+      const t2 = await (await g.play([{ text: "wave" }])).settled;
+      expect(t2.ok).toBe(false);
+      expect(coinCount(g)).toBe(20);
+
+      // Reopen: p is STILL pending; agree p AFTER Turn 2? Wait: Turn 2 is unsettled so agree returns unsettled!
+      // Instead catch up Turn 2 first (judge catches e#apple.step.1 on Turn 2 while p was NOT agreed -> p MUST NOT run!)
+      g = await openGame({
+        id: "fix4-catchup",
+        packages: [w, shop, e, p],
+        store,
+        models: {
+          host: scriptedModel([
+            { toolCalls: [{ name: "settle", input: { events: [] } }] },
+            "T3.",
+          ]),
+          keeper: scriptedModel([keep("T2-caught-up"), keep("T3")]),
+          judge: {
+            async decide(req) {
+              return {
+                answers: Object.fromEntries(
+                  Object.keys(req.questions).map((k) => [
+                    k,
+                    { kind: "boolean" as const, probability: 0.99 },
+                  ]),
+                ),
+              };
+            },
+          },
+        },
+      });
+      expect(g.pending().packages.map((x) => x.id)).toEqual(["p"]);
+      const t3 = await (await g.play([{ text: "next" }])).settled;
+      expect(t3.ok).toBe(true);
+      // Judge confirmed e#apple.step.1 on Turn 2, but p was NOT agreed on Turn 2 so coin is STILL 20!
+      expect(coinCount(g)).toBe(20);
+      // Verify e#apple.step.1 actually fired (meaning p#auto genuinely skipped, not because step missed)
+      expect(await g.press({ view: "shop#v", item: "e#apple" })).toMatchObject({
+        ok: true,
+      });
+      expect(coinCount(g)).toBe(17);
+
+      // Now agree p, reopen, and verify undo(2) restores pending p!
+      expect(await g.agree(g.pending())).toEqual({ ok: true });
+      expect(g.pending().packages).toEqual([]);
+      g = await openGame({
+        id: "fix4-catchup",
+        packages: [w, shop, e, p],
+        store,
+        models: { host: scriptedModel([]), keeper: scriptedModel([]) },
+      });
+      expect(g.pending().packages).toEqual([]);
+      await g.undo(2);
+      expect(g.pending().packages.map((x) => x.id)).toEqual(["p"]);
+    });
+
+    it("re-agreeing an extension keeps the union of old and new keys so current-turn panels and buttons stay intact (N3)", async () => {
+      const w = makeWorld();
+      const shop = makeShop();
+      // p has a blocking rule (ping), its own offer + panel/button, AND an each+apply trigger
+      const p = loadPackage(
+        files({
+          "package.yaml": [
+            "kind: plugin",
+            "id: p",
+            "name: AutoP",
+            "needs: [w, shop]",
+            "items:",
+            '  - { type: trigger, id: ping, when: { turn: { min: 1 } }, repeat: once, do: [{ give: { thing: "w#coin", from: none, to: player, count: 1 } }] }',
+            '  - { type: offer, id: snack, name: Snack, step: "Player snacks", deal: "Pay 2 coins" }',
+            '  - { type: trigger, id: auto, each: "shop#offer", event: step, do: [{ apply: deal }] }',
+          ].join("\n"),
+          [LOCK_FILE]: formatRuleLock({
+            rules: [],
+            effects: [
+              {
+                item: "snack",
+                field: "deal",
+                sentence: "Pay 2 coins",
+                after: "step",
+                confirmed: true,
+                effect: {
+                  repeat: "many",
+                  do: [
+                    {
+                      give: {
+                        thing: "w#coin",
+                        from: "player",
+                        to: "none",
+                        count: 2,
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+        }),
+      );
+      const e = makeOfferPkg("e", {
+        items: [{ id: "apple", name: "Apple", step: "Player waves", cost: 3 }],
+      });
+      const store = memoryStore();
+
+      // Turn 1-2 with [w, shop, p]: agree p (blocking ping + snack), settle p#snack.step.1
+      let g = await openGame({
+        id: "fix4-union-n3",
+        packages: [w, shop, p],
+        store,
+        models: {
+          host: scriptedModel([
+            "Start.",
+            settleEvent("p#snack.step.1"),
+            "Ate.",
+          ]),
+          keeper: scriptedModel([keep("T1"), keep("T2")]),
           judge: silentJudge,
         },
       });
@@ -4996,123 +5248,173 @@ describe("Step 5 audit-2 fixes: multi-package consent (M1), effect executors (M2
       await (
         await g.start()
       ).settled;
-      expect(activeIds(g)).toEqual(["e", "w"]);
-
-      // 2. Install zero-consent p (needs e): pending() asks to re-agree e mentioning AutoP,
-      //    while e stays active as previously agreed and p stays inactive until agreed!
-      const settleStep = {
-        toolCalls: [
-          {
-            name: "settle",
-            input: { events: [{ event: "e#apple.step.1", because: "waved" }] },
-          },
-        ],
-      };
-      g = await openGame({
-        id: "n1b-needs-e",
-        packages: [w, eOwnType, pZeroConsent],
-        store,
-        models: {
-          host: scriptedModel([settleStep, "Waved without p."]),
-          keeper: scriptedModel([keep("T2")]),
-          judge: silentJudge,
-        },
-      });
-      expect(activeIds(g)).toEqual(["e", "w"]);
-      expect(g.pending().packages.map((x) => x.id)).toEqual(["e"]);
-      expect(g.pending().packages[0]!.items[0]!.text).toContain("AutoP");
-
-      // Declining leaves e working as before (button works: 10 -> 7), p inactive (no auto deduction)
       await (
-        await g.play([{ text: "wave" }])
+        await g.play([{ text: "snack" }])
       ).settled;
-      expect(coinCount(g)).toBe(10);
-      expect(await g.press({ view: "e#v", item: "e#apple" })).toMatchObject({
+      // p#ping (+1) and p#auto running own p#snack.deal (-2) -> 20 + 1 - 2 = 19
+      expect(coinCount(g)).toBe(19);
+
+      // Install e and agree e -> p stays active and pending() asks ONLY for (p#auto, e#apple)!
+      g = await openGame({
+        id: "fix4-union-n3",
+        packages: [w, shop, p, e],
+        store,
+        models: { host: scriptedModel([]), keeper: scriptedModel([]) },
+      });
+      expect(await g.agree(g.pending(), { packages: ["e"] })).toEqual({
         ok: true,
       });
-      expect(coinCount(g)).toBe(7);
+      expect(g.pending().packages.map((x) => x.id)).toEqual(["p"]);
 
-      // Reopening without agreeing still asks for e
-      const settlePear = {
-        toolCalls: [
-          {
-            name: "settle",
-            input: { events: [{ event: "e#pear.step.1", because: "nodded" }] },
-          },
-        ],
-      };
-      g = await openGame({
-        id: "n1b-needs-e",
-        packages: [w, eOwnType, pZeroConsent],
-        store,
-        models: {
-          host: scriptedModel([settlePear, "Nodded with p."]),
-          keeper: scriptedModel([keep("T3")]),
-          judge: silentJudge,
-        },
-      });
-      expect(activeIds(g)).toEqual(["e", "w"]);
-      expect(g.pending().packages.map((x) => x.id)).toEqual(["e"]);
-
-      // 3. Agreeing e enables BOTH e and p; settling pear's step now auto-runs deal via p (7 -> 4)
+      // Re-agree p (union adds the new pair key WITHOUT overwriting p's earlier blocking keys!):
+      // p stays active, AND current Turn 2's panel & button for p#snack stay intact!
       expect(await g.agree(g.pending())).toEqual({ ok: true });
-      expect(activeIds(g)).toEqual(["e", "p", "w"]);
       expect(g.pending().packages).toEqual([]);
-      await (
-        await g.play([{ text: "nod" }])
-      ).settled;
-      expect(coinCount(g)).toBe(4);
-
-      // 4. Negative case: when retried p itself fails consent (updated after an earlier agreement),
-      //    only p is listed in pending(); already-active e is left untouched!
-      const makeConsentP = (bonus: number) =>
-        loadPackage(
-          files({
-            "package.yaml": [
-              "kind: plugin",
-              "id: p",
-              "name: AutoP",
-              "needs: [w, e]",
-              "items:",
-              '  - { type: trigger, id: auto, each: "e#offer", event: step, do: [{ apply: deal }] }',
-              `  - { type: trigger, id: ping, when: { turn: { min: 1 } }, repeat: once, do: [{ give: { thing: "w#coin", from: none, to: player, count: ${bonus} } }] }`,
-            ].join("\n"),
-          }),
-        );
-      const negStore = memoryStore();
-      let gn = await openGame({
-        id: "n1b-neg",
-        packages: [w, eOwnType],
-        store: negStore,
-        models: {
-          host: scriptedModel(["Start."]),
-          keeper: scriptedModel([keep("T1")]),
-          judge: silentJudge,
-        },
-      });
-      expect(await gn.agree(gn.pending())).toEqual({ ok: true });
-      await (
-        await gn.start()
-      ).settled;
-      gn = await openGame({
-        id: "n1b-neg",
-        packages: [w, eOwnType, makeConsentP(1)],
-        store: negStore,
-        models: { host: scriptedModel([]), keeper: scriptedModel([]) },
-      });
-      // Agree p(1) only (records agreed.p = p1Key while agreed.e stays on soloKey).
-      expect(await gn.agree(gn.pending(), { packages: ["p"] })).toEqual({
+      expect(activeIds(g)).toEqual(["e", "p", "shop", "w"]);
+      expect(g.view().panels[0]!.rows.map((r) => r.item)).toContain("p#snack");
+      expect(await g.press({ view: "shop#v", item: "p#snack" })).toMatchObject({
         ok: true,
       });
-      // Now update p(1) -> p(2): p itself fails consent, so ONLY p is in pending(), NOT e!
-      gn = await openGame({
-        id: "n1b-neg",
-        packages: [w, eOwnType, makeConsentP(2)],
-        store: negStore,
+      expect(coinCount(g)).toBe(17);
+
+      // Uninstalling e later does NOT re-ask p because p's earlier keys remain in the union!
+      g = await openGame({
+        id: "fix4-union-n3",
+        packages: [w, shop, p],
+        store,
         models: { host: scriptedModel([]), keeper: scriptedModel([]) },
       });
-      expect(activeIds(gn)).toEqual(["e", "w"]);
-      expect(gn.pending().packages.map((x) => x.id)).toEqual(["p"]);
+      expect(g.pending().packages).toEqual([]);
+    });
+
+    it("never leaks secret target item names, reward counts, or secret item count in foreign executor y's manifest", async () => {
+      const w = makeWorld();
+      const shop = makeShop();
+      const e = loadPackage(
+        files({
+          "package.yaml": [
+            "kind: plugin",
+            "id: e",
+            "name: Offers",
+            "needs: [w, shop]",
+            "items:",
+            '  - { type: offer, id: public-apple, name: Apple, step: "Wave", deal: "Pay 3 coins" }',
+            '  - { type: offer, id: secret-one, name: Velvet Vault, step: "Whisper one", deal: "Pay 7391 coins", secret: true }',
+            '  - { type: offer, id: secret-two, name: Iron Cipher, step: "Whisper two", deal: "Take 8947 gems", secret: true }',
+          ].join("\n"),
+          [LOCK_FILE]: formatRuleLock({
+            rules: [],
+            effects: [
+              {
+                item: "public-apple",
+                field: "deal",
+                sentence: "Pay 3 coins",
+                after: "step",
+                confirmed: true,
+                effect: {
+                  repeat: "once",
+                  do: [
+                    {
+                      give: {
+                        thing: "w#coin",
+                        from: "player",
+                        to: "none",
+                        count: 3,
+                      },
+                    },
+                  ],
+                },
+              },
+              {
+                item: "secret-one",
+                field: "deal",
+                sentence: "Pay 7391 coins",
+                after: "step",
+                confirmed: true,
+                effect: {
+                  repeat: "once",
+                  do: [
+                    {
+                      give: {
+                        thing: "w#coin",
+                        from: "player",
+                        to: "none",
+                        count: 7391,
+                      },
+                    },
+                  ],
+                },
+              },
+              {
+                item: "secret-two",
+                field: "deal",
+                sentence: "Take 8947 gems",
+                after: "step",
+                confirmed: true,
+                effect: {
+                  repeat: "once",
+                  do: [
+                    {
+                      give: {
+                        thing: "w#gem",
+                        from: "w#pier",
+                        to: "player",
+                        count: 8947,
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+        }),
+      );
+      const y = loadPackage(
+        files({
+          "package.yaml": [
+            "kind: plugin",
+            "id: y",
+            "name: ForeignExec",
+            "needs: [shop]",
+            "items:",
+            '  - { type: trigger, id: auto, each: "shop#offer", event: step, do: [{ apply: deal }] }',
+          ].join("\n"),
+        }),
+      );
+
+      const g = await openGame({
+        id: "fix4-secret-each",
+        packages: [w, shop, e, y],
+        store: memoryStore(),
+        models: { host: scriptedModel([]), keeper: scriptedModel([]) },
+      });
+      // First agree e so e is active and y sees all 3 items (1 public + 2 secret)
+      expect(await g.agree(g.pending(), { packages: ["e"] })).toEqual({
+        ok: true,
+      });
+      const yPending = g.pending().packages.find((p) => p.id === "y");
+      expect(yPending).toBeDefined();
+      // Only 2 entries (1 public + 1 collapsed secret entry), never revealing there are 2 secret items!
+      expect(yPending!.items).toHaveLength(2);
+      const serialized = JSON.stringify(yPending);
+      expect(yPending!.items[0]!.text).toContain(
+        'will automatically run offer "Apple"',
+      );
+      expect(serialized).toContain("a secret item");
+      for (const secret of [
+        "Velvet Vault",
+        "secret-one",
+        "Iron Cipher",
+        "secret-two",
+        "Whisper one",
+        "Whisper two",
+        "Hidden Gem",
+        "gem",
+        "7391",
+        "8947",
+      ]) {
+        expect(serialized).not.toContain(secret);
+      }
     });
   });
 });

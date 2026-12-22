@@ -8,6 +8,7 @@ export {
   flatText,
   formatDuplicateGiveHints,
   formatEffectWaitSuffix,
+  formatForeignEachApply,
   formatRuleListing,
   formatRuleSentenceBlock,
   mentionsAnySecret,

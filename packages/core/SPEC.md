@@ -501,13 +501,26 @@ that `needs` it stay inactive while the world plays on.
   the chosen one restores the world's original rule.
 - Only items whose current behavior keys were agreed to are allowed to run,
   including when rebuilding an earlier turn's library for panels or catch-up.
-  Updating an extension asks again whenever changes are added or altered
-  (including renaming or copying a trigger, editing a counting rule's event,
-  changing an effect sentence, its waited events, or which triggers/buttons run
-  it, or a world upgrade changing an inherited condition, repeat mode, or
-  counting rule). Editing prose, removing a rule, or a world upgrade that
-  deletes a replaced target does not ask again; a missing target simply skips
-  that one replacement with a notice.
+  Re-agreeing adds new keys onto previously agreed keys rather than replacing
+  them (undo still rolls them back with the log), so earlier turns' panels and
+  buttons remain valid. Updating an extension asks again whenever changes are
+  added or altered (including renaming or copying a trigger, editing a counting
+  rule's event, changing an effect sentence, its waited events, or which
+  trusted triggers/buttons—the item's own package, the type's plugin, the item
+  package's transitive `needs`, or the world—run it, or a world upgrade
+  changing an inherited condition, repeat mode, or counting rule). Editing
+  prose, removing a rule, or a world upgrade that deletes a replaced target
+  does not ask again; a missing target simply skips that one replacement with
+  a notice.
+- When an unrelated plugin uses `each` + `apply` to automatically execute
+  effects on items of another package (including the world) outside that item's
+  trusted executors, consent is asked on the **executing plugin's** manifest
+  (one entry per `(trigger, item)` pair with any installed package, agreed to
+  or not; one package's secret items share a single redacted entry) so
+  installing or removing unrelated packages never invalidates an existing
+  package's agreement. Unagreed pairs simply skip execution while
+  both packages remain active, and agreeing mid-game applies from the next
+  story without retroactively firing already-finished items.
 - Adding or agreeing to an extension mid-game takes effect from the next story:
   new characters, places, things, rules and panels appear in `view()` once that
   story records them in the log.

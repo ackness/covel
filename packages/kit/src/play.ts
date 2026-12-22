@@ -357,8 +357,8 @@ async function handlePendingConsent(params: {
       } else if (interactive && io.readLine && agreeFlags === undefined) {
         const prompt = alreadyActive
           ? zh
-            ? `是否同意「${pkg.name}」的这些变更？[y/N] `
-            : `Accept these changes for "${pkg.name}"? [y/N] `
+            ? `是否同意「${pkg.name}」自动执行上面这些？[y/N] `
+            : `Allow "${pkg.name}" to automatically run the above? [y/N] `
           : zh
             ? `是否启用「${pkg.name}」？[y/N] `
             : `Enable "${pkg.name}"? [y/N] `;
@@ -369,8 +369,8 @@ async function handlePendingConsent(params: {
           io.write(
             alreadyActive
               ? zh
-                ? `「${pkg.name}」（${pkg.id}）照旧启用，新的变更未启用。`
-                : `Keeping "${pkg.name}" (${pkg.id}) as previously agreed; new changes stay inactive.`
+                ? `「${pkg.name}」照旧启用，上面这些先不执行。`
+                : `"${pkg.name}" stays active; the automatic runs above are skipped for now.`
               : zh
                 ? `已停用扩展「${pkg.name}」（${pkg.id}），世界照常运行。`
                 : `Skipped extension "${pkg.name}" (${pkg.id}); playing without it.`,
@@ -380,8 +380,8 @@ async function handlePendingConsent(params: {
         io.write(
           alreadyActive
             ? zh
-              ? `「${pkg.name}」（${pkg.id}）照旧启用，新的变更尚未同意；加 --agree ${pkg.id} 以同意。`
-              : `Extension "${pkg.name}" (${pkg.id}) stays active as previously agreed; pass --agree ${pkg.id} to accept the new changes.`
+              ? `「${pkg.name}」照旧启用，上面这些先不执行；加 --agree ${pkg.id} 以同意。`
+              : `"${pkg.name}" stays active; the automatic runs above are skipped for now. Pass --agree ${pkg.id} to allow them.`
             : zh
               ? `扩展「${pkg.name}」（${pkg.id}）未同意，暂不启用；加 --agree ${pkg.id} 以启用。`
               : `Extension "${pkg.name}" (${pkg.id}) is inactive without consent; pass --agree ${pkg.id} to enable it.`,

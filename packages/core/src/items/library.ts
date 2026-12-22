@@ -1349,6 +1349,7 @@ const EMPTY_ENTRYPOINTS: EffectEntrypoints = {
 /** Indexes which active `each` triggers and view buttons can execute each `(typeRef, field)`. */
 function collectEffectEntrypoints(
   items: Iterable<Item>,
+  allowedPackages?: ReadonlySet<string>,
 ): Map<string, EffectEntrypoints> {
   const map = new Map<
     string,
@@ -1368,6 +1369,7 @@ function collectEffectEntrypoints(
     return entry;
   };
   for (const item of items) {
+    if (allowedPackages && !allowedPackages.has(item.package)) continue;
     if (item.type === "trigger" && item.each) {
       for (const outcome of item.outcomes) {
         for (const action of outcome.do) {
@@ -1391,10 +1393,12 @@ export function findEffectEntrypoints(
   items: Iterable<Item>,
   typeRef: string,
   field: string,
+  allowedPackages?: ReadonlySet<string>,
 ): EffectEntrypoints {
   return (
-    collectEffectEntrypoints(items).get(`${typeRef}\0${field}`) ??
-    EMPTY_ENTRYPOINTS
+    collectEffectEntrypoints(items, allowedPackages).get(
+      `${typeRef}\0${field}`,
+    ) ?? EMPTY_ENTRYPOINTS
   );
 }
 

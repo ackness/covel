@@ -44,6 +44,7 @@ type Parts = Pick<
   | "abilities"
   | "guards"
   | "turnEnds"
+  | "unagreedEachRuns"
 >;
 type Entry = {
   readonly type?: Item["type"];
@@ -156,8 +157,16 @@ export function makeLibrary(parts: Parts): Library {
     list.sort((a, b) => (a.ref < b.ref ? -1 : 1));
   const triggers = buildTriggers(parts.items);
   // Field by field: a library made from another must not take over its `only`.
-  const { packages, problems, start, items, abilities, guards, turnEnds } =
-    parts;
+  const {
+    packages,
+    problems,
+    start,
+    items,
+    abilities,
+    guards,
+    turnEnds,
+    unagreedEachRuns,
+  } = parts;
   return {
     packages,
     problems,
@@ -166,6 +175,9 @@ export function makeLibrary(parts: Parts): Library {
     abilities,
     guards,
     turnEnds,
+    ...(unagreedEachRuns && unagreedEachRuns.size > 0
+      ? { unagreedEachRuns }
+      : {}),
     triggers,
     resolve: (name, from, kinds) =>
       resolveEntry(parts.items, name, from, true, kinds),

@@ -59,6 +59,23 @@ export function formatEffectWaitSuffix(
     : ` (events: ${steps.join(" -> ")})`;
 }
 
+/** Formats one foreign `each`+`apply` entry shown on the executing plugin's consent manifest. */
+export function formatForeignEachApply(params: {
+  readonly typeLabel: string;
+  readonly itemName: string;
+  readonly waitSuffix: string;
+  readonly bodies: readonly string[];
+  readonly lang: PlainLanguage;
+}): string {
+  const { typeLabel, itemName, waitSuffix, bodies, lang } = params;
+  const zh = lang === "zh";
+  const head = zh
+    ? `会自动执行 ${typeLabel}「${itemName}」${waitSuffix}`
+    : `will automatically run ${typeLabel} "${itemName}"${waitSuffix}`;
+  if (bodies.length === 0) return head;
+  return `${head}${zh ? "：" : ":"}\n${bodies.join("\n")}`;
+}
+
 /** True when `text` mentions the name or id of any secret item in `items`. */
 export function mentionsAnySecret(
   text: string,
@@ -269,6 +286,8 @@ interface DescribeItemOptions {
   readonly redactSecrets?: boolean;
   readonly originals?: ReadonlyMap<string, TriggerItem>;
   readonly originalSentences?: ReadonlyMap<string, string>;
+  /** When set, limits which packages count as executors when describing an effect. */
+  readonly executorPackages?: ReadonlySet<string>;
 }
 
 /** Renders one LoadedRule's translated items into plain language (empty if untranslated/missing). */
@@ -311,7 +330,12 @@ export function describeEffect(
           : `After ${eff.after} happens, `;
 
   const entrypoints = ctx.library
-    ? findEffectEntrypoints(ctx.library.items.values(), eff.typeRef, eff.field)
+    ? findEffectEntrypoints(
+        ctx.library.items.values(),
+        eff.typeRef,
+        eff.field,
+        ctx.executorPackages,
+      )
     : { triggerPackages: [], hasButton: false };
   const rawExec = formatEffectExecutor(entrypoints, ctx.library, zh);
   const exec =
