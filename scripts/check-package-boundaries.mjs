@@ -24,6 +24,8 @@ const layers = {
   "ai-provider": ["shared"],
   approval: ["shared"],
   context: ["shared", "plugin-handlers-utils"],
+  // The rebuilt kernel. It stays free of every other workspace package.
+  core: [],
   create: ["context", "shared"],
   events: ["shared"],
   memory: ["shared", "store", "plugin-handlers-utils"],

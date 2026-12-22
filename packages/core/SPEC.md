@@ -1,0 +1,178 @@
+# Covel package format
+
+A world, a gameplay plugin, an extension of someone else's world, and the glue
+between two plugins are all the same thing: **a package**. A package is a folder
+with a `package.yaml` and any number of **items**.
+
+A package never needs to know which other packages are active. During play, a
+host agent reads all of them and connects them; code only keeps the data valid.
+
+## package.yaml
+
+```yaml
+id: mist-harbor # or team/name
+name: 雾港
+version: 1.0.0
+language: zh-CN
+start: arrival # the opening item; a package with a start can be played
+suggests: [covel/dice] # goes well together, not required
+```
+
+Only `id` is required. A package that extends others lists them in
+`needs: [mist-harbor, covel/weather]`; it stays inactive while one is missing.
+
+## Items
+
+Everything in a package is an item: a `type`, an `id` and content.
+
+- A Markdown file is one item. Its body is the item's `text`; frontmatter holds
+  the other fields. Without frontmatter it is a `note` named after the file.
+- A YAML or JSON file holds a list in `items`. Every other field of the file is
+  a default for all of its items. A YAML file can hold several documents.
+
+File and folder names mean nothing, except `code/`, `assets/`, `locales/`,
+`setup.md` and `README.md`.
+
+Every item can have:
+
+| Field                     | Meaning                                                                                             |
+| ------------------------- | --------------------------------------------------------------------------------------------------- |
+| `id`                      | Letters, digits, `-` and `_` of any script. Defaults to the `name`, or to the file name in Markdown |
+| `name`                    | Shown to people. Defaults to the `id`                                                               |
+| `text`                    | Prose for the host                                                                                  |
+| `secret: true`            | Only the host sees it, never a player's screen                                                      |
+| `about: mist-harbor#mara` | Adds to another item: whoever looks that item up finds this one too                                 |
+| `keys: [fog, 雾]`         | Extra words that bring this item to the host's attention                                            |
+
+## Types the kernel knows
+
+| Type        | Purpose                                                                                                                   |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `note`      | Setting, places, factions, advice for the host. `always: true` keeps it in front of the host every turn; keep those short |
+| `character` | A person. `playable: true` offers the character to players. Add any other fields you like                                 |
+| `state`     | Something that changes during play                                                                                        |
+| `playbook`  | How to run a kind of scene. The host sees `summary` and reads `text` when it fits                                         |
+| `trigger`   | Something that must happen when a condition is met                                                                        |
+| `type`      | Defines a new type for others to fill in                                                                                  |
+| `view`      | A custom panel (reserved; states get a panel by default)                                                                  |
+
+**A type nobody defines is fine.** The item is material the host can find and
+read. When a package that defines the type is active, matching items are checked
+against it. An item that does not fit stays readable material, with a notice.
+
+### state
+
+```yaml
+type: state
+items:
+  - id: lamp-oil
+    name: 灯油
+    value: 40 # the starting value; its kind is the state's kind
+    min: 0
+    max: 100
+    rule: 灯塔每亮一小时大约用掉 5，有人添油时增加。
+  - id: sky
+    value: 晴
+    options: [晴, 雨, 雾]
+    rule: 随时间自然变化，一天最多变两次。
+  - id: trust
+    each: character # one value per character
+    value: 0
+    min: -5
+    max: 5
+    rule: 角色看到玩家守信或失信时变化，一次最多 1。
+  - id: health
+    each: character
+    value: { hp: 10, wounds: [] }
+    fields: { hp: { min: 0, max: 10 } }
+    by: code # only this package's abilities may change it
+```
+
+A value is a number, text, a flag (`true`/`false`), a list or a record. Without a
+`value`, give its `kind`: `number`, `text`, `flag`, `list` or `record`; it starts empty.
+`rule` says in plain words when it changes. The host and the keeper follow it.
+
+### trigger
+
+```yaml
+type: trigger
+items:
+  - id: lamp-out
+    when: { lamp-oil: { max: 0 } } # an object: checked by code
+    do:
+      - set: { harbor-open: false }
+      - tell: 灯灭了。港外传来撞船的声音。
+  - id: first-alone
+    when: 玩家第一次独自走进灯塔 # a sentence: judged by an agent
+    once: true
+    do:
+      - tell: 楼上有脚步声。
+```
+
+- A condition object compares states: `lamp-oil: 0` (equal), or `is`, `not`,
+  `min`, `max`, `in`, `has`. Several entries must all hold. Combine with `all`, `any` and
+  `not`. `turn` is the number of the current turn. `trust[mara]` names one character,
+  `trust[*]` means any of them.
+- It fires when the condition becomes true, and again only after it was false in
+  between. `once: true` limits it to one time per game. A trigger fires at most once a
+  turn.
+- `do` has four actions: `set`, `add`, `tell` (the host must bring it into the next
+  turn) and `call: { ability: check, input: {...} }`.
+
+There is no arithmetic and there are no variables. For more, write a `playbook`
+or code.
+
+### type
+
+```yaml
+type: type
+items:
+  - id: weather
+    fields:
+      effect: text
+      danger: { kind: number, min: 0, max: 3, optional: true }
+```
+
+Others then write `type: weather`. If two active packages define the same type,
+write its full name, `covel/weather#weather`.
+
+## Naming other items
+
+Inside a package use the bare `id`. For another package's item write
+`package#id`. `health[mara].hp` reaches into one character's record.
+
+Extensions only add. No package can change or remove another package's items.
+
+## Code
+
+Write code only for what must be computed exactly: dice, combat, trade.
+`code/index.js` has one default export:
+
+```js
+export default {
+  abilities: {
+    check: {
+      description:
+        "Decide an uncertain action by dice. Call it before telling the outcome.",
+      input: {
+        action: "text",
+        bonus: { kind: "number", min: -5, max: 5, optional: true },
+      },
+      run({ bonus = 0 }, ctx) {
+        const roll = ctx.random(20) + bonus;
+        return { roll, success: roll >= 12 };
+      },
+    },
+  },
+  // onTurnEnd(ctx) {}
+  // guard(change, ctx) { return "reason to refuse" }
+};
+```
+
+Field shorthand is the same everywhere: a kind, or an object with `kind` and its
+limits.
+
+## When something is wrong
+
+One broken item is skipped, and the report names its file, line, item and field.
+The rest of the package still works. `covel check <folder>` lists every problem.

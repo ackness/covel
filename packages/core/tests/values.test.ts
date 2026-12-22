@@ -1,0 +1,126 @@
+import { describe, expect, it } from "vitest";
+import { applyChange, misfit, sameJson } from "../src/values.js";
+import { formatRef, idFromName, parseRef } from "../src/refs.js";
+import type { ValueSpec } from "../src/types.js";
+
+const oil: ValueSpec = { kind: "number", min: 0, max: 100 };
+const health: ValueSpec = {
+  kind: "record",
+  fields: {
+    hp: { spec: { kind: "number", min: 0, max: 10 }, optional: false },
+    wounds: { spec: { kind: "list" }, optional: false },
+  },
+};
+
+describe("applyChange", () => {
+  it("stops an addition at the limit and says so", () => {
+    expect(applyChange(oil, 3, [], { add: -5 })).toEqual({
+      ok: true,
+      value: 0,
+      note: "stopped at the limit 0",
+    });
+  });
+
+  it("refuses to set past a limit", () => {
+    expect(applyChange(oil, 3, [], { set: 101 })).toEqual({
+      ok: false,
+      reason: "must be at most 100",
+    });
+  });
+
+  it("changes one field and keeps the others", () => {
+    expect(
+      applyChange(health, { hp: 9, wounds: ["cut"] }, ["hp"], { add: -4 }),
+    ).toEqual({ ok: true, value: { hp: 5, wounds: ["cut"] } });
+  });
+
+  it.each([
+    [["mp"], { set: 1 }, 'has no field "mp"; it has: hp, wounds'],
+    [
+      ["hp"],
+      { push: 1 },
+      'field "hp" is a number; push and remove work on lists',
+    ],
+    [
+      ["hp"],
+      { set: 1, add: 1 },
+      'field "hp" needs exactly one of set, add, push, remove',
+    ],
+    [["wounds"], { remove: "burn" }, 'field "wounds" does not hold "burn"'],
+  ])("explains why %j %j is refused", (path, operation, reason) => {
+    expect(applyChange(health, { hp: 9, wounds: [] }, path, operation)).toEqual(
+      {
+        ok: false,
+        reason,
+      },
+    );
+  });
+
+  it("removes a record from a list by name", () => {
+    expect(
+      applyChange({ kind: "list" }, [{ name: "rope" }, "lamp"], [], {
+        remove: "rope",
+      }),
+    ).toEqual({ ok: true, value: ["lamp"] });
+  });
+
+  it("grows an open record, and keeps odd keys as plain data", () => {
+    const open: ValueSpec = { kind: "record" };
+    expect(applyChange(open, {}, ["visits"], { set: 1 })).toEqual({
+      ok: true,
+      value: { visits: 1 },
+    });
+    const odd = applyChange(open, {}, ["__proto__"], { set: { admin: true } });
+    expect(odd.ok && Object.keys(odd.value as object)).toEqual(["__proto__"]);
+    expect(({} as { admin?: boolean }).admin).toBeUndefined();
+  });
+});
+
+describe("misfit", () => {
+  it("accepts optional fields that are absent", () => {
+    const spec: ValueSpec = {
+      kind: "record",
+      fields: { note: { spec: { kind: "text" }, optional: true } },
+    };
+    expect(misfit(spec, {})).toBeUndefined();
+    expect(misfit(spec, { note: 1 })).toBe('field "note" must be text');
+  });
+
+  it("limits what nobody described", () => {
+    let deep: unknown = 1;
+    for (let i = 0; i < 9; i++) deep = [deep];
+    expect(misfit({ kind: "list" }, deep as never)).toContain("nested deeper");
+  });
+});
+
+describe("sameJson", () => {
+  it("ignores the order of keys, not of entries", () => {
+    expect(sameJson({ a: 1, b: 2 }, { b: 2, a: 1 })).toBe(true);
+    expect(sameJson([1, 2], [2, 1])).toBe(false);
+  });
+});
+
+describe("refs", () => {
+  it.each([
+    "灯油",
+    "mist-harbor#lamp-oil",
+    "covel/weather#sky",
+    "trust[mist-harbor#mara]",
+    "health[mara].hp",
+    "trust[*]",
+  ])("reads and writes %s", (text) => {
+    expect(formatRef(parseRef(text)!)).toBe(text);
+  });
+
+  it.each(["", "a b", "#x", "Team/pack#x", "a.b[c]", "a[]"])(
+    "refuses %j",
+    (text) => {
+      expect(parseRef(text)).toBeUndefined();
+    },
+  );
+
+  it("makes an ID from a name", () => {
+    expect(idFromName("  Old Lighthouse! ")).toBe("old-lighthouse");
+    expect(idFromName("雾 港")).toBe("雾-港");
+  });
+});
