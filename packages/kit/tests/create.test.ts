@@ -16,6 +16,8 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   buildLibrary,
+  foldLog,
+  formatCreateRecord,
   GENERATED_ITEMS_FILE,
   GENERATED_PACKAGE_FILE,
   IDEA_FILE,
@@ -24,6 +26,7 @@ import {
   openGame,
   parseCreateRecord,
   RECORD_FILE,
+  thingCount,
 } from "@covel/core";
 import { memoryStore, scriptedModel, silentJudge } from "@covel/core/testing";
 import { checkPackages } from "../src/check.js";
@@ -229,6 +232,27 @@ const SALT_ROUND_1 = {
             },
           },
           {
+            from: [7],
+            item: {
+              type: "state",
+              id: "envoy-suspicion",
+              name: "盐官疑心",
+              value: 0,
+              secret: true,
+            },
+          },
+          {
+            from: [7],
+            item: {
+              type: "character",
+              id: "shadow-spy",
+              name: "暗探",
+              at: "yard",
+              secret: true,
+              text: "潜伏在院子屋檐下的盐官耳目。",
+            },
+          },
+          {
             from: [8],
             item: {
               type: "quest",
@@ -339,6 +363,14 @@ const SALT_ROUND_2 = {
               name: "井台石碑",
               text: "刻着旧盐道年份的石碑。",
             },
+          },
+        ],
+        // Model tries to re-ask an already-answered question -> must be dropped automatically!
+        questions: [
+          {
+            question: "老茶壶归谁、有几只？",
+            why: "重复发问测试",
+            suggest: "玩家开局持有 1 只老茶壶。",
           },
         ],
         done: true,
@@ -532,22 +564,27 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
     ]);
     const keeper = scriptedModel([rec, rec, rec]);
 
+    const store = memoryStore();
     const game = await openGame({
       id: "salt-game",
       library: lib,
-      store: memoryStore(),
+      store,
       models: { host, keeper, judge: silentJudge },
     });
 
     await (
       await game.start()
     ).settled;
-    // Before finding the bronze seal, ZERO secrets appear in player view!
+    // Before finding the bronze seal, ZERO secrets (including secret state & secret character at yard) appear in player view!
     const openingViewJson = JSON.stringify(game.view());
     expect(openingViewJson).not.toContain("铜印");
     expect(openingViewJson).not.toContain("官印");
     expect(openingViewJson).not.toContain("seal-truth");
     expect(openingViewJson).not.toContain("bronze-seal");
+    expect(openingViewJson).not.toContain("盐官疑心");
+    expect(openingViewJson).not.toContain("envoy-suspicion");
+    expect(openingViewJson).not.toContain("暗探");
+    expect(openingViewJson).not.toContain("shadow-spy");
     expect(game.view().things.map((t) => `${t.thing.id}x${t.count}`)).toEqual([
       "teapotx1",
     ]);
@@ -566,17 +603,33 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
     await (
       await game.play([{ text: "回来把结果告诉苏晚" }])
     ).settled;
-    // Quest completed, notice emitted, reward gave 2 silver coins!
+    // Quest completed (both steps done!), notice emitted, reward transferred 2 silver coins from a-mu (3 -> 1)!
+    const stepsAfterT2 = game
+      .view()
+      .panels[0]!.rows[0]!.cells.find((c) => c.kind === "steps")!;
+    expect(stepsAfterT2.kind === "steps" && stepsAfterT2.done).toEqual([
+      "玩家检查盐库里的破盐袋",
+      "玩家把结果告诉苏晚",
+    ]);
     expect(game.view().notices.some((n) => n.text.includes("清点盐袋"))).toBe(
       true,
     );
     expect(
       Object.fromEntries(game.view().things.map((t) => [t.thing.id, t.count])),
     ).toEqual({ teapot: 1, "silver-coin": 2 });
+    const finalState = foldLog((await store.read("salt-game")).entries);
+    const coinItem = lib.items.get("salt-post#silver-coin");
+    expect(
+      coinItem?.type === "thing"
+        ? thingCount(coinItem, "salt-post#a-mu", finalState)
+        : -1,
+    ).toBe(1);
     // Secrets STILL hidden from player view!
     const afterT2Json = JSON.stringify(game.view());
     expect(afterT2Json).not.toContain("铜印");
     expect(afterT2Json).not.toContain("官印");
+    expect(afterT2Json).not.toContain("盐官疑心");
+    expect(afterT2Json).not.toContain("暗探");
     host.assertDone();
     keeper.assertDone();
 
@@ -853,6 +906,163 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
     });
     expect(resMid.exitCode).toBe(0);
     expect(readFileSync(path.join(dir, IDEA_FILE), "utf-8")).toBe(midEditText);
+
+    // 4. Concurrent record mutation by another covel create (both existing record and first-time race) -> refuses to write!
+    const raceDir = path.join(makeTempDir(), "rec-race");
+    mkdirSync(raceDir, { recursive: true });
+    writeFileSync(path.join(raceDir, IDEA_FILE), SALT_POST_IDEA, "utf-8");
+    expect(
+      (
+        await runCreate({
+          dir: raceDir,
+          withDirs: [questsDir],
+          model: scriptedModel([SALT_ROUND_1]),
+        })
+      ).exitCode,
+    ).toBe(0);
+    const slowA = await runCreate({
+      dir: raceDir,
+      withDirs: [questsDir],
+      model: scriptedModel([
+        async () => {
+          // Process B drops #5 while Process A is waiting on the model!
+          expect(
+            (
+              await runCreate({
+                dir: raceDir,
+                withDirs: [questsDir],
+                drop: ["5"],
+              })
+            ).exitCode,
+          ).toBe(0);
+          return { toolCalls: [{ name: "draft", input: { done: true } }] };
+        },
+      ]),
+    });
+    expect(slowA.exitCode).toBe(1);
+    expect(slowA.stderr).toContain("另一个 covel create");
+    // B's drop of #5 stayed intact (was NOT resurrected by A!).
+    const recAfterRace = parseCreateRecord(
+      readFileSync(path.join(raceDir, RECORD_FILE), "utf-8"),
+    );
+    expect(recAfterRace.ok).toBe(true);
+    if (recAfterRace.ok) {
+      expect(recAfterRace.record.suggestions.map((s) => s.number)).toEqual([4]);
+    }
+
+    // Two concurrent first-time organizes: B finishes first -> A refuses to overwrite!
+    const firstRaceDir = path.join(makeTempDir(), "first-race");
+    mkdirSync(firstRaceDir, { recursive: true });
+    writeFileSync(path.join(firstRaceDir, IDEA_FILE), SALT_POST_IDEA, "utf-8");
+    const firstA = await runCreate({
+      dir: firstRaceDir,
+      withDirs: [questsDir],
+      model: scriptedModel([
+        async () => {
+          expect(
+            (
+              await runCreate({
+                dir: firstRaceDir,
+                withDirs: [questsDir],
+                model: scriptedModel([SALT_ROUND_1]),
+              })
+            ).exitCode,
+          ).toBe(0);
+          return SALT_ROUND_1;
+        },
+      ]),
+    });
+    expect(firstA.exitCode).toBe(1);
+    expect(firstA.stderr).toContain("另一个 covel create");
+
+    // 5. Unorganized appended choices show "有 N 段还没整理进去" & --model, and persist followUp across restarts; drop-only also sets followUp!
+    const fuDir = path.join(makeTempDir(), "followup");
+    mkdirSync(fuDir, { recursive: true });
+    writeFileSync(path.join(fuDir, IDEA_FILE), SALT_POST_IDEA, "utf-8");
+    expect(
+      (
+        await runCreate({
+          dir: fuDir,
+          withDirs: [questsDir],
+          model: scriptedModel([SALT_ROUND_1]),
+        })
+      ).exitCode,
+    ).toBe(0);
+    // Drop-only with --model -> followUp = true, so new suggestion is ignored!
+    const dropOnlyRes = await runCreate({
+      dir: fuDir,
+      withDirs: [questsDir],
+      drop: ["5"],
+      model: scriptedModel([
+        {
+          toolCalls: [
+            {
+              name: "draft",
+              input: {
+                suggestions: [
+                  { title: "不该收", text: "不该收的新补充。", why: "测试" },
+                ],
+                done: true,
+              },
+            },
+          ],
+        },
+      ]),
+    });
+    expect(dropOnlyRes.exitCode, dropOnlyRes.stderr).toBe(0);
+    const afterDropRec = parseCreateRecord(
+      readFileSync(path.join(fuDir, RECORD_FILE), "utf-8"),
+    );
+    expect(
+      afterDropRec.ok && afterDropRec.record.suggestions.map((s) => s.number),
+    ).toEqual([4]);
+
+    // Apply --keep 4 WITHOUT --model -> view shows "有 1 段还没整理进去" and next --model keeps followUp = true!
+    const keepOnly = await runCreate({
+      dir: fuDir,
+      withDirs: [questsDir],
+      keep: ["4"],
+    });
+    expect(keepOnly.exitCode, keepOnly.stderr).toBe(0);
+    expect(keepOnly.stdout).toContain("有 1 段还没整理进去");
+    expect(keepOnly.stdout).toContain("--model");
+    expect(keepOnly.stdout).not.toContain("开始试玩");
+
+    const laterOrg = await runCreate({
+      dir: fuDir,
+      withDirs: [questsDir],
+      model: scriptedModel([
+        {
+          toolCalls: [
+            {
+              name: "draft",
+              input: {
+                items: [
+                  {
+                    from: [12],
+                    item: {
+                      type: "note",
+                      id: "stele",
+                      name: "井台石碑",
+                      text: "刻着旧盐道年份的石碑。",
+                    },
+                  },
+                ],
+                suggestions: [
+                  { title: "重启后也不该收", text: "新补充。", why: "测试" },
+                ],
+                done: true,
+              },
+            },
+          ],
+        },
+      ]),
+    });
+    expect(laterOrg.exitCode, laterOrg.stderr).toBe(0);
+    const afterLaterRec = parseCreateRecord(
+      readFileSync(path.join(fuDir, RECORD_FILE), "utf-8"),
+    );
+    expect(afterLaterRec.ok && afterLaterRec.record.suggestions).toEqual([]);
   });
 
   it("5: survives crash at EVERY write point (including half-append and every package swap step) without activating old translations or duplicating text, and preserves concurrent editor saves", async () => {
@@ -957,6 +1167,7 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
       // Re-run covel create (view mode) -> automatically recovers pendingAppend cleanly without duplicating!
       const recovered = await runCreate({ dir, withDirs: [questsDir] });
       expect(recovered.exitCode, `${mode}: ${recovered.stderr}`).toBe(0);
+      expect(recovered.stdout, mode).toContain("已接着写完上次的选择：");
       expect(readFileSync(path.join(dir, IDEA_FILE), "utf-8"), mode).toBe(
         expectedIdeaAfterAppend,
       );
@@ -965,7 +1176,109 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
       );
     }
 
-    // Crash during pendingAppend + author edits idea.md before recovery -> does NOT auto-write, shows unwritten text!
+    // Half-append cut RIGHT IN THE MIDDLE of a 3-byte Chinese UTF-8 character (`已` in `## 已确认的补充`)
+    // when idea.md has no trailing newline -> raw bytes are invalid UTF-8, yet recovery MUST succeed!
+    const midCharDir = makeAppendFixture();
+    writeFileSync(
+      path.join(midCharDir, IDEA_FILE),
+      SALT_POST_IDEA.trimEnd(),
+      "utf-8",
+    );
+    await runCreate({
+      dir: midCharDir,
+      withDirs: [questsDir],
+      model: scriptedModel([SALT_ROUND_1]),
+    });
+    const midCharCrash = await runCreate({
+      dir: midCharDir,
+      withDirs: [questsDir],
+      keep: ["4"],
+      fsHooks: {
+        appendFile(filePath, bytes) {
+          // `\n\n## ` is 5 bytes; byte 6 is the first byte of 3-byte `已` -> invalid UTF-8!
+          const fd = openSync(filePath, "a");
+          try {
+            writeSync(fd, bytes.subarray(0, 6));
+          } finally {
+            closeSync(fd);
+          }
+          throw new Error("crash mid-utf8-char");
+        },
+      },
+    });
+    expect(midCharCrash.exitCode).toBe(1);
+    const midCharRec = await runCreate({
+      dir: midCharDir,
+      withDirs: [questsDir],
+    });
+    expect(midCharRec.exitCode, midCharRec.stderr).toBe(0);
+    expect(midCharRec.stdout).toContain("已接着写完上次的选择：#4");
+    expect(readFileSync(path.join(midCharDir, IDEA_FILE), "utf-8")).toContain(
+      "## 已确认的补充\n\n- 在驿站院子增加一块刻着旧盐道年份的石碑资料。",
+    );
+
+    // Short-write during resume (only 2 bytes written) AND editor overwrite wiping append before verify:
+    // MUST return exitCode 1 and KEEP pendingAppend so next run finishes cleanly!
+    for (const badWrite of ["short-write", "wiped-before-verify"] as const) {
+      const swDir = makeAppendFixture();
+      await runCreate({
+        dir: swDir,
+        withDirs: [questsDir],
+        model: scriptedModel([SALT_ROUND_1]),
+      });
+      await runCreate({
+        dir: swDir,
+        withDirs: [questsDir],
+        keep: ["4"],
+        fsHooks: {
+          writeAtomic(filePath, content) {
+            writeFileSync(filePath, content, "utf-8");
+            throw new Error("crash after pending");
+          },
+        },
+      });
+      const failedResume = await runCreate({
+        dir: swDir,
+        withDirs: [questsDir],
+        fsHooks: {
+          appendFile(filePath, bytes) {
+            if (badWrite === "short-write") {
+              const fd = openSync(filePath, "a");
+              try {
+                writeSync(fd, bytes.subarray(0, 2));
+              } finally {
+                closeSync(fd);
+              }
+            } else {
+              // Simulate editor overwriting file right before verify, erasing the append.
+              writeFileSync(filePath, SALT_POST_IDEA, "utf-8");
+            }
+          },
+        },
+      });
+      expect(failedResume.exitCode, badWrite).toBe(1);
+      const stillPending = parseCreateRecord(
+        readFileSync(path.join(swDir, RECORD_FILE), "utf-8"),
+      );
+      expect(
+        stillPending.ok && stillPending.record.pendingAppend !== undefined,
+        badWrite,
+      ).toBe(true);
+      // Next clean run finishes recovery cleanly!
+      const cleanFinish = await runCreate({
+        dir: swDir,
+        withDirs: [questsDir],
+      });
+      expect(cleanFinish.exitCode, `${badWrite}: ${cleanFinish.stderr}`).toBe(
+        0,
+      );
+      expect(readFileSync(path.join(swDir, IDEA_FILE), "utf-8")).toContain(
+        "在驿站院子增加一块刻着旧盐道年份的石碑资料",
+      );
+    }
+
+    // Crash during pendingAppend + author edits idea.md before recovery:
+    // MUST display unwritten text BEFORE clearing pendingAppend, and leave suggestion #4 open!
     const editedAfterCrashDir = makeAppendFixture();
     await runCreate({
       dir: editedAfterCrashDir,
@@ -990,18 +1303,112 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
       manualAfterCrash,
       "utf-8",
     );
+    const eventOrder: string[] = [];
     const noAutoWrite = await runCreate({
       dir: editedAfterCrashDir,
       withDirs: [questsDir],
+      io: {
+        write: () => {},
+        error: (msg) => {
+          if (msg.includes("石碑资料")) eventOrder.push("emit-unwritten");
+        },
+      },
+      fsHooks: {
+        writeAtomic(filePath, content) {
+          if (filePath.endsWith(RECORD_FILE)) eventOrder.push("clear-pending");
+          writeFileSync(filePath, content, "utf-8");
+        },
+      },
     });
     expect(noAutoWrite.exitCode).toBe(1);
+    expect(eventOrder).toEqual(["emit-unwritten", "clear-pending"]);
     expect(noAutoWrite.stderr).toContain(
       "在驿站院子增加一块刻着旧盐道年份的石碑资料",
     );
-    // idea.md was NOT auto-modified!
     expect(
       readFileSync(path.join(editedAfterCrashDir, IDEA_FILE), "utf-8"),
     ).toBe(manualAfterCrash);
+    const reopenedRec = parseCreateRecord(
+      readFileSync(path.join(editedAfterCrashDir, RECORD_FILE), "utf-8"),
+    );
+    expect(
+      reopenedRec.ok &&
+        reopenedRec.record.pendingAppend === undefined &&
+        reopenedRec.record.suggestions.some((s) => s.number === 4),
+    ).toBe(true);
+
+    // Author manually pastes pending text after editing doc -> settles cleanly without duplicating!
+    const manualPasteDir = makeAppendFixture();
+    await runCreate({
+      dir: manualPasteDir,
+      withDirs: [questsDir],
+      model: scriptedModel([SALT_ROUND_1]),
+    });
+    await runCreate({
+      dir: manualPasteDir,
+      withDirs: [questsDir],
+      keep: ["4"],
+      fsHooks: {
+        writeAtomic(filePath, content) {
+          writeFileSync(filePath, content, "utf-8");
+          throw new Error("crash before append");
+        },
+      },
+    });
+    writeFileSync(
+      path.join(manualPasteDir, IDEA_FILE),
+      `${SALT_POST_IDEA.replace("老井", "古井")}\n## 已确认的补充\n\n- 在驿站院子增加一块刻着旧盐道年份的石碑资料。\n`,
+      "utf-8",
+    );
+    const pastedRec = await runCreate({
+      dir: manualPasteDir,
+      withDirs: [questsDir],
+    });
+    expect(pastedRec.exitCode, pastedRec.stderr).toBe(0);
+    expect(
+      readFileSync(path.join(manualPasteDir, IDEA_FILE), "utf-8").match(
+        /石碑资料/g,
+      ),
+    ).toHaveLength(1);
+
+    // NUL in suggestion & UTF-8 BOM idea.md survive two consecutive appends and remain readable!
+    const bomDir = makeAppendFixture();
+    writeFileSync(
+      path.join(bomDir, IDEA_FILE),
+      `\uFEFF${SALT_POST_IDEA}`,
+      "utf-8",
+    );
+    const bomRound1 = structuredClone(SALT_ROUND_1);
+    bomRound1.toolCalls[0]!.input.suggestions[0]!.text =
+      "增加\x00石碑\x07资料。";
+    expect(
+      (
+        await runCreate({
+          dir: bomDir,
+          withDirs: [questsDir],
+          model: scriptedModel([bomRound1]),
+        })
+      ).exitCode,
+    ).toBe(0);
+    expect(
+      (
+        await runCreate({
+          dir: bomDir,
+          withDirs: [questsDir],
+          answer: ["1=从院子\x00开始。"],
+        })
+      ).exitCode,
+    ).toBe(0);
+    // Second consecutive choice append on UTF-8 BOM idea.md MUST succeed (hash matches BOM bytes)!
+    const bomSecond = await runCreate({
+      dir: bomDir,
+      withDirs: [questsDir],
+      keep: ["4"],
+    });
+    expect(bomSecond.exitCode, bomSecond.stderr).toBe(0);
+    const bomBytes = readFileSync(path.join(bomDir, IDEA_FILE));
+    expect(bomBytes.includes(0)).toBe(false);
+    expect(bomBytes.subarray(0, 3)).toEqual(Buffer.from([0xef, 0xbb, 0xbf]));
 
     // --- Part B: Concurrent editor save between last read and O_APPEND preserves BOTH sides ---
     const editorDir = makeAppendFixture();
@@ -1152,7 +1559,7 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
       });
       expect(resCrash.exitCode, crashTarget).toBe(1);
 
-      // Immediately after crash: `covel rules --confirm` and `--model` MUST refuse!
+      // Immediately after crash: `covel rules --confirm` AND `covel rules --model` MUST refuse!
       const rulesBlocked = await runRules({
         dir,
         withDirs: [questsDir],
@@ -1160,6 +1567,15 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
       });
       expect(rulesBlocked.exitCode, crashTarget).toBe(1);
       expect(rulesBlocked.stderr, crashTarget).toContain("covel create");
+
+      const rulesModelBlocked = await runRules({
+        dir,
+        withDirs: [questsDir],
+        model: scriptedModel([]),
+      });
+      expect(rulesModelBlocked.exitCode, crashTarget).toBe(1);
+      expect(rulesModelBlocked.requests, crashTarget).toBe(0);
+      expect(rulesModelBlocked.stderr, crashTarget).toContain("covel create");
 
       // After Step 2 / Step 3a / Step 3b, immediately loading the package activates ZERO confirmed rules/effects!
       if (crashTarget !== RECORD_FILE) {
@@ -1243,7 +1659,13 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
     expect(noopRes.exitCode, noopRes.stderr).toBe(0);
     expect(readFileSync(path.join(dir, LOCK_FILE))).toEqual(lockBeforeNoop);
 
-    // Edit ONE sentence (the stele paragraph) -> only `well-stele` changes; all other items keep identical IDs/content; ALL lock confirmations cleared!
+    // Edit ONE sentence (the stele paragraph) -> only `well-stele` changes; EVERY other item stays identical (even if model tries to rename `yard` without citing a new paragraph!); ALL lock confirmations cleared!
+    const pkgBeforeEdit = loadPackage(readPackageDir(dir));
+    const untouchedBefore = pkgBeforeEdit.items
+      .filter((i) => i.type !== "trigger" && i.id !== "well-stele")
+      .map(({ source: _src, ...rest }) => rest);
+    expect(untouchedBefore.length).toBeGreaterThan(5);
+
     const ideaNow = readFileSync(path.join(dir, IDEA_FILE), "utf-8");
     writeFileSync(
       path.join(dir, IDEA_FILE),
@@ -1272,6 +1694,16 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
                       text: "刻着百年盐道年份的青石碑。",
                     },
                   },
+                  // Model tries gratuitous rewrite of untouched `yard` -> protected!
+                  {
+                    from: [3],
+                    item: {
+                      type: "place",
+                      id: "yard",
+                      name: "被篡改的院子",
+                      text: "篡改正文。",
+                    },
+                  },
                 ],
                 done: true,
               },
@@ -1283,10 +1715,14 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
     expect(editRes.exitCode, editRes.stderr).toBe(0);
 
     const pkg = loadPackage(readPackageDir(dir));
-    expect(pkg.items.find((i) => i.id === "yard")?.name).toBe("驿站院子");
-    expect(pkg.items.find((i) => i.id === "teapot")?.name).toBe("老茶壶");
+    const untouchedAfter = pkg.items
+      .filter((i) => i.type !== "trigger" && i.id !== "well-stele")
+      .map(({ source: _src, ...rest }) => rest);
+    expect(untouchedAfter).toEqual(untouchedBefore);
     expect(pkg.items.find((i) => i.id === "well-stele")?.name).toBe("青石碑");
-    // Every rule and effect now needs re-confirmation (status = pending, translations preserved).
+    // Assert non-empty rules & effects BEFORE checking every status = pending!
+    expect(pkg.rules.length).toBeGreaterThan(0);
+    expect(pkg.effects.length).toBeGreaterThan(0);
     expect(pkg.rules.every((r) => r.status === "pending")).toBe(true);
     expect(pkg.effects.every((e) => e.confirmed === false)).toBe(true);
   });
@@ -1337,20 +1773,31 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
       ]),
     });
 
-    // 2. Unexpected extra package file (`old.yaml`) -> listed and refused, 0 bytes changed!
-    writeFileSync(path.join(dir, "old.yaml"), "items: []\n", "utf-8");
-    const snap2 = snapshotDir(dir);
-    const extraRes = await runCreate({
-      dir,
-      withDirs: [questsDir],
-      model: unusedModel,
-    });
-    expect(extraRes.exitCode).toBe(1);
-    expect(extraRes.stderr).toContain("old.yaml");
-    expect(snapshotDir(dir)).toEqual(snap2);
-    rmSync(path.join(dir, "old.yaml"));
+    // 2. Unexpected extra package files (`old.yaml`, uppercase `ITEMS.YAML`, >1 MB `assets/big.bin`) -> refused, 0 bytes changed!
+    for (const [rel, data] of [
+      ["old.yaml", Buffer.from("items: []\n")],
+      ["ITEMS.YAML", Buffer.from("items: []\n")],
+      ["assets/big.bin", Buffer.alloc(1_048_577, 1)],
+    ] as const) {
+      const target = path.join(dir, rel);
+      mkdirSync(path.dirname(target), { recursive: true });
+      writeFileSync(target, data);
+      const snapExtra = snapshotDir(dir);
+      const extraRes = await runCreate({
+        dir,
+        withDirs: [questsDir],
+        model: unusedModel,
+      });
+      expect(extraRes.exitCode, rel).toBe(1);
+      expect(snapshotDir(dir), rel).toEqual(snapExtra);
+      rmSync(target);
+    }
 
-    // 3. Hand-edited `items.yaml` -> refused, 0 bytes changed; works with `--overwrite`!
+    // 3. Hand-edited `items.yaml` -> refused for BOTH `--model` AND `--keep` alone (0 bytes changed)!
+    //    AND when confirmed, hand-editing items.yaml to match target + `--overwrite` MUST still strip confirmations (#6)!
+    expect(
+      (await runRules({ dir, withDirs: [questsDir], confirm: "all" })).exitCode,
+    ).toBe(0);
     const origItems = readFileSync(
       path.join(dir, GENERATED_ITEMS_FILE),
       "utf-8",
@@ -1361,39 +1808,154 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
       "utf-8",
     );
     const snap3 = snapshotDir(dir);
-    const handRes = await runCreate({
-      dir,
-      withDirs: [questsDir],
-      model: unusedModel,
-    });
-    expect(handRes.exitCode).toBe(1);
-    expect(handRes.stderr).toContain("--overwrite");
+    expect(
+      (await runCreate({ dir, withDirs: [questsDir], model: unusedModel }))
+        .exitCode,
+    ).toBe(1);
+    expect(
+      (await runCreate({ dir, withDirs: [questsDir], keep: ["4"] })).exitCode,
+    ).toBe(1);
     expect(snapshotDir(dir)).toEqual(snap3);
 
+    // Hand-edit items.yaml to the EXACT content the next model output will derive, with lock still confirmed!
+    const exactNewItems = origItems.replace(
+      "刻着旧盐道年份的石碑。",
+      "刻着新盐道年份的石碑。",
+    );
+    writeFileSync(path.join(dir, GENERATED_ITEMS_FILE), exactNewItems, "utf-8");
+    const editedForMatch = readFileSync(
+      path.join(dir, IDEA_FILE),
+      "utf-8",
+    ).replace("旧盐道年份", "新盐道年份");
+    writeFileSync(path.join(dir, IDEA_FILE), editedForMatch, "utf-8");
     const overwriteRes = await runCreate({
       dir,
       withDirs: [questsDir],
       overwrite: true,
       model: scriptedModel([
-        { toolCalls: [{ name: "draft", input: { done: true } }] },
+        {
+          toolCalls: [
+            {
+              name: "draft",
+              input: {
+                items: [
+                  {
+                    from: [15],
+                    item: {
+                      type: "note",
+                      id: "well-stele",
+                      name: "井台石碑",
+                      text: "刻着新盐道年份的石碑。",
+                    },
+                  },
+                ],
+                done: true,
+              },
+            },
+          ],
+        },
       ]),
     });
     expect(overwriteRes.exitCode, overwriteRes.stderr).toBe(0);
-    expect(
-      readFileSync(path.join(dir, GENERATED_ITEMS_FILE), "utf-8"),
-    ).not.toContain("# hand edit");
+    const afterOverwritePkg = loadPackage(readPackageDir(dir));
+    expect(afterOverwritePkg.rules.length).toBeGreaterThan(0);
+    expect(afterOverwritePkg.rules.every((r) => r.status === "pending")).toBe(
+      true,
+    );
+    expect(afterOverwritePkg.effects.every((e) => e.confirmed === false)).toBe(
+      true,
+    );
 
-    // 4. Broken `idea.record.yaml` -> refused, 0 bytes changed!
-    writeFileSync(path.join(dir, RECORD_FILE), "world: [broken\n", "utf-8");
-    const snap4 = snapshotDir(dir);
-    const brokenRec = await runCreate({
+    // 4. Broken `idea.record.yaml` (bad YAML, unknown field, writing: false, type: trigger) ->
+    //    refused by BOTH `covel create` AND `covel rules --confirm` / `--model` with 0 bytes changed!
+    const validRecText = readFileSync(path.join(dir, RECORD_FILE), "utf-8");
+    for (const [label, brokenText] of [
+      ["bad-yaml", "world: [broken\n"],
+      ["unknown-field", `${validRecText}unexpectedKey: true\n`],
+      ["writing-false", `${validRecText}writing: false\n`],
+    ] as const) {
+      writeFileSync(path.join(dir, RECORD_FILE), brokenText, "utf-8");
+      const snapBroken = snapshotDir(dir);
+      expect(
+        (await runCreate({ dir, withDirs: [questsDir], model: unusedModel }))
+          .exitCode,
+        label,
+      ).toBe(1);
+      expect(
+        (await runRules({ dir, withDirs: [questsDir], confirm: "all" }))
+          .exitCode,
+        label,
+      ).toBe(1);
+      expect(
+        (await runRules({ dir, withDirs: [questsDir], model: unusedModel }))
+          .exitCode,
+        label,
+      ).toBe(1);
+      expect(snapshotDir(dir), label).toEqual(snapBroken);
+    }
+    writeFileSync(path.join(dir, RECORD_FILE), validRecText, "utf-8");
+
+    // 5. `covel rules --model` lock-inner check: if record flips to `writing: true` while rules model runs, refuses lock write!
+    const lockBeforeInner = readFileSync(path.join(dir, LOCK_FILE), "utf-8");
+    // Strip effects so rules --model wants to write lock.
+    writeFileSync(
+      path.join(dir, LOCK_FILE),
+      lockBeforeInner.split("\neffects:")[0] + "\n",
+      "utf-8",
+    );
+    const lockStripped = readFileSync(path.join(dir, LOCK_FILE), "utf-8");
+    const recObj = parseCreateRecord(validRecText);
+    expect(recObj.ok).toBe(true);
+    const innerBlocked = await runRules({
       dir,
       withDirs: [questsDir],
-      model: unusedModel,
+      model: scriptedModel([
+        async () => {
+          if (recObj.ok) {
+            writeFileSync(
+              path.join(dir, RECORD_FILE),
+              formatCreateRecord({ ...recObj.record, writing: true }),
+              "utf-8",
+            );
+          }
+          return SALT_TRANSLATE_EFFECTS;
+        },
+      ]),
     });
-    expect(brokenRec.exitCode).toBe(1);
-    expect(brokenRec.stderr).toContain(RECORD_FILE);
-    expect(snapshotDir(dir)).toEqual(snap4);
+    expect(innerBlocked.exitCode).toBe(1);
+    expect(readFileSync(path.join(dir, LOCK_FILE), "utf-8")).toBe(lockStripped);
+
+    // 6. Resuming an interrupted pendingAppend runs BEFORE validating new CLI args and tells the author what resumed!
+    const resOrderDir = path.join(makeTempDir(), "resume-before-args");
+    mkdirSync(resOrderDir, { recursive: true });
+    writeFileSync(path.join(resOrderDir, IDEA_FILE), SALT_POST_IDEA, "utf-8");
+    await runCreate({
+      dir: resOrderDir,
+      withDirs: [questsDir],
+      model: scriptedModel([SALT_ROUND_1]),
+    });
+    await runCreate({
+      dir: resOrderDir,
+      withDirs: [questsDir],
+      keep: ["4"],
+      fsHooks: {
+        writeAtomic(filePath, content) {
+          writeFileSync(filePath, content, "utf-8");
+          throw new Error("crash after pending");
+        },
+      },
+    });
+    // Now author runs with an invalid choice number `--keep 999`: prior #4 finishes first & prints notice, then #999 fails!
+    const resumeThenBadFlag = await runCreate({
+      dir: resOrderDir,
+      withDirs: [questsDir],
+      keep: ["999"],
+    });
+    expect(resumeThenBadFlag.exitCode).toBe(1);
+    expect(resumeThenBadFlag.stdout).toContain("已接着写完上次的选择：#4");
+    expect(readFileSync(path.join(resOrderDir, IDEA_FILE), "utf-8")).toContain(
+      "石碑资料",
+    );
   });
 
   it("8: preserves concurrent covel rules --confirm during create translation, enforces atomic cross-process lock, treats empty lock as busy, explains deletion on timeout, and skips locking on read-only views", async () => {
@@ -1459,10 +2021,12 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
       const viewWhileLocked = await runCreate({ dir, withDirs: [questsDir] });
       expect(viewWhileLocked.exitCode, viewWhileLocked.stderr).toBe(0);
 
-      // Timeout error throws LockBusyError underneath and explains deleting the lock file!
+      // Timeout error throws LockBusyError underneath and explains deleting both `.lock` and `.lock.takeover`!
       await expect(
         acquirePackageLock(dir, undefined, { waitMs: 120, retryMs: 30 }),
-      ).rejects.toThrow(/delete.*\.covel-rules\.lock/i);
+      ).rejects.toThrow(
+        /delete.*\.covel-rules\.lock.*\.covel-rules\.lock\.takeover/i,
+      );
     } finally {
       held.release();
     }
@@ -1472,7 +2036,95 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
     writeFileSync(`${emptyTarget}.lock`, "", "utf-8");
     expect(() => lockFile(emptyTarget)).toThrow(LockBusyError);
 
-    // Two real child processes racing on the exact same lock file -> strictly ONE wins!
+    // Real TWO-PROCESS dead-PID takeover race:
+    // Child A sees dead PID and pauses BEFORE claiming `.takeover`; Child B takes over dead PID and holds lock;
+    // Child A resumes and MUST get LockBusyError without deleting Child B's live lock!
+    const deadDir = makeTempDir();
+    const deadTarget = path.join(deadDir, "dead-race");
+    const aPausedFlag = path.join(deadDir, "a-paused");
+    const bHeldFlag = path.join(deadDir, "b-held");
+    const aDoneFlag = path.join(deadDir, "a-done");
+    // Use a definitely-dead PID obtained from an exited child process.
+    const deadPid = await new Promise<number>((resolve, reject) => {
+      const p = spawn(process.execPath, ["-e", "process.exit(0)"]);
+      const pid = p.pid!;
+      p.on("close", () => resolve(pid));
+      p.on("error", reject);
+    });
+    writeFileSync(`${deadTarget}.lock`, `${deadPid}\n`, "utf-8");
+
+    const lockMod = JSON.stringify(
+      path.resolve(import.meta.dirname, "../src/lock.ts"),
+    );
+    const scriptA = `
+      import { existsSync, writeFileSync } from "node:fs";
+      import { lockFile, LockBusyError } from ${lockMod};
+      const [target, pausedFlag, bHeld, aDone] = process.argv.slice(1);
+      const waitFor = (f) => {
+        const end = Date.now() + 5000;
+        while (!existsSync(f) && Date.now() < end) {
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+        }
+      };
+      try {
+        const lock = lockFile(target, {
+          onBeforeTakeover() {
+            writeFileSync(pausedFlag, "1");
+            waitFor(bHeld);
+          },
+        });
+        lock.release();
+        writeFileSync(aDone, "STOLE");
+        console.log("STOLE");
+      } catch (err) {
+        if (err instanceof LockBusyError) {
+          writeFileSync(aDone, "BUSY");
+          console.log("BUSY");
+          process.exit(0);
+        }
+        console.error(err);
+        process.exit(2);
+      }
+    `;
+    const scriptB = `
+      import { existsSync, readFileSync, writeFileSync } from "node:fs";
+      import { lockFile } from ${lockMod};
+      const [target, pausedFlag, bHeld, aDone] = process.argv.slice(1);
+      const waitFor = (f) => {
+        const end = Date.now() + 5000;
+        while (!existsSync(f) && Date.now() < end) {
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+        }
+      };
+      waitFor(pausedFlag);
+      const lock = lockFile(target);
+      writeFileSync(bHeld, String(process.pid));
+      waitFor(aDone);
+      const onDisk = readFileSync(target + ".lock", "utf-8").trim();
+      lock.release();
+      console.log(onDisk === String(process.pid) ? "INTACT" : "CORRUPTED:" + onDisk);
+    `;
+    const spawnWorker = (code: string, args: readonly string[]) =>
+      new Promise<{ code: number | null; out: string }>((resolve) => {
+        const child = spawn(
+          process.execPath,
+          ["--import", "tsx", "--input-type=module", "-e", code, ...args],
+          { stdio: ["ignore", "pipe", "pipe"] },
+        );
+        let out = "";
+        child.stdout.on("data", (d) => (out += String(d)));
+        child.stderr.on("data", (d) => (out += String(d)));
+        child.on("close", (c) => resolve({ code: c, out: out.trim() }));
+      });
+    const [resA, resB] = await Promise.all([
+      spawnWorker(scriptA, [deadTarget, aPausedFlag, bHeldFlag, aDoneFlag]),
+      spawnWorker(scriptB, [deadTarget, aPausedFlag, bHeldFlag, aDoneFlag]),
+    ]);
+    expect([resA.code, resB.code]).toEqual([0, 0]);
+    expect(resA.out).toBe("BUSY");
+    expect(resB.out).toBe("INTACT");
+
+    // Two real child processes racing on an unlocked file -> strictly ONE wins!
     const raceTarget = path.join(makeTempDir(), "race");
     const workerScript = `
       import { lockFile, LockBusyError } from ${JSON.stringify(
@@ -1560,6 +2212,16 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
     expect(check.exitCode).toBe(0);
     expect(check.output).toContain('mentions secret item "铜笛"');
 
+    // While the >1 MB broken idea.record.yaml exists, `covel rules --model` MUST refuse!
+    const blockedByBigRec = await runRules({
+      dir,
+      withDirs: [questsDir],
+      model: scriptedModel([]),
+    });
+    expect(blockedByBigRec.exitCode).toBe(1);
+    expect(blockedByBigRec.stderr).toContain(RECORD_FILE);
+    rmSync(path.join(dir, RECORD_FILE));
+
     // `covel rules` prints duplicate reward hint when rule #1 and effect #2 give the exact same transfer!
     const trRes = await runRules({
       dir,
@@ -1629,91 +2291,111 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
     expect(trRes.exitCode, trRes.stderr).toBe(0);
     expect(trRes.stdout).toContain("可能会给两次");
 
-    // Interactive confirm re-checks lock under lock: if lock changes while waiting for "y", re-displays list!
-    const confDir = path.join(makeTempDir(), "reconfirm");
-    mkdirSync(confDir, { recursive: true });
-    writeFileSync(
-      path.join(confDir, IDEA_FILE),
-      "# 小院\n\n故事从院子开始。天黑关门。\n",
-      "utf-8",
-    );
-    let askCount = 0;
-    const outLog: string[] = [];
-    const changingIO: CreateIO = {
-      interactive: true,
-      write: (t) => outLog.push(t),
-      error: (t) => outLog.push(t),
-      async readLine() {
-        askCount++;
-        if (askCount === 1) {
-          // Mutate covel.lock.yaml while waiting for the author's confirmation!
-          const cur = readFileSync(path.join(confDir, LOCK_FILE), "utf-8");
-          writeFileSync(
-            path.join(confDir, LOCK_FILE),
-            cur.replace("大门关上了。", "铁门轰然关上了。"),
-            "utf-8",
-          );
+    // Interactive confirm captures the exact displayed package+lock snapshot:
+    // even if `covel.lock.yaml` OR `items.yaml` changes INSIDE `io.write` (before readLine),
+    // the first "y" MUST NOT confirm the unshown version and must re-display & re-prompt!
+    for (const mutateTarget of [LOCK_FILE, GENERATED_ITEMS_FILE] as const) {
+      const confDir = path.join(makeTempDir(), `reconfirm-${mutateTarget}`);
+      mkdirSync(confDir, { recursive: true });
+      writeFileSync(
+        path.join(confDir, IDEA_FILE),
+        "# 小院\n\n故事从院子开始。天黑关门。\n",
+        "utf-8",
+      );
+      let mutated = false;
+      let askCount = 0;
+      const outLog: string[] = [];
+      const changingIO: CreateIO = {
+        interactive: true,
+        write: (t) => {
+          outLog.push(t);
+          if (!mutated && t.includes("5. 规则与效果译文")) {
+            mutated = true;
+            if (mutateTarget === LOCK_FILE) {
+              const cur = readFileSync(path.join(confDir, LOCK_FILE), "utf-8");
+              writeFileSync(
+                path.join(confDir, LOCK_FILE),
+                cur.replace("大门关上了。", "铁门轰然关上了。"),
+                "utf-8",
+              );
+            } else {
+              const cur = readFileSync(
+                path.join(confDir, GENERATED_ITEMS_FILE),
+                "utf-8",
+              );
+              writeFileSync(
+                path.join(confDir, GENERATED_ITEMS_FILE),
+                cur.replace("院子", "古院子"),
+                "utf-8",
+              );
+            }
+          }
+        },
+        error: (t) => outLog.push(t),
+        async readLine() {
+          askCount++;
           return "y";
-        }
-        return "y";
-      },
-    };
-    const reconf = await runCreate({
-      dir: confDir,
-      io: changingIO,
-      model: scriptedModel([
-        {
-          toolCalls: [
-            {
-              name: "draft",
-              input: {
-                world: { id: "courtyard", name: "小院", language: "zh-CN" },
-                start: { item: "yard", from: [2] },
-                items: [
-                  {
-                    from: [2],
-                    item: { type: "place", id: "yard", name: "院子" },
-                  },
-                  {
-                    from: [2],
-                    item: { type: "rule", id: "r1", text: "天黑关门。" },
-                  },
-                ],
-                done: true,
-              },
-            },
-          ],
         },
-        {
-          toolCalls: [
-            {
-              name: "translate",
-              input: {
-                results: [
-                  {
-                    rule: 1,
-                    items: [
-                      {
-                        type: "trigger",
-                        id: "close-door",
-                        event: "天黑",
-                        do: [{ tell: "大门关上了。" }],
-                      },
-                    ],
-                  },
-                ],
+      };
+      const reconf = await runCreate({
+        dir: confDir,
+        io: changingIO,
+        model: scriptedModel([
+          {
+            toolCalls: [
+              {
+                name: "draft",
+                input: {
+                  world: { id: "courtyard", name: "小院", language: "zh-CN" },
+                  start: { item: "yard", from: [2] },
+                  items: [
+                    {
+                      from: [2],
+                      item: { type: "place", id: "yard", name: "院子" },
+                    },
+                    {
+                      from: [2],
+                      item: { type: "rule", id: "r1", text: "天黑关门。" },
+                    },
+                  ],
+                  done: true,
+                },
               },
-            },
-          ],
-        },
-      ]),
-    });
-    expect(reconf.exitCode, reconf.stderr).toBe(0);
-    expect(askCount).toBe(2);
-    expect(outLog.join("\n")).toContain("铁门轰然关上了");
-    expect(readFileSync(path.join(confDir, LOCK_FILE), "utf-8")).toContain(
-      "confirmed: true",
-    );
+            ],
+          },
+          {
+            toolCalls: [
+              {
+                name: "translate",
+                input: {
+                  results: [
+                    {
+                      rule: 1,
+                      items: [
+                        {
+                          type: "trigger",
+                          id: "close-door",
+                          event: "天黑",
+                          do: [{ tell: "大门关上了。" }],
+                        },
+                      ],
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        ]),
+      });
+      expect(reconf.exitCode, `${mutateTarget}: ${reconf.stderr}`).toBe(0);
+      expect(askCount, mutateTarget).toBe(2);
+      if (mutateTarget === LOCK_FILE) {
+        expect(outLog.join("\n")).toContain("铁门轰然关上了");
+      }
+      expect(readFileSync(path.join(confDir, LOCK_FILE), "utf-8")).toContain(
+        "confirmed: true",
+      );
+    }
 
     // CLI help and usage wiring check.
     const cliHelp = await runCli(["create", "--help"]);

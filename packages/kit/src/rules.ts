@@ -5,14 +5,7 @@
  * with `--confirm` after checking them. Writes only `covel.lock.yaml`,
  * atomically via temp file + rename and within the package file size limit.
  */
-import {
-  existsSync,
-  lstatSync,
-  readFileSync,
-  renameSync,
-  unlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import path from "node:path";
 import {
   confirmRules,
@@ -34,9 +27,10 @@ import {
   type PlainLanguage,
   type Problem,
   type RuleLockInspection,
+  type TypeItem,
 } from "@covel/core";
 import { formatProblem, quoteArg } from "./check.js";
-import { acquirePackageLock, type FileLock } from "./lock.js";
+import { acquirePackageLock, writeFileAtomic, type FileLock } from "./lock.js";
 import { modelFromSlot } from "./model.js";
 import { MAX_PACKAGE_FILE_BYTES, readPackageDir } from "./read-dir.js";
 
@@ -58,21 +52,54 @@ export interface RulesResult {
   readonly requests?: number;
 }
 
-let tmpSeq = 0;
+const UTF8_KEEP_BOM = new TextDecoder("utf-8", {
+  fatal: true,
+  ignoreBOM: true,
+});
 
-/** Returns an error message when `idea.record.yaml` marks an interrupted `covel create` package write. */
-function checkNotMidCreateWrite(dir: string): string | undefined {
+/**
+ * Refuses writes/confirmations when `idea.record.yaml` is broken or marks an
+ * interrupted `covel create` package write. Missing record is fine (hand-authored worlds).
+ */
+function checkCreateRecordWritable(
+  dir: string,
+  withPkgs?: readonly LoadedPackage[],
+): string | undefined {
   const recPath = path.join(path.resolve(dir), RECORD_FILE);
-  if (!existsSync(recPath)) return undefined;
+  let stat;
   try {
-    const stat = lstatSync(recPath);
-    if (!stat.isFile() || stat.size > MAX_PACKAGE_FILE_BYTES) return undefined;
-    const parsed = parseCreateRecord(readFileSync(recPath, "utf-8"));
-    if (parsed.ok && parsed.record.writing) {
-      return `Package write is in progress or was interrupted; run \`covel create ${quoteArg(dir)}\` first before running \`covel rules\`.`;
+    stat = lstatSync(recPath);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    return `Cannot read ${RECORD_FILE}: ${errorText(err)}. Refusing to modify ${LOCK_FILE}.`;
+  }
+  if (stat.isSymbolicLink() || !stat.isFile()) {
+    return `${RECORD_FILE} is not a regular file. Refusing to modify ${LOCK_FILE}; fix or remove ${RECORD_FILE} first.`;
+  }
+  if (stat.size > MAX_PACKAGE_FILE_BYTES) {
+    return `${RECORD_FILE} exceeds 1 MB. Refusing to modify ${LOCK_FILE}; fix or remove ${RECORD_FILE} first.`;
+  }
+  let text: string;
+  try {
+    const buf = readFileSync(recPath);
+    if (buf.includes(0)) {
+      return `${RECORD_FILE} is not valid text. Refusing to modify ${LOCK_FILE}; fix or remove ${RECORD_FILE} first.`;
     }
-  } catch {
-    // Ignore unreadable record here; `covel create` owns record validation.
+    text = UTF8_KEEP_BOM.decode(buf);
+  } catch (err) {
+    return `Cannot decode ${RECORD_FILE}: ${errorText(err)}. Refusing to modify ${LOCK_FILE}; fix or remove ${RECORD_FILE} first.`;
+  }
+  const pluginTypes = withPkgs
+    ? withPkgs.flatMap((p) =>
+        p.items.filter((i): i is TypeItem => i.type === "type"),
+      )
+    : undefined;
+  const parsed = parseCreateRecord(text, pluginTypes);
+  if (!parsed.ok) {
+    return `${parsed.error}. Refusing to modify ${LOCK_FILE}; fix or remove ${RECORD_FILE} first.`;
+  }
+  if (parsed.record.writing) {
+    return `Package write is in progress or was interrupted; run \`covel create ${quoteArg(dir)}\` first before running \`covel rules\`.`;
   }
   return undefined;
 }
@@ -104,7 +131,7 @@ export async function runRules(options: RulesOptions): Promise<RulesResult> {
     } catch (err) {
       return { exitCode: 1, stdout: "", stderr: errorText(err) };
     }
-    const midWriteBefore = checkNotMidCreateWrite(options.dir);
+    const midWriteBefore = checkCreateRecordWritable(options.dir);
     if (midWriteBefore) {
       return { exitCode: 1, stdout: "", stderr: midWriteBefore };
     }
@@ -121,14 +148,14 @@ export async function runRules(options: RulesOptions): Promise<RulesResult> {
     let withPkgs: LoadedPackage[];
     let confirmedNums: readonly number[];
     try {
-      const midWriteLocked = checkNotMidCreateWrite(options.dir);
-      if (midWriteLocked) {
-        return { exitCode: 1, stdout: "", stderr: midWriteLocked };
-      }
       const inputs = readPackageInputs(options.dir, withDirs);
       if (!inputs.ok) return { exitCode: 1, stdout: "", stderr: inputs.error };
       const { targetFiles } = inputs;
       withPkgs = inputs.withPkgs;
+      const midWriteLocked = checkCreateRecordWritable(options.dir, withPkgs);
+      if (midWriteLocked) {
+        return { exitCode: 1, stdout: "", stderr: midWriteLocked };
+      }
 
       const confirmed = confirmRules(targetFiles, parsed.selector, withPkgs);
       if (!confirmed.ok) {
@@ -179,7 +206,7 @@ export async function runRules(options: RulesOptions): Promise<RulesResult> {
             : `Confirmed rule(s) ${confirmedNums.join(", ")} and updated ${LOCK_FILE}.`,
       );
     } else {
-      out.push(formatSentencesListing(inspection));
+      out.push(formatRuleListing(inspection));
       out.push(
         lang === "zh"
           ? hasEffects
@@ -204,7 +231,7 @@ export async function runRules(options: RulesOptions): Promise<RulesResult> {
   const { targetFiles, targetPkg, withPkgs } = initial;
 
   if (wantsTranslate) {
-    const midWriteBefore = checkNotMidCreateWrite(options.dir);
+    const midWriteBefore = checkCreateRecordWritable(options.dir, withPkgs);
     if (midWriteBefore) {
       return { exitCode: 1, stdout: "", stderr: midWriteBefore, requests: 0 };
     }
@@ -281,16 +308,19 @@ export async function runRules(options: RulesOptions): Promise<RulesResult> {
       }
 
       try {
-        const midWriteLocked = checkNotMidCreateWrite(options.dir);
-        if (midWriteLocked) {
-          return { exitCode: 1, stdout: "", stderr: midWriteLocked, requests };
-        }
         const reread = readPackageInputs(options.dir, withDirs);
         if (!reread.ok) {
           return { exitCode: 1, stdout: "", stderr: reread.error, requests };
         }
         finalFiles = reread.targetFiles;
         finalWithPkgs = reread.withPkgs;
+        const midWriteLocked = checkCreateRecordWritable(
+          options.dir,
+          finalWithPkgs,
+        );
+        if (midWriteLocked) {
+          return { exitCode: 1, stdout: "", stderr: midWriteLocked, requests };
+        }
 
         const merged = mergeRuleLock({
           files: finalFiles,
@@ -336,7 +366,7 @@ export async function runRules(options: RulesOptions): Promise<RulesResult> {
     }
     const unloaded = formatInactiveHint(inspection, lang);
     if (unloaded) footer.push(unloaded);
-    const listing = formatSentencesListing(inspection);
+    const listing = formatRuleListing(inspection);
     const stdout = [listing, footer.join("\n")].filter(Boolean).join("\n\n");
     const stderr =
       translated.errors.length > 0
@@ -365,7 +395,7 @@ export async function runRules(options: RulesOptions): Promise<RulesResult> {
     withPkgs,
   );
   const lang = packageUiLanguage(inspection);
-  const listing = formatSentencesListing(inspection);
+  const listing = formatRuleListing(inspection);
   const unloaded = formatInactiveHint(inspection, lang);
   const stdout = [listing, unloaded].filter(Boolean).join("\n\n");
   const stderrLines = [...lockErrors, ...loadErrors];
@@ -497,10 +527,6 @@ function packageUiLanguage(inspection: RuleLockInspection): PlainLanguage {
   return pickPlainLanguage(inspection.package.info?.language, sample);
 }
 
-function formatSentencesListing(inspection: RuleLockInspection): string {
-  return formatRuleListing(inspection);
-}
-
 /** Shows newly confirmed entries first, followed by any remaining entries. */
 function formatConfirmedListing(
   inspection: RuleLockInspection,
@@ -563,25 +589,10 @@ function formatInactiveHint(
 
 /** Writes to a hidden temp file in the same directory, then renames into place. */
 function tryWriteAtomic(filePath: string, content: string): string | undefined {
-  const bytes = Buffer.byteLength(content, "utf-8");
-  if (bytes > MAX_PACKAGE_FILE_BYTES) {
-    return `Failed to write ${LOCK_FILE}: result is ${bytes} bytes, exceeding the 1 MB limit (${MAX_PACKAGE_FILE_BYTES} bytes).`;
-  }
-  const dir = path.dirname(filePath);
-  const tmp = path.join(
-    dir,
-    `.${path.basename(filePath)}.${process.pid}.${Date.now()}.${++tmpSeq}.tmp`,
-  );
   try {
-    writeFileSync(tmp, content, "utf-8");
-    renameSync(tmp, filePath);
+    writeFileAtomic(filePath, content, MAX_PACKAGE_FILE_BYTES);
     return undefined;
   } catch (err) {
-    try {
-      unlinkSync(tmp);
-    } catch {
-      // Best-effort cleanup of temp file.
-    }
     return `Failed to write ${LOCK_FILE}: ${errorText(err)}`;
   }
 }

@@ -555,10 +555,12 @@ covel create <dir> --model <slot> --keep 1,3 --drop 2 --answer "4=on the second 
 `--answer` also edits a suggestion before keeping it; `--defaults` accepts the
 suggested answer for every unanswered question.
 
-Edit `idea.md` as your source of truth and re-run `covel create` whenever it
-changes. Do not edit the generated `package.yaml`, `items.yaml`, `idea.record.yaml`
-or `covel.lock.yaml` by hand; if a generated file was changed outside the tool,
-`covel create` stops unless you pass `--overwrite`.
+Edit `idea.md` as your source of truth and re-run `covel create <dir> --model <slot>`
+whenever it changes (keep passing the same `--with` plugins; to drop a plugin, copy
+`idea.md` alone into an empty folder). Do not edit the generated `package.yaml`,
+`items.yaml`, `idea.record.yaml` or `covel.lock.yaml` by hand; if `package.yaml` or
+`items.yaml` was changed outside the tool, `covel create` stops unless you pass
+`--overwrite`.
 
 ## When something is wrong
 

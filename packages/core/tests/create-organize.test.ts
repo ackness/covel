@@ -530,8 +530,8 @@ describe("organize (core create agent loop)", () => {
             },
           },
           { name: "draft", input: { done: true } },
-          // Must NOT run because previous call succeeded!
-          { name: "draft", input: { remove: ["yard"] } },
+          // Must NOT run because previous call succeeded (even with done: true trying to overwrite resultRecord)!
+          { name: "draft", input: { remove: ["whistle"], done: true } },
         ],
       },
     ]);
@@ -541,6 +541,8 @@ describe("organize (core create agent loop)", () => {
     expect(res1.ok).toBe(true);
     if (!res1.ok) return;
 
+    // Verify the model made exactly 2 requests total.
+    expect(m1.requests).toHaveLength(2);
     // Check first tool feedback had every helpful hint.
     const fb1 = m1.requests[1]!.messages.find((m) => m.role === "tool")!.text;
     expect(fb1).toContain('type "trigger" is not allowed');
@@ -548,8 +550,133 @@ describe("organize (core create agent loop)", () => {
     expect(fb1).toContain('did you mean "reward"');
     expect(fb1).toContain('duplicate item id "dup"');
 
-    // `yard` was NOT removed by the post-done call!
+    // Neither `yard` nor `whistle` was removed by the post-done call!
     expect(res1.record.items.some((e) => e.item.id === "yard")).toBe(true);
+    expect(res1.record.items.some((e) => e.item.id === "whistle")).toBe(true);
+
+    // Explicitly verify BOTH secret checks fire (including padded `" player "` key, 1-char name, and state.value leak)
+    // and that a 2nd turn receives exact feedback for each before fixing!
+    const mSecret = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              world: { id: "sec-test", name: "保密测试", language: "zh-CN" },
+              start: { item: "yard", from: [2] },
+              items: [
+                {
+                  from: [2],
+                  item: { type: "place", id: "yard", name: "窑场" },
+                },
+                {
+                  from: [2],
+                  item: {
+                    type: "character",
+                    id: "han",
+                    name: "老韩",
+                    at: "yard",
+                    text: "老韩提到了玺和铜笛。",
+                  },
+                },
+                {
+                  from: [2],
+                  item: {
+                    type: "thing",
+                    id: "whistle",
+                    name: "铜笛",
+                    secret: true,
+                    stock: { " player ": 1 },
+                    text: "旧铜笛。",
+                  },
+                },
+                {
+                  from: [2],
+                  item: {
+                    type: "thing",
+                    id: "seal",
+                    name: "玺",
+                    secret: true,
+                    stock: { han: 1 },
+                    text: "古玉印。",
+                  },
+                },
+                {
+                  from: [2],
+                  item: {
+                    type: "state",
+                    id: "rumor",
+                    name: "传闻",
+                    value: "铜笛下落",
+                  },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              items: [
+                {
+                  from: [2],
+                  item: {
+                    type: "character",
+                    id: "han",
+                    name: "老韩",
+                    at: "yard",
+                    text: "守窑的老师傅。",
+                  },
+                },
+                {
+                  from: [2],
+                  item: {
+                    type: "thing",
+                    id: "whistle",
+                    name: "铜笛",
+                    secret: true,
+                    stock: { han: 1 },
+                    text: "旧铜笛。",
+                  },
+                },
+                {
+                  from: [2],
+                  item: {
+                    type: "state",
+                    id: "rumor",
+                    name: "传闻",
+                    value: "无人问津",
+                  },
+                },
+              ],
+              done: true,
+            },
+          },
+          // Post-done call with done: true in same reply must NOT run or overwrite resultRecord!
+          { name: "draft", input: { remove: ["whistle"], done: true } },
+        ],
+      },
+    ]);
+    const resSec = await organize({ idea, model: mSecret });
+    mSecret.assertDone();
+    expect(resSec.ok).toBe(true);
+    if (!resSec.ok) return;
+    const secFb = mSecret.requests[1]!.messages.find(
+      (m) => m.role === "tool",
+    )!.text;
+    expect(secFb).toContain('cannot start in "player" stock');
+    expect(secFb).toContain('mentions secret item "铜笛"');
+    expect(secFb).toContain('mentions secret item "玺"');
+    expect(secFb).toContain('field "value" mentions secret item "铜笛"');
+    expect(secFb).toContain("longer name");
+    expect(resSec.record.items.some((e) => e.item.id === "yard")).toBe(true);
+    expect(
+      resSec.record.items.find((e) => e.item.id === "whistle")?.item.stock,
+    ).toEqual({ han: 1 });
 
     // 2. Three done rejections -> 4th done drops the stubborn broken item and succeeds with `dropped` listed!
     const badDone = { name: "draft", input: { done: true } };
@@ -747,5 +874,318 @@ describe("organize (core create agent loop)", () => {
       r2.record.items.find((e) => e.item.id === "tea-stall")?.item.text,
     ).toBe("卖热茶和米糕。");
     expect(r2.record.suggestions).toEqual([]);
+  });
+
+  it("handles 4th-done rejected items/unattributed failures, dangling at/about after drop, plugin kernel-name collision, answered-question dedup, and untouched item protection", async () => {
+    const idea = [
+      "# 密院",
+      "",
+      "开局在正门。后院里藏着密印。守卫站在后院，守卫笔记写着关于后院。",
+      "",
+      "- 问：茶壶归谁？ 答：归掌柜。",
+    ].join("\n");
+
+    // 1. 4th done with invalid trigger in that call -> listed in `dropped` (never silently dropped with dropped: [])!
+    const badTriggerDone = {
+      name: "draft",
+      input: {
+        items: [
+          {
+            from: [2],
+            item: {
+              type: "trigger",
+              id: "bad-t",
+              event: "x",
+              do: [{ tell: "y" }],
+            },
+          },
+        ],
+        done: true,
+      },
+    };
+    const m4th = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              world: { id: "secret-court", name: "密院", language: "zh-CN" },
+              start: { item: "gate", from: [2] },
+              items: [
+                {
+                  from: [2],
+                  item: { type: "place", id: "gate", name: "正门" },
+                },
+                {
+                  from: [2],
+                  item: {
+                    type: "trigger",
+                    id: "bad-t",
+                    event: "x",
+                    do: [{ tell: "y" }],
+                  },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+      { toolCalls: [badTriggerDone] },
+      { toolCalls: [badTriggerDone] },
+      { toolCalls: [badTriggerDone] },
+    ]);
+    const r4th = await organize({ idea, model: m4th });
+    m4th.assertDone();
+    expect(r4th.ok).toBe(true);
+    if (!r4th.ok) return;
+    expect(r4th.dropped.some((d) => d.id === "bad-t")).toBe(true);
+
+    // 2. 4th done with unattributed error (unknown top-level key) -> FAILS instead of silently succeeding!
+    const badUnattrDone = {
+      name: "draft",
+      input: { bogusField: 1, done: true },
+    };
+    const mUnattr = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              world: { id: "secret-court", name: "密院", language: "zh-CN" },
+              start: { item: "gate", from: [2] },
+              items: [
+                {
+                  from: [2],
+                  item: { type: "place", id: "gate", name: "正门" },
+                },
+              ],
+              bogusField: 1,
+              done: true,
+            },
+          },
+        ],
+      },
+      { toolCalls: [badUnattrDone] },
+      { toolCalls: [badUnattrDone] },
+      { toolCalls: [badUnattrDone] },
+    ]);
+    expect((await organize({ idea, model: mUnattr })).ok).toBe(false);
+
+    // 3. Dropping a leaking place cascades to dangling character `at` and note `about`!
+    const justDone = { name: "draft", input: { done: true } };
+    const mDangling = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              world: { id: "secret-court", name: "密院", language: "zh-CN" },
+              start: { item: "gate", from: [2] },
+              items: [
+                {
+                  from: [2],
+                  item: { type: "place", id: "gate", name: "正门" },
+                },
+                {
+                  from: [2],
+                  item: {
+                    type: "place",
+                    id: "backyard",
+                    name: "后院",
+                    text: "后院藏着密印。",
+                  },
+                },
+                {
+                  from: [2],
+                  item: {
+                    type: "thing",
+                    id: "seal",
+                    name: "密印",
+                    secret: true,
+                    stock: { gate: 1 },
+                  },
+                },
+                {
+                  from: [2],
+                  item: {
+                    type: "character",
+                    id: "guard",
+                    name: "守卫",
+                    at: "backyard",
+                  },
+                },
+                {
+                  from: [2],
+                  item: {
+                    type: "note",
+                    id: "guard-note",
+                    name: "守卫笔记",
+                    about: "backyard",
+                    text: "记录巡逻路线。",
+                  },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+      { toolCalls: [justDone] },
+      { toolCalls: [justDone] },
+      { toolCalls: [justDone] },
+    ]);
+    const rDang = await organize({ idea, model: mDangling });
+    mDangling.assertDone();
+    expect(rDang.ok).toBe(true);
+    if (!rDang.ok) return;
+    // backyard dropped for secret leak -> guard (dangling `at`) and guard-note (dangling `about`) also dropped!
+    expect(rDang.record.items.some((e) => e.item.id === "backyard")).toBe(
+      false,
+    );
+    expect(rDang.record.items.some((e) => e.item.id === "guard")).toBe(false);
+    expect(rDang.record.items.some((e) => e.item.id === "guard-note")).toBe(
+      false,
+    );
+    expect(rDang.dropped.map((d) => d.id).sort()).toEqual([
+      "backyard",
+      "guard",
+      "guard-note",
+    ]);
+
+    // 4. Plugin defining table named `playbook` (collides with KERNEL_TYPES):
+    //    bare `playbook` MUST be rejected; full `plug#playbook` succeeds as `type: "other"`!
+    const plugWithPlaybook = loadPackage(
+      new Map([
+        [
+          "package.yaml",
+          [
+            "kind: plugin",
+            "id: plug",
+            "name: 戏本插件",
+            "language: zh-CN",
+            "items:",
+            "  - { type: type, id: playbook, fields: { note: text } }",
+          ].join("\n"),
+        ],
+      ]),
+    );
+    const mPlug = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              world: { id: "secret-court", name: "密院", language: "zh-CN" },
+              start: { item: "gate", from: [2] },
+              items: [
+                {
+                  from: [2],
+                  item: { type: "place", id: "gate", name: "正门" },
+                },
+                {
+                  from: [2],
+                  item: {
+                    type: "playbook",
+                    id: "p1",
+                    name: "戏本",
+                    note: "说明",
+                  },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              items: [
+                {
+                  from: [2],
+                  item: {
+                    type: "plug#playbook",
+                    id: "p1",
+                    name: "戏本",
+                    note: "说明",
+                  },
+                },
+              ],
+              // Also try re-asking the already-answered question from paragraph 3!
+              questions: [
+                {
+                  question: "茶壶归谁？",
+                  why: "重复问",
+                  suggest: "归掌柜。",
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+    ]);
+    const rPlug = await organize({
+      idea,
+      plugins: [plugWithPlaybook],
+      model: mPlug,
+    });
+    mPlug.assertDone();
+    expect(rPlug.ok).toBe(true);
+    if (!rPlug.ok) return;
+    // System prompt showed full `plug#playbook` and heading fact guidance!
+    const sysPrompt = mPlug.requests[0]!.messages[0]!.text;
+    expect(sysPrompt).toContain("`plug#playbook`");
+    expect(sysPrompt).toContain("Headings may also state facts");
+    // Step 1 feedback rejected bare `playbook` and hinted `plug#playbook`!
+    const plugFb = mPlug.requests[1]!.messages.find(
+      (m) => m.role === "tool",
+    )!.text;
+    expect(plugFb).toContain('bare type "playbook"');
+    expect(plugFb).toContain("plug#playbook");
+    // Final derived package parses p1 as `other` (plugin table), NOT kernel `playbook`!
+    const derivedPlug = loadPackage(derivePackageFiles(rPlug.record).files);
+    expect(derivedPlug.items.find((i) => i.id === "p1")?.type).toBe("other");
+    // Already-answered question "茶壶归谁？" was dropped!
+    expect(rPlug.record.questions).toEqual([]);
+
+    // 5. Surviving item protection: gratuitous rewrite without new paragraph is kept unchanged!
+    const mNoRewrite = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              items: [
+                {
+                  from: [2],
+                  item: {
+                    type: "place",
+                    id: "gate",
+                    name: "被擅自改名的大门",
+                  },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+    ]);
+    const rNoRewrite = await organize({
+      idea,
+      record: rPlug.record,
+      plugins: [plugWithPlaybook],
+      model: mNoRewrite,
+    });
+    mNoRewrite.assertDone();
+    expect(rNoRewrite.ok).toBe(true);
+    if (!rNoRewrite.ok) return;
+    expect(
+      rNoRewrite.record.items.find((e) => e.item.id === "gate")?.item.name,
+    ).toBe("正门");
   });
 });

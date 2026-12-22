@@ -24,10 +24,6 @@ const H0 = new Uint32Array([
 
 const ENCODER = new TextEncoder();
 
-export function utf8Bytes(text: string): Uint8Array {
-  return ENCODER.encode(text);
-}
-
 /** Standard SHA-256 digest as 64 lowercase hex characters. */
 export function sha256Hex(input: string | Uint8Array): string {
   const bytes = typeof input === "string" ? ENCODER.encode(input) : input;

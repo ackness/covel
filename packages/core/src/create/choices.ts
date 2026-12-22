@@ -3,8 +3,13 @@
  * `--answer`, `--defaults`) against an existing CreateRecord and `idea.md`.
  * Never touches disk: returns the exact UTF-8 text to append and the updated record.
  */
-import { flatText, pickPlainLanguage } from "../rules/index.js";
+import {
+  flatText,
+  pickPlainLanguage,
+  type PlainLanguage,
+} from "../rules/index.js";
 import { sha256Hex } from "./hash.js";
+import { splitIdea, type IdeaParagraph } from "./split.js";
 import type {
   ApplyChoicesResult,
   CreateChoices,
@@ -17,6 +22,21 @@ import type {
 
 const ZH_HEADING = "## 已确认的补充";
 const EN_HEADING = "## Confirmed additions";
+const ANSWERED_QA_ZH = /^(?:[-*+]\s+)?问[：:]\s*(.+?)\s+答[：:]/;
+const ANSWERED_QA_EN = /^(?:[-*+]\s+)?Q:\s*(.+?)\s+A:/i;
+// Strip NUL and C0/DEL control bytes (newlines/tabs are collapsed to spaces by flatText).
+const CONTROL_CHARS = new RegExp(
+  "[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f]",
+  "g",
+);
+
+/** Bilingual text picker shared across author-facing create messages. */
+export const say = (lang: PlainLanguage, zh: string, en: string): string =>
+  lang === "zh" ? zh : en;
+
+/** Strips non-whitespace control characters and collapses whitespace into one line. */
+export const cleanSingleLine = (text: string): string =>
+  flatText(text.replace(CONTROL_CHARS, ""));
 
 export interface ApplyChoicesOptions {
   readonly idea: string;
@@ -27,13 +47,17 @@ export interface ApplyChoicesOptions {
 /** Validates choices against `idea` + `record`, producing append text and next record state. */
 export function applyChoices(opts: ApplyChoicesOptions): ApplyChoicesResult {
   const { idea, record, choices } = opts;
-  const currentHash = sha256Hex(idea);
-  if (currentHash !== record.ideaHash) {
-    return {
-      ok: false,
-      error:
-        "idea.md has changed since the last organize; run covel create with --model to re-organize before applying choices.",
-    };
+  const lang = pickPlainLanguage(record.world.language, idea);
+  const fail = (zh: string, en: string): ApplyChoicesResult => ({
+    ok: false,
+    error: say(lang, zh, en),
+  });
+
+  if (sha256Hex(idea) !== record.ideaHash) {
+    return fail(
+      "idea.md 在上次整理之后被修改过，不能直接应用选择；请先带 --model 重新整理。",
+      "idea.md has changed since the last organize; run covel create with --model to re-organize before applying choices.",
+    );
   }
 
   const questionByNum = new Map<number, OpenQuestion>(
@@ -42,7 +66,6 @@ export function applyChoices(opts: ApplyChoicesOptions): ApplyChoicesResult {
   const suggestionByNum = new Map<number, OpenSuggestion>(
     record.suggestions.map((s) => [s.number, s]),
   );
-
   const keepNums = [...new Set(choices.keep ?? [])];
   const dropNums = [...new Set(choices.drop ?? [])];
   const answerMap = choices.answers ?? new Map<number, string>();
@@ -54,130 +77,104 @@ export function applyChoices(opts: ApplyChoicesOptions): ApplyChoicesResult {
     answerMap.size === 0 &&
     !useDefaults
   ) {
-    return {
-      ok: false,
-      error: "No choices provided.",
-    };
+    return fail("没有提供任何选择。", "No choices provided.");
   }
 
-  // Check validity and mutual contradictions across keep, drop, and answer.
   const dropSet = new Set(dropNums);
+  const badNum = (n: number) =>
+    fail(`无效的编号「${n}」。`, `Invalid choice number "${n}".`);
+  const notOpen = (n: number) =>
+    fail(
+      `#${n} 不是当前待处理的问题或补充。`,
+      `#${n} is not an open question or suggestion.`,
+    );
+  const conflict = (n: number, a: string, b: string) =>
+    fail(
+      `#${n} 的选择互相矛盾：不能同时 ${a} 和 ${b}。`,
+      `Contradictory choices for #${n}: cannot both ${a} and ${b}.`,
+    );
 
   for (const num of keepNums) {
-    if (!Number.isInteger(num) || num < 1) {
-      return { ok: false, error: `Invalid choice number "${num}".` };
-    }
-    if (dropSet.has(num)) {
-      return {
-        ok: false,
-        error: `Contradictory choices for #${num}: cannot both --keep and --drop.`,
-      };
-    }
-    if (answerMap.has(num)) {
-      return {
-        ok: false,
-        error: `Contradictory choices for #${num}: cannot both --keep and --answer.`,
-      };
-    }
+    if (!Number.isInteger(num) || num < 1) return badNum(num);
+    if (dropSet.has(num)) return conflict(num, "--keep", "--drop");
+    if (answerMap.has(num)) return conflict(num, "--keep", "--answer");
     if (questionByNum.has(num)) {
-      return {
-        ok: false,
-        error: `#${num} is a question, not a suggestion; use --answer "${num}=..." or --defaults.`,
-      };
+      return fail(
+        `#${num} 是问题，不是补充；请用 --answer "${num}=..." 或 --defaults。`,
+        `#${num} is a question, not a suggestion; use --answer "${num}=..." or --defaults.`,
+      );
     }
-    if (!suggestionByNum.has(num)) {
-      return {
-        ok: false,
-        error: `#${num} is not an open question or suggestion.`,
-      };
-    }
+    if (!suggestionByNum.has(num)) return notOpen(num);
   }
 
   for (const num of dropNums) {
-    if (!Number.isInteger(num) || num < 1) {
-      return { ok: false, error: `Invalid choice number "${num}".` };
-    }
-    if (answerMap.has(num)) {
-      return {
-        ok: false,
-        error: `Contradictory choices for #${num}: cannot both --drop and --answer.`,
-      };
-    }
+    if (!Number.isInteger(num) || num < 1) return badNum(num);
+    if (answerMap.has(num)) return conflict(num, "--drop", "--answer");
     const q = questionByNum.get(num);
     if (q) {
       if (q.blocking) {
-        return {
-          ok: false,
-          error: `#${num} is required before the world can be played and cannot be dropped; answer it with --answer or --defaults.`,
-        };
+        return fail(
+          `#${num} 是必答问题，不能删掉；请用 --answer 或 --defaults 回答。`,
+          `#${num} is required before the world can be played and cannot be dropped; answer it with --answer or --defaults.`,
+        );
       }
       continue;
     }
-    if (!suggestionByNum.has(num)) {
-      return {
-        ok: false,
-        error: `#${num} is not an open question or suggestion.`,
-      };
-    }
+    if (!suggestionByNum.has(num)) return notOpen(num);
   }
 
+  const effectiveAnswers = new Map<number, string>();
   for (const [num, rawText] of answerMap) {
-    if (!Number.isInteger(num) || num < 1) {
-      return { ok: false, error: `Invalid choice number "${num}".` };
-    }
+    if (!Number.isInteger(num) || num < 1) return badNum(num);
     if (!questionByNum.has(num) && !suggestionByNum.has(num)) {
-      return {
-        ok: false,
-        error: `#${num} is not an open question or suggestion.`,
-      };
+      return notOpen(num);
     }
-    if (!rawText.trim()) {
-      return {
-        ok: false,
-        error: `Answer for #${num} cannot be empty.`,
-      };
+    const clean = cleanSingleLine(rawText);
+    if (!clean) {
+      return fail(
+        `#${num} 的回答不能为空。`,
+        `Answer for #${num} cannot be empty.`,
+      );
     }
+    effectiveAnswers.set(num, clean);
   }
 
-  // Build ordered actions by open number so output is deterministic and readable.
-  const effectiveAnswers = new Map<number, string>(answerMap);
   if (useDefaults) {
     for (const q of record.questions) {
-      if (!effectiveAnswers.has(q.number) && !dropSet.has(q.number)) {
-        effectiveAnswers.set(q.number, q.suggest);
+      if (effectiveAnswers.has(q.number) || dropSet.has(q.number)) continue;
+      const clean = cleanSingleLine(q.suggest);
+      if (!clean) {
+        return fail(
+          `#${q.number} 的建议内容无效，请用 --answer 手动回答。`,
+          `Suggested answer for #${q.number} is empty after cleaning; answer with --answer.`,
+        );
       }
+      effectiveAnswers.set(q.number, clean);
     }
   }
 
-  const processedSet = new Set<number>([
-    ...keepNums,
-    ...dropNums,
-    ...effectiveAnswers.keys(),
-  ]);
-  if (processedSet.size === 0) {
-    return {
-      ok: false,
-      error: "No open questions to apply --defaults to.",
-    };
+  const processedNumbers = [
+    ...new Set([...keepNums, ...dropNums, ...effectiveAnswers.keys()]),
+  ].sort((a, b) => a - b);
+  if (processedNumbers.length === 0) {
+    return fail(
+      "当前没有待回答的问题可以应用 --defaults。",
+      "No open questions to apply --defaults to.",
+    );
   }
 
-  const lang = pickPlainLanguage(record.world.language, idea);
   const bullets: string[] = [];
   const addedRejected: RejectedEntry[] = [];
-  const processedNumbers = [...processedSet].sort((a, b) => a - b);
-
   for (const num of processedNumbers) {
     const q = questionByNum.get(num);
     if (q) {
       if (dropSet.has(num)) {
         addedRejected.push({ kind: "question", text: q.question });
       } else {
-        const ans = flatText(effectiveAnswers.get(num)!);
-        const qText = flatText(q.question);
+        const qText = cleanSingleLine(q.question);
+        const ans = effectiveAnswers.get(num)!;
         bullets.push(
-          lang === "zh"
-            ? `- 问：${qText} 答：${ans}`
-            : `- Q: ${qText} A: ${ans}`,
+          say(lang, `- 问：${qText} 答：${ans}`, `- Q: ${qText} A: ${ans}`),
         );
       }
       continue;
@@ -186,9 +183,16 @@ export function applyChoices(opts: ApplyChoicesOptions): ApplyChoicesResult {
     if (dropSet.has(num)) {
       addedRejected.push({ kind: "suggestion", text: s.text });
     } else if (effectiveAnswers.has(num)) {
-      bullets.push(`- ${flatText(effectiveAnswers.get(num)!)}`);
+      bullets.push(`- ${effectiveAnswers.get(num)!}`);
     } else {
-      bullets.push(`- ${flatText(s.text)}`);
+      const cleanText = cleanSingleLine(s.text);
+      if (!cleanText) {
+        return fail(
+          `#${s.number} 的补充内容无效，请用 --answer 改写或 --drop 删掉。`,
+          `Suggestion #${s.number} text is empty after cleaning; edit with --answer or drop with --drop.`,
+        );
+      }
+      bullets.push(`- ${cleanText}`);
     }
   }
 
@@ -202,7 +206,6 @@ export function applyChoices(opts: ApplyChoicesOptions): ApplyChoicesResult {
     addedRejected,
     nextIdeaHash,
   );
-
   return {
     ok: true,
     appendText,
@@ -213,34 +216,28 @@ export function applyChoices(opts: ApplyChoicesOptions): ApplyChoicesResult {
   };
 }
 
-/** Formats the exact text chunk to append to `idea.md` in O_APPEND mode. */
-export function formatAppendChunk(
+function formatAppendChunk(
   existingIdea: string,
   bullets: readonly string[],
-  lang: "zh" | "en",
+  lang: PlainLanguage,
 ): string {
   if (bullets.length === 0) return "";
   const heading = lang === "zh" ? ZH_HEADING : EN_HEADING;
-  const alreadyUnderHeading = endsUnderConfirmedHeading(existingIdea, heading);
   const body = `${bullets.join("\n")}\n`;
-
-  if (existingIdea.length === 0) {
-    return `${heading}\n\n${body}`;
-  }
+  if (existingIdea.length === 0) return `${heading}\n\n${body}`;
   const endsWithNewline = existingIdea.endsWith("\n");
-  const endsWithBlankLine = /\r?\n[ \t]*\r?\n$/.test(existingIdea);
-  if (alreadyUnderHeading) {
+  if (endsUnderConfirmedHeading(existingIdea, heading)) {
     return `${endsWithNewline ? "" : "\n"}${body}`;
   }
+  const endsWithBlankLine = /\r?\n[ \t]*\r?\n$/.test(existingIdea);
   const sep = endsWithBlankLine ? "" : endsWithNewline ? "\n" : "\n\n";
   return `${sep}${heading}\n\n${body}`;
 }
 
-/** True when the last Markdown heading in `idea` is already the confirmed-additions heading. */
 function endsUnderConfirmedHeading(idea: string, heading: string): boolean {
-  const lines = idea.replace(/\r\n?/g, "\n").split("\n");
+  const clean = idea.startsWith("\uFEFF") ? idea.slice(1) : idea;
   let lastHeading: string | undefined;
-  for (const line of lines) {
+  for (const line of clean.replace(/\r\n?/g, "\n").split("\n")) {
     const trimmed = line.trim();
     if (/^#{1,6}(?:\s|$)/.test(trimmed)) lastHeading = trimmed;
   }
@@ -249,6 +246,19 @@ function endsUnderConfirmedHeading(idea: string, heading: string): boolean {
     lastHeading === ZH_HEADING ||
     lastHeading === EN_HEADING
   );
+}
+
+/** Counts non-heading paragraphs in `idea` whose hash was not in the last organize. */
+export function countUnorganizedParagraphs(
+  idea: string,
+  record: Pick<CreateRecord, "paragraphHashes">,
+): number {
+  const seen = new Set(record.paragraphHashes);
+  let count = 0;
+  for (const p of splitIdea(idea)) {
+    if (!p.heading && !seen.has(sha256Hex(p.text))) count++;
+  }
+  return count;
 }
 
 /** Applies a finished PendingAppend (or direct choice batch) to a CreateRecord. */
@@ -278,9 +288,10 @@ function applyProcessedToRecord(
   );
   for (const r of addedRejected) {
     const key = `${r.kind}\0${normalizeChoiceKey(r.text)}`;
-    if (seenRejected.has(key)) continue;
-    seenRejected.add(key);
-    rejected.push(r);
+    if (!seenRejected.has(key)) {
+      seenRejected.add(key);
+      rejected.push(r);
+    }
   }
   const { pendingAppend: _cleared, ...rest } = record;
   return {
@@ -293,5 +304,17 @@ function applyProcessedToRecord(
 }
 
 export function normalizeChoiceKey(text: string): string {
-  return text.trim().replace(/\s+/g, " ").toLowerCase();
+  return cleanSingleLine(text).toLowerCase();
+}
+
+/** Extracts normalized question keys already answered in `idea.md` (`问：... 答：` / `Q: ... A:`). */
+export function extractAnsweredQuestions(
+  paragraphs: readonly IdeaParagraph[],
+): Set<string> {
+  const out = new Set<string>();
+  for (const p of paragraphs) {
+    const m = ANSWERED_QA_ZH.exec(p.text) ?? ANSWERED_QA_EN.exec(p.text);
+    if (m?.[1]) out.add(normalizeChoiceKey(m[1]));
+  }
+  return out;
 }

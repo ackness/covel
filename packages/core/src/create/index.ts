@@ -1,15 +1,19 @@
 export {
   applyChoices,
+  cleanSingleLine,
   commitPendingAppend,
+  countUnorganizedParagraphs,
+  say,
   type ApplyChoicesOptions,
 } from "./choices.js";
-export { sha256Hex, utf8Bytes } from "./hash.js";
+export { sha256Hex } from "./hash.js";
 export { formatCreateListing, type CreateListingOptions } from "./listing.js";
 export { MAX_ORGANIZE_STEPS, organize } from "./organize.js";
 export {
   derivePackageFiles,
   formatCreateRecord,
   parseCreateRecord,
+  validateRecordPluginTypes,
   type DerivedPackage,
   type ParseRecordResult,
 } from "./record.js";
@@ -38,5 +42,4 @@ export {
   type RecordedStart,
   type RejectedEntry,
   type WorldMeta,
-  type WritingState,
 } from "./types.js";

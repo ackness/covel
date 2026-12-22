@@ -53,7 +53,9 @@ export {
 } from "./rules/index.js";
 export {
   applyChoices,
+  cleanSingleLine,
   commitPendingAppend,
+  countUnorganizedParagraphs,
   derivePackageFiles,
   findSecretNameLeaks,
   formatCreateListing,
@@ -65,15 +67,16 @@ export {
   organize,
   parseCreateRecord,
   RECORD_FILE,
+  say,
   secretLeakProblems,
   sha256Hex,
   splitIdea,
-  utf8Bytes,
+  validateRecordPluginTypes,
   type ApplyChoicesOptions,
   type ApplyChoicesResult,
   type CreateChoices,
-  type CreateRecord,
   type CreateListingOptions,
+  type CreateRecord,
   type DerivedPackage,
   type DroppedItem,
   type GeneratedFileHashes,
@@ -89,7 +92,6 @@ export {
   type RejectedEntry,
   type SecretNameLeak,
   type WorldMeta,
-  type WritingState,
 } from "./create/index.js";
 export { createSearch, type SearchDoc, type SearchHit } from "./search.js";
 export {

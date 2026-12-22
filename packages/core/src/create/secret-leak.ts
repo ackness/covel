@@ -3,7 +3,14 @@
  * Shared by `organize` (rejected at `done`) and `covel check` (reported as notice).
  */
 import { ruleCounterRefs } from "../items/index.js";
-import type { Item, Json, LoadedPackage, Problem } from "../types.js";
+import type {
+  Item,
+  Json,
+  LoadedPackage,
+  Problem,
+  ValueSpec,
+} from "../types.js";
+import { isRecord } from "../values.js";
 
 export interface SecretNameLeak {
   readonly secretId: string;
@@ -24,32 +31,13 @@ function escapeRegExp(text: string): string {
 
 function buildNameMatcher(name: string): RegExp | undefined {
   const trimmed = name.trim();
-  // Single-character names produce too many false positives in prose.
-  if ([...trimmed].length < 2) return undefined;
+  if (!trimmed) return undefined;
   const escaped = escapeRegExp(trimmed);
   const startWord = ASCII_WORD.test(trimmed[0]!);
   const endWord = ASCII_WORD.test(trimmed[trimmed.length - 1]!);
   const prefix = startWord ? "(?<![A-Za-z0-9_])" : "";
   const suffix = endWord ? "(?![A-Za-z0-9_])" : "";
   return new RegExp(`${prefix}${escaped}${suffix}`, "i");
-}
-
-function collectPublicFields(
-  item: Item,
-): { readonly field: string; readonly text: string }[] {
-  const out: { field: string; text: string }[] = [];
-  if (item.name.trim()) out.push({ field: "name", text: item.name });
-  if (item.text.trim()) out.push({ field: "text", text: item.text });
-  if (item.type === "state" && item.rule?.trim()) {
-    out.push({ field: "rule", text: item.rule });
-  }
-  if (item.type === "playbook" && item.summary.trim()) {
-    out.push({ field: "summary", text: item.summary });
-  }
-  for (const [key, val] of Object.entries(item.data)) {
-    collectJsonStrings(key, val, out);
-  }
-  return out;
 }
 
 function collectJsonStrings(
@@ -61,7 +49,52 @@ function collectJsonStrings(
     if (val.trim()) out.push({ field, text: val });
   } else if (Array.isArray(val)) {
     for (const entry of val) collectJsonStrings(field, entry, out);
+  } else if (isRecord(val)) {
+    for (const [k, v] of Object.entries(val)) {
+      if (k.trim()) out.push({ field, text: k });
+      collectJsonStrings(field, v, out);
+    }
   }
+}
+
+function collectSpecStrings(
+  field: string,
+  spec: ValueSpec,
+  out: { field: string; text: string }[],
+): void {
+  if (spec.kind === "text" && spec.options) {
+    for (const opt of spec.options) {
+      if (opt.trim()) out.push({ field, text: opt });
+    }
+  } else if (spec.kind === "record" && spec.fields) {
+    for (const [k, f] of Object.entries(spec.fields)) {
+      if (k.trim()) out.push({ field: `${field}.${k}`, text: k });
+      collectSpecStrings(`${field}.${k}`, f.spec, out);
+    }
+  }
+}
+
+function collectPublicFields(
+  item: Item,
+): { readonly field: string; readonly text: string }[] {
+  const out: { field: string; text: string }[] = [];
+  if (item.name.trim()) out.push({ field: "name", text: item.name });
+  if (item.text.trim()) out.push({ field: "text", text: item.text });
+  for (const key of item.keys) {
+    if (key.trim()) out.push({ field: "keys", text: key });
+  }
+  if (item.type === "state") {
+    if (item.rule?.trim()) out.push({ field: "rule", text: item.rule });
+    if (item.initial !== null) collectJsonStrings("value", item.initial, out);
+    collectSpecStrings("options", item.spec, out);
+  }
+  if (item.type === "playbook" && item.summary.trim()) {
+    out.push({ field: "summary", text: item.summary });
+  }
+  for (const [key, val] of Object.entries(item.data)) {
+    collectJsonStrings(key, val, out);
+  }
+  return out;
 }
 
 /** Finds every secret item name mentioned in public items or public rules of `pkg`. */
@@ -85,6 +118,11 @@ export function findSecretNameLeaks(pkg: LoadedPackage): SecretNameLeak[] {
 
   const leaks: SecretNameLeak[] = [];
   const seen = new Set<string>();
+  const addLeak = (key: string, leak: SecretNameLeak) => {
+    if (seen.has(key)) return;
+    seen.add(key);
+    leaks.push(leak);
+  };
 
   for (const item of pkg.items) {
     if (item.secret || item.type === "trigger" || item.type === "type")
@@ -92,10 +130,7 @@ export function findSecretNameLeaks(pkg: LoadedPackage): SecretNameLeak[] {
     for (const { field, text } of collectPublicFields(item)) {
       for (const secret of secrets) {
         if (!secret.re.test(text)) continue;
-        const key = `item\0${item.id}\0${field}\0${secret.id}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        leaks.push({
+        addLeak(`item\0${item.id}\0${field}\0${secret.id}`, {
           secretId: secret.id,
           secretName: secret.name,
           itemId: item.id,
@@ -112,10 +147,7 @@ export function findSecretNameLeaks(pkg: LoadedPackage): SecretNameLeak[] {
     if (rule.secret) continue;
     for (const secret of secrets) {
       if (!secret.re.test(rule.sentence)) continue;
-      const key = `rule\0${rule.file}\0${rule.line}\0${secret.id}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      leaks.push({
+      addLeak(`rule\0${rule.file}\0${rule.line}\0${secret.id}`, {
         secretId: secret.id,
         secretName: secret.name,
         sentence: rule.sentence,
@@ -137,8 +169,8 @@ export function secretLeakProblems(pkg: LoadedPackage): Problem[] {
     message: `public ${leak.field} mentions secret item "${leak.secretName}"`,
     hint:
       leak.field === "rule"
-        ? `mark the rule secret: true or remove "${leak.secretName}" from public text`
-        : `remove "${leak.secretName}" from public text or mark this item secret: true`,
+        ? `mark the rule secret: true, remove "${leak.secretName}" from public text, or give "${leak.secretName}" a longer name`
+        : `remove "${leak.secretName}" from public text, mark this item secret: true, or give "${leak.secretName}" a longer name`,
     ...(pkgId !== undefined ? { package: pkgId } : {}),
     ...(leak.file !== undefined ? { file: leak.file } : {}),
     ...(leak.line !== undefined ? { line: leak.line } : {}),

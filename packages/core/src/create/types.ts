@@ -60,11 +60,6 @@ export interface PendingAppend {
   readonly rejected: readonly RejectedEntry[];
 }
 
-/** Recorded during the 3-step package swap so `covel rules` pauses and `covel create` resumes from step 2. */
-export interface WritingState {
-  readonly packageChanged: boolean;
-}
-
 export interface CreateRecord {
   /** SHA-256 hex of `idea.md` after the last organize or clean tool append. */
   readonly ideaHash: string;
@@ -84,7 +79,8 @@ export interface CreateRecord {
   readonly rejected: readonly RejectedEntry[];
   /** SHA-256 hashes of generated files from the last completed (or in-flight) write. */
   readonly files?: GeneratedFileHashes;
-  readonly writing?: WritingState;
+  /** Present during the 3-step package swap so `covel rules` pauses and `covel create` resumes from step 2. */
+  readonly writing?: true;
   readonly pendingAppend?: PendingAppend;
 }
 

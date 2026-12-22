@@ -98,4 +98,56 @@ describe("readPackageDir", () => {
     writeFileSync(path.join(dir2, "bad.md"), Buffer.from([0xff, 0xfe]));
     expect(() => readPackageDir(dir2)).toThrow(/UTF-8/i);
   });
+
+  it("retries when files change mid-read to prevent cross-version splicing, and fails after 3 concurrent swaps", () => {
+    const dir = makeTempDir();
+    writeFileSync(
+      path.join(dir, "package.yaml"),
+      "kind: world\nid: swap\nname: Swap\nstart: v1\n",
+    );
+    writeFileSync(
+      path.join(dir, "items.yaml"),
+      "items:\n  - { type: place, id: v1, name: V1 }\n",
+    );
+    writeFileSync(
+      path.join(dir, "covel.lock.yaml"),
+      "rules:\n  - { sentence: r, confirmed: true, items: [] }\n",
+    );
+
+    // Swap both files once between read pass and verify pass -> retry returns consistent v2!
+    let attempts = 0;
+    const files = readPackageDir(dir, {
+      onBeforeVerify(attempt) {
+        attempts = attempt;
+        if (attempt === 1) {
+          writeFileSync(
+            path.join(dir, "items.yaml"),
+            "items:\n  - { type: place, id: v2, name: V2 }\n",
+          );
+          writeFileSync(
+            path.join(dir, "covel.lock.yaml"),
+            "rules:\n  - { sentence: r, confirmed: false, items: [] }\n",
+          );
+        }
+      },
+    });
+    expect(attempts).toBe(2);
+    expect(files.get("items.yaml")).toContain("id: v2");
+    expect(files.get("covel.lock.yaml")).toContain("confirmed: false");
+
+    // Continuous changes across all 3 attempts -> throws clear retry error.
+    let counter = 0;
+    expect(() =>
+      readPackageDir(dir, {
+        onBeforeVerify() {
+          counter++;
+          writeFileSync(
+            path.join(dir, "items.yaml"),
+            `items:\n  - { type: place, id: v${counter + 10}, name: V${counter} }\n`,
+          );
+        },
+      }),
+    ).toThrow(/being modified.*try again/i);
+    expect(counter).toBe(3);
+  });
 });

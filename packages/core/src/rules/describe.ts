@@ -818,46 +818,17 @@ export function findDuplicateGiveOverlaps(
 
   const ruleGives: GiveEntry[] = [];
   const effectGives: GiveEntry[] = [];
-
-  inspection.sentences.forEach((sentence, idx) => {
-    const num = idx + 1;
-    if (sentence.kind === "rule") {
-      if (sentence.status !== "pending" && sentence.status !== "confirmed")
-        return;
-      for (const item of sentence.rule.items) {
-        if (item.type !== "trigger") continue;
-        for (const outcome of item.outcomes) {
-          for (const action of outcome.do) {
-            if (action.kind !== "give") continue;
-            const thing = canonicalGiveRef(action.thing, pkgId, lib);
-            const from = canonicalGiveRef(action.from, pkgId, lib);
-            const to = canonicalGiveRef(action.to, pkgId, lib);
-            ruleGives.push({
-              num,
-              key: `${thing}\0${from}\0${to}\0${action.count}`,
-              thing,
-              from,
-              to,
-              count: action.count,
-            });
-          }
-        }
-      }
-      return;
-    }
-
-    if (
-      (sentence.status !== "pending" && sentence.status !== "confirmed") ||
-      !sentence.effect.effect
-    ) {
-      return;
-    }
-    for (const action of sentence.effect.effect.do) {
+  const pushGives = (
+    target: GiveEntry[],
+    num: number,
+    actions: readonly TriggerAction[],
+  ) => {
+    for (const action of actions) {
       if (action.kind !== "give") continue;
       const thing = canonicalGiveRef(action.thing, pkgId, lib);
       const from = canonicalGiveRef(action.from, pkgId, lib);
       const to = canonicalGiveRef(action.to, pkgId, lib);
-      effectGives.push({
+      target.push({
         num,
         key: `${thing}\0${from}\0${to}\0${action.count}`,
         thing,
@@ -865,6 +836,21 @@ export function findDuplicateGiveOverlaps(
         to,
         count: action.count,
       });
+    }
+  };
+
+  inspection.sentences.forEach((sentence, idx) => {
+    if (sentence.status !== "pending" && sentence.status !== "confirmed")
+      return;
+    const num = idx + 1;
+    if (sentence.kind === "rule") {
+      for (const item of sentence.rule.items) {
+        if (item.type !== "trigger") continue;
+        for (const outcome of item.outcomes)
+          pushGives(ruleGives, num, outcome.do);
+      }
+    } else if (sentence.effect.effect) {
+      pushGives(effectGives, num, sentence.effect.effect.do);
     }
   });
 

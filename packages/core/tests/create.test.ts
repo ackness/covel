@@ -4,6 +4,7 @@ import {
   applyChoices,
   buildLibrary,
   commitPendingAppend,
+  countUnorganizedParagraphs,
   derivePackageFiles,
   findDuplicateGiveOverlaps,
   findSecretNameLeaks,
@@ -21,6 +22,7 @@ import {
   sha256Hex,
   splitIdea,
   stripLockConfirmations,
+  validateRecordPluginTypes,
   type CreateRecord,
 } from "../src/index.js";
 import { formatRuleLock } from "../src/items/index.js";
@@ -202,6 +204,14 @@ describe("record parsing, canonical serialization, and package derivation", () =
   });
 
   it("rejects corrupted records with specific errors instead of guessing", () => {
+    const validDerived = derivePackageFiles(sampleRecord);
+    const withWriting = formatCreateRecord({
+      ...sampleRecord,
+      files: validDerived.hashes,
+      writing: true,
+    });
+    expect(parseCreateRecord(withWriting).ok).toBe(true);
+
     const badCases: [string, string][] = [
       ["empty", ""],
       ["bad yaml", "ideaHash: [unclosed"],
@@ -224,11 +234,114 @@ describe("record parsing, canonical serialization, and package derivation", () =
           suggestions: [{ ...sampleRecord.suggestions[0]!, number: 1 }],
         }),
       ],
+      ["writing: false", `${formatCreateRecord(sampleRecord)}writing: false\n`],
+      [
+        "writing: object",
+        `${formatCreateRecord(sampleRecord)}writing:\n  packageChanged: false\n`,
+      ],
+      [
+        "writing without files",
+        `${formatCreateRecord(sampleRecord)}writing: true\n`,
+      ],
+      [
+        "writing with tampered files hash",
+        withWriting.replace(validDerived.hashes["items.yaml"], "0".repeat(64)),
+      ],
+      [
+        "writing while blocking question open",
+        formatCreateRecord({
+          ...sampleRecord,
+          files: validDerived.hashes,
+          questions: [{ ...sampleRecord.questions[0]!, blocking: true }],
+          writing: true,
+        }),
+      ],
+      [
+        "disallowed kernel type trigger",
+        formatCreateRecord({
+          ...sampleRecord,
+          items: [
+            ...sampleRecord.items,
+            {
+              from: ["院子里有老井。"],
+              item: { type: "trigger", id: "t1", event: "x" },
+            },
+          ],
+        }),
+      ],
+      [
+        "disallowed kernel type playbook",
+        formatCreateRecord({
+          ...sampleRecord,
+          items: [
+            ...sampleRecord.items,
+            {
+              from: ["院子里有老井。"],
+              item: { type: "playbook", id: "pb1", summary: "x" },
+            },
+          ],
+        }),
+      ],
+      [
+        "plugin item type when plugins empty",
+        formatCreateRecord({
+          ...sampleRecord,
+          plugins: [],
+          items: [
+            ...sampleRecord.items,
+            {
+              from: ["院子里有老井。"],
+              item: { type: "quest", id: "q1", name: "x" },
+            },
+          ],
+        }),
+      ],
+      [
+        "pendingAppend non-open number",
+        formatCreateRecord({
+          ...sampleRecord,
+          pendingAppend: {
+            beforeHash: sampleRecord.ideaHash,
+            beforeSize: 10,
+            text: "- x\n",
+            processedNumbers: [99],
+            rejected: [],
+          },
+        }),
+      ],
+      [
+        "pendingAppend duplicate number",
+        formatCreateRecord({
+          ...sampleRecord,
+          pendingAppend: {
+            beforeHash: sampleRecord.ideaHash,
+            beforeSize: 10,
+            text: "- x\n",
+            processedNumbers: [1, 1],
+            rejected: [],
+          },
+        }),
+      ],
     ];
     for (const [label, text] of badCases) {
       const res = parseCreateRecord(text);
       expect(res.ok, label).toBe(false);
     }
+
+    // Active plugin type validation catches unknown plugin table names when plugins are loaded.
+    const withUnknownPluginType: CreateRecord = {
+      ...sampleRecord,
+      items: [
+        ...sampleRecord.items,
+        {
+          from: ["院子里有老井。"],
+          item: { type: "ghost-table", id: "g1", name: "幽灵" },
+        },
+      ],
+    };
+    expect(validateRecordPluginTypes(withUnknownPluginType, [])).toContain(
+      "ghost-table",
+    );
   });
 
   it("derives byte-deterministic package.yaml and items.yaml stripping rule ids", () => {
@@ -425,10 +538,66 @@ describe("applyChoices", () => {
     expect(committed.suggestions.map((s) => s.number)).toEqual([3]);
     expect(committed.rejected).toHaveLength(1);
   });
+
+  it("strips NUL and control characters from choices and preserves UTF-8 BOM across repeated appends", () => {
+    const bomIdea = `\uFEFF${ideaZh}`;
+    const rec: CreateRecord = {
+      ...baseRecord,
+      ideaHash: sha256Hex(bomIdea),
+      paragraphHashes: splitIdea(bomIdea).map((p) => sha256Hex(p.text)),
+      questions: [
+        {
+          number: 1,
+          question: "茶壶\x00归谁？",
+          why: "需要归属",
+          suggest: "苏晚\x00拿\x07着\n1 只。",
+        },
+      ],
+      suggestions: [
+        {
+          number: 2,
+          title: "盐库",
+          text: "增加\x00盐库\x1b。",
+          why: "补地图",
+        },
+      ],
+    };
+
+    const r1 = applyChoices({
+      idea: bomIdea,
+      record: rec,
+      choices: { defaults: true },
+    });
+    expect(r1.ok).toBe(true);
+    if (!r1.ok) return;
+    expect(r1.appendText).not.toMatch(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/);
+    expect(r1.appendText).toContain("- 问：茶壶归谁？ 答：苏晚拿着 1 只。");
+
+    const ideaAfter1 = `${bomIdea}${r1.appendText}`;
+    expect(countUnorganizedParagraphs(ideaAfter1, r1.nextRecord)).toBe(1);
+
+    const r2 = applyChoices({
+      idea: ideaAfter1,
+      record: r1.nextRecord,
+      choices: { keep: [2] },
+    });
+    expect(r2.ok).toBe(true);
+    if (!r2.ok) return;
+    expect(r2.appendText).toBe("- 增加盐库。\n");
+    expect(
+      `${ideaAfter1}${r2.appendText}`.match(/## 已确认的补充/g),
+    ).toHaveLength(1);
+    expect(
+      countUnorganizedParagraphs(
+        `${ideaAfter1}${r2.appendText}`,
+        r2.nextRecord,
+      ),
+    ).toBe(2);
+  });
 });
 
 describe("secret leak detection, lock stripping, duplicate reward hints, and author listing", () => {
-  it("detects CJK and word-bounded ASCII secret names in public items and public rules without false positives", () => {
+  it("detects CJK, single-character, and word-bounded ASCII secret names across public text, keys, state values/options, nested data, and rules", () => {
     const pkg = loadPackage(
       new Map([
         [
@@ -440,8 +609,10 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
           [
             "items:",
             "  - { type: place, id: yard, name: 窑场, text: 院子里有只 monkey 和一把钥匙。 }",
-            "  - { type: character, id: han, name: 老韩, at: yard, text: 老韩悄悄藏起了铜笛。 }",
+            "  - { type: character, id: han, name: 老韩, at: yard, keys: [铜笛藏家], text: 老韩平时很安静，提到玺字就变色。, noteMeta: { nested: [含铜笛] } }",
+            "  - { type: state, id: mood, name: 传闻, value: 都在找铜笛, options: [安静, 都在找铜笛] }",
             "  - { type: thing, id: whistle, name: 铜笛, stock: { han: 1 }, secret: true, text: 铜笛表面发暗。 }",
+            "  - { type: thing, id: seal, name: 玺, stock: { han: 1 }, secret: true, text: 古旧玉印。 }",
             "  - { type: thing, id: key, name: key, stock: { han: 1 }, secret: true, text: Rusty key. }",
             "  - { type: note, id: truth, name: 密账真相, secret: true, text: 铜笛里藏着密账真相。 }",
             "  - { type: rule, text: 玩家拿到铜笛时公开密账真相。 }",
@@ -452,9 +623,40 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
     );
 
     const leaks = findSecretNameLeaks(pkg);
-    // han.text leaks 铜笛; public rule leaks 铜笛 and 密账真相; "monkey" does NOT match secret "key"!
+    // Single-char secret "玺", character keys, nested data, state value/options, and public rules are all caught!
     expect(
-      leaks.some((l) => l.itemId === "han" && l.secretName === "铜笛"),
+      leaks.some(
+        (l) =>
+          l.itemId === "han" && l.field === "text" && l.secretName === "玺",
+      ),
+    ).toBe(true);
+    expect(
+      leaks.some(
+        (l) =>
+          l.itemId === "han" && l.field === "keys" && l.secretName === "铜笛",
+      ),
+    ).toBe(true);
+    expect(
+      leaks.some(
+        (l) =>
+          l.itemId === "han" &&
+          l.field === "noteMeta" &&
+          l.secretName === "铜笛",
+      ),
+    ).toBe(true);
+    expect(
+      leaks.some(
+        (l) =>
+          l.itemId === "mood" && l.field === "value" && l.secretName === "铜笛",
+      ),
+    ).toBe(true);
+    expect(
+      leaks.some(
+        (l) =>
+          l.itemId === "mood" &&
+          l.field === "options" &&
+          l.secretName === "铜笛",
+      ),
     ).toBe(true);
     expect(
       leaks.some((l) => l.field === "rule" && l.secretName === "铜笛"),
@@ -462,14 +664,15 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
     expect(
       leaks.some((l) => l.field === "rule" && l.secretName === "密账真相"),
     ).toBe(true);
+    // Word boundary still protects "monkey" from matching ASCII secret "key".
     expect(
       leaks.some((l) => l.itemId === "yard" && l.secretName === "key"),
     ).toBe(false);
-    // Secret items mentioning secret names never trigger leaks.
     expect(leaks.some((l) => l.itemId === "truth")).toBe(false);
 
     const notices = secretLeakProblems(pkg);
     expect(notices.every((n) => n.level === "notice")).toBe(true);
+    expect(notices.some((n) => n.hint?.includes("longer name"))).toBe(true);
   });
 
   it("strips confirmations from covel.lock.yaml while keeping translations intact", () => {
@@ -696,5 +899,118 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
     // Also verify the derived world loads without plugins with zero errors.
     const alone = buildLibrary([loadPackage(derived.files)]);
     expect(alone.problems.filter((p) => p.level === "error")).toEqual([]);
+  });
+
+  it("disambiguates same-place same-name items by paragraph and ordinal, safely quotes commands, flags unorganized paragraphs and missing rules", () => {
+    const idea = [
+      "# 盐井驿",
+      "",
+      "院子东侧有守卫甲。",
+      "",
+      "院子西侧有两名守卫。",
+    ].join("\n");
+    const baseRec: CreateRecord = {
+      ideaHash: sha256Hex(idea),
+      paragraphHashes: splitIdea(idea).map((p) => sha256Hex(p.text)),
+      plugins: [],
+      world: { id: "salt-post", name: "盐井驿", language: "zh-CN" },
+      start: { item: "yard", from: ["院子东侧有守卫甲。"] },
+      suggests: [],
+      items: [
+        {
+          from: ["院子东侧有守卫甲。"],
+          item: { type: "place", id: "yard", name: "院子" },
+        },
+        {
+          from: ["院子东侧有守卫甲。"],
+          item: { type: "character", id: "g1", name: "守卫", at: "yard" },
+        },
+        {
+          from: ["院子西侧有两名守卫。"],
+          item: { type: "character", id: "g2", name: "守卫", at: "yard" },
+        },
+        {
+          from: ["院子西侧有两名守卫。"],
+          item: { type: "character", id: "g3", name: "守卫", at: "yard" },
+        },
+        {
+          from: ["院子东侧有守卫甲。"],
+          item: { type: "rule", id: "r1", text: "做一些说不清的事。" },
+        },
+      ],
+      nextNumber: 2,
+      questions: [
+        {
+          number: 1,
+          question: "赏金多少？",
+          why: "未写金额",
+          suggest: "奖励 $50 和 `backticks`",
+        },
+      ],
+      suggestions: [],
+      rejected: [],
+    };
+
+    const derived = derivePackageFiles(baseRec);
+    const missingLock = formatRuleLock({
+      rules: [{ sentence: "做一些说不清的事。", missing: "条件不明" }],
+      effects: [],
+    });
+    const missingInsp = inspectRuleLock(
+      new Map([...derived.files, [LOCK_FILE, missingLock]]),
+      [],
+    );
+
+    // 1. Same-place disambiguation + safe command quoting + --defaults (no raw $50 in command) + missing rule guidance!
+    const list1 = formatCreateListing({
+      idea,
+      record: { ...baseRec, questions: [] },
+      ruleInspection: missingInsp,
+      commands: { dir: "my world/$50", modelSlot: "main" },
+    });
+    expect(list1).toContain("守卫（院子，第 2 段）");
+    expect(list1).toContain("守卫（院子，第 3 段，#1）");
+    expect(list1).toContain("守卫（院子，第 3 段，#2）");
+    expect(list1).toContain("没看懂");
+    expect(list1).toContain("covel create 'my world/$50' --model main");
+    expect(list1).not.toContain("开始试玩");
+
+    const listQ = formatCreateListing({
+      idea,
+      record: baseRec,
+      ruleInspection: missingInsp,
+      commands: { dir: "my world/$50", modelSlot: "main" },
+    });
+    expect(listQ).toContain("--defaults");
+    expect(listQ).toContain('想自己答：加上 --answer "1=你的回答"');
+    expect(listQ.split("6. 下一步")[1]).not.toContain("奖励 $50");
+
+    // 2. Unorganized appended paragraphs -> first line says "有 1 段还没整理进去", gives --model command, never playable!
+    const ideaWithAppended = `${idea}\n\n## 已确认的补充\n\n- 问：赏金多少？ 答：5 枚银币。\n`;
+    const listUnorg = formatCreateListing({
+      idea: ideaWithAppended,
+      record: {
+        ...baseRec,
+        questions: [],
+        ideaHash: sha256Hex(ideaWithAppended),
+      },
+      ruleInspection: undefined,
+      commands: { dir: "world", modelSlot: "main" },
+    });
+    expect(listUnorg).toContain("有 1 段还没整理进去");
+    expect(listUnorg).toContain("covel create world --model main");
+    expect(listUnorg).not.toContain("开始试玩");
+    expect(listUnorg).not.toContain("已具备游玩条件");
+
+    // 3. No package on disk (ruleInspection undefined) -> never claims ready to play!
+    const listNoPkg = formatCreateListing({
+      idea,
+      record: { ...baseRec, questions: [] },
+      ruleInspection: undefined,
+      commands: { dir: "world", modelSlot: "main" },
+    });
+    expect(listNoPkg).not.toContain("已具备游玩条件");
+    expect(listNoPkg).not.toContain("开始试玩");
+    expect(listNoPkg).toContain("covel create world --model main");
   });
 });

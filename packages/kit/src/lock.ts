@@ -1,7 +1,7 @@
 /**
  * Cross-process PID lock file helper (`<path>.lock`) using temp-file + atomic
- * `link(2)` so no process ever observes an empty lock file, plus inode checks
- * before releasing or taking over a dead PID's lock.
+ * `link(2)` so no process ever observes an empty lock file, serialized dead-PID
+ * takeover via `<path>.lock.takeover`, and shared atomic file writes.
  */
 import {
   closeSync,
@@ -11,6 +11,7 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
+  renameSync,
   statSync,
   unlinkSync,
   writeFileSync,
@@ -21,17 +22,24 @@ export interface FileLock {
   release(): void;
 }
 
+export interface LockFileOptions {
+  /** Test hook invoked after detecting a dead PID and before claiming `.takeover`. */
+  readonly onBeforeTakeover?: () => void;
+}
+
 /** Thrown when a lock file is currently held or being claimed by another owner. */
 export class LockBusyError extends Error {
   override readonly name = "LockBusyError";
   readonly lockPath: string;
   readonly pid?: number;
 
-  constructor(lockPath: string, pid?: number) {
+  constructor(lockPath: string, pid?: number, detail?: string) {
     super(
       pid !== undefined
         ? `Already locked by running process ${pid} (${lockPath})`
-        : `Lock is busy (${lockPath})`,
+        : detail
+          ? `Lock is busy (${lockPath}: ${detail})`
+          : `Lock is busy (${lockPath})`,
     );
     this.lockPath = lockPath;
     this.pid = pid;
@@ -88,8 +96,20 @@ function sameInode(
   return a.dev === b.dev && a.ino === b.ino;
 }
 
-export function lockFile(targetPath: string): FileLock {
+function unlinkIfSameInode(
+  filePath: string,
+  expected: { readonly dev: number | bigint; readonly ino: number | bigint },
+): void {
+  try {
+    if (sameInode(lstatSync(filePath), expected)) unlinkSync(filePath);
+  } catch {
+    // Already removed or replaced.
+  }
+}
+
+export function lockFile(targetPath: string, opts?: LockFileOptions): FileLock {
   const lockPath = `${path.resolve(targetPath)}.lock`;
+  const takeoverPath = `${lockPath}.takeover`;
   const dir = path.dirname(lockPath);
   mkdirSync(dir, { recursive: true });
 
@@ -110,44 +130,61 @@ export function lockFile(targetPath: string): FileLock {
           release() {
             if (released) return;
             released = true;
-            try {
-              const cur = lstatSync(lockPath);
-              if (sameInode(cur, mine)) unlinkSync(lockPath);
-            } catch {
-              // Lock was already removed or replaced.
-            }
+            unlinkIfSameInode(lockPath, mine);
           },
         };
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
         const existing = inspectExistingLock(lockPath);
         if (!existing) {
-          // Released right between linkSync and inspect; retry once.
           if (attempt === 0) continue;
           throw new LockBusyError(lockPath);
         }
-        // Treat empty or unreadable lock content as busy so we never steal a lock mid-write.
         if (!Number.isInteger(existing.pid) || existing.pid <= 0) {
           throw new LockBusyError(lockPath);
         }
         if (isPidAlive(existing.pid)) {
           throw new LockBusyError(lockPath, existing.pid);
         }
-        if (attempt === 1) {
-          throw new LockBusyError(lockPath);
-        }
-        // Verify lockPath still points to the exact dead-PID inode before unlinking.
+        if (attempt === 1) throw new LockBusyError(lockPath);
+
+        opts?.onBeforeTakeover?.();
+
+        // Serialize dead-PID takeover so only one process can unlink lockPath at a time.
         try {
-          const cur = lstatSync(lockPath);
-          if (!sameInode(cur, existing)) {
-            throw new LockBusyError(lockPath);
+          linkSync(tmpPath, takeoverPath);
+        } catch (tkErr) {
+          if ((tkErr as NodeJS.ErrnoException).code === "EEXIST") {
+            throw new LockBusyError(
+              lockPath,
+              undefined,
+              `${takeoverPath} exists`,
+            );
           }
-          unlinkSync(lockPath);
-        } catch (unlinkErr) {
-          if (unlinkErr instanceof LockBusyError) throw unlinkErr;
-          if ((unlinkErr as NodeJS.ErrnoException).code !== "ENOENT") {
-            throw new LockBusyError(lockPath);
+          throw tkErr;
+        }
+        try {
+          const recheck = inspectExistingLock(lockPath);
+          if (recheck) {
+            if (!Number.isInteger(recheck.pid) || recheck.pid <= 0) {
+              throw new LockBusyError(lockPath);
+            }
+            if (isPidAlive(recheck.pid)) {
+              throw new LockBusyError(lockPath, recheck.pid);
+            }
+            if (!sameInode(recheck, existing)) {
+              throw new LockBusyError(lockPath);
+            }
+            try {
+              unlinkSync(lockPath);
+            } catch (unlinkErr) {
+              if ((unlinkErr as NodeJS.ErrnoException).code !== "ENOENT") {
+                throw new LockBusyError(lockPath);
+              }
+            }
           }
+        } finally {
+          unlinkIfSameInode(takeoverPath, mine);
         }
       }
     }
@@ -174,6 +211,7 @@ export async function acquirePackageLock(
 ): Promise<FileLock> {
   const lockTarget = packageLockTarget(dir);
   const lockPath = `${lockTarget}.lock`;
+  const takeoverPath = `${lockPath}.takeover`;
   const waitMs = opts?.waitMs ?? LOCK_WAIT_MS;
   const retryMs = opts?.retryMs ?? LOCK_RETRY_MS;
   const deadline = Date.now() + waitMs;
@@ -191,10 +229,40 @@ export async function acquirePackageLock(
       const left = deadline - Date.now();
       if (left <= 0) {
         throw new Error(
-          `Timed out waiting for package lock (${lockPath}): ${err.message}. If you are sure no other covel process is running, you can delete ${lockPath}.`,
+          `Timed out waiting for package lock (${lockPath}): ${err.message}. If you are sure no other covel process is running, you can delete ${lockPath} and ${takeoverPath}.`,
         );
       }
       await new Promise((r) => setTimeout(r, Math.min(retryMs, left)));
     }
+  }
+}
+
+/** Writes UTF-8 content atomically via a same-directory temp file and rename. */
+export function writeFileAtomic(
+  filePath: string,
+  content: string,
+  maxBytes: number,
+): void {
+  const bytes = Buffer.byteLength(content, "utf-8");
+  if (bytes > maxBytes) {
+    throw new Error(
+      `Refusing to write ${path.basename(filePath)}: ${bytes} bytes exceeds the 1 MB limit (${maxBytes} bytes).`,
+    );
+  }
+  const dir = path.dirname(filePath);
+  const tmp = path.join(
+    dir,
+    `.${path.basename(filePath)}.${process.pid}.${Date.now()}.${++lockSeq}.tmp`,
+  );
+  try {
+    writeFileSync(tmp, content, "utf-8");
+    renameSync(tmp, filePath);
+  } catch (err) {
+    try {
+      unlinkSync(tmp);
+    } catch {
+      // Best-effort temp cleanup.
+    }
+    throw err;
   }
 }
