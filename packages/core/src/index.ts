@@ -24,17 +24,19 @@ export {
 } from "./items/index.js";
 export { createSearch, type SearchDoc, type SearchHit } from "./search.js";
 export {
+  DEFAULT_LIMITS,
   openGame,
   type Game,
   type GameView,
+  type Limits,
   type OpenGameOptions,
   type TurnResult,
 } from "./game.js";
 export {
   apply,
   createDraft,
+  Draft,
   foldLog,
-  type Draft,
   type GameState,
   type PendingTell,
   type StoryTurn,

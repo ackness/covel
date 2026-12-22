@@ -1,42 +1,40 @@
-/** Shared per-turn call budget, deadline, and ability-call deduplication cache. */
-import { copyJson, type RecordedCall } from "../state/index.js";
-import type { Json } from "../types.js";
+/** Per-half limits, plain call budget, signal-raced model calls, and turn ability cache. */
+import type { RecordedCall } from "../state/index.js";
+import type { Json, Model, ModelReply, ModelRequest } from "../types.js";
 import { sameJson } from "../values.js";
 
-export const DEFAULT_MAX_CALLS = 30;
-export const DEFAULT_TURN_DEADLINE_MS = 120_000;
-
-export interface TurnBudget {
-  readonly maxCalls: number;
-  readonly signal?: AbortSignal;
-  used(): number;
-  remaining(): number;
-  expired(): boolean;
-  spend(): boolean;
-  remainingMs(): number | undefined;
+export interface Limits {
+  readonly hostCalls: number;
+  readonly hostMs: number;
+  readonly settleCalls: number;
+  readonly settleMs: number;
+  readonly codeMs: number;
 }
 
-export function createTurnBudget(
-  opts: { maxCalls?: number; deadlineMs?: number; signal?: AbortSignal } = {},
-): TurnBudget {
-  const maxCalls = opts.maxCalls ?? DEFAULT_MAX_CALLS;
-  const end =
-    opts.deadlineMs !== undefined ? Date.now() + opts.deadlineMs : undefined;
+export const DEFAULT_LIMITS: Limits = {
+  hostCalls: 30,
+  hostMs: 5 * 60_000,
+  settleCalls: 12,
+  settleMs: 2 * 60_000,
+  codeMs: 20_000,
+};
+
+export interface CallBudget {
+  readonly maxCalls: number;
+  remaining(): number;
+  spend(): boolean;
+}
+
+export function createCallBudget(maxCalls: number): CallBudget {
   let used = 0;
-  const timedOut = () => end !== undefined && Date.now() >= end;
   return {
     maxCalls,
-    signal: opts.signal,
-    used: () => used,
     remaining: () => Math.max(0, maxCalls - used),
-    expired: () => Boolean(opts.signal?.aborted) || timedOut(),
     spend() {
-      if (opts.signal?.aborted || timedOut() || used >= maxCalls) return false;
+      if (used >= maxCalls) return false;
       used++;
       return true;
     },
-    remainingMs: () =>
-      end === undefined ? undefined : Math.max(0, end - Date.now()),
   };
 }
 
@@ -50,18 +48,46 @@ export function createTurnCallCache(
 ): TurnCallCache {
   const rows = initial.map((c) => ({
     ability: c.ability,
-    input: copyJson(c.input),
-    output: copyJson(c.output),
+    input: c.input,
+    output: c.output,
   }));
   return {
-    find(ability, input) {
-      const hit = rows.find(
-        (e) => e.ability === ability && sameJson(e.input, input),
-      );
-      return hit ? copyJson(hit.output) : undefined;
-    },
-    record(ability, input, output) {
-      rows.push({ ability, input: copyJson(input), output: copyJson(output) });
+    find: (ability, input) =>
+      rows.find((e) => e.ability === ability && sameJson(e.input, input))
+        ?.output,
+    record: (ability, input, output) => {
+      rows.push({ ability, input, output });
     },
   };
+}
+
+export function abortError(reason?: unknown): Error {
+  if (reason instanceof Error) return reason;
+  const err = new Error(
+    typeof reason === "string" && reason ? reason : "Aborted",
+  );
+  err.name = "AbortError";
+  return err;
+}
+
+/** Races a model call against its signal so a hanging model never stalls a turn. */
+export async function callModel(
+  model: Model,
+  request: ModelRequest,
+): Promise<ModelReply> {
+  const { signal } = request;
+  if (signal.aborted) throw abortError(signal.reason);
+  let onAbort: (() => void) | undefined;
+  const aborted = new Promise<never>((_, reject) => {
+    onAbort = () => reject(abortError(signal.reason));
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+  const call = Promise.resolve().then(() => model(request));
+  call.catch(() => {});
+  aborted.catch(() => {});
+  try {
+    return await Promise.race([call, aborted]);
+  } finally {
+    if (onAbort) signal.removeEventListener("abort", onAbort);
+  }
 }

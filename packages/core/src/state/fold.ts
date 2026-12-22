@@ -70,14 +70,20 @@ export const EMPTY_STATE: GameState = {
   recentAbilities: [],
 };
 
+/** Code-point comparison so ref/trigger ordering never varies across locales. */
+export const cmpRef = (a: string, b: string): number =>
+  a < b ? -1 : a > b ? 1 : 0;
+
 export const copyJson = (value: Json): Json => {
   const r = toJson(value);
   return r.ok ? r.value : null;
 };
+
 export const copyItem = <T extends Item>(item: T): T => {
   const r = toJson(item as unknown);
   return r.ok ? (r.value as unknown as T) : item;
 };
+
 export const errorMessage = (err: unknown): string =>
   err instanceof Error ? err.message : String(err);
 
@@ -87,14 +93,14 @@ export const packageOf = (ref: string): string | undefined => {
 };
 
 /** True when two record paths touch the same or nested fields. */
-export const pathsOverlap = (
+export function pathsOverlap(
   a: readonly string[],
   b: readonly string[],
-): boolean => {
+): boolean {
   for (let i = 0; i < Math.min(a.length, b.length); i++)
     if (a[i] !== b[i]) return false;
   return true;
-};
+}
 
 export function traversePath(
   value: Json,

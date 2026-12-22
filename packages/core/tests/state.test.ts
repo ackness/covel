@@ -193,7 +193,7 @@ describe("createDraft", () => {
       note: "stopped at the limit 0",
       change: { state: "world#lamp-oil", before: 3, after: 0 },
     });
-    expect(draft.get("world#lamp-oil")).toBe(0);
+    expect(draft.value({ kind: "host" }, "world#lamp-oil")).toBe(0);
 
     // Lenient character display name inside brackets
     const byName = draft.change(
@@ -203,7 +203,12 @@ describe("createDraft", () => {
     expect(byName).toMatchObject({
       change: { state: "world#trust", key: "world#mara", before: 0, after: 2 },
     });
-    expect(draft.get("world#trust[world#mara]")).toBe(2);
+    expect(draft.value({ kind: "host" }, "world#trust[world#mara]")).toBe(2);
+    // Visibility applies to reads too: keeper cannot see secret states.
+    expect(draft.value({ kind: "host" }, "world#secret-plot")).toBe(1);
+    expect(
+      draft.value({ kind: "keeper" }, "world#secret-plot"),
+    ).toBeUndefined();
   });
 
   it("allows byCode changes only from owning package abilities, triggers and turnEnd", () => {
@@ -238,7 +243,9 @@ describe("createDraft", () => {
     expect(typeof draft.change({ kind: "turnEnd", ref: "world" }, req)).toBe(
       "object",
     );
-    expect(draft.get("world#health[world#mara].hp")).toBe(1);
+    expect(draft.value({ kind: "host" }, "world#health[world#mara].hp")).toBe(
+      1,
+    );
   });
 
   it("enforces package-scoped bare names with no cross-package fallback", () => {
@@ -266,7 +273,7 @@ describe("createDraft", () => {
     external.hp = -50;
     external.wounds.push("mutated");
     // Neither external mutation nor guard's mutation altered the stored value.
-    expect(draft.get("world#health[world#mara]")).toEqual({
+    expect(draft.value({ kind: "host" }, "world#health[world#mara]")).toEqual({
       hp: 8,
       wounds: ["cut"],
     });
@@ -277,7 +284,7 @@ describe("createDraft", () => {
     );
     expect(thrown).toBe('guard for "world#throwing" failed');
     expect(draft.problems[0]?.message).toContain("boom in guard");
-    expect(draft.get("world#throwing")).toBe(5);
+    expect(draft.value({ kind: "host" }, "world#throwing")).toBe(5);
   });
 
   it.each<[string, Actor, ChangeRequest, string]>([

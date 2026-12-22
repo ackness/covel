@@ -1,4 +1,4 @@
-/** Host `look` tool: read one item/ability in full or search items, abilities and stories. */
+/** Host `look` tool: read an item, state path, ability or story, or search everything. */
 import {
   formatSpecSummary,
   formatStateValues,
@@ -7,11 +7,13 @@ import {
   neutralizeTags,
   truncateText,
   wrapPackageBlock,
+  wrapStoryBlock,
 } from "../context/index.js";
-import { fieldsToJsonSchema, unresolved } from "../items/index.js";
+import { fieldsToJsonSchema, locate, unresolved } from "../items/index.js";
 import { createSearch, type SearchDoc } from "../search.js";
 import {
   formatUnresolved,
+  traversePath,
   type Draft,
   type GameState,
 } from "../state/index.js";
@@ -24,10 +26,11 @@ import type {
   StateItem,
 } from "../types.js";
 import { isRecord } from "../values.js";
-import type { AbilityRegistry } from "./ability.js";
+import type { AbilityRegistry } from "./abilities.js";
 
 const LOOK_LIMIT = 8;
 const LOOK_BUDGET = 6_000;
+const TURN_REF = /^turn\s+(\d+)$/i;
 
 export interface LookContext {
   readonly draft: Draft;
@@ -70,66 +73,106 @@ function findAbility(
   return res.ok ? lib.abilities.get(res.ref) : undefined;
 }
 
+function readRef(ref: string, ctx: LookContext): string {
+  const { draft, state, registry, activeAbilities } = ctx;
+  const lib = draft.library;
+
+  // Earlier story ref: "turn 3" (same name search returns).
+  const turnMatch = TURN_REF.exec(ref);
+  if (turnMatch) {
+    const turnNum = Number(turnMatch[1]);
+    const story = state.stories.find((s) => s.turn === turnNum);
+    if (!story) return `Not found: "${ref}".`;
+    const sum = state.summaries.get(turnNum);
+    const parts = [
+      sum ? `Summary: ${neutralizeTags(sum)}` : "",
+      wrapStoryBlock(story.turn, story.text),
+    ].filter(Boolean);
+    return truncateText(parts.join("\n\n"), LOOK_BUDGET);
+  }
+
+  const ability = findAbility(lib, registry, ref);
+  if (ability) {
+    activeAbilities.add(ability.ref);
+    const toolName = registry.toolNameOf.get(ability.ref) ?? ability.name;
+    return truncateText(
+      wrapPackageBlock(
+        ability.package,
+        `Ability: ${ability.ref} (tool: ${toolName})\nDescription: ${neutralizeTags(ability.description)}\nInput: ${formatValue(fieldsToJsonSchema(ability.input))}`,
+      ),
+      LOOK_BUDGET,
+    );
+  }
+
+  const all = [...lib.items.values()];
+  const chars = all.filter((i): i is CharacterItem => i.type === "character");
+
+  const res = lib.resolve(ref);
+  if (!res.ok) {
+    // State ref with [character] or .path, e.g. "trust[mara]" or "health[mara].hp".
+    if (ref.includes("[") || ref.includes(".")) {
+      const loc = locate(lib, ref);
+      if (!loc.ok) return formatUnresolved(loc);
+      const blocks = [formatItem(loc.state, draft, chars)];
+      if (loc.key !== "*") {
+        const whole = draft.getWhole(loc.state, loc.key);
+        const val =
+          loc.path.length === 0 ? whole : traversePath(whole, loc.path);
+        blocks.push(
+          `${neutralizeTags(ref)}: ${val === undefined ? "empty" : formatValue(val)}`,
+        );
+      }
+      const about = lib.about(loc.state.ref);
+      if (about.length > 0)
+        blocks.push(
+          "About:\n" + about.map((a) => formatItem(a, draft, chars)).join("\n"),
+        );
+      return truncateText(blocks.join("\n\n"), LOOK_BUDGET);
+    }
+    return formatUnresolved(unresolved("item", ref, res));
+  }
+
+  const item = lib.items.get(res.ref)!;
+  const blocks = [formatItem(item, draft, chars)];
+  const about = lib.about(item.ref);
+  if (about.length > 0)
+    blocks.push(
+      "About:\n" + about.map((a) => formatItem(a, draft, chars)).join("\n"),
+    );
+  if (item.type === "character") {
+    const charStates = all.filter(
+      (i): i is StateItem => i.type === "state" && i.each === "character",
+    );
+    if (charStates.length > 0) {
+      blocks.push(
+        "Character states:\n" +
+          charStates
+            .map(
+              (st) =>
+                `- ${st.ref} (${neutralizeTags(st.name)})${st.secret ? " [secret]" : ""}: ${formatValue(draft.getWhole(st, item.ref))}`,
+            )
+            .join("\n"),
+      );
+    }
+  }
+  return truncateText(blocks.join("\n\n"), LOOK_BUDGET);
+}
+
 export function handleLook(input: Json, ctx: LookContext): string {
   if (!isRecord(input)) return "Error: look input must be an object.";
   const ref = typeof input.ref === "string" ? input.ref.trim() : "";
   const query = typeof input.query === "string" ? input.query.trim() : "";
-  const { draft, state, registry, activeAbilities } = ctx;
-  const lib = draft.library;
-
-  if (ref) {
-    const ability = findAbility(lib, registry, ref);
-    if (ability) {
-      activeAbilities.add(ability.ref);
-      const toolName = registry.toolNameOf.get(ability.ref) ?? ability.name;
-      return truncateText(
-        wrapPackageBlock(
-          ability.package,
-          `Ability: ${ability.ref} (tool: ${toolName})\nDescription: ${neutralizeTags(ability.description)}\nInput: ${formatValue(fieldsToJsonSchema(ability.input))}`,
-        ),
-        LOOK_BUDGET,
-      );
-    }
-
-    const res = lib.resolve(ref);
-    if (!res.ok) return formatUnresolved(unresolved("item", ref, res));
-
-    const all = [...lib.items.values()];
-    const chars = all.filter((i): i is CharacterItem => i.type === "character");
-    const item = lib.items.get(res.ref)!;
-    const blocks = [formatItem(item, draft, chars)];
-    const aboutItems = lib.about(item.ref);
-    if (aboutItems.length > 0)
-      blocks.push(
-        "About:\n" +
-          aboutItems.map((a) => formatItem(a, draft, chars)).join("\n"),
-      );
-    if (item.type === "character") {
-      const charStates = all.filter(
-        (i): i is StateItem => i.type === "state" && i.each === "character",
-      );
-      if (charStates.length > 0) {
-        blocks.push(
-          "Character states:\n" +
-            charStates
-              .map(
-                (st) =>
-                  `- ${st.ref} (${neutralizeTags(st.name)})${st.secret ? " [secret]" : ""}: ${formatValue(draft.getWhole(st, item.ref))}`,
-              )
-              .join("\n"),
-        );
-      }
-    }
-    return truncateText(blocks.join("\n\n"), LOOK_BUDGET);
-  }
-
+  if (ref) return readRef(ref, ctx);
   if (!query) return "Error: look requires either ref or query.";
 
+  const { draft, state, activeAbilities } = ctx;
+  const lib = draft.library;
   const docs: SearchDoc[] = [];
   const meta = new Map<
     string,
     { type: string; secret: boolean; excerpt: string; ability?: string }
   >();
+
   for (const item of lib.items.values()) {
     const doc = itemSearchDoc(item);
     docs.push(doc);
@@ -150,7 +193,7 @@ export function handleLook(input: Json, ctx: LookContext): string {
     });
   }
   for (const s of state.stories) {
-    const key = `turn#${s.turn}`;
+    const key = `turn ${s.turn}`;
     const sum = state.summaries.get(s.turn) ?? "";
     docs.push({
       ref: key,
