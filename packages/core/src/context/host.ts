@@ -1,7 +1,7 @@
 /** Builds host messages for prompt caching (fair-share static system + history + turn user). */
 import { hostRules } from "../agents/prompts.js";
 import { createSearch } from "../search.js";
-import { packageOf, type Draft, type GameState } from "../state/index.js";
+import type { Draft, GameState } from "../state/index.js";
 import type {
   CharacterItem,
   Item,
@@ -15,6 +15,8 @@ import type {
   TriggerItem,
 } from "../types.js";
 import {
+  buildHoldingLines,
+  buildLocationLines,
   oneLine,
   fitPackageBlocks,
   formatSpecSummary,
@@ -22,9 +24,11 @@ import {
   formatValue,
   itemSearchDoc,
   neutralizeTags,
+  PLACES_BUDGET,
   renderTriggerSection,
   section,
   STATES_BUDGET,
+  THINGS_BUDGET,
   truncateText,
   watchableSentenceTriggers,
 } from "./wrap.js";
@@ -36,8 +40,7 @@ const SYSTEM_BUDGET = 32_000;
 
 const typeOf = (i: Item) => (i.type === "other" ? i.typeName : i.type);
 const secretTag = (s: boolean) => (s ? " [secret]" : "");
-const isWorld = (pkg: PackageInfo, lib: Library) =>
-  lib.start !== undefined && packageOf(lib.start) === pkg.id;
+const isWorld = (pkg: PackageInfo) => pkg.kind === "world";
 const isSearchable = (i: Item) =>
   !(i.type === "note" && i.always) &&
   i.type !== "trigger" &&
@@ -63,7 +66,7 @@ function buildPackageBody(pkg: PackageInfo, lib: Library): string {
             `- ${[
               `${s.ref} (${oneLine(s.name)})${secretTag(s.secret)}: ${formatSpecSummary(s.spec)}`,
               s.each ? `each ${s.each}` : "",
-              s.byCode ? "by code only" : "",
+              s.byOwner ? "locked" : "",
               s.rule ? `— ${neutralizeTags(s.rule)}` : "",
             ]
               .filter(Boolean)
@@ -95,7 +98,7 @@ function buildPackageBody(pkg: PackageInfo, lib: Library): string {
         )
         .map(
           (i) =>
-            `- ${i.ref} [${typeOf(i)}]: ${oneLine(i.name)}${secretTag(i.secret)}`,
+            `- ${i.ref} [${typeOf(i)}]: ${oneLine(i.name)}${i.type === "thing" && i.byOwner ? " [locked]" : ""}${secretTag(i.secret)}`,
         ),
       ...abilities.map(
         (a) => `- ${a.ref} [ability]: ${oneLine(a.description, 120)}`,
@@ -114,13 +117,17 @@ export function buildHostSystemMessage(
   library: Library,
   language: string,
 ): string {
-  const rules = hostRules(language);
+  const all = [...library.items.values()];
+  const rules = hostRules(language, {
+    hasThings: all.some((i) => i.type === "thing"),
+    hasPlaces: all.some((i) => i.type === "place"),
+  });
   if (library.packages.length === 0) return rules;
 
   const entries = library.packages.map((pkg) => ({
     id: pkg.id,
     body: buildPackageBody(pkg, library),
-    opts: { isWorld: isWorld(pkg, library), name: pkg.name, showId: true },
+    opts: { isWorld: isWorld(pkg), name: pkg.name, showId: true },
   }));
   const fitted = fitPackageBlocks(
     entries,
@@ -180,7 +187,7 @@ function formatMaterial(
     const body = pkgItems
       .map((i) =>
         [
-          `### ${oneLine(i.name)} (${i.ref}) [${typeOf(i)}]${secretTag(i.secret)}`,
+          `### ${oneLine(i.name)} (${i.ref}) [${typeOf(i)}]${i.type === "thing" && i.byOwner ? " [locked]" : ""}${secretTag(i.secret)}`,
           i.type === "playbook" && i.summary
             ? `Summary: ${neutralizeTags(i.summary)}`
             : "",
@@ -194,7 +201,7 @@ function formatMaterial(
     return {
       id: pkgId,
       body,
-      opts: { isWorld: pkg ? isWorld(pkg, library) : false, name: pkg?.name },
+      opts: { isWorld: pkg ? isWorld(pkg) : false, name: pkg?.name },
     };
   });
   const heading = "# Relevant material";
@@ -241,7 +248,7 @@ export function buildHostMessages(opts: {
 
   const playerRefs = [
     ...new Set([
-      ...state.players,
+      ...draft.state.players,
       ...actions.flatMap((a) => (a.character ? [a.character] : [])),
     ]),
   ];
@@ -253,12 +260,27 @@ export function buildHostMessages(opts: {
       return `- ${ch.ref} (${oneLine(ch.name)})${blurb}`;
     });
 
-  const createdLines = [...draft.state.created.values()]
+  const createdLines = [...draft.state.created.keys()]
     .reverse()
+    .map((ref) => draft.library.items.get(ref))
+    .filter((i): i is Item => i !== undefined)
     .map(
       (i) =>
-        `- ${i.ref} [${typeOf(i)}]: ${oneLine(i.name)}${secretTag(i.secret)}`,
+        `- ${i.ref} [${typeOf(i)}]: ${oneLine(i.name)}${i.type === "thing" && i.byOwner ? " [locked]" : ""}${secretTag(i.secret)}`,
     );
+
+  const locationLines = buildLocationLines(
+    draft.library,
+    draft.library,
+    draft.state,
+    { showSecret: true },
+  );
+  const holdingLines = buildHoldingLines(
+    draft.library,
+    draft.library,
+    draft.state,
+    { showTags: true },
+  );
 
   const secretBlock = renderTriggerSection(
     "# Secret sentences to watch",
@@ -281,6 +303,8 @@ export function buildHostMessages(opts: {
         }),
       STATES_BUDGET,
     ),
+    section("# Where everyone is", locationLines, PLACES_BUDGET),
+    section("# Who has what", holdingLines, THINGS_BUDGET),
     section("# Created during play", createdLines, 1_500),
     state.pendingTells.length > 0
       ? `# Must happen\n${state.pendingTells.map((t) => `- ${neutralizeTags(t.text)}`).join("\n")}`
@@ -297,7 +321,7 @@ export function buildHostMessages(opts: {
 
   return {
     messages: [
-      { role: "system", text: buildHostSystemMessage(baseLibrary, language) },
+      { role: "system", text: buildHostSystemMessage(draft.library, language) },
       ...buildHistory(state, draft.library),
       { role: "user", text: sections.join("\n\n") },
     ],

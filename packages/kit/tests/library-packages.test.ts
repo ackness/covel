@@ -26,14 +26,18 @@ describe("library/ packages", () => {
 
     const items = [...res.library.items.values()];
     const notes = items.filter((i) => i.type === "note");
+    const places = items.filter((i) => i.type === "place");
+    const things = items.filter((i) => i.type === "thing");
     const chars = items.filter((i) => i.type === "character");
     const states = items.filter((i) => i.type === "state");
     const triggers = items.filter((i) => i.type === "trigger");
 
-    expect(notes.length).toBeGreaterThanOrEqual(6);
-    expect(notes.length).toBeLessThanOrEqual(8);
+    expect(notes).toHaveLength(4);
     expect(notes.filter((n) => n.secret)).toHaveLength(1);
+    expect(places).toHaveLength(3);
+    expect(things).toHaveLength(3);
     expect(chars).toHaveLength(3);
+    expect(chars.every((c) => c.at !== undefined)).toBe(true);
     expect(states).toHaveLength(3);
     expect(triggers).toHaveLength(2);
     expect(res.output).toContain(
@@ -134,7 +138,7 @@ describe("library/ packages", () => {
     );
     expect(alone.output).toContain("add it with --with <dir>");
     expect(alone.output).toContain(
-      `  ${libDir("mist-harbor-weather")}/package.yaml:5 needs`,
+      `  ${libDir("mist-harbor-weather")}/package.yaml:6 needs`,
     );
 
     const all = checkPackages([

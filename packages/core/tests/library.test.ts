@@ -5,16 +5,25 @@ import {
   loadPackage,
   locate,
   parseCreated,
+  resolveHolder,
+  resolvePlace,
   restrictLibrary,
 } from "../src/items/index.js";
-import type { LoadedPackage, PackageCode, TriggerItem } from "../src/types.js";
+import {
+  NONE,
+  PLAYER,
+  type LoadedPackage,
+  type PackageCode,
+  type ThingItem,
+  type TriggerItem,
+} from "../src/types.js";
 
 function pack(entries: Record<string, string>): LoadedPackage {
   return loadPackage(new Map(Object.entries(entries)));
 }
 
 const worldA = pack({
-  "package.yaml": "id: harbor\nstart: arrival\n",
+  "package.yaml": "kind: world\nid: harbor\nstart: arrival\n",
   "arrival.md": "---\nid: arrival\n---\nFog settles over the pier.",
   "mara.md":
     "---\ntype: character\nid: mara\nname: Old Mara\nplayable: false\n---\nKeeper of the light.",
@@ -36,12 +45,12 @@ const worldA = pack({
     "    each: character",
     "    value: { hp: 10, wounds: [] }",
     "    fields: { hp: { min: 0, max: 10 } }",
-    "    by: code",
+    "    by: owner",
   ].join("\n"),
 });
 
 const weatherPkg = pack({
-  "package.yaml": "id: covel/weather\n",
+  "package.yaml": "kind: plugin\nid: covel/weather\n",
   "weather.yaml": [
     "type: type",
     "items:",
@@ -61,7 +70,8 @@ const weatherPkg = pack({
 });
 
 const gluePkg = pack({
-  "package.yaml": "id: harbor-weather\nneeds: [harbor, covel/weather]\n",
+  "package.yaml":
+    "kind: plugin\nid: harbor-weather\nneeds: [harbor, covel/weather]\n",
   "about-mara.md":
     "---\nid: mara-rain\nabout: harbor#mara\n---\nMara watches the barometer.",
   "triggers.yaml": [
@@ -93,7 +103,7 @@ describe("buildLibrary: packages, needs, start and order independence", () => {
   });
 
   it("drops neither duplicate package and emits one error", () => {
-    const dup = pack({ "package.yaml": "id: harbor\n" });
+    const dup = pack({ "package.yaml": "kind: plugin\nid: harbor\n" });
     const lib = buildLibrary([worldA, dup]);
     expect(lib.packages).toEqual([]);
     expect(lib.items.size).toBe(0);
@@ -103,12 +113,18 @@ describe("buildLibrary: packages, needs, start and order independence", () => {
 
   it("cascades missing needs while allowing cycles", () => {
     const mid = pack({
-      "package.yaml": "id: mid\nneeds: [missing]\n",
+      "package.yaml": "kind: plugin\nid: mid\nneeds: [missing]\n",
       "oil.yaml": "items:\n  - { type: state, id: oil, min: 0, max: -1 }\n",
     });
-    const top = pack({ "package.yaml": "id: top\nneeds: [mid]\n" });
-    const cycA = pack({ "package.yaml": "id: cyc-a\nneeds: [cyc-b]\n" });
-    const cycB = pack({ "package.yaml": "id: cyc-b\nneeds: [cyc-a]\n" });
+    const top = pack({
+      "package.yaml": "kind: plugin\nid: top\nneeds: [mid]\n",
+    });
+    const cycA = pack({
+      "package.yaml": "kind: plugin\nid: cyc-a\nneeds: [cyc-b]\n",
+    });
+    const cycB = pack({
+      "package.yaml": "kind: plugin\nid: cyc-b\nneeds: [cyc-a]\n",
+    });
 
     const lib = buildLibrary([top, mid, cycA, cycB]);
     expect(lib.packages.map((p) => p.id).sort()).toEqual(["cyc-a", "cyc-b"]);
@@ -124,13 +140,13 @@ describe("buildLibrary: packages, needs, start and order independence", () => {
 
   it("means the same whatever order packages with broken items come in", () => {
     const a = pack({
-      "package.yaml": "id: a\nneeds: [b, harbor]\n",
+      "package.yaml": "kind: plugin\nid: a\nneeds: [b, harbor]\n",
       "t.yaml":
         "items:\n  - { type: trigger, id: t, when: { b#bad: 1 }, do: [{ tell: x }] }\n",
       "n.md": "---\nabout: harbor#mara\n---\nOne.",
     });
     const b = pack({
-      "package.yaml": "id: b\nneeds: [harbor]\n",
+      "package.yaml": "kind: plugin\nid: b\nneeds: [harbor]\n",
       "t.yaml":
         "items:\n  - { type: trigger, id: bad, when: { none: 1 }, do: [{ tell: x }] }\n",
       "n.md": "---\nabout: harbor#mara\n---\nTwo.",
@@ -148,7 +164,9 @@ describe("buildLibrary: packages, needs, start and order independence", () => {
 
   it("survives a package with more problems than a function takes arguments", () => {
     const list = "  - 1\n".repeat(130_000);
-    const flood = pack({ "package.yaml": `id: flood\nitems:\n${list}` });
+    const flood = pack({
+      "package.yaml": `kind: plugin\nid: flood\nitems:\n${list}`,
+    });
     const lib = buildLibrary([flood, worldA]);
     expect(lib.start).toBe("harbor#arrival");
     expect(lib.problems.length).toBe(130_000);
@@ -156,7 +174,7 @@ describe("buildLibrary: packages, needs, start and order independence", () => {
 
   it("errors when start is missing or multiple packages define start", () => {
     const badStart = pack({
-      "package.yaml": "id: broken-start\nstart: arival\n",
+      "package.yaml": "id: broken-start\nstart: arival\nkind: world\n",
       "arrival.md": "Hi",
     });
     const lib1 = buildLibrary([badStart]);
@@ -171,7 +189,7 @@ describe("buildLibrary: packages, needs, start and order independence", () => {
     );
 
     const worldB = pack({
-      "package.yaml": "id: second\nstart: intro\n",
+      "package.yaml": "kind: world\nid: second\nstart: intro\n",
       "intro.md": "Hello",
     });
     const lib2 = buildLibrary([worldA, worldB]);
@@ -179,15 +197,15 @@ describe("buildLibrary: packages, needs, start and order independence", () => {
     expect(lib2.problems).toContainEqual(
       expect.objectContaining({
         level: "error",
-        field: "start",
-        message: 'several active packages define "start": harbor, second',
+        field: "kind",
+        message: "several active worlds: harbor, second",
       }),
     );
   });
 
   it("keeps an item with unknown about as ordinary material with a notice", () => {
     const dangling = pack({
-      "package.yaml": "id: ext\nneeds: [harbor]\n",
+      "package.yaml": "kind: plugin\nid: ext\nneeds: [harbor]\n",
       "note.md": "---\nid: stray\nabout: harbor#mraa\n---\nStill readable.",
     });
     const lib = buildLibrary([worldA, dangling]);
@@ -208,7 +226,7 @@ describe("buildLibrary: packages, needs, start and order independence", () => {
 describe("buildLibrary, extendLibrary, restrictLibrary and locate", () => {
   it("resolves same-package bare IDs with from, and ID or display name without from", () => {
     const otherMara = pack({
-      "package.yaml": "id: other\n",
+      "package.yaml": "kind: plugin\nid: other\n",
       "mara.md":
         "---\ntype: character\nid: mara\nname: Young Mara\n---\nAnother Mara.",
     });
@@ -250,7 +268,7 @@ describe("buildLibrary, extendLibrary, restrictLibrary and locate", () => {
 
   it("hides filtered items completely in restrictLibrary (lookups, candidates and about)", () => {
     const secretAbout = pack({
-      "package.yaml": "id: secrets\nneeds: [harbor]\n",
+      "package.yaml": "kind: plugin\nid: secrets\nneeds: [harbor]\n",
       "note.md":
         "---\nid: secret-note\nsecret: true\nabout: harbor#mara\n---\nHidden.",
     });
@@ -285,7 +303,7 @@ describe("buildLibrary, extendLibrary, restrictLibrary and locate", () => {
 
   it("leaves no name of a hidden item in what stays visible", () => {
     const world = pack({
-      "package.yaml": "id: w\nstart: arrival\n",
+      "package.yaml": "kind: world\nid: w\nstart: arrival\n",
       "arrival.md": "---\nid: arrival\nabout: ghost\n---\nFog.",
       "ghost.md": "---\ntype: character\nid: ghost\nsecret: true\n---\nCold.",
       "rest.yaml": [
@@ -301,7 +319,7 @@ describe("buildLibrary, extendLibrary, restrictLibrary and locate", () => {
       ].join("\n"),
     });
     const other = pack({
-      "package.yaml": "id: o\nstart: poor\n",
+      "package.yaml": "kind: world\nid: o\nstart: poor\n",
       "t.yaml":
         "items:\n  - { type: trigger, id: poor, when: { turn: 1 }, do: [{ tell: x }] }",
     });
@@ -357,12 +375,12 @@ describe("buildLibrary, extendLibrary, restrictLibrary and locate", () => {
 
   it("matches custom types, notices misfits and ambiguous short names", () => {
     const secondWeather = pack({
-      "package.yaml": "id: alt/weather\n",
+      "package.yaml": "kind: plugin\nid: alt/weather\n",
       "t.yaml":
         "type: type\nitems:\n  - id: weather\n    fields: { effect: text }\n",
     });
     const consumer = pack({
-      "package.yaml": "id: consumer\n",
+      "package.yaml": "kind: plugin\nid: consumer\n",
       "items.yaml": [
         "items:",
         "  - type: weather",
@@ -419,6 +437,7 @@ describe("buildLibrary, extendLibrary, restrictLibrary and locate", () => {
       weatherPkg,
       pack({
         "package.yaml": [
+          "kind: plugin",
           "id: consumer",
           "items:",
           "  - { type: charcter, id: mara }",
@@ -440,11 +459,11 @@ describe("buildLibrary, extendLibrary, restrictLibrary and locate", () => {
 
   it("handles code Map when playing (dropping missing code + dependents) vs unchecked mode", () => {
     const dice = pack({
-      "package.yaml": "id: covel/dice\n",
+      "package.yaml": "kind: plugin\nid: covel/dice\n",
       "code/index.js": "",
     });
     const usesDice = pack({
-      "package.yaml": "id: uses-dice\nneeds: [covel/dice]\n",
+      "package.yaml": "kind: plugin\nid: uses-dice\nneeds: [covel/dice]\n",
       "t.yaml": [
         "type: trigger",
         "items:",
@@ -519,7 +538,7 @@ describe("buildLibrary, extendLibrary, restrictLibrary and locate", () => {
 describe("buildLibrary: triggers", () => {
   it("expands valid trigger refs and resolves character keys and paths", () => {
     const local = pack({
-      "package.yaml": "id: harbor\nstart: arrival\n",
+      "package.yaml": "kind: world\nid: harbor\nstart: arrival\n",
       "arrival.md": "Hi",
       "mara.md": "---\ntype: character\nid: mara\n---\nKeeper.",
       "data.yaml": [
@@ -529,7 +548,7 @@ describe("buildLibrary: triggers", () => {
         "    each: character",
         "    value: { hp: 10, wounds: [] }",
         "    fields: { hp: { min: 0, max: 10 } }",
-        "    by: code",
+        "    by: owner",
         "---",
         "type: trigger",
         "items:",
@@ -556,7 +575,7 @@ describe("buildLibrary: triggers", () => {
   it("points at the written field, also where entries were taken apart", () => {
     const lib = buildLibrary([
       pack({
-        "package.yaml": "id: p\n",
+        "package.yaml": "kind: plugin\nid: p\n",
         "s.yaml": [
           "items:",
           "  - { type: state, id: oil, value: 1 }",
@@ -615,9 +634,9 @@ describe("buildLibrary: triggers", () => {
       "cannot use [*]",
     ],
     [
-      "set on another package's by: code state",
+      "set on another package's by: owner state",
       'when: { turn: 2 }\n    do: [{ set: { "harbor#health[harbor#mara].hp": 5 } }]',
-      "by: code",
+      "by: owner",
     ],
     [
       "bare cross-package state ref",
@@ -626,7 +645,7 @@ describe("buildLibrary: triggers", () => {
     ],
   ])("drops trigger on %s", (_, body, snippet) => {
     const bad = pack({
-      "package.yaml": "id: ext\nneeds: [harbor, covel/weather]\n",
+      "package.yaml": "kind: plugin\nid: ext\nneeds: [harbor, covel/weather]\n",
       "t.yaml": `type: trigger\nitems:\n  - id: bad-t\n    ${body}\n`,
     });
     const lib = buildLibrary([worldA, weatherPkg, bad]);
@@ -636,6 +655,315 @@ describe("buildLibrary: triggers", () => {
         level: "error",
         item: "bad-t",
         message: expect.stringContaining(snippet),
+      }),
+    );
+  });
+
+  it("resolves place/thing refs, notices bad at and secret-at-player, and scrubs hidden refs in restrictLibrary", () => {
+    const world = pack({
+      "package.yaml": "kind: world\nid: w\nstart: pier\n",
+      "items.yaml": [
+        "items:",
+        "  - { type: place, id: pier, name: Pier }",
+        "  - { type: place, id: vault, name: Vault, secret: true }",
+        "  - { type: character, id: mara, name: Mara, at: pier }",
+        "  - { type: character, id: ghost, name: Ghost, secret: true, at: vault }",
+        "  - { type: character, id: hiker, name: Hiker, at: vault }",
+        "  - { type: character, id: lost, name: Lost, at: nowhere }",
+        "  - { type: thing, id: lamp, stock: { player: 1, mara: 2, pier: 3 } }",
+        "  - { type: thing, id: diary, secret: true, stock: { player: 1 } }",
+        "  - { type: thing, id: stash, stock: { ghost: 1, pier: 2 } }",
+        "  - { type: thing, id: broken, stock: { nobody: 1 } }",
+        "  - { type: thing, id: wrong-kind, stock: { lamp: 1 } }",
+      ].join("\n"),
+    });
+    const ext = pack({
+      "package.yaml": "kind: plugin\nid: ext\nneeds: [w]\n",
+      "items.yaml": [
+        "items:",
+        '  - { type: thing, id: arrow, stock: { "w#pier": 10 } }',
+        '  - { type: thing, id: leak, stock: { "w#ghost": 1 } }',
+      ].join("\n"),
+    });
+
+    const lib = buildLibrary([world, ext]);
+    expect(lib.items.get("w#mara")).toMatchObject({ at: "w#pier" });
+    expect(lib.items.get("w#lost")).toMatchObject({ at: undefined });
+    expect((lib.items.get("w#lamp") as ThingItem).stock).toEqual({
+      player: 1,
+      "w#mara": 2,
+      "w#pier": 3,
+    });
+    expect((lib.items.get("ext#arrow") as ThingItem).stock).toEqual({
+      "w#pier": 10,
+    });
+    expect(lib.items.has("w#broken")).toBe(false);
+    expect(lib.items.has("w#wrong-kind")).toBe(false);
+    expect(lib.items.has("ext#leak")).toBe(false);
+
+    expect(lib.problems).toContainEqual(
+      expect.objectContaining({ level: "notice", item: "lost", field: "at" }),
+    );
+    expect(lib.problems).toContainEqual(
+      expect.objectContaining({
+        level: "notice",
+        item: "diary",
+        field: "secret",
+        message: expect.stringContaining("not be secret"),
+      }),
+    );
+    expect(lib.problems).toContainEqual(
+      expect.objectContaining({
+        level: "error",
+        item: "broken",
+        field: "stock.nobody",
+      }),
+    );
+    expect(lib.problems).toContainEqual(
+      expect.objectContaining({
+        level: "error",
+        item: "leak",
+        field: "stock.w#ghost",
+        message: 'unknown holder "w#ghost"',
+      }),
+    );
+
+    // restrictLibrary removes hidden places/characters from character.at and thing.stock.
+    const pub = restrictLibrary(lib, (i) => !i.secret);
+    expect(pub.items.get("w#hiker")).toMatchObject({ at: undefined });
+    expect((pub.items.get("w#stash") as ThingItem).stock).toEqual({
+      "w#pier": 2,
+    });
+
+    // Shared resolvePlace and resolveHolder work for both author refs and agent names.
+    expect(resolvePlace(lib, "Pier")).toEqual({ ok: true, ref: "w#pier" });
+    expect(resolvePlace(lib, "none", { allowNone: true })).toEqual({
+      ok: true,
+      ref: NONE,
+    });
+    expect(resolvePlace(lib, "none").ok).toBe(false);
+    expect(resolvePlace(lib, "Mara").ok).toBe(false);
+    expect(resolveHolder(lib, "Mara", { players: ["w#mara"] })).toEqual({
+      ok: true,
+      ref: PLAYER,
+    });
+    expect(resolveHolder(lib, "Pier", { places: false }).ok).toBe(false);
+    expect(resolveHolder(lib, "Pier").ok).toBe(true);
+  });
+
+  it("enforces trigger package scope, secret opacity, by: owner read/write, and world call bans", () => {
+    const world = pack({
+      "package.yaml": "kind: world\nid: w\nstart: pier\n",
+      "items.yaml": [
+        "items:",
+        "  - { type: place, id: pier }",
+        "  - { type: character, id: mara }",
+        "  - { type: character, id: spy, secret: true }",
+        "  - { type: state, id: oil, value: 10 }",
+        "  - { type: state, id: locked-s, value: 5, by: owner }",
+        "  - { type: state, id: secret-s, value: 1, secret: true }",
+        "  - { type: thing, id: rope, stock: { mara: 1 } }",
+        "  - { type: thing, id: crown, stock: { mara: 1 }, by: owner }",
+        "  - { type: thing, id: secret-t, stock: { mara: 1 }, secret: true }",
+        "  - type: trigger",
+        "    id: world-calls",
+        "    when: { turn: 1 }",
+        '    do: [{ call: { ability: "dice#roll" } }]',
+        "  - type: trigger",
+        "    id: world-peeks",
+        '    when: { "other#flag": true }',
+        "    do: [{ tell: x }]",
+      ].join("\n"),
+    });
+    const other = pack({
+      "package.yaml": "kind: plugin\nid: other\n",
+      "items.yaml": "items:\n  - { type: state, id: flag, value: true }\n",
+    });
+    const dice = pack({
+      "package.yaml": "kind: plugin\nid: dice\n",
+      "code/index.js": "",
+    });
+    const ext = pack({
+      "package.yaml": "kind: plugin\nid: ext\nneeds: [w]\n",
+      "items.yaml": [
+        "items:",
+        // Allowed: read locked state of needs package, give unlocked public thing of needs package.
+        "  - type: trigger",
+        "    id: ok",
+        '    when: { "w#locked-s": 5 }',
+        '    do: [{ give: { thing: "w#rope", from: "w#mara", to: player } }]',
+        // Forbidden: outside needs.
+        "  - type: trigger",
+        "    id: no-need-state",
+        '    when: { "other#flag": true }',
+        "    do: [{ tell: x }]",
+        "  - type: trigger",
+        "    id: no-need-call",
+        "    when: { turn: 1 }",
+        '    do: [{ call: { ability: "dice#roll" } }]',
+        // Forbidden: secret item of needs package reports as unknown (no leak).
+        "  - type: trigger",
+        "    id: secret-state",
+        '    when: { "w#secret-s": 1 }',
+        "    do: [{ tell: x }]",
+        "  - type: trigger",
+        "    id: secret-thing",
+        "    when: { turn: 1 }",
+        '    do: [{ give: { thing: "w#secret-t", from: "w#mara", to: player } }]',
+        // Forbidden: locked thing of needs package.
+        "  - type: trigger",
+        "    id: locked-thing",
+        "    when: { turn: 1 }",
+        '    do: [{ give: { thing: "w#crown", from: "w#mara", to: player } }]',
+      ].join("\n"),
+    });
+
+    const lib = buildLibrary([world, other, dice, ext], { code: "unchecked" });
+    expect(lib.items.has("ext#ok")).toBe(true);
+    for (const bad of [
+      "w#world-calls",
+      "w#world-peeks",
+      "ext#no-need-state",
+      "ext#no-need-call",
+      "ext#secret-state",
+      "ext#secret-thing",
+      "ext#locked-thing",
+    ]) {
+      expect(lib.items.has(bad)).toBe(false);
+    }
+
+    const msgOf = (item: string) =>
+      lib.problems.find((p) => p.item === item)?.message ?? "";
+    expect(msgOf("world-calls")).toContain('cannot use "call"');
+    expect(msgOf("world-peeks")).toContain("world trigger cannot reference");
+    expect(msgOf("no-need-state")).toContain('not in "needs"');
+    expect(msgOf("no-need-call")).toContain('not in "needs"');
+    expect(msgOf("secret-state")).toBe('unknown state "w#secret-s"');
+    expect(msgOf("secret-thing")).toBe('unknown thing "w#secret-t"');
+    expect(msgOf("locked-thing")).toContain("by: owner");
+  });
+
+  it("keeps start within its own world, hides foreign secrets from about hints, and rejects multiple active worlds even without start", () => {
+    const ext = pack({
+      "package.yaml": "kind: plugin\nid: ext\nlanguage: German\n",
+      "items.yaml": [
+        "items:",
+        "  - { type: place, id: hidden, secret: true }",
+      ].join("\n"),
+    });
+    const worldForeignStart = pack({
+      "package.yaml":
+        "kind: world\nid: w\nlanguage: French\nstart: ext#hidden\n",
+    });
+    const lib1 = buildLibrary([worldForeignStart, ext]);
+    expect(lib1.start).toBeUndefined();
+    expect(lib1.problems).toContainEqual(
+      expect.objectContaining({ level: "error", package: "w", field: "start" }),
+    );
+
+    const worldTypoStart = pack({
+      "package.yaml": "kind: world\nid: w\nstart: ext#hideut\n",
+    });
+    const lib2 = buildLibrary([worldTypoStart, ext]);
+    expect(lib2.start).toBeUndefined();
+    expect(JSON.stringify(lib2.problems)).not.toContain("ext#hidden");
+
+    // Foreign `about` typo must never hint a secret item of another package, while own package still hints.
+    const worldSecret = pack({
+      "package.yaml": "kind: world\nid: w\nstart: pier\n",
+      "items.yaml": [
+        "items:",
+        "  - { type: place, id: pier }",
+        "  - { type: thing, id: ledger, secret: true }",
+        "  - { type: note, id: own-typo, about: ledgr }",
+      ].join("\n"),
+    });
+    const snoopPlugin = pack({
+      "package.yaml": "kind: plugin\nid: snoop\nneeds: [w]\n",
+      "items.yaml": [
+        "items:",
+        '  - { type: note, id: peek, about: "w#ledgr" }',
+      ].join("\n"),
+    });
+    const lib3 = buildLibrary([worldSecret, snoopPlugin]);
+    const peekProblem = lib3.problems.find((p) => p.item === "peek");
+    expect(peekProblem?.hint).toBeUndefined();
+    const ownProblem = lib3.problems.find((p) => p.item === "own-typo");
+    expect(ownProblem?.hint).toContain("w#ledger");
+
+    // Two active worlds: error and no start even if one world lacks `start`.
+    const wMissingStart = pack({
+      "package.yaml": "kind: world\nid: w2\n",
+      "a.md": "---\nid: a\n---\nHi.",
+    });
+    const wValid = pack({
+      "package.yaml": "kind: world\nid: w1\nstart: s\n",
+      "s.md": "---\nid: s\n---\nStart.",
+    });
+    const lib4 = buildLibrary([wMissingStart, wValid]);
+    expect(lib4.start).toBeUndefined();
+    expect(
+      lib4.problems.some(
+        (p) =>
+          p.level === "error" &&
+          p.message.includes("w1") &&
+          p.message.includes("w2"),
+      ),
+    ).toBe(true);
+  });
+
+  it("resolves __proto__ holder in stock and makes secret things starting with player public for plugin triggers", () => {
+    const worldWithProto = pack({
+      "package.yaml": "kind: world\nid: w\nstart: pier\n",
+      "items.yaml": [
+        "items:",
+        "  - { type: place, id: pier }",
+        "  - { type: character, id: __proto__ }",
+        "  - { type: thing, id: badge, stock: { __proto__: 3 } }",
+        "  - { type: thing, id: diary, secret: true, stock: { player: 1 } }",
+      ].join("\n"),
+    });
+    const ext = pack({
+      "package.yaml": "kind: plugin\nid: ext\nneeds: [w]\n",
+      "items.yaml": [
+        "items:",
+        "  - type: trigger",
+        "    id: take-diary",
+        "    when: { turn: 2 }",
+        '    do: [{ give: { thing: "w#diary", from: player, to: "w#pier" } }]',
+      ].join("\n"),
+    });
+    const lib = buildLibrary([worldWithProto, ext]);
+    expect((lib.items.get("w#badge") as ThingItem).stock).toEqual({
+      "w#__proto__": 3,
+    });
+    expect(lib.items.get("w#diary")?.secret).toBe(false);
+    expect(lib.items.has("ext#take-diary")).toBe(true);
+    expect(lib.problems.filter((p) => p.level === "error")).toEqual([]);
+    expect(lib.problems).toContainEqual(
+      expect.objectContaining({
+        level: "notice",
+        item: "diary",
+        field: "secret",
+      }),
+    );
+
+    // Without the `__proto__` character, `stock: { __proto__: 3 }` must error instead of vanishing!
+    const missingProto = pack({
+      "package.yaml": "kind: world\nid: w\nstart: pier\n",
+      "items.yaml": [
+        "items:",
+        "  - { type: place, id: pier }",
+        "  - { type: thing, id: badge, stock: { __proto__: 3 } }",
+      ].join("\n"),
+    });
+    const libMissing = buildLibrary([missingProto]);
+    expect(libMissing.items.has("w#badge")).toBe(false);
+    expect(libMissing.problems).toContainEqual(
+      expect.objectContaining({
+        level: "error",
+        item: "badge",
+        field: "stock.__proto__",
       }),
     );
   });

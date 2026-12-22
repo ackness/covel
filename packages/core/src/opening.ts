@@ -37,6 +37,7 @@ export function prepareOpening(
 
   if (player && "character" in player) {
     const ch = resolvePlayableCharacter(player.character, draft.library);
+    draft.push({ type: "player", character: ch.ref });
     return {
       startItem,
       playerLine: `Player character: ${ch.name} (${ch.ref})`,
@@ -58,6 +59,7 @@ export function prepareOpening(
     );
     if (!created.ok) throw new Error(created.reason);
     draft.push({ type: "create", by: { kind: "setup" }, item: created.item });
+    draft.push({ type: "player", character: created.item.ref });
     const suffix = player.text ? ` — ${player.text}` : "";
     return {
       startItem,

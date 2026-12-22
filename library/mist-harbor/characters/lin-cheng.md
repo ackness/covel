@@ -2,6 +2,7 @@
 type: character
 id: lin-cheng
 name: 林澄
+at: pier
 keys: [账房, 盐仓, 林澄, 补给船]
 role: 盐仓账房
 ---

@@ -1,8 +1,9 @@
 # Covel package format
 
-A world, a gameplay plugin, an extension of someone else's world, and the glue
-between two plugins are all the same thing: **a package**. A package is a folder
-with a `package.yaml` and any number of **items**.
+There are two kinds of packages. A **world** says what is there and what happens:
+its people, places, things and plot. A **plugin** says how something works: rules
+that fit any world, or an extension of one world. Both are a folder with a
+`package.yaml` and any number of **items**, written the same way.
 
 A package never needs to know which other packages are active. During play, a
 host agent reads all of them and connects them; code only keeps the data valid.
@@ -10,22 +11,35 @@ host agent reads all of them and connects them; code only keeps the data valid.
 ## package.yaml
 
 ```yaml
+kind: world # or plugin
 id: mist-harbor # or team/name
 name: 雾港
 version: 1.0.0
 language: zh-CN
-start: arrival # the opening item; a package with a start can be played
+start: pier # the opening item
 suggests: [covel/dice] # goes well together, not required
 ```
 
-Only `id` is required. A package that extends others lists them in
-`needs: [mist-harbor, covel/weather]`; it stays inactive while one is missing.
-A game has exactly one package with a `start`: its world.
+`kind` and `id` are required. A game has exactly one world and any number of plugins.
+
+|                                                                | World         | Plugin                                                                       |
+| -------------------------------------------------------------- | ------------- | ---------------------------------------------------------------------------- |
+| `start`, the item the game opens with                          | required      | no                                                                           |
+| `needs: [mist-harbor]`; inactive while one of them is missing  | no            | yes                                                                          |
+| `suggests`                                                     | yes           | yes                                                                          |
+| Notes, characters, places, things, states, playbooks, triggers | yes           | yes                                                                          |
+| `type`, `view`, `code/`                                        | no            | yes                                                                          |
+| What its triggers read and change                              | its own items | its own, and those of `needs` that are neither secret nor locked for changes |
+| `call` in a trigger                                            | no            | yes                                                                          |
+
+A world works on its own: it never requires a plugin. What a package may not have
+is reported and left out; the rest of it works.
 
 A small package fits in this one file. `package.yaml` can have `items` of its
 own, each with its `type`:
 
 ```yaml
+kind: world
 id: night-train
 start: departure
 items:
@@ -43,11 +57,12 @@ items:
   and decides what the player gets to know. It begins with the `start` item, in
   its own words.
 - The **keeper** is a second agent. After each story it records what changed and
-  the host did not write down, by the `rule` of each state. It sees no secrets, so
-  a secret state changes only through the host, triggers and code.
-- **Players** see the story, and the characters and states that are not secret.
-  Notes, playbooks and triggers are only for the agents; mark those secret that
-  the player has to find out.
+  the host did not write down: states by their `rule`, who went where, and things
+  that changed hands. It sees no secrets and nothing that is locked. Triggers of
+  the turn run after it. When it fails, both are tried again before the next turn.
+- **Players** see the story, the characters and states that are not secret, where
+  they are and what they carry. Notes, playbooks and triggers are only for the
+  agents; mark those secret that the player has to find out.
 
 The player plays a `playable` character or one made at the start. It is a character
 like any other: it has its own value of every state with `each: character`.
@@ -79,15 +94,17 @@ Every item can have:
 
 ## Types the kernel knows
 
-| Type        | Purpose                                                                                                                   |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `note`      | Setting, places, factions, advice for the host. `always: true` keeps it in front of the host every turn; keep those short |
-| `character` | A person. `playable: true` offers the character to players. Any other fields you like are for the host to read            |
-| `state`     | Something that changes during play                                                                                        |
-| `playbook`  | How to run a kind of scene. The host sees `summary` and reads `text` when it fits                                         |
-| `trigger`   | Something that must happen when a condition is met                                                                        |
-| `type`      | Defines a new type for others to fill in                                                                                  |
-| `view`      | A custom panel; kept for later, has no effect yet                                                                         |
+| Type        | Purpose                                                                                                                                                     |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `note`      | Setting, places, factions, advice for the host. `always: true` keeps it in front of the host every turn; keep those short                                   |
+| `character` | A person. `playable: true` offers the character to players, `at: pier` says where they are at the start. Any other fields you like are for the host to read |
+| `place`     | Somewhere people and things can be. Any other fields you like are for the host to read                                                                      |
+| `thing`     | Something that can be had, given and used up                                                                                                                |
+| `state`     | Something that changes during play                                                                                                                          |
+| `playbook`  | How to run a kind of scene. The host sees `summary` and reads `text` when it fits                                                                           |
+| `trigger`   | Something that must happen when a condition is met                                                                                                          |
+| `type`      | Defines a new type for others to fill in                                                                                                                    |
+| `view`      | A custom panel; kept for later, has no effect yet                                                                                                           |
 
 **A type nobody defines is fine.** The item is material the host can find and
 read. When a package that defines the type is active, matching items are checked
@@ -120,7 +137,7 @@ items:
     each: character
     value: { hp: 10, wounds: [] }
     fields: { hp: { min: 0, max: 10 } }
-    by: code # only this package's code and triggers may change it
+    by: owner # locked: only this package's code and triggers may change it
 ```
 
 A value is a number, text, a flag (`true`/`false`), a list of anything, or a record. Without a
@@ -129,6 +146,41 @@ A record with `fields` has exactly the fields of its `value` and `fields`; a
 kind that `value` already shows need not be repeated.
 `rule` says in plain words when it changes, in at most 500 characters. The host and
 the keeper follow it.
+
+### thing
+
+```yaml
+type: thing
+items:
+  - id: lamp
+    name: 航标灯
+    weight: 200 # any other field is for the host and for plugins to read
+    stock: { player: 1 } # who has how many at the start
+    by: owner # locked: only this package's triggers hand it over
+  - id: rope
+    name: 绳子
+    stock: { mara: 2, pier: 10 }
+```
+
+The kernel keeps count of who has how many. A holder is a character, a place, or
+`player`: whoever the player plays, also when no character was made. Nobody can
+give what they do not have.
+
+- The host and the keeper hand over things that are not locked. They can use one
+  up, but never add one to a thing a package made. The host can create new things.
+- Lock a thing with `by: owner` when it must only change hands the way your
+  triggers say.
+- A `secret` thing is no longer secret once the player has it. Let its text say
+  what it looks like, and put what it reveals into a secret note.
+- `weight` is grams for one of them.
+
+### Where people are
+
+A character starts `at` a place, the player at `start` when that is a place, or else
+where the character they play is. The host and the keeper record who goes where.
+Without any of this it is unknown where somebody is, and that is fine.
+
+`player` and `none` cannot be the `id` of a character or a place.
 
 ### trigger
 
@@ -150,13 +202,17 @@ items:
 - A condition object compares states: `lamp-oil: 0` (equal), or `is`, `not`,
   `min`, `max`, `in`, `has`. Several entries must all hold. Combine with `all`, `any` and
   `not`. `turn` is the number of the current turn. `trust[mara]` names one character,
-  `trust[*]` means any of them: it holds as long as one of them meets it. A sentence `when` is at most 300 characters.
+  `trust[*]` means any of them: it holds as long as one of them meets it. Secret characters of other packages do not count. A sentence `when` is at most 300 characters.
 - It fires when the condition becomes true, and again only after it was false in
   between. `once: true` limits it to one time per game. A trigger fires at most once a
   turn. Conditions are looked at again after each pass over the triggers; a value
   that changes back within a pass goes unnoticed.
-- `do` has four actions: `set`, `add` (`add: { lamp-oil: -5 }`), `tell` (the host must bring it into the next
+- `do` has five actions: `set`, `add` (`add: { lamp-oil: -5 }`), `give`, `tell` (the host must bring it into the next
   turn; at most 1,000 characters) and `call: { ability: check, input: {...} }`.
+- `give: { thing: key, from: mara, to: player, count: 1 }` hands something over; `count`
+  is 1 when left out. `from` and `to` are always written: `to: none` uses it up,
+  `from: none` makes a new one. All `give`s of one trigger are one exchange: they
+  happen together or not at all.
 
 - Triggers run in the order of their full names, `package#id`, actions in the order written. When
   an action fails, the rest of that trigger is skipped and the problem reported.

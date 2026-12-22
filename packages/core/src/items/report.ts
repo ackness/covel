@@ -109,16 +109,18 @@ export function reader(
           ? v
           : bad(k, `"${k}" must be true or false`);
     },
-    number(k: string, integer = false, min?: number) {
+    number(k: string, integer = false, min?: number, max?: number) {
       const v = get(k);
       if (v === undefined) return undefined;
       if (typeof v !== "number" || !Number.isFinite(v))
         return bad(k, `"${k}" must be a number`);
       if (integer && !Number.isInteger(v))
         return bad(k, `"${k}" must be a whole number`);
-      return min !== undefined && v < min
-        ? bad(k, `"${k}" must be at least ${min}`)
-        : v;
+      if (min !== undefined && v < min)
+        return bad(k, `"${k}" must be at least ${min}`);
+      if (max !== undefined && v > max)
+        return bad(k, `"${k}" must be at most ${max}`);
+      return v;
     },
     texts(k: string, nonEmpty = false) {
       const v = get(k);

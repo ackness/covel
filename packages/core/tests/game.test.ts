@@ -1,13 +1,22 @@
 import { describe, expect, it } from "vitest";
 import { openGame } from "../src/game.js";
+import { foldLog, thingCount } from "../src/state/index.js";
 import { memoryStore, scriptedModel } from "../src/testing.js";
-import { StaleGameError, type Json, type LogEntry } from "../src/types.js";
+import {
+  PLAYER,
+  StaleGameError,
+  type Json,
+  type LogEntry,
+  type ThingItem,
+} from "../src/types.js";
 import {
   buildTestLibrary,
   keep,
   makeChar,
   makeNote,
+  makePlace,
   makeState,
+  makeThing,
   makeTrigger,
 } from "./helpers.js";
 
@@ -106,17 +115,6 @@ function makeWorldLibrary(
           { kind: "set", state: "harbor#bell-rung", value: true },
         ]),
       ],
-      code: {
-        guard(change) {
-          if (opts.throwGuard && change.state === "harbor#oil") {
-            throw new Error("guard crashed on oil");
-          }
-          return undefined;
-        },
-        onTurnEnd() {
-          if (opts.throwTurnEnd) throw new Error("onTurnEnd exploded");
-        },
-      },
     },
     {
       id: "dice",
@@ -127,8 +125,20 @@ function makeWorldLibrary(
           name: "Bell Lore",
           text: "An unrelated note sharing the trigger's bare id.",
         }),
+        ...(opts.throwGuard
+          ? [makeState("dice", "luck", { kind: "number", min: 0, max: 10 }, 3)]
+          : []),
       ],
       code: {
+        guard(change) {
+          if (opts.throwGuard && change.state === "dice#luck") {
+            throw new Error("guard crashed on luck");
+          }
+          return undefined;
+        },
+        onTurnEnd() {
+          if (opts.throwTurnEnd) throw new Error("onTurnEnd exploded");
+        },
         abilities: {
           check: {
             description: "Roll 1d20 for an uncertain action.",
@@ -359,21 +369,15 @@ describe("openGame and full turn lifecycle", () => {
     ]);
 
     const keeper = scriptedModel([
-      // Turns 1, 2, 3 keeper fails on story 1!
-      () => {
-        throw new Error("keeper outage 1");
-      },
-      () => {
-        throw new Error("keeper outage 2");
-      },
-      () => {
-        throw new Error("keeper outage 3");
-      },
+      // Story 1 fails after turns 1, 2, 3 and again before turns 2, 3, 4.
+      ...Array.from({ length: 6 }, (_, i) => () => {
+        throw new Error(`keeper outage ${i + 1}`);
+      }),
       // Turn 4 settle: catches up stories 1, 2, 3 (max 3!), leaving story 4 unkept.
       keep("Summary 1."),
       keep("Summary 2."),
       keep("Summary 3."),
-      // Turn 5 settle: catches up story 4, then story 5.
+      // Before turn 5: story 4. Turn 5 settle: story 5.
       keep("Summary 4."),
       keep("Summary 5."),
     ]);
@@ -401,6 +405,7 @@ describe("openGame and full turn lifecycle", () => {
     const t4 = await game.play([{ text: "a4" }]);
     const s4 = await t4.settled;
     expect(s4.ok).toBe(true);
+    expect(JSON.stringify(s4.problems)).toContain("keeper outage 6");
 
     // After turn 4 settle, turns 1, 2, 3 are kept, turn 4 is NOT yet skipped/kept.
     const after4 = await store.read("catchup");
@@ -698,13 +703,16 @@ describe("openGame and full turn lifecycle", () => {
         items: [
           makeNote("w", "s", { text: "Start." }),
           makeState("w", "go", { kind: "flag" }, false),
-          makeTrigger("w", "t", { state: "w#go", test: { is: true } }, [
-            { kind: "call", ability: "d#roll", input: { b: 2, a: 1 } },
-          ]),
         ],
       },
       {
         id: "d",
+        needs: ["w"],
+        items: [
+          makeTrigger("d", "t", { state: "w#go", test: { is: true } }, [
+            { kind: "call", ability: "d#roll", input: { b: 2, a: 1 } },
+          ]),
+        ],
         code: {
           abilities: {
             roll: {
@@ -762,12 +770,15 @@ describe("openGame and full turn lifecycle", () => {
         id: "w",
         start: "s",
         items: [makeNote("w", "s"), makeState("w", "x", { kind: "number" }, 0)],
+      },
+      {
+        id: "p",
         code: {
           abilities: {
             waitForAbort: {
               description: "waits until aborted",
               async run(_input, ctx) {
-                await ctx.change({ state: "x", set: 9, why: "in progress" });
+                await ctx.change({ state: "w#x", set: 9, why: "in progress" });
                 ac.abort(new Error("player cancelled"));
                 await new Promise((_, reject) => {
                   ctx.signal.addEventListener("abort", () =>
@@ -817,7 +828,7 @@ describe("openGame and full turn lifecycle", () => {
           { name: "check", input: { action: "jump" } },
           {
             name: "change",
-            input: { changes: [{ state: "oil", set: 1, why: "try" }] },
+            input: { changes: [{ state: "luck", set: 1, why: "try" }] },
           },
         ],
       },
@@ -838,10 +849,10 @@ describe("openGame and full turn lifecycle", () => {
     expect(settled.ok).toBe(false);
     const msgs = settled.problems.map((p) => p.message).join("\n");
     expect(msgs).toContain("dice jammed");
-    expect(msgs).toContain("guard crashed on oil");
+    expect(msgs).toContain("guard crashed on luck");
     expect(msgs).toContain("onTurnEnd exploded");
-    // Guard threw -> oil change was refused (stays 3).
-    expect(game.view().values["harbor#oil"]).toBe(3);
+    // Guard threw -> luck change was refused (stays 3).
+    expect(game.view().values["dice#luck"]).toBe(3);
   });
 
   it("retries once on an empty story with provider-valid history, accepts toolChoice none text with stray tool calls, and fails with nothing stored if still empty", async () => {
@@ -1208,6 +1219,9 @@ describe("openGame and full turn lifecycle", () => {
             { kind: "tell", text: "Trigger still ran after timeout." },
           ]),
         ],
+      },
+      {
+        id: "p",
         code: {
           onTurnEnd() {
             hookCalls++;
@@ -1258,6 +1272,9 @@ describe("openGame and full turn lifecycle", () => {
         id: "w",
         start: "s",
         items: [makeNote("w", "s")],
+      },
+      {
+        id: "p",
         code: {
           async onTurnEnd() {
             await new Promise(() => {});
@@ -1295,16 +1312,19 @@ describe("openGame and full turn lifecycle", () => {
 
     const host = scriptedModel(["Turn 1.", "Turn 2.", "Turn 3.", "Turn 4."]);
     const keeper = scriptedModel([
-      // Turn 1 fails.
+      // Turn 1 fails, and once more before turn 2.
       () => {
         throw new Error("outage 1");
       },
-      // Turn 2 catch-up: story 1 succeeds with bell, story 2 fails -> bell must still fire!
+      () => {
+        throw new Error("outage 1 again");
+      },
+      // Turn 2 settle: story 1 succeeds with bell, story 2 fails -> bell must still fire!
       keep("K1.", { happened: ["public-bell"] }),
       () => {
         throw new Error("outage 2");
       },
-      // Turn 3 catch-up: story 2 succeeds with NO bell (resets bell!), story 3 succeeds with bell -> bell fires again!
+      // Before turn 3: story 2 succeeds with NO bell (resets bell!). Story 3 succeeds with bell -> bell fires again!
       keep("K2."),
       keep("K3.", { happened: ["public-bell"] }),
       // Turn 4: story 4 has no bell.
@@ -1337,7 +1357,7 @@ describe("openGame and full turn lifecycle", () => {
           e.event.trigger === "harbor#public-bell",
       )
       .map((e) => (e.event as { status: string }).status);
-    // Fired for story 1 (on turn 2), reset for story 2 (on turn 3), fired again for story 3 (on turn 3)!
+    // Fired for story 1, reset for story 2, fired again for story 3!
     expect(bellEvents).toEqual(["fired", "reset", "fired"]);
   });
 
@@ -1684,6 +1704,9 @@ describe("openGame and full turn lifecycle", () => {
         id: "w",
         start: "s",
         items: [makeNote("w", "s")],
+      },
+      {
+        id: "p",
         code: {
           onTurnEnd() {
             throw Object.create(null);
@@ -1788,4 +1811,571 @@ describe("openGame and full turn lifecycle", () => {
     expect(seenByOther).toHaveLength(2);
     expect(seenByOther.every((a) => a === undefined)).toBe(true);
   });
+
+  it("applies played character stock & at on the opening turn, preserves counts across undo/reopen, and activates mid-game plugin stock", async () => {
+    const baseWorld = {
+      id: "w",
+      start: "intro",
+      items: [
+        makeNote("w", "intro", { text: "The boat arrives." }),
+        makePlace("w", "pier", { name: "Pier" }),
+        makePlace("w", "tower", { name: "Tower" }),
+        makePlace("w", "vault", { name: "Secret Vault", secret: true }),
+        makeChar("w", "mara", {
+          name: "Mara",
+          playable: true,
+          at: "tower",
+        }),
+        makeChar("w", "lin", { name: "Lin", at: "pier" }),
+        makeThing("w", "coin", {
+          name: "Coin",
+          stock: { "w#mara": 3 },
+        }),
+      ],
+    };
+    const lib1 = buildTestLibrary([baseWorld]);
+    const store = memoryStore();
+
+    const host1 = scriptedModel([
+      // Opening turn: player plays Mara (3 coins, at Tower) -> give 1 coin to Lin & move to Pier RIGHT ON TURN 1!
+      {
+        toolCalls: [
+          {
+            name: "give",
+            input: {
+              gives: [{ thing: "Coin", from: "player", to: "Lin", count: 1 }],
+              why: "ferry fare",
+            },
+          },
+          { name: "move", input: { who: "player", to: "Pier" } },
+        ],
+      },
+      "You pay Lin a coin on the pier.",
+      // Turn 2: move to secret vault and give another coin.
+      {
+        toolCalls: [
+          {
+            name: "give",
+            input: {
+              gives: [{ thing: "Coin", from: "player", to: "Lin", count: 1 }],
+              why: "bribe",
+            },
+          },
+          { name: "move", input: { who: "player", to: "Secret Vault" } },
+        ],
+      },
+      "You slip into the hidden vault.",
+    ]);
+    const keeper1 = scriptedModel([keep("Opening."), keep("Bribed.")]);
+
+    const game1 = await openGame({
+      id: "stock-reopen",
+      library: lib1,
+      store,
+      models: { host: host1, keeper: keeper1 },
+    });
+    const t1 = await game1.start({ character: "mara" });
+    await t1.settled;
+
+    // Opening turn prompt already saw Mara's stock under player and Mara's starting place Tower!
+    expect(host1.requests[0]!.messages.at(-1)!.text).toContain(
+      "player (Mara, w#mara): Tower (w#tower)",
+    );
+    expect(host1.requests[0]!.messages.at(-1)!.text).toContain(
+      "player (Mara, w#mara): Coin (w#coin) x3",
+    );
+    // Log starts with `player` event before the opening turn's give/move.
+    const logAfter1 = (await store.read("stock-reopen")).entries;
+    expect(logAfter1[0]!.event).toEqual({
+      type: "player",
+      character: "w#mara",
+    });
+    expect(game1.view().place?.ref).toBe("w#pier");
+    expect(game1.view().things.map((t) => [t.thing.ref, t.count])).toEqual([
+      ["w#coin", 2],
+    ]);
+
+    const t2 = await game1.play([{ text: "Bribe Lin and enter." }]);
+    await t2.settled;
+    // Secret place is hidden from GameView!
+    expect(game1.view().place).toBeUndefined();
+    expect(game1.view().things.map((t) => [t.thing.ref, t.count])).toEqual([
+      ["w#coin", 1],
+    ]);
+
+    // Undo back to Turn 1 -> back at Pier with 2 coins.
+    await game1.undo(1);
+    expect(game1.view().place?.ref).toBe("w#pier");
+    expect(game1.view().things.map((t) => [t.thing.ref, t.count])).toEqual([
+      ["w#coin", 2],
+    ]);
+
+    // Reopen the same store with an extra plugin added mid-game -> its opening stock takes effect immediately!
+    const lib2 = buildTestLibrary([
+      baseWorld,
+      {
+        id: "gear",
+        needs: ["w"],
+        items: [
+          makeThing("gear", "arrow", {
+            name: "Signal Arrow",
+            stock: { player: 4 },
+          }),
+        ],
+      },
+    ]);
+    const game2 = await openGame({
+      id: "stock-reopen",
+      library: lib2,
+      store,
+      models: { host: scriptedModel([]), keeper: scriptedModel([]) },
+    });
+    expect(game2.view().place?.ref).toBe("w#pier");
+    expect(game2.view().things.map((t) => [t.thing.ref, t.count])).toEqual([
+      ["gear#arrow", 4],
+      ["w#coin", 2],
+    ]);
+  });
+
+  it("reveals a secret thing uniformly across host prompt, look, keeper prompt, and GameView once held by player and stays public afterwards", async () => {
+    const library = buildTestLibrary([
+      {
+        id: "w",
+        start: "pier",
+        items: [
+          makePlace("w", "pier", { name: "Pier" }),
+          makeChar("w", "lin", { name: "Lin", at: "pier", playable: true }),
+          makeThing("w", "ledger", {
+            name: "Half Ledger",
+            secret: true,
+            stock: { "w#lin": 1 },
+          }),
+        ],
+      },
+    ]);
+    const store = memoryStore();
+    const host = scriptedModel([
+      // Turn 1 (before player owns it): host looks at Half Ledger -> tagged [secret].
+      { toolCalls: [{ name: "look", input: { ref: "Half Ledger" } }] },
+      "Lin clutches something beneath his coat.",
+      // Turn 2: host gives Half Ledger to player, then looks at it -> no longer [secret]!
+      {
+        toolCalls: [
+          {
+            name: "give",
+            input: {
+              gives: [
+                { thing: "Half Ledger", from: "Lin", to: "player", count: 1 },
+              ],
+              why: "handed over",
+            },
+          },
+          { name: "look", input: { ref: "Half Ledger" } },
+        ],
+      },
+      "Lin hands you the soggy half ledger.",
+      // Turn 3: player returns Half Ledger to Lin -> stays public everywhere!
+      {
+        toolCalls: [
+          {
+            name: "give",
+            input: {
+              gives: [
+                { thing: "Half Ledger", from: "player", to: "Lin", count: 1 },
+              ],
+              why: "returned",
+            },
+          },
+          { name: "look", input: { ref: "Half Ledger" } },
+        ],
+      },
+      "You hand the ledger back to Lin.",
+      // Turn 4: inspect host prompt after player no longer holds it.
+      "Lin tucks it away.",
+    ]);
+    const keeper = scriptedModel([
+      keep("Turn 1."),
+      keep("Turn 2."),
+      keep("Turn 3."),
+      keep("Turn 4."),
+    ]);
+
+    const game = await openGame({
+      id: "secret-thing-visibility",
+      library,
+      store,
+      models: { host, keeper },
+    });
+
+    // Turn 1: secret before player holds it (system message, user message, look, keeper, GameView).
+    await (
+      await game.start()
+    ).settled;
+    expect(host.requests[0]!.messages[0]!.text).toContain(
+      "Half Ledger [secret]",
+    );
+    expect(host.requests[0]!.messages.at(-1)!.text).toContain(
+      "Half Ledger (w#ledger) x1 [secret]",
+    );
+    const lookBefore = host.requests[1]!.messages.find(
+      (m) => m.role === "tool",
+    )!.text;
+    expect(lookBefore).toContain("[secret]");
+    expect(keeper.requests[0]!.messages[1]!.text).not.toContain("Half Ledger");
+    expect(game.view().things).toEqual([]);
+
+    // Turn 2: player receives it -> immediately public in look, keeper, GameView!
+    await (
+      await game.play([{ text: "Take it." }])
+    ).settled;
+    const lookAfterGet = host.requests[3]!.messages.filter(
+      (m) => m.role === "tool",
+    ).at(-1)!.text;
+    expect(lookAfterGet).toContain("Half Ledger");
+    expect(lookAfterGet).not.toContain("[secret]");
+    expect(keeper.requests[1]!.messages[1]!.text).toContain("Half Ledger");
+    expect(game.view().things.map((t) => [t.thing.ref, t.count])).toEqual([
+      ["w#ledger", 1],
+    ]);
+
+    // Turn 3 & 4: player returns it -> STILL public in look, host prompt, and keeper prompt!
+    await (
+      await game.play([{ text: "Give it back." }])
+    ).settled;
+    const lookAfterReturn = host.requests[5]!.messages.filter(
+      (m) => m.role === "tool",
+    ).at(-1)!.text;
+    expect(lookAfterReturn).toContain("Half Ledger");
+    expect(lookAfterReturn).not.toContain("[secret]");
+    expect(keeper.requests[2]!.messages[1]!.text).toContain("Half Ledger");
+    expect(game.view().things).toEqual([]);
+
+    await (
+      await game.play([{ text: "Wait." }])
+    ).settled;
+    const hostTurn4User = host.requests[6]!.messages.at(-1)!.text;
+    expect(hostTurn4User).toContain("Half Ledger (w#ledger) x1");
+    expect(hostTurn4User).not.toContain("Half Ledger (w#ledger) x1 [secret]");
+    // System message also drops [secret] once the thing is public!
+    expect(host.requests[6]!.messages[0]!.text).toContain("Half Ledger");
+    expect(host.requests[6]!.messages[0]!.text).not.toContain(
+      "Half Ledger [secret]",
+    );
+
+    // Undo back to Turn 1 -> reverts to secret in host system message AND hidden from keeper again!
+    await game.undo(1);
+    expect(game.view().things).toEqual([]);
+    const replayHost = scriptedModel(["Nothing happens."]);
+    const replayKeeper = scriptedModel([keep("Quiet.")]);
+    const reopened = await openGame({
+      id: "secret-thing-visibility",
+      library,
+      store,
+      models: { host: replayHost, keeper: replayKeeper },
+    });
+    await (
+      await reopened.play([{ text: "Look around." }])
+    ).settled;
+    expect(replayHost.requests[0]!.messages[0]!.text).toContain(
+      "Half Ledger [secret]",
+    );
+    expect(replayKeeper.requests[0]!.messages[1]!.text).not.toContain(
+      "Half Ledger",
+    );
+
+    // Opening directly as a character who starts with the secret thing: Turn 1 system message already omits [secret]!
+    const openingHost = scriptedModel(["You pat your coat pocket."]);
+    const openingKeeper = scriptedModel([keep("Opening.")]);
+    const openedAsLin = await openGame({
+      id: "secret-opening-as-holder",
+      library,
+      store: memoryStore(),
+      models: { host: openingHost, keeper: openingKeeper },
+    });
+    await (
+      await openedAsLin.start({ character: "lin" })
+    ).settled;
+    expect(openingHost.requests[0]!.messages[0]!.text).toContain("Half Ledger");
+    expect(openingHost.requests[0]!.messages[0]!.text).not.toContain(
+      "Half Ledger [secret]",
+    );
+  });
+
+  it("uses live settleDraft state during catch-up so keeper sees and blocks trigger gives/changes", async () => {
+    const library = buildTestLibrary([
+      {
+        id: "w",
+        start: "s",
+        items: [
+          makeNote("w", "s"),
+          makeChar("w", "a", { name: "A" }),
+          makeState("w", "gold", { kind: "number" }, 0),
+          makeThing("w", "coin", { name: "Coin", stock: { "w#a": 3 } }),
+          makeTrigger("w", "t2", { state: "turn", test: { is: 2 } }, [
+            {
+              kind: "give",
+              thing: "w#coin",
+              from: "w#a",
+              to: "player",
+              count: 1,
+            },
+            { kind: "set", state: "w#gold", value: 5 },
+          ]),
+        ],
+      },
+    ]);
+    const store = memoryStore();
+    const keeper = scriptedModel([
+      // Turn 1 keeper crashes, and again before turn 2.
+      () => {
+        throw new Error("keeper down");
+      },
+      () => {
+        throw new Error("keeper still down");
+      },
+      // Turn 2 catch-up of Turn 1 succeeds -> then trigger t2 runs inside settleDraft!
+      keep("Turn 1 caught up."),
+      // Turn 2 keeper tries to re-record the exact give and state change t2 already did!
+      keep("One payment.", {
+        gives: [
+          { thing: "coin", from: "a", to: "player", count: 1, why: "pay" },
+        ],
+        changes: [{ state: "gold", set: 5, why: "gold" }],
+      }),
+      keep("Fixed."),
+    ]);
+    const game = await openGame({
+      id: "catchup-trigger-dedupe",
+      library,
+      store,
+      models: { host: scriptedModel(["Turn 1.", "Turn 2."]), keeper },
+    });
+    await (
+      await game.start()
+    ).settled;
+    await (
+      await game.play([{ text: "Pay." }])
+    ).settled;
+
+    // Turn 2 keeper prompt (request index 3) must list t2's give & change under Already recorded!
+    const t2KeeperUser = keeper.requests[3]!.messages[1]!.text;
+    expect(t2KeeperUser).toContain("give w#coin x1 (w#a -> player)");
+    expect(t2KeeperUser).toContain("w#gold 0 -> 5");
+    // Player received 1 coin (NOT 2) and gold is 5.
+    expect(game.view().things.map((t) => [t.thing.ref, t.count])).toEqual([
+      ["w#coin", 1],
+    ]);
+    expect(game.view().values["w#gold"]).toBe(5);
+  });
+
+  it("writes player event before host runs when first character is chosen on a later play() turn", async () => {
+    const library = buildTestLibrary([
+      {
+        id: "w",
+        start: "intro",
+        items: [
+          makeNote("w", "intro"),
+          makePlace("w", "pier", { name: "Pier" }),
+          makeChar("w", "a", { name: "A", playable: true }),
+          makeChar("w", "b", { name: "B" }),
+          makeThing("w", "coin", { name: "Coin", stock: { "w#a": 3 } }),
+          makeThing("w", "diary", {
+            name: "Secret Diary",
+            secret: true,
+            stock: { "w#a": 1 },
+          }),
+        ],
+      },
+    ]);
+    const store = memoryStore();
+    const host = scriptedModel([
+      // Turn 1 (no player yet): A gives secret diary to B before anyone plays A.
+      {
+        toolCalls: [
+          {
+            name: "give",
+            input: {
+              gives: [{ thing: "diary", from: "a", to: "b", count: 1 }],
+              why: "secret drop",
+            },
+          },
+        ],
+      },
+      "A hides something with B.",
+      // Turn 2: first time playing A -> host sees A's 3 coins under player, spends 1 and moves to pier.
+      {
+        toolCalls: [
+          {
+            name: "give",
+            input: {
+              gives: [{ thing: "coin", from: "a", to: "none", count: 1 }],
+              why: "toll",
+            },
+          },
+          { name: "move", input: { who: "a", to: "pier" } },
+        ],
+      },
+      "You pay the toll and reach the pier.",
+    ]);
+    const keeper = scriptedModel([
+      keep("T1."),
+      // Turn 2 keeper tries duplicate give & move using "player" -> MUST be blocked!
+      keep("T2.", {
+        gives: [
+          { thing: "coin", from: "player", to: "b", count: 1, why: "dup" },
+        ],
+        moves: [{ who: "player", to: "none" }],
+      }),
+      keep("T2 clean."),
+    ]);
+
+    const game = await openGame({
+      id: "late-player",
+      library,
+      store,
+      models: { host, keeper },
+    });
+    await (
+      await game.start()
+    ).settled;
+    await (
+      await game.play([{ character: "a", text: "pay" }])
+    ).settled;
+
+    // Host on Turn 2 saw A's coins under player already!
+    expect(host.requests[2]!.messages.at(-1)!.text).toContain(
+      "player (A, w#a): Coin (w#coin) x3",
+    );
+    // Keeper on Turn 2 must NOT see Secret Diary (it was given away before A became player)!
+    expect(keeper.requests[1]!.messages[1]!.text).not.toContain("Secret Diary");
+    // Player has 2 coins left (not 1) and stays at Pier (not unknown)!
+    expect(game.view().things.map((t) => [t.thing.ref, t.count])).toEqual([
+      ["w#coin", 2],
+    ]);
+    expect(game.view().place?.ref).toBe("w#pier");
+  });
+
+  it.each([
+    {
+      name: "the player then takes over the character it is about",
+      turn1: [
+        { name: "give", input: { thing: "coin", from: "a", to: "none" } },
+        { name: "move", input: { who: "a", to: "x" } },
+      ],
+      record: {
+        gives: [{ thing: "coin", from: "a", to: "b", why: "fare" }],
+        moves: [{ who: "a", to: "y" }],
+      },
+      character: "a",
+      turn2: [],
+      expected: { player: 2, b: 0, c: 0, place: "w#x" },
+    },
+    {
+      name: "the host then records another payment like it",
+      turn1: [],
+      record: { gives: [{ thing: "coin", from: "player", to: "b", why: "f" }] },
+      turn2: [
+        { name: "give", input: { thing: "coin", from: "player", to: "b" } },
+      ],
+      expected: { player: 0, b: 2, c: 0, place: undefined },
+    },
+    {
+      name: "the host then passes on what was received",
+      turn1: [],
+      record: { gives: [{ thing: "coin", from: "player", to: "b", why: "f" }] },
+      turn2: [{ name: "give", input: { thing: "coin", from: "b", to: "c" } }],
+      expected: { player: 1, b: 0, c: 1, place: undefined },
+    },
+  ])(
+    "settles a turn again before the next one when the keeper failed, leaving the same log: $name",
+    async ({ turn1, record, character, turn2, expected }) => {
+      const library = buildTestLibrary([
+        {
+          id: "w",
+          start: "intro",
+          items: [
+            makeNote("w", "intro"),
+            makePlace("w", "x"),
+            makePlace("w", "y"),
+            makeChar("w", "a", { playable: true }),
+            makeChar("w", "b"),
+            makeChar("w", "c"),
+            makeThing("w", "coin", { stock: { player: 2, "w#a": 1 } }),
+          ],
+        },
+        {
+          // Both build on the records: tired after the keeper's -3, not before it.
+          id: "p",
+          items: [
+            makeState("p", "energy", { kind: "number" }, 10),
+            makeTrigger("p", "tired", { state: "p#energy", test: { is: 7 } }, [
+              { kind: "tell", text: "The player needs rest." },
+            ]),
+          ],
+          code: {
+            onTurnEnd: (ctx) =>
+              void ctx.change({ state: "energy", add: -1, why: "time" }),
+          },
+        },
+      ]);
+      const coin = library.items.get("w#coin") as ThingItem;
+      const run = { state: "energy", add: -3, why: "ran" };
+      const logs: LogEntry[][] = [];
+      const hostTurn = (
+        calls: readonly { readonly name: string; readonly input: object }[],
+      ) => ({
+        toolCalls: calls.map(({ name, input }) => ({
+          name,
+          input: { ...input, why: "fare" },
+        })),
+        text: "The fare is paid.",
+      });
+
+      for (const failures of [0, 1]) {
+        let left = failures;
+        const store = memoryStore();
+        const game = await openGame({
+          id: "made-up",
+          library,
+          store,
+          models: {
+            host: scriptedModel(
+              [turn1, turn2].flatMap((calls) =>
+                calls.length > 0
+                  ? [hostTurn(calls), "The fare is paid."]
+                  : ["The fare is paid."],
+              ),
+            ),
+            keeper: scriptedModel(
+              Array.from({ length: 6 }, () => ({ messages }) => {
+                if (left-- > 0) throw new Error("keeper down");
+                return messages.length === 2 &&
+                  messages[1]!.text.includes("# Story (turn 1)")
+                  ? keep("Fare.", { ...record, changes: [run] })
+                  : keep("Nothing to add.");
+              }),
+            ),
+          },
+        });
+        const first = await (await game.start()).settled;
+        expect(first.ok).toBe(failures === 0);
+        await (
+          await game.play([{ character, text: "Go on." }])
+        ).settled;
+
+        const { entries } = await store.read("made-up");
+        logs.push([...entries]);
+        const state = foldLog(entries);
+        expect(state.values.get("p#energy")).toBe(5);
+        expect({
+          player: thingCount(coin, PLAYER, state),
+          b: thingCount(coin, "w#b", state),
+          c: thingCount(coin, "w#c", state),
+          place: game.view().place?.ref,
+        }).toEqual(expected);
+      }
+      expect(logs[1]).toEqual(logs[0]);
+      expect(logs[0]!.some((e) => e.event.type === "tell")).toBe(true);
+    },
+  );
 });

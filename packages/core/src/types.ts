@@ -39,13 +39,16 @@ export interface Source {
 }
 
 export interface PackageInfo {
+  /** What the package may contain and touch follows from this. */
+  readonly kind: "world" | "plugin";
   readonly id: string;
   readonly name: string;
   readonly version: string;
   readonly description?: string;
   readonly language?: string;
-  /** Item ID of the opening. */
+  /** Item ID of the opening. Only a world has one. */
   readonly start?: string;
+  /** Always empty for a world. */
   readonly needs: readonly string[];
   readonly suggests: readonly string[];
   readonly source?: Source;
@@ -98,6 +101,18 @@ export interface NoteItem extends ItemBase {
 export interface CharacterItem extends ItemBase {
   readonly type: "character";
   readonly playable: boolean;
+  /** Where they are at the start: ref of a place, once the library resolved it. */
+  readonly at?: string;
+}
+export interface PlaceItem extends ItemBase {
+  readonly type: "place";
+}
+export interface ThingItem extends ItemBase {
+  readonly type: "thing";
+  /** How many each holder has at the start, by Holder once resolved. */
+  readonly stock: Readonly<Record<string, number>>;
+  /** Only triggers of its own package hand it over. */
+  readonly byOwner: boolean;
 }
 export interface StateItem extends ItemBase {
   readonly type: "state";
@@ -107,7 +122,7 @@ export interface StateItem extends ItemBase {
   readonly each?: "character";
   readonly rule?: string;
   /** Only code and triggers of its own package change it. */
-  readonly byCode: boolean;
+  readonly byOwner: boolean;
 }
 export interface PlaybookItem extends ItemBase {
   readonly type: "playbook";
@@ -138,6 +153,8 @@ export interface OtherItem extends ItemBase {
 export type Item =
   | NoteItem
   | CharacterItem
+  | PlaceItem
+  | ThingItem
   | StateItem
   | PlaybookItem
   | TriggerItem
@@ -172,6 +189,7 @@ export type TriggerAction = {
 } & (
   | { readonly kind: "set"; readonly state: string; readonly value: Json }
   | { readonly kind: "add"; readonly state: string; readonly value: number }
+  | ({ readonly kind: "give" } & Give)
   | { readonly kind: "tell"; readonly text: string }
   | {
       readonly kind: "call";
@@ -179,6 +197,29 @@ export type TriggerAction = {
       readonly input: Readonly<Record<string, Json>>;
     }
 );
+
+// ------------------------------------------------------------------ things
+
+/**
+ * Who or what has things: PLAYER, or the full ref of a character or a place.
+ * The character that the player plays is always written as PLAYER; with several
+ * players that is the first of them.
+ */
+export type Holder = string;
+/** The player, with or without a character of their own. */
+export const PLAYER = "player";
+/** In a Give: made from nothing, or used up. In a move: at no known place. */
+export const NONE = "none";
+
+export interface Give {
+  /** Full ref of the thing. */
+  readonly thing: string;
+  /** A Holder or NONE. Never NONE on both ends. */
+  readonly from: string;
+  readonly to: string;
+  /** A whole number of at least 1. */
+  readonly count: number;
+}
 
 // -------------------------------------------------------------------- code
 
@@ -328,6 +369,27 @@ export type LogEvent =
       readonly by: Actor;
       readonly change: AppliedChange;
     }
+  /** One exchange. Checked by what everybody has after all of it. */
+  | {
+      readonly type: "give";
+      readonly by: Actor;
+      readonly gives: readonly Give[];
+      /** Shown to players. */
+      readonly why: string;
+    }
+  | {
+      readonly type: "move";
+      readonly by: Actor;
+      /** PLAYER or the ref of a character. */
+      readonly who: Holder;
+      /** Ref of a place, or NONE. */
+      readonly to: string;
+    }
+  /**
+   * From here on this character is the player. Written before the host acts, in
+   * the opening or in the first turn that names one.
+   */
+  | { readonly type: "player"; readonly character: string }
   /** An item created in play. Its package is SESSION. */
   | { readonly type: "create"; readonly by: Actor; readonly item: Item }
   | {

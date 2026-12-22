@@ -1,3 +1,4 @@
+kind: plugin
 id: mist-harbor-weather
 name: 雾港天色
 version: 1.0.0

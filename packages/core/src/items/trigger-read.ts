@@ -1,11 +1,17 @@
 /** Load-time reading of trigger `when` conditions and `do` action lists. */
 import { parseRef } from "../refs.js";
-import type { Comparison, Condition, Json, TriggerAction } from "../types.js";
-import { isRecord } from "../values.js";
+import {
+  NONE,
+  type Comparison,
+  type Condition,
+  type Json,
+  type TriggerAction,
+} from "../types.js";
+import { isRecord, MAX_THING_COUNT } from "../values.js";
 import { hintOf, nearest } from "./near.js";
 import { reader, subReport, type Report } from "./report.js";
 
-const ACTION_KINDS = ["set", "add", "tell", "call"] as const;
+const ACTION_KINDS = ["set", "add", "give", "tell", "call"] as const;
 const MAX_SENTENCE = 300;
 const MAX_TELL = 1_000;
 
@@ -117,7 +123,7 @@ function readAction(
   const [only, ...others] = isRecord(entry) ? Object.entries(entry) : [];
   if (!only || others.length)
     return fail(
-      'each action in "do" must have exactly one of: set, add, tell, call',
+      'each action in "do" must have exactly one of: set, add, give, tell, call',
       at,
     );
   const [kind, body] = only;
@@ -144,6 +150,37 @@ function readAction(
             field: own,
           });
     });
+  }
+  if (kind === "give") {
+    if (!isRecord(body))
+      return fail(
+        '"give" must be a mapping with "thing", "from" and "to"',
+        field,
+      );
+    const r = reader(body, subReport(report, field));
+    const thing = r.ref("thing");
+    const from = r.ref("from");
+    const to = r.ref("to");
+    const hasCount = r.raw("count") !== undefined;
+    const count = r.number("count", true, 1, MAX_THING_COUNT);
+    r.unknown("all", true);
+    if (r.raw("thing") === undefined)
+      report('"give" needs "thing"', { field: `${field}.thing` });
+    if (r.raw("from") === undefined)
+      report('"give" needs "from"', { field: `${field}.from` });
+    if (r.raw("to") === undefined)
+      report('"give" needs "to"', { field: `${field}.to` });
+    if (from === NONE && to === NONE)
+      report('"give" cannot have "none" for both "from" and "to"', { field });
+    if (
+      !thing ||
+      !from ||
+      !to ||
+      (from === NONE && to === NONE) ||
+      (hasCount && count === undefined)
+    )
+      return [undefined];
+    return [{ kind: "give", thing, from, to, count: count ?? 1, at: field }];
   }
   if (kind !== "call")
     return fail(

@@ -1,4 +1,5 @@
 ---
+type: place
 id: pier
 name: 湿木码头与盐仓
 keys: [码头, 盐仓, 栈桥, 货栈]

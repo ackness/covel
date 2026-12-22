@@ -1,5 +1,5 @@
 /** Reads a single package's files into a LoadedPackage without ever throwing. */
-import { isItemId, isPackageId } from "../refs.js";
+import { isItemId, isPackageId, parseRef } from "../refs.js";
 import {
   SESSION,
   type Item,
@@ -11,7 +11,7 @@ import {
   type Source,
 } from "../types.js";
 import { isRecord, toJson } from "../values.js";
-import { nearest } from "./near.js";
+import { hintOf, nearest } from "./near.js";
 import { readItem } from "./read-item.js";
 import {
   createReporter,
@@ -33,10 +33,11 @@ export function isValidLanguage(value: string): boolean {
 
 export function loadPackage(files: PackageFiles): LoadedPackage {
   const paths = [...files.keys()].sort((a, b) => (a < b ? -1 : 1));
-  const hasCode = paths.some((p) => {
+  const codePaths = paths.filter((p) => {
     const s = p.split("/");
     return s[0] === "code" && s.length > 1 && !s.some((x) => x.startsWith("."));
   });
+  let hasCode = codePaths.length > 0;
   const problems: Problem[] = [];
 
   const manifestText = files.get("package.yaml");
@@ -52,6 +53,15 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
   if (!manifest) return { items: [], hasCode, problems };
 
   const { info, inlineItems, doc } = manifest;
+  if (info.kind === "world" && hasCode) {
+    reportAt(
+      problems,
+      { package: info.id, source: { file: codePaths[0]! } },
+      'a world package cannot contain "code/"',
+    );
+    hasCode = false;
+  }
+
   const items: Item[] = [];
   const seen = new Map<string, Source | undefined>();
   const add = (item: Item) => {
@@ -74,7 +84,13 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
   if (inlineItems)
     readItemList(
       inlineItems,
-      { pkg: info.id, file: "package.yaml", doc, defaults: {} },
+      {
+        pkg: info.id,
+        pkgKind: info.kind,
+        file: "package.yaml",
+        doc,
+        defaults: {},
+      },
       add,
       problems,
     );
@@ -83,11 +99,11 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
     const content = files.get(file) ?? "";
     const lower = file.toLowerCase();
     if (lower.endsWith(".md"))
-      readMarkdown(info.id, file, content, add, problems);
+      readMarkdown(info.id, info.kind, file, content, add, problems);
     else if (lower.endsWith(".yaml") || lower.endsWith(".yml"))
-      readStructured(info.id, file, content, "yaml", add, problems);
+      readStructured(info.id, info.kind, file, content, "yaml", add, problems);
     else if (lower.endsWith(".json"))
-      readStructured(info.id, file, content, "json", add, problems);
+      readStructured(info.id, info.kind, file, content, "json", add, problems);
     else
       reportAt(
         problems,
@@ -125,25 +141,96 @@ function readManifest(text: string, problems: Problem[]) {
     });
   const { items: rawItems, ...head } = doc.value;
   const rawId = head.id;
+  let id: string | undefined;
   if (rawId === undefined)
-    return rep.report('package.yaml needs "id"', { field: "id" });
-  if (typeof rawId !== "string" || !isPackageId(rawId))
-    return rep.report(
+    rep.report('package.yaml needs "id"', { field: "id" });
+  else if (typeof rawId !== "string" || !isPackageId(rawId))
+    rep.report(
       'package "id" must be lowercase letters, digits and "-", optionally "owner/name"',
       { field: "id" },
     );
-  if (rawId === SESSION)
-    return rep.report(`package id "${SESSION}" is reserved`, { field: "id" });
+  else if (rawId === SESSION)
+    rep.report(`package id "${SESSION}" is reserved`, { field: "id" });
+  else {
+    id = rawId;
+    rep.setPackage(id);
+  }
 
-  rep.setPackage(rawId);
-  // Only `id` and `needs` are fatal: nobody can tell whether a package works
-  // without knowing what it needs. Any other bad field is a notice and ignored.
-  const plain = plainFields(head, rep.report);
-  if ("needs" in head && !("needs" in plain)) return undefined;
+  const rawKind = head.kind;
+  let kind: "world" | "plugin" | undefined;
+  if (rawKind === undefined) {
+    rep.report('package.yaml needs "kind" ("world" or "plugin")', {
+      field: "kind",
+    });
+  } else if (rawKind === "world" || rawKind === "plugin") {
+    kind = rawKind;
+  } else {
+    rep.report('"kind" must be "world" or "plugin"', {
+      field: "kind",
+      hint:
+        typeof rawKind === "string"
+          ? hintOf(nearest(rawKind, ["world", "plugin"], 1))
+          : undefined,
+    });
+  }
+  if (!id || !kind) return undefined;
+
+  // `id`, `kind` and plugin `needs` are fatal; disallowed manifest fields are
+  // ignored with a notice so the rest of the package stays readable.
+  const worldHasNeeds = kind === "world" && Object.hasOwn(head, "needs");
+  const headForPlain = worldHasNeeds
+    ? Object.fromEntries(Object.entries(head).filter(([k]) => k !== "needs"))
+    : head;
+  const plain = plainFields(headForPlain, rep.report);
+  if (kind === "plugin" && "needs" in head && !("needs" in plain))
+    return undefined;
   const r = reader(plain, rep.report, true);
   r.raw("id");
-  const needs = readPkgIds(r.raw("needs"), "needs", rep.report);
-  if (!needs) return undefined;
+  r.raw("kind");
+
+  let needs: string[];
+  if (kind === "world") {
+    if (worldHasNeeds && head.needs !== undefined)
+      rep.report('a world package cannot have "needs"; ignored', {
+        field: "needs",
+        notice: true,
+      });
+    needs = [];
+  } else {
+    const parsedNeeds = readPkgIds(r.raw("needs"), "needs", rep.report);
+    if (!parsedNeeds) return undefined;
+    needs = parsedNeeds;
+  }
+
+  let start: string | undefined;
+  const rawStart = r.raw("start");
+  if (kind === "world") {
+    if (rawStart === undefined) {
+      rep.report('world package needs "start"', { field: "start" });
+    } else {
+      const p = typeof rawStart === "string" ? parseRef(rawStart) : undefined;
+      if (
+        typeof rawStart === "string" &&
+        p &&
+        p.key === undefined &&
+        !p.path.length
+      ) {
+        if (p.package && p.package !== id)
+          rep.report(
+            `world "start" must be an item of "${id}", not "${p.package}"`,
+            { field: "start" },
+          );
+        else start = rawStart.trim();
+      } else
+        rep.report('"start" must be an item reference', { field: "start" });
+    }
+  } else if (rawStart !== undefined) {
+    rep.report('a plugin package cannot have "start"; ignored', {
+      field: "start",
+      notice: true,
+    });
+  }
+
   const inlineItems = Array.isArray(rawItems)
     ? rawItems
     : rawItems !== undefined
@@ -162,12 +249,13 @@ function readManifest(text: string, problems: Problem[]) {
           );
 
   const info: PackageInfo = {
-    id: rawId,
-    name: r.text("name") ?? rawId,
+    kind,
+    id,
+    name: r.text("name") ?? id,
     version: r.text("version") ?? "0.0.0",
     description: r.text("description", true),
     language,
-    start: r.ref("start"),
+    start,
     needs,
     suggests: readPkgIds(r.raw("suggests"), "suggests", rep.report) ?? [],
     source,
@@ -201,6 +289,7 @@ function readPkgIds(
 
 function readMarkdown(
   pkg: string,
+  pkgKind: PackageInfo["kind"],
   file: string,
   content: string,
   add: (item: Item) => void,
@@ -240,6 +329,7 @@ function readMarkdown(
   }
   const item = readItem(data, problems, {
     pkg,
+    pkgKind,
     source: { file, line: 1, fields },
     fallbackId: file.slice(file.lastIndexOf("/") + 1, -3),
     markdownBody: split.body,
@@ -249,6 +339,7 @@ function readMarkdown(
 
 function readStructured(
   pkg: string,
+  pkgKind: PackageInfo["kind"],
   file: string,
   content: string,
   format: "yaml" | "json",
@@ -290,7 +381,7 @@ function readStructured(
     const defaults = plainFields(head, own.report);
     // Without one of their defaults the items would mean something else.
     if (own.failed()) continue;
-    readItemList(items, { pkg, file, doc, defaults }, add, problems);
+    readItemList(items, { pkg, pkgKind, file, doc, defaults }, add, problems);
   }
 }
 
@@ -309,6 +400,7 @@ function readItemList(
   list: readonly unknown[],
   from: {
     readonly pkg: string;
+    readonly pkgKind: PackageInfo["kind"];
     readonly file: string;
     readonly doc: ParsedDoc;
     readonly defaults: Readonly<Record<string, Json>>;
@@ -316,7 +408,7 @@ function readItemList(
   add: (item: Item) => void,
   problems: Problem[],
 ) {
-  const { pkg, file, doc, defaults } = from;
+  const { pkg, pkgKind, file, doc, defaults } = from;
   const defaultLines: [string, number][] = [];
   const entryLines = list.map((): [string, number][] => []);
   for (const [field, line] of Object.entries(doc.fields)) {
@@ -341,7 +433,11 @@ function readItemList(
       return void rep.report('each entry in "items" must be a mapping');
     const own = plainFields(entry, rep.report);
     if (rep.failed()) return;
-    const item = readItem({ ...defaults, ...own }, problems, { pkg, source });
+    const item = readItem({ ...defaults, ...own }, problems, {
+      pkg,
+      pkgKind,
+      source,
+    });
     if (item) add(item);
   });
 }

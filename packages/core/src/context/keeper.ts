@@ -1,19 +1,19 @@
 /** Builds keeper messages from a restricted public library view (no secrets, no reasons). */
-import { KEEPER_RULES } from "../agents/prompts.js";
+import { keeperRules } from "../agents/prompts.js";
+import { cmpRef, type Draft, type StoryTurn } from "../state/index.js";
 import {
-  packageOf,
-  type Draft,
-  type GameState,
-  type StoryTurn,
-} from "../state/index.js";
-import type {
-  CharacterItem,
-  Library,
-  ModelMessage,
-  StateItem,
-  TriggerItem,
+  NONE,
+  PLAYER,
+  type CharacterItem,
+  type Library,
+  type ModelMessage,
+  type PlaceItem,
+  type StateItem,
+  type TriggerItem,
 } from "../types.js";
 import {
+  buildHoldingLines,
+  buildLocationLines,
   oneLine,
   countedSection,
   fitStoryBlock,
@@ -28,7 +28,6 @@ import {
 
 export function buildKeeperMessages(
   keeperLib: Library,
-  state: GameState,
   draft: Draft,
   story: StoryTurn,
   publicTriggers: readonly TriggerItem[],
@@ -38,8 +37,14 @@ export function buildKeeperMessages(
   /** States that did not fit, so nobody can record changes of them. */
   readonly unseenStates: number;
 } {
+  const { state } = draft;
   const items = [...keeperLib.items.values()];
   const chars = items.filter((i): i is CharacterItem => i.type === "character");
+  const places = items
+    .filter((i): i is PlaceItem => i.type === "place")
+    .sort((a, b) => cmpRef(a.ref, b.ref));
+  const hasThings = items.some((i) => i.type === "thing");
+  const hasPlaces = places.length > 0;
   const players = new Set(state.players);
   // The list may be cut, so those the keeper needs most come first.
   const rank = (ch: CharacterItem) =>
@@ -49,15 +54,25 @@ export function buildKeeperMessages(
   const omit = (label: string) => (n: number) =>
     `... (${n} more ${label} omitted)`;
 
-  const { start, packages } = draft.library;
-  const world = packages.find((p) => start && p.id === packageOf(start));
+  const world = draft.library.packages.find((p) => p.kind === "world");
 
   const recorded = states
     .filter((st) => (state.createdIn.get(st.ref) ?? 0) >= story.turn)
     .map((st) => `- Turn ${state.createdIn.get(st.ref)}: ${st.ref} is new`);
-  for (const t of [...state.changesByTurn.keys()]
+  const visibleEnd = (ref: string) =>
+    ref === PLAYER || ref === NONE || keeperLib.items.has(ref);
+
+  const turns = [
+    ...new Set([
+      ...state.changesByTurn.keys(),
+      ...state.givesByTurn.keys(),
+      ...state.movesByTurn.keys(),
+    ]),
+  ]
     .filter((k) => k >= story.turn)
-    .sort((a, b) => a - b)) {
+    .sort((a, b) => a - b);
+
+  for (const t of turns) {
     for (const { by, change: c } of state.changesByTurn.get(t) ?? []) {
       if (by.kind === "keeper" || !keeperLib.items.has(c.state)) continue;
       if (c.key && !keeperLib.items.has(c.key)) continue;
@@ -68,6 +83,26 @@ export function buildKeeperMessages(
       recorded.push(
         `- Turn ${t}: ${target} ${formatValue(c.before)} -> ${formatValue(c.after)}`,
       );
+    }
+    for (const { by, gives } of state.givesByTurn.get(t) ?? []) {
+      if (by.kind === "keeper") continue;
+      for (const g of gives) {
+        if (
+          !keeperLib.items.has(g.thing) ||
+          !visibleEnd(g.from) ||
+          !visibleEnd(g.to)
+        )
+          continue;
+        recorded.push(
+          `- Turn ${t}: give ${g.thing} x${g.count} (${g.from} -> ${g.to})`,
+        );
+      }
+    }
+    for (const { by, who, to } of state.movesByTurn.get(t) ?? []) {
+      if (by.kind === "keeper") continue;
+      if (who !== PLAYER && !keeperLib.items.has(who)) continue;
+      if (to !== NONE && !keeperLib.items.has(to)) continue;
+      recorded.push(`- Turn ${t}: move ${who} -> ${to}`);
     }
   }
 
@@ -89,6 +124,14 @@ export function buildKeeperMessages(
     omit("states"),
   );
 
+  const locationLines = buildLocationLines(keeperLib, draft.library, state, {
+    showSecret: false,
+    storyText: story.text,
+  });
+  const holdingLines = buildHoldingLines(keeperLib, draft.library, state, {
+    showTags: false,
+  });
+
   const parts = [
     world &&
       `# World\n${[world.name, world.description]
@@ -96,6 +139,14 @@ export function buildKeeperMessages(
         .map((t) => neutralizeTags(t!))
         .join(": ")}`,
     stateBlock.text,
+    section(
+      "# Places",
+      places.map((p) => `- ${p.ref} (${oneLine(p.name)})`),
+      2_000,
+      omit("places"),
+    ),
+    section("# Where everyone is", locationLines, 2_000, omit("characters")),
+    section("# Who has what", holdingLines, 3_000, omit("holders")),
     section(
       "# Known characters",
       known.map((ch) => {
@@ -113,7 +164,7 @@ export function buildKeeperMessages(
 
   return {
     messages: [
-      { role: "system", text: KEEPER_RULES },
+      { role: "system", text: keeperRules({ hasThings, hasPlaces }) },
       { role: "user", text: parts.join("\n\n") },
     ],
     watched: triggerBlock.watched,

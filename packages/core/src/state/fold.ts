@@ -1,13 +1,17 @@
 /** Single log reducer (`apply`), `foldLog`, and small value/path helpers. */
-import type {
-  Actor,
-  AppliedChange,
-  Item,
-  Json,
-  LogEntry,
-  LogEvent,
-  PlayerAction,
-  StateItem,
+import {
+  NONE,
+  PLAYER,
+  type Actor,
+  type AppliedChange,
+  type Give,
+  type Holder,
+  type Item,
+  type Json,
+  type LogEntry,
+  type LogEvent,
+  type PlayerAction,
+  type StateItem,
 } from "../types.js";
 import { isRecord, toJson } from "../values.js";
 
@@ -30,6 +34,16 @@ export interface RecordedChange {
   readonly by: Actor;
   readonly change: AppliedChange;
 }
+export interface RecordedGive {
+  readonly by: Actor;
+  readonly gives: readonly Give[];
+  readonly why: string;
+}
+export interface RecordedMove {
+  readonly by: Actor;
+  readonly who: Holder;
+  readonly to: string;
+}
 export interface RecordedCall {
   readonly ability: string;
   readonly input: Json;
@@ -41,6 +55,12 @@ export interface GameState {
   readonly seq: number;
   readonly values: ReadonlyMap<string, Json>;
   readonly eachValues: ReadonlyMap<string, ReadonlyMap<string, Json>>;
+  /** Net count deltas relative to opening stock: thingRef -> (holder -> delta). */
+  readonly thingDeltas: ReadonlyMap<string, ReadonlyMap<string, number>>;
+  /** Things that appeared in any give event with PLAYER on either end. */
+  readonly playerTouchedThings: ReadonlySet<string>;
+  /** Latest moved place per holder (PLAYER or character ref): placeRef | NONE. */
+  readonly places: ReadonlyMap<string, string>;
   readonly created: ReadonlyMap<string, Item>;
   /** Turn in which each of them was made. */
   readonly createdIn: ReadonlyMap<string, number>;
@@ -53,6 +73,8 @@ export interface GameState {
   readonly unkeptTurns: readonly number[];
   readonly unsettledTurn?: number;
   readonly changesByTurn: ReadonlyMap<number, readonly RecordedChange[]>;
+  readonly givesByTurn: ReadonlyMap<number, readonly RecordedGive[]>;
+  readonly movesByTurn: ReadonlyMap<number, readonly RecordedMove[]>;
   readonly callsByTurn: ReadonlyMap<number, readonly RecordedCall[]>;
   readonly recentAbilities: readonly string[];
 }
@@ -62,6 +84,9 @@ export const EMPTY_STATE: GameState = {
   seq: 0,
   values: new Map(),
   eachValues: new Map(),
+  thingDeltas: new Map(),
+  playerTouchedThings: new Set(),
+  places: new Map(),
   created: new Map(),
   createdIn: new Map(),
   players: [],
@@ -71,6 +96,8 @@ export const EMPTY_STATE: GameState = {
   summaries: new Map(),
   unkeptTurns: [],
   changesByTurn: new Map(),
+  givesByTurn: new Map(),
+  movesByTurn: new Map(),
   callsByTurn: new Map(),
   recentAbilities: [],
 };
@@ -141,6 +168,36 @@ export function readStateValue(
 const pushMap = <K, V>(m: ReadonlyMap<K, readonly V[]>, k: K, v: V) =>
   new Map(m).set(k, [...(m.get(k) ?? []), v]);
 
+/** Net non-zero deltas per (thing, holder) for one exchange, skipping NONE. */
+export function netGiveDeltas(
+  gives: readonly Give[],
+): Map<string, Map<string, number>> {
+  const batch = new Map<string, Map<string, number>>();
+  const bump = (thing: string, holder: string, delta: number) => {
+    if (holder === NONE) return;
+    let byHolder = batch.get(thing);
+    if (!byHolder) {
+      byHolder = new Map();
+      batch.set(thing, byHolder);
+    }
+    const next = (byHolder.get(holder) ?? 0) + delta;
+    if (next === 0) byHolder.delete(holder);
+    else byHolder.set(holder, next);
+  };
+  for (const g of gives) {
+    bump(g.thing, g.from, -g.count);
+    bump(g.thing, g.to, g.count);
+  }
+  for (const [thing, byHolder] of batch) {
+    if (byHolder.size === 0) batch.delete(thing);
+  }
+  return batch;
+}
+
+const union = (a: readonly string[], b: readonly string[]): string[] => [
+  ...new Set([...a, ...b]),
+];
+
 /** Applies one log event, returning the next immutable GameState. */
 export function apply(
   state: GameState,
@@ -180,6 +237,41 @@ export function apply(
         changesByTurn,
       };
     }
+    case "give": {
+      const thingDeltas = new Map(state.thingDeltas);
+      for (const [thing, byHolder] of netGiveDeltas(event.gives)) {
+        const next = new Map(thingDeltas.get(thing));
+        for (const [holder, delta] of byHolder)
+          next.set(holder, (next.get(holder) ?? 0) + delta);
+        thingDeltas.set(thing, next);
+      }
+      const playerTouchedThings = new Set(state.playerTouchedThings);
+      for (const g of event.gives)
+        if (g.from === PLAYER || g.to === PLAYER)
+          playerTouchedThings.add(g.thing);
+      return {
+        ...base,
+        thingDeltas,
+        playerTouchedThings,
+        givesByTurn: pushMap(state.givesByTurn, turn, {
+          by: event.by,
+          gives: event.gives,
+          why: event.why,
+        }),
+      };
+    }
+    case "move":
+      return {
+        ...base,
+        places: new Map(state.places).set(event.who, event.to),
+        movesByTurn: pushMap(state.movesByTurn, turn, {
+          by: event.by,
+          who: event.who,
+          to: event.to,
+        }),
+      };
+    case "player":
+      return { ...base, players: union(state.players, [event.character]) };
     case "create":
       return {
         ...base,
@@ -224,15 +316,13 @@ export function apply(
       };
     case "plan":
       return { ...base, plan: event.text };
-    case "story": {
-      const players = [...state.players];
-      for (const a of event.actions) {
-        if (a.character && !players.includes(a.character))
-          players.push(a.character);
-      }
+    case "story":
       return {
         ...base,
-        players,
+        players: union(
+          state.players,
+          event.actions.flatMap((a) => a.character ?? []),
+        ),
         stories: [
           ...state.stories,
           {
@@ -247,7 +337,6 @@ export function apply(
           : [...state.unkeptTurns, turn],
         unsettledTurn: turn,
       };
-    }
     case "kept":
       return {
         ...base,

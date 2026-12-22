@@ -9,21 +9,31 @@ import {
   parseChoices,
   runAgentLoop,
   runHostTurn,
+  runKeeperForStory,
   selectInitialAbilities,
 } from "../src/agents/index.js";
 import {
   buildHostMessages,
   buildHostSystemMessage,
 } from "../src/context/index.js";
-import { Draft, foldLog } from "../src/state/index.js";
+import { Draft, foldLog, placeOf, thingCount } from "../src/state/index.js";
 import { scriptedModel } from "../src/testing.js";
-import type { AbilityCode, ModelTool, Problem } from "../src/types.js";
+import {
+  PLAYER,
+  type AbilityCode,
+  type ModelTool,
+  type Problem,
+  type ThingItem,
+} from "../src/types.js";
 import {
   buildTestLibrary,
+  keep,
   makeChar,
   makeNote,
+  makePlace,
   makePlaybook,
   makeState,
+  makeThing,
   makeTrigger,
 } from "./helpers.js";
 
@@ -130,10 +140,9 @@ describe("runAgentLoop", () => {
 
   it("enforces the shared call budget across tool calls and concurrent ctx.ask", async () => {
     const library = buildTestLibrary([
+      { id: "w", start: "s", items: [makeNote("w", "s")] },
       {
-        id: "w",
-        start: "s",
-        items: [makeNote("w", "s")],
+        id: "p",
         code: {
           abilities: {
             spam: {
@@ -156,7 +165,7 @@ describe("runAgentLoop", () => {
     const budget = createCallBudget(4);
     const askModel = scriptedModel(["a1", "a2", "a3"]);
     const draft = new Draft(library, foldLog([]));
-    const ability = library.abilities.get("w#spam")!;
+    const ability = library.abilities.get("p#spam")!;
 
     // Spend 1 call for the ability invocation itself, leaving 3 for ctx.ask.
     const res = await invokeAbility(
@@ -190,12 +199,12 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
 
     const library = buildTestLibrary([
       {
-        id: "a",
+        id: "w",
         start: "s",
         suggests: ["c"],
-        items: [makeNote("a", "s")],
-        code: { abilities: { roll: noop } },
+        items: [makeNote("w", "s")],
       },
+      { id: "a", code: { abilities: { roll: noop } } },
       { id: "b", code: { abilities: { roll: noop, look: noop } } },
       { id: "c", code: { abilities: { a_roll: noop } } },
       { id: longPkg, code: { abilities: { roll: noop } } },
@@ -345,7 +354,7 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
         items: [
           makeState("duel", "hp", { kind: "number", min: 0 }, 10, {
             each: "character",
-            byCode: true,
+            byOwner: true,
           }),
         ],
         code: {
@@ -404,13 +413,10 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
     let lateCtx: Parameters<AbilityCode["run"]>[1] | undefined;
 
     const library = buildTestLibrary([
+      { id: "w", start: "s", items: [makeNote("w", "s")] },
       {
-        id: "w",
-        start: "s",
-        items: [
-          makeNote("w", "s"),
-          makeState("w", "oil", { kind: "number" }, 10),
-        ],
+        id: "p",
+        items: [makeState("p", "oil", { kind: "number" }, 10)],
         code: {
           abilities: {
             slow: {
@@ -430,7 +436,7 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
     const draft = new Draft(library, foldLog([]));
     const res = await invokeAbility(
       draft,
-      library.abilities.get("w#slow")!,
+      library.abilities.get("p#slow")!,
       { kind: "host" },
       {},
       {
@@ -448,7 +454,7 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
     expect(draft.problems.some((p) => p.message.includes("timed out"))).toBe(
       true,
     );
-    expect(draft.value({ kind: "host" }, "w#oil")).toBe(10);
+    expect(draft.value({ kind: "host" }, "p#oil")).toBe(10);
     await expect(
       lateCtx!.change({ state: "oil", set: 1, why: "late write" }),
     ).rejects.toThrow("no longer active");
@@ -456,17 +462,16 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
 
   it("keeps child problems (such as a throwing guard) when failed code drops its events", async () => {
     const library = buildTestLibrary([
+      { id: "w", start: "s", items: [makeNote("w", "s")] },
       {
-        id: "w",
-        start: "s",
+        id: "p",
         items: [
-          makeNote("w", "s"),
-          makeState("w", "oil", { kind: "number" }, 10),
-          makeState("w", "fragile", { kind: "number" }, 5),
+          makeState("p", "oil", { kind: "number" }, 10),
+          makeState("p", "fragile", { kind: "number" }, 5),
         ],
         code: {
           guard(change) {
-            if (change.state === "w#fragile") throw new Error("guard exploded");
+            if (change.state === "p#fragile") throw new Error("guard exploded");
             return undefined;
           },
           abilities: {
@@ -486,7 +491,7 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
     const draft = new Draft(library, foldLog([]));
     const res = await invokeAbility(
       draft,
-      library.abilities.get("w#risky")!,
+      library.abilities.get("p#risky")!,
       { kind: "host" },
       {},
       {
@@ -501,11 +506,11 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
 
     expect("error" in res).toBe(true);
     // Child events were dropped...
-    expect(draft.value({ kind: "host" }, "w#oil")).toBe(10);
+    expect(draft.value({ kind: "host" }, "p#oil")).toBe(10);
     // ...but child's guard problem reached the parent draft alongside the ability error.
     const msgs = draft.problems.map((p) => p.message).join("\n");
     expect(msgs).toContain("guard exploded");
-    expect(msgs).toContain('Ability "w#risky" threw');
+    expect(msgs).toContain('Ability "p#risky" threw');
   });
 
   it("deduplicates same ability + sameJson input within a turn regardless of key order, and look adds hidden abilities on the next step", async () => {
@@ -537,6 +542,9 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
           makeState("w", "trust", { kind: "number" }, 3, { each: "character" }),
           makePlaybook("w", "storm", "Running storms", "Full storm guide."),
         ],
+      },
+      {
+        id: "p",
         code: { abilities: extra },
       },
     ]);
@@ -1028,9 +1036,12 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
         id: "w",
         name: hugePkgName,
         start: "start",
+        items: [makeNote("w", "start", { name: "Opening", text: longNote })],
+      },
+      {
+        id: "p",
         items: [
-          makeNote("w", "start", { name: "Opening", text: longNote }),
-          makeNote("w", "mara", {
+          makeNote("p", "mara", {
             name: "Mara Note",
             text: "NOTE_BODY_MARKER about Mara.",
           }),
@@ -1049,8 +1060,8 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
     // 36,000-char package name stays within 32,000-char system budget with capped heading.
     const sys = buildHostSystemMessage(library, "English");
     expect(sys.length).toBeLessThanOrEqual(32_000);
-    expect(sys.match(/<package /g)).toHaveLength(1);
-    expect(sys.match(/<\/package>/g)).toHaveLength(1);
+    expect(sys.match(/<package /g)).toHaveLength(2);
+    expect(sys.match(/<\/package>/g)).toHaveLength(2);
 
     // Pending tells exceeding 2,000 chars are never truncated; 7,000+ opening note closes </package> before # Opening.
     const state = foldLog([
@@ -1117,13 +1128,640 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
     expect(lookedStory.match(/<story /g)).toHaveLength(1);
     expect(lookedStory.match(/<\/story>/g)).toHaveLength(1);
 
-    // Item + ability sharing ref w#mara: look returns both, item first, no prefixes.
-    const shared = handleLook({ ref: "w#mara" }, ctx);
+    // Item + ability sharing ref p#mara: look returns both, item first, no prefixes.
+    const shared = handleLook({ ref: "p#mara" }, ctx);
     expect(shared).toContain("NOTE_BODY_MARKER");
     expect(shared).toContain("ABILITY_DESC_MARKER");
     expect(shared.indexOf("NOTE_BODY_MARKER")).toBeLessThan(
       shared.indexOf("ABILITY_DESC_MARKER"),
     );
-    expect(ctx.activeAbilities.has("w#mara")).toBe(true);
+    expect(ctx.activeAbilities.has("p#mara")).toBe(true);
+  });
+});
+
+describe("places and things: prompts, tools, look, create, and keeper dedupe", () => {
+  it("adds no extra tools or prompt sections for worlds without places or things", async () => {
+    const library = buildTestLibrary([
+      {
+        id: "w",
+        start: "s",
+        items: [
+          makeNote("w", "s", { text: "Quiet hall." }),
+          makeChar("w", "mara", { name: "Mara" }),
+          makeState("w", "oil", { kind: "number" }, 10),
+        ],
+      },
+    ]);
+    const hostModel = scriptedModel(["Nothing moves."]);
+    const draft = new Draft(library, foldLog([]), 1);
+    await runHostTurn({
+      baseLibrary: library,
+      state: foldLog([]),
+      draft,
+      language: "English",
+      actions: [{ text: "wait" }],
+      model: hostModel,
+      random: () => 0.5,
+      abilityRegistry: buildAbilityRegistry(library),
+      budget: createCallBudget(10),
+      callCache: createTurnCallCache(),
+      signal: new AbortController().signal,
+      codeMs: 5_000,
+    });
+    const hostReq = hostModel.requests[0]!;
+    expect(hostReq.tools.map((t) => t.name)).toEqual([
+      "look",
+      "change",
+      "create",
+      "plan",
+    ]);
+    expect(hostReq.messages[0]!.text).not.toContain("- give:");
+    expect(hostReq.messages[0]!.text).not.toContain("- move:");
+    expect(hostReq.messages.at(-1)!.text).not.toContain("# Where everyone is");
+    expect(hostReq.messages.at(-1)!.text).not.toContain("# Who has what");
+
+    const keeperModel = scriptedModel([keep("Quiet.")]);
+    const settleDraft = new Draft(library, foldLog([]), 1);
+    await runKeeperForStory({
+      settleDraft,
+      story: { turn: 1, actions: [], text: "Nothing moves.", choices: [] },
+      model: keeperModel,
+      budget: createCallBudget(5),
+      signal: new AbortController().signal,
+    });
+    const keeperReq = keeperModel.requests[0]!;
+    const props = keeperReq.tools[0]!.input.properties as Record<
+      string,
+      unknown
+    >;
+    expect(Object.keys(props)).not.toContain("gives");
+    expect(Object.keys(props)).not.toContain("moves");
+    const charProps = (
+      props.characters as { items: { properties: Record<string, unknown> } }
+    ).items.properties;
+    expect(Object.keys(charProps)).not.toContain("at");
+    expect(keeperReq.messages[0]!.text).not.toContain("- gives:");
+    expect(keeperReq.messages[0]!.text).not.toContain("- moves:");
+    expect(keeperReq.messages[1]!.text).not.toContain("# Places");
+    expect(keeperReq.messages[1]!.text).not.toContain("# Where everyone is");
+    expect(keeperReq.messages[1]!.text).not.toContain("# Who has what");
+  });
+
+  it("orders host locations/holdings with player and player's place first, marks locked/secret, truncates, and enriches look", () => {
+    const extraChars = Array.from({ length: 45 }, (_, i) =>
+      makeChar("w", `villager-${String(i).padStart(2, "0")}`, {
+        name: `Villager Number ${i} With A Fairly Long Descriptive Name`,
+        at: "pier",
+      }),
+    );
+    const extraThings = Array.from({ length: 45 }, (_, i) =>
+      makeThing("w", `crate-${String(i).padStart(2, "0")}`, {
+        name: `Crate ${i}`,
+        stock: { [`w#villager-${String(i).padStart(2, "0")}`]: 1 },
+      }),
+    );
+    const library = buildTestLibrary([
+      {
+        id: "w",
+        start: "tower",
+        items: [
+          makePlace("w", "pier", { name: "Pier" }),
+          makePlace("w", "tower", { name: "Tower" }),
+          makeChar("w", "mara", { name: "Mara", at: "tower" }),
+          makeChar("w", "lin", { name: "Lin", at: "pier" }),
+          makeState("w", "hp", { kind: "number" }, 10, { byOwner: true }),
+          makeThing("w", "lamp", {
+            name: "Lamp",
+            stock: { player: 1 },
+            byOwner: true,
+          }),
+          makeThing("w", "rope", {
+            name: "Rope",
+            stock: { "w#tower": 2, "w#mara": 1 },
+          }),
+          makeThing("w", "clue", {
+            name: "Secret Note",
+            secret: true,
+            stock: { "w#lin": 1 },
+          }),
+          ...extraChars,
+          ...extraThings,
+        ],
+      },
+    ]);
+
+    const sys = buildHostSystemMessage(library, "English");
+    expect(sys).toContain("locked");
+    expect(sys).not.toContain("by code only");
+    expect(sys).toContain("- give:");
+    expect(sys).toContain("- move:");
+
+    const state = foldLog([]);
+    const draft = new Draft(library, state, 1);
+    const { messages } = buildHostMessages({
+      baseLibrary: library,
+      state,
+      draft,
+      language: "English",
+      actions: [{ text: "look around" }],
+    });
+    const userMsg = messages.at(-1)!.text;
+    const whereSec = userMsg.slice(
+      userMsg.indexOf("# Where everyone is"),
+      userMsg.indexOf("# Who has what"),
+    );
+    const holdSec = userMsg.slice(
+      userMsg.indexOf("# Who has what"),
+      userMsg.indexOf("# Relevant material"),
+    );
+
+    // Player is first; Mara (at player's place Tower) precedes Lin (at Pier); over-budget truncated with omitted count.
+    expect(whereSec.indexOf("- player:")).toBeLessThan(
+      whereSec.indexOf("Mara (w#mara)"),
+    );
+    expect(whereSec.indexOf("Mara (w#mara)")).toBeLessThan(
+      whereSec.indexOf("Lin (w#lin)"),
+    );
+    expect(whereSec).toContain("more omitted");
+
+    // Player first (with [locked]), then player's place Tower, then Mara at Tower, then Lin (with [secret]).
+    expect(holdSec.indexOf("- player:")).toBeLessThan(
+      holdSec.indexOf("Tower (w#tower)"),
+    );
+    expect(holdSec.indexOf("Tower (w#tower)")).toBeLessThan(
+      holdSec.indexOf("Mara (w#mara)"),
+    );
+    expect(holdSec.indexOf("Mara (w#mara)")).toBeLessThan(
+      holdSec.indexOf("Lin (w#lin)"),
+    );
+    expect(holdSec).toContain("Lamp (w#lamp) x1 [locked]");
+    expect(holdSec).toContain("Secret Note (w#clue) x1 [secret]");
+    expect(holdSec).toContain("more omitted");
+
+    // look includes location/inventory details on character, place, thing, state, and player.
+    const ctx = {
+      draft,
+      state,
+      registry: buildAbilityRegistry(library),
+      activeAbilities: new Set<string>(),
+    };
+    const lookMara = handleLook({ ref: "Mara" }, ctx);
+    expect(lookMara).toContain("At: Tower (w#tower)");
+    expect(lookMara).toContain("Carrying: Rope (w#rope) x1");
+    const lookTower = handleLook({ ref: "Tower" }, ctx);
+    expect(lookTower).toContain("People here: player, Mara (w#mara)");
+    expect(lookTower).toContain("Things here: Rope (w#rope) x2");
+    const lookLamp = handleLook({ ref: "Lamp" }, ctx);
+    expect(lookLamp).toContain("[locked]");
+    expect(lookLamp).toContain("Held by: player x1");
+    const lookClue = handleLook({ ref: "Secret Note" }, ctx);
+    expect(lookClue).toContain("[secret]");
+    expect(lookClue).toContain("Held by: Lin (w#lin) x1");
+    const lookHp = handleLook({ ref: "w#hp" }, ctx);
+    expect(lookHp).toContain("| locked");
+    expect(lookHp).not.toContain("by code only");
+    const lookPlayer = handleLook({ ref: "player" }, ctx);
+    expect(lookPlayer).toContain("At: Tower (w#tower)");
+    expect(lookPlayer).toContain("Carrying: Lamp (w#lamp) x1 [locked]");
+  });
+
+  it("supports host create for place, thing (requiring at, default count 1), character with at, and reserved names", async () => {
+    const library = buildTestLibrary([
+      {
+        id: "w",
+        start: "s",
+        items: [makeNote("w", "s"), makePlace("w", "pier", { name: "Pier" })],
+      },
+    ]);
+    const draft = new Draft(library, foldLog([]), 1);
+    const model = scriptedModel([
+      {
+        toolCalls: [
+          { name: "create", input: { type: "place", name: "Cove" } },
+          {
+            name: "create",
+            input: { type: "thing", name: "Compass", at: "player" },
+          },
+          {
+            name: "create",
+            input: { type: "thing", name: "Missing At" },
+          },
+          {
+            name: "create",
+            input: { type: "character", name: "player", at: "Pier" },
+          },
+          {
+            name: "create",
+            input: { type: "character", name: "none" },
+          },
+        ],
+      },
+      // Step 2: now that a thing was created, `give` appears in tools!
+      {
+        toolCalls: [
+          {
+            name: "give",
+            input: {
+              gives: [{ thing: "Compass", from: "player", to: "Cove" }],
+              why: "left in the cove",
+            },
+          },
+        ],
+      },
+      "You leave the compass in the cove.",
+    ]);
+
+    await runHostTurn({
+      baseLibrary: library,
+      state: foldLog([]),
+      draft,
+      language: "English",
+      actions: [{ text: "explore" }],
+      model,
+      random: () => 0.5,
+      abilityRegistry: buildAbilityRegistry(library),
+      budget: createCallBudget(10),
+      callCache: createTurnCallCache(),
+      signal: new AbortController().signal,
+      codeMs: 5_000,
+    });
+
+    // Step 1 had `move` (places exist) but NOT `give` (no things yet); Step 2 gained `give`!
+    expect(model.requests[0]!.tools.map((t) => t.name)).toContain("move");
+    expect(model.requests[0]!.tools.map((t) => t.name)).not.toContain("give");
+    expect(model.requests[1]!.tools.map((t) => t.name)).toContain("give");
+
+    const toolMsgs = model.requests[1]!.messages.filter(
+      (m) => m.role === "tool",
+    ).map((m) => m.text);
+    expect(toolMsgs[2]).toContain('requires "at"');
+    expect(draft.library.items.has("session#player-2")).toBe(true);
+    expect(draft.library.items.has("session#none-2")).toBe(true);
+    expect(placeOf("session#player-2", draft.library, draft.state)).toBe(
+      "w#pier",
+    );
+    const compass = draft.library.items.get("session#compass") as ThingItem;
+    expect(thingCount(compass, PLAYER, draft.state)).toBe(0);
+    expect(thingCount(compass, "session#cove", draft.state)).toBe(1);
+  });
+
+  it("hides locked/secret things from keeper, blocks host/trigger duplicates, and deduplicates correction resends", async () => {
+    const library = buildTestLibrary([
+      {
+        id: "w",
+        start: "pier",
+        items: [
+          makePlace("w", "pier", { name: "Pier" }),
+          makePlace("w", "tower", { name: "Tower" }),
+          makeChar("w", "mara", { name: "Mara", at: "pier" }),
+          makeChar("w", "lin", { name: "Lin", at: "pier" }),
+          makeThing("w", "rope", {
+            name: "Rope",
+            stock: { "w#mara": 2, "w#lin": 2 },
+          }),
+          makeThing("w", "lamp", {
+            name: "Lamp",
+            stock: { "w#mara": 1 },
+            byOwner: true,
+          }),
+          makeThing("w", "coin", {
+            name: "Coin",
+            stock: { "w#lin": 3 },
+          }),
+        ],
+      },
+    ]);
+
+    // Host already recorded: Mara gave 1 rope to player, and Mara moved to Tower.
+    const hostState = foldLog([
+      {
+        seq: 1,
+        turn: 1,
+        event: {
+          type: "give",
+          by: { kind: "host" },
+          gives: [{ thing: "w#rope", from: "w#mara", to: PLAYER, count: 1 }],
+          why: "lent rope",
+        },
+      },
+      {
+        seq: 2,
+        turn: 1,
+        event: {
+          type: "move",
+          by: { kind: "host" },
+          who: "w#mara",
+          to: "w#tower",
+        },
+      },
+    ]);
+
+    const settleDraft = new Draft(library, hostState, 1);
+    const keeperModel = scriptedModel([
+      // Round 1: tries duplicate rope give (same `to: player` even with different `from: lin`),
+      // duplicate Mara move (to a DIFFERENT place `pier` so no-change cannot mask it!),
+      // locked lamp give, valid coin give, valid player move, and new character with `at`.
+      keep("Mara went up and Lin gave a coin.", {
+        characters: [{ name: "Ferryman", text: "Old sailor.", at: "Pier" }],
+        gives: [
+          { thing: "rope", from: "lin", to: "player", count: 1, why: "dup" },
+          {
+            thing: "lamp",
+            from: "mara",
+            to: "player",
+            count: 1,
+            why: "locked",
+          },
+          { thing: "coin", from: "lin", to: "player", count: 1, why: "change" },
+        ],
+        moves: [
+          { who: "mara", to: "pier" },
+          { who: "player", to: "tower" },
+        ],
+      }),
+      // Round 2 (correction): resends accepted coin give & tries moving player to a DIFFERENT place `pier`!
+      // Both must be ignored so coin is not double-deducted and player stays at tower!
+      keep("Corrected.", {
+        gives: [
+          { thing: "coin", from: "lin", to: "player", count: 1, why: "change" },
+        ],
+        moves: [{ who: "player", to: "pier" }],
+      }),
+    ]);
+
+    const res = await runKeeperForStory({
+      settleDraft,
+      story: {
+        turn: 1,
+        actions: [],
+        text: "Mara went to the tower; Lin gave you a coin; a Ferryman arrived at the pier.",
+        choices: [],
+      },
+      model: keeperModel,
+      budget: createCallBudget(6),
+      signal: new AbortController().signal,
+    });
+    expect(res.ok).toBe(true);
+
+    // Keeper prompt hid locked `lamp`, and listed already-recorded give & move.
+    const keeperUser = keeperModel.requests[0]!.messages[1]!.text;
+    expect(keeperUser).not.toContain("Lamp");
+    expect(keeperUser).toContain("give w#rope x1");
+    expect(keeperUser).toContain("move w#mara -> w#tower");
+
+    // Coin moved ONCE (not twice on correction resend); rope was NOT touched by keeper; Ferryman has at=pier.
+    const coin = library.items.get("w#coin") as ThingItem;
+    const rope = library.items.get("w#rope") as ThingItem;
+    expect(thingCount(coin, PLAYER, settleDraft.state)).toBe(1);
+    expect(thingCount(coin, "w#lin", settleDraft.state)).toBe(2);
+    expect(thingCount(rope, PLAYER, settleDraft.state)).toBe(1);
+    expect(thingCount(rope, "w#lin", settleDraft.state)).toBe(2);
+    expect(placeOf(PLAYER, settleDraft.library, settleDraft.state)).toBe(
+      "w#tower",
+    );
+    expect(placeOf("w#mara", settleDraft.library, settleDraft.state)).toBe(
+      "w#tower",
+    );
+    expect(
+      placeOf("session#ferryman", settleDraft.library, settleDraft.state),
+    ).toBe("w#pier");
+    expect(settleDraft.events.filter((e) => e.type === "give")).toHaveLength(1);
+    expect(settleDraft.events.filter((e) => e.type === "move")).toHaveLength(1);
+  });
+
+  it("reads look player as the player even when nothing is known about them", () => {
+    const library = buildTestLibrary([
+      { id: "w", start: "s", items: [makeNote("w", "s")] },
+    ]);
+    const draft = new Draft(library, foldLog([]), 1);
+    draft.push({
+      type: "create",
+      by: { kind: "host" },
+      item: makeChar("session", "player-2", {
+        name: "Player",
+        text: "A travelling actor.",
+      }),
+    });
+    const look = (ref: string) =>
+      handleLook(
+        { ref },
+        {
+          draft,
+          state: draft.state,
+          registry: buildAbilityRegistry(library),
+          activeAbilities: new Set(),
+        },
+      );
+    expect(look("player")).toContain("no character chosen yet");
+    expect(look("player")).not.toContain("travelling actor");
+    expect(look("session#player-2")).toContain("travelling actor");
+  });
+
+  it("dedupes identical keeper gives across same-reply calls without dropping a corrected second transfer from the same sender", async () => {
+    const library = buildTestLibrary([
+      {
+        id: "w",
+        start: "s",
+        items: [
+          makeNote("w", "s"),
+          makeChar("w", "a", { name: "A" }),
+          makeChar("w", "b", { name: "B" }),
+          makeThing("w", "coin", { name: "Coin", stock: { "w#a": 3 } }),
+        ],
+      },
+    ]);
+
+    // Case 1: two `record` calls in ONE reply with identical `a -> player` (only summary differs) -> deduct ONCE.
+    const d1 = new Draft(library, foldLog([]), 1);
+    await runKeeperForStory({
+      settleDraft: d1,
+      story: { turn: 1, actions: [], text: "A paid you.", choices: [] },
+      model: scriptedModel([
+        {
+          toolCalls: [
+            {
+              name: "record",
+              input: {
+                summary: "S1",
+                gives: [
+                  {
+                    thing: "coin",
+                    from: "a",
+                    to: "player",
+                    count: 1,
+                    why: "p",
+                  },
+                ],
+              },
+            },
+            {
+              name: "record",
+              input: {
+                summary: "S2",
+                gives: [
+                  {
+                    thing: "coin",
+                    from: "a",
+                    to: "player",
+                    count: 1,
+                    why: "p",
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ]),
+      budget: createCallBudget(4),
+      signal: new AbortController().signal,
+    });
+    const coin = library.items.get("w#coin") as ThingItem;
+    expect(thingCount(coin, PLAYER, d1.state)).toBe(1);
+    expect(thingCount(coin, "w#a", d1.state)).toBe(2);
+
+    // Case 2: Round 1 sends `a -> player` and `a -> bbb` (refused); Round 2 corrects to `a -> b` -> MUST be recorded!
+    const d2 = new Draft(library, foldLog([]), 1);
+    await runKeeperForStory({
+      settleDraft: d2,
+      story: { turn: 1, actions: [], text: "A paid you and B.", choices: [] },
+      model: scriptedModel([
+        keep("Paid both.", {
+          gives: [
+            { thing: "coin", from: "a", to: "player", count: 1, why: "p" },
+            { thing: "coin", from: "a", to: "bbb", count: 1, why: "b" },
+          ],
+        }),
+        keep("Fixed.", {
+          gives: [{ thing: "coin", from: "a", to: "b", count: 1, why: "b" }],
+        }),
+      ]),
+      budget: createCallBudget(4),
+      signal: new AbortController().signal,
+    });
+    expect(thingCount(coin, PLAYER, d2.state)).toBe(1);
+    expect(thingCount(coin, "w#b", d2.state)).toBe(1);
+    expect(thingCount(coin, "w#a", d2.state)).toBe(1);
+  });
+
+  it("refuses unprovided keeper fields (moves/gives/character.at) and trims/validates host create & give inputs", async () => {
+    // Only place is secret -> keeper has NO places and NO things -> must refuse moves, gives, and character.at!
+    const secretOnlyLib = buildTestLibrary([
+      {
+        id: "w",
+        start: "vault",
+        items: [makePlace("w", "vault", { name: "Vault", secret: true })],
+      },
+    ]);
+    const kd = new Draft(secretOnlyLib, foldLog([]), 1);
+    const kModel = scriptedModel([
+      keep("Tried forbidden fields.", {
+        moves: [{ who: "player", to: "none" }],
+        gives: [{ thing: "x", from: "player", to: "none", why: "w" }],
+        characters: [{ name: "Bob", at: "none" }],
+      }),
+      keep("Clean."),
+    ]);
+    await runKeeperForStory({
+      settleDraft: kd,
+      story: { turn: 1, actions: [], text: "Bob appears.", choices: [] },
+      model: kModel,
+      budget: createCallBudget(4),
+      signal: new AbortController().signal,
+    });
+    expect(placeOf(PLAYER, kd.library, kd.state)).toBe("w#vault");
+    expect(kd.events.some((e) => e.type === "move")).toBe(false);
+    const refusedText = kModel.requests[1]!.messages.find(
+      (m) => m.role === "tool",
+    )!.text;
+    expect(refusedText).toContain('no field "moves"');
+    expect(refusedText).toContain('no field "gives"');
+    expect(refusedText).toContain('no field "at"');
+
+    // Host: look("player") prioritizes reserved word over created NPC named "player";
+    // create trims type, rejects stock & huge count; give rejects malformed `gives` object instead of falling back.
+    const hostLib = buildTestLibrary([
+      {
+        id: "w",
+        start: "x",
+        items: [
+          makePlace("w", "x", { name: "X" }),
+          makePlace("w", "y", { name: "Y" }),
+          makeChar("w", "a", { name: "A" }),
+          makeThing("w", "coin", { name: "Coin", stock: { "w#a": 2 } }),
+        ],
+      },
+    ]);
+    const hd = new Draft(hostLib, foldLog([]), 1);
+    const hModel = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "create",
+            input: { type: "character", name: "player", at: "X" },
+          },
+          { name: "move", input: { who: "player", to: "Y" } },
+          { name: "look", input: { ref: "player" } },
+          { name: "look", input: { ref: "session#player-2" } },
+          { name: "create", input: { type: " thing ", name: "Blank" } },
+          {
+            name: "create",
+            input: {
+              type: "thing",
+              name: "Cheat",
+              at: "player",
+              stock: { player: 10 },
+            },
+          },
+          {
+            name: "create",
+            input: {
+              type: "thing",
+              name: "TooMany",
+              at: "player",
+              count: 1_000_000_001,
+            },
+          },
+          {
+            name: "give",
+            input: {
+              gives: { bad: true },
+              thing: "coin",
+              from: "a",
+              to: "none",
+              why: "x",
+            },
+          },
+        ],
+      },
+      "Done.",
+    ]);
+    await runHostTurn({
+      baseLibrary: hostLib,
+      state: foldLog([]),
+      draft: hd,
+      language: "English",
+      actions: [{ text: "act" }],
+      model: hModel,
+      random: () => 0.5,
+      abilityRegistry: buildAbilityRegistry(hostLib),
+      budget: createCallBudget(15),
+      callCache: createTurnCallCache(),
+      signal: new AbortController().signal,
+      codeMs: 5_000,
+    });
+    const replies = hModel.requests[1]!.messages.filter(
+      (m) => m.role === "tool",
+    ).map((m) => m.text);
+    // look("player") -> Y; look("session#player-2") -> X
+    expect(replies[2]).toContain("At: Y (w#y)");
+    expect(replies[3]).toContain("At: X (w#x)");
+    // create(" thing " without at), create(with stock), create(count > 1e9), give(with bad `gives`) all refused!
+    expect(replies[4]).toContain('requires "at"');
+    expect(replies[5]).toContain("stock");
+    expect(replies[6]).toContain("1000000000");
+    expect(replies[7]).toContain("Refused");
+    expect(
+      thingCount(hostLib.items.get("w#coin") as ThingItem, "w#a", hd.state),
+    ).toBe(2);
   });
 });

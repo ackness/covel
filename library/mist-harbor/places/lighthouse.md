@@ -1,4 +1,5 @@
 ---
+type: place
 id: lighthouse
 name: 旧灯塔
 keys: [灯塔, 岬角, 透镜, 雾钟]

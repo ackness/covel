@@ -3,7 +3,14 @@
  * restrictLibrary and locate.
  */
 import { parseRef } from "../refs.js";
-import type { Item, Library, Resolution, StateItem } from "../types.js";
+import {
+  NONE,
+  PLAYER,
+  type Item,
+  type Library,
+  type Resolution,
+  type StateItem,
+} from "../types.js";
 import { hintOf, nearest } from "./near.js";
 
 /** Why a name means nothing. `hint` holds suggestions, if there are any. */
@@ -12,6 +19,9 @@ export interface Unresolved {
   readonly reason: string;
   readonly hint?: string;
 }
+
+export type ResolvedRef =
+  { readonly ok: true; readonly ref: string } | Unresolved;
 
 export type LocatedState =
   | {
@@ -90,10 +100,20 @@ export function restrictLibrary(
   for (const item of shown) {
     // The source lists every written field, for reports to the author only.
     const plain = { ...item, about: known(item.about), source: undefined };
-    items.set(
-      item.ref,
-      plain.type === "trigger" ? { ...plain, do: [] } : plain,
-    );
+    if (plain.type === "trigger") {
+      items.set(item.ref, { ...plain, do: [] });
+    } else if (plain.type === "character") {
+      items.set(item.ref, { ...plain, at: known(plain.at) });
+    } else if (plain.type === "thing") {
+      const stock = Object.fromEntries(
+        Object.entries(plain.stock).filter(
+          ([h]) => h === PLAYER || refs.has(h),
+        ),
+      );
+      items.set(item.ref, { ...plain, stock });
+    } else {
+      items.set(item.ref, plain);
+    }
   }
   const start = known(library.start);
   const packages = library.packages.map((info) => {
@@ -145,6 +165,69 @@ export function locate(
   return character.type === "character"
     ? { ok: true, state, key: character.ref, path: p.path }
     : no(`"${p.key}" is a ${character.type}, not a character`);
+}
+
+const isKeyword = (name: string, keyword: string, from?: string): boolean =>
+  from === undefined ? name.toLowerCase() === keyword : name === keyword;
+
+/** Resolves a place ref (authored with `from`, or agent name without `from`). */
+export function resolvePlace(
+  library: Library,
+  raw: string,
+  opts: { readonly from?: string; readonly allowNone?: boolean } = {},
+): ResolvedRef {
+  const name = raw.trim();
+  if (!name) return no("place name cannot be empty");
+  if (isKeyword(name, NONE, opts.from))
+    return opts.allowNone
+      ? { ok: true, ref: NONE }
+      : no('"none" is not a place');
+  if (isKeyword(name, PLAYER, opts.from)) return no('"player" is not a place');
+  const found = library.resolve(name, opts.from);
+  if (!found.ok) return unresolved("place", name, found);
+  const item = library.items.get(found.ref)!;
+  return item.type === "place"
+    ? { ok: true, ref: item.ref }
+    : no(`"${name}" is a ${item.type}, not a place`);
+}
+
+/**
+ * Resolves a holder: PLAYER, a character, or a place (when `places` is not
+ * false), optionally allowing NONE. Maps the primary player character to PLAYER.
+ */
+export function resolveHolder(
+  library: Library,
+  raw: string,
+  opts: {
+    readonly from?: string;
+    readonly allowNone?: boolean;
+    readonly places?: boolean;
+    readonly players?: readonly string[];
+  } = {},
+): ResolvedRef {
+  const name = raw.trim();
+  const allowPlaces = opts.places ?? true;
+  const label = allowPlaces ? "holder" : "character";
+  if (!name) return no(`${label} name cannot be empty`);
+  if (isKeyword(name, PLAYER, opts.from)) return { ok: true, ref: PLAYER };
+  if (isKeyword(name, NONE, opts.from))
+    return opts.allowNone
+      ? { ok: true, ref: NONE }
+      : no(`"none" is not a ${label}`);
+  const found = library.resolve(name, opts.from);
+  if (!found.ok) return unresolved(label, name, found);
+  const item = library.items.get(found.ref)!;
+  const okType =
+    item.type === "character" || (allowPlaces && item.type === "place");
+  if (!okType)
+    return no(
+      `"${name}" is a ${item.type}, not ${allowPlaces ? "a character or place" : "a character"}`,
+    );
+  const primary = opts.players?.[0];
+  return {
+    ok: true,
+    ref: primary !== undefined && item.ref === primary ? PLAYER : item.ref,
+  };
 }
 
 const no = (reason: string): Unresolved => ({ ok: false, reason });

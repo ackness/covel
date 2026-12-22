@@ -10,13 +10,22 @@ import {
   parseRef,
 } from "../refs.js";
 import {
+  NONE,
+  PLAYER,
   SESSION,
   type Item,
   type Json,
+  type PackageInfo,
   type Problem,
   type Source,
 } from "../types.js";
-import { allMisfits, isRecord, misfit, toJson } from "../values.js";
+import {
+  allMisfits,
+  isRecord,
+  MAX_THING_COUNT,
+  misfit,
+  toJson,
+} from "../values.js";
 import { parseFields, readValueSpec } from "./fields.js";
 import {
   createReporter,
@@ -39,8 +48,9 @@ const COMMON = new Set([
 /** The keeper reads the rules of all states every turn. */
 const MAX_RULE = 500;
 const RESERVED_STATES = new Set(["turn", "all", "any", "not"]);
-const CREATED_TYPES = new Set(["note", "character", "state"]);
-const OPEN_DATA = new Set(["note", "character", "view"]);
+const RESERVED_HOLDERS = new Set<string>([PLAYER, NONE]);
+const CREATED_TYPES = new Set(["note", "character", "place", "thing", "state"]);
+const OPEN_DATA = new Set(["note", "character", "place", "thing", "view"]);
 const CLOSED_TYPES = new Set(["state", "playbook", "trigger", "type"]);
 export const KERNEL_TYPES: readonly string[] = [...OPEN_DATA, ...CLOSED_TYPES];
 
@@ -60,9 +70,16 @@ export function parseCreated(
   const item = readItem(clean.value, problems, {
     pkg: SESSION,
     allowedTypes: CREATED_TYPES,
-    dedupeId(base) {
+    dedupeId(base, rawType) {
+      const reserved = (id: string) =>
+        (rawType === "character" || rawType === "place") &&
+        RESERVED_HOLDERS.has(id.toLowerCase());
       let id = base;
-      for (let n = 2; taken(formatRef({ package: SESSION, id, path: [] })); n++)
+      for (
+        let n = 2;
+        reserved(id) || taken(formatRef({ package: SESSION, id, path: [] }));
+        n++
+      )
         id = numberedId(base, n);
       return id;
     },
@@ -81,11 +98,12 @@ export function readItem(
   problems: Problem[],
   opts: {
     pkg: string;
+    pkgKind?: PackageInfo["kind"];
     source?: Source;
     fallbackId?: string;
     markdownBody?: string;
     allowedTypes?: ReadonlySet<string>;
-    dedupeId?: (baseId: string) => string;
+    dedupeId?: (baseId: string, rawType: string) => string;
   },
 ): Item | undefined {
   const local: Problem[] = [];
@@ -96,14 +114,23 @@ export function readItem(
   // Known before anything else is read, so that every report can name the item.
   if (typeof raw.id === "string" && isItemId(raw.id)) rep.setItem(raw.id);
   const r = reader(raw, rep.report);
+  const rawType = readType(r, rep.report, opts.allowedTypes);
   const { id, name } = readIdentity(
     r,
     rep.report,
     opts.fallbackId,
-    opts.dedupeId,
+    opts.dedupeId ? (base) => opts.dedupeId!(base, rawType) : undefined,
   );
   if (id) rep.setItem(id);
-  const rawType = readType(r, rep.report, opts.allowedTypes);
+
+  if (opts.pkgKind === "world" && (rawType === "type" || rawType === "view")) {
+    rep.report(`a world package cannot define a "${rawType}" item`, {
+      field: "type",
+    });
+    for (const problem of local)
+      if (problem.level === "error" || problem.hint) problems.push(problem);
+    return undefined;
+  }
 
   const base = {
     ref: id ? formatRef({ package: opts.pkg, id, path: [] }) : "",
@@ -123,12 +150,49 @@ export function readItem(
     case "note":
       item = { ...base, type: "note", always: r.flag("always") ?? false };
       break;
-    case "character":
+    case "character": {
+      if (
+        !opts.dedupeId &&
+        base.id &&
+        RESERVED_HOLDERS.has(base.id.toLowerCase())
+      )
+        rep.report(`character id "${base.id}" is reserved`, { field: "id" });
+      const rawAt = r.raw("at");
+      let at: string | undefined;
+      if (rawAt !== undefined) {
+        const p = typeof rawAt === "string" ? parseRef(rawAt) : undefined;
+        if (
+          typeof rawAt === "string" &&
+          p &&
+          p.key === undefined &&
+          !p.path.length
+        )
+          at = rawAt.trim();
+        else
+          rep.report('"at" must be a place reference', {
+            field: "at",
+            notice: true,
+          });
+      }
       item = {
         ...base,
         type: "character",
         playable: r.flag("playable") ?? false,
+        ...(at !== undefined ? { at } : {}),
       };
+      break;
+    }
+    case "place":
+      if (
+        !opts.dedupeId &&
+        base.id &&
+        RESERVED_HOLDERS.has(base.id.toLowerCase())
+      )
+        rep.report(`place id "${base.id}" is reserved`, { field: "id" });
+      item = { ...base, type: "place" };
+      break;
+    case "thing":
+      item = readThing(r, base, rep.report);
       break;
     case "state":
       item = readState(r, base, rep.report);
@@ -200,6 +264,65 @@ export function readItem(
   return skipped ? undefined : { ...item!, data: r.rest() };
 }
 
+function readThing(
+  r: RecordReader,
+  base: Omit<Extract<Item, { type: "note" }>, "type" | "always">,
+  report: Report,
+): Item | undefined {
+  const by = r.oneOf("by", ["owner"] as const);
+  if (by === "owner" && base.package === SESSION)
+    report('created things cannot use "by: owner"', { field: "by" });
+  const rawStock = r.raw("stock");
+  const stockEntries: [string, number][] = [];
+  const seenHolders = new Set<string>();
+  if (rawStock !== undefined) {
+    if (!isRecord(rawStock)) {
+      report('"stock" must be a mapping of holder to whole number', {
+        field: "stock",
+      });
+    } else {
+      for (const [holder, count] of Object.entries(rawStock)) {
+        const field = `stock.${holder}`;
+        const trimmed = holder.trim();
+        const parsed = parseRef(trimmed);
+        if (
+          !trimmed ||
+          trimmed === NONE ||
+          (trimmed !== PLAYER &&
+            (!parsed || parsed.key !== undefined || parsed.path.length > 0))
+        ) {
+          report(`invalid holder "${holder}" in "stock"`, { field });
+          continue;
+        }
+        if (seenHolders.has(trimmed)) {
+          report(`duplicate holder "${trimmed}" in "stock"`, { field });
+          continue;
+        }
+        seenHolders.add(trimmed);
+        if (
+          typeof count !== "number" ||
+          !Number.isInteger(count) ||
+          count < 1 ||
+          count > MAX_THING_COUNT
+        ) {
+          report(
+            `stock count for "${holder}" must be a whole number between 1 and ${MAX_THING_COUNT}`,
+            { field },
+          );
+          continue;
+        }
+        stockEntries.push([trimmed, count]);
+      }
+    }
+  }
+  return {
+    ...base,
+    type: "thing",
+    stock: Object.fromEntries(stockEntries),
+    byOwner: by === "owner",
+  };
+}
+
 function readState(
   r: RecordReader,
   base: Omit<Extract<Item, { type: "note" }>, "type" | "always">,
@@ -218,9 +341,9 @@ function readState(
     });
     rule = rule.slice(0, MAX_RULE);
   }
-  const by = r.oneOf("by", ["code"] as const);
-  if (by === "code" && base.package === SESSION)
-    report('created states cannot use "by: code"', { field: "by" });
+  const by = r.oneOf("by", ["owner"] as const);
+  if (by === "owner" && base.package === SESSION)
+    report('created states cannot use "by: owner"', { field: "by" });
 
   const spec = readValueSpec(r, report, 1, initial);
   if (spec?.kind === "record" && spec.fields && isRecord(initial))
@@ -238,7 +361,7 @@ function readState(
         initial,
         each,
         rule,
-        byCode: by === "code",
+        byOwner: by === "owner",
       }
     : undefined;
 }

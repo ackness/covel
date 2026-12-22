@@ -131,7 +131,7 @@ function describeStateRange(st: StateItem): string {
         : "record";
       break;
   }
-  return st.byCode ? `${base} [by code]` : base;
+  return st.byOwner ? `${base} [locked]` : base;
 }
 
 const quoteLines = (text: string) =>

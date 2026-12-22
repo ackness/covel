@@ -7,6 +7,8 @@ export const DIRECT_ABILITY_LIMIT = 12;
 export const HOST_KERNEL_TOOLS = new Set([
   "look",
   "change",
+  "give",
+  "move",
   "create",
   "plan",
   "happened",

@@ -1,0 +1,6 @@
+type: thing
+items:
+  - id: lamp
+    name: Lamp
+    stock:
+      ghost: 1

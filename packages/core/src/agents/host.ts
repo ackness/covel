@@ -1,19 +1,25 @@
 /** Host agent turn: kernel tools, dynamic abilities, empty-story retry, <choices>. */
 import { buildHostMessages } from "../context/index.js";
-import { parseCreated } from "../items/index.js";
-import { cmpRef, type Draft, type GameState } from "../state/index.js";
+import { parseCreated, resolveHolder, resolvePlace } from "../items/index.js";
+import {
+  cmpRef,
+  formatUnresolved,
+  type Draft,
+  type GameState,
+} from "../state/index.js";
 import { canTriggerFire, fireTrigger } from "../triggers/index.js";
-import type {
-  Item,
-  Json,
-  Library,
-  Model,
-  ModelTool,
-  ModelToolCall,
-  PlayerAction,
-  TriggerItem,
+import {
+  NONE,
+  type Item,
+  type Json,
+  type Library,
+  type Model,
+  type ModelTool,
+  type ModelToolCall,
+  type PlayerAction,
+  type TriggerItem,
 } from "../types.js";
-import { isRecord, toJson } from "../values.js";
+import { isRecord, MAX_THING_COUNT, toJson } from "../values.js";
 import {
   abilityToModelTool,
   selectInitialAbilities,
@@ -30,9 +36,11 @@ import { parseChoices } from "./choices.js";
 import { handleLook } from "./look.js";
 import { runAgentLoop } from "./loop.js";
 import {
+  GIVE_TOOL,
   HAPPENED_TOOL,
   HOST_TOOLS,
   matchAllowedTrigger,
+  MOVE_TOOL,
   withCharacter,
   withoutId,
 } from "./schemas.js";
@@ -76,6 +84,82 @@ function handleChange(input: Json, draft: Draft): string {
       return `Changed ${res.change.state}${key}: ${JSON.stringify(res.change.before)} -> ${JSON.stringify(res.change.after)}${note}`;
     })
     .join("\n");
+}
+
+function handleGive(input: Json, draft: Draft): string {
+  if (!isRecord(input)) return "Error: give input must be an object.";
+  const request =
+    (!Object.hasOwn(input, "gives") || input.gives === undefined) &&
+    typeof input.thing === "string"
+      ? { gives: [input], why: input.why }
+      : input;
+  const res = draft.give({ kind: "host" }, request);
+  if (typeof res === "string") return `Refused: ${res}`;
+  if (res.note) return `No change (${res.note}).`;
+  return `Gave: ${res.gives.map((g) => `${g.thing} x${g.count} (${g.from} -> ${g.to})`).join(", ")}.`;
+}
+
+function handleMove(input: Json, draft: Draft): string {
+  const res = draft.move({ kind: "host" }, input);
+  if (typeof res === "string") return `Refused: ${res}`;
+  const dest = res.to === NONE ? "unknown" : res.to;
+  return res.note
+    ? `No change: ${res.who} is already at ${dest}.`
+    : `Moved ${res.who} to ${dest}.`;
+}
+
+function handleCreate(input: Json, draft: Draft): string {
+  if (!isRecord(input)) return "Error: created item must be an object.";
+  const raw = withoutId(input);
+  if (Object.hasOwn(raw, "stock") && raw.stock !== undefined)
+    return 'Error: use "at" and "count" instead of "stock" when creating a thing.';
+  const type = typeof raw.type === "string" ? raw.type.trim() : undefined;
+  let payload: Record<string, Json> = {
+    ...raw,
+    ...(type !== undefined ? { type } : {}),
+  };
+
+  if (type === "thing") {
+    if (typeof raw.at !== "string" || !raw.at.trim())
+      return 'Error: creating a thing requires "at" (who holds it or which place it is in).';
+    const holder = resolveHolder(draft.library, raw.at, {
+      players: draft.state.players,
+    });
+    if (!holder.ok) return `Error: ${formatUnresolved(holder)}.`;
+    const count = raw.count === undefined ? 1 : raw.count;
+    if (
+      typeof count !== "number" ||
+      !Number.isInteger(count) ||
+      count < 1 ||
+      count > MAX_THING_COUNT
+    )
+      return `Error: "count" must be a whole number between 1 and ${MAX_THING_COUNT}.`;
+    delete payload.at;
+    delete payload.count;
+    payload = { ...payload, stock: Object.fromEntries([[holder.ref, count]]) };
+  } else if (type === "character" && raw.at !== undefined) {
+    if (typeof raw.at !== "string" || !raw.at.trim())
+      return 'Error: "at" must be a place name or ref.';
+    const place = resolvePlace(draft.library, raw.at, { allowNone: true });
+    if (!place.ok) return `Error: ${formatUnresolved(place)}.`;
+    if (place.ref === NONE) delete payload.at;
+    else payload.at = place.ref;
+  }
+
+  const parsed = parseCreated(payload, (ref) => draft.library.items.has(ref));
+  if (!parsed.ok) return `Error: ${parsed.reason}`;
+  let item = parsed.item;
+  if (item.about) {
+    const target = draft.library.resolve(item.about);
+    if (target.ok) item = { ...item, about: target.ref };
+  }
+  draft.push({ type: "create", by: { kind: "host" }, item });
+  if (item.type === "thing") {
+    const [[holder, count] = []] = Object.entries(item.stock);
+    if (holder && count !== undefined)
+      return `Created thing ${item.ref} (${item.name}), ${count} at ${holder}.`;
+  }
+  return `Created ${item.type} ${item.ref} (${item.name}).`;
 }
 
 async function handleHappened(
@@ -148,6 +232,9 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
   };
 
   const getTools = (): readonly ModelTool[] => {
+    const items = [...draft.library.items.values()];
+    const hasThings = items.some((i) => i.type === "thing");
+    const hasPlaces = items.some((i) => i.type === "place");
     const abilityTools = [...activeAbilities]
       .map((ref) => {
         const a = baseLibrary.abilities.get(ref);
@@ -158,6 +245,8 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
       .sort((a, b) => cmpRef(a.name, b.name));
     return [
       ...HOST_TOOLS,
+      ...(hasThings ? [GIVE_TOOL] : []),
+      ...(hasPlaces ? [MOVE_TOOL] : []),
       ...(allowedSecrets.size > 0 ? [HAPPENED_TOOL] : []),
       ...abilityTools,
     ];
@@ -176,20 +265,12 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
         });
       case "change":
         return handleChange(clean.value, draft);
-      case "create": {
-        const parsed = parseCreated(
-          isRecord(clean.value) ? withoutId(clean.value) : clean.value,
-          (ref) => draft.library.items.has(ref),
-        );
-        if (!parsed.ok) return `Error: ${parsed.reason}`;
-        let item = parsed.item;
-        if (item.about) {
-          const target = draft.library.resolve(item.about);
-          if (target.ok) item = { ...item, about: target.ref };
-        }
-        draft.push({ type: "create", by: { kind: "host" }, item });
-        return `Created ${item.type} ${item.ref} (${item.name}).`;
-      }
+      case "give":
+        return handleGive(clean.value, draft);
+      case "move":
+        return handleMove(clean.value, draft);
+      case "create":
+        return handleCreate(clean.value, draft);
       case "plan":
         if (!isRecord(clean.value) || typeof clean.value.text !== "string")
           return "Error: plan requires text.";

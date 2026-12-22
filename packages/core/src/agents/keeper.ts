@@ -3,7 +3,7 @@ import {
   buildKeeperMessages,
   watchableSentenceTriggers,
 } from "../context/index.js";
-import { locate, parseCreated } from "../items/index.js";
+import { locate, parseCreated, resolvePlace } from "../items/index.js";
 import { idFromName } from "../refs.js";
 import {
   errorMessage,
@@ -13,19 +13,22 @@ import {
   type GameState,
   type StoryTurn,
 } from "../state/index.js";
-import type {
-  AppliedChange,
-  Json,
-  Model,
-  ModelToolCall,
-  TriggerItem,
+import {
+  NONE,
+  type AppliedChange,
+  type Give,
+  type Json,
+  type Library,
+  type Model,
+  type ModelToolCall,
+  type TriggerItem,
 } from "../types.js";
 import { isRecord, sameJson, toJson } from "../values.js";
 import type { CallBudget } from "./budget.js";
 import { runAgentLoop } from "./loop.js";
 import {
+  buildRecordTool,
   matchAllowedTrigger,
-  RECORD_TOOL,
   withCharacter,
   withoutId,
 } from "./schemas.js";
@@ -35,7 +38,6 @@ const KEEPER = { kind: "keeper" } as const;
 const CHANGE_OPS = ["set", "add", "push", "remove"] as const;
 
 export interface KeeperStoryOptions {
-  readonly state: GameState;
   readonly settleDraft: Draft;
   readonly story: StoryTurn;
   readonly model: Model;
@@ -52,10 +54,17 @@ interface AcceptedChange {
 
 interface RecordState {
   readonly draft: Draft;
+  view: Library;
+  readonly hasThings: boolean;
+  readonly hasPlaces: boolean;
   readonly storyTurn: number;
   readonly blocked: readonly AppliedChange[];
+  readonly blockedGives: readonly Give[];
+  readonly blockedMoves: ReadonlySet<string>;
   readonly allowedTriggers: ReadonlyMap<string, TriggerItem>;
   readonly acceptedTargets: AcceptedChange[];
+  readonly acceptedGives: Give[];
+  readonly acceptedMoves: Set<string>;
   readonly acceptedChars: Set<string>;
   readonly acceptedHappened: Set<string>;
   correction: boolean;
@@ -65,13 +74,23 @@ interface RecordState {
 const samePath = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((p, i) => p === b[i]);
 
-function collectBlocked(state: GameState, storyTurn: number): AppliedChange[] {
-  const out: AppliedChange[] = [];
+function collectBlocked(state: GameState, storyTurn: number) {
+  const changes: AppliedChange[] = [];
   for (const [turn, list] of state.changesByTurn) {
     if (turn >= storyTurn)
-      for (const r of list) if (r.by.kind !== "keeper") out.push(r.change);
+      for (const r of list) if (r.by.kind !== "keeper") changes.push(r.change);
   }
-  return out;
+  const gives: Give[] = [];
+  for (const [turn, list] of state.givesByTurn) {
+    if (turn >= storyTurn)
+      for (const r of list) if (r.by.kind !== "keeper") gives.push(...r.gives);
+  }
+  const moved = new Set<string>();
+  for (const [turn, list] of state.movesByTurn) {
+    if (turn >= storyTurn)
+      for (const r of list) if (r.by.kind !== "keeper") moved.add(r.who);
+  }
+  return { changes, gives, moved };
 }
 
 function addCharacter(raw: Json, rec: RecordState): string | undefined {
@@ -79,6 +98,8 @@ function addCharacter(raw: Json, rec: RecordState): string | undefined {
     return "character: needs a non-empty name";
   const label = raw.name.trim();
   const norm = label.toLowerCase();
+  if (!rec.hasPlaces && Object.hasOwn(raw, "at") && raw.at !== undefined)
+    return `character "${label}": has no field "at"`;
   if (rec.correction && rec.acceptedChars.has(norm)) return undefined;
 
   // Somebody known, by whatever name the agent uses: there is nothing to create.
@@ -98,12 +119,27 @@ function addCharacter(raw: Json, rec: RecordState): string | undefined {
     return undefined;
   }
 
-  const created = parseCreated(
-    { ...withoutId(raw), type: "character", secret: false },
-    (ref) => rec.draft.library.items.has(ref),
+  const payload: Record<string, Json> = {
+    ...withoutId(raw),
+    type: "character",
+    secret: false,
+  };
+  if (raw.at !== undefined) {
+    if (typeof raw.at !== "string" || !raw.at.trim())
+      return `character "${label}": "at" must be a place name`;
+    const place = resolvePlace(rec.view, raw.at, { allowNone: true });
+    if (!place.ok)
+      return `character "${label}": ${formatUnresolved(place, false)}`;
+    if (place.ref === NONE) delete payload.at;
+    else payload.at = place.ref;
+  }
+
+  const created = parseCreated(payload, (ref) =>
+    rec.draft.library.items.has(ref),
   );
   if (!created.ok) return `character "${label}": ${created.reason}`;
   rec.draft.push({ type: "create", by: KEEPER, item: created.item });
+  rec.view = rec.draft.viewFor(KEEPER);
   rec.acceptedChars.add(norm);
   rec.accepted.push(`character ${label}`);
   return undefined;
@@ -112,10 +148,9 @@ function addCharacter(raw: Json, rec: RecordState): string | undefined {
 function addChange(entry: Json, rec: RecordState): string | undefined {
   if (!isRecord(entry) || typeof entry.state !== "string")
     return "change: needs a state name";
-  const view = rec.draft.viewFor(KEEPER);
-  const raw = withCharacter(entry, view);
+  const raw = withCharacter(entry, rec.view);
   const name = String(raw.state);
-  const loc = locate(view, name);
+  const loc = locate(rec.view, name);
   if (!loc.ok) return `${name}: ${formatUnresolved(loc, false)}`;
 
   const ops = CHANGE_OPS.filter(
@@ -167,6 +202,68 @@ function addChange(entry: Json, rec: RecordState): string | undefined {
   return undefined;
 }
 
+const sameGiveSide = (a: Give, thing: string, from: string, to: string) =>
+  a.thing === thing && (a.from === from || a.to === to);
+
+const sameExactGive = (a: Give, b: Give) =>
+  a.thing === b.thing &&
+  a.from === b.from &&
+  a.to === b.to &&
+  a.count === b.count;
+
+function addGive(entry: Json, rec: RecordState): string | undefined {
+  if (!isRecord(entry) || typeof entry.thing !== "string")
+    return "give: needs a thing name";
+  const label = entry.thing;
+  const prepared = rec.draft.prepareGive(
+    KEEPER,
+    { gives: [entry], why: entry.why },
+    rec.view,
+  );
+  if (typeof prepared === "string") return `${label}: ${prepared}`;
+
+  const g = prepared.gives[0]!;
+  // Keeper's own duplicate across any call/round: exact (thing, from, to, count).
+  if (rec.acceptedGives.some((o) => sameExactGive(o, g))) return undefined;
+  // Another actor's transfer blocks overlapping sides for the same thing.
+  if (rec.blockedGives.some((b) => sameGiveSide(b, g.thing, g.from, g.to)))
+    return `${g.thing}: already recorded by another actor; do not record it again`;
+
+  const res = rec.draft.commitGive(KEEPER, prepared);
+  if (typeof res === "string") return `${label}: ${res}`;
+  rec.acceptedGives.push(...res.gives);
+  rec.accepted.push(
+    res.note
+      ? `give ${g.thing} (${res.note})`
+      : `give ${g.thing} (${g.from} -> ${g.to})`,
+  );
+  return undefined;
+}
+
+function addMove(entry: Json, rec: RecordState): string | undefined {
+  if (
+    !isRecord(entry) ||
+    typeof entry.who !== "string" ||
+    typeof entry.to !== "string"
+  )
+    return 'move: needs "who" and "to"';
+  const prepared = rec.draft.prepareMove(KEEPER, entry, rec.view);
+  if (typeof prepared === "string") return `${entry.who}: ${prepared}`;
+
+  if (rec.correction && rec.acceptedMoves.has(prepared.who)) return undefined;
+  if (rec.blockedMoves.has(prepared.who))
+    return `${entry.who}: already moved by another actor; do not record it again`;
+
+  const res = rec.draft.commitMove(KEEPER, prepared);
+  rec.acceptedMoves.add(prepared.who);
+  rec.accepted.push(
+    res.note
+      ? `move ${prepared.who} (${res.note})`
+      : `move ${prepared.who} -> ${prepared.to}`,
+  );
+  return undefined;
+}
+
 function addHappened(raw: Json, rec: RecordState): string | undefined {
   if (typeof raw !== "string") return "happened: event name must be text";
   const trigger = matchAllowedTrigger(raw, rec.allowedTriggers);
@@ -177,10 +274,12 @@ function addHappened(raw: Json, rec: RecordState): string | undefined {
   return undefined;
 }
 
-/** Characters first: a change can name one from the same call. */
+/** Characters first: a change, give or move can name one from the same call. */
 const RECORD_FIELDS = [
   ["characters", addCharacter],
   ["changes", addChange],
+  ["gives", addGive],
+  ["moves", addMove],
   ["happened", addHappened],
 ] as const;
 
@@ -189,9 +288,13 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
   readonly watched: ReadonlySet<string>;
   readonly happened: ReadonlySet<string>;
 }> {
-  const { state, settleDraft, story } = opts;
+  const { settleDraft, story } = opts;
   const storyDraft = settleDraft.fork();
   const initialView = storyDraft.viewFor(KEEPER);
+  const visibleItems = [...initialView.items.values()];
+  const hasThings = visibleItems.some((i) => i.type === "thing");
+  const hasPlaces = visibleItems.some((i) => i.type === "place");
+  const recordTool = buildRecordTool({ hasThings, hasPlaces });
   const publicTriggers = watchableSentenceTriggers(
     initialView,
     storyDraft,
@@ -201,13 +304,7 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
     messages: initialMessages,
     watched,
     unseenStates,
-  } = buildKeeperMessages(
-    initialView,
-    state,
-    storyDraft,
-    story,
-    publicTriggers,
-  );
+  } = buildKeeperMessages(initialView, storyDraft, story, publicTriggers);
 
   if (unseenStates > 0)
     storyDraft.problems.push({
@@ -215,12 +312,20 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
       message: `${unseenStates} states did not fit into the keeper's prompt on turn ${story.turn}, so it cannot record changes of them`,
     });
 
+  const blocked = collectBlocked(storyDraft.state, story.turn);
   const rec: RecordState = {
     draft: storyDraft,
+    view: initialView,
+    hasThings,
+    hasPlaces,
     storyTurn: story.turn,
-    blocked: collectBlocked(state, story.turn),
+    blocked: blocked.changes,
+    blockedGives: blocked.gives,
+    blockedMoves: blocked.moved,
     allowedTriggers: new Map(watched.map((t) => [t.ref, t])),
     acceptedTargets: [],
+    acceptedGives: [],
+    acceptedMoves: new Set(),
     acceptedChars: new Set(),
     acceptedHappened: new Set(),
     correction: false,
@@ -259,6 +364,14 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
 
     const refused: string[] = [];
     for (const [field, add] of RECORD_FIELDS) {
+      if (
+        (field === "gives" && !rec.hasThings) ||
+        (field === "moves" && !rec.hasPlaces)
+      ) {
+        if (Object.hasOwn(input, field) && input[field] !== undefined)
+          refused.push(`record has no field "${field}"`);
+        continue;
+      }
       const entries = input[field] ?? [];
       if (!Array.isArray(entries)) {
         refused.push(`${field}: must be a list`);
@@ -299,7 +412,7 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
     await runAgentLoop({
       model: opts.model,
       initialMessages,
-      getTools: () => [RECORD_TOOL],
+      getTools: () => [recordTool],
       getToolChoice: () =>
         summaries.length === 0 ? { tool: "record" } : "auto",
       maxSteps: KEEPER_MAX_STEPS,

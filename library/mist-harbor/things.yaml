@@ -1,0 +1,18 @@
+type: thing
+items:
+  - id: wick-shears
+    name: 铁剪
+    stock: { mara: 1 }
+    keys: [铁剪, 灯芯剪]
+    text: 一把沉手的黑铁剪刀，刃口沾着焦黑的灯芯灰，玛拉总捏在手里修剪灯芯。
+  - id: brass-lantern
+    name: 铜壳风灯
+    stock: { pier: 1 }
+    keys: [风灯, 铜壳风灯, 提灯]
+    text: 栈桥边备着的一盏铜壳煤油风灯，提手磨得发亮，雾夜出门照路用。
+  - id: half-manifest
+    name: 半本旧货单
+    secret: true
+    stock: { lin-cheng: 1 }
+    keys: [货单, 旧货单, 货簿]
+    text: 被海水泡皱又阴干的半本纸册，边角发黄，几页墨迹晕开但仍辨得出船名与批号。

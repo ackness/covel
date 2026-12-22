@@ -1,0 +1,4 @@
+---
+id: intro
+---
+Opening scene.

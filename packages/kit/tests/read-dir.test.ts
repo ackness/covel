@@ -30,7 +30,7 @@ describe("readPackageDir", () => {
     mkdirSync(path.join(dir, "code"));
     mkdirSync(path.join(dir, "assets"));
     mkdirSync(path.join(dir, ".git"));
-    writeFileSync(path.join(dir, "package.yaml"), "id: demo\n");
+    writeFileSync(path.join(dir, "package.yaml"), "kind: plugin\nid: demo\n");
     writeFileSync(path.join(dir, "notes/intro.md"), "Hello.");
     writeFileSync(
       path.join(dir, "code/index.js"),
@@ -41,7 +41,7 @@ describe("readPackageDir", () => {
     writeFileSync(path.join(dir, ".git/HEAD"), "ref: refs/heads/main\n");
 
     const files = readPackageDir(dir);
-    expect(files.get("package.yaml")).toBe("id: demo\n");
+    expect(files.get("package.yaml")).toBe("kind: plugin\nid: demo\n");
     expect(files.get("notes/intro.md")).toBe("Hello.");
     expect(files.get("code/index.js")).toBe("");
     expect(files.has("assets/icon.png")).toBe(false);

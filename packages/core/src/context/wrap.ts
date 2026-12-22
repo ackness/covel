@@ -1,19 +1,30 @@
 /** Safe wrapping of untrusted text, budget truncation, and shared formatters. */
 import type { SearchDoc } from "../search.js";
-import { cmpRef, type Draft } from "../state/index.js";
-import type {
-  CharacterItem,
-  Item,
-  Json,
-  Library,
-  StateItem,
-  TriggerItem,
-  ValueSpec,
+import {
+  cmpRef,
+  heldBy,
+  placeOf,
+  type Draft,
+  type GameState,
+} from "../state/index.js";
+import {
+  PLAYER,
+  type CharacterItem,
+  type Holder,
+  type Item,
+  type Json,
+  type Library,
+  type StateItem,
+  type ThingItem,
+  type TriggerItem,
+  type ValueSpec,
 } from "../types.js";
 import { sameJson } from "../values.js";
 
 /** Room for the values of all states: agents can only keep what they see. */
 export const STATES_BUDGET = 12_000;
+export const PLACES_BUDGET = 3_000;
+export const THINGS_BUDGET = 4_000;
 const DEFAULT_OMIT_NOTICE = "... (more omitted; use look to find it)";
 
 /** Neutralises XML-like tags so untrusted text cannot close wrapper blocks. */
@@ -276,3 +287,160 @@ export const watchableSentenceTriggers = (
         !(i.once && draft.triggerStatus(i.ref).firedEver),
     )
     .sort((a, b) => cmpRef(a.ref, b.ref));
+
+export function formatPlaceLabel(
+  placeRef: string | undefined,
+  lib: Library,
+  showSecret: boolean,
+): string {
+  if (!placeRef) return "unknown";
+  const place = lib.items.get(placeRef);
+  if (!place) return "unknown";
+  const secret = showSecret && place.secret ? " [secret]" : "";
+  return `${oneLine(place.name)} (${place.ref})${secret}`;
+}
+
+export function formatHolderLabel(
+  holder: Holder,
+  lib: Library,
+  state: GameState,
+  showSecret: boolean,
+): string {
+  if (holder === PLAYER) {
+    const primary = state.players[0];
+    const ch = primary ? lib.items.get(primary) : undefined;
+    return ch ? `player (${oneLine(ch.name)}, ${ch.ref})` : PLAYER;
+  }
+  const item = lib.items.get(holder);
+  if (!item) return holder;
+  const secret = showSecret && item.secret ? " [secret]" : "";
+  return `${oneLine(item.name)} (${item.ref})${secret}`;
+}
+
+export function formatHeldList(
+  entries: readonly { readonly thing: ThingItem; readonly count: number }[],
+  showTags: boolean,
+): string {
+  return entries
+    .map(({ thing, count }) => {
+      const locked = showTags && thing.byOwner ? " [locked]" : "";
+      const secret = showTags && thing.secret ? " [secret]" : "";
+      return `${oneLine(thing.name)} (${thing.ref}) x${count}${locked}${secret}`;
+    })
+    .join(", ");
+}
+
+/**
+ * Lines describing where everyone is, prioritizing player first, then people at
+ * the player's place, then remaining characters. Empty when no places exist.
+ */
+export function buildLocationLines(
+  visibleLib: Library,
+  fullLib: Library,
+  state: GameState,
+  opts: { readonly showSecret: boolean; readonly storyText?: string },
+): string[] {
+  const hasPlaces = [...visibleLib.items.values()].some(
+    (i) => i.type === "place",
+  );
+  if (!hasPlaces) return [];
+
+  const visiblePlaceOf = (who: Holder): string | undefined => {
+    const p = placeOf(who, fullLib, state);
+    return p && visibleLib.items.has(p) ? p : undefined;
+  };
+  const playerPlace = visiblePlaceOf(PLAYER);
+  const primary = state.players[0];
+
+  const lines = [
+    `- ${formatHolderLabel(PLAYER, visibleLib, state, opts.showSecret)}: ${formatPlaceLabel(playerPlace, visibleLib, opts.showSecret)}`,
+  ];
+
+  const others = [...visibleLib.items.values()]
+    .filter(
+      (i): i is CharacterItem => i.type === "character" && i.ref !== primary,
+    )
+    .map((ch) => ({ ch, place: visiblePlaceOf(ch.ref) }));
+
+  const rank = (entry: { ch: CharacterItem; place?: string }) => {
+    if (playerPlace !== undefined && entry.place === playerPlace) return 0;
+    if (opts.storyText && opts.storyText.includes(entry.ch.name)) return 1;
+    return entry.place !== undefined ? 2 : 3;
+  };
+  others.sort((a, b) => rank(a) - rank(b) || cmpRef(a.ch.ref, b.ch.ref));
+
+  for (const { ch, place } of others) {
+    lines.push(
+      `- ${formatHolderLabel(ch.ref, visibleLib, state, opts.showSecret)}: ${formatPlaceLabel(place, visibleLib, opts.showSecret)}`,
+    );
+  }
+  return lines;
+}
+
+/**
+ * Lines describing who holds which visible things: player first, then the
+ * player's current place and characters there, then other holders.
+ */
+export function buildHoldingLines(
+  visibleLib: Library,
+  fullLib: Library,
+  state: GameState,
+  opts: { readonly showTags: boolean },
+): string[] {
+  const visibleThings = new Set(
+    [...visibleLib.items.values()]
+      .filter((i): i is ThingItem => i.type === "thing")
+      .map((i) => i.ref),
+  );
+  if (visibleThings.size === 0) return [];
+
+  const visibleHeld = (holder: Holder) =>
+    heldBy(holder, fullLib, state).filter((e) =>
+      visibleThings.has(e.thing.ref),
+    );
+  const rawPlayerPlace = placeOf(PLAYER, fullLib, state);
+  const playerPlace =
+    rawPlayerPlace && visibleLib.items.has(rawPlayerPlace)
+      ? rawPlayerPlace
+      : undefined;
+  const primary = state.players[0];
+
+  const playerHeld = visibleHeld(PLAYER);
+  const lines = [
+    `- ${formatHolderLabel(PLAYER, visibleLib, state, opts.showTags)}: ${playerHeld.length > 0 ? formatHeldList(playerHeld, opts.showTags) : "(nothing)"}`,
+  ];
+
+  const entries: {
+    readonly ref: string;
+    readonly rank: number;
+    readonly held: readonly {
+      readonly thing: ThingItem;
+      readonly count: number;
+    }[];
+  }[] = [];
+
+  for (const item of visibleLib.items.values()) {
+    if (item.type !== "character" && item.type !== "place") continue;
+    if (item.ref === primary) continue;
+    const held = visibleHeld(item.ref);
+    if (held.length === 0) continue;
+    let rank = 2;
+    if (playerPlace !== undefined) {
+      if (item.ref === playerPlace) rank = 0;
+      else if (
+        item.type === "character" &&
+        placeOf(item.ref, fullLib, state) === playerPlace
+      )
+        rank = 1;
+    }
+    entries.push({ ref: item.ref, rank, held });
+  }
+
+  entries.sort((a, b) => a.rank - b.rank || cmpRef(a.ref, b.ref));
+  for (const entry of entries) {
+    lines.push(
+      `- ${formatHolderLabel(entry.ref, visibleLib, state, opts.showTags)}: ${formatHeldList(entry.held, opts.showTags)}`,
+    );
+  }
+  return lines;
+}

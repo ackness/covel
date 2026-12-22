@@ -1,2 +1,3 @@
 id: bad-yaml
 name: @invalid
+kind: plugin

@@ -203,6 +203,60 @@ describe("covel check on deliberately broken packages", () => {
         exitCode: 0,
       },
     ],
+    [
+      "17-missing-kind",
+      {
+        level: "error",
+        file: "package.yaml",
+        line: 1,
+        field: "kind",
+        exitCode: 1,
+      },
+    ],
+    [
+      "18-world-with-type",
+      {
+        level: "error",
+        file: "types.yaml",
+        line: 1,
+        item: "weather",
+        field: "type",
+        exitCode: 1,
+      },
+    ],
+    [
+      "19-world-foreign-trigger",
+      {
+        level: "error",
+        file: "triggers.yaml",
+        line: 5,
+        item: "peek-weather",
+        field: "when.covel/weather#sky",
+        exitCode: 1,
+      },
+    ],
+    [
+      "20-thing-unknown-holder",
+      {
+        level: "error",
+        file: "things.yaml",
+        line: 6,
+        item: "lamp",
+        field: "stock.ghost",
+        exitCode: 1,
+      },
+    ],
+    [
+      "21-give-missing-end",
+      {
+        level: "error",
+        file: "triggers.yaml",
+        line: 6,
+        item: "drop-lamp",
+        field: "do[0].give.to",
+        exitCode: 1,
+      },
+    ],
   ])("reports exact file, line, item and field for %s", (name, expected) => {
     const dir = path.join(brokenDir, name);
     const res = checkPackages([dir]);

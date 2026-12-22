@@ -1,3 +1,4 @@
+kind: plugin
 id: covel/dice
 name: 检定骰
 version: 1.0.0

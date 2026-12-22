@@ -6,6 +6,8 @@
 import type {
   Actor,
   AppliedChange,
+  Give,
+  Holder,
   Item,
   Json,
   LogEntry,
@@ -15,6 +17,18 @@ import type {
 export interface StoryChange {
   readonly by: Actor;
   readonly change: AppliedChange;
+}
+
+export interface StoryGive {
+  readonly by: Actor;
+  readonly gives: readonly Give[];
+  readonly why: string;
+}
+
+export interface StoryMove {
+  readonly by: Actor;
+  readonly who: Holder;
+  readonly to: string;
 }
 
 export interface StoryCreated {
@@ -34,6 +48,8 @@ export interface StoryRecords {
   actions: readonly PlayerAction[];
   story?: string;
   readonly changes: StoryChange[];
+  readonly gives: StoryGive[];
+  readonly moves: StoryMove[];
   readonly created: StoryCreated[];
   readonly triggersFired: string[];
   readonly extraAbilityCalls: StoryAbilityCall[];
@@ -52,6 +68,8 @@ export function recordsByStory(
         turn,
         actions: [],
         changes: [],
+        gives: [],
+        moves: [],
         created: [],
         triggersFired: [],
         extraAbilityCalls: [],
@@ -69,6 +87,14 @@ export function recordsByStory(
     for (const e of pendingKeeper) {
       if (e.event.type === "change") {
         dst.changes.push({ by: e.event.by, change: e.event.change });
+      } else if (e.event.type === "give") {
+        dst.gives.push({
+          by: e.event.by,
+          gives: e.event.gives,
+          why: e.event.why,
+        });
+      } else if (e.event.type === "move") {
+        dst.moves.push({ by: e.event.by, who: e.event.who, to: e.event.to });
       } else if (e.event.type === "create") {
         dst.created.push({ by: e.event.by, item: e.event.item });
       }
@@ -79,7 +105,10 @@ export function recordsByStory(
   for (const e of entries) {
     const ev = e.event;
     if (
-      (ev.type === "change" || ev.type === "create") &&
+      (ev.type === "change" ||
+        ev.type === "give" ||
+        ev.type === "move" ||
+        ev.type === "create") &&
       ev.by.kind === "keeper"
     ) {
       pendingKeeper.push(e);
@@ -101,6 +130,10 @@ export function recordsByStory(
       dst.story = ev.text;
     } else if (ev.type === "change") {
       dst.changes.push({ by: ev.by, change: ev.change });
+    } else if (ev.type === "give") {
+      dst.gives.push({ by: ev.by, gives: ev.gives, why: ev.why });
+    } else if (ev.type === "move") {
+      dst.moves.push({ by: ev.by, who: ev.who, to: ev.to });
     } else if (ev.type === "create") {
       dst.created.push({ by: ev.by, item: ev.item });
     } else if (ev.type === "trigger" && ev.status === "fired") {

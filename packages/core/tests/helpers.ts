@@ -9,13 +9,17 @@ import type {
   LoadedPackage,
   NoteItem,
   PackageCode,
+  PackageInfo,
+  PlaceItem,
   PlaybookItem,
   StateItem,
+  ThingItem,
   TriggerItem,
   ValueSpec,
 } from "../src/types.js";
 
 export interface TestPackageInput {
+  readonly kind?: PackageInfo["kind"];
   readonly id: string;
   readonly name?: string;
   readonly version?: string;
@@ -62,6 +66,43 @@ export const makeChar = (
   keys: opts.keys ?? [],
   data: opts.data ?? {},
   playable: opts.playable ?? false,
+  ...(opts.at !== undefined ? { at: opts.at } : {}),
+});
+
+export const makePlace = (
+  pkg: string,
+  id: string,
+  opts: Partial<Omit<PlaceItem, "type" | "ref" | "package" | "id">> = {},
+): PlaceItem => ({
+  type: "place",
+  ref: `${pkg}#${id}`,
+  package: pkg,
+  id,
+  name: opts.name ?? id,
+  text: opts.text ?? "",
+  secret: opts.secret ?? false,
+  about: opts.about,
+  keys: opts.keys ?? [],
+  data: opts.data ?? {},
+});
+
+export const makeThing = (
+  pkg: string,
+  id: string,
+  opts: Partial<Omit<ThingItem, "type" | "ref" | "package" | "id">> = {},
+): ThingItem => ({
+  type: "thing",
+  ref: `${pkg}#${id}`,
+  package: pkg,
+  id,
+  name: opts.name ?? id,
+  text: opts.text ?? "",
+  secret: opts.secret ?? false,
+  about: opts.about,
+  keys: opts.keys ?? [],
+  data: opts.data ?? {},
+  stock: opts.stock ?? {},
+  byOwner: opts.byOwner ?? false,
 });
 
 export const makeState = (
@@ -87,7 +128,7 @@ export const makeState = (
   initial,
   each: opts.each,
   rule: opts.rule,
-  byCode: opts.byCode ?? false,
+  byOwner: opts.byOwner ?? false,
 });
 
 export const makePlaybook = (
@@ -141,9 +182,11 @@ export function buildTestLibrary(
 ): Library {
   const code = new Map<string, PackageCode>();
   const loaded: LoadedPackage[] = packagesInput.map((input) => {
+    const kind = input.kind ?? (input.start !== undefined ? "world" : "plugin");
     if (input.code) code.set(input.id, input.code);
     return {
       info: {
+        kind,
         id: input.id,
         name: input.name ?? input.id,
         version: input.version ?? "0.0.0",
@@ -167,6 +210,8 @@ export const keep = (
   extra: {
     readonly changes?: readonly Record<string, unknown>[];
     readonly characters?: readonly Record<string, unknown>[];
+    readonly gives?: readonly Record<string, unknown>[];
+    readonly moves?: readonly Record<string, unknown>[];
     readonly happened?: readonly string[];
   } = {},
 ): ScriptedReply => ({
@@ -177,6 +222,8 @@ export const keep = (
         summary,
         changes: extra.changes ?? [],
         characters: extra.characters ?? [],
+        ...(extra.gives ? { gives: extra.gives } : {}),
+        ...(extra.moves ? { moves: extra.moves } : {}),
         happened: extra.happened ?? [],
       },
     },

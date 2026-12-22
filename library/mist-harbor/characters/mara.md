@@ -2,6 +2,7 @@
 type: character
 id: mara
 name: 玛拉
+at: lighthouse
 keys: [守灯人, 灯塔守望者, 玛拉]
 role: 守灯人
 ---

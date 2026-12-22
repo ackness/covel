@@ -4,19 +4,26 @@ import {
   createTurnCallCache,
   type AbilityEnv,
 } from "../src/agents/index.js";
-import { Draft, foldLog } from "../src/state/index.js";
+import { Draft, foldLog, thingCount } from "../src/state/index.js";
 import { scriptedModel } from "../src/testing.js";
 import {
   evaluateCondition,
   runTriggers,
   runTurnEnds,
 } from "../src/triggers/index.js";
-import type { Library, LogEntry } from "../src/types.js";
+import {
+  NONE,
+  PLAYER,
+  type Library,
+  type LogEntry,
+  type ThingItem,
+} from "../src/types.js";
 import {
   buildTestLibrary,
   makeChar,
   makeNote,
   makeState,
+  makeThing,
   makeTrigger,
 } from "./helpers.js";
 
@@ -240,29 +247,32 @@ describe("runTriggers", () => {
       {
         id: "w",
         start: "s",
+        items: [makeNote("w", "s")],
+      },
+      {
+        id: "p",
         items: [
-          makeNote("w", "s"),
-          makeState("w", "flag", { kind: "flag" }, true),
-          makeState("w", "locked", { kind: "number" }, 0),
+          makeState("p", "flag", { kind: "flag" }, true),
+          makeState("p", "locked", { kind: "number" }, 0),
           makeTrigger(
-            "w",
+            "p",
             "a-failing",
-            { state: "w#flag", test: { is: true } },
+            { state: "p#flag", test: { is: true } },
             [
-              { kind: "set", state: "w#locked", value: 99 },
+              { kind: "set", state: "p#locked", value: 99 },
               { kind: "tell", text: "Should be skipped after failure" },
             ],
           ),
           makeTrigger(
-            "w",
+            "p",
             "b-healthy",
-            { state: "w#flag", test: { is: true } },
+            { state: "p#flag", test: { is: true } },
             [{ kind: "tell", text: "Other trigger still runs" }],
           ),
         ],
         code: {
           guard(change) {
-            if (change.state === "w#locked") return "locked is frozen";
+            if (change.state === "p#locked") return "locked is frozen";
             return undefined;
           },
         },
@@ -276,7 +286,7 @@ describe("runTriggers", () => {
     expect(draft.problems[0]!.message).toContain("locked is frozen");
     const tells = draft.events.filter((e) => e.type === "tell");
     expect(tells).toEqual([
-      { type: "tell", from: "w#b-healthy", text: "Other trigger still runs" },
+      { type: "tell", from: "p#b-healthy", text: "Other trigger still runs" },
     ]);
   });
 
@@ -346,12 +356,11 @@ describe("runTriggers", () => {
 
   it("isolates throwing onTurnEnd hooks and lets other packages finish", async () => {
     const library = buildTestLibrary([
+      { id: "w", start: "s", items: [makeNote("w", "s")] },
       {
         id: "a-bad",
-        start: "s",
         items: [
-          makeNote("a-bad", "s"),
-          makeState("a-bad", "count", { kind: "number" }, 0, { byCode: true }),
+          makeState("a-bad", "count", { kind: "number" }, 0, { byOwner: true }),
         ],
         code: {
           async onTurnEnd(ctx) {
@@ -363,7 +372,9 @@ describe("runTriggers", () => {
       {
         id: "b-good",
         items: [
-          makeState("b-good", "ticks", { kind: "number" }, 0, { byCode: true }),
+          makeState("b-good", "ticks", { kind: "number" }, 0, {
+            byOwner: true,
+          }),
         ],
         code: {
           async onTurnEnd(ctx) {
@@ -378,8 +389,183 @@ describe("runTriggers", () => {
 
     expect(draft.problems).toHaveLength(1);
     expect(draft.problems[0]!.message).toContain("turnEnd exploded");
-    // Bad hook's change was dropped; good hook's byCode change succeeded.
+    // Bad hook's change was dropped; good hook's byOwner change succeeded.
     expect(draft.value({ kind: "host" }, "a-bad#count")).toBe(0);
     expect(draft.value({ kind: "host" }, "b-good#ticks")).toBe(1);
+  });
+
+  it("batches all give actions of a trigger at the first give position and skips remaining actions on failure", async () => {
+    const library = buildTestLibrary([
+      {
+        id: "w",
+        start: "s",
+        items: [
+          makeNote("w", "s"),
+          makeChar("w", "mara"),
+          makeChar("w", "lin"),
+          makeState("w", "step", { kind: "number" }, 0),
+          makeThing("w", "lamp", { stock: { "w#mara": 1 } }),
+          makeThing("w", "key", { stock: { "w#mara": 1 }, byOwner: true }),
+          // First give (player -> lin) only works because second give (mara -> player) runs in the same batch!
+          makeTrigger("w", "a-swap", { state: "turn", test: { is: 1 } }, [
+            { kind: "set", state: "w#step", value: 1 },
+            {
+              kind: "give",
+              thing: "w#lamp",
+              from: PLAYER,
+              to: "w#lin",
+              count: 1,
+            },
+            { kind: "tell", text: "Swap complete." },
+            {
+              kind: "give",
+              thing: "w#lamp",
+              from: "w#mara",
+              to: PLAYER,
+              count: 1,
+            },
+            {
+              kind: "give",
+              thing: "w#key",
+              from: "w#mara",
+              to: PLAYER,
+              count: 1,
+            },
+          ]),
+          // Failing batch: neither give happens, and the trailing tell is skipped!
+          makeTrigger("w", "b-short", { state: "turn", test: { is: 1 } }, [
+            {
+              kind: "give",
+              thing: "w#key",
+              from: PLAYER,
+              to: "w#lin",
+              count: 1,
+            },
+            {
+              kind: "give",
+              thing: "w#lamp",
+              from: PLAYER,
+              to: "w#lin",
+              count: 5,
+            },
+            { kind: "tell", text: "Must be skipped." },
+          ]),
+          // Trigger can also spawn from none and consume to none.
+          makeTrigger("w", "c-spawn", { state: "turn", test: { is: 1 } }, [
+            { kind: "give", thing: "w#lamp", from: NONE, to: PLAYER, count: 2 },
+          ]),
+        ],
+      },
+    ]);
+
+    const draft = new Draft(library, foldLog([]), 1);
+    await runTriggers(draft, makeEnv());
+
+    const lamp = library.items.get("w#lamp") as ThingItem;
+    const key = library.items.get("w#key") as ThingItem;
+    // a-swap ran atomically before its tell; b-short failed without moving key; c-spawn gave 2 lamps.
+    expect(thingCount(lamp, "w#lin", draft.state)).toBe(1);
+    expect(thingCount(lamp, "w#mara", draft.state)).toBe(0);
+    expect(thingCount(lamp, PLAYER, draft.state)).toBe(2);
+    expect(thingCount(key, PLAYER, draft.state)).toBe(1);
+    expect(thingCount(key, "w#lin", draft.state)).toBe(0);
+
+    const aSwapIdxGive = draft.events.findIndex(
+      (e) =>
+        e.type === "give" && e.by.kind === "trigger" && e.by.ref === "w#a-swap",
+    );
+    const aSwapIdxTell = draft.events.findIndex(
+      (e) => e.type === "tell" && e.from === "w#a-swap",
+    );
+    expect(aSwapIdxGive).toBeGreaterThan(-1);
+    expect(aSwapIdxGive).toBeLessThan(aSwapIdxTell);
+    expect(
+      draft.events.filter(
+        (e) =>
+          e.type === "give" &&
+          e.by.kind === "trigger" &&
+          e.by.ref === "w#a-swap",
+      ),
+    ).toHaveLength(1);
+    expect(
+      draft.events.some(
+        (e) => e.type === "tell" && e.text === "Must be skipped.",
+      ),
+    ).toBe(false);
+    expect(draft.problems).toHaveLength(1);
+    expect(draft.problems[0]?.message).toContain("player is short 5");
+  });
+
+  it("excludes other packages' secret characters from [*] while including public and own characters", async () => {
+    // World has no characters; plugin adds only a secret character -> world's trust[*] MUST NOT fire.
+    const libSecretOnly = buildTestLibrary([
+      {
+        id: "w",
+        start: "s",
+        items: [
+          makeNote("w", "s"),
+          makeState("w", "trust", { kind: "number" }, 1, { each: "character" }),
+          makeThing("w", "coin"),
+          makeTrigger("w", "reward", { state: "w#trust[*]", test: { is: 1 } }, [
+            { kind: "give", thing: "w#coin", from: NONE, to: PLAYER, count: 1 },
+          ]),
+        ],
+      },
+      {
+        id: "ext",
+        items: [makeChar("ext", "spy", { secret: true })],
+      },
+    ]);
+    const d1 = new Draft(libSecretOnly, foldLog([]), 1);
+    await runTriggers(d1, makeEnv());
+    expect(
+      thingCount(
+        libSecretOnly.items.get("w#coin") as ThingItem,
+        PLAYER,
+        d1.state,
+      ),
+    ).toBe(0);
+
+    // Reverse: plugin has trust[*] and world has only a secret character -> MUST NOT fire;
+    // adding a public character (even from another package without needs, or created in play) DOES fire!
+    const libPlugin = buildTestLibrary([
+      {
+        id: "w",
+        start: "s",
+        items: [makeNote("w", "s"), makeChar("w", "ghost", { secret: true })],
+      },
+      {
+        id: "p",
+        items: [
+          makeState("p", "mark", { kind: "number" }, 1, { each: "character" }),
+          makeThing("p", "token"),
+          makeTrigger("p", "grant", { state: "p#mark[*]", test: { is: 1 } }, [
+            {
+              kind: "give",
+              thing: "p#token",
+              from: NONE,
+              to: PLAYER,
+              count: 1,
+            },
+          ]),
+        ],
+      },
+    ]);
+    const d2 = new Draft(libPlugin, foldLog([]), 1);
+    await runTriggers(d2, makeEnv());
+    expect(
+      thingCount(libPlugin.items.get("p#token") as ThingItem, PLAYER, d2.state),
+    ).toBe(0);
+
+    // Now create a public character in play -> p#grant fires!
+    d2.push({
+      type: "create",
+      by: { kind: "host" },
+      item: makeChar("session", "guest"),
+    });
+    await runTriggers(d2, makeEnv());
+    expect(
+      thingCount(libPlugin.items.get("p#token") as ThingItem, PLAYER, d2.state),
+    ).toBe(1);
   });
 });

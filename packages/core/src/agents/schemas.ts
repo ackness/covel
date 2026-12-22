@@ -2,10 +2,16 @@
 import { locate } from "../items/index.js";
 import { formatRef, parseRef } from "../refs.js";
 import type { Json, Library, ModelTool, TriggerItem } from "../types.js";
+import { MAX_THING_COUNT } from "../values.js";
 import { TOOL_TEXT } from "./prompts.js";
 
 const STR = { type: "string" } as const;
 const NUM = { type: "number" } as const;
+const COUNT = {
+  type: "integer",
+  minimum: 1,
+  maximum: MAX_THING_COUNT,
+} as const;
 const STR_LIST = { type: "array", items: STR } as const;
 
 export const objSchema = (
@@ -35,6 +41,44 @@ export const CHANGE_ITEM_SCHEMA = objSchema(
   ["state", "why"],
 );
 
+const GIVE_ITEM_SCHEMA = objSchema(
+  {
+    thing: STR,
+    from: {
+      type: "string",
+      description: '"player", or the character or place it leaves.',
+    },
+    to: {
+      type: "string",
+      description: '"player", a character or place, or "none" if used up.',
+    },
+    count: {
+      ...COUNT,
+      description: "How many; defaults to 1.",
+    },
+  },
+  ["thing", "from", "to"],
+);
+
+const KEEPER_GIVE_ITEM_SCHEMA = objSchema(
+  {
+    thing: STR,
+    from: STR,
+    to: STR,
+    count: COUNT,
+    why: STR,
+  },
+  ["thing", "from", "to", "why"],
+);
+
+const KEEPER_MOVE_ITEM_SCHEMA = objSchema(
+  {
+    who: STR,
+    to: STR,
+  },
+  ["who", "to"],
+);
+
 export const HOST_TOOLS: readonly ModelTool[] = [
   {
     name: "look",
@@ -54,7 +98,10 @@ export const HOST_TOOLS: readonly ModelTool[] = [
     description: TOOL_TEXT.create,
     input: objSchema(
       {
-        type: { type: "string", enum: ["note", "character", "state"] },
+        type: {
+          type: "string",
+          enum: ["note", "character", "place", "thing", "state"],
+        },
         name: STR,
         text: STR,
         secret: { type: "boolean" },
@@ -63,6 +110,15 @@ export const HOST_TOOLS: readonly ModelTool[] = [
           description: "Ref of an existing item that this adds to.",
         },
         keys: STR_LIST,
+        at: {
+          type: "string",
+          description:
+            "Where a character starts (place) or who/where holds a new thing (required for thing).",
+        },
+        count: {
+          ...COUNT,
+          description: "Starting count for a new thing; defaults to 1.",
+        },
         value: {},
         kind: {
           type: "string",
@@ -84,28 +140,79 @@ export const HOST_TOOLS: readonly ModelTool[] = [
   },
 ];
 
+export const GIVE_TOOL: ModelTool = {
+  name: "give",
+  description: TOOL_TEXT.give,
+  input: objSchema(
+    {
+      gives: { type: "array", items: GIVE_ITEM_SCHEMA },
+      why: STR,
+    },
+    ["gives", "why"],
+  ),
+};
+
+export const MOVE_TOOL: ModelTool = {
+  name: "move",
+  description: TOOL_TEXT.move,
+  input: objSchema(
+    {
+      who: {
+        type: "string",
+        description: '"player", or the character who moved.',
+      },
+      to: {
+        type: "string",
+        description: 'Destination place, or "none" when leaving known places.',
+      },
+    },
+    ["who", "to"],
+    true,
+  ),
+};
+
 export const HAPPENED_TOOL: ModelTool = {
   name: "happened",
   description: TOOL_TEXT.happened,
   input: objSchema({ triggers: STR_LIST }, ["triggers"], true),
 };
 
-export const RECORD_TOOL: ModelTool = {
-  name: "record",
-  description: TOOL_TEXT.record,
-  input: objSchema(
-    {
-      changes: { type: "array", items: CHANGE_ITEM_SCHEMA },
-      characters: {
-        type: "array",
-        items: objSchema({ name: STR, text: STR }, ["name"]),
-      },
-      happened: STR_LIST,
-      summary: STR,
+export function buildRecordTool(
+  opts: { readonly hasThings?: boolean; readonly hasPlaces?: boolean } = {},
+): ModelTool {
+  const charProps: Record<string, Json> = {
+    name: STR,
+    text: STR,
+    ...(opts.hasPlaces
+      ? {
+          at: {
+            type: "string",
+            description: "Place where this character appeared.",
+          },
+        }
+      : {}),
+  };
+  const props: Record<string, Json> = {
+    changes: { type: "array", items: CHANGE_ITEM_SCHEMA },
+    ...(opts.hasThings
+      ? { gives: { type: "array", items: KEEPER_GIVE_ITEM_SCHEMA } }
+      : {}),
+    ...(opts.hasPlaces
+      ? { moves: { type: "array", items: KEEPER_MOVE_ITEM_SCHEMA } }
+      : {}),
+    characters: {
+      type: "array",
+      items: objSchema(charProps, ["name"]),
     },
-    ["summary"],
-  ),
-};
+    happened: STR_LIST,
+    summary: STR,
+  };
+  return {
+    name: "record",
+    description: TOOL_TEXT.record,
+    input: objSchema(props, ["summary"]),
+  };
+}
 
 /** Puts the `character` of a change where names of states have it: "trust[mara]". */
 export function withCharacter(

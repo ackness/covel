@@ -1,31 +1,69 @@
 /** Working copy of one turn: `{ state, events, library, problems }` updated only via `push(event)`. */
-import { extendLibrary, locate, restrictLibrary } from "../items/index.js";
+import {
+  locate,
+  resolveHolder,
+  resolvePlace,
+  restrictLibrary,
+  unresolved,
+} from "../items/index.js";
 import { formatRef } from "../refs.js";
-import type {
-  Actor,
-  AppliedChange,
-  ChangeRequest,
-  GuardedChange,
-  Json,
-  Library,
-  LogEvent,
-  Problem,
-  StateItem,
+import {
+  NONE,
+  type Actor,
+  type AppliedChange,
+  type ChangeRequest,
+  type Give,
+  type GuardedChange,
+  type Holder,
+  type Json,
+  type Library,
+  type LogEvent,
+  type Problem,
+  type StateItem,
 } from "../types.js";
-import { applyChange, isRecord, sameJson, toJson } from "../values.js";
+import {
+  applyChange,
+  isRecord,
+  MAX_THING_COUNT,
+  sameJson,
+  toJson,
+} from "../values.js";
 import {
   apply,
   copyJson,
   errorMessage,
+  netGiveDeltas,
   packageOf,
   readStateValue,
   traversePath,
   type GameState,
   type TriggerStatus,
 } from "./fold.js";
+import { checkGiveDeltas, libraryInPlay, placeOf } from "./things.js";
 
 export interface ChangeApplied {
   readonly change: AppliedChange;
+  readonly note?: string;
+}
+
+export interface PreparedGive {
+  readonly gives: readonly Give[];
+  readonly why: string;
+}
+
+export interface GiveApplied {
+  readonly gives: readonly Give[];
+  readonly note?: string;
+}
+
+export interface PreparedMove {
+  readonly who: Holder;
+  readonly to: string;
+}
+
+export interface MoveApplied {
+  readonly who: Holder;
+  readonly to: string;
   readonly note?: string;
 }
 
@@ -38,26 +76,22 @@ export const ownerPackageOf = (by: Actor): string | undefined =>
       ? packageOf(by.ref)
       : undefined;
 
-/** Base library extended with any items created during play. */
-export const libraryWithCreated = (
-  library: Library,
-  state: GameState,
-): Library =>
-  state.created.size > 0
-    ? extendLibrary(library, [...state.created.values()])
-    : library;
-
 /** The single place that decides which library items an actor can see. */
 export function libraryForActor(library: Library, by: Actor): Library {
   if (by.kind === "keeper")
     return restrictLibrary(
       library,
-      (i) => !i.secret && (i.type !== "state" || !i.byCode),
+      (i) =>
+        !i.secret &&
+        (i.type !== "state" || !i.byOwner) &&
+        (i.type !== "thing" || !i.byOwner),
     );
   if (isCode(by)) {
     const pkg = ownerPackageOf(by);
     return restrictLibrary(library, (i) => !i.secret || i.package === pkg);
   }
+  // Trigger references were already verified against package scope at build time;
+  // byOwner lock checks stay on Draft.change / prepareGive.
   return library;
 }
 
@@ -99,14 +133,18 @@ export class Draft {
   constructor(baseLibrary: Library, state: GameState, turn = state.turn + 1) {
     this.turn = turn;
     this.state = state;
-    this.library = libraryWithCreated(baseLibrary, state);
+    this.library = libraryInPlay(baseLibrary, state);
   }
 
   push(event: LogEvent): void {
     this.state = apply(this.state, event, this.turn);
     this.events.push(event);
-    if (event.type === "create") {
-      this.library = extendLibrary(this.library, [event.item]);
+    if (
+      event.type === "create" ||
+      event.type === "give" ||
+      event.type === "player"
+    ) {
+      this.library = libraryInPlay(this.library, this.state);
     }
   }
 
@@ -159,8 +197,8 @@ export class Draft {
       return `state "${loc.state.ref}" needs one character in [...], not "*"`;
 
     const { state: st, key, path } = loc;
-    if (st.byCode && from !== st.package)
-      return `state "${st.ref}" can only be changed by code or triggers of package "${st.package}"`;
+    if (st.byOwner && from !== st.package)
+      return `state "${st.ref}" is locked (by: owner) and can only be changed by code or triggers of package "${st.package}"`;
     const why = raw.why.trim();
     if (!why && by.kind !== "trigger") return "a change must say why";
     const op = parseOp(raw);
@@ -226,6 +264,144 @@ export class Draft {
 
     this.push({ type: "change", by, change });
     return { change, note: applied.note };
+  }
+
+  prepareGive(
+    by: Actor,
+    request: unknown,
+    view?: Library,
+  ): PreparedGive | string {
+    if (by.kind !== "host" && by.kind !== "keeper" && by.kind !== "trigger")
+      return "not allowed to give things";
+    if (!isRecord(request)) return "give must be an object";
+    if (!Array.isArray(request.gives) || request.gives.length === 0)
+      return "give requires a non-empty gives list";
+    const why = typeof request.why === "string" ? request.why.trim() : "";
+    if (!why && by.kind !== "trigger") return "give must say why";
+
+    const lib = view ?? this.viewFor(by);
+    const fromPkg = ownerPackageOf(by);
+    const withHint = by.kind === "host";
+    const resolved: Give[] = [];
+
+    for (const entry of request.gives) {
+      if (!isRecord(entry)) return "each give entry must be an object";
+      if (typeof entry.thing !== "string") return "give needs a thing name";
+      if (typeof entry.from !== "string") return 'give needs "from"';
+      if (typeof entry.to !== "string") return 'give needs "to"';
+      const count = entry.count === undefined ? 1 : entry.count;
+      if (
+        typeof count !== "number" ||
+        !Number.isInteger(count) ||
+        count < 1 ||
+        count > MAX_THING_COUNT
+      )
+        return `give count must be a whole number between 1 and ${MAX_THING_COUNT}`;
+
+      const tRes = lib.resolve(entry.thing, fromPkg);
+      if (!tRes.ok)
+        return formatUnresolved(
+          unresolved("thing", entry.thing, tRes),
+          withHint,
+        );
+      const thing = lib.items.get(tRes.ref)!;
+      if (thing.type !== "thing")
+        return `"${entry.thing}" is a ${thing.type}, not a thing`;
+      if (thing.byOwner && fromPkg !== thing.package)
+        return `thing "${thing.ref}" is locked (by: owner) and can only be given by package "${thing.package}"`;
+
+      const fRes = resolveHolder(lib, entry.from, {
+        from: fromPkg,
+        allowNone: true,
+        players: this.state.players,
+      });
+      if (!fRes.ok) return formatUnresolved(fRes, withHint);
+      if (fRes.ref === NONE) {
+        if (by.kind === "host")
+          return 'host cannot give from "none"; use the create tool to make a new thing';
+        if (by.kind === "keeper") return 'keeper cannot give from "none"';
+      }
+
+      const toRes = resolveHolder(lib, entry.to, {
+        from: fromPkg,
+        allowNone: true,
+        players: this.state.players,
+      });
+      if (!toRes.ok) return formatUnresolved(toRes, withHint);
+      if (fRes.ref === NONE && toRes.ref === NONE)
+        return '"from" and "to" cannot both be "none"';
+
+      resolved.push({
+        thing: thing.ref,
+        from: fRes.ref,
+        to: toRes.ref,
+        count,
+      });
+    }
+    return { gives: resolved, why };
+  }
+
+  commitGive(by: Actor, prepared: PreparedGive): GiveApplied | string {
+    const gives = prepared.gives.filter((g) => g.from !== g.to);
+    const deltas = netGiveDeltas(gives);
+    if (deltas.size === 0) return { gives, note: "no change" };
+    const refusal = checkGiveDeltas(deltas, this.library, this.state);
+    if (refusal) return refusal;
+
+    // The reason was given for all lines, so it may tell of one that is not kept.
+    const why = gives.length === prepared.gives.length ? prepared.why : "";
+    this.push({ type: "give", by, gives, why });
+    return { gives };
+  }
+
+  give(by: Actor, request: unknown): GiveApplied | string {
+    const prepared = this.prepareGive(by, request);
+    return typeof prepared === "string"
+      ? prepared
+      : this.commitGive(by, prepared);
+  }
+
+  prepareMove(
+    by: Actor,
+    request: unknown,
+    view?: Library,
+  ): PreparedMove | string {
+    if (by.kind !== "host" && by.kind !== "keeper")
+      return "not allowed to move characters";
+    if (!isRecord(request)) return "move must be an object";
+    if (typeof request.who !== "string") return 'move needs "who"';
+    if (typeof request.to !== "string") return 'move needs "to"';
+
+    const lib = view ?? this.viewFor(by);
+    const withHint = by.kind === "host";
+    const whoRes = resolveHolder(lib, request.who, {
+      places: false,
+      players: this.state.players,
+    });
+    if (!whoRes.ok) return formatUnresolved(whoRes, withHint);
+
+    const toRes = resolvePlace(lib, request.to, { allowNone: true });
+    if (!toRes.ok) return formatUnresolved(toRes, withHint);
+    return { who: whoRes.ref, to: toRes.ref };
+  }
+
+  commitMove(by: Actor, prepared: PreparedMove): MoveApplied {
+    const current = placeOf(prepared.who, this.library, this.state);
+    if (
+      current === prepared.to ||
+      (current === undefined && prepared.to === NONE)
+    )
+      return { who: prepared.who, to: prepared.to, note: "no change" };
+
+    this.push({ type: "move", by, who: prepared.who, to: prepared.to });
+    return { who: prepared.who, to: prepared.to };
+  }
+
+  move(by: Actor, request: unknown): MoveApplied | string {
+    const prepared = this.prepareMove(by, request);
+    return typeof prepared === "string"
+      ? prepared
+      : this.commitMove(by, prepared);
   }
 
   triggerStatus(ref: string): TriggerStatus {

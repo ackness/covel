@@ -23,6 +23,8 @@ import {
 const KERNEL_TOOLS = new Set([
   "look",
   "change",
+  "give",
+  "move",
   "create",
   "plan",
   "happened",

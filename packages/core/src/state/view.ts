@@ -1,7 +1,14 @@
 /** Player-facing game view without secrets or author problems. */
 import { restrictLibrary } from "../items/index.js";
-import type { CharacterItem, Json, Library, StateItem } from "../types.js";
-import { libraryWithCreated } from "./draft.js";
+import {
+  PLAYER,
+  type CharacterItem,
+  type Json,
+  type Library,
+  type PlaceItem,
+  type StateItem,
+  type ThingItem,
+} from "../types.js";
 import {
   copyItem,
   copyJson,
@@ -9,20 +16,26 @@ import {
   type GameState,
   type StoryTurn,
 } from "./fold.js";
+import { heldBy, libraryInPlay, placeOf } from "./things.js";
+
+export interface HeldThing {
+  readonly thing: ThingItem;
+  readonly count: number;
+}
 
 export interface GameView {
   readonly turn: number;
   readonly values: Readonly<Record<string, Json>>;
   readonly characters: readonly CharacterItem[];
+  readonly place?: PlaceItem;
+  readonly things: readonly HeldThing[];
   readonly stories: readonly StoryTurn[];
   readonly choices: readonly string[];
 }
 
 export function buildView(library: Library, state: GameState): GameView {
-  const pub = restrictLibrary(
-    libraryWithCreated(library, state),
-    (i) => !i.secret,
-  );
+  const full = libraryInPlay(library, state);
+  const pub = restrictLibrary(full, (i) => !i.secret);
   const items = [...pub.items.values()];
   const chars = items.filter((i): i is CharacterItem => i.type === "character");
 
@@ -42,10 +55,24 @@ export function buildView(library: Library, state: GameState): GameView {
       ]),
   );
 
+  // Resolve the true place first so a secret place never falls back to a public one.
+  const truePlace = placeOf(PLAYER, full, state);
+  const placeItem = truePlace ? pub.items.get(truePlace) : undefined;
+  const place = placeItem?.type === "place" ? copyItem(placeItem) : undefined;
+
+  const things = heldBy(PLAYER, full, state)
+    .filter(({ thing }) => pub.items.has(thing.ref))
+    .map(({ thing, count }) => ({
+      thing: copyItem(pub.items.get(thing.ref) as ThingItem),
+      count,
+    }));
+
   return {
     turn: state.turn,
     values,
     characters: chars.map(copyItem),
+    ...(place ? { place } : {}),
+    things,
     stories: state.stories.map((s) => ({
       turn: s.turn,
       actions: s.actions.map((a) => ({ ...a })),

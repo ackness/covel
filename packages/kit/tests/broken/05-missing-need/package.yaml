@@ -1,2 +1,3 @@
 id: missing-need
 needs: [no-such-package]
+kind: plugin

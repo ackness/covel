@@ -1,4 +1,5 @@
 ---
+type: place
 id: reef-channel
 name: 牙礁水道
 keys: [暗礁, 牙礁, 水道, 航道]

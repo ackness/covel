@@ -7,24 +7,32 @@ import path from "node:path";
 import { createInterface } from "node:readline/promises";
 import {
   buildLibrary,
-  extendLibrary,
+  foldLog,
+  libraryInPlay,
   loadPackage,
+  NONE,
   openGame,
+  PLAYER,
   type AppliedChange,
   type Game,
+  type GameState,
   type GameStore,
   type GameView,
-  type Item,
+  type Give,
+  type Holder,
   type Json,
   type Library,
-  type LogEntry,
   type Model,
   type TurnResult,
 } from "@covel/core";
 import { formatProblem } from "./check.js";
 import { loadPackageCode, type PackageWithDir } from "./load-code.js";
 import { lockFile, type FileLock } from "./lock.js";
-import { recordsByStory } from "./log-records.js";
+import {
+  recordsByStory,
+  type StoryGive,
+  type StoryMove,
+} from "./log-records.js";
 import { listConfiguredTextSlots, modelFromSlot } from "./model.js";
 import { readPackageDir } from "./read-dir.js";
 import { ephemeralStore, jsonlStore } from "./store.js";
@@ -188,7 +196,8 @@ async function handleLine(
   if (input === "/quit" || input === "/exit") return false;
   if (input === "/state") {
     const { entries } = await store.read(gameId);
-    showState(game.view(), fullLibrary(library, entries), io);
+    const full = libraryInPlay(library, foldLog(entries));
+    showState(game.view(), full, io);
     return true;
   }
   if (input === "/log") {
@@ -244,15 +253,37 @@ async function showTurn(
   showStoryAndChoices(res.story, res.choices, io);
   const settled = await res.settled;
   const { entries } = await store.read(gameId);
-  const full = fullLibrary(library, entries);
+  const state = foldLog(entries);
+  const full = libraryInPlay(library, state);
   const rec = recordsByStory(entries).get(res.turn);
   if (rec) {
-    for (const { change } of rec.changes) {
-      if (isPublicChange(change, full))
-        io.write(`  ${formatChange(change, full)}`);
-    }
+    showPublicRecords(rec, full, state, io);
   }
   if (!settled.ok) io.error(`Warning: turn ${res.turn} settled with errors.`);
+}
+
+function showPublicRecords(
+  rec: {
+    readonly changes: readonly { readonly change: AppliedChange }[];
+    readonly gives: readonly StoryGive[];
+    readonly moves: readonly StoryMove[];
+  },
+  full: Library,
+  state: GameState,
+  io: PlayIO,
+): void {
+  for (const { change } of rec.changes) {
+    if (isPublicChange(change, full))
+      io.write(`  ${formatChange(change, full)}`);
+  }
+  for (const give of rec.gives) {
+    const line = formatPublicGive(give, full, state);
+    if (line) io.write(`  ${line}`);
+  }
+  for (const move of rec.moves) {
+    if (isPublicMove(move, full))
+      io.write(`  ${formatMove(move, full, state)}`);
+  }
 }
 
 function showStoryAndChoices(
@@ -271,10 +302,28 @@ function showChoices(choices: readonly string[], io: PlayIO): void {
 
 function showState(view: GameView, library: Library, io: PlayIO): void {
   const charName = new Map(view.characters.map((c) => [c.ref, c.name]));
+  const items = [...library.items.values()];
+  const hasPublicPlaces = items.some((i) => i.type === "place" && !i.secret);
+  const hasPublicThings = items.some((i) => i.type === "thing" && !i.secret);
+
   io.write(`Turn ${view.turn}`);
+  if (view.place || hasPublicPlaces) {
+    io.write(`  Place: ${view.place ? view.place.name : "unknown"}`);
+  }
+  if (view.things.length > 0 || hasPublicThings) {
+    io.write(
+      `  Carrying: ${view.things.length > 0 ? view.things.map((t) => `${t.thing.name} x${t.count}`).join(", ") : "(nothing)"}`,
+    );
+  }
   const entries = Object.entries(view.values);
   if (entries.length === 0) {
-    io.write("  (no states)");
+    if (
+      !view.place &&
+      !hasPublicPlaces &&
+      view.things.length === 0 &&
+      !hasPublicThings
+    )
+      io.write("  (no states)");
     return;
   }
   for (const [ref, value] of entries) {
@@ -308,7 +357,8 @@ async function showLog(
     io.write("(empty log)");
     return;
   }
-  const full = fullLibrary(library, entries);
+  const state = foldLog(entries);
+  const full = libraryInPlay(library, state);
   for (const rec of recordsByStory(entries).values()) {
     const action = rec.actions
       .map((a) => a.text)
@@ -322,19 +372,8 @@ async function showLog(
     } else if (rec.story) {
       io.write(`  story: ${rec.story.replace(/\s+/g, " ").slice(0, 120)}`);
     }
-    for (const { change } of rec.changes) {
-      if (isPublicChange(change, full))
-        io.write(`  ${formatChange(change, full)}`);
-    }
+    showPublicRecords(rec, full, state, io);
   }
-}
-
-function fullLibrary(library: Library, entries: readonly LogEntry[]): Library {
-  const created: Item[] = [];
-  for (const e of entries) {
-    if (e.event.type === "create") created.push(e.event.item);
-  }
-  return created.length > 0 ? extendLibrary(library, created) : library;
 }
 
 /** Hide changes whose state or character is secret or no longer defined in any active package. */
@@ -346,6 +385,65 @@ function isPublicChange(ch: AppliedChange, library: Library): boolean {
     if (!chItem || chItem.secret) return false;
   }
   return true;
+}
+
+function isPublicHolder(ref: string, library: Library): boolean {
+  if (ref === PLAYER || ref === NONE) return true;
+  const item = library.items.get(ref);
+  return Boolean(item && !item.secret);
+}
+
+function isPublicGiveEntry(g: Give, library: Library): boolean {
+  const thing = library.items.get(g.thing);
+  if (!thing || thing.type !== "thing" || thing.secret) return false;
+  return isPublicHolder(g.from, library) && isPublicHolder(g.to, library);
+}
+
+function isPublicMove(m: StoryMove, library: Library): boolean {
+  if (m.who !== PLAYER) {
+    const who = library.items.get(m.who);
+    if (!who || who.secret) return false;
+  }
+  if (m.to !== NONE) {
+    const to = library.items.get(m.to);
+    if (!to || to.secret) return false;
+  }
+  return true;
+}
+
+function holderLabel(ref: Holder, library: Library, state: GameState): string {
+  if (ref === PLAYER) {
+    const primary = state.players[0];
+    const ch = primary ? library.items.get(primary) : undefined;
+    return ch && !ch.secret ? ch.name : PLAYER;
+  }
+  if (ref === NONE) return NONE;
+  return library.items.get(ref)?.name ?? ref;
+}
+
+function formatPublicGive(
+  sg: StoryGive,
+  library: Library,
+  state: GameState,
+): string | undefined {
+  const visible = sg.gives.filter((g) => isPublicGiveEntry(g, library));
+  if (visible.length === 0) return undefined;
+  const parts = visible.map((g) => {
+    const thing = library.items.get(g.thing)?.name ?? g.thing;
+    const from = holderLabel(g.from, library, state);
+    const to = holderLabel(g.to, library, state);
+    return `${from} -> ${to}: ${thing} x${g.count}`;
+  });
+  const why =
+    visible.length === sg.gives.length && sg.why ? ` — ${sg.why}` : "";
+  return `${parts.join(", ")}${why}`;
+}
+
+function formatMove(m: StoryMove, library: Library, state: GameState): string {
+  const who = holderLabel(m.who, library, state);
+  const to =
+    m.to === NONE ? "unknown" : (library.items.get(m.to)?.name ?? m.to);
+  return `${who} moved to ${to}`;
 }
 
 function formatChange(ch: AppliedChange, library: Library): string {

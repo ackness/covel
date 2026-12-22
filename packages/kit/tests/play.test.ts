@@ -228,7 +228,7 @@ describe("covel play", () => {
     mkdirSync(pkgDir, { recursive: true });
     writeFileSync(
       path.join(pkgDir, "package.yaml"),
-      "id: w\nname: W\nstart: intro\n",
+      "kind: world\nid: w\nname: W\nstart: intro\n",
     );
     writeFileSync(path.join(pkgDir, "intro.md"), "---\nid: intro\n---\nGo.\n");
     writeFileSync(
@@ -417,5 +417,200 @@ items:
     });
     expect(sayRes.exitCode).toBe(1);
     expect(sayBuf.err.join("\n")).toContain("network down");
+  });
+
+  it("displays public gives/moves in turns, /state and /log while hiding secret items until player owns them", async () => {
+    const tmp = makeTempDir();
+    const pkgDir = path.join(tmp, "world");
+    const savePath = path.join(tmp, "save.jsonl");
+    const { mkdirSync } = await import("node:fs");
+    mkdirSync(pkgDir, { recursive: true });
+    writeFileSync(
+      path.join(pkgDir, "package.yaml"),
+      "kind: world\nid: harbor\nname: Harbor\nstart: pier\n",
+    );
+    writeFileSync(
+      path.join(pkgDir, "items.yaml"),
+      [
+        "items:",
+        "  - { type: place, id: pier, name: 码头 }",
+        "  - { type: place, id: tower, name: 灯塔 }",
+        "  - { type: place, id: vault, name: 暗室, secret: true }",
+        "  - { type: character, id: mara, name: 玛拉, at: tower }",
+        "  - { type: character, id: lin, name: 林澄, at: pier }",
+        "  - { type: thing, id: lantern, name: 风灯, stock: { pier: 1 } }",
+        "  - { type: thing, id: manifest, name: 旧货单, secret: true, stock: { lin: 1 } }",
+      ].join("\n"),
+    );
+
+    const buf = makeBufferIO();
+    const res = await runPlay({
+      dir: pkgDir,
+      savePath,
+      say: [
+        "/state",
+        "去灯塔",
+        "/state",
+        "/log",
+        "拿走货单",
+        "/state",
+        "/log",
+        "把货单还给林澄",
+        "/log",
+        "/quit",
+      ],
+      models: {
+        host: scriptedModel([
+          // Turn 1 (opening): secret NPC-to-NPC transfer of secret manifest -> MUST NOT be shown to player!
+          {
+            toolCalls: [
+              {
+                name: "give",
+                input: {
+                  gives: [
+                    { thing: "旧货单", from: "林澄", to: "玛拉", count: 1 },
+                  ],
+                  why: "暗中转交",
+                },
+              },
+            ],
+          },
+          "你站在码头边。",
+          // Turn 2: public give + public move + secret move of Lin to vault (hidden).
+          {
+            toolCalls: [
+              {
+                name: "give",
+                input: {
+                  gives: [
+                    { thing: "风灯", from: "码头", to: "player", count: 1 },
+                  ],
+                  why: "提灯照路",
+                },
+              },
+              { name: "move", input: { who: "player", to: "灯塔" } },
+              { name: "move", input: { who: "林澄", to: "暗室" } },
+            ],
+          },
+          "你提起风灯走上灯塔。",
+          // Turn 3: secret manifest given to player -> now public in turn output, /state, and /log!
+          {
+            toolCalls: [
+              {
+                name: "give",
+                input: {
+                  gives: [
+                    { thing: "旧货单", from: "玛拉", to: "player", count: 1 },
+                  ],
+                  why: "交给你查验",
+                },
+              },
+            ],
+          },
+          "玛拉把半本旧货单交给了你。",
+          // Turn 4: player returns manifest -> still public in /log!
+          {
+            toolCalls: [
+              {
+                name: "give",
+                input: {
+                  gives: [
+                    { thing: "旧货单", from: "player", to: "林澄", count: 1 },
+                  ],
+                  why: "归还货单",
+                },
+              },
+            ],
+          },
+          "你把旧货单还给了林澄。",
+        ]),
+        keeper: scriptedModel([
+          { toolCalls: [{ name: "record", input: { summary: "抵港" } }] },
+          { toolCalls: [{ name: "record", input: { summary: "登塔" } }] },
+          { toolCalls: [{ name: "record", input: { summary: "接过货单" } }] },
+          { toolCalls: [{ name: "record", input: { summary: "归还货单" } }] },
+        ]),
+      },
+      io: buf.io,
+    });
+    expect(res.exitCode).toBe(0);
+
+    const out = buf.out.join("\n");
+    const beforeManifestIdx = out.indexOf("玛拉把半本旧货单交给了你。");
+    const beforeManifest = out.slice(0, beforeManifestIdx);
+    const afterManifest = out.slice(beforeManifestIdx);
+
+    // Before player owns it: secret manifest and secret place are never shown in turns, /state, or /log!
+    expect(beforeManifest).not.toContain("旧货单");
+    expect(beforeManifest).not.toContain("暗中转交");
+    expect(beforeManifest).not.toContain("暗室");
+    expect(beforeManifest).toContain("Place: 码头");
+    expect(beforeManifest).toContain("Carrying: (nothing)");
+    expect(beforeManifest).toContain("码头 -> player: 风灯 x1 — 提灯照路");
+    expect(beforeManifest).toContain("player moved to 灯塔");
+    expect(beforeManifest).toContain("Place: 灯塔");
+    expect(beforeManifest).toContain("Carrying: 风灯 x1");
+
+    // Once player receives it: visible in turn output, /state, and /log, and stays visible after returning!
+    expect(afterManifest).toContain("玛拉 -> player: 旧货单 x1 — 交给你查验");
+    expect(afterManifest).toContain("Carrying: 风灯 x1, 旧货单 x1");
+    expect(afterManifest).toContain("player -> 林澄: 旧货单 x1 — 归还货单");
+    expect(afterManifest).not.toContain("暗室");
+  });
+
+  it("hides the shared why of a give batch whenever any entry in the batch is hidden", async () => {
+    const tmp = makeTempDir();
+    const pkgDir = path.join(tmp, "world");
+    const { mkdirSync } = await import("node:fs");
+    mkdirSync(pkgDir, { recursive: true });
+    writeFileSync(
+      path.join(pkgDir, "package.yaml"),
+      "kind: world\nid: w\nname: W\nstart: s\n",
+    );
+    writeFileSync(
+      path.join(pkgDir, "items.yaml"),
+      [
+        "items:",
+        "  - { type: note, id: s, text: Hello }",
+        "  - { type: character, id: a, name: A }",
+        "  - { type: character, id: b, name: B }",
+        "  - { type: thing, id: coin, name: Coin, stock: { a: 1 } }",
+        "  - { type: thing, id: diary, name: BlackDiary, secret: true, stock: { a: 1 } }",
+      ].join("\n"),
+    );
+
+    const buf = makeBufferIO();
+    const res = await runPlay({
+      dir: pkgDir,
+      say: ["/log", "/quit"],
+      models: {
+        host: scriptedModel([
+          {
+            toolCalls: [
+              {
+                name: "give",
+                input: {
+                  gives: [
+                    { thing: "coin", from: "a", to: "player", count: 1 },
+                    { thing: "diary", from: "a", to: "b", count: 1 },
+                  ],
+                  why: "A trades BlackDiary for one coin",
+                },
+              },
+            ],
+          },
+          "Hello.",
+        ]),
+        keeper: scriptedModel([
+          { toolCalls: [{ name: "record", input: { summary: "Open." } }] },
+        ]),
+      },
+      io: buf.io,
+    });
+    expect(res.exitCode).toBe(0);
+    const out = buf.out.join("\n");
+    expect(out).toContain("A -> player: Coin x1");
+    expect(out).not.toContain("BlackDiary");
+    expect(out).not.toContain("A trades BlackDiary");
   });
 });

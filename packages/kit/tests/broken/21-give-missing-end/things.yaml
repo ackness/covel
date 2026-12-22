@@ -1,0 +1,5 @@
+type: thing
+items:
+  - id: lamp
+    name: Lamp
+    stock: { player: 1 }

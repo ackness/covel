@@ -4,6 +4,9 @@ import {
   fitFairShare,
   fitPackageBlock,
   fitStoryBlock,
+  formatHeldList,
+  formatHolderLabel,
+  formatPlaceLabel,
   formatSpecSummary,
   formatStateValues,
   formatValue,
@@ -15,17 +18,22 @@ import {
 import { fieldsToJsonSchema, locate, unresolved } from "../items/index.js";
 import { createSearch, type SearchDoc } from "../search.js";
 import {
+  cmpRef,
   formatUnresolved,
+  heldBy,
+  holdersOf,
+  placeOf,
   type Draft,
   type GameState,
 } from "../state/index.js";
-import type {
-  Ability,
-  CharacterItem,
-  Item,
-  Json,
-  Library,
-  StateItem,
+import {
+  PLAYER,
+  type Ability,
+  type CharacterItem,
+  type Item,
+  type Json,
+  type Library,
+  type StateItem,
 } from "../types.js";
 import { isRecord } from "../values.js";
 import type { AbilityRegistry } from "./abilities.js";
@@ -51,14 +59,16 @@ function itemBody(
   chars: readonly CharacterItem[],
   extra?: string,
 ): string {
+  const locked = item.type === "thing" && item.byOwner ? " [locked]" : "";
+  const secret = item.secret ? " [secret]" : "";
   const parts = [
-    `${item.ref} (${oneLine(item.name)}) [${item.type === "other" ? item.typeName : item.type}]${item.secret ? " [secret]" : ""}`,
+    `${item.ref} (${oneLine(item.name)}) [${item.type === "other" ? item.typeName : item.type}]${locked}${secret}`,
   ];
   if (item.type === "playbook" && item.summary)
     parts.push(`Summary: ${neutralizeTags(item.summary)}`);
   if (item.type === "state") {
     parts.push(
-      `Spec: ${formatSpecSummary(item.spec)}${item.each ? ` | each ${item.each}` : ""}${item.byCode ? " | by code only" : ""}`,
+      `Spec: ${formatSpecSummary(item.spec)}${item.each ? ` | each ${item.each}` : ""}${item.byOwner ? " | locked" : ""}`,
     );
     if (item.rule) parts.push(`Rule: ${neutralizeTags(item.rule)}`);
     parts.push(`Value: ${formatStateValues(item, draft, chars)}`);
@@ -126,15 +136,41 @@ function readRef(ref: string, ctx: LookContext): string {
 
   const all = [...lib.items.values()];
   const chars = all.filter((i): i is CharacterItem => i.type === "character");
+  const hasPlaces = all.some((i) => i.type === "place");
+  const hasThings = all.some((i) => i.type === "thing");
   const parts: LookPart[] = [];
 
-  const res = lib.resolve(ref);
+  const playerKeyword = ref.toLowerCase() === PLAYER;
+  const res = playerKeyword ? undefined : lib.resolve(ref);
   const loc =
-    !res.ok && (ref.includes("[") || ref.includes("."))
+    res && !res.ok && (ref.includes("[") || ref.includes("."))
       ? locate(lib, ref)
       : undefined;
 
-  if (res.ok) {
+  if (playerKeyword) {
+    if (hasPlaces || hasThings) {
+      const details = [formatHolderLabel(PLAYER, lib, draft.state, true)];
+      if (hasPlaces)
+        details.push(
+          `At: ${formatPlaceLabel(placeOf(PLAYER, lib, draft.state), lib, true)}`,
+        );
+      if (hasThings) {
+        const carried = heldBy(PLAYER, lib, draft.state);
+        details.push(
+          `Carrying: ${carried.length > 0 ? formatHeldList(carried, true) : "nothing"}`,
+        );
+      }
+      parts.push({ kind: "text", text: details.join("\n") });
+    } else {
+      const primary = draft.state.players[0];
+      const ch = primary ? lib.items.get(primary) : undefined;
+      parts.push(
+        ch
+          ? { kind: "pkg", id: ch.package, body: itemBody(ch, draft, chars) }
+          : { kind: "text", text: "player: no character chosen yet." },
+      );
+    }
+  } else if (res?.ok) {
     const item = lib.items.get(res.ref)!;
     parts.push({
       kind: "pkg",
@@ -143,6 +179,21 @@ function readRef(ref: string, ctx: LookContext): string {
     });
     pushAbout(parts, lib, item.ref, draft, chars);
     if (item.type === "character") {
+      const details: string[] = [];
+      if (hasPlaces) {
+        details.push(
+          `At: ${formatPlaceLabel(placeOf(item.ref, lib, draft.state), lib, true)}`,
+        );
+      }
+      if (hasThings) {
+        const carried = heldBy(item.ref, lib, draft.state);
+        details.push(
+          `Carrying: ${carried.length > 0 ? formatHeldList(carried, true) : "nothing"}`,
+        );
+      }
+      if (details.length > 0)
+        parts.push({ kind: "text", text: details.join("\n") });
+
       const charStates = all.filter(
         (i): i is StateItem => i.type === "state" && i.each === "character",
       );
@@ -159,6 +210,32 @@ function readRef(ref: string, ctx: LookContext): string {
               .join("\n"),
         });
       }
+    } else if (item.type === "place") {
+      const primary = draft.state.players[0];
+      const people: string[] = [];
+      if (placeOf(PLAYER, lib, draft.state) === item.ref)
+        people.push(formatHolderLabel(PLAYER, lib, draft.state, true));
+      for (const ch of [...chars].sort((a, b) => cmpRef(a.ref, b.ref))) {
+        if (ch.ref === primary) continue;
+        if (placeOf(ch.ref, lib, draft.state) === item.ref)
+          people.push(formatHolderLabel(ch.ref, lib, draft.state, true));
+      }
+      const details = [
+        `People here: ${people.length > 0 ? people.join(", ") : "nobody"}`,
+      ];
+      if (hasThings) {
+        const here = heldBy(item.ref, lib, draft.state);
+        details.push(
+          `Things here: ${here.length > 0 ? formatHeldList(here, true) : "nothing"}`,
+        );
+      }
+      parts.push({ kind: "text", text: details.join("\n") });
+    } else if (item.type === "thing") {
+      const holders = holdersOf(item, lib, draft.state);
+      parts.push({
+        kind: "text",
+        text: `Held by: ${holders.length > 0 ? holders.map((h) => `${formatHolderLabel(h.holder, lib, draft.state, true)} x${h.count}`).join(", ") : "nobody"}`,
+      });
     }
   } else if (loc?.ok) {
     const extra =
@@ -189,7 +266,7 @@ function readRef(ref: string, ctx: LookContext): string {
 
   if (parts.length > 0) return fitLookParts(parts, LOOK_BUDGET);
   if (loc && !loc.ok) return formatUnresolved(loc);
-  return !res.ok ? formatUnresolved(unresolved("item", ref, res)) : "";
+  return res && !res.ok ? formatUnresolved(unresolved("item", ref, res)) : "";
 }
 
 export function handleLook(input: Json, ctx: LookContext): string {

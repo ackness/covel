@@ -1,0 +1,7 @@
+type: trigger
+items:
+  - id: peek-weather
+    when:
+      "covel/weather#sky": fog
+    do:
+      - tell: The fog thickens.

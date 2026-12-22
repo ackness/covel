@@ -1,3 +1,4 @@
+kind: plugin
 id: covel/weather
 name: 天气
 version: 1.0.0

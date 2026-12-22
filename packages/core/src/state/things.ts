@@ -1,0 +1,208 @@
+/**
+ * Pure inventory, location and secret-thing visibility calculations.
+ * `libraryInPlay` is the single place that turns revealed secret things public.
+ */
+import { extendLibrary } from "../items/index.js";
+import {
+  NONE,
+  PLAYER,
+  type Holder,
+  type Item,
+  type Library,
+  type ThingItem,
+} from "../types.js";
+import { cmpRef, type GameState } from "./fold.js";
+
+/** Maps the primary player character's ref to PLAYER; leaves other holders unchanged. */
+export function canonicalHolder(holder: string, state: GameState): string {
+  const primary = state.players[0];
+  return primary !== undefined && holder === primary ? PLAYER : holder;
+}
+
+const ownStock = (thing: ThingItem, key: string): number =>
+  Object.hasOwn(thing.stock, key) ? thing.stock[key]! : 0;
+
+/** Opening count for `holder`, folding the primary player character into PLAYER. */
+export function openingStock(
+  thing: ThingItem,
+  holder: string,
+  state: GameState,
+): number {
+  const h = canonicalHolder(holder, state);
+  if (h !== PLAYER) return ownStock(thing, h);
+  const primary = state.players[0];
+  return (
+    ownStock(thing, PLAYER) +
+    (primary !== undefined ? ownStock(thing, primary) : 0)
+  );
+}
+
+/** True once the player has touched this thing via give, or currently holds at least one. */
+export function hasPlayerEverHeld(thing: ThingItem, state: GameState): boolean {
+  return (
+    state.playerTouchedThings.has(thing.ref) ||
+    thingCount(thing, PLAYER, state) > 0
+  );
+}
+
+function isItemSecret(item: Item, state: GameState): boolean {
+  if (!item.secret) return false;
+  if (item.type !== "thing") return true;
+  return !hasPlayerEverHeld(item, state);
+}
+
+/**
+ * The library as it stands in play: includes created items, and clears `secret`
+ * on any thing the player has ever held. Everything else only checks `item.secret`.
+ * Returns `library` unchanged when no item is added or flipped.
+ */
+export function libraryInPlay(library: Library, state: GameState): Library {
+  const updates: Item[] = [];
+  for (const item of library.items.values()) {
+    if (state.created.has(item.ref)) continue;
+    if (item.secret && !isItemSecret(item, state))
+      updates.push({ ...item, secret: false });
+  }
+  for (const item of state.created.values()) {
+    const next =
+      item.secret && !isItemSecret(item, state)
+        ? { ...item, secret: false }
+        : item;
+    const cur = library.items.get(next.ref);
+    if (!cur || cur.secret !== next.secret) updates.push(next);
+  }
+  return updates.length > 0 ? extendLibrary(library, updates) : library;
+}
+
+/** Current count = opening stock + logged deltas. */
+export function thingCount(
+  thing: ThingItem,
+  holder: string,
+  state: GameState,
+): number {
+  const h = canonicalHolder(holder, state);
+  const deltas = state.thingDeltas.get(thing.ref);
+  if (h !== PLAYER)
+    return openingStock(thing, h, state) + (deltas?.get(h) ?? 0);
+  const primary = state.players[0];
+  return (
+    openingStock(thing, PLAYER, state) +
+    (deltas?.get(PLAYER) ?? 0) +
+    (primary !== undefined ? (deltas?.get(primary) ?? 0) : 0)
+  );
+}
+
+/** Everything `holder` currently has (count > 0), sorted by thing ref. */
+export function heldBy(
+  holder: string,
+  library: Library,
+  state: GameState,
+): { readonly thing: ThingItem; readonly count: number }[] {
+  const out: { readonly thing: ThingItem; readonly count: number }[] = [];
+  for (const item of library.items.values()) {
+    if (item.type !== "thing") continue;
+    const count = thingCount(item, holder, state);
+    if (count > 0) out.push({ thing: item, count });
+  }
+  out.sort((a, b) => cmpRef(a.thing.ref, b.thing.ref));
+  return out;
+}
+
+/** Everyone holding at least one of `thing`, PLAYER first then sorted by ref. */
+export function holdersOf(
+  thing: ThingItem,
+  library: Library,
+  state: GameState,
+): { readonly holder: Holder; readonly count: number }[] {
+  const candidates = new Set<string>([PLAYER]);
+  for (const h of Object.keys(thing.stock))
+    candidates.add(canonicalHolder(h, state));
+  const deltas = state.thingDeltas.get(thing.ref);
+  if (deltas)
+    for (const h of deltas.keys()) candidates.add(canonicalHolder(h, state));
+
+  const out: { readonly holder: Holder; readonly count: number }[] = [];
+  for (const h of candidates) {
+    if (h !== PLAYER && !library.items.has(h)) continue;
+    const count = thingCount(thing, h, state);
+    if (count > 0) out.push({ holder: h, count });
+  }
+  out.sort((a, b) =>
+    a.holder === b.holder
+      ? 0
+      : a.holder === PLAYER
+        ? -1
+        : b.holder === PLAYER
+          ? 1
+          : cmpRef(a.holder, b.holder),
+  );
+  return out;
+}
+
+/**
+ * Current place of a character or PLAYER, or undefined when unknown.
+ * Player precedence: latest move > start (if a place) > played character's `at`.
+ */
+export function placeOf(
+  who: Holder,
+  library: Library,
+  state: GameState,
+): string | undefined {
+  const h = canonicalHolder(who, state);
+  const validPlace = (ref: string | undefined): string | undefined =>
+    ref && ref !== NONE && library.items.get(ref)?.type === "place"
+      ? ref
+      : undefined;
+
+  if (h === PLAYER) {
+    if (state.places.has(PLAYER)) return validPlace(state.places.get(PLAYER));
+    const primary = state.players[0];
+    if (primary !== undefined && state.places.has(primary))
+      return validPlace(state.places.get(primary));
+    const startPlace = validPlace(library.start);
+    if (startPlace) return startPlace;
+    if (primary !== undefined) {
+      const ch = library.items.get(primary);
+      if (ch?.type === "character") return validPlace(ch.at);
+    }
+    return undefined;
+  }
+
+  if (state.places.has(h)) return validPlace(state.places.get(h));
+  const ch = library.items.get(h);
+  return ch?.type === "character" ? validPlace(ch.at) : undefined;
+}
+
+/**
+ * Checks whether every holder ends with >= 0 after the whole exchange.
+ * Returns a human/agent-readable refusal reason, or undefined.
+ */
+export function checkGiveDeltas(
+  deltas: ReadonlyMap<string, ReadonlyMap<string, number>>,
+  library: Library,
+  state: GameState,
+): string | undefined {
+  const errors: string[] = [];
+  for (const thingRef of [...deltas.keys()].sort(cmpRef)) {
+    const thing = library.items.get(thingRef);
+    if (thing?.type !== "thing") continue;
+    const byHolder = deltas.get(thingRef)!;
+    const holders = [...byHolder.keys()].sort((a, b) =>
+      a === b ? 0 : a === PLAYER ? -1 : b === PLAYER ? 1 : cmpRef(a, b),
+    );
+    for (const holder of holders) {
+      const after = thingCount(thing, holder, state) + byHolder.get(holder)!;
+      if (after >= 0) continue;
+      const holderItem =
+        holder === PLAYER ? undefined : library.items.get(holder);
+      const who =
+        holder === PLAYER
+          ? PLAYER
+          : holderItem
+            ? `${holderItem.name} (${holderItem.ref})`
+            : holder;
+      errors.push(`${who} is short ${-after} of ${thing.name} (${thing.ref})`);
+    }
+  }
+  return errors.length > 0 ? errors.join("; ") : undefined;
+}

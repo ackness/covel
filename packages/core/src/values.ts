@@ -8,6 +8,8 @@ const MAX_TEXT = 4_000;
 const MAX_LIST = 200;
 const MAX_KEYS = 200;
 const MAX_DEPTH = 6;
+/** Maximum count for one opening stock entry, created thing, or give entry. */
+export const MAX_THING_COUNT = 1_000_000_000;
 
 type JsonRecord = Readonly<Record<string, Json>>;
 

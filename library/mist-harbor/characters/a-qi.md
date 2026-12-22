@@ -2,6 +2,7 @@
 type: character
 id: a-qi
 name: 阿七
+at: reef-channel
 keys: [拾潮人, 学徒, 阿七, 沉船]
 role: 拾潮人与修钟学徒
 ---

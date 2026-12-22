@@ -26,15 +26,50 @@ export async function fireTrigger(
 ): Promise<void> {
   draft.push({ type: "trigger", trigger: trigger.ref, status: "fired" });
   const actor: Actor = { kind: "trigger", ref: trigger.ref };
+  const gives = trigger.do.filter(
+    (a): a is Extract<TriggerAction, { kind: "give" }> => a.kind === "give",
+  );
+  let gave = false;
   for (const action of trigger.do) {
+    if (action.kind === "give") {
+      if (gave) continue;
+      gave = true;
+      if (!runGiveBatch(trigger, actor, gives, draft)) break;
+      continue;
+    }
     if (!(await runAction(trigger, actor, action, draft, env))) break;
   }
+}
+
+function runGiveBatch(
+  trigger: TriggerItem,
+  actor: Actor,
+  gives: readonly Extract<TriggerAction, { kind: "give" }>[],
+  draft: Draft,
+): boolean {
+  const res = draft.give(actor, {
+    gives: gives.map(({ thing, from, to, count }) => ({
+      thing,
+      from,
+      to,
+      count,
+    })),
+    why: trigger.secret ? "" : trigger.name,
+  });
+  if (typeof res !== "string") return true;
+  draft.problems.push({
+    level: "error",
+    package: trigger.package,
+    item: trigger.ref,
+    message: `Trigger "${trigger.ref}" failed to give: ${res}`,
+  });
+  return false;
 }
 
 async function runAction(
   trigger: TriggerItem,
   actor: Actor,
-  action: TriggerAction,
+  action: Exclude<TriggerAction, { kind: "give" }>,
   draft: Draft,
   env: AbilityEnv,
 ): Promise<boolean> {
@@ -101,7 +136,7 @@ export async function runTriggers(
       ? judged?.watched.has(t.ref)
         ? judged.happened.has(t.ref)
         : undefined
-      : evaluateCondition(t.when, draft);
+      : evaluateCondition(t.when, draft, t.package);
 
   let fired = true;
   while (fired) {

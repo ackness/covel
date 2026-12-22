@@ -1,0 +1,8 @@
+type: trigger
+items:
+  - id: drop-lamp
+    when: { turn: 2 }
+    do:
+      - give:
+          thing: lamp
+          from: player

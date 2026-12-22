@@ -5,6 +5,7 @@ import type {
   Condition,
   Json,
   Library,
+  PackageInfo,
   Problem,
   StateItem,
   TriggerAction,
@@ -13,20 +14,23 @@ import type {
 } from "../types.js";
 import { allMisfits, misfit } from "../values.js";
 import { fieldHint, hintOf, nearest } from "./near.js";
-import { locate, unresolved } from "./resolve.js";
+import { locate, resolveHolder, unresolved } from "./resolve.js";
 import { createReporter, subReport, type Report } from "./report.js";
 
 export const ABILITY_NAME = /^[a-z][a-zA-Z0-9_-]{0,40}$/;
-interface Ctx {
+
+/** What the triggers of one package may name; the same for all of them. */
+export interface TriggerScope {
   readonly from: string;
+  readonly kind: PackageInfo["kind"];
+  readonly needs: ReadonlySet<string>;
   readonly library: Library;
   readonly uncheckedCode: ReadonlySet<string>;
 }
 
 export function resolveTrigger(
   trigger: TriggerItem,
-  library: Library,
-  uncheckedCode: ReadonlySet<string>,
+  ctx: TriggerScope,
   problems: Problem[],
 ): TriggerItem | undefined {
   const rep = createReporter(problems, {
@@ -34,7 +38,6 @@ export function resolveTrigger(
     item: trigger.id,
     source: trigger.source,
   });
-  const ctx: Ctx = { from: trigger.package, library, uncheckedCode };
   const when =
     typeof trigger.when === "string"
       ? trigger.when
@@ -45,7 +48,37 @@ export function resolveTrigger(
   return rep.failed() ? undefined : { ...trigger, when, do: actions };
 }
 
-function resolveCond(cond: Condition, ctx: Ctx, report: Report): Condition {
+/** Checks package scope before lookup so out-of-scope errors never leak secrets. */
+function checkScope(
+  rawRef: string,
+  pkg: string | undefined,
+  ctx: TriggerScope,
+  report: Report,
+  field?: string,
+): boolean {
+  if (!pkg || pkg === ctx.from) return true;
+  if (ctx.kind === "world") {
+    report(
+      `world trigger cannot reference "${rawRef}" from package "${pkg}"; world triggers can only use items of "${ctx.from}"`,
+      { field },
+    );
+    return false;
+  }
+  if (!ctx.needs.has(pkg)) {
+    report(
+      `trigger in "${ctx.from}" cannot reference "${rawRef}" because "${pkg}" is not in "needs"`,
+      { field, hint: hintOf(nearest(pkg, [ctx.from, ...ctx.needs], 1)) },
+    );
+    return false;
+  }
+  return true;
+}
+
+function resolveCond(
+  cond: Condition,
+  ctx: TriggerScope,
+  report: Report,
+): Condition {
   if ("all" in cond)
     return { all: cond.all.map((c) => resolveCond(c, ctx, report)) };
   if ("any" in cond)
@@ -73,7 +106,7 @@ function resolveCond(cond: Condition, ctx: Ctx, report: Report): Condition {
 
 function resolveAction(
   action: TriggerAction,
-  ctx: Ctx,
+  ctx: TriggerScope,
   report: Report,
 ): TriggerAction | undefined {
   const sr = subReport(report, action.at ?? "do");
@@ -81,9 +114,9 @@ function resolveAction(
   if (action.kind === "set" || action.kind === "add") {
     const t = resolveState(action.state, ctx, false, sr);
     if (!t) return undefined;
-    if (t.state.byCode && t.state.package !== ctx.from)
+    if (t.state.byOwner && t.state.package !== ctx.from)
       return sr(
-        `state "${t.state.ref}" has by: code and can only be changed by "${t.state.package}"`,
+        `state "${t.state.ref}" has by: owner and can only be changed by "${t.state.package}"`,
       );
     if (action.kind === "add")
       return t.spec && t.spec.kind !== "number"
@@ -96,8 +129,56 @@ function resolveAction(
         })
       : { kind: "set", state: t.ref, value: action.value };
   }
+  if (action.kind === "give") {
+    let thingRef: string | undefined;
+    const tp = parseRef(action.thing);
+    if (checkScope(action.thing, tp?.package, ctx, sr, "thing")) {
+      const res = ctx.library.resolve(action.thing, ctx.from);
+      if (!res.ok) {
+        const { reason, hint } = unresolved("thing", action.thing, res);
+        sr(reason, { field: "thing", hint });
+      } else {
+        const item = ctx.library.items.get(res.ref)!;
+        if (item.type !== "thing")
+          sr(`"${action.thing}" is a ${item.type}, not a thing`, {
+            field: "thing",
+          });
+        else if (item.byOwner && item.package !== ctx.from)
+          sr(
+            `thing "${item.ref}" has by: owner and can only be given by "${item.package}"`,
+            { field: "thing" },
+          );
+        else thingRef = item.ref;
+      }
+    }
 
+    const resolveEnd = (
+      raw: string,
+      field: "from" | "to",
+    ): string | undefined => {
+      const ep = parseRef(raw);
+      if (!checkScope(raw, ep?.package, ctx, sr, field)) return undefined;
+      const res = resolveHolder(ctx.library, raw, {
+        from: ctx.from,
+        allowNone: true,
+      });
+      if (!res.ok) {
+        sr(res.reason, { field, hint: res.hint });
+        return undefined;
+      }
+      return res.ref;
+    };
+    const from = resolveEnd(action.from, "from");
+    const to = resolveEnd(action.to, "to");
+    return thingRef && from && to
+      ? { kind: "give", thing: thingRef, from, to, count: action.count }
+      : undefined;
+  }
+
+  if (ctx.kind === "world") return sr('a world trigger cannot use "call"');
   const p = parseRef(action.ability);
+  if (!checkScope(action.ability, p?.package, ctx, sr, "ability"))
+    return undefined;
   const owner = p?.package ?? ctx.from;
   if (p && !p.key && !p.path.length && ctx.uncheckedCode.has(owner))
     return ABILITY_NAME.test(p.id)
@@ -124,12 +205,22 @@ function resolveAction(
 /** Resolves a state ref via locate() and walks its ValueSpec along `.path`. */
 function resolveState(
   rawState: string,
-  ctx: Ctx,
+  ctx: TriggerScope,
   allowWildcard: boolean,
   report: Report,
 ):
   | { ref: string; state: StateItem; spec?: ValueSpec; path: readonly string[] }
   | undefined {
+  const p = parseRef(rawState);
+  if (p) {
+    const base = p.package ? `${p.package}#${p.id}` : p.id;
+    if (!checkScope(base, p.package, ctx, report)) return undefined;
+    if (p.key && p.key !== "*") {
+      const kp = parseRef(p.key);
+      if (kp?.package && !checkScope(p.key, kp.package, ctx, report))
+        return undefined;
+    }
+  }
   const loc = locate(ctx.library, rawState, ctx.from);
   if (!loc.ok) return report(loc.reason, { hint: loc.hint });
   if (loc.key === "*" && !allowWildcard)

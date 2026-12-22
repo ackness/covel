@@ -117,17 +117,27 @@ ${lines.map((l) => `  - ${l}`).join("\n")}
 
 function makeTinyWorld(
   dir: string,
-  opts: { codeJs?: string; hiddenCode?: string; statesYaml?: string } = {},
+  opts: { statesYaml?: string } = {},
 ): string {
   mkdirSync(dir, { recursive: true });
   writeFileSync(
     path.join(dir, "package.yaml"),
-    "id: w\nname: W\nstart: intro\n",
+    "kind: world\nid: w\nname: W\nstart: intro\n",
   );
   writeFileSync(path.join(dir, "intro.md"), "---\nid: intro\n---\nStart.\n");
   if (opts.statesYaml) {
     writeFileSync(path.join(dir, "states.yaml"), opts.statesYaml);
   }
+  return dir;
+}
+
+function makeTinyCodePlugin(
+  dir: string,
+  id: string,
+  opts: { codeJs?: string; hiddenCode?: string } = {},
+): string {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(dir, "package.yaml"), `kind: plugin\nid: ${id}\n`);
   if (opts.codeJs !== undefined || opts.hiddenCode !== undefined) {
     mkdirSync(path.join(dir, "code"), { recursive: true });
     if (opts.codeJs !== undefined)
@@ -229,14 +239,15 @@ describe("trial money safety: locks, ledger integrity, fatal 429, worker errors,
   it("locks outDir under --yes, rejects missing setup.json/calls.log, fixes unterminated calls.log, and archives partial dirs", async () => {
     const tmp = makeTempDir();
     const toml = writeTestToml(tmp);
-    const pkgDir = makeTinyWorld(path.join(tmp, "world"), {
+    makeTinyWorld(path.join(tmp, "world"));
+    const pkgDir = makeTinyCodePlugin(path.join(tmp, "plug"), "plug", {
       codeJs: "export default { abilities: {} };\n",
       hiddenCode: "// secret rules v1\n",
     });
     const trialFile = path.join(tmp, "t.yaml");
     writeFileSync(
       trialFile,
-      `name: safety\narms:\n  a:\n    - ./world\n  b:\n    - ./world\nlines:\n  - one\n  - two\n`,
+      `name: safety\narms:\n  a:\n    - ./world\n    - ./plug\n  b:\n    - ./world\n    - ./plug\nlines:\n  - one\n  - two\n`,
     );
 
     // 1. Non-empty outDir with no setup.json is refused.
@@ -385,16 +396,21 @@ describe("trial money safety: locks, ledger integrity, fatal 429, worker errors,
     const toml = writeTestToml(tmp);
     const events: string[] = [];
     const markerFile = path.join(tmp, "imported.txt");
-    const pkgDir = makeTinyWorld(path.join(tmp, "code-world"), {
-      codeJs: `import { appendFileSync } from "node:fs";
+    makeTinyWorld(path.join(tmp, "world"));
+    const pkgDir = makeTinyCodePlugin(
+      path.join(tmp, "code-plug"),
+      "code-plug",
+      {
+        codeJs: `import { appendFileSync } from "node:fs";
 appendFileSync(${JSON.stringify(markerFile)}, "import\\n");
 export default { abilities: {} };
 `,
-    });
+      },
+    );
     const trialFile = path.join(tmp, "t.yaml");
     writeFileSync(
       trialFile,
-      `name: order\narms:\n  a:\n    - ./code-world\n  b:\n    - ./code-world\nlines:\n  - hi\n`,
+      `name: order\narms:\n  a:\n    - ./world\n    - ./code-plug\n  b:\n    - ./world\n    - ./code-plug\nlines:\n  - hi\n`,
     );
     const outDir = path.join(tmp, "out");
 
@@ -439,14 +455,17 @@ export default { abilities: {} };
     // When nothing is left to run (cap already reached), no code is imported.
     const out2 = path.join(tmp, "out2");
     const marker2 = path.join(tmp, "imported2.txt");
-    makeTinyWorld(path.join(tmp, "code-world-2"), {
+    makeTinyCodePlugin(path.join(tmp, "code-plug-2"), "code-plug-2", {
       codeJs: `import { appendFileSync } from "node:fs";
 appendFileSync(${JSON.stringify(marker2)}, "import\\n");
 export default { abilities: {} };
 `,
     });
     const t2 = path.join(tmp, "t2.yaml");
-    writeFileSync(t2, `arms:\n  a:\n    - ./code-world-2\nlines:\n  - hi\n`);
+    writeFileSync(
+      t2,
+      `arms:\n  a:\n    - ./world\n    - ./code-plug-2\nlines:\n  - hi\n`,
+    );
     mkdirSync(out2, { recursive: true });
     // Run dry-run first? Write a complete trial with no code, or complete 1 run and re-run:
     const doneRes = await runTrial({
@@ -969,7 +988,8 @@ describe("trial numbers: scoring isolation, forged text, catch-up, repeated call
   it("counts ability named constructor safely, keeps settle problems without false keeperFailed, and counts parallel ctx.ask calls", async () => {
     const tmp = makeTempDir();
     const toml = writeTestToml(tmp);
-    makeTinyWorld(path.join(tmp, "par-pkg"), {
+    makeTinyWorld(path.join(tmp, "par-world"));
+    makeTinyCodePlugin(path.join(tmp, "par-pkg"), "par-pkg", {
       codeJs: `export default {
   abilities: {
     constructor: {
@@ -990,7 +1010,7 @@ describe("trial numbers: scoring isolation, forged text, catch-up, repeated call
     const trialFile = path.join(tmp, "par.yaml");
     writeFileSync(
       trialFile,
-      `name: parallel\narms:\n  par:\n    - ./par-pkg\nlines:\n  - run dual ask\n`,
+      `name: parallel\narms:\n  par:\n    - ./par-world\n    - ./par-pkg\nlines:\n  - run dual ask\n`,
     );
     const outDir = path.join(tmp, "out");
 

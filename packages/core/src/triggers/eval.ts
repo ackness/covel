@@ -39,14 +39,25 @@ function compare(value: Json | undefined, test: Comparison): Truth {
   return true;
 }
 
-export function evaluateCondition(condition: Condition, draft: Draft): Truth {
+export function evaluateCondition(
+  condition: Condition,
+  draft: Draft,
+  triggerPackage?: string,
+): Truth {
   if ("any" in condition)
-    return some(condition.any.map((c) => evaluateCondition(c, draft)));
+    return some(
+      condition.any.map((c) => evaluateCondition(c, draft, triggerPackage)),
+    );
   if ("all" in condition)
     return not(
-      some(condition.all.map((c) => not(evaluateCondition(c, draft)))),
+      some(
+        condition.all.map((c) =>
+          not(evaluateCondition(c, draft, triggerPackage)),
+        ),
+      ),
     );
-  if ("not" in condition) return not(evaluateCondition(condition.not, draft));
+  if ("not" in condition)
+    return not(evaluateCondition(condition.not, draft, triggerPackage));
   if (condition.state === "turn") return compare(draft.turn, condition.test);
 
   const loc = locate(draft.library, condition.state);
@@ -54,7 +65,12 @@ export function evaluateCondition(condition: Condition, draft: Draft): Truth {
 
   if (loc.key === "*") {
     const chars = [...draft.library.items.values()]
-      .filter((i) => i.type === "character")
+      .filter(
+        (i) =>
+          i.type === "character" &&
+          (!i.secret ||
+            (triggerPackage !== undefined && i.package === triggerPackage)),
+      )
       .map((i) => i.ref);
     if (chars.length === 0) return undefined;
     return some(

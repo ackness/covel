@@ -2,7 +2,9 @@
  * Builds an immutable Library from LoadedPackages and optional code modules.
  * Re-exports extendLibrary, restrictLibrary and locate.
  */
+import { parseRef } from "../refs.js";
 import {
+  PLAYER,
   type Ability,
   type AbilityCode,
   type Item,
@@ -22,18 +24,28 @@ import {
   extendLibrary,
   locate,
   makeLibrary,
+  resolveHolder,
+  resolvePlace,
   restrictLibrary,
   unresolved,
   type LocatedState,
+  type ResolvedRef,
 } from "./resolve.js";
-import { ABILITY_NAME, resolveTrigger } from "./trigger-resolve.js";
+import {
+  ABILITY_NAME,
+  resolveTrigger,
+  type TriggerScope,
+} from "./trigger-resolve.js";
 
 export {
   extendLibrary,
   locate,
+  resolveHolder,
+  resolvePlace,
   restrictLibrary,
   unresolved,
   type LocatedState,
+  type ResolvedRef,
 };
 
 export interface BuildLibraryOptions {
@@ -55,6 +67,7 @@ export function buildLibrary(
     for (const problem of pkg.problems) problems.push(problem);
   const exported = new Map<string, Exports>();
   const active = chooseActive(packages, problems, (pkg) => {
+    if (pkg.info!.kind === "world") return undefined;
     if (unchecked || !pkg.hasCode) return undefined;
     const read = readExports(codeMap?.get(pkg.info!.id));
     if (typeof read === "string") return read;
@@ -64,8 +77,23 @@ export function buildLibrary(
 
   const code = loadCode(active, exported, unchecked, problems);
   const items = new Map<string, Item>();
-  for (const pkg of active.values())
-    for (const item of pkg.items) items.set(item.ref, item);
+  for (const pkg of active.values()) {
+    for (const item of pkg.items) {
+      if (
+        pkg.info!.kind === "world" &&
+        (item.type === "type" || item.type === "view")
+      ) {
+        reportAt(
+          problems,
+          itemWho(item),
+          `a world package cannot define a "${item.type}" item`,
+          { field: "type" },
+        );
+        continue;
+      }
+      items.set(item.ref, item);
+    }
+  }
 
   const base = {
     packages: [...active.values()].map((p) => p.info!),
@@ -75,11 +103,44 @@ export function buildLibrary(
     guards: code.guards,
     turnEnds: code.turnEnds,
   };
-  // Names mean the same for every item, also when some of them turn out broken.
+  resolvePlacesAndThings(
+    items,
+    makeLibrary({ ...base, items: new Map(items) }),
+    problems,
+  );
+  // Names mean the same for every trigger, also when some of them turn out broken.
+  // Compute each package's trigger lookup scope once rather than per trigger.
   const names = makeLibrary({ ...base, items: new Map(items) });
+  const pkgById = new Map(base.packages.map((p) => [p.id, p]));
+  const triggerScopeByPkg = new Map<string, TriggerScope>();
+  const triggerScopeFor = (pkg: string): TriggerScope => {
+    let scope = triggerScopeByPkg.get(pkg);
+    if (!scope) {
+      const info = pkgById.get(pkg);
+      const kind = info?.kind ?? "plugin";
+      const needs = new Set(kind === "plugin" ? (info?.needs ?? []) : []);
+      scope = {
+        from: pkg,
+        kind,
+        needs,
+        library: filterLibrary(
+          names,
+          (i) => i.package === pkg || (needs.has(i.package) && !i.secret),
+          (a) => a.package === pkg || needs.has(a.package),
+        ),
+        uncheckedCode: code.uncheckedCode,
+      };
+      triggerScopeByPkg.set(pkg, scope);
+    }
+    return scope;
+  };
   for (const item of names.items.values()) {
     if (item.type !== "trigger") continue;
-    const resolved = resolveTrigger(item, names, code.uncheckedCode, problems);
+    const resolved = resolveTrigger(
+      item,
+      triggerScopeFor(item.package),
+      problems,
+    );
     if (resolved) items.set(item.ref, resolved);
     else items.delete(item.ref);
   }
@@ -89,6 +150,36 @@ export function buildLibrary(
     ...base,
     ...resolveStarts(active, makeLibrary(base), problems),
   });
+}
+
+/** Lightweight scoped lookup view for build-time resolution and hints. */
+function filterLibrary(
+  library: Library,
+  keepItem: (item: Item) => boolean,
+  keepAbility?: (ability: Ability) => boolean,
+): Library {
+  const items = new Map<string, Item>();
+  for (const [ref, item] of library.items) {
+    if (keepItem(item)) items.set(ref, item);
+  }
+  if (!keepAbility) return makeLibrary({ ...library, items });
+  const abilities = new Map<string, Ability>();
+  for (const [ref, ability] of library.abilities) {
+    if (keepAbility(ability)) abilities.set(ref, ability);
+  }
+  return makeLibrary({ ...library, items, abilities });
+}
+
+function makeVisibleCache(library: Library): (pkg: string) => Library {
+  const byPkg = new Map<string, Library>();
+  return (pkg: string) => {
+    let lib = byPkg.get(pkg);
+    if (!lib) {
+      lib = filterLibrary(library, (i) => !i.secret || i.package === pkg);
+      byPkg.set(pkg, lib);
+    }
+    return lib;
+  };
 }
 
 function chooseActive(
@@ -192,6 +283,15 @@ function loadCode(
 
   for (const pkg of active.values()) {
     const id = pkg.info!.id;
+    if (pkg.info!.kind === "world") {
+      if (pkg.hasCode)
+        reportAt(
+          problems,
+          { package: id, source: { file: "code/index.js" } },
+          'a world package cannot contain "code/"',
+        );
+      continue;
+    }
     if (unchecked) {
       if (pkg.hasCode) uncheckedCode.add(id);
       continue;
@@ -260,15 +360,89 @@ function readAbility(
   };
 }
 
+/** Resolves character `at` (notice on miss) and thing `stock` (error drops item). */
+function resolvePlacesAndThings(
+  items: Map<string, Item>,
+  names: Library,
+  problems: Problem[],
+) {
+  const visibleFor = makeVisibleCache(names);
+
+  for (const item of [...items.values()]) {
+    if (item.type !== "character" || item.at === undefined) continue;
+    const res = resolvePlace(visibleFor(item.package), item.at, {
+      from: item.package,
+    });
+    if (res.ok) {
+      items.set(item.ref, { ...item, at: res.ref });
+    } else {
+      items.set(item.ref, { ...item, at: undefined });
+      reportAt(problems, itemWho(item), res.reason, {
+        field: "at",
+        hint: res.hint,
+        notice: true,
+      });
+    }
+  }
+
+  for (const item of [...items.values()]) {
+    if (item.type !== "thing") continue;
+    const visible = visibleFor(item.package);
+    const resolvedEntries: [string, number][] = [];
+    const seenResolved = new Set<string>();
+    let failed = false;
+    for (const [rawHolder, count] of Object.entries(item.stock)) {
+      const res = resolveHolder(visible, rawHolder, { from: item.package });
+      if (!res.ok) {
+        reportAt(problems, itemWho(item), res.reason, {
+          field: `stock.${rawHolder}`,
+          hint: res.hint,
+        });
+        failed = true;
+        continue;
+      }
+      if (seenResolved.has(res.ref)) {
+        reportAt(
+          problems,
+          itemWho(item),
+          `duplicate holder "${res.ref}" in "stock"`,
+          { field: `stock.${rawHolder}` },
+        );
+        failed = true;
+        continue;
+      }
+      seenResolved.add(res.ref);
+      resolvedEntries.push([res.ref, count]);
+    }
+    if (failed) {
+      items.delete(item.ref);
+    } else {
+      const resolvedStock = Object.fromEntries(resolvedEntries);
+      const startsWithPlayer = Object.hasOwn(resolvedStock, PLAYER);
+      const secret = item.secret && !startsWithPlayer;
+      if (item.secret && startsWithPlayer) {
+        reportAt(
+          problems,
+          itemWho(item),
+          `secret thing "${item.id}" starts with player, so it will not be secret`,
+          { field: "secret", notice: true },
+        );
+      }
+      items.set(item.ref, { ...item, secret, stock: resolvedStock });
+    }
+  }
+}
+
 /** An `about` that means nothing is dropped; the item itself stays readable. */
 function resolveAbout(
   items: Map<string, Item>,
   names: Library,
   problems: Problem[],
 ) {
+  const visibleFor = makeVisibleCache(names);
   for (const item of [...items.values()]) {
     if (item.about === undefined) continue;
-    const target = names.resolve(item.about, item.package);
+    const target = visibleFor(item.package).resolve(item.about, item.package);
     items.set(item.ref, { ...item, about: target.ok ? target.ref : undefined });
     if (target.ok) continue;
     const { reason, hint } = unresolved('"about" target', item.about, target);
@@ -344,13 +518,27 @@ function resolveStarts(
   library: Library,
   problems: Problem[],
 ) {
-  const worlds: { readonly id: string; readonly start: string }[] = [];
+  const activeWorlds: string[] = [];
+  const resolvedStarts: string[] = [];
   const packages = [...active.values()].map((pkg): PackageInfo => {
     const info = pkg.info!;
+    if (info.kind !== "world") return info;
+    activeWorlds.push(info.id);
     if (info.start === undefined) return info;
-    const found = library.resolve(info.start, info.id);
+    const p = parseRef(info.start);
+    if (p?.package && p.package !== info.id) {
+      reportAt(
+        problems,
+        { package: info.id, source: info.source },
+        `world "start" must be an item of "${info.id}", not "${p.package}"`,
+        { field: "start" },
+      );
+      return { ...info, start: undefined };
+    }
+    const ownLib = filterLibrary(library, (i) => i.package === info.id);
+    const found = ownLib.resolve(info.start, info.id);
     if (found.ok) {
-      worlds.push({ id: info.id, start: found.ref });
+      resolvedStarts.push(found.ref);
       return info;
     }
     reportAt(
@@ -361,15 +549,18 @@ function resolveStarts(
     );
     return { ...info, start: undefined };
   });
-  if (worlds.length > 1) {
-    const ids = worlds.map((world) => world.id).sort();
+  if (activeWorlds.length > 1) {
+    const ids = [...activeWorlds].sort();
     reportAt(
       problems,
       { source: { file: "package.yaml" } },
-      `several active packages define "start": ${ids.join(", ")}`,
-      { field: "start" },
+      `several active worlds: ${ids.join(", ")}`,
+      { field: "kind" },
     );
   }
-  const start = worlds.length === 1 ? worlds[0]!.start : undefined;
+  const start =
+    activeWorlds.length === 1 && resolvedStarts.length === 1
+      ? resolvedStarts[0]!
+      : undefined;
   return { packages, start };
 }
