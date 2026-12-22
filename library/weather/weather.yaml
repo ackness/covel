@@ -1,0 +1,53 @@
+type: type
+items:
+  - id: weather
+    name: 天气条目
+    fields:
+      effect: text
+      visibility:
+        kind: text
+        options: [清晰, 受限, 极低]
+      danger:
+        kind: number
+        min: 0
+        max: 3
+        optional: true
+---
+type: state
+items:
+  - id: sky
+    name: 天色
+    value: 晴
+    options: [晴, 阴, 雨, 雾]
+    rule: 随昼夜推移与风向自然变化，一天通常不超过两次；无特殊缘故时不跳过过渡天色突变。
+---
+type: weather
+items:
+  - id: clear
+    name: 晴
+    effect: 视线开阔，远处的地标、旗帜与来人轮廓都能提早辨认。
+    visibility: 清晰
+    danger: 0
+    keys: [晴, 晴天, 放晴]
+    text: 天光透亮，影子边缘清晰，风干得快，路面与衣物都不易受潮。
+  - id: overcast
+    name: 阴
+    effect: 天光发平，云层压低，空气潮闷，容易让人误判时辰。
+    visibility: 清晰
+    danger: 0
+    keys: [阴, 阴天, 乌云]
+    text: 灰白厚云盖住整片天空，光线没有明确方向，远处轮廓显得发沉。
+  - id: rain
+    name: 雨
+    effect: 雨声掩盖细微脚步与交谈，泥地和石阶变滑，未遮盖的火种与纸张容易受潮。
+    visibility: 受限
+    danger: 1
+    keys: [雨, 下雨, 雨天]
+    text: 雨点敲打屋檐、篷布与水面，行人不得不低头避雨，脚印很快被雨水冲散。
+  - id: fog
+    name: 雾
+    effect: 远景化作一片白灰，距离感与方向感都会变差，声音显得忽近忽远。
+    visibility: 极低
+    danger: 2
+    keys: [雾, 起雾, 浓雾]
+    text: 水汽凝在睫毛与衣领上，十步开外只剩模糊的灰影，灯火在雾里晕成一团散光。

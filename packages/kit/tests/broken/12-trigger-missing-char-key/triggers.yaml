@@ -1,0 +1,13 @@
+type: state
+items:
+  - id: trust
+    each: character
+    value: 0
+---
+type: trigger
+items:
+  - id: no-key
+    when:
+      trust: { min: 1 }
+    do:
+      - tell: who?

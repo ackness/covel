@@ -1,0 +1,5 @@
+type: type
+items:
+  - id: weather
+    fields:
+      effect: text

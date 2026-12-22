@@ -1,0 +1,6 @@
+type: type
+items:
+  - id: card
+    fields:
+      name: text
+      power: number

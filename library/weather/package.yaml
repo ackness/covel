@@ -1,0 +1,5 @@
+id: covel/weather
+name: 天气
+version: 1.0.0
+language: zh-CN
+description: 通用天气类型、天色状态与场景引入指引。

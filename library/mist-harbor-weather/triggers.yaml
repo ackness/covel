@@ -1,0 +1,10 @@
+type: trigger
+items:
+  - id: fog-drains-lamp
+    name: 浓雾耗油
+    when:
+      "covel/weather#sky": 雾
+      "mist-harbor#lamp-oil": { min: 1 }
+    do:
+      - add: { "mist-harbor#lamp-oil": -5 }
+      - tell: 浓雾压得光柱散不开，玛拉只得把灯芯拨高一格，油槽里的灯油掉得比平日快得多。

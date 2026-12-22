@@ -1,0 +1,4 @@
+---
+id: pier
+---
+Second pier.

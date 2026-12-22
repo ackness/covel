@@ -1,0 +1,13 @@
+type: state
+items:
+  - id: trust
+    each: character
+    value: 0
+---
+type: trigger
+items:
+  - id: wild-set
+    when: { turn: 2 }
+    do:
+      - set:
+          "trust[*]": 1

@@ -1,0 +1,6 @@
+type: state
+items:
+  - id: oil
+    min: 0
+    max: 100
+    value: 150

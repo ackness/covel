@@ -124,7 +124,7 @@ function chooseActive(
       reportAt(
         problems,
         { package: pkg.info!.id, source: pkg.info!.source },
-        `package "${pkg.info!.id}" needs missing: ${missing.join(", ")}`,
+        `package "${pkg.info!.id}" stays inactive without ${missing.join(", ")}`,
         {
           field: "needs",
           hint:

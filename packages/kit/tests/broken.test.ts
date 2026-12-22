@@ -1,0 +1,201 @@
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { checkPackages } from "../src/check.js";
+
+const brokenDir = path.join(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "broken",
+);
+
+interface ExpectedProblem {
+  readonly level: "error" | "notice";
+  readonly file: string;
+  readonly line: number;
+  readonly item?: string;
+  readonly field?: string;
+  readonly exitCode: 0 | 1;
+}
+
+describe("covel check on deliberately broken packages", () => {
+  it.each<[string, ExpectedProblem]>([
+    [
+      "01-bad-manifest-yaml",
+      {
+        level: "error",
+        file: "package.yaml",
+        line: 2,
+        exitCode: 1,
+      },
+    ],
+    [
+      "02-missing-id",
+      {
+        level: "error",
+        file: "package.yaml",
+        line: 1,
+        field: "id",
+        exitCode: 1,
+      },
+    ],
+    [
+      "03-reserved-session-id",
+      {
+        level: "error",
+        file: "package.yaml",
+        line: 1,
+        field: "id",
+        exitCode: 1,
+      },
+    ],
+    [
+      "04-missing-start",
+      {
+        level: "error",
+        file: "package.yaml",
+        line: 2,
+        field: "start",
+        exitCode: 1,
+      },
+    ],
+    [
+      "05-missing-need",
+      {
+        level: "error",
+        file: "package.yaml",
+        line: 2,
+        field: "needs",
+        exitCode: 1,
+      },
+    ],
+    [
+      "06-duplicate-id",
+      {
+        level: "error",
+        file: "b.md",
+        line: 2,
+        item: "pier",
+        field: "id",
+        exitCode: 1,
+      },
+    ],
+    [
+      "07-frontmatter-typo",
+      {
+        level: "notice",
+        file: "mara.md",
+        line: 4,
+        item: "mara",
+        field: "nmae",
+        exitCode: 0,
+      },
+    ],
+    [
+      "08-state-out-of-bounds",
+      {
+        level: "error",
+        file: "states.yaml",
+        line: 6,
+        item: "oil",
+        field: "value",
+        exitCode: 1,
+      },
+    ],
+    [
+      "09-reserved-state-id",
+      {
+        level: "error",
+        file: "states.yaml",
+        line: 3,
+        item: "turn",
+        field: "id",
+        exitCode: 1,
+      },
+    ],
+    [
+      "10-type-common-field",
+      {
+        level: "error",
+        file: "types.yaml",
+        line: 5,
+        item: "card",
+        field: "fields.name",
+        exitCode: 1,
+      },
+    ],
+    [
+      "11-trigger-bad-comparison",
+      {
+        level: "error",
+        file: "triggers.yaml",
+        line: 11,
+        item: "bad-cmp",
+        field: "when.sky",
+        exitCode: 1,
+      },
+    ],
+    [
+      "12-trigger-missing-char-key",
+      {
+        level: "error",
+        file: "triggers.yaml",
+        line: 11,
+        item: "no-key",
+        field: "when.trust",
+        exitCode: 1,
+      },
+    ],
+    [
+      "13-trigger-wildcard-set",
+      {
+        level: "error",
+        file: "triggers.yaml",
+        line: 13,
+        item: "wild-set",
+        field: "do[0].set.trust[*]",
+        exitCode: 1,
+      },
+    ],
+    [
+      "14-type-misfit",
+      {
+        level: "notice",
+        file: "fog.md",
+        line: 4,
+        item: "fog",
+        field: "efect",
+        exitCode: 0,
+      },
+    ],
+    [
+      "15-dangling-about",
+      {
+        level: "notice",
+        file: "extra.md",
+        line: 3,
+        item: "extra",
+        field: "about",
+        exitCode: 0,
+      },
+    ],
+  ])("reports exact file, line, item and field for %s", (name, expected) => {
+    const res = checkPackages([path.join(brokenDir, name)]);
+    expect(res.exitCode).toBe(expected.exitCode);
+    expect(res.problems).toContainEqual(
+      expect.objectContaining({
+        level: expected.level,
+        file: expected.file,
+        line: expected.line,
+        item: expected.item,
+        field: expected.field,
+      }),
+    );
+    const prefix =
+      expected.item && expected.field
+        ? `${expected.file}:${expected.line} ${expected.item}.${expected.field}`
+        : expected.field
+          ? `${expected.file}:${expected.line} ${expected.field}`
+          : `${expected.file}:${expected.line}`;
+    expect(res.output).toContain(prefix);
+  });
+});

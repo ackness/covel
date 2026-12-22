@@ -1,0 +1,23 @@
+{
+  "name": "@covel/kit",
+  "version": "0.0.59",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "covel": "./src/cli.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "lint": "tsc --noEmit && tsc -p tsconfig.test.json",
+    "clean": "node ../../scripts/remove-paths.mjs dist"
+  },
+  "dependencies": {
+    "@covel/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

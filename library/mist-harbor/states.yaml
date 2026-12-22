@@ -1,0 +1,19 @@
+type: state
+items:
+  - id: lamp-oil
+    name: 灯油
+    value: 40
+    min: 0
+    max: 100
+    rule: 灯塔每亮约一小时消耗 5；有人往油槽添油时按桶数增加。
+  - id: harbor-open
+    name: 航道通畅
+    value: true
+    rule: 灯塔熄灭或牙礁水道被漂骸堵住时变为否；重新点亮并清出航道后恢复为是。
+  - id: trust
+    name: 信任
+    each: character
+    value: 0
+    min: -5
+    max: 5
+    rule: 角色看见来客守信、出手相助或隐瞒食言时变化，一次通常变动 1。
