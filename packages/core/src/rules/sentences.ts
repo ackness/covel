@@ -3,6 +3,7 @@
  * (`means: "effect"`), plus discovery from a built library and lock entry keys.
  */
 import {
+  extractEventField,
   formatRuleLock,
   normalizeSentence,
   readEffectBody,
@@ -15,7 +16,6 @@ import type {
   LoadedRule,
   LockEffectEntry,
   LockRuleEntry,
-  OtherItem,
   PackageInfo,
   RuleStatus,
 } from "../types.js";
@@ -99,17 +99,10 @@ export function discoverEffects(
     const typeItem = plainLibrary.items.get(item.definedBy);
     if (typeItem?.type !== "type") continue;
 
-    const eventEntry = Object.entries(typeItem.fields).find(
-      ([, spec]) => spec.means === "event",
-    );
-    const after = eventEntry?.[0];
-    const afterKind =
-      eventEntry === undefined
-        ? undefined
-        : eventEntry[1].spec.kind === "list"
-          ? "list"
-          : "single";
-    const events = extractItemEvents(item, after, afterKind);
+    const eventField = extractEventField(item, typeItem);
+    const after = eventField?.field;
+    const afterKind = eventField?.kind;
+    const events = eventField ? [...eventField.events] : [];
 
     for (const [fieldName, fieldSpec] of Object.entries(typeItem.fields)) {
       if (fieldSpec.means !== "effect") continue;
@@ -159,22 +152,6 @@ export function discoverEffects(
     }
   }
   return out;
-}
-
-function extractItemEvents(
-  item: OtherItem,
-  after: string | undefined,
-  afterKind: "list" | "single" | undefined,
-): string[] {
-  if (!after || !Object.hasOwn(item.data, after)) return [];
-  const val = item.data[after];
-  if (afterKind === "list" && Array.isArray(val)) {
-    return val.filter((v): v is string => typeof v === "string");
-  }
-  if (afterKind === "single" && typeof val === "string") {
-    return [val];
-  }
-  return [];
 }
 
 export function ruleToSentence(rule: LoadedRule): RuleSentence {

@@ -1891,4 +1891,163 @@ items:
     expect(turnsMd).toContain("35");
     expect(turnsMd).toContain("30");
   });
+
+  it("disables broken --with packages with dir+reason warnings while world plays on, hides secret plugin item errors on stderr, and supports package id constructor", async () => {
+    const { mkdirSync } = await import("node:fs");
+    const tmp = makeTempDir();
+    const mkPkg = (name: string, yaml: string, brokenCode = false): string => {
+      const dir = path.join(tmp, name);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(path.join(dir, "package.yaml"), yaml, "utf-8");
+      if (brokenCode) {
+        mkdirSync(path.join(dir, "code"), { recursive: true });
+        writeFileSync(path.join(dir, "code/other.js"), "// not index.js\n");
+      }
+      return dir;
+    };
+
+    const worldDir = mkPkg(
+      "world",
+      [
+        "kind: world",
+        "id: w",
+        "name: World",
+        "start: pier",
+        "items:",
+        "  - { type: place, id: pier, name: Pier }",
+        "  - { type: thing, id: coin, name: Coin, stock: { player: 10 }, by: owner }",
+        "  - { type: state, id: hiddenworld, name: 夜雨伯爵, value: 1, secret: true }",
+      ].join("\n"),
+    );
+
+    const cases: {
+      readonly label: string;
+      readonly withDir: string;
+      readonly expectErr: RegExp;
+    }[] = [
+      {
+        label: "unreadable",
+        withDir: path.join(tmp, "does-not-exist"),
+        expectErr: /does-not-exist/,
+      },
+      {
+        label: "missing-id",
+        withDir: mkPkg("missing-id", "kind: plugin\nitems: []\n"),
+        expectErr: /missing-id.*needs "id"/,
+      },
+      {
+        label: "world-id-collision",
+        withDir: mkPkg("collision", "kind: plugin\nid: w\nitems: []\n"),
+        expectErr: /collision.*collides with the world/,
+      },
+      {
+        label: "second-world",
+        withDir: mkPkg(
+          "second-world",
+          "kind: world\nid: z\nstart: dock\nitems:\n  - { type: place, id: dock }\n",
+        ),
+        expectErr: /second-world.*second world/,
+      },
+      {
+        label: "missing-code-index",
+        withDir: mkPkg(
+          "missing-code",
+          "kind: plugin\nid: mc\nitems: []\n",
+          true,
+        ),
+        expectErr: /missing-code.*missing code\/index\.js/,
+      },
+    ];
+
+    for (const c of cases) {
+      const buf = makeBufferIO();
+      const res = await runPlay({
+        dir: worldDir,
+        withDirs: [c.withDir],
+        allowCode: true,
+        say: ["/state"],
+        models: {
+          host: scriptedModel(["World opens cleanly."]),
+          keeper: scriptedModel([
+            { toolCalls: [{ name: "record", input: { summary: "ok" } }] },
+          ]),
+          judge: silentJudge,
+        },
+        io: buf.io,
+      });
+      expect(res.exitCode, c.label).toBe(0);
+      expect(buf.out.join("\n"), c.label).toContain("World opens cleanly.");
+      expect(buf.err.join("\n"), c.label).toMatch(c.expectErr);
+    }
+
+    // Secret plugin trigger failing on a world secret hides BOTH secret trigger ID and world secret
+    const secretExtDir = mkPkg(
+      "secret-ext",
+      [
+        "kind: plugin",
+        "id: se",
+        "needs: [w]",
+        "items:",
+        '  - { type: trigger, id: hiddenext, secret: true, when: { turn: 1 }, do: [{ set: { "w#hiddenworld": 0 } }] }',
+      ].join("\n"),
+    );
+    const secBuf = makeBufferIO();
+    const secRes = await runPlay({
+      dir: worldDir,
+      withDirs: [secretExtDir],
+      say: ["/state"],
+      models: {
+        host: scriptedModel(["Still plays."]),
+        keeper: scriptedModel([
+          { toolCalls: [{ name: "record", input: { summary: "ok" } }] },
+        ]),
+        judge: silentJudge,
+      },
+      io: secBuf.io,
+    });
+    expect(secRes.exitCode).toBe(0);
+    const secErr = secBuf.err.join("\n");
+    expect(secErr).toContain("a secret item has a problem");
+    expect(secErr).not.toMatch(/hiddenext|hiddenworld|夜雨伯爵/);
+
+    // Package ID `constructor` works end-to-end with --agree constructor
+    const ctorDir = mkPkg(
+      "ctor",
+      [
+        "kind: plugin",
+        "id: constructor",
+        "needs: [w]",
+        "items:",
+        '  - { type: trigger, id: gift, when: { turn: { min: 1 } }, repeat: once, do: [{ give: { thing: "w#coin", from: none, to: player, count: 2 } }] }',
+      ].join("\n"),
+    );
+    const ctorBuf = makeBufferIO();
+    const ctorRes = await runPlay({
+      dir: worldDir,
+      withDirs: [ctorDir],
+      agree: ["constructor"],
+      say: ["/state"],
+      models: {
+        host: scriptedModel(["Ctor plays."]),
+        keeper: scriptedModel([
+          { toolCalls: [{ name: "record", input: { summary: "ok" } }] },
+        ]),
+        judge: silentJudge,
+      },
+      io: ctorBuf.io,
+    });
+    expect(ctorRes.exitCode).toBe(0);
+    expect(ctorBuf.out.join("\n")).toContain("Coin x12");
+
+    // Broken world itself STILL exits 1
+    const brokenWorldDir = mkPkg("broken-world", "kind: world\nid: bw\n");
+    const brokenBuf = makeBufferIO();
+    const brokenRes = await runPlay({
+      dir: brokenWorldDir,
+      say: ["/quit"],
+      models: { host: scriptedModel([]), keeper: scriptedModel([]) },
+      io: brokenBuf.io,
+    });
+    expect(brokenRes.exitCode).toBe(1);
+  });
 });

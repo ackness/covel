@@ -31,6 +31,7 @@ export {
   parseCreated,
   type ParseCreatedResult,
 } from "./read-item.js";
+export { extractEventField, type ItemEventField } from "./resolve.js";
 export {
   effectSentenceInItem,
   formatRuleLock,

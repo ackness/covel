@@ -54,6 +54,10 @@ export interface TriggerStatus {
   readonly held?: HeldTrigger;
   /** Held entries left by other packages that occupied this ref; thawed when that package returns. */
   readonly frozenHeld?: ReadonlyMap<string, HeldTrigger>;
+  /** Packages whose `held` has not seen a `reset` since being held (open false->true cycle). */
+  readonly heldOpenCycles?: ReadonlySet<string>;
+  /** Packages whose held condition cycle was already fulfilled by another package firing this ref. */
+  readonly heldSuperseded?: ReadonlySet<string>;
 }
 export interface Ending {
   readonly turn: number;
@@ -90,7 +94,7 @@ export interface RecordedCall {
 /** Active package configuration at a point in the log, with cumulative brought entities. */
 export interface PackagesSnapshot {
   readonly use: readonly StoryPackage[];
-  readonly agreed: Readonly<Record<string, readonly Json[]>>;
+  readonly agreed: Readonly<Record<string, readonly string[]>>;
   readonly replacing: Readonly<Record<string, string>>;
   readonly brought: ReadonlyMap<string, Item>;
   readonly mine: readonly Addition[];
@@ -414,6 +418,8 @@ export function apply(
       const allHeld = new Map<string, HeldTrigger>(prev.frozenHeld);
       if (prev.held) allHeld.set(prev.held.package ?? refPkg, prev.held);
       const prevPkgHeld = allHeld.get(evPkg);
+      const openCycles = new Set<string>(prev.heldOpenCycles);
+      const superseded = new Set<string>(prev.heldSuperseded);
 
       const handled = (status: HandledStatus): TriggerHandled => ({
         turn,
@@ -421,16 +427,23 @@ export function apply(
         ...(event.outcome !== undefined ? { outcome: event.outcome } : {}),
         ...(afterStory ? { late: true } : {}),
       });
-      const packHeld = (): Pick<TriggerStatus, "held" | "frozenHeld"> => {
-        if (allHeld.size === 0) return {};
+      const packHeld = (): Pick<
+        TriggerStatus,
+        "held" | "frozenHeld" | "heldOpenCycles" | "heldSuperseded"
+      > => {
+        const cycles = {
+          ...(openCycles.size > 0 ? { heldOpenCycles: openCycles } : {}),
+          ...(superseded.size > 0 ? { heldSuperseded: superseded } : {}),
+        };
+        if (allHeld.size === 0) return cycles;
         const primaryKey = allHeld.has(evPkg)
           ? evPkg
           : allHeld.keys().next().value!;
         const held = allHeld.get(primaryKey)!;
-        if (allHeld.size === 1) return { held };
+        if (allHeld.size === 1) return { held, ...cycles };
         const frozenHeld = new Map(allHeld);
         frozenHeld.delete(primaryKey);
-        return { held, frozenHeld };
+        return { held, frozenHeld, ...cycles };
       };
 
       let status: TriggerStatus;
@@ -444,7 +457,16 @@ export function apply(
               : prevPkgHeld && prevPkgHeld.turn < turn
                 ? prevPkgHeld.turn
                 : undefined;
+          // Any other package's still-open cycle on this ref is now fulfilled.
+          for (const pkg of [...openCycles]) {
+            if (pkg !== evPkg && allHeld.has(pkg)) {
+              superseded.add(pkg);
+              openCycles.delete(pkg);
+            }
+          }
           allHeld.delete(evPkg);
+          openCycles.delete(evPkg);
+          superseded.delete(evPkg);
           status = {
             armed: false,
             firedEver: true,
@@ -460,6 +482,8 @@ export function apply(
         }
         case "missed":
           allHeld.delete(evPkg);
+          openCycles.delete(evPkg);
+          superseded.delete(evPkg);
           status = {
             armed: false,
             firedEver: prev.firedEver,
@@ -469,6 +493,8 @@ export function apply(
           break;
         case "refused":
           allHeld.delete(evPkg);
+          openCycles.delete(evPkg);
+          superseded.delete(evPkg);
           status = {
             armed: prev.armed,
             firedEver: prev.firedEver,
@@ -483,6 +509,8 @@ export function apply(
             turn,
             ...(evPkg !== refPkg ? { package: evPkg } : {}),
           });
+          openCycles.add(evPkg);
+          superseded.delete(evPkg);
           status = {
             armed: prev.armed,
             firedEver: prev.firedEver,
@@ -492,6 +520,8 @@ export function apply(
           break;
         case "dropped":
           allHeld.delete(evPkg);
+          openCycles.delete(evPkg);
+          superseded.delete(evPkg);
           status =
             prevPkgHeld && prevPkgHeld.turn < turn
               ? {
@@ -508,9 +538,12 @@ export function apply(
                 };
           break;
         case "reset":
+          openCycles.clear();
           status = {
-            ...prev,
             armed: true,
+            firedEver: prev.firedEver,
+            ...(prev.handled !== undefined ? { handled: prev.handled } : {}),
+            ...packHeld(),
           };
           break;
       }

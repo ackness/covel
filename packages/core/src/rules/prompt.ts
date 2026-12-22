@@ -239,16 +239,14 @@ export function buildReplaceableWorldRules(
     const hiddenLabel = secretLabel(lang);
 
     for (const tr of candidates) {
-      const safeName = mentionsAnySecret(tr.name, worldAllItems, {
-        includeOwn: true,
-      })
+      const safeName = mentionsAnySecret(tr.name, worldAllItems)
         ? hiddenLabel
         : oneLine(tr.name);
       const rule = ruleByTriggerRef.get(tr.ref);
       const canUseSentence =
         rule !== undefined &&
         !rule.secret &&
-        !mentionsAnySecret(rule.sentence, worldAllItems, { includeOwn: true });
+        !mentionsAnySecret(rule.sentence, worldAllItems);
       if (canUseSentence) {
         lines.push(
           `- ${tr.ref} (${neutralizeTags(safeName)}): ${neutralizeTags(oneLine(rule.sentence))}`,

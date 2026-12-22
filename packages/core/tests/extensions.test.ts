@@ -16,6 +16,7 @@ import {
   translateRules,
   type CharacterItem,
   type GameStore,
+  type Json,
   type PendingConsent,
   type ThingItem,
 } from "../src/index.js";
@@ -1363,15 +1364,15 @@ describe("Step 5: reserved mine, packages lifecycle, and brought retention", () 
     });
 
     const m0 = g1.pending();
-    // 1. Tampering canonical `data` is rejected as stale
-    const tamperedData: PendingConsent = {
+    // 1. Tampering `key` is rejected as stale
+    const tamperedKey: PendingConsent = {
       ...m0,
       packages: m0.packages.map((p) => ({
         ...p,
-        items: p.items.map((i) => ({ ...i, data: { kind: "tampered" } })),
+        items: p.items.map((i) => ({ ...i, key: "tampered" })),
       })),
     };
-    const resTampered = await g1.agree(tamperedData);
+    const resTampered = await g1.agree(tamperedKey);
     expect(resTampered.ok).toBe(false);
     if (!resTampered.ok) expect(resTampered.reason).toBe("stale");
 
@@ -1492,17 +1493,16 @@ describe("Step 5: reserved mine, packages lifecycle, and brought retention", () 
     const pending = g.pending();
     expect(pending.packages).toHaveLength(1);
     const allTexts = pending.packages[0]!.items.map((i) => i.text).join("\n");
-    const allData = JSON.stringify(
-      pending.packages[0]!.items.map((i) => i.data),
-    );
+    const allPending = JSON.stringify(pending);
+    for (const item of pending.packages[0]!.items) {
+      expect(item.key).toMatch(/^[0-9a-f]{64}$/);
+    }
 
-    // Redacts BOTH world secrets and extension secrets as "一项秘密内容"
+    // Redacts BOTH world secrets and extension secrets across the entire manifest
     expect(allTexts).toContain("一项秘密内容");
-    expect(allTexts).not.toMatch(
+    expect(allPending).not.toMatch(
       /海盗王遗书|hidden-letter|撒谎次数|lies|暗算计划|dark-plan/,
     );
-    // World secrets never appear in canonical data either (inheritedWhen flag only!)
-    expect(allData).not.toMatch(/海盗王遗书|hidden-letter|撒谎次数|lies/);
     // Duplicate public names disambiguated by package display name!
     expect(allTexts).toContain("铜币（迷雾港）");
     expect(allTexts).toContain("铜币（雾港商队）");
@@ -2286,5 +2286,1107 @@ describe("Step 5: reserved mine, packages lifecycle, and brought retention", () 
     expect(toolReply).not.toMatch(
       /海盗王遗书|pirate-will|暗室陷阱|hidden-trap|暗室密码|vault-code/,
     );
+  });
+});
+
+describe("Step 5 audit-1 fixes: behavior-key consent, single-cycle held, view consistency, secret redaction", () => {
+  it("re-asks on trigger rename, duplicate trigger, changed world inherited condition/repeat, changed counting-rule event, changed effect sentence; handles constructor ID and caller mutation isolation", async () => {
+    const makeWorld = (tradeWhen: string, tradeRepeat: string) =>
+      loadPackage(
+        files({
+          "package.yaml": [
+            "kind: world",
+            "id: w",
+            "name: World",
+            "start: pier",
+            "items:",
+            "  - { type: place, id: pier, name: Pier }",
+            "  - { type: thing, id: coin, name: Coin, stock: { player: 10 }, by: owner }",
+            "  - type: trigger",
+            "    id: trade",
+            "    name: Trade",
+            `    when: ${tradeWhen}`,
+            `    repeat: ${tradeRepeat}`,
+            '    do: [{ tell: "world trade" }]',
+          ].join("\n"),
+        }),
+      );
+    const w = makeWorld("{ turn: { min: 99 } }", "once");
+
+    // 1. Trigger rename & duplicate trigger both re-ask
+    const bonusYaml = (id: string) =>
+      `  - { type: trigger, id: ${id}, when: { turn: { min: 1 } }, repeat: once, do: [{ give: { thing: "w#coin", from: none, to: player, count: 1 } }] }`;
+    const giftV1 = loadPackage(
+      files({
+        "package.yaml": `kind: plugin\nid: gift\nneeds: [w]\nitems:\n${bonusYaml("one")}\n`,
+      }),
+    );
+    const store1 = memoryStore();
+    const g1 = await openGame({
+      id: "rename-dup",
+      packages: [w, giftV1],
+      store: store1,
+      models: {
+        host: scriptedModel(["Start."]),
+        keeper: scriptedModel([keep("k1")]),
+        judge: silentJudge,
+      },
+    });
+    const keyOne = g1.pending().packages[0]!.items[0]!.key;
+    expect(keyOne).toMatch(/^[0-9a-f]{64}$/);
+    expect(await g1.agree(g1.pending())).toEqual({ ok: true });
+    await (
+      await g1.start()
+    ).settled;
+    expect(g1.view().things).toEqual([
+      expect.objectContaining({
+        thing: expect.objectContaining({ ref: "w#coin" }),
+        count: 11,
+      }),
+    ]);
+
+    for (const items of [
+      `${bonusYaml("one")}\n${bonusYaml("two")}`,
+      bonusYaml("two"),
+    ]) {
+      const updated = loadPackage(
+        files({
+          "package.yaml": `kind: plugin\nid: gift\nneeds: [w]\nitems:\n${items}\n`,
+        }),
+      );
+      const g2 = await openGame({
+        id: "rename-dup",
+        packages: [w, updated],
+        store: store1,
+        models: {
+          host: scriptedModel(["Next."]),
+          keeper: scriptedModel([keep("k2")]),
+          judge: silentJudge,
+        },
+      });
+      expect(g2.pending().packages.map((p) => p.id)).toEqual(["gift"]);
+      expect(g2.library.packages.map((p) => p.id)).toEqual(["w"]);
+      const newKeys = g2.pending().packages[0]!.items.map((i) => i.key);
+      expect(newKeys.some((k) => k !== keyOne)).toBe(true);
+      await (
+        await g2.play([{ text: "wait" }])
+      ).settled;
+      expect(g2.view().things[0]!.count).toBe(11);
+      await g2.undo(1);
+    }
+
+    // 2. World changes inherited `when` and `repeat` -> old manifest rejected, re-asks
+    const extRepl = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: plugin",
+          "id: fee",
+          "needs: [w]",
+          "items:",
+          "  - type: trigger",
+          "    id: alt",
+          '    replaces: "w#trade"',
+          '    do: [{ give: { thing: "w#coin", from: none, to: player, count: 5 } }]',
+        ].join("\n"),
+      }),
+    );
+    const store2 = memoryStore();
+    const gW1 = await openGame({
+      id: "world-changed",
+      packages: [w, extRepl],
+      store: store2,
+      models: {
+        host: scriptedModel(["Start."]),
+        keeper: scriptedModel([keep("k1")]),
+        judge: silentJudge,
+      },
+    });
+    const oldManifest = gW1.pending();
+    expect(await gW1.agree(oldManifest)).toEqual({ ok: true });
+    await (
+      await gW1.start()
+    ).settled;
+
+    const wHarsh = makeWorld("{ turn: { min: 1 } }", "every-turn");
+    const gW2 = await openGame({
+      id: "world-changed",
+      packages: [wHarsh, extRepl],
+      store: store2,
+      models: {
+        host: scriptedModel(["Next."]),
+        keeper: scriptedModel([keep("k2")]),
+        judge: silentJudge,
+      },
+    });
+    expect(gW2.pending().packages.map((p) => p.id)).toEqual(["fee"]);
+    expect(gW2.pending().packages[0]!.items[0]!.key).not.toBe(
+      oldManifest.packages[0]!.items[0]!.key,
+    );
+    await (
+      await gW2.play([{ text: "go" }])
+    ).settled;
+    expect(gW2.view().things[0]!.count).toBe(10);
+
+    const gFresh = await openGame({
+      id: "world-changed-fresh",
+      packages: [wHarsh, extRepl],
+      store: memoryStore(),
+      models: { host: scriptedModel([]), keeper: scriptedModel([]) },
+    });
+    const crossWorld = await gFresh.agree(oldManifest);
+    expect(crossWorld.ok).toBe(false);
+    if (!crossWorld.ok) expect(crossWorld.reason).toBe("stale");
+
+    // 3. Multi-item counting rule groups into ONE ConsentItem; changing its counting event re-asks
+    const makeCounterExt = (sentence: string, event: string) =>
+      loadPackage(
+        files({
+          "package.yaml": [
+            "kind: plugin",
+            "id: cnt",
+            "needs: [w]",
+            "items:",
+            `  - { type: rule, text: "${sentence}" }`,
+          ].join("\n"),
+          [LOCK_FILE]: formatRuleLock({
+            rules: [
+              {
+                sentence,
+                confirmed: true,
+                items: [
+                  { type: "state", id: "ticks", name: "Ticks", value: 0 },
+                  {
+                    type: "trigger",
+                    id: "count",
+                    event,
+                    do: [{ add: { ticks: 1 } }],
+                  },
+                  {
+                    type: "trigger",
+                    id: "award",
+                    when: { ticks: { min: 1 } },
+                    repeat: "once",
+                    do: [
+                      {
+                        give: {
+                          thing: "w#coin",
+                          from: "none",
+                          to: "player",
+                          count: 1,
+                        },
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+            effects: [],
+          }),
+        }),
+      );
+    const store3 = memoryStore();
+    const gCnt1 = await openGame({
+      id: "counting-rule",
+      packages: [w, makeCounterExt("Pay to get coin", "Player pays")],
+      store: store3,
+      models: {
+        host: scriptedModel(["Start."]),
+        keeper: scriptedModel([keep("k1")]),
+        judge: silentJudge,
+      },
+    });
+    expect(gCnt1.pending().packages[0]!.items).toHaveLength(1);
+    const cntKey1 = gCnt1.pending().packages[0]!.items[0]!.key;
+    expect(gCnt1.pending().packages[0]!.items[0]!.text).toContain(
+      "Player pays",
+    );
+    expect(await gCnt1.agree(gCnt1.pending())).toEqual({ ok: true });
+    await (
+      await gCnt1.start()
+    ).settled;
+
+    const gCnt2 = await openGame({
+      id: "counting-rule",
+      packages: [w, makeCounterExt("Wave to get coin", "Player waves")],
+      store: store3,
+      models: {
+        host: scriptedModel([
+          {
+            toolCalls: [
+              {
+                name: "settle",
+                input: { events: [{ event: "cnt#count", because: "waved" }] },
+              },
+            ],
+          },
+          "Wave.",
+        ]),
+        keeper: scriptedModel([keep("k2")]),
+        judge: silentJudge,
+      },
+    });
+    expect(gCnt2.pending().packages.map((p) => p.id)).toEqual(["cnt"]);
+    expect(gCnt2.pending().packages[0]!.items[0]!.key).not.toBe(cntKey1);
+    expect(gCnt2.library.packages.map((p) => p.id)).toEqual(["w"]);
+    await (
+      await gCnt2.play([{ text: "wave" }])
+    ).settled;
+    expect(gCnt2.view().things[0]!.count).toBe(10);
+
+    // 4. Changing ONLY an effect's sentence (even with identical lock `do`) re-asks
+    const shopPkg = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: plugin",
+          "id: shop",
+          "items:",
+          "  - { type: type, id: offer, fields: { deal: effect } }",
+          "  - { type: view, id: v, name: Trade, list: offer, show: [name], button: { text: Buy, apply: deal } }",
+        ].join("\n"),
+      }),
+    );
+    const makeDealExt = (sentence: string) =>
+      loadPackage(
+        files({
+          "package.yaml": [
+            "kind: plugin",
+            "id: vendor",
+            "needs: [w]",
+            "items:",
+            `  - { type: offer, id: apple, name: Apple, deal: "${sentence}" }`,
+          ].join("\n"),
+          [LOCK_FILE]: formatRuleLock({
+            rules: [],
+            effects: [
+              {
+                item: "apple",
+                field: "deal",
+                sentence,
+                confirmed: true,
+                effect: {
+                  repeat: "many",
+                  do: [
+                    {
+                      give: {
+                        thing: "w#coin",
+                        from: "none",
+                        to: "player",
+                        count: 2,
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+        }),
+      );
+    const store4 = memoryStore();
+    const gEff1 = await openGame({
+      id: "eff-sentence",
+      packages: [w, shopPkg, makeDealExt("Free gift")],
+      store: store4,
+      models: {
+        host: scriptedModel(["Start."]),
+        keeper: scriptedModel([keep("k1")]),
+        judge: silentJudge,
+      },
+    });
+    const effKey1 = gEff1.pending().packages[0]!.items[0]!.key;
+    expect(await gEff1.agree(gEff1.pending())).toEqual({ ok: true });
+    await (
+      await gEff1.start()
+    ).settled;
+
+    const gEff2 = await openGame({
+      id: "eff-sentence",
+      packages: [w, shopPkg, makeDealExt("Different wording")],
+      store: store4,
+      models: { host: scriptedModel([]), keeper: scriptedModel([]) },
+    });
+    expect(gEff2.pending().packages.map((p) => p.id)).toEqual(["vendor"]);
+    expect(gEff2.pending().packages[0]!.items[0]!.key).not.toBe(effKey1);
+
+    // 5. Package named `constructor` + mutating external packages array & returned `pending()` object
+    const ctorPkg = loadPackage(
+      files({
+        "package.yaml": `kind: plugin\nid: constructor\nneeds: [w]\nitems:\n${bonusYaml("ctor")}\n`,
+      }),
+    );
+    const pkgArray = [w, ctorPkg];
+    const gCtor = await openGame({
+      id: "ctor-isolation",
+      packages: pkgArray,
+      store: memoryStore(),
+      models: {
+        host: scriptedModel(["Start."]),
+        keeper: scriptedModel([keep("k1")]),
+        judge: silentJudge,
+      },
+    });
+    // Mutating caller's array after openGame has no effect
+    pkgArray.pop();
+    const p1 = gCtor.pending();
+    expect(p1.packages.map((p) => p.id)).toEqual(["constructor"]);
+    // Mutating returned pending() copy does not corrupt internal manifest
+    (p1.packages[0]!.items[0] as { key: string }).key = "mutated";
+    expect(gCtor.pending().packages[0]!.items[0]!.key).not.toBe("mutated");
+    expect(await gCtor.agree(gCtor.pending())).toEqual({ ok: true });
+    await (
+      await gCtor.start()
+    ).settled;
+    expect(gCtor.view().things[0]!.count).toBe(11);
+  });
+
+  it("leaks zero secrets across pending(), agree() return, packages log, translateRules, covel rules listing, and player problems (while showing author's own secrets in covel rules)", async () => {
+    const world = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: world",
+          "id: w",
+          "name: 雾港",
+          "language: zh-CN",
+          "start: pier",
+          "items:",
+          "  - { type: place, id: pier, name: 码头 }",
+          "  - { type: thing, id: coin, name: 铜币, stock: { player: 10 }, by: owner }",
+          "  - { type: state, id: phase, name: 阶段, value: unknown }",
+          "  - { type: state, id: tags, name: 标签, value: [] }",
+          "  - { type: state, id: hiddenworld, name: 世界暗码, value: 1, secret: true }",
+          "  - { type: note, id: real-person, name: 夜雨伯爵, secret: true, text: 失踪之人 }",
+          "  - type: trigger",
+          "    id: trade",
+          "    name: 夜雨伯爵的事",
+          '    when: { all: [{ phase: "夜雨伯爵" }, { phase: { not: "real-person" } }, { phase: { in: ["ok", "夜雨伯爵"] } }, { tags: { has: "real-person" } }] }',
+          "    repeat: once",
+          "    do:",
+          '      - { tell: "看见夜雨伯爵" }',
+          '      - { set: { phase: "real-person" } }',
+          '      - { reveal: "real-person" }',
+          '      - { end: "死于夜雨伯爵" }',
+        ].join("\n"),
+      }),
+    );
+
+    const extSrcFiles = files({
+      "package.yaml": [
+        "kind: plugin",
+        "id: ext",
+        "name: 暗格扩展",
+        "language: zh-CN",
+        "needs: [w]",
+        "items:",
+        "  - { type: state, id: dial, name: 转盘刻度, value: 0, secret: true }",
+        "  - { type: character, id: ghost, name: 井中人, secret: true }",
+        "  - { type: note, id: my-code, name: 黑灯暗号, secret: true, text: 自己包的秘密 }",
+        '  - { type: rule, text: "换奖励" }',
+        '  - { type: trigger, id: open, name: 开格, when: { dial: 7391 }, do: [{ give: { thing: "w#coin", from: none, to: player, count: 1 } }, { reveal: ghost }, { notice: "听见黑灯暗号" }] }',
+        '  - { type: trigger, id: hiddenext, secret: true, when: { turn: 1 }, do: [{ set: { "w#hiddenworld": 0 } }] }',
+      ].join("\n"),
+    });
+
+    const replaceItem: Readonly<Record<string, Json>> = {
+      type: "trigger",
+      id: "alt-trade",
+      name: "改换交易",
+      replaces: "w#trade",
+      do: [
+        {
+          give: { thing: "w#coin", from: "none", to: "player", count: 5 },
+        },
+        { tell: "启用黑灯暗号" },
+      ],
+    };
+    const model = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "translate",
+            input: { results: [{ rule: 1, items: [replaceItem] }] },
+          },
+        ],
+      },
+    ]);
+    const tr = await translateRules({
+      files: extSrcFiles,
+      withPackages: [world],
+      model,
+    });
+    expect(tr.errors).toEqual([]);
+    const promptReq = model.requests[0]!.messages[0]!.text;
+    const replaceableSection = promptReq
+      .split("## Replaceable world rules")[1]!
+      .split("# Trigger format")[0]!;
+    expect(replaceableSection).not.toMatch(
+      /夜雨伯爵|real-person|世界暗码|hiddenworld/,
+    );
+    expect(replaceableSection).toContain("一项秘密内容");
+
+    const extLockedFiles = new Map([
+      ...extSrcFiles,
+      [
+        LOCK_FILE,
+        formatRuleLock({
+          rules: [
+            { sentence: "换奖励", confirmed: true, items: [replaceItem] },
+          ],
+          effects: [],
+        }),
+      ],
+    ]);
+
+    // Author-facing `covel rules` hides world's secrets in header & "原来：", while keeping ext's own secret in "现在："
+    const listing = formatRuleListing(inspectRuleLock(extLockedFiles, [world]));
+    expect(listing).not.toMatch(/夜雨伯爵|real-person|世界暗码|hiddenworld/);
+    expect(listing).toContain("一项秘密内容");
+    expect(listing).toContain("黑灯暗号");
+
+    // Author-facing `buildLibrary` keeps full item/field details on secret trigger error
+    const extPkg = loadPackage(extLockedFiles);
+    const authorLib = buildLibrary([world, extPkg], { code: "unchecked" });
+    expect(authorLib.problems).toContainEqual(
+      expect.objectContaining({
+        level: "error",
+        package: "ext",
+        item: "hiddenext",
+      }),
+    );
+
+    // Player-facing `openGame`: pending(), stale agree() return, packages log, and problems leak ZERO secrets
+    const store = memoryStore();
+    const g = await openGame({
+      id: "zero-secret-leak",
+      packages: [world, extPkg],
+      store,
+      models: { host: scriptedModel([]), keeper: scriptedModel([]) },
+    });
+    const pending = g.pending();
+    expect(pending.packages).toHaveLength(1);
+    const staleRes = await g.agree({ ...pending, revision: "bad-rev" });
+    expect(staleRes.ok).toBe(false);
+    expect(await g.agree(pending)).toEqual({ ok: true });
+    const pkgLogs = (await store.read("zero-secret-leak")).entries.filter(
+      (e) => e.event.type === "packages",
+    );
+
+    const forbidden = [
+      "夜雨伯爵",
+      "real-person",
+      "世界暗码",
+      "hiddenworld",
+      "7391",
+      "dial",
+      "转盘刻度",
+      "ghost",
+      "井中人",
+      "黑灯暗号",
+      "my-code",
+      "hiddenext",
+    ];
+    for (const payload of [
+      JSON.stringify(pending),
+      JSON.stringify(staleRes),
+      JSON.stringify(pkgLogs),
+      JSON.stringify(g.library.problems),
+    ]) {
+      for (const word of forbidden) {
+        expect(payload).not.toContain(word);
+      }
+    }
+    expect(g.library.problems).toContainEqual(
+      expect.objectContaining({
+        level: "error",
+        package: "ext",
+        message: "a secret item has a problem",
+      }),
+    );
+    const secretProb = g.library.problems.find(
+      (p) => p.message === "a secret item has a problem",
+    );
+    expect(secretProb?.item).toBeUndefined();
+    expect(secretProb?.field).toBeUndefined();
+  });
+
+  it("recovers from subset un-shadowing on second agree, supports waiting on unagreed dependency, and gates libraryFor panels/presses on consent", async () => {
+    const world = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: world",
+          "id: w",
+          "start: pier",
+          "items:",
+          "  - { type: place, id: pier }",
+          "  - { type: thing, id: coin, stock: { player: 10 }, by: owner }",
+        ].join("\n"),
+      }),
+    );
+    const shop = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: plugin",
+          "id: shop",
+          "items:",
+          "  - { type: type, id: offer, fields: { deal: effect } }",
+          "  - { type: view, id: v, name: Trade, list: offer, show: [name], button: { text: Buy, apply: deal } }",
+        ].join("\n"),
+      }),
+    );
+    const bShadow = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: plugin",
+          "id: b",
+          "needs: [w]",
+          "items:",
+          "  - { type: type, id: offer, fields: { deal: effect } }",
+          '  - { type: trigger, id: d, when: { turn: { min: 1 } }, repeat: once, do: [{ give: { thing: "w#coin", from: none, to: player, count: 1 } }] }',
+        ].join("\n"),
+      }),
+    );
+    const eOffer = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: plugin",
+          "id: e",
+          "needs: [w]",
+          "items:",
+          '  - { type: trigger, id: a, when: { turn: { min: 1 } }, repeat: once, do: [{ give: { thing: "w#coin", from: none, to: player, count: 1 } }] }',
+          '  - { type: offer, id: apple, name: Apple, deal: "gift" }',
+        ].join("\n"),
+        [LOCK_FILE]: formatRuleLock({
+          rules: [],
+          effects: [
+            {
+              item: "apple",
+              field: "deal",
+              sentence: "gift",
+              confirmed: true,
+              effect: {
+                repeat: "many",
+                do: [
+                  {
+                    give: {
+                      thing: "w#coin",
+                      from: "none",
+                      to: "player",
+                      count: 5,
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+      }),
+    );
+
+    // 1. Subset selection un-shadows `e#apple` -> 1st agree returns `stale` with updated manifest (2 items);
+    //    2nd agree with the returned manifest succeeds!
+    const gSub = await openGame({
+      id: "subset-unshadow",
+      packages: [world, shop, bShadow, eOffer],
+      store: memoryStore(),
+      models: { host: scriptedModel([]), keeper: scriptedModel([]) },
+    });
+    const m0 = gSub.pending();
+    expect(m0.packages.find((p) => p.id === "e")!.items).toHaveLength(1);
+
+    const r1 = await gSub.agree(m0, { packages: ["e"] });
+    expect(r1.ok).toBe(false);
+    if (r1.ok) throw new Error("expected stale");
+    expect(r1.reason).toBe("stale");
+    const eUpdated = r1.pending.packages.find((p) => p.id === "e")!;
+    expect(eUpdated.items).toHaveLength(2);
+    expect(eUpdated.items.some((i) => i.text.includes("Apple"))).toBe(true);
+
+    const r2 = await gSub.agree(r1.pending, { packages: ["e"] });
+    expect(r2).toEqual({ ok: true });
+    expect(gSub.library.packages.map((p) => p.id).sort()).toEqual([
+      "e",
+      "shop",
+      "w",
+    ]);
+
+    // 2. Waiting on an unagreed dependency: choosing child succeeds, keeps child inactive, activates both once parent is agreed
+    const parent = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: plugin",
+          "id: parent",
+          "needs: [w]",
+          "items:",
+          '  - { type: trigger, id: p, when: { turn: { min: 1 } }, repeat: once, do: [{ give: { thing: "w#coin", from: none, to: player, count: 1 } }] }',
+        ].join("\n"),
+      }),
+    );
+    const child = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: plugin",
+          "id: child",
+          "needs: [w, parent]",
+          "items:",
+          '  - { type: trigger, id: c, when: { turn: { min: 1 } }, repeat: once, do: [{ give: { thing: "w#coin", from: none, to: player, count: 2 } }] }',
+        ].join("\n"),
+      }),
+    );
+    const gDep = await openGame({
+      id: "dep-wait",
+      packages: [world, parent, child],
+      store: memoryStore(),
+      models: { host: scriptedModel([]), keeper: scriptedModel([]) },
+    });
+    expect(await gDep.agree(gDep.pending(), { packages: ["child"] })).toEqual({
+      ok: true,
+    });
+    expect(gDep.library.packages.map((p) => p.id)).toEqual(["w"]);
+    expect(gDep.pending().packages.map((p) => p.id)).toEqual(["parent"]);
+    expect(await gDep.agree(gDep.pending())).toEqual({ ok: true });
+    expect(gDep.library.packages.map((p) => p.id).sort()).toEqual([
+      "child",
+      "parent",
+      "w",
+    ]);
+
+    // 3. Old panel consent gate (Audit #1): swapping a shadowing duplicate-type plugin cannot let old panel press an unagreed effect
+    const bPureShadow = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: plugin",
+          "id: b",
+          "items:",
+          "  - { type: type, id: offer, fields: { deal: effect } }",
+          "  - { type: view, id: v, name: Trade, list: offer, show: [name], button: { text: Buy, apply: deal } }",
+        ].join("\n"),
+      }),
+    );
+    const cSameType = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: plugin",
+          "id: c",
+          "items:",
+          "  - { type: type, id: offer, fields: { deal: effect } }",
+          "  - { type: view, id: v, name: Trade, list: offer, show: [name], button: { text: Buy, apply: deal } }",
+        ].join("\n"),
+      }),
+    );
+    const eEffectOnly = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: plugin",
+          "id: e",
+          "needs: [w]",
+          "items:",
+          '  - { type: offer, id: apple, name: Apple, deal: "gift" }',
+        ].join("\n"),
+        [LOCK_FILE]: formatRuleLock({
+          rules: [],
+          effects: [
+            {
+              item: "apple",
+              field: "deal",
+              sentence: "gift",
+              confirmed: true,
+              effect: {
+                repeat: "many",
+                do: [
+                  {
+                    give: {
+                      thing: "w#coin",
+                      from: "none",
+                      to: "player",
+                      count: 5,
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+      }),
+    );
+    const storePanel = memoryStore();
+    const gP1 = await openGame({
+      id: "panel-consent-gate",
+      packages: [world, shop, bPureShadow, eEffectOnly],
+      store: storePanel,
+      models: {
+        host: scriptedModel(["Start."]),
+        keeper: scriptedModel([keep("k1")]),
+        judge: silentJudge,
+      },
+    });
+    expect(gP1.pending().packages).toEqual([]);
+    await (
+      await gP1.start()
+    ).settled;
+    expect(gP1.view().panels.every((p) => p.rows.length === 0)).toBe(true);
+
+    // Swap `b` -> `c`: Turn 1's subset drops `b` (not loaded) AND `c` (not in Turn 1's use),
+    // which would un-shadow `e#apple` against `shop#offer` if `libraryFor(1)` skipped consent!
+    const gP2 = await openGame({
+      id: "panel-consent-gate",
+      packages: [world, shop, cSameType, eEffectOnly],
+      store: storePanel,
+      models: { host: scriptedModel([]), keeper: scriptedModel([]) },
+    });
+    expect(gP2.view().panels).toEqual([
+      expect.objectContaining({ view: "shop#v", rows: [] }),
+    ]);
+    await expect(
+      gP2.press({ view: "shop#v", item: "e#apple" }),
+    ).rejects.toThrow(/Unknown item/);
+  });
+
+  it("fulfills each condition-trigger false->true cycle at most once across swaps, keeps reset cycles and every-turn triggers intact, and restores on undo", async () => {
+    const makeCondWorld = (repeat?: "once" | "every-turn") =>
+      loadPackage(
+        files({
+          "package.yaml": [
+            "kind: world",
+            "id: w",
+            "start: pier",
+            "items:",
+            "  - { type: place, id: pier }",
+            "  - { type: state, id: on, value: false }",
+            "  - { type: note, id: hidden, text: Secret, secret: true }",
+            "  - { type: thing, id: coin, stock: { player: 10 }, by: owner }",
+            "  - { type: thing, id: token, stock: {}, secret: true }",
+            "  - type: trigger",
+            "    id: trade",
+            "    name: Trade",
+            "    when: { on: true }",
+            ...(repeat ? [`    repeat: ${repeat}`] : []),
+            repeat === "every-turn"
+              ? "    do: [{ give: { thing: coin, from: none, to: player, count: 1 } }, { give: { thing: token, from: none, to: player, count: 1 } }]"
+              : "    do: [{ give: { thing: coin, from: none, to: player, count: 1 } }, { reveal: hidden }]",
+          ].join("\n"),
+        }),
+      );
+    const makeCondExt = (repeat?: "once" | "every-turn") =>
+      loadPackage(
+        files({
+          "package.yaml": [
+            "kind: plugin",
+            "id: ext",
+            "needs: [w]",
+            "items:",
+            "  - type: trigger",
+            "    id: alt",
+            '    replaces: "w#trade"',
+            ...(repeat ? [`    repeat: ${repeat}`] : []),
+            '    do: [{ give: { thing: "w#coin", from: none, to: player, count: 5 } }]',
+          ].join("\n"),
+        }),
+      );
+
+    // 1. Condition stays true across swap -> Turn 1 `held` is superseded when `ext` fires on Turn 2,
+    //    so uninstalling `ext` on Turn 3 drops Turn 1's `held` (10 -> 15 -> 15); undo(1) restores 10 -> 11.
+    for (const rep of [undefined, "once"] as const) {
+      const w = makeCondWorld(rep);
+      const ext = makeCondExt();
+      const store = memoryStore();
+      const g1 = await openGame({
+        id: `held-stay-${rep ?? "rep"}`,
+        packages: [w, ext],
+        store,
+        models: {
+          host: scriptedModel(["Start.", "Turn 2."]),
+          keeper: scriptedModel([
+            {
+              toolCalls: [
+                {
+                  name: "record",
+                  input: {
+                    changes: [{ state: "on", set: true, why: "turned on" }],
+                    summary: "T1",
+                  },
+                },
+              ],
+            },
+            keep("T2"),
+          ]),
+          judge: silentJudge,
+        },
+      });
+      await (
+        await g1.start()
+      ).settled;
+      expect(g1.view().things[0]!.count).toBe(10);
+
+      expect(await g1.agree(g1.pending())).toEqual({ ok: true });
+      await (
+        await g1.play([{ text: "t2" }])
+      ).settled;
+      expect(g1.view().things[0]!.count).toBe(15);
+
+      const g3 = await openGame({
+        id: `held-stay-${rep ?? "rep"}`,
+        packages: [w],
+        store,
+        models: {
+          host: scriptedModel(["Turn 3.", "Replayed Turn 2."]),
+          keeper: scriptedModel([keep("T3"), keep("T2b")]),
+          judge: silentJudge,
+        },
+      });
+      await (
+        await g3.play([{ text: "t3" }])
+      ).settled;
+      expect(g3.view().things[0]!.count).toBe(15);
+
+      await g3.undo(1);
+      await (
+        await g3.play([{ text: "t2-without-ext" }])
+      ).settled;
+      expect(g3.view().things[0]!.count).toBe(11);
+    }
+
+    // 2. Condition turns false in between -> emits `reset` -> new false->true cycle on Turn 2 does NOT
+    //    supersede Turn 1's `held`, so uninstalling `ext` on Turn 3 still delivers Turn 1's `held` (10 -> 15 -> 16).
+    {
+      const w = makeCondWorld();
+      const ext = makeCondExt();
+      const store = memoryStore();
+      const g1 = await openGame({
+        id: "held-reset-between",
+        packages: [w, ext],
+        store,
+        models: {
+          host: scriptedModel([
+            "Start.",
+            // Turn 2 host turns `on` off, then back on -> triggers `reset` then `ext` fires!
+            {
+              toolCalls: [
+                {
+                  name: "change",
+                  input: { state: "on", set: false, why: "off" },
+                },
+              ],
+            },
+            {
+              toolCalls: [
+                {
+                  name: "change",
+                  input: { state: "on", set: true, why: "back on" },
+                },
+              ],
+            },
+            "Turn 2.",
+          ]),
+          keeper: scriptedModel([
+            {
+              toolCalls: [
+                {
+                  name: "record",
+                  input: {
+                    changes: [{ state: "on", set: true, why: "turned on" }],
+                    summary: "T1",
+                  },
+                },
+              ],
+            },
+            keep("T2"),
+          ]),
+          judge: silentJudge,
+        },
+      });
+      await (
+        await g1.start()
+      ).settled;
+      expect(g1.view().things[0]!.count).toBe(10);
+
+      expect(await g1.agree(g1.pending())).toEqual({ ok: true });
+      await (
+        await g1.play([{ text: "toggle" }])
+      ).settled;
+      expect(g1.view().things[0]!.count).toBe(15);
+
+      const g3 = await openGame({
+        id: "held-reset-between",
+        packages: [w],
+        store,
+        models: {
+          host: scriptedModel(["Turn 3."]),
+          keeper: scriptedModel([keep("T3")]),
+          judge: silentJudge,
+        },
+      });
+      await (
+        await g3.play([{ text: "t3" }])
+      ).settled;
+      expect(g3.view().things[0]!.count).toBe(16);
+    }
+
+    // 3. `repeat: every-turn` is NOT a single-cycle condition trigger -> Turn 1 `held` still runs on Turn 3
+    {
+      const w = makeCondWorld("every-turn");
+      const ext = makeCondExt("every-turn");
+      const store = memoryStore();
+      const g1 = await openGame({
+        id: "held-every-turn",
+        packages: [w, ext],
+        store,
+        models: {
+          host: scriptedModel(["Start.", "Turn 2."]),
+          keeper: scriptedModel([
+            {
+              toolCalls: [
+                {
+                  name: "record",
+                  input: {
+                    changes: [{ state: "on", set: true, why: "on" }],
+                    summary: "T1",
+                  },
+                },
+              ],
+            },
+            keep("T2"),
+          ]),
+          judge: silentJudge,
+        },
+      });
+      await (
+        await g1.start()
+      ).settled;
+      expect(g1.view().things[0]!.count).toBe(10);
+
+      expect(await g1.agree(g1.pending())).toEqual({ ok: true });
+      await (
+        await g1.play([{ text: "t2" }])
+      ).settled;
+      expect(g1.view().things[0]!.count).toBe(15);
+
+      const g3 = await openGame({
+        id: "held-every-turn",
+        packages: [w],
+        store,
+        models: {
+          host: scriptedModel(["Turn 3."]),
+          keeper: scriptedModel([keep("T3")]),
+          judge: silentJudge,
+        },
+      });
+      await (
+        await g3.play([{ text: "t3" }])
+      ).settled;
+      // Turn 1's held world every-turn (+1) fired at start of Turn 3; Turn 3 end held again (spoils)
+      expect(g3.view().things[0]!.count).toBe(16);
+    }
+  });
+
+  it("keeps view() aligned with the story's library/brought until next story, and preserves brought entity with notice when reinstall changes its item type", async () => {
+    const world = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: world",
+          "id: w",
+          "start: pier",
+          "items:",
+          "  - { type: place, id: pier, name: Pier }",
+          "  - { type: thing, id: coin, name: Coin, stock: { player: 10 }, by: owner }",
+        ].join("\n"),
+      }),
+    );
+    const extV1 = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: plugin",
+          "id: e",
+          "needs: [w]",
+          "items:",
+          "  - { type: character, id: elder, name: Elder, at: w#pier }",
+          "  - { type: thing, id: arrow, name: Arrow, stock: { player: 3 } }",
+          '  - { type: trigger, id: bonus, when: { turn: { min: 1 } }, repeat: once, do: [{ give: { thing: "w#coin", from: none, to: player, count: 1 } }] }',
+        ].join("\n"),
+      }),
+    );
+
+    const store = memoryStore();
+    const g1 = await openGame({
+      id: "view-and-type-collision",
+      packages: [world, extV1],
+      store,
+      models: {
+        host: scriptedModel(["Start.", "Turn 2."]),
+        keeper: scriptedModel([keep("T1"), keep("T2")]),
+        judge: silentJudge,
+      },
+    });
+    await (
+      await g1.start()
+    ).settled;
+    expect(await g1.agree(g1.pending())).toEqual({ ok: true });
+
+    // Agreed after Turn 1, before Turn 2 -> view() still matches Turn 1's story & log (no arrow/elder yet)
+    expect(g1.view().things.map((t) => [t.thing.id, t.count])).toEqual([
+      ["coin", 10],
+    ]);
+    expect(g1.view().characters.some((c) => c.id === "elder")).toBe(false);
+
+    // Reopening without `e` before Turn 2 shows the exact same view()
+    const gWithoutBeforeT2 = await openGame({
+      id: "view-and-type-collision",
+      packages: [world],
+      store,
+      models: { host: scriptedModel([]), keeper: scriptedModel([]) },
+    });
+    expect(gWithoutBeforeT2.view().things).toEqual(g1.view().things);
+
+    // Turn 2 runs -> `e#arrow` and `e#elder` are now recorded in `brought` and visible in `view()`
+    await (
+      await g1.play([{ text: "go" }])
+    ).settled;
+    expect(g1.view().things.map((t) => [t.thing.id, t.count])).toEqual([
+      ["arrow", 3],
+      ["coin", 11],
+    ]);
+    expect(g1.view().characters.some((c) => c.id === "elder")).toBe(true);
+
+    // Reinstall `e` where `arrow` changed type from `thing` to `note`, plus a new `rope` thing
+    const extV2 = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: plugin",
+          "id: e",
+          "needs: [w]",
+          "items:",
+          "  - { type: note, id: arrow, name: Arrow Notes, text: How to fletch. }",
+          "  - { type: thing, id: rope, name: Rope, stock: { player: 1 } }",
+        ].join("\n"),
+      }),
+    );
+    const gReinstall = await openGame({
+      id: "view-and-type-collision",
+      packages: [world, extV2],
+      store,
+      models: {
+        host: scriptedModel(["Turn 3."]),
+        keeper: scriptedModel([keep("T3")]),
+        judge: silentJudge,
+      },
+    });
+    expect(gReinstall.library.problems).toContainEqual(
+      expect.objectContaining({
+        level: "notice",
+        package: "e",
+        item: "arrow",
+        field: "type",
+      }),
+    );
+    // Original `arrow` thing is preserved both before and after Turn 3; `rope` loads on Turn 3
+    expect(gReinstall.view().things.map((t) => [t.thing.id, t.count])).toEqual([
+      ["arrow", 3],
+      ["coin", 11],
+    ]);
+    await (
+      await gReinstall.play([{ text: "pack rope" }])
+    ).settled;
+    expect(gReinstall.view().things.map((t) => [t.thing.id, t.count])).toEqual([
+      ["arrow", 3],
+      ["rope", 1],
+      ["coin", 11],
+    ]);
   });
 });
