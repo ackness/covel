@@ -218,7 +218,7 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
   if (unseenStates > 0)
     storyDraft.problems.push({
       level: "notice",
-      message: `${unseenStates} states did not fit into the keeper's prompt on turn ${story.turn}; their changes are not recorded`,
+      message: `${unseenStates} states did not fit into the keeper's prompt on turn ${story.turn}, so it cannot record changes of them`,
     });
 
   const rec: RecordState = {

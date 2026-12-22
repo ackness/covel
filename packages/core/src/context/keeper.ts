@@ -14,7 +14,7 @@ import type {
   TriggerItem,
 } from "../types.js";
 import {
-  capName,
+  oneLine,
   countedSection,
   fitStoryBlock,
   formatSpecSummary,
@@ -24,7 +24,6 @@ import {
   renderTriggerSection,
   section,
   STATES_BUDGET,
-  truncateText,
 } from "./wrap.js";
 
 export function buildKeeperMessages(
@@ -83,10 +82,8 @@ export function buildKeeperMessages(
     "# States",
     states.map((st) => {
       const meta = `${formatSpecSummary(st.spec)}${st.each ? ", each character" : ""}`;
-      const rule = st.rule
-        ? ` — ${truncateText(neutralizeTags(st.rule), 400, "...")}`
-        : "";
-      return `- ${st.ref} (${capName(st.name)}) [${meta}]: ${formatStateValues(st, draft, chars)}${rule}`;
+      const rule = st.rule ? ` — ${neutralizeTags(st.rule)}` : "";
+      return `- ${st.ref} (${oneLine(st.name)}) [${meta}]: ${formatStateValues(st, draft, chars)}${rule}`;
     }),
     STATES_BUDGET,
     omit("states"),
@@ -103,10 +100,8 @@ export function buildKeeperMessages(
       "# Known characters",
       known.map((ch) => {
         const tag = players.has(ch.ref) ? " [player]" : "";
-        const blurb = ch.text
-          ? `: ${truncateText(neutralizeTags(ch.text).replace(/\s+/g, " "), 120, "...")}`
-          : "";
-        return `- ${ch.ref} (${capName(ch.name)})${tag}${blurb}`;
+        const blurb = ch.text ? `: ${oneLine(ch.text, 120)}` : "";
+        return `- ${ch.ref} (${oneLine(ch.name)})${tag}${blurb}`;
       }),
       3_000,
       omit("characters"),

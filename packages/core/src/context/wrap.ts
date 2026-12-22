@@ -20,9 +20,9 @@ const DEFAULT_OMIT_NOTICE = "... (more omitted; use look to find it)";
 export const neutralizeTags = (text: string): string =>
   text.replace(/<(\s*\/|[a-zA-Z][\w:-]*)/g, "&lt;$1");
 
-/** Single-line neutralized name capped for headings (default 100 chars). */
-export function capName(name: string, max = 100): string {
-  const clean = neutralizeTags(name).replace(/\s+/g, " ").trim();
+/** Untrusted text as one line of at most `max` characters. */
+export function oneLine(text: string, max = 100): string {
+  const clean = neutralizeTags(text).replace(/\s+/g, " ").trim();
   return clean.length <= max
     ? clean
     : `${clean.slice(0, max - 3).trimEnd()}...`;
@@ -41,8 +41,8 @@ export function wrapPackageBlock(
 ): string {
   const label = opts.name
     ? opts.showId
-      ? `${capName(opts.name)} (${packageId})`
-      : capName(opts.name)
+      ? `${oneLine(opts.name)} (${packageId})`
+      : oneLine(opts.name)
     : "";
   const head = [opts.isWorld ? "[world]" : "", label].filter(Boolean).join(" ");
   return `<package id="${packageId}">\n${head ? `${head}\n` : ""}${body}\n</package>`;
@@ -152,25 +152,25 @@ function packLines(
   omitted: (n: number) => string = (n) =>
     `... (${n} more omitted; use look to find them)`,
 ): { readonly text: string; readonly count: number } {
+  const all = lines.join("\n");
+  if (all.length <= maxChars) return { text: all, count: lines.length };
+  // Some are left out, so there must be room to say how many.
   const kept: string[] = [];
   let used = 0;
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!;
-    const rem = lines.length - i;
+  for (const line of lines) {
     const extra = line.length + (kept.length > 0 ? 1 : 0);
-    if (used + extra + (rem > 1 ? 64 : 0) > maxChars) {
-      return {
-        text:
-          kept.length === 0
-            ? truncateText(line, maxChars, omitted(rem))
-            : [...kept, omitted(rem)].join("\n"),
-        count: kept.length,
-      };
-    }
+    if (used + extra + 64 > maxChars) break;
     kept.push(line);
     used += extra;
   }
-  return { text: kept.join("\n"), count: kept.length };
+  const note = omitted(lines.length - kept.length);
+  return {
+    text:
+      kept.length === 0
+        ? truncateText(lines[0]!, maxChars, note)
+        : [...kept, note].join("\n"),
+    count: kept.length,
+  };
 }
 
 export const section = (
@@ -239,13 +239,14 @@ export function formatStateValues(
   const changed = chars.filter(
     (c) => !sameJson(draft.read(st, c.ref), st.initial),
   );
-  return [
-    ...changed.map(
-      (c) =>
-        `${capName(c.name)} (${c.ref}): ${formatValue(draft.read(st, c.ref))}`,
-    ),
-    `everyone${changed.length > 0 ? " else" : ""}: ${formatValue(st.initial)}`,
-  ].join(", ");
+  const values = changed.map(
+    (c) =>
+      `${oneLine(c.name)} (${c.ref}): ${formatValue(draft.read(st, c.ref))}`,
+  );
+  if (changed.length === 0) values.push(`everyone: ${formatValue(st.initial)}`);
+  else if (changed.length < chars.length)
+    values.push(`everyone else: ${formatValue(st.initial)}`);
+  return values.join(", ");
 }
 
 export const itemSearchDoc = (item: Item): SearchDoc => ({

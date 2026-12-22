@@ -1,6 +1,6 @@
 /** Host `look` tool: read an item, state path, ability or story, or search everything. */
 import {
-  capName,
+  oneLine,
   fitFairShare,
   fitPackageBlock,
   fitStoryBlock,
@@ -52,7 +52,7 @@ function itemBody(
   extra?: string,
 ): string {
   const parts = [
-    `${item.ref} (${capName(item.name)}) [${item.type === "other" ? item.typeName : item.type}]${item.secret ? " [secret]" : ""}`,
+    `${item.ref} (${oneLine(item.name)}) [${item.type === "other" ? item.typeName : item.type}]${item.secret ? " [secret]" : ""}`,
   ];
   if (item.type === "playbook" && item.summary)
     parts.push(`Summary: ${neutralizeTags(item.summary)}`);
@@ -154,7 +154,7 @@ function readRef(ref: string, ctx: LookContext): string {
             charStates
               .map(
                 (st) =>
-                  `- ${st.ref} (${capName(st.name)})${st.secret ? " [secret]" : ""}: ${formatValue(draft.read(st, item.ref))}`,
+                  `- ${st.ref} (${oneLine(st.name)})${st.secret ? " [secret]" : ""}: ${formatValue(draft.read(st, item.ref))}`,
               )
               .join("\n"),
         });

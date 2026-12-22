@@ -36,6 +36,8 @@ const COMMON = new Set([
   "about",
   "keys",
 ]);
+/** The keeper reads the rules of all states every turn. */
+const MAX_RULE = 500;
 const RESERVED_STATES = new Set(["turn", "all", "any", "not"]);
 const CREATED_TYPES = new Set(["note", "character", "state"]);
 const OPEN_DATA = new Set(["note", "character", "view"]);
@@ -207,7 +209,15 @@ function readState(
     report(`state id "${base.id}" is reserved`, { field: "id" });
   const initial: Json = r.raw("value") ?? null;
   const each = r.oneOf("each", ["character"] as const);
-  const rule = r.text("rule", true);
+  let rule = r.text("rule", true);
+  if (rule !== undefined && rule.length > MAX_RULE) {
+    report(`"rule" is cut after ${MAX_RULE} characters`, {
+      field: "rule",
+      hint: "put the rest into a note or a playbook",
+      notice: true,
+    });
+    rule = rule.slice(0, MAX_RULE);
+  }
   const by = r.oneOf("by", ["code"] as const);
   if (by === "code" && base.package === SESSION)
     report('created states cannot use "by: code"', { field: "by" });

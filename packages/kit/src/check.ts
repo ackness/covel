@@ -64,8 +64,12 @@ export function checkPackages(
 
   if (!code && pkgs.some((p) => p.hasCode))
     lines.push("note: code/ was not run or checked; --allow-code does both");
-  if (code && library.abilities.size > 0)
-    lines.push(`abilities: ${[...library.abilities.keys()].join(", ")}`);
+  for (const [label, found] of [
+    ["abilities", library.abilities],
+    ["guard", library.guards],
+    ["onTurnEnd", library.turnEnds],
+  ] as const)
+    if (found.size > 0) lines.push(`${label}: ${[...found.keys()].join(", ")}`);
 
   return {
     exitCode: problems.some((p) => p.level === "error") ? 1 : 0,

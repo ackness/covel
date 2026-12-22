@@ -15,7 +15,7 @@ import type {
   TriggerItem,
 } from "../types.js";
 import {
-  capName,
+  oneLine,
   fitPackageBlocks,
   formatSpecSummary,
   formatStateValues,
@@ -61,7 +61,7 @@ function buildPackageBody(pkg: PackageInfo, lib: Library): string {
         .map(
           (s) =>
             `- ${[
-              `${s.ref} (${capName(s.name)})${secretTag(s.secret)}: ${formatSpecSummary(s.spec)}`,
+              `${s.ref} (${oneLine(s.name)})${secretTag(s.secret)}: ${formatSpecSummary(s.spec)}`,
               s.each ? `each ${s.each}` : "",
               s.byCode ? "by code only" : "",
               s.rule ? `— ${neutralizeTags(s.rule)}` : "",
@@ -76,7 +76,7 @@ function buildPackageBody(pkg: PackageInfo, lib: Library): string {
         .filter((i): i is NoteItem => i.type === "note" && i.always)
         .map(
           (n) =>
-            `### ${capName(n.name)} (${n.ref})${secretTag(n.secret)}\n${neutralizeTags(n.text)}`,
+            `### ${oneLine(n.name)} (${n.ref})${secretTag(n.secret)}\n${neutralizeTags(n.text)}`,
         ),
     ),
     heading(
@@ -85,7 +85,7 @@ function buildPackageBody(pkg: PackageInfo, lib: Library): string {
         .filter((i): i is PlaybookItem => i.type === "playbook")
         .map(
           (p) =>
-            `- ${p.ref} (${capName(p.name)})${secretTag(p.secret)}: ${neutralizeTags(p.summary)}`,
+            `- ${p.ref} (${oneLine(p.name)})${secretTag(p.secret)}: ${neutralizeTags(p.summary)}`,
         ),
     ),
     heading("## Index", [
@@ -95,11 +95,10 @@ function buildPackageBody(pkg: PackageInfo, lib: Library): string {
         )
         .map(
           (i) =>
-            `- ${i.ref} [${typeOf(i)}]: ${capName(i.name)}${secretTag(i.secret)}`,
+            `- ${i.ref} [${typeOf(i)}]: ${oneLine(i.name)}${secretTag(i.secret)}`,
         ),
       ...abilities.map(
-        (a) =>
-          `- ${a.ref} [ability]: ${truncateText(neutralizeTags(a.description).replace(/\s+/g, " "), 120, "...")}`,
+        (a) => `- ${a.ref} [ability]: ${oneLine(a.description, 120)}`,
       ),
     ]),
   ].filter((p): p is string => Boolean(p));
@@ -136,7 +135,7 @@ function formatActions(actions: readonly PlayerAction[], lib: Library): string {
     .map((a) => {
       if (!a.character) return neutralizeTags(a.text);
       const item = lib.items.get(a.character);
-      return `${item ? `${capName(item.name)} (${item.ref})` : a.character}: ${neutralizeTags(a.text)}`;
+      return `${item ? `${oneLine(item.name)} (${item.ref})` : a.character}: ${neutralizeTags(a.text)}`;
     })
     .join("\n");
 }
@@ -151,7 +150,7 @@ function buildHistory(state: GameState, lib: Library): ModelMessage[] {
           "# Earlier turns",
           older.map((s) => {
             const sum = state.summaries.get(s.turn);
-            return `- Turn ${s.turn}: ${sum ? neutralizeTags(sum) : truncateText(neutralizeTags(s.text), 200, "...")}`;
+            return `- Turn ${s.turn}: ${sum ? neutralizeTags(sum) : oneLine(s.text, 200)}`;
           }),
           3_000,
         ) ?? "")
@@ -181,7 +180,7 @@ function formatMaterial(
     const body = pkgItems
       .map((i) =>
         [
-          `### ${capName(i.name)} (${i.ref}) [${typeOf(i)}]${secretTag(i.secret)}`,
+          `### ${oneLine(i.name)} (${i.ref}) [${typeOf(i)}]${secretTag(i.secret)}`,
           i.type === "playbook" && i.summary
             ? `Summary: ${neutralizeTags(i.summary)}`
             : "",
@@ -250,17 +249,15 @@ export function buildHostMessages(opts: {
     .map((ref) => draft.library.items.get(ref))
     .filter((i): i is CharacterItem => i?.type === "character")
     .map((ch) => {
-      const blurb = ch.text.trim()
-        ? `: ${truncateText(neutralizeTags(ch.text).replace(/\s+/g, " "), 300, "...")}`
-        : "";
-      return `- ${ch.ref} (${capName(ch.name)})${blurb}`;
+      const blurb = ch.text.trim() ? `: ${oneLine(ch.text, 300)}` : "";
+      return `- ${ch.ref} (${oneLine(ch.name)})${blurb}`;
     });
 
   const createdLines = [...draft.state.created.values()]
     .reverse()
     .map(
       (i) =>
-        `- ${i.ref} [${typeOf(i)}]: ${capName(i.name)}${secretTag(i.secret)}`,
+        `- ${i.ref} [${typeOf(i)}]: ${oneLine(i.name)}${secretTag(i.secret)}`,
     );
 
   const secretBlock = renderTriggerSection(
@@ -280,7 +277,7 @@ export function buildHostMessages(opts: {
             !baseLibrary.items.has(st.ref) && st.rule
               ? ` | ${formatSpecSummary(st.spec)} — ${neutralizeTags(st.rule)}`
               : "";
-          return `- ${st.ref} (${capName(st.name)})${secretTag(st.secret)}: ${formatStateValues(st, draft, chars)}${extra}`;
+          return `- ${st.ref} (${oneLine(st.name)})${secretTag(st.secret)}: ${formatStateValues(st, draft, chars)}${extra}`;
         }),
       STATES_BUDGET,
     ),

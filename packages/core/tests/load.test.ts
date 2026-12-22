@@ -408,10 +408,12 @@ describe("loadPackage", () => {
           "items:",
           "  - { type: state, id: oil, valeu: 3 }",
           "  - { type: view, id: map }",
+          `  - { type: state, id: long, value: 0, rule: ${"x".repeat(501)} }`,
         ].join("\n"),
       }),
     );
-    expect(pkg.items.map((i) => i.id)).toEqual(["map"]);
+    expect(pkg.items.map((i) => i.id)).toEqual(["map", "long"]);
+    expect(pkg.items.at(-1)).toMatchObject({ rule: "x".repeat(500) });
     expect(
       pkg.problems.map((p) => [p.level, p.item, p.field, p.message, p.hint]),
     ).toEqual([
@@ -431,6 +433,13 @@ describe("loadPackage", () => {
         'did you mean "value"?',
       ],
       ["notice", "map", "type", "custom panels are not shown yet", undefined],
+      [
+        "notice",
+        "long",
+        "rule",
+        '"rule" is cut after 500 characters',
+        "put the rest into a note or a playbook",
+      ],
     ]);
   });
 

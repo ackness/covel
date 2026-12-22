@@ -5,7 +5,7 @@
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs, type ParseArgsConfig } from "node:util";
-import { loadPackage, type PackageCode } from "@covel/core";
+import { loadPackage } from "@covel/core";
 import { checkPackages } from "./check.js";
 import { loadPackageCode } from "./load-code.js";
 import { runPlay } from "./play.js";
@@ -109,19 +109,20 @@ async function runCheckCmd(args: readonly string[]): Promise<CliResult> {
     return fail("Provide at least one package directory");
 
   const withDirs = parsed.values.with ?? [];
-  let code: ReadonlyMap<string, PackageCode> | undefined;
-  if (parsed.values["allow-code"]) {
+  let res = checkPackages(parsed.positionals, withDirs);
+  // Code of a package that is broken anyway need not run.
+  if (parsed.values["allow-code"] && res.exitCode === 0) {
     try {
       const entries = [...parsed.positionals, ...withDirs].map((dir) => ({
         dir,
         pkg: loadPackage(readPackageDir(dir)),
       }));
-      code = await loadPackageCode(entries, { allowCode: true });
+      const code = await loadPackageCode(entries, { allowCode: true });
+      res = checkPackages(parsed.positionals, withDirs, code);
     } catch (err) {
       return { exitCode: 1, stdout: "", stderr: errorText(err) };
     }
   }
-  const res = checkPackages(parsed.positionals, withDirs, code);
   return { exitCode: res.exitCode, stdout: res.output, stderr: "" };
 }
 

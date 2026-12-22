@@ -1591,9 +1591,10 @@ describe("openGame and full turn lifecycle", () => {
     );
 
     const tooMany = await play(80);
+    expect(tooMany.seen[0]).toBe(160);
     expect(tooMany.seen[1]).toBeGreaterThan(80);
     expect(tooMany.problems).toEqual([
-      `${160 - tooMany.seen[1]!} states did not fit into the keeper's prompt on turn 2; their changes are not recorded`,
+      `${160 - tooMany.seen[1]!} states did not fit into the keeper's prompt on turn 2, so it cannot record changes of them`,
     ]);
   });
 

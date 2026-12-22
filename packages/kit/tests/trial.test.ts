@@ -936,7 +936,9 @@ describe("trial numbers: scoring isolation, forged text, catch-up, repeated call
         `arms:\n  solo:\n    - ./w\nlines:\n  - Go.\nplayer: ${player}\n`,
       );
     write("{ name: Shen }");
-    expect(() => loadTrialSpec(trialFile)).toThrow(/"player" needs/);
+    expect(() => loadTrialSpec(trialFile)).toThrow(/"player" must be/);
+    write("mara");
+    expect(loadTrialSpec(trialFile).player).toEqual({ character: "mara" });
 
     write("{ name: Shen, text: A clerk. }");
     const host = scriptedModel(["Opening.", "Gone."]);
@@ -959,6 +961,7 @@ describe("trial numbers: scoring isolation, forged text, catch-up, repeated call
       }),
     });
     expect(res.exitCode).toBe(0);
+    expect(host.requests).toHaveLength(2);
     for (const request of host.requests)
       expect(request.messages.at(-1)!.text).toContain("(Shen): A clerk.");
   });

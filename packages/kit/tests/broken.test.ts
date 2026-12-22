@@ -31,15 +31,15 @@ describe("covel check on deliberately broken packages", () => {
     expect(loaded.stdout).toContain(
       'code/index.js strike.input.target unknown kind "txt"',
     );
+    expect(loaded.stdout).toContain(
+      'code/index.js gaurd unknown export "gaurd" (did you mean "guard"?)',
+    );
     expect(loaded.stdout).toContain("abilities: brawl#dodge");
 
-    const missing = await runCli([
-      "check",
-      path.join(dir, "no"),
-      "--allow-code",
-    ]);
-    expect(missing.exitCode).toBe(1);
-    expect(missing.stderr).not.toBe("");
+    const broken = path.join(brokenDir, "02-missing-id");
+    const both = await runCli(["check", broken, dir, "--allow-code"]);
+    expect(both.exitCode).toBe(1);
+    expect(both.stdout).toContain('needs "id"');
   });
 
   it.each<[string, ExpectedProblem]>([

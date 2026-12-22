@@ -1,4 +1,5 @@
 export default {
+  gaurd: () => "never asked",
   abilities: {
     strike: {
       description: "Resolve one blow.",

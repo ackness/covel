@@ -150,10 +150,13 @@ function chooseActive(
   return active;
 }
 
+const EXPORTS: readonly string[] = ["abilities", "guard", "onTurnEnd"];
+
 interface Exports {
   readonly guard?: PackageCode["guard"];
   readonly onTurnEnd?: unknown;
   readonly abilities: readonly (readonly [string, unknown])[];
+  readonly unknown: readonly string[];
 }
 
 /** Reads each export once: what was checked has to be what runs. */
@@ -161,10 +164,16 @@ function readExports(module: unknown): Exports | string {
   if (module === undefined) return "its code/ was not provided";
   if (!isRecord(module)) return "code/index.js has no object as default export";
   try {
-    const { guard, onTurnEnd, abilities } = module as PackageCode;
-    return guard === undefined || typeof guard === "function"
-      ? { guard, onTurnEnd, abilities: Object.entries(abilities ?? {}) }
-      : '"guard" must be a function';
+    const { guard, onTurnEnd, abilities = {} } = module as PackageCode;
+    if (guard !== undefined && typeof guard !== "function")
+      return '"guard" must be a function';
+    if (!isRecord(abilities)) return '"abilities" must be an object';
+    return {
+      guard,
+      onTurnEnd,
+      abilities: Object.entries(abilities),
+      unknown: Object.keys(module).filter((name) => !EXPORTS.includes(name)),
+    };
   } catch {
     return "reading the exports of code/index.js failed";
   }
@@ -190,6 +199,12 @@ function loadCode(
     const own = exported.get(id);
     if (!own) continue;
     const src = { package: id, source: { file: "code/index.js" } };
+    for (const name of own.unknown)
+      reportAt(problems, src, `unknown export "${name}"`, {
+        field: name,
+        hint: hintOf(nearest(name, EXPORTS, 1)),
+        notice: true,
+      });
     if (own.guard) guards.set(id, own.guard);
     if (own.onTurnEnd !== undefined) {
       if (typeof own.onTurnEnd === "function")

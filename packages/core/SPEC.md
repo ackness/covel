@@ -37,6 +37,21 @@ items:
     text: Punches every ticket twice and never says why.
 ```
 
+## Who reads a package
+
+- The **host** is the agent that tells the story. It sees everything, secrets too,
+  and decides what the player gets to know. It begins with the `start` item, in
+  its own words.
+- The **keeper** is a second agent. After each story it records what changed and
+  the host did not write down, by the `rule` of each state. It sees no secrets, so
+  a secret state changes only through the host, triggers and code.
+- **Players** see the story, and the characters and states that are not secret.
+  Notes, playbooks and triggers are only for the agents; mark those secret that
+  the player has to find out.
+
+The player plays a `playable` character or one made at the start. It is a character
+like any other: it has its own value of every state with `each: character`.
+
 ## Items
 
 Everything in a package is an item: a `type`, an `id` and content.
@@ -48,8 +63,8 @@ Everything in a package is an item: a `type`, an `id` and content.
   only `package.yaml` is always one. Tags (`!!set`) and merging (`<<`) are not
   supported.
 
-File and folder names mean nothing, except `code/`, `assets/`, `locales/`,
-`setup.md` and `README.md`.
+File and folder names mean nothing, except `code/` and `README.md`, which is for
+people. `assets/`, `locales/` and `setup.md` are kept for later and not read yet.
 
 Every item can have:
 
@@ -59,7 +74,7 @@ Every item can have:
 | `name`                    | Shown to people. Defaults to the `id`                                                               |
 | `text`                    | Prose for the host                                                                                  |
 | `secret: true`            | Only the host sees it, never a player's screen. Not for a `type`                                    |
-| `about: mist-harbor#mara` | Adds to another item: whoever looks that item up finds this one too                                 |
+| `about: mist-harbor#mara` | Adds to one other item: whoever looks that item up finds this one too                               |
 | `keys: [fog, 雾]`         | Extra words that bring this item to the host's attention                                            |
 
 ## Types the kernel knows
@@ -67,12 +82,12 @@ Every item can have:
 | Type        | Purpose                                                                                                                   |
 | ----------- | ------------------------------------------------------------------------------------------------------------------------- |
 | `note`      | Setting, places, factions, advice for the host. `always: true` keeps it in front of the host every turn; keep those short |
-| `character` | A person. `playable: true` offers the character to players. Add any other fields you like                                 |
+| `character` | A person. `playable: true` offers the character to players. Any other fields you like are for the host to read            |
 | `state`     | Something that changes during play                                                                                        |
 | `playbook`  | How to run a kind of scene. The host sees `summary` and reads `text` when it fits                                         |
 | `trigger`   | Something that must happen when a condition is met                                                                        |
 | `type`      | Defines a new type for others to fill in                                                                                  |
-| `view`      | A custom panel (reserved; states get a panel by default)                                                                  |
+| `view`      | A custom panel; kept for later, has no effect yet                                                                         |
 
 **A type nobody defines is fine.** The item is material the host can find and
 read. When a package that defines the type is active, matching items are checked
@@ -108,11 +123,12 @@ items:
     by: code # only this package's code and triggers may change it
 ```
 
-A value is a number, text, a flag (`true`/`false`), a list or a record. Without a
+A value is a number, text, a flag (`true`/`false`), a list of anything, or a record. Without a
 `value`, give its `kind`: `number`, `text`, `flag`, `list` or `record`; it starts empty.
 A record with `fields` has exactly the fields of its `value` and `fields`; a
 kind that `value` already shows need not be repeated.
-`rule` says in plain words when it changes. The host and the keeper follow it.
+`rule` says in plain words when it changes, in at most 500 characters. The host and
+the keeper follow it.
 
 ### trigger
 
@@ -134,15 +150,15 @@ items:
 - A condition object compares states: `lamp-oil: 0` (equal), or `is`, `not`,
   `min`, `max`, `in`, `has`. Several entries must all hold. Combine with `all`, `any` and
   `not`. `turn` is the number of the current turn. `trust[mara]` names one character,
-  `trust[*]` means any of them. A sentence `when` is at most 300 characters.
+  `trust[*]` means any of them: it holds as long as one of them meets it. A sentence `when` is at most 300 characters.
 - It fires when the condition becomes true, and again only after it was false in
   between. `once: true` limits it to one time per game. A trigger fires at most once a
   turn. Conditions are looked at again after each pass over the triggers; a value
   that changes back within a pass goes unnoticed.
-- `do` has four actions: `set`, `add`, `tell` (the host must bring it into the next
+- `do` has four actions: `set`, `add` (`add: { lamp-oil: -5 }`), `tell` (the host must bring it into the next
   turn; at most 1,000 characters) and `call: { ability: check, input: {...} }`.
 
-- Triggers run in the order of their names, actions in the order written. When
+- Triggers run in the order of their full names, `package#id`, actions in the order written. When
   an action fails, the rest of that trigger is skipped and the problem reported.
 - A comparison with a state that has no value yet is neither true nor false, so
   nothing fires on it, also not inside `not`.
@@ -208,36 +224,37 @@ limits.
 JSON value, and tells the story from it. When something is not possible, return
 why. When `run` throws or takes longer than 20 seconds, its changes are undone and
 the host only learns that the ability failed. The same ability with the same input
-runs once a turn and then gives the same answer again: have an input, such as
-`action` above, that tells two attempts apart.
+runs once a turn, and its answer is given again: have an input, such as `action`
+above, that tells two attempts apart.
 
 `ctx` works until `run` ends:
 
-| `ctx`                    | Meaning                                                                                                                                |
-| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `random(sides)`          | A whole number from 1 to `sides`. The only source of chance                                                                            |
-| `get("health[mara].hp")` | The value now, `undefined` when there is none                                                                                          |
-| `await change({...})`    | `{ state, why }` and one of `set`, `add`, `push`, `remove`. Gives the state's new value, throws the reason when it is refused          |
-| `item("mara")`           | An item: `ref`, `type`, `name`, `text`, and its other fields in `data`                                                                 |
-| `items("character")`     | All items of a type, of every active package and from this game                                                                        |
-| `await ask(prompt)`      | A model's answer as text. With fields as second argument, `ask(prompt, { mood: "text" })`, a checked record. Costs time; rarely needed |
-| `turn`, `signal`         | Number of the turn; an `AbortSignal` for long work                                                                                     |
+| `ctx`                    | Meaning                                                                                                                                                                |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `random(sides)`          | A whole number from 1 to `sides`. The only source of chance                                                                                                            |
+| `get("health[mara].hp")` | The value now. `null` while it is empty, `undefined` for a name that means nothing                                                                                     |
+| `await change({...})`    | `{ state, why }` and one of `set`, `add`, `push`, `remove`. Gives the new value of the whole state, also when only `.hp` changed; throws the reason when it is refused |
+| `item("mara")`           | An item: `ref`, `type`, `name`, `text`, and in `data` the fields its author added                                                                                      |
+| `items("character")`     | All items of a type, of every active package and from this game                                                                                                        |
+| `await ask(prompt)`      | A model's answer as text. With fields as second argument, `ask(prompt, { mood: "text" })`, a checked record. Costs time; rarely needed                                 |
+| `turn`, `signal`         | Number of the turn; an `AbortSignal` for long work                                                                                                                     |
 
-`add` stops at `min` and `max`; `set` outside of them is refused. Characters come
-from other packages, or from the player: take their name as an input. In
-`[...]` and in `item` a name works as the host gave it, whether ID, full name or
-display name:
+`add` stops at `min` and `max`; `set` outside of them is refused. `remove` takes one
+entry out of a list, found by its value or by its `id` or `name`. Characters come
+from other packages, or from the player: take their name as an input. `item` finds
+them by the name the host gives, whether ID, full name or display name:
 
 ```js
 strike: {
   description: "Resolve one blow in a fight. Call it before telling who is hurt.",
   input: { action: "text", target: "text" },
   async run({ target }, ctx) {
-    if (ctx.item(target)?.type !== "character")
+    const who = ctx.item(target);
+    if (who?.type !== "character")
       return { error: `there is no character "${target}"` };
     const damage = ctx.random(6);
     const health = await ctx.change({
-      state: `health[${target}].hp`,
+      state: `health[${who.ref}].hp`,
       add: -damage,
       why: "hit in a fight",
     });
@@ -246,13 +263,15 @@ strike: {
 },
 ```
 
-**`onTurnEnd(ctx)`** runs after every turn, once its story is recorded.
+**`onTurnEnd(ctx)`** runs after every turn, once its story is recorded. It can be
+`async`, and `ctx.turn` is the turn that ends.
 **`guard(change)`** sees every change of this package's own states before it happens,
 whoever makes it: `{ state, key, path, before, after }`, with the full names of the
-state and the character and the whole value before and after. It answers at once,
-without `await`. The reason it gives is read by every agent; keep secrets out of it.
+state and the character, the path as a list (`["hp"]`, or `[]` for all of it) and
+the whole value before and after. It answers at once, without `await`. The reason
+it gives is read by every agent; keep secrets out of it.
 
-Code sees no secrets of other packages. It is plain JavaScript that imports nothing
+`ctx` leaves out the secrets of other packages. Code is plain JavaScript that imports nothing
 but its own files in `code/`.
 
 Keep everything a game must remember in states. A variable of the module is shared

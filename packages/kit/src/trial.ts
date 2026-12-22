@@ -147,9 +147,12 @@ export function loadTrialSpec(filePath: string): TrialSpec {
 
 function readPlayer(raw: unknown, filePath: string): OpeningPlayer | undefined {
   if (raw === undefined) return undefined;
+  if (typeof raw === "string") return { character: raw };
   const { name, text } = (raw ?? {}) as Record<string, unknown>;
   if (typeof name !== "string" || !name.trim() || typeof text !== "string")
-    throw new Error(`Trial "player" needs a "name" and a "text": ${filePath}`);
+    throw new Error(
+      `Trial "player" must be a playable character or have a "name" and a "text": ${filePath}`,
+    );
   return { name: name.trim(), text };
 }
 
