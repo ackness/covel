@@ -15,7 +15,6 @@ import {
 } from "../state/index.js";
 import type {
   AppliedChange,
-  CharacterItem,
   Json,
   Model,
   ModelToolCall,
@@ -82,23 +81,18 @@ function addCharacter(raw: Json, rec: RecordState): string | undefined {
   const norm = label.toLowerCase();
   if (rec.correction && rec.acceptedChars.has(norm)) return undefined;
 
-  const derivedId = idFromName(label);
-  const matches = (c: CharacterItem) => c.name.trim().toLowerCase() === norm;
-
-  const view = rec.draft.viewFor(KEEPER);
-  const dup = [...view.items.values()]
-    .filter((i): i is CharacterItem => i.type === "character")
-    .find(matches);
-  if (dup) return `character "${label}": already exists as ${dup.ref}`;
-
-  // Hidden character already exists: create nothing and reply as if recorded.
-  const hidden = [...rec.draft.library.items.values()].some(
+  // Somebody known, by whatever name the agent uses: there is nothing to create.
+  // The answer is the same for a hidden one, or it would give them away.
+  const id = idFromName(label);
+  const known = [...rec.draft.library.items.values()].some(
     (i) =>
       i.type === "character" &&
-      i.secret &&
-      (matches(i) || (derivedId !== "" && i.id === derivedId)),
+      (i.name.trim().toLowerCase() === norm ||
+        i.ref === label ||
+        i.id === label ||
+        i.id === id),
   );
-  if (hidden) {
+  if (known) {
     rec.acceptedChars.add(norm);
     rec.accepted.push(`character ${label}`);
     return undefined;

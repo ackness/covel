@@ -906,19 +906,22 @@ describe("openGame and full turn lifecycle", () => {
     expect(afterFail).toEqual(beforeFail);
   });
 
-  it("hides existing secret characters from keeper creation and answers indistinguishably", async () => {
+  it("creates nobody twice, and answers the same for a hidden character", async () => {
     const library = makeWorldLibrary();
     const store = memoryStore();
 
     const host = scriptedModel(["A shadowy figure slips past the dockhand."]);
     const keeper = scriptedModel([
       // Round 1: tries to create a real new character, a hidden character by name,
-      // a hidden character by the id its name makes, and one bad state so we can inspect the tool reply.
+      // a hidden character by the id its name makes, a known one by full name and by display name,
+      // and one bad state so we can inspect the tool reply.
       keep("Dockhand and shadows spotted.", {
         characters: [
           { name: "Dockhand", text: "Ties ropes on the quay." },
           { name: "SECRET_SPY_NAME", text: "A figure in the fog." },
           { name: "Spy", text: "Another sighting." },
+          { name: "harbor#mara", text: "Trims the lamp." },
+          { name: "MARA", text: "Trims the lamp." },
         ],
         changes: [{ state: "nonexistent", set: 1, why: "trigger correction" }],
       }),
@@ -942,7 +945,7 @@ describe("openGame and full turn lifecycle", () => {
     // Accepted lines name what the keeper wrote (no refs), so new and hidden are indistinguishable.
     const toolReply = keeper.requests[1]!.messages.at(-1)!.text;
     expect(toolReply).toContain(
-      "Recorded: character Dockhand, character SECRET_SPY_NAME, character Spy.",
+      "Recorded: character Dockhand, character SECRET_SPY_NAME, character Spy, character harbor#mara, character MARA.",
     );
     expect(toolReply).not.toContain("session#");
     expect(toolReply).not.toContain("harbor#spy");
