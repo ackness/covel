@@ -1,11 +1,15 @@
 /**
- * Aggregation and label scoring for `covel trial`: builds summary.json and its
- * printed arm table, and parses filled turns.md labels for `--score <dir>`.
+ * Aggregation and label scoring for `covel trial`: builds summary.json (with
+ * calls per arm from calls.log and tokens/timings from complete games), prints
+ * the arm table, and scores labels from turns.md against metrics.json records.
  */
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import type { SlotTarget } from "./model.js";
-import type { GameMetrics } from "./trial-traffic.js";
+import type { GameMetrics, TurnRecord } from "./trial-traffic.js";
+
+export const SUMMARY_METRICS_NOTE =
+  "modelCalls counts every request in calls.log; tokens and timings cover successful replies in complete games only.";
 
 export interface ArmSummary {
   readonly arm: string;
@@ -34,7 +38,8 @@ export interface TrialSummary {
   readonly runsRequested: number;
   readonly maxCalls: number;
   readonly totalModelCalls: number;
-  readonly stoppedByMaxCalls: boolean;
+  readonly stopped?: string;
+  readonly note: string;
   readonly arms: Readonly<Record<string, ArmSummary>>;
 }
 
@@ -68,31 +73,33 @@ export function summarizeTrial(params: {
   readonly runsRequested: number;
   readonly maxCalls: number;
   readonly totalModelCalls: number;
-  readonly stoppedByMaxCalls: boolean;
+  readonly callsByArm: ReadonlyMap<string, number>;
+  readonly stopped?: string;
   readonly armNames: readonly string[];
   readonly games: readonly GameMetrics[];
 }): TrialSummary {
   const arms: Record<string, ArmSummary> = {};
   for (const arm of params.armNames) {
     const group = params.games.filter((g) => g.arm === arm);
-    const turns = group.flatMap((g) => g.turns);
+    const completeGames = group.filter((g) => g.complete);
+    const turns = completeGames.flatMap((g) => g.turns);
     const finished = turns.filter((t) => t.ok);
     const denom = finished.length || turns.length || 1;
-    const calls = sum(turns, (t) => t.modelCalls);
-    const toolCallsByName: Record<string, number> = {};
+    const armCalls = params.callsByArm.get(arm) ?? 0;
+    const toolCounts = new Map<string, number>();
     for (const t of turns) {
       for (const tc of t.toolCalls) {
-        toolCallsByName[tc.name] = (toolCallsByName[tc.name] ?? 0) + 1;
+        toolCounts.set(tc.name, (toolCounts.get(tc.name) ?? 0) + 1);
       }
     }
     arms[arm] = {
       arm,
-      gamesComplete: group.filter((g) => g.complete).length,
-      gamesIncomplete: group.filter((g) => !g.complete).length,
+      gamesComplete: completeGames.length,
+      gamesIncomplete: group.length - completeGames.length,
       finishedTurns: finished.length,
       failedTurns: turns.length - finished.length,
-      modelCalls: calls,
-      modelCallsPerTurn: round2(calls / denom),
+      modelCalls: armCalls,
+      modelCallsPerTurn: round2(armCalls / denom),
       inputTokensPerTurn: round2(sum(turns, (t) => t.inputTokens) / denom),
       cachedInputTokensPerTurn: round2(
         sum(turns, (t) => t.cachedInputTokens) / denom,
@@ -104,7 +111,7 @@ export function summarizeTrial(params: {
       avgSettledMs: finished.length
         ? Math.round(sum(finished, (t) => t.settledMs) / finished.length)
         : 0,
-      toolCallsByName,
+      toolCallsByName: Object.fromEntries(toolCounts),
       refusedChanges: sum(turns, (t) => t.refusedChanges),
       keeperFailures: turns.filter((t) => t.keeperFailed).length,
       problems: sum(turns, (t) => t.problems.length),
@@ -118,7 +125,8 @@ export function summarizeTrial(params: {
     runsRequested: params.runsRequested,
     maxCalls: params.maxCalls,
     totalModelCalls: params.totalModelCalls,
-    stoppedByMaxCalls: params.stoppedByMaxCalls,
+    ...(params.stopped ? { stopped: params.stopped } : {}),
+    note: SUMMARY_METRICS_NOTE,
     arms,
   };
 }
@@ -128,7 +136,7 @@ export function formatSummaryTable(summary: TrialSummary): string {
     [
       "arm",
       "turns(ok/fail)",
-      "calls/t",
+      "calls(tot/t)",
       "tok(in/cache/out)/t",
       "ms(story/settle)",
       "refused",
@@ -146,7 +154,7 @@ export function formatSummaryTable(summary: TrialSummary): string {
     rows.push([
       a.arm,
       `${a.finishedTurns}/${a.failedTurns}`,
-      String(a.modelCallsPerTurn),
+      `${a.modelCalls}/${a.modelCallsPerTurn}`,
       `${a.inputTokensPerTurn}/${a.cachedInputTokensPerTurn}/${a.outputTokensPerTurn}`,
       `${a.avgStoryMs}/${a.avgSettledMs}`,
       String(a.refusedChanges),
@@ -156,22 +164,26 @@ export function formatSummaryTable(summary: TrialSummary): string {
       tools || "-",
     ]);
   }
-  const lines = [renderTable(rows)];
-  if (summary.stoppedByMaxCalls) {
-    lines.push(
-      `Stopped: reached --max-calls limit (${summary.totalModelCalls}/${summary.maxCalls}).`,
-    );
-  }
+  const lines = [renderTable(rows), `note: ${summary.note}`];
+  if (summary.stopped) lines.push(`Stopped: ${summary.stopped}.`);
   return lines.join("\n");
 }
 
-/** Reads filled turns.md files under `<dir>/<arm>/run-N/turns.md` and scores labelled turns only. */
+/**
+ * Scores complete `<arm>/run-<n>` games for the arms listed in setup.json:
+ * turns and agent-recorded counts come from metrics.json, labels from turns.md.
+ */
 export function scoreTrialDir(dir: string): ScoreReport {
   if (!existsSync(dir))
     throw new Error(`Trial output directory does not exist: ${dir}`);
-  const files = findTurnsFiles(dir);
-  if (files.length === 0)
-    throw new Error(`No turns.md files found under ${dir}`);
+  const setupPath = path.join(dir, "setup.json");
+  if (!existsSync(setupPath))
+    throw new Error(`Missing setup.json in trial directory: ${dir}`);
+  const setup = JSON.parse(readFileSync(setupPath, "utf-8")) as {
+    readonly packages?: Readonly<Record<string, string>>;
+  };
+  const armNames = Object.keys(setup.packages ?? {});
+  if (armNames.length === 0) throw new Error(`No arms found in ${setupPath}`);
 
   const empty = (): ScoreCounts => ({
     files: 0,
@@ -183,37 +195,57 @@ export function scoreTrialDir(dir: string): ScoreReport {
     inventedResults: 0,
   });
 
-  const byArm = new Map<string, ScoreCounts>();
-  for (const { arm, filePath } of files) {
-    const rel = path.relative(dir, filePath) || filePath;
-    const b = byArm.get(arm) ?? empty();
-    b.files += 1;
-    for (const t of parseTurnsMarkdown(readFileSync(filePath, "utf-8"), rel)) {
-      b.turns += 1;
-      if (!t.labeled) continue;
-      b.labeledTurns += 1;
-      b.recordedChanges += t.recorded;
-      b.missingChanges += t.missing;
-      b.wrongChanges += t.wrong;
-      b.inventedResults += t.invented;
-    }
-    byArm.set(arm, b);
-  }
-
   const arms: Record<string, ArmScore> = {};
   const tot = empty();
-  for (const [arm, b] of [...byArm.entries()].sort(([x], [y]) =>
-    x < y ? -1 : 1,
-  )) {
+  let totalRuns = 0;
+
+  for (const arm of [...armNames].sort()) {
+    const b = empty();
+    const armDir = path.join(dir, arm);
+    if (existsSync(armDir) && statSync(armDir).isDirectory()) {
+      const runs = readdirSync(armDir)
+        .map((name) => ({ name, m: /^run-(\d+)$/.exec(name) }))
+        .filter((x): x is { name: string; m: RegExpExecArray } => Boolean(x.m))
+        .sort((a, z) => Number(a.m[1]!) - Number(z.m[1]!));
+      for (const { name } of runs) {
+        const runDir = path.join(armDir, name);
+        const metricsPath = path.join(runDir, "metrics.json");
+        const turnsPath = path.join(runDir, "turns.md");
+        if (!existsSync(metricsPath) || !existsSync(turnsPath)) continue;
+        const metrics = JSON.parse(
+          readFileSync(metricsPath, "utf-8"),
+        ) as GameMetrics;
+        if (!metrics.complete) continue;
+
+        totalRuns += 1;
+        b.files += 1;
+        const okTurns = metrics.turns.filter((t) => t.ok);
+        const recordedByTurn = new Map(
+          okTurns.map((t) => [t.turn, countAgentRecords(t)]),
+        );
+        const labelsByTurn = parseTurnLabels(
+          readFileSync(turnsPath, "utf-8"),
+          path.relative(dir, turnsPath) || turnsPath,
+          recordedByTurn,
+        );
+        for (const t of okTurns) {
+          b.turns += 1;
+          const label = labelsByTurn.get(t.turn);
+          if (!label) continue;
+          b.labeledTurns += 1;
+          b.recordedChanges += recordedByTurn.get(t.turn)!;
+          b.missingChanges += label.missing;
+          b.wrongChanges += label.wrong;
+          b.inventedResults += label.invented;
+        }
+      }
+    }
     arms[arm] = buildArmScore(arm, b);
-    tot.files += b.files;
-    tot.turns += b.turns;
-    tot.labeledTurns += b.labeledTurns;
-    tot.recordedChanges += b.recordedChanges;
-    tot.missingChanges += b.missingChanges;
-    tot.wrongChanges += b.wrongChanges;
-    tot.inventedResults += b.inventedResults;
+    for (const k of Object.keys(tot) as (keyof ScoreCounts)[]) tot[k] += b[k];
   }
+
+  if (totalRuns === 0)
+    throw new Error(`No completed games with metrics.json found under ${dir}`);
   return { dir, arms, total: buildArmScore("total", tot) };
 }
 
@@ -223,24 +255,23 @@ export function formatScoreReport(report: ScoreReport): string {
   ];
   for (const a of [...Object.values(report.arms), report.total]) {
     const expected = a.correctChanges + a.missingChanges;
-    const recall =
-      a.recall === null
-        ? "n/a (0/0)"
-        : `${(a.recall * 100).toFixed(1)}% (${a.correctChanges}/${expected})`;
-    const wrong =
-      a.wrongRate === null
-        ? "n/a (0/0)"
-        : `${(a.wrongRate * 100).toFixed(1)}% (${a.wrongChanges}/${a.recordedChanges})`;
+    const pct = (rate: number | null, n: number, d: number) =>
+      rate === null ? "n/a (0/0)" : `${(rate * 100).toFixed(1)}% (${n}/${d})`;
     rows.push([
       a.arm,
       `${a.turns}(${a.labeledTurns})`,
-      recall,
-      wrong,
+      pct(a.recall, a.correctChanges, expected),
+      pct(a.wrongRate, a.wrongChanges, a.recordedChanges),
       String(a.inventedResults),
     ]);
   }
   return renderTable(rows);
 }
+
+const isAgent = (kind: string) => kind === "host" || kind === "keeper";
+const countAgentRecords = (t: TurnRecord): number =>
+  t.changes.filter((c) => isAgent(c.by.kind)).length +
+  t.created.filter((c) => c.type === "character" && isAgent(c.by.kind)).length;
 
 function buildArmScore(arm: string, b: ScoreCounts): ArmScore {
   const correctChanges = b.recordedChanges - b.wrongChanges;
@@ -255,86 +286,71 @@ function buildArmScore(arm: string, b: ScoreCounts): ArmScore {
   };
 }
 
-function parseTurnsMarkdown(markdown: string, fileLabel: string) {
-  const headingRe = /^## Turn (\d+)([^\n]*)$/gm;
-  const matches = [...markdown.matchAll(headingRe)];
-  const out: {
-    readonly turn: number;
-    readonly labeled: boolean;
-    readonly recorded: number;
-    readonly missing: number;
-    readonly wrong: number;
-    readonly invented: number;
-  }[] = [];
+function parseTurnLabels(
+  markdown: string,
+  fileLabel: string,
+  recordedByTurn: ReadonlyMap<number, number>,
+): Map<number, { missing: number; wrong: number; invented: number }> {
+  const matches = [...markdown.matchAll(/^## Turn (\d+)([^\n]*)$/gm)];
+  const seenTurns = new Set<number>();
+  const labels = new Map<
+    number,
+    { missing: number; wrong: number; invented: number }
+  >();
 
   for (let i = 0; i < matches.length; i++) {
     const m = matches[i]!;
-    // Skip failed retry attempts; only succeeded turns carry label blocks.
-    if (m[2]!.trim().length > 0) continue;
+    if (m[2]!.trim().length > 0) continue; // skip `(failed)` sections
     const turn = Number(m[1]!);
-    const start = m.index! + m[0].length;
-    const end =
-      i + 1 < matches.length ? matches[i + 1]!.index! : markdown.length;
-    const section = markdown.slice(start, end);
-
-    // Count only what agents (host or keeper) recorded, never code/triggers/setup.
-    const changesBlock =
-      section.match(/### Changes\s*\n([\s\S]*?)(?=\n### |\nmissing:|$)/)?.[1] ??
-      "";
-    const recordedChanges = changesBlock
-      .split("\n")
-      .map((l) => l.trim())
-      .filter((l) => /^- \[(?:host|keeper)\] /.test(l)).length;
-    const alsoBlock =
-      section.match(
-        /### Also recorded\s*\n([\s\S]*?)(?=\n### |\nmissing:|$)/,
-      )?.[1] ?? "";
-    const recordedCharacters = alsoBlock
-      .split("\n")
-      .map((l) => l.trim())
-      .filter((l) =>
-        /^- created character \[(?:host|keeper)\]: /.test(l),
-      ).length;
-    const recorded = recordedChanges + recordedCharacters;
-
-    const rawM = readLabelField(section, "missing");
-    const rawW = readLabelField(section, "wrong");
-    const rawI = readLabelField(section, "invented");
-    const filled = [rawM, rawW, rawI].filter((v) => v.length > 0).length;
-
-    if (filled === 0) {
-      out.push({
-        turn,
-        labeled: false,
-        recorded,
-        missing: 0,
-        wrong: 0,
-        invented: 0,
-      });
-      continue;
+    if (seenTurns.has(turn))
+      throw new Error(`Duplicate turn section in ${fileLabel} (turn ${turn})`);
+    seenTurns.add(turn);
+    const recorded = recordedByTurn.get(turn);
+    if (recorded === undefined) {
+      throw new Error(
+        `Unexpected turn section in ${fileLabel} (turn ${turn}) not present in metrics.json`,
+      );
     }
+
+    const section = markdown.slice(
+      m.index! + m[0].length,
+      i + 1 < matches.length ? matches[i + 1]!.index! : markdown.length,
+    );
+    const found = new Map<"missing" | "wrong" | "invented", string>();
+    for (const line of section.split(/\r?\n/)) {
+      const lm = /^(missing|wrong|invented):(.*)$/.exec(line);
+      if (!lm) continue;
+      const key = lm[1] as "missing" | "wrong" | "invented";
+      if (found.has(key))
+        throw new Error(
+          `Duplicate "${key}:" label in ${fileLabel} (turn ${turn})`,
+        );
+      found.set(key, lm[2]!.trim());
+    }
+
+    const [rawM, rawW, rawI] = [
+      found.get("missing") ?? "",
+      found.get("wrong") ?? "",
+      found.get("invented") ?? "",
+    ];
+    const filled = [rawM, rawW, rawI].filter(Boolean).length;
+    if (filled === 0) continue;
     if (filled !== 3) {
       throw new Error(
         `Partially labelled turn in ${fileLabel} (turn ${turn}): fill all three of missing, wrong, invented (use 0 or - for none)`,
       );
     }
-
-    const missing = parseLabelCount(rawM);
-    const wrong = parseLabelCount(rawW);
-    const invented = parseLabelCount(rawI);
+    const [missing, wrong, invented] = [rawM, rawW, rawI].map(
+      parseLabelCount,
+    ) as [number, number, number];
     if (wrong > recorded) {
       throw new Error(
         `Invalid label in ${fileLabel} (turn ${turn}): wrong (${wrong}) exceeds recorded (${recorded})`,
       );
     }
-    out.push({ turn, labeled: true, recorded, missing, wrong, invented });
+    labels.set(turn, { missing, wrong, invented });
   }
-  return out;
-}
-
-function readLabelField(section: string, key: string): string {
-  const re = new RegExp(`^\\s*${key}:(.*)$`, "im");
-  return section.match(re)?.[1]?.trim() ?? "";
+  return labels;
 }
 
 function parseLabelCount(raw: string): number {
@@ -344,20 +360,6 @@ function parseLabelCount(raw: string): number {
     .split(";")
     .map((s) => s.trim())
     .filter(Boolean).length;
-}
-
-function findTurnsFiles(dir: string): { arm: string; filePath: string }[] {
-  const out: { arm: string; filePath: string }[] = [];
-  const walk = (cur: string, rel: string[]): void => {
-    for (const entry of readdirSync(cur).sort()) {
-      const full = path.join(cur, entry);
-      if (statSync(full).isDirectory()) walk(full, [...rel, entry]);
-      else if (entry === "turns.md")
-        out.push({ arm: rel[0] ?? "default", filePath: full });
-    }
-  };
-  walk(dir, []);
-  return out;
 }
 
 const sum = <T>(xs: readonly T[], fn: (x: T) => number) =>

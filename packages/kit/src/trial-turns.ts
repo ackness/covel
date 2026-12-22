@@ -1,7 +1,7 @@
 /**
  * Renders a trial game's turns.md for human labelling: top States table,
- * unclipped ability outputs, log-backed "Also recorded" records, and the
- * 3-line missing:/wrong:/invented: block per completed turn.
+ * quoted player/story text (so model text can never forge headings or labels),
+ * unclipped ability outputs, log-backed records, problems, and 3-line labels.
  */
 import type { Actor, Json, Library, StateItem } from "@covel/core";
 import type { TurnRecord } from "./trial-traffic.js";
@@ -40,24 +40,23 @@ export function renderTurnsMarkdown(params: {
   for (const t of turns) {
     out.push(
       t.ok ? `## Turn ${t.turn}` : `## Turn ${t.turn} (failed)`,
-      `**Player:** ${t.playerLine ?? "(opening)"}`,
+      "### Player",
+      quoteLines(t.playerLine ?? "(opening)"),
       "",
-    );
-    out.push(
       "### Story",
-      t.story || (t.error ? `(failed: ${t.error})` : "(empty)"),
+      quoteLines(t.story || (t.error ? `(failed: ${t.error})` : "(empty)")),
       "",
+      "### Tool calls",
     );
-    out.push("### Tool calls");
     if (t.toolCalls.length === 0 && t.extraAbilityCalls.length === 0) {
       out.push("- (none)");
     }
     for (const tc of t.toolCalls) {
-      const argStr = tc.isAbility ? toText(tc.input) : clip(toText(tc.input));
+      const argStr = tc.isAbility
+        ? oneLine(toText(tc.input))
+        : clip(oneLine(toText(tc.input)));
       let resPart = "";
       if (tc.result !== undefined) {
-        // Keep ability outputs in full so labellers can verify invented results;
-        // `look` outputs may be clipped.
         const body =
           tc.name === "look" ? clip(oneLine(tc.result)) : oneLine(tc.result);
         resPart = ` -> ${body}`;
@@ -66,7 +65,7 @@ export function renderTurnsMarkdown(params: {
     }
     for (const ac of t.extraAbilityCalls) {
       out.push(
-        `- [${formatActor(ac.by)}] ${ac.ability}(${JSON.stringify(ac.input)}) -> ${JSON.stringify(ac.output)}`,
+        `- [${formatActor(ac.by)}] ${ac.ability}(${oneLine(JSON.stringify(ac.input))}) -> ${oneLine(JSON.stringify(ac.output))}`,
       );
     }
 
@@ -75,9 +74,9 @@ export function renderTurnsMarkdown(params: {
     for (const { by, change } of t.changes) {
       const key = change.key ? `[${change.key}]` : "";
       const field = change.path.length ? `.${change.path.join(".")}` : "";
-      const why = change.why ? ` (${change.why})` : "";
+      const why = change.why ? ` (${oneLine(change.why)})` : "";
       out.push(
-        `- [${formatActor(by)}] ${change.state}${key}${field}: ${fmtVal(change.before)} -> ${fmtVal(change.after)}${why}`,
+        `- [${formatActor(by)}] ${change.state}${key}${field}: ${oneLine(fmtVal(change.before))} -> ${oneLine(fmtVal(change.after))}${why}`,
       );
     }
 
@@ -86,15 +85,12 @@ export function renderTurnsMarkdown(params: {
     for (const c of t.created) {
       const desc = c.text ? ` — ${oneLine(c.text)}` : "";
       extras.push(
-        `- created ${c.type} [${formatActor(c.by)}]: ${c.ref} (${c.name})${desc}`,
+        `- created ${c.type} [${formatActor(c.by)}]: ${c.ref} (${oneLine(c.name)})${desc}`,
       );
     }
-    for (const trig of t.triggersFired) {
-      extras.push(`- trigger fired: ${trig}`);
-    }
-    for (const ks of t.keeperSummaries) {
-      const tag = ks.turn === t.turn ? "" : ` (turn ${ks.turn})`;
-      extras.push(`- keeper summary${tag}: ${oneLine(ks.summary)}`);
+    for (const trig of t.triggersFired) extras.push(`- trigger fired: ${trig}`);
+    if (t.keeperSummary !== undefined) {
+      extras.push(`- keeper summary: ${oneLine(t.keeperSummary)}`);
     }
     if (extras.length === 0) out.push("- (none)");
     else out.push(...extras);
@@ -103,11 +99,8 @@ export function renderTurnsMarkdown(params: {
     if (t.problems.length === 0) out.push("- (none)");
     else for (const msg of t.problems) out.push(`- ${oneLine(msg)}`);
 
-    if (t.ok) {
-      out.push("", "missing:", "wrong:", "invented:", "");
-    } else {
-      out.push("");
-    }
+    if (t.ok) out.push("", "missing:", "wrong:", "invented:", "");
+    else out.push("");
   }
   return out.join("\n");
 }
@@ -141,6 +134,11 @@ function describeStateRange(st: StateItem): string {
   return st.byCode ? `${base} [by code]` : base;
 }
 
+const quoteLines = (text: string) =>
+  text
+    .split(/\r?\n/)
+    .map((line) => `> ${line}`)
+    .join("\n");
 const formatActor = (a: Actor) => ("ref" in a ? `${a.kind} ${a.ref}` : a.kind);
 const fmtVal = (v: Json) => (typeof v === "string" ? v : JSON.stringify(v));
 const toText = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v));
