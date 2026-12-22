@@ -1,0 +1,438 @@
+import { describe, expect, it } from "vitest";
+import { createDraft, foldLog } from "../src/state/index.js";
+import { memoryStore } from "../src/testing.js";
+import {
+  StaleGameError,
+  type Actor,
+  type ChangeRequest,
+  type LogEntry,
+} from "../src/types.js";
+import { buildTestLibrary, makeChar, makeNote, makeState } from "./helpers.js";
+
+function makeFixtureLibrary() {
+  const healthSpec = {
+    kind: "record" as const,
+    fields: {
+      hp: {
+        spec: { kind: "number" as const, min: 0, max: 10 },
+        optional: false,
+      },
+      wounds: { spec: { kind: "list" as const }, optional: false },
+    },
+  };
+
+  return buildTestLibrary([
+    {
+      id: "world",
+      name: "Mist Harbor",
+      start: "arrival",
+      items: [
+        makeNote("world", "arrival", { text: "Fog covers the pier." }),
+        makeChar("world", "mara", { name: "Mara Vance", playable: false }),
+        makeChar("world", "hero", { name: "Hero", playable: true }),
+        makeChar("world", "spy", { name: "Shadow Spy", secret: true }),
+        makeState(
+          "world",
+          "lamp-oil",
+          { kind: "number", min: 0, max: 100 },
+          3,
+          {
+            name: "灯油",
+          },
+        ),
+        makeState("world", "trust", { kind: "number", min: -5, max: 5 }, 0, {
+          name: "Trust",
+          each: "character",
+        }),
+        makeState(
+          "world",
+          "health",
+          healthSpec,
+          { hp: 10, wounds: [] },
+          { each: "character", byCode: true },
+        ),
+        makeState(
+          "world",
+          "secret-plot",
+          { kind: "number", min: 0, max: 10 },
+          1,
+          {
+            name: "Secret Plot",
+            secret: true,
+          },
+        ),
+        makeState("world", "dup", { kind: "number" }, 0),
+        makeState("world", "guarded", { kind: "number", min: 0, max: 10 }, 5),
+        makeState("world", "throwing", { kind: "number", min: 0, max: 10 }, 5),
+      ],
+      code: {
+        guard(change) {
+          if (
+            change.state === "world#guarded" &&
+            (change.after as number) < 2
+          ) {
+            return "guarded cannot drop below 2";
+          }
+          if (change.state === "world#throwing") {
+            throw new Error("boom in guard");
+          }
+          // Mutate handed copy to verify isolation.
+          if (typeof change.after === "object" && change.after !== null) {
+            (change.after as Record<string, unknown>).hp = -999;
+          }
+          return undefined;
+        },
+      },
+    },
+    {
+      id: "other",
+      items: [
+        makeState("other", "dup", { kind: "number" }, 0),
+        makeChar("other", "twin", { name: "Twin" }),
+        makeChar("other", "twin-b", { name: "Twin" }),
+      ],
+    },
+  ]);
+}
+
+describe("foldLog", () => {
+  it("folds values, created items, tells from last turn, summaries and unkept turns", () => {
+    const entries: LogEntry[] = [
+      {
+        seq: 1,
+        turn: 1,
+        event: {
+          type: "change",
+          by: { kind: "host" },
+          change: {
+            state: "world#lamp-oil",
+            path: [],
+            before: 40,
+            after: 35,
+            why: "burned an hour",
+          },
+        },
+      },
+      {
+        seq: 2,
+        turn: 1,
+        event: {
+          type: "tell",
+          from: "world#t1",
+          text: "Old tell from turn 1",
+        },
+      },
+      {
+        seq: 3,
+        turn: 1,
+        event: {
+          type: "story",
+          actions: [{ text: "Look around" }],
+          text: "Turn 1 story.",
+          choices: ["Go in"],
+        },
+      },
+      {
+        seq: 4,
+        turn: 1,
+        event: { type: "kept", turn: 1, summary: "Turn 1 happened." },
+      },
+      { seq: 5, turn: 1, event: { type: "settled" } },
+      {
+        seq: 6,
+        turn: 2,
+        event: { type: "plan", text: "Second plan" },
+      },
+      {
+        seq: 7,
+        turn: 2,
+        event: {
+          type: "tell",
+          from: "world#t2",
+          text: "Must happen in turn 3",
+        },
+      },
+      {
+        seq: 8,
+        turn: 2,
+        event: {
+          type: "story",
+          actions: [{ text: "Wait" }],
+          text: "Turn 2 story.",
+          choices: [],
+        },
+      },
+    ];
+
+    const state = foldLog(entries);
+    expect(state.turn).toBe(2);
+    expect(state.seq).toBe(8);
+    expect(state.values.get("world#lamp-oil")).toBe(35);
+    expect(state.plan).toBe("Second plan");
+    expect(state.pendingTells).toEqual([
+      { from: "world#t2", text: "Must happen in turn 3" },
+    ]);
+    expect(state.stories.map((s) => s.turn)).toEqual([1, 2]);
+    expect(state.summaries.get(1)).toBe("Turn 1 happened.");
+    expect(state.unkeptTurns).toEqual([2]);
+    expect(state.unsettledTurn).toBe(2);
+  });
+});
+
+describe("createDraft", () => {
+  it("resolves lenient agent names, clamps additions and reports the clamp note", () => {
+    const library = makeFixtureLibrary();
+    const draft = createDraft(library, foldLog([]));
+
+    // Display name (no spaces) and clamped add
+    const clamped = draft.change(
+      { kind: "host" },
+      { state: "灯油", add: -5, why: "burned out" },
+    );
+    expect(clamped).toMatchObject({
+      note: "stopped at the limit 0",
+      change: { state: "world#lamp-oil", before: 3, after: 0 },
+    });
+    expect(draft.get("world#lamp-oil")).toBe(0);
+
+    // Lenient character display name inside brackets
+    const byName = draft.change(
+      { kind: "host" },
+      { state: "Trust[Mara Vance]", add: 2, why: "kept a promise" },
+    );
+    expect(byName).toMatchObject({
+      change: { state: "world#trust", key: "world#mara", before: 0, after: 2 },
+    });
+    expect(draft.get("world#trust[world#mara]")).toBe(2);
+  });
+
+  it("allows byCode changes only from owning package abilities, triggers and turnEnd", () => {
+    const library = makeFixtureLibrary();
+    const draft = createDraft(library, foldLog([]));
+
+    const req: ChangeRequest = {
+      state: "world#health[world#mara].hp",
+      add: -3,
+      why: "fell",
+    };
+
+    expect(typeof draft.change({ kind: "host" }, req)).toBe("string");
+    expect(typeof draft.change({ kind: "keeper" }, req)).toBe("string");
+    expect(
+      typeof draft.change({ kind: "ability", ref: "other#strike" }, req),
+    ).toBe("string");
+    expect(
+      typeof draft.change({ kind: "trigger", ref: "other#trap" }, req),
+    ).toBe("string");
+    expect(typeof draft.change({ kind: "turnEnd", ref: "other" }, req)).toBe(
+      "string",
+    );
+
+    // Owning package ability, trigger, and turnEnd all succeed.
+    expect(
+      typeof draft.change({ kind: "ability", ref: "world#strike" }, req),
+    ).toBe("object");
+    expect(
+      typeof draft.change({ kind: "trigger", ref: "world#trap" }, req),
+    ).toBe("object");
+    expect(typeof draft.change({ kind: "turnEnd", ref: "world" }, req)).toBe(
+      "object",
+    );
+    expect(draft.get("world#health[world#mara].hp")).toBe(1);
+  });
+
+  it("enforces package-scoped bare names with no cross-package fallback", () => {
+    const library = makeFixtureLibrary();
+    const draft = createDraft(library, foldLog([]));
+
+    // Package "other" has no "lamp-oil"; bare name must NOT fall back to "world#lamp-oil".
+    const res = draft.change(
+      { kind: "ability", ref: "other#act" },
+      { state: "lamp-oil", set: 1, why: "cross" },
+    );
+    expect(res).toContain("unknown state");
+  });
+
+  it("protects stored state from external mutation and throwing guards", () => {
+    const library = makeFixtureLibrary();
+    const draft = createDraft(library, foldLog([]));
+
+    const external = { hp: 8, wounds: ["cut"] };
+    const ok = draft.change(
+      { kind: "ability", ref: "world#heal" },
+      { state: "world#health[world#mara]", set: external, why: "patched up" },
+    );
+    expect(typeof ok).toBe("object");
+    external.hp = -50;
+    external.wounds.push("mutated");
+    // Neither external mutation nor guard's mutation altered the stored value.
+    expect(draft.get("world#health[world#mara]")).toEqual({
+      hp: 8,
+      wounds: ["cut"],
+    });
+
+    const thrown = draft.change(
+      { kind: "host" },
+      { state: "world#throwing", set: 1, why: "test" },
+    );
+    expect(thrown).toBe('guard for "world#throwing" failed');
+    expect(draft.problems[0]?.message).toContain("boom in guard");
+    expect(draft.get("world#throwing")).toBe(5);
+  });
+
+  it.each<[string, Actor, ChangeRequest, string]>([
+    [
+      "invalid ref syntax",
+      { kind: "host" },
+      { state: "bad[ref", set: 1, why: "x" },
+      "invalid state reference",
+    ],
+    [
+      "unknown state",
+      { kind: "host" },
+      { state: "nonexistent", set: 1, why: "x" },
+      "unknown state",
+    ],
+    [
+      "ambiguous state",
+      { kind: "host" },
+      { state: "dup", set: 1, why: "x" },
+      'state "dup" is ambiguous',
+    ],
+    [
+      "target is not a state",
+      { kind: "host" },
+      { state: "world#arrival", set: 1, why: "x" },
+      "not a state",
+    ],
+    [
+      "missing character bracket on each state",
+      { kind: "host" },
+      { state: "trust", set: 1, why: "x" },
+      "is per character",
+    ],
+    [
+      "wildcard bracket on each state",
+      { kind: "host" },
+      { state: "trust[*]", set: 1, why: "x" },
+      'not "*"',
+    ],
+    [
+      "unexpected bracket on global state",
+      { kind: "host" },
+      { state: "lamp-oil[mara]", set: 1, why: "x" },
+      "is not per character",
+    ],
+    [
+      "unknown character in bracket",
+      { kind: "host" },
+      { state: "trust[nobody]", set: 1, why: "x" },
+      "unknown character",
+    ],
+    [
+      "ambiguous character name in bracket",
+      { kind: "host" },
+      { state: "trust[Twin]", set: 1, why: "x" },
+      'character "Twin" is ambiguous',
+    ],
+    [
+      "non-character in bracket",
+      { kind: "host" },
+      { state: "trust[world#arrival]", set: 1, why: "x" },
+      "not a character",
+    ],
+    [
+      "byCode refused for host",
+      { kind: "host" },
+      { state: "world#health[mara].hp", set: 5, why: "x" },
+      "only be changed by code or triggers",
+    ],
+    [
+      "empty why",
+      { kind: "host" },
+      { state: "lamp-oil", set: 5, why: "   " },
+      "must say why",
+    ],
+    [
+      "values.ts limit refusal",
+      { kind: "host" },
+      { state: "lamp-oil", set: 999, why: "too high" },
+      "at most 100",
+    ],
+    [
+      "non-json value refused",
+      { kind: "host" },
+      { state: "lamp-oil", set: Number.POSITIVE_INFINITY, why: "bad num" },
+      "not a number",
+    ],
+    [
+      "guard refusal",
+      { kind: "host" },
+      { state: "world#guarded", set: 1, why: "too low" },
+      "guarded cannot drop below 2",
+    ],
+    [
+      "keeper cannot see secret state (same as unknown, no candidates)",
+      { kind: "keeper" },
+      { state: "world#secret-plot", set: 2, why: "guess" },
+      'unknown state "world#secret-plot"',
+    ],
+    [
+      "keeper cannot see byCode state (same as unknown)",
+      { kind: "keeper" },
+      { state: "world#health[world#mara].hp", set: 2, why: "guess" },
+      'unknown state "world#health"',
+    ],
+    [
+      "keeper cannot see secret character (same as unknown)",
+      { kind: "keeper" },
+      { state: "world#trust[world#spy]", set: 2, why: "guess" },
+      'unknown character "world#spy"',
+    ],
+    [
+      "other package ability cannot see secret state",
+      { kind: "ability", ref: "other#act" },
+      { state: "world#secret-plot", set: 2, why: "snoop" },
+      'unknown state "world#secret-plot"',
+    ],
+  ])("refuses %s", (_, by, req, expected) => {
+    const library = makeFixtureLibrary();
+    const draft = createDraft(library, foldLog([]));
+    const res = draft.change(by, req);
+    expect(typeof res).toBe("string");
+    expect(res).toContain(expected);
+  });
+});
+
+describe("memoryStore", () => {
+  it("enforces monotonic revisions across append and truncate", async () => {
+    const store = memoryStore();
+    const { revision: r0 } = await store.read("g1");
+    const entry1: LogEntry = {
+      seq: 1,
+      turn: 1,
+      event: { type: "plan", text: "a" },
+    };
+    const r1 = await store.append("g1", r0, [entry1]);
+
+    // Stale append using old revision fails atomically.
+    await expect(store.append("g1", r0, [entry1])).rejects.toBeInstanceOf(
+      StaleGameError,
+    );
+
+    // Truncating back to 0 issues a brand-new revision (never reusing r0).
+    const r2 = await store.truncate("g1", r1, 0);
+    expect(r2).not.toBe(r0);
+    await expect(store.append("g1", r0, [entry1])).rejects.toBeInstanceOf(
+      StaleGameError,
+    );
+    await expect(store.truncate("g1", r1, 0)).rejects.toBeInstanceOf(
+      StaleGameError,
+    );
+
+    const r3 = await store.append("g1", r2, [entry1]);
+    const final = await store.read("g1");
+    expect(final.revision).toBe(r3);
+    expect(final.entries).toEqual([entry1]);
+  });
+});

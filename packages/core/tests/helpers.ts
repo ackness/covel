@@ -1,0 +1,184 @@
+/** Small fixture builders backed by the real buildLibrary from src/items/. */
+import { buildLibrary } from "../src/items/index.js";
+import type { ScriptedReply } from "../src/testing.js";
+import type {
+  CharacterItem,
+  Item,
+  Json,
+  Library,
+  LoadedPackage,
+  NoteItem,
+  PackageCode,
+  PlaybookItem,
+  StateItem,
+  TriggerItem,
+  ValueSpec,
+} from "../src/types.js";
+
+export interface TestPackageInput {
+  readonly id: string;
+  readonly name?: string;
+  readonly version?: string;
+  readonly description?: string;
+  readonly language?: string;
+  readonly start?: string;
+  readonly needs?: readonly string[];
+  readonly suggests?: readonly string[];
+  readonly items?: readonly Item[];
+  readonly code?: PackageCode;
+}
+
+export const makeNote = (
+  pkg: string,
+  id: string,
+  opts: Partial<Omit<NoteItem, "type" | "ref" | "package" | "id">> = {},
+): NoteItem => ({
+  type: "note",
+  ref: `${pkg}#${id}`,
+  package: pkg,
+  id,
+  name: opts.name ?? id,
+  text: opts.text ?? "",
+  secret: opts.secret ?? false,
+  about: opts.about,
+  keys: opts.keys ?? [],
+  data: opts.data ?? {},
+  always: opts.always ?? false,
+});
+
+export const makeChar = (
+  pkg: string,
+  id: string,
+  opts: Partial<Omit<CharacterItem, "type" | "ref" | "package" | "id">> = {},
+): CharacterItem => ({
+  type: "character",
+  ref: `${pkg}#${id}`,
+  package: pkg,
+  id,
+  name: opts.name ?? id,
+  text: opts.text ?? "",
+  secret: opts.secret ?? false,
+  about: opts.about,
+  keys: opts.keys ?? [],
+  data: opts.data ?? {},
+  playable: opts.playable ?? false,
+});
+
+export const makeState = (
+  pkg: string,
+  id: string,
+  spec: ValueSpec,
+  initial: Json,
+  opts: Partial<
+    Omit<StateItem, "type" | "ref" | "package" | "id" | "spec" | "initial">
+  > = {},
+): StateItem => ({
+  type: "state",
+  ref: `${pkg}#${id}`,
+  package: pkg,
+  id,
+  name: opts.name ?? id,
+  text: opts.text ?? "",
+  secret: opts.secret ?? false,
+  about: opts.about,
+  keys: opts.keys ?? [],
+  data: opts.data ?? {},
+  spec,
+  initial,
+  each: opts.each,
+  rule: opts.rule,
+  byCode: opts.byCode ?? false,
+});
+
+export const makePlaybook = (
+  pkg: string,
+  id: string,
+  summary: string,
+  text: string,
+  opts: Partial<
+    Omit<PlaybookItem, "type" | "ref" | "package" | "id" | "summary" | "text">
+  > = {},
+): PlaybookItem => ({
+  type: "playbook",
+  ref: `${pkg}#${id}`,
+  package: pkg,
+  id,
+  name: opts.name ?? id,
+  summary,
+  text,
+  secret: opts.secret ?? false,
+  about: opts.about,
+  keys: opts.keys ?? [],
+  data: opts.data ?? {},
+});
+
+export const makeTrigger = (
+  pkg: string,
+  id: string,
+  when: TriggerItem["when"],
+  actions: TriggerItem["do"],
+  opts: Partial<
+    Omit<TriggerItem, "type" | "ref" | "package" | "id" | "when" | "do">
+  > = {},
+): TriggerItem => ({
+  type: "trigger",
+  ref: `${pkg}#${id}`,
+  package: pkg,
+  id,
+  name: opts.name ?? id,
+  text: opts.text ?? "",
+  secret: opts.secret ?? false,
+  about: opts.about,
+  keys: opts.keys ?? [],
+  data: opts.data ?? {},
+  when,
+  once: opts.once ?? false,
+  do: actions,
+});
+
+export function buildTestLibrary(
+  packagesInput: readonly TestPackageInput[],
+): Library {
+  const code = new Map<string, PackageCode>();
+  const loaded: LoadedPackage[] = packagesInput.map((input) => {
+    if (input.code) code.set(input.id, input.code);
+    return {
+      info: {
+        id: input.id,
+        name: input.name ?? input.id,
+        version: input.version ?? "0.0.0",
+        description: input.description,
+        language: input.language,
+        start: input.start,
+        needs: input.needs ?? [],
+        suggests: input.suggests ?? [],
+      },
+      items: input.items ?? [],
+      hasCode: input.code !== undefined,
+      problems: [],
+    };
+  });
+  return buildLibrary(loaded, { code });
+}
+
+/** Shorthand for a scripted keeper reply calling `record`. */
+export const keep = (
+  summary: string,
+  extra: {
+    readonly changes?: readonly Record<string, unknown>[];
+    readonly characters?: readonly Record<string, unknown>[];
+    readonly happened?: readonly string[];
+  } = {},
+): ScriptedReply => ({
+  toolCalls: [
+    {
+      name: "record",
+      input: {
+        summary,
+        changes: extra.changes ?? [],
+        characters: extra.characters ?? [],
+        happened: extra.happened ?? [],
+      },
+    },
+  ],
+});
