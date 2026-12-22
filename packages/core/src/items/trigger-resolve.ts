@@ -38,47 +38,37 @@ export function resolveTrigger(
   const when =
     typeof trigger.when === "string"
       ? trigger.when
-      : resolveCond(trigger.when, ctx, subReport(rep.report, "when"));
-  const actions: TriggerAction[] = [];
-  trigger.do.forEach((a, i) => {
-    const next = resolveAction(a, ctx, subReport(rep.report, `do[${i}]`));
-    if (next) actions.push(next);
-  });
+      : resolveCond(trigger.when, ctx, rep.report);
+  const actions = trigger.do.flatMap(
+    (action) => resolveAction(action, ctx, rep.report) ?? [],
+  );
   return rep.failed() ? undefined : { ...trigger, when, do: actions };
 }
 
 function resolveCond(cond: Condition, ctx: Ctx, report: Report): Condition {
   if ("all" in cond)
-    return {
-      all: cond.all.map((s, i) =>
-        resolveCond(s, ctx, subReport(report, `all[${i}]`)),
-      ),
-    };
+    return { all: cond.all.map((c) => resolveCond(c, ctx, report)) };
   if ("any" in cond)
-    return {
-      any: cond.any.map((s, i) =>
-        resolveCond(s, ctx, subReport(report, `any[${i}]`)),
-      ),
-    };
-  if ("not" in cond)
-    return { not: resolveCond(cond.not, ctx, subReport(report, "not")) };
+    return { any: cond.any.map((c) => resolveCond(c, ctx, report)) };
+  if ("not" in cond) return { not: resolveCond(cond.not, ctx, report) };
 
-  const sr = subReport(report, cond.state);
-  if (cond.state === "turn") {
-    checkComp(cond.test, { kind: "number" }, false, "turn", sr);
-    return cond;
+  const { state, test } = cond;
+  const sr = subReport(report, cond.at ?? "when");
+  if (state === "turn") {
+    checkComp(test, { kind: "number" }, false, "turn", sr);
+    return { state, test };
   }
-  const t = resolveState(cond.state, ctx, true, sr);
+  const t = resolveState(state, ctx, true, sr);
   if (!t) return cond;
   if (t.spec)
     checkComp(
-      cond.test,
+      test,
       t.spec,
       t.state.initial === null && !t.path.length,
       t.ref,
       sr,
     );
-  return { state: t.ref, test: cond.test };
+  return { state: t.ref, test };
 }
 
 function resolveAction(
@@ -86,9 +76,9 @@ function resolveAction(
   ctx: Ctx,
   report: Report,
 ): TriggerAction | undefined {
-  if (action.kind === "tell") return action;
+  const sr = subReport(report, action.at ?? "do");
+  if (action.kind === "tell") return { kind: "tell", text: action.text };
   if (action.kind === "set" || action.kind === "add") {
-    const sr = subReport(report, `${action.kind}.${action.state}`);
     const t = resolveState(action.state, ctx, false, sr);
     if (!t) return undefined;
     if (t.state.byCode && t.state.package !== ctx.from)
@@ -107,23 +97,22 @@ function resolveAction(
       : { kind: "set", state: t.ref, value: action.value };
   }
 
-  const cr = subReport(report, "call");
   const p = parseRef(action.ability);
   const owner = p?.package ?? ctx.from;
   if (p && !p.key && !p.path.length && ctx.uncheckedCode.has(owner))
     return ABILITY_NAME.test(p.id)
       ? { kind: "call", ability: `${owner}#${p.id}`, input: action.input }
-      : cr(`ability name "${p.id}" is not valid`, { field: "ability" });
+      : sr(`ability name "${p.id}" is not valid`, { field: "ability" });
 
   const res = ctx.library.resolveAbility(action.ability, ctx.from);
   if (!res.ok) {
     const { reason, hint } = unresolved("ability", action.ability, res);
-    return cr(reason, { field: "ability", hint });
+    return sr(reason, { field: "ability", hint });
   }
   const ability = ctx.library.abilities.get(res.ref)!;
   const misfits = allMisfits(ability.input, action.input);
   for (const { field, reason } of misfits)
-    cr(`input for ability "${ability.ref}" ${reason}`, {
+    sr(`input for ability "${ability.ref}" ${reason}`, {
       field: `input.${field}`,
       hint: fieldHint(field, ability.input),
     });

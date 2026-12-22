@@ -247,7 +247,7 @@ describe("loadPackage", () => {
         field: "id",
       }),
     ]);
-    expect(pkg.problems[0]?.message).toContain("a.md:1");
+    expect(pkg.problems[0]?.message).toContain("a.md:2");
     expect(pkg.problems[0]?.message).toContain("b.md:2");
   });
 
@@ -303,6 +303,137 @@ describe("loadPackage", () => {
     expect(pkg.problems[0]?.message).toContain("reserved");
     expect(pkg.problems[1]?.message).toContain("common");
     expect(pkg.problems[2]?.message).toContain('explicit "id"');
+  });
+
+  it("keeps everything around a broken document, item or value", () => {
+    const pkg = loadPackage(
+      files({
+        "package.yaml": [
+          "id: mix",
+          "items:",
+          "  - { id: endless, type: state, value: 1e999 }",
+          "  - { id: inline, text: ok }",
+        ].join("\n"),
+        "docs.yaml": [
+          "items:",
+          "  - id: first",
+          "---",
+          "items: []",
+          "items: []",
+          "---",
+          "items:",
+          "  - &loop { id: loop, me: *loop }",
+          "  - id: last",
+        ].join("\n"),
+        "bad.md": "---\nid: bad\nweight: .inf\n---\nText.",
+      }),
+    );
+    expect(pkg.info?.id).toBe("mix");
+    expect(pkg.items.map((i) => i.id)).toEqual(["inline", "first", "last"]);
+    expect(pkg.problems.map((p) => [p.file, p.line, p.field])).toEqual([
+      ["package.yaml", 3, "value"],
+      ["bad.md", 3, "weight"],
+      ["docs.yaml", 5, undefined],
+      ["docs.yaml", 8, "me"],
+    ]);
+  });
+
+  it("refuses an alias as a field name, which could switch off a secret", () => {
+    const pkg = loadPackage(
+      files({
+        "package.yaml": "id: p\n",
+        "a.yaml": [
+          "items:",
+          "  - id: hidden",
+          "    name: &field secret",
+          "    secret: true",
+          "    *field : false",
+        ].join("\n"),
+      }),
+    );
+    expect(pkg.items).toEqual([]);
+    expect(pkg.problems).toMatchObject([
+      { level: "error", file: "a.yaml", line: 5 },
+    ]);
+  });
+
+  it("says that a second document in package.yaml is not read", () => {
+    const pkg = loadPackage(
+      files({ "package.yaml": "id: p\n---\nitems:\n  - id: lost\n" }),
+    );
+    expect(pkg.problems).toMatchObject([
+      { level: "error", file: "package.yaml", line: 3 },
+    ]);
+  });
+
+  it("completes the fields of nested records from the first value", () => {
+    const pkg = loadPackage(
+      files({
+        "package.yaml": "id: p\n",
+        "s.yaml": [
+          "type: state",
+          "items:",
+          "  - id: sheet",
+          "    value: { stats: { hp: 10, wounds: [] } }",
+          "    fields: { stats: { fields: { hp: { max: 10 } } } }",
+        ].join("\n"),
+      }),
+    );
+    expect(pkg.problems).toEqual([]);
+    const { spec, initial } = pkg.items[0] as StateItem;
+    expect(
+      applyChange(spec, initial, ["stats", "hp"], { add: 5 }),
+    ).toMatchObject({ ok: true, value: { stats: { hp: 10, wounds: [] } } });
+    expect(
+      applyChange(spec, initial, ["stats", "mood"], { set: "low" }).ok,
+    ).toBe(false);
+  });
+
+  it("reports every broken part of an item at the line it was written", () => {
+    const pkg = loadPackage(
+      files({
+        "package.yaml": "id: p\n",
+        "s.yaml": [
+          "items:",
+          "  - id: hp",
+          "    type: state",
+          "    name: []",
+          "    value:",
+          "      now: 12",
+          "      old: -1",
+          "    fields: { now: { max: 10 }, old: { min: 0 } }",
+          "  - id: t",
+          "    type: trigger",
+          "    when: { turn: 1 }",
+          "    do:",
+          "      - tell: false",
+          "      - tell: fine",
+          "      - shout: x",
+        ].join("\n"),
+      }),
+    );
+    expect(pkg.problems.map((p) => [p.item, p.line, p.field])).toEqual([
+      ["hp", 4, "name"],
+      ["hp", 6, "value.now"],
+      ["hp", 7, "value.old"],
+      ["t", 13, "do[0].tell"],
+      ["t", 15, "do[2].shout"],
+    ]);
+  });
+
+  it("reads thousands of items in one file without slowing down", () => {
+    const item = (i: number) => `  - { id: n${i}, text: fog }`;
+    const list = Array.from({ length: 4_000 }, (_, i) => item(i));
+    const started = performance.now();
+    const pkg = loadPackage(
+      files({
+        "package.yaml": "id: p\n",
+        "a.yaml": `items:\n${list.join("\n")}\n`,
+      }),
+    );
+    expect(pkg.items).toHaveLength(4_000);
+    // About 0.3 s here; the quadratic version took more than 6 s.
+    expect(performance.now() - started).toBeLessThan(3_000);
   });
 
   it("treats untrusted keys like __proto__ as plain data", () => {

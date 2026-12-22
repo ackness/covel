@@ -35,14 +35,14 @@ const WORD_RUN =
 export function createSearch(
   docs: readonly SearchDoc[],
 ): (query: string, limit: number) => SearchHit[] {
+  const total = docs.length;
   const indexed = docs.map((doc) => ({
     ref: doc.ref,
     fields: FIELDS.map(({ read }) => tokenize(read(doc), true)),
   }));
   const averages = FIELDS.map(
     (_, i) =>
-      indexed.reduce((sum, doc) => sum + doc.fields[i]!.length, 0) /
-        docs.length || 1,
+      indexed.reduce((sum, doc) => sum + doc.fields[i]!.length, 0) / total || 1,
   );
   // Per term, how often each document has it, weighted by field and length.
   const postings = new Map<string, Map<string, number>>();
@@ -63,7 +63,7 @@ export function createSearch(
       if (!found) continue;
       // +1 keeps this positive in tiny corpora where every document matches.
       const rarity = Math.log(
-        1 + (docs.length - found.size + 0.5) / (found.size + 0.5),
+        1 + (total - found.size + 0.5) / (found.size + 0.5),
       );
       for (const [ref, count] of found)
         scores.set(

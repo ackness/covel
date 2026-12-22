@@ -160,9 +160,17 @@ export type Condition =
   | { readonly any: readonly Condition[] }
   | { readonly not: Condition }
   /** state is a full ref after resolution, e.g. "mist-harbor#trust[*]"; "turn" is the turn number. */
-  | { readonly state: string; readonly test: Comparison };
+  | {
+      readonly state: string;
+      readonly test: Comparison;
+      /** Field it was written in, until the library has resolved it. */
+      readonly at?: string;
+    };
 
-export type TriggerAction =
+export type TriggerAction = {
+  /** Field it was written in, until the library has resolved it. */
+  readonly at?: string;
+} & (
   | { readonly kind: "set"; readonly state: string; readonly value: Json }
   | { readonly kind: "add"; readonly state: string; readonly value: number }
   | { readonly kind: "tell"; readonly text: string }
@@ -170,7 +178,8 @@ export type TriggerAction =
       readonly kind: "call";
       readonly ability: string;
       readonly input: Readonly<Record<string, Json>>;
-    };
+    }
+);
 
 // -------------------------------------------------------------------- code
 

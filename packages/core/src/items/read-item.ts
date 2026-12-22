@@ -10,7 +10,7 @@ import {
   type Problem,
   type Source,
 } from "../types.js";
-import { isRecord, misfit, toJson } from "../values.js";
+import { allMisfits, isRecord, misfit, toJson } from "../values.js";
 import { parseFields, readValueSpec } from "./fields.js";
 import {
   createReporter,
@@ -84,6 +84,8 @@ export function readItem(
     package: opts.pkg,
     source: opts.source,
   });
+  // Known before anything else is read, so that every report can name the item.
+  if (typeof raw.id === "string" && isItemId(raw.id)) rep.setItem(raw.id);
   const r = reader(raw, rep.report);
   const { id, name } = readIdentity(
     r,
@@ -138,11 +140,11 @@ export function readItem(
       const when =
         w === undefined
           ? rep.report('trigger needs "when"', { field: "when" })
-          : readWhen(w, subReport(rep.report, "when"));
+          : readWhen(w, rep.report);
       const actions =
         d === undefined
           ? rep.report('trigger needs "do"', { field: "do" })
-          : readDo(d, subReport(rep.report, "do"));
+          : readDo(d, rep.report);
       if (when !== undefined && actions !== undefined)
         item = { ...base, type: "trigger", when, once, do: actions };
       break;
@@ -173,12 +175,10 @@ export function readItem(
 
   if (OPEN_DATA.has(rawType)) r.unknown("near-only");
   else if (CLOSED_TYPES.has(rawType)) r.unknown("all");
-  if (rep.failed() || !item) {
-    problems.push(...local.filter((p) => p.level === "error"));
-    return undefined;
-  }
-  problems.push(...local);
-  return { ...item, data: r.rest() };
+  const skipped = rep.failed() || !item;
+  for (const problem of local)
+    if (!skipped || problem.level === "error") problems.push(problem);
+  return skipped ? undefined : { ...item!, data: r.rest() };
 }
 
 function readState(
@@ -196,7 +196,10 @@ function readState(
     report('created states cannot use "by: code"', { field: "by" });
 
   const spec = readValueSpec(r, report, 1, initial);
-  if (spec && initial !== null) {
+  if (spec?.kind === "record" && spec.fields && isRecord(initial))
+    for (const { field, reason } of allMisfits(spec.fields, initial))
+      report(`initial value: ${reason}`, { field: `value.${field}` });
+  else if (spec && initial !== null) {
     const reason = misfit(spec, initial);
     if (reason) report(`initial value ${reason}`, { field: "value" });
   }
