@@ -45,7 +45,7 @@ export const KEEPER_RULES = `You are the keeper of the records of a story game. 
 Call the record tool once, with everything:
 
 - changes: states that this part of the story changed. Follow each state's rule. Record only what the story shows as having happened. A plan, a wish, a threat, a rumour or a lie changes nothing. When the rule gives a pace, such as "5 per hour", judge how much time passed.
-- characters: people who appeared for the first time, have a name or a clear role, and may return. Check the list of known characters first; the same person can go by another name.
+- characters: people who appeared for the first time, have a name or a clear role, and may return. Check the list of known characters first; the same person can go by another name. [player] marks the ones the players play; the story may call them "you".
 - happened: names from the "Did this happen?" list for which the story clearly shows it.
 - summary: one or two sentences in the language of the story that say what happened, with names. The host reads this later instead of the story.
 
