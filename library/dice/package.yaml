@@ -1,0 +1,5 @@
+id: covel/dice
+name: 检定骰
+version: 1.0.0
+language: zh-CN
+description: 用 1d20 裁定不确定行动结果的通用检定能力。

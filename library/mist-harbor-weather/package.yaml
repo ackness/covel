@@ -1,0 +1,6 @@
+id: mist-harbor-weather
+name: 雾港天色
+version: 1.0.0
+language: zh-CN
+needs: [mist-harbor, covel/weather]
+description: 将天气变化接入雾港的灯油消耗与人物反应。

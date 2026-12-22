@@ -1,0 +1,15 @@
+type: trigger
+items:
+  - id: lamp-out
+    name: 灯熄
+    when:
+      lamp-oil: { max: 0 }
+    do:
+      - set: { harbor-open: false }
+      - tell: 塔顶那道扫过海面的淡黄光柱晃了两下，彻底暗了下去。片刻之后，牙礁外传来沉闷的木壳撞击声与散碎的喊叫。
+  - id: alone-upstairs
+    name: 独自登塔
+    when: 有人在没有玛拉陪同的情况下独自登上灯塔三层以上
+    once: true
+    do:
+      - tell: 头顶窄楼梯上方传来一声很轻的铜箍扣响，像是有人刚刚松手扶住了顶层的透镜架。
