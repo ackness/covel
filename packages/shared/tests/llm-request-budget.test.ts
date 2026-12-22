@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  assertLlmRequestBudget,
   createLlmRequestBudget,
   createLlmRequestScope,
   DEFAULT_LLM_REQUEST_CEILING_MS,
   DEFAULT_LLM_REQUEST_IDLE_TIMEOUT_MS,
   DEFAULT_LLM_REQUEST_TIMEOUT_MS,
+  LLMRequestBudgetError,
   noteLlmRequestProgress,
 } from "../src/llm-request-budget.js";
 
@@ -85,5 +87,54 @@ describe("LLM request budget progress", () => {
       RangeError,
     );
     expect(() => createLlmRequestBudget({ ceilingMs: -1 })).toThrow(RangeError);
+  });
+
+  it("invokes onAttempt before counting a consumed attempt and leaves attempts unchanged when it throws", () => {
+    const seenAt: number[] = [];
+    const capErr = new Error("cap reached");
+    let remaining = 1;
+    const budget = createLlmRequestBudget({
+      maxAttempts: 2,
+      onAttempt: () => {
+        seenAt.push(budget.attempts);
+        if (remaining-- <= 0) throw capErr;
+      },
+    });
+
+    // Non-consuming guards never invoke onAttempt.
+    assertLlmRequestBudget(budget);
+    assertLlmRequestBudget(budget, { requireAttempt: true });
+    expect(seenAt).toEqual([]);
+    expect(budget.attempts).toBe(0);
+
+    // First consumed attempt calls onAttempt before incrementing attempts.
+    assertLlmRequestBudget(budget, { consumeAttempt: true });
+    expect(seenAt).toEqual([0]);
+    expect(budget.attempts).toBe(1);
+
+    // Throwing from onAttempt aborts before counting and propagates verbatim.
+    let caught: unknown;
+    try {
+      assertLlmRequestBudget(budget, { consumeAttempt: true });
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBe(capErr);
+    expect(seenAt).toEqual([0, 1]);
+    expect(budget.attempts).toBe(1);
+
+    // Exhausted maxAttempts throws LLMRequestBudgetError without invoking onAttempt.
+    const exhausted = createLlmRequestBudget({
+      maxAttempts: 1,
+      onAttempt: () => {
+        seenAt.push(exhausted.attempts);
+      },
+    });
+    assertLlmRequestBudget(exhausted, { consumeAttempt: true });
+    const beforeExhausted = seenAt.length;
+    expect(() =>
+      assertLlmRequestBudget(exhausted, { consumeAttempt: true }),
+    ).toThrow(LLMRequestBudgetError);
+    expect(seenAt.length).toBe(beforeExhausted);
   });
 });

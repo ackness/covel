@@ -69,6 +69,35 @@ describe("model identity resolution", () => {
     });
   });
 
+  it("keeps an evaluation protocol for evaluation when the model is also a chat model", () => {
+    setModelDatabase(
+      createModelDatabase({
+        updatedAt: "2026-10-07T00:00:00.000Z",
+        source: "test",
+        count: 1,
+        models: {
+          "two-endpoints": {
+            input: ["text", "image"],
+            output: ["text"],
+            features: ["function_calling"],
+            contextWindow: 128_000,
+            maxOutputTokens: 16_384,
+            mode: "chat",
+            litellmProvider: "openai",
+          },
+        },
+      }),
+    );
+    expect(
+      resolveCapabilityDetails("two-endpoints", "openai", "openai-decisions-v1")
+        .capability,
+    ).toMatchObject({ output: ["evaluation"], contextWindow: 128_000 });
+    expect(
+      resolveCapabilityDetails("two-endpoints", "openai", "openai-chat-v1")
+        .capability.output,
+    ).toEqual(["text"]);
+  });
+
   it.each([
     "openai-chat-v1",
     "openai-responses-v1",
@@ -207,7 +236,11 @@ describe("model identity resolution", () => {
     );
 
     expect(
-      resolveCapabilityDetails("devin/swe-2-flash", "default", "openai-chat-v1"),
+      resolveCapabilityDetails(
+        "devin/swe-2-flash",
+        "default",
+        "openai-chat-v1",
+      ),
     ).toMatchObject({
       source: "protocol-default",
       capability: { output: ["text"] },

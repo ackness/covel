@@ -5,4 +5,5 @@
 
 ### Fixed
 
+- **A slot with an evaluation protocol stays an evaluation slot when its model is also a known chat model.** Capability inference no longer replaces its `evaluation` output with the chat model's `text`. See [evaluation](../reference/evaluation.md).
 - **Non-2xx evaluation HTTP errors keep the provider's error explanation.** Evaluation adapters now parse error bodies through the shared HTTP response path used by text requests instead of discarding the response body. See [evaluation](../reference/evaluation.md).

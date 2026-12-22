@@ -11,6 +11,11 @@ export interface LLMRequestBudget {
   readonly idleTimeoutMs?: number;
   /** Latest time `deadline` may reach. */
   readonly ceiling: number;
+  /**
+   * Called right before a transport attempt is counted and sent. Throwing
+   * aborts the attempt without incrementing `attempts` or sending.
+   */
+  readonly onAttempt?: () => void;
 }
 
 export const DEFAULT_LLM_REQUEST_ATTEMPTS = 8;
@@ -51,6 +56,7 @@ export function createLlmRequestBudget(
     deadline?: number;
     idleTimeoutMs?: number;
     ceilingMs?: number;
+    onAttempt?: () => void;
   } = {},
 ): LLMRequestBudget {
   const maxAttempts = options.maxAttempts ?? DEFAULT_LLM_REQUEST_ATTEMPTS;
@@ -93,6 +99,7 @@ export function createLlmRequestBudget(
       idleTimeoutMs === undefined
         ? deadline
         : Math.max(deadline, Math.min(now + ceilingMs, limit)),
+    ...(options.onAttempt ? { onAttempt: options.onAttempt } : {}),
   };
 }
 
@@ -126,7 +133,10 @@ export function assertLlmRequestBudget(
   ) {
     throw new LLMRequestBudgetError("attempts", budget);
   }
-  if (options.consumeAttempt) budget.attempts++;
+  if (options.consumeAttempt) {
+    budget.onAttempt?.();
+    budget.attempts++;
+  }
 }
 
 /** Arms the logical deadline while an operation owns the request/response body. */

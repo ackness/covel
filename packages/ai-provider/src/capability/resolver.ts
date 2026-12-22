@@ -317,6 +317,17 @@ export function resolveCapabilityDetails(
     source = "protocol-default";
   }
 
+  // Evaluation wire protocols only serve evaluation, even when the same model ID
+  // (such as a dual-endpoint model) is listed as a chat model in the model DB.
+  if (defaults.output.includes("evaluation")) {
+    base = {
+      ...base,
+      input: defaults.input,
+      output: defaults.output,
+      features: defaults.features,
+    };
+  }
+
   const capability = manual
     ? {
         input: manual.input ?? base.input,
