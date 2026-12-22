@@ -6,7 +6,13 @@
  */
 import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { openGame, type Library, type Model, type Problem } from "@covel/core";
+import {
+  openGame,
+  type Library,
+  type Model,
+  type OpeningPlayer,
+  type Problem,
+} from "@covel/core";
 import { modelFromSlot } from "./model.js";
 import { jsonlStore } from "./store.js";
 import {
@@ -38,6 +44,7 @@ export async function runTrialGame(params: {
   readonly trialName: string;
   readonly language?: string;
   readonly lines: readonly string[];
+  readonly player?: OpeningPlayer;
   readonly arm: string;
   readonly run: number;
   readonly runDir: string;
@@ -49,6 +56,7 @@ export async function runTrialGame(params: {
     trialName,
     language,
     lines,
+    player,
     arm,
     run,
     runDir,
@@ -152,7 +160,7 @@ export async function runTrialGame(params: {
       try {
         const res = playerLine
           ? await game.play([{ text: playerLine }])
-          : await game.start();
+          : await game.start(player);
         turnNum = res.turn;
         story = res.story;
         storyMs = Date.now() - t0;

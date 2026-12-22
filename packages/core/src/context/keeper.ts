@@ -15,6 +15,7 @@ import type {
 } from "../types.js";
 import {
   capName,
+  countedSection,
   fitStoryBlock,
   formatSpecSummary,
   formatStateValues,
@@ -22,6 +23,7 @@ import {
   neutralizeTags,
   renderTriggerSection,
   section,
+  STATES_BUDGET,
   truncateText,
 } from "./wrap.js";
 
@@ -34,6 +36,8 @@ export function buildKeeperMessages(
 ): {
   readonly messages: readonly ModelMessage[];
   readonly watched: readonly TriggerItem[];
+  /** States that did not fit, so nobody can record changes of them. */
+  readonly unseenStates: number;
 } {
   const items = [...keeperLib.items.values()];
   const chars = items.filter((i): i is CharacterItem => i.type === "character");
@@ -75,22 +79,26 @@ export function buildKeeperMessages(
     omit("items"),
   );
 
+  const stateBlock = countedSection(
+    "# States",
+    states.map((st) => {
+      const meta = `${formatSpecSummary(st.spec)}${st.each ? ", each character" : ""}`;
+      const rule = st.rule
+        ? ` — ${truncateText(neutralizeTags(st.rule), 400, "...")}`
+        : "";
+      return `- ${st.ref} (${capName(st.name)}) [${meta}]: ${formatStateValues(st, draft, chars)}${rule}`;
+    }),
+    STATES_BUDGET,
+    omit("states"),
+  );
+
   const parts = [
     world &&
       `# World\n${[world.name, world.description]
         .filter(Boolean)
         .map((t) => neutralizeTags(t!))
         .join(": ")}`,
-    section(
-      "# States",
-      states.map((st) => {
-        const meta = `${formatSpecSummary(st.spec)}${st.each ? ", each character" : ""}`;
-        const rule = st.rule ? ` — ${neutralizeTags(st.rule)}` : "";
-        return `- ${st.ref} (${capName(st.name)}) [${meta}]: ${formatStateValues(st, draft, chars)}${rule}`;
-      }),
-      4_000,
-      omit("states"),
-    ),
+    stateBlock.text,
     section(
       "# Known characters",
       known.map((ch) => {
@@ -114,5 +122,6 @@ export function buildKeeperMessages(
       { role: "user", text: parts.join("\n\n") },
     ],
     watched: triggerBlock.watched,
+    unseenStates: states.length - stateBlock.count,
   };
 }

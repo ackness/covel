@@ -24,6 +24,7 @@ import {
   neutralizeTags,
   renderTriggerSection,
   section,
+  STATES_BUDGET,
   truncateText,
   watchableSentenceTriggers,
 } from "./wrap.js";
@@ -281,7 +282,7 @@ export function buildHostMessages(opts: {
               : "";
           return `- ${st.ref} (${capName(st.name)})${secretTag(st.secret)}: ${formatStateValues(st, draft, chars)}${extra}`;
         }),
-      4_000,
+      STATES_BUDGET,
     ),
     section("# Created during play", createdLines, 1_500),
     state.pendingTells.length > 0

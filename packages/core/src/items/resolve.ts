@@ -109,12 +109,15 @@ export function restrictLibrary(
 
 /**
  * What a state reference such as "trust[mara].hp" points at. Checks
- * `each: character` against `[character]`; `"*"` is left to the caller.
+ * `each: character` against `[character]`; `"*"` is left to the caller. With
+ * `anyCharacter` the character can be named the way agents do, since code gets
+ * such names from them.
  */
 export function locate(
   library: Library,
   text: string,
   from?: string,
+  anyCharacter = false,
 ): LocatedState {
   const p = parseRef(text);
   if (!p) return no(`invalid state reference "${text}"`);
@@ -135,7 +138,8 @@ export function locate(
     );
   if (p.key === "*") return { ok: true, state, key: "*", path: p.path };
 
-  const who = library.resolve(p.key, from);
+  const own = library.resolve(p.key, from);
+  const who = own.ok || !anyCharacter ? own : library.resolve(p.key);
   if (!who.ok) return unresolved("character", p.key, who);
   const character = library.items.get(who.ref)!;
   return character.type === "character"

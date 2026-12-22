@@ -414,6 +414,30 @@ describe("buildLibrary, extendLibrary, restrictLibrary and locate", () => {
     expect(lib.problems.some((p) => p.item === "myth")).toBe(false);
   });
 
+  it("asks about a type that nobody defines only when it looks misspelt", () => {
+    const lib = buildLibrary([
+      weatherPkg,
+      pack({
+        "package.yaml": [
+          "id: consumer",
+          "items:",
+          "  - { type: charcter, id: mara }",
+          "  - { type: wether, id: gale }",
+          "  - { type: covel/wether#weather, id: calm }",
+          "  - { type: folklore, id: myth }",
+        ].join("\n"),
+      }),
+    ]);
+    expect(lib.problems.map((p) => [p.level, p.item, p.field, p.hint])).toEqual(
+      [
+        ["notice", "mara", "type", 'did you mean "character"?'],
+        ["notice", "gale", "type", 'did you mean "weather"?'],
+        ["notice", "calm", "type", 'did you mean "covel/weather#weather"?'],
+      ],
+    );
+    expect(lib.items.get("consumer#mara")?.type).toBe("other");
+  });
+
   it("handles code Map when playing (dropping missing code + dependents) vs unchecked mode", () => {
     const dice = pack({
       "package.yaml": "id: covel/dice\n",

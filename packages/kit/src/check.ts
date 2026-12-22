@@ -1,6 +1,6 @@
 /**
- * Loads target and context (`--with`) package directories together without
- * running code/, prints one block per package with clickable paths and loaded
+ * Loads target and context (`--with`) package directories together, without
+ * running code/ unless its loaded modules are given, prints one block per package with clickable paths and loaded
  * item counts, and appends any package-unassigned library problems at the end.
  */
 import path from "node:path";
@@ -9,6 +9,7 @@ import {
   loadPackage,
   type Library,
   type LoadedPackage,
+  type PackageCode,
   type Problem,
 } from "@covel/core";
 import { readPackageDir } from "./read-dir.js";
@@ -30,12 +31,13 @@ interface Entry {
 export function checkPackages(
   targetDirs: readonly string[],
   withDirs: readonly string[] = [],
+  code?: ReadonlyMap<string, PackageCode>,
 ): CheckResult {
   const targets = targetDirs.map(loadOne);
   const extras = withDirs.map(loadOne);
   const all = [...targets, ...extras];
   const pkgs = all.flatMap((e) => (e.pkg ? [e.pkg] : []));
-  const library = buildLibrary(pkgs, { code: "unchecked" });
+  const library = buildLibrary(pkgs, { code: code ?? "unchecked" });
   const problems = [
     ...all.flatMap((e) => (e.readError ? [e.readError] : [])),
     ...library.problems,
@@ -60,8 +62,10 @@ export function checkPackages(
   const rest = library.problems.filter((p) => !claimed.has(p));
   for (const p of sortProblems(rest)) lines.push(formatProblem(p));
 
-  if (pkgs.some((p) => p.hasCode))
-    lines.push("note: code/ was not run or checked");
+  if (!code && pkgs.some((p) => p.hasCode))
+    lines.push("note: code/ was not run or checked; --allow-code does both");
+  if (code && library.abilities.size > 0)
+    lines.push(`abilities: ${[...library.abilities.keys()].join(", ")}`);
 
   return {
     exitCode: problems.some((p) => p.level === "error") ? 1 : 0,

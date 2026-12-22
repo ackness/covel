@@ -144,16 +144,6 @@ function readManifest(text: string, problems: Problem[]) {
   r.raw("id");
   const needs = readPkgIds(r.raw("needs"), "needs", rep.report);
   if (!needs) return undefined;
-  const rawRep = r.raw("replaces");
-  const replaces =
-    typeof rawRep === "string" && isPackageId(rawRep) && rawRep !== SESSION
-      ? rawRep
-      : rawRep !== undefined
-        ? rep.report('"replaces" must be a valid package id', {
-            field: "replaces",
-            notice: true,
-          })
-        : undefined;
   const inlineItems = Array.isArray(rawItems)
     ? rawItems
     : rawItems !== undefined
@@ -180,7 +170,6 @@ function readManifest(text: string, problems: Problem[]) {
     start: r.ref("start"),
     needs,
     suggests: readPkgIds(r.raw("suggests"), "suggests", rep.report) ?? [],
-    replaces,
     source,
   };
   r.unknown("all");

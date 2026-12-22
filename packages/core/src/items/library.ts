@@ -16,6 +16,7 @@ import {
 import { allMisfits, isRecord } from "../values.js";
 import { readFields } from "./fields.js";
 import { fieldHint, hintOf, nearest } from "./near.js";
+import { KERNEL_TYPES } from "./read-item.js";
 import { createReporter, reportAt, type Report } from "./report.js";
 import {
   extendLibrary,
@@ -275,6 +276,7 @@ function matchTypes(items: Map<string, Item>, problems: Problem[]) {
   const types = [...items.values()]
     .filter((item): item is TypeItem => item.type === "type")
     .sort((a, b) => (a.ref < b.ref ? -1 : 1));
+  const known = [...KERNEL_TYPES, ...types.flatMap((t) => [t.id, t.ref])];
   for (const item of [...items.values()]) {
     if (item.type !== "other") continue;
     const full = item.typeName.includes("#")
@@ -296,7 +298,19 @@ function matchTypes(items: Map<string, Item>, problems: Problem[]) {
         },
       );
     const [type] = found;
-    if (!type || found.length > 1) continue;
+    if (!type) {
+      // A type nobody defines is fine, a misspelt one is not what was meant.
+      const near = nearest(item.typeName, known, 1);
+      if (near.length)
+        reportAt(
+          problems,
+          itemWho(item),
+          `no active package defines type "${item.typeName}"`,
+          { field: "type", notice: true, hint: hintOf(near) },
+        );
+      continue;
+    }
+    if (found.length > 1) continue;
 
     const misfits = allMisfits(type.fields, item.data);
     if (!misfits.length) items.set(item.ref, { ...item, definedBy: type.ref });

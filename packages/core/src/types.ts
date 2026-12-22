@@ -48,7 +48,6 @@ export interface PackageInfo {
   readonly start?: string;
   readonly needs: readonly string[];
   readonly suggests: readonly string[];
-  readonly replaces?: string;
   readonly source?: Source;
 }
 
@@ -193,7 +192,11 @@ export interface AbilityContext {
    * an ability: get and item give undefined, items leaves them out, and change
    * answers as for an unknown name. The context stops working when run ends.
    */
-  /** Current value, including changes of this turn. */
+  /**
+   * Current value, including changes of this turn. In "hp[mara]", and for item,
+   * the name can be one that an agent gave: an ID or a display name of any
+   * package, when it means one item only.
+   */
   get(state: string): Json | undefined;
   /** Rejects with the reason when the change is not allowed. */
   change(change: ChangeRequest): Promise<Json>;

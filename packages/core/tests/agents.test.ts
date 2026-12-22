@@ -327,6 +327,79 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
     ).rejects.toThrow("no longer active");
   });
 
+  it("lets code name a character the way the host does, but not a foreign state", async () => {
+    const library = buildTestLibrary([
+      {
+        id: "world",
+        start: "s",
+        items: [
+          makeNote("world", "s"),
+          makeChar("world", "mara", { name: "玛拉" }),
+          makeChar("world", "twin-a", { name: "双子" }),
+          makeChar("world", "twin-b", { name: "双子" }),
+          makeState("world", "oil", { kind: "number" }, 40),
+        ],
+      },
+      {
+        id: "duel",
+        items: [
+          makeState("duel", "hp", { kind: "number", min: 0 }, 10, {
+            each: "character",
+            byCode: true,
+          }),
+        ],
+        code: {
+          abilities: {
+            strike: {
+              description: "Resolve one blow.",
+              input: { target: "text" },
+              async run({ target }, ctx) {
+                const left = await ctx.change({
+                  state: `hp[${target}]`,
+                  add: -3,
+                  why: "hit",
+                });
+                return {
+                  who: ctx.item(String(target))?.ref ?? null,
+                  left,
+                  read: ctx.get(`hp[${target}]`) ?? null,
+                  oil: ctx.get("oil") ?? null,
+                };
+              },
+            },
+          },
+        },
+      },
+    ]);
+    const draft = new Draft(library, foldLog([]));
+    const strike = (target: string) =>
+      invokeAbility(
+        draft,
+        library.abilities.get("duel#strike")!,
+        { kind: "host" },
+        { target },
+        {
+          model: scriptedModel([]),
+          random: () => 0.5,
+          budget: createCallBudget(30),
+          callCache: createTurnCallCache(),
+          signal: new AbortController().signal,
+          codeMs: 20_000,
+        },
+      );
+
+    const hit = (left: number) => ({
+      output: { who: "world#mara", left, read: left, oil: null },
+    });
+    expect(await strike("玛拉")).toEqual(hit(7));
+    expect(await strike("mara")).toEqual(hit(4));
+    expect(await strike("world#mara")).toEqual(hit(1));
+    expect(await strike("双子")).toEqual({ error: "the ability failed" });
+    expect(draft.problems.map((p) => p.message)).toEqual([
+      expect.stringContaining('character "双子" is ambiguous'),
+    ]);
+  });
+
   it("drops changes and reports a problem when an ability times out", async () => {
     let lateCtx: Parameters<AbilityCode["run"]>[1] | undefined;
 

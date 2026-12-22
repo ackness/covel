@@ -2,6 +2,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { checkPackages } from "../src/check.js";
+import { runCli } from "../src/cli.js";
 
 const brokenDir = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -19,6 +20,28 @@ interface ExpectedProblem {
 }
 
 describe("covel check on deliberately broken packages", () => {
+  it("checks what code/ exports only when that is allowed", async () => {
+    const dir = path.join(brokenDir, "16-ability-bad-input");
+    const plain = await runCli(["check", dir]);
+    expect(plain.exitCode).toBe(0);
+    expect(plain.stdout).toContain("--allow-code");
+
+    const loaded = await runCli(["check", dir, "--allow-code"]);
+    expect(loaded.exitCode).toBe(1);
+    expect(loaded.stdout).toContain(
+      'code/index.js strike.input.target unknown kind "txt"',
+    );
+    expect(loaded.stdout).toContain("abilities: brawl#dodge");
+
+    const missing = await runCli([
+      "check",
+      path.join(dir, "no"),
+      "--allow-code",
+    ]);
+    expect(missing.exitCode).toBe(1);
+    expect(missing.stderr).not.toBe("");
+  });
+
   it.each<[string, ExpectedProblem]>([
     [
       "01-bad-manifest-yaml",

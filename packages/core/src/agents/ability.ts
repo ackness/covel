@@ -118,7 +118,8 @@ function makeContext(
     item(ref) {
       alive();
       const lib = sub.viewFor(actor);
-      const res = lib.resolve(ref, pkg);
+      const own = lib.resolve(ref, pkg);
+      const res = own.ok ? own : lib.resolve(ref);
       return res.ok ? copyItem(lib.items.get(res.ref)!) : undefined;
     },
     items(type) {

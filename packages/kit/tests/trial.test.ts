@@ -925,6 +925,44 @@ describe("trial numbers: scoring isolation, forged text, catch-up, repeated call
     expect(() => scoreTrialDir(outDir)).toThrow(/Partially labelled turn/);
   });
 
+  it("starts each game with the player of the trial file", async () => {
+    const tmp = makeTempDir();
+    const toml = writeTestToml(tmp);
+    makeTinyWorld(path.join(tmp, "w"));
+    const trialFile = path.join(tmp, "player.yaml");
+    const write = (player: string) =>
+      writeFileSync(
+        trialFile,
+        `arms:\n  solo:\n    - ./w\nlines:\n  - Go.\nplayer: ${player}\n`,
+      );
+    write("{ name: Shen }");
+    expect(() => loadTrialSpec(trialFile)).toThrow(/"player" needs/);
+
+    write("{ name: Shen, text: A clerk. }");
+    const host = scriptedModel(["Opening.", "Gone."]);
+    const record = (summary: string) => ({
+      toolCalls: [{ name: "record", input: { summary } }],
+    });
+    const res = await runTrial({
+      file: trialFile,
+      hostSlot: "story",
+      keeperSlot: "utility",
+      configPath: toml,
+      outDir: path.join(tmp, "out"),
+      yes: true,
+      createModels: ({ onHostRequest, onKeeperRequest }) => ({
+        host: track(host, onHostRequest),
+        keeper: track(
+          scriptedModel([record("open"), record("gone")]),
+          onKeeperRequest,
+        ),
+      }),
+    });
+    expect(res.exitCode).toBe(0);
+    for (const request of host.requests)
+      expect(request.messages.at(-1)!.text).toContain("(Shen): A clerk.");
+  });
+
   it("counts ability named constructor safely, keeps settle problems without false keeperFailed, and counts parallel ctx.ask calls", async () => {
     const tmp = makeTempDir();
     const toml = writeTestToml(tmp);

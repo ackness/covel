@@ -54,7 +54,7 @@ export function libraryForActor(library: Library, by: Actor): Library {
       library,
       (i) => !i.secret && (i.type !== "state" || !i.byCode),
     );
-  if (by.kind === "ability" || by.kind === "turnEnd") {
+  if (isCode(by)) {
     const pkg = ownerPackageOf(by);
     return restrictLibrary(library, (i) => !i.secret || i.package === pkg);
   }
@@ -66,6 +66,8 @@ export const formatUnresolved = (
   withHint = true,
 ): string =>
   withHint && res.hint ? `${res.reason} (${res.hint})` : res.reason;
+
+const isCode = (by: Actor) => by.kind === "ability" || by.kind === "turnEnd";
 
 const OPS = ["set", "add", "push", "remove"] as const;
 
@@ -112,9 +114,14 @@ export class Draft {
     return libraryForActor(this.library, by);
   }
 
+  /** The state that `by` means, among those it can see. */
+  private locate(by: Actor, name: string) {
+    return locate(this.viewFor(by), name, ownerPackageOf(by), isCode(by));
+  }
+
   /** Reads a state value through `by`'s visibility and package scope. */
   value(by: Actor, stateRef: string): Json | undefined {
-    const loc = locate(this.viewFor(by), stateRef, ownerPackageOf(by));
+    const loc = this.locate(by, stateRef);
     return !loc.ok || loc.key === "*"
       ? undefined
       : this.read(loc.state, loc.key, loc.path);
@@ -136,7 +143,7 @@ export class Draft {
 
   change(by: Actor, request: unknown): ChangeApplied | string {
     let raw: unknown = request;
-    if (by.kind === "ability" || by.kind === "turnEnd") {
+    if (isCode(by)) {
       const clean = toJson(raw);
       if (!clean.ok) return `change ${clean.reason}`;
       raw = clean.value;
@@ -146,7 +153,7 @@ export class Draft {
     if (typeof raw.why !== "string") return "a change must say why";
 
     const from = ownerPackageOf(by);
-    const loc = locate(this.viewFor(by), raw.state, from);
+    const loc = this.locate(by, raw.state);
     if (!loc.ok) return formatUnresolved(loc, by.kind === "host");
     if (loc.key === "*")
       return `state "${loc.state.ref}" needs one character in [...], not "*"`;

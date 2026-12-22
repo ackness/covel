@@ -40,6 +40,7 @@ const RESERVED_STATES = new Set(["turn", "all", "any", "not"]);
 const CREATED_TYPES = new Set(["note", "character", "state"]);
 const OPEN_DATA = new Set(["note", "character", "view"]);
 const CLOSED_TYPES = new Set(["state", "playbook", "trigger", "type"]);
+export const KERNEL_TYPES: readonly string[] = [...OPEN_DATA, ...CLOSED_TYPES];
 
 export type ParseCreatedResult =
   | { readonly ok: true; readonly item: Item }
@@ -176,6 +177,10 @@ export function readItem(
       break;
     }
     case "view":
+      rep.report("custom panels are not shown yet", {
+        field: "type",
+        notice: true,
+      });
       item = { ...base, type: "view" };
       break;
     default:
@@ -186,8 +191,10 @@ export function readItem(
   if (OPEN_DATA.has(rawType)) r.unknown("near-only");
   else if (CLOSED_TYPES.has(rawType)) r.unknown("all");
   const skipped = rep.failed() || !item;
+  // A mistyped field is often why an item is broken, so its hint stays.
   for (const problem of local)
-    if (!skipped || problem.level === "error") problems.push(problem);
+    if (!skipped || problem.level === "error" || problem.hint)
+      problems.push(problem);
   return skipped ? undefined : { ...item!, data: r.rest() };
 }
 

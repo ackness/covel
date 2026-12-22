@@ -93,7 +93,7 @@ export function readValueSpec(
   r: RecordReader,
   report: Report,
   depth = 1,
-  initial: Json = null,
+  initial?: Json,
 ): ValueSpec | undefined {
   const explicit = r.oneOf("kind", KINDS);
   const present = SPEC_OPTS.filter((k) => r.raw(k) !== undefined);
@@ -101,7 +101,7 @@ export function readValueSpec(
 
   const kind =
     explicit ??
-    kindOf(initial) ??
+    kindOf(initial ?? null) ??
     (present.includes("options")
       ? "text"
       : present.includes("fields")
@@ -113,7 +113,9 @@ export function readValueSpec(
     return report(
       present.includes("max")
         ? 'needs "kind" (number or list)'
-        : 'needs "kind"',
+        : initial === undefined
+          ? 'needs "kind"'
+          : 'needs a "value" to start with, or a "kind"',
       { field: "kind" },
     );
   for (const k of present)

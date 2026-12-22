@@ -5,13 +5,16 @@
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs, type ParseArgsConfig } from "node:util";
+import { loadPackage, type PackageCode } from "@covel/core";
 import { checkPackages } from "./check.js";
+import { loadPackageCode } from "./load-code.js";
 import { runPlay } from "./play.js";
+import { readPackageDir } from "./read-dir.js";
 import { runTrial, runTrialScore } from "./trial.js";
 
 const USAGE = [
   "Usage:",
-  "  covel check <dir>... [--with <dir>]...",
+  "  covel check <dir>... [--with <dir>]... [--allow-code]",
   "  covel play <dir> [--with <dir>]... [--host <slot>] [--keeper <slot>] [--save <file>] [--say <text>]... [--language <tag>] [--allow-code]",
   "  covel trial <file> --host <slot> --keeper <slot> --out <dir> [--runs n] [--parallel n] [--max-calls n] [--yes]",
   "  covel trial --score <dir>",
@@ -19,6 +22,7 @@ const USAGE = [
 
 const CHECK_OPTIONS = {
   with: { type: "string", multiple: true },
+  "allow-code": { type: "boolean" },
   help: { type: "boolean", short: "h" },
 } as const satisfies NonNullable<ParseArgsConfig["options"]>;
 
@@ -98,13 +102,26 @@ export async function runCli(argv: readonly string[]): Promise<CliResult> {
   return fail(`Unknown command: ${cmd}`);
 }
 
-function runCheckCmd(args: readonly string[]): CliResult {
+async function runCheckCmd(args: readonly string[]): Promise<CliResult> {
   const parsed = parseCommand(args, CHECK_OPTIONS);
   if (!parsed.ok) return parsed.result;
   if (parsed.positionals.length === 0)
     return fail("Provide at least one package directory");
 
-  const res = checkPackages(parsed.positionals, parsed.values.with ?? []);
+  const withDirs = parsed.values.with ?? [];
+  let code: ReadonlyMap<string, PackageCode> | undefined;
+  if (parsed.values["allow-code"]) {
+    try {
+      const entries = [...parsed.positionals, ...withDirs].map((dir) => ({
+        dir,
+        pkg: loadPackage(readPackageDir(dir)),
+      }));
+      code = await loadPackageCode(entries, { allowCode: true });
+    } catch (err) {
+      return { exitCode: 1, stdout: "", stderr: errorText(err) };
+    }
+  }
+  const res = checkPackages(parsed.positionals, withDirs, code);
   return { exitCode: res.exitCode, stdout: res.output, stderr: "" };
 }
 
@@ -179,13 +196,12 @@ async function runTrialCmd(args: readonly string[]): Promise<CliResult> {
       stderr: res.exitCode === 1 ? res.output : "",
     };
   } catch (err) {
-    return {
-      exitCode: 1,
-      stdout: "",
-      stderr: err instanceof Error ? err.message : String(err),
-    };
+    return { exitCode: 1, stdout: "", stderr: errorText(err) };
   }
 }
+
+const errorText = (err: unknown): string =>
+  err instanceof Error ? err.message : String(err);
 
 function parseOptionalInt(
   raw: string | undefined,

@@ -399,6 +399,41 @@ describe("loadPackage", () => {
     ]);
   });
 
+  it("says what has no effect, and why a mistyped field broke its item", () => {
+    const pkg = loadPackage(
+      files({
+        "package.yaml": [
+          "id: p",
+          "replaces: q",
+          "items:",
+          "  - { type: state, id: oil, valeu: 3 }",
+          "  - { type: view, id: map }",
+        ].join("\n"),
+      }),
+    );
+    expect(pkg.items.map((i) => i.id)).toEqual(["map"]);
+    expect(
+      pkg.problems.map((p) => [p.level, p.item, p.field, p.message, p.hint]),
+    ).toEqual([
+      ["notice", undefined, "replaces", 'unknown field "replaces"', undefined],
+      [
+        "error",
+        "oil",
+        "kind",
+        'needs a "value" to start with, or a "kind"',
+        undefined,
+      ],
+      [
+        "notice",
+        "oil",
+        "valeu",
+        'unknown field "valeu"',
+        'did you mean "value"?',
+      ],
+      ["notice", "map", "type", "custom panels are not shown yet", undefined],
+    ]);
+  });
+
   it("completes the fields of nested records from the first value", () => {
     const pkg = loadPackage(
       files({

@@ -204,7 +204,56 @@ export default {
 Field shorthand is the same everywhere: a kind, or an object with `kind` and its
 limits.
 
-The reason a `guard` gives is read by every agent; keep secrets out of it.
+**`run(input, ctx)`** gets the checked input. The host reads what it returns, any
+JSON value, and tells the story from it. When something is not possible, return
+why. When `run` throws or takes longer than 20 seconds, its changes are undone and
+the host only learns that the ability failed. The same ability with the same input
+runs once a turn and then gives the same answer again: have an input, such as
+`action` above, that tells two attempts apart.
+
+`ctx` works until `run` ends:
+
+| `ctx`                    | Meaning                                                                                                                                |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `random(sides)`          | A whole number from 1 to `sides`. The only source of chance                                                                            |
+| `get("health[mara].hp")` | The value now, `undefined` when there is none                                                                                          |
+| `await change({...})`    | `{ state, why }` and one of `set`, `add`, `push`, `remove`. Gives the state's new value, throws the reason when it is refused          |
+| `item("mara")`           | An item: `ref`, `type`, `name`, `text`, and its other fields in `data`                                                                 |
+| `items("character")`     | All items of a type, of every active package and from this game                                                                        |
+| `await ask(prompt)`      | A model's answer as text. With fields as second argument, `ask(prompt, { mood: "text" })`, a checked record. Costs time; rarely needed |
+| `turn`, `signal`         | Number of the turn; an `AbortSignal` for long work                                                                                     |
+
+`add` stops at `min` and `max`; `set` outside of them is refused. Characters come
+from other packages, or from the player: take their name as an input. In
+`[...]` and in `item` a name works as the host gave it, whether ID, full name or
+display name:
+
+```js
+strike: {
+  description: "Resolve one blow in a fight. Call it before telling who is hurt.",
+  input: { action: "text", target: "text" },
+  async run({ target }, ctx) {
+    if (ctx.item(target)?.type !== "character")
+      return { error: `there is no character "${target}"` };
+    const damage = ctx.random(6);
+    const health = await ctx.change({
+      state: `health[${target}].hp`,
+      add: -damage,
+      why: "hit in a fight",
+    });
+    return { damage, hp: health.hp };
+  },
+},
+```
+
+**`onTurnEnd(ctx)`** runs after every turn, once its story is recorded.
+**`guard(change)`** sees every change of this package's own states before it happens,
+whoever makes it: `{ state, key, path, before, after }`, with the full names of the
+state and the character and the whole value before and after. It answers at once,
+without `await`. The reason it gives is read by every agent; keep secrets out of it.
+
+Code sees no secrets of other packages. It is plain JavaScript that imports nothing
+but its own files in `code/`.
 
 Keep everything a game must remember in states. A variable of the module is shared
 by all games, gone after a restart and not touched by undo.
@@ -212,4 +261,5 @@ by all games, gone after a restart and not touched by undo.
 ## When something is wrong
 
 One broken item is skipped, and the report names its file, line, item and field.
-The rest of the package still works. `covel check <folder>` lists every problem.
+The rest of the package still works. `covel check <folder>` lists every problem;
+with `--allow-code` it also loads `code/index.js` and checks what that exports.

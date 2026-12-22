@@ -21,6 +21,7 @@ import {
   loadPackage,
   type Library,
   type Model,
+  type OpeningPlayer,
 } from "@covel/core";
 import { formatProblem } from "./check.js";
 import {
@@ -54,6 +55,8 @@ export interface TrialSpec {
   readonly language?: string;
   readonly arms: Readonly<Record<string, readonly string[]>>;
   readonly lines: readonly string[];
+  /** Who the player plays; without it nobody in the game is the player's. */
+  readonly player?: OpeningPlayer;
 }
 
 export interface TrialSetup {
@@ -133,7 +136,21 @@ export function loadTrialSpec(filePath: string): TrialSpec {
     !rec.lines.every((l) => typeof l === "string" && l.trim().length > 0)
   )
     throw new Error(`Trial file must define non-empty "lines": ${filePath}`);
-  return { name, language, arms, lines: rec.lines as string[] };
+  return {
+    name,
+    language,
+    arms,
+    lines: rec.lines as string[],
+    player: readPlayer(rec.player, filePath),
+  };
+}
+
+function readPlayer(raw: unknown, filePath: string): OpeningPlayer | undefined {
+  if (raw === undefined) return undefined;
+  const { name, text } = (raw ?? {}) as Record<string, unknown>;
+  if (typeof name !== "string" || !name.trim() || typeof text !== "string")
+    throw new Error(`Trial "player" needs a "name" and a "text": ${filePath}`);
+  return { name: name.trim(), text };
 }
 
 export async function runTrial(options: TrialOptions): Promise<TrialRunResult> {
@@ -293,6 +310,7 @@ export async function runTrial(options: TrialOptions): Promise<TrialRunResult> {
                 trialName: spec.name,
                 language: spec.language,
                 lines: spec.lines,
+                player: spec.player,
                 arm: job.arm,
                 run: job.run,
                 runDir: job.runDir,

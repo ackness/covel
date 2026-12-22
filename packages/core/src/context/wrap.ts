@@ -10,7 +10,10 @@ import type {
   TriggerItem,
   ValueSpec,
 } from "../types.js";
+import { sameJson } from "../values.js";
 
+/** Room for the values of all states: agents can only keep what they see. */
+export const STATES_BUDGET = 12_000;
 const DEFAULT_OMIT_NOTICE = "... (more omitted; use look to find it)";
 
 /** Neutralises XML-like tags so untrusted text cannot close wrapper blocks. */
@@ -170,21 +173,24 @@ function packLines(
   return { text: kept.join("\n"), count: kept.length };
 }
 
-export const joinWithinBudget = (
-  lines: readonly string[],
-  maxChars: number,
-  omitted?: (n: number) => string,
-): string => packLines(lines, maxChars, omitted).text;
-
 export const section = (
   heading: string,
   lines: readonly string[],
   maxChars: number,
   omitted?: (n: number) => string,
-): string | undefined =>
-  lines.length > 0
-    ? `${heading}\n${joinWithinBudget(lines, maxChars, omitted)}`
-    : undefined;
+): string | undefined => countedSection(heading, lines, maxChars, omitted).text;
+
+/** A section and how many of its lines are in it. */
+export function countedSection(
+  heading: string,
+  lines: readonly string[],
+  maxChars: number,
+  omitted?: (n: number) => string,
+): { readonly text?: string; readonly count: number } {
+  if (lines.length === 0) return { count: 0 };
+  const { text, count } = packLines(lines, maxChars, omitted);
+  return { text: `${heading}\n${text}`, count };
+}
 
 /** Renders sentence triggers within `maxChars`, returning only the triggers shown in full. */
 export function renderTriggerSection(
@@ -193,12 +199,13 @@ export function renderTriggerSection(
   maxChars: number,
   omitted?: (n: number) => string,
 ): { readonly text?: string; readonly watched: readonly TriggerItem[] } {
-  if (triggers.length === 0) return { watched: [] };
-  const lines = triggers.map(
-    (t) => `- ${t.ref}: ${neutralizeTags(t.when as string)}`,
+  const { text, count } = countedSection(
+    heading,
+    triggers.map((t) => `- ${t.ref}: ${neutralizeTags(t.when as string)}`),
+    maxChars,
+    omitted,
   );
-  const { text, count } = packLines(lines, maxChars, omitted);
-  return { text: `${heading}\n${text}`, watched: triggers.slice(0, count) };
+  return { text, watched: triggers.slice(0, count) };
 }
 
 export function formatSpecSummary(spec: ValueSpec): string {
@@ -222,19 +229,23 @@ export function formatSpecSummary(spec: ValueSpec): string {
 export const formatValue = (value: Json): string =>
   neutralizeTags(JSON.stringify(value));
 
+/** A state of every character names only those who no longer have its first value. */
 export function formatStateValues(
   st: StateItem,
   draft: Draft,
   chars: readonly CharacterItem[],
 ): string {
   if (st.each !== "character") return formatValue(draft.read(st));
-  if (chars.length === 0) return `default ${formatValue(st.initial)}`;
-  return chars
-    .map(
+  const changed = chars.filter(
+    (c) => !sameJson(draft.read(st, c.ref), st.initial),
+  );
+  return [
+    ...changed.map(
       (c) =>
         `${capName(c.name)} (${c.ref}): ${formatValue(draft.read(st, c.ref))}`,
-    )
-    .join(", ");
+    ),
+    `everyone${changed.length > 0 ? " else" : ""}: ${formatValue(st.initial)}`,
+  ].join(", ");
 }
 
 export const itemSearchDoc = (item: Item): SearchDoc => ({

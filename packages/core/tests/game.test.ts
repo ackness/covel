@@ -1517,6 +1517,86 @@ describe("openGame and full turn lifecycle", () => {
     expect(entries.some((e) => e.event.type === "trigger")).toBe(false);
   });
 
+  it("shows both agents every state of many packages, and says so when some do not fit", async () => {
+    const play = async (packages: number) => {
+      const library = buildTestLibrary([
+        {
+          id: "world",
+          start: "s",
+          items: [
+            makeNote("world", "s"),
+            ...Array.from({ length: 20 }, (_, i) =>
+              makeChar("world", `c${i}`, { name: `Person ${i}` }),
+            ),
+          ],
+        },
+        ...Array.from({ length: packages }, (_, i) => ({
+          id: `p${i}`,
+          items: [
+            makeState(`p${i}`, "count", { kind: "number" as const }, 0, {
+              rule: "Goes up by one whenever something of this kind happens.",
+            }),
+            makeState(`p${i}`, "bond", { kind: "number" as const }, 0, {
+              each: "character" as const,
+              rule: "Changes by one when they are helped or hurt in person.",
+            }),
+          ],
+        })),
+      ]);
+      const host = scriptedModel([
+        {
+          toolCalls: [
+            {
+              name: "change",
+              input: {
+                changes: [
+                  { state: "p0#bond", character: "c7", add: 2, why: "helped" },
+                ],
+              },
+            },
+          ],
+        },
+        "One.",
+        "Two.",
+      ]);
+      const keeper = scriptedModel([keep("One."), keep("Two.")]);
+      const game = await openGame({
+        id: "g",
+        library,
+        store: memoryStore(),
+        models: { host, keeper },
+      });
+      await (
+        await game.start()
+      ).settled;
+      const turn = await game.play([{ text: "Go on." }]);
+      const { problems } = await turn.settled;
+      const seen = [host, keeper].map((model) => {
+        const text = model.requests.at(-1)!.messages.at(-1)!.text;
+        return new Set(text.match(/^- p\d+#(count|bond)(?= \()/gm)).size;
+      });
+      return {
+        seen,
+        problems: problems.map((p) => p.message),
+        user: keeper.requests.at(-1)!.messages.at(-1)!.text,
+      };
+    };
+
+    const many = await play(20);
+    expect(many.seen).toEqual([40, 40]);
+    expect(many.problems).toEqual([]);
+    expect(many.user).toContain("Person 7 (world#c7): 2, everyone else: 0 —");
+    expect(many.user).toContain(
+      "p1#bond (bond) [number, each character]: everyone: 0 —",
+    );
+
+    const tooMany = await play(80);
+    expect(tooMany.seen[1]).toBeGreaterThan(80);
+    expect(tooMany.problems).toEqual([
+      `${160 - tooMany.seen[1]!} states did not fit into the keeper's prompt on turn 2; their changes are not recorded`,
+    ]);
+  });
+
   it("validates limits and language before reading store, isolates choices, rejects start on non-empty log without settling, and survives null-proto throws", async () => {
     const library = makeWorldLibrary();
 
