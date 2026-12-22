@@ -1825,7 +1825,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     expect(thingsOf(gameA2).badge).toBe(10);
 
     // Direction B: Turn 1 WITH quests plugin -> keeper fails; reopen WITHOUT quests plugin ->
-    // settles Turn 1 under turn 1 and gives author a notice naming the missing package.
+    // settles Turn 1 under turn 1 as summary-only with `kept.without: ["quests"]` and no duplicate problem notice.
     const storeB = memoryStore();
     const gameB1 = await openGame({
       id: "unsettled-remove-plugin",
@@ -1856,15 +1856,17 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
       },
     });
     const sB2 = await (await gameB2.play([{ text: "继续" }])).settled;
+    expect(sB2.problems.some((p) => p.package === "quests")).toBe(false);
+    const entriesB = (await storeB.read("unsettled-remove-plugin")).entries;
     expect(
-      sB2.problems.some(
-        (p) =>
-          p.level === "notice" &&
-          p.package === "quests" &&
-          p.message.includes("quests"),
+      entriesB.some(
+        (e) =>
+          e.turn === 1 &&
+          e.event.type === "kept" &&
+          e.event.turn === 1 &&
+          e.event.without?.join(",") === "quests",
       ),
     ).toBe(true);
-    const entriesB = (await storeB.read("unsettled-remove-plugin")).entries;
     expect(
       entriesB.some((e) => e.turn === 1 && e.event.type === "settled"),
     ).toBe(true);
@@ -3309,12 +3311,21 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
       extraItems: LENS_QUEST_ITEM,
       effects: [LENS_EFFECT],
     });
-    const quests = loadPackage(files({ "package.yaml": QUEST_PLUGIN_YAML }));
+    const lore = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: plugin",
+          "id: lore",
+          "items:",
+          "  - { type: note, id: intro, name: 港口风物, text: 雾港历史悠久。 }",
+        ].join("\n"),
+      }),
+    );
     const store = memoryStore();
 
     const g1 = await openGame({
       id: "recovery-problems-survive-host-error",
-      library: buildLibrary([world, quests]),
+      library: buildLibrary([world, lore]),
       store,
       models: {
         host: scriptedModel(["开场。"]),
@@ -3330,7 +3341,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
       await g1.start()
     ).settled;
 
-    // Reopen without `quests`. First play settles Turn 1 (producing missing-package notice), then host throws;
+    // Reopen without pure-material `lore`. First play settles Turn 1 (producing missing-material notice), then host throws;
     // second play succeeds and delivers the notice; third play no longer includes it.
     const g2 = await openGame({
       id: "recovery-problems-survive-host-error",
@@ -3358,14 +3369,14 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
       s2.problems.some(
         (p) =>
           p.level === "notice" &&
-          p.package === "quests" &&
-          p.message.includes("quests"),
+          p.package === "lore" &&
+          p.message.includes("lore"),
       ),
     ).toBe(true);
 
     const s3 = await (await g2.play([{ text: "第三回合" }])).settled;
     expect(
-      s3.problems.some((p) => p.level === "notice" && p.package === "quests"),
+      s3.problems.some((p) => p.level === "notice" && p.package === "lore"),
     ).toBe(false);
   });
 
@@ -3377,7 +3388,16 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
       extraItems: LENS_QUEST_ITEM,
       effects: [LENS_EFFECT],
     });
-    const quests = loadPackage(files({ "package.yaml": QUEST_PLUGIN_YAML }));
+    const lore = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: plugin",
+          "id: lore",
+          "items:",
+          "  - { type: note, id: intro, name: 港口风物, text: 雾港历史悠久。 }",
+        ].join("\n"),
+      }),
+    );
     const store = memoryStore();
     const down = () => {
       throw new Error("down");
@@ -3397,7 +3417,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
           judge: silentJudge,
         },
       });
-    const g1 = await open([world, quests], ["开场。"], [down]);
+    const g1 = await open([world, lore], ["开场。"], [down]);
     await (
       await g1.start()
     ).settled;
@@ -3411,6 +3431,1653 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     await g2.undo(toTurn);
     const next = await (toTurn === 0 ? g2.start() : g2.play([{ text: "走" }]));
     const { problems } = await next.settled;
-    expect(problems.some((p) => p.package === "quests")).toBe(kept);
+    expect(problems.some((p) => p.package === "lore")).toBe(kept);
+  });
+
+  it("summarizes an unsettled turn without judging rules or recording changes when a rule package is missing (give, state, ambiguous type)", async () => {
+    // Subcase 1: Extension defines a 3-coin-for-1-rope exchange; uninstalled after Turn 1 keeper failure.
+    // Reopened recovery must be summary-only so keeper cannot hand over a free rope!
+    const world1 = makeHarborWorld({
+      extraItems: `
+  - { type: thing, id: token, name: 代币, stock: { mara: 10, player: 10 } }
+  - { type: state, id: has-ticket, name: 已购票, value: false }
+`,
+    });
+    const tradeExt = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: plugin",
+          "id: trade-ext",
+          "needs: [harbor]",
+          "items:",
+          "  - type: trigger",
+          "    id: buy-rope",
+          "    event: 玩家向玛拉买绳子",
+          "    do:",
+          '      - { give: { thing: "harbor#token", from: player, to: "harbor#mara", count: 3 } }',
+          '      - { give: { thing: "harbor#rope", from: "harbor#mara", to: player, count: 1 } }',
+        ].join("\n"),
+      }),
+    );
+
+    const lib1a = buildLibrary([world1, tradeExt]);
+    expect(lib1a.problems.filter((p) => p.level === "error")).toEqual([]);
+    const store1 = memoryStore();
+    const g1a = await openGame({
+      id: "missing-rule-give",
+      library: lib1a,
+      store: store1,
+      models: {
+        host: scriptedModel(["你付了 3 枚铜币向玛拉买了一捆绳子。"]),
+        keeper: scriptedModel([
+          () => {
+            throw new Error("keeper down T1");
+          },
+        ]),
+        judge: silentJudge,
+      },
+    });
+    await (
+      await g1a.start()
+    ).settled;
+
+    const keeper1b = scriptedModel([
+      // Recovery keeper tries sneaking in a free rope alongside summary -> must be refused!
+      keep("第一回合买了绳子", {
+        gives: [
+          {
+            thing: "rope",
+            from: "mara",
+            to: "player",
+            count: 1,
+            why: "玛拉交绳",
+          },
+        ],
+      }),
+      keep("第二回合"),
+    ]);
+    let judge1bCalls = 0;
+    const g1b = await openGame({
+      id: "missing-rule-give",
+      library: buildLibrary([world1]),
+      store: store1,
+      models: {
+        host: scriptedModel(["第二回合。"]),
+        keeper: keeper1b,
+        judge: {
+          async decide(req) {
+            judge1bCalls++;
+            return {
+              answers: Object.fromEntries(
+                Object.keys(req.questions).map((k) => [
+                  k,
+                  { kind: "boolean" as const, probability: 0.99 },
+                ]),
+              ),
+            };
+          },
+        },
+      },
+    });
+    const s1b = await (await g1b.play([{ text: "继续" }])).settled;
+    // Summary-only tool has ONLY `summary`; prompt omits states/holdings!
+    const recTool1 = keeper1b.requests[0]!.tools.find(
+      (t) => t.name === "record",
+    )!;
+    expect(
+      Object.keys(
+        (recTool1.input as { properties: Record<string, unknown> }).properties,
+      ),
+    ).toEqual(["summary"]);
+    expect(JSON.stringify(keeper1b.requests[0]!.messages)).not.toContain(
+      "# Who has what",
+    );
+    expect(judge1bCalls).toBe(0);
+    expect(thingsOf(g1b)).toEqual({ token: 10 });
+    expect(s1b.problems.some((p) => p.message.includes("trade-ext"))).toBe(
+      false,
+    );
+    const kept1 = (await store1.read("missing-rule-give")).entries.find(
+      (e) => e.event.type === "kept" && e.event.turn === 1,
+    );
+    expect(kept1?.event).toMatchObject({
+      type: "kept",
+      turn: 1,
+      without: ["trade-ext"],
+    });
+
+    // Subcase 2: Extension sets public state `has-ticket: true` while deducting 3 tokens;
+    // uninstalled after Turn 1 keeper failure -> keeper forcing `has-ticket: true` is refused!
+    const gateExt = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: plugin",
+          "id: gate-ext",
+          "needs: [harbor]",
+          "items:",
+          "  - type: trigger",
+          "    id: buy-ticket",
+          "    event: 玩家购买船票",
+          "    do:",
+          '      - { give: { thing: "harbor#token", from: player, to: "harbor#mara", count: 3 } }',
+          '      - { set: { "harbor#has-ticket": true } }',
+        ].join("\n"),
+      }),
+    );
+    const lib2a = buildLibrary([world1, gateExt]);
+    expect(lib2a.problems.filter((p) => p.level === "error")).toEqual([]);
+    const store2 = memoryStore();
+    const g2a = await openGame({
+      id: "missing-rule-state",
+      library: lib2a,
+      store: store2,
+      models: {
+        host: scriptedModel(["你买了一张船票。"]),
+        keeper: scriptedModel([
+          () => {
+            throw new Error("keeper down T1");
+          },
+        ]),
+        judge: silentJudge,
+      },
+    });
+    await (
+      await g2a.start()
+    ).settled;
+
+    const g2b = await openGame({
+      id: "missing-rule-state",
+      library: buildLibrary([world1]),
+      store: store2,
+      models: {
+        host: scriptedModel(["第二回合。"]),
+        keeper: scriptedModel([
+          keep("买票", {
+            changes: [{ state: "has-ticket", set: true, why: "已购票" }],
+          }),
+          keep("二"),
+        ]),
+        judge: silentJudge,
+      },
+    });
+    const s2b = await (await g2b.play([{ text: "继续" }])).settled;
+    expect(g2b.view().values["harbor#has-ticket"]).toBe(false);
+    expect(thingsOf(g2b)).toEqual({ token: 10 });
+    expect(s2b.problems.some((p) => p.message.includes("gate-ext"))).toBe(
+      false,
+    );
+    const kept2 = (await store2.read("missing-rule-state")).entries.find(
+      (e) => e.event.type === "kept" && e.event.turn === 1,
+    );
+    expect(kept2?.event).toMatchObject({
+      type: "kept",
+      turn: 1,
+      without: ["gate-ext"],
+    });
+
+    // Subcase 3: Two plugins both defined `quest` on Turn 1 (so quest was unbound);
+    // uninstall one (`p1`) -> Turn 1 is summary-only and MUST NOT retroactively grant the reward!
+    const questWorld = makeHarborWorld({
+      extraItems: `
+  - type: thing
+    id: badge
+    name: 徽章
+    stock: { mara: 10 }
+  - type: quest
+    id: greet
+    name: 打招呼
+    steps: [向玛拉打招呼]
+    reward: 玛拉给玩家 5 枚徽章
+`,
+      effects: [
+        {
+          item: "greet",
+          field: "reward",
+          sentence: "玛拉给玩家 5 枚徽章",
+          after: "steps",
+          confirmed: true,
+          effect: {
+            repeat: "once",
+            do: [
+              {
+                give: { thing: "badge", from: "mara", to: "player", count: 5 },
+              },
+            ],
+          },
+        },
+      ],
+    });
+    const p1 = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: plugin",
+          "id: p1",
+          "items:",
+          "  - { type: type, id: quest, fields: { steps: [event], reward: effect } }",
+        ].join("\n"),
+      }),
+    );
+    const p2 = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: plugin",
+          "id: p2",
+          "items:",
+          "  - { type: type, id: quest, fields: { steps: [event], reward: effect } }",
+          "  - type: trigger",
+          "    id: finish",
+          "    each: quest",
+          "    event: steps",
+          "    do: [{ apply: reward }]",
+        ].join("\n"),
+      }),
+    );
+    const store3 = memoryStore();
+    const g3a = await openGame({
+      id: "missing-ambiguous-type",
+      library: buildLibrary([questWorld, p1, p2]),
+      store: store3,
+      models: {
+        host: scriptedModel(["第一回合：你向玛拉打招呼。"]),
+        keeper: scriptedModel([
+          () => {
+            throw new Error("keeper down T1");
+          },
+        ]),
+        judge: silentJudge,
+      },
+    });
+    await (
+      await g3a.start()
+    ).settled;
+
+    const judged3: string[] = [];
+    const g3b = await openGame({
+      id: "missing-ambiguous-type",
+      library: buildLibrary([questWorld, p2]),
+      store: store3,
+      models: {
+        host: scriptedModel([settleCall(), "第二回合：安静散步。"]),
+        keeper: scriptedModel([keep("一"), keep("二")]),
+        judge: {
+          async decide(req) {
+            judged3.push(req.state.story_of_this_turn ?? "");
+            return {
+              answers: Object.fromEntries(
+                Object.keys(req.questions).map((k) => [
+                  k,
+                  { kind: "boolean" as const, probability: 0.05 },
+                ]),
+              ),
+            };
+          },
+        },
+      },
+    });
+    const s3b = await (await g3b.play([{ text: "散步" }])).settled;
+    // Judge must NOT have judged Turn 1!
+    expect(judged3).toEqual(["第二回合：安静散步。"]);
+    expect(thingsOf(g3b).badge).toBeUndefined();
+    expect(s3b.problems.some((p) => p.message.includes("p1"))).toBe(false);
+    const kept3 = (await store3.read("missing-ambiguous-type")).entries.find(
+      (e) => e.event.type === "kept" && e.event.turn === 1,
+    );
+    expect(kept3?.event).toMatchObject({
+      type: "kept",
+      turn: 1,
+      without: ["p1"],
+    });
+  });
+
+  it("runs normal settle and world every-turn when only a pure-material package is removed, and handles mixed unkeptTurns catch-up", async () => {
+    // Part A: pure-material plugin removed -> world's own every-turn & keeper changes STILL run!
+    const everyWorld = makeHarborWorld({
+      extraItems: `
+  - { type: trigger, id: tick, when: { turn: { min: 1 } }, repeat: every-turn, do: [{ add: { score: 1 } }] }
+  - { type: trigger, id: bonus, when: { flag: 1 }, do: [{ add: { score: 10 } }] }
+`,
+    });
+    const lorePlugin = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: plugin",
+          "id: lore",
+          "items:",
+          "  - { type: note, id: intro, name: 港口风物, text: 雾港历史悠久。 }",
+        ].join("\n"),
+      }),
+    );
+
+    const storeA = memoryStore();
+    const gAa = await openGame({
+      id: "pure-material-removed",
+      library: buildLibrary([everyWorld, lorePlugin]),
+      store: storeA,
+      models: {
+        host: scriptedModel(["开场。"]),
+        keeper: scriptedModel([
+          () => {
+            throw new Error("keeper down T1");
+          },
+        ]),
+      },
+    });
+    await (
+      await gAa.start()
+    ).settled;
+
+    const gAb = await openGame({
+      id: "pure-material-removed",
+      library: buildLibrary([everyWorld]),
+      store: storeA,
+      models: {
+        host: scriptedModel(["第二回合。"]),
+        keeper: scriptedModel([
+          keep("补记一", {
+            changes: [{ state: "flag", set: 1, why: "第一回合触发" }],
+          }),
+          keep("二"),
+        ]),
+      },
+    });
+    await (
+      await gAb.play([{ text: "继续" }])
+    ).settled;
+    // Turn 1 ran every-turn (+1) + condition trigger from flag=1 (+10) + Turn 2 every-turn (+1) = 12!
+    expect(gAb.view().values["harbor#flag"]).toBe(1);
+    expect(gAb.view().values["harbor#score"]).toBe(12);
+
+    // Part B: Mixed catch-up in unkeptTurns: Turn 1 (missing rule plugin `rulep`) is summary-only
+    // with no condition triggers, while Turn 2 (complete rules) records normally and fires condition triggers!
+    const rulePlugin = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: plugin",
+          "id: rulep",
+          "items:",
+          "  - { type: trigger, id: dummy, when: { turn: 99 }, do: [{ tell: hi }] }",
+        ].join("\n"),
+      }),
+    );
+    const storeB = memoryStore();
+    const gBa = await openGame({
+      id: "mixed-unkept-catchup",
+      library: buildLibrary([everyWorld, rulePlugin]),
+      store: storeB,
+      models: {
+        host: scriptedModel(["第一回合。"]),
+        keeper: scriptedModel([
+          () => {
+            throw new Error("T1 initial fail");
+          },
+        ]),
+      },
+    });
+    await (
+      await gBa.start()
+    ).settled;
+
+    const keeperBb = scriptedModel([
+      () => {
+        throw new Error("T1 retry fail");
+      },
+      () => {
+        throw new Error("T1 catchup fail during T2");
+      },
+      // During Turn 3's ensureSettled for Turn 2:
+      // 1) catchUp Turn 1 (summary-only): tries setting flag=1 -> MUST be rejected, bonus does NOT fire!
+      keep("补记第一回合", {
+        changes: [{ state: "flag", set: 1, why: "想偷改第一回合" }],
+      }),
+      // 2) keep Turn 2 (complete rules): sets flag=1 -> SUCCEEDS, bonus (+10) fires!
+      keep("补记第二回合", {
+        changes: [{ state: "flag", set: 1, why: "第二回合正常记" }],
+      }),
+      // 3) keep Turn 3
+      keep("第三回合"),
+    ]);
+    const gBb = await openGame({
+      id: "mixed-unkept-catchup",
+      library: buildLibrary([everyWorld]),
+      store: storeB,
+      models: {
+        host: scriptedModel(["第二回合。", "第三回合。"]),
+        keeper: keeperBb,
+      },
+    });
+    const s2 = await (await gBb.play([{ text: "二" }])).settled;
+    const s3 = await (await gBb.play([{ text: "三" }])).settled;
+
+    // keeperBb.requests[2] is Turn 1 catch-up -> summary-only tool!
+    const t1Tool = keeperBb.requests[2]!.tools.find(
+      (t) => t.name === "record",
+    )!;
+    expect(
+      Object.keys(
+        (t1Tool.input as { properties: Record<string, unknown> }).properties,
+      ),
+    ).toEqual(["summary"]);
+    // keeperBb.requests[3] is Turn 2 keep -> full tool with `changes`!
+    const t2Tool = keeperBb.requests[3]!.tools.find(
+      (t) => t.name === "record",
+    )!;
+    expect(
+      Object.keys(
+        (t2Tool.input as { properties: Record<string, unknown> }).properties,
+      ),
+    ).toContain("changes");
+
+    const entriesB = (await storeB.read("mixed-unkept-catchup")).entries;
+    const flagChanges = entriesB.filter(
+      (e) =>
+        e.event.type === "change" && e.event.change.state === "harbor#flag",
+    );
+    expect(flagChanges).toHaveLength(1);
+    expect(flagChanges[0]!.turn).toBe(2);
+    expect(gBb.view().values["harbor#flag"]).toBe(1);
+    expect(gBb.view().values["harbor#score"]).toBe(12); // Turn 2 tick (+1) + bonus (+10) + Turn 3 tick (+1); Turn 1 skipped every-turn!
+    // Turn 1's missing rule package is logged on `kept.without` once, with no duplicate problem notices.
+    expect(
+      [...s2.problems, ...s3.problems].some((p) => p.message.includes("rulep")),
+    ).toBe(false);
+    expect(
+      entriesB
+        .filter((e) => e.event.type === "kept")
+        .map((e) =>
+          e.event.type === "kept"
+            ? { turn: e.event.turn, without: e.event.without }
+            : undefined,
+        ),
+    ).toEqual([
+      { turn: 1, without: ["rulep"] },
+      { turn: 2, without: undefined },
+      { turn: 3, without: undefined },
+    ]);
+
+    // Part C: Older unkept Turn 1 settled WHILE rulep & rulep2 were still active, then reopened without them ->
+    // each older turn records `kept.without` listing all missing rule packages sorted together.
+    const rulePlugin2 = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: plugin",
+          "id: rulep2",
+          "items:",
+          "  - { type: trigger, id: dummy2, when: { turn: 99 }, do: [{ tell: hi2 }] }",
+        ].join("\n"),
+      }),
+    );
+    const storeC = memoryStore();
+    const gCa = await openGame({
+      id: "older-unkept-reopen-missing",
+      library: buildLibrary([everyWorld, rulePlugin, rulePlugin2]),
+      store: storeC,
+      models: {
+        host: scriptedModel(["第一回合。", "第二回合。"]),
+        keeper: scriptedModel([
+          () => {
+            throw new Error("T1 fail 1");
+          },
+          () => {
+            throw new Error("T1 fail 2 (settled unkept)");
+          },
+          () => {
+            throw new Error("T1 catchup fail during T2");
+          },
+        ]),
+      },
+    });
+    await (
+      await gCa.start()
+    ).settled;
+    await (
+      await gCa.play([{ text: "二" }])
+    ).settled;
+    const gCb = await openGame({
+      id: "older-unkept-reopen-missing",
+      library: buildLibrary([everyWorld]),
+      store: storeC,
+      models: {
+        host: scriptedModel(["第三回合。"]),
+        keeper: scriptedModel([
+          keep("补记一", {
+            changes: [{ state: "flag", set: 1, why: "不可改" }],
+          }),
+          keep("补记二", {
+            changes: [{ state: "flag", set: 1, why: "也不可改" }],
+          }),
+          keep("三"),
+        ]),
+      },
+    });
+    const sC3 = await (await gCb.play([{ text: "三" }])).settled;
+    expect(gCb.view().values["harbor#flag"]).toBe(0);
+    expect(sC3.problems.filter((p) => p.level === "notice")).toEqual([]);
+    const entriesC = (await storeC.read("older-unkept-reopen-missing")).entries;
+    expect(
+      entriesC
+        .filter((e) => e.event.type === "kept")
+        .map((e) =>
+          e.event.type === "kept"
+            ? { turn: e.event.turn, without: e.event.without }
+            : undefined,
+        ),
+    ).toEqual([
+      { turn: 1, without: ["rulep", "rulep2"] },
+      { turn: 2, without: ["rulep", "rulep2"] },
+      { turn: 3, without: undefined },
+    ]);
+  });
+
+  it("does not run a later-installed plugin's each trigger when confirming an earlier turn's held last step, while active or current-turn plugins still run", async () => {
+    const world = makeHarborWorld({
+      extraItems: `
+  - type: quest
+    id: secret-lens
+    name: 隐秘镜片
+    secret: true
+    steps: [看到裂痕]
+    reward: 玛拉给玩家 5 枚铜币
+`,
+      effects: [
+        {
+          item: "secret-lens",
+          field: "reward",
+          sentence: "玛拉给玩家 5 枚铜币",
+          after: "steps",
+          confirmed: true,
+          effect: {
+            repeat: "once",
+            do: [
+              { give: { thing: "coin", from: "mara", to: "player", count: 5 } },
+            ],
+          },
+        },
+      ],
+    });
+    const qtype = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: plugin",
+          "id: qtype",
+          "items:",
+          "  - { type: type, id: quest, fields: { steps: [event], reward: effect } }",
+        ].join("\n"),
+      }),
+    );
+    const qpayer = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: plugin",
+          "id: qpayer",
+          "needs: [qtype]",
+          "items:",
+          "  - type: trigger",
+          "    id: finish",
+          "    each: quest",
+          "    event: steps",
+          '    do: [{ notice: "完成「{name}」" }, { apply: reward }]',
+        ].join("\n"),
+      }),
+    );
+
+    // Case A: Turn 1 without `qpayer` holds last step; Turn 2 installs `qpayer` and confirms held step for Turn 1 ->
+    // `qpayer`'s `each` MUST NOT run!
+    const storeA = memoryStore();
+    const gA1 = await openGame({
+      id: "held-step-new-plugin",
+      library: buildLibrary([world, qtype]),
+      store: storeA,
+      models: {
+        host: scriptedModel(["第一回合：你看到了裂痕。"]),
+        keeper: scriptedModel([keep("一")]),
+        judge: scriptedDecisionModel([
+          { answers: { e0: { kind: "boolean", probability: 0.99 } } },
+        ]),
+      },
+    });
+    await (
+      await gA1.start()
+    ).settled;
+
+    const gA2 = await openGame({
+      id: "held-step-new-plugin",
+      library: buildLibrary([world, qtype, qpayer]),
+      store: storeA,
+      models: {
+        host: scriptedModel([
+          settleCall([], [{ event: "secret-lens.steps.1", happened: true }]),
+          "第二回合确认了旧步骤。",
+        ]),
+        keeper: scriptedModel([keep("二")]),
+        judge: silentJudge,
+      },
+    });
+    await (
+      await gA2.play([{ text: "继续" }])
+    ).settled;
+    expect(gA2.view().revealed.map((r) => r.id)).toContain("secret-lens");
+    expect(thingsOf(gA2).coin).toBeUndefined();
+    expect(gA2.view().notices).toEqual([]);
+
+    // Case B: `qpayer` WAS active in Turn 1 -> confirming held step on Turn 2 pays once as normal!
+    const storeB = memoryStore();
+    const gB1 = await openGame({
+      id: "held-step-existing-plugin",
+      library: buildLibrary([world, qtype, qpayer]),
+      store: storeB,
+      models: {
+        host: scriptedModel(["第一回合：你看到了裂痕。"]),
+        keeper: scriptedModel([keep("一")]),
+        judge: scriptedDecisionModel([
+          { answers: { e0: { kind: "boolean", probability: 0.99 } } },
+        ]),
+      },
+    });
+    await (
+      await gB1.start()
+    ).settled;
+    const gB2 = await openGame({
+      id: "held-step-existing-plugin",
+      library: buildLibrary([world, qtype, qpayer]),
+      store: storeB,
+      models: {
+        host: scriptedModel([
+          settleCall([], [{ event: "secret-lens.steps.1", happened: true }]),
+          "第二回合确认并领奖。",
+        ]),
+        keeper: scriptedModel([keep("二")]),
+        judge: silentJudge,
+      },
+    });
+    await (
+      await gB2.play([{ text: "继续" }])
+    ).settled;
+    expect(thingsOf(gB2).coin).toBe(5);
+    expect(gB2.view().notices).toEqual([{ turn: 2, text: "完成「隐秘镜片」" }]);
+
+    // Case C: `qpayer` installed on Turn 2, host denies Turn 1 held step and settles it under `events` (Turn 2) ->
+    // `qpayer` DOES run normally!
+    const storeC = memoryStore();
+    const gC1 = await openGame({
+      id: "held-step-denied-then-current-turn",
+      library: buildLibrary([world, qtype]),
+      store: storeC,
+      models: {
+        host: scriptedModel(["第一回合：只是错觉。"]),
+        keeper: scriptedModel([keep("一")]),
+        judge: scriptedDecisionModel([
+          { answers: { e0: { kind: "boolean", probability: 0.99 } } },
+        ]),
+      },
+    });
+    await (
+      await gC1.start()
+    ).settled;
+    const gC2 = await openGame({
+      id: "held-step-denied-then-current-turn",
+      library: buildLibrary([world, qtype, qpayer]),
+      store: storeC,
+      models: {
+        host: scriptedModel([
+          settleCall(
+            [{ event: "secret-lens.steps.1", because: "第二回合才真正看到" }],
+            [{ event: "secret-lens.steps.1", happened: false }],
+          ),
+          "第二回合真正看到了裂痕。",
+        ]),
+        keeper: scriptedModel([keep("二")]),
+        judge: silentJudge,
+      },
+    });
+    await (
+      await gC2.play([{ text: "细看" }])
+    ).settled;
+    expect(thingsOf(gC2).coin).toBe(5);
+    expect(gC2.view().notices).toEqual([{ turn: 2, text: "完成「隐秘镜片」" }]);
+  });
+
+  it("marks packages with item-derived steps or active effects as rule-bearing while keeping pure material unmarked", async () => {
+    const world = makeHarborWorld({
+      extraItems: `
+  - { type: thing, id: token, name: 代币, stock: { mara: 10, player: 10 } }
+  - { type: trigger, id: tick, when: { turn: { min: 1 } }, repeat: every-turn, do: [{ add: { score: 1 } }] }
+`,
+    });
+    const offerPlugin = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: plugin",
+          "id: offerp",
+          "items:",
+          "  - { type: type, id: offer, fields: { deal: effect } }",
+          "  - { type: type, id: trade, fields: { steps: [event], deal: effect } }",
+          "  - { type: trigger, id: settle-trade, each: trade, event: steps, do: [{ apply: deal }] }",
+        ].join("\n"),
+      }),
+    );
+
+    // 1. Stepless offer in plugin `ext-offer`: only has an active effect (no explicit trigger/type/code).
+    const extOffer = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: plugin",
+          "id: ext-offer",
+          "needs: [harbor, offerp]",
+          "items:",
+          "  - { type: offer, id: buy-rope, name: 买绳子, deal: 付 3 枚代币换 1 捆绳子 }",
+        ].join("\n"),
+        [LOCK_FILE]: formatRuleLock({
+          rules: [],
+          effects: [
+            {
+              item: "buy-rope",
+              field: "deal",
+              sentence: "付 3 枚代币换 1 捆绳子",
+              confirmed: true,
+              effect: {
+                repeat: "once",
+                do: [
+                  {
+                    give: {
+                      thing: "harbor#token",
+                      from: "player",
+                      to: "harbor#mara",
+                      count: 3,
+                    },
+                  },
+                  {
+                    give: {
+                      thing: "harbor#rope",
+                      from: "harbor#mara",
+                      to: "player",
+                      count: 1,
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+      }),
+    );
+    const lib1 = buildLibrary([world, offerPlugin, extOffer]);
+    expect(lib1.problems.filter((p) => p.level === "error")).toEqual([]);
+    const store1 = memoryStore();
+    const g1a = await openGame({
+      id: "data-only-offer-ext",
+      library: lib1,
+      store: store1,
+      models: {
+        host: scriptedModel(["第一回合买了绳子。"]),
+        keeper: scriptedModel([
+          () => {
+            throw new Error("T1 down");
+          },
+        ]),
+        judge: silentJudge,
+      },
+    });
+    await (
+      await g1a.start()
+    ).settled;
+
+    const keeper1b = scriptedModel([
+      keep("一", {
+        gives: [
+          { thing: "rope", from: "mara", to: "player", count: 1, why: "给绳" },
+        ],
+      }),
+      keep("二"),
+    ]);
+    const g1b = await openGame({
+      id: "data-only-offer-ext",
+      library: buildLibrary([world, offerPlugin]),
+      store: store1,
+      models: {
+        host: scriptedModel(["第二回合。"]),
+        keeper: keeper1b,
+        judge: silentJudge,
+      },
+    });
+    await (
+      await g1b.play([{ text: "继续" }])
+    ).settled;
+    // Must be summary-only -> no free rope!
+    expect(thingsOf(g1b)).toEqual({ token: 10 });
+    const entries1 = (await store1.read("data-only-offer-ext")).entries;
+    expect(
+      entries1.some(
+        (e) =>
+          e.event.type === "kept" &&
+          e.event.turn === 1 &&
+          e.event.without?.includes("ext-offer"),
+      ),
+    ).toBe(true);
+
+    // 2. Stepped trade in plugin `ext-step` (derived step in lib.triggers).
+    const extStep = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: plugin",
+          "id: ext-step",
+          "needs: [harbor, offerp]",
+          "items:",
+          "  - { type: trade, id: t1, name: 换绳, steps: [谈妥价格], deal: 付 3 枚代币换 1 捆绳子 }",
+        ].join("\n"),
+        [LOCK_FILE]: formatRuleLock({
+          rules: [],
+          effects: [
+            {
+              item: "t1",
+              field: "deal",
+              sentence: "付 3 枚代币换 1 捆绳子",
+              after: "steps",
+              confirmed: true,
+              effect: {
+                repeat: "once",
+                do: [
+                  {
+                    give: {
+                      thing: "harbor#token",
+                      from: "player",
+                      to: "harbor#mara",
+                      count: 3,
+                    },
+                  },
+                  {
+                    give: {
+                      thing: "harbor#rope",
+                      from: "harbor#mara",
+                      to: "player",
+                      count: 1,
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+      }),
+    );
+    const lib2 = buildLibrary([world, offerPlugin, extStep]);
+    expect(lib2.problems.filter((p) => p.level === "error")).toEqual([]);
+    const store2 = memoryStore();
+    const g2a = await openGame({
+      id: "data-only-step-ext",
+      library: lib2,
+      store: store2,
+      models: {
+        host: scriptedModel(["第一回合谈妥价格。"]),
+        keeper: scriptedModel([
+          () => {
+            throw new Error("T1 down");
+          },
+        ]),
+        judge: silentJudge,
+      },
+    });
+    await (
+      await g2a.start()
+    ).settled;
+    const g2b = await openGame({
+      id: "data-only-step-ext",
+      library: buildLibrary([world, offerPlugin]),
+      store: store2,
+      models: {
+        host: scriptedModel(["第二回合。"]),
+        keeper: scriptedModel([
+          keep("一", {
+            gives: [
+              {
+                thing: "rope",
+                from: "mara",
+                to: "player",
+                count: 1,
+                why: "给绳",
+              },
+            ],
+          }),
+          keep("二"),
+        ]),
+        judge: silentJudge,
+      },
+    });
+    await (
+      await g2b.play([{ text: "继续" }])
+    ).settled;
+    expect(thingsOf(g2b)).toEqual({ token: 10 });
+    expect(
+      (await store2.read("data-only-step-ext")).entries.some(
+        (e) =>
+          e.event.type === "kept" &&
+          e.event.turn === 1 &&
+          e.event.without?.includes("ext-step"),
+      ),
+    ).toBe(true);
+
+    // 3. Pure material plugin `lore` is NOT marked `rules: true`: normal settle + world every-turn run!
+    const lore = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: plugin",
+          "id: lore",
+          "items:",
+          "  - { type: note, id: n1, name: 风物, text: 海风。 }",
+        ].join("\n"),
+      }),
+    );
+    const store3 = memoryStore();
+    const g3a = await openGame({
+      id: "pure-material-control",
+      library: buildLibrary([world, lore]),
+      store: store3,
+      models: {
+        host: scriptedModel(["开场。"]),
+        keeper: scriptedModel([
+          () => {
+            throw new Error("T1 down");
+          },
+        ]),
+      },
+    });
+    await (
+      await g3a.start()
+    ).settled;
+    const g3b = await openGame({
+      id: "pure-material-control",
+      library: buildLibrary([world]),
+      store: store3,
+      models: {
+        host: scriptedModel(["第二回合。"]),
+        keeper: scriptedModel([keep("一"), keep("二")]),
+      },
+    });
+    await (
+      await g3b.play([{ text: "继续" }])
+    ).settled;
+    expect(g3b.view().values["harbor#score"]).toBe(2); // every-turn ran on T1 AND T2
+    expect(
+      (await store3.read("pure-material-control")).entries.some(
+        (e) => e.event.type === "kept" && e.event.without !== undefined,
+      ),
+    ).toBe(false);
+  });
+
+  it("skips catch-up condition triggers when the outer settling turn itself is missing a rule package", async () => {
+    const world = makeHarborWorld({
+      extraItems: `
+  - { type: trigger, id: tick, when: { turn: { min: 1 } }, repeat: every-turn, do: [{ add: { score: 1 } }] }
+  - { type: trigger, id: bonus-t2, when: { all: [{ turn: 2 }, { flag: 1 }] }, do: [{ add: { score: 10 } }] }
+`,
+    });
+    const rule = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: plugin",
+          "id: rule",
+          "items:",
+          "  - { type: trigger, id: noop, when: { turn: 99 }, do: [{ tell: x }] }",
+        ].join("\n"),
+      }),
+    );
+
+    const store = memoryStore();
+    // Turn 1 with [world] only: keeper fails #1.
+    const g1 = await openGame({
+      id: "outer-missing-rules",
+      library: buildLibrary([world]),
+      store,
+      models: {
+        host: scriptedModel(["第一回合。"]),
+        keeper: scriptedModel([
+          () => {
+            throw new Error("T1 fail 1");
+          },
+        ]),
+      },
+    });
+    await (
+      await g1.start()
+    ).settled;
+
+    // Turn 2 adds `rule`: Turn 1 retry fails #2 (Turn 1 settled + tick +1, unkeptTurns=[1]);
+    // Turn 2's catch-up of Turn 1 fails #3 -> Turn 2 stays unsettled!
+    const g2 = await openGame({
+      id: "outer-missing-rules",
+      library: buildLibrary([world, rule]),
+      store,
+      models: {
+        host: scriptedModel(["第二回合。"]),
+        keeper: scriptedModel([
+          () => {
+            throw new Error("T1 retry fail");
+          },
+          () => {
+            throw new Error("T1 catchup fail in T2");
+          },
+        ]),
+      },
+    });
+    await (
+      await g2.play([{ text: "二" }])
+    ).settled;
+
+    // Reopen Turn 3 WITHOUT `rule`: Turn 1 is complete (in unkeptTurns), Turn 2 is unsettled & missing `rule`!
+    // Catch-up Turn 1 legally sets flag=1, but Turn 2's `bonus-t2` (when: turn=2 & flag=1) MUST NOT run!
+    const g3 = await openGame({
+      id: "outer-missing-rules",
+      library: buildLibrary([world]),
+      store,
+      models: {
+        host: scriptedModel(["第三回合。"]),
+        keeper: scriptedModel([
+          // Catch-up Turn 1 (complete rules): sets flag=1 legally!
+          keep("补记一", {
+            changes: [{ state: "flag", set: 1, why: "第一回合置位" }],
+          }),
+          // Turn 2 (missing `rule`): summary-only!
+          keep("补记二"),
+          // Turn 3 (complete rules)
+          keep("三"),
+        ]),
+      },
+    });
+    await (
+      await g3.play([{ text: "三" }])
+    ).settled;
+
+    expect(g3.view().values["harbor#flag"]).toBe(1);
+    // Score: Turn 1 tick (+1) + Turn 3 tick (+1) = 2 (NO Turn 2 bonus +10, NO Turn 2 tick +1)!
+    expect(g3.view().values["harbor#score"]).toBe(2);
+    const entries = (await store.read("outer-missing-rules")).entries;
+    expect(
+      entries.some(
+        (e) =>
+          e.event.type === "trigger" && e.event.trigger === "harbor#bonus-t2",
+      ),
+    ).toBe(false);
+    expect(
+      entries.some(
+        (e) =>
+          e.event.type === "kept" &&
+          e.event.turn === 2 &&
+          e.event.without?.includes("rule"),
+      ),
+    ).toBe(true);
+  });
+
+  it("persists kept.without across append failure and partial undo without emitting duplicate problems", async () => {
+    const world = makeHarborWorld();
+    const rulep = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: plugin",
+          "id: rulep",
+          "items:",
+          "  - { type: trigger, id: dummy, when: { turn: 99 }, do: [{ tell: x }] }",
+        ].join("\n"),
+      }),
+    );
+
+    // A: store.append fails on first recovery write -> retry succeeds and persists `kept.without` cleanly!
+    const rawA = memoryStore();
+    let failNextAppend = false;
+    const flakyStore = {
+      read: (id: string) => rawA.read(id),
+      truncate: (id: string, rev: string, seq: number) =>
+        rawA.truncate(id, rev, seq),
+      async append(
+        id: string,
+        rev: string,
+        entries: Parameters<typeof rawA.append>[2],
+      ) {
+        if (failNextAppend) {
+          failNextAppend = false;
+          throw new Error("disk full");
+        }
+        return rawA.append(id, rev, entries);
+      },
+    };
+    const gA1 = await openGame({
+      id: "without-append-fail",
+      library: buildLibrary([world, rulep]),
+      store: flakyStore,
+      models: {
+        host: scriptedModel(["开场。"]),
+        keeper: scriptedModel([
+          () => {
+            throw new Error("T1 keeper fail");
+          },
+        ]),
+      },
+    });
+    await (
+      await gA1.start()
+    ).settled;
+
+    const gA2 = await openGame({
+      id: "without-append-fail",
+      library: buildLibrary([world]),
+      store: flakyStore,
+      models: {
+        host: scriptedModel(["第二回合。"]),
+        keeper: scriptedModel([keep("一失败"), keep("一成功"), keep("二")]),
+      },
+    });
+    failNextAppend = true;
+    await expect(gA2.play([{ text: "第一次" }])).rejects.toThrow("disk full");
+    const sA2 = await (await gA2.play([{ text: "第二次" }])).settled;
+    // `kept.without` is in the log, and NO problem notice was emitted for missing rule packages!
+    expect(
+      (await rawA.read("without-append-fail")).entries.some(
+        (e) =>
+          e.event.type === "kept" &&
+          e.event.turn === 1 &&
+          e.event.without?.includes("rulep"),
+      ),
+    ).toBe(true);
+    expect(sA2.problems.some((p) => p.message.includes("rulep"))).toBe(false);
+
+    // B: Undo past a Turn 2 catch-up that wrote kept(1, without) -> replaying Turn 2 writes kept(1, without) again!
+    const storeB = memoryStore();
+    const gB1 = await openGame({
+      id: "without-undo-replay",
+      library: buildLibrary([world, rulep]),
+      store: storeB,
+      models: {
+        host: scriptedModel(["一。", "二。"]),
+        keeper: scriptedModel([
+          () => {
+            throw new Error("T1 fail 1");
+          },
+          () => {
+            throw new Error("T1 fail 2");
+          },
+          () => {
+            throw new Error("T1 catchup fail in T2");
+          },
+        ]),
+      },
+    });
+    await (
+      await gB1.start()
+    ).settled;
+    await (
+      await gB1.play([{ text: "二" }])
+    ).settled;
+
+    const gB2 = await openGame({
+      id: "without-undo-replay",
+      library: buildLibrary([world]),
+      store: storeB,
+      models: {
+        host: scriptedModel([
+          () => {
+            throw new Error("T3 host boom");
+          },
+          "新二。",
+        ]),
+        keeper: scriptedModel([
+          keep("补一"),
+          keep("补二"),
+          keep("重补一"),
+          keep("新二"),
+        ]),
+      },
+    });
+    // First play settles T2 (writing kept(1, without) and kept(2, without) under turn 2), then T3 host throws!
+    await expect(gB2.play([{ text: "三" }])).rejects.toThrow("T3 host boom");
+    // Undo to Turn 1 drops outer turn 2 (including kept(1))!
+    await gB2.undo(1);
+    await (
+      await gB2.play([{ text: "重来二" }])
+    ).settled;
+    const entriesB = (await storeB.read("without-undo-replay")).entries;
+    expect(
+      entriesB.filter(
+        (e) =>
+          e.event.type === "kept" &&
+          e.event.turn === 1 &&
+          e.event.without?.includes("rulep"),
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("keeps secret transfer counterparties out of host # Must happen while preserving the full transfer privately", async () => {
+    const world = makeHarborWorld({
+      extraItems: `
+  - { type: character, id: spy, name: 蒙面线人, at: pier, secret: true }
+  - { type: thing, id: map, name: 海图, stock: { spy: 3 } }
+  - { type: thing, id: token, name: 代币, stock: { player: 5 } }
+  - { type: trigger, id: from-spy, event: 神秘包裹送达, do: [{ give: { thing: map, from: spy, to: player, count: 1 } }] }
+  - { type: trigger, id: to-spy, event: 留下暗款, do: [{ give: { thing: token, from: player, to: spy, count: 1 } }] }
+  - { type: trigger, id: spy-internal, event: 暗中移交, do: [{ give: { thing: map, from: spy, to: none, count: 1 } }] }
+  - { type: trigger, id: post-drop, when: { flag: 1 }, repeat: once, do: [{ give: { thing: map, from: spy, to: player, count: 1 } }] }
+`,
+    });
+    const host = scriptedModel([
+      "开场。",
+      settleCall([
+        { event: "from-spy", because: "收到包裹" },
+        { event: "to-spy", because: "放下暗款" },
+        { event: "spy-internal", because: "烧掉副本" },
+      ]),
+      "继续。",
+      settleCall(),
+      "第三回合。",
+    ]);
+    const game = await openGame({
+      id: "secret-counterparty-must-happen",
+      library: buildLibrary([world]),
+      store: memoryStore(),
+      models: {
+        host,
+        keeper: scriptedModel([
+          keep("一"),
+          keep("二", {
+            changes: [{ state: "flag", set: 1, why: "触发暗中投递" }],
+          }),
+          keep("三"),
+        ]),
+        judge: silentJudge,
+      },
+    });
+    await (
+      await game.start()
+    ).settled;
+    await (
+      await game.play([{ text: "行动" }])
+    ).settled;
+    await (
+      await game.play([{ text: "继续" }])
+    ).settled;
+
+    // 1. In same-turn tool reply: `Must happen in the story:` omits secret counterparty,
+    //    while `Triggered:` preserves the full transfer privately for the host.
+    const toolReply = toolTexts(host.requests[2]!)[0]!;
+    const mustIdx = toolReply.indexOf("Must happen in the story:");
+    expect(mustIdx).toBeGreaterThan(-1);
+    const mustPart = toolReply.slice(mustIdx);
+    const triggeredPart = toolReply.slice(0, mustIdx);
+
+    expect(mustPart).toContain("player received 海图 (harbor#map) x1.");
+    expect(mustPart).toContain("player gave away 代币 (harbor#token) x1.");
+    expect(mustPart).not.toContain("蒙面线人");
+    expect(mustPart).not.toContain("harbor#spy");
+    expect(triggeredPart).toContain("蒙面线人 (harbor#spy) [secret]");
+
+    // 2. In next-turn host prompt (`# Must happen` from post-story `post-drop`):
+    //    `# Must happen` names only the public side (`player received 海图`), never `蒙面线人` / `harbor#spy`!
+    const t3UserPrompt = host.requests[3]!.messages.at(-1)!.text;
+    const headingIdx = t3UserPrompt.indexOf("# Must happen\n");
+    expect(headingIdx).toBeGreaterThan(-1);
+    const nextHeading = t3UserPrompt.indexOf("\n# ", headingIdx + 1);
+    const mustSection =
+      nextHeading === -1
+        ? t3UserPrompt.slice(headingIdx)
+        : t3UserPrompt.slice(headingIdx, nextHeading);
+    expect(mustSection).toContain("player received 海图 (harbor#map) x1.");
+    expect(mustSection).not.toContain("蒙面线人");
+    expect(mustSection).not.toContain("harbor#spy");
+  });
+
+  it("keeps missing-rule turns summary-only across reinstall when settled without kept (keeper failure and catch-up quota)", async () => {
+    const world = makeHarborWorld({
+      extraItems: `
+  - { type: thing, id: token, name: 代币, stock: { mara: 10, player: 10 } }
+`,
+    });
+    const ext = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: plugin",
+          "id: ext",
+          "needs: [harbor]",
+          "items:",
+          "  - type: trigger",
+          "    id: buy-ticket",
+          "    event: 玩家购票",
+          "    do:",
+          '      - { give: { thing: "harbor#token", from: player, to: "harbor#mara", count: 3 } }',
+          '      - { set: { "harbor#flag": 1 } }',
+        ].join("\n"),
+      }),
+    );
+
+    // Subcase A: Turn 1 settles without `ext` AND its last-try keeper fails -> `settled.without: ["ext"]`.
+    // Reinstalling `ext` later MUST still catch up Turn 1 as summary-only (no free `flag=1` without paying 3 tokens)!
+    const storeA = memoryStore();
+    const gA1 = await openGame({
+      id: "settled-without-keeper-fail",
+      library: buildLibrary([world, ext]),
+      store: storeA,
+      models: {
+        host: scriptedModel(["你买了票。"]),
+        keeper: scriptedModel([
+          () => {
+            throw new Error("T1 keeper down 1");
+          },
+        ]),
+        judge: {
+          async decide(req) {
+            return {
+              answers: Object.fromEntries(
+                Object.keys(req.questions).map((k) => [
+                  k,
+                  { kind: "boolean" as const, probability: 0.99 },
+                ]),
+              ),
+            };
+          },
+        },
+      },
+    });
+    await (
+      await gA1.start()
+    ).settled;
+
+    // Reopen WITHOUT `ext`, play Turn 2 where BOTH Turn 1 retry keeper and Turn 2's catch-up keeper fail!
+    const gA2 = await openGame({
+      id: "settled-without-keeper-fail",
+      library: buildLibrary([world]),
+      store: storeA,
+      models: {
+        host: scriptedModel(["第二回合。"]),
+        keeper: scriptedModel([
+          () => {
+            throw new Error("T1 lastTry keeper fail");
+          },
+          () => {
+            throw new Error("T1 catchup fail in T2");
+          },
+        ]),
+        judge: silentJudge,
+      },
+    });
+    await (
+      await gA2.play([{ text: "继续" }])
+    ).settled;
+    const midEntriesA = (await storeA.read("settled-without-keeper-fail"))
+      .entries;
+    expect(
+      midEntriesA.some(
+        (e) =>
+          e.turn === 1 &&
+          e.event.type === "settled" &&
+          e.event.without?.join(",") === "ext",
+      ),
+    ).toBe(true);
+
+    // Reopen WITH `ext` reinstalled -> catching up Turn 1 MUST remain summary-only!
+    const keeperA3 = scriptedModel([
+      keep("补记一", {
+        changes: [{ state: "flag", set: 1, why: "只出票不扣币" }],
+      }),
+      keep("补记二"),
+      keep("三"),
+    ]);
+    const gA3 = await openGame({
+      id: "settled-without-keeper-fail",
+      library: buildLibrary([world, ext]),
+      store: storeA,
+      models: {
+        host: scriptedModel([settleCall(), "第三回合。"]),
+        keeper: keeperA3,
+        judge: silentJudge,
+      },
+    });
+    await (
+      await gA3.play([{ text: "再继续" }])
+    ).settled;
+
+    const t1Tool = keeperA3.requests[0]!.tools.find(
+      (t) => t.name === "record",
+    )!;
+    expect(
+      Object.keys(
+        (t1Tool.input as { properties: Record<string, unknown> }).properties,
+      ),
+    ).toEqual(["summary"]);
+    expect(gA3.view().values["harbor#flag"]).toBe(0);
+    expect(thingsOf(gA3)).toEqual({ token: 10 });
+    const finalEntriesA = (await storeA.read("settled-without-keeper-fail"))
+      .entries;
+    expect(
+      finalEntriesA.some(
+        (e) =>
+          e.event.type === "kept" &&
+          e.event.turn === 1 &&
+          e.event.without?.join(",") === "ext",
+      ),
+    ).toBe(true);
+
+    // Undoing to Turn 0 clears the restriction so replaying Turn 1 with `ext` works normally.
+    await gA3.undo(0);
+    expect(
+      foldLog((await storeA.read("settled-without-keeper-fail")).entries)
+        .summaryOnlyTurns.size,
+    ).toBe(0);
+
+    // Subcase B: Catch-up quota (3) exhausted by Turns 1..3 -> Turn 4 settles without `ext` and without getting keeper!
+    // Reinstalling `ext` later MUST still catch up Turn 4 as summary-only with `kept.without: ["ext"]`!
+    const storeB = memoryStore();
+    const failKeeper = () => {
+      throw new Error("keeper down");
+    };
+    const gB1 = await openGame({
+      id: "settled-without-quota",
+      library: buildLibrary([world]),
+      store: storeB,
+      models: {
+        host: scriptedModel(["一。", "二。", "三。"]),
+        keeper: scriptedModel([
+          failKeeper,
+          failKeeper,
+          failKeeper,
+          failKeeper,
+          failKeeper,
+          failKeeper,
+        ]),
+        judge: silentJudge,
+      },
+    });
+    await (
+      await gB1.start()
+    ).settled;
+    await (
+      await gB1.play([{ text: "二" }])
+    ).settled;
+    await (
+      await gB1.play([{ text: "三" }])
+    ).settled;
+
+    // Turn 4 with `ext` active: Turn 3 settles unkept (unkeptTurns=[1,2,3]), Turn 4 fails initial settle (unkeptTurns=[1,2,3,4]).
+    const gB4 = await openGame({
+      id: "settled-without-quota",
+      library: buildLibrary([world, ext]),
+      store: storeB,
+      models: {
+        host: scriptedModel([settleCall(), "四：买票。"]),
+        keeper: scriptedModel([failKeeper, failKeeper]),
+        judge: silentJudge,
+      },
+    });
+    await (
+      await gB4.play([{ text: "四" }])
+    ).settled;
+
+    // Turn 5 WITHOUT `ext`: ensureSettled settles Turn 4 while catching up Turns 1..3 (quota full, Turn 4 gets NO keeper!),
+    // then Turn 5 itself catches up Turn 4... so fail Turn 5's host right after Turn 4 settles to leave Turn 4 unkept!
+    const gB5 = await openGame({
+      id: "settled-without-quota",
+      library: buildLibrary([world]),
+      store: storeB,
+      models: {
+        host: scriptedModel([
+          () => {
+            throw new Error("T5 host down after T4 settled");
+          },
+        ]),
+        keeper: scriptedModel([keep("一"), keep("二"), keep("三")]),
+        judge: silentJudge,
+      },
+    });
+    await expect(gB5.play([{ text: "五" }])).rejects.toThrow(
+      "T5 host down after T4 settled",
+    );
+    const midEntriesB = (await storeB.read("settled-without-quota")).entries;
+    expect(
+      midEntriesB.some(
+        (e) =>
+          e.turn === 4 &&
+          e.event.type === "settled" &&
+          e.event.without?.join(",") === "ext",
+      ),
+    ).toBe(true);
+    expect(
+      midEntriesB.some((e) => e.event.type === "kept" && e.event.turn === 4),
+    ).toBe(false);
+
+    // Reopen WITH `ext` reinstalled, play Turn 5 -> Turn 4 catch-up MUST still be summary-only!
+    const gB6 = await openGame({
+      id: "settled-without-quota",
+      library: buildLibrary([world, ext]),
+      store: storeB,
+      models: {
+        host: scriptedModel([settleCall(), "五。"]),
+        keeper: scriptedModel([
+          keep("补四", {
+            changes: [{ state: "flag", set: 1, why: "想偷改第四回合" }],
+          }),
+          keep("五"),
+        ]),
+        judge: silentJudge,
+      },
+    });
+    await (
+      await gB6.play([{ text: "五" }])
+    ).settled;
+    expect(gB6.view().values["harbor#flag"]).toBe(0);
+    expect(thingsOf(gB6)).toEqual({ token: 10 });
+    expect(
+      (await storeB.read("settled-without-quota")).entries.some(
+        (e) =>
+          e.event.type === "kept" &&
+          e.event.turn === 4 &&
+          e.event.without?.join(",") === "ext",
+      ),
+    ).toBe(true);
+  });
+
+  it("treats missing holders and missing things as non-public in host # Must happen after package removal", async () => {
+    const world = makeHarborWorld({
+      extraItems: `
+  - { type: thing, id: token, name: 代币, stock: { player: 5 } }
+`,
+    });
+    const ext = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: plugin",
+          "id: ext",
+          "needs: [harbor]",
+          "items:",
+          "  - { type: character, id: secret-villain, name: 幕后黑手, at: harbor#pier, secret: true }",
+          "  - { type: thing, id: buried-journal, name: 密记, secret: true, stock: { secret-villain: 1 } }",
+          "  - type: trigger",
+          "    id: donate",
+          '    when: { "harbor#flag": 1 }',
+          "    repeat: once",
+          "    do:",
+          '      - { give: { thing: "harbor#token", from: player, to: secret-villain, count: 1 } }',
+          "      - { give: { thing: buried-journal, from: secret-villain, to: none, count: 1 } }",
+          '      - { give: { thing: "harbor#token", from: secret-villain, to: player, count: 1 } }',
+        ].join("\n"),
+      }),
+    );
+
+    const lib1 = buildLibrary([world, ext]);
+    expect(lib1.problems.filter((p) => p.level === "error")).toEqual([]);
+    const store = memoryStore();
+    const g1 = await openGame({
+      id: "missing-counterparty-must-happen",
+      library: lib1,
+      store,
+      models: {
+        host: scriptedModel(["开场。"]),
+        keeper: scriptedModel([
+          keep("一", {
+            changes: [{ state: "flag", set: 1, why: "触发暗线" }],
+          }),
+        ]),
+        judge: silentJudge,
+      },
+    });
+    await (
+      await g1.start()
+    ).settled;
+
+    // Confirm `ext#donate` actually fired in Turn 1.
+    const entriesAfter1 = (await store.read("missing-counterparty-must-happen"))
+      .entries;
+    expect(
+      entriesAfter1.some(
+        (e) =>
+          e.event.type === "trigger" &&
+          e.event.trigger === "ext#donate" &&
+          e.event.status === "fired",
+      ),
+    ).toBe(true);
+
+    // Direct check on `describeLogEventsForHost` with `ext` removed:
+    // private `effects` keeps the full transfer lines, while `mustHappen` hides missing refs!
+    const worldOnlyLib = buildLibrary([world]);
+    const stAfter1 = foldLog(entriesAfter1);
+    const { describeLogEventsForHost } = await import("../src/context/wrap.js");
+    const desc = describeLogEventsForHost(
+      stAfter1.pendingForHost,
+      worldOnlyLib,
+      stAfter1,
+    );
+    expect(desc.effects.join("\n")).toContain("ext#secret-villain");
+    expect(desc.effects.join("\n")).toContain("ext#buried-journal");
+    expect(desc.mustHappen.join("\n")).toContain(
+      "player gave away 代币 (harbor#token) x1.",
+    );
+    expect(desc.mustHappen.join("\n")).toContain(
+      "player received 代币 (harbor#token) x1.",
+    );
+    expect(desc.mustHappen.join("\n")).not.toContain("ext#secret-villain");
+    expect(desc.mustHappen.join("\n")).not.toContain("ext#buried-journal");
+
+    // End-to-end: remove `ext` before Turn 2 -> host prompt `# Must happen` never leaks missing refs!
+    const host2 = scriptedModel(["第二回合。"]);
+    const g2 = await openGame({
+      id: "missing-counterparty-must-happen",
+      library: worldOnlyLib,
+      store,
+      models: {
+        host: host2,
+        keeper: scriptedModel([keep("二")]),
+        judge: silentJudge,
+      },
+    });
+    await (
+      await g2.play([{ text: "继续" }])
+    ).settled;
+
+    const t2Prompt = host2.requests[0]!.messages.at(-1)!.text;
+    const mustIdx = t2Prompt.indexOf("# Must happen\n");
+    expect(mustIdx).toBeGreaterThan(-1);
+    const nextHeading = t2Prompt.indexOf("\n# ", mustIdx + 1);
+    const mustSection =
+      nextHeading === -1
+        ? t2Prompt.slice(mustIdx)
+        : t2Prompt.slice(mustIdx, nextHeading);
+
+    expect(mustSection).toContain("player gave away 代币 (harbor#token) x1.");
+    expect(mustSection).toContain("player received 代币 (harbor#token) x1.");
+    expect(mustSection).not.toContain("ext#secret-villain");
+    expect(mustSection).not.toContain("ext#buried-journal");
   });
 });

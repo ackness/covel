@@ -331,8 +331,20 @@ export function runAfterLastStep(
   const current = draft.library.items.get(item.ref);
   if (current?.type !== "other" || !current.definedBy) return;
 
+  // When confirming a step from an earlier turn's story, only plugins active
+  // in that earlier turn may run their `each` follow-up.
+  const storyTurn = firedStoryTurn(draft.triggerStatus(trigger.ref));
+  const earlierPkgs =
+    storyTurn !== undefined && storyTurn < draft.turn
+      ? draft.state.storyPackages.get(storyTurn)
+      : undefined;
+  const allowedEachPkgs = earlierPkgs
+    ? new Set(earlierPkgs.map((p) => p.id))
+    : undefined;
+
   const applied = new Set<string>();
   for (const eachTrigger of eachTriggersFor(current.definedBy, draft.library)) {
+    if (allowedEachPkgs && !allowedEachPkgs.has(eachTrigger.package)) continue;
     const eachRef = eachTriggerRef(eachTrigger.ref, current.ref);
     const actions = eachTrigger.outcomes[0]?.do ?? [];
     const ownActions = actions.filter((a) => a.kind !== "apply");

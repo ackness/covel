@@ -1,7 +1,7 @@
 /**
  * Terminal play runner (`covel play`): loads packages (asking before running
  * code/), locks `--save` while open, shows stories, numbered choices, and
- * public changes with reasons, and supports /state, /undo, /log, /quit and --say.
+ * public changes with reasons, and supports /state, /panels, /press, /undo, /log, /quit and --say.
  */
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
@@ -20,10 +20,16 @@ import {
   type GameStore,
   type GameView,
   type Give,
+  type GiveShortfall,
   type Holder,
   type Json,
   type Library,
+  type LogEntry,
   type Model,
+  type Panel,
+  type PanelButton,
+  type PanelRow,
+  type PressRefusal,
   type TurnResult,
 } from "@covel/core";
 import { formatProblem } from "./check.js";
@@ -71,6 +77,18 @@ export interface PlayOptions {
     readonly judge?: Model | DecisionModel;
   };
   readonly io?: PlayIO;
+}
+
+interface ShownPanelRow {
+  readonly view: string;
+  readonly item: string;
+  readonly name: string;
+}
+
+interface PlayUI {
+  shownNotices: number;
+  seenSeq: number;
+  lastPanels?: readonly ShownPanelRow[];
 }
 
 export async function runPlay(
@@ -136,8 +154,12 @@ export async function runPlay(
       language: options.language,
     });
 
+    const initialEntries = (await store.read(gameId)).entries;
     const initial = game.view();
-    const ui = { shownNotices: initial.notices.length };
+    const ui: PlayUI = {
+      shownNotices: initial.notices.length,
+      seenSeq: initialEntries.at(-1)?.seq ?? 0,
+    };
     if (initial.turn === 0) {
       await showTurn(await game.start(), game, library, store, gameId, ui, io);
     } else {
@@ -213,7 +235,7 @@ async function handleLine(
   library: Library,
   store: GameStore,
   gameId: string,
-  ui: { shownNotices: number },
+  ui: PlayUI,
   io: PlayIO,
   recoverErrors: boolean,
 ): Promise<boolean> {
@@ -224,6 +246,31 @@ async function handleLine(
     const { entries } = await store.read(gameId);
     const full = libraryInPlay(library, foldLog(entries));
     showState(game.view(), full, io);
+    return true;
+  }
+  if (input === "/panels") {
+    const view = game.view();
+    const { entries } = await store.read(gameId);
+    const state = foldLog(entries);
+    const full = libraryInPlay(library, state);
+    ui.lastPanels = flattenPanelRows(view.panels).map(({ panel, row }) => ({
+      view: panel.view,
+      item: row.item,
+      name: row.name,
+    }));
+    showPanels(view.panels, full, state, io);
+    return true;
+  }
+  if (input === "/press" || input.startsWith("/press ")) {
+    await handlePress(
+      input.slice("/press".length).trim(),
+      game,
+      library,
+      store,
+      gameId,
+      ui,
+      io,
+    );
     return true;
   }
   if (input === "/log") {
@@ -240,13 +287,15 @@ async function handleLine(
     }
     await game.undo(target);
     io.write(`Rewound to turn ${target}.`);
+    const { entries } = await store.read(gameId);
     const next = game.view();
     ui.shownNotices = next.notices.length;
+    ui.seenSeq = entries.at(-1)?.seq ?? 0;
     if (next.choices.length > 0) showChoices(next.choices, io);
     return true;
   }
   if (input.startsWith("/")) {
-    io.write("Commands: /state, /undo <n>, /log, /quit");
+    io.write("Commands: /state, /panels, /press <n>, /undo <n>, /log, /quit");
     return true;
   }
 
@@ -270,6 +319,13 @@ async function handleLine(
       io,
     );
   } catch (err) {
+    // Recovery (`ensureSettled`) may have already persisted `kept.without` before `play` threw.
+    try {
+      const { entries } = await store.read(gameId);
+      showNewWithout(entries, ui, io);
+    } catch {
+      // Never mask the original turn error if reading the log also fails.
+    }
     if (!recoverErrors) throw err;
     io.error(
       `Turn failed (not saved; you can repeat it): ${err instanceof Error ? err.message : String(err)}`,
@@ -284,7 +340,7 @@ async function showTurn(
   library: Library,
   store: GameStore,
   gameId: string,
-  ui: { shownNotices: number },
+  ui: PlayUI,
   io: PlayIO,
 ): Promise<void> {
   showStoryAndChoices(res.story, res.choices, io);
@@ -296,12 +352,204 @@ async function showTurn(
   if (rec) {
     showPublicRecords(rec, full, state, io);
   }
+  showNewNotices(game, ui, io);
+  showNewWithout(entries, ui, io);
+  if (!settled.ok) io.error(`Warning: turn ${res.turn} settled with errors.`);
+}
+
+function showNewWithout(
+  entries: readonly LogEntry[],
+  ui: PlayUI,
+  io: PlayIO,
+): void {
+  for (const entry of entries) {
+    if (entry.seq <= ui.seenSeq) continue;
+    if (entry.event.type === "kept" && entry.event.without?.length) {
+      const { turn, without } = entry.event;
+      io.write(
+        `  Note: Turn ${turn} was caught up as a summary only, with no further changes recorded (missing: ${without.join(", ")}); use /undo ${turn - 1} to replay it.`,
+      );
+    }
+  }
+  ui.seenSeq = entries.at(-1)?.seq ?? ui.seenSeq;
+}
+
+function showNewNotices(game: Game, ui: PlayUI, io: PlayIO): void {
   const notices = game.view().notices;
   for (let i = ui.shownNotices; i < notices.length; i++) {
     io.write(`  Notice: ${notices[i]!.text}`);
   }
   ui.shownNotices = notices.length;
-  if (!settled.ok) io.error(`Warning: turn ${res.turn} settled with errors.`);
+}
+
+function flattenPanelRows(
+  panels: readonly Panel[],
+): { readonly panel: Panel; readonly row: PanelRow }[] {
+  const out: { readonly panel: Panel; readonly row: PanelRow }[] = [];
+  for (const panel of panels) {
+    for (const row of panel.rows) out.push({ panel, row });
+  }
+  return out;
+}
+
+function formatPressRefusal(
+  refusal: PressRefusal,
+  lacking: readonly GiveShortfall[] | undefined,
+  library: Library,
+  state: GameState,
+): string {
+  switch (refusal) {
+    case "unsettled":
+      return "last turn is not settled yet";
+    case "stale":
+      return "the game moved on; try again";
+    case "unconfirmed":
+      return "not confirmed by the author yet";
+    case "unfinished":
+      return "finish all steps first";
+    case "used":
+      return "already used";
+    case "condition":
+      return "requirements are not met right now";
+    case "lacking": {
+      if (!lacking?.length) return "missing required items";
+      const parts = lacking.map((s) => {
+        const who = holderLabel(s.who, library, state);
+        const thing = library.items.get(s.thing)?.name ?? s.thing;
+        return `${who} needs ${s.missing} more ${thing}`;
+      });
+      return `missing items: ${parts.join("; ")}`;
+    }
+    case "refused":
+      return "cannot be used right now";
+  }
+}
+
+function formatButtonStatus(
+  button: PanelButton,
+  library: Library,
+  state: GameState,
+): string {
+  return button.refusal
+    ? formatPressRefusal(button.refusal, button.lacking, library, state)
+    : "ready";
+}
+
+function showPanels(
+  panels: readonly Panel[],
+  library: Library,
+  state: GameState,
+  io: PlayIO,
+): void {
+  if (panels.length === 0) {
+    io.write("No panels.");
+    return;
+  }
+  let num = 0;
+  for (const panel of panels) {
+    io.write(panel.name);
+    if (panel.rows.length === 0) {
+      io.write("  (empty)");
+      continue;
+    }
+    for (const row of panel.rows) {
+      num++;
+      const btn = row.button
+        ? ` [${row.button.text}: ${formatButtonStatus(row.button, library, state)}]`
+        : "";
+      io.write(`  ${num}. ${row.name}${btn}`);
+      for (const cell of row.cells) {
+        if (cell.field === "name") continue;
+        if (cell.kind === "value") {
+          io.write(`    ${cell.field}: ${formatValue(cell.value)}`);
+        } else if (cell.kind === "effect") {
+          io.write(`    ${cell.field}: ${cell.sentence}`);
+        } else {
+          if (
+            cell.done.length === 0 &&
+            cell.current === undefined &&
+            cell.left === 0
+          ) {
+            io.write(`    ${cell.field}: (no steps)`);
+          }
+          for (const done of cell.done) io.write(`    [x] ${done}`);
+          if (cell.current !== undefined) io.write(`    [>] ${cell.current}`);
+          if (cell.left > 0) {
+            io.write(
+              `    ... (${cell.left} more ${cell.left === 1 ? "step" : "steps"} left)`,
+            );
+          }
+        }
+      }
+    }
+  }
+}
+
+async function handlePress(
+  arg: string,
+  game: Game,
+  library: Library,
+  store: GameStore,
+  gameId: string,
+  ui: PlayUI,
+  io: PlayIO,
+): Promise<void> {
+  const rows = flattenPanelRows(game.view().panels);
+  const list =
+    ui.lastPanels ??
+    rows.map(({ panel, row }) => ({
+      view: panel.view,
+      item: row.item,
+      name: row.name,
+    }));
+  if (list.length === 0) {
+    io.error(
+      ui.lastPanels !== undefined && rows.length > 0
+        ? "No panels were shown yet. Run /panels to see the current list."
+        : "No panels available.",
+    );
+    return;
+  }
+  const idx = /^\d+$/.test(arg) ? Number(arg) : NaN;
+  if (!Number.isInteger(idx) || idx < 1 || idx > list.length) {
+    io.error(`Usage: /press <n> (1 to ${list.length})`);
+    return;
+  }
+  const target = list[idx - 1]!;
+  const picked = rows.find(
+    (r) => r.panel.view === target.view && r.row.item === target.item,
+  );
+  if (!picked) {
+    io.error(
+      `Row ${idx} (${target.name}) is no longer on the panel. Run /panels to see the current list.`,
+    );
+    return;
+  }
+  if (!picked.row.button) {
+    io.error(`Row ${idx} (${picked.row.name}) has no button.`);
+    return;
+  }
+
+  const beforeLen = (await store.read(gameId)).entries.length;
+  const res = await game.press({
+    view: picked.panel.view,
+    item: picked.row.item,
+  });
+  const { entries } = await store.read(gameId);
+  const state = foldLog(entries);
+  const full = libraryInPlay(library, state);
+
+  if (!res.ok) {
+    io.write(
+      `Cannot ${picked.row.button.text} (${picked.row.name}): ${formatPressRefusal(res.refusal, res.lacking, full, state)}.`,
+    );
+    return;
+  }
+  io.write(`${picked.row.button.text}: ${picked.row.name}`);
+  const added = entries.slice(beforeLen);
+  const addedRec = recordsByStory(added).get(state.turn);
+  if (addedRec) showPublicRecords(addedRec, full, state, io);
+  showNewNotices(game, ui, io);
 }
 
 function showPublicRecords(
@@ -448,6 +696,11 @@ async function showLog(
     } else if (rec.story) {
       io.write(`  story: ${rec.story.replace(/\s+/g, " ").slice(0, 120)}`);
     }
+    if (rec.without?.length) {
+      io.write(
+        `  note: summary-only catch-up, no further changes recorded (missing: ${rec.without.join(", ")})`,
+      );
+    }
     showPublicRecords(rec, full, state, io, true);
   }
 }
@@ -457,8 +710,16 @@ function formatPublicTrigger(
   library: Library,
 ): string | undefined {
   if (tr.status === "reset") return undefined;
-  // Effect executions (player buttons or `each` triggers) are never rendered as public events.
-  if (tr.basis?.by === "trigger" || tr.basis?.by === "player") return undefined;
+  // Trigger-initiated effects stay hidden so secret `each` triggers never leak.
+  if (tr.basis?.by === "trigger") return undefined;
+  if (tr.basis?.by === "player") {
+    if (tr.status !== "fired") return undefined;
+    const dot = tr.trigger.lastIndexOf(".");
+    if (dot <= 0) return undefined;
+    const item = library.items.get(tr.trigger.slice(0, dot));
+    if (!item || item.secret) return undefined;
+    return `button ${item.name} (${formatEventBasis(tr.basis)})`;
+  }
   const item = library.triggers.get(tr.trigger);
   if (!item || item.secret || !item.event) return undefined;
   if (!tr.basis && tr.status !== "held") return undefined;

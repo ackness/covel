@@ -1,5 +1,18 @@
 /** Player-facing game view without secrets or author problems. */
-import { restrictLibrary } from "../items/index.js";
+import { restrictLibrary } from "./items/index.js";
+import { buildPanels, redactRevealedItem, type Panel } from "./panels.js";
+import {
+  copyItem,
+  copyJson,
+  heldBy,
+  libraryInPlay,
+  placeOf,
+  readStateValue,
+  type Ending,
+  type GameState,
+  type Notice,
+  type StoryTurn,
+} from "./state/index.js";
 import {
   PLAYER,
   type CharacterItem,
@@ -9,17 +22,7 @@ import {
   type PlaceItem,
   type StateItem,
   type ThingItem,
-} from "../types.js";
-import {
-  copyItem,
-  copyJson,
-  readStateValue,
-  type Ending,
-  type GameState,
-  type Notice,
-  type StoryTurn,
-} from "./fold.js";
-import { heldBy, libraryInPlay, placeOf } from "./things.js";
+} from "./types.js";
 
 export interface HeldThing {
   readonly thing: ThingItem;
@@ -35,13 +38,24 @@ export interface GameView {
   readonly revealed: readonly Item[];
   readonly ending?: Ending;
   readonly notices: readonly Notice[];
+  readonly panels: readonly Panel[];
   readonly stories: readonly StoryTurn[];
   readonly choices: readonly string[];
 }
 
-export function buildView(library: Library, state: GameState): GameView {
+export function buildView(
+  library: Library,
+  state: GameState,
+  panelLibrary: Library = library,
+): GameView {
   const full = libraryInPlay(library, state);
   const pub = restrictLibrary(full, (i) => !i.secret);
+  const panelFull =
+    panelLibrary === library ? full : libraryInPlay(panelLibrary, state);
+  const panelPub =
+    panelLibrary === library
+      ? pub
+      : restrictLibrary(panelFull, (i) => !i.secret);
   const items = [...pub.items.values()];
   const chars = items.filter((i): i is CharacterItem => i.type === "character");
 
@@ -73,10 +87,20 @@ export function buildView(library: Library, state: GameState): GameView {
       count,
     }));
 
+  // Revealed custom-type items use the same turn-scoped library as panels so newly
+  // installed types cannot rebind earlier turns or expose future steps prematurely.
   const revealed = state.revealed
-    .map((ref) => pub.items.get(ref))
-    .filter((i): i is Item => i !== undefined)
-    .map(copyItem);
+    .map((ref): Item | undefined => {
+      const item = pub.items.get(ref);
+      if (!item) return undefined;
+      if (item.type !== "other") return copyItem(item);
+      const scoped = panelPub.items.get(ref);
+      if (scoped?.type === "other") {
+        return redactRevealedItem(scoped, panelFull, state);
+      }
+      return { ...copyItem(item), definedBy: undefined, data: {} };
+    })
+    .filter((i): i is Item => i !== undefined);
 
   return {
     turn: state.turn,
@@ -87,6 +111,7 @@ export function buildView(library: Library, state: GameState): GameView {
     revealed,
     ...(state.ending ? { ending: { ...state.ending } } : {}),
     notices: state.notices.map((n) => ({ turn: n.turn, text: n.text })),
+    panels: buildPanels(panelFull, panelPub, state),
     stories: state.stories.map((s) => ({
       turn: s.turn,
       actions: s.actions.map((a) => ({ ...a })),

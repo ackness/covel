@@ -266,15 +266,19 @@ export interface HostEventDescription {
   readonly effects: readonly string[];
 }
 
+function formatThingAmount(g: Give, library: Library): string {
+  const thing = library.items.get(g.thing);
+  return thing
+    ? `${oneLine(thing.name)} (${thing.ref}) x${g.count}${thing.secret ? " [secret]" : ""}`
+    : `${g.thing} x${g.count}`;
+}
+
 function formatGiveForHost(
   g: Give,
   library: Library,
   state: GameState,
 ): string {
-  const thing = library.items.get(g.thing);
-  const thingLabel = thing
-    ? `${oneLine(thing.name)} (${thing.ref}) x${g.count}${thing.secret ? " [secret]" : ""}`
-    : `${g.thing} x${g.count}`;
+  const thingLabel = formatThingAmount(g, library);
   if (g.from === NONE) {
     return `${formatHolderLabel(g.to, library, state, true)} received ${thingLabel}.`;
   }
@@ -283,6 +287,13 @@ function formatGiveForHost(
   }
   return `${formatHolderLabel(g.from, library, state, true)} gave ${thingLabel} to ${formatHolderLabel(g.to, library, state, true)}.`;
 }
+
+/** True only when a holder can be named in `# Must happen` (player, none, or a loaded public item). */
+const isPublicHolder = (holder: Holder, library: Library): boolean => {
+  if (holder === PLAYER || holder === NONE) return true;
+  const item = library.items.get(holder);
+  return item !== undefined && !item.secret;
+};
 
 /**
  * Turns a sequence of log events into host-facing narration lines. Shared by
@@ -330,18 +341,34 @@ export function describeLogEventsForHost(
     } else if (ev.type === "give" && ev.by.kind === "trigger") {
       for (const g of ev.gives) {
         const thing = library.items.get(g.thing);
-        // Still-secret transfers stay private to the host in tool returns, never `# Must happen`.
-        if (thing?.secret) {
+        // Secret or missing things stay private to the host in tool returns, never `# Must happen`.
+        if (!thing || thing.secret) {
           effects.push(`- ${formatGiveForHost(g, library, state)}`);
           continue;
         }
+        const fromPublic = isPublicHolder(g.from, library);
+        const toPublic = isPublicHolder(g.to, library);
         const showBody =
           g.to === PLAYER &&
           newlySecretToPlayer?.has(g.thing) === true &&
-          Boolean(thing?.text.trim()) &&
+          Boolean(thing.text.trim()) &&
           !shownBodies.has(g.thing);
         if (showBody) shownBodies.add(g.thing);
-        const body = showBody ? `\n  ${neutralizeTags(thing!.text)}` : "";
+        const body = showBody ? `\n  ${neutralizeTags(thing.text)}` : "";
+        if (!fromPublic || !toPublic) {
+          // Keep secret or missing counterparties out of `# Must happen`; give host the full line privately.
+          effects.push(`- ${formatGiveForHost(g, library, state)}`);
+          if (toPublic && g.to !== NONE) {
+            mustHappen.push(
+              `- ${formatGiveForHost({ ...g, from: NONE }, library, state)}${body}`,
+            );
+          } else if (fromPublic && g.from !== NONE) {
+            mustHappen.push(
+              `- ${formatHolderLabel(g.from, library, state, false)} gave away ${formatThingAmount(g, library)}.`,
+            );
+          }
+          continue;
+        }
         mustHappen.push(`- ${formatGiveForHost(g, library, state)}${body}`);
       }
     } else if (

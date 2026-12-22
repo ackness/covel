@@ -376,7 +376,7 @@ describe("post-story judge (LLM and DecisionModel)", () => {
           actions: [{ text: "Earlier action" }],
           text: "Earlier story.",
           choices: [],
-          packages: ["w"],
+          packages: [{ id: "w" }],
         },
       },
       {

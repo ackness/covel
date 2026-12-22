@@ -524,6 +524,12 @@ export interface PlayerAction {
   readonly text: string;
 }
 
+export interface StoryPackage {
+  readonly id: string;
+  /** Present when the package carried triggers, types, or code in that turn. */
+  readonly rules?: true;
+}
+
 export type LogEvent =
   | {
       readonly type: "change";
@@ -587,18 +593,33 @@ export type LogEvent =
       readonly text: string;
       readonly choices: readonly string[];
       /**
-       * Sorted IDs of packages active during this turn, so catch-up settlement
-       * after reopening a save never runs plugins added after this turn.
+       * Sorted packages active during this turn, flagging those with triggers,
+       * types, active effects, or code so catch-up settlement knows if any rule
+       * package is missing.
        */
-      readonly packages: readonly string[];
+      readonly packages: readonly StoryPackage[];
     }
   /**
    * The keeper has recorded the story of this turn, which can be an earlier
-   * one than the entry's own turn when it catches up.
+   * one than the entry's own turn when it catches up. When rule-bearing
+   * packages from that turn were missing at catch-up (or when that turn's
+   * `settled` already recorded `without`), `without` lists them and this
+   * catch-up recorded only a summary without adding further changes (earlier
+   * rules that already ran before the packages left remain in the log).
    */
-  | { readonly type: "kept"; readonly turn: number; readonly summary: string }
-  /** Ends the second append of a turn, whether or not the keeper succeeded. */
-  | { readonly type: "settled" };
+  | {
+      readonly type: "kept";
+      readonly turn: number;
+      readonly summary: string;
+      readonly without?: readonly string[];
+    }
+  /**
+   * Ends the second append of a turn, whether or not the keeper succeeded.
+   * When a turn settled while missing rule-bearing packages and without
+   * writing `kept`, `without` records those missing packages so later
+   * catch-up still records only a summary even if the packages return.
+   */
+  | { readonly type: "settled"; readonly without?: readonly string[] };
 
 export type TriggerStatusName =
   /** An outcome took effect. */

@@ -1054,4 +1054,547 @@ items:
     expect(logOut).not.toContain("who-is-the-killer");
     expect(logOut).not.toContain("by trigger");
   });
+
+  it("supports /panels, /press (including --say), refusal reasons with lacking names, usage errors without exiting, and player attribution in /log", async () => {
+    const tmp = makeTempDir();
+    const plainWorldDir = path.join(tmp, "plain-world");
+    const worldDir = path.join(tmp, "world");
+    const questsDir = path.join(tmp, "quests");
+    const shopDir = path.join(tmp, "shop");
+    const { mkdirSync } = await import("node:fs");
+    mkdirSync(plainWorldDir, { recursive: true });
+    mkdirSync(worldDir, { recursive: true });
+    mkdirSync(questsDir, { recursive: true });
+    mkdirSync(shopDir, { recursive: true });
+
+    // 1. World with no panels: /panels says "No panels.", /help lists /panels & /press <n>.
+    writeFileSync(
+      path.join(plainWorldDir, "package.yaml"),
+      [
+        "kind: world",
+        "id: plain",
+        "name: Plain",
+        "start: s",
+        "items:",
+        "  - { type: note, id: s, name: Start, text: Hi. }",
+      ].join("\n"),
+    );
+    const plainBuf = makeBufferIO();
+    const plainRes = await runPlay({
+      dir: plainWorldDir,
+      say: ["/panels", "/press 1", "/help", "/quit"],
+      models: {
+        host: scriptedModel(["开场。"]),
+        keeper: scriptedModel([
+          { toolCalls: [{ name: "record", input: { summary: "开场" } }] },
+        ]),
+      },
+      io: plainBuf.io,
+    });
+    expect(plainRes.exitCode).toBe(0);
+    expect(plainBuf.out.join("\n")).toContain("No panels.");
+    expect(plainBuf.err.join("\n")).toContain("No panels available.");
+    expect(plainBuf.out.join("\n")).toContain("/panels");
+    expect(plainBuf.out.join("\n")).toContain("/press <n>");
+
+    // 2. World with two panels (quests + shop): continuous numbering across panels, steps,
+    // /press success & lacking & usage errors, --say "/press <n>", and /log showing (by player)!
+    writeFileSync(
+      path.join(worldDir, "package.yaml"),
+      [
+        "kind: world",
+        "id: harbor",
+        "name: Harbor",
+        "start: pier",
+        "items:",
+        "  - { type: place, id: pier, name: 码头 }",
+        "  - { type: character, id: mara, name: 玛拉, at: pier }",
+        "  - { type: thing, id: coin, name: 铜币, stock: { mara: 10, player: 3 } }",
+        "  - { type: thing, id: rope, name: 绳子, stock: { mara: 5 } }",
+        "  - type: quest",
+        "    id: lens",
+        "    name: 裂开的镜片",
+        "    steps: [看到裂痕, 告诉玛拉, 修好镜片]",
+        "    reward: 玛拉给玩家 5 枚铜币",
+        "  - type: quest",
+        "    id: note-only",
+        "    name: 闲话",
+        "    steps: [听听风声]",
+        "  - type: offer",
+        "    id: buy-rope",
+        "    name: 买绳子",
+        "    deal: 玩家给玛拉 3 枚铜币，得到 1 捆绳子",
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(worldDir, "covel.lock.yaml"),
+      [
+        "effects:",
+        "  - item: lens",
+        "    field: reward",
+        "    sentence: 玛拉给玩家 5 枚铜币",
+        "    after: steps",
+        "    confirmed: true",
+        "    effect:",
+        "      repeat: once",
+        "      do:",
+        "        - give: { thing: coin, from: mara, to: player, count: 5 }",
+        "  - item: buy-rope",
+        "    field: deal",
+        "    sentence: 玩家给玛拉 3 枚铜币，得到 1 捆绳子",
+        "    confirmed: true",
+        "    effect:",
+        "      repeat: many",
+        "      do:",
+        "        - give: { thing: coin, from: player, to: mara, count: 3 }",
+        "        - give: { thing: rope, from: mara, to: player, count: 1 }",
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(questsDir, "package.yaml"),
+      [
+        "kind: plugin",
+        "id: quests",
+        "name: Quests",
+        "items:",
+        "  - type: type",
+        "    id: quest",
+        "    fields: { steps: [event], reward: { kind: effect, optional: true } }",
+        "  - type: view",
+        "    id: board",
+        "    name: 任务板",
+        "    list: quest",
+        "    show: [name, steps, reward]",
+        "    button: { text: 领取, apply: reward }",
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(shopDir, "package.yaml"),
+      [
+        "kind: plugin",
+        "id: shop",
+        "name: Shop",
+        "items:",
+        "  - { type: type, id: offer, fields: { deal: effect } }",
+        "  - { type: trigger, id: bought-notice, when: { has: { who: player, thing: 'harbor#rope', min: 1 } }, do: [{ notice: '拿到新绳子' }] }",
+        "  - { type: view, id: counter, name: 交易台, list: offer, show: [name, deal], button: { text: 成交, apply: deal } }",
+        "needs: [harbor]",
+      ].join("\n"),
+    );
+
+    const buf = makeBufferIO();
+    const res = await runPlay({
+      dir: worldDir,
+      withDirs: [questsDir, shopDir],
+      say: [
+        // Press row 3 (buy-rope) directly via --say without running /panels first!
+        "/press 3",
+        // Press row 3 again -> lacking 3 coins (player has 0 left)!
+        "/press 3",
+        // Bad usage & row without button (row 2 has no reward) -> prints error, does NOT exit!
+        "/press",
+        "/press 99",
+        "/press 2",
+        // Advance step 1 of lens on Turn 2, then inspect /panels and /log!
+        "查看镜片",
+        "/panels",
+        "/log",
+        "/quit",
+      ],
+      models: {
+        host: scriptedModel([
+          "开场。",
+          {
+            toolCalls: [
+              {
+                name: "settle",
+                input: { events: [{ event: "lens.steps.1" }] },
+              },
+            ],
+          },
+          "你看到了裂痕。",
+        ]),
+        keeper: scriptedModel([
+          { toolCalls: [{ name: "record", input: { summary: "开场" } }] },
+          { toolCalls: [{ name: "record", input: { summary: "看到裂痕" } }] },
+        ]),
+        judge: silentJudge,
+      },
+      io: buf.io,
+    });
+    expect(res.exitCode).toBe(0);
+    const out = buf.out.join("\n");
+    const err = buf.err.join("\n");
+
+    // 1st /press 3 succeeded: shows trade, notice from chained trigger, and player attribution in /log!
+    expect(out).toContain("成交: 买绳子");
+    expect(out).toContain("player -> 玛拉: 铜币 x3, 玛拉 -> player: 绳子 x1");
+    expect(out).toContain("Notice: 拿到新绳子");
+
+    // 2nd /press 3 failed with lacking naming item, player & 铜币!
+    expect(out).toContain(
+      "Cannot 成交 (买绳子): missing items: player needs 3 more 铜币.",
+    );
+
+    // Bad usage & row without button produced errors without exiting.
+    expect(err).toContain("Usage: /press <n> (1 to 3)");
+    expect(err).toContain("Row 2 (闲话) has no button.");
+
+    // /panels shows continuous 1..3 numbering across both panels, checked/current/left steps, and refusal reasons!
+    expect(out).toContain("任务板");
+    expect(out).toContain("1. 裂开的镜片 [领取: finish all steps first]");
+    expect(out).toContain("[x] 看到裂痕");
+    expect(out).toContain("[>] 告诉玛拉");
+    expect(out).toContain("1 more step left");
+    expect(out).not.toContain("修好镜片");
+    expect(out).toContain("2. 闲话");
+    expect(out).toContain("交易台");
+    expect(out).toContain(
+      "3. 买绳子 [成交: missing items: player needs 3 more 铜币]",
+    );
+
+    // /log shows button press attributed to player!
+    expect(out).toContain("button 买绳子 (by player)");
+  });
+
+  it("keeps /press bound to the last /panels numbering, handles /undo 0 cleanly, and reports newly logged kept.without turns", async () => {
+    const tmp = makeTempDir();
+    const worldDir = path.join(tmp, "world");
+    const shopDir = path.join(tmp, "shop");
+    const savePath = path.join(tmp, "save.jsonl");
+    const { mkdirSync } = await import("node:fs");
+    mkdirSync(worldDir, { recursive: true });
+    mkdirSync(shopDir, { recursive: true });
+
+    // Secret `expensive` appears BEFORE public `open` in file order!
+    writeFileSync(
+      path.join(worldDir, "package.yaml"),
+      [
+        "kind: world",
+        "id: harbor",
+        "name: Harbor",
+        "start: pier",
+        "items:",
+        "  - { type: place, id: pier, name: 码头 }",
+        "  - { type: character, id: mara, name: 玛拉, at: pier }",
+        "  - { type: thing, id: coin, name: 铜币, stock: { mara: 10, player: 10 } }",
+        "  - { type: offer, id: expensive, name: 昂贵商品, secret: true, deal: 付 10 枚铜币 }",
+        "  - { type: offer, id: open, name: 揭示商品, deal: 公开昂贵商品 }",
+        "  - { type: offer, id: cheap, name: 便宜商品, deal: 付 1 枚铜币 }",
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(worldDir, "covel.lock.yaml"),
+      [
+        "effects:",
+        "  - item: expensive",
+        "    field: deal",
+        "    sentence: 付 10 枚铜币",
+        "    confirmed: true",
+        "    effect:",
+        "      repeat: once",
+        "      do:",
+        "        - give: { thing: coin, from: player, to: mara, count: 10 }",
+        "  - item: open",
+        "    field: deal",
+        "    sentence: 公开昂贵商品",
+        "    confirmed: true",
+        "    effect:",
+        "      repeat: many",
+        "      do:",
+        "        - reveal: expensive",
+        "  - item: cheap",
+        "    field: deal",
+        "    sentence: 付 1 枚铜币",
+        "    confirmed: true",
+        "    effect:",
+        "      repeat: once",
+        "      do:",
+        "        - give: { thing: coin, from: player, to: mara, count: 1 }",
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(shopDir, "package.yaml"),
+      [
+        "kind: plugin",
+        "id: shop",
+        "name: Shop",
+        "items:",
+        "  - { type: type, id: offer, fields: { deal: effect } }",
+        "  - { type: view, id: counter, name: 交易台, list: offer, show: [name, deal], button: { text: 成交, apply: deal } }",
+      ].join("\n"),
+    );
+
+    // Part A:
+    // 1) /panels shows 1. 揭示商品 -> two /press 1 calls MUST both press 揭示商品, NEVER 昂贵商品!
+    // 2) Turn 2 reveals 昂贵商品 via /press 1, /panels binds 1 -> 昂贵商品, /undo 1 hides it ->
+    //    /press 1 reports it is no longer on the panel and asks to run /panels without pressing anything else!
+    // 3) /undo 0 -> /panels (no `ready`) -> /press 1 (no exit!) -> /help still runs!
+    const bufA = makeBufferIO();
+    const resA = await runPlay({
+      dir: worldDir,
+      withDirs: [shopDir],
+      say: [
+        "/panels",
+        "/press 1",
+        "/press 1",
+        "/state",
+        "/undo 0",
+        "/panels",
+        "/press 1",
+        "/help",
+        "/quit",
+      ],
+      models: {
+        host: scriptedModel(["开场。"]),
+        keeper: scriptedModel([
+          { toolCalls: [{ name: "record", input: { summary: "开场" } }] },
+        ]),
+      },
+      io: bufA.io,
+    });
+    expect(resA.exitCode).toBe(0);
+    const outA = bufA.out.join("\n");
+    const errA = bufA.err.join("\n");
+    // Player still had all 10 coins (昂贵商品 was NOT pressed on the 2nd `/press 1`)!
+    expect(outA).toContain("Carrying: 铜币 x10");
+    expect(outA).not.toContain("成交: 昂贵商品");
+    expect(outA.match(/成交: 揭示商品/g)).toHaveLength(2);
+    // After /undo 0: /panels does NOT show ready (buttons omitted on turn 0), /press 1 warns without exiting, and /help still runs!
+    const afterUndo0 = outA.slice(outA.indexOf("Rewound to turn 0."));
+    expect(afterUndo0).not.toContain("ready");
+    expect(afterUndo0).toContain("Commands:");
+    expect(errA).toContain("has no button.");
+
+    // Disappeared-row case: reveal 昂贵商品 on Turn 2, /panels shows 1. 昂贵商品,
+    // /undo 1 hides it again -> /press 1 refuses and asks to run /panels without pressing 揭示商品!
+    const bufGone = makeBufferIO();
+    const resGone = await runPlay({
+      dir: worldDir,
+      withDirs: [shopDir],
+      say: [
+        "第二回合",
+        "/panels",
+        "/press 1",
+        "/panels",
+        "/undo 1",
+        "/press 1",
+        "/quit",
+      ],
+      models: {
+        host: scriptedModel(["开场。", "继续逛集市。"]),
+        keeper: scriptedModel([
+          { toolCalls: [{ name: "record", input: { summary: "开场" } }] },
+          { toolCalls: [{ name: "record", input: { summary: "逛集市" } }] },
+        ]),
+      },
+      io: bufGone.io,
+    });
+    expect(resGone.exitCode).toBe(0);
+    expect(bufGone.err.join("\n")).toContain(
+      "Row 1 (昂贵商品) is no longer on the panel. Run /panels to see the current list.",
+    );
+    expect(bufGone.out.join("\n").match(/成交: 揭示商品/g)).toHaveLength(1);
+
+    // Part B: Turn 1 fails keeper with `shop` loaded -> reopen WITHOUT `shop` and play Turn 2 & Turn 3 ->
+    // CLI prints the summary-only note naming `shop` and `/undo 0` once on Turn 2, and `/log` shows it too!
+    const bufB1 = makeBufferIO();
+    await runPlay({
+      dir: worldDir,
+      withDirs: [shopDir],
+      savePath,
+      say: ["/quit"],
+      models: {
+        host: scriptedModel(["开场。"]),
+        keeper: scriptedModel([
+          () => {
+            throw new Error("T1 keeper down");
+          },
+        ]),
+      },
+      io: bufB1.io,
+    });
+
+    const bufB2 = makeBufferIO();
+    const resB2 = await runPlay({
+      dir: worldDir,
+      savePath,
+      say: ["继续", "再走一步", "/log", "/quit"],
+      models: {
+        host: scriptedModel(["第二回合。", "第三回合。"]),
+        keeper: scriptedModel([
+          { toolCalls: [{ name: "record", input: { summary: "补一" } }] },
+          { toolCalls: [{ name: "record", input: { summary: "二" } }] },
+          { toolCalls: [{ name: "record", input: { summary: "三" } }] },
+        ]),
+      },
+      io: bufB2.io,
+    });
+    expect(resB2.exitCode).toBe(0);
+    const outB2 = bufB2.out.join("\n");
+    const noteLines = bufB2.out.filter(
+      (l) =>
+        l.includes("Note: Turn 1") &&
+        l.includes("shop") &&
+        l.includes("/undo 0"),
+    );
+    expect(noteLines).toHaveLength(1);
+    expect(noteLines[0]!).not.toMatch(/without rules/i);
+    expect(outB2).toContain("summary-only catch-up");
+    expect(outB2).toContain("missing: shop");
+  });
+
+  it("reports newly written kept.without even when play fails (--say, interactive retry, and /undo) with accurate catch-up wording", async () => {
+    const tmp = makeTempDir();
+    const worldDir = path.join(tmp, "world");
+    const ruleDir = path.join(tmp, "rulep");
+    const saveSay = path.join(tmp, "say.jsonl");
+    const saveInteractive = path.join(tmp, "interactive.jsonl");
+    const { mkdirSync } = await import("node:fs");
+    mkdirSync(worldDir, { recursive: true });
+    mkdirSync(ruleDir, { recursive: true });
+
+    writeFileSync(
+      path.join(worldDir, "package.yaml"),
+      [
+        "kind: world",
+        "id: harbor",
+        "name: Harbor",
+        "start: pier",
+        "items:",
+        "  - { type: place, id: pier, name: 码头 }",
+        "  - { type: state, id: score, name: 分数, value: 0 }",
+        "  - { type: trigger, id: tick, when: { turn: { min: 1 } }, repeat: every-turn, do: [{ add: { score: 1 } }] }",
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(ruleDir, "package.yaml"),
+      [
+        "kind: plugin",
+        "id: rulep",
+        "name: Rule Plugin",
+        "items:",
+        "  - { type: trigger, id: dummy, when: { turn: 99 }, do: [{ tell: hi }] }",
+      ].join("\n"),
+    );
+
+    // Subcase A: --say mode: Turn 1 keeper fails with `rulep`, reopen without `rulep`,
+    // Turn 2 host throws `offline` AFTER Turn 1 summary-only catch-up persisted ->
+    // note MUST appear on the failed run, and NOT repeat on the next successful reopen!
+    const initSay = makeBufferIO();
+    await runPlay({
+      dir: worldDir,
+      withDirs: [ruleDir],
+      savePath: saveSay,
+      say: ["/quit"],
+      models: {
+        host: scriptedModel(["开场。"]),
+        keeper: scriptedModel([
+          () => {
+            throw new Error("T1 keeper down");
+          },
+        ]),
+      },
+      io: initSay.io,
+    });
+
+    const failSay = makeBufferIO();
+    const resFailSay = await runPlay({
+      dir: worldDir,
+      savePath: saveSay,
+      say: ["继续"],
+      models: {
+        host: scriptedModel([
+          () => {
+            throw new Error("offline");
+          },
+        ]),
+        keeper: scriptedModel([
+          { toolCalls: [{ name: "record", input: { summary: "补一" } }] },
+        ]),
+      },
+      io: failSay.io,
+    });
+    expect(resFailSay.exitCode).toBe(1);
+    expect(failSay.err.join("\n")).toContain("offline");
+    const sayNotes = failSay.out.filter(
+      (l) =>
+        l.includes("Note: Turn 1") &&
+        l.includes("rulep") &&
+        l.includes("/undo 0"),
+    );
+    expect(sayNotes).toHaveLength(1);
+    expect(sayNotes[0]!).not.toMatch(/without rules/i);
+
+    const nextSay = makeBufferIO();
+    const resNextSay = await runPlay({
+      dir: worldDir,
+      savePath: saveSay,
+      say: ["再试", "/quit"],
+      models: {
+        host: scriptedModel(["第二回合成功。"]),
+        keeper: scriptedModel([
+          { toolCalls: [{ name: "record", input: { summary: "二" } }] },
+        ]),
+      },
+      io: nextSay.io,
+    });
+    expect(resNextSay.exitCode).toBe(0);
+    expect(nextSay.out.some((l) => l.includes("Note: Turn 1"))).toBe(false);
+
+    // Subcase B: Interactive mode: failed play prints Note once; `/undo 1` + retry succeeds without repeating!
+    const initInt = makeBufferIO();
+    await runPlay({
+      dir: worldDir,
+      withDirs: [ruleDir],
+      savePath: saveInteractive,
+      say: ["/quit"],
+      models: {
+        host: scriptedModel(["开场。"]),
+        keeper: scriptedModel([
+          () => {
+            throw new Error("T1 keeper down");
+          },
+        ]),
+      },
+      io: initInt.io,
+    });
+
+    const lines = ["继续", "/undo 1", "重试", "/log", "/quit"];
+    let cursor = 0;
+    const intOut: string[] = [];
+    const intErr: string[] = [];
+    const resInt = await runPlay({
+      dir: worldDir,
+      savePath: saveInteractive,
+      models: {
+        host: scriptedModel([
+          () => {
+            throw new Error("offline");
+          },
+          "重试成功。",
+        ]),
+        keeper: scriptedModel([
+          { toolCalls: [{ name: "record", input: { summary: "补一" } }] },
+          { toolCalls: [{ name: "record", input: { summary: "二" } }] },
+        ]),
+      },
+      io: {
+        interactive: true,
+        write: (t) => intOut.push(t),
+        error: (t) => intErr.push(t),
+        readLine: async () => lines[cursor++] ?? null,
+      },
+    });
+    expect(resInt.exitCode).toBe(0);
+    expect(intErr.join("\n")).toContain("offline");
+    const intNotes = intOut.filter(
+      (l) =>
+        l.includes("Note: Turn 1") &&
+        l.includes("rulep") &&
+        l.includes("/undo 0"),
+    );
+    expect(intNotes).toHaveLength(1);
+    expect(intOut.join("\n")).toContain("summary-only catch-up");
+  });
 });

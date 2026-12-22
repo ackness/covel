@@ -13,6 +13,7 @@ import {
   type LogEvent,
   type PlayerAction,
   type StateItem,
+  type StoryPackage,
 } from "../types.js";
 import { isRecord, toJson } from "../values.js";
 
@@ -107,10 +108,12 @@ export interface GameState {
   readonly ending?: Ending;
   readonly notices: readonly Notice[];
   readonly stories: readonly StoryTurn[];
-  /** Sorted active package IDs recorded on each turn's story event. */
-  readonly storyPackages: ReadonlyMap<number, readonly string[]>;
+  /** Sorted active packages recorded on each turn's story event. */
+  readonly storyPackages: ReadonlyMap<number, readonly StoryPackage[]>;
   readonly summaries: ReadonlyMap<number, string>;
   readonly unkeptTurns: readonly number[];
+  /** Unkept turns whose `settled` skipped rules because rule-bearing packages were missing. */
+  readonly summaryOnlyTurns: ReadonlyMap<number, readonly string[]>;
   readonly unsettledTurn?: number;
   readonly changesByTurn: ReadonlyMap<number, readonly RecordedChange[]>;
   readonly givesByTurn: ReadonlyMap<number, readonly RecordedGive[]>;
@@ -139,6 +142,7 @@ export const EMPTY_STATE: GameState = {
   storyPackages: new Map(),
   summaries: new Map(),
   unkeptTurns: [],
+  summaryOnlyTurns: new Map(),
   changesByTurn: new Map(),
   givesByTurn: new Map(),
   movesByTurn: new Map(),
@@ -531,18 +535,29 @@ export function apply(
           : [...state.unkeptTurns, turn],
         unsettledTurn: turn,
       };
-    case "kept":
+    case "kept": {
+      const summaryOnlyTurns = state.summaryOnlyTurns.has(event.turn)
+        ? new Map([...state.summaryOnlyTurns].filter(([t]) => t !== event.turn))
+        : state.summaryOnlyTurns;
       return {
         ...base,
         summaries: new Map(state.summaries).set(event.turn, event.summary),
         unkeptTurns: state.unkeptTurns.filter((t) => t !== event.turn),
+        summaryOnlyTurns,
       };
-    case "settled":
+    }
+    case "settled": {
+      const summaryOnlyTurns =
+        event.without?.length && !state.summaries.has(turn)
+          ? new Map(state.summaryOnlyTurns).set(turn, event.without)
+          : state.summaryOnlyTurns;
       return {
         ...base,
         unsettledTurn:
           state.unsettledTurn === turn ? undefined : state.unsettledTurn,
+        summaryOnlyTurns,
       };
+    }
   }
 }
 

@@ -272,8 +272,20 @@ export const VERDICT_TOOL: ModelTool = {
 };
 
 export function buildRecordTool(
-  opts: { readonly hasThings?: boolean; readonly hasPlaces?: boolean } = {},
+  opts: {
+    readonly hasThings?: boolean;
+    readonly hasPlaces?: boolean;
+    readonly summaryOnly?: boolean;
+  } = {},
 ): ModelTool {
+  if (opts.summaryOnly) {
+    return {
+      name: "record",
+      description:
+        "Write down a short summary of this part of the story without recording state changes, gives, moves, or characters.",
+      input: objSchema({ summary: STR }, ["summary"], true),
+    };
+  }
   const charProps: Record<string, Json> = {
     name: STR,
     text: STR,

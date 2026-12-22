@@ -4,7 +4,8 @@ import {
   createTurnCallCache,
   type AbilityEnv,
 } from "../src/agents/index.js";
-import { buildView, Draft, foldLog, thingCount } from "../src/state/index.js";
+import { Draft, foldLog, thingCount } from "../src/state/index.js";
+import { buildView } from "../src/view.js";
 import { scriptedModel } from "../src/testing.js";
 import {
   evaluateCondition,
@@ -488,7 +489,7 @@ describe("runConditionTriggers", () => {
       actions: [],
       text: "T1.",
       choices: [],
-      packages: ["w"],
+      packages: [{ id: "w" }],
     });
     hd1.change(
       { kind: "keeper" },
@@ -634,7 +635,7 @@ describe("runConditionTriggers", () => {
           actions: [],
           text: "Turn 1 story.",
           choices: [],
-          packages: ["w"],
+          packages: [{ id: "w" }],
         },
       },
     ]);
@@ -695,7 +696,7 @@ describe("runConditionTriggers", () => {
             actions: [],
             text: "Turn 1 story.",
             choices: [],
-            packages: ["w"],
+            packages: [{ id: "w" }],
           },
         },
       ],

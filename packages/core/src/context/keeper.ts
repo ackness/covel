@@ -1,5 +1,5 @@
 /** Builds keeper messages from a restricted public library view (no secrets, no reasons). */
-import { keeperRules } from "../agents/prompts.js";
+import { keeperRules, keeperSummaryRules } from "../agents/prompts.js";
 import { cmpRef, type Draft, type StoryTurn } from "../state/index.js";
 import {
   NONE,
@@ -30,11 +30,34 @@ export function buildKeeperMessages(
   keeperLib: Library,
   draft: Draft,
   story: StoryTurn,
+  opts?: { readonly summaryOnly?: boolean },
 ): {
   readonly messages: readonly ModelMessage[];
   /** States that did not fit, so nobody can record changes of them. */
   readonly unseenStates: number;
 } {
+  const world = draft.library.packages.find((p) => p.kind === "world");
+  const worldBlock =
+    world &&
+    `# World\n${[world.name, world.description]
+      .filter(Boolean)
+      .map((t) => neutralizeTags(t!))
+      .join(": ")}`;
+  const storyBlock = `# Story (turn ${story.turn})\n${fitStoryBlock(story.turn, story.text, 6_000, "... (truncated)")}`;
+
+  if (opts?.summaryOnly) {
+    const parts = [worldBlock, storyBlock].filter((p): p is string =>
+      Boolean(p),
+    );
+    return {
+      messages: [
+        { role: "system", text: keeperSummaryRules() },
+        { role: "user", text: parts.join("\n\n") },
+      ],
+      unseenStates: 0,
+    };
+  }
+
   const { state } = draft;
   const items = [...keeperLib.items.values()];
   const chars = items.filter((i): i is CharacterItem => i.type === "character");
@@ -51,8 +74,6 @@ export function buildKeeperMessages(
   const states = items.filter((i): i is StateItem => i.type === "state");
   const omit = (label: string) => (n: number) =>
     `... (${n} more ${label} omitted)`;
-
-  const world = draft.library.packages.find((p) => p.kind === "world");
 
   const recorded = states
     .filter((st) => (state.createdIn.get(st.ref) ?? 0) >= story.turn)
@@ -136,11 +157,7 @@ export function buildKeeperMessages(
   });
 
   const parts = [
-    world &&
-      `# World\n${[world.name, world.description]
-        .filter(Boolean)
-        .map((t) => neutralizeTags(t!))
-        .join(": ")}`,
+    worldBlock,
     stateBlock.text,
     section(
       "# Places",
@@ -161,7 +178,7 @@ export function buildKeeperMessages(
       omit("characters"),
     ),
     section("# Already recorded", recorded, 2_000, omit("entries")),
-    `# Story (turn ${story.turn})\n${fitStoryBlock(story.turn, story.text, 6_000, "... (truncated)")}`,
+    storyBlock,
   ].filter((p): p is string => Boolean(p));
 
   return {

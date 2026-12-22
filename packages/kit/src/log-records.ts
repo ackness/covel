@@ -79,6 +79,7 @@ export interface StoryRecords {
   readonly extraAbilityCalls: StoryAbilityCall[];
   abilityRan: boolean;
   summary?: string;
+  without?: readonly string[];
 }
 
 export function recordsByStory(
@@ -144,7 +145,9 @@ export function recordsByStory(
     }
     if (ev.type === "kept") {
       flushKeeper(ev.turn);
-      get(ev.turn).summary = ev.summary;
+      const target = get(ev.turn);
+      target.summary = ev.summary;
+      if (ev.without?.length) target.without = ev.without;
       continue;
     }
     if (ev.type === "settled") {

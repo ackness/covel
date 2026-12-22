@@ -50,6 +50,8 @@ export interface KeeperStoryOptions {
   readonly model: Model;
   readonly budget: CallBudget;
   readonly signal: AbortSignal;
+  /** Missing rule-bearing packages for this story; when non-empty, record only the summary. */
+  readonly withoutPackages?: readonly string[];
 }
 
 interface AcceptedChange {
@@ -410,14 +412,23 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
   const { settleDraft, story } = opts;
   const storyDraft = settleDraft.fork();
   const initialView = storyDraft.viewFor(KEEPER);
+  const without = opts.withoutPackages?.length
+    ? [...opts.withoutPackages]
+    : undefined;
+  const summaryOnly = without !== undefined;
   const visibleItems = [...initialView.items.values()];
-  const hasThings = visibleItems.some((i) => i.type === "thing");
-  const hasPlaces = visibleItems.some((i) => i.type === "place");
-  const recordTool = buildRecordTool({ hasThings, hasPlaces });
+  const hasThings =
+    !summaryOnly && visibleItems.some((i) => i.type === "thing");
+  const hasPlaces =
+    !summaryOnly && visibleItems.some((i) => i.type === "place");
+  const recordTool = buildRecordTool(
+    summaryOnly ? { summaryOnly: true } : { hasThings, hasPlaces },
+  );
   const { messages: initialMessages, unseenStates } = buildKeeperMessages(
     initialView,
     storyDraft,
     story,
+    { summaryOnly },
   );
 
   if (unseenStates > 0)
@@ -482,11 +493,14 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
     const refused: string[] = [];
     for (const [field, add] of RECORD_FIELDS) {
       if (
+        summaryOnly ||
         (field === "gives" && !rec.hasThings) ||
         (field === "moves" && !rec.hasPlaces)
       ) {
-        if (Object.hasOwn(input, field) && input[field] !== undefined)
-          refused.push(`record has no field "${field}"`);
+        if (Object.hasOwn(input, field) && input[field] !== undefined) {
+          const line = `record has no field "${field}"`;
+          refused.push(summaryOnly ? dismiss(rec, line) : line);
+        }
         continue;
       }
       const entries = input[field] ?? [];
@@ -551,7 +565,12 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
 
   if (summaries.length > 0) {
     const summary = [...new Set(summaries)].join(" ");
-    storyDraft.push({ type: "kept", turn: story.turn, summary });
+    storyDraft.push({
+      type: "kept",
+      turn: story.turn,
+      summary,
+      ...(without ? { without } : {}),
+    });
     settleDraft.absorb(storyDraft);
     return { ok: true };
   }

@@ -20,17 +20,24 @@ import {
   type OpeningPlayer,
 } from "./opening.js";
 import {
-  buildView,
+  runPanelPress,
+  type Panel,
+  type PanelButton,
+  type PanelCell,
+  type PanelRow,
+  type PressRefusal,
+  type PressResult,
+} from "./panels.js";
+import {
   cmpRef,
   Draft,
   errorMessage,
   foldLog,
   packageOf,
   type Ending,
-  type GameView,
-  type HeldThing,
   type Notice,
 } from "./state/index.js";
+import { buildView, type GameView, type HeldThing } from "./view.js";
 import {
   eligibleEventTriggers,
   runConditionTriggers,
@@ -47,6 +54,7 @@ import type {
   Model,
   PlayerAction,
   Problem,
+  StoryPackage,
 } from "./types.js";
 
 const MAX_KEEPER_CATCHUP = 3;
@@ -58,6 +66,12 @@ export {
   type Limits,
   type Notice,
   type OpeningPlayer,
+  type Panel,
+  type PanelButton,
+  type PanelCell,
+  type PanelRow,
+  type PressRefusal,
+  type PressResult,
 };
 
 export interface OpenGameOptions {
@@ -103,6 +117,11 @@ export interface Game {
   ): Promise<TurnResult>;
   /** Back to the end of an earlier turn. Waits for a running settle, then truncates. */
   undo(toTurn: number): Promise<void>;
+  /** Sets off a panel button's effect without calling a model; recorded under the current turn. */
+  press(target: {
+    readonly view: string;
+    readonly item: string;
+  }): Promise<PressResult>;
 }
 
 const toEntries = (
@@ -111,6 +130,33 @@ const toEntries = (
   events: readonly LogEvent[],
 ): LogEntry[] =>
   events.map((event, i) => ({ seq: afterSeq + i + 1, turn, event }));
+
+/** Snapshot of active packages for a story event, marking those that carry triggers, types, active effects, or code. */
+function recordStoryPackages(lib: Library): StoryPackage[] {
+  const withRules = new Set<string>([
+    ...lib.guards.keys(),
+    ...lib.turnEnds.keys(),
+  ]);
+  for (const ability of lib.abilities.values()) withRules.add(ability.package);
+  // lib.triggers includes both authored triggers and derived item-step triggers.
+  for (const trigger of lib.triggers.values()) withRules.add(trigger.package);
+  for (const item of lib.items.values()) {
+    if (
+      item.type === "type" ||
+      (item.type === "other" &&
+        item.effects !== undefined &&
+        Object.keys(item.effects).length > 0)
+    ) {
+      withRules.add(item.package);
+    }
+  }
+  return lib.packages
+    .map((p) => p.id)
+    .sort(cmpRef)
+    .map((id): StoryPackage =>
+      withRules.has(id) ? { id, rules: true } : { id },
+    );
+}
 
 export async function openGame(options: OpenGameOptions): Promise<Game> {
   const { id, library, store, models } = options;
@@ -145,15 +191,19 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
   }> = Promise.resolve({ ok: true, problems: [] });
   /** What came up while settling a turn again waits here until a play succeeds. */
   let recovered: { readonly turn: number; readonly problem: Problem }[] = [];
+  /** Incremented whenever play or undo moves the timeline, so queued presses go stale even across undo+play. */
+  let turnEpoch = 0;
 
   const currentPkgIds = library.packages.map((p) => p.id);
+  const currentPkgSet = new Set(currentPkgIds);
+  const currentStoryPackages = recordStoryPackages(library);
   const subsetLibraries = new Map<string, Library>();
   const libraryFor = (turn: number): Library => {
     const recorded = state.storyPackages.get(turn);
     if (!recorded) return library;
-    const allowed = new Set(recorded);
+    const allowed = new Set(recorded.map((p) => p.id));
     if (currentPkgIds.every((pkgId) => allowed.has(pkgId))) return library;
-    const key = recorded.join("\0");
+    const key = recorded.map((p) => p.id).join("\0");
     let sub = subsetLibraries.get(key);
     if (!sub) {
       sub = library.only(allowed);
@@ -161,6 +211,20 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
     }
     return sub;
   };
+  const missingRulePackagesFor = (turn: number): string[] => {
+    const recorded = state.storyPackages.get(turn);
+    if (!recorded) return [];
+    return recorded
+      .filter((p) => p.rules && !currentPkgSet.has(p.id))
+      .map((p) => p.id);
+  };
+  /**
+   * Missing rule-bearing packages for catching up `storyTurn`. Once a turn's
+   * `settled` skipped rules and recorded `without`, later catch-up keeps that
+   * exact list even if the packages are reinstalled.
+   */
+  const withoutFor = (storyTurn: number): readonly string[] =>
+    state.summaryOnlyTurns.get(storyTurn) ?? missingRulePackagesFor(storyTurn);
 
   const enqueue = <T>(work: () => Promise<T>): Promise<T> => {
     const run = tail.then(work, work);
@@ -189,14 +253,18 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
       const toKeep = state.unkeptTurns.slice(0, MAX_KEEPER_CATCHUP);
       const catchUpTurns = toKeep.filter((t) => t < turn);
       const keepCurrent = toKeep.includes(turn);
+      const currentMissingRules = missingRulePackagesFor(turn);
+      const summaryOnlyTurn = currentMissingRules.length > 0;
 
       // Older catch-up stories run only the keeper (never re-judged), using
-      // each story's own active packages so later plugins stay invisible to it.
+      // each story's own active packages; when a rule package is missing, keep only the summary.
       if (catchUpTurns.length > 0) {
         const catchUpSignal = AbortSignal.timeout(limits.settleMs);
         for (const storyTurn of catchUpTurns) {
           const story = state.stories.find((s) => s.turn === storyTurn);
           if (!story) continue;
+          const missingRules = withoutFor(storyTurn);
+          const summaryOnly = missingRules.length > 0;
           const catchUpDraft = new Draft(
             libraryFor(storyTurn),
             settleDraft.state,
@@ -208,6 +276,7 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
             model: models.keeper,
             budget,
             signal: catchUpSignal,
+            withoutPackages: summaryOnly ? missingRules : undefined,
           });
           if (!res.ok) {
             settleDraft.problems.push(...catchUpDraft.problems);
@@ -215,75 +284,104 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
             break;
           }
           settleDraft.absorb(catchUpDraft);
-          runConditionTriggers(settleDraft, random);
+          if (!summaryOnly && !summaryOnlyTurn) {
+            runConditionTriggers(settleDraft, random);
+          }
         }
       }
 
       if (keeperOk || lastTry) {
-        let turnDraft = settleDraft.fork();
         const currentStory = state.stories.find((s) => s.turn === turn);
-        const possibleEvents = new Set(
-          eligibleEventTriggers(turnDraft).map((t) => t.ref),
-        );
 
-        // Judge and keeper each get their own timeout so a slow judge cannot starve the keeper.
-        if (currentStory) {
-          const judgeSignal = AbortSignal.timeout(limits.settleMs);
-          const judgeRes = await runJudgeForStory({
-            turnDraft,
-            story: currentStory,
-            model: judgeModel,
-            random,
-            budget,
-            signal: judgeSignal,
-          });
-          if (!judgeRes.ok) {
-            judgeOk = false;
-            settleDraft.problems.push(...turnDraft.problems);
-            if (lastTry) {
-              // On the last try, drop partial judge work and proceed with the keeper.
-              turnDraft = settleDraft.fork();
-            }
-          }
-        }
-
-        const settleSignal = AbortSignal.timeout(limits.settleMs);
-        if (judgeOk || lastTry) {
+        if (summaryOnlyTurn) {
+          const settleSignal = AbortSignal.timeout(limits.settleMs);
+          let keptCurrent = false;
           if (keepCurrent && keeperOk && currentStory) {
             const keeperRes = await runKeeperForStory({
-              settleDraft: turnDraft,
-              possibleEvents,
+              settleDraft,
               story: currentStory,
               model: models.keeper,
               budget,
               signal: settleSignal,
+              withoutPackages: currentMissingRules,
             });
-            if (!keeperRes.ok) keeperOk = false;
+            if (keeperRes.ok) keptCurrent = true;
+            else keeperOk = false;
           }
-
-          // When the keeper fails before the last try, drop judge results too so retry starts clean.
           if (keeperOk || lastTry) {
-            settleDraft.absorb(turnDraft);
-          } else {
-            settleDraft.problems.push(...turnDraft.problems);
+            // Persist `without` on `settled` when `kept` was not written so later
+            // catch-up stays summary-only even if the missing packages return.
+            settleDraft.push(
+              keptCurrent || state.summaries.has(turn)
+                ? { type: "settled" }
+                : { type: "settled", without: currentMissingRules },
+            );
           }
-        }
+        } else {
+          let turnDraft = settleDraft.fork();
+          const possibleEvents = new Set(
+            eligibleEventTriggers(turnDraft).map((t) => t.ref),
+          );
 
-        // Condition triggers, onTurnEnd and every-turn build on the records, so they wait for a retry.
-        if ((judgeOk && keeperOk) || lastTry) {
-          const env: AbilityEnv = {
-            model: models.host,
-            random,
-            budget,
-            callCache,
-            signal: settleSignal,
-            codeMs: limits.codeMs,
-          };
-          runConditionTriggers(settleDraft, random);
-          await runTurnEnds(settleDraft, env);
-          runEveryTurnTriggers(settleDraft, random);
-          runConditionTriggers(settleDraft, random);
-          settleDraft.push({ type: "settled" });
+          // Judge and keeper each get their own timeout so a slow judge cannot starve the keeper.
+          if (currentStory) {
+            const judgeSignal = AbortSignal.timeout(limits.settleMs);
+            const judgeRes = await runJudgeForStory({
+              turnDraft,
+              story: currentStory,
+              model: judgeModel,
+              random,
+              budget,
+              signal: judgeSignal,
+            });
+            if (!judgeRes.ok) {
+              judgeOk = false;
+              settleDraft.problems.push(...turnDraft.problems);
+              if (lastTry) {
+                // On the last try, drop partial judge work and proceed with the keeper.
+                turnDraft = settleDraft.fork();
+              }
+            }
+          }
+
+          const settleSignal = AbortSignal.timeout(limits.settleMs);
+          if (judgeOk || lastTry) {
+            if (keepCurrent && keeperOk && currentStory) {
+              const keeperRes = await runKeeperForStory({
+                settleDraft: turnDraft,
+                possibleEvents,
+                story: currentStory,
+                model: models.keeper,
+                budget,
+                signal: settleSignal,
+              });
+              if (!keeperRes.ok) keeperOk = false;
+            }
+
+            // When the keeper fails before the last try, drop judge results too so retry starts clean.
+            if (keeperOk || lastTry) {
+              settleDraft.absorb(turnDraft);
+            } else {
+              settleDraft.problems.push(...turnDraft.problems);
+            }
+          }
+
+          // Condition triggers, onTurnEnd and every-turn build on the records, so they wait for a retry.
+          if ((judgeOk && keeperOk) || lastTry) {
+            const env: AbilityEnv = {
+              model: models.host,
+              random,
+              budget,
+              callCache,
+              signal: settleSignal,
+              codeMs: limits.codeMs,
+            };
+            runConditionTriggers(settleDraft, random);
+            await runTurnEnds(settleDraft, env);
+            runEveryTurnTriggers(settleDraft, random);
+            runConditionTriggers(settleDraft, random);
+            settleDraft.push({ type: "settled" });
+          }
         }
       }
 
@@ -320,14 +418,14 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
     const turn = state.unsettledTurn;
     const recorded = state.storyPackages.get(turn);
     const missingProblems: Problem[] = [];
-    if (recorded !== undefined) {
-      const currentIds = new Set(currentPkgIds);
-      for (const pkgId of recorded) {
-        if (!currentIds.has(pkgId)) {
+    // Missing rule packages are persisted on `kept.without` instead; only missing material packages emit a notice.
+    if (recorded !== undefined && missingRulePackagesFor(turn).length === 0) {
+      for (const { id: pkgId } of recorded) {
+        if (!currentPkgSet.has(pkgId)) {
           missingProblems.push({
             level: "notice",
             package: pkgId,
-            message: `Package "${pkgId}" was active on turn ${turn} but is no longer loaded, so its rules did not run while settling turn ${turn}.`,
+            message: `Package "${pkgId}" was active on turn ${turn} but is no longer loaded, so its material was absent while settling turn ${turn}.`,
           });
         }
       }
@@ -398,12 +496,13 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
       actions,
       text: hostRes.story,
       choices: [...hostRes.choices],
-      packages: library.packages.map((p) => p.id).sort(cmpRef),
+      packages: currentStoryPackages,
     });
     const hostEntries = toEntries(state.seq, turn, hostDraft.events);
     revision = await store.append(id, revision, hostEntries);
     entries = [...entries, ...hostEntries];
     state = foldLog(entries);
+    turnEpoch++;
 
     // First append is the point of no return; settle gets its own call budget and timeout.
     const earlierProblems = recovered.map((r) => r.problem);
@@ -427,7 +526,7 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
   }
 
   return {
-    view: () => buildView(library, state),
+    view: () => buildView(library, state, libraryFor(state.turn)),
     start: (player) =>
       enqueue(async () => {
         if (entries.length > 0) throw new Error("Game has already started");
@@ -450,9 +549,36 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
         let targetSeq = 0;
         for (const e of entries) if (e.turn <= toTurn) targetSeq = e.seq;
         revision = await store.truncate(id, revision, targetSeq);
+        if (targetSeq < state.seq) turnEpoch++;
         entries = entries.filter((e) => e.seq <= targetSeq);
         state = foldLog(entries);
         recovered = recovered.filter((r) => r.turn <= toTurn);
       }),
+    press: ({ view, item }) => {
+      const pressedEpoch = turnEpoch;
+      if (state.turn === 0) {
+        return Promise.reject(
+          new Error("Cannot press button: game has not started yet"),
+        );
+      }
+      return enqueue(async () => {
+        await pendingSettle;
+        if (turnEpoch !== pressedEpoch) {
+          return { ok: false, refusal: "stale" };
+        }
+        const { result, draft } = runPanelPress({
+          library: libraryFor(state.turn),
+          state,
+          target: { view, item },
+          random,
+        });
+        if (!result.ok || !draft || draft.events.length === 0) return result;
+        const nextEntries = toEntries(state.seq, state.turn, draft.events);
+        revision = await store.append(id, revision, nextEntries);
+        entries = [...entries, ...nextEntries];
+        state = foldLog(entries);
+        return result;
+      });
+    },
   };
 }

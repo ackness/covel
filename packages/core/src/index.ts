@@ -54,6 +54,12 @@ export {
   type Notice,
   type OpenGameOptions,
   type OpeningPlayer,
+  type Panel,
+  type PanelButton,
+  type PanelCell,
+  type PanelRow,
+  type PressRefusal,
+  type PressResult,
   type TurnResult,
 } from "./game.js";
 export {
