@@ -1,0 +1,13 @@
+type: state
+items:
+  - id: sky
+    value: clear
+    options: [clear, rain]
+---
+type: trigger
+items:
+  - id: bad-cmp
+    when:
+      sky: { min: 1 }
+    do:
+      - tell: impossible

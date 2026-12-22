@@ -13,6 +13,8 @@ output/
 debugs/
 # Model answers written by `pnpm e2e:replay --record`.
 tests/llm-replay/*/recording/
+# Intentionally broken YAML/Markdown fixtures whose exact lines are asserted in tests.
+packages/kit/tests/broken/
 
 apps/desktop/staging/
 packages/ai-provider/data/model-db.json
