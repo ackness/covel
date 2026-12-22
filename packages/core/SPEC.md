@@ -204,6 +204,9 @@ export default {
 Field shorthand is the same everywhere: a kind, or an object with `kind` and its
 limits.
 
+Keep everything a game must remember in states. A variable of the module is shared
+by all games, gone after a restart and not touched by undo.
+
 ## When something is wrong
 
 One broken item is skipped, and the report names its file, line, item and field.
