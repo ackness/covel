@@ -13,19 +13,22 @@ const PACKAGE = "[a-z0-9][a-z0-9-]*(?:/[a-z0-9][a-z0-9-]*)?";
 /** A character: an ID, a full name, or a display name that an agent uses. */
 const KEY = `(?:${PACKAGE}#)?[^\\[\\]#]*[^\\[\\]#\\s][^\\[\\]#]*`;
 const REF = new RegExp(
-  `^(?:(${PACKAGE})#)?(${NAME})(?:\\[(${KEY})\\])?((?:\\.${NAME})*)$`,
+  `^(?:(${PACKAGE})#)?(${NAME})(?:\\[(${KEY})\\])?((?:\\.${NAME}){0,6})$`,
   "u",
 );
-const MAX_LENGTH = 300;
+// Long enough for every ref that valid parts can form.
+const MAX_LENGTH = 1_500;
+const MAX_ID = 128;
+const MAX_PACKAGE_ID = 100;
 const ID = new RegExp(`^${NAME}$`, "u");
 const PACKAGE_ID = new RegExp(`^${PACKAGE}$`);
 
 export function isItemId(text: string): boolean {
-  return ID.test(text);
+  return text.length <= MAX_ID && ID.test(text);
 }
 
 export function isPackageId(text: string): boolean {
-  return PACKAGE_ID.test(text);
+  return text.length <= MAX_PACKAGE_ID && PACKAGE_ID.test(text);
 }
 
 export function parseRef(text: string): Ref | undefined {
@@ -52,9 +55,12 @@ export function formatRef(ref: Ref): string {
 
 /** An ID made from a name: "Old Lighthouse" becomes "old-lighthouse". */
 export function idFromName(name: string): string {
-  return name
+  const id = name
     .normalize("NFKC")
     .toLowerCase()
-    .replace(/[^\p{L}\p{N}_]+/gu, "-")
+    .replace(/[^\p{L}\p{N}_]+/gu, "-");
+  return [...id]
+    .slice(0, 64)
+    .join("")
     .replace(/^-+|-+$/g, "");
 }

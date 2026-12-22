@@ -1,4 +1,4 @@
-/** YAML, JSON and frontmatter parsing via doc.toJS() + toJson(), with line collection. */
+/** YAML, JSON and frontmatter parsing, with the line of every field. */
 import {
   isMap,
   isPair,
@@ -7,19 +7,19 @@ import {
   LineCounter,
   parseAllDocuments,
   parseDocument,
+  visit,
   type Node,
   type Pair,
   type YAMLMap,
 } from "yaml";
-import type { Json } from "../types.js";
-import { toJson } from "../values.js";
 import type { Report } from "./report.js";
 
 const stripBom = (s: string) => (s.startsWith("\uFEFF") ? s.slice(1) : s);
 const firstLine = (s: string) => s.split("\n", 1)[0]!.trim();
 
 export interface ParsedDoc {
-  readonly value: Json;
+  /** Not yet checked: aliases can build circular values, numbers can be infinite. */
+  readonly value: unknown;
   readonly line: number;
   readonly fields: Readonly<Record<string, number>>;
 }
@@ -29,7 +29,7 @@ export function parseDocs(
   format: "yaml" | "json",
   report: Report,
   offset = 0,
-): readonly ParsedDoc[] | undefined {
+): readonly ParsedDoc[] {
   const clean = stripBom(text);
   const lc = new LineCounter();
   if (format === "json") {
@@ -44,40 +44,55 @@ export function parseDocs(
       const line =
         probe.errors[0]?.linePos?.[0]?.line ??
         (pos ? clean.slice(0, Number(pos[1])).split("\n").length : 1);
-      return report(msg, { line });
+      report(msg, { line });
+      return [];
     }
   }
-  const docs = parseAllDocuments(clean, { lineCounter: lc, uniqueKeys: true });
-  let bad = false;
-  for (const doc of docs)
-    for (const err of doc.errors) {
+  const out: ParsedDoc[] = [];
+  // Each document stands for itself: one that is broken costs only itself.
+  for (const doc of parseAllDocuments(clean, {
+    lineCounter: lc,
+    // Checked below, where aliases count as well.
+    uniqueKeys: false,
+  })) {
+    let bad = false;
+    const fail = (message: string, line: number) => {
       bad = true;
-      report(firstLine(err.message), {
-        line: (err.linePos?.[0]?.line ?? 1) + offset,
+      report(message, { line: line + offset });
+    };
+    for (const err of doc.errors)
+      fail(firstLine(err.message), err.linePos?.[0]?.line ?? 1);
+    visit(doc, {
+      Map(_, map) {
+        const seen = new Set<string>();
+        for (const pair of map.items) {
+          const line = nodeLine(pair, lc);
+          // An alias as a key could replace another field unseen.
+          if (!isScalar(pair.key)) {
+            fail("a field name must be plain text", line);
+            continue;
+          }
+          const name = String(pair.key.value);
+          if (seen.has(name)) fail(`"${name}" is written twice`, line);
+          seen.add(name);
+        }
+      },
+    });
+    if (bad || doc.contents === null) continue;
+    const line = nodeLine(doc.contents, lc, offset);
+    try {
+      out.push({
+        value: doc.toJS({ maxAliasCount: 100 }),
+        line,
+        fields: isMap(doc.contents)
+          ? collectLines(doc.contents, lc, offset)
+          : {},
+      });
+    } catch (err) {
+      report(err instanceof Error ? firstLine(err.message) : "invalid YAML", {
+        line,
       });
     }
-  if (bad) return undefined;
-
-  const out: ParsedDoc[] = [];
-  for (const doc of docs) {
-    if (doc.contents === null) continue;
-    const line = nodeLine(doc.contents, lc, offset);
-    let raw: unknown;
-    try {
-      raw = doc.toJS({ maxAliasCount: 100 });
-    } catch (err) {
-      return report(
-        err instanceof Error ? firstLine(err.message) : "invalid YAML",
-        { line },
-      );
-    }
-    const checked = toJson(raw);
-    if (!checked.ok) return report(checked.reason, { line });
-    out.push({
-      value: checked.value,
-      line,
-      fields: isMap(doc.contents) ? collectLines(doc.contents, lc, offset) : {},
-    });
   }
   return out;
 }

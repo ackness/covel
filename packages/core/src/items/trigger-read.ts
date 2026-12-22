@@ -12,49 +12,54 @@ export function readWhen(
   report: Report,
 ): Condition | string | undefined {
   if (typeof raw === "string")
-    return raw.trim() || report('"when" cannot be empty');
+    return raw.trim() || report('"when" cannot be empty', { field: "when" });
   return isRecord(raw)
-    ? readCond(raw, report)
-    : report('"when" must be a condition object or a sentence');
+    ? readCond(raw, "when", report)
+    : report('"when" must be a condition object or a sentence', {
+        field: "when",
+      });
 }
 
+/** `at` is the field a part was written in, kept for reports after resolution. */
 function readCond(
-  raw: Readonly<Record<string, Json>>,
+  raw: Json,
+  at: string,
   report: Report,
 ): Condition | undefined {
+  if (!isRecord(raw))
+    return report("a condition must be an object", { field: at });
   const entries = Object.entries(raw);
-  if (!entries.length) return report("condition object cannot be empty");
-  const parts: Condition[] = [];
-  for (const [key, val] of entries) {
-    const sub = subReport(report, key);
+  if (!entries.length)
+    return report("condition object cannot be empty", { field: at });
+  const parts = entries.map(([key, val]): Condition | undefined => {
+    const field = `${at}.${key}`;
     if (key === "all" || key === "any") {
       if (!Array.isArray(val) || !val.length)
-        return sub(`"${key}" must be a non-empty list of conditions`);
-      const list: Condition[] = [];
-      for (let i = 0; i < val.length; i++) {
-        const er = subReport(sub, `[${i}]`);
-        const child = isRecord(val[i])
-          ? readCond(val[i]!, er)
-          : er(`entry in "${key}" must be a condition object`);
-        if (!child) return undefined;
-        list.push(child);
-      }
-      parts.push(key === "all" ? { all: list } : { any: list });
-    } else if (key === "not") {
-      const child = isRecord(val)
-        ? readCond(val, sub)
-        : sub('"not" must be a condition object');
-      if (!child) return undefined;
-      parts.push({ not: child });
-    } else {
-      if (key !== "turn" && !parseRef(key))
-        return sub(`invalid state reference "${key}"`);
-      const test = readComp(val, sub);
-      if (!test) return undefined;
-      parts.push({ state: key.trim(), test });
+        return report(`"${key}" must be a non-empty list of conditions`, {
+          field,
+        });
+      const list = complete(
+        val.map((entry, i) => readCond(entry, `${field}[${i}]`, report)),
+      );
+      return list && (key === "all" ? { all: list } : { any: list });
     }
-  }
-  return parts.length === 1 ? parts[0] : { all: parts };
+    if (key === "not") {
+      const not = readCond(val, field, report);
+      return not && { not };
+    }
+    if (key !== "turn" && !parseRef(key))
+      return report(`invalid state reference "${key}"`, { field });
+    const test = readComp(val, subReport(report, field));
+    return test && { state: key.trim(), test, at: field };
+  });
+  const all = complete(parts);
+  return all?.length === 1 ? all[0] : all && { all };
+}
+
+/** The list when nothing in it failed. Every entry has reported by then. */
+function complete<T>(list: readonly (T | undefined)[]): T[] | undefined {
+  const good = list.filter((entry): entry is T & {} => entry !== undefined);
+  return good.length === list.length ? good : undefined;
 }
 
 function readComp(raw: Json, report: Report): Comparison | undefined {
@@ -85,59 +90,64 @@ export function readDo(
   report: Report,
 ): readonly TriggerAction[] | undefined {
   if (!Array.isArray(raw) || !raw.length)
-    return report('"do" must be a non-empty list of actions');
-  const actions: TriggerAction[] = [];
-  for (let i = 0; i < raw.length; i++) {
-    const entry = raw[i]!;
-    const er = subReport(report, `[${i}]`);
-    if (!isRecord(entry)) return er('each action in "do" must be a mapping');
-    const keys = Object.keys(entry);
-    if (keys.length !== 1)
-      return er(
-        'each action in "do" must have exactly one of: set, add, tell, call',
-      );
-    const kind = keys[0]!;
-    const ar = subReport(er, kind);
-    if (!(ACTION_KINDS as readonly string[]).includes(kind))
-      return ar(`unknown trigger action "${kind}"`, {
-        hint: hintOf(nearest(kind, ACTION_KINDS, 1)),
-      });
+    return report('"do" must be a non-empty list of actions', { field: "do" });
+  return complete(
+    raw.flatMap((entry, i) => readAction(entry, `do[${i}]`, report)),
+  );
+}
 
-    const body = entry[kind]!;
-    if (kind === "tell") {
-      if (typeof body !== "string" || !body.trim())
-        return ar('"tell" must be non-empty text');
-      actions.push({ kind: "tell", text: body });
-    } else if (kind === "set" || kind === "add") {
-      if (!isRecord(body) || !Object.keys(body).length)
-        return ar(`"${kind}" must map at least one state to a value`);
-      for (const [name, val] of Object.entries(body)) {
-        const sr = subReport(ar, name);
-        if (!parseRef(name)) return sr(`invalid state reference "${name}"`);
-        if (
-          kind === "add" &&
-          (typeof val !== "number" || !Number.isFinite(val))
-        )
-          return sr(`"add" value for "${name}" must be a number`);
-        actions.push(
-          kind === "add"
-            ? { kind: "add", state: name.trim(), value: val as number }
-            : { kind: "set", state: name.trim(), value: val },
-        );
-      }
-    } else {
-      if (!isRecord(body)) return ar('"call" must be a mapping with "ability"');
-      const r = reader(body, ar);
-      const [ability, rawInput] = [r.ref("ability"), r.raw("input")];
-      r.unknown("all", true);
-      if (!ability)
-        return r.raw("ability") === undefined
-          ? ar('"call" needs "ability"', { field: "ability" })
-          : undefined;
-      if (rawInput !== undefined && !isRecord(rawInput))
-        return ar('"call.input" must be a record', { field: "input" });
-      actions.push({ kind: "call", ability, input: rawInput ?? {} });
-    }
+function readAction(
+  entry: Json,
+  at: string,
+  report: Report,
+): (TriggerAction | undefined)[] {
+  const fail = (message: string, field: string, hint?: string) => [
+    report(message, { field, hint }),
+  ];
+  const [only, ...others] = isRecord(entry) ? Object.entries(entry) : [];
+  if (!only || others.length)
+    return fail(
+      'each action in "do" must have exactly one of: set, add, tell, call',
+      at,
+    );
+  const [kind, body] = only;
+  const field = `${at}.${kind}`;
+  if (kind === "tell")
+    return typeof body === "string" && body.trim()
+      ? [{ kind, text: body, at: field }]
+      : fail('"tell" must be non-empty text', field);
+  if (kind === "set" || kind === "add") {
+    if (!isRecord(body) || !Object.keys(body).length)
+      return fail(`"${kind}" must map at least one state to a value`, field);
+    return Object.entries(body).map(([name, value]) => {
+      const own = `${field}.${name}`;
+      if (!parseRef(name))
+        return report(`invalid state reference "${name}"`, { field: own });
+      const state = name.trim();
+      if (kind === "set") return { kind, state, value, at: own };
+      return typeof value === "number"
+        ? { kind, state, value, at: own }
+        : report(`"add" value for "${name}" must be a number`, {
+            field: own,
+          });
+    });
   }
-  return actions;
+  if (kind !== "call")
+    return fail(
+      `unknown trigger action "${kind}"`,
+      field,
+      hintOf(nearest(kind, ACTION_KINDS, 1)),
+    );
+
+  if (!isRecord(body))
+    return fail('"call" must be a mapping with "ability"', field);
+  const r = reader(body, subReport(report, field));
+  const ability = r.ref("ability");
+  const input = r.raw("input") ?? {};
+  r.unknown("all", true);
+  if (r.raw("ability") === undefined)
+    return fail('"call" needs "ability"', `${field}.ability`);
+  if (!isRecord(input))
+    return fail('"call.input" must be a record', `${field}.input`);
+  return [ability ? { kind, ability, input, at: field } : undefined];
 }
