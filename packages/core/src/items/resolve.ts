@@ -37,14 +37,7 @@ export type LocatedState =
 
 type Parts = Pick<
   Library,
-  | "packages"
-  | "problems"
-  | "start"
-  | "items"
-  | "abilities"
-  | "guards"
-  | "turnEnds"
-  | "unagreedEachRuns"
+  "packages" | "problems" | "start" | "items" | "runtimes" | "unagreedEachRuns"
 >;
 type Entry = {
   readonly type?: Item["type"];
@@ -143,7 +136,7 @@ function deriveItemSteps(item: OtherItem, typeItem: TypeItem): TriggerItem[] {
   });
 }
 
-/** Single constructor for Library; owns triggers, resolve, resolveAbility and about. */
+/** Single constructor for Library; owns triggers, resolve, resolveRuntime and about. */
 export function makeLibrary(parts: Parts): Library {
   const aboutMap = new Map<string, Item[]>();
   for (const item of parts.items.values()) {
@@ -156,33 +149,38 @@ export function makeLibrary(parts: Parts): Library {
   for (const list of aboutMap.values())
     list.sort((a, b) => (a.ref < b.ref ? -1 : 1));
   const triggers = buildTriggers(parts.items);
+  const callRuntimes = new Map<string, Entry>();
+  for (const [ref, rt] of parts.runtimes) {
+    if (rt.at === "call") {
+      callRuntimes.set(ref, {
+        ref: rt.ref,
+        package: rt.package,
+        id: rt.id,
+        name: rt.id,
+      });
+    }
+  }
+  const resolvableItems = new Map<string, Entry>();
+  for (const [ref, item] of parts.items) {
+    if (item.type !== "runtime") resolvableItems.set(ref, item);
+  }
   // Field by field: a library made from another must not take over its `only`.
-  const {
-    packages,
-    problems,
-    start,
-    items,
-    abilities,
-    guards,
-    turnEnds,
-    unagreedEachRuns,
-  } = parts;
+  const { packages, problems, start, items, runtimes, unagreedEachRuns } =
+    parts;
   return {
     packages,
     problems,
     start,
     items,
-    abilities,
-    guards,
-    turnEnds,
+    runtimes,
     ...(unagreedEachRuns && unagreedEachRuns.size > 0
       ? { unagreedEachRuns }
       : {}),
     triggers,
     resolve: (name, from, kinds) =>
-      resolveEntry(parts.items, name, from, true, kinds),
-    resolveAbility: (name, from) =>
-      resolveEntry(parts.abilities, name, from, false),
+      resolveEntry(resolvableItems, name, from, true, kinds),
+    resolveRuntime: (name, from) =>
+      resolveEntry(callRuntimes, name, from, false),
     about: (ref) => aboutMap.get(ref) ?? [],
   };
 }
@@ -207,7 +205,7 @@ export function restrictLibrary(
   sees: (item: Item) => boolean,
 ): Library {
   const shown = [...library.items.values()].filter(
-    (item) => sees(item) && item.type !== "trigger",
+    (item) => sees(item) && item.type !== "trigger" && item.type !== "runtime",
   );
   const refs = new Set(shown.map((item) => item.ref));
   const known = (ref?: string) => (ref && refs.has(ref) ? ref : undefined);

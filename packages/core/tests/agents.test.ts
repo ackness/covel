@@ -1,16 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
-  buildAbilityRegistry,
+  buildRuntimeRegistry,
   createCallBudget,
-  createTurnCallCache,
   handleLook,
-  invokeAbility,
+  invokeCallRuntime,
   parseChoices,
   resolveEventTrigger,
   runAgentLoop,
   runHostTurn,
   runKeeperForStory,
-  selectInitialAbilities,
+  selectInitialRuntimes,
 } from "../src/agents/index.js";
 import {
   buildHostMessages,
@@ -20,9 +19,10 @@ import { Draft, foldLog, placeOf, thingCount } from "../src/state/index.js";
 import { scriptedModel } from "../src/testing.js";
 import {
   PLAYER,
-  type AbilityCode,
+  type Json,
   type ModelTool,
   type Problem,
+  type RuntimeContext,
   type StateItem,
   type ThingItem,
 } from "../src/types.js";
@@ -33,6 +33,7 @@ import {
   makeNote,
   makePlace,
   makePlaybook,
+  makeRuntime,
   makeState,
   makeThing,
   makeTrigger,
@@ -138,65 +139,15 @@ describe("runAgentLoop", () => {
     expect(toolReplies[2]).toBe("Error: the tool failed.");
     expect(toolReplies[2]).not.toContain("secret stack detail");
   });
-
-  it("enforces the shared call budget across tool calls and concurrent ctx.ask", async () => {
-    const library = buildTestLibrary([
-      { id: "w", start: "s", items: [makeNote("w", "s")] },
-      {
-        id: "p",
-        code: {
-          abilities: {
-            spam: {
-              description: "calls ask many times",
-              async run(_input, ctx) {
-                const results = await Promise.allSettled(
-                  Array.from({ length: 6 }, (_, i) => ctx.ask(`q${i}`)),
-                );
-                return {
-                  ok: results.filter((r) => r.status === "fulfilled").length,
-                  fail: results.filter((r) => r.status === "rejected").length,
-                };
-              },
-            },
-          },
-        },
-      },
-    ]);
-
-    const budget = createCallBudget(4);
-    const askModel = scriptedModel(["a1", "a2", "a3"]);
-    const draft = new Draft(library, foldLog([]));
-    const ability = library.abilities.get("p#spam")!;
-
-    // Spend 1 call for the ability invocation itself, leaving 3 for ctx.ask.
-    const res = await invokeAbility(
-      draft,
-      ability,
-      { kind: "host" },
-      {},
-      {
-        model: askModel,
-        random: () => 0.5,
-        budget,
-        callCache: createTurnCallCache(),
-        signal: new AbortController().signal,
-        codeMs: 20_000,
-        spendBudget: true,
-      },
-    );
-
-    expect(res).toEqual({ output: { ok: 3, fail: 3 } });
-    expect(askModel.requests).toHaveLength(3);
-    expect(budget.remaining()).toBe(0);
-  });
 });
 
-describe("ability registry, isolation, timeout, dedupe, and look", () => {
-  it("assigns collision-free tool names under 64 chars and preserves them when >12 abilities exist", () => {
+describe("runtime registry, isolation, timeout, dedupe, and look", () => {
+  it("assigns collision-free tool names under 64 chars and preserves them when >12 call runtimes exist", () => {
     const longPkg = "a".repeat(60);
-    const noop: AbilityCode = { description: "x", run: () => 1 };
-    const extraAbilities: Record<string, AbilityCode> = {};
-    for (let i = 1; i <= 14; i++) extraAbilities[`act${i}`] = noop;
+    const noopFn = () => 1;
+    const bulkItems = Array.from({ length: 14 }, (_, i) =>
+      makeRuntime("bulk", `act${i + 1}`, { description: "x", fn: "noop" }),
+    );
 
     const library = buildTestLibrary([
       {
@@ -205,14 +156,33 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
         suggests: ["c"],
         items: [makeNote("w", "s")],
       },
-      { id: "a", code: { abilities: { roll: noop } } },
-      { id: "b", code: { abilities: { roll: noop, look: noop } } },
-      { id: "c", code: { abilities: { a_roll: noop } } },
-      { id: longPkg, code: { abilities: { roll: noop } } },
-      { id: "bulk", code: { abilities: extraAbilities } },
+      {
+        id: "a",
+        items: [makeRuntime("a", "roll", { description: "x", fn: "noop" })],
+        code: { noop: noopFn },
+      },
+      {
+        id: "b",
+        items: [
+          makeRuntime("b", "roll", { description: "x", fn: "noop" }),
+          makeRuntime("b", "look", { description: "x", fn: "noop" }),
+        ],
+        code: { noop: noopFn },
+      },
+      {
+        id: "c",
+        items: [makeRuntime("c", "a_roll", { description: "x", fn: "noop" })],
+        code: { noop: noopFn },
+      },
+      {
+        id: longPkg,
+        items: [makeRuntime(longPkg, "roll", { description: "x", fn: "noop" })],
+        code: { noop: noopFn },
+      },
+      { id: "bulk", items: bulkItems, code: { noop: noopFn } },
     ]);
 
-    const reg = buildAbilityRegistry(library);
+    const reg = buildRuntimeRegistry(library);
     const names = [...reg.toolNameOf.values()];
     expect(new Set(names).size).toBe(names.length);
     for (const name of names) {
@@ -225,15 +195,15 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
     );
     expect(reg.toolNameOf.get("a#roll")).not.toBe(reg.toolNameOf.get("b#roll"));
 
-    // Initial selection caps at 12 and puts recent & suggested abilities first.
-    const initial = selectInitialAbilities(library, ["bulk#act14"], 12);
+    // Initial selection caps at 12 and puts recent & suggested runtimes first.
+    const initial = selectInitialRuntimes(library, ["bulk#act14"], 12);
     expect(initial).toHaveLength(12);
     expect(initial[0]).toBe("bulk#act14");
     expect(initial).toContain("c#a_roll");
   });
 
-  it("hides other packages' secrets from abilities, returns copies, and closes ctx after run", async () => {
-    let leakedCtx: Parameters<AbilityCode["run"]>[1] | undefined;
+  it("hides other packages' secrets from runtimes, returns copies, and closes ctx after run", async () => {
+    let leakedCtx: RuntimeContext | undefined;
     const library = buildTestLibrary([
       {
         id: "world",
@@ -260,58 +230,52 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
           makeState("plugin", "own-secret", { kind: "number" }, 9, {
             secret: true,
           }),
+          makeRuntime("plugin", "probe", {
+            description: "probes context isolation",
+            read: ["state", "note", "character", "own-secret"],
+          }),
         ],
         code: {
-          abilities: {
-            probe: {
-              description: "probes context isolation",
-              async run(_input, ctx) {
-                leakedCtx = ctx;
-                const bag = ctx.get("world#bag") as string[];
-                bag.push("tampered");
-                const items = ctx.items("note");
-                const chars = ctx.items("character");
-                let secretChangeErr = "";
-                try {
-                  await ctx.change({
-                    state: "world#secret-val",
-                    set: 1,
-                    why: "snoop",
-                  });
-                } catch (err) {
-                  secretChangeErr = (err as Error).message;
-                }
-                return {
-                  otherSecret: ctx.get("world#secret-val") ?? null,
-                  otherSecretChar: ctx.get("world#trust[world#spy]") ?? null,
-                  otherNote: ctx.item("world#hidden-note") ? true : false,
-                  ownSecret: ctx.get("own-secret") ?? null,
-                  sawSecretNoteInItems: items.some(
-                    (i) => i.ref === "world#hidden-note",
-                  ),
-                  sawSecretCharInItems: chars.some(
-                    (i) => i.ref === "world#spy",
-                  ),
-                  secretChangeErr,
-                };
-              },
-            },
+          probe(_input: unknown, ctx: RuntimeContext) {
+            leakedCtx = ctx;
+            const bag = ctx.get("world#bag") as string[];
+            bag.push("tampered");
+            const items = ctx.items("note");
+            const chars = ctx.items("character");
+            let secretChangeErr = "";
+            try {
+              ctx.change({
+                state: "world#secret-val",
+                set: 1,
+                why: "snoop",
+              });
+            } catch (err) {
+              secretChangeErr = (err as Error).message;
+            }
+            return {
+              otherSecret: ctx.get("world#secret-val") ?? null,
+              otherSecretChar: ctx.get("world#trust[world#spy]") ?? null,
+              otherNote: ctx.item("world#hidden-note") ? true : false,
+              ownSecret: ctx.get("own-secret") ?? null,
+              sawSecretNoteInItems: items.some(
+                (i) => i.ref === "world#hidden-note",
+              ),
+              sawSecretCharInItems: chars.some((i) => i.ref === "world#spy"),
+              secretChangeErr,
+            };
           },
         },
       },
     ]);
 
     const draft = new Draft(library, foldLog([]));
-    const res = await invokeAbility(
+    const res = await invokeCallRuntime(
       draft,
-      library.abilities.get("plugin#probe")!,
+      library.runtimes.get("plugin#probe")!,
       { kind: "host" },
       {},
       {
-        model: scriptedModel([]),
         random: () => 0.5,
-        budget: createCallBudget(30),
-        callCache: createTurnCallCache(),
         signal: new AbortController().signal,
         codeMs: 20_000,
       },
@@ -325,16 +289,16 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
         ownSecret: 9,
         sawSecretNoteInItems: false,
         sawSecretCharInItems: false,
-        secretChangeErr: 'unknown state "world#secret-val"',
+        secretChangeErr: expect.stringContaining("another package"),
       },
     });
     // Mutating returned array from ctx.get did not alter stored state.
     expect(draft.value({ kind: "host" }, "world#bag")).toEqual(["rope"]);
     // Context stops working after run ends.
     expect(() => leakedCtx!.get("own-secret")).toThrow("no longer active");
-    await expect(
+    expect(() =>
       leakedCtx!.change({ state: "own-secret", set: 1, why: "late" }),
-    ).rejects.toThrow("no longer active");
+    ).toThrow("no longer active");
   });
 
   it("lets code name a character the way the host does, but not a foreign state", async () => {
@@ -357,42 +321,42 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
             each: "character",
             byOwner: true,
           }),
+          makeRuntime("duel", "strike", {
+            description: "Resolve one blow.",
+            input: { target: "text" },
+            read: ["character"],
+            writes: ["hp"],
+          }),
         ],
         code: {
-          abilities: {
-            strike: {
-              description: "Resolve one blow.",
-              input: { target: "text" },
-              async run({ target }, ctx) {
-                const left = await ctx.change({
-                  state: `hp[${target}]`,
-                  add: -3,
-                  why: "hit",
-                });
-                return {
-                  who: ctx.item(String(target))?.ref ?? null,
-                  left,
-                  read: ctx.get(`hp[${target}]`) ?? null,
-                  oil: ctx.get("oil") ?? null,
-                };
-              },
-            },
+          strike(
+            { target }: Readonly<Record<string, Json>>,
+            ctx: RuntimeContext,
+          ) {
+            const left = ctx.change({
+              state: `hp[${target}]`,
+              add: -3,
+              why: "hit",
+            });
+            return {
+              who: ctx.item(String(target))?.ref ?? null,
+              left,
+              read: ctx.get(`hp[${target}]`) ?? null,
+              oil: ctx.get("oil") ?? null,
+            };
           },
         },
       },
     ]);
     const draft = new Draft(library, foldLog([]));
     const strike = (target: string) =>
-      invokeAbility(
+      invokeCallRuntime(
         draft,
-        library.abilities.get("duel#strike")!,
+        library.runtimes.get("duel#strike")!,
         { kind: "host" },
         { target },
         {
-          model: scriptedModel([]),
           random: () => 0.5,
-          budget: createCallBudget(30),
-          callCache: createTurnCallCache(),
           signal: new AbortController().signal,
           codeMs: 20_000,
         },
@@ -404,47 +368,45 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
     expect(await strike("玛拉")).toEqual(hit(7));
     expect(await strike("mara")).toEqual(hit(4));
     expect(await strike("world#mara")).toEqual(hit(1));
-    expect(await strike("双子")).toEqual({ error: "the ability failed" });
+    expect(await strike("双子")).toEqual({ error: "the runtime failed" });
     expect(draft.problems.map((p) => p.message)).toEqual([
       expect.stringContaining('character "双子" is ambiguous'),
     ]);
   });
 
-  it("drops changes and reports a problem when an ability times out", async () => {
-    let lateCtx: Parameters<AbilityCode["run"]>[1] | undefined;
+  it("drops changes and reports a problem when a runtime times out", async () => {
+    let lateCtx: RuntimeContext | undefined;
 
     const library = buildTestLibrary([
       { id: "w", start: "s", items: [makeNote("w", "s")] },
       {
         id: "p",
-        items: [makeState("p", "oil", { kind: "number" }, 10)],
+        items: [
+          makeState("p", "oil", { kind: "number" }, 10),
+          makeRuntime("p", "slow", {
+            description: "hangs",
+            writes: ["oil"],
+          }),
+        ],
         code: {
-          abilities: {
-            slow: {
-              description: "hangs",
-              async run(_input, ctx) {
-                lateCtx = ctx;
-                await ctx.change({ state: "oil", set: 0, why: "before hang" });
-                await new Promise(() => {});
-                return null;
-              },
-            },
+          async slow(_input: unknown, ctx: RuntimeContext) {
+            lateCtx = ctx;
+            ctx.change({ state: "oil", set: 0, why: "before hang" });
+            await new Promise(() => {});
+            return null;
           },
         },
       },
     ]);
 
     const draft = new Draft(library, foldLog([]));
-    const res = await invokeAbility(
+    const res = await invokeCallRuntime(
       draft,
-      library.abilities.get("p#slow")!,
+      library.runtimes.get("p#slow")!,
       { kind: "host" },
       {},
       {
-        model: scriptedModel([]),
         random: () => 0.5,
-        budget: createCallBudget(30),
-        callCache: createTurnCallCache(),
         signal: new AbortController().signal,
         codeMs: 40,
       },
@@ -456,12 +418,12 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
       true,
     );
     expect(draft.value({ kind: "host" }, "p#oil")).toBe(10);
-    await expect(
+    expect(() =>
       lateCtx!.change({ state: "oil", set: 1, why: "late write" }),
-    ).rejects.toThrow("no longer active");
+    ).toThrow("no longer active");
   });
 
-  it("keeps child problems (such as a throwing guard) when failed code drops its events", async () => {
+  it("keeps child problems (such as a throwing check) when failed code drops its events", async () => {
     const library = buildTestLibrary([
       { id: "w", start: "s", items: [makeNote("w", "s")] },
       {
@@ -469,37 +431,37 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
         items: [
           makeState("p", "oil", { kind: "number" }, 10),
           makeState("p", "fragile", { kind: "number" }, 5),
+          makeRuntime("p", "chk-fragile", {
+            at: "check",
+            on: "fragile",
+            fn: "checkFragile",
+          }),
+          makeRuntime("p", "risky", {
+            description: "triggers a throwing check then fails",
+            writes: ["oil", "fragile"],
+          }),
         ],
         code: {
-          guard(change) {
-            if (change.state === "p#fragile") throw new Error("guard exploded");
-            return undefined;
+          checkFragile() {
+            throw new Error("check exploded");
           },
-          abilities: {
-            risky: {
-              description: "triggers a throwing guard then fails",
-              async run(_input, ctx) {
-                await ctx.change({ state: "oil", set: 1, why: "dropped" });
-                await ctx.change({ state: "fragile", set: 2, why: "boom" });
-                return null;
-              },
-            },
+          risky(_input: unknown, ctx: RuntimeContext) {
+            ctx.change({ state: "oil", set: 1, why: "dropped" });
+            ctx.change({ state: "fragile", set: 2, why: "boom" });
+            return null;
           },
         },
       },
     ]);
 
     const draft = new Draft(library, foldLog([]));
-    const res = await invokeAbility(
+    const res = await invokeCallRuntime(
       draft,
-      library.abilities.get("p#risky")!,
+      library.runtimes.get("p#risky")!,
       { kind: "host" },
       {},
       {
-        model: scriptedModel([]),
         random: () => 0.5,
-        budget: createCallBudget(30),
-        callCache: createTurnCallCache(),
         signal: new AbortController().signal,
         codeMs: 20_000,
       },
@@ -508,25 +470,21 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
     expect("error" in res).toBe(true);
     // Child events were dropped...
     expect(draft.value({ kind: "host" }, "p#oil")).toBe(10);
-    // ...but child's guard problem reached the parent draft alongside the ability error.
+    // ...but child's check problem reached the parent draft alongside the runtime error.
     const msgs = draft.problems.map((p) => p.message).join("\n");
-    expect(msgs).toContain("guard exploded");
-    expect(msgs).toContain('Ability "p#risky" threw');
+    expect(msgs).toContain("check exploded");
+    expect(msgs).toContain('Runtime "p#risky" threw');
   });
 
-  it("deduplicates same ability + sameJson input within a turn regardless of key order, and look adds hidden abilities on the next step", async () => {
+  it("deduplicates same call runtime + sameJson input within a turn regardless of key order, and look adds hidden runtimes on the next step", async () => {
     let calls = 0;
-    const extra: Record<string, AbilityCode> = {};
-    for (let i = 1; i <= 13; i++) {
-      extra[`skill${i}`] = {
-        description: `Skill ${i} about alchemy`,
+    const extraItems = Array.from({ length: 13 }, (_, idx) =>
+      makeRuntime("p", `skill${idx + 1}`, {
+        description: `Skill ${idx + 1} about alchemy`,
         input: { a: "number", b: "number" },
-        run(input) {
-          calls++;
-          return { sum: (input.a as number) + (input.b as number), calls };
-        },
-      };
-    }
+        fn: "addSkill",
+      }),
+    );
 
     const library = buildTestLibrary([
       {
@@ -546,29 +504,35 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
       },
       {
         id: "p",
-        code: { abilities: extra },
+        items: extraItems,
+        code: {
+          addSkill(input: Readonly<Record<string, Json>>) {
+            calls++;
+            return { sum: (input.a as number) + (input.b as number), calls };
+          },
+        },
       },
     ]);
 
-    const reg = buildAbilityRegistry(library);
+    const reg = buildRuntimeRegistry(library);
     const draft = new Draft(library, foldLog([]));
 
     // skill9 is sorted after skill1, skill10..13, skill2..8 -> outside top 12 initially.
-    const initial = selectInitialAbilities(library, [], 12);
-    const hiddenRef = [...library.abilities.keys()].find(
+    const initial = selectInitialRuntimes(library, [], 12);
+    const hiddenRef = [...library.runtimes.keys()].find(
       (ref) => !initial.includes(ref),
     )!;
     const hiddenTool = reg.toolNameOf.get(hiddenRef)!;
 
     const model = scriptedModel([
-      // Step 1: look at Mara (about + character states) and look up the hidden ability.
+      // Step 1: look at Mara (about + character states) and look up the hidden runtime.
       {
         toolCalls: [
           { name: "look", input: { ref: "Mara" } },
           { name: "look", input: { ref: hiddenRef } },
         ],
       },
-      // Step 2: newly discovered ability is now in tools; call twice with reversed key order.
+      // Step 2: newly discovered runtime is now in tools; call twice with reversed key order.
       {
         toolCalls: [
           { name: hiddenTool, input: { a: 2, b: 3 } },
@@ -586,9 +550,8 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
       actions: [{ text: "Try alchemy" }],
       model,
       random: () => 0.5,
-      abilityRegistry: reg,
+      runtimeRegistry: reg,
       budget: createCallBudget(30),
-      callCache: createTurnCallCache(),
       signal: new AbortController().signal,
       codeMs: 20_000,
     });
@@ -855,8 +818,8 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
     const ctx = {
       draft,
       state,
-      registry: buildAbilityRegistry(library),
-      activeAbilities: new Set<string>(),
+      registry: buildRuntimeRegistry(library),
+      activeRuntimes: new Set<string>(),
     };
 
     const hits = handleLook({ query: "lighthouse beacon" }, ctx);
@@ -881,7 +844,7 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
     expect(doc).toContain("w#vance (Dr. Vance)");
   });
 
-  it("calls abilities without a receiver so they cannot mutate their own ref or description", async () => {
+  it("calls runtimes without a receiver so they cannot mutate their own ref or description", async () => {
     let sawThisType = "unset";
     const library = buildTestLibrary([
       {
@@ -894,19 +857,20 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
       },
       {
         id: "p",
+        items: [
+          makeRuntime("p", "test", {
+            description: "original description",
+            input: { n: "number" },
+            read: ["state"],
+          }),
+        ],
         code: {
-          abilities: {
-            test: {
-              description: "original description",
-              input: { n: "number" },
-              run(this: unknown, _input, ctx) {
-                sawThisType = typeof this;
-                if (this && typeof this === "object") {
-                  (this as { ref?: string }).ref = "w#test";
-                }
-                return { secret: ctx.get("w#secret") ?? null };
-              },
-            },
+          test(this: unknown, _input: unknown, ctx: RuntimeContext) {
+            sawThisType = typeof this;
+            if (this && typeof this === "object") {
+              (this as { ref?: string }).ref = "w#test";
+            }
+            return { secret: ctx.get("w#secret") ?? null };
           },
         },
       },
@@ -914,24 +878,21 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
 
     const draft = new Draft(library, foldLog([]));
     const env = {
-      model: scriptedModel([]),
       random: () => 0.5,
-      budget: createCallBudget(10),
-      callCache: createTurnCallCache(),
       signal: new AbortController().signal,
       codeMs: 5_000,
     };
-    const ability = library.abilities.get("p#test")!;
-    const r1 = await invokeAbility(
+    const rt = library.runtimes.get("p#test")!;
+    const r1 = await invokeCallRuntime(
       draft,
-      ability,
+      rt,
       { kind: "host" },
       { n: 1 },
       env,
     );
-    const r2 = await invokeAbility(
+    const r2 = await invokeCallRuntime(
       draft,
-      ability,
+      rt,
       { kind: "host" },
       { n: 2 },
       env,
@@ -941,9 +902,9 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
     expect(r1).toEqual({ output: { secret: null } });
     expect(r2).toEqual({ output: { secret: null } });
     expect(
-      draft.events.filter((e) => e.type === "call").map((e) => e.ability),
+      draft.events.filter((e) => e.type === "call").map((e) => e.runtime),
     ).toEqual(["p#test", "p#test"]);
-    expect(ability.description).toBe("original description");
+    expect(rt.description).toBe("original description");
   });
 
   it("omits excess events from # Events with a count, accepts unlisted eligible events in settle, and refuses unknown or ineligible events", async () => {
@@ -1011,9 +972,8 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
       actions: [{ text: "go" }],
       model,
       random: () => 0.5,
-      abilityRegistry: buildAbilityRegistry(library),
+      runtimeRegistry: buildRuntimeRegistry(library),
       budget: createCallBudget(10),
-      callCache: createTurnCallCache(),
       signal: new AbortController().signal,
       codeMs: 5_000,
     });
@@ -1166,9 +1126,8 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
         draws++;
         return 0.2; // < 0.5 succeeds!
       },
-      abilityRegistry: buildAbilityRegistry(library),
+      runtimeRegistry: buildRuntimeRegistry(library),
       budget: createCallBudget(10),
-      callCache: createTurnCallCache(),
       signal: new AbortController().signal,
       codeMs: 5_000,
     });
@@ -1302,9 +1261,8 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
       actions: [{ text: "Lend Mara a lamp" }],
       model: hostModel,
       random: () => 0.1,
-      abilityRegistry: buildAbilityRegistry(library),
+      runtimeRegistry: buildRuntimeRegistry(library),
       budget: createCallBudget(10),
-      callCache: createTurnCallCache(),
       signal: new AbortController().signal,
       codeMs: 5_000,
     });
@@ -1464,9 +1422,8 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
       actions: [{ text: "Look around" }],
       model,
       random: () => 0.5,
-      abilityRegistry: buildAbilityRegistry(library),
+      runtimeRegistry: buildRuntimeRegistry(library),
       budget: createCallBudget(10),
-      callCache: createTurnCallCache(),
       signal: new AbortController().signal,
       codeMs: 5_000,
     });
@@ -1609,9 +1566,8 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
       actions: [{ text: "Trade lamps" }],
       model,
       random: () => 0.9, // >= 0.3 -> held-chance misses!
-      abilityRegistry: buildAbilityRegistry(library),
+      runtimeRegistry: buildRuntimeRegistry(library),
       budget: createCallBudget(10),
-      callCache: createTurnCallCache(),
       signal: new AbortController().signal,
       codeMs: 5_000,
     });
@@ -1872,9 +1828,8 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
       actions: [{ text: "Trade" }],
       model,
       random: () => 0.9,
-      abilityRegistry: buildAbilityRegistry(library),
+      runtimeRegistry: buildRuntimeRegistry(library),
       budget: createCallBudget(15),
-      callCache: createTurnCallCache(),
       signal: new AbortController().signal,
       codeMs: 5_000,
     });
@@ -1939,9 +1894,8 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
       actions: [{ text: "Give lamp" }],
       model: dropModel,
       random: () => 0.5,
-      abilityRegistry: buildAbilityRegistry(library),
+      runtimeRegistry: buildRuntimeRegistry(library),
       budget: createCallBudget(10),
-      callCache: createTurnCallCache(),
       signal: new AbortController().signal,
       codeMs: 5_000,
     });
@@ -2169,9 +2123,8 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
       actions: [{ text: "Ring bell" }],
       model: m1,
       random: () => 0.5,
-      abilityRegistry: buildAbilityRegistry(library),
+      runtimeRegistry: buildRuntimeRegistry(library),
       budget: createCallBudget(10),
-      callCache: createTurnCallCache(),
       signal: new AbortController().signal,
       codeMs: 5_000,
     });
@@ -2196,9 +2149,8 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
       actions: [{ text: "Wait" }],
       model: m2,
       random: () => 0.5,
-      abilityRegistry: buildAbilityRegistry(library),
+      runtimeRegistry: buildRuntimeRegistry(library),
       budget: createCallBudget(10),
-      callCache: createTurnCallCache(),
       signal: new AbortController().signal,
       codeMs: 5_000,
     });
@@ -2222,9 +2174,8 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
       actions: [{ text: "Check and ring" }],
       model: m3,
       random: () => 0.5,
-      abilityRegistry: buildAbilityRegistry(library),
+      runtimeRegistry: buildRuntimeRegistry(library),
       budget: createCallBudget(10),
-      callCache: createTurnCallCache(),
       signal: new AbortController().signal,
       codeMs: 5_000,
     });
@@ -2375,9 +2326,8 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
       actions: [{ text: "Look at the harbor" }],
       model,
       random: () => 0.9,
-      abilityRegistry: buildAbilityRegistry(library),
+      runtimeRegistry: buildRuntimeRegistry(library),
       budget: createCallBudget(10),
-      callCache: createTurnCallCache(),
       signal: new AbortController().signal,
       codeMs: 5_000,
     });
@@ -2525,23 +2475,23 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
         id: "w",
         name: hugePkgName,
         start: "start",
-        items: [makeNote("w", "start", { name: "Opening", text: longNote })],
-      },
-      {
-        id: "p",
         items: [
-          makeNote("p", "mara", {
+          makeNote("w", "start", { name: "Opening", text: longNote }),
+          makeNote("w", "mara", {
             name: "Mara Note",
             text: "NOTE_BODY_MARKER about Mara.",
           }),
         ],
+      },
+      {
+        id: "p",
+        items: [
+          makeRuntime("p", "mara", {
+            description: "ABILITY_DESC_MARKER for Mara.",
+          }),
+        ],
         code: {
-          abilities: {
-            mara: {
-              description: "ABILITY_DESC_MARKER for Mara.",
-              run: () => "ok",
-            },
-          },
+          mara: () => "ok",
         },
       },
     ]);
@@ -2605,8 +2555,8 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
     const ctx = {
       draft,
       state,
-      registry: buildAbilityRegistry(library),
-      activeAbilities: new Set<string>(),
+      registry: buildRuntimeRegistry(library),
+      activeRuntimes: new Set<string>(),
     };
     const lookedNote = handleLook({ ref: "w#start" }, ctx);
     expect(lookedNote.length).toBeLessThanOrEqual(6_000);
@@ -2618,14 +2568,14 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
     expect(lookedStory.match(/<story /g)).toHaveLength(1);
     expect(lookedStory.match(/<\/story>/g)).toHaveLength(1);
 
-    // Item + ability sharing ref p#mara: look returns both, item first, no prefixes.
-    const shared = handleLook({ ref: "p#mara" }, ctx);
+    // Item + call runtime sharing id "mara": look returns both, item first, no prefixes.
+    const shared = handleLook({ ref: "mara" }, ctx);
     expect(shared).toContain("NOTE_BODY_MARKER");
     expect(shared).toContain("ABILITY_DESC_MARKER");
     expect(shared.indexOf("NOTE_BODY_MARKER")).toBeLessThan(
       shared.indexOf("ABILITY_DESC_MARKER"),
     );
-    expect(ctx.activeAbilities.has("p#mara")).toBe(true);
+    expect(ctx.activeRuntimes.has("p#mara")).toBe(true);
   });
 });
 
@@ -2652,9 +2602,8 @@ describe("places and things: prompts, tools, look, create, and keeper dedupe", (
       actions: [{ text: "wait" }],
       model: hostModel,
       random: () => 0.5,
-      abilityRegistry: buildAbilityRegistry(library),
+      runtimeRegistry: buildRuntimeRegistry(library),
       budget: createCallBudget(10),
-      callCache: createTurnCallCache(),
       signal: new AbortController().signal,
       codeMs: 5_000,
     });
@@ -2792,8 +2741,8 @@ describe("places and things: prompts, tools, look, create, and keeper dedupe", (
     const ctx = {
       draft,
       state,
-      registry: buildAbilityRegistry(library),
-      activeAbilities: new Set<string>(),
+      registry: buildRuntimeRegistry(library),
+      activeRuntimes: new Set<string>(),
     };
     const lookMara = handleLook({ ref: "Mara" }, ctx);
     expect(lookMara).toContain("At: Tower (w#tower)");
@@ -2869,9 +2818,8 @@ describe("places and things: prompts, tools, look, create, and keeper dedupe", (
       actions: [{ text: "explore" }],
       model,
       random: () => 0.5,
-      abilityRegistry: buildAbilityRegistry(library),
+      runtimeRegistry: buildRuntimeRegistry(library),
       budget: createCallBudget(10),
-      callCache: createTurnCallCache(),
       signal: new AbortController().signal,
       codeMs: 5_000,
     });
@@ -3038,8 +2986,8 @@ describe("places and things: prompts, tools, look, create, and keeper dedupe", (
         {
           draft,
           state: draft.state,
-          registry: buildAbilityRegistry(library),
-          activeAbilities: new Set(),
+          registry: buildRuntimeRegistry(library),
+          activeRuntimes: new Set(),
         },
       );
     expect(look("player")).toContain("no character chosen yet");
@@ -3233,9 +3181,8 @@ describe("places and things: prompts, tools, look, create, and keeper dedupe", (
       actions: [{ text: "act" }],
       model: hModel,
       random: () => 0.5,
-      abilityRegistry: buildAbilityRegistry(hostLib),
+      runtimeRegistry: buildRuntimeRegistry(hostLib),
       budget: createCallBudget(15),
-      callCache: createTurnCallCache(),
       signal: new AbortController().signal,
       codeMs: 5_000,
     });

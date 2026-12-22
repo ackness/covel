@@ -759,8 +759,9 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     });
     const quests = loadPackage(
       files({
-        "package.yaml": QUEST_PLUGIN_YAML,
-        "code/index.js": "export default {}",
+        "package.yaml": `${QUEST_PLUGIN_YAML}  - { type: runtime, id: watch, at: after, function: watch, read: [quest] }
+`,
+        "code/index.js": "",
       }),
     );
 
@@ -769,7 +770,10 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
       [
         "quests",
         {
-          onTurnEnd(ctx) {
+          watch(
+            _input: unknown,
+            ctx: import("../src/types.js").RuntimeContext,
+          ) {
             for (const it of ctx.items("quest")) seenByPluginCode.push(it.ref);
             if (ctx.item("harbor#hidden-q"))
               seenByPluginCode.push("direct:harbor#hidden-q");
@@ -852,8 +856,9 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     const quests = loadPackage(
       files({
         "package.yaml": `${QUEST_PLUGIN_YAML}  - { type: type, id: profile, name: Character, fields: { mood: text } }
+  - { type: runtime, id: scan, at: after, function: scan, read: [quest, character, profile] }
 `,
-        "code/index.js": "export default {}",
+        "code/index.js": "",
       }),
     );
     const seen: Record<string, string[]> = {};
@@ -864,7 +869,10 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
         [
           "quests",
           {
-            onTurnEnd(ctx) {
+            scan(
+              _input: unknown,
+              ctx: import("../src/types.js").RuntimeContext,
+            ) {
               for (const type of ["quest", "character", "quests#profile"])
                 seen[type] = ctx
                   .items(type)

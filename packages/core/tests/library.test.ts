@@ -456,9 +456,17 @@ describe("buildLibrary, extendLibrary, restrictLibrary and locate", () => {
     expect(lib.items.get("consumer#mara")?.type).toBe("other");
   });
 
-  it("handles code Map when playing (dropping missing code + dependents) vs unchecked mode", () => {
+  it("handles code Map when playing (dropping missing code or broken check + dependents) vs unchecked mode", () => {
     const dice = pack({
-      "package.yaml": "kind: plugin\nid: covel/dice\n",
+      "package.yaml": [
+        "kind: plugin",
+        "id: covel/dice",
+        "items:",
+        "  - { type: state, id: limit, value: 0 }",
+        "  - { type: runtime, id: limit-check, at: check, on: limit, function: checkLimit }",
+        "  - { type: runtime, id: check, description: Roll 1d20., input: { action: text }, function: check }",
+        "  - { type: runtime, id: broken-call, description: Missing export., function: missingFn }",
+      ].join("\n"),
       "code/index.js": "",
     });
     const usesDice = pack({
@@ -478,32 +486,39 @@ describe("buildLibrary, extendLibrary, restrictLibrary and locate", () => {
       ["uses-dice", "package.yaml"],
     ]);
 
-    // A package whose guard cannot run must not play without it.
+    // A package whose check runtime cannot run must not play without it; getters are read once.
     let reads = 0;
     const changing = {
-      get guard() {
+      get checkLimit() {
         return reads++ ? undefined : () => "no";
       },
+      check: () => ({ ok: true }),
     };
     const throwing = {
-      get guard(): undefined {
+      get checkLimit(): undefined {
         throw new Error("hidden");
       },
     };
     const once = buildLibrary([dice], {
       code: new Map([["covel/dice", changing]]),
     });
-    expect(once.guards.get("covel/dice")?.({} as never)).toBe("no");
+    expect(
+      (
+        once.runtimes.get("covel/dice#limit-check")?.fn as (
+          c: unknown,
+        ) => unknown
+      )?.({}),
+    ).toBe("no");
     // BuiltLibrary / only are no longer public on Library.
     expect(once).not.toHaveProperty("only");
     expect(restrictLibrary(once, () => true)).not.toHaveProperty("only");
     expect(extendLibrary(once, [])).not.toHaveProperty("only");
-    for (const broken of [null, "code", { guard: false }, throwing]) {
+    for (const broken of [null, "code", { checkLimit: false }, {}, throwing]) {
       const lib = buildLibrary([dice, usesDice], {
         code: new Map([["covel/dice", broken as unknown as PackageCode]]),
       });
       expect(lib.packages).toEqual([]);
-      expect(lib.abilities.size).toBe(0);
+      expect(lib.runtimes.size).toBe(0);
     }
 
     const unchecked = buildLibrary([dice, usesDice], { code: "unchecked" });
@@ -511,24 +526,29 @@ describe("buildLibrary, extendLibrary, restrictLibrary and locate", () => {
     expect(unchecked.items.has("uses-dice#uses-note")).toBe(true);
 
     const diceCode: PackageCode = {
-      abilities: {
-        check: {
-          description: "Roll 1d20.",
-          input: { action: "text" },
-          run: () => ({ ok: true }),
-        },
-        BadName: { description: "Invalid uppercase name.", run: () => null },
-      },
-      guard: () => undefined,
+      check: () => ({ ok: true }),
+      checkLimit: () => undefined,
+      unusedHelper: () => 42,
     };
     const playing = buildLibrary([dice, usesDice], {
       code: new Map([["covel/dice", diceCode]]),
     });
-    expect(playing.abilities.has("covel/dice#check")).toBe(true);
-    expect(playing.abilities.has("covel/dice#BadName")).toBe(false);
-    expect(playing.guards.has("covel/dice")).toBe(true);
+    expect(playing.runtimes.has("covel/dice#check")).toBe(true);
+    expect(playing.runtimes.has("covel/dice#limit-check")).toBe(true);
+    expect(playing.runtimes.has("covel/dice#broken-call")).toBe(false);
     expect(playing.problems).toContainEqual(
-      expect.objectContaining({ level: "error", item: "BadName" }),
+      expect.objectContaining({
+        level: "error",
+        item: "broken-call",
+        field: "function",
+      }),
+    );
+    expect(playing.problems).toContainEqual(
+      expect.objectContaining({
+        level: "notice",
+        file: "code/index.js",
+        field: "unusedHelper",
+      }),
     );
   });
 });

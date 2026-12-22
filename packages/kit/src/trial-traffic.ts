@@ -181,7 +181,7 @@ export function createRoleWrapper(
 
   const model: Model = async (req: ModelRequest): Promise<ModelReply> => {
     // Match tool results only from messages after the last assistant turn so
-    // repeated call IDs never collide and interleaved ctx.ask calls keep lastCalls.
+    // repeated call IDs never collide and interleaved calls keep lastCalls.
     if (lastCalls.length > 0 && matchToolResults(req.messages, lastCalls)) {
       lastCalls = [];
     }

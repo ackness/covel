@@ -6,7 +6,7 @@ import {
   restrictLibrary,
   unresolved,
 } from "../items/index.js";
-import { formatRef } from "../refs.js";
+import { formatRef, parseRef } from "../refs.js";
 import {
   NONE,
   type Actor,
@@ -15,10 +15,13 @@ import {
   type Give,
   type GuardedChange,
   type Holder,
+  type Item,
   type Json,
   type Library,
   type LogEvent,
   type Problem,
+  type Runtime,
+  type StateCheckFn,
   type StateItem,
   type TriggerItem,
 } from "../types.js";
@@ -31,6 +34,7 @@ import {
 } from "../values.js";
 import {
   apply,
+  cmpRef,
   copyJson,
   errorMessage,
   netGiveDeltas,
@@ -83,11 +87,9 @@ export interface MoveApplied {
 const DEFAULT_TRIGGER: TriggerStatus = { armed: true, firedEver: false };
 
 export const ownerPackageOf = (by: Actor): string | undefined =>
-  by.kind === "turnEnd"
-    ? by.ref
-    : by.kind === "ability" || by.kind === "trigger"
-      ? packageOf(by.ref)
-      : undefined;
+  by.kind === "runtime" || by.kind === "trigger"
+    ? packageOf(by.ref)
+    : undefined;
 
 /**
  * Resolves the acting package for permission checks. Replaced triggers keep
@@ -110,6 +112,56 @@ function triggerCanWritePackage(
   return info?.kind === "plugin" && info.needs.includes(targetPkg);
 }
 
+/** True when `item` is public or an own secret explicitly named in `rt.reads.refs`. */
+export function runtimeSeesSecretOrPublic(item: Item, rt: Runtime): boolean {
+  return (
+    !item.secret ||
+    (item.package === rt.package && rt.reads.refs.includes(item.ref))
+  );
+}
+
+/** Restricted view exposing one target state plus characters visible to `rt`. */
+export function runtimeStateView(
+  library: Library,
+  stateRef: string,
+  rt: Runtime | undefined,
+): Library {
+  return restrictLibrary(
+    library,
+    (i) =>
+      i.ref === stateRef ||
+      (i.type === "character" &&
+        (rt ? runtimeSeesSecretOrPublic(i, rt) : !i.secret)),
+  );
+}
+
+/** True when `item` is within `rt`'s declared read scope. */
+export function runtimeCanSeeItem(item: Item, rt: Runtime): boolean {
+  if (
+    item.type === "trigger" ||
+    item.type === "view" ||
+    item.type === "runtime" ||
+    item.type === "type" ||
+    !runtimeSeesSecretOrPublic(item, rt)
+  ) {
+    return false;
+  }
+  if (item.type === "state" && item.package === rt.package) return true;
+  if (rt.reads.refs.includes(item.ref)) return true;
+  if (
+    item.type !== "other" &&
+    item.type !== "playbook" &&
+    (rt.reads.kinds as readonly string[]).includes(item.type)
+  ) {
+    return true;
+  }
+  return (
+    item.type === "other" &&
+    item.definedBy !== undefined &&
+    rt.reads.types.includes(item.definedBy)
+  );
+}
+
 /** The single place that decides which library items an actor can see. */
 export function libraryForActor(library: Library, by: Actor): Library {
   if (by.kind === "keeper")
@@ -120,9 +172,10 @@ export function libraryForActor(library: Library, by: Actor): Library {
         (i.type !== "state" || !i.byOwner) &&
         (i.type !== "thing" || !i.byOwner),
     );
-  if (isCode(by)) {
-    const pkg = ownerPackageOf(by);
-    return restrictLibrary(library, (i) => !i.secret || i.package === pkg);
+  if (by.kind === "runtime") {
+    const rt = library.runtimes.get(by.ref);
+    if (!rt) return restrictLibrary(library, () => false);
+    return restrictLibrary(library, (i) => runtimeCanSeeItem(i, rt));
   }
   // Trigger references were already verified against package scope at build time;
   // byOwner lock checks stay on Draft.change / prepareGive.
@@ -135,7 +188,7 @@ export const formatUnresolved = (
 ): string =>
   withHint && res.hint ? `${res.reason} (${res.hint})` : res.reason;
 
-const isCode = (by: Actor) => by.kind === "ability" || by.kind === "turnEnd";
+const isCode = (by: Actor) => by.kind === "runtime";
 
 const OPS = ["set", "add", "push", "remove"] as const;
 
@@ -231,7 +284,31 @@ export class Draft {
     if (typeof raw.why !== "string") return "a change must say why";
 
     const from = actorPackageOf(by, this.library);
-    const loc = this.locate(by, raw.state);
+    let loc;
+    if (by.kind === "runtime") {
+      const p = parseRef(raw.state);
+      if (!p) return `invalid state reference "${raw.state}"`;
+      if (p.package !== undefined && p.package !== from) {
+        return `runtime "${by.ref}" cannot write state "${p.package}#${p.id}" of another package; "writes" only allows states of "${from}"`;
+      }
+      const rt = this.library.runtimes.get(by.ref);
+      const targetRef = `${from}#${p.id}`;
+      const own = this.library.items.get(targetRef);
+      if (
+        own?.type === "state" &&
+        (!rt || !rt.writes.states.includes(targetRef))
+      ) {
+        return `runtime "${by.ref}" is not allowed to write state "${targetRef}"; add "${p.id}" to "writes"`;
+      }
+      loc = locate(
+        runtimeStateView(this.library, targetRef, rt),
+        raw.state,
+        from,
+        true,
+      );
+    } else {
+      loc = this.locate(by, raw.state);
+    }
     if (!loc.ok) return formatUnresolved(loc, by.kind === "host");
     if (loc.key === "*")
       return `state "${loc.state.ref}" needs one character in [...], not "*"`;
@@ -271,11 +348,15 @@ export class Draft {
     if (sameJson(before, applied.value))
       return { change, note: applied.note ?? "no change" };
 
-    const guard = this.library.guards.get(st.package);
-    if (guard) {
+    const checks = [...this.library.runtimes.values()]
+      .filter((r) => r.at === "check" && r.on === st.ref && r.fn !== undefined)
+      .sort((a, b) => cmpRef(a.ref, b.ref));
+    for (const chk of checks) {
+      const keyItem =
+        key !== undefined ? this.library.items.get(key) : undefined;
       const keyVisible =
-        key !== undefined &&
-        this.viewFor({ kind: "turnEnd", ref: st.package }).items.has(key);
+        keyItem !== undefined &&
+        (!keyItem.secret || keyItem.package === st.package);
       const guarded: GuardedChange = {
         state: st.ref,
         ...(keyVisible ? { key } : {}),
@@ -286,29 +367,33 @@ export class Draft {
       let refusal: unknown;
       try {
         // Call without a receiver; copy once at the code border.
-        refusal = guard(guarded);
+        const fn = chk.fn as StateCheckFn;
+        refusal = fn(guarded);
       } catch (err) {
         this.problems.push({
           level: "error",
-          package: st.package,
-          item: st.ref,
-          message: `Guard for package "${st.package}" threw on "${st.ref}": ${errorMessage(err)}`,
+          package: chk.package,
+          item: chk.id,
+          message: `Check "${chk.ref}" threw on "${st.ref}": ${errorMessage(err)}`,
         });
-        return `guard for "${st.ref}" failed`;
+        return `check for "${st.ref}" failed`;
       }
       if (refusal !== undefined) {
-        if (typeof refusal === "string") {
-          return refusal.trim() || `guard for "${st.ref}" refused the change`;
+        if (typeof refusal === "string" && refusal.trim().length > 0) {
+          return refusal.trim();
         }
-        // An async guard answers too late; its rejection must not go unhandled.
+        // An async check answers too late; its rejection must not go unhandled.
         Promise.resolve(refusal).catch(() => {});
         this.problems.push({
           level: "error",
-          package: st.package,
-          item: st.ref,
-          message: `Guard for package "${st.package}" returned a non-string value on "${st.ref}"`,
+          package: chk.package,
+          item: chk.id,
+          message:
+            typeof refusal === "string"
+              ? `Check "${chk.ref}" returned an empty string on "${st.ref}"`
+              : `Check "${chk.ref}" returned a non-string value on "${st.ref}"`,
         });
-        return `guard for "${st.ref}" failed`;
+        return `check for "${st.ref}" failed`;
       }
     }
 

@@ -1,7 +1,5 @@
-/** Per-half limits, plain call budget, signal-raced model calls, and turn ability cache. */
-import type { RecordedCall } from "../state/index.js";
-import type { Json, Model, ModelReply, ModelRequest } from "../types.js";
-import { sameJson } from "../values.js";
+/** Per-half limits, plain call budget, and signal-raced model calls. */
+import type { Model, ModelReply, ModelRequest } from "../types.js";
 
 export interface Limits {
   readonly hostCalls: number;
@@ -59,25 +57,6 @@ export function createCallBudget(maxCalls: number): CallBudget {
       if (used >= maxCalls) return false;
       used++;
       return true;
-    },
-  };
-}
-
-export interface TurnCallCache {
-  find(abilityRef: string, input: Json): Json | undefined;
-  record(abilityRef: string, input: Json, output: Json): void;
-}
-
-export function createTurnCallCache(
-  initial: readonly RecordedCall[] = [],
-): TurnCallCache {
-  const rows: RecordedCall[] = [...initial];
-  return {
-    find: (ability, input) =>
-      rows.find((e) => e.ability === ability && sameJson(e.input, input))
-        ?.output,
-    record: (ability, input, output) => {
-      rows.push({ ability, input, output });
     },
   };
 }

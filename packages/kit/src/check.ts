@@ -82,12 +82,12 @@ export function checkPackages(
 
   if (!code && pkgs.some((p) => p.hasCode))
     lines.push("note: code/ was not run or checked; --allow-code does both");
-  for (const [label, found] of [
-    ["abilities", library.abilities],
-    ["guard", library.guards],
-    ["onTurnEnd", library.turnEnds],
-  ] as const)
-    if (found.size > 0) lines.push(`${label}: ${[...found.keys()].join(", ")}`);
+  if (code) {
+    const bound = [...library.runtimes.values()]
+      .filter((r) => r.fn !== undefined)
+      .map((r) => r.ref);
+    if (bound.length > 0) lines.push(`runtimes: ${bound.join(", ")}`);
+  }
 
   return {
     exitCode: problems.some((p) => p.level === "error") ? 1 : 0,

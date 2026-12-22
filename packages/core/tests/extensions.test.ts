@@ -361,8 +361,9 @@ describe("Step 5: reserved mine, packages lifecycle, and brought retention", () 
           "    id: bad-secret-thing",
           "    when: { turn: 1 }",
           '    do: [{ give: { thing: "harbor#secret-scroll", from: "harbor#mara", to: player } }]',
+          "  - { type: runtime, id: probe, at: after, function: probe }",
         ].join("\n"),
-        "code/index.js": "export default {}",
+        "code/index.js": "",
       }),
     );
 
@@ -374,9 +375,12 @@ describe("Step 5: reserved mine, packages lifecycle, and brought retention", () 
         [
           "ext",
           {
-            async onTurnEnd(ctx) {
+            probe(
+              _input: unknown,
+              ctx: import("../src/types.js").RuntimeContext,
+            ) {
               try {
-                await ctx.change({
+                ctx.change({
                   state: "harbor#oil",
                   add: -10,
                   why: "code try",
@@ -418,12 +422,12 @@ describe("Step 5: reserved mine, packages lifecycle, and brought retention", () 
     await (
       await game.start()
     ).settled;
-    // Trigger succeeded on both locked state and locked thing; function onTurnEnd was refused!
+    // Trigger succeeded on both locked state and locked thing; function after runtime was refused!
     expect(game.view().values["harbor#oil"]).toBe(35);
     expect(game.view().things.map((t) => [t.thing.ref, t.count])).toEqual([
       ["harbor#coin", 2],
     ]);
-    expect(funcErr).toContain("by: owner");
+    expect(funcErr).toContain("another package");
   });
 
   it("validates replaces targets strictly and hides secret world triggers", () => {

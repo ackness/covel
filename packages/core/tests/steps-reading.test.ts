@@ -120,32 +120,28 @@ describe("Step 3 reading: fields, item sentences, each/apply/notice, view, lock,
       ).toBe(true);
     }
 
-    // Ability inputs also reject event/effect.
+    // Runtime inputs also reject event/effect.
     const okWithCode = loadPackage(
       files({
-        "package.yaml": "kind: plugin\nid: p\n",
-        "code/index.js": "export default {}",
+        "package.yaml": [
+          "kind: plugin",
+          "id: p",
+          "items:",
+          "  - type: runtime",
+          "    id: badRuntime",
+          "    description: test",
+          "    function: badRuntime",
+          "    input: { s: event, r: effect }",
+        ].join("\n"),
+        "code/index.js": "",
       }),
     );
     const lib = buildLibrary([okWithCode], {
-      code: new Map([
-        [
-          "p",
-          {
-            abilities: {
-              badAbility: {
-                description: "test",
-                input: { s: "event", r: "effect" },
-                run: () => null,
-              },
-            },
-          },
-        ],
-      ]),
+      code: new Map([["p", { badRuntime: () => null }]]),
     });
-    expect(lib.abilities.size).toBe(0);
+    expect(lib.runtimes.size).toBe(0);
     expect(
-      lib.problems.some((p) => p.level === "error" && p.item === "badAbility"),
+      lib.problems.some((p) => p.level === "error" && p.item === "badRuntime"),
     ).toBe(true);
   });
 

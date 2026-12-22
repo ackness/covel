@@ -62,12 +62,13 @@ const isSearchable = (i: Item) =>
   !(i.type === "note" && i.always) &&
   i.type !== "trigger" &&
   i.type !== "type" &&
-  i.type !== "view";
+  i.type !== "view" &&
+  i.type !== "runtime";
 
 function buildPackageBody(pkg: PackageInfo, lib: Library): string {
   const items = [...lib.items.values()].filter((i) => i.package === pkg.id);
-  const abilities = [...lib.abilities.values()].filter(
-    (a) => a.package === pkg.id,
+  const callRuntimes = [...lib.runtimes.values()].filter(
+    (r) => r.package === pkg.id && r.at === "call" && r.fn !== undefined,
   );
   const heading = (title: string, lines: readonly string[]) =>
     lines.length > 0 ? `${title}\n${lines.join("\n")}` : undefined;
@@ -117,8 +118,8 @@ function buildPackageBody(pkg: PackageInfo, lib: Library): string {
           (i) =>
             `- ${i.ref} [${typeOf(i)}]: ${oneLine(i.name)}${i.type === "thing" && i.byOwner ? " [locked]" : ""}${secretTag(i.secret)}`,
         ),
-      ...abilities.map(
-        (a) => `- ${a.ref} [ability]: ${oneLine(a.description, 120)}`,
+      ...callRuntimes.map(
+        (r) => `- ${r.ref} [runtime]: ${oneLine(r.description ?? "", 120)}`,
       ),
     ]),
   ].filter((p): p is string => Boolean(p));

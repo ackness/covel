@@ -1,4 +1,4 @@
-/** Host agent turn: turn-start triggers, settle-first, kernel tools, abilities, <choices>. */
+/** Host agent turn: turn-start triggers, settle-first, kernel tools, call runtimes, <choices>. */
 import {
   buildHostMessages,
   formatHostFollowUp,
@@ -40,17 +40,12 @@ import {
 } from "../types.js";
 import { isRecord, MAX_THING_COUNT, toJson } from "../values.js";
 import {
-  abilityToModelTool,
-  selectInitialAbilities,
-  type AbilityRegistry,
-} from "./abilities.js";
-import { invokeAbility, type AbilityEnv } from "./ability.js";
-import {
-  abortError,
-  callModel,
-  type CallBudget,
-  type TurnCallCache,
-} from "./budget.js";
+  runtimeToModelTool,
+  selectInitialRuntimes,
+  type RuntimeRegistry,
+} from "./runtimes.js";
+import { invokeCallRuntime, type RuntimeEnv } from "./runtime.js";
+import { abortError, callModel, type CallBudget } from "./budget.js";
 import { parseChoices } from "./choices.js";
 import { handleLook } from "./look.js";
 import { runAgentLoop } from "./loop.js";
@@ -74,9 +69,8 @@ export interface HostTurnOptions {
   readonly actions: readonly PlayerAction[];
   readonly model: Model;
   readonly random: () => number;
-  readonly abilityRegistry: AbilityRegistry;
+  readonly runtimeRegistry: RuntimeRegistry;
   readonly budget: CallBudget;
-  readonly callCache: TurnCallCache;
   readonly signal: AbortSignal;
   readonly codeMs: number;
   readonly opening?: { readonly startItem: Item; readonly playerLine?: string };
@@ -308,7 +302,7 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
   readonly story: string;
   readonly choices: readonly string[];
 }> {
-  const { draft, baseLibrary, state, abilityRegistry, budget, signal, random } =
+  const { draft, baseLibrary, state, runtimeRegistry, budget, signal, random } =
     opts;
 
   // Run held non-event spoilers first (without re-checking `when`), then
@@ -340,14 +334,11 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
   const giveTool = buildGiveTool(
     hasEventTriggers || hasEffectFields(baseLibrary),
   );
-  const activeAbilities = new Set(
-    selectInitialAbilities(baseLibrary, state.recentAbilities),
+  const activeRuntimes = new Set(
+    selectInitialRuntimes(baseLibrary, state.recentRuntimes),
   );
-  const env: AbilityEnv = {
-    model: opts.model,
+  const env: RuntimeEnv = {
     random,
-    budget,
-    callCache: opts.callCache,
     signal,
     codeMs: opts.codeMs,
   };
@@ -356,11 +347,11 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
     const items = [...draft.library.items.values()];
     const hasThings = items.some((i) => i.type === "thing");
     const hasPlaces = items.some((i) => i.type === "place");
-    const abilityTools = [...activeAbilities]
+    const runtimeTools = [...activeRuntimes]
       .map((ref) => {
-        const a = baseLibrary.abilities.get(ref);
-        const name = abilityRegistry.toolNameOf.get(ref);
-        return a && name ? abilityToModelTool(a, name) : undefined;
+        const rt = baseLibrary.runtimes.get(ref);
+        const name = runtimeRegistry.toolNameOf.get(ref);
+        return rt && name ? runtimeToModelTool(rt, name) : undefined;
       })
       .filter((t): t is ModelTool => t !== undefined)
       .sort((a, b) => cmpRef(a.name, b.name));
@@ -369,7 +360,7 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
       ...(hasThings ? [giveTool] : []),
       ...(hasPlaces ? [MOVE_TOOL] : []),
       ...(hasEventTriggers ? [SETTLE_TOOL] : []),
-      ...abilityTools,
+      ...runtimeTools,
     ];
   };
 
@@ -381,8 +372,8 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
         return handleLook(clean.value, {
           draft,
           state: draft.state,
-          registry: abilityRegistry,
-          activeAbilities,
+          registry: runtimeRegistry,
+          activeRuntimes,
         });
       case "change":
         return withFollowUp(draft, random, () =>
@@ -414,20 +405,25 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
           false,
         );
       default: {
-        const ability = abilityRegistry.byToolName.get(call.name);
-        if (!ability) return `Error: unknown tool "${call.name}".`;
-        return withFollowUp(draft, random, async () => {
-          const res = await invokeAbility(
-            draft,
-            ability,
-            { kind: "host" },
-            clean.value,
-            env,
-          );
-          return "error" in res
-            ? `Error: ${res.error}.`
-            : JSON.stringify(res.output);
-        });
+        const rt = runtimeRegistry.byToolName.get(call.name);
+        if (!rt) return `Error: unknown tool "${call.name}".`;
+        return withFollowUp(
+          draft,
+          random,
+          async () => {
+            const res = await invokeCallRuntime(
+              draft,
+              rt,
+              { kind: "host" },
+              clean.value,
+              env,
+            );
+            return "error" in res
+              ? `Error: ${res.error}.`
+              : JSON.stringify(res.output);
+          },
+          false,
+        );
       }
     }
   };

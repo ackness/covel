@@ -1,0 +1,876 @@
+import { describe, expect, it } from "vitest";
+import {
+  invokeCallRuntime,
+  orderAfterRuntimes,
+  runAfterRuntimes,
+} from "../src/agents/index.js";
+import { openGame } from "../src/game.js";
+import { buildLibrary, loadPackage } from "../src/items/index.js";
+import { Draft, foldLog } from "../src/state/index.js";
+import { memoryStore, scriptedModel, silentJudge } from "../src/testing.js";
+import type {
+  GuardedChange,
+  Json,
+  PackageCode,
+  RuntimeContext,
+} from "../src/types.js";
+import { keep } from "./helpers.js";
+
+const pack = (files: Readonly<Record<string, string>>) =>
+  loadPackage(new Map(Object.entries(files)));
+
+describe("runtime contract section 1: parsing, named exports, unsupported fields, and check exception", () => {
+  it("rejects world runtimes, secret/about, wrong-at fields, and Phase 2/3 unsupported fields", () => {
+    const world = pack({
+      "package.yaml": [
+        "kind: world",
+        "id: w",
+        "start: intro",
+        "items:",
+        "  - { type: note, id: intro, text: Hi. }",
+        "  - { type: runtime, id: bad-world-rt, description: Nope, function: f }",
+      ].join("\n"),
+    });
+    expect(world.problems).toContainEqual(
+      expect.objectContaining({
+        level: "error",
+        item: "bad-world-rt",
+        field: "type",
+      }),
+    );
+    expect(world.items.some((i) => i.id === "bad-world-rt")).toBe(false);
+
+    const plugin = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: p",
+        "items:",
+        "  - { type: state, id: s, value: 0 }",
+        "  - { type: state, id: thing, value: 0 }",
+        "  - { type: type, id: quest, fields: { reward: effect } }",
+        "  - { type: runtime, id: sec, description: d, function: f, secret: true }",
+        "  - { type: runtime, id: abt, description: d, function: f, about: s }",
+        "  - { type: runtime, id: no-desc, function: f }",
+        "  - { type: runtime, id: no-impl, description: d }",
+        "  - { type: runtime, id: both-impl, description: d, function: f, agent: a }",
+        "  - { type: runtime, id: def-fn, description: d, function: default }",
+        "  - { type: runtime, id: call-on, description: d, function: f, on: s }",
+        "  - { type: runtime, id: after-in, at: after, function: f, input: { x: number } }",
+        "  - { type: runtime, id: player-rt, at: player, function: f }",
+        "  - { type: runtime, id: agent-rt, description: d, agent: Do something. }",
+        "  - { type: runtime, id: creates-rt, description: d, function: f, creates: [note] }",
+        "  - { type: runtime, id: asks-rt, description: d, function: f, asks: 2 }",
+        "  - { type: runtime, id: tools-fn, description: d, function: f, tools: [ok] }",
+        "  - { type: runtime, id: output-fn, description: d, function: f, output: { x: text } }",
+        "  - { type: runtime, id: writes-thing, description: d, function: f, writes: [thing] }",
+        "  - { type: runtime, id: writes-type, description: d, function: f, writes: [quest] }",
+        "  - { type: runtime, id: writes-thing-full, description: d, function: f, writes: ['p#thing'] }",
+      ].join("\n"),
+      "code/index.js": "",
+    });
+    const lib = buildLibrary([world, plugin], {
+      code: new Map([["p", { f: () => null }]]),
+    });
+    const errFor = (item: string) =>
+      lib.problems.filter((p) => p.level === "error" && p.item === item);
+
+    expect(errFor("sec")).toContainEqual(
+      expect.objectContaining({ field: "secret" }),
+    );
+    expect(errFor("abt")).toContainEqual(
+      expect.objectContaining({ field: "about" }),
+    );
+    expect(errFor("no-desc")).toContainEqual(
+      expect.objectContaining({ field: "description" }),
+    );
+    expect(errFor("no-impl")).toContainEqual(
+      expect.objectContaining({ field: "function" }),
+    );
+    expect(errFor("both-impl")).toContainEqual(
+      expect.objectContaining({ field: "agent" }),
+    );
+    expect(errFor("def-fn")).toContainEqual(
+      expect.objectContaining({ field: "function" }),
+    );
+    expect(errFor("call-on")[0]?.message).toContain("at: check");
+    expect(errFor("after-in")[0]?.message).toContain("at: call");
+    expect(errFor("player-rt")[0]?.message).toContain("not supported yet");
+    expect(errFor("agent-rt")[0]?.message).toContain("not supported yet");
+    expect(errFor("creates-rt")[0]?.message).toContain("not supported yet");
+    expect(errFor("asks-rt")[0]?.message).toContain("not supported yet");
+    expect(errFor("tools-fn")[0]?.message).toContain("agent");
+    expect(errFor("output-fn")[0]?.message).toContain("agent");
+    expect(errFor("writes-thing")[0]?.message).toContain("not supported yet");
+    expect(errFor("writes-type")[0]?.message).toContain("not supported yet");
+    // Full ref `p#thing` resolves to the state named `thing` rather than the kind `thing`.
+    expect(errFor("writes-thing-full")).toEqual([]);
+    expect(lib.runtimes.has("p#writes-thing-full")).toBe(true);
+    expect(lib.runtimes.get("p#writes-thing-full")?.writes.states).toEqual([
+      "p#thing",
+    ]);
+  });
+
+  it("rejects default exports and drops only broken call/after runtimes, while any broken check disables the whole plugin and its dependents", () => {
+    const world = pack({
+      "package.yaml":
+        "kind: world\nid: w\nstart: s\nitems:\n  - { type: note, id: s, text: Hi. }\n",
+    });
+
+    // Case 1: default export is rejected; missing/non-fn call/after drop only themselves; extra export gives notice.
+    const partial = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: partial",
+        "items:",
+        "  - { type: runtime, id: ok-call, description: ok, function: good }",
+        "  - { type: runtime, id: missing-call, description: bad, function: nope }",
+        "  - { type: runtime, id: not-fn, at: after, function: numVal }",
+      ].join("\n"),
+      "code/index.js": "",
+    });
+    const lib1 = buildLibrary([world, partial], {
+      code: new Map<string, PackageCode>([
+        [
+          "partial",
+          {
+            default: {
+              abilities: { old: { description: "old", run: () => 1 } },
+            },
+            good: () => 1,
+            numVal: 42,
+            extraFn: () => 2,
+          },
+        ],
+      ]),
+    });
+    expect(lib1.packages.map((p) => p.id)).toEqual(["w", "partial"]);
+    expect(lib1.runtimes.has("partial#ok-call")).toBe(true);
+    expect(lib1.runtimes.has("partial#missing-call")).toBe(false);
+    expect(lib1.runtimes.has("partial#not-fn")).toBe(false);
+    expect(lib1.problems).toContainEqual(
+      expect.objectContaining({
+        level: "error",
+        file: "code/index.js",
+        field: "default",
+      }),
+    );
+    expect(lib1.problems).toContainEqual(
+      expect.objectContaining({
+        level: "notice",
+        file: "code/index.js",
+        field: "extraFn",
+      }),
+    );
+
+    // Case 2: broken `at: check` (on: give, unknown on, missing export, disallowed read) disables whole plugin + dependent.
+    const dep = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: dep",
+        "needs: [guarded]",
+        "items:",
+        "  - { type: note, id: n, text: Needs guarded. }",
+      ].join("\n"),
+    });
+    const badCheckCases: {
+      readonly label: string;
+      readonly yaml: string;
+      readonly code?: PackageCode;
+    }[] = [
+      {
+        label: "on: give (not supported yet)",
+        yaml: "  - { type: runtime, id: c, at: check, on: give, function: chk }",
+        code: { chk: () => undefined },
+      },
+      {
+        label: "missing on",
+        yaml: "  - { type: runtime, id: c, at: check, function: chk }",
+        code: { chk: () => undefined },
+      },
+      {
+        label: "check with read",
+        yaml: "  - { type: runtime, id: c, at: check, on: x, function: chk, read: [thing] }",
+        code: { chk: () => undefined },
+      },
+      {
+        label: "unknown state in on",
+        yaml: "  - { type: runtime, id: c, at: check, on: missing, function: chk }",
+        code: { chk: () => undefined },
+      },
+      {
+        label: "foreign state in on",
+        yaml: "  - { type: runtime, id: c, at: check, on: 'w#s', function: chk }",
+        code: { chk: () => undefined },
+      },
+      {
+        label: "missing export",
+        yaml: "  - { type: runtime, id: c, at: check, on: x, function: missingChk }",
+        code: { other: () => undefined },
+      },
+      {
+        label: "non-function export",
+        yaml: "  - { type: runtime, id: c, at: check, on: x, function: chk }",
+        code: { chk: "not-a-fn" },
+      },
+      {
+        label: "plugin has no code/",
+        yaml: "  - { type: runtime, id: c, at: check, on: x, function: chk }",
+      },
+    ];
+
+    for (const tc of badCheckCases) {
+      const guarded = pack({
+        "package.yaml": [
+          "kind: plugin",
+          "id: guarded",
+          "items:",
+          "  - { type: state, id: x, value: 0 }",
+          "  - { type: runtime, id: ok, description: ok, function: ok }",
+          tc.yaml,
+        ].join("\n"),
+        ...(tc.code ? { "code/index.js": "" } : {}),
+      });
+      const lib = buildLibrary([world, guarded, dep], {
+        code: tc.code
+          ? new Map([["guarded", { ok: () => 1, ...tc.code }]])
+          : new Map(),
+      });
+      expect(
+        lib.packages.map((p) => p.id),
+        `failed check case: ${tc.label}`,
+      ).toEqual(["w"]);
+      expect(lib.items.has("dep#n")).toBe(false);
+      expect(lib.runtimes.size).toBe(0);
+    }
+  });
+});
+
+describe("runtime contract section 2: read/writes enforcement, YAML-shaped items, and immediate chaining", () => {
+  it("throws naming the missing field on undeclared access, hides secrets cleanly, and returns YAML-shaped live items", async () => {
+    const world = pack({
+      "package.yaml": [
+        "kind: world",
+        "id: w",
+        "start: pier",
+        "items:",
+        "  - { type: place, id: pier, name: Pier }",
+        "  - { type: place, id: vault, name: Secret Vault, secret: true }",
+        "  - { type: character, id: mara, name: Mara, at: pier, mood: calm, ref: fake-ref }",
+        "  - { type: character, id: spy, name: Spy, at: vault, secret: true }",
+        "  - { type: thing, id: lamp, name: Lamp, weight: 200, stock: { player: 1, mara: 2, spy: 3 }, by: owner, ref: fake-ref }",
+        "  - { type: thing, id: pearl, name: Pearl, weight: 900, stock: { mara: 1 }, secret: true }",
+        "  - { type: state, id: tide, value: low }",
+        "  - { type: state, id: doom, value: 99, secret: true }",
+      ].join("\n"),
+    });
+    const plugin = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: p",
+        "needs: [w]",
+        "items:",
+        "  - { type: state, id: pub, value: 1 }",
+        "  - { type: state, id: sec, value: 42, secret: true }",
+        "  - { type: note, id: own-sec-note, text: Hidden note., secret: true }",
+        "  - { type: runtime, id: bare, description: no perms, function: bare }",
+        "  - { type: runtime, id: reader, description: reads things and chars, function: reader, read: [thing, character, state, sec, own-sec-note, story] }",
+        "  - { type: runtime, id: writer, description: writes pub, function: writer, writes: [pub] }",
+      ].join("\n"),
+      "code/index.js": "",
+    });
+
+    const errors: Record<string, string> = {};
+    let snapshot: Record<string, unknown> = {};
+    const captureErr = (key: string, fn: () => unknown) => {
+      try {
+        fn();
+        errors[key] = "(no error)";
+      } catch (e) {
+        errors[key] = (e as Error).message;
+      }
+    };
+
+    const code = new Map<string, PackageCode>([
+      [
+        "p",
+        {
+          bare(_input: unknown, ctx: RuntimeContext) {
+            // Own public state requires NO `read` declaration!
+            expect(ctx.get("pub")).toBe(1);
+            // Undeclared reads & writes throw naming the field to add.
+            captureErr("ownSecretState", () => ctx.get("sec"));
+            captureErr("foreignState", () => ctx.get("w#tide"));
+            captureErr("foreignSecretState", () => ctx.get("w#doom"));
+            captureErr("foreignMissingState", () => ctx.get("w#nope"));
+            captureErr("itemsThing", () => ctx.items("thing"));
+            captureErr("itemPublicChar", () => ctx.item("mara"));
+            captureErr("itemForeignSecret", () => ctx.item("w#pearl"));
+            captureErr("itemMissing", () => ctx.item("w#ghost"));
+            captureErr("ownSecretNote", () => ctx.item("own-sec-note"));
+            captureErr("story", () => ctx.story);
+            captureErr("undeclaredWrite", () =>
+              ctx.change({ state: "pub", set: 2, why: "x" }),
+            );
+            return { ok: true };
+          },
+          reader(_input: unknown, ctx: RuntimeContext) {
+            // Mutate a first copy to prove later reads get a clean snapshot.
+            const mutated = ctx.item("lamp")!;
+            (mutated as Record<string, unknown>).weight = 9999;
+            const lamp = ctx.item("lamp")!;
+            const mara = ctx.item("mara")!;
+            snapshot = {
+              lamp,
+              mara,
+              pearl: ctx.item("pearl") ?? null,
+              pearlFull: ctx.item("w#pearl") ?? null,
+              doom: ctx.get("w#doom") ?? null,
+              ownSec: ctx.get("sec"),
+              ownSecNote: ctx.item("own-sec-note")?.text,
+              story: ctx.story ?? null,
+              thingCount: ctx.items("thing").length,
+              charCount: ctx.items("character").length,
+            };
+            return { ok: true };
+          },
+          writer(_input: unknown, ctx: RuntimeContext) {
+            ctx.change({ state: "pub", set: 7, why: "own write" });
+            // Writing another package's unlocked state MUST throw and roll back `pub`!
+            ctx.change({ state: "w#tide", set: "high", why: "forbidden" });
+            return { ok: true };
+          },
+        },
+      ],
+    ]);
+
+    const game = await openGame({
+      id: "perms",
+      packages: [world, plugin],
+      code,
+      store: memoryStore(),
+      models: {
+        host: scriptedModel([
+          { toolCalls: [{ name: "bare", input: {} }] },
+          "Opening story.",
+          {
+            toolCalls: [
+              { name: "move", input: { who: "w#mara", to: "w#vault" } },
+              { name: "reader", input: {} },
+              { name: "writer", input: {} },
+            ],
+          },
+          "Second story.",
+        ]),
+        keeper: scriptedModel([
+          keep("Turn 1 summary."),
+          keep("Turn 2 summary."),
+        ]),
+        judge: silentJudge,
+      },
+    });
+
+    await (
+      await game.start()
+    ).settled;
+    expect(errors.ownSecretState).toMatch(/add "sec" to "read"/);
+    expect(errors.foreignState).toMatch(/read/);
+    // Foreign secret and foreign missing states fail with the same pattern (no leak).
+    expect(errors.foreignSecretState).toMatch(/read/);
+    expect(errors.foreignMissingState).toMatch(/read/);
+    expect(errors.itemsThing).toMatch(/add "thing" to "read"/);
+    expect(errors.itemPublicChar).toMatch(/add "character" to "read"/);
+    expect(errors.itemForeignSecret).toMatch(/read/);
+    expect(errors.itemMissing).toMatch(/read/);
+    expect(errors.ownSecretNote).toMatch(/add "own-sec-note" to "read"/);
+    expect(errors.story).toMatch(/add "story" to "read"/);
+    expect(errors.undeclaredWrite).toMatch(/add "pub" to "writes"/);
+
+    await (
+      await game.play([{ text: "Check items" }])
+    ).settled;
+    // YAML-shaped items: author fields at top level, no `data` wrapper, kernel fields win on collision!
+    const lamp = snapshot.lamp as Record<string, unknown>;
+    expect(lamp.ref).toBe("w#lamp");
+    expect(lamp.type).toBe("thing");
+    expect(lamp.weight).toBe(200);
+    expect(lamp.by).toBe("owner");
+    expect("data" in lamp).toBe(false);
+    // Secret holder `w#spy` is omitted from live `stock`!
+    expect(lamp.stock).toEqual({ player: 1, "w#mara": 2 });
+
+    const mara = snapshot.mara as Record<string, unknown>;
+    expect(mara.ref).toBe("w#mara");
+    expect(mara.mood).toBe("calm");
+    expect("data" in mara).toBe(false);
+    // Mara moved to secret place `w#vault`, so `at` is hidden!
+    expect("at" in mara).toBe(false);
+
+    // Declared read of hidden foreign secrets returns undefined (null here), never leaks.
+    expect(snapshot.pearl).toBeNull();
+    expect(snapshot.pearlFull).toBeNull();
+    expect(snapshot.doom).toBeNull();
+    // Explicitly named own secrets ARE visible.
+    expect(snapshot.ownSec).toBe(42);
+    expect(snapshot.ownSecNote).toBe("Hidden note.");
+    expect(snapshot.thingCount).toBe(1);
+    expect(snapshot.charCount).toBe(1);
+    // `ctx.story` holds Turn 1's written story.
+    expect(snapshot.story).toEqual({
+      turn: 1,
+      actions: [],
+      text: "Opening story.",
+      earlier: [],
+    });
+
+    // `writer` threw on foreign write -> its earlier write to `pub` rolled back!
+    expect(game.view().values["p#pub"]).toBe(1);
+    expect(game.view().values["w#tide"]).toBe("low");
+  });
+
+  it("chains condition triggers immediately after each write inside a function and rolls them back on failure", async () => {
+    const world = pack({
+      "package.yaml":
+        "kind: world\nid: w\nstart: s\nitems:\n  - { type: note, id: s, text: Hi. }\n",
+    });
+    const plugin = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: p",
+        "items:",
+        "  - { type: state, id: ring, value: false }",
+        "  - { type: state, id: ever-held, value: false }",
+        "  - { type: trigger, id: mark-held, when: { ring: true }, do: [{ set: { ever-held: true } }] }",
+        "  - { type: runtime, id: pass-through, description: toggle ring, function: passThrough, input: { fail: flag }, writes: [ring] }",
+      ].join("\n"),
+      "code/index.js": "",
+    });
+    const lib = buildLibrary([world, plugin], {
+      code: new Map([
+        [
+          "p",
+          {
+            passThrough(
+              input: Readonly<Record<string, Json>>,
+              ctx: RuntimeContext,
+            ) {
+              ctx.change({ state: "ring", set: true, why: "picked up" });
+              ctx.change({ state: "ring", set: false, why: "handed away" });
+              if (input.fail) throw new Error("abort after chain");
+              return { ok: true };
+            },
+          },
+        ],
+      ]),
+    });
+
+    const draft = new Draft(lib, foldLog([]), 1);
+    const rt = lib.runtimes.get("p#pass-through")!;
+
+    // Failing run rolls back BOTH ring writes AND the chained `ever-held` trigger!
+    const failed = await invokeCallRuntime(
+      draft,
+      rt,
+      { kind: "host" },
+      { fail: true },
+      { random: () => 0.5, codeMs: 5_000 },
+    );
+    expect("error" in failed).toBe(true);
+    expect(draft.value({ kind: "host" }, "p#ring")).toBe(false);
+    expect(draft.value({ kind: "host" }, "p#ever-held")).toBe(false);
+
+    // Succeeding run sees the transient `ring: true` condition fire immediately!
+    const ok = await invokeCallRuntime(
+      draft,
+      rt,
+      { kind: "host" },
+      { fail: false },
+      { random: () => 0.5, codeMs: 5_000 },
+    );
+    expect(ok).toEqual({ output: { ok: true } });
+    expect(draft.value({ kind: "host" }, "p#ring")).toBe(false);
+    expect(draft.value({ kind: "host" }, "p#ever-held")).toBe(true);
+  });
+});
+
+describe("runtime contract section 3: notice, tell, sync timeout, and log-backed call dedup", () => {
+  it("delivers call notice immediately and call tell on next turn, deduplicates without resending, and drops calls from rolled-back forks", async () => {
+    let execCount = 0;
+    const world = pack({
+      "package.yaml":
+        "kind: world\nid: w\nstart: s\nitems:\n  - { type: note, id: s, text: Hi. }\n",
+    });
+    const plugin = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: p",
+        "items:",
+        "  - { type: runtime, id: ping, description: Ping., function: ping, input: { tag: text } }",
+        "  - { type: runtime, id: after-msg, at: after, function: afterMsg }",
+      ].join("\n"),
+      "code/index.js": "",
+    });
+    const code = new Map<string, PackageCode>([
+      [
+        "p",
+        {
+          ping(input: Readonly<Record<string, Json>>) {
+            execCount++;
+            return {
+              echo: input.tag,
+              n: execCount,
+              notice: `Notice #${execCount}`,
+              tell: `Next turn tell #${execCount}`,
+            };
+          },
+          afterMsg(_input: unknown, ctx: RuntimeContext) {
+            if (ctx.turn === 1) {
+              return { notice: "After notice 1", tell: "After tell 1" };
+            }
+            return undefined;
+          },
+        },
+      ],
+    ]);
+
+    // 1. Rolled-back fork does NOT leave a cached call behind!
+    const lib = buildLibrary([world, plugin], { code });
+    const parent = new Draft(lib, foldLog([]), 1);
+    const child = parent.fork();
+    const pingRt = lib.runtimes.get("p#ping")!;
+    await invokeCallRuntime(
+      child,
+      pingRt,
+      { kind: "host" },
+      { tag: "x" },
+      { random: () => 0.5, codeMs: 5_000 },
+    );
+    expect(execCount).toBe(1);
+    // Discard `child` (never absorbed into `parent`) -> calling on `parent` really runs!
+    const realRes = await invokeCallRuntime(
+      parent,
+      pingRt,
+      { kind: "host" },
+      { tag: "x" },
+      { random: () => 0.5, codeMs: 5_000 },
+    );
+    expect(execCount).toBe(2);
+    expect(realRes).toEqual({
+      output: {
+        echo: "x",
+        n: 2,
+        notice: "Notice #2",
+        tell: "Next turn tell #2",
+      },
+    });
+
+    // 2. Full game: same call twice in turn 1 -> runs once, sends notice/tell once, tell arrives on turn 2!
+    execCount = 0;
+    const host = scriptedModel([
+      {
+        toolCalls: [
+          { name: "ping", input: { tag: "a" } },
+          { name: "ping", input: { tag: "a" } },
+        ],
+      },
+      "Turn 1 story.",
+      "Turn 2 story.",
+    ]);
+    const game = await openGame({
+      id: "notice-tell",
+      packages: [world, plugin],
+      code,
+      store: memoryStore(),
+      models: {
+        host,
+        keeper: scriptedModel([keep("T1"), keep("T2")]),
+        judge: silentJudge,
+      },
+    });
+
+    await (
+      await game.start()
+    ).settled;
+    expect(execCount).toBe(1);
+    // Tool replies in turn 1 get the verbatim JSON, NOT "Must happen" for next-turn tell!
+    const t1ToolMsgs = host.requests[1]!.messages.filter(
+      (m) => m.role === "tool",
+    ).map((m) => m.text);
+    expect(t1ToolMsgs).toEqual([
+      '{"echo":"a","n":1,"notice":"Notice #1","tell":"Next turn tell #1"}',
+      '{"echo":"a","n":1,"notice":"Notice #1","tell":"Next turn tell #1"}',
+    ]);
+    expect(game.view().notices).toEqual([
+      { turn: 1, text: "Notice #1" },
+      { turn: 1, text: "After notice 1" },
+    ]);
+
+    await (
+      await game.play([{ text: "Go on" }])
+    ).settled;
+    // Turn 2 host prompt receives BOTH the call `tell` AND the after `tell` under # Must happen!
+    const t2User = host.requests[2]!.messages.at(-1)!.text;
+    expect(t2User).toContain("Next turn tell #1");
+    expect(t2User).toContain("After tell 1");
+  });
+
+  it("rolls back synchronous code that exceeds codeMs (including writes, notices, tells, and chained triggers)", async () => {
+    const world = pack({
+      "package.yaml":
+        "kind: world\nid: w\nstart: s\nitems:\n  - { type: note, id: s, text: Hi. }\n",
+    });
+    const plugin = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: p",
+        "items:",
+        "  - { type: state, id: count, value: 0 }",
+        "  - { type: state, id: chained, value: false }",
+        "  - { type: trigger, id: t, when: { count: 1 }, do: [{ set: { chained: true } }] }",
+        "  - { type: runtime, id: hog, description: Sync busy loop., function: hog, writes: [count] }",
+      ].join("\n"),
+      "code/index.js": "",
+    });
+    const lib = buildLibrary([world, plugin], {
+      code: new Map([
+        [
+          "p",
+          {
+            hog(_input: unknown, ctx: RuntimeContext) {
+              ctx.change({ state: "count", set: 1, why: "before spin" });
+              const end = performance.now() + 45;
+              while (performance.now() < end) {
+                // Synchronous busy loop past codeMs.
+              }
+              return { notice: "Should be dropped", tell: "Should be dropped" };
+            },
+          },
+        ],
+      ]),
+    });
+
+    const draft = new Draft(lib, foldLog([]), 1);
+    const res = await invokeCallRuntime(
+      draft,
+      lib.runtimes.get("p#hog")!,
+      { kind: "host" },
+      {},
+      { random: () => 0.5, codeMs: 15 },
+    );
+
+    expect(res).toEqual({ error: "the runtime timed out" });
+    expect(draft.value({ kind: "host" }, "p#count")).toBe(0);
+    expect(draft.value({ kind: "host" }, "p#chained")).toBe(false);
+    expect(draft.state.notices).toEqual([]);
+    expect(draft.state.pendingForNextTurn).toEqual([]);
+    expect(draft.problems.some((p) => p.message.includes("timed out"))).toBe(
+      true,
+    );
+  });
+});
+
+describe("runtime contract sections 4 & 5: multiple state checks, after ordering, isolation, and summary-only skip", () => {
+  it("runs multiple checks on the same state in fixed ref order against identical copies and isolates checks per state", () => {
+    const seen: string[] = [];
+    const world = pack({
+      "package.yaml":
+        "kind: world\nid: w\nstart: s\nitems:\n  - { type: note, id: s, text: Hi. }\n",
+    });
+    const plugin = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: p",
+        "items:",
+        "  - { type: state, id: a, value: { n: 5 } }",
+        "  - { type: state, id: b, value: 0 }",
+        "  - { type: runtime, id: z-second, at: check, on: a, function: checkSecond }",
+        "  - { type: runtime, id: a-first, at: check, on: a, function: checkFirst }",
+      ].join("\n"),
+      "code/index.js": "",
+    });
+    const lib = buildLibrary([world, plugin], {
+      code: new Map([
+        [
+          "p",
+          {
+            checkFirst(c: GuardedChange) {
+              const after = c.after as { n: number };
+              seen.push(`first:${after.n}`);
+              after.n = -999; // Mutating copy must not affect checkSecond.
+              return undefined;
+            },
+            checkSecond(c: GuardedChange) {
+              const after = c.after as { n: number };
+              seen.push(`second:${after.n}`);
+              return after.n > 10 ? "too big" : undefined;
+            },
+          },
+        ],
+      ]),
+    });
+
+    const draft = new Draft(lib, foldLog([]), 1);
+    // Changing state `b` does NOT invoke checks on `a`.
+    expect(
+      typeof draft.change(
+        { kind: "host" },
+        { state: "p#b", set: 99, why: "other state" },
+      ),
+    ).toBe("object");
+    expect(seen).toEqual([]);
+
+    // Changing state `a` runs a-first then z-second on fresh copies; refusal blocks commit.
+    expect(
+      draft.change(
+        { kind: "host" },
+        { state: "p#a", set: { n: 12 }, why: "too high" },
+      ),
+    ).toBe("too big");
+    expect(seen).toEqual(["first:12", "second:12"]);
+    expect(draft.value({ kind: "host" }, "p#a")).toEqual({ n: 5 });
+  });
+
+  it("orders after runtimes by needs, package ID (including mutual cycles), and authored order within a package; gives each its own timeout", async () => {
+    const order: string[] = [];
+    const world = pack({
+      "package.yaml":
+        "kind: world\nid: w\nstart: s\nitems:\n  - { type: note, id: s, text: Hi. }\n",
+    });
+    // Package `a` needs `c`; `x` and `y` mutually need each other; `z` needs `x`; `c` has two runtimes (z-first then a-second).
+    const mk = (id: string, needs: readonly string[], runtimes: string[]) =>
+      pack({
+        "package.yaml": [
+          "kind: plugin",
+          `id: ${id}`,
+          ...(needs.length ? [`needs: [${needs.join(", ")}]`] : []),
+          "items:",
+          ...runtimes.map(
+            (r) => `  - { type: runtime, id: ${r}, at: after, function: ${r} }`,
+          ),
+        ].join("\n"),
+        "code/index.js": "",
+      });
+
+    const pA = mk("a", ["c"], ["runA"]);
+    const pC = mk("c", [], ["zFirst", "aSecond"]);
+    const pX = mk("x", ["y"], ["runX"]);
+    const pY = mk("y", ["x"], ["runY"]);
+    const pZ = mk("z", ["x"], ["runZ"]);
+    const pHang = mk("b-hang", [], ["hang"]);
+
+    const lib = buildLibrary([world, pZ, pA, pY, pHang, pX, pC], {
+      code: new Map<string, PackageCode>([
+        ["a", { runA: () => void order.push("a#runA") }],
+        [
+          "c",
+          {
+            zFirst: () => void order.push("c#zFirst"),
+            aSecond: () => void order.push("c#aSecond"),
+          },
+        ],
+        ["x", { runX: () => void order.push("x#runX") }],
+        ["y", { runY: () => void order.push("y#runY") }],
+        ["z", { runZ: () => void order.push("z#runZ") }],
+        [
+          "b-hang",
+          {
+            async hang() {
+              order.push("b-hang#hang");
+              await new Promise(() => {});
+            },
+          },
+        ],
+      ]),
+    });
+
+    expect(orderAfterRuntimes(lib).map((r) => r.ref)).toEqual([
+      "b-hang#hang",
+      "c#zFirst",
+      "c#aSecond",
+      "a#runA",
+      "x#runX",
+      "y#runY",
+      "z#runZ",
+    ]);
+
+    const draft = new Draft(lib, foldLog([]), 1);
+    await runAfterRuntimes(draft, () => 0.5, 25);
+    // `b-hang` timed out on its own 25ms clock, and all subsequent `after` runtimes still ran cleanly!
+    expect(order).toEqual([
+      "b-hang#hang",
+      "c#zFirst",
+      "c#aSecond",
+      "a#runA",
+      "x#runX",
+      "y#runY",
+      "z#runZ",
+    ]);
+    expect(draft.problems).toHaveLength(1);
+    expect(draft.problems[0]!.message).toContain("b-hang#hang");
+  });
+
+  it("skips after runtimes on summary-only catch-up turns when a rule package went missing", async () => {
+    let afterRuns = 0;
+    const world = pack({
+      "package.yaml":
+        "kind: world\nid: w\nstart: s\nitems:\n  - { type: note, id: s, text: Hi. }\n",
+    });
+    const rulePkg = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: rule-pkg",
+        "items:",
+        "  - { type: state, id: n, value: 0 }",
+        "  - { type: trigger, id: t, when: { turn: 1 }, do: [{ add: { n: 1 } }] }",
+      ].join("\n"),
+    });
+    const afterPkg = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: after-pkg",
+        "items:",
+        "  - { type: runtime, id: tick, at: after, function: tick }",
+      ].join("\n"),
+      "code/index.js": "",
+    });
+    const code = new Map([["after-pkg", { tick: () => void afterRuns++ }]]);
+    const store = memoryStore();
+
+    // Turn 1: keeper fails so turn 1 stays unsettled.
+    const g1 = await openGame({
+      id: "summary-only-after",
+      packages: [world, rulePkg, afterPkg],
+      code,
+      store,
+      models: {
+        host: scriptedModel(["Turn 1 story."]),
+        keeper: scriptedModel([
+          () => {
+            throw new Error("keeper down");
+          },
+        ]),
+        judge: silentJudge,
+      },
+    });
+    const s1 = await (await g1.start()).settled;
+    expect(s1.ok).toBe(false);
+    expect(afterRuns).toBe(0);
+
+    // Reopen WITHOUT `rule-pkg`: turn 1 catches up as summary-only (NO `after` run for turn 1!),
+    // while turn 2 runs normally (1 `after` run for turn 2).
+    const g2 = await openGame({
+      id: "summary-only-after",
+      packages: [world, afterPkg],
+      code,
+      store,
+      models: {
+        host: scriptedModel(["Turn 2 story."]),
+        keeper: scriptedModel([keep("Turn 1 summary only."), keep("Turn 2.")]),
+        judge: silentJudge,
+      },
+    });
+    await (
+      await g2.play([{ text: "Next" }])
+    ).settled;
+    expect(afterRuns).toBe(1);
+  });
+});

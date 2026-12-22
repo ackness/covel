@@ -1,2 +1,11 @@
 kind: plugin
 id: brawl
+items:
+  - type: runtime
+    id: dodge
+    description: Step aside.
+    function: dodge
+  - type: runtime
+    id: kick
+    description: Kick hard.
+    function: kick

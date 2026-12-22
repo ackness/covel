@@ -55,24 +55,19 @@ async function loadOneCodeFile(
   const entryErr = codeEntryError(dir, id);
   if (entryErr) return { ok: false, error: entryErr };
   const entryPath = path.resolve(dir, "code/index.js");
-  let mod: { default?: PackageCode };
+  let mod: Record<string, unknown>;
   try {
-    mod = (await import(pathToFileURL(entryPath).href)) as {
-      default?: PackageCode;
-    };
+    mod = (await import(pathToFileURL(entryPath).href)) as Record<
+      string,
+      unknown
+    >;
   } catch (err) {
     return {
       ok: false,
       error: `Package "${id}" failed to load code/index.js: ${err instanceof Error ? err.message : String(err)}`,
     };
   }
-  if (!mod.default || typeof mod.default !== "object") {
-    return {
-      ok: false,
-      error: `Package "${id}" code/index.js must have a default export object`,
-    };
-  }
-  return { ok: true, code: mod.default };
+  return { ok: true, code: { ...mod } };
 }
 
 export async function loadPackageCode(

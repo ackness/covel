@@ -1,0 +1,414 @@
+/**
+ * Reads named exports from plugin `code/index.js` modules, enforces the
+ * package-disabling rule for broken `at: check` runtimes, and resolves
+ * `read`/`writes` declarations and function bindings for `runtime` items.
+ */
+import { parseRef } from "../refs.js";
+import {
+  READ_KINDS,
+  type Item,
+  type LoadedPackage,
+  type PackageInfo,
+  type Problem,
+  type ReadKind,
+  type Runtime,
+  type RuntimeFn,
+  type RuntimeItem,
+  type StateCheckFn,
+  type StateItem,
+  type TypeItem,
+} from "../types.js";
+import { isRecord } from "../values.js";
+import { hintOf, nearest } from "./near.js";
+import { createReporter, reportAt, type Report } from "./report.js";
+import { findType, formatScopedTypeError } from "./type-lookup.js";
+
+const UNREADABLE_ITEM_TYPES = new Set(["trigger", "view", "runtime"]);
+
+export type RuntimeExports = ReadonlyMap<string, unknown>;
+
+/** Reads every named export once so what was checked is always what runs. */
+export function readCodeExports(module: unknown): RuntimeExports | string {
+  if (module === undefined) return "its code/ was not provided";
+  if (!isRecord(module)) return "code/index.js must export functions by name";
+  try {
+    return new Map(Object.keys(module).map((key) => [key, module[key]]));
+  } catch {
+    return "reading the exports of code/index.js failed";
+  }
+}
+
+const itemWho = (item: Item) => ({
+  package: item.package,
+  item: item.id,
+  source: item.source,
+});
+
+const functionExportNames = (exports?: RuntimeExports): string[] =>
+  exports
+    ? [...exports]
+        .filter(([k, v]) => k !== "default" && typeof v === "function")
+        .map(([k]) => k)
+    : [];
+
+function bindRuntimeExport(
+  pkg: LoadedPackage,
+  rt: RuntimeItem,
+  exports: RuntimeExports | undefined,
+  unchecked: boolean,
+  report: Report,
+): RuntimeFn | StateCheckFn | undefined {
+  if (!pkg.hasCode) {
+    report(
+      `runtime "${rt.id}" needs function "${rt.fn}" in code/index.js, but package "${pkg.info!.id}" has no code/`,
+      { field: "function" },
+    );
+    return undefined;
+  }
+  if (unchecked) return undefined;
+  const val = exports?.get(rt.fn);
+  if (val === undefined) {
+    report(`code/index.js does not export function "${rt.fn}"`, {
+      field: "function",
+      hint: hintOf(nearest(rt.fn, functionExportNames(exports), 1)),
+    });
+    return undefined;
+  }
+  if (typeof val !== "function") {
+    report(`export "${rt.fn}" in code/index.js must be a function`, {
+      field: "function",
+    });
+    return undefined;
+  }
+  return val as RuntimeFn | StateCheckFn;
+}
+
+function reportDefaultExport(
+  id: string,
+  exports: RuntimeExports | undefined,
+  unchecked: boolean,
+  problems: Problem[],
+): void {
+  if (!unchecked && exports?.has("default")) {
+    reportAt(
+      problems,
+      { package: id, source: { file: "code/index.js" } },
+      "default export is not supported; export functions by name",
+      { field: "default" },
+    );
+  }
+}
+
+/**
+ * Validates every `at: check` runtime in a plugin before library assembly.
+ * If ANY check cannot be built (`loadPackage` failure, bad `on`, missing `code/`,
+ * or missing/non-function export), reports errors and returns false so the
+ * entire plugin and its dependents stay inactive.
+ */
+export function validatePackageChecks(
+  pkg: LoadedPackage,
+  exports: RuntimeExports | undefined,
+  unchecked: boolean,
+  problems: Problem[],
+): boolean {
+  const info = pkg.info!;
+  if (info.kind === "world") return true;
+  const id = info.id;
+
+  const checks = pkg.items.filter(
+    (i): i is RuntimeItem => i.type === "runtime" && i.at === "check",
+  );
+  if (!pkg.brokenCheck && checks.length === 0) return true;
+
+  const ownItems = new Map(pkg.items.map((i) => [i.ref, i] as const));
+  const ownStateIds = pkg.items
+    .filter((i): i is StateItem => i.type === "state")
+    .map((s) => s.id);
+
+  let ok = !pkg.brokenCheck;
+  for (const chk of checks) {
+    const rep = createReporter(problems, itemWho(chk));
+    const rawOn = chk.on ?? "";
+    const p = parseRef(rawOn);
+    if (!p || p.key !== undefined || p.path.length > 0) {
+      rep.report(`invalid state reference "${rawOn}" in "on"`, { field: "on" });
+    } else if (p.package !== undefined && p.package !== id) {
+      rep.report(`check "on" must be a state of "${id}", not "${p.package}"`, {
+        field: "on",
+      });
+    } else {
+      const existing = ownItems.get(`${id}#${p.id}`);
+      if (existing?.type !== "state") {
+        rep.report(
+          existing
+            ? `"${rawOn}" is a ${existing.type}, not a state`
+            : `unknown state "${rawOn}" in "on"`,
+          {
+            field: "on",
+            ...(existing
+              ? {}
+              : { hint: hintOf(nearest(p.id, ownStateIds, 1)) }),
+          },
+        );
+      }
+    }
+    bindRuntimeExport(pkg, chk, exports, unchecked, rep.report);
+    if (rep.failed()) ok = false;
+  }
+
+  if (!ok) {
+    reportDefaultExport(id, exports, unchecked, problems);
+    reportAt(
+      problems,
+      { package: id, source: info.source },
+      `package "${id}" stays inactive because a "check" runtime could not be built`,
+    );
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Resolves `read`, `writes`, `on`, and named JS exports for every `runtime`
+ * item of active plugins, dropping individual broken `call`/`after` runtimes
+ * while reporting unused or default exports in `code/index.js`.
+ */
+export function resolveRuntimes(params: {
+  readonly active: ReadonlyMap<string, LoadedPackage>;
+  readonly items: Map<string, Item>;
+  readonly types: readonly TypeItem[];
+  readonly pkgById: ReadonlyMap<string, PackageInfo>;
+  readonly exported: ReadonlyMap<string, RuntimeExports>;
+  readonly unchecked: boolean;
+  readonly problems: Problem[];
+}): Map<string, Runtime> {
+  const { active, items, types, pkgById, exported, unchecked, problems } =
+    params;
+  const runtimes = new Map<string, Runtime>();
+
+  for (const pkg of active.values()) {
+    const info = pkg.info!;
+    const id = info.id;
+    if (info.kind === "world") {
+      if (pkg.hasCode) {
+        reportAt(
+          problems,
+          { package: id, source: { file: "code/index.js" } },
+          'a world package cannot contain "code/"',
+        );
+      }
+      continue;
+    }
+
+    const ownExports = exported.get(id);
+    const usedExports = new Set<string>();
+    const requestedFns = new Set<string>();
+    const allowedPkgs = new Set([id, ...(pkgById.get(id)?.needs ?? [])]);
+    const visibleItems = new Map<string, Item>();
+    const ownStateIds: string[] = [];
+    for (const item of items.values()) {
+      if (
+        item.package === id ||
+        (allowedPkgs.has(item.package) && !item.secret)
+      ) {
+        visibleItems.set(item.ref, item);
+      }
+      if (item.package === id && item.type === "state")
+        ownStateIds.push(item.id);
+    }
+    const allowedTypeIds = types
+      .filter((t) => allowedPkgs.has(t.package))
+      .flatMap((t) => [t.id, t.ref]);
+    const ownReadableIds = [...visibleItems.values()]
+      .filter((i) => i.package === id && !UNREADABLE_ITEM_TYPES.has(i.type))
+      .map((i) => i.id);
+    const visibleRefs = [...visibleItems.values()]
+      .filter((i) => !UNREADABLE_ITEM_TYPES.has(i.type))
+      .map((i) => i.ref);
+
+    for (const rt of pkg.items) {
+      if (rt.type !== "runtime" || !items.has(rt.ref)) continue;
+      requestedFns.add(rt.fn);
+
+      const rep = createReporter(problems, itemWho(rt));
+      const kinds: ReadKind[] = [];
+      const readTypes: string[] = [];
+      const refs: string[] = [];
+      const writeStates: string[] = [];
+      let onRef: string | undefined;
+      let boundFn: RuntimeFn | StateCheckFn | undefined;
+
+      if (rt.at === "check") {
+        onRef = `${id}#${parseRef(rt.on!)!.id}`;
+        items.set(rt.ref, { ...rt, on: onRef });
+        if (!unchecked && ownExports) {
+          boundFn = ownExports.get(rt.fn) as StateCheckFn;
+          usedExports.add(rt.fn);
+        }
+      } else {
+        for (const raw of rt.read) {
+          if (
+            !raw.includes("#") &&
+            (READ_KINDS as readonly string[]).includes(raw)
+          ) {
+            const kind = raw as ReadKind;
+            if (!kinds.includes(kind)) kinds.push(kind);
+            continue;
+          }
+          const p = parseRef(raw);
+          if (!p || p.key !== undefined || p.path.length > 0) {
+            rep.report(`invalid reference "${raw}" in "read"`, {
+              field: "read",
+            });
+            continue;
+          }
+          let target: Item | undefined;
+          if (p.package !== undefined) {
+            if (!allowedPkgs.has(p.package)) {
+              rep.report(
+                `cannot read "${raw}" because "${p.package}" is not in "needs"`,
+                { field: "read", hint: `add "${p.package}" to "needs"` },
+              );
+              continue;
+            }
+            target = visibleItems.get(`${p.package}#${p.id}`);
+            if (!target) {
+              rep.report(`unknown item or type "${raw}" in "read"`, {
+                field: "read",
+                hint: hintOf(nearest(raw, visibleRefs, 1)),
+              });
+              continue;
+            }
+          } else {
+            target = visibleItems.get(`${id}#${p.id}`);
+            if (!target) {
+              const foundType = findType(types, raw, id, {
+                allowedPackages: allowedPkgs,
+              });
+              if (foundType.ok) {
+                target = foundType.type;
+              } else if (
+                foundType.kind === "ambiguous" ||
+                foundType.kind === "outside-needs"
+              ) {
+                const { message, hint } = formatScopedTypeError(raw, foundType);
+                rep.report(message, { field: "read", hint });
+                continue;
+              } else {
+                rep.report(`unknown read target "${raw}"`, {
+                  field: "read",
+                  hint: hintOf(
+                    nearest(
+                      raw,
+                      [...READ_KINDS, ...ownReadableIds, ...allowedTypeIds],
+                      1,
+                    ),
+                  ),
+                });
+                continue;
+              }
+            }
+          }
+          if (target.type === "type") {
+            if (!readTypes.includes(target.ref)) readTypes.push(target.ref);
+          } else if (UNREADABLE_ITEM_TYPES.has(target.type)) {
+            rep.report(`cannot read ${target.type} "${raw}" in "read"`, {
+              field: "read",
+            });
+          } else if (!refs.includes(target.ref)) {
+            refs.push(target.ref);
+          }
+        }
+
+        // Phase 1: own package states only; thing and types report not supported yet.
+        for (const raw of rt.writes) {
+          if (raw === "thing") {
+            rep.report('"writes: thing" is not supported yet', {
+              field: "writes",
+            });
+            continue;
+          }
+          const p = parseRef(raw);
+          if (!p || p.key !== undefined || p.path.length > 0) {
+            rep.report(`invalid reference "${raw}" in "writes"`, {
+              field: "writes",
+            });
+            continue;
+          }
+          const own =
+            p.package === undefined || p.package === id
+              ? items.get(`${id}#${p.id}`)
+              : undefined;
+          if (own?.type === "state") {
+            if (!writeStates.includes(own.ref)) writeStates.push(own.ref);
+            continue;
+          }
+          const isAllowedType =
+            own?.type === "type" ||
+            (p.package !== undefined
+              ? allowedPkgs.has(p.package) &&
+                types.some((t) => t.ref === `${p.package}#${p.id}`)
+              : findType(types, raw, id, { allowedPackages: allowedPkgs }).ok);
+          if (isAllowedType) {
+            rep.report(
+              `writing type "${raw}" (executing effects) is not supported yet`,
+              { field: "writes" },
+            );
+          } else if (p.package !== undefined && p.package !== id) {
+            rep.report(
+              `cannot write "${raw}": "writes" only allows states of "${id}"`,
+              { field: "writes" },
+            );
+          } else if (own) {
+            rep.report(`"${raw}" is a ${own.type}, not a state`, {
+              field: "writes",
+            });
+          } else {
+            rep.report(`unknown state "${raw}" in "writes"`, {
+              field: "writes",
+              hint: hintOf(nearest(p.id, ownStateIds, 1)),
+            });
+          }
+        }
+
+        boundFn = bindRuntimeExport(pkg, rt, ownExports, unchecked, rep.report);
+        if (boundFn) usedExports.add(rt.fn);
+      }
+
+      if (rep.failed()) {
+        items.delete(rt.ref);
+      } else {
+        runtimes.set(rt.ref, {
+          ref: rt.ref,
+          package: id,
+          id: rt.id,
+          at: rt.at,
+          ...(rt.description !== undefined
+            ? { description: rt.description }
+            : {}),
+          ...(onRef !== undefined ? { on: onRef } : {}),
+          input: rt.input,
+          reads: { kinds, types: readTypes, refs },
+          writes: { states: writeStates },
+          ...(boundFn ? { fn: boundFn } : {}),
+        });
+      }
+    }
+
+    reportDefaultExport(id, ownExports, unchecked, problems);
+    if (!unchecked && ownExports) {
+      const src = { package: id, source: { file: "code/index.js" } };
+      for (const name of ownExports.keys()) {
+        if (name !== "default" && !usedExports.has(name)) {
+          reportAt(problems, src, `unused export "${name}"`, {
+            field: name,
+            hint: hintOf(nearest(name, [...requestedFns], 1)),
+            notice: true,
+          });
+        }
+      }
+    }
+  }
+
+  return runtimes;
+}

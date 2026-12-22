@@ -5,7 +5,6 @@ import {
   buildLibrary,
   loadPackage,
   openGame,
-  type AbilityContext,
   type Game,
   type LoadedPackage,
   type Model,
@@ -13,6 +12,8 @@ import {
   type PackageCode,
   type Panel,
   type PanelRow,
+  type RuntimeContext,
+  type RuntimeFn,
   type TriggerItem,
   type TypeItem,
   type ViewItem,
@@ -253,57 +254,190 @@ describe("library/ packages", () => {
     const res = checkPackages([libDir("dice")]);
     expect(res.exitCode).toBe(0);
     expect(res.problems).toEqual([]);
-    expect(res.output).toContain("covel/dice: 0 items, no problems");
+    expect(res.output).toContain("covel/dice: 2 items, no problems");
     expect(res.output).toContain("code/ was not run or checked");
   });
 
-  it("loads and runs covel/dice code/index.js check ability across all four outcomes", async () => {
+  it("loads and runs covel/dice code/index.js check runtime across all four outcomes and records rolls state", async () => {
     const mod = (await import(
       pathToFileURL(path.join(libDir("dice"), "code/index.js")).href
-    )) as { default: PackageCode };
+    )) as PackageCode;
     const dicePkg = loadDir(libDir("dice"));
     const lib = buildLibrary([dicePkg], {
-      code: new Map([["covel/dice", mod.default]]),
+      code: new Map([["covel/dice", mod]]),
     });
     expect(lib.problems).toEqual([]);
-    const check = lib.abilities.get("covel/dice#check")!;
+    const check = lib.runtimes.get("covel/dice#check")!;
     expect(check).toBeDefined();
+    expect(lib.items.get("covel/dice#rolls")).toMatchObject({
+      type: "state",
+      byOwner: true,
+      secret: false,
+      initial: { turn: 0, points: [], total: 0 },
+    });
 
-    const rollWith = (roll: number, input: Record<string, string | number>) => {
+    let rollsState: Record<string, unknown> = { turn: 0, points: [], total: 0 };
+    const rollWith = (
+      turn: number,
+      roll: number,
+      input: Record<string, string | number>,
+    ) => {
       const ctx = {
-        turn: 1,
+        turn,
         signal: new AbortController().signal,
         random: () => roll,
-      } as unknown as AbilityContext;
-      return check.run(input, ctx);
+        get: (name: string) => (name === "rolls" ? rollsState : undefined),
+        change: (req: { set?: Record<string, unknown> }) => {
+          rollsState = req.set!;
+          return rollsState;
+        },
+      } as unknown as RuntimeContext;
+      return (check.fn as RuntimeFn)(input, ctx);
     };
 
-    expect(rollWith(20, { action: "爬塔" })).toEqual({
+    expect(rollWith(1, 20, { action: "爬塔" })).toEqual({
       roll: 20,
       total: 20,
       target: 12,
       outcome: "great success",
     });
-    expect(rollWith(12, { action: "稳住船舵", difficulty: "normal" })).toEqual({
+    expect(rollsState).toEqual({ turn: 1, points: [20], total: 1 });
+    expect(
+      rollWith(1, 12, { action: "稳住船舵", difficulty: "normal" }),
+    ).toEqual({
       roll: 12,
       total: 12,
       target: 12,
       outcome: "success",
     });
-    expect(rollWith(10, { action: "攀上湿阶", difficulty: "normal" })).toEqual({
+    expect(rollsState).toEqual({ turn: 1, points: [20, 12], total: 2 });
+    expect(
+      rollWith(2, 10, { action: "攀上湿阶", difficulty: "normal" }),
+    ).toEqual({
       roll: 10,
       total: 10,
       target: 12,
       outcome: "success at a cost",
     });
+    expect(rollsState).toEqual({ turn: 2, points: [10], total: 3 });
     expect(
-      rollWith(5, { action: "撬开锁扣", difficulty: "hard", bonus: 2 }),
+      rollWith(2, 5, { action: "撬开锁扣", difficulty: "hard", bonus: 2 }),
     ).toEqual({
       roll: 5,
       total: 7,
       target: 16,
       outcome: "failure",
     });
+    expect(rollsState).toEqual({ turn: 2, points: [10, 5], total: 4 });
+  });
+
+  it("plays covel/dice end-to-end: tracks rolls per turn, blocks host edits, exposes rolls to dependent after runtimes, and rewinds on undo", async () => {
+    const diceMod = (await import(
+      pathToFileURL(path.join(libDir("dice"), "code/index.js")).href
+    )) as PackageCode;
+    const observerPkg = loadPackage(
+      new Map([
+        [
+          "package.yaml",
+          [
+            "kind: plugin",
+            "id: test/dice-observer",
+            "needs: [covel/dice]",
+            "items:",
+            "  - type: runtime",
+            "    id: watch",
+            "    at: after",
+            "    function: watch",
+            "    read: [covel/dice#rolls]",
+          ].join("\n"),
+        ],
+        ["code/index.js", ""],
+      ]),
+    );
+    const observed: unknown[] = [];
+    const rollsQueue = [0.95, 0.25, 0.5]; // -> d20 rolls: 20, 6, 11
+    let rollIdx = 0;
+
+    const host = scriptedModel([
+      "冷雾漫过码头。",
+      {
+        toolCalls: [
+          { name: "check", input: { action: "翻墙" } },
+          { name: "check", input: { action: "稳住脚步" } },
+          // Host must be refused when trying to edit covel/dice#rolls (by: owner).
+          {
+            name: "change",
+            input: {
+              state: "covel/dice#rolls",
+              set: { turn: 99, points: [1], total: 99 },
+              why: "试图篡改",
+            },
+          },
+        ],
+      },
+      "你翻过湿墙又稳住脚步。",
+      call("check", { action: "撬锁" }),
+      "锁舌咔哒一声弹开。",
+    ]);
+    const keeper = scriptedModel([rec(), rec(), rec()]);
+    const game = await openGame({
+      id: "dice-e2e",
+      packages: [
+        loadDir(libDir("mist-harbor")),
+        loadDir(libDir("dice")),
+        observerPkg,
+      ],
+      code: new Map<string, PackageCode>([
+        ["covel/dice", diceMod],
+        [
+          "test/dice-observer",
+          {
+            watch(_input: unknown, ctx: RuntimeContext) {
+              observed.push(ctx.get("covel/dice#rolls"));
+              return {};
+            },
+          },
+        ],
+      ]),
+      store: memoryStore(),
+      models: { host, keeper, judge: silentJudge },
+      random: () => rollsQueue[rollIdx++] ?? 0.5,
+    });
+
+    await settled(game.start());
+    expect(game.view().values["covel/dice#rolls"]).toEqual({
+      turn: 0,
+      points: [],
+      total: 0,
+    });
+
+    await settled(game.play([{ text: "翻墙进灯塔" }]));
+    expect(game.view().values["covel/dice#rolls"]).toEqual({
+      turn: 2,
+      points: [20, 6],
+      total: 2,
+    });
+
+    await settled(game.play([{ text: "撬开铁盒" }]));
+    expect(game.view().values["covel/dice#rolls"]).toEqual({
+      turn: 3,
+      points: [11],
+      total: 3,
+    });
+    expect(observed).toEqual([
+      { turn: 0, points: [], total: 0 },
+      { turn: 2, points: [20, 6], total: 2 },
+      { turn: 3, points: [11], total: 3 },
+    ]);
+
+    await game.undo(2);
+    expect(game.view().values["covel/dice#rolls"]).toEqual({
+      turn: 2,
+      points: [20, 6],
+      total: 2,
+    });
+    host.assertDone();
+    keeper.assertDone();
   });
 
   it("passes check for mist-harbor-weather with --with mist-harbor and weather, and all packages together", async () => {

@@ -26,6 +26,7 @@ import {
   makeChar,
   makeNote,
   makePlace,
+  makeRuntime,
   makeState,
   makeThing,
 } from "./helpers.js";
@@ -91,18 +92,39 @@ function makeFixtureLibrary() {
         ),
         makeState("rules", "guarded", { kind: "number", min: 0, max: 10 }, 5),
         makeState("rules", "throwing", { kind: "number", min: 0, max: 10 }, 5),
+        makeRuntime("rules", "strike", { writes: ["health"] }),
+        makeRuntime("rules", "heal", { writes: ["health"] }),
+        makeRuntime("rules", "tick", { at: "after", writes: ["health"] }),
+        makeRuntime("rules", "chk-health", {
+          at: "check",
+          on: "health",
+          fn: "checkHealth",
+        }),
+        makeRuntime("rules", "chk-guarded", {
+          at: "check",
+          on: "guarded",
+          fn: "checkGuarded",
+        }),
+        makeRuntime("rules", "chk-throwing", {
+          at: "check",
+          on: "throwing",
+          fn: "checkThrowing",
+        }),
       ],
       code: {
-        guard(change) {
-          if (
-            change.state === "rules#guarded" &&
-            (change.after as number) < 2
-          ) {
+        strike: () => null,
+        heal: () => null,
+        tick: () => undefined,
+        checkGuarded(change: GuardedChange) {
+          if ((change.after as number) < 2) {
             return "guarded cannot drop below 2";
           }
-          if (change.state === "rules#throwing") {
-            throw new Error("boom in guard");
-          }
+          return undefined;
+        },
+        checkThrowing() {
+          throw new Error("boom in check");
+        },
+        checkHealth(change: GuardedChange) {
           // Mutate handed copy to verify isolation.
           if (typeof change.after === "object" && change.after !== null) {
             (change.after as Record<string, unknown>).hp = -999;
@@ -117,7 +139,10 @@ function makeFixtureLibrary() {
         makeState("other", "dup", { kind: "number" }, 0),
         makeChar("other", "twin", { name: "Twin" }),
         makeChar("other", "twin-b", { name: "Twin" }),
+        makeRuntime("other", "strike"),
+        makeRuntime("other", "act", { writes: ["dup"] }),
       ],
+      code: { strike: () => null, act: () => null },
     },
   ]);
 }
@@ -281,7 +306,7 @@ describe("Draft", () => {
     ).toBeUndefined();
   });
 
-  it("allows byOwner changes only from owning package abilities, triggers and turnEnd", () => {
+  it("allows byOwner changes only from owning package runtimes (with writes) and triggers", () => {
     const library = makeFixtureLibrary();
     const draft = new Draft(library, foldLog([]));
 
@@ -294,25 +319,22 @@ describe("Draft", () => {
     expect(typeof draft.change({ kind: "host" }, req)).toBe("string");
     expect(typeof draft.change({ kind: "keeper" }, req)).toBe("string");
     expect(
-      typeof draft.change({ kind: "ability", ref: "other#strike" }, req),
+      typeof draft.change({ kind: "runtime", ref: "other#strike" }, req),
     ).toBe("string");
     expect(
       typeof draft.change({ kind: "trigger", ref: "other#trap" }, req),
     ).toBe("string");
-    expect(typeof draft.change({ kind: "turnEnd", ref: "other" }, req)).toBe(
-      "string",
-    );
 
-    // Owning package ability, trigger, and turnEnd all succeed.
+    // Owning package call runtime, trigger, and after runtime all succeed.
     expect(
-      typeof draft.change({ kind: "ability", ref: "rules#strike" }, req),
+      typeof draft.change({ kind: "runtime", ref: "rules#strike" }, req),
     ).toBe("object");
     expect(
       typeof draft.change({ kind: "trigger", ref: "rules#trap" }, req),
     ).toBe("object");
-    expect(typeof draft.change({ kind: "turnEnd", ref: "rules" }, req)).toBe(
-      "object",
-    );
+    expect(
+      typeof draft.change({ kind: "runtime", ref: "rules#tick" }, req),
+    ).toBe("object");
     expect(draft.value({ kind: "host" }, "rules#health[world#mara].hp")).toBe(
       1,
     );
@@ -324,25 +346,25 @@ describe("Draft", () => {
 
     // Package "other" has no "lamp-oil"; bare name must NOT fall back to "world#lamp-oil".
     const res = draft.change(
-      { kind: "ability", ref: "other#act" },
+      { kind: "runtime", ref: "other#act" },
       { state: "lamp-oil", set: 1, why: "cross" },
     );
     expect(res).toContain("unknown state");
   });
 
-  it("protects stored state from external mutation and throwing guards", () => {
+  it("protects stored state from external mutation and throwing checks", () => {
     const library = makeFixtureLibrary();
     const draft = new Draft(library, foldLog([]));
 
     const external = { hp: 8, wounds: ["cut"] };
     const ok = draft.change(
-      { kind: "ability", ref: "rules#heal" },
+      { kind: "runtime", ref: "rules#heal" },
       { state: "rules#health[world#mara]", set: external, why: "patched up" },
     );
     expect(typeof ok).toBe("object");
     external.hp = -50;
     external.wounds.push("mutated");
-    // Neither external mutation nor guard's mutation altered the stored value.
+    // Neither external mutation nor check's mutation altered the stored value.
     expect(draft.value({ kind: "host" }, "rules#health[world#mara]")).toEqual({
       hp: 8,
       wounds: ["cut"],
@@ -352,8 +374,8 @@ describe("Draft", () => {
       { kind: "host" },
       { state: "rules#throwing", set: 1, why: "test" },
     );
-    expect(thrown).toBe('guard for "rules#throwing" failed');
-    expect(draft.problems[0]?.message).toContain("boom in guard");
+    expect(thrown).toBe('check for "rules#throwing" failed');
+    expect(draft.problems[0]?.message).toContain("boom in check");
     expect(draft.value({ kind: "host" }, "rules#throwing")).toBe(5);
   });
 
@@ -367,7 +389,7 @@ describe("Draft", () => {
     expect(item.data.role).toBe("keeper");
   });
 
-  it("omits why from guards and omits key when the character is hidden from the guard's package", () => {
+  it("omits why from checks and omits key when the character is hidden from the check's package", () => {
     const seen: GuardedChange[] = [];
     const library = buildTestLibrary([
       {
@@ -385,9 +407,14 @@ describe("Draft", () => {
           makeState("other", "mood", { kind: "number" }, 0, {
             each: "character",
           }),
+          makeRuntime("other", "chk-mood", {
+            at: "check",
+            on: "mood",
+            fn: "checkMood",
+          }),
         ],
         code: {
-          guard(change) {
+          checkMood(change: GuardedChange) {
             seen.push(change);
             if ((change.after as number) > 50) return "too extreme";
             return undefined;
@@ -397,7 +424,7 @@ describe("Draft", () => {
     ]);
     const draft = new Draft(library, foldLog([]));
 
-    // Host updates mood on hidden character -> guard still runs & decides, with no key and no why.
+    // Host updates mood on hidden character -> check still runs & decides, with no key and no why.
     expect(
       draft.change(
         { kind: "host" },
@@ -410,7 +437,7 @@ describe("Draft", () => {
         { state: "other#mood[world#spy]", set: 42, why: "SECRET_WHY" },
       ),
     ).toBe("object");
-    // Host updates mood on public character -> guard sees key, still no why.
+    // Host updates mood on public character -> check sees key, still no why.
     expect(
       typeof draft.change(
         { kind: "host" },
@@ -426,41 +453,41 @@ describe("Draft", () => {
     expect("why" in seen[2]!).toBe(false);
   });
 
-  it.each<[string, () => unknown, boolean]>([
-    ["empty string", () => "", false],
-    ["whitespace string", () => "   ", false],
-    ["boolean false", () => false, true],
-    ["plain object", () => ({ ok: false }), true],
-    ["resolved promise", () => Promise.resolve("deny"), true],
-    [
-      "rejected promise",
-      () => Promise.reject(new Error("async guard boom")),
-      true,
-    ],
-  ])("refuses non-undefined guard return (%s)", async (_, ret, hasProblem) => {
-    const library = buildTestLibrary([
-      { id: "w", start: "s", items: [makeNote("w", "s")] },
-      {
-        id: "p",
-        items: [makeState("p", "x", { kind: "number" }, 1)],
-        code: {
-          guard: (() => ret()) as unknown as (
-            change: GuardedChange,
-          ) => string | undefined,
+  it.each<[string, () => unknown]>([
+    ["empty string", () => ""],
+    ["whitespace string", () => "   "],
+    ["boolean false", () => false],
+    ["plain object", () => ({ ok: false })],
+    ["resolved promise", () => Promise.resolve("deny")],
+    ["rejected promise", () => Promise.reject(new Error("async check boom"))],
+  ])(
+    "refuses non-undefined invalid check return with error (%s)",
+    async (_, ret) => {
+      const library = buildTestLibrary([
+        { id: "w", start: "s", items: [makeNote("w", "s")] },
+        {
+          id: "p",
+          items: [
+            makeState("p", "x", { kind: "number" }, 1),
+            makeRuntime("p", "chk-x", { at: "check", on: "x", fn: "checkX" }),
+          ],
+          code: {
+            checkX: () => ret(),
+          },
         },
-      },
-    ]);
-    const draft = new Draft(library, foldLog([]));
-    const res = draft.change(
-      { kind: "host" },
-      { state: "p#x", set: 2, why: "try" },
-    );
-    expect(typeof res).toBe("string");
-    expect(draft.value({ kind: "host" }, "p#x")).toBe(1);
-    expect(draft.problems.length > 0).toBe(hasProblem);
-    // Let microtasks flush so any uncaught rejected promise would surface here.
-    await Promise.resolve();
-  });
+      ]);
+      const draft = new Draft(library, foldLog([]));
+      const res = draft.change(
+        { kind: "host" },
+        { state: "p#x", set: 2, why: "try" },
+      );
+      expect(typeof res).toBe("string");
+      expect(draft.value({ kind: "host" }, "p#x")).toBe(1);
+      expect(draft.problems.some((p) => p.level === "error")).toBe(true);
+      // Let microtasks flush so any uncaught rejected promise would surface here.
+      await Promise.resolve();
+    },
+  );
 
   it.each<[string, Actor, unknown, string]>([
     [
@@ -477,9 +504,9 @@ describe("Draft", () => {
     ],
     [
       "non-plain why object from package code",
-      { kind: "ability", ref: "world#act" },
+      { kind: "runtime", ref: "other#act" },
       {
-        state: "lamp-oil",
+        state: "dup",
         set: 1,
         why: {
           trim() {
@@ -618,10 +645,10 @@ describe("Draft", () => {
       'unknown character "world#spy"',
     ],
     [
-      "other package ability cannot see secret state",
-      { kind: "ability", ref: "other#act" },
+      "other package runtime cannot write foreign state (same for secret or missing)",
+      { kind: "runtime", ref: "other#act" },
       { state: "world#secret-plot", set: 2, why: "snoop" },
-      'unknown state "world#secret-plot"',
+      "another package",
     ],
   ])("refuses %s", (_, by, req, expected) => {
     const library = makeFixtureLibrary();

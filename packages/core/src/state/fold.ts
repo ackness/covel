@@ -92,7 +92,7 @@ export interface RecordedMove {
   readonly to: string;
 }
 export interface RecordedCall {
-  readonly ability: string;
+  readonly runtime: string;
   readonly input: Json;
   readonly output: Json;
 }
@@ -125,6 +125,8 @@ export interface GameState {
   readonly triggers: ReadonlyMap<string, TriggerStatus>;
   /** Events since the last story that the host has not yet narrated. */
   readonly pendingForHost: readonly LogEvent[];
+  /** `tell` events emitted before this turn's story (e.g. `call` runtimes) waiting for next turn. */
+  readonly pendingForNextTurn: readonly LogEvent[];
   /** Thing refs first transferred to PLAYER by a trigger since the last story. */
   readonly pendingFirstForPlayer: ReadonlySet<string>;
   /** Item refs permanently revealed via `reveal`, in reveal order. */
@@ -145,7 +147,7 @@ export interface GameState {
   readonly givesByTurn: ReadonlyMap<number, readonly RecordedGive[]>;
   readonly movesByTurn: ReadonlyMap<number, readonly RecordedMove[]>;
   readonly callsByTurn: ReadonlyMap<number, readonly RecordedCall[]>;
-  readonly recentAbilities: readonly string[];
+  readonly recentRuntimes: readonly string[];
 }
 
 export const EMPTY_STATE: GameState = {
@@ -161,6 +163,7 @@ export const EMPTY_STATE: GameState = {
   players: [],
   triggers: new Map(),
   pendingForHost: [],
+  pendingForNextTurn: [],
   pendingFirstForPlayer: new Set(),
   revealed: [],
   notices: [],
@@ -173,7 +176,7 @@ export const EMPTY_STATE: GameState = {
   givesByTurn: new Map(),
   movesByTurn: new Map(),
   callsByTurn: new Map(),
-  recentAbilities: [],
+  recentRuntimes: [],
 };
 
 /** Code-point comparison so ref/trigger ordering never varies across locales. */
@@ -442,12 +445,12 @@ export function apply(
     case "call":
       return {
         ...base,
-        recentAbilities: [
-          event.ability,
-          ...state.recentAbilities.filter((r) => r !== event.ability),
+        recentRuntimes: [
+          event.runtime,
+          ...state.recentRuntimes.filter((r) => r !== event.runtime),
         ],
         callsByTurn: pushMap(state.callsByTurn, turn, {
-          ability: event.ability,
+          runtime: event.runtime,
           input: event.input,
           output: event.output,
         }),
@@ -601,6 +604,12 @@ export function apply(
       };
     }
     case "tell":
+      if (event.nextTurn) {
+        return {
+          ...base,
+          pendingForNextTurn: [...state.pendingForNextTurn, event],
+        };
+      }
       return {
         ...base,
         pendingForHost: [...state.pendingForHost, event],
@@ -648,7 +657,8 @@ export function apply(
     case "story":
       return {
         ...base,
-        pendingForHost: [],
+        pendingForHost: state.pendingForNextTurn,
+        pendingForNextTurn: [],
         pendingFirstForPlayer: new Set(),
         players: union(
           state.players,

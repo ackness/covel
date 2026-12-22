@@ -59,7 +59,7 @@ export interface StoryEnding {
 
 export interface StoryAbilityCall {
   readonly by: Actor;
-  readonly ability: string;
+  readonly runtime: string;
   readonly input: Json;
   readonly output: Json;
 }
@@ -197,7 +197,7 @@ export function recordsByStory(
       if (ev.by.kind !== "host") {
         dst.extraAbilityCalls.push({
           by: ev.by,
-          ability: ev.ability,
+          runtime: ev.runtime,
           input: ev.input,
           output: ev.output,
         });

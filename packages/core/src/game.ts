@@ -1,17 +1,15 @@
 /** Game lifecycle: queue, turn, per-half limits, two-phase atomic storage, crash recovery, undo. */
 import {
   abortError,
-  buildAbilityRegistry,
+  buildRuntimeRegistry,
   createCallBudget,
-  createTurnCallCache,
   DEFAULT_LIMITS,
   resolveLimits,
+  runAfterRuntimes,
   runHostTurn,
   runJudgeForStory,
   runKeeperForStory,
-  type AbilityEnv,
   type Limits,
-  type TurnCallCache,
 } from "./agents/index.js";
 import {
   resolveGameLibraries,
@@ -57,7 +55,6 @@ import {
   eligibleEventTriggers,
   runConditionTriggers,
   runEveryTurnTriggers,
-  runTurnEnds,
 } from "./triggers/index.js";
 import {
   SESSION,
@@ -119,7 +116,7 @@ export interface TurnResult {
   readonly story: string;
   readonly choices: readonly string[];
   /**
-   * Resolves when keeper, triggers and onTurnEnd are done and stored.
+   * Resolves when keeper, triggers and `after` runtimes are done and stored.
    * Never rejects. `problems` is for the author's screen, not the player's,
    * as diagnostics may name secret items. When the keeper fails, the turn is
    * settled again before the next one, whose `problems` then start with those
@@ -216,13 +213,10 @@ const toEntries = (
 ): LogEntry[] =>
   events.map((event, i) => ({ seq: afterSeq + i + 1, turn, event }));
 
-/** Snapshot of active packages for a story event, marking those that carry triggers, types, active effects, or code. */
+/** Snapshot of active packages for a story event, marking those that carry triggers, types, active effects, or runtimes. */
 function recordStoryPackages(lib: Library): StoryPackage[] {
-  const withRules = new Set<string>([
-    ...lib.guards.keys(),
-    ...lib.turnEnds.keys(),
-  ]);
-  for (const ability of lib.abilities.values()) withRules.add(ability.package);
+  const withRules = new Set<string>();
+  for (const rt of lib.runtimes.values()) withRules.add(rt.package);
   // lib.triggers includes both authored triggers and derived item-step triggers.
   for (const trigger of lib.triggers.values()) withRules.add(trigger.package);
   for (const item of lib.items.values()) {
@@ -312,7 +306,7 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
     "English";
   const random = options.random ?? Math.random;
   const judgeModel = models.judge ?? models.keeper;
-  let abilityRegistry = buildAbilityRegistry(library);
+  let runtimeRegistry = buildRuntimeRegistry(library);
 
   let tail: Promise<void> = Promise.resolve();
   let pendingSettle: Promise<{
@@ -330,7 +324,7 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
   const adoptResolved = (next: ReturnType<typeof buildCurrent>): void => {
     resolved = { ...next, pending: { ...next.pending, revision } };
     library = resolved.active.library;
-    abilityRegistry = buildAbilityRegistry(library);
+    runtimeRegistry = buildRuntimeRegistry(library);
     subsetLibraries.clear();
     pendingRevision = revision;
     pendingPackagesRef = state.packages;
@@ -405,11 +399,10 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
   async function settleTurn(ctx: {
     turn: number;
     hostProblems: readonly Problem[];
-    callCache: TurnCallCache;
     /** On the last try, go on without the judge or keeper when they fail. */
     lastTry: boolean;
   }): Promise<{ readonly ok: boolean; readonly problems: readonly Problem[] }> {
-    const { turn, callCache, lastTry } = ctx;
+    const { turn, lastTry } = ctx;
     const settleDraft = new Draft(libraryFor(turn), state, turn);
     settleDraft.problems.push(...ctx.hostProblems);
     const budget = createCallBudget(limits.settleCalls);
@@ -533,18 +526,10 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
             }
           }
 
-          // Condition triggers, onTurnEnd and every-turn build on the records, so they wait for a retry.
+          // Condition triggers, `after` runtimes (each with its own timeout), and every-turn build on the records.
           if ((judgeOk && keeperOk) || lastTry) {
-            const env: AbilityEnv = {
-              model: models.host,
-              random,
-              budget,
-              callCache,
-              signal: settleSignal,
-              codeMs: limits.codeMs,
-            };
             runConditionTriggers(settleDraft, random);
-            await runTurnEnds(settleDraft, env);
+            await runAfterRuntimes(settleDraft, random, limits.codeMs);
             runEveryTurnTriggers(settleDraft, random);
             runConditionTriggers(settleDraft, random);
             settleDraft.push({ type: "settled" });
@@ -601,7 +586,6 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
     const { problems } = await settleTurn({
       turn,
       hostProblems: missingProblems,
-      callCache: createTurnCallCache(state.callsByTurn.get(turn) ?? []),
       lastTry: true,
     });
     recovered.push(...problems.map((problem) => ({ turn, problem })));
@@ -644,7 +628,6 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
       });
     }
     const budget = createCallBudget(limits.hostCalls);
-    const callCache = createTurnCallCache();
 
     const prepared = turnOpts.opening
       ? prepareOpening(hostDraft, startRef, turnOpts.opening.player)
@@ -669,9 +652,8 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
       actions,
       model: models.host,
       random,
-      abilityRegistry,
+      runtimeRegistry,
       budget,
-      callCache,
       signal,
       codeMs: limits.codeMs,
       opening: prepared
@@ -698,7 +680,6 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
     const settled = settleTurn({
       turn,
       hostProblems: hostDraft.problems,
-      callCache,
       lastTry: false,
     }).then(({ ok, problems }) => ({
       ok,

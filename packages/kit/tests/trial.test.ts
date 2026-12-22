@@ -138,10 +138,13 @@ function makeTinyWorld(
 function makeTinyCodePlugin(
   dir: string,
   id: string,
-  opts: { codeJs?: string; hiddenCode?: string } = {},
+  opts: { codeJs?: string; hiddenCode?: string; itemsYaml?: string } = {},
 ): string {
   mkdirSync(dir, { recursive: true });
-  writeFileSync(path.join(dir, "package.yaml"), `kind: plugin\nid: ${id}\n`);
+  writeFileSync(
+    path.join(dir, "package.yaml"),
+    `kind: plugin\nid: ${id}\n${opts.itemsYaml ?? ""}`,
+  );
   if (opts.codeJs !== undefined || opts.hiddenCode !== undefined) {
     mkdirSync(path.join(dir, "code"), { recursive: true });
     if (opts.codeJs !== undefined)
@@ -245,7 +248,7 @@ describe("trial money safety: locks, ledger integrity, fatal 429, worker errors,
     const toml = writeTestToml(tmp);
     makeTinyWorld(path.join(tmp, "world"));
     const pkgDir = makeTinyCodePlugin(path.join(tmp, "plug"), "plug", {
-      codeJs: "export default { abilities: {} };\n",
+      codeJs: "// no exports\n",
       hiddenCode: "// secret rules v1\n",
     });
     const trialFile = path.join(tmp, "t.yaml");
@@ -407,7 +410,6 @@ describe("trial money safety: locks, ledger integrity, fatal 429, worker errors,
       {
         codeJs: `import { appendFileSync } from "node:fs";
 appendFileSync(${JSON.stringify(markerFile)}, "import\\n");
-export default { abilities: {} };
 `,
       },
     );
@@ -462,7 +464,6 @@ export default { abilities: {} };
     makeTinyCodePlugin(path.join(tmp, "code-plug-2"), "code-plug-2", {
       codeJs: `import { appendFileSync } from "node:fs";
 appendFileSync(${JSON.stringify(marker2)}, "import\\n");
-export default { abilities: {} };
 `,
     });
     const t2 = path.join(tmp, "t2.yaml");
@@ -995,32 +996,34 @@ describe("trial numbers: scoring isolation, forged text, catch-up, repeated call
       expect(request.messages.at(-1)!.text).toContain("(Shen): A clerk.");
   });
 
-  it("counts ability named constructor safely, keeps settle problems without false keeperFailed, and counts parallel ctx.ask calls", async () => {
+  it("counts runtime named constructor safely and keeps settle problems without false keeperFailed", async () => {
     const tmp = makeTempDir();
     const toml = writeTestToml(tmp);
     makeTinyWorld(path.join(tmp, "par-world"));
     makeTinyCodePlugin(path.join(tmp, "par-pkg"), "par-pkg", {
-      codeJs: `export default {
-  abilities: {
-    constructor: {
-      description: "Ask two questions in parallel.",
-      input: {},
-      async run(_input, ctx) {
-        const [a, b] = await Promise.all([ctx.ask("first"), ctx.ask("second")]);
-        return { a, b };
-      },
-    },
-  },
-  onTurnEnd(ctx) {
-    if (ctx.turn === 2) throw new Error("turnEnd exploded");
-  },
-};
+      itemsYaml: [
+        "items:",
+        "  - type: runtime",
+        "    id: constructor",
+        "    description: Return a greeting.",
+        "    function: runCtor",
+        "  - type: runtime",
+        "    id: after-boom",
+        "    at: after",
+        "    function: afterTurn",
+      ].join("\n"),
+      codeJs: `export function runCtor() {
+  return { a: "reply:first", b: "reply:second" };
+}
+export function afterTurn(_input, ctx) {
+  if (ctx.turn === 2) throw new Error("after exploded");
+}
 `,
     });
     const trialFile = path.join(tmp, "par.yaml");
     writeFileSync(
       trialFile,
-      `name: parallel\narms:\n  par:\n    - ./par-world\n    - ./par-pkg\nlines:\n  - run dual ask\n`,
+      `name: parallel\narms:\n  par:\n    - ./par-world\n    - ./par-pkg\nlines:\n  - run ctor\n`,
     );
     const outDir = path.join(tmp, "out");
 
@@ -1035,18 +1038,9 @@ describe("trial numbers: scoring isolation, forged text, catch-up, repeated call
       createModels: ({ onHostRequest, onKeeperRequest }) => {
         let hostCall = 0;
         const hostGateway: TextGateway = {
-          async generateText(input, options) {
+          async generateText(_input, options) {
             options?.requestBudget?.onAttempt?.();
             hostCall += 1;
-            const last = input.messages.at(-1)?.content;
-            if (last === "first" || last === "second") {
-              await Promise.resolve();
-              return {
-                text: `reply:${last}`,
-                finishReason: "stop",
-                usage: { inputTokens: 5, outputTokens: 2 },
-              };
-            }
             if (hostCall === 1) {
               return {
                 text: "Opening.",
@@ -1088,10 +1082,10 @@ describe("trial numbers: scoring isolation, forged text, catch-up, repeated call
     });
 
     expect(res.exitCode).toBe(0);
-    // Exact calls: Turn 1 (2) + Turn 2 (1 ability call + 2 parallel asks + 1 story + 1 keeper) = 7!
-    expect(res.summary?.totalModelCalls).toBe(7);
-    expect(res.summary?.arms.par?.modelCalls).toBe(7);
-    // #23: ability named `constructor` is counted as numeric 1 (not coerced string)!
+    // Exact calls: Turn 1 (2) + Turn 2 (1 runtime call + 1 story + 1 keeper) = 5!
+    expect(res.summary?.totalModelCalls).toBe(5);
+    expect(res.summary?.arms.par?.modelCalls).toBe(5);
+    // #23: runtime named `constructor` is counted as numeric 1 (not coerced string)!
     expect(res.summary?.arms.par?.toolCallsByName.constructor).toBe(1);
     expect(typeof res.summary?.arms.par?.toolCallsByName.constructor).toBe(
       "number",
@@ -1101,7 +1095,7 @@ describe("trial numbers: scoring isolation, forged text, catch-up, repeated call
 
     const md = readFileSync(path.join(outDir, "par/run-1/turns.md"), "utf-8");
     expect(md).toContain("### Problems");
-    expect(md).toContain("turnEnd exploded");
+    expect(md).toContain("after exploded");
     expect(md).toContain('"a":"reply:first","b":"reply:second"');
   });
 
@@ -1749,7 +1743,7 @@ describe("trial numbers: scoring isolation, forged text, catch-up, repeated call
     // not serve the cached rejection in-process) lets the exact same outDir succeed!
     writeFiles(path.join(tmp, "boom-fixed"), {
       "package.yaml": "kind: plugin\nid: boom\n",
-      "code/index.js": "export default { abilities: {} };\n",
+      "code/index.js": "// empty\n",
     });
     writeFileSync(
       boomFile,

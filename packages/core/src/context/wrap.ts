@@ -481,7 +481,7 @@ export function formatHostFollowUp(
   state: GameState,
 ): string {
   const desc = describeLogEventsForHost(
-    events,
+    events.filter((e) => !(e.type === "tell" && e.nextTurn)),
     library,
     state,
     ctx.newlySecretToPlayer,

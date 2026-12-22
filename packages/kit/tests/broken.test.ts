@@ -29,12 +29,12 @@ describe("covel check on deliberately broken packages", () => {
     const loaded = await runCli(["check", dir, "--allow-code"]);
     expect(loaded.exitCode).toBe(1);
     expect(loaded.stdout).toContain(
-      'code/index.js strike.input.target unknown kind "txt"',
+      'kick.function code/index.js does not export function "kick" (did you mean "kikc"?)',
     );
     expect(loaded.stdout).toContain(
-      'code/index.js gaurd unknown export "gaurd" (did you mean "guard"?)',
+      'code/index.js kikc unused export "kikc" (did you mean "kick"?)',
     );
-    expect(loaded.stdout).toContain("abilities: brawl#dodge");
+    expect(loaded.stdout).toContain("runtimes: brawl#dodge");
 
     const broken = path.join(brokenDir, "02-missing-id");
     const both = await runCli(["check", broken, dir, "--allow-code"]);

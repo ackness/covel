@@ -120,6 +120,8 @@ export interface LoadedPackage {
    */
   readonly effects: readonly LockEffectEntry[];
   readonly hasCode: boolean;
+  /** True when any `at: check` runtime in this plugin failed to load (disables the package). */
+  readonly brokenCheck?: true;
   readonly problems: readonly Problem[];
 }
 
@@ -268,6 +270,46 @@ export interface ViewItem extends ItemBase {
     readonly apply: string;
   };
 }
+export type RuntimeAt = "call" | "player" | "after" | "check";
+
+export const READ_KINDS = [
+  "character",
+  "place",
+  "thing",
+  "note",
+  "state",
+  "story",
+] as const;
+export type ReadKind = (typeof READ_KINDS)[number];
+
+export interface RuntimeRead {
+  readonly kinds: readonly ReadKind[];
+  /** Resolved full refs of `type` items (own or `needs`). */
+  readonly types: readonly string[];
+  /** Resolved full refs of individual items/states (own or `needs`). */
+  readonly refs: readonly string[];
+}
+
+export interface RuntimeWrites {
+  /** Resolved full refs of own package states this runtime may change. */
+  readonly states: readonly string[];
+}
+
+export interface RuntimeItem extends ItemBase {
+  readonly type: "runtime";
+  readonly at: "call" | "after" | "check";
+  readonly description?: string;
+  /** Only for `at: check`: state ref (resolved by buildLibrary). */
+  readonly on?: string;
+  /** Named export in `code/index.js`. */
+  readonly fn: string;
+  /** Only for `at: call`. */
+  readonly input: FieldSpecs;
+  /** Raw `read` entries as authored. */
+  readonly read: readonly string[];
+  /** Raw `writes` entries as authored. */
+  readonly writes: readonly string[];
+}
 /** Any other type, defined by a package or by nobody. */
 export interface OtherItem extends ItemBase {
   readonly type: "other";
@@ -303,6 +345,7 @@ export type Item =
   | TriggerItem
   | TypeItem
   | ViewItem
+  | RuntimeItem
   | OtherItem;
 
 export interface Comparison {
@@ -385,67 +428,75 @@ export interface Give {
 
 // -------------------------------------------------------------------- code
 
-export interface AbilityContext {
+/** An item as package code sees it: YAML-shaped copy with author fields at the top level. */
+export type CodeItem = Readonly<Record<string, Json>> & {
+  readonly ref: string;
+  readonly id: string;
+  readonly type: string;
+  readonly name: string;
+  readonly text: string;
+};
+
+export interface RuntimeStory {
+  readonly turn: number;
+  readonly actions: readonly PlayerAction[];
+  readonly text: string;
+  readonly earlier: readonly {
+    readonly turn: number;
+    readonly summary: string;
+  }[];
+}
+
+export interface RuntimeContext {
   readonly turn: number;
   readonly signal: AbortSignal;
   /** A whole number from 1 to sides. The only source of chance. */
   random(sides: number): number;
   /**
-   * Everything read here is a copy. Secrets of other packages do not exist for
-   * an ability: get and item give undefined, items leaves them out, and change
-   * answers as for an unknown name. The context stops working when run ends.
-   */
-  /**
-   * Current value, including changes of this turn. In "hp[mara]", and for item,
-   * the name can be one that an agent gave: an ID or a display name of any
-   * package, when it means one item only.
+   * Everything read here is a copy. Undeclared reads throw naming the field to
+   * add; declared but hidden/absent targets return undefined without leaking
+   * existence. The context stops working when the runtime finishes.
    */
   get(state: string): Json | undefined;
-  /** Rejects with the reason when the change is not allowed. */
-  change(change: ChangeRequest): Promise<Json>;
-  item(ref: string): Item | undefined;
-  items(type: string): readonly Item[];
-  /** Asks a model once. With fields the answer is a checked record. */
-  ask(prompt: string): Promise<string>;
-  ask(
-    prompt: string,
-    fields: Readonly<Record<string, Json>>,
-  ): Promise<Readonly<Record<string, Json>>>;
-}
-
-/** An ability as its author writes it. */
-export interface AbilityCode {
-  readonly description: string;
-  /** Field shorthand, as in SPEC.md. */
-  readonly input?: Readonly<Record<string, Json>>;
-  run(
-    input: Readonly<Record<string, Json>>,
-    ctx: AbilityContext,
-  ): Json | undefined | Promise<Json | undefined>;
+  /** Changes a declared state of this package; returns the whole new value, or throws on refusal. */
+  change(change: ChangeRequest): Json;
+  item(ref: string): CodeItem | undefined;
+  items(type: string): readonly CodeItem[];
+  /** Most recently written story and earlier summaries; requires "story" in read. */
+  readonly story: RuntimeStory | undefined;
 }
 
 /**
- * What a package guard sees for a change to one of its states. `why` is
- * omitted; `key` is also omitted when the character is hidden from the guard's
+ * What a `check` on a state sees before a change is committed. `why` is
+ * omitted; `key` is also omitted when the character is hidden from the check's
  * package.
  */
 export type GuardedChange = Omit<AppliedChange, "why">;
 
-export interface PackageCode {
-  readonly abilities?: Readonly<Record<string, AbilityCode>>;
-  onTurnEnd?(ctx: AbilityContext): void | Promise<void>;
-  /** A string is the reason to refuse a change of one of its own states. */
-  guard?(change: GuardedChange): string | undefined;
-}
+export type RuntimeFn = (
+  input: Readonly<Record<string, Json>>,
+  ctx: RuntimeContext,
+) => Json | undefined | Promise<Json | undefined>;
 
-export interface Ability {
-  /** "package#name" */
+export type StateCheckFn = (change: GuardedChange) => string | undefined;
+
+/** Named exports of a plugin's `code/index.js`. */
+export type PackageCode = Readonly<Record<string, unknown>>;
+
+export interface Runtime {
+  /** "package#id" */
   readonly ref: string;
   readonly package: string;
-  readonly name: string;
-  readonly description: string;
+  readonly id: string;
+  readonly at: "call" | "after" | "check";
+  readonly description?: string;
+  /** Resolved full state ref, for `at: check`. */
+  readonly on?: string;
   readonly input: FieldSpecs;
-  readonly run: AbilityCode["run"];
+  readonly reads: RuntimeRead;
+  readonly writes: RuntimeWrites;
+  /** Bound JS function when code was loaded (absent in "unchecked" mode). */
+  readonly fn?: RuntimeFn | StateCheckFn;
 }
 
 // ----------------------------------------------------------------- library
@@ -478,9 +529,7 @@ export interface Library {
    * items that fit a type. Steps are not in `items`: nobody can name or find them.
    */
   readonly triggers: ReadonlyMap<string, TriggerItem>;
-  readonly abilities: ReadonlyMap<string, Ability>;
-  readonly guards: ReadonlyMap<string, NonNullable<PackageCode["guard"]>>;
-  readonly turnEnds: ReadonlyMap<string, NonNullable<PackageCode["onTurnEnd"]>>;
+  readonly runtimes: ReadonlyMap<string, Runtime>;
   /**
    * `eachTriggerRef(triggerRef, itemRef)` keys whose foreign `each`+`apply`
    * execution has not yet been consented to and must be skipped by `eachTriggersFor`.
@@ -498,7 +547,7 @@ export interface Library {
     from?: string,
     kinds?: readonly Item["type"][],
   ): Resolution;
-  resolveAbility(name: string, from?: string): Resolution;
+  resolveRuntime(name: string, from?: string): Resolution;
   /** The items whose about names this ref. */
   about(ref: string): readonly Item[];
 }
@@ -518,8 +567,8 @@ export interface ChangeRequest {
 
 export type Actor =
   | { readonly kind: "host" | "keeper" | "player" | "setup" }
-  /** ref: the trigger or effect, the ability, or the package whose onTurnEnd runs. */
-  | { readonly kind: "trigger" | "ability" | "turnEnd"; readonly ref: string };
+  /** ref: the trigger or effect, or the runtime. */
+  | { readonly kind: "trigger" | "runtime"; readonly ref: string };
 
 export interface AppliedChange {
   /** Full ref of the state item. */
@@ -578,7 +627,7 @@ export type LogEvent =
   | {
       readonly type: "call";
       readonly by: Actor;
-      readonly ability: string;
+      readonly runtime: string;
       readonly input: Json;
       readonly output: Json;
     }
@@ -606,8 +655,13 @@ export type LogEvent =
        */
       readonly shared?: true;
     }
-  /** The host brings it into the next story written after it. */
-  | { readonly type: "tell"; readonly from: string; readonly text: string }
+  /** The host brings it into the next story written after it (or next turn when `nextTurn` is set). */
+  | {
+      readonly type: "tell";
+      readonly from: string;
+      readonly text: string;
+      readonly nextTurn?: true;
+    }
   | { readonly type: "reveal"; readonly by: Actor; readonly item: string }
   | { readonly type: "end"; readonly by: Actor; readonly text: string }
   /** Shown to the player. from: the trigger. */

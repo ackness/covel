@@ -1,12 +1,7 @@
 import { describe, expect, it } from "vitest";
-import {
-  createCallBudget,
-  createTurnCallCache,
-  type AbilityEnv,
-} from "../src/agents/index.js";
+import { runAfterRuntimes } from "../src/agents/index.js";
 import { Draft, foldLog, thingCount } from "../src/state/index.js";
 import { buildView } from "../src/view.js";
-import { scriptedModel } from "../src/testing.js";
 import {
   evaluateCondition,
   executeTriggerOutcome,
@@ -14,13 +9,13 @@ import {
   runConditionTriggers,
   runEveryTurnTriggers,
   runHeldNonEventTriggers,
-  runTurnEnds,
 } from "../src/triggers/index.js";
 import {
   NONE,
   PLAYER,
   type Library,
   type LogEntry,
+  type RuntimeContext,
   type ThingItem,
 } from "../src/types.js";
 import {
@@ -28,21 +23,11 @@ import {
   makeChar,
   makeNote,
   makePlace,
+  makeRuntime,
   makeState,
   makeThing,
   makeTrigger,
 } from "./helpers.js";
-
-function makeEnv(random: () => number = () => 0.5): AbilityEnv {
-  return {
-    model: scriptedModel([]),
-    random,
-    budget: createCallBudget(30),
-    callCache: createTurnCallCache(),
-    signal: new AbortController().signal,
-    codeMs: 20_000,
-  };
-}
 
 function appendDraftEvents(
   entries: LogEntry[],
@@ -818,18 +803,22 @@ describe("runConditionTriggers", () => {
     expect(d2.value({ kind: "host" }, "w#oil")).toBe(10);
   });
 
-  it("isolates throwing onTurnEnd hooks and chains condition triggers after each onTurnEnd", async () => {
+  it("isolates throwing after runtimes and chains condition triggers immediately on each write", async () => {
     const library = buildTestLibrary([
       { id: "w", start: "s", items: [makeNote("w", "s")] },
       {
         id: "a-bad",
         items: [
           makeState("a-bad", "count", { kind: "number" }, 0, { byOwner: true }),
+          makeRuntime("a-bad", "tick", {
+            at: "after",
+            writes: ["count"],
+          }),
         ],
         code: {
-          async onTurnEnd(ctx) {
-            await ctx.change({ state: "count", add: 5, why: "before throw" });
-            throw new Error("turnEnd exploded");
+          tick(_input: unknown, ctx: RuntimeContext) {
+            ctx.change({ state: "count", add: 5, why: "before throw" });
+            throw new Error("after exploded");
           },
         },
       },
@@ -844,21 +833,32 @@ describe("runConditionTriggers", () => {
             when: { state: "b-good#ticks", test: { is: 1 } },
             do: [{ kind: "set", state: "b-good#chained", value: true }],
           }),
+          makeRuntime("b-good", "tick", {
+            at: "after",
+            writes: ["ticks"],
+          }),
         ],
         code: {
-          async onTurnEnd(ctx) {
-            await ctx.change({ state: "ticks", add: 1, why: "tick" });
+          tick(_input: unknown, ctx: RuntimeContext) {
+            ctx.change({ state: "ticks", add: 1, why: "tick" });
           },
         },
       },
       {
         id: "c-after",
         needs: ["b-good"],
-        items: [makeState("c-after", "saw-chained", { kind: "flag" }, false)],
+        items: [
+          makeState("c-after", "saw-chained", { kind: "flag" }, false),
+          makeRuntime("c-after", "observe", {
+            at: "after",
+            read: ["b-good#chained"],
+            writes: ["saw-chained"],
+          }),
+        ],
         code: {
-          async onTurnEnd(ctx) {
+          observe(_input: unknown, ctx: RuntimeContext) {
             if (ctx.get("b-good#chained") === true) {
-              await ctx.change({
+              ctx.change({
                 state: "saw-chained",
                 set: true,
                 why: "chained before c-after",
@@ -870,14 +870,14 @@ describe("runConditionTriggers", () => {
     ]);
 
     const draft = new Draft(library, foldLog([]));
-    await runTurnEnds(draft, makeEnv());
+    await runAfterRuntimes(draft, () => 0.5, 20_000);
 
     expect(draft.problems).toHaveLength(1);
-    expect(draft.problems[0]!.message).toContain("turnEnd exploded");
+    expect(draft.problems[0]!.message).toContain("after exploded");
     expect(draft.value({ kind: "host" }, "a-bad#count")).toBe(0);
     expect(draft.value({ kind: "host" }, "b-good#ticks")).toBe(1);
     expect(draft.value({ kind: "host" }, "b-good#chained")).toBe(true);
-    // Proves condition trigger ran right after b-good's onTurnEnd, BEFORE c-after's onTurnEnd!
+    // Proves condition trigger ran right after b-good's write, BEFORE c-after's after runtime!
     expect(draft.value({ kind: "host" }, "c-after#saw-chained")).toBe(true);
   });
 

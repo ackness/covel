@@ -1,5 +1,5 @@
 /** Small fixture builders backed by the real buildLibrary from src/items/. */
-import { buildLibrary } from "../src/items/index.js";
+import { buildLibrary, readFields } from "../src/items/index.js";
 import type { ScriptedReply } from "../src/testing.js";
 import type {
   CharacterItem,
@@ -13,6 +13,7 @@ import type {
   PackageInfo,
   PlaceItem,
   PlaybookItem,
+  RuntimeItem,
   StateItem,
   ThingItem,
   TriggerAction,
@@ -181,6 +182,46 @@ export const makeTrigger = (
     opts.outcomes ?? (opts.forbid !== undefined ? [] : [{ do: opts.do ?? [] }]),
   ...(opts.forbid !== undefined ? { forbid: opts.forbid } : {}),
 });
+
+export const makeRuntime = (
+  pkg: string,
+  id: string,
+  opts: {
+    readonly at?: RuntimeItem["at"];
+    readonly description?: string;
+    readonly on?: string;
+    readonly fn?: string;
+    readonly input?: Readonly<Record<string, Json>>;
+    readonly read?: readonly string[];
+    readonly writes?: readonly string[];
+  } = {},
+): RuntimeItem => {
+  const at = opts.at ?? "call";
+  const parsed = opts.input ? readFields(opts.input) : undefined;
+  if (parsed && !parsed.ok) throw new Error(parsed.reason);
+  return {
+    type: "runtime",
+    ref: `${pkg}#${id}`,
+    package: pkg,
+    id,
+    name: id,
+    text: "",
+    secret: false,
+    keys: [],
+    data: {},
+    at,
+    ...(opts.description !== undefined
+      ? { description: opts.description }
+      : at === "call"
+        ? { description: `Run ${id}.` }
+        : {}),
+    ...(opts.on !== undefined ? { on: opts.on } : {}),
+    fn: opts.fn ?? id,
+    input: parsed?.fields ?? {},
+    read: opts.read ?? [],
+    writes: opts.writes ?? [],
+  };
+};
 
 export function makeTestPackages(packagesInput: readonly TestPackageInput[]): {
   readonly packages: LoadedPackage[];

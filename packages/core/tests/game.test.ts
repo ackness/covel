@@ -15,6 +15,7 @@ import {
   makeChar,
   makeNote,
   makePlace,
+  makeRuntime,
   makeState,
   makeThing,
   makeTrigger,
@@ -123,34 +124,55 @@ function makeWorldPackages(
           name: "Bell Lore",
           text: "An unrelated note sharing the trigger's bare id.",
         }),
+        makeRuntime("dice", "check", {
+          description: "Roll 1d20 for an uncertain action.",
+          input: { action: "text" },
+        }),
+        ...(opts.throwTurnEnd
+          ? [
+              makeRuntime("dice", "after-turn", {
+                at: "after",
+                fn: "afterTurn",
+              }),
+            ]
+          : []),
         ...(opts.throwGuard
-          ? [makeState("dice", "luck", { kind: "number", min: 0, max: 10 }, 3)]
+          ? [
+              makeState("dice", "luck", { kind: "number", min: 0, max: 10 }, 3),
+              makeRuntime("dice", "chk-luck", {
+                at: "check",
+                on: "luck",
+                fn: "checkLuck",
+              }),
+            ]
           : []),
       ],
       code: {
-        guard(change) {
-          if (opts.throwGuard && change.state === "dice#luck") {
-            throw new Error("guard crashed on luck");
-          }
-          return undefined;
-        },
-        onTurnEnd() {
-          if (opts.throwTurnEnd) throw new Error("onTurnEnd exploded");
-        },
-        abilities: {
-          check: {
-            description: "Roll 1d20 for an uncertain action.",
-            input: { action: "text" },
-            async run(input, ctx) {
-              if (opts.throwAbility) throw new Error("dice jammed");
-              const roll = ctx.random(20);
-              return {
-                action: input.action ?? null,
-                roll,
-                success: roll >= 10,
-              };
-            },
-          },
+        ...(opts.throwGuard
+          ? {
+              checkLuck() {
+                throw new Error("check crashed on luck");
+              },
+            }
+          : {}),
+        ...(opts.throwTurnEnd
+          ? {
+              afterTurn() {
+                throw new Error("after exploded");
+              },
+            }
+          : {}),
+        check(
+          input: Readonly<Record<string, Json>>,
+          ctx: import("../src/types.js").RuntimeContext,
+        ) {
+          if (opts.throwAbility) throw new Error("dice jammed");
+          const roll = ctx.random(20);
+          return {
+            action: input.action ?? null,
+            roll,
+            success: roll >= 10,
+          };
         },
       },
     },
@@ -730,19 +752,19 @@ describe("openGame and full turn lifecycle", () => {
       {
         id: "d",
         needs: ["w"],
+        items: [
+          makeRuntime("d", "roll", {
+            description: "roll once",
+            input: { a: "number", b: "number" },
+          }),
+        ],
         code: {
-          abilities: {
-            roll: {
-              description: "roll once",
-              input: { a: "number", b: "number" },
-              run(input) {
-                rollCalls++;
-                return {
-                  total: (input.a as number) + (input.b as number),
-                  rollCalls,
-                };
-              },
-            },
+          roll(input: Readonly<Record<string, Json>>) {
+            rollCalls++;
+            return {
+              total: (input.a as number) + (input.b as number),
+              rollCalls,
+            };
           },
         },
       },
@@ -772,7 +794,10 @@ describe("openGame and full turn lifecycle", () => {
     const loggedCalls = (await store.read("same-turn")).entries.filter(
       (e) => e.event.type === "call",
     );
-    expect(loggedCalls).toHaveLength(2);
+    expect(loggedCalls).toHaveLength(1);
+    expect(host.requests[2]!.messages.at(-1)!.text).toBe(
+      '{"total":3,"rollCalls":1}',
+    );
   });
 
   it("aborts cleanly in the middle of a tool call leaving the log untouched", async () => {
@@ -787,21 +812,26 @@ describe("openGame and full turn lifecycle", () => {
       },
       {
         id: "p",
+        items: [
+          makeState("p", "x", { kind: "number" }, 0),
+          makeRuntime("p", "waitForAbort", {
+            description: "waits until aborted",
+            writes: ["x"],
+          }),
+        ],
         code: {
-          abilities: {
-            waitForAbort: {
-              description: "waits until aborted",
-              async run(_input, ctx) {
-                await ctx.change({ state: "w#x", set: 9, why: "in progress" });
-                ac.abort(new Error("player cancelled"));
-                await new Promise((_, reject) => {
-                  ctx.signal.addEventListener("abort", () =>
-                    reject(new Error("aborted")),
-                  );
-                });
-                return null;
-              },
-            },
+          async waitForAbort(
+            _input: unknown,
+            ctx: import("../src/types.js").RuntimeContext,
+          ) {
+            ctx.change({ state: "x", set: 9, why: "in progress" });
+            ac.abort(new Error("player cancelled"));
+            await new Promise((_, reject) => {
+              ctx.signal.addEventListener("abort", () =>
+                reject(new Error("aborted")),
+              );
+            });
+            return null;
           },
         },
       },
@@ -825,7 +855,7 @@ describe("openGame and full turn lifecycle", () => {
     // Log is 100% untouched.
     const stored = await store.read("abort-test");
     expect(stored.entries).toEqual([]);
-    expect(game.view().values["w#x"]).toBe(0);
+    expect(game.view().values["p#x"]).toBe(0);
   });
 
   it("reports throwing ability, throwing guard, and throwing onTurnEnd as problems without crashing the turn", async () => {
@@ -863,9 +893,9 @@ describe("openGame and full turn lifecycle", () => {
     expect(settled.ok).toBe(false);
     const msgs = settled.problems.map((p) => p.message).join("\n");
     expect(msgs).toContain("dice jammed");
-    expect(msgs).toContain("guard crashed on luck");
-    expect(msgs).toContain("onTurnEnd exploded");
-    // Guard threw -> luck change was refused (stays 3).
+    expect(msgs).toContain("check crashed on luck");
+    expect(msgs).toContain("after exploded");
+    // Check threw -> luck change was refused (stays 3).
     expect(game.view().values["dice#luck"]).toBe(3);
   });
 
@@ -1234,8 +1264,9 @@ describe("openGame and full turn lifecycle", () => {
       },
       {
         id: "p",
+        items: [makeRuntime("p", "tick", { at: "after" })],
         code: {
-          onTurnEnd() {
+          tick() {
             hookCalls++;
           },
         },
@@ -1243,7 +1274,7 @@ describe("openGame and full turn lifecycle", () => {
     ]);
 
     // Case A: keeper accepts x += 1 on round 1, correction hangs past settleMs=35 ->
-    // x += 1, kept, trigger set/tell, and settled are all stored; onTurnEnd skipped with problem.
+    // x += 1, kept, trigger set/tell, after runtime (independent timeout!), and settled are all stored.
     const storeA = memoryStore();
     const gameA = await openGame({
       id: "settle-to-a",
@@ -1268,8 +1299,7 @@ describe("openGame and full turn lifecycle", () => {
     const t1 = await gameA.start();
     const s1 = await t1.settled;
     expect(s1.ok).toBe(false);
-    expect(s1.problems.some((p) => p.message.includes("onTurnEnd"))).toBe(true);
-    expect(hookCalls).toBe(0);
+    expect(hookCalls).toBe(1);
     expect(gameA.view().values["w#x"]).toBe(1);
     expect(gameA.view().values["w#flag"]).toBe(true);
     expect(
@@ -1278,7 +1308,7 @@ describe("openGame and full turn lifecycle", () => {
       ),
     ).toBe(true);
 
-    // Case B: hanging onTurnEnd cut off by settleMs=30 (codeMs=1000); settled is stored so next play works!
+    // Case B: hanging `after` runtime cut off by its own codeMs=30 (even with settleMs=1000); settled is stored so next play works!
     const hangLib = makeTestPackages([
       {
         id: "w",
@@ -1287,8 +1317,9 @@ describe("openGame and full turn lifecycle", () => {
       },
       {
         id: "p",
+        items: [makeRuntime("p", "hang", { at: "after" })],
         code: {
-          async onTurnEnd() {
+          async hang() {
             await new Promise(() => {});
           },
         },
@@ -1300,7 +1331,7 @@ describe("openGame and full turn lifecycle", () => {
       id: "settle-to-b",
       ...hangLib,
       store: storeB,
-      limits: { settleMs: 30, codeMs: 1_000 },
+      limits: { settleMs: 1_000, codeMs: 30 },
       models: {
         host: hostB,
         keeper: scriptedModel([keep("K1."), keep("K2.")]),
@@ -1725,8 +1756,9 @@ describe("openGame and full turn lifecycle", () => {
       },
       {
         id: "p",
+        items: [makeRuntime("p", "boom", { at: "after" })],
         code: {
-          onTurnEnd() {
+          boom() {
             throw Object.create(null);
           },
         },
@@ -1780,15 +1812,21 @@ describe("openGame and full turn lifecycle", () => {
       },
       {
         id: "other",
+        items: [
+          makeRuntime("other", "inspect", {
+            description: "reads characters",
+            read: ["character"],
+          }),
+        ],
         code: {
-          abilities: {
-            inspect: {
-              description: "reads characters",
-              run(_input, ctx) {
-                seenByOther = ctx.items("character").map((c) => c.about);
-                return seenByOther.length;
-              },
-            },
+          inspect(
+            _input: unknown,
+            ctx: import("../src/types.js").RuntimeContext,
+          ) {
+            seenByOther = ctx
+              .items("character")
+              .map((c) => c.about as string | undefined);
+            return seenByOther.length;
           },
         },
       },
@@ -2348,10 +2386,15 @@ describe("openGame and full turn lifecycle", () => {
               when: { state: "p#energy", test: { is: 7 } },
               do: [{ kind: "tell", text: "The player needs rest." }],
             }),
+            makeRuntime("p", "drain", { at: "after", writes: ["energy"] }),
           ],
           code: {
-            onTurnEnd: (ctx) =>
-              void ctx.change({ state: "energy", add: -1, why: "time" }),
+            drain(
+              _input: unknown,
+              ctx: import("../src/types.js").RuntimeContext,
+            ) {
+              ctx.change({ state: "energy", add: -1, why: "time" });
+            },
           },
         },
       ]);
@@ -2454,14 +2497,14 @@ describe("openGame and full turn lifecycle", () => {
             when: { state: "w#keeper-mark", test: { is: true } },
             do: [{ kind: "set", state: "w#keeper-chained", value: true }],
           }),
-          // 5. `every-turn` runs after onTurnEnd, then chains into `t-after-every`.
+          // 5. `every-turn` runs after `after` runtimes, then chains into `t-after-every`.
           makeTrigger("w", "t-every", {
             when: { state: "turn", test: { min: 1 } },
             repeat: "every-turn",
             do: [{ kind: "add", state: "w#tick", value: 1 }],
           }),
           makeTrigger("w", "t-after-every", {
-            when: { state: "w#tick", test: { is: 2 } },
+            when: { state: "w#tick", test: { is: 1 } },
             do: [{ kind: "set", state: "w#end-chained", value: true }],
           }),
         ],
@@ -2469,28 +2512,51 @@ describe("openGame and full turn lifecycle", () => {
       {
         id: "p",
         needs: ["w"],
+        items: [
+          makeState("p", "stage", { kind: "number" }, 0),
+          makeState("p", "ptick", { kind: "number" }, 0),
+          makeState("p", "p-after-every", { kind: "flag" }, false),
+          makeTrigger("p", "p-every", {
+            when: { state: "turn", test: { min: 1 } },
+            repeat: "every-turn",
+            do: [{ kind: "add", state: "p#ptick", value: 1 }],
+          }),
+          makeTrigger("p", "p-after", {
+            when: { state: "p#ptick", test: { is: 2 } },
+            do: [{ kind: "set", state: "p#p-after-every", value: true }],
+          }),
+          makeRuntime("p", "boost", {
+            description: "Increment stage by 1.",
+            writes: ["stage"],
+          }),
+          makeRuntime("p", "tick-after", {
+            at: "after",
+            fn: "tickAfter",
+            writes: ["ptick"],
+          }),
+        ],
         code: {
-          abilities: {
-            boost: {
-              description: "Increment stage by 1.",
-              input: {},
-              async run(_input, ctx) {
-                const next = await ctx.change({
-                  state: "w#stage",
-                  add: 1,
-                  why: "boosted",
-                });
-                return { stage: next };
-              },
-            },
+          boost(
+            _input: unknown,
+            ctx: import("../src/types.js").RuntimeContext,
+          ) {
+            const next = ctx.change({
+              state: "stage",
+              add: 1,
+              why: "boosted",
+            });
+            return { stage: next };
           },
-          async onTurnEnd(ctx) {
-            // Adds 1 to tick before every-turn adds 1 -> total tick = 2 on turn 1!
+          tickAfter(
+            _input: unknown,
+            ctx: import("../src/types.js").RuntimeContext,
+          ) {
+            // Adds 1 to ptick before every-turn adds 1 -> total ptick = 2 on turn 1!
             if (ctx.turn === 1) {
-              await ctx.change({
-                state: "w#tick",
+              ctx.change({
+                state: "ptick",
                 add: 1,
-                why: "onTurnEnd tick",
+                why: "after tick",
               });
             }
           },
@@ -2539,9 +2605,12 @@ describe("openGame and full turn lifecycle", () => {
     ).at(-1)!.text;
     expect(moveReply).toContain("w#t-on-move changed w#visited: false -> true");
 
-    // Keeper -> condition -> onTurnEnd (+1) -> every-turn (+1 = 2) -> condition (end-chained=true)!
+    // Keeper -> condition -> after (+1) -> every-turn (+1 = 2) -> condition!
     expect(game.view().values["w#keeper-chained"]).toBe(true);
-    expect(game.view().values["w#tick"]).toBe(2);
+    expect(game.view().values["p#stage"]).toBe(1);
+    expect(game.view().values["p#ptick"]).toBe(2);
+    expect(game.view().values["p#p-after-every"]).toBe(true);
+    expect(game.view().values["w#tick"]).toBe(1);
     expect(game.view().values["w#end-chained"]).toBe(true);
 
     const t2 = await game.play([{ text: "Next" }]);

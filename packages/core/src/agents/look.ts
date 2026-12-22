@@ -1,4 +1,4 @@
-/** Host `look` tool: read an item, state path, ability or story, or search everything. */
+/** Host `look` tool: read an item, state path, call runtime or story, or search everything. */
 import {
   oneLine,
   fitFairShare,
@@ -28,15 +28,15 @@ import {
 } from "../state/index.js";
 import {
   PLAYER,
-  type Ability,
   type CharacterItem,
   type Item,
   type Json,
   type Library,
+  type Runtime,
   type StateItem,
 } from "../types.js";
 import { isRecord } from "../values.js";
-import type { AbilityRegistry } from "./abilities.js";
+import type { RuntimeRegistry } from "./runtimes.js";
 
 const LOOK_LIMIT = 8;
 const LOOK_BUDGET = 6_000;
@@ -45,8 +45,8 @@ const TURN_REF = /^turn\s+(\d+)$/i;
 export interface LookContext {
   readonly draft: Draft;
   readonly state: GameState;
-  readonly registry: AbilityRegistry;
-  readonly activeAbilities: Set<string>;
+  readonly registry: RuntimeRegistry;
+  readonly activeRuntimes: Set<string>;
 }
 
 type LookPart =
@@ -92,15 +92,17 @@ const fitLookParts = (parts: readonly LookPart[], budget: number): string =>
     budget,
   ).join("\n\n");
 
-function findAbility(
+function findCallRuntime(
   lib: Library,
-  reg: AbilityRegistry,
+  reg: RuntimeRegistry,
   raw: string,
-): Ability | undefined {
+): Runtime | undefined {
   const direct = reg.byToolName.get(raw);
   if (direct) return direct;
-  const res = lib.resolveAbility(raw);
-  return res.ok ? lib.abilities.get(res.ref) : undefined;
+  const res = lib.resolveRuntime(raw);
+  if (!res.ok) return undefined;
+  const rt = lib.runtimes.get(res.ref);
+  return rt?.at === "call" && rt.fn !== undefined ? rt : undefined;
 }
 
 function pushAbout(
@@ -118,7 +120,7 @@ function pushAbout(
 }
 
 function readRef(ref: string, ctx: LookContext): string {
-  const { draft, state, registry, activeAbilities } = ctx;
+  const { draft, state, registry, activeRuntimes } = ctx;
   const lib = draft.library;
 
   // Earlier story ref: "turn 3" (same name search returns).
@@ -253,14 +255,14 @@ function readRef(ref: string, ctx: LookContext): string {
     pushAbout(parts, lib, loc.state.ref, draft, chars);
   }
 
-  const ability = findAbility(lib, registry, ref);
-  if (ability) {
-    activeAbilities.add(ability.ref);
-    const toolName = registry.toolNameOf.get(ability.ref) ?? ability.name;
+  const rt = findCallRuntime(lib, registry, ref);
+  if (rt) {
+    activeRuntimes.add(rt.ref);
+    const toolName = registry.toolNameOf.get(rt.ref) ?? rt.id;
     parts.push({
       kind: "pkg",
-      id: ability.package,
-      body: `Ability: ${ability.ref} (tool: ${toolName})\nDescription: ${neutralizeTags(ability.description)}\nInput: ${formatValue(fieldsToJsonSchema(ability.input))}`,
+      id: rt.package,
+      body: `Runtime: ${rt.ref} (tool: ${toolName})\nDescription: ${neutralizeTags(rt.description ?? "")}\nInput: ${formatValue(fieldsToJsonSchema(rt.input))}`,
     });
   }
 
@@ -276,15 +278,16 @@ export function handleLook(input: Json, ctx: LookContext): string {
   if (ref) return readRef(ref, ctx);
   if (!query) return "Error: look requires either ref or query.";
 
-  const { draft, state, activeAbilities } = ctx;
+  const { draft, state, activeRuntimes } = ctx;
   const lib = draft.library;
   const docs: SearchDoc[] = [];
   const meta = new Map<
     string,
-    { type: string; secret: boolean; excerpt: string; ability?: string }
+    { type: string; secret: boolean; excerpt: string; runtime?: string }
   >();
 
   for (const item of lib.items.values()) {
+    if (item.type === "runtime") continue;
     const doc = itemSearchDoc(item);
     docs.push(doc);
     meta.set(item.ref, {
@@ -293,14 +296,16 @@ export function handleLook(input: Json, ctx: LookContext): string {
       excerpt: doc.text || item.name,
     });
   }
-  for (const a of lib.abilities.values()) {
-    const key = `ability:${a.ref}`;
-    docs.push({ ref: key, title: a.name, text: a.description });
+  for (const rt of lib.runtimes.values()) {
+    if (rt.at !== "call" || rt.fn === undefined) continue;
+    const key = `runtime:${rt.ref}`;
+    const desc = rt.description ?? "";
+    docs.push({ ref: key, title: rt.id, text: desc });
     meta.set(key, {
-      type: "ability",
+      type: "runtime",
       secret: false,
-      excerpt: a.description,
-      ability: a.ref,
+      excerpt: desc,
+      runtime: rt.ref,
     });
   }
   for (const s of state.stories) {
@@ -320,13 +325,13 @@ export function handleLook(input: Json, ctx: LookContext): string {
     hits
       .map((hit) => {
         const info = meta.get(hit.ref)!;
-        if (info.ability) activeAbilities.add(info.ability);
+        if (info.runtime) activeRuntimes.add(info.runtime);
         const excerpt = truncateText(
           neutralizeTags(info.excerpt).replace(/\s+/g, " "),
           160,
           "...",
         );
-        return `- ${info.ability ?? hit.ref} [${info.type}]${info.secret ? " [secret]" : ""}: ${excerpt}`;
+        return `- ${info.runtime ?? hit.ref} [${info.type}]${info.secret ? " [secret]" : ""}: ${excerpt}`;
       })
       .join("\n"),
     LOOK_BUDGET,

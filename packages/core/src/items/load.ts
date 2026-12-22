@@ -80,8 +80,20 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
   const items: Item[] = [];
   const ruleCollector = createRuleCollector(info.id, problems);
   const seen = new Map<string, Source | undefined>();
-  const add = (item: Item) => {
+  let brokenCheck = false;
+  const add: AddItem = (item, raw) => {
+    if (!item) {
+      if (info.kind !== "world" && raw && isRawCheckRuntime(raw))
+        brokenCheck = true;
+      return;
+    }
     if (seen.has(item.id)) {
+      if (
+        info.kind !== "world" &&
+        item.type === "runtime" &&
+        item.at === "check"
+      )
+        brokenCheck = true;
       const first = seen.get(item.id);
       const secondLine = lineAt(item.source, "id");
       const secondFile = item.source?.file ?? "";
@@ -167,7 +179,15 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
     addItem: add,
     problems,
   });
-  return { info, items, rules, effects, hasCode, problems };
+  return {
+    info,
+    items,
+    rules,
+    effects,
+    hasCode,
+    ...(brokenCheck ? { brokenCheck: true as const } : {}),
+    problems,
+  };
 }
 
 function readManifest(text: string, problems: Problem[]) {
@@ -342,12 +362,26 @@ function readPkgIds(
   return wrong.length && !notice ? undefined : raw.filter(valid);
 }
 
+type AddItem = (
+  item: Item | undefined,
+  raw?: Readonly<Record<string, unknown>>,
+) => void;
+
+function isRawCheckRuntime(raw: Readonly<Record<string, unknown>>): boolean {
+  return (
+    typeof raw.type === "string" &&
+    raw.type.trim() === "runtime" &&
+    typeof raw.at === "string" &&
+    raw.at.trim() === "check"
+  );
+}
+
 function readMarkdown(
   pkg: string,
   pkgKind: PackageInfo["kind"],
   file: string,
   content: string,
-  add: (item: Item) => void,
+  add: AddItem,
   rules: RuleCollector,
   problems: Problem[],
 ) {
@@ -380,7 +414,10 @@ function readMarkdown(
         source: { file, fields },
       });
       data = plainFields(doc.value, own.report);
-      if (own.failed()) return;
+      if (own.failed()) {
+        add(undefined, doc.value);
+        return;
+      }
     }
   }
   if (typeof data.type === "string" && data.type.trim() === "rule") {
@@ -396,14 +433,16 @@ function readMarkdown(
     );
     return;
   }
-  const item = readItem(data, problems, {
-    pkg,
-    pkgKind,
-    source: { file, line: 1, fields },
-    fallbackId: file.slice(file.lastIndexOf("/") + 1, -3),
-    markdownBody: split.body,
-  });
-  if (item) add(item);
+  add(
+    readItem(data, problems, {
+      pkg,
+      pkgKind,
+      source: { file, line: 1, fields },
+      fallbackId: file.slice(file.lastIndexOf("/") + 1, -3),
+      markdownBody: split.body,
+    }),
+    data,
+  );
 }
 
 function readStructured(
@@ -412,7 +451,7 @@ function readStructured(
   file: string,
   content: string,
   format: "yaml" | "json",
-  add: (item: Item) => void,
+  add: AddItem,
   rules: RuleCollector,
   problems: Problem[],
 ) {
@@ -450,7 +489,11 @@ function readStructured(
     });
     const defaults = plainFields(head, own.report);
     // Without one of their defaults the items would mean something else.
-    if (own.failed()) continue;
+    if (own.failed()) {
+      add(undefined, head);
+      for (const e of items) if (isRecord(e)) add(undefined, { ...head, ...e });
+      continue;
+    }
     readItemList(
       items,
       { pkg, pkgKind, file, doc, defaults },
@@ -481,7 +524,7 @@ function readItemList(
     readonly doc: ParsedDoc;
     readonly defaults: Readonly<Record<string, Json>>;
   },
-  add: (item: Item) => void,
+  add: AddItem,
   rules: RuleCollector,
   problems: Problem[],
 ) {
@@ -509,18 +552,16 @@ function readItemList(
     if (!isRecord(entry))
       return void rep.report('each entry in "items" must be a mapping');
     const own = plainFields(entry, rep.report);
-    if (rep.failed()) return;
+    if (rep.failed()) {
+      add(undefined, { ...defaults, ...entry });
+      return;
+    }
     const merged = { ...defaults, ...own };
     if (typeof merged.type === "string" && merged.type.trim() === "rule") {
       readStructuredRuleEntry(pkg, merged, source, rules, problems);
       return;
     }
-    const item = readItem(merged, problems, {
-      pkg,
-      pkgKind,
-      source,
-    });
-    if (item) add(item);
+    add(readItem(merged, problems, { pkg, pkgKind, source }), merged);
   });
 }
 

@@ -661,7 +661,7 @@ describe("Step 3 panels and buttons (GameView.panels, GameView.revealed, Game.pr
       ],
     });
 
-    // Guard on a plugin state to test guard refusal text is NEVER leaked to players.
+    // Check on a plugin state to test check refusal text is NEVER leaked to players.
     const guardedPlugin = loadPackage(
       files({
         "package.yaml": [
@@ -669,11 +669,12 @@ describe("Step 3 panels and buttons (GameView.panels, GameView.revealed, Game.pr
           "id: gshop",
           "items:",
           "  - { type: state, id: vault, name: 金库, value: 0 }",
+          "  - { type: runtime, id: vault-check, at: check, on: vault, function: checkVault }",
           "  - { type: type, id: gitem, fields: { act: effect } }",
           "  - { type: view, id: gv, name: 守卫台, list: gitem, show: [name, act], button: { text: 执行, apply: act } }",
           "  - { type: gitem, id: locked-act, name: 开金库, act: 把金库设为 5 }",
         ].join("\n"),
-        "code/index.js": "export default {}",
+        "code/index.js": "",
         [LOCK_FILE]: formatRuleLock({
           rules: [],
           effects: [
@@ -692,7 +693,7 @@ describe("Step 3 panels and buttons (GameView.panels, GameView.revealed, Game.pr
       [
         "gshop",
         {
-          guard: () => "INTERNAL_SECRET_GUARD_REASON_42",
+          checkVault: () => "INTERNAL_SECRET_GUARD_REASON_42",
         },
       ],
     ]);

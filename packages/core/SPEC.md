@@ -22,15 +22,15 @@ suggests: [covel/dice] # goes well together, not required
 
 `kind` and `id` are required. A game has exactly one world and any number of plugins.
 
-|                                                                 | World         | Plugin                                                                             |
-| --------------------------------------------------------------- | ------------- | ---------------------------------------------------------------------------------- |
-| `start`, the item the game opens with                           | required      | no                                                                                 |
-| `needs: [mist-harbor]`; inactive while one of them is missing   | no            | yes                                                                                |
-| `suggests`                                                      | yes           | yes                                                                                |
-| Notes, characters, places, things, states, playbooks, triggers  | yes           | yes                                                                                |
-| Filling in the types of plugins, with sentences                 | yes           | yes                                                                                |
-| `type`, `view`, `code/`; `each`, `apply`, `notice` in a trigger | no            | yes                                                                                |
-| What its triggers and effects read and change                   | its own items | its own, and non-secret items of `needs` (locked ones too, once the player agrees) |
+|                                                                            | World         | Plugin                                                                             |
+| -------------------------------------------------------------------------- | ------------- | ---------------------------------------------------------------------------------- |
+| `start`, the item the game opens with                                      | required      | no                                                                                 |
+| `needs: [mist-harbor]`; inactive while one of them is missing              | no            | yes                                                                                |
+| `suggests`                                                                 | yes           | yes                                                                                |
+| Notes, characters, places, things, states, playbooks, triggers             | yes           | yes                                                                                |
+| Filling in the types of plugins, with sentences                            | yes           | yes                                                                                |
+| `type`, `view`, `runtime`, `code/`; `each`, `apply`, `notice` in a trigger | no            | yes                                                                                |
+| What its triggers and effects read and change                              | its own items | its own, and non-secret items of `needs` (locked ones too, once the player agrees) |
 
 A world works on its own: it never requires a plugin. What a package may not have
 is reported and left out; the rest of it works.
@@ -111,6 +111,7 @@ Every item can have:
 | `rule`      | What happens, in plain sentences. They become triggers once you have confirmed them                                                                         |
 | `type`      | Defines a new type for others to fill in                                                                                                                    |
 | `view`      | A panel for the player that lists the items of a type, with a button if you like                                                                            |
+| `runtime`   | A plugin function wired to a named export in `code/index.js` (`call`, `after`, or `check`)                                                                  |
 
 **A type nobody defines is fine.** The item is material the host can find and
 read. When a package that defines the type is active, matching items are checked
@@ -547,88 +548,140 @@ on.
 ## Code
 
 Write code only for what must be computed exactly: dice, combat, trade.
-`code/index.js` has one default export:
+Declare each function as a `type: runtime` item in a plugin package, and export
+the matching function by name from `code/index.js` (default exports are not
+supported):
+
+```yaml
+type: runtime
+items:
+  - id: check
+    description: Decide an uncertain action by dice. Call it before telling the outcome.
+    at: call # call (default) | after | check
+    function: check # named export in code/index.js
+    input:
+      action: text
+      bonus: { kind: number, min: -5, max: 5, optional: true }
+    writes: [rolls]
+```
 
 ```js
-export default {
-  abilities: {
-    check: {
-      description:
-        "Decide an uncertain action by dice. Call it before telling the outcome.",
-      input: {
-        action: "text",
-        bonus: { kind: "number", min: -5, max: 5, optional: true },
-      },
-      run({ bonus = 0 }, ctx) {
-        const roll = ctx.random(20) + bonus;
-        return { roll, success: roll >= 12 };
-      },
-    },
-  },
-  // onTurnEnd(ctx) {}
-  // guard(change) { return "reason to refuse" }
-};
+export function check({ bonus = 0 }, ctx) {
+  const roll = ctx.random(20) + bonus;
+  const prev = ctx.get("rolls") ?? { turn: 0, points: [], total: 0 };
+  const points = prev.turn === ctx.turn ? [...prev.points, roll] : [roll];
+  ctx.change({
+    state: "rolls",
+    set: { turn: ctx.turn, points, total: prev.total + 1 },
+    why: `rolled ${roll}`,
+  });
+  return { roll, success: roll >= 12 };
+}
 ```
 
 Field shorthand is the same everywhere: a kind, or an object with `kind` and its
-limits.
+limits. Only plugins can define `runtime` items, and a `runtime` cannot set
+`secret` or `about`.
 
-**`run(input, ctx)`** gets the checked input. The host reads what it returns, any
-JSON value, and tells the story from it. When something is not possible, return
-why. When `run` throws or takes longer than 20 seconds, its changes are undone and
-the host only learns that the ability failed. The same ability with the same input
-runs once a turn, and its answer is given again: have an input, such as `action`
-above, that tells two attempts apart.
+| `at`    | Who runs it                                                 | Allowed fields                                                  |
+| ------- | ----------------------------------------------------------- | --------------------------------------------------------------- |
+| `call`  | The host, as a tool (default when `at` is omitted)          | `description` (required), `function`, `input`, `read`, `writes` |
+| `after` | The kernel, once every turn after the keeper                | `description`, `function`, `read`, `writes`                     |
+| `check` | The kernel, before a change to one of this package's states | `description`, `function`, `on` (required)                      |
 
-`ctx` works until `run` ends:
+When a named export is missing or is not a function, that runtime is skipped and
+the rest of the package works — except for `at: check`, where any failure (a bad
+`on`, missing `code/`, or missing/non-function export) keeps the whole plugin
+and packages that `needs` it inactive so nothing it meant to block slips through.
+Extra unused exports in `code/index.js` produce a notice.
 
-| `ctx`                    | Meaning                                                                                                                                                                |
-| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `random(sides)`          | A whole number from 1 to `sides`. The only source of chance                                                                                                            |
-| `get("health[mara].hp")` | The value now. `null` while it is empty, `undefined` for a name that means nothing                                                                                     |
-| `await change({...})`    | `{ state, why }` and one of `set`, `add`, `push`, `remove`. Gives the new value of the whole state, also when only `.hp` changed; throws the reason when it is refused |
-| `item("mara")`           | An item: `ref`, `type`, `name`, `text`, and in `data` the fields its author added                                                                                      |
-| `items("character")`     | All items of a type, of every active package and from this game                                                                                                        |
-| `await ask(prompt)`      | A model's answer as text. With fields as second argument, `ask(prompt, { mood: "text" })`, a checked record. Costs time; rarely needed                                 |
-| `turn`, `signal`         | Number of the turn; an `AbortSignal` for long work                                                                                                                     |
+### Permissions (`read` and `writes`)
+
+Reading or changing anything that was not declared throws an error naming the
+field to add. A target that was declared but cannot be seen (hidden secret or
+absent) reads as `undefined` without revealing whether it exists.
+
+- `read`: public kernel kinds (`character`, with current `at`; `place`; `thing`,
+  with current `stock`; `note`; `state`; `story`), types of this package or
+  `needs`, or individual items and states of this package or `needs`. Public
+  states of this package can be read without declaring them; **a secret item or
+  state of this package must be named explicitly in `read`** to be seen. Other
+  packages' secrets are never visible. Bare kind names (`thing`, `state`, …)
+  always mean the kind; use `package#id` for an item or state with that ID.
+- `writes`: states of this package only. States of other packages can never be
+  changed by functions, locked or not.
+
+### Running a function (`call` and `after`)
+
+Both receive `(input, ctx)` (`input` is `{}` for `after`). A function can return
+any JSON value, and callers see it verbatim. If it returns an object, a
+non-empty string `notice` is shown to the player and a non-empty string `tell`
+is delivered to the host on the next turn.
+
+When a function throws or exceeds its time limit (20 seconds by default, checked
+both via `AbortSignal` and by elapsed wall-clock time on return for slow
+synchronous code), its changes, notices, tells and chained triggers are rolled
+back as a whole; the host only learns that it failed, while the author sees the
+error.
+
+The same `call` runtime with the same input runs at most once per turn, checked
+against the current draft and the log's `call` records (with no separate cache,
+so a rolled-back call is not remembered); a repeat returns the previous output
+without resending `notice` or `tell`. Give `call` runtimes an input, such as
+`action` above, that tells two attempts apart.
+
+`ctx` works until the function finishes:
+
+| `ctx`                    | Meaning                                                                                                                                                                              |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `random(sides)`          | A whole number from 1 to `sides`. The only source of chance                                                                                                                          |
+| `get("health[mara].hp")` | The current value (`null` while empty, `undefined` when declared but absent/hidden). Throws when undeclared                                                                          |
+| `change({...})`          | `{ state, why }` and one of `set`, `add`, `push`, `remove`. Returns the new whole value of the state, throws when undeclared or refused, and chains condition triggers at once       |
+| `item("mara")`           | A YAML-shaped copy of one item (`{ ref, id, type, name, text, ... }`, author fields at top level, live `at`/`stock`/`value`, kernel fields win on collision). Throws when undeclared |
+| `items("character")`     | YAML-shaped copies of all visible items of one kind or type. Throws when undeclared                                                                                                  |
+| `story`                  | `{ turn, actions, text, earlier }` — the latest written story and earlier summaries (`after` sees this turn's story); `undefined` before the first story. Requires `read: [story]`   |
+| `turn`, `signal`         | Number of the turn; an `AbortSignal` for long work                                                                                                                                   |
 
 `add` stops at `min` and `max`; `set` outside of them is refused. `remove` takes one
-entry out of a list, found by its value or by its `id` or `name`. Characters come
-from other packages, or from the player: take their name as an input. `item` finds
-them by the name the host gives, whether ID, full name or display name:
+entry out of a list, found by its value or by its `id` or `name`. Every
+successful `change` immediately runs condition triggers whose `when` became true
+inside the function's draft; if the function later fails, those chained triggers
+roll back with it.
 
 ```js
-strike: {
-  description: "Resolve one blow in a fight. Call it before telling who is hurt.",
-  input: { action: "text", target: "text" },
-  async run({ target }, ctx) {
-    const who = ctx.item(target);
-    if (who?.type !== "character")
-      return { error: `there is no character "${target}"` };
-    const damage = ctx.random(6);
-    const health = await ctx.change({
-      state: `health[${who.ref}].hp`,
-      add: -damage,
-      why: "hit in a fight",
-    });
-    return { damage, hp: health.hp };
-  },
-},
+export function strike({ target }, ctx) {
+  const who = ctx.item(target);
+  if (who?.type !== "character")
+    return { error: `there is no character "${target}"` };
+  const damage = ctx.random(6);
+  const health = ctx.change({
+    state: `health[${who.ref}].hp`,
+    add: -damage,
+    why: "hit in a fight",
+  });
+  return { damage, hp: health.hp };
+}
 ```
 
-**`onTurnEnd(ctx)`** runs after every turn, once its story is recorded. It can be
-`async`, and `ctx.turn` is the turn that ends.
-**`guard(change)`** sees every change of this package's own states before it happens,
-whoever makes it: `{ state, key, path, before, after }`, with the full names of the
-state and the character, the path as a list (`["hp"]`, or `[]` for all of it) and
-the whole value before and after. It answers at once, without `await`. The reason
-it gives is read by every agent; keep secrets out of it.
+**`at: after`** runs once every turn after the keeper and before `every-turn`
+triggers (skipped on summary-only catch-up turns). Depended-on packages (`needs`)
+run first, peers and mutual-dependency cycles by package ID, and runtimes within
+a package in authored order. Each runs in its own draft with its own timeout,
+unaffected by a keeper timeout; a failure drops only its own writes.
 
-`ctx` leaves out the secrets of other packages. Code is plain JavaScript that imports nothing
-but its own files in `code/`.
+**`at: check` (`on: <state>`)** is a synchronous function with no `ctx`. Before
+any change to that state is committed, every `check` on it runs in fixed ref
+order against the same before/after snapshot: `{ state, key, path, before, after }`
+(`why` is omitted, and `key` is omitted when the character is hidden from the
+state's package). Returning `undefined` allows the change; returning a non-empty
+string refuses it with that reason; returning anything else (an empty string, a
+non-string, a Promise) or throwing refuses the change and reports an error to
+the author. Refusal reasons are kept private whenever the state or affected
+character is not public (and panel buttons never leak internal check reasons).
 
-Keep everything a game must remember in states. A variable of the module is shared
-by all games, gone after a restart and not touched by undo.
+Code is plain JavaScript that imports nothing but its own files in `code/`. Keep
+everything a game must remember in states: a module variable is shared by all
+games, gone after a restart and not touched by undo.
 
 ## covel create
 

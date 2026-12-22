@@ -5,8 +5,6 @@
 import { parseRef } from "../refs.js";
 import {
   PLAYER,
-  type Ability,
-  type AbilityCode,
   type Effect,
   type Item,
   type Library,
@@ -16,15 +14,15 @@ import {
   type PackageCode,
   type PackageInfo,
   type Problem,
+  type Runtime,
   type TriggerItem,
   type TypeItem,
   type ViewItem,
 } from "../types.js";
-import { allMisfits, isRecord } from "../values.js";
-import { readFields } from "./fields.js";
+import { allMisfits } from "../values.js";
 import { fieldHint, hintOf, nearest } from "./near.js";
 import { KERNEL_TYPES } from "./read-item.js";
-import { createReporter, reportAt, subReport, type Report } from "./report.js";
+import { createReporter, reportAt, subReport } from "./report.js";
 import {
   extendLibrary,
   locate,
@@ -42,6 +40,12 @@ import {
   normalizeSentence,
   ruleCounterRefs,
 } from "./rule-read.js";
+import {
+  readCodeExports,
+  resolveRuntimes,
+  validatePackageChecks,
+  type RuntimeExports,
+} from "./runtime-resolve.js";
 import { stuckTriggers } from "./stuck.js";
 import { readEffectBody } from "./trigger-read.js";
 import {
@@ -52,8 +56,6 @@ import {
   type TriggerScope,
 } from "./trigger-resolve.js";
 import { findType, formatScopedTypeError } from "./type-lookup.js";
-
-const ABILITY_NAME = /^[a-z][a-zA-Z0-9_-]{0,40}$/;
 
 export {
   extendLibrary,
@@ -74,7 +76,7 @@ export interface BuildLibraryOptions {
 
 /** Pre-read code exports so a package's getters are read once across rebuilds. */
 export interface PreparedCode {
-  readonly exports: ReadonlyMap<string, Exports>;
+  readonly exports: ReadonlyMap<string, RuntimeExports>;
   readonly faults: ReadonlyMap<string, string>;
 }
 
@@ -114,13 +116,13 @@ export function prepareCode(
   packages: readonly LoadedPackage[],
   code?: ReadonlyMap<string, PackageCode>,
 ): PreparedCode {
-  const exports = new Map<string, Exports>();
+  const exports = new Map<string, RuntimeExports>();
   const faults = new Map<string, string>();
   for (const pkg of packages) {
     const info = pkg.info;
     if (!info || info.kind === "world" || !pkg.hasCode) continue;
     if (exports.has(info.id) || faults.has(info.id)) continue;
-    const read = readExports(code?.get(info.id));
+    const read = readCodeExports(code?.get(info.id));
     if (typeof read === "string") faults.set(info.id, read);
     else exports.set(info.id, read);
   }
@@ -140,7 +142,7 @@ export function assembleLibrary(
   // Also those of packages that stay inactive: their authors need them most.
   for (const pkg of packages)
     for (const problem of pkg.problems) problems.push(problem);
-  const exported = new Map<string, Exports>();
+  const exported = new Map<string, RuntimeExports>();
   const active = chooseActive(
     packages,
     problems,
@@ -157,18 +159,26 @@ export function assembleLibrary(
         }
         return "its code/ was not provided";
       }
-      const read = readExports(codeMap?.get(pkg.info!.id));
+      const read = readCodeExports(codeMap?.get(pkg.info!.id));
       if (typeof read === "string") return read;
       exported.set(pkg.info!.id, read);
       return undefined;
     },
+    (pkg) =>
+      validatePackageChecks(
+        pkg,
+        exported.get(pkg.info!.id),
+        unchecked,
+        problems,
+      ),
     options?.keepWorldOnIdCollision === true,
   );
 
   const secretItemsByPkg = collectSecretItemsByPkg(packages);
   const result = assemble(
     active,
-    loadCode(active, exported, unchecked, problems),
+    exported,
+    unchecked,
     problems,
     options?.brought,
     options?.replacing,
@@ -328,7 +338,8 @@ function sanitizeProblemsForPlayer(
 
 function assemble(
   active: ReadonlyMap<string, LoadedPackage>,
-  code: ReturnType<typeof loadCode>,
+  exported: ReadonlyMap<string, RuntimeExports>,
+  unchecked: boolean,
   problems: Problem[],
   brought?: ReadonlyMap<string, Item>,
   replacing?: Readonly<Record<string, string>>,
@@ -344,7 +355,9 @@ function assemble(
     for (const item of pkg.items) {
       if (
         pkg.info!.kind === "world" &&
-        (item.type === "type" || item.type === "view")
+        (item.type === "type" ||
+          item.type === "view" ||
+          item.type === "runtime")
       ) {
         reportAt(
           problems,
@@ -394,11 +407,7 @@ function assemble(
     packages: [...active.values()].map((p) => p.info!),
     problems,
     items,
-    abilities: new Map(
-      [...code.abilities].filter(([, a]) => active.has(a.package)),
-    ),
-    guards: new Map([...code.guards].filter(([id]) => active.has(id))),
-    turnEnds: new Map([...code.turnEnds].filter(([id]) => active.has(id))),
+    runtimes: new Map<string, Runtime>(),
   };
   resolvePlacesAndThings(
     items,
@@ -414,6 +423,15 @@ function assemble(
   reportSuggestedUndefinedTypes(active, items, types, problems);
   const pkgById = new Map(base.packages.map((p) => [p.id, p]));
   resolveViews(items, types, pkgById, problems);
+  base.runtimes = resolveRuntimes({
+    active,
+    items,
+    types,
+    pkgById,
+    exported,
+    unchecked,
+    problems,
+  });
 
   // Names mean the same for every trigger and effect, also when some turn out broken.
   // Compute each package's trigger lookup scope once rather than per trigger.
@@ -697,6 +715,7 @@ function chooseActive(
   packages: readonly LoadedPackage[],
   problems: Problem[],
   codeFault: (pkg: LoadedPackage) => string | undefined,
+  checksValid: (pkg: LoadedPackage) => boolean,
   keepWorldOnIdCollision = false,
 ) {
   const usable = packages.filter((pkg) => pkg.info);
@@ -735,7 +754,6 @@ function chooseActive(
         );
       continue;
     }
-    // Without its guard a package would have to accept changes it forbids.
     const fault = codeFault(pkg);
     if (fault) {
       reportAt(
@@ -745,6 +763,8 @@ function chooseActive(
       );
       continue;
     }
+    // Without a check runtime a package would accept changes it meant to block.
+    if (!checksValid(pkg)) continue;
     active.set(info.id, pkg);
   }
   // Synchronized rounds so package order never alters cascading missing needs.
@@ -772,121 +792,6 @@ function chooseActive(
     for (const { pkg } of drop) active.delete(pkg.info!.id);
   }
   return active;
-}
-
-const EXPORTS: readonly string[] = ["abilities", "guard", "onTurnEnd"];
-
-interface Exports {
-  readonly guard?: PackageCode["guard"];
-  readonly onTurnEnd?: unknown;
-  readonly abilities: readonly (readonly [string, unknown])[];
-  readonly unknown: readonly string[];
-}
-
-/** Reads each export once: what was checked has to be what runs. */
-function readExports(module: unknown): Exports | string {
-  if (module === undefined) return "its code/ was not provided";
-  if (!isRecord(module)) return "code/index.js has no object as default export";
-  try {
-    const { guard, onTurnEnd, abilities = {} } = module as PackageCode;
-    if (guard !== undefined && typeof guard !== "function")
-      return '"guard" must be a function';
-    if (!isRecord(abilities)) return '"abilities" must be an object';
-    return {
-      guard,
-      onTurnEnd,
-      abilities: Object.entries(abilities),
-      unknown: Object.keys(module).filter((name) => !EXPORTS.includes(name)),
-    };
-  } catch {
-    return "reading the exports of code/index.js failed";
-  }
-}
-
-function loadCode(
-  active: ReadonlyMap<string, LoadedPackage>,
-  exported: ReadonlyMap<string, Exports>,
-  unchecked: boolean,
-  problems: Problem[],
-) {
-  const abilities = new Map<string, Ability>();
-  const guards = new Map<string, NonNullable<PackageCode["guard"]>>();
-  const turnEnds = new Map<string, NonNullable<PackageCode["onTurnEnd"]>>();
-
-  for (const pkg of active.values()) {
-    const id = pkg.info!.id;
-    if (pkg.info!.kind === "world") {
-      if (pkg.hasCode)
-        reportAt(
-          problems,
-          { package: id, source: { file: "code/index.js" } },
-          'a world package cannot contain "code/"',
-        );
-      continue;
-    }
-    if (unchecked) continue;
-    const own = exported.get(id);
-    if (!own) continue;
-    const src = { package: id, source: { file: "code/index.js" } };
-    for (const name of own.unknown)
-      reportAt(problems, src, `unknown export "${name}"`, {
-        field: name,
-        hint: hintOf(nearest(name, EXPORTS, 1)),
-        notice: true,
-      });
-    if (own.guard) guards.set(id, own.guard);
-    if (own.onTurnEnd !== undefined) {
-      if (typeof own.onTurnEnd === "function")
-        turnEnds.set(
-          id,
-          own.onTurnEnd as NonNullable<PackageCode["onTurnEnd"]>,
-        );
-      else
-        reportAt(problems, src, '"onTurnEnd" must be a function', {
-          field: "onTurnEnd",
-        });
-    }
-    for (const [name, def] of own.abilities) {
-      const rep = createReporter(problems, { ...src, item: name });
-      try {
-        const ability = readAbility(id, name, def, rep.report);
-        if (ability) abilities.set(ability.ref, ability);
-      } catch {
-        rep.report(`reading ability "${name}" failed`);
-      }
-    }
-  }
-  return { abilities, guards, turnEnds };
-}
-
-/** Package code comes from outside, so nothing about its shape is certain. */
-function readAbility(
-  pkg: string,
-  name: string,
-  def: unknown,
-  report: Report,
-): Ability | undefined {
-  if (!ABILITY_NAME.test(name)) return report(`invalid ability name "${name}"`);
-  const { description, run, input: rawInput } = (def ?? {}) as AbilityCode;
-  if (typeof description !== "string" || !description.trim())
-    return report(`ability "${name}" needs a description`, {
-      field: "description",
-    });
-  if (typeof run !== "function")
-    return report(`ability "${name}" needs a run function`, { field: "run" });
-  const input = readFields(rawInput ?? {});
-  if (!input.ok)
-    return report(input.reason, {
-      field: input.field ? `input.${input.field}` : "input",
-    });
-  return {
-    ref: `${pkg}#${name}`,
-    package: pkg,
-    name,
-    description,
-    input: input.fields,
-    run,
-  };
 }
 
 /** Resolves character `at` (notice on miss) and thing `stock` (error drops item). */

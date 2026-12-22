@@ -1,10 +1,9 @@
 /**
  * Synchronous trigger execution: single eligibility authority, atomic forked
  * outcomes, chance draws, condition chaining with immediate reset sync,
- * post-story spoiler deferral via `held`, every-turn triggers, handover
- * protection, and async onTurnEnd hooks.
+ * post-story spoiler deferral via `held`, every-turn triggers, and handover
+ * protection.
  */
-import { invokeTurnEnd, type AbilityEnv } from "../agents/ability.js";
 import { cmpRef, type Draft, type HeldTrigger } from "../state/index.js";
 import {
   type EventBasis,
@@ -363,7 +362,7 @@ export function executeTriggerOutcome(
   });
 
   if (!batch.ok) {
-    // Keep child diagnostics (e.g. a throwing guard) while rolling back effects.
+    // Keep child diagnostics (e.g. a throwing check) while rolling back effects.
     draft.problems.push(...sub.problems);
     draft.push({
       type: "trigger",
@@ -530,19 +529,5 @@ export function runEveryTurnTriggers(draft: Draft, random: () => number): void {
       checkNotHeld: false,
     });
     if (res === "fired") syncConditionResets(draft);
-  }
-}
-
-/** Runs package `onTurnEnd` hooks in ref order, chaining condition triggers after each. */
-export async function runTurnEnds(
-  draft: Draft,
-  env: AbilityEnv,
-): Promise<void> {
-  const entries = [...draft.library.turnEnds.entries()].sort(([a], [b]) =>
-    cmpRef(a, b),
-  );
-  for (const [pkgId, fn] of entries) {
-    await invokeTurnEnd(draft, pkgId, fn, env);
-    runConditionTriggers(draft, env.random);
   }
 }

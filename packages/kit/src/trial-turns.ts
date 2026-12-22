@@ -66,7 +66,7 @@ export function renderTurnsMarkdown(params: {
     }
     for (const ac of t.extraAbilityCalls) {
       out.push(
-        `- [${formatActor(ac.by)}] ${ac.ability}(${oneLine(JSON.stringify(ac.input))}) -> ${oneLine(JSON.stringify(ac.output))}`,
+        `- [${formatActor(ac.by)}] ${ac.runtime}(${oneLine(JSON.stringify(ac.input))}) -> ${oneLine(JSON.stringify(ac.output))}`,
       );
     }
 

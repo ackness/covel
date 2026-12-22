@@ -13,10 +13,12 @@ import {
   NONE,
   PLAYER,
   SESSION,
+  type FieldSpecs,
   type Item,
   type Json,
   type PackageInfo,
   type Problem,
+  type RuntimeAt,
   type Source,
 } from "../types.js";
 import {
@@ -54,7 +56,14 @@ const RESERVED_STATES = new Set(["turn", "all", "any", "not", "has", "at"]);
 const RESERVED_HOLDERS = new Set<string>([PLAYER, NONE]);
 const CREATED_TYPES = new Set(["note", "character", "place", "thing", "state"]);
 const OPEN_DATA = new Set(["note", "character", "place", "thing"]);
-const CLOSED_TYPES = new Set(["state", "playbook", "trigger", "type", "view"]);
+const CLOSED_TYPES = new Set([
+  "state",
+  "playbook",
+  "trigger",
+  "type",
+  "view",
+  "runtime",
+]);
 export const KERNEL_TYPES: readonly string[] = [
   ...OPEN_DATA,
   ...CLOSED_TYPES,
@@ -130,7 +139,10 @@ export function readItem(
   );
   if (id) rep.setItem(id);
 
-  if (opts.pkgKind === "world" && (rawType === "type" || rawType === "view")) {
+  if (
+    opts.pkgKind === "world" &&
+    (rawType === "type" || rawType === "view" || rawType === "runtime")
+  ) {
     rep.report(`a world package cannot define a "${rawType}" item`, {
       field: "type",
     });
@@ -248,6 +260,9 @@ export function readItem(
     case "view":
       item = readView(r, base, rep.report);
       break;
+    case "runtime":
+      item = readRuntime(r, base, rep.report);
+      break;
     default:
       item = { ...base, type: "other", typeName: rawType };
       break;
@@ -255,7 +270,7 @@ export function readItem(
 
   if (OPEN_DATA.has(rawType)) r.unknown("near-only");
   else if (rawType === "trigger") reportUnknownTriggerFields(r, rep.report);
-  else if (rawType === "view") r.unknown("all", true);
+  else if (rawType === "view" || rawType === "runtime") r.unknown("all", true);
   else if (CLOSED_TYPES.has(rawType)) r.unknown("all");
   const skipped = rep.failed() || !item;
   // A mistyped field is often why an item is broken, so its hint stays.
@@ -333,6 +348,161 @@ function readView(
     list,
     show,
     ...(button ? { button } : {}),
+  };
+}
+
+const RUNTIME_ATS: readonly RuntimeAt[] = ["call", "player", "after", "check"];
+type RuntimeImpl = "function" | "agent";
+
+interface RuntimeFieldRule {
+  readonly ats: readonly RuntimeAt[];
+  readonly impls?: readonly RuntimeImpl[];
+  readonly notSupported?: true;
+}
+
+/** Single authority for which `runtime` fields fit each `at` and implementation kind. */
+const RUNTIME_FIELD_RULES: Readonly<Record<string, RuntimeFieldRule>> = {
+  agent: { ats: ["call", "after"], notSupported: true },
+  on: { ats: ["check"], impls: ["function"] },
+  input: { ats: ["call"] },
+  read: { ats: ["call", "player", "after"] },
+  writes: { ats: ["call", "player", "after"] },
+  creates: { ats: ["call", "player", "after"], notSupported: true },
+  asks: { ats: ["call", "after"], impls: ["function"], notSupported: true },
+  tools: { ats: ["call", "after"], impls: ["agent"], notSupported: true },
+  output: { ats: ["call", "after"], impls: ["agent"], notSupported: true },
+};
+
+const formatRuntimeScope = (rule: RuntimeFieldRule): string => {
+  const ats = rule.ats.map((a) => `"at: ${a}"`).join(", ");
+  return rule.impls?.length === 1
+    ? `${rule.impls[0]} runtimes with ${ats}`
+    : ats;
+};
+
+function readRuntime(
+  r: RecordReader,
+  base: Omit<Extract<Item, { type: "note" }>, "type" | "always">,
+  report: Report,
+): Item | undefined {
+  if (base.secret) report("a runtime cannot be secret", { field: "secret" });
+  if (base.about !== undefined)
+    report('a runtime cannot have "about"', { field: "about" });
+
+  const at = r.raw("at") === undefined ? "call" : r.oneOf("at", RUNTIME_ATS);
+  if (at === "player") {
+    report('"at: player" is not supported yet', { field: "at" });
+  }
+
+  const hasFn = r.raw("function") !== undefined;
+  const hasAgent = r.raw("agent") !== undefined;
+  const fn = hasFn ? r.text("function")?.trim() : undefined;
+  if (hasAgent) r.text("agent");
+  if (!hasFn && !hasAgent) {
+    report(
+      at === "check" || at === "player"
+        ? `runtime with "at: ${at}" needs "function"`
+        : 'runtime needs "function" or "agent"',
+      { field: "function" },
+    );
+  } else if (hasFn && hasAgent) {
+    report('runtime cannot have both "function" and "agent"', {
+      field: "agent",
+    });
+  }
+  if (fn === "default") {
+    report('"function" must name a named export, not "default"', {
+      field: "function",
+    });
+  }
+  const impl: RuntimeImpl | undefined =
+    hasFn && !hasAgent ? "function" : hasAgent && !hasFn ? "agent" : undefined;
+
+  const badFields = new Set<string>();
+  for (const [field, rule] of Object.entries(RUNTIME_FIELD_RULES)) {
+    if (r.raw(field) === undefined) continue;
+    if (field === "agent" && hasFn) continue;
+    if (at !== undefined && !rule.ats.includes(at)) {
+      report(
+        `"${field}" is only allowed on ${formatRuntimeScope(rule)} (not "at: ${at}")`,
+        { field },
+      );
+      badFields.add(field);
+    } else if (impl && rule.impls && !rule.impls.includes(impl)) {
+      report(
+        `"${field}" is only allowed on ${formatRuntimeScope(rule)} (not "${impl}")`,
+        { field },
+      );
+      badFields.add(field);
+    } else if (rule.notSupported) {
+      report(`"${field}" is not supported yet`, { field });
+      badFields.add(field);
+    }
+  }
+
+  const description =
+    r.raw("description") !== undefined
+      ? r.text("description", true)?.trim()
+      : undefined;
+  if (at === "call" && !description) {
+    report('runtime with "at: call" needs a non-empty "description"', {
+      field: "description",
+    });
+  }
+
+  let on: string | undefined;
+  if (at === "check" && !badFields.has("on")) {
+    const rawOn = r.raw("on");
+    if (rawOn === undefined) {
+      report(
+        'runtime with "at: check" needs "on" ("give" or a state of this package)',
+        { field: "on" },
+      );
+    } else if (typeof rawOn === "string" && rawOn.trim() === "give") {
+      report('"on: give" is not supported yet', { field: "on" });
+    } else {
+      on = r.ref("on");
+    }
+  }
+
+  const input: FieldSpecs =
+    !badFields.has("input") && r.raw("input") !== undefined
+      ? (parseFields(r.raw("input")!, subReport(report, "input")) ?? {})
+      : {};
+
+  const readList = (field: "read" | "writes"): string[] => {
+    if (badFields.has(field) || r.raw(field) === undefined) return [];
+    const out: string[] = [];
+    for (const entry of r.texts(field) ?? []) {
+      const trimmed = entry.trim();
+      if (trimmed) out.push(trimmed);
+      else report(`entry in "${field}" cannot be empty`, { field });
+    }
+    return out;
+  };
+  const read = readList("read");
+  const writes = readList("writes");
+
+  if (
+    !at ||
+    at === "player" ||
+    !fn ||
+    fn === "default" ||
+    hasAgent ||
+    (at === "check" && !on)
+  ) {
+    return undefined;
+  }
+  return {
+    ...base,
+    type: "runtime",
+    at,
+    ...(description !== undefined ? { description } : {}),
+    ...(on !== undefined ? { on } : {}),
+    fn,
+    input,
+    read,
+    writes,
   };
 }
 
