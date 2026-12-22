@@ -2170,6 +2170,99 @@ items:
     expect(warnBuf.err.join("\n")).toMatch(/not-loaded.*not enabled/);
   });
 
+  it("asks which replacement to use only among extensions that can be enabled, and says when one still waits", async () => {
+    const { mkdirSync } = await import("node:fs");
+    const tmp = makeTempDir();
+    const mk = (id: string, head: string, item: string): string => {
+      const dir = path.join(tmp, id);
+      mkdirSync(dir);
+      writeFileSync(
+        path.join(dir, "package.yaml"),
+        `${head}\nid: ${id}\nname: 包${id}\nlanguage: zh-CN\nitems:\n${item}\n`,
+      );
+      return dir;
+    };
+    const worldDir = mk(
+      "w",
+      "kind: world\nstart: pier",
+      [
+        "  - { type: place, id: pier, name: 码头 }",
+        "  - { type: state, id: score, name: 名声, value: 0 }",
+        "  - { type: trigger, id: trade, name: 开张, when: { turn: { min: 1 } }, repeat: once, do: [{ add: { score: 1 } }] }",
+      ].join("\n"),
+    );
+    const plugin = (id: string, needs: string, trigger: string, n: number) =>
+      mk(
+        id,
+        `kind: plugin\nneeds: [${needs}]`,
+        `  - { type: trigger, id: x, name: 规则${id}, ${trigger}, do: [{ add: { "w#score": ${n} } }] }`,
+      );
+    const swap = 'replaces: "w#trade"';
+    const later = "when: { turn: { min: 9 } }, repeat: once";
+    const withDirs = [
+      plugin("d", "w", later, 1),
+      plugin("b", "w, d", swap, 20),
+      plugin("c", "w", swap, 30),
+      plugin("e", "w", swap, 40),
+      plugin("g", "w", later, 1),
+    ];
+    const play = async (
+      dirs: string[],
+      inputs: string[],
+      agree?: string[],
+    ): Promise<{ out: string; err: string }> => {
+      const out: string[] = [];
+      const err: string[] = [];
+      const queue = [...inputs];
+      const res = await runPlay({
+        dir: worldDir,
+        withDirs: dirs,
+        ...(agree ? { agree, say: ["/state"] } : {}),
+        models: {
+          host: scriptedModel(["开场。"]),
+          keeper: scriptedModel([
+            { toolCalls: [{ name: "record", input: { summary: "t1" } }] },
+          ]),
+          judge: silentJudge,
+        },
+        io: {
+          interactive: agree === undefined,
+          write: (t) => out.push(t),
+          error: (t) => err.push(t),
+          readLine: async (prompt) => {
+            out.push(prompt);
+            return queue.shift() ?? null;
+          },
+        },
+      });
+      expect(res.exitCode).toBe(0);
+      return { out: out.join("\n"), err: err.join("\n") };
+    };
+
+    // Asked in the order b, c, d, e, g; d is refused, so b waits and only c and e clash.
+    const both = await play(withDirs, ["y", "y", "n", "y", "y", "2", "/state"]);
+    expect(both.out).toContain("请选择要使用哪一个 [1-2]");
+    expect(both.out).not.toContain("3. 包");
+    expect(both.out).toContain("「包b」要等它依赖的扩展启用以后才会启用。");
+    expect(both.out).toMatch(/名声\D*40/);
+    expect(both.err).toBe("");
+
+    // With c the only one left there is nothing to ask.
+    const one = await play(
+      withDirs.filter((d) => !d.endsWith("e")),
+      ["y", "y", "n", "y", "/state"],
+    );
+    expect(one.out).not.toContain("请选择要使用哪一个");
+    expect(one.out).toMatch(/名声\D*30/);
+
+    // Nobody to ask: the clashing ones wait, everything else is enabled.
+    const quiet = await play(withDirs, [], ["b", "c", "e", "g"]);
+    expect(quiet.err).toContain("非交互模式无法选择");
+    expect(quiet.err).toContain('"c" was not enabled');
+    expect(quiet.err).not.toContain('"g" was not enabled');
+    expect(quiet.out).toMatch(/名声\D*1\b/);
+  });
+
   it("enables --agree e immediately when refused p executes e's effect (Fix 4)", async () => {
     const { mkdirSync } = await import("node:fs");
     const { LOCK_FILE } = await import("@covel/core");

@@ -497,7 +497,10 @@ player once per package (`--agree <id>` outside a terminal). Raw rule internals
 never leave the kernel. Until the player agrees, the extension and anything
 that `needs` it stay inactive while the world plays on.
 
-- If two extensions replace the same world rule, the player picks one. Uninstalling
+- If two extensions that are both enabled replace the same world rule, the
+  player picks one: `agree` answers `conflict` and hands back the manifest with
+  the options that really clash. An extension still waiting for something it
+  `needs` is no option, and picking it holds nothing else up. Uninstalling
   the chosen one restores the world's original rule.
 - Only items whose current behavior keys were agreed to are allowed to run,
   including when rebuilding an earlier turn's library for panels or catch-up.

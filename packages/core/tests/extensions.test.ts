@@ -4540,6 +4540,96 @@ describe("Step 5 audit-2 fixes: multi-package consent (M1), effect executors (M2
     });
   });
 
+  it("only asks to choose between replacements that can really be enabled, and a useless choice holds nothing up", async () => {
+    const world = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: world",
+          "id: w",
+          "start: pier",
+          "items:",
+          "  - { type: place, id: pier }",
+          "  - { type: state, id: score, value: 0 }",
+          "  - { type: trigger, id: trade, when: { turn: { min: 1 } }, do: [{ add: { score: 1 } }] }",
+        ].join("\n"),
+      }),
+    );
+    const plugin = (id: string, needs: string[], trigger: string) =>
+      loadPackage(
+        files({
+          "package.yaml": `kind: plugin\nid: ${id}\nneeds: [${["w", ...needs].join(", ")}]\nitems:\n  - { type: trigger, id: x, ${trigger}, do: [{ add: { "w#score": 10 } }] }\n`,
+        }),
+      );
+    const swap = (id: string, ...needs: string[]) =>
+      plugin(id, needs, 'replaces: "w#trade"');
+    const writer = (id: string) => plugin(id, [], "when: { turn: { min: 5 } }");
+    const open = (packages: LoadedPackage[]) =>
+      openGame({
+        id: "real-choices",
+        packages: [world, ...packages],
+        store: memoryStore(),
+        models: {
+          host: scriptedModel([]),
+          keeper: scriptedModel([]),
+          judge: silentJudge,
+        },
+      });
+    const result = (g: Awaited<ReturnType<typeof openGame>>) => ({
+      active: g.library.packages.map((p) => p.id).sort(),
+      trade: g.library.triggers.get("w#trade")?.package,
+    });
+
+    // b waits for d, which was not agreed to: choosing b leaves c, the only one left.
+    const g1 = await open([
+      writer("d"),
+      swap("b", "d"),
+      swap("c"),
+      writer("g"),
+    ]);
+    expect(
+      await g1.agree(g1.pending(), {
+        packages: ["b", "c", "g"],
+        replacing: { "w#trade": "b" },
+      }),
+    ).toEqual({ ok: true });
+    expect(result(g1)).toEqual({ active: ["c", "g", "w"], trade: "c" });
+
+    // Both wait: the world's own rule stays and g is enabled all the same.
+    const g2 = await open([
+      writer("d"),
+      swap("b", "d"),
+      swap("c", "d"),
+      writer("g"),
+    ]);
+    expect(
+      await g2.agree(g2.pending(), {
+        packages: ["b", "c", "g"],
+        replacing: { "w#trade": "c" },
+      }),
+    ).toEqual({ ok: true });
+    expect(result(g2)).toEqual({ active: ["g", "w"], trade: "w" });
+
+    // A real clash comes back with the real options, ready to be answered.
+    const g3 = await open([writer("d"), swap("b", "d"), swap("c"), swap("e")]);
+    const packages = ["b", "c", "e"];
+    const clash = await g3.agree(g3.pending(), {
+      packages,
+      replacing: { "w#trade": "b" },
+    });
+    expect(clash).toMatchObject({ ok: false, reason: "conflict" });
+    if (clash.ok) return;
+    expect(
+      clash.pending.conflicts.map((c) => c.options.map((o) => o.package)),
+    ).toEqual([["c", "e"]]);
+    expect(
+      await g3.agree(clash.pending, {
+        packages,
+        replacing: { "w#trade": "e" },
+      }),
+    ).toEqual({ ok: true });
+    expect(result(g3)).toEqual({ active: ["c", "e", "w"], trade: "e" });
+  });
+
   describe("foreign each+apply executor consent (Fix 4)", () => {
     const makeWorld = () =>
       loadPackage(
