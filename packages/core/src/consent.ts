@@ -416,7 +416,23 @@ export function collectConsentForPackage(
         },
       );
       const waitLine = formatEffectWaitSuffix(safeSteps, lang);
-      const text = `${safeName} · ${field}${waitLine}\n${body}`;
+      const typeLabel =
+        typeItem?.type === "type" ? flatText(typeItem.name) : undefined;
+      const multiEffect =
+        typeItem?.type === "type" &&
+        Object.values(typeItem.fields).filter((f) => f.means === "effect")
+          .length > 1;
+      const fieldTag = multiEffect
+        ? lang === "zh"
+          ? `（${field}）`
+          : ` (${field})`
+        : "";
+      const headLabel = typeLabel
+        ? lang === "zh"
+          ? `${typeLabel}「${safeName}」${fieldTag}`
+          : `${typeLabel} "${safeName}"${fieldTag}`
+        : `${safeName}${fieldTag}`;
+      const text = `${headLabel}${waitLine}\n${body}`;
       items.push({
         text,
         data: canonicalEffectData(item, field, effect, afterField, normEvents),

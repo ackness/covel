@@ -29,7 +29,7 @@ import {
   type RuleLockInspection,
 } from "@covel/core";
 import { formatProblem, quoteArg } from "./check.js";
-import { resolveOrigPlugins } from "./create.js";
+import { formatPostConfirmMessage, resolveOrigPlugins } from "./create.js";
 import { acquirePackageLock, writeFileAtomic, type FileLock } from "./lock.js";
 import { modelFromSlot } from "./model.js";
 import {
@@ -190,11 +190,13 @@ export async function runRules(options: RulesOptions): Promise<RulesResult> {
     if (confirmedNums.length > 0) {
       out.push(formatConfirmedListing(inspection, confirmedNums));
       out.push(
-        lang === "zh"
-          ? `已确认第 ${confirmedNums.join("、")} 条，已更新 ${LOCK_FILE}。`
-          : hasEffects
-            ? `Confirmed #${confirmedNums.join(", #")} and updated ${LOCK_FILE}.`
-            : `Confirmed rule(s) ${confirmedNums.join(", ")} and updated ${LOCK_FILE}.`,
+        formatPostConfirmMessage({
+          dir: options.dir,
+          withDirs,
+          inspection,
+          confirmedNums,
+          lang,
+        }),
       );
     } else {
       out.push(formatRuleListing(inspection));
@@ -484,11 +486,11 @@ function formatConfirmFailures(
   );
   const next = zh
     ? needsWith
-      ? `请用 --with <目录> 提供缺少的依赖包，或修正后重译：${cmdBase} --model <slot>`
-      : `请修正包内容或重新翻译后再确认：${cmdBase} --model <slot>`
+      ? `请用 --with <目录> 提供缺少的依赖包，或修正后重译：${cmdBase} --model <模型>（<模型> 填你在 llm.toml 里起的名字）`
+      : `请修正包内容或重新翻译后再确认：${cmdBase} --model <模型>（<模型> 填你在 llm.toml 里起的名字）`
     : needsWith
-      ? `Pass missing dependencies with --with <dir>, or fix and re-translate: ${cmdBase} --model <slot>`
-      : `Fix the package or re-translate before confirming: ${cmdBase} --model <slot>`;
+      ? `Pass missing dependencies with --with <dir>, or fix and re-translate: ${cmdBase} --model <model> (<model> is a slot name from llm.toml)`
+      : `Fix the package or re-translate before confirming: ${cmdBase} --model <model> (<model> is a slot name from llm.toml)`;
   return [...blocks, next].join("\n");
 }
 

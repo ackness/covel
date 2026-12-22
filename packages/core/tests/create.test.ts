@@ -24,6 +24,7 @@ import {
   stripLockConfirmations,
   validateRecordPluginTypes,
   type CreateRecord,
+  type TypeItem,
 } from "../src/index.js";
 import { formatRuleLock } from "../src/items/index.js";
 
@@ -974,10 +975,10 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
     // Disambiguated duplicate character names by place, NOT raw IDs.
     expect(listing).toContain("守卫（院子）");
     expect(listing).toContain("守卫（后巷）");
-    expect(listing).toContain("锁住");
+    expect(listing).toContain("只有规则能让它换手");
     expect(listing).toContain("未使用的风土人情描写");
     expect(listing).toContain("可能会给两次");
-    expect(listing).toContain("先把旧的目录复制一份");
+    expect(listing).toContain("先把旧目录复制一份");
     expect(listing).toContain(
       "covel rules worlds/salt --with plugins/quests --confirm all",
     );
@@ -1159,5 +1160,286 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
     expect(sec2En.split(longEn).length - 1).toBe(1);
     expect(sec2En).toContain("[2] (see above)");
     expect(sec2En.match(/\[2\]/g)?.length).toBe(3); // start + 2 items
+  });
+
+  it("enforces fix-4 Part A plain-language listing (zh & en) and B.11 event-list step 2+ secret tolerance", () => {
+    const questType: TypeItem = {
+      type: "type",
+      ref: "covel/quests#quest",
+      package: "covel/quests",
+      id: "quest",
+      name: "任务",
+      text: "",
+      secret: false,
+      keys: [],
+      data: {},
+      fields: {
+        stages: { spec: { kind: "list" }, means: "event", optional: false },
+        outcome: { spec: { kind: "text" }, means: "effect", optional: true },
+      },
+    };
+    const questTypeEn: TypeItem = { ...questType, name: "Quest" };
+
+    const ideaZh = "院子西边是道具库房。\n\n小徒弟在院子。\n\n密室里有真收据。";
+    const recZh: CreateRecord = {
+      ideaHash: sha256Hex(ideaZh),
+      paragraphHashes: splitIdea(ideaZh).map((p) => sha256Hex(p.text)),
+      plugins: ["covel/quests"],
+      world: { id: "tea-yard", name: "戏园", language: "zh-CN" },
+      start: undefined,
+      suggests: ["covel/quests"],
+      items: [
+        {
+          from: ["院子西边是道具库房。"],
+          item: { type: "place", id: "yard", name: "院子" },
+        },
+        {
+          from: ["小徒弟在院子。"],
+          item: {
+            type: "character",
+            id: "apprentice",
+            name: "小徒弟",
+            playable: true,
+            at: "yard",
+          },
+        },
+        {
+          from: ["院子西边是道具库房。"],
+          item: {
+            type: "state",
+            id: "locked-door",
+            name: "道具库房已上锁",
+            value: false,
+            by: "owner",
+          },
+        },
+        {
+          from: ["密室里有真收据。"],
+          item: {
+            type: "thing",
+            id: "receipt",
+            name: "真收据",
+            secret: true,
+            stock: { yard: 1 },
+            by: "owner",
+          },
+        },
+        {
+          from: ["院子西边是道具库房。"],
+          item: {
+            type: "quest",
+            id: "main-q",
+            name: "保住戏园",
+            text: "查清来龙去脉。",
+            stages: ["去院子打听线索", "找到真收据"],
+            outcome: "戏园保住了",
+          },
+        },
+      ],
+      nextNumber: 9,
+      questions: [
+        {
+          number: 1,
+          question: "开局在哪？",
+          why: "需要起点",
+          suggest: "在院子。",
+          blocking: true,
+        },
+      ],
+      suggestions: [
+        { number: 5, title: "热茶", text: "加 3 碗热茶。", why: "方便互动" },
+        { number: 6, title: "账本", text: "加旧账本。", why: "多一条线索" },
+        { number: 7, title: "阁楼", text: "加二楼阁楼。", why: "交代去向" },
+        { number: 8, title: "音效", text: "自备雨声音效。", why: "增添氛围" },
+      ],
+      rejected: [],
+    };
+
+    const listZh = formatCreateListing({
+      idea: ideaZh,
+      record: recZh,
+      pluginTypes: [questType],
+      packageChanged: false,
+      commands: { dir: "worlds/tea", withDirs: ["library/quests"] },
+    });
+    expect(listZh).not.toContain("锁住");
+    expect(listZh).toContain("只有规则能改");
+    expect(listZh).toContain("只有规则能让它换手");
+    expect(listZh).toContain("开局：不成立");
+    expect(listZh.replaceAll("真收据", "收据")).not.toMatch(
+      /\b(?:true|false)\b|[真假]/,
+    );
+    expect(listZh).toContain("任务：保住戏园");
+    expect(listZh).toContain("依次要发生：去院子打听线索 → 找到真收据");
+    expect(listZh).toContain("做到以后：戏园保住了");
+    expect(listZh).not.toContain("[quest]");
+    expect(listZh).not.toContain("stages:");
+    expect(listZh).not.toContain("outcome:");
+    expect(listZh).toContain("[在 院子，主角]");
+    expect(listZh).not.toContain("可选主角");
+    expect(listZh).toContain("--keep 5,7 --drop 6,8");
+    expect(listZh).toContain(
+      "编号用逗号隔开，这几样可以写在同一行，--answer 可以写多次；在终端里直接运行会逐条问你",
+    );
+    expect(listZh).toContain("--model <模型>");
+    expect(listZh).toContain("llm.toml");
+    expect(listZh).not.toContain("这个世界改过了");
+
+    const listZhChanged = formatCreateListing({
+      idea: ideaZh,
+      record: recZh,
+      pluginTypes: [questType],
+      packageChanged: true,
+      commands: { dir: "worlds/tea", modelSlot: "fast" },
+    });
+    expect(listZhChanged).toContain(
+      "这个世界改过了。以前没玩完的存档还想接着玩，就先把旧目录复制一份；新的要从头开一局。",
+    );
+
+    const listTwo = formatCreateListing({
+      idea: ideaZh,
+      record: {
+        ...recZh,
+        items: [
+          ...recZh.items,
+          {
+            from: ["小徒弟在院子。"],
+            item: {
+              type: "character",
+              id: "partner",
+              name: "师姐",
+              playable: true,
+              at: "yard",
+            },
+          },
+        ],
+      },
+      pluginTypes: [questType],
+    });
+    expect(listTwo).toContain("可选主角");
+
+    const listEn = formatCreateListing({
+      idea: "Yard.",
+      record: {
+        ...recZh,
+        ideaHash: sha256Hex("Yard."),
+        paragraphHashes: [sha256Hex("Yard.")],
+        world: { id: "tea-yard", name: "Tea Yard", language: "en" },
+        start: { item: "yard", from: ["Yard."] },
+        items: [
+          {
+            from: ["Yard."],
+            item: { type: "place", id: "yard", name: "Yard" },
+          },
+          {
+            from: ["Yard."],
+            item: {
+              type: "character",
+              id: "hero",
+              name: "Apprentice",
+              playable: true,
+              at: "yard",
+            },
+          },
+          {
+            from: ["Yard."],
+            item: {
+              type: "state",
+              id: "door",
+              name: "Door Locked",
+              value: false,
+              by: "owner",
+            },
+          },
+          {
+            from: ["Yard."],
+            item: {
+              type: "thing",
+              id: "key",
+              name: "Key",
+              stock: { yard: 1 },
+              by: "owner",
+            },
+          },
+          {
+            from: ["Yard."],
+            item: {
+              type: "quest",
+              id: "q1",
+              name: "Save Hall",
+              stages: ["Ask around", "Find proof"],
+              outcome: "Hall is saved",
+            },
+          },
+        ],
+      },
+      pluginTypes: [questTypeEn],
+      packageChanged: true,
+      commands: { dir: "worlds/tea" },
+    });
+    expect(listEn).toContain("only rules can change it");
+    expect(listEn).toContain("only rules can transfer it");
+    expect(listEn).toContain("starts: no");
+    expect(listEn).not.toMatch(/\b(?:true|false)\b/);
+    expect(listEn).toContain("Quest: Save Hall");
+    expect(listEn).toContain("In order: Ask around -> Find proof");
+    expect(listEn).toContain("Once done: Hall is saved");
+    expect(listEn).toContain("main character");
+    expect(listEn).toContain("--keep 5,7 --drop 6,8");
+    expect(listEn).toContain("--model <model>");
+    expect(listEn).toContain("llm.toml");
+    expect(listEn).toContain("This world changed.");
+
+    // B.11: step 2+ mentioning secret name is NOT a leak; step 1 & effect DO leak!
+    const pkgB11Clean = loadPackage(
+      new Map([
+        [
+          "package.yaml",
+          "kind: world\nid: tea-yard\nname: 戏园\nlanguage: zh-CN\nstart: yard\n",
+        ],
+        [
+          "items.yaml",
+          [
+            "items:",
+            "  - { type: place, id: yard, name: 院子 }",
+            "  - { type: thing, id: receipt, name: 真收据, secret: true, stock: { yard: 1 } }",
+            "  - type: quest",
+            "    id: main-q",
+            "    name: 保住戏园",
+            "    text: 查清真相。",
+            "    stages: [去院子打听线索, 在库房找到真收据]",
+            "    outcome: 保住戏园",
+          ].join("\n"),
+        ],
+      ]),
+    );
+    expect(findSecretNameLeaks(pkgB11Clean, [questType])).toEqual([]);
+
+    const pkgB11Step1 = loadPackage(
+      new Map([
+        [
+          "package.yaml",
+          "kind: world\nid: tea-yard\nname: 戏园\nlanguage: zh-CN\nstart: yard\n",
+        ],
+        [
+          "items.yaml",
+          [
+            "items:",
+            "  - { type: place, id: yard, name: 院子 }",
+            "  - { type: thing, id: receipt, name: 真收据, secret: true, stock: { yard: 1 } }",
+            "  - type: quest",
+            "    id: main-q",
+            "    name: 保住戏园",
+            "    stages: [直接寻找真收据, 拆穿房东]",
+            "    outcome: 亮出真收据保住戏园",
+          ].join("\n"),
+        ],
+      ]),
+    );
+    expect(
+      findSecretNameLeaks(pkgB11Step1, [questType])
+        .map((l) => l.field)
+        .sort(),
+    ).toEqual(["outcome", "stages"]);
   });
 });

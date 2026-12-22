@@ -23,6 +23,7 @@ import {
   type TriggerAction,
   type TriggerItem,
   type TypeItem,
+  type ViewItem,
 } from "../types.js";
 import type { RuleLockInspection, StuckRule } from "./lock.js";
 import type { LoadedEffect } from "./sentences.js";
@@ -51,9 +52,14 @@ export function formatEffectWaitSuffix(
   lang: PlainLanguage,
 ): string {
   if (steps.length === 0) return "";
+  if (steps.length === 1) {
+    return lang === "zh"
+      ? `（要发生：${steps[0]}）`
+      : ` (must happen: ${steps[0]})`;
+  }
   return lang === "zh"
-    ? `（条件事件：${steps.join(" → ")}）`
-    : ` (events: ${steps.join(" -> ")})`;
+    ? `（依次要发生：${steps.join(" → ")}）`
+    : ` (in order: ${steps.join(" -> ")})`;
 }
 
 const ASCII_WORD = /[A-Za-z0-9_]/;
@@ -165,18 +171,35 @@ export function describeEffect(
       ? ""
       : eff.afterKind === "list"
         ? zh
-          ? `全部 ${eff.after} 做完之后，`
-          : `After all ${eff.after} are done, `
+          ? "上面几步都发生以后"
+          : "after all steps above happen"
         : zh
-          ? `${eff.after} 发生之后，`
-          : `After ${eff.after} happens, `;
+          ? "前面这件事发生以后"
+          : "after that event happens";
 
   const entrypoints = ctx.library
     ? findEffectEntrypoints(ctx.library.items.values(), eff.typeRef, eff.field)
     : { triggerPackages: [], hasButton: false };
-  const rawExec = formatEffectExecutor(entrypoints, ctx.library, zh);
-  const exec =
-    !zh && wait === "" ? rawExec[0]!.toUpperCase() + rawExec.slice(1) : rawExec;
+  const buttonPanels = ctx.library
+    ? [
+        ...new Set(
+          [...ctx.library.items.values()]
+            .filter(
+              (i): i is ViewItem =>
+                i.type === "view" &&
+                i.list === eff.typeRef &&
+                i.button?.apply === eff.field,
+            )
+            .map((v) => flatText(v.name)),
+        ),
+      ]
+    : [];
+  const triggerLine = formatEffectTriggering(
+    wait,
+    entrypoints,
+    buttonPanels,
+    zh,
+  );
   const hasEnd = eff.effect.do.some((a) => a.kind === "end");
   const repeat = formatEffectRepeat(eff.effect.repeat, hasEnd, entrypoints, zh);
 
@@ -196,8 +219,8 @@ export function describeEffect(
         : ` (${mods.join("; ")})`;
 
   const head = zh
-    ? `${wait}${exec}，${repeat}${modText}：`
-    : `${wait}${exec}, ${repeat}${modText}:`;
+    ? `${triggerLine}，${repeat}${modText}：`
+    : `${triggerLine}, ${repeat}${modText}:`;
   const redactText = Boolean(plain.redactSecrets && eff.secret);
   const lines = [
     head,
@@ -213,36 +236,41 @@ export function describeEffect(
   return lines.join("\n");
 }
 
-function formatEffectExecutor(
+function formatEffectTriggering(
+  wait: string,
   entrypoints: EffectEntrypoints,
-  library: Library | undefined,
+  buttonPanels: readonly string[],
   zh: boolean,
 ): string {
-  const pkgName = new Map(
-    (library?.packages ?? []).map((p) => [p.id, flatText(p.name)]),
-  );
-  const triggerNames = entrypoints.triggerPackages.map(
-    (id) => pkgName.get(id) ?? id,
-  );
-  const quoteNames = (names: readonly string[]) =>
-    zh
-      ? names.map((n) => `「${n}」`).join("、")
-      : names.map((n) => `"${n}"`).join(", ");
+  const hasAuto = entrypoints.triggerPackages.length > 0;
+  const cap = (s: string) => (s ? s[0]!.toUpperCase() + s.slice(1) : s);
+  const panelClause =
+    buttonPanels.length > 0
+      ? zh
+        ? `由玩家在${buttonPanels.map((n) => `‘${n}’`).join("、")}面板上点按钮`
+        : `by the player clicking the button on the ${buttonPanels.map((n) => `"${n}"`).join(", ")} panel`
+      : zh
+        ? "由玩家点按钮"
+        : "by the player clicking a button";
 
-  if (triggerNames.length > 0 && entrypoints.hasButton) {
+  if (hasAuto && entrypoints.hasButton) {
     return zh
-      ? `由${quoteNames(triggerNames)}插件或玩家的按钮执行`
-      : `run by the ${quoteNames(triggerNames)} plugin or the player's button`;
+      ? `${wait}自动执行；也可以${panelClause}`
+      : `${wait ? `${cap(wait)}, runs` : "Runs"} automatically; can also be run ${panelClause}`;
   }
-  if (triggerNames.length > 0) {
+  if (hasAuto) {
     return zh
-      ? `由${quoteNames(triggerNames)}插件执行`
-      : `run by the ${quoteNames(triggerNames)} plugin`;
+      ? `${wait}自动执行`
+      : `${wait ? `${cap(wait)}, runs` : "Runs"} automatically`;
   }
   if (entrypoints.hasButton) {
-    return zh ? "由玩家的按钮执行" : "run by the player's button";
+    return zh
+      ? `${wait ? `${wait}，` : ""}${panelClause}执行`
+      : `${wait ? `${cap(wait)}, run` : "Run"} ${panelClause}`;
   }
-  return zh ? "现在没有东西会执行它" : "nothing runs it right now";
+  return zh
+    ? `${wait ? `${wait}，` : ""}现在没有东西会执行它`
+    : `${wait ? `${cap(wait)}, nothing` : "Nothing"} runs it right now`;
 }
 
 function formatEffectRepeat(
@@ -474,8 +502,8 @@ function formatCounterState(
       : `Keep a hidden counter: ${label}, starting empty`;
   }
   return zh
-    ? `暗中记录：${label}，初始为 ${formatPlainValue(st.initial, lang)}`
-    : `Keep a hidden state: ${label}, starting at ${formatPlainValue(st.initial, lang)}`;
+    ? `暗中记录：${label}，开局：${formatPlainValue(st.initial, lang)}`
+    : `Keep a hidden state: ${label}, starts: ${formatPlainValue(st.initial, lang)}`;
 }
 
 function formatChancePercent(chance: number): string {
@@ -599,11 +627,11 @@ function formatTriggerBody(
       trigger.secret && !ctx.redactSecrets ? (zh ? "，秘密" : ", secret") : "";
     const head = isSingle
       ? zh
-        ? `当每个「${typeLabel}」条目的 ${evField} 发生时（每个条目各执行一次${secretPart}）：`
-        : `When ${evField} happens for each "${typeLabel}" item (once per item${secretPart}):`
+        ? `当每个「${typeLabel}」条目发生对应事件时（每个条目各执行一次${secretPart}）：`
+        : `When each "${typeLabel}" item's event happens (once per item${secretPart}):`
       : zh
-        ? `当每个「${typeLabel}」条目完成全部 ${evField} 时（每个条目各执行一次${secretPart}）：`
-        : `When each "${typeLabel}" item finishes all ${evField} (once per item${secretPart}):`;
+        ? `当每个「${typeLabel}」条目完成全部步骤时（每个条目各执行一次${secretPart}）：`
+        : `When each "${typeLabel}" item finishes all steps (once per item${secretPart}):`;
     const actions = trigger.outcomes[0]?.do ?? [];
     return [
       head,
@@ -636,17 +664,9 @@ function formatTriggerBody(
   } else if (trigger.repeat === "every-turn") {
     modifiers.push(zh ? "每回合末" : "end of every turn");
   } else if (trigger.event !== undefined) {
-    modifiers.push(
-      zh
-        ? "每次发生，一回合最多一次"
-        : "each time it happens, at most once per turn",
-    );
+    modifiers.push(zh ? "每次发生都算" : "counts each time it happens");
   } else {
-    modifiers.push(
-      zh
-        ? "每次变成这样时，一回合最多一次"
-        : "each time this becomes true, at most once per turn",
-    );
+    modifiers.push(zh ? "每次变成这样都算" : "counts each time this holds");
   }
   if (trigger.chance !== undefined) {
     const pct = formatChancePercent(trigger.chance);
@@ -718,13 +738,14 @@ function formatOutcomeActions(
     (action) => `${indent}${formatAction(action, lookup, ctx, redactText)}`,
   );
 
-  // Highlight one-sided gifts to the player unless the player or a playable character pays.
-  const givesToPlayer = actions.some(
-    (a) =>
-      a.kind === "give" &&
-      a.to.trim() === PLAYER &&
-      !lookup.isHiddenRef(a.thing),
-  );
+  // Highlight one-sided gifts from a character to the player unless the player or a playable character pays.
+  const givesFromCharToPlayer = actions.some((a) => {
+    if (a.kind !== "give" || a.to.trim() !== PLAYER) return false;
+    if (lookup.isHiddenRef(a.thing)) return false;
+    const from = a.from.trim();
+    if (from === NONE || from === PLAYER) return false;
+    return lookup.resolveItem(from)?.type === "character";
+  });
   const givesFromPlayer = actions.some((a) => {
     if (a.kind !== "give") return false;
     const from = a.from.trim();
@@ -732,9 +753,9 @@ function formatOutcomeActions(
     const item = lookup.resolveItem(from);
     return item?.type === "character" && item.playable;
   });
-  if (givesToPlayer && !givesFromPlayer) {
+  if (givesFromCharToPlayer && !givesFromPlayer) {
     lines.push(
-      `${indent}${zh ? "玩家不交出任何物品" : "player gives up nothing"}`,
+      `${indent}${zh ? "玩家自己的东西不会少" : "the player keeps all their own items"}`,
     );
   }
   return lines;
@@ -800,6 +821,11 @@ function formatAction(
           : `change ${secretLabel(ctx.language)}`;
       }
       const st = formatStateRef(action.state, lookup, ctx);
+      if (typeof action.value === "boolean") {
+        return zh
+          ? `${st} 变为${action.value ? "成立" : "不成立"}`
+          : `${st} ${action.value ? "now holds" : "no longer holds"}`;
+      }
       const val = formatPlainValue(action.value, ctx.language);
       return zh ? `${st} 设为 ${val}` : `set ${st} to ${val}`;
     }
@@ -832,8 +858,8 @@ function formatAction(
         : `Notice player: ${safeText(action.text)}`;
     case "apply":
       return zh
-        ? `执行该条目「${action.effect}」的效果（单独成组，失败不影响其余）`
-        : `apply this item's "${action.effect}" effect (runs separately; failure does not affect the rest)`;
+        ? "执行该条目的效果（单独成组，失败不影响其余）"
+        : "apply this item's effect (runs separately; failure does not affect the rest)";
   }
 }
 
@@ -871,8 +897,33 @@ function formatCondition(
       : joined;
   }
   if ("not" in cond) {
-    const inner = formatCondition(cond.not, lookup, ctx);
-    return zh ? `并非（${inner}）` : `not (${inner})`;
+    const inner = unwrapCondition(cond.not);
+    if ("has" in inner) {
+      if (
+        lookup.isHiddenRef(inner.has.who) ||
+        lookup.isHiddenRef(inner.has.thing)
+      ) {
+        return zh ? `不是：${secretLabel("zh")}` : `not: ${secretLabel("en")}`;
+      }
+      const who = lookup.labelHolder(inner.has.who);
+      const thing = lookup.labelRef(inner.has.thing);
+      const min =
+        inner.has.min ?? (inner.has.max === undefined ? 1 : undefined);
+      const max = inner.has.max;
+      if (min === 1 && max === undefined) {
+        return zh ? `${who}没有${thing}` : `${who} does not have ${thing}`;
+      }
+      if ((min === 0 || min === undefined) && max === 0) {
+        return zh ? `${who}拥有${thing}` : `${who} has ${thing}`;
+      }
+    }
+    const text = formatCondition(inner, lookup, ctx);
+    const compound =
+      ("all" in inner && inner.all.length > 1) ||
+      ("any" in inner && inner.any.length > 1);
+    return zh
+      ? `不是：${compound ? wrapParen(text, true) : text}`
+      : `not: ${compound ? wrapParen(text, false) : text}`;
   }
   if ("has" in cond) {
     if (
@@ -911,7 +962,7 @@ function formatHasCondition(
 ): string {
   if (min !== undefined && max !== undefined) {
     if (min === 0 && max === 0)
-      return zh ? `${who} 没有 ${thing}` : `${who} has no ${thing}`;
+      return zh ? `${who}没有${thing}` : `${who} has no ${thing}`;
     if (min === max)
       return zh
         ? `${who} 拥有恰好 ${min} 件 ${thing}`
@@ -921,8 +972,7 @@ function formatHasCondition(
       : `${who} has ${min} to ${max} ${thing}`;
   }
   if (max !== undefined) {
-    if (max === 0)
-      return zh ? `${who} 没有 ${thing}` : `${who} has no ${thing}`;
+    if (max === 0) return zh ? `${who}没有${thing}` : `${who} has no ${thing}`;
     return zh
       ? `${who} 最多拥有 ${max} 件 ${thing}`
       : `${who} has at most ${max} ${thing}`;
@@ -940,6 +990,23 @@ function formatComparison(
   lang: PlainLanguage,
 ): string {
   const zh = lang === "zh";
+  const flagPhrase = (holds: boolean) =>
+    zh
+      ? `‘${label}’${holds ? "成立" : "不成立"}`
+      : `"${label}" ${holds ? "holds" : "does not hold"}`;
+
+  const hasOther =
+    test.min !== undefined ||
+    test.max !== undefined ||
+    test.in !== undefined ||
+    test.has !== undefined;
+  if (!hasOther && typeof test.is === "boolean" && test.not === undefined) {
+    return flagPhrase(test.is);
+  }
+  if (!hasOther && typeof test.not === "boolean" && test.is === undefined) {
+    return flagPhrase(!test.not);
+  }
+
   const clauses: string[] = [];
 
   if (test.is !== undefined) {
@@ -1009,13 +1076,18 @@ function formatPlainValue(value: Json, lang: PlainLanguage): string {
   const zh = lang === "zh";
   if (value === null) return zh ? "空" : "empty";
   if (typeof value === "boolean")
-    return zh ? (value ? "真" : "假") : value ? "true" : "false";
+    return zh ? (value ? "成立" : "不成立") : value ? "yes" : "no";
   if (typeof value === "number") return String(value);
   if (typeof value === "string") {
     const clean = flatText(value);
     return clean.length > 0 ? clean : zh ? "空文本" : '""';
   }
-  return flatText(JSON.stringify(value));
+  if (Array.isArray(value)) {
+    return `[${value.map((v) => formatPlainValue(v, lang)).join(zh ? "、" : ", ")}]`;
+  }
+  return `{${Object.entries(value)
+    .map(([k, v]) => `${k}: ${formatPlainValue(v, lang)}`)
+    .join(zh ? "，" : ", ")}}`;
 }
 
 const wrapParen = (text: string, zh: boolean): string =>
@@ -1220,9 +1292,26 @@ export function formatRuleSentenceBlock(
             inspection,
             lang,
           );
+          const typeItem = lib.items.get(sentence.effect.typeRef);
+          const typeName =
+            typeItem?.type === "type" ? flatText(typeItem.name) : undefined;
+          const multiEffect =
+            typeItem?.type === "type" &&
+            Object.values(typeItem.fields).filter((f) => f.means === "effect")
+              .length > 1;
+          const fieldTag = multiEffect
+            ? lang === "zh"
+              ? `（${sentence.effect.field}）`
+              : ` (${sentence.effect.field})`
+            : "";
+          const label = typeName
+            ? lang === "zh"
+              ? `${typeName}「${title}」${fieldTag}`
+              : `${typeName} "${title}"${fieldTag}`
+            : `${title}${fieldTag}`;
           return lang === "zh"
-            ? `${index + 1}. [${ruleStatusLabel(sentence.status, lang)}] ${title} · ${sentence.effect.field}：${sentence.sentence}`
-            : `${index + 1}. [${ruleStatusLabel(sentence.status, lang)}] ${title} · ${sentence.effect.field}: ${sentence.sentence}`;
+            ? `${index + 1}. [${ruleStatusLabel(sentence.status, lang)}] ${label}：${sentence.sentence}`
+            : `${index + 1}. [${ruleStatusLabel(sentence.status, lang)}] ${label}: ${sentence.sentence}`;
         })();
   const lines = [head];
 

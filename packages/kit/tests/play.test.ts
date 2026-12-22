@@ -1623,7 +1623,7 @@ items:
     expect(outNoAgree).toContain(
       "扩展「雾港海雾」（harbor-fog）会改动「雾港」",
     );
-    expect(outNoAgree).toContain("当：海雾 为 真（每回合末）");
+    expect(outNoAgree).toContain("当：‘海雾’成立（每回合末）");
     expect(outNoAgree).toContain("灯油 -5");
     expect(outNoAgree).toContain("不含代码");
     expect(outNoAgree).toContain("--agree harbor-fog");

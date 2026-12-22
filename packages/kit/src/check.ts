@@ -12,6 +12,7 @@ import {
   type LoadedPackage,
   type PackageCode,
   type Problem,
+  type TypeItem,
 } from "@covel/core";
 import { readPackageDir } from "./read-dir.js";
 
@@ -39,7 +40,10 @@ export function checkPackages(
   const all = [...targets, ...extras];
   const pkgs = all.flatMap((e) => (e.pkg ? [e.pkg] : []));
   const library = buildLibrary(pkgs, { code: code ?? "unchecked" });
-  const leakProblems = pkgs.flatMap((pkg) => secretLeakProblems(pkg));
+  const allTypes = [...library.items.values()].filter(
+    (i): i is TypeItem => i.type === "type",
+  );
+  const leakProblems = pkgs.flatMap((pkg) => secretLeakProblems(pkg, allTypes));
   const allLibraryProblems = [...library.problems, ...leakProblems];
   const problems = [
     ...all.flatMap((e) => (e.readError ? [e.readError] : [])),

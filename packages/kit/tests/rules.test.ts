@@ -875,8 +875,8 @@ describe("covel rules & covel check integration", () => {
         [
           "1. [未翻译] 雾大时不能开船。",
           "2. [未翻译] 玩家把航标灯还给玛拉时，玛拉把铜钥匙给玩家，只给一次。",
-          "3. [未翻译] 裂开的镜片 · reward：玛拉给玩家 5 枚铜币",
-          "4. [未翻译] 一捆绳子 · deal：在码头付给玛拉 3 枚铜币，买一捆绳子，可以买多次",
+          "3. [未翻译] quest「裂开的镜片」：玛拉给玩家 5 枚铜币",
+          "4. [未翻译] offer「一捆绳子」：在码头付给玛拉 3 枚铜币，买一捆绳子，可以买多次",
         ].join("\n"),
       );
 
@@ -980,16 +980,16 @@ describe("covel rules & covel check integration", () => {
       expect(tr.requests).toBe(2);
       expect(tr.stdout).toContain(
         [
-          "3. [待确认] 裂开的镜片 · reward：玛拉给玩家 5 枚铜币",
-          "   全部 steps 做完之后，由「任务」插件或玩家的按钮执行，只一次：",
+          "3. [待确认] quest「裂开的镜片」：玛拉给玩家 5 枚铜币",
+          "   上面几步都发生以后自动执行；也可以由玩家在‘任务’面板上点按钮，只一次：",
           "     玛拉 → 玩家  铜币 ×5",
-          "     玩家不交出任何物品",
+          "     玩家自己的东西不会少",
         ].join("\n"),
       );
       expect(tr.stdout).toContain(
         [
-          "4. [待确认] 一捆绳子 · deal：在码头付给玛拉 3 枚铜币，买一捆绳子，可以买多次",
-          "   由玩家的按钮执行，可以多次（前提：玩家 在 码头）：",
+          "4. [待确认] offer「一捆绳子」：在码头付给玛拉 3 枚铜币，买一捆绳子，可以买多次",
+          "   由玩家在‘交易’面板上点按钮执行，可以多次（前提：玩家 在 码头）：",
           "     玩家 → 玛拉  铜币 ×3",
           "     玛拉 → 玩家  绳子 ×1",
         ].join("\n"),
@@ -1012,7 +1012,7 @@ describe("covel rules & covel check integration", () => {
       expect(conf13.exitCode).toBe(0);
       expect(conf13.stdout).toContain("1. [已确认] 雾大时不能开船。");
       expect(conf13.stdout).toContain(
-        "3. [已确认] 裂开的镜片 · reward：玛拉给玩家 5 枚铜币",
+        "3. [已确认] quest「裂开的镜片」：玛拉给玩家 5 枚铜币",
       );
       expect(conf13.stdout).toContain("已确认第 1、3 条");
 
@@ -1133,7 +1133,9 @@ describe("covel rules & covel check integration", () => {
           "   当：天色 为 雾",
           "     提醒主持人不要让它发生：开船",
           "",
-          `已确认第 1 条，已更新 ${LOCK_FILE}。`,
+          "已确认第 1 条，已记下。",
+          "现在可以玩了。",
+          `下一步：covel play ${dir}`,
         ].join("\n"),
       );
 
@@ -1554,8 +1556,8 @@ describe("covel rules & covel check integration", () => {
       expect(dupList.exitCode).toBe(0);
       expect(dupList.stdout).toBe(
         [
-          "1. [untranslated] Potion (p1) · deal: get it",
-          "2. [untranslated] Potion (p2) · deal: get it",
+          '1. [untranslated] offer "Potion (p1)": get it',
+          '2. [untranslated] offer "Potion (p2)": get it',
         ].join("\n"),
       );
 
@@ -2091,9 +2093,9 @@ describe("covel rules & covel check integration", () => {
         withDirs: [p2Dir],
       });
       expect(restoredList.exitCode).toBe(0);
-      expect(restoredList.stdout).toContain("2. [confirmed] Offer Y");
-      expect(restoredList.stdout).toContain("3. [confirmed] Offer Z");
-      expect(restoredList.stdout).toContain("4. [confirmed] Offer D");
+      expect(restoredList.stdout).toContain('2. [confirmed] trade "Offer Y"');
+      expect(restoredList.stdout).toContain('3. [confirmed] trade "Offer Z"');
+      expect(restoredList.stdout).toContain('4. [confirmed] trade "Offer D"');
 
       const chkRestored = checkPackages([worldDir], [p2Dir]);
       expect(chkRestored.exitCode).toBe(0);

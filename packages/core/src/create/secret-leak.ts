@@ -2,12 +2,13 @@
  * Detects secret item names appearing inside public text of the same package.
  * Shared by `organize` (rejected at `done`) and `covel check` (reported as notice).
  */
-import { ruleCounterRefs } from "../items/index.js";
+import { findType, ruleCounterRefs } from "../items/index.js";
 import type {
   Item,
   Json,
   LoadedPackage,
   Problem,
+  TypeItem,
   ValueSpec,
 } from "../types.js";
 import { isRecord } from "../values.js";
@@ -76,6 +77,7 @@ function collectSpecStrings(
 
 function collectPublicFields(
   item: Item,
+  typeItem?: TypeItem,
 ): { readonly field: string; readonly text: string }[] {
   const out: { field: string; text: string }[] = [];
   if (item.name.trim()) out.push({ field: "name", text: item.name });
@@ -93,13 +95,40 @@ function collectPublicFields(
   }
   for (const [key, val] of Object.entries(item.data)) {
     if (key.trim()) out.push({ field: key, text: key });
-    collectJsonStrings(key, val, out);
+    const fieldSpec = typeItem?.fields[key];
+    // Panels only reveal completed steps and the current step, so steps 2+ of an event list do not leak secrets.
+    if (
+      fieldSpec?.means === "event" &&
+      fieldSpec.spec.kind === "list" &&
+      Array.isArray(val)
+    ) {
+      if (val.length > 0) collectJsonStrings(key, val[0]!, out);
+    } else {
+      collectJsonStrings(key, val, out);
+    }
   }
   return out;
 }
 
+function resolveItemType(
+  item: Item,
+  allTypes: readonly TypeItem[],
+  pkgId: string,
+): TypeItem | undefined {
+  if (item.type !== "other" || allTypes.length === 0) return undefined;
+  if (item.definedBy) {
+    const byRef = allTypes.find((t) => t.ref === item.definedBy);
+    if (byRef) return byRef;
+  }
+  const found = findType(allTypes, item.typeName, pkgId);
+  return found.ok ? found.type : undefined;
+}
+
 /** Finds every secret item name mentioned in public items or public rules of `pkg`. */
-export function findSecretNameLeaks(pkg: LoadedPackage): SecretNameLeak[] {
+export function findSecretNameLeaks(
+  pkg: LoadedPackage,
+  types?: readonly TypeItem[],
+): SecretNameLeak[] {
   const counters = ruleCounterRefs(pkg);
   const secrets: {
     readonly id: string;
@@ -117,6 +146,16 @@ export function findSecretNameLeaks(pkg: LoadedPackage): SecretNameLeak[] {
   }
   if (secrets.length === 0) return [];
 
+  const typeMap = new Map<string, TypeItem>();
+  for (const item of pkg.items) {
+    if (item.type === "type") typeMap.set(item.ref, item);
+  }
+  for (const t of types ?? []) {
+    if (!typeMap.has(t.ref)) typeMap.set(t.ref, t);
+  }
+  const allTypes = [...typeMap.values()];
+  const pkgId = pkg.info?.id ?? "";
+
   const leaks: SecretNameLeak[] = [];
   const seen = new Set<string>();
   const addLeak = (key: string, leak: SecretNameLeak) => {
@@ -128,7 +167,8 @@ export function findSecretNameLeaks(pkg: LoadedPackage): SecretNameLeak[] {
   for (const item of pkg.items) {
     if (item.secret || item.type === "trigger" || item.type === "type")
       continue;
-    for (const { field, text } of collectPublicFields(item)) {
+    const typeItem = resolveItemType(item, allTypes, pkgId);
+    for (const { field, text } of collectPublicFields(item, typeItem)) {
       for (const secret of secrets) {
         if (!secret.re.test(text)) continue;
         addLeak(`item\0${item.id}\0${field}\0${secret.id}`, {
@@ -163,9 +203,12 @@ export function findSecretNameLeaks(pkg: LoadedPackage): SecretNameLeak[] {
 }
 
 /** Converts secret-name leaks into `notice` Problems for `covel check`. */
-export function secretLeakProblems(pkg: LoadedPackage): Problem[] {
+export function secretLeakProblems(
+  pkg: LoadedPackage,
+  types?: readonly TypeItem[],
+): Problem[] {
   const pkgId = pkg.info?.id;
-  return findSecretNameLeaks(pkg).map((leak) => ({
+  return findSecretNameLeaks(pkg, types).map((leak) => ({
     level: "notice",
     message: `public ${leak.field} mentions secret item "${leak.secretName}"`,
     hint:

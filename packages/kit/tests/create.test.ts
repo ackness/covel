@@ -3048,4 +3048,383 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
       { kind: "suggestion", text: "村口添一口古钟。" },
     ]);
   });
+
+  it("fix-4: omits world-changed hint on first build (A.11), skips organize on noop to translate (B.2), shows playability+next cmd after confirm without lock filename (A.9), allows step 2+ secrets in covel check (B.11), and qualifies interactive same-name snapshot (D.2)", async () => {
+    const tmp = makeTempDir();
+    const questsDir = writeQuestsPlugin(path.join(tmp, "quests"));
+    const dir = path.join(tmp, "world");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      path.join(dir, IDEA_FILE),
+      [
+        "戏园前厅在正中。",
+        "",
+        "小徒弟在前厅。",
+        "",
+        "真收据藏在库房。",
+        "",
+        "任务：打听线索后找到真收据。",
+        "",
+        "规则：天黑不能出门。",
+      ].join("\n"),
+    );
+
+    // 1. A.11: first build writes package -> MUST NOT show "这个世界改过了"; also B.11 public quest passes!
+    // Intentionally fail translation on round 1 so rule stays untranslated for B.2 test!
+    let translateFailOnce = true;
+    const round1Draft = {
+      text: "",
+      toolCalls: [
+        {
+          id: "c1",
+          name: "draft",
+          input: {
+            world: { id: "hall-w", name: "戏园", language: "zh-CN" },
+            start: { item: "hall", from: [1] },
+            items: [
+              { from: [1], item: { type: "place", id: "hall", name: "前厅" } },
+              {
+                from: [2],
+                item: {
+                  type: "character",
+                  id: "apprentice",
+                  name: "小徒弟",
+                  playable: true,
+                  at: "hall",
+                },
+              },
+              {
+                from: [3],
+                item: {
+                  type: "thing",
+                  id: "receipt",
+                  name: "真收据",
+                  secret: true,
+                  stock: { hall: 1 },
+                },
+              },
+              {
+                from: [4],
+                item: {
+                  type: "quest",
+                  id: "main-q",
+                  name: "保住戏园",
+                  steps: ["在前厅打听线索", "找到真收据"],
+                },
+              },
+              {
+                from: [5],
+                item: { type: "rule", id: "r-night", text: "天黑时不能出门。" },
+              },
+            ],
+            done: true,
+          },
+        },
+      ],
+    };
+    const rFirst = await runCreate({
+      dir,
+      withDirs: [questsDir],
+      model: async (req) => {
+        if (req.tools?.some((t) => t.name === "draft")) return round1Draft;
+        if (translateFailOnce) {
+          translateFailOnce = false;
+          throw new Error("temporary network blip");
+        }
+        return {
+          text: "",
+          toolCalls: [
+            {
+              id: "c2",
+              name: "translate",
+              input: {
+                results: [
+                  {
+                    rule: 1,
+                    items: [
+                      {
+                        type: "trigger",
+                        id: "no-leave",
+                        name: "天黑禁出",
+                        when: { turn: { min: 1 } },
+                        forbid: "出门",
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          ],
+        };
+      },
+    });
+    expect(rFirst.exitCode).toBe(1); // translation failed
+    expect(rFirst.stdout).not.toContain("这个世界改过了");
+    expect(rFirst.stdout).not.toContain("世界包已更新");
+
+    // 2. B.11: `covel check` with quests plugin reports 0 secret-leak notices for step 2 secret!
+    const chk = checkPackages([dir], [questsDir]);
+    expect(chk.exitCode).toBe(0);
+    expect(chk.problems.filter((p) => p.message.includes("secret"))).toEqual(
+      [],
+    );
+
+    // 3. B.2 + A.9 (interactive confirm): re-running with unchanged idea.md SKIPS organize model (0 draft calls)
+    // and goes straight to translate (1 request), then interactive confirm says 已记下 + 现在可以玩了 + covel play (NO covel.lock.yaml)!
+    let sawDraftCall = false;
+    const rSkipOrg = await runCreate({
+      dir,
+      withDirs: [questsDir],
+      model: async (req) => {
+        if (req.tools?.some((t) => t.name === "draft")) {
+          sawDraftCall = true;
+          throw new Error("organize model should not be called on noop");
+        }
+        return {
+          text: "",
+          toolCalls: [
+            {
+              id: "c2",
+              name: "translate",
+              input: {
+                results: [
+                  {
+                    rule: 1,
+                    items: [
+                      {
+                        type: "trigger",
+                        id: "no-leave",
+                        name: "天黑禁出",
+                        when: { turn: { min: 1 } },
+                        forbid: "出门",
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          ],
+        };
+      },
+      io: {
+        interactive: true,
+        write() {},
+        error() {},
+        async readLine() {
+          return "y";
+        },
+      },
+    });
+    expect(rSkipOrg.exitCode, rSkipOrg.stderr).toBe(0);
+    expect(sawDraftCall).toBe(false);
+    expect(rSkipOrg.requests).toBe(1);
+    expect(rSkipOrg.stdout).toContain("已记下");
+    expect(rSkipOrg.stdout).toContain("现在可以玩了");
+    expect(rSkipOrg.stdout).toContain(`covel play ${dir} --with ${questsDir}`);
+    expect(rSkipOrg.stdout).not.toContain("covel.lock.yaml");
+
+    // 4. A.11 (second update shows new world-changed wording) + A.9 (`covel rules --confirm` partial vs complete):
+    writeFileSync(
+      path.join(dir, IDEA_FILE),
+      `${readFileSync(path.join(dir, IDEA_FILE), "utf-8")}\n\n规则：起雾不能开窗。\n`,
+    );
+    const rUpdate = await runCreate({
+      dir,
+      withDirs: [questsDir],
+      model: scriptedModel([
+        {
+          toolCalls: [
+            {
+              name: "draft",
+              input: {
+                items: [
+                  {
+                    from: [6],
+                    item: {
+                      type: "rule",
+                      id: "r-fog",
+                      text: "起雾时不能开窗。",
+                    },
+                  },
+                ],
+                done: true,
+              },
+            },
+          ],
+        },
+        {
+          toolCalls: [
+            {
+              name: "translate",
+              input: {
+                results: [
+                  {
+                    rule: 1,
+                    items: [
+                      {
+                        type: "trigger",
+                        id: "no-window",
+                        name: "起雾关窗",
+                        when: { turn: { min: 1 } },
+                        forbid: "开窗",
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ]),
+    });
+    expect(rUpdate.exitCode, rUpdate.stderr).toBe(0);
+    expect(rUpdate.stdout).toContain(
+      "这个世界改过了。以前没玩完的存档还想接着玩，就先把旧目录复制一份；新的要从头开一局。",
+    );
+
+    const confPart = await runRules({
+      dir,
+      withDirs: [questsDir],
+      confirm: "1",
+    });
+    expect(confPart.exitCode).toBe(0);
+    expect(confPart.stdout).toContain("已记下");
+    expect(confPart.stdout).not.toContain("covel.lock.yaml");
+    expect(confPart.stdout).toContain("还不能玩");
+    expect(confPart.stdout).toContain(
+      `covel rules ${dir} --with ${questsDir} --confirm all`,
+    );
+
+    const confAll = await runRules({
+      dir,
+      withDirs: [questsDir],
+      confirm: "all",
+    });
+    expect(confAll.exitCode).toBe(0);
+    expect(confAll.stdout).toContain("已记下");
+    expect(confAll.stdout).not.toContain("covel.lock.yaml");
+    expect(confAll.stdout).toContain("现在可以玩了");
+    expect(confAll.stdout).toContain(`covel play ${dir} --with ${questsDir}`);
+
+    // 5. D.2: interactive same-name plugin snapshot swap inside `readLine` -> next round (with plugA + plugB)
+    // shows `plug-a#task` in prompt AND final items.yaml, and `mission` is NOT dropped!
+    const plugA = makeTempDir();
+    writeFileSync(
+      path.join(plugA, "package.yaml"),
+      [
+        "kind: plugin",
+        "id: plug-a",
+        "items:",
+        "  - type: type",
+        "    id: task",
+        "    fields:",
+        "      goal: text",
+      ].join("\n"),
+    );
+    const plugB = makeTempDir();
+    writeFileSync(
+      path.join(plugB, "package.yaml"),
+      [
+        "kind: plugin",
+        "id: plug-b",
+        "items:",
+        "  - type: type",
+        "    id: task",
+        "    fields:",
+        "      detail: text",
+      ].join("\n"),
+    );
+    const ideaD2 = "旧码头在雾里。\n\n还有个找信的委托，细节未定。\n";
+    const baseDraftD2 = {
+      world: { id: "dock-d2", name: "旧码头", language: "zh-CN" },
+      start: { item: "dock", from: [1] },
+      items: [{ from: [1], item: { type: "place", id: "dock", name: "码头" } }],
+      questions: [
+        {
+          question: "委托交给谁？",
+          why: "需要明确接委托的人",
+          suggest: "交给老船夫。",
+        },
+      ],
+      done: true,
+    };
+    // Prepare a valid plug-a-only snapshot in a scratch dir so readLine can swap it onto disk cleanly.
+    const snapDir = makeTempDir();
+    writeFileSync(path.join(snapDir, IDEA_FILE), ideaD2);
+    const rSnap = await runCreate({
+      dir: snapDir,
+      withDirs: [plugA],
+      model: scriptedModel([
+        {
+          toolCalls: [
+            {
+              name: "draft",
+              input: {
+                ...baseDraftD2,
+                items: [
+                  ...baseDraftD2.items,
+                  {
+                    from: [2],
+                    item: {
+                      type: "task",
+                      id: "mission",
+                      name: "找信",
+                      goal: "找到丢失的信",
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ]),
+    });
+    expect(rSnap.exitCode, rSnap.stderr).toBe(0);
+    const snapRec = readFileSync(path.join(snapDir, RECORD_FILE), "utf-8");
+    const snapPkg = readFileSync(
+      path.join(snapDir, GENERATED_PACKAGE_FILE),
+      "utf-8",
+    );
+    const snapItems = readFileSync(
+      path.join(snapDir, GENERATED_ITEMS_FILE),
+      "utf-8",
+    );
+
+    const dirD2 = makeTempDir();
+    writeFileSync(path.join(dirD2, IDEA_FILE), ideaD2);
+    const mD2 = scriptedModel([
+      { toolCalls: [{ name: "draft", input: baseDraftD2 }] },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+    ]);
+    const rD2 = await runCreate({
+      dir: dirD2,
+      withDirs: [plugA, plugB],
+      model: mD2,
+      io: {
+        interactive: true,
+        write() {},
+        error() {},
+        async readLine() {
+          // Swap in the valid plug-a-only snapshot (bare `type: task` `mission`) while waiting for answer!
+          writeFileSync(path.join(dirD2, RECORD_FILE), snapRec);
+          writeFileSync(path.join(dirD2, GENERATED_PACKAGE_FILE), snapPkg);
+          writeFileSync(path.join(dirD2, GENERATED_ITEMS_FILE), snapItems);
+          return "交给老船夫。";
+        },
+      },
+    });
+    expect(rD2.exitCode, rD2.stderr).toBe(0);
+    // Round 2 user prompt MUST already show `plug-a#task`!
+    const d2Round2Prompt = mD2.requests[1]!.messages[1]!.text;
+    expect(d2Round2Prompt).toContain('"type":"plug-a#task"');
+    expect(d2Round2Prompt).toContain('"id":"mission"');
+    // Final items.yaml MUST contain `plug-a#task` and `mission` (not dropped)!
+    const d2FinalItems = readFileSync(
+      path.join(dirD2, GENERATED_ITEMS_FILE),
+      "utf-8",
+    );
+    expect(d2FinalItems).toContain("type: plug-a#task");
+    expect(d2FinalItems).toContain("id: mission");
+  });
 });

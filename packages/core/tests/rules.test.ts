@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildEffectSystemPrompt,
+  buildTranslateSystemPrompt,
+} from "../src/rules/prompt.js";
+import {
   buildLibrary,
   confirmRules,
   describeRule,
@@ -1479,18 +1483,17 @@ describe("plain-language rule rendering (zh & en snapshots and edge cases)", () 
         "当：玩家把航标灯还给玛拉（只一次）",
         "  玩家 → 玛拉  航标灯 ×1",
         "  玛拉 → 玩家  铜钥匙 ×1",
-        "当：玛拉赠礼（每次发生，一回合最多一次）",
+        "当：玛拉赠礼（每次发生都算）",
         "  凭空新增 → 玩家  铜币 ×3",
         "  玛拉 用掉  姜茶 ×1",
-        "  玩家不交出任何物品",
-        "当：潮水 为 涨 且 灯油 在 1 到 9 之间 且 天色 是 雨、雾 之一 且 航道开放 不是 假 且 标签 包含 潮湿 且 玛拉的生命.hp 最多为 5 且 回合数 至少为 5 且 （某个角色的信任 不是 2 且 至少为 1 或 并非（玩家 拥有 2 到 4 件 航标灯）） 且 玩家 拥有 姜茶 且 玛拉 没有 铜币 且 玩家 在 码头（每次变成这样时，一回合最多一次，30% 概率）",
-        "  航道开放 设为 假",
+        "当：潮水 为 涨 且 灯油 在 1 到 9 之间 且 天色 是 雨、雾 之一 且 ‘航道开放’成立 且 标签 包含 潮湿 且 玛拉的生命.hp 最多为 5 且 回合数 至少为 5 且 （某个角色的信任 不是 2 且 至少为 1 或 不是：玩家 拥有 2 到 4 件 航标灯） 且 玩家 拥有 姜茶 且 玛拉没有铜币 且 玩家 在 码头（每次变成这样都算，30% 概率）",
+        "  航道开放 变为不成立",
         "  撒谎次数 +1",
         "  灯油 -5",
         "  告诉主持人：一条没人的渡船撞上木桩。",
         "  公开秘密：钟楼真相",
         "  达成结局：渡轮靠岸，你平安到达。",
-        "当：玩家请求林澄开船（前提：玩家 在 码头，每次发生，一回合最多一次）",
+        "当：玩家请求林澄开船（前提：玩家 在 码头，每次发生都算）",
         "  最多发生其中一种，分不清就都不发生：",
         "  如果「说得诚恳」：",
         "    林澄的信任 +1",
@@ -1601,18 +1604,17 @@ describe("plain-language rule rendering (zh & en snapshots and edge cases)", () 
         "When: Player returns the lantern to Mara (once, secret)",
         "  player -> Mara: Lantern x1",
         "  Mara -> player: Brass Key x1",
-        "When: Mara offers a gift (each time it happens, at most once per turn, secret)",
+        "When: Mara offers a gift (counts each time it happens, secret)",
         "  created from nothing -> player: Copper Coin x3",
         "  Mara uses up Ginger Tea x1",
-        "  player gives up nothing",
-        "When: Tide is high and Lamp oil is between 1 and 9 and Sky is one of rain, fog and Harbor open is not false and Tags contains wet and Mara's Health.hp is at most 5 and turn is at least 5 and (some character's Trust is not 2 and is at least 1 or not (player has 2 to 4 Lantern)) and player has Ginger Tea and Mara has no Copper Coin and player is at Pier (each time this becomes true, at most once per turn, 30% chance, secret)",
-        "  set Harbor open to false",
+        "When: Tide is high and Lamp oil is between 1 and 9 and Sky is one of rain, fog and \"Harbor open\" holds and Tags contains wet and Mara's Health.hp is at most 5 and turn is at least 5 and (some character's Trust is not 2 and is at least 1 or not: player has 2 to 4 Lantern) and player has Ginger Tea and Mara has no Copper Coin and player is at Pier (counts each time this holds, 30% chance, secret)",
+        "  Harbor open no longer holds",
         "  Lie count +1",
         "  Lamp oil -5",
         "  Tell host: An empty skiff bumps against the pilings.",
         "  reveal secret: Clocktower Truth",
         "  reach ending: The ferry docks safely.",
-        "When: Player asks Lin Cheng to sail (requires: player is at Pier; each time it happens, at most once per turn, secret)",
+        "When: Player asks Lin Cheng to sail (requires: player is at Pier; counts each time it happens, secret)",
         "  At most one happens; if unclear, none happens:",
         '  If "sincere":',
         "    Lin Cheng's Trust +1",
@@ -1702,26 +1704,92 @@ describe("plain-language rule rendering (zh & en snapshots and edge cases)", () 
     });
 
     // Flattened single-line tell & event
-    expect(zh).toContain("当：敲门 送宝石（每次发生，一回合最多一次）");
+    expect(zh).toContain("当：敲门 送宝石（每次发生都算）");
     expect(zh).toContain(
       "  告诉主持人：好 凭空新增 → 玩家 王冠 ×1 玩家不交出任何物品",
     );
     // Distinct precedence parentheses & extreme chances never rounded to 0% or 100%
     expect(zh).toContain(
-      "当：（甲 为 真 或 乙 为 真） 且 丙 为 真（每次变成这样时，一回合最多一次，0.001% 概率）",
+      "当：（‘甲’成立 或 ‘乙’成立） 且 ‘丙’成立（每次变成这样都算，0.001% 概率）",
     );
     expect(zh).toContain(
-      "当：甲 为 真 或 （乙 为 真 且 丙 为 真）（每次变成这样时，一回合最多一次，99.999% 概率）",
+      "当：‘甲’成立 或 （‘乙’成立 且 ‘丙’成立）（每次变成这样都算，99.999% 概率）",
     );
     // Single-subject vs two-subject wildcard comparison
     expect(zh).toContain("当：某个角色的分数 不是 2 且 至少为 1（");
     expect(zh).toContain(
       "当：某个角色的分数 不是 2 且 某个角色的分数 至少为 1（",
     );
-    // Playable character pays -> no "玩家不交出任何物品"; thing id="player" -> "王冠"; duplicate name -> "铜钥匙（old-key）"
+    // Playable character pays -> no "玩家自己的东西不会少"; thing id="player" -> "王冠"; duplicate name -> "铜钥匙（old-key）"
     const paySection = zh.slice(zh.indexOf("当：换物"));
     expect(paySection).toContain("  主角 用掉  铜钥匙（old-key） ×1");
     expect(paySection).toContain("  凭空新增 → 玩家  王冠 ×1");
-    expect(paySection).not.toContain("玩家不交出任何物品");
+    expect(paySection).not.toContain("玩家自己的东西不会少");
+
+    // A.3 (not has -> 没有, other not -> 不是：) & A.6 (from character -> 玩家自己的东西不会少; from place -> omitted)
+    const a36Pkg = files({
+      "package.yaml": "kind: world\nid: w\nlanguage: zh-CN\nstart: room\n",
+      "items.yaml": [
+        "items:",
+        "  - { type: place, id: room, name: 库房 }",
+        "  - { type: character, id: chen, name: 老陈, at: room }",
+        "  - { type: thing, id: receipt, name: 真收据, stock: { room: 1 } }",
+        "  - { type: thing, id: key, name: 钥匙, stock: { chen: 1 } }",
+      ].join("\n"),
+    });
+    const { lib: a36Lib, items: a36Items } = loadLockRuleItems(a36Pkg, [
+      {
+        type: "trigger",
+        id: "t-not",
+        event: "强行顶嘴",
+        when: {
+          all: [
+            { not: { has: { who: "player", thing: "receipt" } } },
+            { not: { at: { who: "player", place: "room" } } },
+          ],
+        },
+        do: [{ give: { thing: "key", from: "chen", to: "player" } }],
+      },
+      {
+        type: "trigger",
+        id: "t-place-take",
+        event: "翻箱",
+        do: [{ give: { thing: "receipt", from: "room", to: "player" } }],
+      },
+    ]);
+    const a36Zh = describeRuleItems(a36Items, {
+      library: a36Lib,
+      packageId: "w",
+      language: "zh",
+    });
+    expect(a36Zh).toContain("玩家没有真收据 且 不是：玩家 在 库房");
+    expect(a36Zh).not.toContain("并非（");
+    const [fromCharSec, fromPlaceSec] = a36Zh.split("当：翻箱");
+    expect(fromCharSec).toContain("玩家自己的东西不会少");
+    expect(fromPlaceSec).not.toContain("玩家自己的东西不会少");
+
+    // Part C: translation prompts include `name` on all trigger examples and explain auto-secret & auto-reveal!
+    const pkgInfo = {
+      kind: "world" as const,
+      id: "w",
+      name: "W",
+      version: "1.0.0",
+      language: "zh-CN",
+      needs: [],
+      suggests: [],
+    };
+    const trSys = buildTranslateSystemPrompt(pkgInfo, "");
+    const exampleLines = trSys
+      .split("\n")
+      .filter((l) => /^\s*`\{ "rule": [1-6],/.test(l));
+    expect(exampleLines).toHaveLength(6);
+    for (const line of exampleLines) {
+      expect(line).toContain('"name":');
+    }
+    expect(trSys).toContain("Do NOT write `secret: true`");
+    expect(trSys).toContain("do NOT add a redundant `reveal`");
+    const effSys = buildEffectSystemPrompt(pkgInfo, "");
+    expect(effSys).toContain("do NOT add a redundant `reveal`");
+    expect(effSys).toContain("reveals that item automatically");
   });
 });

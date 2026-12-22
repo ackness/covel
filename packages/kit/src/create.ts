@@ -239,6 +239,7 @@ export async function runCreate(options: CreateOptions): Promise<CreateResult> {
         formatCreateListing({
           idea: ideaFile.text,
           record: rec,
+          pluginTypes,
           ruleInspection:
             extra && "inspection" in extra
               ? extra.inspection
@@ -256,8 +257,8 @@ export async function runCreate(options: CreateOptions): Promise<CreateResult> {
       if (!record) {
         return fail(
           t(
-            `尚未整理 ${IDEA_FILE}。请先运行：covel create ${quoteArg(options.dir)} --model <slot>`,
-            `${IDEA_FILE} has not been organized yet. Run: covel create ${quoteArg(options.dir)} --model <slot>`,
+            `尚未整理 ${IDEA_FILE}。请先运行：covel create ${quoteArg(options.dir)} --model <模型>（<模型> 填你在 llm.toml 里起的名字）`,
+            `${IDEA_FILE} has not been organized yet. Run: covel create ${quoteArg(options.dir)} --model <model> (<model> is a slot name from llm.toml)`,
           ),
         );
       }
@@ -289,8 +290,8 @@ export async function runCreate(options: CreateOptions): Promise<CreateResult> {
       if (!record) {
         return fail(
           t(
-            `还没有整理记录，不能使用选择参数。请先运行：covel create ${quoteArg(options.dir)} --model <slot>`,
-            `No ${RECORD_FILE} yet; organize first with: covel create ${quoteArg(options.dir)} --model <slot>`,
+            `还没有整理记录，不能使用选择参数。请先运行：covel create ${quoteArg(options.dir)} --model <模型>（<模型> 填你在 llm.toml 里起的名字）`,
+            `No ${RECORD_FILE} yet; organize first with: covel create ${quoteArg(options.dir)} --model <model> (<model> is a slot name from llm.toml)`,
           ),
         );
       }
@@ -484,6 +485,7 @@ export async function runCreate(options: CreateOptions): Promise<CreateResult> {
         root,
         dir: options.dir,
         withDirs,
+        modelSlot: options.modelSlot,
         shownFiles,
         shownPluginFiles,
         shownInspection: finalInspection,
@@ -1124,7 +1126,10 @@ async function persistOrganizedLocked(
       derived,
     );
     if (!finished.ok) return finished;
-    return { ...finished, packageChanged: true };
+    return {
+      ...finished,
+      packageChanged: onDiskPkg !== undefined || onDiskItems !== undefined,
+    };
   });
 }
 
@@ -1332,10 +1337,106 @@ async function promptChoicesInteractive(
   return done();
 }
 
+/** Formats the plain-language post-confirm message (no lock filename) plus playability & full next command. */
+export function formatPostConfirmMessage(opts: {
+  readonly dir: string;
+  readonly withDirs: readonly string[];
+  readonly inspection: RuleLockInspection;
+  readonly confirmedNums: readonly number[];
+  readonly lang: PlainLanguage;
+  readonly modelSlot?: string;
+}): string {
+  const { dir, withDirs, inspection, confirmedNums, lang, modelSlot } = opts;
+  const t = (zh: string, en: string) => say(lang, zh, en);
+  const head = t(
+    `已确认第 ${confirmedNums.join("、")} 条，已记下。`,
+    `Confirmed #${confirmedNums.join(", #")}; saved.`,
+  );
+  const countOf = (st: string) =>
+    inspection.sentences.filter((s) => s.status === st).length;
+  const nPend = countOf("pending");
+  const nUntr = countOf("untranslated");
+  const nMiss = countOf("missing");
+
+  const root = path.resolve(dir);
+  let hasRecord = false;
+  let recordGap = false;
+  try {
+    const recPath = path.join(root, RECORD_FILE);
+    if (existsSync(recPath)) {
+      const parsed = parseCreateRecord(
+        readFileChecked(recPath, RECORD_FILE).text,
+      );
+      if (parsed.ok) {
+        hasRecord = true;
+        const r = parsed.record;
+        const ideaPath = path.join(root, IDEA_FILE);
+        const ideaFile = existsSync(ideaPath)
+          ? readFileChecked(ideaPath, IDEA_FILE)
+          : undefined;
+        recordGap =
+          r.questions.some((q) => q.blocking === true) ||
+          r.start === undefined ||
+          (ideaFile !== undefined &&
+            (sha256Hex(ideaFile.buf) !== r.ideaHash ||
+              countUnorganizedParagraphs(ideaFile.text, r) > 0));
+      }
+    }
+  } catch {
+    // Ignore unreadable optional record when rendering post-confirm hint.
+  }
+
+  const dirArg = quoteArg(dir);
+  const withFlags = withDirs.map((d) => ` --with ${quoteArg(d)}`).join("");
+  const modelArg = modelSlot ? quoteArg(modelSlot) : t("<模型>", "<model>");
+  const modelHint = modelSlot
+    ? ""
+    : t(
+        "（<模型> 填你在 llm.toml 里起的名字）",
+        " (<model> is a slot name from llm.toml)",
+      );
+
+  let next: string;
+  if (nPend > 0) {
+    next = t(
+      `还不能玩：还有 ${nPend} 条待确认。\n下一步：covel rules ${dirArg}${withFlags} --confirm all`,
+      `Not ready to play yet: ${nPend} still waiting for confirmation.\nNext: covel rules ${dirArg}${withFlags} --confirm all`,
+    );
+  } else if (nUntr > 0) {
+    next = t(
+      `还不能玩：还有 ${nUntr} 条没翻译。\n下一步：covel rules ${dirArg}${withFlags} --model ${modelArg}${modelHint}`,
+      `Not ready to play yet: ${nUntr} not translated yet.\nNext: covel rules ${dirArg}${withFlags} --model ${modelArg}${modelHint}`,
+    );
+  } else if (nMiss > 0) {
+    const cmd = hasRecord ? "create" : "rules";
+    next = t(
+      `还不能玩：还有 ${nMiss} 条没看懂，请把原句写明白后再翻译。\n下一步：covel ${cmd} ${dirArg}${withFlags} --model ${modelArg}${modelHint}`,
+      `Not ready to play yet: ${nMiss} could not be understood; clarify the wording and re-translate.\nNext: covel ${cmd} ${dirArg}${withFlags} --model ${modelArg}${modelHint}`,
+    );
+  } else if (recordGap) {
+    next = t(
+      `还不能玩：${IDEA_FILE} 还有未整理或必答的内容。\n下一步：covel create ${dirArg}${withFlags} --model ${modelArg}${modelHint}`,
+      `Not ready to play yet: ${IDEA_FILE} still has unorganized edits or required questions.\nNext: covel create ${dirArg}${withFlags} --model ${modelArg}${modelHint}`,
+    );
+  } else if (inspection.package.info?.kind === "plugin") {
+    next = t(
+      `这个插件的规则都已生效。\n下一步：在玩世界时加上 --with ${dirArg}`,
+      `All rules in this plugin are now active.\nNext: pass --with ${dirArg} when playing a world`,
+    );
+  } else {
+    next = t(
+      `现在可以玩了。\n下一步：covel play ${dirArg}${withFlags}`,
+      `Ready to play now.\nNext: covel play ${dirArg}${withFlags}`,
+    );
+  }
+  return `${head}\n${next}`;
+}
+
 async function promptConfirmRulesInteractive(opts: {
   readonly root: string;
   readonly dir: string;
   readonly withDirs: readonly string[];
+  readonly modelSlot?: string;
   readonly shownFiles: PackageFiles;
   readonly shownPluginFiles: readonly PackageFiles[];
   readonly shownInspection: RuleLockInspection;
@@ -1345,7 +1446,8 @@ async function promptConfirmRulesInteractive(opts: {
   readonly emitOut: (text: string) => void;
   readonly signal?: AbortSignal;
 }): Promise<string | undefined> {
-  const { root, dir, withDirs, io, lang, writers, emitOut, signal } = opts;
+  const { root, dir, withDirs, modelSlot, io, lang, writers, emitOut, signal } =
+    opts;
   const t = (zh: string, en: string) => say(lang, zh, en);
   const lockPath = path.join(root, LOCK_FILE);
   let curFiles = opts.shownFiles;
@@ -1400,11 +1502,19 @@ async function promptConfirmRulesInteractive(opts: {
           if (limitErr) return limitErr;
           writers.writeAtomic(lockPath, confirmed.lockYaml);
         }
+        const afterFiles = confirmed.changed
+          ? new Map([...freshFiles, [LOCK_FILE, confirmed.lockYaml]])
+          : freshFiles;
+        const afterInsp = inspectRuleLock(afterFiles, freshWithPkgs);
         emitOut(
-          t(
-            `已确认第 ${confirmed.confirmed.join("、")} 条，已更新 ${LOCK_FILE}。`,
-            `Confirmed #${confirmed.confirmed.join(", #")} and updated ${LOCK_FILE}.`,
-          ),
+          formatPostConfirmMessage({
+            dir,
+            withDirs,
+            inspection: afterInsp,
+            confirmedNums: confirmed.confirmed,
+            lang,
+            modelSlot,
+          }),
         );
         return undefined;
       });

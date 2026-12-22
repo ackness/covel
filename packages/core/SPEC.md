@@ -619,14 +619,18 @@ suggested answer for every unanswered question.
 
 Edit `idea.md` as your source of truth and re-run `covel create <dir> --model <slot>`
 whenever it changes (keep passing the same `--with` plugins; to drop a plugin, copy
-`idea.md` alone into an empty folder). Do not edit the generated `package.yaml`,
-`items.yaml`, `idea.record.yaml` or `covel.lock.yaml` by hand; if `package.yaml` or
-`items.yaml` was changed outside the tool, `covel create` stops unless you pass
-`--overwrite`.
+`idea.md` alone into an empty folder). When nothing in `idea.md` is new or unused and
+the `--with` plugins have not changed, `covel create` skips calling the organize model
+and goes straight to translating rules and effects. Do not edit the generated
+`package.yaml`, `items.yaml`, `idea.record.yaml` or `covel.lock.yaml` by hand; if
+`package.yaml` or `items.yaml` was changed outside the tool, `covel create` stops
+unless you pass `--overwrite`.
 
 ## When something is wrong
 
 One broken item is skipped, and the report names its file, line, item and field.
 The rest of the package still works. `covel check <folder>` lists every problem
-(including a notice when public text mentions a secret item's name);
+(including a notice when public text mentions a secret item's name — for a public item
+whose type has an event list, steps after the first are hidden until reached, so only
+step 1, the item's name, text, effect fields and other public fields are checked);
 with `--allow-code` it also loads `code/index.js` and checks what that exports.

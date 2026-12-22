@@ -104,17 +104,19 @@ export async function organize(
   // Start from surviving items whose original quotes are still intact in idea.md.
   const draftItems = new Map<string, RecordedItem>();
   const survivingById = new Map<string, RecordedItem>();
-  const droppedStaleIds: string[] = [];
+  const originalOrder = new Map<string, number>();
+  const droppedStaleItems: RecordedItem[] = [];
   if (prev) {
-    for (const entry of prev.items) {
+    prev.items.forEach((entry, idx) => {
       const id = String(entry.item.id);
+      originalOrder.set(id, idx);
       if (entry.from.every((q) => currentParagraphTexts.has(q))) {
         draftItems.set(id, entry);
         survivingById.set(id, entry);
       } else {
-        droppedStaleIds.push(id);
+        droppedStaleItems.push(entry);
       }
-    }
+    });
   }
 
   let draftStart: RecordedStart | undefined =
@@ -159,6 +161,7 @@ export async function organize(
         pluginTypes,
         followUp,
         hasPrevious: prev !== undefined,
+        hasOpenItems: openQuestions.length > 0 || openSuggestions.length > 0,
       }),
     },
     {
@@ -169,7 +172,7 @@ export async function organize(
         survivingItems: [...draftItems.values()],
         survivingStart: draftStart,
         newParagraphIndices: newParagraphs.map((p) => p.index),
-        droppedStaleIds,
+        droppedStaleItems,
         followUp,
       }),
     },
@@ -190,6 +193,20 @@ export async function organize(
   const effectiveWorldId = (): string =>
     prev ? prev.world.id : (draftWorld.id ?? fallbackId);
 
+  const orderItems = (
+    itemsMap: ReadonlyMap<string, RecordedItem>,
+  ): RecordedItem[] => {
+    if (originalOrder.size === 0) return [...itemsMap.values()];
+    const entries = [...itemsMap.entries()];
+    return entries
+      .map(([id, entry], i) => ({
+        entry,
+        rank: originalOrder.get(id) ?? originalOrder.size + i,
+      }))
+      .sort((a, b) => a.rank - b.rank)
+      .map((x) => x.entry);
+  };
+
   const buildRecordSnapshot = (
     itemsMap: ReadonlyMap<string, RecordedItem>,
     start: RecordedStart | undefined,
@@ -200,7 +217,7 @@ export async function organize(
       name: draftWorld.name?.trim() || worldId,
       language: draftWorld.language ?? defaultLanguage,
     };
-    const items = [...itemsMap.values()];
+    const items = orderItems(itemsMap);
     return {
       ideaHash,
       paragraphHashes: currentParagraphHashes,
@@ -348,8 +365,8 @@ export async function organize(
       }
     }
 
-    // Public text must not reveal any secret item's name.
-    for (const leak of findSecretNameLeaks(loaded)) {
+    // Public text must not reveal any secret item's name (event-list steps 2+ are hidden until reached).
+    for (const leak of findSecretNameLeaks(loaded, pluginTypes)) {
       const alt = `or give "${leak.secretName}" a longer name`;
       if (leak.itemId) {
         pushIssue({
@@ -389,12 +406,40 @@ export async function organize(
     return { issues, triggeredUnusedNew };
   };
 
-  // Seed `flaggedIds` with any surviving items already broken (e.g. after stale drops).
-  if (prev && draftItems.size > 0) {
-    for (const iss of validateCurrentDraft(draftItems, draftStart, false)
-      .issues) {
+  // Skip the organize model when nothing in idea.md is new/unused, plugins match, and the draft is valid.
+  const initialIssues =
+    prev && draftItems.size > 0
+      ? validateCurrentDraft(draftItems, draftStart, false).issues
+      : undefined;
+  if (prev && initialIssues) {
+    for (const iss of initialIssues) {
       if (iss.itemId) flaggedIds.add(iss.itemId);
     }
+  }
+  const usedQuotes = new Set<string>([
+    ...[...draftItems.values()].flatMap((e) => e.from),
+    ...(draftStart?.from ?? []),
+  ]);
+  const hasUnused = paragraphs.some(
+    (p) => !p.heading && !usedQuotes.has(p.text),
+  );
+  if (
+    prev !== undefined &&
+    newParagraphs.length === 0 &&
+    droppedStaleItems.length === 0 &&
+    (prev.start === undefined || draftStart !== undefined) &&
+    !hasUnused &&
+    !pluginsChanged &&
+    (
+      initialIssues ??
+      validateCurrentDraft(draftItems, draftStart, false).issues
+    ).length === 0
+  ) {
+    return {
+      ok: true,
+      record: buildRecordSnapshot(draftItems, draftStart),
+      dropped: [],
+    };
   }
 
   try {
@@ -758,6 +803,7 @@ export async function organize(
             return [
               `Done rejected (${doneRejections}/${MAX_DONE_REJECTIONS}; ${left} retry left before broken items are dropped):`,
               ...allDoneErrors.map((e) => `- ${e}`),
+              ...notes.map((n) => `Note: ${n}`),
               "Fix these issues and call draft again with done: true.",
             ].join("\n");
           }

@@ -1591,9 +1591,10 @@ describe("organize (core create agent loop)", () => {
         ],
       },
       { toolCalls: [{ name: "draft", input: { done: true } }] },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
     ]);
     const res1 = await organize({
-      idea: baseIdea,
+      idea: `${baseIdea}\n\n门外下着小雨。`,
       record: baseRes.record,
       model: mItem15,
     });
@@ -1625,7 +1626,7 @@ describe("organize (core create agent loop)", () => {
 
     // Same-class check: `remove: ["yard"], done: true` must NOT unlock `h` via flaggedIds to strip `secret: true`.
     const resNeighbor = await organize({
-      idea: baseIdea,
+      idea: `${baseIdea}\n\n门外下着小雨。`,
       record: baseRes.record,
       model: scriptedModel([
         {
@@ -1811,5 +1812,377 @@ describe("organize (core create agent loop)", () => {
     expect(res3En.ok).toBe(true);
     if (!res3En.ok) return;
     expect(res3En.record.questions.map((q) => q.question)).toEqual([enEmpty]);
+  });
+
+  it("enforces fix-4 Part B (stale JSON + order preservation, noop skip, prompts, B.11 public quest) and Part D.1 (done rejection includes restore notes)", async () => {
+    // Plugin with a long (>160 char) description to test B.3 untruncated plugin table description.
+    const longDesc =
+      "写一条按步骤推进的任务：steps 按顺序列出每一步要发生的事件句子，reward 可选，用一句话写全部做完后的奖励。例：{ type: quest, id: lost-parcel, name: 失落的包裹, steps: [找到木匣, 交给驿丞], reward: 驿丞给玩家 5 枚银币 }。";
+    const questsLong = loadPackage(
+      new Map([
+        [
+          "package.yaml",
+          [
+            "kind: plugin",
+            "id: covel/quests",
+            "name: 任务",
+            "items:",
+            "  - type: type",
+            "    id: quest",
+            "    name: 任务",
+            `    text: "${longDesc}"`,
+            "    fields:",
+            "      steps: [event]",
+            "      reward: { kind: effect, optional: true }",
+          ].join("\n"),
+        ],
+      ]),
+    );
+
+    // 1. B.3, B.4 (no withdraw when 0 open items), B.5-B.10 prompts, and B.11 public quest with secret in step 2!
+    const idea1 =
+      "戏园前厅在正中。\n\n真收据藏在库房里。\n\n主线是打听线索并拿到真收据。\n\n规则一：天黑关门。\n\n规则二：敲鼓开场。\n\n规则三：雨天收伞。";
+    const m1 = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              world: { id: "hall", name: "戏园", language: "zh-CN" },
+              start: { item: "hall", from: [1] },
+              items: [
+                {
+                  from: [1],
+                  item: { type: "place", id: "hall", name: "前厅" },
+                },
+                {
+                  from: [2],
+                  item: {
+                    type: "thing",
+                    id: "receipt",
+                    name: "真收据",
+                    secret: true,
+                    stock: { hall: 1 },
+                  },
+                },
+                {
+                  from: [3],
+                  item: {
+                    type: "quest",
+                    id: "main-q",
+                    name: "保住戏园",
+                    text: "查清真相。",
+                    // B.11: step 1 is clean, step 2 mentions secret "真收据" -> allowed on PUBLIC quest!
+                    steps: ["在前厅打听线索", "找到真收据"],
+                  },
+                },
+                {
+                  from: [4],
+                  item: { type: "rule", id: "r1", text: "天黑后前厅关门。" },
+                },
+                {
+                  from: [5],
+                  item: { type: "rule", id: "r2", text: "敲鼓时戏台开场。" },
+                },
+                {
+                  from: [6],
+                  item: { type: "rule", id: "r3", text: "下雨时收起油纸伞。" },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+    ]);
+    const r1 = await organize({
+      idea: idea1,
+      plugins: [questsLong],
+      model: m1,
+    });
+    m1.assertDone();
+    expect(r1.ok).toBe(true);
+    if (!r1.ok) return;
+
+    const sys1 = m1.requests[0]!.messages[0]!.text;
+    // B.3: full untruncated plugin description + complete field list
+    expect(sys1).toContain("驿丞给玩家 5 枚银币");
+    expect(sys1).toContain("Required:");
+    expect(sys1).toContain("Allowed fields ONLY");
+    // B.5-B.11 rules present in prompt
+    expect(sys1).toContain("never move it into a quest");
+    expect(sys1).toContain("NEVER write `true`, `false`");
+    expect(sys1).toContain("sketchbook");
+    expect(sys1).toContain("counterpart outcome");
+    expect(sys1).toContain('do NOT write "not secret"');
+    expect(sys1).toContain("prepare those files themselves");
+    expect(sys1).toContain("Named animals");
+    expect(sys1).toContain("Keep main quests public");
+    // B.11: public quest accepted cleanly!
+    expect(
+      r1.record.items.find((e) => e.item.id === "main-q")?.item.secret,
+    ).toBeUndefined();
+
+    // B.2: unchanged idea + no unused paragraphs + same plugins -> 0 model calls!
+    const unusedModel = scriptedModel([]);
+    const rNoop = await organize({
+      idea: idea1,
+      record: r1.record,
+      plugins: [questsLong],
+      model: unusedModel,
+    });
+    expect(rNoop.ok).toBe(true);
+    expect(unusedModel.requests).toHaveLength(0);
+
+    // B.1 & B.4: edit ONLY rule 2's paragraph (and add a new rule 4 paragraph), with 0 open questions ->
+    // prompt shows stale `r2` full JSON, does NOT mention `withdraw`, and re-submitted `r2` returns to its ORIGINAL position before `r3`!
+    const idea2 = `${idea1.replace("规则二：敲鼓开场。", "规则二：连敲三下鼓再开场。")}\n\n规则四：散场灭灯。`;
+    const m2 = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              items: [
+                {
+                  from: [5],
+                  item: {
+                    type: "rule",
+                    id: "r2",
+                    text: "连敲三下鼓时戏台开场。",
+                  },
+                },
+                {
+                  from: [7],
+                  item: { type: "rule", id: "r4", text: "散场后熄灭灯笼。" },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+    ]);
+    const r2 = await organize({
+      idea: idea2,
+      record: r1.record,
+      plugins: [questsLong],
+      followUp: true,
+      model: m2,
+    });
+    m2.assertDone();
+    expect(r2.ok).toBe(true);
+    if (!r2.ok) return;
+
+    const sys2 = m2.requests[0]!.messages[0]!.text;
+    const usr2 = m2.requests[0]!.messages[1]!.text;
+    // B.4: zero open questions/suggestions -> neither system nor user prompt mentions `withdraw`!
+    expect(sys2).not.toContain("withdraw");
+    expect(usr2).not.toContain("withdraw");
+    // B.1: stale `r2` full JSON was shown in user prompt, and re-submitted `r2` stayed at its original slot before `r3`!
+    expect(usr2).toContain("Source changed");
+    expect(usr2).toContain("敲鼓时戏台开场。");
+    const ruleIds = r2.record.items
+      .filter((e) => e.item.type === "rule")
+      .map((e) => e.item.id);
+    expect(ruleIds).toEqual(["r1", "r2", "r3", "r4"]);
+
+    // B.11 negative check: public quest with secret in step 1 IS rejected!
+    const mStep1 = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              world: { id: "hall", name: "戏园", language: "zh-CN" },
+              start: { item: "hall", from: [1] },
+              items: [
+                {
+                  from: [1],
+                  item: { type: "place", id: "hall", name: "前厅" },
+                },
+                {
+                  from: [2],
+                  item: {
+                    type: "thing",
+                    id: "receipt",
+                    name: "真收据",
+                    secret: true,
+                    stock: { hall: 1 },
+                  },
+                },
+                {
+                  from: [3],
+                  item: {
+                    type: "quest",
+                    id: "main-q",
+                    name: "保住戏园",
+                    steps: ["直接寻找真收据", "回到前厅"],
+                  },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              items: [
+                {
+                  from: [3],
+                  item: {
+                    type: "quest",
+                    id: "main-q",
+                    name: "保住戏园",
+                    steps: ["在前厅打听线索", "找到真收据"],
+                  },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+    ]);
+    const rStep1 = await organize({
+      idea: "戏园前厅。\n\n真收据藏着。\n\n主线任务。",
+      plugins: [questsLong],
+      model: mStep1,
+    });
+    mStep1.assertDone();
+    expect(rStep1.ok).toBe(true);
+    expect(
+      mStep1.requests[1]!.messages.find((m) => m.role === "tool")!.text,
+    ).toContain('mentions secret item "真收据"');
+
+    // 2. D.1: same-call done rejection includes `Restored last accepted item` notes!
+    const ideaD1Base = "院子和小桥连着。\n\n小夏在院子，随身带着铜印。";
+    const rD1Base = await organize({
+      idea: ideaD1Base,
+      model: scriptedModel([
+        {
+          toolCalls: [
+            {
+              name: "draft",
+              input: {
+                world: { id: "bridge-yard", name: "桥院", language: "zh-CN" },
+                start: { item: "yard", from: [1] },
+                items: [
+                  {
+                    from: [1],
+                    item: { type: "place", id: "yard", name: "院子" },
+                  },
+                  {
+                    from: [1],
+                    item: { type: "place", id: "bridge", name: "小桥" },
+                  },
+                  {
+                    from: [2],
+                    item: {
+                      type: "character",
+                      id: "xia",
+                      name: "小夏",
+                      at: "yard",
+                      text: "随身带着铜印",
+                    },
+                  },
+                  {
+                    from: [2],
+                    item: {
+                      type: "thing",
+                      id: "seal",
+                      name: "铜印",
+                      stock: { xia: 1 },
+                    },
+                  },
+                ],
+                done: true,
+              },
+            },
+          ],
+        },
+      ]),
+    });
+    expect(rD1Base.ok).toBe(true);
+    if (!rD1Base.ok) return;
+
+    const ideaD1Next = `${ideaD1Base}\n\n铜印改成秘密，取消小桥。`;
+    const mD1 = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              remove: ["bridge"],
+              items: [
+                {
+                  from: [2, 3],
+                  item: {
+                    type: "thing",
+                    id: "seal",
+                    name: "铜印",
+                    secret: true,
+                    stock: { yard: 1 },
+                  },
+                },
+                // Model edits xia to remove "铜印" but ONLY cites [2] (missing new paragraph [3]!) + done: true
+                {
+                  from: [2],
+                  item: {
+                    type: "character",
+                    id: "xia",
+                    name: "小夏",
+                    at: "yard",
+                    text: "在院子里守门",
+                  },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              items: [
+                {
+                  from: [2, 3],
+                  item: {
+                    type: "character",
+                    id: "xia",
+                    name: "小夏",
+                    at: "yard",
+                    text: "在院子里守门",
+                  },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+    ]);
+    const rD1 = await organize({
+      idea: ideaD1Next,
+      record: rD1Base.record,
+      model: mD1,
+    });
+    mD1.assertDone();
+    expect(rD1.ok).toBe(true);
+    if (!rD1.ok) return;
+    const d1RejectText = mD1.requests[1]!.messages.find(
+      (m) => m.role === "tool",
+    )!.text;
+    expect(d1RejectText).toContain("Done rejected");
+    expect(d1RejectText).toContain('Note: Restored last accepted item "xia"');
+    const finalXia = rD1.record.items.find((e) => e.item.id === "xia");
+    expect(finalXia?.item.text).toBe("在院子里守门");
   });
 });

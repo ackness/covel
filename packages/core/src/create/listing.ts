@@ -4,6 +4,7 @@
  * and effect translations share the exact same wording and numbering as
  * `covel rules`.
  */
+import { findType } from "../items/index.js";
 import {
   flatText,
   formatRuleListing,
@@ -11,7 +12,7 @@ import {
   type PlainLanguage,
   type RuleLockInspection,
 } from "../rules/index.js";
-import { PLAYER, type Json } from "../types.js";
+import { PLAYER, type Json, type TypeItem } from "../types.js";
 import { isRecord } from "../values.js";
 import { countUnorganizedParagraphs, say } from "./choices.js";
 import { splitIdea } from "./split.js";
@@ -21,6 +22,8 @@ export interface CreateListingOptions {
   readonly idea: string;
   readonly record: CreateRecord;
   readonly ruleInspection?: RuleLockInspection;
+  /** Active plugin type definitions for rendering table names and event/effect field meanings. */
+  readonly pluginTypes?: readonly TypeItem[];
   /** Broken items or invalid draft entries skipped after 3 done retries. */
   readonly dropped?: readonly DroppedItem[];
   /** True when the generated package changed in this run (shows save warning). */
@@ -74,6 +77,14 @@ export function formatCreateListing(options: CreateListingOptions): string {
     (p) => !p.heading && !usedQuotes.has(p.text),
   );
 
+  const pluginTypes: readonly TypeItem[] = options.pluginTypes
+    ? options.pluginTypes
+    : ruleInspection
+      ? [...ruleInspection.library.items.values()].filter(
+          (i): i is TypeItem => i.type === "type",
+        )
+      : [];
+
   const section = (zh: string, en: string, body: readonly string[]) =>
     [t(zh, en), ...body].join("\n");
 
@@ -93,7 +104,7 @@ export function formatCreateListing(options: CreateListingOptions): string {
     section(
       `2. 世界内容（${flatText(record.world.name)}）`,
       `2. World contents (${flatText(record.world.name)})`,
-      buildWorldSection(record, labeler, formatQuote, lang),
+      buildWorldSection(record, labeler, formatQuote, pluginTypes, lang),
     ),
     section(
       "3. 没用到的段落",
@@ -295,8 +306,8 @@ function buildMissingSection(
     if (!inspection) {
       lines.push(
         t(
-          "  - 世界包尚未生成，需要重新整理后才能玩。",
-          "  - World package has not been generated yet; re-organize first to play.",
+          "  - 这个世界还没生成好，需要重新整理后才能玩。",
+          "  - The world has not been generated yet; re-organize first to play.",
         ),
       );
     } else {
@@ -343,6 +354,7 @@ function buildWorldSection(
   record: CreateRecord,
   labeler: ItemLabeler,
   formatQuote: (from: readonly string[]) => string,
+  pluginTypes: readonly TypeItem[],
   lang: PlainLanguage,
 ): string[] {
   const t = (zh: string, en: string) => say(lang, zh, en);
@@ -389,6 +401,18 @@ function buildWorldSection(
   const prose = (e: RecordedItem, tag = "") =>
     `${labeler.labelItem(e)}${tag}${descOf(e)}`;
 
+  const resolvePluginType = (rawType: string): TypeItem | undefined => {
+    const found = findType(pluginTypes, rawType, record.world.id);
+    return found.ok ? found.type : undefined;
+  };
+  const playableCount = record.items.filter(
+    (e) => e.item.type === "character" && e.item.playable === true,
+  ).length;
+  const playableTag =
+    playableCount === 1
+      ? t("主角", "main character")
+      : t("可选主角", "playable character");
+
   pushGroup("地点：", "Places:", bucket("place"), (e) => prose(e));
   pushGroup("人物：", "Characters:", bucket("character"), (e) => {
     const tags: string[] = [];
@@ -396,7 +420,7 @@ function buildWorldSection(
       const atName = labeler.labelById(e.item.at.trim());
       tags.push(t(`在 ${atName}`, `at ${atName}`));
     }
-    if (e.item.playable === true) tags.push(t("可选主角", "playable"));
+    if (e.item.playable === true) tags.push(playableTag);
     return prose(e, tags.length > 0 ? ` [${tags.join(t("，", ", "))}]` : "");
   });
   pushGroup("资料：", "Notes:", bucket("note"), (e) => prose(e));
@@ -407,10 +431,10 @@ function buildWorldSection(
     formatThingSummary(e, labeler, lang),
   );
   pushGroup("玩家要做什么：", "Player goals & tables:", bucket("goal"), (e) =>
-    formatTableItemSummary(e, labeler, lang),
+    formatTableItemSummary(e, labeler, resolvePluginType, lang, true),
   );
   pushGroup("秘密：", "Secrets:", bucket("secret"), (e) =>
-    formatSecretSummary(e, labeler, lang),
+    formatSecretSummary(e, labeler, resolvePluginType, lang),
   );
   pushGroup("规则句子：", "Rules:", bucket("rule"), (e) =>
     typeof e.item.text === "string" ? flatText(e.item.text) : "",
@@ -429,8 +453,8 @@ function formatStateSummary(
   if (it.value !== undefined && it.value !== null) {
     parts.push(
       t(
-        `初始 ${plainVal(it.value, lang)}`,
-        `starts at ${plainVal(it.value, lang)}`,
+        `开局：${plainVal(it.value, lang)}`,
+        `starts: ${plainVal(it.value, lang)}`,
       ),
     );
   }
@@ -443,7 +467,8 @@ function formatStateSummary(
     parts.push(t(`可选 ${opts}`, `options: ${opts}`));
   }
   if (it.each === "character") parts.push(t("每人各一份", "per character"));
-  if (it.by === "owner") parts.push(t("锁住", "locked"));
+  if (it.by === "owner")
+    parts.push(t("只有规则能改", "only rules can change it"));
   if (typeof it.rule === "string" && it.rule.trim())
     parts.push(flatText(it.rule));
   return parts.length > 0
@@ -470,7 +495,10 @@ function formatThingSummary(
     stockParts.length > 0
       ? stockParts.join(t("，", ", "))
       : t("开局无人持有", "unheld at start");
-  const lockText = it.by === "owner" ? t("，锁住", ", locked") : "";
+  const lockText =
+    it.by === "owner"
+      ? t("，只有规则能让它换手", ", only rules can transfer it")
+      : "";
   const desc =
     typeof it.text === "string" && it.text.trim()
       ? ` — ${flatText(it.text)}`
@@ -481,13 +509,32 @@ function formatThingSummary(
   );
 }
 
+function joinDetails(parts: readonly string[], lang: PlainLanguage): string {
+  let out = "";
+  for (const part of parts) {
+    if (!part) continue;
+    if (!out) {
+      out = part;
+    } else if (/[。！？.!?]$/.test(out)) {
+      out += lang === "zh" ? part : ` ${part}`;
+    } else {
+      out += say(lang, "；", "; ") + part;
+    }
+  }
+  return out;
+}
+
 function formatTableItemSummary(
   entry: RecordedItem,
   labeler: ItemLabeler,
+  resolvePluginType: (rawType: string) => TypeItem | undefined,
   lang: PlainLanguage,
+  includeTypePrefix = false,
 ): string {
   const t = (zh: string, en: string) => say(lang, zh, en);
   const it = entry.item;
+  const rawType = typeof it.type === "string" ? it.type.trim() : "";
+  const typeItem = resolvePluginType(rawType);
   const ignore = new Set([
     "type",
     "id",
@@ -497,25 +544,58 @@ function formatTableItemSummary(
     "about",
     "keys",
   ]);
-  const details: string[] = [];
+  const descParts: string[] = [];
+  const eventParts: string[] = [];
+  const effectParts: string[] = [];
+  const otherParts: string[] = [];
   if (typeof it.text === "string" && it.text.trim())
-    details.push(flatText(it.text));
+    descParts.push(flatText(it.text));
   for (const [k, v] of Object.entries(it)) {
     if (ignore.has(k)) continue;
-    details.push(
-      Array.isArray(v)
-        ? `${k}: ${v.map((x) => plainVal(x, lang)).join(t(" → ", " -> "))}`
-        : `${k}: ${plainVal(v, lang)}`,
-    );
+    const spec = typeItem?.fields[k];
+    if (spec?.means === "event") {
+      if (Array.isArray(v)) {
+        eventParts.push(
+          t(
+            `依次要发生：${v.map((x) => plainVal(x, lang)).join(" → ")}`,
+            `In order: ${v.map((x) => plainVal(x, lang)).join(" -> ")}`,
+          ),
+        );
+      } else {
+        eventParts.push(
+          t(
+            `要发生：${plainVal(v, lang)}`,
+            `Must happen: ${plainVal(v, lang)}`,
+          ),
+        );
+      }
+    } else if (spec?.means === "effect") {
+      effectParts.push(
+        t(`做到以后：${plainVal(v, lang)}`, `Once done: ${plainVal(v, lang)}`),
+      );
+    } else {
+      otherParts.push(
+        Array.isArray(v)
+          ? `${k}${t("：", ": ")}${v.map((x) => plainVal(x, lang)).join(t(" → ", " -> "))}`
+          : `${k}${t("：", ": ")}${plainVal(v, lang)}`,
+      );
+    }
   }
+  const details = [...descParts, ...eventParts, ...effectParts, ...otherParts];
+  const prefix =
+    includeTypePrefix && typeItem
+      ? `${flatText(typeItem.name)}${t("：", ": ")}`
+      : "";
+  const title = `${prefix}${labeler.labelItem(entry)}`;
   return details.length > 0
-    ? `${labeler.labelItem(entry)} — ${details.join(t("；", "; "))}`
-    : labeler.labelItem(entry);
+    ? `${title} — ${joinDetails(details, lang)}`
+    : title;
 }
 
 function formatSecretSummary(
   entry: RecordedItem,
   labeler: ItemLabeler,
+  resolvePluginType: (rawType: string) => TypeItem | undefined,
   lang: PlainLanguage,
 ): string {
   const type = typeof entry.item.type === "string" ? entry.item.type : "note";
@@ -527,7 +607,13 @@ function formatSecretSummary(
     state: "状态",
     rule: "规则",
   };
-  const label = `[${lang === "zh" ? (kindZh[type] ?? type) : type}] `;
+  const typeItem = resolvePluginType(type);
+  const typeLabel = typeItem
+    ? flatText(typeItem.name)
+    : lang === "zh"
+      ? (kindZh[type] ?? type)
+      : type;
+  const label = `[${typeLabel}] `;
   if (type === "rule") {
     return `${label}${typeof entry.item.text === "string" ? flatText(entry.item.text) : ""}`;
   }
@@ -536,7 +622,7 @@ function formatSecretSummary(
   if (type === "state")
     return `${label}${formatStateSummary(entry, labeler, lang)}`;
   if (type !== "note" && type !== "character" && type !== "place") {
-    return `${label}${formatTableItemSummary(entry, labeler, lang)}`;
+    return `${label}${formatTableItemSummary(entry, labeler, resolvePluginType, lang)}`;
   }
   const desc =
     typeof entry.item.text === "string" && entry.item.text.trim()
@@ -602,8 +688,8 @@ function buildRulesSection(
     return [
       say(
         lang,
-        "  （先答完必答问题并生成世界包后，再翻译规则与效果）",
-        "  (answer required questions first; rules and effects are translated once the package is written)",
+        "  （先答完必答问题把世界整理出来，再翻译规则与效果）",
+        "  (answer required questions first; rules and effects are translated once the world is ready)",
       ),
     ];
   }
@@ -630,24 +716,32 @@ function buildNextSteps(
   const withFlags = (commands?.withDirs ?? [])
     .map((d) => ` --with ${quoteShellArg(d)}`)
     .join("");
-  const modelFlag = ` --model ${quoteShellArg(commands?.modelSlot ?? "<slot>")}`;
+  const unknownModel = commands?.modelSlot === undefined;
+  const modelFlag = ` --model ${unknownModel ? t("<模型>", "<model>") : quoteShellArg(commands!.modelSlot!)}`;
   const createCmd = `covel create ${dir}${withFlags}${modelFlag}`;
   const hasBlocking = record.questions.some((q) => q.blocking === true);
+  let usedModelFlag = false;
 
   if (
     ideaModified ||
     unorganized > 0 ||
     (!hasBlocking && record.start && !inspection)
   ) {
+    usedModelFlag = true;
     lines.push(t(`  继续整理：${createCmd}`, `  Organize now: ${createCmd}`));
   } else if (record.questions.length > 0 || record.suggestions.length > 0) {
+    usedModelFlag = true;
     const flags: string[] = [];
     const firstQ = record.questions[0];
     if (firstQ) flags.push("--defaults");
-    if (record.suggestions[0])
-      flags.push(`--keep ${record.suggestions[0].number}`);
-    if (record.suggestions[1])
-      flags.push(`--drop ${record.suggestions[1].number}`);
+    const keepNums = record.suggestions
+      .filter((_, i) => i % 2 === 0)
+      .map((s) => s.number);
+    const dropNums = record.suggestions
+      .filter((_, i) => i % 2 === 1)
+      .map((s) => s.number);
+    if (keepNums.length > 0) flags.push(`--keep ${keepNums.join(",")}`);
+    if (dropNums.length > 0) flags.push(`--drop ${dropNums.join(",")}`);
     lines.push(
       t(
         `  处理问题或补充并继续整理：${createCmd} ${flags.join(" ")}`,
@@ -662,6 +756,12 @@ function buildNextSteps(
         ),
       );
     }
+    lines.push(
+      t(
+        "  编号用逗号隔开，这几样可以写在同一行，--answer 可以写多次；在终端里直接运行会逐条问你。",
+        "  Separate numbers with commas; these options can be combined on one line, and --answer can be passed multiple times. Running directly in a terminal asks you one by one.",
+      ),
+    );
   }
 
   if (
@@ -690,6 +790,7 @@ function buildNextSteps(
         ),
       );
     } else if (hasUntranslated) {
+      usedModelFlag = true;
       lines.push(
         t(
           `  翻译规则与效果：covel rules ${dir}${withFlags}${modelFlag}`,
@@ -698,6 +799,7 @@ function buildNextSteps(
       );
     }
     if (hasMissing) {
+      usedModelFlag = true;
       lines.push(
         t(
           `  有句子没看懂，请改写 idea.md 中对应的句子后再整理：${createCmd}`,
@@ -719,11 +821,20 @@ function buildNextSteps(
     }
   }
 
+  if (unknownModel && usedModelFlag) {
+    lines.push(
+      t(
+        "  其中 <模型> 填你在 llm.toml 里起的名字。",
+        "  Replace <model> with a slot name from your llm.toml.",
+      ),
+    );
+  }
+
   if (packageChanged) {
     lines.push(
       t(
-        "  提示：世界包已更新。如果有没玩完的存档，先把旧的目录复制一份，新包开新局。",
-        "  Note: The package changed. If you have an unfinished save, copy the old world folder first and start a new game with the updated package.",
+        "  提示：这个世界改过了。以前没玩完的存档还想接着玩，就先把旧目录复制一份；新的要从头开一局。",
+        "  Note: This world changed. To finish an older save, copy the old folder first; start a new game for the updated world.",
       ),
     );
   }
@@ -740,10 +851,13 @@ function buildNextSteps(
 function plainVal(value: Json, lang: PlainLanguage): string {
   if (value === null) return say(lang, "空", "empty");
   if (typeof value === "boolean")
-    return say(lang, value ? "真" : "假", value ? "true" : "false");
-  return typeof value === "string"
-    ? flatText(value)
-    : typeof value === "number"
-      ? String(value)
-      : flatText(JSON.stringify(value));
+    return say(lang, value ? "成立" : "不成立", value ? "yes" : "no");
+  if (typeof value === "string") return flatText(value);
+  if (typeof value === "number") return String(value);
+  if (Array.isArray(value)) {
+    return `[${value.map((v) => plainVal(v, lang)).join(say(lang, "、", ", "))}]`;
+  }
+  return `{${Object.entries(value)
+    .map(([k, v]) => `${k}: ${plainVal(v, lang)}`)
+    .join(say(lang, "，", ", "))}}`;
 }
