@@ -79,27 +79,31 @@ export function restrictLibrary(
   library: Library,
   sees: (item: Item) => boolean,
 ): Library {
-  const seen = new Set<string>();
-  for (const item of library.items.values()) if (sees(item)) seen.add(item.ref);
-  const known = (ref?: string) => (ref && seen.has(ref) ? ref : undefined);
+  const shown = [...library.items.values()].filter(
+    (item) =>
+      sees(item) && (item.type !== "trigger" || typeof item.when === "string"),
+  );
+  const refs = new Set(shown.map((item) => item.ref));
+  const known = (ref?: string) => (ref && refs.has(ref) ? ref : undefined);
 
   const items = new Map<string, Item>();
-  for (const ref of seen) {
-    const item = library.items.get(ref)!;
+  for (const item of shown) {
     // The source lists every written field, for reports to the author only.
     const plain = { ...item, about: known(item.about), source: undefined };
-    if (plain.type === "other")
-      items.set(ref, { ...plain, definedBy: known(plain.definedBy) });
-    else if (plain.type !== "trigger") items.set(ref, plain);
-    else if (typeof plain.when === "string")
-      items.set(ref, { ...plain, do: [] });
+    items.set(
+      item.ref,
+      plain.type === "trigger" ? { ...plain, do: [] } : plain,
+    );
   }
   const start = known(library.start);
-  const packages = library.packages.map((info) => ({
-    ...info,
-    start: info.start && start,
-    source: undefined,
-  }));
+  const packages = library.packages.map((info) => {
+    const own = info.start && library.resolve(info.start, info.id);
+    return {
+      ...info,
+      start: own && own.ok && known(own.ref) ? info.start : undefined,
+      source: undefined,
+    };
+  });
   return makeLibrary({ ...library, packages, problems: [], start, items });
 }
 

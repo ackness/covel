@@ -137,7 +137,8 @@ export function formatProblem(p: Problem, dir?: string): string {
 }
 
 function problemHint(p: Problem): string | undefined {
-  if (p.level === "error" && p.field === "needs") {
+  // Not for a "needs" that is written wrong.
+  if (p.message.includes("stays inactive without")) {
     return p.hint
       ? `${p.hint}; add it with --with <dir>`
       : "add it with --with <dir>";

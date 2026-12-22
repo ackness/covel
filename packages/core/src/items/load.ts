@@ -1,5 +1,5 @@
 /** Reads a single package's files into a LoadedPackage without ever throwing. */
-import { isPackageId } from "../refs.js";
+import { isItemId, isPackageId } from "../refs.js";
 import {
   SESSION,
   type Item,
@@ -100,8 +100,8 @@ function readManifest(text: string, problems: Problem[]) {
   const fileRep = createReporter(problems, {
     source: { file: "package.yaml" },
   });
-  const [doc, second] = parseDocs(text, "yaml", fileRep.report);
-  if (!doc && fileRep.failed()) return undefined;
+  const [doc, ...others] = parseDocs(text, "yaml", fileRep.report);
+  if (fileRep.failed() && !doc) return undefined;
   if (!doc || !isRecord(doc.value))
     return fileRep.report("package.yaml must be a mapping", {
       line: doc?.line ?? 1,
@@ -113,14 +113,12 @@ function readManifest(text: string, problems: Problem[]) {
     fields: doc.fields,
   };
   const rep = createReporter(problems, { source });
-  if (second)
+  if (others.length)
     rep.report('package.yaml holds one document; put its items under "items"', {
-      line: second.line,
+      line: others[0]?.line,
     });
   const { items: rawItems, ...head } = doc.value;
-  // Only `id` is fatal; any other bad manifest field is a notice and ignored.
-  const r = reader(plainFields(head, rep.report), rep.report, true);
-  const rawId = r.raw("id");
+  const rawId = head.id;
   if (rawId === undefined)
     return rep.report('package.yaml needs "id"', { field: "id" });
   if (typeof rawId !== "string" || !isPackageId(rawId))
@@ -132,6 +130,14 @@ function readManifest(text: string, problems: Problem[]) {
     return rep.report(`package id "${SESSION}" is reserved`, { field: "id" });
 
   rep.setPackage(rawId);
+  // Only `id` and `needs` are fatal: nobody can tell whether a package works
+  // without knowing what it needs. Any other bad field is a notice and ignored.
+  const plain = plainFields(head, rep.report);
+  if ("needs" in head && !("needs" in plain)) return undefined;
+  const r = reader(plain, rep.report, true);
+  r.raw("id");
+  const needs = readPkgIds(r.raw("needs"), "needs", rep.report);
+  if (!needs) return undefined;
   const rawRep = r.raw("replaces");
   const replaces =
     typeof rawRep === "string" && isPackageId(rawRep) && rawRep !== SESSION
@@ -155,8 +161,8 @@ function readManifest(text: string, problems: Problem[]) {
     description: r.text("description", true),
     language: r.text("language"),
     start: r.ref("start"),
-    needs: readPkgIds(r.raw("needs"), "needs", rep.report),
-    suggests: readPkgIds(r.raw("suggests"), "suggests", rep.report),
+    needs,
+    suggests: readPkgIds(r.raw("suggests"), "suggests", rep.report) ?? [],
     replaces,
     source,
   };
@@ -168,22 +174,23 @@ function readPkgIds(
   raw: Json | undefined,
   field: "needs" | "suggests",
   report: Report,
-): string[] {
-  if (raw === undefined) return [];
-  if (!Array.isArray(raw)) {
-    report(`"${field}" must be a list of package ids`, { field, notice: true });
-    return [];
-  }
-  const ids: string[] = [];
-  for (const entry of raw)
-    if (typeof entry === "string" && isPackageId(entry) && entry !== SESSION)
-      ids.push(entry);
-    else
-      report(
-        `entry ${JSON.stringify(entry)} in "${field}" is not a valid package id`,
-        { field, notice: true },
-      );
-  return ids;
+): string[] | undefined {
+  if (raw === undefined || raw === null) return [];
+  const notice = field === "suggests";
+  if (!Array.isArray(raw))
+    return report(`"${field}" must be a list of package ids`, {
+      field,
+      notice,
+    });
+  const valid = (entry: Json): entry is string =>
+    typeof entry === "string" && isPackageId(entry) && entry !== SESSION;
+  const wrong = raw.filter((entry) => !valid(entry));
+  for (const entry of wrong)
+    report(
+      `entry ${JSON.stringify(entry)} in "${field}" is not a valid package id`,
+      { field, notice },
+    );
+  return wrong.length && !notice ? undefined : raw.filter(valid);
 }
 
 function readMarkdown(
@@ -199,12 +206,16 @@ function readMarkdown(
   let data: Readonly<Record<string, Json>> = {};
   let fields: Readonly<Record<string, number>> | undefined;
   if (split.frontmatter?.trim()) {
-    const [doc] = parseDocs(
+    const [doc, ...others] = parseDocs(
       split.frontmatter,
       "yaml",
       rep.report,
       split.lineOffset,
     );
+    if (others.length)
+      rep.report("frontmatter must be one YAML document", {
+        line: others[0]?.line,
+      });
     if (rep.failed()) return;
     if (doc) {
       if (!isRecord(doc.value))
@@ -214,6 +225,7 @@ function readMarkdown(
       fields = doc.fields;
       const own = createReporter(problems, {
         package: pkg,
+        item: writtenId(doc.value),
         source: { file, fields },
       });
       data = plainFields(doc.value, own.report);
@@ -239,6 +251,7 @@ function readStructured(
 ) {
   const rep = createReporter(problems, { package: pkg, source: { file } });
   for (const doc of parseDocs(content, format, rep.report)) {
+    if (!doc) continue;
     if (!isRecord(doc.value)) {
       rep.report('item file must be a mapping with an "items" list', {
         line: doc.line,
@@ -313,7 +326,11 @@ function readItemList(
       ...entryLines[i]!,
     ]);
     const source: Source = { file, line, fields };
-    const rep = createReporter(problems, { package: pkg, source });
+    const rep = createReporter(problems, {
+      package: pkg,
+      item: writtenId(entry),
+      source,
+    });
     if (!isRecord(entry))
       return void rep.report('each entry in "items" must be a mapping');
     const own = plainFields(entry, rep.report);
@@ -322,6 +339,12 @@ function readItemList(
     if (item) add(item);
   });
 }
+
+/** The ID a record gives itself, to name it in reports before it is read. */
+const writtenId = (raw: unknown) =>
+  isRecord(raw) && typeof raw.id === "string" && isItemId(raw.id)
+    ? raw.id
+    : undefined;
 
 /** The top-level field that a line such as "fields.hp.min" belongs to. */
 const lineOwner = (field: string) => field.split(/[.[]/, 1)[0]!;

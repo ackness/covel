@@ -2,7 +2,13 @@
  * Reads one item record according to SPEC.md. Shared by loadPackage and
  * parseCreated so authored and runtime-created items follow identical rules.
  */
-import { formatRef, idFromName, isItemId, parseRef } from "../refs.js";
+import {
+  formatRef,
+  idFromName,
+  isItemId,
+  numberedId,
+  parseRef,
+} from "../refs.js";
 import {
   SESSION,
   type Item,
@@ -54,7 +60,7 @@ export function parseCreated(
     dedupeId(base) {
       let id = base;
       for (let n = 2; taken(formatRef({ package: SESSION, id, path: [] })); n++)
-        id = `${base}-${n}`;
+        id = numberedId(base, n);
       return id;
     },
   });
@@ -150,6 +156,10 @@ export function readItem(
       break;
     }
     case "type": {
+      if (base.secret)
+        rep.report("a type cannot be secret; it is there for others to use", {
+          field: "secret",
+        });
       const rf = r.raw("fields");
       const fields =
         rf === undefined
@@ -259,7 +269,7 @@ function readIdentity(
     base =
       typeof rawId === "string" && isItemId(rawId)
         ? rawId
-        : report('"id" must contain only letters, digits, "-" and "_"', {
+        : report('"id" must be at most 128 letters, digits, "-" and "_"', {
             field: "id",
           });
   else if (name !== undefined) base = derive("name", name);

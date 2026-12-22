@@ -24,12 +24,13 @@ export interface ParsedDoc {
   readonly fields: Readonly<Record<string, number>>;
 }
 
+/** One entry per document; undefined stands for one that is broken. */
 export function parseDocs(
   text: string,
   format: "yaml" | "json",
   report: Report,
   offset = 0,
-): readonly ParsedDoc[] {
+): readonly (ParsedDoc | undefined)[] {
   const clean = stripBom(text);
   const lc = new LineCounter();
   if (format === "json") {
@@ -48,37 +49,53 @@ export function parseDocs(
       return [];
     }
   }
-  const out: ParsedDoc[] = [];
+  const out: (ParsedDoc | undefined)[] = [];
   // Each document stands for itself: one that is broken costs only itself.
   for (const doc of parseAllDocuments(clean, {
     lineCounter: lc,
     // Checked below, where aliases count as well.
     uniqueKeys: false,
   })) {
-    let bad = false;
-    const fail = (message: string, line: number) => {
-      bad = true;
-      report(message, { line: line + offset });
-    };
+    if (doc.contents === null && !doc.errors.length) continue;
+    let bad = doc.errors.length > 0;
     for (const err of doc.errors)
-      fail(firstLine(err.message), err.linePos?.[0]?.line ?? 1);
-    visit(doc, {
-      Map(_, map) {
-        const seen = new Set<string>();
-        for (const pair of map.items) {
-          const line = nodeLine(pair, lc);
-          // An alias as a key could replace another field unseen.
-          if (!isScalar(pair.key)) {
-            fail("a field name must be plain text", line);
-            continue;
-          }
-          const name = String(pair.key.value);
-          if (seen.has(name)) fail(`"${name}" is written twice`, line);
-          seen.add(name);
+      report(firstLine(err.message), {
+        line: (err.linePos?.[0]?.line ?? 1) + offset,
+      });
+    // The same for the entries of "items": a mistake inside costs one of them.
+    const items = isMap(doc.contents) ? doc.contents.get("items") : undefined;
+    const badEntries = new Set<unknown>();
+    const check = (node: Node, path: readonly unknown[]) => {
+      const fail = (message: string, at: Node | Pair) => {
+        report(message, { line: nodeLine(at, lc, offset) });
+        // path: document, its mapping, the pair "items", the list, the entry
+        if (path[3] === items && isSeq(items)) badEntries.add(path[4] ?? node);
+        else bad = true;
+      };
+      // Tags such as !!omap make something other than plain data.
+      if (node.tag) fail(`the YAML tag ${node.tag} is not supported`, node);
+      if (!isMap(node)) return;
+      const seen = new Set<string>();
+      for (const pair of node.items) {
+        // An alias as a key could replace another field unseen.
+        if (!isScalar(pair.key) || pair.key.value === null) {
+          fail("a field name must be plain text", pair);
+          continue;
         }
-      },
-    });
-    if (bad || doc.contents === null) continue;
+        const name = String(pair.key.value);
+        // Would otherwise be a field of that name, with nothing merged.
+        if (name === "<<") fail("YAML merging with << is not supported", pair);
+        if (seen.has(name)) fail(`"${name}" is written twice`, pair);
+        seen.add(name);
+      }
+    };
+    visit(doc, { Value: (_, node, path) => check(node, path) });
+    if (bad) {
+      out.push(undefined);
+      continue;
+    }
+    if (isSeq(items))
+      items.items = items.items.filter((entry) => !badEntries.has(entry));
     const line = nodeLine(doc.contents, lc, offset);
     try {
       out.push({
@@ -92,6 +109,7 @@ export function parseDocs(
       report(err instanceof Error ? firstLine(err.message) : "invalid YAML", {
         line,
       });
+      out.push(undefined);
     }
   }
   return out;

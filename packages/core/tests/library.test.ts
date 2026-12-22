@@ -290,8 +290,6 @@ describe("buildLibrary, extendLibrary, restrictLibrary and locate", () => {
       "ghost.md": "---\ntype: character\nid: ghost\nsecret: true\n---\nCold.",
       "rest.yaml": [
         "items:",
-        "  - { type: type, id: rite, secret: true, fields: { cost: number } }",
-        "  - { type: rite, id: vigil, cost: 1 }",
         "  - { type: state, id: hoard, secret: true, value: 1 }",
         "  - { type: trigger, id: poor, when: { hoard: 0 }, do: [{ tell: x }] }",
         "  - id: seen",
@@ -299,16 +297,26 @@ describe("buildLibrary, extendLibrary, restrictLibrary and locate", () => {
         "    when: Somebody sees the light.",
         "    do: [{ add: { hoard: 1 } }]",
         "  - { id: typo, about: gohst }",
+        "  - { id: remark, about: poor }",
       ].join("\n"),
     });
-    const full = buildLibrary([world]);
-    expect(full.items.get("w#vigil")).toMatchObject({ definedBy: "w#rite" });
-    const text = JSON.stringify([
-      ...restrictLibrary(full, (item) => !item.secret).items.values(),
-      ...restrictLibrary(full, (item) => !item.secret).problems,
-    ]);
+    const other = pack({
+      "package.yaml": "id: o\nstart: poor\n",
+      "t.yaml":
+        "items:\n  - { type: trigger, id: poor, when: { turn: 1 }, do: [{ tell: x }] }",
+    });
+    const pub = restrictLibrary(
+      buildLibrary([world, other]),
+      (item) => !item.secret,
+    );
+    const text = JSON.stringify([[...pub.items.values()], pub.problems]);
     expect(text).toContain("Somebody sees the light.");
-    expect(text).not.toMatch(/ghost|hoard|w#rite/);
+    expect(text).not.toMatch(/ghost|hoard|poor/);
+    // Each package keeps its own start as it was written, if it can be seen.
+    expect(pub.packages.map((info) => info.start)).toEqual([
+      "arrival",
+      undefined,
+    ]);
   });
 
   it("locates states, character keys (by ID or agent display name), wildcards and paths", () => {
@@ -431,7 +439,22 @@ describe("buildLibrary, extendLibrary, restrictLibrary and locate", () => {
     ]);
 
     // A package whose guard cannot run must not play without it.
-    for (const broken of [null, "code", { guard: false }]) {
+    let reads = 0;
+    const changing = {
+      get guard() {
+        return reads++ ? undefined : () => "no";
+      },
+    };
+    const throwing = {
+      get guard(): undefined {
+        throw new Error("hidden");
+      },
+    };
+    const once = buildLibrary([dice], {
+      code: new Map([["covel/dice", changing]]),
+    });
+    expect(once.guards.get("covel/dice")?.({} as never)).toBe("no");
+    for (const broken of [null, "code", { guard: false }, throwing]) {
       const lib = buildLibrary([dice, usesDice], {
         code: new Map([["covel/dice", broken as unknown as PackageCode]]),
       });

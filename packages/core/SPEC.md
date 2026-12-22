@@ -45,7 +45,8 @@ Everything in a package is an item: a `type`, an `id` and content.
   the other fields. Without frontmatter it is a `note` named after the file.
 - A YAML or JSON file holds a list in `items`. Every other field of the file is
   a default for all of its items. A YAML file can hold several documents;
-  only `package.yaml` is always one.
+  only `package.yaml` is always one. Tags (`!!set`) and merging (`<<`) are not
+  supported.
 
 File and folder names mean nothing, except `code/`, `assets/`, `locales/`,
 `setup.md` and `README.md`.
@@ -57,7 +58,7 @@ Every item can have:
 | `id`                      | Letters, digits, `-` and `_` of any script. Defaults to the `name`, or to the file name in Markdown |
 | `name`                    | Shown to people. Defaults to the `id`                                                               |
 | `text`                    | Prose for the host                                                                                  |
-| `secret: true`            | Only the host sees it, never a player's screen                                                      |
+| `secret: true`            | Only the host sees it, never a player's screen. Not for a `type`                                    |
 | `about: mist-harbor#mara` | Adds to another item: whoever looks that item up finds this one too                                 |
 | `keys: [fog, 雾]`         | Extra words that bring this item to the host's attention                                            |
 
@@ -195,7 +196,7 @@ export default {
     },
   },
   // onTurnEnd(ctx) {}
-  // guard(change, ctx) { return "reason to refuse" }
+  // guard(change) { return "reason to refuse" }
 };
 ```
 
