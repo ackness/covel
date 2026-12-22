@@ -136,7 +136,7 @@ export function locate(
   from?: string,
   anyCharacter = false,
 ): LocatedState {
-  const p = parseRef(text);
+  const p = parseRef(from === undefined ? withoutLabel(text) : text);
   if (!p) return no(`invalid state reference "${text}"`);
   const base = p.package ? `${p.package}#${p.id}` : p.id;
   const found = library.resolve(base, from);
@@ -248,13 +248,22 @@ export function unresolved(
       };
 }
 
+/** Prompts print "Pier (harbor#pier)" or "harbor#pier (Pier)", and agents repeat it: only the full name counts. */
+function withoutLabel(text: string): string {
+  const name = text.trim();
+  const found =
+    /[\s(]([^\s(),]+#[^\s(),]+)\)$/.exec(name) ??
+    /^(\S+#\S+)\s+\(.*\)$/.exec(name);
+  return found?.[1] ?? name;
+}
+
 function resolveEntry(
   map: ReadonlyMap<string, Entry>,
   raw: string,
   from: string | undefined,
   byName: boolean,
 ): Resolution {
-  const name = raw.trim();
+  const name = from === undefined ? withoutLabel(raw) : raw.trim();
   if (!name) return { ok: false, reason: "unknown", candidates: [] };
   if (name.includes("#")) {
     const p = parseRef(name);

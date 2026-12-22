@@ -23,6 +23,7 @@ import {
   type AbilityCode,
   type ModelTool,
   type Problem,
+  type StateItem,
   type ThingItem,
 } from "../src/types.js";
 import {
@@ -1281,7 +1282,14 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
       // The host may still report the exchange itself: then both happened.
       {
         toolCalls: [
-          { name: "settle", input: { events: [{ event: "exchange" }] } },
+          {
+            name: "settle",
+            input: {
+              events: [
+                { event: "exchange", because: "The lamp is hers\nagain." },
+              ],
+            },
+          },
         ],
       },
       "You set the lamp on her bench.",
@@ -1312,6 +1320,12 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
       (m) => m.role === "tool",
     ).at(-1)!.text;
     expect(settleAfterApart).toContain("Settled w#exchange");
+    expect(hostDraft.events).toContainEqual({
+      type: "trigger",
+      trigger: "w#exchange",
+      status: "fired",
+      basis: { by: "host", because: "The lamp is hers again." },
+    });
     expect(
       hostDraft.events.some(
         (e) =>
@@ -1329,13 +1343,13 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
     // Part B: Keeper sees both halves of the exchange in a story -> commits NEITHER, records ONE held, leaks NO rule name!
     const keeperDraft = new Draft(library, foldLog([]), 1);
     const keeperModel = scriptedModel([
-      // Include a bogus state so keeper gets a correction round and we can inspect the tool reply!
+      // A change without a state gives the keeper a correction round, so we can inspect the tool reply!
       keep("You gave Mara the lamp and she handed you the key.", {
         gives: [
           { thing: "lamp", from: "player", to: "mara", count: 1, why: "trade" },
           { thing: "key", from: "mara", to: "player", count: 1, why: "trade" },
         ],
-        changes: [{ state: "no-such", set: 1, why: "err" }],
+        changes: [{ set: 1, why: "err" }],
       }),
       keep("Fixed."),
     ]);
@@ -1367,6 +1381,66 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
     expect(keeperReply).toContain("left for the host to settle");
     expect(keeperReply).not.toContain("exchange");
     expect(keeperReply).not.toContain("returns the lamp");
+  });
+
+  it("asks the keeper again only about entries that another wording could save, and takes names the way the prompt prints them", async () => {
+    const library = buildTestLibrary([
+      {
+        id: "w",
+        start: "s",
+        items: [
+          makeNote("w", "s"),
+          makeState("w", "tide", { kind: "number" }, 0),
+          { ...makePlace("w", "pier"), name: "Old Pier" },
+          { ...makeThing("w", "tea", { stock: { player: 2 } }), name: "Tea" },
+          makeThing("w", "seal", { stock: { player: 1 }, byOwner: true }),
+        ],
+      },
+    ]);
+    const record = async (
+      first: Parameters<typeof keep>[1],
+      ...then: ReturnType<typeof keep>[]
+    ) => {
+      const settleDraft = new Draft(library, foldLog([]), 1);
+      const model = scriptedModel([keep("Tea on the pier.", first), ...then]);
+      const { ok } = await runKeeperForStory({
+        settleDraft,
+        story: { turn: 1, actions: [], text: "Tea on the pier.", choices: [] },
+        model,
+        budget: createCallBudget(6),
+        signal: new AbortController().signal,
+      });
+      expect(ok).toBe(true);
+      model.assertDone();
+      return settleDraft;
+    };
+    const give = (thing: string) => ({ thing, from: "player", to: "none" });
+
+    const once = await record({
+      changes: [
+        { state: "w#tide (Tide)", set: 1, why: "it rose" },
+        { state: "Tide (w#tide)", set: 2, why: "it rose" },
+        { state: "w#pier#mood", set: "calm", why: "made up" },
+        { state: "w#pier", set: "wet", why: "a place" },
+        { state: "wind", set: 3, why: "nobody keeps that" },
+      ],
+      moves: [{ who: "player", to: "Old Pier (w#pier)" }],
+      gives: [
+        { ...give("cigarette"), why: "smoked" },
+        { ...give("seal"), why: "locked, so unknown to the keeper" },
+      ],
+    });
+    expect(once.read(library.items.get("w#tide") as StateItem)).toBe(2);
+    expect(once.state.places.get(PLAYER)).toBe("w#pier");
+    expect(once.problems).toEqual([]);
+
+    const twice = await record(
+      { gives: [{ ...give("a cup of tea"), why: "drunk" }] },
+      keep("Tea on the pier.", { gives: [{ ...give("tea"), why: "drunk" }] }),
+    );
+    expect(
+      thingCount(library.items.get("w#tea") as ThingItem, PLAYER, twice.state),
+    ).toBe(1);
   });
 
   it("leaves a world without event triggers with identical prompts and tools (no settle tool, no apart field, no extra rules)", async () => {
@@ -2007,7 +2081,7 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
             why: "unrelated gift",
           },
         ],
-        changes: [{ state: "no-such", set: 1, why: "inspect keeper reply" }],
+        changes: [{ set: 1, why: "inspect keeper reply" }],
       }),
       keep("Fixed."),
     ]);

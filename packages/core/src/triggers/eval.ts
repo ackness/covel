@@ -1,43 +1,14 @@
 /** Three-valued trigger condition evaluation (`boolean | undefined`). */
 import { locate } from "../items/index.js";
 import { placeOf, thingCount, type Draft } from "../state/index.js";
-import { PLAYER, type Comparison, type Condition, type Json } from "../types.js";
-import { isRecord, sameJson } from "../values.js";
+import { PLAYER, type Condition } from "../types.js";
+import { compareValue } from "../values.js";
 
 export type Truth = boolean | undefined;
 
 const not = (t: Truth): Truth => (t === undefined ? undefined : !t);
 const some = (list: readonly Truth[]): Truth =>
   list.includes(true) ? true : list.includes(undefined) ? undefined : false;
-
-function compare(value: Json | undefined, test: Comparison): Truth {
-  if (value === undefined || value === null) return undefined;
-  if (test.is !== undefined && !sameJson(value, test.is)) return false;
-  if (test.not !== undefined && sameJson(value, test.not)) return false;
-  if (test.min !== undefined && (typeof value !== "number" || value < test.min))
-    return false;
-  if (test.max !== undefined && (typeof value !== "number" || value > test.max))
-    return false;
-  if (test.in !== undefined && !test.in.some((c) => sameJson(value, c)))
-    return false;
-  if (test.has !== undefined) {
-    if (Array.isArray(value)) {
-      return value.some(
-        (e) =>
-          sameJson(e, test.has) ||
-          (typeof test.has === "string" &&
-            isRecord(e) &&
-            (e.id === test.has || e.name === test.has)),
-      );
-    }
-    return (
-      isRecord(value) &&
-      typeof test.has === "string" &&
-      Object.hasOwn(value, test.has)
-    );
-  }
-  return true;
-}
 
 export function evaluateCondition(
   condition: Condition,
@@ -78,11 +49,14 @@ export function evaluateCondition(
 
   if ("at" in condition) {
     // Unknown location is false (not undefined), so `not: { at: ... }` holds.
-    return placeOf(condition.at.who, draft.library, draft.state) ===
-      condition.at.place;
+    return (
+      placeOf(condition.at.who, draft.library, draft.state) ===
+      condition.at.place
+    );
   }
 
-  if (condition.state === "turn") return compare(draft.turn, condition.test);
+  if (condition.state === "turn")
+    return compareValue(draft.turn, condition.test);
 
   const loc = locate(draft.library, condition.state);
   if (!loc.ok) return undefined;
@@ -99,9 +73,9 @@ export function evaluateCondition(
     if (chars.length === 0) return undefined;
     return some(
       chars.map((c) =>
-        compare(draft.read(loc.state, c, loc.path), condition.test),
+        compareValue(draft.read(loc.state, c, loc.path), condition.test),
       ),
     );
   }
-  return compare(draft.read(loc.state, loc.key, loc.path), condition.test);
+  return compareValue(draft.read(loc.state, loc.key, loc.path), condition.test);
 }

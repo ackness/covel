@@ -20,6 +20,7 @@ import {
   NONE,
   type AppliedChange,
   type Give,
+  type Item,
   type Json,
   type Library,
   type Model,
@@ -73,6 +74,35 @@ interface RecordState {
   correction: boolean;
   accepted: string[];
   deferred: string[];
+  /** Refusals that no other wording would change. */
+  readonly settled: Set<string>;
+}
+
+/** Refuses an entry for good: asking again would only cost another request. */
+function dismiss(rec: RecordState, line: string): string {
+  rec.settled.add(line);
+  return line;
+}
+
+/** Refuses a name; for good when nothing of this type is called anything like it. */
+function refuseName(
+  rec: RecordState,
+  type: Item["type"],
+  name: string,
+  line: string,
+): string {
+  const label = name.toLowerCase();
+  const { items } = rec.view;
+  const found = rec.view.resolve(name);
+  const meant = found.ok
+    ? items.get(found.ref)!.type === type
+    : found.candidates.some((ref) => items.get(ref)?.type === type) ||
+      [...items.values()].some(
+        (i) =>
+          i.type === type &&
+          (label.includes(i.name.toLowerCase()) || label.includes(i.id)),
+      );
+  return meant ? line : dismiss(rec, line);
 }
 
 const samePath = (a: readonly string[], b: readonly string[]) =>
@@ -155,7 +185,13 @@ function addChange(entry: Json, rec: RecordState): string | undefined {
   const raw = withCharacter(entry, rec.view);
   const name = String(raw.state);
   const loc = locate(rec.view, name);
-  if (!loc.ok) return `${name}: ${formatUnresolved(loc, false)}`;
+  if (!loc.ok)
+    return refuseName(
+      rec,
+      "state",
+      name,
+      `${name}: ${formatUnresolved(loc, false)}`,
+    );
 
   const ops = CHANGE_OPS.filter(
     (k) => Object.hasOwn(raw, k) && raw[k] !== undefined,
@@ -191,7 +227,10 @@ function addChange(entry: Json, rec: RecordState): string | undefined {
         pathsOverlap(o.path, loc.path),
     )
   ) {
-    return `${name}: already recorded by another actor; do not record it again`;
+    return dismiss(
+      rec,
+      `${name}: already recorded by another actor; do not record it again`,
+    );
   }
 
   const res = rec.draft.change(KEEPER, raw);
@@ -224,17 +263,24 @@ function addGive(entry: Json, rec: RecordState): string | undefined {
     { gives: [entry], why: entry.why },
     rec.view,
   );
-  if (typeof prepared === "string") return `${label}: ${prepared}`;
+  if (typeof prepared === "string")
+    return refuseName(rec, "thing", label, `${label}: ${prepared}`);
 
   const g = prepared.gives[0]!;
   // Keeper's own duplicate across any call/round: exact (thing, from, to, count).
   if (rec.acceptedGives.some((o) => sameExactGive(o, g))) return undefined;
   // Another actor's transfer blocks overlapping sides for the same thing.
   if (rec.blockedGives.some((b) => sameGiveSide(b, g.thing, g.from, g.to)))
-    return `${g.thing}: already recorded by another actor; do not record it again`;
+    return dismiss(
+      rec,
+      `${g.thing}: already recorded by another actor; do not record it again`,
+    );
   // A post-story trigger transfer from the previous turn blocks only exact (thing, from, to) matches.
   if (rec.toldGives.some((b) => sameGiveRoute(b, g, rec.draft.state)))
-    return `${g.thing}: already recorded after the previous story; do not record it again`;
+    return dismiss(
+      rec,
+      `${g.thing}: already recorded after the previous story; do not record it again`,
+    );
 
   // When catching up an earlier turn's story, skip any transfer matching any
   // event's give without marking `held` (asking the host turns later is stale).
@@ -288,11 +334,15 @@ function addMove(entry: Json, rec: RecordState): string | undefined {
   )
     return 'move: needs "who" and "to"';
   const prepared = rec.draft.prepareMove(KEEPER, entry, rec.view);
-  if (typeof prepared === "string") return `${entry.who}: ${prepared}`;
+  if (typeof prepared === "string")
+    return refuseName(rec, "place", entry.to, `${entry.who}: ${prepared}`);
 
   if (rec.correction && rec.acceptedMoves.has(prepared.who)) return undefined;
   if (rec.blockedMoves.has(prepared.who))
-    return `${entry.who}: already moved by another actor; do not record it again`;
+    return dismiss(
+      rec,
+      `${entry.who}: already moved by another actor; do not record it again`,
+    );
 
   const res = rec.draft.commitMove(KEEPER, prepared);
   rec.acceptedMoves.add(prepared.who);
@@ -356,6 +406,7 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
     correction: false,
     accepted: [],
     deferred: [],
+    settled: new Set(),
   };
 
   const summaries: string[] = [];
@@ -410,10 +461,11 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
       }
     }
 
-    if (refused.length > 0) roundRefused = true;
+    const correctable = refused.filter((line) => !rec.settled.has(line));
+    if (correctable.length > 0) roundRefused = true;
     // No third try: what is still refused is lost, so say it.
     if (rounds >= 2)
-      for (const line of refused)
+      for (const line of correctable)
         storyDraft.problems.push({
           level: "notice",
           message: `Keeper's entry for turn ${story.turn} was refused: ${line}`,

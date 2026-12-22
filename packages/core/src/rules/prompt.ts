@@ -127,7 +127,11 @@ export function buildTriggerInventory(
             formatDetailedSpec(s.spec),
             s.each ? `each: ${s.each}` : "",
             `initial: ${neutralizeTags(JSON.stringify(s.initial))}`,
-            s.byOwner && s.package !== pkgId ? "[read-only]" : "",
+            !s.byOwner
+              ? ""
+              : s.package === pkgId
+                ? "[only triggers change it]"
+                : "[read-only]",
             secretNote(s).trim(),
           ].filter(Boolean);
           return `- ${nameOf(s)} (${oneLine(s.name)}) [state] | ${parts.join(" | ")}`;
@@ -189,7 +193,7 @@ ${inventory}
 
 # Trigger format
 
-Each object in \`items\` has \`type: "trigger"\` (or \`type: "state"\` only for a hidden counter) and a short unique \`id\` (letters, digits, "-" or "_"). Optional \`name\` gives a short display name. Omit \`text\`.
+Each object in \`items\` has \`type: "trigger"\` (or \`type: "state"\` only for a hidden counter) and a short unique \`id\` (letters, digits, "-" or "_"). Give each a \`name\` of a few words in the author's language: players can see it as the reason of a change, so it gives no secret away. Omit \`text\`.
 
 - **What triggers it** (at least one of \`when\` or \`event\`):
   - \`when\`: object checked by code. Multiple entries mean all must hold.
@@ -239,6 +243,7 @@ Each object in \`items\` has \`type: "trigger"\` (or \`type: "state"\` only for 
 - **Events describe only what happened.** Write full character and thing names in \`event\`, without consequences. Put all consequences in \`do\` (or \`cases\`). \`do\` must never be empty.
 - **Use \`when\` whenever existing states, \`has\`, \`at\`, or \`turn\` already express the condition.** Do not turn a condition on states/items/places into an \`event\`.
 - **CRITICAL — Every handover in an event MUST also be in \`give\`.** Whenever an \`event\` involves someone giving, returning, paying, handing over, or consuming a thing, you MUST include a \`give\` action for that thing in \`do\` (e.g. both the item the player hands over AND the item they receive). Never omit the item the player gives away or spends.
+- **\`[only triggers change it]\`:** such a state keeps its initial value until a trigger uses \`set\` or \`add\`. When a sentence tells how it comes about ("when the player reads the letter"), write that as an \`event\` and \`set\` the state in \`do\`. Wait for it in \`when\` only where another sentence or trigger sets it.
 - **Counting N times:** produce three items: a counter \`state\` starting at \`value: 0\` (\`min: 0\`) with a human-readable \`name\`, a trigger that adds \`1\` each time, and a trigger with \`when: { "<counter>": { "min": N } }\` that executes the outcome.
 - **"Cannot do X" / "not allowed to do X":** write \`when\` + \`forbid\`.`;
 }

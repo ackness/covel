@@ -476,6 +476,7 @@ describe("openGame and full turn lifecycle", () => {
           { state: "health[mara].wounds", push: "scrape", why: "scraped" },
           { state: "health[mara].hp", add: -2, why: "duplicate" },
           { state: "harbor#secret-dread", set: 9, why: "forged secret" },
+          { add: -1, why: "no state named, so worth a correction" },
         ],
       }),
       // Turn 1 round 2 (correction): mistakenly resends oil -1 AND sends valid hero hp + new summary.
@@ -489,7 +490,7 @@ describe("openGame and full turn lifecycle", () => {
       keep("Turn 2 initial.", {
         changes: [
           { state: "oil", add: -1, why: "more time" },
-          { state: "nonexistent", set: 1, why: "typo" },
+          { set: 1, why: "typo" },
         ],
       }),
       // Turn 2 round 2 (correction) throws! Accepted oil -1 and kept must STILL be stored together.
@@ -948,7 +949,7 @@ describe("openGame and full turn lifecycle", () => {
           { name: "harbor#mara", text: "Trims the lamp." },
           { name: "MARA", text: "Trims the lamp." },
         ],
-        changes: [{ state: "nonexistent", set: 1, why: "trigger correction" }],
+        changes: [{ set: 1, why: "trigger correction" }],
       }),
       // Round 2 (correction): resends hidden character -> deduplicated silently.
       keep("Dockhand and shadows spotted.", {
@@ -1026,9 +1027,6 @@ describe("openGame and full turn lifecycle", () => {
           { state: "trust", character: "Traveler", add: 1, why: "kept faith" },
         ]),
       }),
-      keep("The tide rose.", {
-        changes: [{ state: "session#tide", set: 3, why: "it rose" }],
-      }),
     ]);
     const game = await openGame({
       id: "as-written",
@@ -1062,13 +1060,8 @@ describe("openGame and full turn lifecycle", () => {
       "session#tide": 2,
       "harbor#trust": { "harbor#mara": 1, "harbor#hero": 1 },
     });
-    expect(problems).toEqual([
-      {
-        level: "notice",
-        message:
-          "Keeper's entry for turn 1 was refused: session#tide: already recorded by another actor; do not record it again",
-      },
-    ]);
+    // Nothing it could correct, so it is not asked again.
+    expect(problems).toEqual([]);
 
     const { entries } = await store.read("as-written");
     const changed = entries.flatMap((e) =>
@@ -1263,7 +1256,7 @@ describe("openGame and full turn lifecycle", () => {
           keep("Round 1 kept.", {
             changes: [
               { state: "x", add: 1, why: "gained" },
-              { state: "missing", set: 1, why: "trigger correction" },
+              { set: 1, why: "trigger correction" },
             ],
           }),
           () => new Promise(() => {}),

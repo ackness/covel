@@ -16,7 +16,7 @@ export function hostRules(
   const toolLines = [
     ...(opts.hasEvents
       ? [
-          '   - settle: first confirm any held events from earlier turns, then report any events under "# Events" that the players\' actions just caused, before writing the story. Only report an event when it clearly happened, and pick its case when it has cases.',
+          '   - settle: first confirm any held events from earlier turns, then report any events under "# Events" that the players\' actions just caused, before writing the story. An event counts only when every part of its sentence is true now: what merely comes close, or what somebody only suspects, is not it. What it sets off cannot be taken back, while one you leave out is still found once the story is told, so leave it out when in doubt. Pick its case when it has cases.',
         ]
       : []),
     "   - look: read what the packages say when you are not sure. The index below lists what exists.",
@@ -99,6 +99,8 @@ Call the record tool once, with everything:
 ${bullets.join("\n")}
 
 The host has already recorded the changes listed as done. Do not record them again, also not in other words.
+
+Use only the names listed below. What is not listed is not tracked: leave it out, the summary can tell it.
 
 If entries are refused, call the tool again with only those entries, corrected or left out. The others are already recorded.
 

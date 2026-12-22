@@ -191,11 +191,11 @@ export function recordsByStory(
 }
 
 export function formatEventBasis(basis: EventBasis): string {
-  if (basis.by === "host") return "by host";
+  if (basis.by === "host")
+    return basis.because ? `by host: ${basis.because}` : "by host";
   const parts: string[] = [];
   if (basis.probability !== undefined)
     parts.push(`p=${basis.probability.toFixed(2)}`);
-  if (basis.paragraph !== undefined)
-    parts.push(`paragraph ${basis.paragraph}`);
+  if (basis.paragraph !== undefined) parts.push(`paragraph ${basis.paragraph}`);
   return parts.length > 0 ? `by judge, ${parts.join(", ")}` : "by judge";
 }

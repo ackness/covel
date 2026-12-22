@@ -140,9 +140,7 @@ function resolveCond(
       else placeRef = res.ref;
     }
 
-    return whoRef && placeRef
-      ? { at: { who: whoRef, place: placeRef } }
-      : cond;
+    return whoRef && placeRef ? { at: { who: whoRef, place: placeRef } } : cond;
   }
 
   const { state, test } = cond;

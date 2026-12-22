@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   buildLibrary,
+  checkLockRules,
   confirmRules,
+  describeRule,
   describeRuleItems,
   loadPackage,
   LOCK_FILE,
@@ -813,6 +815,92 @@ describe("translateRules, mergeRuleLock, confirmRules and live play", () => {
       },
     ]);
     expect(crossErrs.some((e) => e.includes('"knocks"'))).toBe(true);
+  });
+
+  it("asks once more about a rule that waits for something no rule ever sets, keeps it when nothing better comes, and says so", async () => {
+    const pkgFiles = harborFiles({
+      "letter.yaml":
+        "type: state\nitems: [{ id: letter-read, name: 看过信, value: false, by: owner }]\n",
+      "rules.md":
+        "---\ntype: rule\n---\n- 玩家看过信时，知道钟停的原因。\n- 玩家看过信之后告诉玛拉时，玛拉打开航道。\n",
+    });
+    const waits = {
+      rule: 1,
+      items: [
+        {
+          type: "trigger",
+          id: "read",
+          when: { "letter-read": true },
+          do: [{ reveal: "clock-truth" }],
+        },
+      ],
+    };
+    const tells = {
+      rule: 2,
+      items: [
+        {
+          type: "trigger",
+          id: "told",
+          event: "玩家把信的事告诉玛拉",
+          when: { "letter-read": true },
+          do: [{ set: { "harbor-open": true } }],
+        },
+      ],
+    };
+    const happens = {
+      rule: 1,
+      items: [
+        {
+          type: "trigger",
+          id: "read",
+          event: "玩家看了信",
+          do: [{ set: { "letter-read": true } }, { reveal: "clock-truth" }],
+        },
+      ],
+    };
+    const translate = (...results: unknown[]) => ({
+      toolCalls: [{ name: "translate", input: { results } }],
+    });
+
+    const helped = scriptedModel([
+      translate(waits, tells),
+      translate(happens, tells),
+    ]);
+    const good = await translateAndMerge(pkgFiles, helped);
+    helped.assertDone();
+    expect(
+      helped.requests[1]!.messages.find((m) => m.role === "tool")!.text,
+    ).toContain('waits for "mist-harbor#letter-read"');
+    const goodFiles = new Map([...pkgFiles, [LOCK_FILE, good.lockYaml]]);
+    expect(good.package.rules.map((r) => r.status)).toEqual([
+      "pending",
+      "pending",
+    ]);
+    expect(checkLockRules(goodFiles).size).toBe(0);
+
+    const stubborn = scriptedModel([
+      translate(waits, tells),
+      translate(waits, tells),
+    ]);
+    const bad = await translateAndMerge(pkgFiles, stubborn);
+    stubborn.assertDone();
+    expect(bad.package.rules.map((r) => r.status)).toEqual([
+      "pending",
+      "pending",
+    ]);
+    const found = checkLockRules(
+      new Map([...pkgFiles, [LOCK_FILE, bad.lockYaml]]),
+    );
+    expect([...found.values()].map((f) => f.errors)).toEqual([[], []]);
+    expect(
+      describeRule(bad.package.rules[0]!, {
+        library: buildLibrary([bad.package]),
+        packageId: "mist-harbor",
+        stuck: found.get(0)?.stuck,
+      }).split("\n"),
+    ).toContain(
+      "注意：这条规则不会发生。它在等「看过信」变成要求的样子，但没有哪条能发生的规则会这样改。",
+    );
   });
 
   it("renames colliding IDs once in sentence order without rewriting reveal, avoiding author/lock/referenced/self names", async () => {

@@ -23,3 +23,4 @@ export {
   normalizeSentence,
   readRawRuleLock,
 } from "./rule-read.js";
+export { stuckTriggers, type StuckTrigger } from "./stuck.js";

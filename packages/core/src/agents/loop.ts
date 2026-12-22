@@ -29,7 +29,10 @@ export interface AgentLoopOptions {
   readonly report: (problem: Problem) => void;
   readonly shouldStop?: () => boolean;
   /** Called when a forced tool choice was skipped; returning text appends a user reminder and continues. */
-  readonly onSkippedTool?: (toolName: string, step: number) => string | undefined;
+  readonly onSkippedTool?: (
+    toolName: string,
+    step: number,
+  ) => string | undefined;
 }
 
 export async function runAgentLoop(opts: AgentLoopOptions): Promise<{

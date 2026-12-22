@@ -13,6 +13,7 @@ export {
   type ConfirmFailure,
   type ConfirmRulesResult,
   type MergeRuleLockResult,
+  type RuleFindings,
 } from "./lock.js";
 export {
   translateRules,

@@ -222,8 +222,10 @@ export function handleSettle(
     }
 
     const outcome = trigger.outcomes[picked.index]!;
+    const because =
+      typeof entry.because === "string" ? oneLine(entry.because, 300) : "";
     const res = executeTriggerOutcome(trigger, picked.index, draft, random, {
-      basis: { by: "host" },
+      basis: { by: "host", ...(because ? { because } : {}) },
       allowDropped: true,
       checkWhen: false,
     });

@@ -108,9 +108,7 @@ export function renderTurnsMarkdown(params: {
       extras.push(`- revealed [${formatActor(rev.by)}]: ${rev.item}`);
     }
     for (const end of t.endings) {
-      extras.push(
-        `- ending [${formatActor(end.by)}]: ${oneLine(end.text)}`,
-      );
+      extras.push(`- ending [${formatActor(end.by)}]: ${oneLine(end.text)}`);
     }
     if (t.keeperSummary !== undefined) {
       extras.push(`- keeper summary: ${oneLine(t.keeperSummary)}`);

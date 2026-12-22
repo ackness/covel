@@ -82,7 +82,10 @@ describe("post-story judge (LLM and DecisionModel)", () => {
       verdictCall([{ event: 1, answer: "yes", paragraph: 2 }]),
       // Turn 1 keeper call tries to duplicate bell & coin -> refused!
       keep("Bell rang.", {
-        changes: [{ state: "bell", set: true, why: "duplicate" }],
+        changes: [
+          { state: "bell", set: true, why: "duplicate" },
+          { set: 1, why: "no state named, so worth a correction" },
+        ],
         gives: [
           { thing: "coin", from: "mara", to: "player", count: 1, why: "dup" },
         ],
@@ -1082,7 +1085,10 @@ describe("post-story judge (LLM and DecisionModel)", () => {
       // gives ration to Mara (player->mara != player->none) [allowed!],
       // and adds fatigue (late state changes are listed, not blocked!) [allowed!].
       keep("Narrated swap and shared ration.", {
-        changes: [{ state: "fatigue", add: 1, why: "long walk" }],
+        changes: [
+          { state: "fatigue", add: 1, why: "long walk" },
+          { set: 1, why: "no state named, so worth a correction" },
+        ],
         gives: [
           { thing: "lamp", from: "player", to: "mara", count: 1, why: "dup" },
           {

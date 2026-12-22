@@ -22,6 +22,7 @@ import {
   type Model,
   type PackageFiles,
   type PlainLanguage,
+  type RuleFindings,
   type RuleStatus,
 } from "@covel/core";
 import { formatProblem } from "./check.js";
@@ -110,7 +111,7 @@ export async function runRules(options: RulesOptions): Promise<RulesResult> {
     const lib = buildLibrary([confirmed.package, ...withPkgs], {
       code: "unchecked",
     });
-    const ruleErrors = checkLockRules(updatedFiles, withPkgs);
+    const found = checkLockRules(updatedFiles, withPkgs);
     const lang = packageUiLanguage(confirmed.package);
     const out: string[] = [];
 
@@ -119,7 +120,7 @@ export async function runRules(options: RulesOptions): Promise<RulesResult> {
         formatConfirmedListing(
           confirmed.package,
           lib,
-          ruleErrors,
+          found,
           confirmed.confirmed,
         ),
       );
@@ -129,7 +130,7 @@ export async function runRules(options: RulesOptions): Promise<RulesResult> {
           : `Confirmed rule(s) ${confirmed.confirmed.join(", ")} and updated ${LOCK_FILE}.`,
       );
     } else {
-      out.push(formatRulesListing(confirmed.package, lib, ruleErrors));
+      out.push(formatRulesListing(confirmed.package, lib, found));
       out.push(
         lang === "zh" ? "没有待确认的规则。" : "No pending rules to confirm.",
       );
@@ -210,7 +211,7 @@ export async function runRules(options: RulesOptions): Promise<RulesResult> {
     const lib = buildLibrary([finalPkg, ...finalWithPkgs], {
       code: "unchecked",
     });
-    const ruleErrors = checkLockRules(finalFiles, finalWithPkgs);
+    const found = checkLockRules(finalFiles, finalWithPkgs);
     const lang = packageUiLanguage(finalPkg);
     const footer: string[] = [
       lang === "zh"
@@ -224,7 +225,7 @@ export async function runRules(options: RulesOptions): Promise<RulesResult> {
           : `To confirm, run: ${cmdBase} --confirm all (or specific numbers, e.g. --confirm 1,3)`,
       );
     }
-    const listing = formatRulesListing(finalPkg, lib, ruleErrors);
+    const listing = formatRulesListing(finalPkg, lib, found);
     const stdout = [listing, footer.join("\n")].filter(Boolean).join("\n\n");
     const stderr =
       translated.errors.length > 0
@@ -245,8 +246,8 @@ export async function runRules(options: RulesOptions): Promise<RulesResult> {
     (p) => p.level === "error" && p.file === LOCK_FILE,
   );
   const lib = buildLibrary([targetPkg, ...withPkgs], { code: "unchecked" });
-  const ruleErrors = checkLockRules(targetFiles, withPkgs);
-  const stdout = formatRulesListing(targetPkg, lib, ruleErrors);
+  const found = checkLockRules(targetFiles, withPkgs);
+  const stdout = formatRulesListing(targetPkg, lib, found);
   if (lockErrors.length > 0) {
     return {
       exitCode: 1,
@@ -347,10 +348,11 @@ function formatRuleBlock(
   index: number,
   pkg: LoadedPackage,
   lib: Library,
-  ruleErrors: ReadonlyMap<number, readonly string[]>,
+  found: ReadonlyMap<number, RuleFindings>,
 ): string {
   const info = pkg.info!;
   const rule = pkg.rules[index]!;
+  const findings = found.get(index);
   const lang = pickPlainLanguage(info.language, rule.sentence);
   const lines = [
     `${index + 1}. [${statusLabel(rule.status, lang)}] ${rule.sentence}`,
@@ -369,13 +371,14 @@ function formatRuleBlock(
       package: pkg,
       packageId: info.id,
       language: info.language,
+      stuck: findings?.stuck,
     });
     if (plain) {
       for (const line of plain.split("\n")) lines.push(`   ${line}`);
     }
   }
 
-  for (const err of ruleErrors.get(index) ?? []) {
+  for (const err of findings?.errors ?? []) {
     lines.push(lang === "zh" ? `   错误：${err}` : `   Error: ${err}`);
   }
   return lines.join("\n");
@@ -384,7 +387,7 @@ function formatRuleBlock(
 function formatRulesListing(
   pkg: LoadedPackage,
   lib: Library,
-  ruleErrors: ReadonlyMap<number, readonly string[]>,
+  found: ReadonlyMap<number, RuleFindings>,
 ): string {
   const info = pkg.info!;
   const uiLang = packageUiLanguage(pkg);
@@ -394,7 +397,7 @@ function formatRulesListing(
       : `No rules in ${info.id}.`;
   }
   return pkg.rules
-    .map((_, i) => formatRuleBlock(i, pkg, lib, ruleErrors))
+    .map((_, i) => formatRuleBlock(i, pkg, lib, found))
     .join("\n");
 }
 
@@ -402,18 +405,18 @@ function formatRulesListing(
 function formatConfirmedListing(
   pkg: LoadedPackage,
   lib: Library,
-  ruleErrors: ReadonlyMap<number, readonly string[]>,
+  found: ReadonlyMap<number, RuleFindings>,
   confirmedNums: readonly number[],
 ): string {
   const uiLang = packageUiLanguage(pkg);
   const confirmedSet = new Set(confirmedNums);
   const newlyActive = confirmedNums.map((num) =>
-    formatRuleBlock(num - 1, pkg, lib, ruleErrors),
+    formatRuleBlock(num - 1, pkg, lib, found),
   );
   const others: string[] = [];
   for (let i = 0; i < pkg.rules.length; i++) {
     if (!confirmedSet.has(i + 1)) {
-      others.push(formatRuleBlock(i, pkg, lib, ruleErrors));
+      others.push(formatRuleBlock(i, pkg, lib, found));
     }
   }
   const sections = [

@@ -547,7 +547,7 @@ describe("buildLibrary: triggers", () => {
         "type: trigger",
         "items:",
         "  - id: hurt-mara",
-        '    when: { turn: { min: 2 }, "health[mara].hp": { max: 5 } }',
+        '    when: { turn: { min: 2 }, "health[mara].hp": { max: 10 } }',
         "    do:",
         '      - add: { "health[mara].hp": -1 }',
       ].join("\n"),
@@ -558,14 +558,85 @@ describe("buildLibrary: triggers", () => {
     expect(trig.when).toEqual({
       all: [
         { state: "turn", test: { min: 2 } },
-        { state: "harbor#health[harbor#mara].hp", test: { max: 5 } },
+        { state: "harbor#health[harbor#mara].hp", test: { max: 10 } },
       ],
     });
     expect(trig.outcomes).toEqual([
       {
-        do: [{ kind: "add", state: "harbor#health[harbor#mara].hp", value: -1 }],
+        do: [
+          { kind: "add", state: "harbor#health[harbor#mara].hp", value: -1 },
+        ],
       },
     ]);
+  });
+
+  it("notices a when that waits for a value of a locked state which nothing sets, unless code could", () => {
+    const states = [
+      "type: state",
+      "by: owner",
+      "items:",
+      "  - { id: read, value: false }",
+      "  - { id: told, value: false }",
+      "  - { id: stage, value: 1 }",
+      "  - { id: count, value: 0 }",
+      "  - { id: log, value: { open: false, notes: [] } }",
+      "---",
+      "type: state",
+      "items: [{ id: free, value: false }]",
+      "---",
+      "type: trigger",
+      "items:",
+    ];
+    const stuckIn = (triggers: readonly string[], extra = {}) => {
+      const lib = buildLibrary(
+        [
+          pack({
+            "package.yaml": "kind: plugin\nid: letters\n",
+            "all.yaml": [...states, ...triggers.map((t) => `  - ${t}`)].join(
+              "\n",
+            ),
+            ...extra,
+          }),
+        ],
+        { code: "unchecked" },
+      );
+      expect(lib.problems.filter((p) => p.level === "error")).toEqual([]);
+      return lib.problems.map((p) => `${p.item}.${p.field} ${p.message}`);
+    };
+    const waits =
+      "{ id: ask, event: Somebody asks, when: { read: true }, do: [{ set: { told: true } }] }";
+    const after =
+      "{ id: end, when: { told: true }, do: [{ tell: So it is. }] }";
+    const reads =
+      "{ id: open, event: A letter is read, do: [{ set: { read: true } }] }";
+
+    // One that can never happen makes nothing possible for the next.
+    expect(stuckIn([waits, after])).toEqual([
+      'ask.when "when" can never hold: nothing ever gives "letters#read" such a value',
+      'end.when "when" can never hold: nothing ever gives "letters#told" such a value',
+    ]);
+    expect(stuckIn([after, waits, reads])).toEqual([]);
+    expect(stuckIn([waits], { "code/index.js": "" })).toEqual([]);
+
+    expect(
+      stuckIn([
+        "{ id: self, when: { read: true }, do: [{ set: { read: true } }] }",
+        "{ id: both, when: { free: true, stage: 3 }, do: [{ set: { stage: 2 } }] }",
+        "{ id: neither, when: { not: { any: [{ stage: 1 }, { free: true }] } }, do: [{ tell: No. }] }",
+        "{ id: inner, when: { log.open: true }, do: [{ tell: No. }] }",
+      ]).map((line) => line.split(".")[0]),
+    ).toEqual(["self", "both", "neither", "inner"]);
+
+    expect(
+      stuckIn([
+        "{ id: grow, event: Something grows, do: [{ add: { count: 1 } }, { set: { log.open: true } }] }",
+        "{ id: many, when: { count: { min: 3 } }, do: [{ tell: Many. }] }",
+        "{ id: inner, when: { log.open: true }, do: [{ tell: Open. }] }",
+        "{ id: whole, when: { log: { has: open } }, do: [{ tell: Yes. }] }",
+        "{ id: either, when: { any: [{ read: true }, { free: true }] }, do: [{ tell: Yes. }] }",
+        "{ id: not-yet, when: { not: { read: true } }, do: [{ tell: Yes. }] }",
+      ]),
+    ).toEqual([]);
   });
 
   it("points at the written field, also where entries were taken apart", () => {
@@ -890,14 +961,10 @@ describe("buildLibrary: triggers", () => {
     expect(msgOf("secret-state")).toBe('unknown state "w#secret-s"');
     expect(msgOf("secret-thing")).toBe('unknown thing "w#secret-t"');
     expect(
-      lib.problems
-        .filter((p) => p.item === "secret-has")
-        .map((p) => p.message),
+      lib.problems.filter((p) => p.item === "secret-has").map((p) => p.message),
     ).toEqual(['unknown thing "w#secret-t"', 'unknown holder "w#spy"']);
     expect(
-      lib.problems
-        .filter((p) => p.item === "secret-at")
-        .map((p) => p.message),
+      lib.problems.filter((p) => p.item === "secret-at").map((p) => p.message),
     ).toEqual(['unknown character "w#spy"', 'unknown place "w#vault"']);
     expect(msgOf("locked-thing")).toContain("by: owner");
     expect(msgOf("reveal-foreign")).toContain('only target an item of "ext"');

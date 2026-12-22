@@ -160,7 +160,10 @@ describe("evaluateCondition (three-valued, has, at)", () => {
       evaluateCondition({ at: { who: "w#b", place: "w#pier" } }, draft),
     ).toBe(false);
     expect(
-      evaluateCondition({ not: { at: { who: "w#b", place: "w#pier" } } }, draft),
+      evaluateCondition(
+        { not: { at: { who: "w#b", place: "w#pier" } } },
+        draft,
+      ),
     ).toBe(true);
 
     // Choosing character `a` as player folds `a`'s stock & location into PLAYER.
@@ -204,7 +207,10 @@ describe("runConditionTriggers", () => {
     ]);
 
     let entries: LogEntry[] = [];
-    const step = (turn: number, opts: { setOil?: number; rand?: number } = {}) => {
+    const step = (
+      turn: number,
+      opts: { setOil?: number; rand?: number } = {},
+    ) => {
       const draft = new Draft(library, foldLog(entries), turn);
       if (opts.setOil !== undefined) {
         draft.change(
@@ -478,7 +484,10 @@ describe("runConditionTriggers", () => {
     const hd1 = new Draft(heldLib, foldLog([]), 1);
     runConditionTriggers(hd1, () => 0.5);
     hd1.push({ type: "story", actions: [], text: "T1.", choices: [] });
-    hd1.change({ kind: "keeper" }, { state: "w#ready", set: true, why: "ready" });
+    hd1.change(
+      { kind: "keeper" },
+      { state: "w#ready", set: true, why: "ready" },
+    );
     runConditionTriggers(hd1, () => 0.5);
     expect(hd1.value({ kind: "host" }, "w#score")).toBe(1);
     const hd2 = new Draft(
@@ -536,7 +545,10 @@ describe("runConditionTriggers", () => {
         start: "s",
         items: [
           makeNote("w", "s"),
-          makeNote("w", "truth", { secret: true, text: "The mirror is cracked." }),
+          makeNote("w", "truth", {
+            secret: true,
+            text: "The mirror is cracked.",
+          }),
           makeChar("w", "mara"),
           makeThing("w", "letter", {
             secret: true,
@@ -1114,7 +1126,13 @@ describe("runConditionTriggers", () => {
           makeTrigger("w", "reward", {
             when: { state: "w#trust[*]", test: { is: 1 } },
             do: [
-              { kind: "give", thing: "w#coin", from: NONE, to: PLAYER, count: 1 },
+              {
+                kind: "give",
+                thing: "w#coin",
+                from: NONE,
+                to: PLAYER,
+                count: 1,
+              },
             ],
           }),
         ],

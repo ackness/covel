@@ -39,6 +39,7 @@ export {
   type DescribeContext,
   type MergeRuleLockResult,
   type PlainLanguage,
+  type RuleFindings,
   type TranslateRulesOptions,
   type TranslateRulesResult,
 } from "./rules/index.js";

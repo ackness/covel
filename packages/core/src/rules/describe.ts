@@ -18,6 +18,7 @@ import {
   type TriggerAction,
   type TriggerItem,
 } from "../types.js";
+import type { StuckRule } from "./lock.js";
 
 export type PlainLanguage = "zh" | "en";
 
@@ -63,16 +64,31 @@ export function describeRule(
     readonly package?: LoadedPackage;
     readonly packageId: string;
     readonly language?: string;
+    readonly stuck?: StuckRule;
   },
 ): string {
   if (rule.items.length === 0) return "";
+  const { stuck, ...rest } = ctx;
   const language = pickPlainLanguage(ctx.language, rule.sentence);
-  return describeRuleItems(rule.items, {
-    library: ctx.library,
-    package: ctx.package,
-    packageId: ctx.packageId,
-    language,
-  });
+  const plain = { ...rest, language };
+  const text = describeRuleItems(rule.items, plain);
+  if (!stuck) return text;
+  const lookup = buildLookup(rule.items, plain);
+  const names = stuck.states.map((s) => formatStateRef(s, lookup, plain));
+  return `${text}\n${formatStuck(names, stuck.partly, language)}`;
+}
+
+function formatStuck(
+  names: readonly string[],
+  partly: boolean,
+  language: PlainLanguage,
+): string {
+  if (language === "zh") {
+    const list = names.map((n) => `「${n}」`).join("、");
+    return `注意：这条规则${partly ? "有一部分" : ""}不会发生。它在等${list}变成要求的样子，但没有哪条能发生的规则会这样改。`;
+  }
+  const list = names.map((n) => `"${n}"`).join(", ");
+  return `Note: ${partly ? "part of this rule" : "this rule"} can never happen. It waits for ${list}, and no rule that can happen ever sets that.`;
 }
 
 /** Renders a list of translated rule items (states first, then triggers) into plain language. */

@@ -179,6 +179,8 @@ async function translateBatch(params: {
   ];
 
   const accepted = new Map<number, LockRuleEntry>();
+  /** Sound, but it can never happen. Stands when the retry brings nothing better. */
+  const doubtful = new Map<number, LockRuleEntry>();
   const lastErrors = new Map<number, string>();
   let attempts = 0;
   let activeStep: number | undefined;
@@ -255,6 +257,13 @@ async function translateBatch(params: {
           }
         }
 
+        if (attempts < TRANSLATE_MAX_ATTEMPTS)
+          for (const [idx, reason] of findStuck(batch, accepted, lock)) {
+            doubtful.set(idx, accepted.get(idx)!);
+            accepted.delete(idx);
+            pushErr(idx, reason);
+          }
+
         const missingNums: number[] = [];
         for (let i = 0; i < batch.length; i++) {
           if (accepted.has(i)) continue;
@@ -314,7 +323,7 @@ async function translateBatch(params: {
   for (let i = 0; i < batch.length; i++) {
     const rule = batch[i]!;
     const norm = normalizeSentence(rule.sentence);
-    const okEntry = accepted.get(i);
+    const okEntry = accepted.get(i) ?? doubtful.get(i);
     if (okEntry) {
       translations.set(norm, okEntry);
       continue;
@@ -331,6 +340,35 @@ async function translateBatch(params: {
   }
 
   return { translations, ...(batchError ? { error: batchError } : {}) };
+}
+
+/** Accepted rules that wait for something which no rule of the package brings about. */
+function findStuck(
+  batch: readonly LoadedRule[],
+  accepted: ReadonlyMap<number, LockRuleEntry>,
+  lock: OpenRuleLock,
+): [number, string][] {
+  const taken = new Set(lock.authorNames);
+  const others = lock.pkg.rules.filter((rule) => !batch.includes(rule));
+  const entries = [
+    ...others.flatMap((rule) => lock.entryOf(rule) ?? []),
+    ...accepted.values(),
+  ].map((entry) => ({
+    ...entry,
+    items: entry.items && renameRuleItems(entry.items, taken, lock.info.id),
+  }));
+  const stuck = lock.stuck(entries);
+  return [...accepted].flatMap(([idx, { sentence }]) => {
+    const found = stuck.get(normalizeSentence(sentence));
+    if (!found) return [];
+    const names = found.states.map((s) => `"${s}"`).join(", ");
+    return [
+      [
+        idx,
+        `its "when" waits for ${names}, which is locked and which no rule ever sets to that. If this sentence tells how it comes about, make that an "event" and "set" the state here`,
+      ],
+    ];
+  });
 }
 
 /** Reading the lock decides these; in the file they would only confuse. */

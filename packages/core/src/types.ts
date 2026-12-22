@@ -512,7 +512,8 @@ export type TriggerStatusName =
   | "reset";
 
 export type EventBasis =
-  | { readonly by: "host" }
+  /** because: what makes its sentence true, in the host's words. */
+  | { readonly by: "host"; readonly because?: string }
   | {
       readonly by: "judge";
       /** From a decision model. Not a chance of success in the game. */

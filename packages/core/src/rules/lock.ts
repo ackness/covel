@@ -10,6 +10,7 @@ import {
   LOCK_FILE,
   normalizeSentence,
   readRawRuleLock,
+  stuckTriggers,
 } from "../items/index.js";
 import {
   formatRef,
@@ -80,6 +81,18 @@ export interface OpenRuleLock {
     rule: LoadedRule,
     items: readonly RawRuleItem[] | undefined,
   ) => string[];
+  /** Which rules can never act once all of these are in force, by normalized sentence. */
+  readonly stuck: (
+    entries: Iterable<LockRuleEntry>,
+  ) => ReadonlyMap<string, StuckRule>;
+}
+
+/** A rule that waits for a value which nothing ever sets. */
+export interface StuckRule {
+  /** Whether that is so for only some of its triggers. */
+  readonly partly: boolean;
+  /** Refs of the states it waits for. */
+  readonly states: readonly string[];
 }
 
 const fail = (error: string): Failed => ({ ok: false, error });
@@ -151,6 +164,33 @@ export function openRuleLock(
     return found;
   };
 
+  const stuck: OpenRuleLock["stuck"] = (some) => {
+    const rules = [...some]
+      .filter((e) => e.items)
+      .map((e) => ({ ...e, confirmed: true }));
+    const { loaded, library } = read(formatRuleLock({ rules }));
+    const coded = new Set(
+      [loaded, ...withPackages].filter((p) => p.hasCode).map((p) => p.info?.id),
+    );
+    const found = new Map(
+      stuckTriggers(library.items, (id) => coded.has(id)).map((s) => [
+        s.trigger.ref,
+        s.states,
+      ]),
+    );
+    const out = new Map<string, StuckRule>();
+    for (const { sentence, items } of loaded.rules) {
+      const own = items.filter((i) => i.type === "trigger");
+      const waiting = own.filter((i) => found.has(i.ref));
+      if (waiting.length === 0) continue;
+      out.set(normalizeSentence(sentence), {
+        partly: waiting.length < own.length,
+        states: [...new Set(waiting.flatMap((i) => found.get(i.ref)!))],
+      });
+    }
+    return out;
+  };
+
   const entries = new Map(
     lock.entries.map((e) => [normalizeSentence(e.sentence), e]),
   );
@@ -166,21 +206,31 @@ export function openRuleLock(
     entryOf: (rule) => entries.get(normalizeSentence(rule.sentence)),
     stale: lock.entries.filter((e) => !seen.has(normalizeSentence(e.sentence))),
     check,
+    stuck,
   };
+}
+
+export interface RuleFindings {
+  readonly errors: readonly string[];
+  readonly stuck?: StuckRule;
 }
 
 /** What is wrong with the translated rules of a package, by index in `rules`. */
 export function checkLockRules(
   files: PackageFiles,
   withPackages?: readonly LoadedPackage[],
-): Map<number, readonly string[]> {
-  const out = new Map<number, readonly string[]>();
+): Map<number, RuleFindings> {
+  const out = new Map<number, RuleFindings>();
   const lock = openRuleLock(files, withPackages);
   if (!lock.ok) return out;
-  lock.pkg.rules.forEach((rule, i) => {
+  const { rules } = lock.pkg;
+  const allStuck = lock.stuck(rules.flatMap((r) => lock.entryOf(r) ?? []));
+  rules.forEach((rule, i) => {
     const items = lock.entryOf(rule)?.items;
     const errors = items ? lock.check(rule, items) : [];
-    if (errors.length > 0) out.set(i, errors);
+    const stuck = allStuck.get(normalizeSentence(rule.sentence));
+    if (errors.length > 0 || stuck)
+      out.set(i, { errors, ...(stuck ? { stuck } : {}) });
   });
   return out;
 }

@@ -2,7 +2,13 @@
  * What a state may hold and how a change is applied. Every write goes through
  * applyChange, whoever asks for it.
  */
-import type { ChangeRequest, FieldSpecs, Json, ValueSpec } from "./types.js";
+import type {
+  ChangeRequest,
+  Comparison,
+  FieldSpecs,
+  Json,
+  ValueSpec,
+} from "./types.js";
 
 const MAX_TEXT = 4_000;
 const MAX_LIST = 200;
@@ -81,6 +87,39 @@ export function sameJson(a: Json | undefined, b: Json | undefined): boolean {
     keys.length === Object.keys(b).length &&
     keys.every((key) => Object.hasOwn(b, key) && sameJson(a[key], b[key]))
   );
+}
+
+/** Undefined while there is no value: then the test is neither met nor missed. */
+export function compareValue(
+  value: Json | undefined,
+  test: Comparison,
+): boolean | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (test.is !== undefined && !sameJson(value, test.is)) return false;
+  if (test.not !== undefined && sameJson(value, test.not)) return false;
+  if (test.min !== undefined && (typeof value !== "number" || value < test.min))
+    return false;
+  if (test.max !== undefined && (typeof value !== "number" || value > test.max))
+    return false;
+  if (test.in !== undefined && !test.in.some((c) => sameJson(value, c)))
+    return false;
+  if (test.has !== undefined) {
+    if (Array.isArray(value)) {
+      return value.some(
+        (e) =>
+          sameJson(e, test.has) ||
+          (typeof test.has === "string" &&
+            isRecord(e) &&
+            (e.id === test.has || e.name === test.has)),
+      );
+    }
+    return (
+      isRecord(value) &&
+      typeof test.has === "string" &&
+      Object.hasOwn(value, test.has)
+    );
+  }
+  return true;
 }
 
 /** Why a value does not fit, as a phrase after the value's name; undefined when it fits. */

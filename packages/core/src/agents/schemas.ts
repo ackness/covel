@@ -209,13 +209,18 @@ export const SETTLE_TOOL: ModelTool = {
         items: objSchema(
           {
             event: STR,
+            because: {
+              type: "string",
+              description:
+                "What was said or done this turn that makes every part of its sentence true.",
+            },
             case: {
               type: "integer",
               minimum: 1,
               description: "1-based case number, when the event has cases.",
             },
           },
-          ["event"],
+          ["event", "because"],
         ),
       },
     },

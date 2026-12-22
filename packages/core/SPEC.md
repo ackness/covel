@@ -319,7 +319,8 @@ made from the trigger by code, not by the model:
 `covel rules <dir> --confirm 1,3` (or `all`) puts those in force. What they became is
 kept in `covel.lock.yaml`, which belongs to the package: publish it, do not edit it. A
 rule is not in force while it is not translated, not confirmed, or changed since.
-`covel check` names those; the rest of the package works. When a rule needs something
+`covel check` names those; the rest of the package works. Both also point out what can
+never happen, because it waits for a locked state that nothing sets to that value. When a rule needs something
 that is not there, a thing nobody defined, say, you are told what is missing. The same
 command with `--model` translates again what does not fit the package any more, and you
 confirm it again.

@@ -31,6 +31,7 @@ import {
   type LocatedState,
   type ResolvedRef,
 } from "./resolve.js";
+import { stuckTriggers } from "./stuck.js";
 import { resolveTrigger, type TriggerScope } from "./trigger-resolve.js";
 
 const ABILITY_NAME = /^[a-z][a-zA-Z0-9_-]{0,40}$/;
@@ -140,6 +141,20 @@ export function buildLibrary(
     if (resolved) items.set(item.ref, resolved);
     else items.delete(item.ref);
   }
+  for (const { trigger, states } of stuckTriggers(
+    items,
+    (pkg) => active.get(pkg)?.hasCode ?? false,
+  ))
+    reportAt(
+      problems,
+      itemWho(trigger),
+      `"when" can never hold: nothing ever gives ${states.map((s) => `"${s}"`).join(" or ")} such a value`,
+      {
+        field: "when",
+        hint: 'it is locked with "by: owner", so a trigger of its package has to set it',
+        notice: true,
+      },
+    );
   resolveAbout(items, makeLibrary(base), problems);
   matchTypes(items, problems);
   return makeLibrary({
