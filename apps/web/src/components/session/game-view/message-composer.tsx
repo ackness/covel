@@ -11,6 +11,7 @@ import type { CommandFeedback } from "./use-game-view-composer.js";
 import type { ComposerModes } from "./use-composer-modes.js";
 import { ComposerFields } from "./composer-fields.js";
 import { ComposerModeBar } from "./composer-mode-bar.js";
+import { useNoticeAnchor } from "@/components/ui/notice-host.js";
 import {
   executionTone,
   type ExecutionPresentation,
@@ -75,6 +76,8 @@ export function MessageComposer({
   const locale = i18n.resolvedLanguage ?? i18n.language;
   const selectedCommandRef = useRef<HTMLButtonElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const composerRef = useRef<HTMLDivElement>(null);
+  useNoticeAnchor(composerRef, "bottom");
   const isPlaying = session.status === "active" && session.phase === "playing";
   const isEnded = session.status === "ended";
   const mode = composerModes?.mode;
@@ -111,6 +114,7 @@ export function MessageComposer({
     // (composer still usable — submitting steers it) while nothing blocks it.
     // E2E reads both instead of inferring turn state from `input:disabled`.
     <div
+      ref={composerRef}
       data-testid="game-composer"
       data-executing={executing}
       data-blocked={composerBlocked}

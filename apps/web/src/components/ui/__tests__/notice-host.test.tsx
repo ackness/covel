@@ -197,3 +197,40 @@ it("clears the notice inset when the right panel collapses", async () => {
   window.dispatchEvent(new Event("resize"));
   await waitFor(() => expect(inset()).toBe(""));
 });
+
+it("caps notice cards above a registered bottom anchor and clears it on collapse", async () => {
+  let height = 96;
+  function BottomComposerAnchor() {
+    const ref = useRef<HTMLDivElement>(null);
+    useNoticeAnchor(ref, "bottom");
+    return (
+      <div
+        ref={(element) => {
+          ref.current = element;
+          if (element)
+            element.getBoundingClientRect = () =>
+              ({
+                top: window.innerHeight - height,
+                bottom: window.innerHeight,
+                height,
+              }) as DOMRect;
+        }}
+      />
+    );
+  }
+
+  const inset = () =>
+    document.documentElement.style.getPropertyValue(
+      "--covel-notice-bottom-inset",
+    );
+  render(
+    <>
+      <NoticeHost />
+      <BottomComposerAnchor />
+    </>,
+  );
+  await waitFor(() => expect(inset()).toBe("104px"));
+  height = 0;
+  window.dispatchEvent(new Event("resize"));
+  await waitFor(() => expect(inset()).toBe(""));
+});

@@ -245,6 +245,7 @@ export async function editedPublication(
     ...publication,
     record: {
       ...world,
+      locale: record.locale,
       currentRevisionId: record.currentRevisionId,
       lore: publicContent.lore,
       dimensions: record.dimensions,

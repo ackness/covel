@@ -14,7 +14,12 @@ import {
   sessionEventBus,
 } from "./session/session-events.js";
 import { withSettledSessionLock } from "./plugin-rpc/settled-request.js";
-import { defaultSessionSeats, sessionContentLocale } from "@covel/shared";
+import {
+  WORLD_EDITIONS_KEY,
+  defaultSessionSeats,
+  sessionContentLocale,
+  worldEditionLocales,
+} from "@covel/shared";
 /**
  * Session routes — RESTful CRUD + session-scoped plugin management.
  *
@@ -379,6 +384,21 @@ sessionRoutes.post("/", async (c) => {
         locale: contentLocale.locale,
       })
     : undefined;
+  const effectiveLocale =
+    inventory?.revision &&
+    (world?.currentRevisionId !== undefined ||
+      worldEditionLocales(world ?? undefined).length === 0) &&
+    !inventory.revision.availableLocales.includes(contentLocale.locale)
+      ? sessionContentLocale(
+          {
+            locale: inventory.revision.defaultLocale,
+            metadata: {
+              [WORLD_EDITIONS_KEY]: inventory.revision.availableLocales,
+            },
+          },
+          requestedLocale,
+        )
+      : contentLocale;
   const requiredContracts = [
     ...new Set([
       ...(rawWorldId ? worldRequiredContracts(world) : []),
@@ -496,7 +516,7 @@ sessionRoutes.post("/", async (c) => {
   const plan = inventory?.revision
     ? await planBinding(
         inventory.revision,
-        contentLocale.locale,
+        effectiveLocale.locale,
         catalogue,
         selection.active,
       )
@@ -507,7 +527,7 @@ sessionRoutes.post("/", async (c) => {
     // The untrusted request locale was validated above: it flows into
     // locale-variant file-path construction (world-data importer) and
     // localized prompt text, so it is never stored verbatim.
-    locale: contentLocale.locale,
+    locale: effectiveLocale.locale,
     status: "active",
     phase,
     completedPlayerTurns: 0,
@@ -761,7 +781,7 @@ sessionRoutes.post("/", async (c) => {
     (pluginId) =>
       !pluginHasTextIn(
         pluginRegistry.get(pluginId)?.languages,
-        contentLocale.locale,
+        effectiveLocale.locale,
       ),
   );
 
@@ -779,7 +799,7 @@ sessionRoutes.post("/", async (c) => {
   void c.get("appEvents")?.emit("SessionCreated", {
     sessionId: id,
     worldId: rawWorldId ?? "",
-    locale: contentLocale.locale,
+    locale: effectiveLocale.locale,
   });
 
   // `ownerToken` is returned exactly once — it is never readable again
@@ -790,7 +810,7 @@ sessionRoutes.post("/", async (c) => {
       ownerToken: owner.token,
       // Present when the world has no edition in the requested language and
       // the session is in the world's own language instead.
-      ...(contentLocale.changed ? { requestedLocale } : {}),
+      ...(effectiveLocale.changed ? { requestedLocale } : {}),
       // Active plugins with no labels in the session's language: their
       // panels show English. Never a reason to refuse the session.
       ...(untranslatedPlugins.length > 0

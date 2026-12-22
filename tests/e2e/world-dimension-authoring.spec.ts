@@ -124,11 +124,18 @@ test("portable dimensions survive editor save, hydration and opening, and an exp
     expect(
       parse(
         await readFile(
-          path.join(directory, id, "data/dimensions.yaml"),
+          path.join(directory, id, "content/dimensions.yaml"),
           "utf8",
         ),
       ),
-    ).toEqual(dimensions);
+    ).toEqual([
+      {
+        contract: "world.dimensions@1",
+        key: "alarm",
+        order: 0,
+        value: dimensions.alarm,
+      },
+    ]);
     await seedBrowserSettings(page, {
       "ui.onboardedVersion": ONBOARDING_VERSION,
       "ui.locale": "en-US",

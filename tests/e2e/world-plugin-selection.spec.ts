@@ -173,10 +173,15 @@ test("local world selection survives preparation, hydration, the opening, the fi
         tags: ["frontier"],
         metadata: {
           plugins,
-          contractData: [
+        },
+        publicContent: {
+          lore: "One relay, one lamp, one long night.",
+          records: [
             {
               contract: "quests@1",
               key: "relay",
+              visibility: "public",
+              order: 0,
               value: {
                 id: "relay",
                 name: "Keep the lamp",
@@ -185,6 +190,8 @@ test("local world selection survives preparation, hydration, the opening, the fi
               },
             },
           ],
+          assets: [],
+          localeOverlays: {},
         },
       });
       return world.id as string;
@@ -214,12 +221,17 @@ test("local world selection survives preparation, hydration, the opening, the fi
     const dice = advanced
       .locator('[data-plugin-id="dice-check"]')
       .getByRole("switch");
-    await expect(dice).toHaveAttribute("aria-checked", "true");
-    await expect(
-      advanced.locator('[data-plugin-id="core-quest"]').getByRole("switch"),
-    ).toHaveAttribute("aria-checked", "true");
-    await dice.click();
+    const quest = advanced
+      .locator('[data-plugin-id="core-quest"]')
+      .getByRole("switch");
+    // Story Only uses explicit-only selection, dropping world recommendations
+    // and inferred data receivers until a standard pack is selected again.
+    await expect(dice).toHaveAttribute("aria-checked", "false");
+    await expect(quest).toHaveAttribute("aria-checked", "false");
     await initial.click();
+    await expect(dice).toHaveAttribute("aria-checked", "true");
+    await expect(quest).toHaveAttribute("aria-checked", "true");
+    await dice.click();
     await expect(dice).toHaveAttribute("aria-checked", "false");
     await alternative.click();
     await expect(dice).toHaveAttribute("aria-checked", "false");
@@ -229,6 +241,7 @@ test("local world selection survives preparation, hydration, the opening, the fi
     await openingPack.click();
     await expect(openingPack).toHaveAttribute("aria-pressed", "true");
     await expect(dice).toHaveAttribute("aria-checked", "false");
+    await expect(quest).toHaveAttribute("aria-checked", "true");
     await expect(
       advanced.locator('[data-plugin-id="pregame"]').getByRole("switch"),
     ).toHaveAttribute("aria-checked", "true");

@@ -18,7 +18,7 @@ import { NoticeView } from "./notice-parts.js";
 const DEFAULT_TOP = "4rem";
 const GAP_PX = 8;
 
-const anchors = new Map<Element, "top" | "right">();
+const anchors = new Map<Element, "top" | "right" | "bottom">();
 const anchorListeners = new Set<() => void>();
 function anchorsChanged(): void {
   for (const listener of [...anchorListeners]) listener();
@@ -26,7 +26,7 @@ function anchorsChanged(): void {
 
 export function useNoticeAnchor(
   ref: RefObject<Element | null>,
-  edge: "top" | "right" = "top",
+  edge: "top" | "right" | "bottom" = "top",
   enabled = true,
 ): void {
   useEffect(() => {
@@ -53,12 +53,15 @@ function useNoticePosition(): void {
       frame = 0;
       let bottom = 0;
       let rightInset = 0;
+      let bottomInset = 0;
       for (const [element, edge] of anchors) {
         const rect = element.getBoundingClientRect();
         if (edge === "top" && rect.height > 0)
           bottom = Math.max(bottom, rect.bottom);
         if (edge === "right" && rect.width > 0)
           rightInset = Math.max(rightInset, window.innerWidth - rect.left);
+        if (edge === "bottom" && rect.height > 0)
+          bottomInset = Math.max(bottomInset, window.innerHeight - rect.top);
         if (resizeObserver && !observed.has(element)) {
           resizeObserver.observe(element);
           observed.add(element);
@@ -83,6 +86,12 @@ function useNoticePosition(): void {
           `${Math.ceil(rightInset)}px`,
         );
       else root.removeProperty("--covel-notice-right-inset");
+      if (bottomInset > 0)
+        root.setProperty(
+          "--covel-notice-bottom-inset",
+          `${Math.ceil(bottomInset + GAP_PX)}px`,
+        );
+      else root.removeProperty("--covel-notice-bottom-inset");
     };
     function schedule() {
       if (frame) return;
@@ -99,6 +108,9 @@ function useNoticePosition(): void {
       document.documentElement.style.removeProperty("--covel-notice-top");
       document.documentElement.style.removeProperty(
         "--covel-notice-right-inset",
+      );
+      document.documentElement.style.removeProperty(
+        "--covel-notice-bottom-inset",
       );
     };
   }, []);
@@ -204,6 +216,7 @@ export function NoticeHost() {
 
   const top = `var(--covel-notice-top, ${DEFAULT_TOP})`;
   const right = "calc(1rem + var(--covel-notice-right-inset, 0px))";
+  const maxHeight = `calc(100dvh - ${top} - var(--covel-notice-bottom-inset, 4rem))`;
   const column =
     "pointer-events-none fixed flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-2 max-sm:left-4 max-sm:w-auto";
   // Every child of <body> is its own stacking context at z-index 1 (see
@@ -220,8 +233,8 @@ export function NoticeHost() {
           data-notice-cards=""
           data-covel-host-controls=""
           aria-live="polite"
-          style={{ top, right }}
-          className={`${column} z-30 max-h-[calc(100dvh-8rem)] overflow-y-auto`}
+          style={{ top, right, maxHeight }}
+          className={`${column} z-30 overflow-y-auto`}
         >
           {cards.map(({ notice }) => (
             <NoticeView

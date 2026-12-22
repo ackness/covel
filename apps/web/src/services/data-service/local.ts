@@ -457,8 +457,10 @@ export class LocalDataService implements DataService {
     const existingWithContent = existing as StoreWorldRecord & {
       publicContent?: WorldPublicContent;
     };
-    const nextPublicContent = existingWithContent.publicContent
-      ? syncWorldPublicContent(existingWithContent.publicContent, {
+    const basePublicContent =
+      patch.publicContent ?? existingWithContent.publicContent;
+    const nextPublicContent = basePublicContent
+      ? syncWorldPublicContent(basePublicContent, {
           locale: patch.locale ?? existing.locale,
           name: patch.name,
           description: patch.description,

@@ -48,27 +48,29 @@ const reverseReferenceWarningSchema: z.ZodType<WorldDataImportNotice> =
 
 /** Map the shared wire contract into the frontend's local-domain shape. */
 function mapWorldRecord(value: unknown): WorldRecord {
-  const w = worldWireRecordSchema.parse(value) as WorldWireRecord;
   const raw =
-    value !== null && typeof value === "object"
+    value !== null && typeof value === "object" && !Array.isArray(value)
       ? (value as Record<string, unknown>)
-      : {};
+      : undefined;
+  const {
+    publicContent: rawPublicContent,
+    reverseReferenceWarnings: rawReverseReferenceWarnings,
+    ...wire
+  } = raw ?? {};
+  const w = worldWireRecordSchema.parse(raw ? wire : value) as WorldWireRecord;
   const publicContent =
-    raw.publicContent !== undefined
-      ? worldPublicContentSchema.safeParse(raw.publicContent)
+    rawPublicContent !== undefined
+      ? worldPublicContentSchema.safeParse(rawPublicContent)
       : undefined;
   const reverseReferenceWarnings =
-    raw.reverseReferenceWarnings !== undefined
+    rawReverseReferenceWarnings !== undefined
       ? z
           .array(reverseReferenceWarningSchema)
-          .safeParse(raw.reverseReferenceWarnings)
+          .safeParse(rawReverseReferenceWarnings)
       : undefined;
   const meta = w.metadata;
   return {
     ...w,
-    ...(typeof raw.currentRevisionId === "string"
-      ? { currentRevisionId: raw.currentRevisionId }
-      : {}),
     ...(publicContent?.success ? { publicContent: publicContent.data } : {}),
     ...(reverseReferenceWarnings?.success
       ? { reverseReferenceWarnings: reverseReferenceWarnings.data }

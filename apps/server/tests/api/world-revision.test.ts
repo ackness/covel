@@ -18,6 +18,10 @@ import {
 } from "@covel/context";
 import { buildSnapshotPayload, createWorldModelView } from "@covel/runtime";
 import { createMemoryStore, createMemoryMediaStore } from "@covel/store/memory";
+import {
+  exportSessionCheckpoint,
+  validateBrowserCheckpoint,
+} from "@covel/store/session";
 import { makeErrorHandler } from "../../src/api-error.js";
 import { worldRoutes } from "../../src/routes/api/worlds.js";
 import { sessionRoutes } from "../../src/routes/api/session.js";
@@ -1047,3 +1051,39 @@ it.each(["title", "option", "outcome"])(
     expect(keys("items")).toEqual(["one"]);
   },
 );
+
+it("persists defaultLocale on worlds created without locale and exports a valid browser checkpoint for other requested locales", async () => {
+  const { physical, request } = await setup();
+  const createdWorld = await request(
+    "/worlds",
+    {
+      id: "implicit-locale-world",
+      name: "Implicit locale",
+      description: "No explicit locale field",
+    },
+    201,
+  );
+  expect(createdWorld.locale).toBe("zh-CN");
+  const createdSession = await request(
+    "/sessions",
+    {
+      id: "implicit-locale-session",
+      worldId: "implicit-locale-world",
+      locale: "en-US",
+      plugins: [],
+    },
+    201,
+  );
+  expect(createdSession.locale).toBe("zh-CN");
+  expect(createdSession.requestedLocale).toBe("en-US");
+  const checkpoint = await exportSessionCheckpoint(
+    physical,
+    "implicit-locale-session",
+    { actionId: "init", revision: 1 },
+  );
+  expect(checkpoint).toBeTruthy();
+  const validated = validateBrowserCheckpoint(checkpoint);
+  expect(validated.session.locale).toBe("zh-CN");
+  expect(validated.worldBinding?.locale).toBe("zh-CN");
+  expect(validated.worldRevision?.availableLocales).toEqual(["zh-CN"]);
+});

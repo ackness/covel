@@ -9,11 +9,12 @@ import type {
   SessionSnapshotItem,
   TrialForkCheckResult,
   TrialForkOptions,
+  WorldContentDomainsPatch,
   WorldRecord,
   WorldSummary,
 } from "../api.js";
 
-export type WorldPatch = WorldPatchRequest;
+export type WorldPatch = WorldPatchRequest & WorldContentDomainsPatch;
 
 export interface GeneratedWorldSaveOptions {
   /** Revision baseline captured before the model request. */

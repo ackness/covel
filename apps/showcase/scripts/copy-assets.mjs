@@ -16,13 +16,14 @@ const files = {
   "world-mistport.webp": "apps/site/public/worlds/mistport.webp",
   "world-last-train.webp": "apps/site/public/worlds/last-train.webp",
   "lantern-barrow-hero.webp":
-    "worlds/lantern-barrow/media/gallery/lantern-barrow-hero.webp",
+    "worlds/lantern-barrow/assets/gallery/lantern-barrow-hero.webp",
   "bronze-tomb-doors.webp":
-    "worlds/lantern-barrow/media/gallery/bronze-tomb-doors.webp",
-  "sister-wren.webp": "worlds/lantern-barrow/media/portraits/sister-wren.webp",
+    "worlds/lantern-barrow/assets/gallery/bronze-tomb-doors.webp",
+  "sister-wren.webp":
+    "worlds/lantern-barrow/assets/portraits/sister-wren.webp",
   "seawall-night.webp":
-    "worlds/haruka-academy/media/scenes/sakurazaka-seawall-night.webp",
-  "mio.webp": "worlds/haruka-academy/media/portraits/kamishiro-mio.webp",
+    "worlds/haruka-academy/assets/scenes/sakurazaka-seawall-night.webp",
+  "mio.webp": "worlds/haruka-academy/assets/portraits/kamishiro-mio.webp",
   "zcool-xiaowei.woff2":
     "apps/web/node_modules/@fontsource/zcool-xiaowei/files/zcool-xiaowei-chinese-simplified-400-normal.woff2",
 };

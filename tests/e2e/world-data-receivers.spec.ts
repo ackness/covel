@@ -108,14 +108,19 @@ for (const mode of ["ambiguous", "disabled"] as const) {
           locale: "en-US",
           lore: "The lamp holds.",
           metadata: {
-            plugins: ["pack:narrative-only"],
-            contractData: [
+            plugins: ["pack:low-cost"],
+          },
+          publicContent: {
+            lore: "The lamp holds.",
+            records: [
               {
                 contract:
                   mode === "disabled"
                     ? "test.single-receiver-notes@1"
                     : "test.receiver-notes@1",
                 key: "lamp",
+                visibility: "public",
+                order: 0,
                 value: {
                   id: "lamp",
                   name: "Keep the lamp",
@@ -124,6 +129,8 @@ for (const mode of ["ambiguous", "disabled"] as const) {
                 },
               },
             ],
+            assets: [],
+            localeOverlays: {},
           },
         });
         return world.id as string;
@@ -177,6 +184,15 @@ for (const mode of ["ambiguous", "disabled"] as const) {
         mode === "ambiguous" ? "true" : "false",
       );
       await expect(other).toHaveAttribute("aria-checked", "false");
+      // Turn off setup plugins so the session starts straight in playing and
+      // exercises a live player turn without a setup form.
+      for (const setupPlugin of ["pregame", "world-init", "char-creator"]) {
+        const toggle = advanced
+          .locator(`[data-plugin-id="${setupPlugin}"]`)
+          .getByRole("switch");
+        if ((await toggle.getAttribute("aria-checked")) === "true")
+          await toggle.click();
+      }
       const start = page.getByRole("button", {
         name: "Start Game",
         exact: true,

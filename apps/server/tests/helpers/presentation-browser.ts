@@ -310,12 +310,11 @@ contributes:
       {
         id: "library",
         title: "Library tension",
-        file: "library.wav",
+        media: music,
         moods: ["Tense"],
       },
     ],
   });
-  await seed("soundtrack", "assets", "library.wav", { ref: music });
 
   return {
     app: boot.app,

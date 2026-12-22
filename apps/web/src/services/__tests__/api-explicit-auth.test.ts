@@ -382,3 +382,42 @@ describe("world-data notices of a new session", () => {
     expect(api.takeCreatedWorldDataNotices("sess-notices")).toEqual([]);
   });
 });
+
+describe("world response mapping", () => {
+  it("accepts reverseReferenceWarnings and publicContent on PATCH responses without failing strict wire parsing", async () => {
+    const warning = {
+      level: "warning" as const,
+      code: "condition-reference",
+      message: "Referenced condition is missing",
+    };
+    const publicContent = {
+      lore: "Updated lore",
+      records: [],
+      assets: [],
+      localeOverlays: {},
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValueOnce(
+        okJson({
+          id: "world-patch",
+          currentRevisionId: "rev-1",
+          name: "Patched world",
+          description: "Desc",
+          lore: "Updated lore",
+          locale: "en-US",
+          createdAt: "2026-01-01T00:00:00Z",
+          updatedAt: "2026-01-02T00:00:00Z",
+          reverseReferenceWarnings: [warning],
+          publicContent,
+        }),
+      ),
+    );
+    const updated = await api.updateWorld("world-patch", {
+      name: "Patched world",
+    });
+    expect(updated.currentRevisionId).toBe("rev-1");
+    expect(updated.reverseReferenceWarnings).toEqual([warning]);
+    expect(updated.publicContent).toEqual(publicContent);
+  });
+});

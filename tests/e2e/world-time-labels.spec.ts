@@ -82,14 +82,19 @@ for (const locale of ["en-US", "zh-CN"] as const) {
           id: worldId,
           name: "Portable time labels",
           locale,
-          metadata: {
-            contractData: [
+          publicContent: {
+            lore: "",
+            records: [
               {
                 contract: "world.time-definition@1",
                 key: "world",
+                visibility: "public",
+                order: 0,
                 value: { id: "world", definition },
               },
             ],
+            assets: [],
+            localeOverlays: {},
           },
         },
       });

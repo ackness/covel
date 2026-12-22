@@ -100,7 +100,7 @@ export function NoticeView({
       <div className="flex min-w-0 flex-1 flex-col gap-1 text-sm leading-tight">
         <p className="wrap-break-word font-medium">{notice.title}</p>
         {notice.body ? (
-          <p className="wrap-break-word whitespace-pre-line text-xs leading-relaxed text-muted-foreground">
+          <p className="max-h-48 overflow-y-auto wrap-break-word whitespace-pre-line text-xs leading-relaxed text-muted-foreground">
             {notice.body}
           </p>
         ) : null}
