@@ -24,7 +24,11 @@ import type {
   Problem,
   TriggerItem,
 } from "../types.js";
-import { formatTranslationFailure, pickPlainLanguage } from "./describe.js";
+import {
+  collectOriginalSentences,
+  formatTranslationFailure,
+  pickPlainLanguage,
+} from "./describe.js";
 import { renameRuleItems, wordsIn } from "./rename.js";
 import {
   discoverEffects,
@@ -129,6 +133,8 @@ export interface RuleLockInspection {
   readonly library: Library;
   /** Pre-replacement world triggers so `replaces` renders before vs after cleanly. */
   readonly originals?: ReadonlyMap<string, TriggerItem>;
+  /** Safe public source sentences for replaceable world triggers. */
+  readonly originalSentences?: ReadonlyMap<string, string>;
   readonly sentences: readonly RuleSentence[];
   readonly findings: ReadonlyMap<number, RuleFindings>;
   /** Lock effect entries still in source that are currently unused. */
@@ -418,6 +424,11 @@ export function inspectRuleLock(
       package: lock.pkg,
       library: assembled.library,
       originals: assembled.originals,
+      originalSentences: collectOriginalSentences(
+        assembled.active.values(),
+        assembled.library,
+        assembled.originals,
+      ),
       sentences: lock.sentences,
       findings: checkLockSentences(lock),
       inactiveEffects: lock.inactiveEffects,
@@ -459,6 +470,11 @@ export function inspectRuleLock(
     package: pkg,
     library,
     originals: assembled.originals,
+    originalSentences: collectOriginalSentences(
+      assembled.active.values(),
+      library,
+      assembled.originals,
+    ),
     sentences,
     findings: new Map(),
     inactiveEffects: 0,

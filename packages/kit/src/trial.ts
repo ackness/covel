@@ -19,6 +19,7 @@ import { parse as parseYaml } from "yaml";
 import {
   buildLibrary,
   loadPackage,
+  openGame,
   type DecisionModel,
   type Library,
   type LoadedPackage,
@@ -36,7 +37,12 @@ import {
 import { lockFile, type FileLock } from "./lock.js";
 import { inspectJudgeSlot, inspectSlot, type SlotTarget } from "./model.js";
 import { readPackageDir } from "./read-dir.js";
-import { runTrialGame, writeJsonAtomic } from "./trial-game.js";
+import { ephemeralStore } from "./store.js";
+import {
+  agreeArmExtensions,
+  runTrialGame,
+  writeJsonAtomic,
+} from "./trial-game.js";
 import {
   formatScoreReport,
   formatSummaryTable,
@@ -279,6 +285,27 @@ export async function runTrial(options: TrialOptions): Promise<TrialRunResult> {
     // Print the plan and code notice before importing any code or calling a model.
     options.print?.(planText);
 
+    const initialStopped =
+      pending.length > 0 && ledger.total >= maxCalls
+        ? `call limit reached (${maxCalls})`
+        : undefined;
+
+    // Validate code imports, game opening, and extension consent BEFORE writing
+    // setup.json or calling any model so a broken arm leaves --out clean.
+    let armInputs: Map<string, ArmInput> | undefined;
+    if (pending.length > 0 && !initialStopped) {
+      const prepared = await prepareArmInputs(
+        loadedArms,
+        pendingArms,
+        spec.language,
+      );
+      if (typeof prepared === "string") {
+        options.print?.(prepared);
+        return { exitCode: 1, output: prepared };
+      }
+      armInputs = prepared;
+    }
+
     mkdirSync(options.outDir, { recursive: true });
     if (!existsSync(setupPath)) {
       writeJsonAtomic(setupPath, `${JSON.stringify(setup, null, 2)}\n`);
@@ -288,10 +315,7 @@ export async function runTrial(options: TrialOptions): Promise<TrialRunResult> {
     const counter: CallCounter = {
       count: ledger.total,
       max: maxCalls,
-      stopped:
-        pending.length > 0 && ledger.total >= maxCalls
-          ? `call limit reached (${maxCalls})`
-          : undefined,
+      stopped: initialStopped,
       stop(reason) {
         this.stopped ??= reason;
       },
@@ -313,18 +337,12 @@ export async function runTrial(options: TrialOptions): Promise<TrialRunResult> {
     const results = new Map<string, GameMetrics>(existing);
     let workerError: string | undefined;
 
-    if (pending.length > 0 && !counter.stopped) {
-      const armInputs = await prepareArmInputs(loadedArms, pendingArms);
-      if (typeof armInputs === "string") {
-        options.print?.(armInputs);
-        return { exitCode: 1, output: armInputs };
-      }
-
+    if (pending.length > 0 && !counter.stopped && armInputs) {
       let cursor = 0;
       const worker = async (): Promise<void> => {
         while (cursor < pending.length && !counter.stopped) {
           const job = pending[cursor++]!;
-          const input = armInputs.get(job.arm)!;
+          const input = armInputs!.get(job.arm)!;
           try {
             results.set(
               job.runDir,
@@ -573,9 +591,14 @@ interface ArmInput {
   readonly code: ReadonlyMap<string, PackageCode>;
 }
 
+const preflightModel: Model = async () => {
+  throw new Error("unexpected model call during trial preflight");
+};
+
 async function prepareArmInputs(
   loadedArms: ReadonlyMap<string, PackageWithDir[]>,
   neededArms: ReadonlySet<string>,
+  language?: string,
 ): Promise<Map<string, ArmInput> | string> {
   const inputs = new Map<string, ArmInput>();
   for (const arm of neededArms) {
@@ -584,12 +607,34 @@ async function prepareArmInputs(
     try {
       code = await loadPackageCode(entries, { allowCode: true });
     } catch (err) {
-      return err instanceof Error ? err.message : String(err);
+      return `Arm "${arm}": ${err instanceof Error ? err.message : String(err)}`;
     }
     const packages = entries.map((e) => e.pkg);
     const lib = buildLibrary(packages, { code });
     const errors = collectLibraryErrors(arm, entries, lib);
     if (errors.length > 0) return errors.join("\n");
+
+    // Open each arm in memory with throwing models to catch replacement conflicts,
+    // consent failures, or silently inactive packages before spending model calls.
+    let probe;
+    try {
+      probe = await openGame({
+        id: `probe-${arm}`,
+        packages,
+        code,
+        store: ephemeralStore(),
+        models: {
+          host: preflightModel,
+          keeper: preflightModel,
+          judge: preflightModel,
+        },
+        language,
+      });
+    } catch (err) {
+      return `Arm "${arm}" failed to open: ${err instanceof Error ? err.message : String(err)}`;
+    }
+    const agreeErr = await agreeArmExtensions(probe, arm, packages);
+    if (agreeErr) return agreeErr;
     inputs.set(arm, { packages, code });
   }
   return inputs;

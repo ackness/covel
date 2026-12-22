@@ -756,7 +756,21 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
           return { ok: true };
         }
 
+        const currentPendingIds = new Set(current.packages.map((p) => p.id));
         const manifestById = new Map(manifest.packages.map((p) => [p.id, p]));
+        if (choices?.packages !== undefined) {
+          const missingFromManifest = choices.packages.find(
+            (pid) => currentPendingIds.has(pid) && !manifestById.has(pid),
+          );
+          if (missingFromManifest !== undefined) {
+            return {
+              ok: false,
+              reason: "stale",
+              pending: clonePending(current),
+              message: `Pending consent for "${missingFromManifest}" is missing from the submitted manifest; review the updated manifest before agreeing.`,
+            };
+          }
+        }
         const chosenPkgIds =
           choices?.packages !== undefined
             ? [
@@ -805,10 +819,21 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
           stillPending.has(pid),
         );
         if (missingConsent !== undefined) {
+          // Keep already-satisfied chosen packages in the returned manifest so
+          // re-submitting the same choices does not silently drop them.
+          const stalePackages = [
+            ...sim.pending.packages,
+            ...chosenPkgIds
+              .filter((pid) => !stillPending.has(pid))
+              .map((pid) => manifestById.get(pid)!),
+          ].sort((a, b) => cmpRef(a.id, b.id));
           return {
             ok: false,
             reason: "stale",
-            pending: clonePending(sim.pending),
+            pending: clonePending({
+              ...sim.pending,
+              packages: stalePackages,
+            }),
             message: `Pending consent for "${missingConsent}" changed; review the updated manifest before agreeing.`,
           };
         }

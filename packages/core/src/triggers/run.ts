@@ -5,12 +5,7 @@
  * protection, and async onTurnEnd hooks.
  */
 import { invokeTurnEnd, type AbilityEnv } from "../agents/ability.js";
-import {
-  cmpRef,
-  heldFor,
-  type Draft,
-  type HeldTrigger,
-} from "../state/index.js";
+import { cmpRef, type Draft, type HeldTrigger } from "../state/index.js";
 import {
   type EventBasis,
   type Give,
@@ -55,7 +50,7 @@ export function isPrevTurnLateFired(
   trigger: TriggerItem,
   draft: Draft,
 ): boolean {
-  const h = draft.triggerStatus(trigger.ref).handled;
+  const h = draft.triggerStatusFor(trigger).handled;
   return (
     h !== undefined &&
     h.turn === draft.turn - 1 &&
@@ -97,8 +92,8 @@ export function triggerIneligibleReason(
   draft: Draft,
   opts: CheckTriggerOptions = {},
 ): string | undefined {
-  const status = draft.triggerStatus(trigger.ref);
-  if (opts.checkNotHeld !== false && heldFor(status, trigger) !== undefined) {
+  const status = draft.triggerStatusFor(trigger);
+  if (opts.checkNotHeld !== false && status.held !== undefined) {
     return 'this event is held from an earlier turn; settle it under "held"';
   }
   if (
@@ -174,7 +169,7 @@ export function heldEventTriggers(
     [];
   for (const trigger of draft.library.triggers.values()) {
     if (!isEventTrigger(trigger)) continue;
-    const held = heldFor(draft.triggerStatus(trigger.ref), trigger);
+    const held = draft.triggerStatusFor(trigger).held;
     if (held) out.push({ trigger, held });
   }
   return out;
@@ -195,7 +190,7 @@ function activeOutcomesForGiveCheck(
   kind: GiveEventMatchKind,
   draft: Draft,
 ): readonly Outcome[] {
-  const status = draft.triggerStatus(item.ref);
+  const status = draft.triggerStatusFor(item);
   // Already settled this turn: match the exact outcome that was judged (even if it ended the game).
   if (kind === "fired" || kind === "missed" || kind === "refused") {
     const idx = status.handled?.outcome ?? 0;
@@ -205,9 +200,8 @@ function activeOutcomesForGiveCheck(
   if (item.repeat === "once" && status.firedEver) return [];
   const canRun = (o: Outcome) =>
     !(outcomeHasEnd(o) && draft.state.ending !== undefined);
-  const activeHeld = heldFor(status, item);
-  if (kind === "held" && activeHeld?.outcome !== undefined) {
-    const chosen = item.outcomes[activeHeld.outcome];
+  if (kind === "held" && status.held?.outcome !== undefined) {
+    const chosen = item.outcomes[status.held.outcome];
     return chosen && canRun(chosen) ? [chosen] : [];
   }
   return item.outcomes.filter(canRun);
@@ -251,7 +245,7 @@ export function findMatchingGiveEvents(
   const matches: GiveEventMatch[] = [];
   for (const item of draft.library.triggers.values()) {
     if (!isEventTrigger(item)) continue;
-    const status = draft.triggerStatus(item.ref);
+    const status = draft.triggerStatusFor(item);
     const thisTurn =
       status.handled?.turn === draft.turn ? status.handled.status : undefined;
 
@@ -262,7 +256,7 @@ export function findMatchingGiveEvents(
         draft,
       );
 
-    if (heldFor(status, item) !== undefined) {
+    if (status.held !== undefined) {
       if (matchesKind("held")) matches.push({ trigger: item, kind: "held" });
       continue;
     }
@@ -402,7 +396,7 @@ export function executeTriggerOutcome(
   return "fired";
 }
 
-/** Logs `reset` for every condition trigger whose `when` is now false while disarmed or holding an open cycle. */
+/** Logs `reset` for every disarmed, repeatable condition trigger whose `when` is now false. */
 function syncConditionResets(
   draft: Draft,
   triggers?: readonly TriggerItem[],
@@ -410,13 +404,8 @@ function syncConditionResets(
   const list =
     triggers ?? [...draft.library.triggers.values()].filter(isConditionTrigger);
   for (const t of list) {
-    const status = draft.triggerStatus(t.ref);
-    const hasOpenCycle = (status.heldOpenCycles?.size ?? 0) > 0;
-    if (
-      (status.armed && !hasOpenCycle) ||
-      (t.repeat === "once" && status.firedEver)
-    )
-      continue;
+    const status = draft.triggerStatusFor(t);
+    if (status.armed || (t.repeat === "once" && status.firedEver)) continue;
     if (
       evaluateCondition(t.when!, draft, t.whenPackage ?? t.package) === false
     ) {
@@ -443,14 +432,11 @@ export function runHeldNonEventTriggers(
     (t) =>
       !isEventTrigger(t) &&
       !isEachTrigger(t) &&
-      heldFor(draft.triggerStatus(t.ref), t) !== undefined,
+      draft.triggerStatusFor(t).held !== undefined,
   );
 
   for (const t of held) {
-    const status = draft.triggerStatus(t.ref);
     if (
-      (isConditionTrigger(t) &&
-        status.heldSuperseded?.has(t.package) === true) ||
       triggerIneligibleReason(t, draft, {
         checkWhen: false,
         checkNotHeld: false,
@@ -469,7 +455,7 @@ export function runHeldNonEventTriggers(
       checkWhen: false,
       checkNotHeld: false,
     });
-    if (res === "fired") syncConditionResets(draft);
+    if (res === "fired" || res === "missed") syncConditionResets(draft);
   }
 }
 

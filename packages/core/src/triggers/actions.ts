@@ -5,6 +5,7 @@
 import {
   canonicalHolder,
   packageOf,
+  triggerSharesRecord,
   type Draft,
   type GameState,
   type GiveShortfall,
@@ -32,13 +33,25 @@ export type ActionBatchResult =
 export const effectRef = (itemRef: string, field: string): string =>
   `${itemRef}.${field}`;
 
-/** Records owning package on trigger events when a replacement runs under the world trigger's ref. */
+/** Records owning package (and `shared` when sharing the original condition record) on replacement trigger events. */
 export const triggerOwnerMeta = (
-  trigger: Pick<TriggerItem, "ref" | "package">,
-): { readonly package?: string } =>
-  trigger.package !== packageOf(trigger.ref)
-    ? { package: trigger.package }
-    : {};
+  trigger: Pick<
+    TriggerItem,
+    | "ref"
+    | "package"
+    | "when"
+    | "whenPackage"
+    | "event"
+    | "each"
+    | "repeat"
+    | "forbid"
+  >,
+): { readonly package?: string; readonly shared?: true } => {
+  if (trigger.package === packageOf(trigger.ref)) return {};
+  return triggerSharesRecord(trigger)
+    ? { package: trigger.package, shared: true }
+    : { package: trigger.package };
+};
 
 export const eachTriggerRef = (triggerRef: string, itemRef: string): string =>
   `${triggerRef}[${itemRef}]`;

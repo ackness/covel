@@ -14,6 +14,7 @@ import {
 } from "./items/index.js";
 import { parseRef } from "./refs.js";
 import {
+  collectOriginalSentences,
   describeEffect,
   describeRuleItems,
   flatText,
@@ -274,6 +275,92 @@ function canonicalResolvedTrigger(trigger: TriggerItem): Json {
   };
 }
 
+/**
+ * When a replacement inherits the world trigger's condition or event and that
+ * world trigger was translated from a confirmed rule (e.g. a counting rule),
+ * includes that rule's sentence, counter states, and helper counting triggers
+ * in the consent key so changes to how the world counts re-ask.
+ */
+function canonicalOriginalWorldRule(
+  repl: ResolvedReplacement,
+  assembled: AssembledLibrary,
+): Json | undefined {
+  if (!repl.inheritedConditionOrEvent) return undefined;
+  const orig = assembled.originals.get(repl.target);
+  if (!orig) return undefined;
+  const worldPkg = assembled.active.get(orig.package);
+  if (!worldPkg?.info || worldPkg.info.kind !== "world") return undefined;
+  const rule = worldPkg.rules.find(
+    (r) =>
+      r.status === "confirmed" &&
+      r.items.some((it) => it.type === "trigger" && it.ref === orig.ref),
+  );
+  if (!rule) return undefined;
+
+  const states: StateItem[] = [];
+  const helpers: TriggerItem[] = [];
+  for (const rawItem of rule.items) {
+    if (rawItem.type === "state") {
+      const resolved = assembled.library.items.get(rawItem.ref);
+      if (resolved?.type === "state") states.push(resolved);
+    } else if (rawItem.ref !== orig.ref) {
+      const resolved = assembled.library.items.get(rawItem.ref);
+      if (resolved?.type === "trigger") helpers.push(resolved);
+    }
+  }
+  states.sort((a, b) => cmpRef(a.ref, b.ref));
+  helpers.sort((a, b) => cmpRef(a.ref, b.ref));
+  return {
+    sentence: normalizeSentence(rule.sentence),
+    states: states.map(canonicalCounterState),
+    triggers: helpers.map(canonicalResolvedTrigger),
+  };
+}
+
+function canonicalTriggerEntry(
+  trigger: TriggerItem,
+  repl: ResolvedReplacement | undefined,
+  assembled: AssembledLibrary,
+): Json {
+  const base = canonicalResolvedTrigger(trigger);
+  if (!repl) return base;
+  const originalRule = canonicalOriginalWorldRule(repl, assembled);
+  return originalRule !== undefined
+    ? { ...(base as Record<string, Json>), originalRule }
+    : base;
+}
+
+/** Captures every active trigger and view button capable of executing `(typeRef, field)`. */
+function canonicalEffectExecutors(
+  allItems: readonly Item[],
+  typeRef: string,
+  field: string,
+): Json {
+  const triggers = allItems
+    .filter(
+      (i): i is TriggerItem =>
+        i.type === "trigger" &&
+        i.each?.type === typeRef &&
+        i.outcomes.some((o) =>
+          o.do.some((a) => a.kind === "apply" && a.effect === field),
+        ),
+    )
+    .sort((a, b) => cmpRef(a.ref, b.ref))
+    .map((tr): Json => ({
+      ref: tr.ref,
+      each: { type: tr.each!.type, event: tr.each!.event },
+      ...(tr.event !== undefined ? { event: tr.event } : {}),
+      ...(tr.when !== undefined ? { when: canonicalCondition(tr.when) } : {}),
+      ...(tr.whenPackage !== undefined ? { whenPackage: tr.whenPackage } : {}),
+      ...(tr.repeat !== undefined ? { repeat: tr.repeat } : {}),
+      ...(tr.chance !== undefined ? { chance: tr.chance } : {}),
+    }));
+  const hasButton = allItems.some(
+    (i) => i.type === "view" && i.list === typeRef && i.button?.apply === field,
+  );
+  return { triggers, hasButton };
+}
+
 function canonicalEffectKey(
   item: OtherItem,
   field: string,
@@ -281,6 +368,7 @@ function canonicalEffectKey(
   effect: Effect,
   afterField: string | undefined,
   normEvents: readonly string[],
+  allItems: readonly Item[],
 ): string {
   const typeRef = item.definedBy ?? "";
   const typePackage = parseRef(typeRef)?.package ?? "";
@@ -290,6 +378,7 @@ function canonicalEffectKey(
     type: typeRef,
     typePackage,
     sentence,
+    executors: canonicalEffectExecutors(allItems, typeRef, field),
     ...(afterField !== undefined
       ? { after: afterField, events: [...normEvents] }
       : {}),
@@ -332,6 +421,11 @@ function collectConsentForPackage(
   const lang = pickPlainLanguage(language, pkg.info.name);
   const secretText = secretLabel(lang);
   const allItems = [...assembled.library.items.values()];
+  const originalSentences = collectOriginalSentences(
+    assembled.active.values(),
+    assembled.library,
+    assembled.originals,
+  );
   const descCtx: DescribeContext = {
     library: assembled.library,
     package: pkg,
@@ -339,6 +433,7 @@ function collectConsentForPackage(
     language: lang,
     redactSecrets: true,
     originals: assembled.originals,
+    originalSentences,
   };
 
   const targets = new Set<string>();
@@ -417,7 +512,9 @@ function collectConsentForPackage(
         kind: "rule",
         sentence: normalizeSentence(rule.sentence),
         states: ruleStates.map(canonicalCounterState),
-        triggers: orderedTriggers.map(canonicalResolvedTrigger),
+        triggers: ruleTriggers.map((e) =>
+          canonicalTriggerEntry(e.trigger, e.repl, assembled),
+        ),
       }),
     });
   }
@@ -464,7 +561,7 @@ function collectConsentForPackage(
       text: describeRuleItems([repl.trigger], descCtx),
       key: sha256Key({
         kind: "trigger",
-        trigger: canonicalResolvedTrigger(repl.trigger),
+        trigger: canonicalTriggerEntry(repl.trigger, repl, assembled),
       }),
     });
   }
@@ -543,6 +640,7 @@ function collectConsentForPackage(
           effect,
           eventField?.field,
           normEvents,
+          allItems,
         ),
       });
     }
@@ -602,6 +700,7 @@ export function resolveGameLibraries(opts: {
     {
       readonly pkg: LoadedPackage;
       readonly consent: PackageConsent;
+      readonly assembled: AssembledLibrary;
       readonly library: Library;
       readonly originals: ReadonlyMap<string, TriggerItem>;
     }
@@ -638,6 +737,7 @@ export function resolveGameLibraries(opts: {
           unagreed.set(pkgId, {
             pkg,
             consent,
+            assembled: cur,
             library: cur.library,
             originals: cur.originals,
           });
@@ -728,22 +828,35 @@ export function resolveGameLibraries(opts: {
     const orig = allRes.originals.get(target) ?? cur.originals.get(target);
     if (!orig) continue;
     const allItems = [...allRes.library.items.values()];
+    const conflictSentences = collectOriginalSentences(
+      allRes.active.values(),
+      allRes.library,
+      allRes.originals,
+    );
     const targetName = mentionsAnySecret(orig.name, allItems)
       ? secretLabel(lang)
       : flatText(orig.name);
-    const originalText = describeRuleItems([orig], {
-      library: allRes.library,
-      packageId: orig.package,
-      language: lang,
-      redactSecrets: true,
-    });
+    const originalText =
+      conflictSentences.get(target) ??
+      describeRuleItems([orig], {
+        library: allRes.library,
+        packageId: orig.package,
+        language: lang,
+        redactSecrets: true,
+      });
     const options: ReplaceChoiceOption[] = candidates.map((cand) => {
       const pkg =
         allRes.active.get(cand.package) ?? unagreed.get(cand.package)?.pkg;
       const pkgName = pkg?.info ? flatText(pkg.info.name) : cand.package;
+      const ctxAssembled = unagreed.get(cand.package)?.assembled ?? allRes;
       const ctxLib = unagreed.get(cand.package)?.library ?? allRes.library;
       const ctxOriginals =
         unagreed.get(cand.package)?.originals ?? allRes.originals;
+      const ctxSentences = collectOriginalSentences(
+        ctxAssembled.active.values(),
+        ctxLib,
+        ctxOriginals,
+      );
       return {
         package: cand.package,
         packageName: pkgName,
@@ -754,11 +867,12 @@ export function resolveGameLibraries(opts: {
           language: lang,
           redactSecrets: true,
           originals: ctxOriginals,
+          originalSentences: ctxSentences,
         }),
         key: sha256Key({
           kind: "replace-option",
           target: cand.target,
-          trigger: canonicalResolvedTrigger(cand.trigger),
+          trigger: canonicalTriggerEntry(cand.trigger, cand, ctxAssembled),
         }),
       };
     });

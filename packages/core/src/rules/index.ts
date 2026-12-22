@@ -1,4 +1,5 @@
 export {
+  collectOriginalSentences,
   describeEffect,
   describeRule,
   describeRuleItems,

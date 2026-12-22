@@ -39,6 +39,8 @@ export interface DescribeContext {
   readonly redactSecrets?: boolean;
   /** Pre-replacement world triggers so `replaces` can render original vs replacement. */
   readonly originals?: ReadonlyMap<string, TriggerItem>;
+  /** Safe public source sentence per original world trigger ref (for `replaces` "Before:"). */
+  readonly originalSentences?: ReadonlyMap<string, string>;
 }
 
 const SECRET_ZH = "一项秘密内容";
@@ -72,6 +74,50 @@ export function mentionsAnySecret(
     }
   }
   return false;
+}
+
+/**
+ * Maps each replaceable world trigger ref to its safe public source sentence
+ * when it came from a non-secret `type: rule` whose sentence mentions no
+ * secret item of that world.
+ */
+export function collectOriginalSentences(
+  packages: Iterable<LoadedPackage>,
+  library: Library,
+  originals: ReadonlyMap<string, TriggerItem>,
+): Map<string, string> {
+  const out = new Map<string, string>();
+  if (originals.size === 0) return out;
+  const pkgById = new Map<string, LoadedPackage>();
+  for (const pkg of packages) {
+    if (pkg.info) pkgById.set(pkg.info.id, pkg);
+  }
+  const worldItemsCache = new Map<string, readonly Item[]>();
+  const worldItemsOf = (worldPkg: LoadedPackage): readonly Item[] => {
+    const id = worldPkg.info!.id;
+    let cached = worldItemsCache.get(id);
+    if (!cached) {
+      cached = [
+        ...worldPkg.items,
+        ...[...library.items.values()].filter((i) => i.package === id),
+      ];
+      worldItemsCache.set(id, cached);
+    }
+    return cached;
+  };
+  for (const [ref, orig] of originals) {
+    const worldPkg = pkgById.get(orig.package);
+    if (!worldPkg?.info || worldPkg.info.kind !== "world") continue;
+    const rule = worldPkg.rules.find(
+      (r) =>
+        r.status === "confirmed" &&
+        r.items.some((it) => it.type === "trigger" && it.ref === ref),
+    );
+    if (!rule || rule.secret) continue;
+    if (mentionsAnySecret(rule.sentence, worldItemsOf(worldPkg))) continue;
+    out.set(ref, flatText(rule.sentence));
+  }
+  return out;
 }
 
 /** Collapses line breaks and whitespace runs so free text can never forge another line. */
@@ -110,6 +156,7 @@ interface DescribeItemOptions {
   readonly stuck?: StuckRule;
   readonly redactSecrets?: boolean;
   readonly originals?: ReadonlyMap<string, TriggerItem>;
+  readonly originalSentences?: ReadonlyMap<string, string>;
 }
 
 /** Renders one LoadedRule's translated items into plain language (empty if untranslated/missing). */
@@ -555,7 +602,11 @@ function formatTrigger(
         ...formatTriggerBody(effectiveNow, lookup, ctx).map((l) => `  ${l}`),
       ];
     }
-    const origLines = formatTriggerBody(orig, lookup, ctx);
+    const origSentence = ctx.originalSentences?.get(targetRef);
+    const origLines =
+      origSentence !== undefined
+        ? [origSentence]
+        : formatTriggerBody(orig, lookup, ctx);
     const nowLines = formatTriggerBody(effectiveNow, lookup, ctx);
     return [
       head,
@@ -1232,6 +1283,7 @@ export function formatRuleSentenceBlock(
       language: info.language,
       stuck: findings?.stuck,
       originals: inspection.originals,
+      originalSentences: inspection.originalSentences,
     };
     const plain =
       sentence.kind === "rule"

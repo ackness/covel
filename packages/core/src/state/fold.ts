@@ -15,6 +15,7 @@ import {
   type PlayerAction,
   type StateItem,
   type StoryPackage,
+  type TriggerItem,
 } from "../types.js";
 import { isRecord, toJson } from "../values.js";
 
@@ -42,8 +43,14 @@ export interface HeldTrigger {
   readonly outcome?: number;
   readonly basis?: EventBasis;
   readonly turn: number;
-  /** Set when a replacement left this `held` under the world trigger's ref. */
-  readonly package?: string;
+}
+
+/** Per-record bookkeeping for `armed`, `handled`, and `held`. */
+export interface TriggerRecord {
+  readonly armed: boolean;
+  /** Turn and outcome of the last handling (never set by `unsure` or `reset`). */
+  readonly handled?: TriggerHandled;
+  readonly held?: HeldTrigger;
 }
 
 export interface TriggerStatus {
@@ -52,12 +59,11 @@ export interface TriggerStatus {
   /** Turn and outcome of the last handling (never set by `unsure` or `reset`). */
   readonly handled?: TriggerHandled;
   readonly held?: HeldTrigger;
-  /** Held entries left by other packages that occupied this ref; thawed when that package returns. */
-  readonly frozenHeld?: ReadonlyMap<string, HeldTrigger>;
-  /** Packages whose `held` has not seen a `reset` since being held (open false->true cycle). */
-  readonly heldOpenCycles?: ReadonlySet<string>;
-  /** Packages whose held condition cycle was already fulfilled by another package firing this ref. */
-  readonly heldSuperseded?: ReadonlySet<string>;
+  /**
+   * Separate per-package records for replacement triggers that do not share
+   * the original rule's condition (own `when`, `event`, or `every-turn`).
+   */
+  readonly byPackage?: ReadonlyMap<string, TriggerRecord>;
 }
 export interface Ending {
   readonly turn: number;
@@ -236,18 +242,54 @@ export function readStateValue(
 const pushMap = <K, V>(m: ReadonlyMap<K, readonly V[]>, k: K, v: V) =>
   new Map(m).set(k, [...(m.get(k) ?? []), v]);
 
-/** Returns the `held` entry belonging to `trigger`'s current package, if any. */
-export function heldFor(
-  status: TriggerStatus,
-  trigger: { readonly ref: string; readonly package: string },
-): HeldTrigger | undefined {
-  if (
-    status.held &&
-    (status.held.package ?? packageOf(trigger.ref)) === trigger.package
-  ) {
-    return status.held;
-  }
-  return status.frozenHeld?.get(trigger.package);
+type TriggerRecordTarget = Pick<
+  TriggerItem,
+  | "ref"
+  | "package"
+  | "when"
+  | "whenPackage"
+  | "event"
+  | "each"
+  | "repeat"
+  | "forbid"
+>;
+
+/**
+ * True when `trigger` shares the original rule's `armed` / `handled` / `held`
+ * record: either it is the original rule, or a replacement condition trigger
+ * that inherited the original rule's `when`.
+ */
+export function triggerSharesRecord(trigger: TriggerRecordTarget): boolean {
+  const refPkg = packageOf(trigger.ref);
+  if (refPkg === undefined || trigger.package === refPkg) return true;
+  return (
+    trigger.when !== undefined &&
+    trigger.whenPackage === refPkg &&
+    trigger.event === undefined &&
+    trigger.each === undefined &&
+    trigger.repeat !== "every-turn" &&
+    trigger.forbid === undefined
+  );
+}
+
+/**
+ * Effective status (`armed`, `handled`, `held`) for `trigger`, reading either
+ * the shared record or `trigger.package`'s separate record while always
+ * sharing `firedEver` across `trigger.ref`.
+ */
+export function triggerStatusFor(
+  state: GameState,
+  trigger: TriggerRecordTarget,
+): TriggerStatus {
+  const top = state.triggers.get(trigger.ref) ?? DEFAULT_TRIGGER_STATUS;
+  if (triggerSharesRecord(trigger)) return top;
+  const rec = top.byPackage?.get(trigger.package);
+  return {
+    armed: rec ? rec.armed : true,
+    firedEver: top.firedEver,
+    ...(rec?.handled !== undefined ? { handled: rec.handled } : {}),
+    ...(rec?.held !== undefined ? { held: rec.held } : {}),
+  };
 }
 
 /** Story turn in which a fired trigger happened, accounting for earlier-turn confirmation. */
@@ -295,6 +337,7 @@ const union = (a: readonly string[], b: readonly string[]): string[] => [
   ...new Set([...a, ...b]),
 ];
 
+const DEFAULT_TRIGGER_RECORD: TriggerRecord = { armed: true };
 const DEFAULT_TRIGGER_STATUS: TriggerStatus = { armed: true, firedEver: false };
 
 /** Applies one log event, returning the next immutable GameState. */
@@ -414,12 +457,20 @@ export function apply(
       if (event.status === "unsure") return base;
       const prev = state.triggers.get(event.trigger) ?? DEFAULT_TRIGGER_STATUS;
       const refPkg = packageOf(event.trigger) ?? "";
-      const evPkg = event.package ?? refPkg;
-      const allHeld = new Map<string, HeldTrigger>(prev.frozenHeld);
-      if (prev.held) allHeld.set(prev.held.package ?? refPkg, prev.held);
-      const prevPkgHeld = allHeld.get(evPkg);
-      const openCycles = new Set<string>(prev.heldOpenCycles);
-      const superseded = new Set<string>(prev.heldSuperseded);
+      const ownSlot =
+        event.package !== undefined &&
+        event.package !== refPkg &&
+        event.shared !== true
+          ? event.package
+          : undefined;
+      const cur: TriggerRecord =
+        ownSlot !== undefined
+          ? (prev.byPackage?.get(ownSlot) ?? DEFAULT_TRIGGER_RECORD)
+          : {
+              armed: prev.armed,
+              ...(prev.handled !== undefined ? { handled: prev.handled } : {}),
+              ...(prev.held !== undefined ? { held: prev.held } : {}),
+            };
 
       const handled = (status: HandledStatus): TriggerHandled => ({
         turn,
@@ -427,26 +478,9 @@ export function apply(
         ...(event.outcome !== undefined ? { outcome: event.outcome } : {}),
         ...(afterStory ? { late: true } : {}),
       });
-      const packHeld = (): Pick<
-        TriggerStatus,
-        "held" | "frozenHeld" | "heldOpenCycles" | "heldSuperseded"
-      > => {
-        const cycles = {
-          ...(openCycles.size > 0 ? { heldOpenCycles: openCycles } : {}),
-          ...(superseded.size > 0 ? { heldSuperseded: superseded } : {}),
-        };
-        if (allHeld.size === 0) return cycles;
-        const primaryKey = allHeld.has(evPkg)
-          ? evPkg
-          : allHeld.keys().next().value!;
-        const held = allHeld.get(primaryKey)!;
-        if (allHeld.size === 1) return { held, ...cycles };
-        const frozenHeld = new Map(allHeld);
-        frozenHeld.delete(primaryKey);
-        return { held, frozenHeld, ...cycles };
-      };
 
-      let status: TriggerStatus;
+      let nextRec: TriggerRecord;
+      let firedEver = prev.firedEver;
       switch (event.status) {
         case "fired": {
           const earlierTurn =
@@ -454,98 +488,91 @@ export function apply(
             event.basis.turn !== undefined &&
             event.basis.turn < turn
               ? event.basis.turn
-              : prevPkgHeld && prevPkgHeld.turn < turn
-                ? prevPkgHeld.turn
+              : cur.held && cur.held.turn < turn
+                ? cur.held.turn
                 : undefined;
-          // Any other package's still-open cycle on this ref is now fulfilled.
-          for (const pkg of [...openCycles]) {
-            if (pkg !== evPkg && allHeld.has(pkg)) {
-              superseded.add(pkg);
-              openCycles.delete(pkg);
-            }
-          }
-          allHeld.delete(evPkg);
-          openCycles.delete(evPkg);
-          superseded.delete(evPkg);
-          status = {
+          firedEver = true;
+          nextRec = {
             armed: false,
-            firedEver: true,
             handled: {
               ...handled("fired"),
               ...(earlierTurn !== undefined
                 ? { storyTurn: earlierTurn, fromEarlierTurn: true }
                 : {}),
             },
-            ...packHeld(),
           };
           break;
         }
         case "missed":
-          allHeld.delete(evPkg);
-          openCycles.delete(evPkg);
-          superseded.delete(evPkg);
-          status = {
+          nextRec = {
             armed: false,
-            firedEver: prev.firedEver,
             handled: handled("missed"),
-            ...packHeld(),
           };
           break;
         case "refused":
-          allHeld.delete(evPkg);
-          openCycles.delete(evPkg);
-          superseded.delete(evPkg);
-          status = {
-            armed: prev.armed,
-            firedEver: prev.firedEver,
+          nextRec = {
+            armed: cur.armed,
             handled: handled("refused"),
-            ...packHeld(),
           };
           break;
         case "held":
-          allHeld.set(evPkg, {
-            ...(event.outcome !== undefined ? { outcome: event.outcome } : {}),
-            ...(event.basis !== undefined ? { basis: event.basis } : {}),
-            turn,
-            ...(evPkg !== refPkg ? { package: evPkg } : {}),
-          });
-          openCycles.add(evPkg);
-          superseded.delete(evPkg);
-          status = {
-            armed: prev.armed,
-            firedEver: prev.firedEver,
+          nextRec = {
+            armed: cur.armed,
             handled: handled("held"),
-            ...packHeld(),
+            held: {
+              ...(event.outcome !== undefined
+                ? { outcome: event.outcome }
+                : {}),
+              ...(event.basis !== undefined ? { basis: event.basis } : {}),
+              turn,
+            },
           };
           break;
         case "dropped":
-          allHeld.delete(evPkg);
-          openCycles.delete(evPkg);
-          superseded.delete(evPkg);
-          status =
-            prevPkgHeld && prevPkgHeld.turn < turn
+          nextRec =
+            cur.held && cur.held.turn < turn
               ? {
-                  armed: prev.armed,
-                  firedEver: prev.firedEver,
-                  handled: prev.handled,
-                  ...packHeld(),
+                  armed: cur.armed,
+                  ...(cur.handled !== undefined
+                    ? { handled: cur.handled }
+                    : {}),
                 }
               : {
-                  armed: prev.armed,
-                  firedEver: prev.firedEver,
+                  armed: cur.armed,
                   handled: handled("dropped"),
-                  ...packHeld(),
                 };
           break;
         case "reset":
-          openCycles.clear();
-          status = {
+          nextRec = {
+            ...cur,
             armed: true,
-            firedEver: prev.firedEver,
-            ...(prev.handled !== undefined ? { handled: prev.handled } : {}),
-            ...packHeld(),
           };
           break;
+      }
+
+      let status: TriggerStatus;
+      if (ownSlot !== undefined) {
+        const byPackage = new Map(prev.byPackage);
+        byPackage.set(ownSlot, nextRec);
+        status = {
+          armed: prev.armed,
+          firedEver,
+          ...(prev.handled !== undefined ? { handled: prev.handled } : {}),
+          ...(prev.held !== undefined ? { held: prev.held } : {}),
+          byPackage,
+        };
+      } else {
+        status = {
+          armed: nextRec.armed,
+          firedEver,
+          ...(nextRec.handled !== undefined
+            ? { handled: nextRec.handled }
+            : {}),
+          ...(nextRec.held !== undefined ? { held: nextRec.held } : {}),
+          ...(prev.byPackage !== undefined
+            ? { byPackage: prev.byPackage }
+            : {}),
+        };
       }
       // Effects are identified by basis.by ("player" | "trigger"). A later success
       // supersedes any un-narrated refusal for the same effect, and surfaces state-only effects to the host.

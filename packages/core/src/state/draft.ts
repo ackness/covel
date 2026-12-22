@@ -20,6 +20,7 @@ import {
   type LogEvent,
   type Problem,
   type StateItem,
+  type TriggerItem,
 } from "../types.js";
 import {
   applyChange,
@@ -36,6 +37,7 @@ import {
   packageOf,
   readStateValue,
   traversePath,
+  triggerStatusFor,
   type GameState,
   type TriggerStatus,
 } from "./fold.js";
@@ -472,6 +474,10 @@ export class Draft {
 
   triggerStatus(ref: string): TriggerStatus {
     return this.state.triggers.get(ref) ?? DEFAULT_TRIGGER;
+  }
+
+  triggerStatusFor(trigger: TriggerItem): TriggerStatus {
+    return triggerStatusFor(this.state, trigger);
   }
 
   fork(): Draft {

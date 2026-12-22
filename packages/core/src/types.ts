@@ -591,9 +591,15 @@ export type LogEvent =
       readonly reason?: string;
       /**
        * Package whose rule produced this entry when it differs from the ref's
-       * own package (i.e. a replacement trigger). Scopes `held` to its owner.
+       * own package (i.e. a replacement trigger).
        */
       readonly package?: string;
+      /**
+       * Present when a replacement condition trigger inherits the original
+       * rule's `when` and therefore shares the original rule's `armed`/`held`
+       * record instead of keeping a separate per-package one.
+       */
+      readonly shared?: true;
     }
   /** The host brings it into the next story written after it. */
   | { readonly type: "tell"; readonly from: string; readonly text: string }

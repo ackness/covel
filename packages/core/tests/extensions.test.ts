@@ -21,7 +21,7 @@ import {
   type ThingItem,
 } from "../src/index.js";
 import { assembleLibrary, formatRuleLock } from "../src/items/index.js";
-import { Draft, EMPTY_STATE, heldFor } from "../src/state/index.js";
+import { Draft, EMPTY_STATE } from "../src/state/index.js";
 import {
   executeTriggerOutcome,
   heldEventTriggers,
@@ -841,14 +841,11 @@ describe("Step 5: reserved mine, packages lifecycle, and brought retention", () 
     );
     runConditionTriggers(d1, () => 0);
     expect(
-      heldFor(
-        d1.triggerStatus("harbor#finish"),
-        worldLib.triggers.get("harbor#finish")!,
-      ),
+      d1.triggerStatusFor(worldLib.triggers.get("harbor#finish")!).held,
     ).toBeDefined();
 
     // Turn 2: `ext` replaces both triggers.
-    // - `finish`'s world held MUST stay frozen (not executed, not dropped)!
+    // - `finish`'s world held MUST stay separate (alt-finish has its own `when`)!
     // - `deal`'s world held MUST NOT appear in heldEventTriggers under `ext`!
     // - `ext` fires `deal` on Turn 2 (score += 10, NOT marked fromEarlierTurn)!
     const d2 = new Draft(extLib, d1.state, 2);
@@ -865,7 +862,8 @@ describe("Step 5: reserved mine, packages lifecycle, and brought retention", () 
     expect(settleOut2).toContain("Settled harbor#deal");
     expect(d2.state.values.get("harbor#score")).toBe(10);
     expect(
-      d2.state.triggers.get("harbor#deal")?.handled?.fromEarlierTurn,
+      d2.triggerStatusFor(extLib.triggers.get("harbor#deal")!).handled
+        ?.fromEarlierTurn,
     ).toBeUndefined();
 
     // Turn 3: uninstall `ext`, restoring `worldLib`.
@@ -1850,7 +1848,9 @@ describe("Step 5: reserved mine, packages lifecycle, and brought retention", () 
     const listing = formatRuleListing(inspectRuleLock(pendingFiles, [world]));
     expect(listing).toContain("替换「迷雾港」的规则「还灯换钥匙」");
     expect(listing).toContain("原来：");
-    expect(listing).toContain("铜钥匙 ×1");
+    expect(listing).toContain(
+      "玩家把航标灯还给玛拉时，玛拉给玩家铜钥匙，只一次。",
+    );
     expect(listing).toContain("现在：");
     expect(listing).toContain("铜币 ×2");
 
@@ -1889,7 +1889,9 @@ describe("Step 5: reserved mine, packages lifecycle, and brought retention", () 
     expect(m1.packages.map((p) => p.id)).toEqual(["cheap-lamp"]);
     const manifestText = m1.packages[0]!.items[0]!.text;
     expect(manifestText).toContain("原来：");
-    expect(manifestText).toContain("铜钥匙 ×1");
+    expect(manifestText).toContain(
+      "玩家把航标灯还给玛拉时，玛拉给玩家铜钥匙，只一次。",
+    );
     expect(manifestText).toContain("现在：");
     expect(manifestText).toContain("铜币 ×2");
     expect(await g1.agree(m1)).toEqual({ ok: true });
@@ -3388,5 +3390,1065 @@ describe("Step 5 audit-1 fixes: behavior-key consent, single-cycle held, view co
       ["rope", 1],
       ["coin", 11],
     ]);
+  });
+});
+
+describe("Step 5 audit-2 fixes: multi-package consent (M1), effect executors (M2), replaced world sentence/key (S4), shared vs per-package trigger records (M3/M4/S1/S2)", () => {
+  it("preserves already-satisfied chosen packages on stale retry and rejects choices missing from the manifest (M1)", async () => {
+    const w = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: world",
+          "id: w",
+          "start: pier",
+          "items:",
+          "  - { type: place, id: pier }",
+          "  - { type: thing, id: coin, stock: { player: 10 }, by: owner }",
+        ].join("\n"),
+      }),
+    );
+    const shop = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: plugin",
+          "id: shop",
+          "items:",
+          "  - { type: type, id: offer, fields: { deal: effect } }",
+          "  - { type: view, id: v, name: Trade, list: offer, show: [name], button: { text: Buy, apply: deal } }",
+        ].join("\n"),
+      }),
+    );
+    const b = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: plugin",
+          "id: b",
+          "needs: [w]",
+          "items:",
+          "  - { type: type, id: offer, fields: { deal: effect } }",
+          '  - { type: trigger, id: d, when: { turn: { min: 1 } }, repeat: once, do: [{ give: { thing: "w#coin", from: none, to: player, count: 1 } }] }',
+        ].join("\n"),
+      }),
+    );
+    const e = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: plugin",
+          "id: e",
+          "needs: [w]",
+          "items:",
+          '  - { type: rule, text: "free gift" }',
+        ].join("\n"),
+        [LOCK_FILE]: formatRuleLock({
+          rules: [
+            {
+              sentence: "free gift",
+              confirmed: true,
+              items: [
+                {
+                  type: "trigger",
+                  id: "bonus",
+                  when: { turn: { min: 1 } },
+                  repeat: "once",
+                  do: [
+                    {
+                      give: {
+                        thing: "w#coin",
+                        from: "none",
+                        to: "player",
+                        count: 1,
+                      },
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+          effects: [],
+        }),
+      }),
+    );
+    const q = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: plugin",
+          "id: q",
+          "needs: [w]",
+          "items:",
+          '  - { type: trigger, id: a, when: { turn: { min: 1 } }, repeat: once, do: [{ give: { thing: "w#coin", from: none, to: player, count: 1 } }] }',
+          '  - { type: offer, id: apple, name: Apple, deal: "gift" }',
+        ].join("\n"),
+        [LOCK_FILE]: formatRuleLock({
+          rules: [],
+          effects: [
+            {
+              item: "apple",
+              field: "deal",
+              sentence: "gift",
+              confirmed: true,
+              effect: {
+                repeat: "many",
+                do: [
+                  {
+                    give: {
+                      thing: "w#coin",
+                      from: "none",
+                      to: "player",
+                      count: 5,
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+      }),
+    );
+
+    const g = await openGame({
+      id: "multi-stale",
+      packages: [w, shop, b, e, q],
+      store: memoryStore(),
+      models: { host: scriptedModel([]), keeper: scriptedModel([]) },
+    });
+    const m0 = g.pending();
+    expect(m0.packages.map((p) => [p.id, p.items.length])).toEqual([
+      ["b", 1],
+      ["e", 1],
+      ["q", 1],
+    ]);
+
+    // Selecting [e, q] while declining b un-shadows q#apple -> returns stale with BOTH e (1) and q (2) preserved!
+    const r1 = await g.agree(m0, { packages: ["e", "q"] });
+    expect(r1.ok).toBe(false);
+    if (r1.ok) throw new Error("expected stale");
+    expect(r1.reason).toBe("stale");
+    expect(r1.pending.packages.map((p) => [p.id, p.items.length])).toEqual([
+      ["b", 1],
+      ["e", 1],
+      ["q", 2],
+    ]);
+
+    // Passing a manifest that omits still-pending `e` while selecting `e` MUST return stale (never ok)!
+    const withoutE: PendingConsent = {
+      ...r1.pending,
+      packages: r1.pending.packages.filter((p) => p.id !== "e"),
+    };
+    const rMissing = await g.agree(withoutE, { packages: ["e", "q"] });
+    expect(rMissing.ok).toBe(false);
+    if (!rMissing.ok) expect(rMissing.reason).toBe("stale");
+    expect(g.library.packages.map((p) => p.id).sort()).toEqual(["shop", "w"]);
+
+    // Re-submitting r1.pending with the same choices [e, q] activates BOTH e and q!
+    const r2 = await g.agree(r1.pending, { packages: ["e", "q"] });
+    expect(r2).toEqual({ ok: true });
+    expect(g.library.packages.map((p) => p.id).sort()).toEqual([
+      "e",
+      "q",
+      "shop",
+      "w",
+    ]);
+    expect(g.pending().packages.map((p) => p.id)).toEqual(["b"]);
+  });
+
+  it("includes effect executors (each triggers and button presence) in consent key so adding an auto-trigger re-asks (M2)", async () => {
+    const w = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: world",
+          "id: w",
+          "start: pier",
+          "items:",
+          "  - { type: place, id: pier }",
+          "  - { type: thing, id: coin, stock: { player: 10 }, by: owner }",
+        ].join("\n"),
+      }),
+    );
+    const makeShop = (opts: {
+      readonly auto: boolean;
+      readonly button: boolean;
+    }) =>
+      loadPackage(
+        files({
+          "package.yaml": [
+            "kind: plugin",
+            "id: shop",
+            "items:",
+            "  - { type: type, id: offer, fields: { step: event, deal: effect } }",
+            ...(opts.button
+              ? [
+                  "  - { type: view, id: v, name: Trade, list: offer, show: [name, step, deal], button: { text: Buy, apply: deal } }",
+                ]
+              : []),
+            ...(opts.auto
+              ? [
+                  "  - { type: trigger, id: finish, each: offer, event: step, do: [{ apply: deal }] }",
+                ]
+              : []),
+          ].join("\n"),
+        }),
+      );
+    const ext = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: plugin",
+          "id: e",
+          "needs: [w]",
+          "items:",
+          '  - { type: offer, id: apple, name: Apple, step: "wave", deal: "pay" }',
+        ].join("\n"),
+        [LOCK_FILE]: formatRuleLock({
+          rules: [],
+          effects: [
+            {
+              item: "apple",
+              field: "deal",
+              sentence: "pay",
+              after: "step",
+              confirmed: true,
+              effect: {
+                repeat: "once",
+                do: [
+                  {
+                    give: {
+                      thing: "w#coin",
+                      from: "player",
+                      to: "none",
+                      count: 9,
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+      }),
+    );
+
+    const store = memoryStore();
+    const g1 = await openGame({
+      id: "effect-executors",
+      packages: [w, makeShop({ auto: false, button: true }), ext],
+      store,
+      models: {
+        host: scriptedModel(["Start."]),
+        keeper: scriptedModel([keep("T1")]),
+        judge: silentJudge,
+      },
+    });
+    const m1 = g1.pending();
+    expect(m1.packages[0]!.items[0]!.text).toContain("by the player's button");
+    const keyManual = m1.packages[0]!.items[0]!.key;
+    expect(await g1.agree(m1)).toEqual({ ok: true });
+    await (
+      await g1.start()
+    ).settled;
+
+    // Shop adds an automatic `each` trigger applying `deal` -> key changes, e stays inactive until re-agreed!
+    const g2 = await openGame({
+      id: "effect-executors",
+      packages: [w, makeShop({ auto: true, button: true }), ext],
+      store,
+      models: {
+        host: scriptedModel([
+          {
+            toolCalls: [
+              {
+                name: "settle",
+                input: {
+                  events: [{ event: "e#apple.step.1", because: "waved" }],
+                },
+              },
+            ],
+          },
+          "Wave.",
+        ]),
+        keeper: scriptedModel([keep("T2")]),
+        judge: silentJudge,
+      },
+    });
+    const m2 = g2.pending();
+    expect(m2.packages.map((p) => p.id)).toEqual(["e"]);
+    expect(m2.packages[0]!.items[0]!.key).not.toBe(keyManual);
+    expect(m2.packages[0]!.items[0]!.text).toContain('"shop" plugin');
+    expect(g2.library.packages.map((p) => p.id).sort()).toEqual(["shop", "w"]);
+    await (
+      await g2.play([{ text: "wave" }])
+    ).settled;
+    expect(g2.view().things[0]!.count).toBe(10);
+
+    // Removing the button while keeping the auto trigger also produces a distinct key
+    const g3 = await openGame({
+      id: "effect-executors-auto-only",
+      packages: [w, makeShop({ auto: true, button: false }), ext],
+      store: memoryStore(),
+      models: { host: scriptedModel([]), keeper: scriptedModel([]) },
+    });
+    const keyAutoOnly = g3.pending().packages[0]!.items[0]!.key;
+    expect(keyAutoOnly).not.toBe(keyManual);
+    expect(keyAutoOnly).not.toBe(m2.packages[0]!.items[0]!.key);
+  });
+
+  it("shows a replaced public world rule's original sentence in Before:, hashes its counting triggers when inherited, and falls back to redacted plain language when secrets appear (S4)", async () => {
+    const makeCountingWorld = (event: string, secretSentence = false) =>
+      loadPackage(
+        files({
+          "package.yaml": [
+            "kind: world",
+            "id: w",
+            "start: pier",
+            "items:",
+            "  - { type: place, id: pier }",
+            "  - { type: thing, id: coin, stock: { player: 10 }, by: owner }",
+            "  - { type: note, id: alias, name: Night Count, secret: true, text: hidden }",
+            `  - { type: rule, text: "${secretSentence ? "Meet Night Count once to gain 1 coin" : `${event} once to gain 1 coin`}" }`,
+          ].join("\n"),
+          [LOCK_FILE]: formatRuleLock({
+            rules: [
+              {
+                sentence: secretSentence
+                  ? "Meet Night Count once to gain 1 coin"
+                  : `${event} once to gain 1 coin`,
+                confirmed: true,
+                items: [
+                  { type: "state", id: "ticks", name: "Ticks", value: 0 },
+                  {
+                    type: "trigger",
+                    id: "count",
+                    event,
+                    do: [{ add: { ticks: 1 } }],
+                  },
+                  {
+                    type: "trigger",
+                    id: "trade",
+                    name: "Trade",
+                    when: { ticks: { min: 1 } },
+                    repeat: "once",
+                    do: [
+                      {
+                        give: {
+                          thing: "coin",
+                          from: "none",
+                          to: "player",
+                          count: 1,
+                        },
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+            effects: [],
+          }),
+        }),
+      );
+
+    const extFiles = files({
+      "package.yaml": [
+        "kind: plugin",
+        "id: e",
+        "needs: [w]",
+        "items:",
+        '  - { type: rule, text: "Give 5 coins instead" }',
+      ].join("\n"),
+      [LOCK_FILE]: formatRuleLock({
+        rules: [
+          {
+            sentence: "Give 5 coins instead",
+            confirmed: true,
+            items: [
+              {
+                type: "trigger",
+                id: "alt",
+                replaces: "w#trade",
+                do: [
+                  {
+                    give: {
+                      thing: "w#coin",
+                      from: "none",
+                      to: "player",
+                      count: 5,
+                    },
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+        effects: [],
+      }),
+    });
+    const extPkg = loadPackage(extFiles);
+
+    const wPays = makeCountingWorld("Player pays");
+    const store = memoryStore();
+    const g1 = await openGame({
+      id: "world-counter-sentence",
+      packages: [wPays, extPkg],
+      store,
+      models: {
+        host: scriptedModel(["Start."]),
+        keeper: scriptedModel([keep("T1")]),
+        judge: silentJudge,
+      },
+    });
+    const m1 = g1.pending();
+    expect(m1.packages[0]!.items[0]!.text).toContain(
+      "Player pays once to gain 1 coin",
+    );
+    expect(formatRuleListing(inspectRuleLock(extFiles, [wPays]))).toContain(
+      "Player pays once to gain 1 coin",
+    );
+    const key1 = m1.packages[0]!.items[0]!.key;
+    expect(await g1.agree(m1)).toEqual({ ok: true });
+    await (
+      await g1.start()
+    ).settled;
+
+    // World changes its counting event and sentence -> key changes, e re-asks and stays inactive!
+    const wWaves = makeCountingWorld("Player waves");
+    const g2 = await openGame({
+      id: "world-counter-sentence",
+      packages: [wWaves, extPkg],
+      store,
+      models: {
+        host: scriptedModel([
+          {
+            toolCalls: [
+              {
+                name: "settle",
+                input: { events: [{ event: "w#count", because: "waved" }] },
+              },
+            ],
+          },
+          "Wave.",
+        ]),
+        keeper: scriptedModel([keep("T2")]),
+        judge: silentJudge,
+      },
+    });
+    const m2 = g2.pending();
+    expect(m2.packages.map((p) => p.id)).toEqual(["e"]);
+    expect(m2.packages[0]!.items[0]!.key).not.toBe(key1);
+    expect(m2.packages[0]!.items[0]!.text).toContain(
+      "Player waves once to gain 1 coin",
+    );
+    expect(g2.library.packages.map((p) => p.id)).toEqual(["w"]);
+    await (
+      await g2.play([{ text: "wave" }])
+    ).settled;
+    // Extension stayed inactive: world's own +1 coin ran (11), NOT extension's +5 (15)!
+    expect(g2.view().things[0]!.count).toBe(11);
+
+    // When the world sentence mentions a secret item, Before: falls back to redacted plain language!
+    const wSecret = makeCountingWorld("Player bows", true);
+    const gSecret = await openGame({
+      id: "world-secret-sentence",
+      packages: [wSecret, extPkg],
+      store: memoryStore(),
+      models: { host: scriptedModel([]), keeper: scriptedModel([]) },
+    });
+    const secretPending = JSON.stringify(gSecret.pending());
+    expect(secretPending).not.toContain("Night Count");
+    expect(secretPending).not.toContain("alias");
+    expect(secretPending).toContain("a secret item");
+    expect(
+      formatRuleListing(inspectRuleLock(extFiles, [wSecret])),
+    ).not.toContain("Night Count");
+  });
+
+  describe("shared vs per-package trigger bookkeeping (cycles & held2)", () => {
+    const setOn = (on: boolean) => ({
+      toolCalls: [
+        {
+          name: "record",
+          input: {
+            changes: [{ state: "on", set: on, why: "switch" }],
+            summary: "s",
+          },
+        },
+      ],
+    });
+    const makeWorld = (opts?: {
+      readonly doReset?: boolean;
+      readonly chance?: number;
+      readonly repeat?: "once" | "every-turn";
+    }) =>
+      loadPackage(
+        files({
+          "package.yaml": [
+            "kind: world",
+            "id: w",
+            "start: pier",
+            "items:",
+            "  - { type: place, id: pier }",
+            "  - { type: state, id: on, value: false }",
+            "  - { type: thing, id: coin, stock: { player: 10 }, by: owner }",
+            "  - { type: note, id: hidden, text: Magic, secret: true }",
+            "  - type: trigger",
+            "    id: trade",
+            "    when: { on: true }",
+            ...(opts?.repeat ? [`    repeat: ${opts.repeat}`] : []),
+            ...(opts?.chance !== undefined
+              ? [`    chance: ${opts.chance}`]
+              : []),
+            "    do: [{ give: { thing: coin, from: none, to: player, count: 1 } }, { reveal: hidden }]",
+            ...(opts?.doReset
+              ? [
+                  "  - type: trigger",
+                  "    id: zzz",
+                  "    when: { on: true }",
+                  "    do: [{ set: { on: false } }]",
+                ]
+              : []),
+          ].join("\n"),
+        }),
+      );
+    const makeRepl = (id: string, bodyYaml: string) =>
+      loadPackage(
+        files({
+          "package.yaml": [
+            "kind: plugin",
+            `id: ${id}`,
+            "needs: [w]",
+            "items:",
+            "  - { type: note, id: foo, secret: true, text: M }",
+            `  - { type: trigger, id: alt, replaces: "w#trade", ${bodyYaml} }`,
+          ].join("\n"),
+        }),
+      );
+    const coinCount = (g: Awaited<ReturnType<typeof openGame>>) =>
+      g.view().things.find((t) => t.thing.id === "coin")?.count;
+
+    it("normal unreplaced condition trigger emits no package/shared fields and keeps TriggerStatus free of byPackage", async () => {
+      const store = memoryStore();
+      const w = makeWorld();
+      const g = await openGame({
+        id: "normal-unreplaced",
+        packages: [w],
+        store,
+        models: {
+          host: scriptedModel(["T1.", "T2."]),
+          keeper: scriptedModel([setOn(true), keep("T2")]),
+          judge: silentJudge,
+        },
+      });
+      await (
+        await g.start()
+      ).settled;
+      await (
+        await g.play([{ text: "go" }])
+      ).settled;
+      expect(coinCount(g)).toBe(11);
+      const log = (await store.read("normal-unreplaced")).entries;
+      const trigEvents = log
+        .filter((e) => e.event.type === "trigger")
+        .map((e) => e.event);
+      expect(trigEvents).toEqual([
+        { type: "trigger", trigger: "w#trade", status: "held" },
+        { type: "trigger", trigger: "w#trade", status: "fired" },
+      ]);
+      const st = foldLog(log).triggers.get("w#trade");
+      expect(st?.byPackage).toBeUndefined();
+      expect(st?.armed).toBe(false);
+      expect(st?.firedEver).toBe(true);
+    });
+
+    it("cycles distinct (shared held fulfilled by active a, once-per-turn skips T2 end): balances [10, 15, 15, 15], and a new T3 cycle fires [10, 15, 15, 16]", async () => {
+      const store = memoryStore();
+      const w = makeWorld({ doReset: true });
+      const a = makeRepl(
+        "a",
+        'do: [{ give: { thing: "w#coin", from: none, to: player, count: 5 } }, { reveal: foo }]',
+      );
+      let g = await openGame({
+        id: "cycles-distinct",
+        packages: [w],
+        store,
+        models: {
+          host: scriptedModel(["T1."]),
+          keeper: scriptedModel([setOn(true)]),
+          judge: silentJudge,
+        },
+      });
+      await (
+        await g.start()
+      ).settled;
+      const balances = [coinCount(g)];
+
+      g = await openGame({
+        id: "cycles-distinct",
+        packages: [w, a],
+        store,
+        models: {
+          host: scriptedModel(["T2."]),
+          keeper: scriptedModel([setOn(true)]),
+          judge: silentJudge,
+        },
+      });
+      expect(await g.agree(g.pending())).toEqual({ ok: true });
+      await (
+        await g.play([{ text: "go" }])
+      ).settled;
+      balances.push(coinCount(g));
+
+      g = await openGame({
+        id: "cycles-distinct",
+        packages: [w],
+        store,
+        models: {
+          host: scriptedModel(["T3."]),
+          keeper: scriptedModel([keep("T3")]),
+          judge: silentJudge,
+        },
+      });
+      await (
+        await g.play([{ text: "go" }])
+      ).settled;
+      balances.push(coinCount(g));
+
+      g = await openGame({
+        id: "cycles-distinct",
+        packages: [w, a],
+        store,
+        models: {
+          host: scriptedModel(["T4."]),
+          keeper: scriptedModel([keep("T4")]),
+          judge: silentJudge,
+        },
+      });
+      await (
+        await g.play([{ text: "go" }])
+      ).settled;
+      balances.push(coinCount(g));
+      expect(balances).toEqual([10, 15, 15, 15]);
+
+      // Distinct second cycle on T3 (when on becomes true on T3, after T2 already reset): T4 fulfills +1 -> 16!
+      const store2 = memoryStore();
+      let g2 = await openGame({
+        id: "cycles-distinct-t3",
+        packages: [w],
+        store: store2,
+        models: {
+          host: scriptedModel(["T1."]),
+          keeper: scriptedModel([setOn(true)]),
+          judge: silentJudge,
+        },
+      });
+      await (
+        await g2.start()
+      ).settled;
+      const b2 = [coinCount(g2)];
+      g2 = await openGame({
+        id: "cycles-distinct-t3",
+        packages: [w, a],
+        store: store2,
+        models: {
+          host: scriptedModel(["T2."]),
+          keeper: scriptedModel([keep("T2")]),
+          judge: silentJudge,
+        },
+      });
+      expect(await g2.agree(g2.pending())).toEqual({ ok: true });
+      await (
+        await g2.play([{ text: "go" }])
+      ).settled;
+      b2.push(coinCount(g2));
+      g2 = await openGame({
+        id: "cycles-distinct-t3",
+        packages: [w],
+        store: store2,
+        models: {
+          host: scriptedModel(["T3.", "T4."]),
+          keeper: scriptedModel([setOn(true), keep("T4")]),
+          judge: silentJudge,
+        },
+      });
+      await (
+        await g2.play([{ text: "go" }])
+      ).settled;
+      b2.push(coinCount(g2));
+      await (
+        await g2.play([{ text: "go" }])
+      ).settled;
+      b2.push(coinCount(g2));
+      expect(b2).toEqual([10, 15, 15, 16]);
+    });
+
+    it("cycles three (shared held fulfilled by a on T2; w, b, a stay settled): balances [10, 15, 15, 15, 15]", async () => {
+      const store = memoryStore();
+      const w = makeWorld({ doReset: true });
+      const a = makeRepl(
+        "a",
+        'do: [{ give: { thing: "w#coin", from: none, to: player, count: 5 } }, { reveal: foo }]',
+      );
+      const b = makeRepl(
+        "b",
+        'do: [{ give: { thing: "w#coin", from: none, to: player, count: 7 } }]',
+      );
+      let g = await openGame({
+        id: "cycles-three",
+        packages: [w],
+        store,
+        models: {
+          host: scriptedModel(["T1."]),
+          keeper: scriptedModel([setOn(true)]),
+          judge: silentJudge,
+        },
+      });
+      await (
+        await g.start()
+      ).settled;
+      const balances = [coinCount(g)];
+      for (const [pkgs, k] of [
+        [[w, a], setOn(true)],
+        [[w], keep("s")],
+        [[w, b], keep("s")],
+        [[w, a], keep("s")],
+      ] as const) {
+        g = await openGame({
+          id: "cycles-three",
+          packages: [...pkgs],
+          store,
+          models: {
+            host: scriptedModel(["Turn."]),
+            keeper: scriptedModel([k]),
+            judge: silentJudge,
+          },
+        });
+        if (g.pending().packages.length > 0) {
+          expect(await g.agree(g.pending())).toEqual({ ok: true });
+        }
+        await (
+          await g.play([{ text: "go" }])
+        ).settled;
+        balances.push(coinCount(g));
+      }
+      expect(balances).toEqual([10, 15, 15, 15, 15]);
+    });
+
+    it("cycles missed and once-missed (chance 0.5 draws once per cycle across swap): balances [10, 10, 10], rolls 1", async () => {
+      for (const repeat of [undefined, "once"] as const) {
+        const store = memoryStore();
+        const w = makeWorld({ chance: 0.5, repeat });
+        const a = makeRepl(
+          "a",
+          'do: [{ give: { thing: "w#coin", from: none, to: player, count: 5 } }]',
+        );
+        let rolls = 0;
+        let g = await openGame({
+          id: `cycles-missed-${repeat ?? "rep"}`,
+          packages: [w],
+          store,
+          models: {
+            host: scriptedModel(["T1."]),
+            keeper: scriptedModel([setOn(true)]),
+            judge: silentJudge,
+          },
+        });
+        await (
+          await g.start()
+        ).settled;
+        const balances = [coinCount(g)];
+
+        g = await openGame({
+          id: `cycles-missed-${repeat ?? "rep"}`,
+          packages: [w, a],
+          store,
+          models: {
+            host: scriptedModel(["T2."]),
+            keeper: scriptedModel([keep("T2")]),
+            judge: silentJudge,
+          },
+          random: () => {
+            rolls++;
+            return 0.9;
+          },
+        });
+        expect(await g.agree(g.pending())).toEqual({ ok: true });
+        await (
+          await g.play([{ text: "go" }])
+        ).settled;
+        balances.push(coinCount(g));
+
+        g = await openGame({
+          id: `cycles-missed-${repeat ?? "rep"}`,
+          packages: [w],
+          store,
+          models: {
+            host: scriptedModel(["T3."]),
+            keeper: scriptedModel([keep("T3")]),
+            judge: silentJudge,
+          },
+          random: () => {
+            rolls++;
+            return 0.1;
+          },
+        });
+        await (
+          await g.play([{ text: "go" }])
+        ).settled;
+        balances.push(coinCount(g));
+
+        expect(balances, repeat ?? "rep").toEqual([10, 10, 10]);
+        expect(rolls, repeat ?? "rep").toBe(1);
+      }
+    });
+
+    it("cycles refused (refused shared held stays armed and fires when w returns): balances [10, 10, 11]", async () => {
+      const store = memoryStore();
+      const w = makeWorld();
+      const a = makeRepl(
+        "a",
+        'do: [{ give: { thing: "w#coin", from: player, to: none, count: 11 } }]',
+      );
+      let g = await openGame({
+        id: "cycles-refused",
+        packages: [w],
+        store,
+        models: {
+          host: scriptedModel(["T1."]),
+          keeper: scriptedModel([setOn(true)]),
+          judge: silentJudge,
+        },
+      });
+      await (
+        await g.start()
+      ).settled;
+      const balances = [coinCount(g)];
+
+      g = await openGame({
+        id: "cycles-refused",
+        packages: [w, a],
+        store,
+        models: {
+          host: scriptedModel(["T2."]),
+          keeper: scriptedModel([keep("T2")]),
+          judge: silentJudge,
+        },
+      });
+      expect(await g.agree(g.pending())).toEqual({ ok: true });
+      await (
+        await g.play([{ text: "go" }])
+      ).settled;
+      balances.push(coinCount(g));
+
+      g = await openGame({
+        id: "cycles-refused",
+        packages: [w],
+        store,
+        models: {
+          host: scriptedModel(["T3."]),
+          keeper: scriptedModel([keep("T3")]),
+          judge: silentJudge,
+        },
+      });
+      await (
+        await g.play([{ text: "go" }])
+      ).settled;
+      balances.push(coinCount(g));
+      expect(balances).toEqual([10, 10, 11]);
+    });
+
+    it("cycles event (event replacement uses own package record, preserves w's shared held): balances [10, 15, 16]", async () => {
+      const store = memoryStore();
+      const w = makeWorld();
+      const a = makeRepl(
+        "a",
+        'event: "bell", do: [{ give: { thing: "w#coin", from: none, to: player, count: 5 } }]',
+      );
+      let g = await openGame({
+        id: "cycles-event",
+        packages: [w],
+        store,
+        models: {
+          host: scriptedModel(["T1."]),
+          keeper: scriptedModel([setOn(true)]),
+          judge: silentJudge,
+        },
+      });
+      await (
+        await g.start()
+      ).settled;
+      const balances = [coinCount(g)];
+
+      g = await openGame({
+        id: "cycles-event",
+        packages: [w, a],
+        store,
+        models: {
+          host: scriptedModel([
+            {
+              toolCalls: [
+                {
+                  name: "settle",
+                  input: { events: [{ event: "w#trade", because: "bell" }] },
+                },
+              ],
+            },
+            "T2.",
+          ]),
+          keeper: scriptedModel([keep("T2")]),
+          judge: silentJudge,
+        },
+      });
+      expect(await g.agree(g.pending())).toEqual({ ok: true });
+      await (
+        await g.play([{ text: "go" }])
+      ).settled;
+      balances.push(coinCount(g));
+
+      g = await openGame({
+        id: "cycles-event",
+        packages: [w],
+        store,
+        models: {
+          host: scriptedModel(["T3."]),
+          keeper: scriptedModel([keep("T3")]),
+          judge: silentJudge,
+        },
+      });
+      await (
+        await g.play([{ text: "go" }])
+      ).settled;
+      balances.push(coinCount(g));
+      expect(balances).toEqual([10, 15, 16]);
+    });
+
+    it("cycles every-turn (every-turn replacement uses own package record, preserves w's shared held): balances [10, 15, 16]", async () => {
+      const store = memoryStore();
+      const w = makeWorld();
+      const a = makeRepl(
+        "a",
+        'repeat: every-turn, do: [{ give: { thing: "w#coin", from: none, to: player, count: 5 } }]',
+      );
+      let g = await openGame({
+        id: "cycles-every-turn",
+        packages: [w],
+        store,
+        models: {
+          host: scriptedModel(["T1."]),
+          keeper: scriptedModel([setOn(true)]),
+          judge: silentJudge,
+        },
+      });
+      await (
+        await g.start()
+      ).settled;
+      const balances = [coinCount(g)];
+
+      g = await openGame({
+        id: "cycles-every-turn",
+        packages: [w, a],
+        store,
+        models: {
+          host: scriptedModel(["T2."]),
+          keeper: scriptedModel([keep("T2")]),
+          judge: silentJudge,
+        },
+      });
+      expect(await g.agree(g.pending())).toEqual({ ok: true });
+      await (
+        await g.play([{ text: "go" }])
+      ).settled;
+      balances.push(coinCount(g));
+
+      g = await openGame({
+        id: "cycles-every-turn",
+        packages: [w],
+        store,
+        models: {
+          host: scriptedModel(["T3."]),
+          keeper: scriptedModel([keep("T3")]),
+          judge: silentJudge,
+        },
+      });
+      await (
+        await g.play([{ text: "go" }])
+      ).settled;
+      balances.push(coinCount(g));
+      expect(balances).toEqual([10, 15, 16]);
+    });
+
+    const costly = (id: string) =>
+      makeRepl(
+        id,
+        'do: [{ give: { thing: "w#coin", from: player, to: none, count: 11 } }]',
+      );
+    const never = (id: string) =>
+      makeRepl(
+        id,
+        'when: { turn: { min: 99 } }, do: [{ give: { thing: "w#coin", from: none, to: player, count: 5 } }]',
+      );
+    const spoil = (id: string) =>
+      makeRepl(
+        id,
+        'do: [{ give: { thing: "w#coin", from: none, to: player, count: 5 } }, { reveal: foo }]',
+      );
+
+    it.each([
+      {
+        name: "held2 refused-chain a,b,w,w,a -> [10, 10, 10, 11, 11, 11]",
+        seq: () => [[costly("a")], [costly("b")], [], [], [costly("a")]],
+        expected: [10, 10, 10, 11, 11, 11],
+      },
+      {
+        name: "held2 never x2 then w then a -> [10, 10, 10, 11, 11]",
+        seq: () => [[never("a")], [never("a")], [], [never("a")]],
+        expected: [10, 10, 10, 11, 11],
+      },
+      {
+        name: "held2 spoil a, never b, w, w, a -> [10, 15, 15, 15, 15, 15]",
+        seq: () => [[spoil("a")], [never("b")], [], [], [spoil("a")]],
+        expected: [10, 15, 15, 15, 15, 15],
+      },
+      {
+        name: "held2 spoil a, never b, w, a, w -> [10, 15, 15, 15, 15, 15]",
+        seq: () => [[spoil("a")], [never("b")], [], [spoil("a")], []],
+        expected: [10, 15, 15, 15, 15, 15],
+      },
+      {
+        name: "held2 spoil a, b spoil, a, b, w -> [10, 15, 15, 15, 15, 15]",
+        seq: () => [[spoil("a")], [spoil("b")], [spoil("a")], [spoil("b")], []],
+        expected: [10, 15, 15, 15, 15, 15],
+      },
+    ])("$name", async ({ name, seq, expected }) => {
+      const store = memoryStore();
+      const w = makeWorld();
+      let g = await openGame({
+        id: name,
+        packages: [w],
+        store,
+        models: {
+          host: scriptedModel(["T1."]),
+          keeper: scriptedModel([setOn(true)]),
+          judge: silentJudge,
+        },
+      });
+      await (
+        await g.start()
+      ).settled;
+      const balances = [coinCount(g)];
+      for (const extra of seq()) {
+        g = await openGame({
+          id: name,
+          packages: [w, ...extra],
+          store,
+          models: {
+            host: scriptedModel(["Turn."]),
+            keeper: scriptedModel([keep("s")]),
+            judge: silentJudge,
+          },
+        });
+        if (g.pending().packages.length > 0) {
+          expect(await g.agree(g.pending())).toEqual({ ok: true });
+        }
+        await (
+          await g.play([{ text: "go" }])
+        ).settled;
+        balances.push(coinCount(g));
+      }
+      expect(balances).toEqual(expected);
+    });
   });
 });

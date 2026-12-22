@@ -474,20 +474,22 @@ cannot be replaced.
 - Triggers and effects of an extension can read and change non-secret states
   and transfer non-secret things of any package in `needs`, including ones
   locked with `by: owner`. Secret targets are always refused.
-- A replaced rule keeps the world rule's name for history (`once`, reset) and
-  runs with the extension's own permissions. One false-to-true cycle of a
-  condition trigger takes effect at most once across swaps: if a replacement
-  already fulfilled it while the condition stayed true, restoring the original
-  rule drops its deferred `held` entry. A pending `held` event stays bound to
-  whichever package recorded it and freezes while another package holds that
-  slot.
+- A replaced rule keeps the world rule's name for `repeat: once` history and
+  runs with the extension's own permissions. For condition triggers (not events
+  or `every-turn`), replacements that inherit the original `when` share the
+  original rule's `armed` and `held` record—each false-to-true cycle takes
+  effect at most once and any deferred `held` runs under whichever rule is
+  active at the next turn start. Replacements with their own `when`, as well as
+  `event` and `every-turn` replacements, keep their own per-package `armed` and
+  `held` records so a pending `held` waits until that package returns.
 - The package ID `mine` is reserved.
 
 **What players are asked.** Pure material, and plugins that only touch their own
 items, activate without asking. Whenever an extension writes another package's
 states or things or replaces a world rule, the kernel lists every resolved
 change in plain language (one entry per rule sentence, standalone trigger, or
-effect; before and after for replacements; any secret name or value written
+effect; before and after for replacements, showing a replaced public rule's
+source sentence when it mentions no secret; any secret name or value written
 only as a generic placeholder; duplicate names tagged with their package name;
 and whether `code/` is present) along with a SHA-256 behavior key, and asks the
 player once per package (`--agree <id>` outside a terminal). Raw rule internals
@@ -500,10 +502,11 @@ that `needs` it stay inactive while the world plays on.
   including when rebuilding an earlier turn's library for panels or catch-up.
   Updating an extension asks again whenever changes are added or altered
   (including renaming or copying a trigger, editing a counting rule's event,
-  changing an effect sentence or its waited events, or a world upgrade changing
-  an inherited condition or repeat mode). Editing prose, removing a rule, or a
-  world upgrade that deletes a replaced target does not ask again; a missing
-  target simply skips that one replacement with a notice.
+  changing an effect sentence, its waited events, or which triggers/buttons run
+  it, or a world upgrade changing an inherited condition, repeat mode, or
+  counting rule). Editing prose, removing a rule, or a world upgrade that
+  deletes a replaced target does not ask again; a missing target simply skips
+  that one replacement with a notice.
 - Adding or agreeing to an extension mid-game takes effect from the next story:
   new characters, places, things, rules and panels appear in `view()` once that
   story records them in the log.
