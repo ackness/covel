@@ -2210,6 +2210,7 @@ items:
       dirs: string[],
       inputs: string[],
       agree?: string[],
+      save?: string,
     ): Promise<{ out: string; err: string }> => {
       const out: string[] = [];
       const err: string[] = [];
@@ -2218,6 +2219,7 @@ items:
         dir: worldDir,
         withDirs: dirs,
         ...(agree ? { agree, say: ["/state"] } : {}),
+        ...(save ? { savePath: path.join(tmp, save) } : {}),
         models: {
           host: scriptedModel(["开场。"]),
           keeper: scriptedModel([
@@ -2261,6 +2263,31 @@ items:
     expect(quiet.err).toContain('"c" was not enabled');
     expect(quiet.err).not.toContain('"g" was not enabled');
     expect(quiet.out).toMatch(/名声\D*1\b/);
+
+    // b was agreed to in an earlier session and waits for d, so agreeing to d
+    // is what makes it clash with c. Unanswered, only d stays off.
+    for (const save of ["answered.json", "quiet.json"]) {
+      await play(withDirs, [], ["b", "c"], save);
+    }
+    const quietLater = await play(withDirs, [], ["d", "g"], "quiet.json");
+    expect(quietLater.err).toContain("非交互模式无法选择");
+    expect(quietLater.err).toContain('"d" was not enabled');
+    expect(quietLater.err).not.toContain('"g" was not enabled');
+    // Asked in the order d, e, g, then which of b and c to use.
+    const answered = await play(
+      withDirs,
+      ["y", "n", "y", "1", "/state"],
+      undefined,
+      "answered.json",
+    );
+    expect(answered.out).toContain("请选择要使用哪一个 [1-2]");
+    expect(answered.out).toContain("1. 包b");
+    expect(answered.err).toBe("");
+
+    // Chosen together, b itself stays off and what it needs does not.
+    const together = await play(withDirs, [], ["b", "c", "d", "g"]);
+    expect(together.err).toContain('"b" was not enabled');
+    expect(together.err).not.toContain('"d" was not enabled');
   });
 
   it("enables --agree e immediately when refused p executes e's effect (Fix 4)", async () => {
