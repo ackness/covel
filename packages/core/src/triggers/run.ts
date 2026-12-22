@@ -6,7 +6,12 @@ import {
 } from "../agents/ability.js";
 import { cmpRef, type Draft } from "../state/index.js";
 import type { Actor, TriggerAction, TriggerItem } from "../types.js";
-import { evaluateCondition } from "./eval.js";
+import { evaluateCondition, type Truth } from "./eval.js";
+
+export interface TriggerJudgement {
+  readonly watched: ReadonlySet<string>;
+  readonly happened: ReadonlySet<string>;
+}
 
 export const canTriggerFire = (t: TriggerItem, draft: Draft): boolean => {
   const s = draft.triggerStatus(t.ref);
@@ -50,9 +55,10 @@ async function runAction(
     const before = draft.problems.length;
     const res = draft.change(actor, {
       state: action.state,
-      set: action.kind === "set" ? action.value : undefined,
-      add: action.kind === "add" ? action.value : undefined,
-      why: `trigger ${trigger.ref}`,
+      ...(action.kind === "set"
+        ? { set: action.value }
+        : { add: action.value }),
+      why: trigger.secret ? "" : trigger.name,
     });
     if (typeof res !== "string") return true;
     return draft.problems.length > before
@@ -83,35 +89,25 @@ async function runAction(
 
 export async function runTriggers(
   draft: Draft,
-  opts: {
-    env: AbilityEnv;
-    keeperHappened: ReadonlySet<string>;
-    keeperJudged: boolean;
-  },
+  env: AbilityEnv,
+  judged?: TriggerJudgement,
 ): Promise<void> {
-  const { env, keeperHappened, keeperJudged } = opts;
   const triggers = [...draft.library.items.values()]
     .filter((i): i is TriggerItem => i.type === "trigger")
     .sort((a, b) => cmpRef(a.ref, b.ref));
 
-  if (keeperJudged) {
-    for (const t of triggers) {
-      if (typeof t.when !== "string" || t.secret) continue;
-      if (keeperHappened.has(t.ref)) {
-        if (canTriggerFire(t, draft)) await fireTrigger(t, draft, env);
-      } else if (!t.once && !draft.triggerStatus(t.ref).armed) {
-        draft.push({ type: "trigger", trigger: t.ref, status: "reset" });
-      }
-    }
-  }
+  const truthOf = (t: TriggerItem): Truth =>
+    typeof t.when === "string"
+      ? judged?.watched.has(t.ref)
+        ? judged.happened.has(t.ref)
+        : undefined
+      : evaluateCondition(t.when, draft);
 
-  const codeTriggers = triggers.filter((t) => typeof t.when !== "string");
   let fired = true;
   while (fired) {
     fired = false;
-    for (const t of codeTriggers) {
-      if (typeof t.when === "string") continue;
-      const truth = evaluateCondition(t.when, draft);
+    for (const t of triggers) {
+      const truth = truthOf(t);
       const status = draft.triggerStatus(t.ref);
       if (truth === false && !status.armed && !t.once) {
         draft.push({ type: "trigger", trigger: t.ref, status: "reset" });

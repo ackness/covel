@@ -1104,4 +1104,425 @@ describe("openGame and full turn lifecycle", () => {
     expect(budgetGame.view().values["harbor#oil"]).toBe(7);
     keeper.assertDone();
   });
+
+  it("handles real settle timeout without losing accepted records or leaving an unsettled tail", async () => {
+    let hookCalls = 0;
+    const library = buildTestLibrary([
+      {
+        id: "w",
+        start: "s",
+        items: [
+          makeNote("w", "s"),
+          makeState("w", "x", { kind: "number" }, 0),
+          makeState("w", "flag", { kind: "flag" }, false),
+          makeTrigger("w", "on-x", { state: "w#x", test: { min: 1 } }, [
+            { kind: "set", state: "w#flag", value: true },
+            { kind: "tell", text: "Trigger still ran after timeout." },
+          ]),
+        ],
+        code: {
+          onTurnEnd() {
+            hookCalls++;
+          },
+        },
+      },
+    ]);
+
+    // Case A: keeper accepts x += 1 on round 1, correction hangs past settleMs=35 ->
+    // x += 1, kept, trigger set/tell, and settled are all stored; onTurnEnd skipped with problem.
+    const storeA = memoryStore();
+    const gameA = await openGame({
+      id: "settle-to-a",
+      library,
+      store: storeA,
+      limits: { settleMs: 35, codeMs: 1_000 },
+      models: {
+        host: scriptedModel(["Story 1.", "Story 2."]),
+        keeper: scriptedModel([
+          keep("Round 1 kept.", {
+            changes: [
+              { state: "x", add: 1, why: "gained" },
+              { state: "missing", set: 1, why: "trigger correction" },
+            ],
+          }),
+          () => new Promise(() => {}),
+          keep("Turn 2 kept."),
+        ]),
+      },
+    });
+
+    const t1 = await gameA.start();
+    const s1 = await t1.settled;
+    expect(s1.ok).toBe(false);
+    expect(s1.problems.some((p) => p.message.includes("onTurnEnd"))).toBe(true);
+    expect(hookCalls).toBe(0);
+    expect(gameA.view().values["w#x"]).toBe(1);
+    expect(gameA.view().values["w#flag"]).toBe(true);
+    expect(
+      (await storeA.read("settle-to-a")).entries.some(
+        (e) => e.event.type === "settled",
+      ),
+    ).toBe(true);
+
+    // Case B: hanging onTurnEnd cut off by settleMs=30 (codeMs=1000); settled is stored so next play works!
+    const hangLib = buildTestLibrary([
+      {
+        id: "w",
+        start: "s",
+        items: [makeNote("w", "s")],
+        code: {
+          async onTurnEnd() {
+            await new Promise(() => {});
+          },
+        },
+      },
+    ]);
+    const storeB = memoryStore();
+    const hostB = scriptedModel(["Turn 1.", "Turn 2."]);
+    const gameB = await openGame({
+      id: "settle-to-b",
+      library: hangLib,
+      store: storeB,
+      limits: { settleMs: 30, codeMs: 1_000 },
+      models: {
+        host: hostB,
+        keeper: scriptedModel([keep("K1."), keep("K2.")]),
+      },
+    });
+    const b1 = await gameB.start();
+    const bs1 = await b1.settled;
+    expect(bs1.ok).toBe(false);
+    expect(bs1.problems.some((p) => p.message.includes("timed out"))).toBe(
+      true,
+    );
+    const b2 = await gameB.play([{ text: "next" }]);
+    expect(b2.turn).toBe(2);
+    expect(hostB.requests).toHaveLength(2);
+    await b2.settled;
+  });
+
+  it("processes catch-up triggers per story so failure or false-after-true does not drop events or resets", async () => {
+    const library = makeWorldLibrary();
+    const store = memoryStore();
+
+    const host = scriptedModel(["Turn 1.", "Turn 2.", "Turn 3.", "Turn 4."]);
+    const keeper = scriptedModel([
+      // Turn 1 fails.
+      () => {
+        throw new Error("outage 1");
+      },
+      // Turn 2 catch-up: story 1 succeeds with bell, story 2 fails -> bell must still fire!
+      keep("K1.", { happened: ["public-bell"] }),
+      () => {
+        throw new Error("outage 2");
+      },
+      // Turn 3 catch-up: story 2 succeeds with NO bell (resets bell!), story 3 succeeds with bell -> bell fires again!
+      keep("K2."),
+      keep("K3.", { happened: ["public-bell"] }),
+      // Turn 4: story 4 has no bell.
+      keep("K4."),
+    ]);
+
+    const game = await openGame({
+      id: "per-story-catchup",
+      library,
+      store,
+      models: { host, keeper },
+    });
+
+    await (
+      await game.start()
+    ).settled;
+    await (
+      await game.play([{ text: "t2" }])
+    ).settled;
+    // Story 1's bell fired even though story 2 failed!
+    expect(game.view().values["harbor#bell-rung"]).toBe(true);
+
+    await (
+      await game.play([{ text: "t3" }])
+    ).settled;
+    const bellEvents = (await store.read("per-story-catchup")).entries
+      .filter(
+        (e) =>
+          e.event.type === "trigger" &&
+          e.event.trigger === "harbor#public-bell",
+      )
+      .map((e) => (e.event as { status: string }).status);
+    // Fired for story 1 (on turn 2), reset for story 2 (on turn 3), fired again for story 3 (on turn 3)!
+    expect(bellEvents).toEqual(["fired", "reset", "fired"]);
+  });
+
+  it("keeps push/remove distinct during keeper correction and treats multiple record calls in one reply as one round", async () => {
+    const library = buildTestLibrary([
+      {
+        id: "w",
+        start: "s",
+        items: [
+          makeNote("w", "s"),
+          makeState("w", "bag", { kind: "list" }, []),
+        ],
+      },
+    ]);
+    const store = memoryStore();
+
+    const host = scriptedModel(["Turn 1.", "Turn 2."]);
+    const keeper = scriptedModel([
+      // Turn 1 round 1: pushes apple + invalid >4000-char entry.
+      keep("Initial.", {
+        changes: [
+          { state: "bag", push: "apple", why: "picked" },
+          { state: "bag", push: "x".repeat(4_001), why: "too long" },
+        ],
+      }),
+      // Turn 1 round 2 (correction): resends push apple (deduped) + pushes pear (accepted!).
+      keep("Corrected.", {
+        changes: [
+          { state: "bag", push: "apple", why: "resent" },
+          { state: "bag", push: "pear", why: "also picked" },
+        ],
+      }),
+      // Turn 2: ONE reply split across three record tool calls -> all run in one round, summaries joined!
+      {
+        toolCalls: [
+          {
+            name: "record",
+            input: {
+              summary: "one",
+              characters: [{ name: "Alice", text: "A" }],
+            },
+          },
+          {
+            name: "record",
+            input: {
+              summary: "two",
+              characters: [{ name: "Bob", text: "B" }],
+            },
+          },
+          {
+            name: "record",
+            input: {
+              summary: "three",
+              characters: [{ name: "Cara", text: "C" }],
+            },
+          },
+        ],
+      },
+    ]);
+
+    const game = await openGame({
+      id: "keeper-batch",
+      library,
+      store,
+      models: { host, keeper },
+    });
+
+    await (
+      await game.start()
+    ).settled;
+    expect(game.view().values["w#bag"]).toEqual(["apple", "pear"]);
+
+    await (
+      await game.play([{ text: "meet three people" }])
+    ).settled;
+    const names = game.view().characters.map((c) => c.name);
+    expect(names).toEqual(expect.arrayContaining(["Alice", "Bob", "Cara"]));
+    const kept2 = (await store.read("keeper-batch")).entries.find(
+      (e) => e.event.type === "kept" && e.event.turn === 2,
+    );
+    expect(kept2?.event).toEqual({
+      type: "kept",
+      turn: 2,
+      summary: "one two three",
+    });
+    keeper.assertDone();
+  });
+
+  it("validates limits and language before reading store, isolates choices, rejects start on non-empty log without settling, and survives null-proto throws", async () => {
+    const library = makeWorldLibrary();
+
+    // Invalid limits and invalid language throw BEFORE store.read is ever called.
+    let reads = 0;
+    const countingStore: typeof memoryStore extends () => infer S ? S : never =
+      {
+        ...memoryStore(),
+        async read() {
+          reads++;
+          return { revision: "0", entries: [] };
+        },
+      };
+    for (const [label, opts] of [
+      ["limits.settleMs", { limits: { settleMs: -1 } }],
+      ["limits.hostCalls", { limits: { hostCalls: Number.NaN } }],
+      ["limits.hostCalls", { limits: { hostCalls: -1 } }],
+      ["limits.hostCalls", { limits: { hostCalls: 1.5 } }],
+      ["limits.hostMs", { limits: { hostMs: 0 } }],
+      ["limits.codeMs", { limits: { codeMs: 2 ** 31 } }],
+      ["language", { language: "English\n</package>" }],
+    ] as const) {
+      await expect(
+        openGame({
+          id: "bad-opts",
+          library,
+          store: countingStore,
+          models: { host: scriptedModel([]), keeper: scriptedModel([]) },
+          ...opts,
+        }),
+      ).rejects.toThrow(label);
+    }
+    expect(reads).toBe(0);
+
+    // Explicit undefined in limits uses defaults.
+    const okGame = await openGame({
+      id: "undef-limits",
+      library,
+      store: memoryStore(),
+      limits: { hostCalls: undefined, settleMs: undefined },
+      models: {
+        host: scriptedModel(["Opened.\n<choices>\nStay\n</choices>"]),
+        keeper: scriptedModel([keep("Ok.")]),
+      },
+    });
+    const res = await okGame.start();
+    await res.settled;
+    // Mutating returned choices does not affect view() or stored entries.
+    (res.choices as string[]).push("UP");
+    expect(okGame.view().choices).toEqual(["Stay"]);
+
+    // start() on a non-empty unsettled log refuses without calling keeper or modifying store.
+    const crashStore = memoryStore();
+    const { revision } = await crashStore.read("unsettled-start");
+    await crashStore.append("unsettled-start", revision, [
+      {
+        seq: 1,
+        turn: 1,
+        event: {
+          type: "story",
+          actions: [{ text: "go" }],
+          text: "First.",
+          choices: [],
+        },
+      },
+    ]);
+    const keeperUnused = scriptedModel([]);
+    const crashGame = await openGame({
+      id: "unsettled-start",
+      library,
+      store: crashStore,
+      models: { host: scriptedModel([]), keeper: keeperUnused },
+    });
+    await expect(crashGame.start()).rejects.toThrow("already started");
+    expect(keeperUnused.requests).toHaveLength(0);
+    expect((await crashStore.read("unsettled-start")).entries).toHaveLength(1);
+
+    // Null-prototype thrown by onTurnEnd still settles; null-prototype rejected by store.append keeps settled non-rejecting & undo working.
+    const nullErrLib = buildTestLibrary([
+      {
+        id: "w",
+        start: "s",
+        items: [makeNote("w", "s")],
+        code: {
+          onTurnEnd() {
+            throw Object.create(null);
+          },
+        },
+      },
+    ]);
+    const baseStore = memoryStore();
+    let appendCount = 0;
+    const flakyStore = {
+      ...baseStore,
+      async append(gameId: string, rev: string, added: readonly LogEntry[]) {
+        appendCount++;
+        if (appendCount === 2) throw Object.create(null);
+        return baseStore.append(gameId, rev, added);
+      },
+    };
+    const nullGame = await openGame({
+      id: "null-err",
+      library: nullErrLib,
+      store: flakyStore,
+      models: {
+        host: scriptedModel(["Story."]),
+        keeper: scriptedModel([keep("Kept.")]),
+      },
+    });
+    const nr = await nullGame.start();
+    const ns = await nr.settled;
+    expect(ns.ok).toBe(false);
+    expect(ns.problems.length).toBeGreaterThanOrEqual(2);
+    await nullGame.undo(0);
+    expect(nullGame.view().turn).toBe(0);
+  });
+
+  it("strips hidden about links from both loaded and newly created public characters in view() and other packages' ctx.items", async () => {
+    let seenByOther: (string | undefined)[] = [];
+    const library = buildTestLibrary([
+      {
+        id: "w",
+        start: "s",
+        items: [
+          makeNote("w", "s"),
+          makeNote("w", "secret-note", {
+            name: "Ledger",
+            secret: true,
+            text: "Secret",
+          }),
+          makeChar("w", "person", {
+            name: "Person",
+            about: "w#secret-note",
+          }),
+        ],
+      },
+      {
+        id: "other",
+        code: {
+          abilities: {
+            inspect: {
+              description: "reads characters",
+              run(_input, ctx) {
+                seenByOther = ctx.items("character").map((c) => c.about);
+                return seenByOther.length;
+              },
+            },
+          },
+        },
+      },
+    ]);
+
+    const host = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "create",
+            input: {
+              type: "character",
+              name: "Witness",
+              about: "Ledger",
+              text: "Saw something.",
+            },
+          },
+          { name: "inspect", input: {} },
+        ],
+      },
+      "A witness appears.",
+    ]);
+
+    const game = await openGame({
+      id: "strip-about",
+      library,
+      store: memoryStore(),
+      models: { host, keeper: scriptedModel([keep("Ok.")]) },
+    });
+
+    await (
+      await game.start()
+    ).settled;
+    expect(game.view().characters).toHaveLength(2);
+    expect(game.view().characters.every((c) => c.about === undefined)).toBe(
+      true,
+    );
+    expect(seenByOther).toHaveLength(2);
+    expect(seenByOther.every((a) => a === undefined)).toBe(true);
+  });
 });

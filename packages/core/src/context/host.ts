@@ -12,18 +12,20 @@ import type {
   PlaybookItem,
   PlayerAction,
   StateItem,
+  TriggerItem,
 } from "../types.js";
 import {
-  fitPackageBlock,
+  capName,
+  fitPackageBlocks,
   formatSpecSummary,
   formatStateValues,
   formatValue,
   itemSearchDoc,
   neutralizeTags,
+  renderTriggerSection,
   section,
   truncateText,
   watchableSentenceTriggers,
-  wrapPackageBlock,
 } from "./wrap.js";
 
 const RECENT_TURNS = 8;
@@ -58,7 +60,7 @@ function buildPackageBody(pkg: PackageInfo, lib: Library): string {
         .map(
           (s) =>
             `- ${[
-              `${s.ref} (${neutralizeTags(s.name)})${secretTag(s.secret)}: ${formatSpecSummary(s.spec)}`,
+              `${s.ref} (${capName(s.name)})${secretTag(s.secret)}: ${formatSpecSummary(s.spec)}`,
               s.each ? `each ${s.each}` : "",
               s.byCode ? "by code only" : "",
               s.rule ? `— ${neutralizeTags(s.rule)}` : "",
@@ -73,7 +75,7 @@ function buildPackageBody(pkg: PackageInfo, lib: Library): string {
         .filter((i): i is NoteItem => i.type === "note" && i.always)
         .map(
           (n) =>
-            `### ${neutralizeTags(n.name)} (${n.ref})${secretTag(n.secret)}\n${neutralizeTags(n.text)}`,
+            `### ${capName(n.name)} (${n.ref})${secretTag(n.secret)}\n${neutralizeTags(n.text)}`,
         ),
     ),
     heading(
@@ -82,7 +84,7 @@ function buildPackageBody(pkg: PackageInfo, lib: Library): string {
         .filter((i): i is PlaybookItem => i.type === "playbook")
         .map(
           (p) =>
-            `- ${p.ref} (${neutralizeTags(p.name)})${secretTag(p.secret)}: ${neutralizeTags(p.summary)}`,
+            `- ${p.ref} (${capName(p.name)})${secretTag(p.secret)}: ${neutralizeTags(p.summary)}`,
         ),
     ),
     heading("## Index", [
@@ -92,7 +94,7 @@ function buildPackageBody(pkg: PackageInfo, lib: Library): string {
         )
         .map(
           (i) =>
-            `- ${i.ref} [${typeOf(i)}]: ${neutralizeTags(i.name)}${secretTag(i.secret)}`,
+            `- ${i.ref} [${typeOf(i)}]: ${capName(i.name)}${secretTag(i.secret)}`,
         ),
       ...abilities.map(
         (a) =>
@@ -115,36 +117,15 @@ export function buildHostSystemMessage(
   const rules = hostRules(language);
   if (library.packages.length === 0) return rules;
 
-  const raw = library.packages.map((pkg) => {
-    const opts = {
-      isWorld: isWorld(pkg, library),
-      name: `${pkg.name} (${pkg.id})`,
-    };
-    const body = buildPackageBody(pkg, library);
-    const fullLen = wrapPackageBlock(pkg.id, body, opts).length;
-    return { id: pkg.id, body, opts, fullLen };
-  });
-
-  const sepOverhead = (raw.length - 1) * 2;
-  let remaining = Math.max(
-    1_000,
-    SYSTEM_BUDGET - rules.length - 2 - sepOverhead,
+  const entries = library.packages.map((pkg) => ({
+    id: pkg.id,
+    body: buildPackageBody(pkg, library),
+    opts: { isWorld: isWorld(pkg, library), name: pkg.name, showId: true },
+  }));
+  const fitted = fitPackageBlocks(
+    entries,
+    Math.max(0, SYSTEM_BUDGET - rules.length - 2),
   );
-  let left = raw.length;
-  const order = raw
-    .map((_, i) => i)
-    .sort((a, b) => raw[a]!.fullLen - raw[b]!.fullLen || a - b);
-  const fitted: string[] = Array.from({ length: raw.length }, () => "");
-
-  for (const idx of order) {
-    const entry = raw[idx]!;
-    const share = Math.floor(Math.max(0, remaining) / left);
-    const text = fitPackageBlock(entry.id, entry.body, entry.opts, share);
-    fitted[idx] = text;
-    remaining -= text.length;
-    left--;
-  }
-
   return `${rules}\n\n${fitted.join("\n\n")}`;
 }
 
@@ -194,12 +175,12 @@ function formatMaterial(
   const byPkg = new Map<string, Item[]>();
   for (const item of items)
     byPkg.set(item.package, [...(byPkg.get(item.package) ?? []), item]);
-  const blocks = [...byPkg.entries()].map(([pkgId, pkgItems]) => {
+  const entries = [...byPkg.entries()].map(([pkgId, pkgItems]) => {
     const pkg = library.packages.find((p) => p.id === pkgId);
     const body = pkgItems
       .map((i) =>
         [
-          `### ${neutralizeTags(i.name)} (${i.ref}) [${typeOf(i)}]${secretTag(i.secret)}`,
+          `### ${capName(i.name)} (${i.ref}) [${typeOf(i)}]${secretTag(i.secret)}`,
           i.type === "playbook" && i.summary
             ? `Summary: ${neutralizeTags(i.summary)}`
             : "",
@@ -210,12 +191,15 @@ function formatMaterial(
           .join("\n"),
       )
       .join("\n\n");
-    return wrapPackageBlock(pkgId, body, {
-      isWorld: pkg ? isWorld(pkg, library) : false,
-      name: pkg?.name,
-    });
+    return {
+      id: pkgId,
+      body,
+      opts: { isWorld: pkg ? isWorld(pkg, library) : false, name: pkg?.name },
+    };
   });
-  return section("# Relevant material", blocks, 6_000);
+  const heading = "# Relevant material";
+  const blocks = fitPackageBlocks(entries, 6_000 - heading.length - 1);
+  return `${heading}\n${blocks.join("\n\n")}`;
 }
 
 export function buildHostMessages(opts: {
@@ -225,7 +209,10 @@ export function buildHostMessages(opts: {
   readonly language: string;
   readonly actions: readonly PlayerAction[];
   readonly opening?: { readonly startItem: Item; readonly playerLine?: string };
-}): readonly ModelMessage[] {
+}): {
+  readonly messages: readonly ModelMessage[];
+  readonly watchedSecrets: readonly TriggerItem[];
+} {
   const { baseLibrary, state, draft, language, actions, opening } = opts;
   const all = [...draft.library.items.values()];
   const chars = all.filter((i): i is CharacterItem => i.type === "character");
@@ -275,6 +262,12 @@ export function buildHostMessages(opts: {
         `- ${i.ref} [${typeOf(i)}]: ${neutralizeTags(i.name)}${secretTag(i.secret)}`,
     );
 
+  const secretBlock = renderTriggerSection(
+    "# Secret sentences to watch",
+    watchableSentenceTriggers(draft.library, draft, true),
+    2_000,
+  );
+
   const sections = [
     section("# Player characters", playerLines, 2_000),
     section(
@@ -291,30 +284,25 @@ export function buildHostMessages(opts: {
       4_000,
     ),
     section("# Created during play", createdLines, 1_500),
-    section(
-      "# Must happen",
-      state.pendingTells.map((t) => `- ${neutralizeTags(t.text)}`),
-      2_000,
-    ),
+    state.pendingTells.length > 0
+      ? `# Must happen\n${state.pendingTells.map((t) => `- ${neutralizeTags(t.text)}`).join("\n")}`
+      : undefined,
     formatMaterial(selected, baseLibrary),
-    section(
-      "# Secret sentences to watch",
-      watchableSentenceTriggers(draft.library, draft, true).map(
-        (t) => `- ${t.ref}: ${neutralizeTags(t.when as string)}`,
-      ),
-      2_000,
-    ),
+    secretBlock.text,
     draft.state.plan?.trim()
-      ? `# Your plan\n${truncateText(draft.state.plan, 2_000)}`
+      ? `# Your plan\n${truncateText(neutralizeTags(draft.state.plan), 2_000)}`
       : undefined,
     opening
-      ? `# Opening\n${truncateText(["Begin the story using the opening material above.", opening.playerLine ?? ""].filter(Boolean).join("\n"), 4_000)}`
+      ? `# Opening\n${truncateText(["Begin the story using the opening material above.", opening.playerLine ? neutralizeTags(opening.playerLine) : ""].filter(Boolean).join("\n"), 4_000)}`
       : `# Players' actions\n${truncateText(formatActions(actions, draft.library) || "(no player action)", 4_000)}`,
   ].filter((s): s is string => Boolean(s));
 
-  return [
-    { role: "system", text: buildHostSystemMessage(baseLibrary, language) },
-    ...buildHistory(state, draft.library),
-    { role: "user", text: sections.join("\n\n") },
-  ];
+  return {
+    messages: [
+      { role: "system", text: buildHostSystemMessage(baseLibrary, language) },
+      ...buildHistory(state, draft.library),
+      { role: "user", text: sections.join("\n\n") },
+    ],
+    watchedSecrets: secretBlock.watched,
+  };
 }

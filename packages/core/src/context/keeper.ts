@@ -9,13 +9,14 @@ import type {
   TriggerItem,
 } from "../types.js";
 import {
+  fitStoryBlock,
   formatSpecSummary,
   formatStateValues,
   formatValue,
   neutralizeTags,
+  renderTriggerSection,
   section,
   truncateText,
-  wrapStoryBlock,
 } from "./wrap.js";
 
 export function buildKeeperMessages(
@@ -24,7 +25,10 @@ export function buildKeeperMessages(
   draft: Draft,
   story: StoryTurn,
   publicTriggers: readonly TriggerItem[],
-): readonly ModelMessage[] {
+): {
+  readonly messages: readonly ModelMessage[];
+  readonly watched: readonly TriggerItem[];
+} {
   const items = [...keeperLib.items.values()];
   const chars = items.filter((i): i is CharacterItem => i.type === "character");
   const players = new Set(state.players);
@@ -48,6 +52,13 @@ export function buildKeeperMessages(
       );
     }
   }
+
+  const triggerBlock = renderTriggerSection(
+    "# Did this happen?",
+    publicTriggers,
+    2_000,
+    omit("items"),
+  );
 
   const parts = [
     section(
@@ -73,19 +84,15 @@ export function buildKeeperMessages(
       omit("characters"),
     ),
     section("# Already recorded", recorded, 2_000, omit("entries")),
-    section(
-      "# Did this happen?",
-      publicTriggers.map(
-        (t) => `- ${t.ref}: ${neutralizeTags(t.when as string)}`,
-      ),
-      2_000,
-      omit("items"),
-    ),
-    `# Story (turn ${story.turn})\n${wrapStoryBlock(story.turn, truncateText(story.text, 6_000, "... (truncated)"))}`,
+    triggerBlock.text,
+    `# Story (turn ${story.turn})\n${fitStoryBlock(story.turn, story.text, 6_000, "... (truncated)")}`,
   ].filter((p): p is string => Boolean(p));
 
-  return [
-    { role: "system", text: KEEPER_RULES },
-    { role: "user", text: parts.join("\n\n") },
-  ];
+  return {
+    messages: [
+      { role: "system", text: KEEPER_RULES },
+      { role: "user", text: parts.join("\n\n") },
+    ],
+    watched: triggerBlock.watched,
+  };
 }

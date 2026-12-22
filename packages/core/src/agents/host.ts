@@ -1,8 +1,5 @@
 /** Host agent turn: kernel tools, dynamic abilities, empty-story retry, <choices>. */
-import {
-  buildHostMessages,
-  watchableSentenceTriggers,
-} from "../context/index.js";
+import { buildHostMessages } from "../context/index.js";
 import { parseCreated } from "../items/index.js";
 import { cmpRef, type Draft, type GameState } from "../state/index.js";
 import { canTriggerFire, fireTrigger } from "../triggers/index.js";
@@ -32,12 +29,7 @@ import {
 import { parseChoices } from "./choices.js";
 import { handleLook } from "./look.js";
 import { runAgentLoop } from "./loop.js";
-import {
-  HAPPENED_TOOL,
-  HOST_TOOLS,
-  matchAllowedTrigger,
-  toChangeRequest,
-} from "./schemas.js";
+import { HAPPENED_TOOL, HOST_TOOLS, matchAllowedTrigger } from "./schemas.js";
 
 const HOST_MAX_STEPS = 12;
 
@@ -70,7 +62,7 @@ function handleChange(input: Json, draft: Draft): string {
     .map((raw) => {
       if (!isRecord(raw) || typeof raw.state !== "string")
         return "Refused: each change needs a state name.";
-      const res = draft.change({ kind: "host" }, toChangeRequest(raw));
+      const res = draft.change({ kind: "host" }, raw);
       if (typeof res === "string") return `Refused ${raw.state}: ${res}`;
       const note = res.note ? ` (${res.note})` : "";
       const key = res.change.key ? `[${res.change.key}]` : "";
@@ -94,6 +86,7 @@ async function handleHappened(
     return "Error: happened requires a non-empty triggers list.";
 
   const lines: string[] = [];
+  const matched = new Map<string, TriggerItem>();
   for (const entry of input.triggers) {
     if (typeof entry !== "string") {
       lines.push("Refused: trigger name must be text.");
@@ -104,6 +97,11 @@ async function handleHappened(
       lines.push(`Refused: unknown event "${entry}".`);
       continue;
     }
+    matched.set(trigger.ref, trigger);
+  }
+  for (const trigger of [...matched.values()].sort((a, b) =>
+    cmpRef(a.ref, b.ref),
+  )) {
     reported.add(trigger.ref);
     if (canTriggerFire(trigger, draft)) {
       await fireTrigger(trigger, draft, env);
@@ -120,12 +118,15 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
   readonly choices: readonly string[];
 }> {
   const { draft, baseLibrary, state, abilityRegistry, budget, signal } = opts;
-  const watchableSecrets = watchableSentenceTriggers(
-    draft.library,
+  const { messages: initialMessages, watchedSecrets } = buildHostMessages({
+    baseLibrary,
+    state,
     draft,
-    true,
-  );
-  const allowedSecrets = new Map(watchableSecrets.map((t) => [t.ref, t]));
+    language: opts.language,
+    actions: opts.actions,
+    opening: opts.opening,
+  });
+  const allowedSecrets = new Map(watchedSecrets.map((t) => [t.ref, t]));
   const reportedSecrets = new Set<string>();
   const activeAbilities = new Set(
     selectInitialAbilities(baseLibrary, state.recentAbilities),
@@ -213,14 +214,7 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
 
   const loopRes = await runAgentLoop({
     model: opts.model,
-    initialMessages: buildHostMessages({
-      baseLibrary,
-      state,
-      draft,
-      language: opts.language,
-      actions: opts.actions,
-      opening: opts.opening,
-    }),
+    initialMessages,
     getTools,
     maxSteps: HOST_MAX_STEPS,
     budget,
@@ -247,7 +241,7 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
       throw new Error("Host returned an empty story");
   }
 
-  for (const t of watchableSecrets) {
+  for (const t of watchedSecrets) {
     if (
       !reportedSecrets.has(t.ref) &&
       !t.once &&

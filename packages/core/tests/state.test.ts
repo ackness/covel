@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { Draft, foldLog } from "../src/state/index.js";
-import { memoryStore } from "../src/testing.js";
+import { Draft, errorMessage, foldLog } from "../src/state/index.js";
+import { memoryStore, scriptedModel } from "../src/testing.js";
 import {
   StaleGameError,
   type Actor,
   type ChangeRequest,
+  type GuardedChange,
   type LogEntry,
 } from "../src/types.js";
 import { buildTestLibrary, makeChar, makeNote, makeState } from "./helpers.js";
@@ -291,6 +292,147 @@ describe("Draft", () => {
     expect(draft.value({ kind: "host" }, "world#throwing")).toBe(5);
   });
 
+  it("omits why from guards and omits key when the character is hidden from the guard's package", () => {
+    const seen: GuardedChange[] = [];
+    const library = buildTestLibrary([
+      {
+        id: "world",
+        start: "s",
+        items: [
+          makeNote("world", "s"),
+          makeChar("world", "mara", { name: "Mara" }),
+          makeChar("world", "spy", { name: "Shadow Spy", secret: true }),
+        ],
+      },
+      {
+        id: "other",
+        items: [
+          makeState("other", "mood", { kind: "number" }, 0, {
+            each: "character",
+          }),
+        ],
+        code: {
+          guard(change) {
+            seen.push(change);
+            if ((change.after as number) > 50) return "too extreme";
+            return undefined;
+          },
+        },
+      },
+    ]);
+    const draft = new Draft(library, foldLog([]));
+
+    // Host updates mood on hidden character -> guard still runs & decides, with no key and no why.
+    expect(
+      draft.change(
+        { kind: "host" },
+        { state: "other#mood[world#spy]", set: 99, why: "SECRET_WHY" },
+      ),
+    ).toBe("too extreme");
+    expect(
+      typeof draft.change(
+        { kind: "host" },
+        { state: "other#mood[world#spy]", set: 42, why: "SECRET_WHY" },
+      ),
+    ).toBe("object");
+    // Host updates mood on public character -> guard sees key, still no why.
+    expect(
+      typeof draft.change(
+        { kind: "host" },
+        { state: "other#mood[world#mara]", set: 7, why: "public why" },
+      ),
+    ).toBe("object");
+
+    expect(seen).toHaveLength(3);
+    expect("why" in seen[0]!).toBe(false);
+    expect("key" in seen[0]!).toBe(false);
+    expect("key" in seen[1]!).toBe(false);
+    expect(seen[2]!.key).toBe("world#mara");
+    expect("why" in seen[2]!).toBe(false);
+  });
+
+  it.each<[string, () => unknown, boolean]>([
+    ["empty string", () => "", false],
+    ["whitespace string", () => "   ", false],
+    ["boolean false", () => false, true],
+    ["plain object", () => ({ ok: false }), true],
+    ["resolved promise", () => Promise.resolve("deny"), true],
+    [
+      "rejected promise",
+      () => Promise.reject(new Error("async guard boom")),
+      true,
+    ],
+  ])("refuses non-undefined guard return (%s)", async (_, ret, hasProblem) => {
+    const library = buildTestLibrary([
+      {
+        id: "w",
+        start: "s",
+        items: [makeNote("w", "s"), makeState("w", "x", { kind: "number" }, 1)],
+        code: {
+          guard: (() => ret()) as unknown as (
+            change: GuardedChange,
+          ) => string | undefined,
+        },
+      },
+    ]);
+    const draft = new Draft(library, foldLog([]));
+    const res = draft.change(
+      { kind: "host" },
+      { state: "w#x", set: 2, why: "try" },
+    );
+    expect(typeof res).toBe("string");
+    expect(draft.value({ kind: "host" }, "w#x")).toBe(1);
+    expect(draft.problems.length > 0).toBe(hasProblem);
+    // Let microtasks flush so any uncaught rejected promise would surface here.
+    await Promise.resolve();
+  });
+
+  it.each<[string, Actor, unknown, string]>([
+    [
+      "dual operation with bad add type",
+      { kind: "host" },
+      { state: "lamp-oil", set: 7, add: "3", why: "both" },
+      "exactly one of set, add, push, remove",
+    ],
+    [
+      "string add operand",
+      { kind: "host" },
+      { state: "lamp-oil", add: "3", why: "bad" },
+      "add needs a number",
+    ],
+    [
+      "non-plain why object from package code",
+      { kind: "ability", ref: "world#act" },
+      {
+        state: "lamp-oil",
+        set: 1,
+        why: {
+          trim() {
+            return this;
+          },
+        },
+      },
+      "other than plain data",
+    ],
+  ])("validates raw change request (%s)", (_, by, raw, expected) => {
+    const library = makeFixtureLibrary();
+    const draft = new Draft(library, foldLog([]));
+    const res = draft.change(by, raw);
+    expect(typeof res).toBe("string");
+    expect(res).toContain(expected);
+  });
+
+  it("formats hostile thrown values in errorMessage without throwing", () => {
+    expect(errorMessage(Object.create(null))).toBe("unknown error");
+    expect(
+      errorMessage({
+        toString() {
+          throw new Error("no");
+        },
+      }),
+    ).toBe("unknown error");
+  });
+
   it.each<[string, Actor, ChangeRequest, string]>([
     [
       "invalid ref syntax",
@@ -445,5 +587,23 @@ describe("memoryStore", () => {
     const final = await store.read("g1");
     expect(final.revision).toBe(r3);
     expect(final.entries).toEqual([entry1]);
+
+    // Mutating returned entries or input entries does not corrupt stored log.
+    (entry1.event as { text: string }).text = "mutated-input";
+    (final.entries[0]!.event as { text: string }).text = "mutated-output";
+    const reread = await store.read("g1");
+    expect(reread.revision).toBe(r3);
+    expect(reread.entries[0]!.event).toEqual({ type: "plan", text: "a" });
+  });
+
+  it("reports live remaining counts on scriptedModel", async () => {
+    const model = scriptedModel(["first", "second"]);
+    const signal = new AbortController().signal;
+    expect(model.remaining).toBe(2);
+    await model({ messages: [], tools: [], toolChoice: "none", signal });
+    expect(model.remaining).toBe(1);
+    await model({ messages: [], tools: [], toolChoice: "none", signal });
+    expect(model.remaining).toBe(0);
+    model.assertDone();
   });
 });

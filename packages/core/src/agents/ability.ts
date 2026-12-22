@@ -31,6 +31,8 @@ export interface AbilityEnv {
   readonly callCache: TurnCallCache;
   readonly signal: AbortSignal;
   readonly codeMs: number;
+  /** Default true (host cancels the turn); false during settle so timeouts become problems. */
+  readonly throwOnAbort?: boolean;
 }
 
 export type AbilityCallOutcome =
@@ -155,7 +157,10 @@ export async function runCode<T>(
   | { readonly value: T }
   | { readonly failure: string; readonly timedOut: boolean }
 > {
-  if (env.signal.aborted) throw abortError(env.signal.reason);
+  if (env.signal.aborted) {
+    if (env.throwOnAbort !== false) throw abortError(env.signal.reason);
+    return { failure: "timed out", timedOut: true };
+  }
   const sub = draft.fork();
   const timeout = AbortSignal.timeout(env.codeMs);
   const signal = AbortSignal.any([env.signal, timeout]);
@@ -174,7 +179,10 @@ export async function runCode<T>(
     closed = true;
     // Keep child diagnostics (e.g. throwing guard) even though child events are dropped.
     draft.problems.push(...sub.problems);
-    if (env.signal.aborted) throw abortError(env.signal.reason);
+    if (env.signal.aborted) {
+      if (env.throwOnAbort !== false) throw abortError(env.signal.reason);
+      return { failure: "timed out", timedOut: true };
+    }
     const timedOut = timeout.aborted;
     return {
       failure: timedOut ? `timed out after ${env.codeMs}ms` : errorMessage(err),
@@ -190,46 +198,54 @@ export async function invokeAbility(
   rawInput: unknown,
   env: AbilityEnv & { readonly spendBudget?: boolean },
 ): Promise<AbilityCallOutcome> {
+  // Capture metadata and run function up front; invoke without a receiver.
+  const { ref, package: pkg, input: inputSpec, run } = ability;
   const cleanIn = toJson(rawInput);
   if (!cleanIn.ok || !isRecord(cleanIn.value))
     return {
       error: cleanIn.ok ? "input must be a JSON object" : cleanIn.reason,
     };
   const input = cleanIn.value;
-  const bad = misfitFields(ability.input, input);
+  const bad = misfitFields(inputSpec, input);
   if (bad) return { error: bad };
 
-  const cached = env.callCache.find(ability.ref, input);
+  const cached = env.callCache.find(ref, input);
   if (cached !== undefined) {
     draft.push({
       type: "call",
       by,
-      ability: ability.ref,
+      ability: ref,
       input,
       output: cached,
     });
     return { output: cached };
   }
+  if (env.signal.aborted && env.throwOnAbort === false) {
+    draft.problems.push({
+      level: "error",
+      package: pkg,
+      item: ref,
+      message: `Ability "${ref}" skipped: timed out`,
+    });
+    return { error: "the ability timed out" };
+  }
   if (env.spendBudget && !env.budget.spend()) {
     draft.problems.push({
       level: "error",
-      package: ability.package,
-      item: ability.ref,
-      message: `Ability "${ability.ref}" skipped: call limit reached`,
+      package: pkg,
+      item: ref,
+      message: `Ability "${ref}" skipped: call limit reached`,
     });
     return { error: "call limit reached" };
   }
 
   const res = await runCode(
     draft,
-    { kind: "ability", ref: ability.ref },
+    { kind: "ability", ref },
     env,
     async (ctx) => {
       const out = toJson(
-        await ability.run(
-          copyJson(input) as Readonly<Record<string, Json>>,
-          ctx,
-        ),
+        await run(copyJson(input) as Readonly<Record<string, Json>>, ctx),
       );
       if (!out.ok) throw new Error(`returned invalid data: ${out.reason}`);
       return out.value;
@@ -238,9 +254,9 @@ export async function invokeAbility(
   if ("failure" in res) {
     draft.problems.push({
       level: "error",
-      package: ability.package,
-      item: ability.ref,
-      message: `Ability "${ability.ref}" ${res.timedOut ? res.failure : `threw: ${res.failure}`}`,
+      package: pkg,
+      item: ref,
+      message: `Ability "${ref}" ${res.timedOut ? res.failure : `threw: ${res.failure}`}`,
     });
     return {
       error: res.timedOut ? "the ability timed out" : "the ability failed",
@@ -249,11 +265,11 @@ export async function invokeAbility(
   draft.push({
     type: "call",
     by,
-    ability: ability.ref,
+    ability: ref,
     input,
     output: res.value,
   });
-  env.callCache.record(ability.ref, input, res.value);
+  env.callCache.record(ref, input, res.value);
   return { output: res.value };
 }
 

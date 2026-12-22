@@ -24,6 +24,12 @@ import { parseDocs, splitFrontmatter, type ParsedDoc } from "./yaml.js";
 
 const IGNORED_DIRS = new Set(["code", "assets", "locales"]);
 const IGNORED_ROOT = new Set(["readme.md", "setup.md"]);
+const VALID_LANGUAGE = /^[\p{L}\p{M}\p{N} _()-]{1,40}$/u;
+
+/** One line of at most 40 letters, marks, digits, spaces, "-", "_", "(" or ")". */
+export function isValidLanguage(value: string): boolean {
+  return value.trim().length > 0 && VALID_LANGUAGE.test(value);
+}
 
 export function loadPackage(files: PackageFiles): LoadedPackage {
   const paths = [...files.keys()].sort((a, b) => (a < b ? -1 : 1));
@@ -148,12 +154,23 @@ function readManifest(text: string, problems: Problem[]) {
       ? rep.report('"items" must be a list', { field: "items", notice: true })
       : undefined;
 
+  const rawLang = r.text("language");
+  const language =
+    rawLang === undefined
+      ? undefined
+      : isValidLanguage(rawLang)
+        ? rawLang
+        : rep.report(
+            '"language" must be one line of at most 40 letters, marks, digits, spaces, "-", "_", "(" or ")"',
+            { field: "language", notice: true },
+          );
+
   const info: PackageInfo = {
     id: rawId,
     name: r.text("name") ?? rawId,
     version: r.text("version") ?? "0.0.0",
     description: r.text("description", true),
-    language: r.text("language"),
+    language,
     start: r.ref("start"),
     needs: readPkgIds(r.raw("needs"), "needs", rep.report),
     suggests: readPkgIds(r.raw("suggests"), "suggests", rep.report),

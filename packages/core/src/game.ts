@@ -5,12 +5,14 @@ import {
   createCallBudget,
   createTurnCallCache,
   DEFAULT_LIMITS,
+  resolveLimits,
   runHostTurn,
   runKeeperForStory,
   type AbilityEnv,
   type Limits,
   type TurnCallCache,
 } from "./agents/index.js";
+import { isValidLanguage } from "./items/index.js";
 import {
   normalizeActions,
   prepareOpening,
@@ -86,18 +88,24 @@ const toEntries = (
 
 export async function openGame(options: OpenGameOptions): Promise<Game> {
   const { id, library, store, models } = options;
+  const limits = resolveLimits(options.limits);
+  if (options.language !== undefined && !isValidLanguage(options.language)) {
+    throw new Error(
+      `Invalid language "${options.language}": must be one line of at most 40 letters, marks, digits, spaces, "-", "_", "(" or ")"`,
+    );
+  }
   if (!library.start || !library.items.has(library.start))
     throw new Error("Cannot open game: library has no valid start item");
 
   const startRef = library.start;
   const worldPkg = packageOf(startRef);
+  const pkgLang =
+    library.packages.find((p) => p.id === worldPkg)?.language ??
+    library.packages.find((p) => p.language)?.language;
   const language =
     options.language ??
-    library.packages.find((p) => p.id === worldPkg)?.language ??
-    library.packages.find((p) => p.language)?.language ??
-    "English";
+    (pkgLang !== undefined && isValidLanguage(pkgLang) ? pkgLang : "English");
   const random = options.random ?? Math.random;
-  const limits: Limits = { ...DEFAULT_LIMITS, ...options.limits };
   const abilityRegistry = buildAbilityRegistry(library);
 
   const initial = await store.read(id);
@@ -132,9 +140,17 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
     const signal = AbortSignal.timeout(limits.settleMs);
     let keeperOk = true;
 
+    const env: AbilityEnv = {
+      model: models.host,
+      random,
+      budget,
+      callCache,
+      signal,
+      codeMs: limits.codeMs,
+      throwOnAbort: false,
+    };
+
     try {
-      const keeperHappened = new Set<string>();
-      let keeperJudged = false;
       for (const storyTurn of state.unkeptTurns.slice(0, MAX_KEEPER_CATCHUP)) {
         const story = state.stories.find((s) => s.turn === storyTurn);
         if (!story) continue;
@@ -150,19 +166,14 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
           keeperOk = false;
           break;
         }
-        if (storyTurn === turn) keeperJudged = true;
-        for (const ref of res.happened) keeperHappened.add(ref);
+        await runTriggers(settleDraft, env, {
+          watched: res.watched,
+          happened: res.happened,
+        });
       }
 
-      const env: AbilityEnv = {
-        model: models.host,
-        random,
-        budget,
-        callCache,
-        signal,
-        codeMs: limits.codeMs,
-      };
-      await runTriggers(settleDraft, { env, keeperHappened, keeperJudged });
+      // Code conditions also run when no keeper succeeded or none was needed.
+      await runTriggers(settleDraft, env);
       await runTurnEnds(settleDraft, env);
 
       settleDraft.push({ type: "settled" });
@@ -244,7 +255,7 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
       type: "story",
       actions,
       text: hostRes.story,
-      choices: hostRes.choices,
+      choices: [...hostRes.choices],
     });
     const hostEntries = toEntries(state.seq, turn, hostDraft.events);
     revision = await store.append(id, revision, hostEntries);
@@ -259,14 +270,18 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
       throwOnStoreError: false,
     });
     pendingSettle = settled;
-    return { turn, story: hostRes.story, choices: hostRes.choices, settled };
+    return {
+      turn,
+      story: hostRes.story,
+      choices: [...hostRes.choices],
+      settled,
+    };
   }
 
   return {
     view: () => buildView(library, state),
     start: (player) =>
       enqueue(async () => {
-        await ensureSettled();
         if (entries.length > 0) throw new Error("Game has already started");
         return runTurn([], { opening: { player } });
       }),

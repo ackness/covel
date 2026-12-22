@@ -86,8 +86,16 @@ export const copyItem = <T extends Item>(item: T): T => {
   return r.ok ? (r.value as unknown as T) : item;
 };
 
-export const errorMessage = (err: unknown): string =>
-  err instanceof Error ? err.message : String(err);
+/** Formats any thrown value without ever throwing itself. */
+export function errorMessage(err: unknown): string {
+  try {
+    if (err instanceof Error && typeof err.message === "string")
+      return err.message;
+    return String(err);
+  } catch {
+    return "unknown error";
+  }
+}
 
 export const packageOf = (ref: string): string | undefined => {
   const i = ref.indexOf("#");

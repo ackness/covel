@@ -1,5 +1,9 @@
 /** Host `look` tool: read an item, state path, ability or story, or search everything. */
 import {
+  capName,
+  fitFairShare,
+  fitPackageBlock,
+  fitStoryBlock,
   formatSpecSummary,
   formatStateValues,
   formatValue,
@@ -7,7 +11,6 @@ import {
   neutralizeTags,
   truncateText,
   wrapPackageBlock,
-  wrapStoryBlock,
 } from "../context/index.js";
 import { fieldsToJsonSchema, locate, unresolved } from "../items/index.js";
 import { createSearch, type SearchDoc } from "../search.js";
@@ -38,13 +41,18 @@ export interface LookContext {
   readonly activeAbilities: Set<string>;
 }
 
-function formatItem(
+type LookPart =
+  | { readonly kind: "pkg"; readonly id: string; readonly body: string }
+  | { readonly kind: "text"; readonly text: string };
+
+function itemBody(
   item: Item,
   draft: Draft,
   chars: readonly CharacterItem[],
+  extra?: string,
 ): string {
   const parts = [
-    `${item.ref} (${neutralizeTags(item.name)}) [${item.type === "other" ? item.typeName : item.type}]${item.secret ? " [secret]" : ""}`,
+    `${item.ref} (${capName(item.name)}) [${item.type === "other" ? item.typeName : item.type}]${item.secret ? " [secret]" : ""}`,
   ];
   if (item.type === "playbook" && item.summary)
     parts.push(`Summary: ${neutralizeTags(item.summary)}`);
@@ -55,11 +63,24 @@ function formatItem(
     if (item.rule) parts.push(`Rule: ${neutralizeTags(item.rule)}`);
     parts.push(`Value: ${formatStateValues(item, draft, chars)}`);
   }
+  if (extra) parts.push(extra);
   if (item.text) parts.push(neutralizeTags(item.text));
   if (Object.keys(item.data).length > 0)
     parts.push(`Data: ${formatValue(item.data)}`);
-  return wrapPackageBlock(item.package, parts.join("\n"));
+  return parts.join("\n");
 }
+
+const fitLookParts = (parts: readonly LookPart[], budget: number): string =>
+  fitFairShare(
+    parts,
+    (p) =>
+      p.kind === "pkg" ? wrapPackageBlock(p.id, p.body).length : p.text.length,
+    (p, share) =>
+      p.kind === "pkg"
+        ? fitPackageBlock(p.id, p.body, {}, share)
+        : truncateText(p.text, share),
+    budget,
+  ).join("\n\n");
 
 function findAbility(
   lib: Library,
@@ -70,6 +91,20 @@ function findAbility(
   if (direct) return direct;
   const res = lib.resolveAbility(raw);
   return res.ok ? lib.abilities.get(res.ref) : undefined;
+}
+
+function pushAbout(
+  parts: LookPart[],
+  lib: Library,
+  targetRef: string,
+  draft: Draft,
+  chars: readonly CharacterItem[],
+): void {
+  const about = lib.about(targetRef);
+  if (about.length === 0) return;
+  parts.push({ kind: "text", text: "About:" });
+  for (const a of about)
+    parts.push({ kind: "pkg", id: a.package, body: itemBody(a, draft, chars) });
 }
 
 function readRef(ref: string, ctx: LookContext): string {
@@ -83,76 +118,78 @@ function readRef(ref: string, ctx: LookContext): string {
     const story = state.stories.find((s) => s.turn === turnNum);
     if (!story) return `Not found: "${ref}".`;
     const sum = state.summaries.get(turnNum);
-    const parts = [
-      sum ? `Summary: ${neutralizeTags(sum)}` : "",
-      wrapStoryBlock(story.turn, story.text),
-    ].filter(Boolean);
-    return truncateText(parts.join("\n\n"), LOOK_BUDGET);
+    const prefix = sum
+      ? `Summary: ${truncateText(neutralizeTags(sum), 1_000, "...")}\n\n`
+      : "";
+    return `${prefix}${fitStoryBlock(story.turn, story.text, LOOK_BUDGET - prefix.length)}`;
+  }
+
+  const all = [...lib.items.values()];
+  const chars = all.filter((i): i is CharacterItem => i.type === "character");
+  const parts: LookPart[] = [];
+
+  const res = lib.resolve(ref);
+  const loc =
+    !res.ok && (ref.includes("[") || ref.includes("."))
+      ? locate(lib, ref)
+      : undefined;
+
+  if (res.ok) {
+    const item = lib.items.get(res.ref)!;
+    parts.push({
+      kind: "pkg",
+      id: item.package,
+      body: itemBody(item, draft, chars),
+    });
+    pushAbout(parts, lib, item.ref, draft, chars);
+    if (item.type === "character") {
+      const charStates = all.filter(
+        (i): i is StateItem => i.type === "state" && i.each === "character",
+      );
+      if (charStates.length > 0) {
+        parts.push({
+          kind: "text",
+          text:
+            "Character states:\n" +
+            charStates
+              .map(
+                (st) =>
+                  `- ${st.ref} (${neutralizeTags(st.name)})${st.secret ? " [secret]" : ""}: ${formatValue(draft.read(st, item.ref))}`,
+              )
+              .join("\n"),
+        });
+      }
+    }
+  } else if (loc?.ok) {
+    const extra =
+      loc.key !== "*"
+        ? (() => {
+            const val = draft.read(loc.state, loc.key, loc.path);
+            return `${neutralizeTags(ref)}: ${val === undefined ? "empty" : formatValue(val)}`;
+          })()
+        : undefined;
+    parts.push({
+      kind: "pkg",
+      id: loc.state.package,
+      body: itemBody(loc.state, draft, chars, extra),
+    });
+    pushAbout(parts, lib, loc.state.ref, draft, chars);
   }
 
   const ability = findAbility(lib, registry, ref);
   if (ability) {
     activeAbilities.add(ability.ref);
     const toolName = registry.toolNameOf.get(ability.ref) ?? ability.name;
-    return truncateText(
-      wrapPackageBlock(
-        ability.package,
-        `Ability: ${ability.ref} (tool: ${toolName})\nDescription: ${neutralizeTags(ability.description)}\nInput: ${formatValue(fieldsToJsonSchema(ability.input))}`,
-      ),
-      LOOK_BUDGET,
-    );
+    parts.push({
+      kind: "pkg",
+      id: ability.package,
+      body: `Ability: ${ability.ref} (tool: ${toolName})\nDescription: ${neutralizeTags(ability.description)}\nInput: ${formatValue(fieldsToJsonSchema(ability.input))}`,
+    });
   }
 
-  const all = [...lib.items.values()];
-  const chars = all.filter((i): i is CharacterItem => i.type === "character");
-
-  const res = lib.resolve(ref);
-  if (!res.ok) {
-    // State ref with [character] or .path, e.g. "trust[mara]" or "health[mara].hp".
-    if (ref.includes("[") || ref.includes(".")) {
-      const loc = locate(lib, ref);
-      if (!loc.ok) return formatUnresolved(loc);
-      const blocks = [formatItem(loc.state, draft, chars)];
-      if (loc.key !== "*") {
-        const val = draft.read(loc.state, loc.key, loc.path);
-        blocks.push(
-          `${neutralizeTags(ref)}: ${val === undefined ? "empty" : formatValue(val)}`,
-        );
-      }
-      const about = lib.about(loc.state.ref);
-      if (about.length > 0)
-        blocks.push(
-          "About:\n" + about.map((a) => formatItem(a, draft, chars)).join("\n"),
-        );
-      return truncateText(blocks.join("\n\n"), LOOK_BUDGET);
-    }
-    return formatUnresolved(unresolved("item", ref, res));
-  }
-
-  const item = lib.items.get(res.ref)!;
-  const blocks = [formatItem(item, draft, chars)];
-  const about = lib.about(item.ref);
-  if (about.length > 0)
-    blocks.push(
-      "About:\n" + about.map((a) => formatItem(a, draft, chars)).join("\n"),
-    );
-  if (item.type === "character") {
-    const charStates = all.filter(
-      (i): i is StateItem => i.type === "state" && i.each === "character",
-    );
-    if (charStates.length > 0) {
-      blocks.push(
-        "Character states:\n" +
-          charStates
-            .map(
-              (st) =>
-                `- ${st.ref} (${neutralizeTags(st.name)})${st.secret ? " [secret]" : ""}: ${formatValue(draft.read(st, item.ref))}`,
-            )
-            .join("\n"),
-      );
-    }
-  }
-  return truncateText(blocks.join("\n\n"), LOOK_BUDGET);
+  if (parts.length > 0) return fitLookParts(parts, LOOK_BUDGET);
+  if (loc && !loc.ok) return formatUnresolved(loc);
+  return !res.ok ? formatUnresolved(unresolved("item", ref, res)) : "";
 }
 
 export function handleLook(input: Json, ctx: LookContext): string {

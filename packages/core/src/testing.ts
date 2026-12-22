@@ -8,6 +8,9 @@ import {
   type ModelRequest,
 } from "./types.js";
 
+const cloneEntries = (entries: readonly LogEntry[]): LogEntry[] =>
+  structuredClone(entries) as LogEntry[];
+
 /** In-memory GameStore with atomic revision checks; revisions are never reused. */
 export function memoryStore(): GameStore {
   const logs = new Map<string, { revision: string; entries: LogEntry[] }>();
@@ -16,7 +19,7 @@ export function memoryStore(): GameStore {
     async read(game) {
       const r = logs.get(game);
       return r
-        ? { revision: r.revision, entries: [...r.entries] }
+        ? { revision: r.revision, entries: cloneEntries(r.entries) }
         : { revision: "0", entries: [] };
     },
     async append(game, revision, added) {
@@ -30,7 +33,10 @@ export function memoryStore(): GameStore {
           );
       }
       const next = String(++rev);
-      logs.set(game, { revision: next, entries: [...cur.entries, ...added] });
+      logs.set(game, {
+        revision: next,
+        entries: [...cur.entries, ...cloneEntries(added)],
+      });
       return next;
     },
     async truncate(game, revision, seq) {
@@ -110,19 +116,22 @@ export function scriptedModel(steps: readonly ScriptedStep[]): ScriptedModel {
     return toReply(step, idx);
   }) as ScriptedModel;
 
-  return Object.assign(model, {
-    get requests() {
-      return requests;
+  Object.defineProperties(model, {
+    requests: { get: () => requests, enumerable: true },
+    remaining: {
+      get: () => Math.max(0, queue.length - cursor),
+      enumerable: true,
     },
-    get remaining() {
-      return Math.max(0, queue.length - cursor);
-    },
-    assertDone() {
-      if (cursor < queue.length) {
-        throw new Error(
-          `scriptedModel expected all ${queue.length} step(s) to be used, but ${queue.length - cursor} remained`,
-        );
-      }
+    assertDone: {
+      value() {
+        if (cursor < queue.length) {
+          throw new Error(
+            `scriptedModel expected all ${queue.length} step(s) to be used, but ${queue.length - cursor} remained`,
+          );
+        }
+      },
+      enumerable: true,
     },
   });
+  return model;
 }

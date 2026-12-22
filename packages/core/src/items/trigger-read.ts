@@ -6,13 +6,23 @@ import { hintOf, nearest } from "./near.js";
 import { reader, subReport, type Report } from "./report.js";
 
 const ACTION_KINDS = ["set", "add", "tell", "call"] as const;
+const MAX_SENTENCE = 300;
+const MAX_TELL = 1_000;
 
 export function readWhen(
   raw: Json,
   report: Report,
 ): Condition | string | undefined {
-  if (typeof raw === "string")
-    return raw.trim() || report('"when" cannot be empty', { field: "when" });
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!trimmed) return report('"when" cannot be empty', { field: "when" });
+    if (trimmed.length > MAX_SENTENCE)
+      return report(
+        `"when" sentence must be at most ${MAX_SENTENCE} characters`,
+        { field: "when" },
+      );
+    return trimmed;
+  }
   return isRecord(raw)
     ? readCond(raw, "when", report)
     : report('"when" must be a condition object or a sentence', {
@@ -112,10 +122,13 @@ function readAction(
     );
   const [kind, body] = only;
   const field = `${at}.${kind}`;
-  if (kind === "tell")
-    return typeof body === "string" && body.trim()
-      ? [{ kind, text: body, at: field }]
-      : fail('"tell" must be non-empty text', field);
+  if (kind === "tell") {
+    if (typeof body !== "string" || !body.trim())
+      return fail('"tell" must be non-empty text', field);
+    if (body.length > MAX_TELL)
+      return fail(`"tell" must be at most ${MAX_TELL} characters`, field);
+    return [{ kind, text: body, at: field }];
+  }
   if (kind === "set" || kind === "add") {
     if (!isRecord(body) || !Object.keys(body).length)
       return fail(`"${kind}" must map at least one state to a value`, field);

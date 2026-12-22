@@ -218,11 +218,18 @@ export interface AbilityCode {
   ): Json | undefined | Promise<Json | undefined>;
 }
 
+/**
+ * What a package guard sees for a change to one of its states. `why` is
+ * omitted; `key` is also omitted when the character is hidden from the guard's
+ * package.
+ */
+export type GuardedChange = Omit<AppliedChange, "why">;
+
 export interface PackageCode {
   readonly abilities?: Readonly<Record<string, AbilityCode>>;
   onTurnEnd?(ctx: AbilityContext): void | Promise<void>;
   /** A string is the reason to refuse a change of one of its own states. */
-  guard?(change: AppliedChange): string | undefined;
+  guard?(change: GuardedChange): string | undefined;
 }
 
 export interface Ability {

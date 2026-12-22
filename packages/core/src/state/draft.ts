@@ -5,13 +5,14 @@ import type {
   Actor,
   AppliedChange,
   ChangeRequest,
+  GuardedChange,
   Json,
   Library,
   LogEvent,
   Problem,
   StateItem,
 } from "../types.js";
-import { applyChange, toJson } from "../values.js";
+import { applyChange, isRecord, toJson } from "../values.js";
 import {
   apply,
   copyJson,
@@ -66,19 +67,24 @@ export const formatUnresolved = (
 ): string =>
   withHint && res.hint ? `${res.reason} (${res.hint})` : res.reason;
 
-function sanitizeOp(
-  req: ChangeRequest,
+const OPS = ["set", "add", "push", "remove"] as const;
+
+function parseOp(
+  raw: Readonly<Record<string, unknown>>,
 ): Pick<ChangeRequest, "set" | "add" | "push" | "remove"> | string {
-  const op: { set?: Json; add?: number; push?: Json; remove?: Json } = {
-    add: req.add,
-  };
-  for (const field of ["set", "push", "remove"] as const) {
-    if (req[field] === undefined) continue;
-    const clean = toJson(req[field]);
-    if (!clean.ok) return `${field} ${clean.reason}`;
-    op[field] = clean.value;
+  const present = OPS.filter(
+    (k) => Object.hasOwn(raw, k) && raw[k] !== undefined,
+  );
+  if (present.length !== 1)
+    return "needs exactly one of set, add, push, remove";
+  const kind = present[0]!;
+  if (kind === "add") {
+    return typeof raw.add === "number" && Number.isFinite(raw.add)
+      ? { add: raw.add }
+      : "add needs a number";
   }
-  return op;
+  const clean = toJson(raw[kind]);
+  return clean.ok ? { [kind]: clean.value } : `${kind} ${clean.reason}`;
 }
 
 export class Draft {
@@ -128,9 +134,19 @@ export class Draft {
     return traversePath(readStateValue(st, this.state, charRef), path);
   }
 
-  change(by: Actor, request: ChangeRequest): ChangeApplied | string {
+  change(by: Actor, request: unknown): ChangeApplied | string {
+    let raw: unknown = request;
+    if (by.kind === "ability" || by.kind === "turnEnd") {
+      const clean = toJson(raw);
+      if (!clean.ok) return `change ${clean.reason}`;
+      raw = clean.value;
+    }
+    if (!isRecord(raw)) return "change must be an object";
+    if (typeof raw.state !== "string") return "change needs a state name";
+    if (typeof raw.why !== "string") return "a change must say why";
+
     const from = ownerPackageOf(by);
-    const loc = locate(this.viewFor(by), request.state, from);
+    const loc = locate(this.viewFor(by), raw.state, from);
     if (!loc.ok) return formatUnresolved(loc, by.kind === "host");
     if (loc.key === "*")
       return `state "${loc.state.ref}" needs one character in [...], not "*"`;
@@ -138,9 +154,9 @@ export class Draft {
     const { state: st, key, path } = loc;
     if (st.byCode && from !== st.package)
       return `state "${st.ref}" can only be changed by code or triggers of package "${st.package}"`;
-    const why = request.why.trim();
-    if (!why) return "a change must say why";
-    const op = sanitizeOp(request);
+    const why = raw.why.trim();
+    if (!why && by.kind !== "trigger") return "a change must say why";
+    const op = parseOp(raw);
     if (typeof op === "string") return op;
 
     const before = readStateValue(st, this.state, key);
@@ -160,21 +176,46 @@ export class Draft {
 
     const guard = this.library.guards.get(st.package);
     if (guard) {
+      const keyVisible =
+        key !== undefined &&
+        this.viewFor({ kind: "turnEnd", ref: st.package }).items.has(key);
+      const guarded: GuardedChange = {
+        state: st.ref,
+        ...(keyVisible ? { key } : {}),
+        path: [...path],
+        before: copyJson(before),
+        after: copyJson(applied.value),
+      };
+      let refusal: unknown;
       try {
-        // Copy once at the code border so a guard cannot mutate stored values.
-        const refusal = guard({
-          ...change,
-          path: [...path],
-          before: copyJson(before),
-          after: copyJson(applied.value),
-        });
-        if (refusal) return refusal;
+        // Call without a receiver; copy once at the code border.
+        refusal = guard(guarded);
       } catch (err) {
         this.problems.push({
           level: "error",
           package: st.package,
           item: st.ref,
           message: `Guard for package "${st.package}" threw on "${st.ref}": ${errorMessage(err)}`,
+        });
+        return `guard for "${st.ref}" failed`;
+      }
+      if (refusal !== undefined) {
+        if (typeof refusal === "string") {
+          return refusal.trim() || `guard for "${st.ref}" refused the change`;
+        }
+        if (
+          typeof refusal === "object" &&
+          refusal !== null &&
+          "then" in refusal &&
+          typeof (refusal as { then?: unknown }).then === "function"
+        ) {
+          Promise.resolve(refusal).catch(() => {});
+        }
+        this.problems.push({
+          level: "error",
+          package: st.package,
+          item: st.ref,
+          message: `Guard for package "${st.package}" returned a non-string value on "${st.ref}"`,
         });
         return `guard for "${st.ref}" failed`;
       }

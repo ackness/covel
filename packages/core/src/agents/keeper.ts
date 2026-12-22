@@ -21,17 +21,14 @@ import type {
   ModelToolCall,
   TriggerItem,
 } from "../types.js";
-import { isRecord, toJson } from "../values.js";
+import { isRecord, sameJson, toJson } from "../values.js";
 import type { CallBudget } from "./budget.js";
 import { runAgentLoop } from "./loop.js";
-import {
-  matchAllowedTrigger,
-  RECORD_TOOL,
-  toChangeRequest,
-} from "./schemas.js";
+import { matchAllowedTrigger, RECORD_TOOL } from "./schemas.js";
 
 const KEEPER_MAX_STEPS = 3;
 const KEEPER = { kind: "keeper" } as const;
+const CHANGE_OPS = ["set", "add", "push", "remove"] as const;
 
 export interface KeeperStoryOptions {
   readonly state: GameState;
@@ -42,33 +39,32 @@ export interface KeeperStoryOptions {
   readonly signal: AbortSignal;
 }
 
+interface AcceptedChange {
+  readonly state: string;
+  readonly key?: string;
+  readonly path: readonly string[];
+  readonly listOp?: { readonly kind: "push" | "remove"; readonly value: Json };
+}
+
 interface RecordState {
   readonly draft: Draft;
   readonly blocked: readonly AppliedChange[];
   readonly allowedTriggers: ReadonlyMap<string, TriggerItem>;
-  readonly acceptedTargets: {
-    state: string;
-    key?: string;
-    path: readonly string[];
-  }[];
+  readonly acceptedTargets: AcceptedChange[];
   readonly acceptedChars: Set<string>;
   readonly acceptedHappened: Set<string>;
   correction: boolean;
   accepted: string[];
 }
 
-function collectBlocked(
-  state: GameState,
-  settleDraft: Draft,
-  storyTurn: number,
-): AppliedChange[] {
+const samePath = (a: readonly string[], b: readonly string[]) =>
+  a.length === b.length && a.every((p, i) => p === b[i]);
+
+function collectBlocked(state: GameState, storyTurn: number): AppliedChange[] {
   const out: AppliedChange[] = [];
   for (const [turn, list] of state.changesByTurn) {
     if (turn >= storyTurn)
       for (const r of list) if (r.by.kind !== "keeper") out.push(r.change);
-  }
-  for (const e of settleDraft.events) {
-    if (e.type === "change" && e.by.kind !== "keeper") out.push(e.change);
   }
   return out;
 }
@@ -121,24 +117,47 @@ function addChange(raw: Json, rec: RecordState): string | undefined {
   const loc = locate(rec.draft.viewFor(KEEPER), raw.state);
   if (!loc.ok) return `${raw.state}: ${formatUnresolved(loc, false)}`;
 
-  const overlaps = (o: {
-    state: string;
-    key?: string;
-    path: readonly string[];
-  }) =>
-    o.state === loc.state.ref &&
-    o.key === loc.key &&
-    pathsOverlap(o.path, loc.path);
-  if (rec.correction && rec.acceptedTargets.some(overlaps)) return undefined;
-  if (rec.blocked.some(overlaps))
-    return `${raw.state}: already recorded by another actor; do not record it again`;
+  const ops = CHANGE_OPS.filter(
+    (k) => Object.hasOwn(raw, k) && raw[k] !== undefined,
+  );
+  const listOp =
+    ops.length === 1 && (ops[0] === "push" || ops[0] === "remove")
+      ? { kind: ops[0], value: raw[ops[0]]! }
+      : undefined;
 
-  const res = rec.draft.change(KEEPER, toChangeRequest(raw));
+  if (rec.correction && ops.length === 1) {
+    const dup = rec.acceptedTargets.some((o) => {
+      if (o.state !== loc.state.ref || o.key !== loc.key) return false;
+      if (listOp) {
+        return (
+          o.listOp?.kind === listOp.kind &&
+          samePath(o.path, loc.path) &&
+          sameJson(o.listOp.value, listOp.value)
+        );
+      }
+      return !o.listOp && pathsOverlap(o.path, loc.path);
+    });
+    if (dup) return undefined;
+  }
+
+  if (
+    rec.blocked.some(
+      (o) =>
+        o.state === loc.state.ref &&
+        o.key === loc.key &&
+        pathsOverlap(o.path, loc.path),
+    )
+  ) {
+    return `${raw.state}: already recorded by another actor; do not record it again`;
+  }
+
+  const res = rec.draft.change(KEEPER, raw);
   if (typeof res === "string") return `${raw.state}: ${res}`;
   rec.acceptedTargets.push({
     state: loc.state.ref,
     key: loc.key,
     path: loc.path,
+    listOp,
   });
   rec.accepted.push(res.note ? `${raw.state} (${res.note})` : raw.state);
   return undefined;
@@ -156,6 +175,7 @@ function addHappened(raw: Json, rec: RecordState): string | undefined {
 
 export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
   readonly ok: boolean;
+  readonly watched: ReadonlySet<string>;
   readonly happened: ReadonlySet<string>;
 }> {
   const { state, settleDraft, story } = opts;
@@ -166,11 +186,18 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
     storyDraft,
     false,
   );
+  const { messages: initialMessages, watched } = buildKeeperMessages(
+    initialView,
+    state,
+    storyDraft,
+    story,
+    publicTriggers,
+  );
 
   const rec: RecordState = {
     draft: storyDraft,
-    blocked: collectBlocked(state, settleDraft, story.turn),
-    allowedTriggers: new Map(publicTriggers.map((t) => [t.ref, t])),
+    blocked: collectBlocked(state, story.turn),
+    allowedTriggers: new Map(watched.map((t) => [t.ref, t])),
     acceptedTargets: [],
     acceptedChars: new Set(),
     acceptedHappened: new Set(),
@@ -179,11 +206,17 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
   };
 
   let hasValid = false;
-  let calls = 0;
-  let done = false;
+  let roundStep: number | undefined;
+  let rounds = 0;
+  let roundRefused = false;
+  let roundSummaries: string[] = [];
   let summary = "";
 
-  const runTool = (call: ModelToolCall): string => {
+  const runTool = (
+    call: ModelToolCall,
+    _signal: AbortSignal,
+    step: number,
+  ): string => {
     if (call.name !== "record") return `Error: unknown tool "${call.name}".`;
     const clean = toJson(call.input);
     if (!clean.ok || !isRecord(clean.value))
@@ -199,11 +232,20 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
         return `Error: ${k} must be a list.`;
     }
 
-    rec.correction = hasValid;
+    // All record calls in one model reply belong to the same round.
+    if (step !== roundStep) {
+      roundStep = step;
+      rounds++;
+      rec.correction = rounds > 1;
+      roundRefused = false;
+      roundSummaries = [];
+    }
     rec.accepted = [];
-    calls++;
     hasValid = true;
-    if (rawSummary) summary = rawSummary;
+    if (rawSummary) {
+      if (!roundSummaries.includes(rawSummary)) roundSummaries.push(rawSummary);
+      summary = roundSummaries.join(" ");
+    }
 
     const refused: string[] = [];
     const lists: readonly [
@@ -221,8 +263,8 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
       }
     }
 
-    if (refused.length === 0 || calls >= 2) {
-      done = true;
+    if (refused.length > 0) roundRefused = true;
+    if (refused.length === 0 || rounds >= 2) {
       return rec.accepted.length > 0
         ? `Recorded: ${rec.accepted.join(", ")}.`
         : "Recorded.";
@@ -241,13 +283,7 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
   try {
     await runAgentLoop({
       model: opts.model,
-      initialMessages: buildKeeperMessages(
-        initialView,
-        state,
-        storyDraft,
-        story,
-        publicTriggers,
-      ),
+      initialMessages,
       getTools: () => [RECORD_TOOL],
       getToolChoice: () => (!hasValid ? { tool: "record" } : "auto"),
       maxSteps: KEEPER_MAX_STEPS,
@@ -255,7 +291,7 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
       signal: opts.signal,
       runTool,
       report: (p) => storyDraft.problems.push(p),
-      shouldStop: () => done,
+      shouldStop: () => hasValid && (!roundRefused || rounds >= 2),
     });
   } catch (err) {
     storyDraft.problems.push({
@@ -267,7 +303,11 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
   if (hasValid) {
     storyDraft.push({ type: "kept", turn: story.turn, summary });
     settleDraft.absorb(storyDraft);
-    return { ok: true, happened: rec.acceptedHappened };
+    return {
+      ok: true,
+      watched: new Set(watched.map((t) => t.ref)),
+      happened: rec.acceptedHappened,
+    };
   }
   if (storyDraft.problems.length === beforeProblems) {
     storyDraft.problems.push({
@@ -276,5 +316,5 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
     });
   }
   settleDraft.problems.push(...storyDraft.problems);
-  return { ok: false, happened: new Set() };
+  return { ok: false, watched: new Set(), happened: new Set() };
 }

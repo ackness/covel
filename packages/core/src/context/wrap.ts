@@ -11,57 +11,144 @@ import type {
   ValueSpec,
 } from "../types.js";
 
+const DEFAULT_OMIT_NOTICE = "... (more omitted; use look to find it)";
+
 /** Neutralises XML-like tags so untrusted text cannot close wrapper blocks. */
 export const neutralizeTags = (text: string): string =>
   text.replace(/<(\s*\/|[a-zA-Z][\w:-]*)/g, "&lt;$1");
 
+/** Single-line neutralized name capped for headings (default 100 chars). */
+export function capName(name: string, max = 100): string {
+  const clean = neutralizeTags(name).replace(/\s+/g, " ").trim();
+  return clean.length <= max
+    ? clean
+    : `${clean.slice(0, max - 3).trimEnd()}...`;
+}
+
+export interface PackageBlockOpts {
+  readonly isWorld?: boolean;
+  readonly name?: string;
+  readonly showId?: boolean;
+}
+
 export function wrapPackageBlock(
   packageId: string,
   body: string,
-  opts: { isWorld?: boolean; name?: string } = {},
+  opts: PackageBlockOpts = {},
 ): string {
-  const head = [
-    opts.isWorld ? "[world]" : "",
-    opts.name ? neutralizeTags(opts.name) : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
+  const label = opts.name
+    ? opts.showId
+      ? `${capName(opts.name)} (${packageId})`
+      : capName(opts.name)
+    : "";
+  const head = [opts.isWorld ? "[world]" : "", label].filter(Boolean).join(" ");
   return `<package id="${packageId}">\n${head ? `${head}\n` : ""}${body}\n</package>`;
 }
 
-/** Wraps a package block while fitting within `maxChars`, keeping `</package>` intact. */
-export function fitPackageBlock(
-  packageId: string,
+function fitWrapped(
   body: string,
-  opts: { isWorld?: boolean; name?: string },
+  wrap: (inner: string) => string,
   maxChars: number,
+  notice = DEFAULT_OMIT_NOTICE,
 ): string {
-  const full = wrapPackageBlock(packageId, body, opts);
+  const full = wrap(body);
   if (full.length <= maxChars) return full;
-  const overhead = full.length - body.length;
-  const trimmed = truncateText(body, Math.max(0, maxChars - overhead));
-  return wrapPackageBlock(packageId, trimmed, opts);
+  const bodyBudget = maxChars - (full.length - body.length);
+  if (bodyBudget <= 0) return notice.slice(0, Math.max(0, maxChars));
+  const trimmed =
+    bodyBudget < notice.length
+      ? notice.slice(0, bodyBudget)
+      : truncateText(body, bodyBudget, notice);
+  return wrap(trimmed);
 }
 
-export const wrapStoryBlock = (turn: number, text: string): string =>
-  `<story turn="${turn}">\n${neutralizeTags(text)}\n</story>`;
+/** Cuts body before wrapping so `<package>...</package>` is never broken and fits `maxChars`. */
+export const fitPackageBlock = (
+  packageId: string,
+  body: string,
+  opts: PackageBlockOpts,
+  maxChars: number,
+  notice = DEFAULT_OMIT_NOTICE,
+): string =>
+  fitWrapped(
+    body,
+    (inner) => wrapPackageBlock(packageId, inner, opts),
+    maxChars,
+    notice,
+  );
+
+/** Shares `totalBudget` fairly across blocks from short to long, preserving order. */
+export function fitFairShare<T>(
+  items: readonly T[],
+  fullLength: (item: T) => number,
+  render: (item: T, maxChars: number) => string,
+  totalBudget: number,
+): string[] {
+  if (items.length === 0) return [];
+  const lengths = items.map(fullLength);
+  let remaining = Math.max(0, totalBudget - (items.length - 1) * 2);
+  let left = items.length;
+  const order = items
+    .map((_, i) => i)
+    .sort((a, b) => lengths[a]! - lengths[b]! || a - b);
+  const fitted: string[] = Array.from({ length: items.length }, () => "");
+
+  for (const idx of order) {
+    const share = Math.floor(Math.max(0, remaining) / left);
+    const text = render(items[idx]!, share);
+    fitted[idx] = text;
+    remaining -= text.length;
+    left--;
+  }
+  return fitted;
+}
+
+/** Shares `totalBudget` fairly across package blocks from short to long, preserving order. */
+export const fitPackageBlocks = (
+  entries: readonly {
+    readonly id: string;
+    readonly body: string;
+    readonly opts: PackageBlockOpts;
+  }[],
+  totalBudget: number,
+): string[] =>
+  fitFairShare(
+    entries,
+    (e) => wrapPackageBlock(e.id, e.body, e.opts).length,
+    (e, share) => fitPackageBlock(e.id, e.body, e.opts, share),
+    totalBudget,
+  );
+
+/** Cuts story body before wrapping so `<story>...</story>` is never broken and fits `maxChars`. */
+export const fitStoryBlock = (
+  turn: number,
+  text: string,
+  maxChars: number,
+  notice = DEFAULT_OMIT_NOTICE,
+): string =>
+  fitWrapped(
+    neutralizeTags(text),
+    (inner) => `<story turn="${turn}">\n${inner}\n</story>`,
+    maxChars,
+    notice,
+  );
 
 export function truncateText(
   text: string,
   maxChars: number,
-  notice = "... (more omitted; use look to find it)",
+  notice = DEFAULT_OMIT_NOTICE,
 ): string {
   return text.length <= maxChars
     ? text
     : `${text.slice(0, Math.max(0, maxChars - notice.length - 1)).trimEnd()}\n${notice}`;
 }
 
-export function joinWithinBudget(
+function packLines(
   lines: readonly string[],
   maxChars: number,
   omitted: (n: number) => string = (n) =>
     `... (${n} more omitted; use look to find them)`,
-): string {
+): { readonly text: string; readonly count: number } {
   const kept: string[] = [];
   let used = 0;
   for (let i = 0; i < lines.length; i++) {
@@ -69,15 +156,25 @@ export function joinWithinBudget(
     const rem = lines.length - i;
     const extra = line.length + (kept.length > 0 ? 1 : 0);
     if (used + extra + (rem > 1 ? 64 : 0) > maxChars) {
-      return kept.length === 0
-        ? truncateText(line, maxChars, omitted(rem))
-        : [...kept, omitted(rem)].join("\n");
+      return {
+        text:
+          kept.length === 0
+            ? truncateText(line, maxChars, omitted(rem))
+            : [...kept, omitted(rem)].join("\n"),
+        count: kept.length,
+      };
     }
     kept.push(line);
     used += extra;
   }
-  return kept.join("\n");
+  return { text: kept.join("\n"), count: kept.length };
 }
+
+export const joinWithinBudget = (
+  lines: readonly string[],
+  maxChars: number,
+  omitted?: (n: number) => string,
+): string => packLines(lines, maxChars, omitted).text;
 
 export const section = (
   heading: string,
@@ -88,6 +185,21 @@ export const section = (
   lines.length > 0
     ? `${heading}\n${joinWithinBudget(lines, maxChars, omitted)}`
     : undefined;
+
+/** Renders sentence triggers within `maxChars`, returning only the triggers shown in full. */
+export function renderTriggerSection(
+  heading: string,
+  triggers: readonly TriggerItem[],
+  maxChars: number,
+  omitted?: (n: number) => string,
+): { readonly text?: string; readonly watched: readonly TriggerItem[] } {
+  if (triggers.length === 0) return { watched: [] };
+  const lines = triggers.map(
+    (t) => `- ${t.ref}: ${neutralizeTags(t.when as string)}`,
+  );
+  const { text, count } = packLines(lines, maxChars, omitted);
+  return { text: `${heading}\n${text}`, watched: triggers.slice(0, count) };
+}
 
 export function formatSpecSummary(spec: ValueSpec): string {
   if (spec.kind === "number")

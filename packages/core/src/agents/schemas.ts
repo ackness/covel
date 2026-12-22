@@ -1,5 +1,5 @@
 /** Shared tool schemas and small tool-input helpers used by host and keeper. */
-import type { ChangeRequest, Json, ModelTool, TriggerItem } from "../types.js";
+import type { Json, ModelTool, TriggerItem } from "../types.js";
 import { TOOL_TEXT } from "./prompts.js";
 
 const STR = { type: "string" } as const;
@@ -91,17 +91,6 @@ export const RECORD_TOOL: ModelTool = {
     ["summary"],
   ),
 };
-
-export const toChangeRequest = (
-  raw: Readonly<Record<string, Json>>,
-): ChangeRequest => ({
-  state: raw.state as string,
-  set: raw.set,
-  add: typeof raw.add === "number" ? raw.add : undefined,
-  push: raw.push,
-  remove: raw.remove,
-  why: typeof raw.why === "string" ? raw.why : "",
-});
 
 /** Matches a full trigger ref or a unique bare trigger id on `allowed`. */
 export function matchAllowedTrigger(

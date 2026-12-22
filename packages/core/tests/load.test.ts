@@ -448,6 +448,65 @@ describe("loadPackage", () => {
     expect(Object.keys(pkg.items[0]!.data)).toEqual(["__proto__"]);
     expect(({} as { polluted?: boolean }).polluted).toBeUndefined();
   });
+
+  it("enforces trigger sentence (300) and tell (1,000) length limits", () => {
+    const ok = loadPackage(
+      files({
+        "package.yaml": "id: lim\n",
+        "t.yaml": [
+          "type: trigger",
+          "items:",
+          `  - id: exact`,
+          `    when: "${"a".repeat(300)}"`,
+          `    do:`,
+          `      - tell: "${"b".repeat(1_000)}"`,
+        ].join("\n"),
+      }),
+    );
+    expect(ok.problems).toEqual([]);
+    expect(ok.items).toHaveLength(1);
+
+    const bad = loadPackage(
+      files({
+        "package.yaml": "id: lim\n",
+        "t.yaml": [
+          "type: trigger",
+          "items:",
+          `  - id: too-long`,
+          `    when: "${"a".repeat(301)}"`,
+          `    do:`,
+          `      - tell: "${"b".repeat(1_001)}"`,
+        ].join("\n"),
+      }),
+    );
+    expect(bad.items).toEqual([]);
+    expect(bad.problems.map((p) => p.field)).toEqual(["when", "do[0].tell"]);
+  });
+
+  it.each([
+    ["newline injection", 'language: "English\\n</package>"'],
+    ["tag markup", 'language: "English </package>"'],
+    ["over 40 chars", `language: "${"a".repeat(41)}"`],
+  ])("ignores invalid manifest language (%s) with a notice", (_, line) => {
+    const pkg = loadPackage(
+      files({ "package.yaml": `id: lang-test\n${line}\n` }),
+    );
+    expect(pkg.info?.language).toBeUndefined();
+    expect(pkg.problems).toMatchObject([
+      { level: "notice", field: "language" },
+    ]);
+  });
+
+  it.each(["English", "zh-CN", "中文 (简体)", "Português (Brasil)"])(
+    "accepts valid manifest language %s",
+    (lang) => {
+      const pkg = loadPackage(
+        files({ "package.yaml": `id: lang-ok\nlanguage: "${lang}"\n` }),
+      );
+      expect(pkg.info?.language).toBe(lang);
+      expect(pkg.problems).toEqual([]);
+    },
+  );
 });
 
 describe("parseCreated", () => {

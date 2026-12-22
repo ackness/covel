@@ -146,11 +146,7 @@ describe("runTriggers", () => {
           { state: "w#oil", set: setOil, why: "test" },
         );
       }
-      await runTriggers(draft, {
-        env: makeEnv(),
-        keeperHappened: new Set(),
-        keeperJudged: false,
-      });
+      await runTriggers(draft, makeEnv());
       entries = appendDraftEvents(entries, turn, draft.events);
       return draft.events.filter((e) => e.type === "tell").map((e) => e.text);
     };
@@ -187,11 +183,7 @@ describe("runTriggers", () => {
     ]);
 
     const draft = new Draft(library, foldLog([]));
-    await runTriggers(draft, {
-      env: makeEnv(),
-      keeperHappened: new Set(),
-      keeperJudged: false,
-    });
+    await runTriggers(draft, makeEnv());
 
     expect(draft.problems).toEqual([]);
     expect(draft.value({ kind: "host" }, "w#chained")).toBe(true);
@@ -230,21 +222,13 @@ describe("runTriggers", () => {
 
     // Turn 1: a-watch fires and disarms while x stays 0.
     const d1 = new Draft(library, foldLog([]), 1);
-    await runTriggers(d1, {
-      env: makeEnv(),
-      keeperHappened: new Set(),
-      keeperJudged: false,
-    });
+    await runTriggers(d1, makeEnv());
     const entries = appendDraftEvents([], 1, d1.events);
 
     // Turn 2: c-pulse sets x=1 (a-watch resets on next pass), b-restore sets x=0, a-watch re-fires once.
     const d2 = new Draft(library, foldLog(entries), 2);
     d2.change({ kind: "host" }, { state: "w#pulse", set: true, why: "pulse" });
-    await runTriggers(d2, {
-      env: makeEnv(),
-      keeperHappened: new Set(),
-      keeperJudged: false,
-    });
+    await runTriggers(d2, makeEnv());
 
     const tells = d2.events.filter((e) => e.type === "tell").map((e) => e.text);
     expect(tells).toEqual(["x returned to zero"]);
@@ -286,17 +270,77 @@ describe("runTriggers", () => {
     ]);
 
     const draft = new Draft(library, foldLog([]));
-    await runTriggers(draft, {
-      env: makeEnv(),
-      keeperHappened: new Set(),
-      keeperJudged: false,
-    });
+    await runTriggers(draft, makeEnv());
 
     expect(draft.problems).toHaveLength(1);
     expect(draft.problems[0]!.message).toContain("locked is frozen");
     const tells = draft.events.filter((e) => e.type === "tell");
     expect(tells).toEqual([
       { type: "tell", from: "w#b-healthy", text: "Other trigger still runs" },
+    ]);
+  });
+
+  it("runs code and judged sentence triggers in one ref-sorted order, leaves unwatched triggers alone, and hides secret trigger names in why", async () => {
+    const library = buildTestLibrary([
+      {
+        id: "w",
+        start: "s",
+        items: [
+          makeNote("w", "s"),
+          makeState("w", "x", { kind: "number" }, 0),
+          makeState("w", "y", { kind: "number" }, 0),
+          makeTrigger(
+            "w",
+            "a-code",
+            { state: "turn", test: { is: 1 } },
+            [{ kind: "set", state: "w#x", value: 1 }],
+            { name: "First Code" },
+          ),
+          makeTrigger(
+            "w",
+            "m-secret",
+            { state: "turn", test: { is: 1 } },
+            [{ kind: "set", state: "w#y", value: 9 }],
+            { name: "Secret Plot", secret: true },
+          ),
+          makeTrigger("w", "u-unwatched", "Never shown to keeper.", [], {
+            name: "Unwatched",
+          }),
+          makeTrigger(
+            "w",
+            "z-sentence",
+            "Someone rings the bell.",
+            [{ kind: "set", state: "w#x", value: 2 }],
+            { name: "Bell Rung" },
+          ),
+        ],
+      },
+    ]);
+
+    // Pretend u-unwatched was already disarmed; because it is not in watched, it must NOT reset.
+    const prev = foldLog([
+      {
+        seq: 1,
+        turn: 0,
+        event: { type: "trigger", trigger: "w#u-unwatched", status: "fired" },
+      },
+    ]);
+    const draft = new Draft(library, prev, 1);
+    await runTriggers(draft, makeEnv(), {
+      watched: new Set(["w#z-sentence"]),
+      happened: new Set(["w#z-sentence"]),
+    });
+
+    // w#a-code ran BEFORE w#z-sentence -> final x is 2.
+    expect(draft.value({ kind: "host" }, "w#x")).toBe(2);
+    expect(draft.triggerStatus("w#u-unwatched").armed).toBe(false);
+    const whys = draft.events
+      .filter((e) => e.type === "change")
+      .map((e) => [(e.by as { ref: string }).ref, e.change.why]);
+    expect(whys).toEqual([
+      ["w#a-code", "First Code"],
+      ["w#m-secret", ""],
+      ["w#z-sentence", "Bell Rung"],
     ]);
   });
 

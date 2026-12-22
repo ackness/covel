@@ -22,6 +22,7 @@ export interface AgentLoopOptions {
   readonly runTool: (
     call: ModelToolCall,
     signal: AbortSignal,
+    step: number,
   ) => Promise<string> | string;
   readonly report: (problem: Problem) => void;
   readonly shouldStop?: () => boolean;
@@ -81,7 +82,7 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<{
         continue;
       }
       try {
-        const text = await opts.runTool(call, opts.signal);
+        const text = await opts.runTool(call, opts.signal, step);
         if (opts.signal.aborted) throw abortError(opts.signal.reason);
         messages.push({ role: "tool", callId: call.id, text });
       } catch (err) {

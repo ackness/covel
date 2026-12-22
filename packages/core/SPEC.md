@@ -133,12 +133,13 @@ items:
 - A condition object compares states: `lamp-oil: 0` (equal), or `is`, `not`,
   `min`, `max`, `in`, `has`. Several entries must all hold. Combine with `all`, `any` and
   `not`. `turn` is the number of the current turn. `trust[mara]` names one character,
-  `trust[*]` means any of them.
+  `trust[*]` means any of them. A sentence `when` is at most 300 characters.
 - It fires when the condition becomes true, and again only after it was false in
   between. `once: true` limits it to one time per game. A trigger fires at most once a
-  turn.
+  turn. Conditions are looked at again after each pass over the triggers; a value
+  that changes back within a pass goes unnoticed.
 - `do` has four actions: `set`, `add`, `tell` (the host must bring it into the next
-  turn) and `call: { ability: check, input: {...} }`.
+  turn; at most 1,000 characters) and `call: { ability: check, input: {...} }`.
 
 - Triggers run in the order of their names, actions in the order written. When
   an action fails, the rest of that trigger is skipped and the problem reported.

@@ -19,6 +19,41 @@ export const DEFAULT_LIMITS: Limits = {
   codeMs: 20_000,
 };
 
+const MAX_TIMEOUT_MS = 2_147_483_647;
+
+/** Validates caller-provided limits before opening a game; undefined uses the default. */
+export function resolveLimits(partial?: Partial<Limits>): Limits {
+  const pick = (key: keyof Limits): number =>
+    partial?.[key] !== undefined ? partial[key] : DEFAULT_LIMITS[key];
+  const limits: Limits = {
+    hostCalls: pick("hostCalls"),
+    hostMs: pick("hostMs"),
+    settleCalls: pick("settleCalls"),
+    settleMs: pick("settleMs"),
+    codeMs: pick("codeMs"),
+  };
+  for (const key of ["hostCalls", "settleCalls"] as const) {
+    const v = limits[key];
+    if (typeof v !== "number" || !Number.isSafeInteger(v) || v < 0)
+      throw new Error(
+        `Invalid limits.${key}: must be a non-negative safe integer`,
+      );
+  }
+  for (const key of ["hostMs", "settleMs", "codeMs"] as const) {
+    const v = limits[key];
+    if (
+      typeof v !== "number" ||
+      !Number.isInteger(v) ||
+      v < 1 ||
+      v > MAX_TIMEOUT_MS
+    )
+      throw new Error(
+        `Invalid limits.${key}: must be an integer between 1 and ${MAX_TIMEOUT_MS}`,
+      );
+  }
+  return limits;
+}
+
 export interface CallBudget {
   remaining(): number;
   spend(): boolean;
