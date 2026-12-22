@@ -92,6 +92,7 @@ function collectPublicFields(
     out.push({ field: "summary", text: item.summary });
   }
   for (const [key, val] of Object.entries(item.data)) {
+    if (key.trim()) out.push({ field: key, text: key });
     collectJsonStrings(key, val, out);
   }
   return out;

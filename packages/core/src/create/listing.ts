@@ -46,16 +46,21 @@ export function formatCreateListing(options: CreateListingOptions): string {
   const lang = pickPlainLanguage(record.world.language, idea);
   const t = (zh: string, en: string) => say(lang, zh, en);
   const paragraphs = splitIdea(idea);
-  const unorganized = countUnorganizedParagraphs(idea, record);
+  const unorganized = countUnorganizedParagraphs(paragraphs, record);
 
   const paraNumByText = new Map<string, number>();
   for (const p of paragraphs) {
     if (!paraNumByText.has(p.text)) paraNumByText.set(p.text, p.index);
   }
   const labeler = createItemLabeler(record.items, paraNumByText, lang);
+  const shownQuotes = new Set<string>();
   const formatQuote = (from: readonly string[]): string => {
     const parts = from.map((q) => {
       const n = paraNumByText.get(q);
+      if (n !== undefined && shownQuotes.has(q)) {
+        return t(`[${n}]（见上）`, `[${n}] (see above)`);
+      }
+      shownQuotes.add(q);
       return n !== undefined ? `[${n}] ${flatText(q)}` : flatText(q);
     });
     return t(`原话：${parts.join("；")}`, `Source: ${parts.join("; ")}`);
@@ -341,11 +346,12 @@ function buildWorldSection(
   lang: PlainLanguage,
 ): string[] {
   const t = (zh: string, en: string) => say(lang, zh, en);
+  const startQuote = record.start ? formatQuote(record.start.from) : "";
   const lines: string[] = [
     record.start
       ? t(
-          `  起点：${labeler.labelById(record.start.item)}（${formatQuote(record.start.from)}）`,
-          `  Start: ${labeler.labelById(record.start.item)} (${formatQuote(record.start.from)})`,
+          `  起点：${labeler.labelById(record.start.item)}（${startQuote}）`,
+          `  Start: ${labeler.labelById(record.start.item)} (${startQuote})`,
         )
       : t("  起点：未定", "  Start: not set yet"),
   ];

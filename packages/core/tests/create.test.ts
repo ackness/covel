@@ -322,6 +322,87 @@ describe("record parsing, canonical serialization, and package derivation", () =
           },
         }),
       ],
+      [
+        "pendingAppend empty text",
+        formatCreateRecord({
+          ...sampleRecord,
+          pendingAppend: {
+            beforeHash: sampleRecord.ideaHash,
+            beforeSize: 10,
+            text: "",
+            processedNumbers: [1],
+            rejected: [],
+          },
+        }),
+      ],
+      [
+        "pendingAppend control char NUL",
+        formatCreateRecord({
+          ...sampleRecord,
+          pendingAppend: {
+            beforeHash: sampleRecord.ideaHash,
+            beforeSize: 10,
+            text: "- bad\x00text\n",
+            processedNumbers: [1],
+            rejected: [],
+          },
+        }),
+      ],
+      [
+        "pendingAppend empty processedNumbers",
+        formatCreateRecord({
+          ...sampleRecord,
+          pendingAppend: {
+            beforeHash: sampleRecord.ideaHash,
+            beforeSize: 10,
+            text: "- x\n",
+            processedNumbers: [],
+            rejected: [],
+          },
+        }),
+      ],
+      [
+        "rule secret string true instead of boolean",
+        formatCreateRecord({
+          ...sampleRecord,
+          items: [
+            ...sampleRecord.items.slice(0, 2),
+            {
+              from: ["院子里有老井。"],
+              item: {
+                type: "rule",
+                id: "lock-gate",
+                text: "天黑时锁上大门。",
+                secret: "true",
+              },
+            },
+          ],
+        }),
+      ],
+      [
+        "place secret string true instead of boolean",
+        formatCreateRecord({
+          ...sampleRecord,
+          items: [
+            {
+              from: ["院子里有老井。"],
+              item: { type: "place", id: "yard", name: "院子", secret: "true" },
+            },
+          ],
+        }),
+      ],
+      [
+        "kernel item invalid shape (stock non-object)",
+        formatCreateRecord({
+          ...sampleRecord,
+          items: [
+            {
+              from: ["院子里有老井。"],
+              item: { type: "thing", id: "cup", name: "茶杯", stock: "player" },
+            },
+          ],
+        }),
+      ],
     ];
     for (const [label, text] of badCases) {
       const res = parseCreateRecord(text);
@@ -609,7 +690,7 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
           [
             "items:",
             "  - { type: place, id: yard, name: 窑场, text: 院子里有只 monkey 和一把钥匙。 }",
-            "  - { type: character, id: han, name: 老韩, at: yard, keys: [铜笛藏家], text: 老韩平时很安静，提到玺字就变色。, noteMeta: { nested: [含铜笛] } }",
+            "  - { type: character, id: han, name: 老韩, at: yard, keys: [铜笛藏家], text: 老韩平时很安静，提到玺字就变色。, noteMeta: { nested: [含铜笛] }, 铜笛: 藏在暗格里 }",
             "  - { type: state, id: mood, name: 传闻, value: 都在找铜笛, options: [安静, 都在找铜笛] }",
             "  - { type: thing, id: whistle, name: 铜笛, stock: { han: 1 }, secret: true, text: 铜笛表面发暗。 }",
             "  - { type: thing, id: seal, name: 玺, stock: { han: 1 }, secret: true, text: 古旧玉印。 }",
@@ -642,6 +723,13 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
           l.itemId === "han" &&
           l.field === "noteMeta" &&
           l.secretName === "铜笛",
+      ),
+    ).toBe(true);
+    // Top-level custom field key on public character also checked!
+    expect(
+      leaks.some(
+        (l) =>
+          l.itemId === "han" && l.field === "铜笛" && l.secretName === "铜笛",
       ),
     ).toBe(true);
     expect(
@@ -1012,5 +1100,64 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
     expect(listNoPkg).not.toContain("已具备游玩条件");
     expect(listNoPkg).not.toContain("开始试玩");
     expect(listNoPkg).toContain("covel create world --model main");
+  });
+
+  it("prints each shared source paragraph in full once in section 2 and abbreviates repeats with [n] in both zh and en", () => {
+    const longZh = `院子与后巷的漫长描写：${"风沙吹过古盐道石阶。".repeat(20)}`;
+    const ideaZh = `# 盐井驿\n\n${longZh}\n`;
+    const recZh: CreateRecord = {
+      ideaHash: sha256Hex(ideaZh),
+      paragraphHashes: splitIdea(ideaZh).map((p) => sha256Hex(p.text)),
+      plugins: [],
+      world: { id: "salt", name: "盐井驿", language: "zh-CN" },
+      start: { item: "yard", from: [longZh] },
+      suggests: [],
+      items: [
+        { from: [longZh], item: { type: "place", id: "yard", name: "院子" } },
+        { from: [longZh], item: { type: "place", id: "alley", name: "后巷" } },
+        {
+          from: [longZh],
+          item: { type: "character", id: "a", name: "甲", at: "yard" },
+        },
+        {
+          from: [longZh],
+          item: { type: "character", id: "b", name: "乙", at: "alley" },
+        },
+      ],
+      nextNumber: 1,
+      questions: [],
+      suggestions: [],
+      rejected: [],
+    };
+    const outZh = formatCreateListing({ idea: ideaZh, record: recZh });
+    const sec2Zh = outZh.split("2. 世界内容")[1]!.split("3. 没用到的段落")[0]!;
+    expect(sec2Zh.split(longZh).length - 1).toBe(1);
+    expect(sec2Zh).toContain("[2]（见上）");
+    expect(sec2Zh.match(/\[2\]/g)?.length).toBe(5); // start + 4 items
+
+    const longEn =
+      `A long paragraph about the observatory: ${"waves hit the mossy stones. ".repeat(10)}`.trim();
+    const ideaEn = `# Lake\n\n${longEn}\n`;
+    const recEn: CreateRecord = {
+      ...recZh,
+      ideaHash: sha256Hex(ideaEn),
+      paragraphHashes: splitIdea(ideaEn).map((p) => sha256Hex(p.text)),
+      world: { id: "lake", name: "Lake", language: "en" },
+      start: { item: "yard", from: [longEn] },
+      items: [
+        { from: [longEn], item: { type: "place", id: "yard", name: "Jetty" } },
+        {
+          from: [longEn],
+          item: { type: "character", id: "a", name: "Ines", at: "yard" },
+        },
+      ],
+    };
+    const outEn = formatCreateListing({ idea: ideaEn, record: recEn });
+    const sec2En = outEn
+      .split("2. World contents")[1]!
+      .split("3. Unused paragraphs")[0]!;
+    expect(sec2En.split(longEn).length - 1).toBe(1);
+    expect(sec2En).toContain("[2] (see above)");
+    expect(sec2En.match(/\[2\]/g)?.length).toBe(3); // start + 2 items
   });
 });

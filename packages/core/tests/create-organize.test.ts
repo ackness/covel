@@ -128,6 +128,7 @@ describe("organize (core create agent loop)", () => {
                     type: "thing",
                     id: "teapot",
                     name: "老茶壶",
+                    text: "一只缺了口的紫砂老茶壶。",
                     stock: {},
                     by: "owner",
                   },
@@ -361,6 +362,13 @@ describe("organize (core create agent loop)", () => {
     if (!r2.ok) return;
 
     // First done was rejected mentioning unused new paragraphs [14], [15].
+    const sys2 = model2.requests[0]!.messages[0]!.text;
+    const user2 = model2.requests[0]!.messages[1]!.text;
+    // Item A: round 2 prompt gives full existing item JSON (including teapot's text & by: "owner") and copy-unchanged instruction!
+    expect(user2).toContain("一只缺了口的紫砂老茶壶。");
+    expect(user2).toContain('"by":"owner"');
+    expect(sys2).toMatch(/copy.*unchanged/i);
+
     const toolFeedback = model2.requests[1]!.messages.find(
       (m) => m.role === "tool",
     )!.text;
@@ -1187,5 +1195,230 @@ describe("organize (core create agent loop)", () => {
     expect(
       rNoRewrite.record.items.find((e) => e.item.id === "gate")?.item.name,
     ).toBe("正门");
+  });
+
+  it("enforces fix-2 items A/4/5/6: untruncated prompts, secret held by public playable char or top-level data key, hand-answered open questions removed upfront, and same-round revert protection", async () => {
+    // 1. Item 4: secret thing in public playable character `xi` stock + public top-level data key matching secret name!
+    const ideaSec = "# 密院\n\n开局在正门。主角希可扮演，身上有秘密铜印。\n";
+    const mPlayable = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              world: { id: "play-sec", name: "密院", language: "zh-CN" },
+              start: { item: "gate", from: [2] },
+              items: [
+                {
+                  from: [2],
+                  item: { type: "place", id: "gate", name: "正门" },
+                },
+                {
+                  from: [2],
+                  item: {
+                    type: "character",
+                    id: "xi",
+                    name: "希",
+                    at: "gate",
+                    playable: true,
+                    铜印: "暗格",
+                  },
+                },
+                {
+                  from: [2],
+                  item: {
+                    type: "thing",
+                    id: "seal",
+                    name: "铜印",
+                    secret: true,
+                    stock: { xi: 1 },
+                  },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              items: [
+                {
+                  from: [2],
+                  item: {
+                    type: "character",
+                    id: "xi",
+                    name: "希",
+                    at: "gate",
+                    playable: true,
+                  },
+                },
+                {
+                  from: [2],
+                  item: {
+                    type: "thing",
+                    id: "seal",
+                    name: "铜印",
+                    secret: true,
+                    stock: { gate: 1 },
+                  },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+    ]);
+    const rPlaySec = await organize({ idea: ideaSec, model: mPlayable });
+    mPlayable.assertDone();
+    expect(rPlaySec.ok).toBe(true);
+    const fbPlaySec = mPlayable.requests[1]!.messages.find(
+      (m) => m.role === "tool",
+    )!.text;
+    expect(fbPlaySec).toContain('"xi"');
+    expect(fbPlaySec).toContain('mentions secret item "铜印"');
+
+    // 2. Item 5 + Item A (untruncated open questions/suggestions):
+    //    Author manually types answers for previously open blocking & non-blocking questions ->
+    //    filtered out before prompt is built and before blocking check (without needing `withdraw`)!
+    const longSugg = `在院子增加一块详细说明碑文：${"碑文记录了盐道变迁与过客故事。".repeat(12)}`;
+    const idea1 = "# 盐驿\n\n院子有茶壶，起点未定。\n";
+    const mInit = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              world: { id: "salt-qa", name: "盐驿", language: "zh-CN" },
+              items: [
+                {
+                  from: [2],
+                  item: { type: "place", id: "yard", name: "院子" },
+                },
+                {
+                  from: [2],
+                  item: {
+                    type: "thing",
+                    id: "teapot",
+                    name: "茶壶",
+                    stock: {},
+                    by: "owner",
+                  },
+                },
+              ],
+              questions: [
+                {
+                  question: "游戏从哪里开始？",
+                  why: "未定起点",
+                  suggest: "从院子开始。",
+                  blocking: true,
+                },
+                {
+                  question: "茶壶归谁？",
+                  why: "未定归属",
+                  suggest: "归老张。",
+                },
+              ],
+              suggestions: [
+                { title: "长碑文补充", text: longSugg, why: "丰富背景" },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+    ]);
+    const rInit = await organize({ idea: idea1, model: mInit });
+    expect(rInit.ok).toBe(true);
+    if (!rInit.ok) return;
+
+    const ideaHandAnswered = [
+      idea1.trimEnd(),
+      "",
+      "问：游戏从哪里开始？ 答：从院子开始。",
+      "",
+      "问：茶壶归谁？ 答：玩家开局持有一只茶壶。",
+    ].join("\n");
+
+    // 3. Item 6: In the SAME round, Call 1 sets teapot to { player: 1 } with from: [2, 4],
+    //    Call 2 tries to revert teapot to { from: [2], stock: {} } while citing [4] on a note!
+    const mRound2 = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              start: { item: "yard", from: [3] },
+              items: [
+                {
+                  from: [2, 4],
+                  item: {
+                    type: "thing",
+                    id: "teapot",
+                    name: "茶壶",
+                    stock: { player: 1 },
+                    by: "owner",
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              items: [
+                {
+                  from: [2],
+                  item: {
+                    type: "thing",
+                    id: "teapot",
+                    name: "茶壶",
+                    stock: {},
+                    by: "owner",
+                  },
+                },
+                {
+                  from: [4],
+                  item: {
+                    type: "note",
+                    id: "handover-note",
+                    name: "开局笔记",
+                    text: "玩家开局带着茶壶。",
+                  },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+    ]);
+    const rRound2 = await organize({
+      idea: ideaHandAnswered,
+      record: rInit.record,
+      model: mRound2,
+    });
+    mRound2.assertDone();
+    expect(rRound2.ok).toBe(true);
+    if (!rRound2.ok) return;
+
+    // Prompt omitted both hand-answered questions AND did NOT truncate the long open suggestion!
+    const uPrompt = mRound2.requests[0]!.messages[1]!.text;
+    expect(uPrompt).not.toContain("# Still-open questions");
+    expect(uPrompt).toContain(longSugg);
+    // Neither question remains open (not even the blocking one)!
+    expect(rRound2.record.questions).toEqual([]);
+    // Item 6: teapot stayed { player: 1 } and was NOT reverted to {}!
+    expect(
+      rRound2.record.items.find((e) => e.item.id === "teapot")?.item.stock,
+    ).toEqual({ player: 1 });
   });
 });

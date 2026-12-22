@@ -3,7 +3,7 @@
  * terminal Q&A or CLI choice flags, crash-safe append and 3-step package write
  * under the shared package lock, and rule/effect translation + confirmation.
  */
-import { appendFileSync, existsSync, lstatSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, writeSync } from "node:fs";
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
 import {
@@ -25,12 +25,12 @@ import {
   organize,
   parseCreateRecord,
   pickPlainLanguage,
+  qualifyRecordPluginTypes,
   RECORD_FILE,
   say,
   sha256Hex,
   stripLockConfirmations,
   translateRules,
-  validateRecordPluginTypes,
   type CreateChoices,
   type CreateRecord,
   type DerivedPackage,
@@ -46,10 +46,13 @@ import { formatProblem, quoteArg } from "./check.js";
 import { acquirePackageLock, writeFileAtomic } from "./lock.js";
 import { modelFromSlot } from "./model.js";
 import {
+  checkPackageFileLimit,
   MAX_PACKAGE_FILE_BYTES,
-  MAX_PACKAGE_FILES,
+  readFileChecked,
   readPackageDir,
   readPackageDirStats,
+  readRawFileChecked,
+  UTF8_KEEP_BOM,
   type PackageDirSnapshot,
 } from "./read-dir.js";
 
@@ -90,10 +93,6 @@ export interface CreateResult {
   readonly requests: number;
 }
 
-const UTF8_KEEP_BOM = new TextDecoder("utf-8", {
-  fatal: true,
-  ignoreBOM: true,
-});
 const EXACT_GENERATED_FILES = new Set<string>([
   GENERATED_PACKAGE_FILE,
   GENERATED_ITEMS_FILE,
@@ -120,6 +119,7 @@ export async function runCreate(options: CreateOptions): Promise<CreateResult> {
   };
 
   const root = path.resolve(options.dir);
+  const readIdea = () => readFileChecked(path.join(root, IDEA_FILE), IDEA_FILE);
   const withDirs = options.withDirs ?? [];
   const wantsModel =
     options.modelSlot !== undefined || options.model !== undefined;
@@ -180,7 +180,7 @@ export async function runCreate(options: CreateOptions): Promise<CreateResult> {
       if (resumed.appendedText.length > 0) followUp = true;
     }
 
-    const currentIdea = readFileChecked(path.join(root, IDEA_FILE), IDEA_FILE);
+    const currentIdea = readIdea();
     const uiLang = pickPlainLanguage(record?.world.language, currentIdea.text);
     const t = (zh: string, en: string) => say(uiLang, zh, en);
 
@@ -194,7 +194,7 @@ export async function runCreate(options: CreateOptions): Promise<CreateResult> {
           if (!cur.ok) return cur;
           if (!cur.record) return errResult(`Missing ${RECORD_FILE}`);
           return cur.record.writing
-            ? runPackageWriteFromStep2(root, cur.record, writers)
+            ? runPackageWriteFromStep2(root, cur.snapshot, cur.record, writers)
             : {
                 ok: true as const,
                 record: cur.record,
@@ -213,24 +213,21 @@ export async function runCreate(options: CreateOptions): Promise<CreateResult> {
       : ({ ok: true, choices: undefined } as const);
     if (!parsedChoices.ok) return fail(parsedChoices.error);
 
-    // 5. Load --with plugins, verify previously used plugins and recorded plugin item types.
+    // 5. Load --with plugins, validate record against its recorded plugins, and qualify conflicting bare table names.
     const pluginsRes = loadWithPlugins(withDirs);
     if (!pluginsRes.ok) return fail(pluginsRes.error);
-    const { withPkgs, withIds, pluginTypes } = pluginsRes;
+    const { withPkgs, pluginTypes } = pluginsRes;
 
     if (record) {
-      const missingPlugins = record.plugins.filter((id) => !withIds.has(id));
-      if (missingPlugins.length > 0) {
-        return fail(
-          formatMissingPluginsError(missingPlugins, options.dir, uiLang),
-        );
-      }
-      const typeErr = validateRecordPluginTypes(record, pluginTypes);
-      if (typeErr) {
-        return fail(
-          `${typeErr}. Nothing was changed; fix or remove ${RECORD_FILE} before retrying.`,
-        );
-      }
+      const checked = checkRecordPlugins(
+        record,
+        withPkgs,
+        pluginTypes,
+        options.dir,
+        uiLang,
+      );
+      if (!checked.ok) return fail(checked.error);
+      record = checked.record;
     }
 
     const emitListing = (
@@ -285,7 +282,7 @@ export async function runCreate(options: CreateOptions): Promise<CreateResult> {
       root,
       dir: options.dir,
       overwrite: options.overwrite === true,
-      pluginTypes,
+      withPkgs,
       writers,
       emitErr,
       signal: options.signal,
@@ -311,12 +308,19 @@ export async function runCreate(options: CreateOptions): Promise<CreateResult> {
       followUp = true;
 
       if (!wantsModel) {
-        emitListing(
-          readFileChecked(path.join(root, IDEA_FILE), IDEA_FILE),
-          record,
-        );
+        emitListing(readIdea(), record);
         return finish(0);
       }
+      // Re-qualify bare plugin table names in memory after re-reading disk record.
+      const rechecked = checkRecordPlugins(
+        record,
+        withPkgs,
+        pluginTypes,
+        options.dir,
+        uiLang,
+      );
+      if (!rechecked.ok) return fail(rechecked.error);
+      record = rechecked.record;
     }
 
     // 9. Build model (counted requests, outside any lock).
@@ -337,10 +341,7 @@ export async function runCreate(options: CreateOptions): Promise<CreateResult> {
     const interactive = Boolean(io?.interactive && io.readLine);
 
     for (;;) {
-      const ideaBeforeModel = readFileChecked(
-        path.join(root, IDEA_FILE),
-        IDEA_FILE,
-      );
+      const ideaBeforeModel = readIdea();
       const unseenChoicesOnly =
         record !== undefined &&
         countUnorganizedParagraphs(ideaBeforeModel.text, record) > 0 &&
@@ -379,7 +380,7 @@ export async function runCreate(options: CreateOptions): Promise<CreateResult> {
       recordRaw = writeRes.recordRaw;
       if (writeRes.packageChanged) packageChanged = true;
 
-      const ideaNow = readFileChecked(path.join(root, IDEA_FILE), IDEA_FILE);
+      const ideaNow = readIdea();
       if (
         interactive &&
         sha256Hex(ideaNow.buf) === record.ideaHash &&
@@ -403,7 +404,7 @@ export async function runCreate(options: CreateOptions): Promise<CreateResult> {
     }
 
     // 11. Translate rules & effects (when playable package exists on disk).
-    const finalIdea = readFileChecked(path.join(root, IDEA_FILE), IDEA_FILE);
+    const finalIdea = readIdea();
     const finalLang = pickPlainLanguage(record!.world.language, finalIdea.text);
     const packageReady =
       !record!.questions.some((q) => q.blocking === true) &&
@@ -434,7 +435,7 @@ export async function runCreate(options: CreateOptions): Promise<CreateResult> {
             options.dir,
             options.signal,
             () => {
-              const latestRec = readRecordIfPresent(root, pluginTypes);
+              const latestRec = readRecordIfPresent(root, withPkgs);
               if (!latestRec.ok) return latestRec.error;
               if (latestRec.record?.writing) return midWriteError(options.dir);
               const snap = readPackageDirStats(root);
@@ -445,12 +446,8 @@ export async function runCreate(options: CreateOptions): Promise<CreateResult> {
               });
               if (!merged.ok) return merged.error;
               if (merged.changed) {
-                if (
-                  snap.fileCount + (snap.files.has(LOCK_FILE) ? 0 : 1) >
-                  MAX_PACKAGE_FILES
-                ) {
-                  return `Package would exceed the limit of ${MAX_PACKAGE_FILES} files.`;
-                }
+                const limitErr = checkPackageFileLimit(snap, [LOCK_FILE]);
+                if (limitErr) return limitErr;
                 writers.writeAtomic(
                   path.join(root, LOCK_FILE),
                   merged.lockYaml,
@@ -541,7 +538,7 @@ interface DirScanOk {
 function validateCreateDir(
   root: string,
   displayDir: string,
-  pluginTypes?: readonly TypeItem[],
+  withPkgs?: readonly LoadedPackage[],
 ): DirScanOk | { readonly ok: false; readonly error: string } {
   let snapshot: PackageDirSnapshot;
   try {
@@ -585,7 +582,7 @@ function validateCreateDir(
     return { ok: false, error: errorText(err) };
   }
 
-  const recRes = readRecordIfPresent(root, pluginTypes);
+  const recRes = readRecordIfPresent(root, withPkgs);
   if (!recRes.ok) return recRes;
   return {
     ok: true,
@@ -595,9 +592,15 @@ function validateCreateDir(
   };
 }
 
+const invalidRecordError = (msg: string) =>
+  `${msg}. Nothing was changed; fix or remove ${RECORD_FILE} before retrying.`;
+
+const sizeLimitError = (name: string, bytes: number) =>
+  `${name} is ${bytes} bytes, exceeding the 1 MB limit (${MAX_PACKAGE_FILE_BYTES} bytes).`;
+
 function readRecordIfPresent(
   root: string,
-  pluginTypes?: readonly TypeItem[],
+  withPkgs?: readonly LoadedPackage[],
 ):
   | {
       readonly ok: true;
@@ -613,53 +616,56 @@ function readRecordIfPresent(
   try {
     raw = readFileChecked(recPath, RECORD_FILE).text;
   } catch (err) {
-    return { ok: false, error: errorText(err) };
+    return errResult(errorText(err));
   }
-  const parsed = parseCreateRecord(raw, pluginTypes);
-  if (!parsed.ok) {
-    return {
-      ok: false,
-      error: `${parsed.error}. Nothing was changed; fix or remove ${RECORD_FILE} before retrying.`,
-    };
+  const parsed = parseCreateRecord(raw);
+  if (!parsed.ok) return errResult(invalidRecordError(parsed.error));
+  if (withPkgs && parsed.record.plugins.length > 0) {
+    const { missing, origTypes } = resolveOrigPlugins(parsed.record, withPkgs);
+    if (missing.length === 0) {
+      const qual = qualifyRecordPluginTypes(parsed.record, origTypes);
+      if (!qual.ok) return errResult(invalidRecordError(qual.error));
+    }
   }
   return { ok: true, record: parsed.record, raw };
 }
 
-function errResult(error: string): {
-  readonly ok: false;
-  readonly error: string;
-} {
-  return { ok: false, error };
+export function resolveOrigPlugins(
+  record: CreateRecord,
+  withPkgs: readonly LoadedPackage[],
+): { readonly missing: string[]; readonly origTypes: TypeItem[] } {
+  const loadedIds = new Set(
+    withPkgs.flatMap((p) => (p.info ? [p.info.id] : [])),
+  );
+  const origSet = new Set(record.plugins);
+  return {
+    missing: record.plugins.filter((id) => !loadedIds.has(id)),
+    origTypes: extractPluginTypes(
+      withPkgs.filter((p) => p.info && origSet.has(p.info.id)),
+    ),
+  };
 }
 
-function readRawFileChecked(absPath: string, relLabel: string): Buffer {
-  const st = lstatSync(absPath);
-  if (st.isSymbolicLink())
-    throw new Error(`Symlink is not allowed: ${relLabel}`);
-  if (!st.isFile()) throw new Error(`Not a file: ${relLabel}`);
-  const buf =
-    st.size <= MAX_PACKAGE_FILE_BYTES ? readFileSync(absPath) : undefined;
-  if (!buf || buf.length > MAX_PACKAGE_FILE_BYTES) {
-    throw new Error(
-      `File exceeds 1 MB (${buf?.length ?? st.size} bytes): ${relLabel}`,
-    );
+function checkRecordPlugins(
+  record: CreateRecord,
+  withPkgs: readonly LoadedPackage[],
+  activePluginTypes: readonly TypeItem[],
+  dir: string,
+  lang: PlainLanguage,
+):
+  | { readonly ok: true; readonly record: CreateRecord }
+  | { readonly ok: false; readonly error: string } {
+  const { missing, origTypes } = resolveOrigPlugins(record, withPkgs);
+  if (missing.length > 0) {
+    return errResult(formatMissingPluginsError(missing, dir, lang));
   }
-  if (buf.includes(0))
-    throw new Error(`Non-text file is not allowed: ${relLabel}`);
-  return buf;
+  const qual = qualifyRecordPluginTypes(record, origTypes, activePluginTypes);
+  return qual.ok
+    ? { ok: true, record: qual.record }
+    : errResult(invalidRecordError(qual.error));
 }
 
-function readFileChecked(
-  absPath: string,
-  relLabel: string,
-): { readonly buf: Buffer; readonly text: string } {
-  const buf = readRawFileChecked(absPath, relLabel);
-  try {
-    return { buf, text: UTF8_KEEP_BOM.decode(buf) };
-  } catch {
-    throw new Error(`Non-UTF-8 file is not allowed: ${relLabel}`);
-  }
-}
+const errResult = (error: string) => ({ ok: false as const, error });
 
 function checkHandEditedFiles(
   root: string,
@@ -691,7 +697,6 @@ function loadWithPlugins(withDirs: readonly string[]):
   | {
       readonly ok: true;
       readonly withPkgs: readonly LoadedPackage[];
-      readonly withIds: ReadonlySet<string>;
       readonly pluginTypes: readonly TypeItem[];
     }
   | { readonly ok: false; readonly error: string } {
@@ -720,12 +725,7 @@ function loadWithPlugins(withDirs: readonly string[]):
     if (err) return errResult(formatProblem(err, dir));
     withPkgs.push(pkg);
   }
-  return {
-    ok: true,
-    withPkgs,
-    withIds: new Set(withPkgs.map((p) => p.info!.id)),
-    pluginTypes: extractPluginTypes(withPkgs),
-  };
+  return { ok: true, withPkgs, pluginTypes: extractPluginTypes(withPkgs) };
 }
 
 function formatMissingPluginsError(
@@ -778,9 +778,7 @@ function makeWriters(hooks?: CreateFsHooks): Writers {
     writeAtomic(filePath, content) {
       const size = Buffer.byteLength(content, "utf-8");
       if (size > MAX_PACKAGE_FILE_BYTES) {
-        throw new Error(
-          `Refusing to write ${path.basename(filePath)}: ${size} bytes exceeds the 1 MB limit (${MAX_PACKAGE_FILE_BYTES} bytes).`,
-        );
+        throw new Error(sizeLimitError(path.basename(filePath), size));
       }
       if (hooks?.writeAtomic) hooks.writeAtomic(filePath, content);
       else writeFileAtomic(filePath, content, MAX_PACKAGE_FILE_BYTES);
@@ -805,6 +803,12 @@ type AppendOutcome =
       readonly error: string;
       readonly alreadyEmitted?: true;
     };
+
+const splitTrimmedLines = (text: string): string[] =>
+  (text.startsWith("\uFEFF") ? text.slice(1) : text)
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    .map((l) => l.trim());
 
 /**
  * Single byte-level append & crash-recovery engine used by both new choices
@@ -832,16 +836,13 @@ function finishPendingAppendInLock(
   const recPath = path.join(root, RECORD_FILE);
   const rawBuf = readRawFileChecked(ideaPath, IDEA_FILE);
   const wantBuf = Buffer.from(pending.text, "utf-8");
-  const trimmedBuf = Buffer.from(pending.text.trim(), "utf-8");
   const lang = pickPlainLanguage(record.world.language, pending.text);
-  const hasChunk = (buf: Buffer) =>
-    buf.includes(wantBuf) ||
-    (trimmedBuf.length > 0 && buf.includes(trimmedBuf));
-
-  const prefixMatches =
-    rawBuf.length >= pending.beforeSize &&
-    sha256Hex(rawBuf.subarray(0, pending.beforeSize)) === pending.beforeHash;
-  const tail = prefixMatches ? rawBuf.subarray(pending.beforeSize) : undefined;
+  const hasPrefix = (buf: Buffer) =>
+    buf.length >= pending.beforeSize &&
+    sha256Hex(buf.subarray(0, pending.beforeSize)) === pending.beforeHash;
+  const tail = hasPrefix(rawBuf)
+    ? rawBuf.subarray(pending.beforeSize)
+    : undefined;
 
   const commit = (nextHash: string): AppendOutcome => {
     const doneRec = commitPendingAppend(record, pending, nextHash);
@@ -856,13 +857,10 @@ function finishPendingAppendInLock(
     };
   };
 
-  // Case 1: full chunk already on disk (at offset, with later edits, or manually pasted).
+  // Case 1: exact complete append at expected offset.
   if (tail && tail.equals(wantBuf)) return commit(sha256Hex(rawBuf));
-  if ((tail && hasChunk(tail)) || (!prefixMatches && hasChunk(rawBuf))) {
-    return commit(pending.beforeHash);
-  }
 
-  // Case 2: prefix matches and tail is a strict prefix of wantBuf (0 bytes or mid-UTF-8 char).
+  // Case 2: strict prefix at expected offset (0..wantBuf.length-1, including missing final \n or mid-char).
   if (
     tail !== undefined &&
     tail.length < wantBuf.length &&
@@ -870,45 +868,52 @@ function finishPendingAppendInLock(
   ) {
     const remaining = wantBuf.subarray(tail.length);
     if (rawBuf.length + remaining.length > MAX_PACKAGE_FILE_BYTES) {
-      return {
-        ok: false,
-        error: `Appending to ${IDEA_FILE} would exceed the 1 MB limit (${MAX_PACKAGE_FILE_BYTES} bytes).`,
-      };
+      return errResult(
+        sizeLimitError(IDEA_FILE, rawBuf.length + remaining.length),
+      );
     }
     writers.appendFile(ideaPath, remaining);
-
     const afterBuf = readRawFileChecked(ideaPath, IDEA_FILE);
-    const afterPrefixOk =
-      afterBuf.length >= pending.beforeSize &&
-      sha256Hex(afterBuf.subarray(0, pending.beforeSize)) ===
-        pending.beforeHash;
-    if (
-      afterPrefixOk &&
-      afterBuf.length === pending.beforeSize + wantBuf.length &&
-      afterBuf.subarray(pending.beforeSize).equals(wantBuf)
-    ) {
+    const afterTail = hasPrefix(afterBuf)
+      ? afterBuf.subarray(pending.beforeSize)
+      : undefined;
+    if (afterTail && afterTail.equals(wantBuf)) {
       return commit(sha256Hex(afterBuf));
     }
     const landedAtEnd =
       afterBuf.length >= wantBuf.length &&
       afterBuf.subarray(afterBuf.length - wantBuf.length).equals(wantBuf);
-    if (
-      landedAtEnd ||
-      (afterPrefixOk && afterBuf.subarray(pending.beforeSize).includes(wantBuf))
-    ) {
-      return commit(pending.beforeHash);
-    }
-    return {
-      ok: false,
-      error: say(
+    const landedAtOffset =
+      afterTail !== undefined &&
+      afterTail.length >= wantBuf.length &&
+      afterTail.subarray(0, wantBuf.length).equals(wantBuf);
+    if (landedAtEnd || landedAtOffset) return commit(pending.beforeHash);
+    return errResult(
+      say(
         lang,
         `追加 ${IDEA_FILE} 未写完整，选择已保留在记录里，请再运行一次 covel create 继续。`,
         `Append to ${IDEA_FILE} did not complete; your choices were kept in ${RECORD_FILE}. Run covel create again to finish.`,
       ),
-    };
+    );
   }
 
-  // Case 3: diverged without the chunk — display unwritten text FIRST, then clear pendingAppend.
+  // Case 3: every non-heading line of pending.text appears as a complete line in idea.md.
+  const expectedLines = splitTrimmedLines(pending.text).filter(
+    (l) => l.length > 0 && !/^#{1,6}(?:\s|$)/.test(l),
+  );
+  try {
+    const docLines = new Set(splitTrimmedLines(UTF8_KEEP_BOM.decode(rawBuf)));
+    if (
+      expectedLines.length > 0 &&
+      expectedLines.every((line) => docLines.has(line))
+    ) {
+      return commit(pending.beforeHash);
+    }
+  } catch {
+    // Undecodable bytes fall through to conflict handling.
+  }
+
+  // Case 4: diverged without complete lines — deliver unwritten text FIRST, then clear pendingAppend.
   const conflictMsg = say(
     lang,
     `上次追加 ${IDEA_FILE} 中断后文档又被修改过，未自动写入。以下内容未自动追加，请自行决定是否粘贴到 ${IDEA_FILE}（对应问题和补充已重新开放，可重新选择）：\n\n${pending.text}`,
@@ -924,7 +929,7 @@ interface LockedWriteCtx {
   readonly root: string;
   readonly dir: string;
   readonly overwrite: boolean;
-  readonly pluginTypes: readonly TypeItem[];
+  readonly withPkgs: readonly LoadedPackage[];
   readonly writers: Writers;
   readonly emitErr: (text: string) => void;
   readonly signal?: AbortSignal;
@@ -937,9 +942,9 @@ async function appendChoicesLocked(
   ctx: LockedWriteCtx,
   choices: CreateChoices,
 ): Promise<AppendOutcome> {
-  const { root, dir, overwrite, pluginTypes, writers, emitErr, signal } = ctx;
+  const { root, dir, overwrite, withPkgs, writers, emitErr, signal } = ctx;
   return withPackageLock(dir, signal, () => {
-    const scan = validateCreateDir(root, dir, pluginTypes);
+    const scan = validateCreateDir(root, dir, withPkgs);
     if (!scan.ok) return scan;
     if (!scan.record) return errResult(`Missing ${RECORD_FILE}`);
     let record = scan.record;
@@ -971,13 +976,10 @@ async function appendChoicesLocked(
       };
     }
 
-    if (
-      before.buf.length + Buffer.byteLength(applied.appendText, "utf-8") >
-      MAX_PACKAGE_FILE_BYTES
-    ) {
-      return errResult(
-        `Appending to ${IDEA_FILE} would exceed the 1 MB limit (${MAX_PACKAGE_FILE_BYTES} bytes).`,
-      );
+    const nextIdeaSize =
+      before.buf.length + Buffer.byteLength(applied.appendText, "utf-8");
+    if (nextIdeaSize > MAX_PACKAGE_FILE_BYTES) {
+      return errResult(sizeLimitError(IDEA_FILE, nextIdeaSize));
     }
 
     const recordWithPending: CreateRecord = {
@@ -1008,9 +1010,9 @@ async function persistOrganizedLocked(
     }
   | { readonly ok: false; readonly error: string }
 > {
-  const { root, dir, overwrite, pluginTypes, writers, signal } = ctx;
+  const { root, dir, overwrite, withPkgs, writers, signal } = ctx;
   return withPackageLock(dir, signal, () => {
-    const scan = validateCreateDir(root, dir, pluginTypes);
+    const scan = validateCreateDir(root, dir, withPkgs);
     if (!scan.ok) return scan;
     const idea = readFileChecked(path.join(root, IDEA_FILE), IDEA_FILE);
     const lang = pickPlainLanguage(nextRecord.world.language, idea.text);
@@ -1079,34 +1081,30 @@ async function persistOrganizedLocked(
       };
     }
 
-    const addedFiles =
-      (scan.snapshot.files.has(GENERATED_PACKAGE_FILE) ? 0 : 1) +
-      (scan.snapshot.files.has(GENERATED_ITEMS_FILE) ? 0 : 1);
-    if (scan.snapshot.fileCount + addedFiles > MAX_PACKAGE_FILES) {
-      return {
-        ok: false as const,
-        error: `Package would exceed the limit of ${MAX_PACKAGE_FILES} files.`,
-      };
-    }
+    const limitErr = checkPackageFileLimit(scan.snapshot, [
+      GENERATED_PACKAGE_FILE,
+      GENERATED_ITEMS_FILE,
+    ]);
+    if (limitErr) return errResult(limitErr);
 
     // Pre-check lock validity and generated file sizes before Step 1 so failures leave disk untouched.
     const checkSize = (name: string, text: string) => {
       const size = Buffer.byteLength(text, "utf-8");
       return size > MAX_PACKAGE_FILE_BYTES
-        ? `${name} is ${size} bytes, exceeding the 1 MB limit (${MAX_PACKAGE_FILE_BYTES} bytes).`
+        ? sizeLimitError(name, size)
         : undefined;
     };
     const lockPath = path.join(root, LOCK_FILE);
+    let sizeErr: string | undefined;
     if (existsSync(lockPath)) {
       const probe = stripLockConfirmations(
         readFileChecked(lockPath, LOCK_FILE).text,
         nextRecord.world.id,
       );
       if (!probe.ok) return probe;
-      const lockSizeErr = checkSize(LOCK_FILE, probe.lockYaml);
-      if (lockSizeErr) return errResult(lockSizeErr);
+      sizeErr = checkSize(LOCK_FILE, probe.lockYaml);
     }
-    const sizeErr =
+    sizeErr ??=
       checkSize(GENERATED_PACKAGE_FILE, derived.packageYaml) ??
       checkSize(GENERATED_ITEMS_FILE, derived.itemsYaml);
     if (sizeErr) return errResult(sizeErr);
@@ -1120,6 +1118,7 @@ async function persistOrganizedLocked(
     writers.writeAtomic(recPath, formatCreateRecord(writingRec));
     const finished = runPackageWriteFromStep2(
       root,
+      scan.snapshot,
       writingRec,
       writers,
       derived,
@@ -1132,6 +1131,7 @@ async function persistOrganizedLocked(
 /** Executes Step 2 (always strip lock confirmations) and Step 3 (write package files, clear `writing`). */
 function runPackageWriteFromStep2(
   root: string,
+  snapshot: PackageDirSnapshot,
   record: CreateRecord,
   writers: Writers,
   preDerived?: DerivedPackage,
@@ -1142,6 +1142,11 @@ function runPackageWriteFromStep2(
       readonly recordRaw: string;
     }
   | { readonly ok: false; readonly error: string } {
+  const limitErr = checkPackageFileLimit(snapshot, [
+    GENERATED_PACKAGE_FILE,
+    GENERATED_ITEMS_FILE,
+  ]);
+  if (limitErr) return errResult(limitErr);
   const derived = preDerived ?? derivePackageFiles(record);
   const lockPath = path.join(root, LOCK_FILE);
   if (existsSync(lockPath)) {
@@ -1233,21 +1238,18 @@ function parseChoiceFlags(
         `Invalid number "${numStr}" in --answer "${raw}"`,
       );
     }
-    if (!text) {
+    if (!text)
       return fail(
         `--answer "${raw}" 的回答不能为空`,
         `Answer text cannot be empty in --answer "${raw}"`,
       );
-    }
-    if (answers.has(num)) {
+    if (answers.has(num))
       return fail(
         `--answer 重复指定了 #${num}`,
         `Duplicate --answer for #${num}`,
       );
-    }
     answers.set(num, text);
   }
-
   return {
     ok: true,
     choices: {
@@ -1372,13 +1374,11 @@ async function promptConfirmRulesInteractive(opts: {
     let errMsg: string | undefined;
     try {
       errMsg = await withPackageLock(dir, signal, () => {
-        const freshFiles = readPackageDir(root);
+        const freshSnap = readPackageDirStats(root);
+        const freshFiles = freshSnap.files;
         const freshPluginFiles = withDirs.map((d) => readPackageDir(d));
         const freshWithPkgs = freshPluginFiles.map((f) => loadPackage(f));
-        const latestRec = readRecordIfPresent(
-          root,
-          extractPluginTypes(freshWithPkgs),
-        );
+        const latestRec = readRecordIfPresent(root, freshWithPkgs);
         if (!latestRec.ok) return latestRec.error;
         if (latestRec.record?.writing) return midWriteError(dir);
 
@@ -1395,8 +1395,11 @@ async function promptConfirmRulesInteractive(opts: {
 
         const confirmed = confirmRules(freshFiles, pendingNums, freshWithPkgs);
         if (!confirmed.ok) return confirmed.error;
-        if (confirmed.changed)
+        if (confirmed.changed) {
+          const limitErr = checkPackageFileLimit(freshSnap, [LOCK_FILE]);
+          if (limitErr) return limitErr;
           writers.writeAtomic(lockPath, confirmed.lockYaml);
+        }
         emitOut(
           t(
             `已确认第 ${confirmed.confirmed.join("、")} 条，已更新 ${LOCK_FILE}。`,
@@ -1430,6 +1433,21 @@ async function promptConfirmRulesInteractive(opts: {
   }
 }
 
+/** Writes all bytes synchronously to stdout/stderr fd so pipe output lands before disk mutations. */
+function writeFdSync(fd: 1 | 2, text: string): void {
+  const buf = Buffer.from(`${text}\n`, "utf-8");
+  let offset = 0;
+  while (offset < buf.length) {
+    try {
+      offset += writeSync(fd, buf, offset, buf.length - offset);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === "EINTR" || code === "EAGAIN") continue;
+      throw err;
+    }
+  }
+}
+
 export function createTerminalCreateIO(): {
   readonly io: CreateIO;
   close(): void;
@@ -1441,8 +1459,8 @@ export function createTerminalCreateIO(): {
   return {
     io: {
       interactive,
-      write: (text) => console.log(text),
-      error: (text) => console.error(text),
+      write: (text) => writeFdSync(1, text),
+      error: (text) => writeFdSync(2, text),
       ...(rl
         ? {
             async readLine(prompt: string): Promise<string | null> {

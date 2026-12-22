@@ -13,6 +13,7 @@ export {
   derivePackageFiles,
   formatCreateRecord,
   parseCreateRecord,
+  qualifyRecordPluginTypes,
   validateRecordPluginTypes,
   type DerivedPackage,
   type ParseRecordResult,

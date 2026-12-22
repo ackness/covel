@@ -6,14 +6,12 @@
 import { createCallBudget, runAgentLoop } from "../agents/index.js";
 import {
   buildLibrary,
-  findType,
   isValidLanguage,
-  KERNEL_TYPES,
   loadPackage,
   normalizeSentence,
+  resolveHolder,
 } from "../items/index.js";
-import { fieldHint, hintOf, nearest } from "../items/near.js";
-import { readItem } from "../items/read-item.js";
+import { hintOf, nearest } from "../items/near.js";
 import { isItemId, isPackageId } from "../refs.js";
 import { errorMessage } from "../state/index.js";
 import {
@@ -25,13 +23,7 @@ import {
   type Problem,
   type TypeItem,
 } from "../types.js";
-import {
-  allMisfits,
-  isRecord,
-  parsePositiveInt,
-  sameJson,
-  toJson,
-} from "../values.js";
+import { isRecord, parsePositiveInt, sameJson, toJson } from "../values.js";
 import {
   cleanSingleLine,
   extractAnsweredQuestions,
@@ -44,11 +36,10 @@ import {
   DRAFT_TOOL,
 } from "./prompt.js";
 import {
-  canonicalItemRecord,
+  checkKeys,
   computeSuggests,
   derivePackageFiles,
-  DISALLOWED_KERNEL_TYPES,
-  KERNEL_DRAFT_TYPES,
+  validateDraftItem,
 } from "./record.js";
 import { findSecretNameLeaks } from "./secret-leak.js";
 import { splitIdea, type IdeaParagraph } from "./split.js";
@@ -76,8 +67,6 @@ export const MAX_ORGANIZE_STEPS = 24;
 const MAX_DONE_REJECTIONS = 3;
 const MAX_OPEN_QUESTIONS = 8;
 const MAX_OPEN_SUGGESTIONS = 8;
-const MAX_RULE_SENTENCE = 300;
-const HAS_WORD_CHAR = /[\p{L}\p{N}]/u;
 
 const DRAFT_KEYS = [
   "world",
@@ -151,7 +140,12 @@ export async function organize(
     (prev.plugins.length !== pluginIds.length ||
       prev.plugins.some((id, i) => id !== pluginIds[i]));
 
-  const openQuestions: OpenQuestion[] = prev ? [...prev.questions] : [];
+  const answeredQuestionKeys = extractAnsweredQuestions(paragraphs);
+  const openQuestions: OpenQuestion[] = prev
+    ? prev.questions.filter(
+        (q) => !answeredQuestionKeys.has(normalizeChoiceKey(q.question)),
+      )
+    : [];
   const openSuggestions: OpenSuggestion[] = prev ? [...prev.suggestions] : [];
   const rejected: readonly RejectedEntry[] = prev ? [...prev.rejected] : [];
   const rejectedQuestionKeys = new Set(
@@ -164,7 +158,6 @@ export async function organize(
       .filter((r) => r.kind === "suggestion")
       .map((r) => normalizeChoiceKey(r.text)),
   );
-  const answeredQuestionKeys = extractAnsweredQuestions(paragraphs);
   let nextNumber = prev?.nextNumber ?? 1;
 
   const followUp = options.followUp === true;
@@ -181,7 +174,7 @@ export async function organize(
       role: "user",
       text: buildOrganizeUserPrompt({
         paragraphs,
-        previous: prev,
+        previous: prev ? { ...prev, questions: openQuestions } : undefined,
         survivingItems: [...draftItems.values()],
         survivingStart: draftStart,
         newParagraphIndices: newParagraphs.map((p) => p.index),
@@ -331,14 +324,37 @@ export async function organize(
       }
     }
 
-    // Check secret things held by the player using parsed/trimmed stock from `loadPackage`.
+    // Secret things cannot start in `player` stock or any public playable character's stock.
+    const publicPlayable = new Map<
+      string,
+      { readonly id: string; readonly name: string }
+    >();
+    for (const item of loaded.items) {
+      if (item.type === "character" && !item.secret && item.playable) {
+        publicPlayable.set(item.ref, { id: item.id, name: item.name });
+      }
+    }
     for (const item of loaded.items) {
       if (item.type !== "thing" || !item.secret) continue;
-      if (Object.hasOwn(item.stock, PLAYER)) {
-        pushIssue({
-          itemId: item.id,
-          message: `thing "${item.id}": a secret thing cannot start in "player" stock (items held by the player are immediately public); give it to a character/place or remove secret: true`,
+      for (const rawHolder of Object.keys(item.stock)) {
+        const resolved = resolveHolder(libAlone, rawHolder, {
+          from: snap.world.id,
         });
+        if (!resolved.ok) continue;
+        if (resolved.ref === PLAYER) {
+          pushIssue({
+            itemId: item.id,
+            message: `thing "${item.id}": a secret thing cannot start in "player" stock (items held by the player are immediately public); give it to a non-playable character or place, or remove secret: true`,
+          });
+        } else {
+          const ch = publicPlayable.get(resolved.ref);
+          if (ch) {
+            pushIssue({
+              itemId: item.id,
+              message: `thing "${item.id}": a secret thing cannot start in public playable character "${ch.id}" (${ch.name}) stock (picking that character immediately reveals it to the player); give it to a non-playable character or place, or remove secret: true`,
+            });
+          }
+        }
       }
     }
 
@@ -559,18 +575,27 @@ export async function organize(
               return;
             }
 
-            const existing = survivingById.get(validated.id);
+            const current = draftItems.get(validated.id);
             if (
-              existing &&
-              !sameRecordedItem(existing, validated.recorded) &&
+              current &&
+              survivingById.has(validated.id) &&
+              !sameRecordedItem(current, validated.recorded) &&
               !pluginsChanged &&
-              !flaggedIds.has(validated.id) &&
-              !validated.recorded.from.some((q) => newParagraphTexts.has(q))
+              !flaggedIds.has(validated.id)
             ) {
-              notes.push(
-                `Kept existing item "${validated.id}" unchanged because its source paragraphs did not change (cite a new or changed paragraph in "from" to update it).`,
-              );
-              return;
+              const hasNewBasis =
+                validated.recorded.from.some((q) => newParagraphTexts.has(q)) &&
+                current.from.every(
+                  (q) =>
+                    !newParagraphTexts.has(q) ||
+                    validated.recorded.from.includes(q),
+                );
+              if (!hasNewBasis) {
+                notes.push(
+                  `Kept current draft item "${validated.id}" unchanged because the resubmission had no new source basis (cite all new paragraphs already supporting it).`,
+                );
+                return;
+              }
             }
 
             draftItems.set(validated.id, validated.recorded);
@@ -651,9 +676,9 @@ export async function organize(
               return;
             }
             seenKeys.add(parsed.key);
-            if (parsed.kind === "question") {
+            if (parsed.question) {
               openQuestions.push({ number: nextNumber++, ...parsed.question });
-            } else {
+            } else if (parsed.suggestion) {
               openSuggestions.push({
                 number: nextNumber++,
                 ...parsed.suggestion,
@@ -827,23 +852,6 @@ export async function organize(
 }
 
 // ---------------------------------------------------------------- helpers
-
-function checkKeys(
-  obj: Readonly<Record<string, Json>>,
-  allowed: readonly string[],
-  where: string,
-  errors: string[],
-  extraMsg?: string,
-): void {
-  const allowedSet = new Set(allowed);
-  for (const key of Object.keys(obj)) {
-    if (allowedSet.has(key)) continue;
-    const hint = hintOf(nearest(key, allowed, 1));
-    errors.push(
-      `${where}.${key}: unknown field "${key}"${hint ? ` (${hint})` : ""}; ${extraMsg ?? `allowed: ${allowed.join(", ")}`}`,
-    );
-  }
-}
 
 function reqText(
   obj: Readonly<Record<string, Json>>,
@@ -1044,180 +1052,34 @@ function validateItemEntry(
     errors.push(`${label}.item must be an object with "type" and "id"`);
     return { ok: false, errors };
   }
-
-  const rawItem = entry.item;
-  const rawType =
-    typeof rawItem.type === "string" ? rawItem.type.trim() : undefined;
-  const rawId = typeof rawItem.id === "string" ? rawItem.id.trim() : undefined;
-  const who = rawId ? `item "${rawId}"` : label;
-
-  if (!rawId || !isItemId(rawId)) {
-    errors.push(
-      `${who}: requires a valid "id" (letters, digits, "-" or "_", max 128 chars)`,
-    );
-  }
-  if (!rawType) {
-    errors.push(
-      `${who}: requires "type" (allowed: ${allowedTypeSummary(pluginTypes)})`,
-    );
-    return { ok: false, errors };
-  }
-
-  if (rawType === "rule") {
-    checkKeys(rawItem, ["type", "id", "text", "secret"], who, errors);
-    const text =
-      typeof rawItem.text === "string" ? normalizeSentence(rawItem.text) : "";
-    if (!text) {
-      errors.push(
-        `${who}.text: rule requires a non-empty plain-language sentence`,
-      );
-    } else if (!HAS_WORD_CHAR.test(text)) {
-      errors.push(`${who}.text: rule sentence must contain letters or digits`);
-    } else if (text.length > MAX_RULE_SENTENCE) {
-      errors.push(
-        `${who}.text: rule sentence must be at most ${MAX_RULE_SENTENCE} characters`,
-      );
-    }
-    if (rawItem.secret !== undefined && typeof rawItem.secret !== "boolean") {
-      errors.push(`${who}.secret: must be true or false`);
-    }
-    if (errors.length > 0 || !from.ok || !rawId) return { ok: false, errors };
-    return {
-      ok: true,
-      id: rawId,
-      recorded: {
-        from: from.quotes,
-        item: {
-          type: "rule",
-          id: rawId,
-          text,
-          ...(rawItem.secret === true ? { secret: true } : {}),
-        },
-      },
-    };
-  }
-
-  // Disallowed bare kernel types are always rejected even if a plugin defines the same bare name.
-  if (DISALLOWED_KERNEL_TYPES.has(rawType)) {
-    const matches = pluginTypes.filter((t) => t.id === rawType);
-    errors.push(
-      matches.length > 0
-        ? `${who}: bare type "${rawType}" is a disallowed kernel type; use the plugin's full type name: ${matches.map((t) => t.ref).join(", ")}`
-        : rawType === "trigger"
-          ? `${who}: type "trigger" is not allowed; write a plain sentence using type "rule" instead`
-          : `${who}: type "${rawType}" is not allowed; allowed types: ${allowedTypeSummary(pluginTypes)}`,
-    );
-    return { ok: false, errors };
-  }
-
-  let matchedPluginType: TypeItem | undefined;
-  if (!KERNEL_DRAFT_TYPES.has(rawType)) {
-    const found = findType(pluginTypes, rawType, worldId, {
-      extraKnown: [...KERNEL_DRAFT_TYPES],
-    });
-    if (!found.ok) {
-      const hint =
-        found.kind === "ambiguous"
-          ? undefined
-          : found.kind === "unknown"
-            ? hintOf(found.near)
-            : found.hint;
-      errors.push(
-        found.kind === "ambiguous"
-          ? `${who}: type "${rawType}" is defined by several plugins; use a full name: ${found.candidates.map((t) => t.ref).join(", ")}`
-          : `${who}: type "${rawType}" is not allowed${hint ? ` (${hint})` : ""}; allowed types: ${allowedTypeSummary(pluginTypes)}`,
-      );
-      return { ok: false, errors };
-    }
-    matchedPluginType = found.type;
-  }
-
-  if (errors.length > 0 || !from.ok || !rawId) return { ok: false, errors };
-
-  const itemProblems: Problem[] = [];
-  const normalizedRaw: Record<string, Json> = {
-    ...rawItem,
-    type: rawType,
-    id: rawId,
-  };
-  const parsed = readItem(normalizedRaw, itemProblems, {
-    pkg: worldId,
-    pkgKind: "world",
-  });
-  for (const p of itemProblems) {
-    if (p.level === "error" || p.hint || p.message.includes("unknown field")) {
-      const fieldPart = p.field ? `.${p.field}` : "";
-      const hint = p.hint ? ` (${p.hint})` : "";
-      errors.push(`${who}${fieldPart}: ${p.message}${hint}`);
-    }
-  }
-  if (!parsed) {
-    if (errors.length === 0) errors.push(`${who}: invalid item shape`);
-    return { ok: false, errors };
-  }
-
-  if (matchedPluginType) {
-    if (parsed.type !== "other") {
-      errors.push(
-        `${who}: type "${rawType}" collided with a kernel type; use full name "${matchedPluginType.ref}"`,
-      );
-      return { ok: false, errors };
-    }
-    for (const m of allMisfits(matchedPluginType.fields, parsed.data)) {
-      const hint = m.hint ?? fieldHint(m.field, matchedPluginType.fields);
-      errors.push(
-        `${who}.${m.field}: does not fit type "${matchedPluginType.ref}": ${m.reason}${hint ? ` (${hint})` : ""}`,
-      );
-    }
-  }
-
-  if (errors.length > 0) return { ok: false, errors };
-  return {
-    ok: true,
-    id: rawId,
-    recorded: { from: from.quotes, item: canonicalItemRecord(normalizedRaw) },
-  };
+  const checked = validateDraftItem(entry.item, label, worldId, pluginTypes);
+  if (!checked.ok) errors.push(...checked.errors);
+  return errors.length > 0 || !from.ok || !checked.ok
+    ? { ok: false, errors }
+    : {
+        ok: true,
+        id: checked.id,
+        recorded: { from: from.quotes, item: checked.item },
+      };
 }
-
-function allowedTypeSummary(pluginTypes: readonly TypeItem[]): string {
-  const kernelSet = new Set(KERNEL_TYPES);
-  const byId = new Map<string, number>();
-  for (const t of pluginTypes) byId.set(t.id, (byId.get(t.id) ?? 0) + 1);
-  const extra = pluginTypes.map((t) =>
-    (byId.get(t.id) ?? 0) > 1 || kernelSet.has(t.id) ? t.ref : t.id,
-  );
-  return [...KERNEL_DRAFT_TYPES, ...extra].join(", ");
-}
-
-type ParsedPromptEntry =
-  | {
-      readonly ok: true;
-      readonly kind: "question";
-      readonly key: string;
-      readonly name: string;
-      readonly question: Omit<OpenQuestion, "number">;
-    }
-  | {
-      readonly ok: true;
-      readonly kind: "suggestion";
-      readonly key: string;
-      readonly name: string;
-      readonly suggestion: Omit<OpenSuggestion, "number">;
-    }
-  | { readonly ok: false; readonly errors: readonly string[] };
 
 function parseDraftPromptEntry(
   raw: Json | undefined,
   label: string,
   kind: "question" | "suggestion",
-): ParsedPromptEntry {
+):
+  | {
+      readonly ok: true;
+      readonly key: string;
+      readonly name: string;
+      readonly question?: Omit<OpenQuestion, "number">;
+      readonly suggestion?: Omit<OpenSuggestion, "number">;
+    }
+  | { readonly ok: false; readonly errors: readonly string[] } {
   const reqFields =
     kind === "question"
       ? (["question", "why", "suggest"] as const)
       : (["title", "text", "why"] as const);
-  const allowed =
-    kind === "question" ? [...reqFields, "blocking"] : [...reqFields];
-
   if (!isRecord(raw)) {
     return {
       ok: false,
@@ -1225,11 +1087,16 @@ function parseDraftPromptEntry(
     };
   }
   const errors: string[] = [];
-  checkKeys(raw, allowed, label, errors);
-  const values: Record<string, string> = {};
-  for (const field of reqFields) {
-    const val = reqText(raw, field, label, errors);
-    if (val) values[field] = val;
+  checkKeys(
+    raw,
+    kind === "question" ? [...reqFields, "blocking"] : reqFields,
+    label,
+    errors,
+  );
+  const v: Record<string, string> = {};
+  for (const f of reqFields) {
+    const text = reqText(raw, f, label, errors);
+    if (text) v[f] = text;
   }
   if (
     kind === "question" &&
@@ -1239,26 +1106,23 @@ function parseDraftPromptEntry(
     errors.push(`${label}.blocking: must be true or false`);
   }
   if (errors.length > 0) return { ok: false, errors };
-
   if (kind === "question") {
     return {
       ok: true,
-      kind: "question",
-      key: normalizeChoiceKey(values.question!),
-      name: values.question!,
+      key: normalizeChoiceKey(v.question!),
+      name: v.question!,
       question: {
-        question: values.question!,
-        why: values.why!,
-        suggest: values.suggest!,
+        question: v.question!,
+        why: v.why!,
+        suggest: v.suggest!,
         ...(raw.blocking === true ? { blocking: true } : {}),
       },
     };
   }
   return {
     ok: true,
-    kind: "suggestion",
-    key: normalizeChoiceKey(values.text!),
-    name: values.title!,
-    suggestion: { title: values.title!, text: values.text!, why: values.why! },
+    key: normalizeChoiceKey(v.text!),
+    name: v.title!,
+    suggestion: { title: v.title!, text: v.text!, why: v.why! },
   };
 }

@@ -5,7 +5,6 @@
  * with `--confirm` after checking them. Writes only `covel.lock.yaml`,
  * atomically via temp file + rename and within the package file size limit.
  */
-import { lstatSync, readFileSync } from "node:fs";
 import path from "node:path";
 import {
   confirmRules,
@@ -20,6 +19,7 @@ import {
   pickPlainLanguage,
   RECORD_FILE,
   translateRules,
+  validateRecordPluginTypes,
   type ConfirmFailure,
   type LoadedPackage,
   type Model,
@@ -27,12 +27,19 @@ import {
   type PlainLanguage,
   type Problem,
   type RuleLockInspection,
-  type TypeItem,
 } from "@covel/core";
 import { formatProblem, quoteArg } from "./check.js";
+import { resolveOrigPlugins } from "./create.js";
 import { acquirePackageLock, writeFileAtomic, type FileLock } from "./lock.js";
 import { modelFromSlot } from "./model.js";
-import { MAX_PACKAGE_FILE_BYTES, readPackageDir } from "./read-dir.js";
+import {
+  checkPackageFileLimit,
+  MAX_PACKAGE_FILE_BYTES,
+  readFileChecked,
+  readPackageDir,
+  readPackageDirStats,
+  type PackageDirSnapshot,
+} from "./read-dir.js";
 
 export interface RulesOptions {
   readonly dir: string;
@@ -52,11 +59,6 @@ export interface RulesResult {
   readonly requests?: number;
 }
 
-const UTF8_KEEP_BOM = new TextDecoder("utf-8", {
-  fatal: true,
-  ignoreBOM: true,
-});
-
 /**
  * Refuses writes/confirmations when `idea.record.yaml` is broken or marks an
  * interrupted `covel create` package write. Missing record is fine (hand-authored worlds).
@@ -66,40 +68,27 @@ function checkCreateRecordWritable(
   withPkgs?: readonly LoadedPackage[],
 ): string | undefined {
   const recPath = path.join(path.resolve(dir), RECORD_FILE);
-  let stat;
-  try {
-    stat = lstatSync(recPath);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    return `Cannot read ${RECORD_FILE}: ${errorText(err)}. Refusing to modify ${LOCK_FILE}.`;
-  }
-  if (stat.isSymbolicLink() || !stat.isFile()) {
-    return `${RECORD_FILE} is not a regular file. Refusing to modify ${LOCK_FILE}; fix or remove ${RECORD_FILE} first.`;
-  }
-  if (stat.size > MAX_PACKAGE_FILE_BYTES) {
-    return `${RECORD_FILE} exceeds 1 MB. Refusing to modify ${LOCK_FILE}; fix or remove ${RECORD_FILE} first.`;
-  }
+  const bad = (msg: string) =>
+    `${msg}. Refusing to modify ${LOCK_FILE}; fix or remove ${RECORD_FILE} first.`;
   let text: string;
   try {
-    const buf = readFileSync(recPath);
-    if (buf.includes(0)) {
-      return `${RECORD_FILE} is not valid text. Refusing to modify ${LOCK_FILE}; fix or remove ${RECORD_FILE} first.`;
-    }
-    text = UTF8_KEEP_BOM.decode(buf);
+    text = readFileChecked(recPath, RECORD_FILE).text;
   } catch (err) {
-    return `Cannot decode ${RECORD_FILE}: ${errorText(err)}. Refusing to modify ${LOCK_FILE}; fix or remove ${RECORD_FILE} first.`;
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    return bad(errorText(err));
   }
-  const pluginTypes = withPkgs
-    ? withPkgs.flatMap((p) =>
-        p.items.filter((i): i is TypeItem => i.type === "type"),
-      )
-    : undefined;
-  const parsed = parseCreateRecord(text, pluginTypes);
-  if (!parsed.ok) {
-    return `${parsed.error}. Refusing to modify ${LOCK_FILE}; fix or remove ${RECORD_FILE} first.`;
-  }
+  const parsed = parseCreateRecord(text);
+  if (!parsed.ok) return bad(parsed.error);
   if (parsed.record.writing) {
     return `Package write is in progress or was interrupted; run \`covel create ${quoteArg(dir)}\` first before running \`covel rules\`.`;
+  }
+  if (withPkgs !== undefined && parsed.record.plugins.length > 0) {
+    const { missing, origTypes } = resolveOrigPlugins(parsed.record, withPkgs);
+    if (missing.length > 0) {
+      return `Missing plugin(s) ${missing.join(", ")} recorded in ${RECORD_FILE}; pass them with --with <dir>.`;
+    }
+    const typeErr = validateRecordPluginTypes(parsed.record, origTypes);
+    if (typeErr) return bad(typeErr);
   }
   return undefined;
 }
@@ -180,6 +169,8 @@ export async function runRules(options: RulesOptions): Promise<RulesResult> {
         return { exitCode: 1, stdout: "", stderr };
       }
       if (confirmed.changed) {
+        const limitErr = checkPackageFileLimit(inputs.targetSnap, [LOCK_FILE]);
+        if (limitErr) return { exitCode: 1, stdout: "", stderr: limitErr };
         const writeErr = tryWriteAtomic(lockPath, confirmed.lockYaml);
         if (writeErr) return { exitCode: 1, stdout: "", stderr: writeErr };
       }
@@ -340,6 +331,12 @@ export async function runRules(options: RulesOptions): Promise<RulesResult> {
           return { exitCode: 1, stdout: "", stderr, requests };
         }
         if (merged.changed) {
+          const limitErr = checkPackageFileLimit(reread.targetSnap, [
+            LOCK_FILE,
+          ]);
+          if (limitErr) {
+            return { exitCode: 1, stdout: "", stderr: limitErr, requests };
+          }
           const writeErr = tryWriteAtomic(lockPath, merged.lockYaml);
           if (writeErr)
             return { exitCode: 1, stdout: "", stderr: writeErr, requests };
@@ -411,19 +408,21 @@ function readPackageInputs(
 ):
   | {
       readonly ok: true;
+      readonly targetSnap: PackageDirSnapshot;
       readonly targetFiles: PackageFiles;
       readonly targetPkg: LoadedPackage;
       readonly withPkgs: LoadedPackage[];
     }
   | { readonly ok: false; readonly error: string } {
-  let targetFiles: PackageFiles;
+  let targetSnap: PackageDirSnapshot;
   let withPkgs: LoadedPackage[];
   try {
-    targetFiles = readPackageDir(dir);
+    targetSnap = readPackageDirStats(dir);
     withPkgs = withDirs.map((d) => loadPackage(readPackageDir(d)));
   } catch (err) {
     return { ok: false, error: errorText(err) };
   }
+  const targetFiles = targetSnap.files;
   const targetPkg = loadPackage(targetFiles);
   if (!targetPkg.info) {
     const errs = targetPkg.problems
@@ -434,7 +433,7 @@ function readPackageInputs(
       error: errs.join("\n") || "package.yaml is missing or invalid",
     };
   }
-  return { ok: true, targetFiles, targetPkg, withPkgs };
+  return { ok: true, targetSnap, targetFiles, targetPkg, withPkgs };
 }
 
 function formatDirLoadErrors(

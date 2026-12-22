@@ -11,6 +11,7 @@ import {
 } from "../context/index.js";
 import { KERNEL_TYPES } from "../items/index.js";
 import type { FieldSpecs, ModelTool, TypeItem, ValueSpec } from "../types.js";
+import { cleanSingleLine } from "./choices.js";
 import type { IdeaParagraph } from "./split.js";
 import type { CreateRecord, RecordedItem } from "./types.js";
 
@@ -198,7 +199,7 @@ export function buildOrganizeSystemPrompt(opts: {
     ? "\n- **Follow-up round:** The author just answered questions or confirmed additions. Do NOT submit any new `suggestions` in this round; focus on incorporating the new paragraphs into items, updating `start` if answered, and withdrawing resolved questions."
     : "";
   const incrementalLine = opts.hasPrevious
-    ? "\n- **Updating an earlier draft:** Surviving items whose source paragraphs did not change are already loaded into your draft. Keep their IDs stable. Only submit items that are new or need updating (for example, re-submit an existing item with the SAME `id` and cite both its original paragraph and the newly appended answer paragraph in `from`), `remove` items that should be deleted, and `withdraw` questions that are now resolved."
+    ? "\n- **Updating an earlier draft:** Surviving items whose source paragraphs did not change are already loaded into your draft (their complete JSON is shown below). Keep their IDs stable. Only submit items that are new or need updating (re-submitting an item replaces it completely, so include ALL fields and copy unchanged fields verbatim, citing both original and new paragraph numbers in `from`), `remove` items that should be deleted, and `withdraw` questions that are now resolved."
     : "";
 
   return `You organize a world author's free-form Markdown document (\`idea.md\`) into a clean, valid Covel world package by calling the \`draft\` tool.
@@ -300,77 +301,54 @@ export function buildOrganizeUserPrompt(opts: {
       .filter((n): n is number => n !== undefined)
       .join(", ");
 
+  const fullLine = (s: string) => neutralizeTags(cleanSingleLine(s));
+
   if (opts.previous) {
+    const p = opts.previous;
     sections.push(
-      `# Existing world metadata\n- id: ${opts.previous.world.id} (fixed)\n- name: ${oneLine(opts.previous.world.name)}\n- language: ${opts.previous.world.language}`,
+      `# Existing world metadata\n- id: ${p.world.id} (fixed)\n- name: ${fullLine(p.world.name)}\n- language: ${p.world.language}`,
+      opts.survivingStart
+        ? `# Current start (kept)\n- item: ${opts.survivingStart.item} (from: [${quoteNums(opts.survivingStart.from)}])`
+        : "# Current start\n- (not set — set `start` from <idea> or add a `blocking: true` question)",
     );
-
-    if (opts.survivingStart) {
-      sections.push(
-        `# Current start (kept)\n- item: ${opts.survivingStart.item} (from: [${quoteNums(opts.survivingStart.from)}])`,
-      );
-    } else {
-      sections.push(
-        "# Current start\n- (not set — set `start` from <idea> or add a `blocking: true` question)",
-      );
-    }
-
     if (opts.survivingItems.length > 0) {
-      const lines = opts.survivingItems.map(({ from, item }) => {
-        const type = typeof item.type === "string" ? item.type : "?";
-        const id = typeof item.id === "string" ? item.id : "?";
-        const name =
-          typeof item.name === "string"
-            ? ` (${oneLine(item.name, 60)})`
-            : type === "rule" && typeof item.text === "string"
-              ? ` (${oneLine(item.text, 60)})`
-              : "";
-        const secret = item.secret === true ? " [secret]" : "";
-        return `- ${type} \`${id}\`${name}${secret} | from: [${quoteNums(from)}]`;
-      });
       sections.push(
-        `# Surviving items from previous draft (already loaded; re-submit with same id only if updating)\n${lines.join("\n")}`,
+        `# Surviving items from previous draft (already loaded; re-submit with ALL fields and copy unchanged fields verbatim when updating)\n${opts.survivingItems
+          .map(
+            ({ from, item }) =>
+              `- \`${typeof item.id === "string" ? item.id : "?"}\` | from: [${quoteNums(from)}] | ${neutralizeTags(JSON.stringify(item))}`,
+          )
+          .join("\n")}`,
       );
     }
-
     if (opts.droppedStaleIds.length > 0) {
       sections.push(
         `# Removed because their source paragraph changed or vanished\n${opts.droppedStaleIds.map((id) => `- \`${id}\``).join("\n")}`,
       );
     }
-
     if (opts.newParagraphIndices.length > 0) {
       sections.push(
-        `# New or changed paragraphs to incorporate\nParagraphs: ${opts.newParagraphIndices.map((n) => `[${n}]`).join(", ")}. Make sure relevant items cite these paragraph numbers in \`from\` (re-submit an existing item with the same \`id\` and combined \`from\` if an answer clarifies it).`,
+        `# New or changed paragraphs to incorporate\nParagraphs: ${opts.newParagraphIndices.map((n) => `[${n}]`).join(", ")}. Make sure relevant items cite these paragraph numbers in \`from\` (re-submit an existing item with the same \`id\`, ALL its fields, and combined \`from\` if an answer clarifies it).`,
       );
     }
-
-    if (opts.previous.questions.length > 0) {
-      const qLines = opts.previous.questions.map(
-        (q) =>
-          `- #${q.number}${q.blocking ? " [blocking]" : ""}: ${oneLine(q.question, 160)} (suggest: ${oneLine(q.suggest, 120)})`,
-      );
+    if (p.questions.length > 0) {
       sections.push(
-        `# Still-open questions (use \`withdraw\` with their numbers if now answered)\n${qLines.join("\n")}`,
+        `# Still-open questions (use \`withdraw\` with their numbers if now answered)\n${p.questions
+          .map(
+            (q) =>
+              `- #${q.number}${q.blocking ? " [blocking]" : ""}: ${fullLine(q.question)} (suggest: ${fullLine(q.suggest)})`,
+          )
+          .join("\n")}`,
       );
     }
-
-    if (opts.previous.suggestions.length > 0) {
-      const sLines = opts.previous.suggestions.map(
-        (s) =>
-          `- #${s.number}: ${oneLine(s.title, 80)} — ${oneLine(s.text, 140)}`,
-      );
+    if (p.suggestions.length > 0) {
       sections.push(
-        `# Still-open suggestions (use \`withdraw\` if obsolete)\n${sLines.join("\n")}`,
+        `# Still-open suggestions (use \`withdraw\` if obsolete)\n${p.suggestions.map((s) => `- #${s.number}: ${fullLine(s.title)} — ${fullLine(s.text)}`).join("\n")}`,
       );
     }
-
-    if (opts.previous.rejected.length > 0) {
-      const rLines = opts.previous.rejected.map(
-        (r) => `- [${r.kind}] ${oneLine(r.text, 160)}`,
-      );
+    if (p.rejected.length > 0) {
       sections.push(
-        `# Previously rejected by author (do NOT ask or suggest these again, even rephrased)\n${rLines.join("\n")}`,
+        `# Previously rejected by author (do NOT ask or suggest these again, even rephrased)\n${p.rejected.map((r) => `- [${r.kind}] ${fullLine(r.text)}`).join("\n")}`,
       );
     }
   }

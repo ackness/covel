@@ -66,6 +66,7 @@ export {
   MAX_ORGANIZE_STEPS,
   organize,
   parseCreateRecord,
+  qualifyRecordPluginTypes,
   RECORD_FILE,
   say,
   secretLeakProblems,

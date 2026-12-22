@@ -22,17 +22,19 @@ import type {
 
 const ZH_HEADING = "## 已确认的补充";
 const EN_HEADING = "## Confirmed additions";
-const ANSWERED_QA_ZH = /^(?:[-*+]\s+)?问[：:]\s*(.+?)\s+答[：:]/;
-const ANSWERED_QA_EN = /^(?:[-*+]\s+)?Q:\s*(.+?)\s+A:/i;
-// Strip NUL and C0/DEL control bytes (newlines/tabs are collapsed to spaces by flatText).
-const CONTROL_CHARS = new RegExp(
-  "[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f]",
-  "g",
-);
+const ANSWERED_QA_ZH = /^(?:[-*+]\s+)?问[：:]\s*([^\n]+?)\s*答[：:]\s*\S/;
+const ANSWERED_QA_EN = /^(?:[-*+]\s+)?Q:\s*([^\n]+?)\s+A:\s*\S/i;
+// Non-global pattern for .test() checks; global copy for replacement (newlines/tabs are kept/collapsed by flatText).
+const HAS_CONTROL_CHAR = new RegExp("[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f]");
+const CONTROL_CHARS = new RegExp(HAS_CONTROL_CHAR.source, "g");
 
 /** Bilingual text picker shared across author-facing create messages. */
 export const say = (lang: PlainLanguage, zh: string, en: string): string =>
   lang === "zh" ? zh : en;
+
+/** Returns true if text contains NUL or disallowed C0/DEL control bytes. */
+export const hasControlChars = (text: string): boolean =>
+  HAS_CONTROL_CHAR.test(text);
 
 /** Strips non-whitespace control characters and collapses whitespace into one line. */
 export const cleanSingleLine = (text: string): string =>
@@ -250,12 +252,13 @@ function endsUnderConfirmedHeading(idea: string, heading: string): boolean {
 
 /** Counts non-heading paragraphs in `idea` whose hash was not in the last organize. */
 export function countUnorganizedParagraphs(
-  idea: string,
+  idea: string | readonly IdeaParagraph[],
   record: Pick<CreateRecord, "paragraphHashes">,
 ): number {
   const seen = new Set(record.paragraphHashes);
+  const paragraphs = typeof idea === "string" ? splitIdea(idea) : idea;
   let count = 0;
-  for (const p of splitIdea(idea)) {
+  for (const p of paragraphs) {
     if (!p.heading && !seen.has(sha256Hex(p.text))) count++;
   }
   return count;
@@ -312,9 +315,13 @@ export function extractAnsweredQuestions(
   paragraphs: readonly IdeaParagraph[],
 ): Set<string> {
   const out = new Set<string>();
-  for (const p of paragraphs) {
-    const m = ANSWERED_QA_ZH.exec(p.text) ?? ANSWERED_QA_EN.exec(p.text);
+  const scan = (s: string) => {
+    const m = ANSWERED_QA_ZH.exec(s) ?? ANSWERED_QA_EN.exec(s);
     if (m?.[1]) out.add(normalizeChoiceKey(m[1]));
+  };
+  for (const p of paragraphs) {
+    scan(p.text);
+    for (const line of p.text.split("\n")) scan(line.trim());
   }
   return out;
 }

@@ -2402,4 +2402,363 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
     expect(cliHelp.exitCode).toBe(0);
     expect(cliHelp.stdout).toContain("covel create <dir>");
   });
+
+  it("fix-2: streams CLI conflict before clearing pending, handles every byte-cut offset and 甲 vs 甲乙, enforces 2000-file limit in resume & rules, and auto-qualifies ambiguous plugin tables", async () => {
+    const tmp = makeTempDir();
+
+    // 1. Item 2: cut at EVERY single byte offset (0..wantBytes.length-1, including missing only trailing \n!)
+    //    AND verify `"甲"` vs `"甲乙"` is NOT treated as already pasted!
+    const baseIdea = "院子是起点。"; // intentionally NO trailing newline
+    const makeSmallWorld = async () => {
+      const dir = path.join(makeTempDir(), "cut-every-byte");
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(path.join(dir, IDEA_FILE), baseIdea, "utf-8");
+      const r = await runCreate({
+        dir,
+        model: scriptedModel([
+          {
+            toolCalls: [
+              {
+                name: "draft",
+                input: {
+                  world: { id: "tiny", name: "小院", language: "zh-CN" },
+                  start: { item: "yard", from: [1] },
+                  items: [
+                    {
+                      from: [1],
+                      item: { type: "place", id: "yard", name: "院子" },
+                    },
+                  ],
+                  questions: [
+                    {
+                      question: "茶壶归谁？",
+                      why: "未定",
+                      suggest: "甲",
+                    },
+                  ],
+                  suggestions: [
+                    {
+                      title: "加花盆",
+                      text: "院子里放一只花盆。",
+                      why: "好看",
+                    },
+                  ],
+                  done: true,
+                },
+              },
+            ],
+          },
+        ]),
+      });
+      expect(r.exitCode, r.stderr).toBe(0);
+      return dir;
+    };
+
+    // Baseline clean append for byte-exact comparison.
+    const cleanDir = await makeSmallWorld();
+    expect(
+      (await runCreate({ dir: cleanDir, answer: ["1=甲"] })).exitCode,
+    ).toBe(0);
+    const fullAfter = readFileSync(path.join(cleanDir, IDEA_FILE));
+    const wantLen = fullAfter.length - Buffer.byteLength(baseIdea, "utf-8");
+    expect(wantLen).toBeGreaterThan(20);
+
+    // Cut at EVERY single byte offset k = 0..wantLen-1!
+    const templateDir = await makeSmallWorld();
+    const templateRec = readFileSync(path.join(templateDir, RECORD_FILE));
+    const templatePkg = readFileSync(
+      path.join(templateDir, GENERATED_PACKAGE_FILE),
+    );
+    const templateItems = readFileSync(
+      path.join(templateDir, GENERATED_ITEMS_FILE),
+    );
+    const workDir = path.join(makeTempDir(), "every-byte-loop");
+    mkdirSync(workDir, { recursive: true });
+
+    for (let k = 0; k < wantLen; k++) {
+      writeFileSync(path.join(workDir, IDEA_FILE), baseIdea, "utf-8");
+      writeFileSync(path.join(workDir, RECORD_FILE), templateRec);
+      writeFileSync(path.join(workDir, GENERATED_PACKAGE_FILE), templatePkg);
+      writeFileSync(path.join(workDir, GENERATED_ITEMS_FILE), templateItems);
+
+      const cutRes = await runCreate({
+        dir: workDir,
+        answer: ["1=甲"],
+        fsHooks: {
+          appendFile(filePath, bytes) {
+            if (k > 0) {
+              const fd = openSync(filePath, "a");
+              try {
+                writeSync(fd, bytes.subarray(0, k));
+              } finally {
+                closeSync(fd);
+              }
+            }
+            throw new Error(`cut at byte ${k}`);
+          },
+        },
+      });
+      expect(cutRes.exitCode, `cut at ${k}`).toBe(1);
+
+      // Recovery + immediate subsequent `--keep 2` MUST BOTH succeed (proving trailing \n AND ideaHash are exact)!
+      const recRes = await runCreate({ dir: workDir, keep: ["2"] });
+      expect(recRes.exitCode, `recover+${k}: ${recRes.stderr}`).toBe(0);
+      expect(
+        readFileSync(path.join(workDir, IDEA_FILE), "utf-8"),
+        `byte ${k}`,
+      ).toContain("- 问：茶壶归谁？ 答：甲\n- 院子里放一只花盆。\n");
+    }
+
+    // `"甲"` vs `"甲乙"`: editing the pending line to `"甲乙"` MUST NOT settle `"甲"`!
+    const abDir = await makeSmallWorld();
+    await runCreate({
+      dir: abDir,
+      answer: ["1=甲"],
+      fsHooks: {
+        writeAtomic(filePath, content) {
+          writeFileSync(filePath, content, "utf-8");
+          throw new Error("crash after pending");
+        },
+      },
+    });
+    writeFileSync(
+      path.join(abDir, IDEA_FILE),
+      `${baseIdea}\n\n## 已确认的补充\n\n- 问：茶壶归谁？ 答：甲乙\n`,
+      "utf-8",
+    );
+    const abRes = await runCreate({ dir: abDir });
+    expect(abRes.exitCode).toBe(1);
+    expect(abRes.stderr).toContain("答：甲");
+    const abRec = parseCreateRecord(
+      readFileSync(path.join(abDir, RECORD_FILE), "utf-8"),
+    );
+    expect(abRec.ok && abRec.record.questions.some((q) => q.number === 1)).toBe(
+      true,
+    );
+
+    // 2. Item 1: Non-TTY piped CLI MUST write unwritten conflict answer to stderr BEFORE clearing pendingAppend!
+    const pipeDir = await makeSmallWorld();
+    await runCreate({
+      dir: pipeDir,
+      answer: ["1=自填的唯一答案"],
+      fsHooks: {
+        writeAtomic(filePath, content) {
+          writeFileSync(filePath, content, "utf-8");
+          throw new Error("crash before append");
+        },
+      },
+    });
+    writeFileSync(
+      path.join(pipeDir, IDEA_FILE),
+      `${baseIdea}\n作者后来改了文档。\n`,
+      "utf-8",
+    );
+    // Run real piped child process executing cli.ts, killing itself IMMEDIATELY after renameSync clears idea.record.yaml!
+    const cliMod = JSON.stringify(
+      path.resolve(import.meta.dirname, "../src/cli.ts"),
+    );
+    const pipeScript = `
+      import fs from "node:fs";
+      import { syncBuiltinESMExports } from "node:module";
+      const origRename = fs.renameSync;
+      fs.renameSync = (...args) => {
+        const out = origRename(...args);
+        if (String(args[1]).endsWith("idea.record.yaml")) process.exit(99);
+        return out;
+      };
+      syncBuiltinESMExports();
+      const { runCli } = await import(${cliMod});
+      const res = await runCli(["create", process.argv[1]]);
+      if (res.stderr) console.error(res.stderr);
+      process.exit(res.exitCode);
+    `;
+    const pipeOut = await new Promise<{
+      code: number | null;
+      stdout: string;
+      stderr: string;
+    }>((resolve) => {
+      const child = spawn(
+        process.execPath,
+        ["--import", "tsx", "--input-type=module", "-e", pipeScript, pipeDir],
+        { stdio: ["pipe", "pipe", "pipe"] },
+      );
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (d) => (stdout += String(d)));
+      child.stderr.on("data", (d) => (stderr += String(d)));
+      child.on("close", (code) => resolve({ code, stdout, stderr }));
+    });
+    expect(pipeOut.code).toBe(99);
+    // Even though process died right after renameSync, piped stderr ALREADY received the unwritten answer!
+    expect(pipeOut.stderr).toContain("自填的唯一答案");
+
+    // 3. Item 7: 2000-file limit enforced on BOTH create resume (writing: true) AND covel rules adding covel.lock.yaml!
+    const limDir = path.join(makeTempDir(), "file-limit-resume");
+    mkdirSync(limDir, { recursive: true });
+    writeFileSync(path.join(limDir, IDEA_FILE), baseIdea, "utf-8");
+    const crashStep1 = await runCreate({
+      dir: limDir,
+      model: scriptedModel([
+        {
+          toolCalls: [
+            {
+              name: "draft",
+              input: {
+                world: { id: "lim", name: "限数", language: "zh-CN" },
+                start: { item: "yard", from: [1] },
+                items: [
+                  {
+                    from: [1],
+                    item: { type: "place", id: "yard", name: "院子" },
+                  },
+                ],
+                done: true,
+              },
+            },
+          ],
+        },
+      ]),
+      fsHooks: {
+        writeAtomic(filePath, content) {
+          writeFileSync(filePath, content, "utf-8");
+          if (filePath.endsWith(RECORD_FILE))
+            throw new Error("cut after step1");
+        },
+      },
+    });
+    expect(crashStep1.exitCode).toBe(1);
+    expect(existsSync(path.join(limDir, GENERATED_PACKAGE_FILE))).toBe(false);
+    // Add 1,999 small files in assets/ -> resuming would create 2,001 files (> 2,000), MUST refuse!
+    mkdirSync(path.join(limDir, "assets"), { recursive: true });
+    for (let i = 0; i < 1999; i++) {
+      writeFileSync(path.join(limDir, "assets", `a${i}.bin`), "x");
+    }
+    const resumeOver = await runCreate({ dir: limDir });
+    expect(resumeOver.exitCode).toBe(1);
+    expect(resumeOver.stderr).toContain("2000");
+    expect(existsSync(path.join(limDir, GENERATED_PACKAGE_FILE))).toBe(false);
+
+    // `covel rules --model` adding covel.lock.yaml to a 2,000-file package (1,998 assets + package.yaml + items.yaml) MUST refuse!
+    const rulesLimDir = path.join(makeTempDir(), "rules-file-limit");
+    mkdirSync(path.join(rulesLimDir, "assets"), { recursive: true });
+    writeFileSync(
+      path.join(rulesLimDir, GENERATED_PACKAGE_FILE),
+      "kind: world\nid: rlim\nname: 限数\nlanguage: zh-CN\nstart: yard\n",
+    );
+    writeFileSync(
+      path.join(rulesLimDir, GENERATED_ITEMS_FILE),
+      [
+        "items:",
+        "  - { type: place, id: yard, name: 院子 }",
+        "  - { type: rule, text: 天黑关门。 }",
+      ].join("\n"),
+    );
+    for (let i = 0; i < 1998; i++) {
+      writeFileSync(path.join(rulesLimDir, "assets", `b${i}.bin`), "x");
+    }
+    const rulesOver = await runRules({
+      dir: rulesLimDir,
+      model: scriptedModel([
+        {
+          toolCalls: [
+            {
+              name: "translate",
+              input: {
+                results: [
+                  {
+                    rule: 1,
+                    items: [
+                      {
+                        type: "trigger",
+                        id: "close",
+                        event: "天黑",
+                        do: [{ tell: "关门。" }],
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ]),
+    });
+    expect(rulesOver.exitCode).toBe(1);
+    expect(rulesOver.stderr).toContain("2000");
+    expect(existsSync(path.join(rulesLimDir, LOCK_FILE))).toBe(false);
+
+    // 4. Item 8: Adding a 2nd plugin that ALSO defines table `task` auto-qualifies old bare `task` -> `plug-a#task`,
+    //    AND `covel rules` missing `plug-a` says which plugin is missing (NOT that idea.record.yaml is broken)!
+    const plugADir = path.join(tmp, "plug-a");
+    const plugBDir = path.join(tmp, "plug-b");
+    mkdirSync(plugADir, { recursive: true });
+    mkdirSync(plugBDir, { recursive: true });
+    writeFileSync(
+      path.join(plugADir, GENERATED_PACKAGE_FILE),
+      "kind: plugin\nid: plug-a\nname: 插件甲\nlanguage: zh-CN\nitems:\n  - { type: type, id: task, fields: { note: text } }\n",
+    );
+    writeFileSync(
+      path.join(plugBDir, GENERATED_PACKAGE_FILE),
+      "kind: plugin\nid: plug-b\nname: 插件乙\nlanguage: zh-CN\nitems:\n  - { type: type, id: task, fields: { goal: text } }\n",
+    );
+    const ambDir = path.join(tmp, "amb-world");
+    mkdirSync(ambDir, { recursive: true });
+    writeFileSync(path.join(ambDir, IDEA_FILE), "院子是起点。有一个任务。\n");
+    const rPlugA = await runCreate({
+      dir: ambDir,
+      withDirs: [plugADir],
+      model: scriptedModel([
+        {
+          toolCalls: [
+            {
+              name: "draft",
+              input: {
+                world: { id: "amb", name: "同名表", language: "zh-CN" },
+                start: { item: "yard", from: [1] },
+                items: [
+                  {
+                    from: [1],
+                    item: { type: "place", id: "yard", name: "院子" },
+                  },
+                  {
+                    from: [1],
+                    item: {
+                      type: "task",
+                      id: "t1",
+                      name: "甲任务",
+                      note: "说明",
+                    },
+                  },
+                ],
+                done: true,
+              },
+            },
+          ],
+        },
+      ]),
+    });
+    expect(rPlugA.exitCode, rPlugA.stderr).toBe(0);
+
+    // `covel rules --confirm all` WITHOUT plug-a says missing `plug-a`, NOT broken record!
+    const rulesMissingPlug = await runRules({ dir: ambDir, confirm: "all" });
+    expect(rulesMissingPlug.exitCode).toBe(1);
+    expect(rulesMissingPlug.stderr).toContain("plug-a");
+    expect(rulesMissingPlug.stderr).toContain("--with");
+    expect(rulesMissingPlug.stderr).not.toContain("fix or remove");
+
+    // Adding plug-b (which also defines `task`) auto-qualifies `t1` to `plug-a#task` cleanly!
+    const rBothPlugs = await runCreate({
+      dir: ambDir,
+      withDirs: [plugADir, plugBDir],
+      model: scriptedModel([
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+      ]),
+    });
+    expect(rBothPlugs.exitCode, rBothPlugs.stderr).toBe(0);
+    const itemsAfterQual = readFileSync(
+      path.join(ambDir, GENERATED_ITEMS_FILE),
+      "utf-8",
+    );
+    expect(itemsAfterQual).toContain("type: plug-a#task");
+  });
 });

@@ -136,8 +136,7 @@ async function runCreateCmd(args: readonly string[]): Promise<CliResult> {
   if (parsed.positionals.length !== 1)
     return fail("covel create takes exactly one package directory");
 
-  const isTty = Boolean(process.stdin.isTTY && process.stdout.isTTY);
-  const term = isTty ? createTerminalCreateIO() : undefined;
+  const term = createTerminalCreateIO();
   try {
     const res = await runCreate({
       dir: parsed.positionals[0]!,
@@ -149,12 +148,11 @@ async function runCreateCmd(args: readonly string[]): Promise<CliResult> {
       answer: parsed.values.answer,
       defaults: parsed.values.defaults,
       overwrite: parsed.values.overwrite,
-      io: term?.io,
+      io: term.io,
     });
-    if (term) return { exitCode: res.exitCode, stdout: "", stderr: "" };
-    return { exitCode: res.exitCode, stdout: res.stdout, stderr: res.stderr };
+    return { exitCode: res.exitCode, stdout: "", stderr: "" };
   } finally {
-    term?.close();
+    term.close();
   }
 }
 

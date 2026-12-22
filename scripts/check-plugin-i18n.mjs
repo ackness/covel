@@ -175,7 +175,7 @@ const FRAMEWORK_CHINESE_LINES = {
   "apps/server/src/routes/misc-api/plugin-flow.ts": 6,
   // Author-facing Chinese/English plain-language create/rule rendering and CLI output.
   "packages/core/src/create/choices.ts": 14,
-  "packages/core/src/create/listing.ts": 69,
+  "packages/core/src/create/listing.ts": 70,
   "packages/core/src/rules/describe.ts": 85,
   "packages/kit/src/create.ts": 34,
   "packages/kit/src/rules.ts": 14,
