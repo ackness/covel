@@ -835,21 +835,24 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     expect(seenByPluginCode).toContain("harbor#hidden-q");
   });
 
-  it("lists every item of a type for plugin code although a note has the type's ID", async () => {
+  it("lists exactly the items of a type for plugin code, whatever else has the type's name", async () => {
     const world = makeHarborWorld({
       extraItems: `
   - { type: note, id: quest, name: 任务说明 }
   - { type: quest, id: short, name: 短名, steps: [玩家敲钟] }
   - { type: quests#quest, id: full, name: 全名, steps: [玩家点灯] }
+  - { type: note, id: character, name: 人物说明 }
+  - { type: profile, id: calm, name: 平静, mood: 平静 }
 `,
     });
     const quests = loadPackage(
       files({
-        "package.yaml": QUEST_PLUGIN_YAML,
+        "package.yaml": `${QUEST_PLUGIN_YAML}  - { type: type, id: profile, name: Character, fields: { mood: text } }
+`,
         "code/index.js": "export default {}",
       }),
     );
-    let seen: string[] = [];
+    const seen: Record<string, string[]> = {};
     const game = await openGame({
       id: "type-name",
       library: buildLibrary([world, quests], {
@@ -858,7 +861,11 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
             "quests",
             {
               onTurnEnd(ctx) {
-                seen = ctx.items("quest").map((i) => i.ref);
+                for (const type of ["quest", "character", "quests#profile"])
+                  seen[type] = ctx
+                    .items(type)
+                    .map((i) => i.ref)
+                    .sort();
               },
             },
           ],
@@ -874,7 +881,11 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     await (
       await game.start()
     ).settled;
-    expect(seen.sort()).toEqual(["harbor#full", "harbor#short"]);
+    expect(seen).toEqual({
+      quest: ["harbor#full", "harbor#short"],
+      character: ["harbor#mara"],
+      "quests#profile": ["harbor#calm"],
+    });
   });
 
   it("defers post-story step completion when reward contains end or a secret thing to player", async () => {

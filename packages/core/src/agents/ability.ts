@@ -1,5 +1,9 @@
 /** Package code runner (`runCode`), isolated AbilityContext, and ability/onTurnEnd invocation. */
-import { fieldsToJsonSchema, readFields } from "../items/index.js";
+import {
+  fieldsToJsonSchema,
+  KERNEL_TYPES,
+  readFields,
+} from "../items/index.js";
 import {
   copyItem,
   copyJson,
@@ -125,15 +129,16 @@ function makeContext(
     items(type) {
       alive();
       const lib = sub.viewFor(actor);
+      const all = [...lib.items.values()];
+      // A plugin may well show its own type as "Character".
+      if (KERNEL_TYPES.includes(type))
+        return all.filter((i) => i.type === type).map(copyItem);
       const res = lib.resolve(type, undefined, ["type"]);
-      const typeRef =
-        res.ok && lib.items.get(res.ref)?.type === "type" ? res.ref : undefined;
-      return [...lib.items.values()]
-        .filter((i) =>
-          i.type === "other"
-            ? i.typeName === type ||
-              (typeRef !== undefined && i.definedBy === typeRef)
-            : i.type === type,
+      return all
+        .filter(
+          (i) =>
+            i.type === "other" &&
+            (i.typeName === type || (res.ok && i.definedBy === res.ref)),
         )
         .map(copyItem);
     },
