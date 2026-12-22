@@ -29,7 +29,7 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function buildNameMatcher(name: string): RegExp | undefined {
+export function buildNameMatcher(name: string): RegExp | undefined {
   const trimmed = name.trim();
   if (!trimmed) return undefined;
   const escaped = escapeRegExp(trimmed);

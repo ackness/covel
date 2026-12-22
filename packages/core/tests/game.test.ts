@@ -1929,7 +1929,7 @@ describe("openGame and full turn lifecycle", () => {
       ["w#coin", 2],
     ]);
 
-    // Reopen the same store with an extra plugin added mid-game -> its opening stock takes effect immediately!
+    // Reopen the same store with an extra plugin added mid-game -> its opening stock appears from the next story!
     const lib2 = makeTestPackages([
       baseWorld,
       {
@@ -1947,9 +1947,20 @@ describe("openGame and full turn lifecycle", () => {
       id: "stock-reopen",
       ...lib2,
       store,
-      models: { host: scriptedModel([]), keeper: scriptedModel([]) },
+      models: {
+        host: scriptedModel([
+          "You sling the quiver of arrows over your shoulder.",
+        ]),
+        keeper: scriptedModel([keep("Packed arrows.")]),
+      },
     });
     expect(game2.view().place?.ref).toBe("w#pier");
+    expect(game2.view().things.map((t) => [t.thing.ref, t.count])).toEqual([
+      ["w#coin", 2],
+    ]);
+    await (
+      await game2.play([{ text: "Check gear." }])
+    ).settled;
     expect(game2.view().things.map((t) => [t.thing.ref, t.count])).toEqual([
       ["gear#arrow", 4],
       ["w#coin", 2],

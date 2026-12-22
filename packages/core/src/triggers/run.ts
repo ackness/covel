@@ -402,7 +402,7 @@ export function executeTriggerOutcome(
   return "fired";
 }
 
-/** Logs `reset` for every disarmed, repeatable condition trigger whose `when` is now false. */
+/** Logs `reset` for every condition trigger whose `when` is now false while disarmed or holding an open cycle. */
 function syncConditionResets(
   draft: Draft,
   triggers?: readonly TriggerItem[],
@@ -411,7 +411,12 @@ function syncConditionResets(
     triggers ?? [...draft.library.triggers.values()].filter(isConditionTrigger);
   for (const t of list) {
     const status = draft.triggerStatus(t.ref);
-    if (status.armed || (t.repeat === "once" && status.firedEver)) continue;
+    const hasOpenCycle = (status.heldOpenCycles?.size ?? 0) > 0;
+    if (
+      (status.armed && !hasOpenCycle) ||
+      (t.repeat === "once" && status.firedEver)
+    )
+      continue;
     if (
       evaluateCondition(t.when!, draft, t.whenPackage ?? t.package) === false
     ) {
@@ -442,7 +447,10 @@ export function runHeldNonEventTriggers(
   );
 
   for (const t of held) {
+    const status = draft.triggerStatus(t.ref);
     if (
+      (isConditionTrigger(t) &&
+        status.heldSuperseded?.has(t.package) === true) ||
       triggerIneligibleReason(t, draft, {
         checkWhen: false,
         checkNotHeld: false,

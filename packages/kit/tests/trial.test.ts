@@ -1551,4 +1551,86 @@ describe("trial numbers: scoring isolation, forged text, catch-up, repeated call
     expect(kfRes.summary?.arms["judge-retry"]?.keeperFailures).toBe(0);
     expect(kfRes.summary?.arms["no-summary"]?.keeperFailures).toBe(1);
   });
+
+  it("exits 1 before creating outDir or calling models when any arm has a broken package (unreadable, missing id, duplicate id, missing code/index.js, missing needs)", async () => {
+    const tmp = makeTempDir();
+    const toml = writeTestToml(tmp);
+    makeTinyWorld(path.join(tmp, "world"));
+
+    const mkExtra = (
+      name: string,
+      yaml: string,
+      extraFiles: Record<string, string> = {},
+    ): string => {
+      const dir = path.join(tmp, name);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(path.join(dir, "package.yaml"), yaml, "utf-8");
+      for (const [rel, body] of Object.entries(extraFiles)) {
+        const full = path.join(dir, rel);
+        mkdirSync(path.dirname(full), { recursive: true });
+        writeFileSync(full, body, "utf-8");
+      }
+      return `./${name}`;
+    };
+
+    const cases: readonly {
+      readonly label: string;
+      readonly extra: string;
+      readonly match: RegExp;
+    }[] = [
+      {
+        label: "unreadable",
+        extra: "./does-not-exist",
+        match: /does-not-exist/,
+      },
+      {
+        label: "missing-id",
+        extra: mkExtra("missing-id", "kind: plugin\nitems: []\n"),
+        match: /needs "id"/,
+      },
+      {
+        label: "duplicate-id",
+        extra: mkExtra("dup-id", "kind: plugin\nid: w\nitems: []\n"),
+        match: /duplicate package id "w"/,
+      },
+      {
+        label: "missing-code-index",
+        extra: mkExtra("missing-code", "kind: plugin\nid: mc\nitems: []\n", {
+          "code/other.js": "// stub\n",
+        }),
+        match: /missing code\/index\.js/,
+      },
+      {
+        label: "missing-needs",
+        extra: mkExtra(
+          "missing-needs",
+          "kind: plugin\nid: mn\nneeds: [ghost]\nitems: []\n",
+        ),
+        match: /stays inactive without ghost/,
+      },
+    ];
+
+    for (const c of cases) {
+      const trialFile = path.join(tmp, `t-${c.label}.yaml`);
+      const outDir = path.join(tmp, `out-${c.label}`);
+      writeFileSync(
+        trialFile,
+        `name: ${c.label}\narms:\n  a:\n    - ./world\n    - ${c.extra}\nlines:\n  - hi\n`,
+      );
+      for (const yes of [false, true]) {
+        const res = await runTrial({
+          file: trialFile,
+          hostSlot: "story",
+          keeperSlot: "utility",
+          configPath: toml,
+          outDir,
+          yes,
+          createModels: neverCalled,
+        });
+        expect(res.exitCode, `${c.label} yes=${yes}`).toBe(1);
+        expect(res.output, `${c.label} yes=${yes}`).toMatch(c.match);
+        expect(existsSync(outDir), `${c.label} yes=${yes}`).toBe(false);
+      }
+    }
+  });
 });

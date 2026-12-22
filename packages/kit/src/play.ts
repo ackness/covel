@@ -97,6 +97,38 @@ interface PlayUI {
   lastPanels?: readonly ShownPanelRow[];
 }
 
+function loadExtraPackage(
+  dir: string,
+  worldId: string | undefined,
+): { readonly entry?: PackageWithDir; readonly error?: string } {
+  let pkg;
+  try {
+    pkg = loadPackage(readPackageDir(dir));
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : String(err) };
+  }
+  if (!pkg.info) {
+    const errs = pkg.problems
+      .filter((p) => p.level === "error")
+      .map((p) => formatProblem(p, dir));
+    return {
+      error:
+        errs.length > 0
+          ? errs.join("; ")
+          : "package manifest could not be read",
+    };
+  }
+  if (pkg.info.kind === "world") {
+    return { error: `cannot attach a second world package ("${pkg.info.id}")` };
+  }
+  if (worldId !== undefined && pkg.info.id === worldId) {
+    return {
+      error: `package id "${pkg.info.id}" collides with the world package`,
+    };
+  }
+  return { entry: { dir, pkg } };
+}
+
 export async function runPlay(
   options: PlayOptions,
 ): Promise<{ readonly exitCode: 0 | 1 }> {
@@ -110,26 +142,20 @@ export async function runPlay(
       dir: options.dir,
       pkg: loadPackage(readPackageDir(options.dir)),
     };
-    const loaded: PackageWithDir[] = [worldEntry];
+    const worldId = worldEntry.pkg.info?.id;
+    const worldProblemSet = new Set(worldEntry.pkg.problems);
+    let loaded: PackageWithDir[] = [worldEntry];
     for (const withDir of options.withDirs ?? []) {
-      try {
-        loaded.push({
-          dir: withDir,
-          pkg: loadPackage(readPackageDir(withDir)),
-        });
-      } catch (err) {
-        io.error(
-          `Warning: skipping "${withDir}": ${err instanceof Error ? err.message : String(err)}`,
-        );
+      const extra = loadExtraPackage(withDir, worldId);
+      if (extra.entry) {
+        loaded.push(extra.entry);
+      } else {
+        io.error(`Warning: skipping "${withDir}": ${extra.error}`);
       }
     }
-    const dirByPkg = new Map(
-      loaded
-        .filter((e) => e.pkg.info)
-        .map((e) => [e.pkg.info!.id, e.dir] as const),
-    );
 
     const interactive = !options.say?.length && Boolean(io.interactive);
+    const skippedCode = new Set<PackageWithDir>();
     const code = await loadPackageCode(loaded, {
       allowCode: options.allowCode,
       confirm:
@@ -139,10 +165,21 @@ export async function runPlay(
               return ans !== null && /^(?:y|yes)$/i.test(ans.trim());
             }
           : undefined,
+      onPackageError: (entry, reason) => {
+        io.error(`Warning: skipping "${entry.dir}": ${reason}`);
+        skippedCode.add(entry);
+      },
     });
+    if (skippedCode.size > 0) {
+      loaded = loaded.filter((e) => !skippedCode.has(e));
+    }
 
+    const dirByPkg = new Map(
+      loaded
+        .filter((e) => e.pkg.info)
+        .map((e) => [e.pkg.info!.id, e.dir] as const),
+    );
     const loadedPackages = loaded.map((e) => e.pkg);
-    const worldId = worldEntry.pkg.info?.id;
 
     if (options.savePath) saveLock = lockFile(options.savePath);
 
@@ -176,23 +213,24 @@ export async function runPlay(
     const errors = game.library.problems.filter((p) => p.level === "error");
     const worldErrors = errors.filter(
       (p) =>
-        p.package === undefined ||
-        (worldId !== undefined && p.package === worldId),
+        worldProblemSet.has(p) ||
+        (worldId !== undefined && p.package === worldId) ||
+        (worldId === undefined && p.package === undefined),
     );
     if (worldErrors.length > 0) {
       for (const p of worldErrors) {
         io.error(
-          formatProblem(p, p.package ? dirByPkg.get(p.package) : undefined),
+          formatProblem(
+            p,
+            p.package ? dirByPkg.get(p.package) : worldEntry.dir,
+          ),
         );
       }
       return { exitCode: 1 };
     }
-    const extraErrors = errors.filter(
-      (p) =>
-        p.package !== undefined &&
-        (worldId === undefined || p.package !== worldId),
-    );
-    for (const p of extraErrors) {
+    const worldErrorSet = new Set(worldErrors);
+    for (const p of errors) {
+      if (worldErrorSet.has(p)) continue;
       io.error(
         formatProblem(p, p.package ? dirByPkg.get(p.package) : undefined),
       );

@@ -1,9 +1,11 @@
 /**
  * Extension consent manifests, fixed-point active-package resolution, and
- * canonical data comparison for `game.pending()` and `game.agree()`.
+ * SHA-256 behavior keys for `game.pending()` and `game.agree()`.
  */
+import { sha256Hex } from "./create/hash.js";
 import {
   assembleLibrary,
+  extractEventField,
   makeLibrary,
   normalizeSentence,
   type AssembledLibrary,
@@ -31,17 +33,19 @@ import type {
   LoadedPackage,
   OtherItem,
   Problem,
+  StateItem,
   TriggerAction,
   TriggerItem,
+  ValueSpec,
 } from "./types.js";
-import { sameJson } from "./values.js";
+import { isRecord } from "./values.js";
 
 /** One resolved cross-package change or replacement shown to the player. */
 export interface ConsentItem {
   /** Human-readable plain-language description (for display only; never compared in `agree`). */
   readonly text: string;
-  /** Canonical resolved rule data compared in `agree` and recorded in `packages.agreed`. */
-  readonly data: Json;
+  /** SHA-256 hex digest of this item's canonical effective behavior; never leaks secrets. */
+  readonly key: string;
 }
 
 /** One extension package that requires player consent before becoming active. */
@@ -60,8 +64,8 @@ export interface ReplaceChoiceOption {
   readonly packageName: string;
   /** Human-readable plain-language description of this replacement. */
   readonly text: string;
-  /** Canonical replacement data compared in `agree`. */
-  readonly data: Json;
+  /** SHA-256 hex digest of this replacement's canonical effective behavior. */
+  readonly key: string;
 }
 
 /** Two or more active or pending extensions replace the same world trigger. */
@@ -96,16 +100,88 @@ export type AgreeResult =
       readonly message: string;
     };
 
-export interface PackageConsent {
+interface PackageConsent {
   readonly targets: readonly string[];
   readonly items: readonly ConsentItem[];
 }
 
-export interface ResolvedGameLibraries {
+interface ResolvedGameLibraries {
   /** Final active library (with unagreed extensions and their dependents excluded). */
   readonly active: AssembledLibrary;
   /** Pending consent packages and replacement conflicts as of `revision`. */
   readonly pending: PendingConsent;
+}
+
+function stableJson(value: Json): string {
+  if (
+    value === null ||
+    typeof value === "boolean" ||
+    typeof value === "number" ||
+    typeof value === "string"
+  ) {
+    return JSON.stringify(value);
+  }
+  if (!isRecord(value)) {
+    return `[${value.map(stableJson).join(",")}]`;
+  }
+  const keys = Object.keys(value).sort(cmpRef);
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${stableJson(value[k]!)}`).join(",")}}`;
+}
+
+function sha256Key(value: Json): string {
+  return sha256Hex(stableJson(value));
+}
+
+function canonicalValueSpec(spec: ValueSpec): Json {
+  switch (spec.kind) {
+    case "flag":
+      return { kind: "flag" };
+    case "text":
+      return {
+        kind: "text",
+        ...(spec.options !== undefined ? { options: [...spec.options] } : {}),
+      };
+    case "number":
+      return {
+        kind: "number",
+        ...(spec.min !== undefined ? { min: spec.min } : {}),
+        ...(spec.max !== undefined ? { max: spec.max } : {}),
+      };
+    case "list":
+      return {
+        kind: "list",
+        ...(spec.max !== undefined ? { max: spec.max } : {}),
+      };
+    case "record":
+      return {
+        kind: "record",
+        ...(spec.fields !== undefined
+          ? {
+              fields: Object.fromEntries(
+                Object.entries(spec.fields)
+                  .sort(([a], [b]) => cmpRef(a, b))
+                  .map(([k, f]) => [
+                    k,
+                    {
+                      spec: canonicalValueSpec(f.spec),
+                      ...(f.optional ? { optional: true } : {}),
+                      ...(f.means !== undefined ? { means: f.means } : {}),
+                    },
+                  ]),
+              ),
+            }
+          : {}),
+      };
+  }
+}
+
+function canonicalCounterState(st: StateItem): Json {
+  return {
+    ref: st.ref,
+    initial: st.initial,
+    spec: canonicalValueSpec(st.spec),
+    ...(st.each !== undefined ? { each: st.each } : {}),
+  };
 }
 
 function canonicalCondition(cond: Condition): Json {
@@ -172,15 +248,24 @@ function canonicalOutcomes(trigger: TriggerItem): Json {
   }));
 }
 
-function canonicalTriggerData(trigger: TriggerItem): Json {
+/**
+ * Canonical effective trigger payload hashed into `ConsentItem.key`. Includes
+ * bookkeeping `ref` and every effective merged field (including inherited world
+ * `event`/`when`/`repeat`/`chance`) so world or rename changes always re-ask.
+ */
+function canonicalResolvedTrigger(trigger: TriggerItem): Json {
   return {
-    kind: "trigger",
+    ref: trigger.ref,
+    ...(trigger.replaces !== undefined ? { replaces: trigger.replaces } : {}),
     ...(trigger.each !== undefined
       ? { each: { type: trigger.each.type, event: trigger.each.event } }
       : {}),
     ...(trigger.event !== undefined ? { event: trigger.event } : {}),
     ...(trigger.when !== undefined
       ? { when: canonicalCondition(trigger.when) }
+      : {}),
+    ...(trigger.whenPackage !== undefined
+      ? { whenPackage: trigger.whenPackage }
       : {}),
     ...(trigger.repeat !== undefined ? { repeat: trigger.repeat } : {}),
     ...(trigger.chance !== undefined ? { chance: trigger.chance } : {}),
@@ -189,53 +274,22 @@ function canonicalTriggerData(trigger: TriggerItem): Json {
   };
 }
 
-/**
- * Canonical data for a `replaces` trigger. Inherited fields are recorded as
- * flags rather than copying the world's AST, so secret world counters never
- * enter consent manifests or logs.
- */
-function canonicalReplacementData(repl: ResolvedReplacement): Json {
-  const tr = repl.trigger;
-  return {
-    kind: "replaces",
-    target: repl.target,
-    ...(repl.inherited.event
-      ? { inheritedEvent: true }
-      : tr.event !== undefined
-        ? { event: tr.event }
-        : {}),
-    ...(repl.inherited.when
-      ? { inheritedWhen: true }
-      : tr.when !== undefined
-        ? { when: canonicalCondition(tr.when) }
-        : {}),
-    ...(repl.inherited.repeat
-      ? { inheritedRepeat: true }
-      : tr.repeat !== undefined
-        ? { repeat: tr.repeat }
-        : {}),
-    ...(repl.inherited.chance
-      ? { inheritedChance: true }
-      : tr.chance !== undefined
-        ? { chance: tr.chance }
-        : {}),
-    ...(tr.forbid !== undefined ? { forbid: tr.forbid } : {}),
-    outcomes: canonicalOutcomes(tr),
-  };
-}
-
-function canonicalEffectData(
+function canonicalEffectKey(
   item: OtherItem,
   field: string,
+  sentence: string,
   effect: Effect,
   afterField: string | undefined,
   normEvents: readonly string[],
-): Json {
-  return {
+): string {
+  const typeRef = item.definedBy ?? "";
+  const typePackage = parseRef(typeRef)?.package ?? "";
+  return sha256Key({
     kind: "effect",
-    item: item.ref,
-    type: item.definedBy ?? "",
-    field,
+    ref: `${item.ref}.${field}`,
+    type: typeRef,
+    typePackage,
+    sentence,
     ...(afterField !== undefined
       ? { after: afterField, events: [...normEvents] }
       : {}),
@@ -244,7 +298,7 @@ function canonicalEffectData(
       : {}),
     repeat: effect.repeat,
     do: effect.do.map(canonicalAction),
-  };
+  });
 }
 
 function foreignWritePackages(
@@ -264,8 +318,8 @@ function foreignWritePackages(
   return [...out].sort(cmpRef);
 }
 
-/** Collects every resolved cross-package write or replacement of plugin `pkgId`. */
-export function collectConsentForPackage(
+/** Collects every resolved cross-package change or replacement of plugin `pkgId`. */
+function collectConsentForPackage(
   pkgId: string,
   assembled: AssembledLibrary,
   language: string,
@@ -290,11 +344,92 @@ export function collectConsentForPackage(
   const targets = new Set<string>();
   const items: ConsentItem[] = [];
 
-  // 1. Non-`replaces` triggers writing foreign states or things.
+  const ownRepls = [...assembled.replacements.values()]
+    .flat()
+    .filter((r) => r.package === pkgId)
+    .sort((a, b) => cmpRef(a.target, b.target));
+  const replBySourceRef = new Map<string, ResolvedReplacement>(
+    ownRepls.map((r) => [r.sourceRef, r]),
+  );
+
+  const claimedTriggerRefs = new Set<string>();
+  const claimedReplSourceRefs = new Set<string>();
+
+  // 1. Confirmed `type: rule` sentences: one manifest entry covers the whole
+  //    sentence (all its counter states and triggers together).
+  for (const rule of pkg.rules) {
+    if (rule.status !== "confirmed" || rule.items.length === 0) continue;
+    const ruleStates: StateItem[] = [];
+    const ruleTriggers: {
+      readonly trigger: TriggerItem;
+      readonly repl?: ResolvedReplacement;
+    }[] = [];
+    for (const rawItem of rule.items) {
+      if (rawItem.type === "state") {
+        const resolved = assembled.library.items.get(rawItem.ref);
+        if (resolved?.type === "state") ruleStates.push(resolved);
+      } else if (rawItem.replaces !== undefined) {
+        const repl = replBySourceRef.get(rawItem.ref);
+        if (repl) ruleTriggers.push({ trigger: repl.trigger, repl });
+      } else {
+        const resolved = assembled.library.items.get(rawItem.ref);
+        if (resolved?.type === "trigger") {
+          ruleTriggers.push({ trigger: resolved });
+        }
+      }
+    }
+    if (ruleTriggers.length === 0) continue;
+
+    ruleStates.sort((a, b) => cmpRef(a.ref, b.ref));
+    ruleTriggers.sort(
+      (a, b) =>
+        cmpRef(a.trigger.ref, b.trigger.ref) ||
+        cmpRef(a.repl?.sourceRef ?? "", b.repl?.sourceRef ?? ""),
+    );
+
+    const ruleTargets = new Set<string>();
+    let needsConsent = false;
+    for (const { trigger, repl } of ruleTriggers) {
+      if (repl) {
+        needsConsent = true;
+        const targetPkg = parseRef(repl.target)?.package;
+        if (targetPkg && targetPkg !== pkgId) ruleTargets.add(targetPkg);
+      }
+      for (const p of foreignWritePackages(
+        trigger.outcomes.flatMap((o) => o.do),
+        pkgId,
+      )) {
+        needsConsent = true;
+        ruleTargets.add(p);
+      }
+    }
+    if (!needsConsent) continue;
+
+    for (const p of ruleTargets) targets.add(p);
+    for (const { trigger, repl } of ruleTriggers) {
+      if (repl) claimedReplSourceRefs.add(repl.sourceRef);
+      else claimedTriggerRefs.add(trigger.ref);
+    }
+    const orderedTriggers = ruleTriggers.map((e) => e.trigger);
+    items.push({
+      text: describeRuleItems([...ruleStates, ...orderedTriggers], descCtx),
+      key: sha256Key({
+        kind: "rule",
+        sentence: normalizeSentence(rule.sentence),
+        states: ruleStates.map(canonicalCounterState),
+        triggers: orderedTriggers.map(canonicalResolvedTrigger),
+      }),
+    });
+  }
+
+  // 2. Standalone hand-written non-`replaces` triggers writing foreign items.
   const ownTriggers = allItems
     .filter(
       (i): i is TriggerItem =>
-        i.type === "trigger" && i.package === pkgId && i.replaces === undefined,
+        i.type === "trigger" &&
+        i.package === pkgId &&
+        i.replaces === undefined &&
+        !claimedTriggerRefs.has(i.ref),
     )
     .sort((a, b) => cmpRef(a.ref, b.ref));
 
@@ -307,17 +442,16 @@ export function collectConsentForPackage(
     for (const p of touched) targets.add(p);
     items.push({
       text: describeRuleItems([tr], descCtx),
-      data: canonicalTriggerData(tr),
+      key: sha256Key({
+        kind: "trigger",
+        trigger: canonicalResolvedTrigger(tr),
+      }),
     });
   }
 
-  // 2. Resolved `replaces` triggers authored by `pkgId`.
-  const ownRepls = [...assembled.replacements.values()]
-    .flat()
-    .filter((r) => r.package === pkgId)
-    .sort((a, b) => cmpRef(a.target, b.target));
-
+  // 3. Standalone hand-written `replaces` triggers authored by `pkgId`.
   for (const repl of ownRepls) {
+    if (claimedReplSourceRefs.has(repl.sourceRef)) continue;
     const targetPkg = parseRef(repl.target)?.package;
     if (targetPkg && targetPkg !== pkgId) targets.add(targetPkg);
     for (const p of foreignWritePackages(
@@ -328,11 +462,14 @@ export function collectConsentForPackage(
     }
     items.push({
       text: describeRuleItems([repl.trigger], descCtx),
-      data: canonicalReplacementData(repl),
+      key: sha256Key({
+        kind: "trigger",
+        trigger: canonicalResolvedTrigger(repl.trigger),
+      }),
     });
   }
 
-  // 3. Confirmed effects on items of `pkgId` writing foreign states or things.
+  // 4. Confirmed effects on items of `pkgId` writing foreign states or things.
   const ownOthers = allItems
     .filter(
       (i): i is OtherItem =>
@@ -345,32 +482,9 @@ export function collectConsentForPackage(
 
   for (const item of ownOthers) {
     const typeItem = assembled.library.items.get(item.definedBy!);
-    const afterEntry =
-      typeItem?.type === "type"
-        ? Object.entries(typeItem.fields).find(([, s]) => s.means === "event")
-        : undefined;
-    const afterField = afterEntry?.[0];
-    const afterKind: "single" | "list" | undefined =
-      afterEntry?.[1].spec.kind === "text"
-        ? "single"
-        : afterEntry?.[1].spec.kind === "list"
-          ? "list"
-          : undefined;
-    const rawEventVal =
-      afterField !== undefined && Object.hasOwn(item.data, afterField)
-        ? item.data[afterField]
-        : undefined;
-    const rawEventList =
-      afterKind === "single"
-        ? typeof rawEventVal === "string"
-          ? [rawEventVal]
-          : []
-        : afterKind === "list" && Array.isArray(rawEventVal)
-          ? rawEventVal
-          : [];
-    const rawEvents = rawEventList
-      .filter((s): s is string => typeof s === "string" && s.trim().length > 0)
-      .map((s) => s.trim());
+    const eventField =
+      typeItem?.type === "type" ? extractEventField(item, typeItem) : undefined;
+    const rawEvents = eventField?.events ?? [];
     const normEvents = rawEvents.map(normalizeSentence);
 
     for (const [field, effect] of Object.entries(item.effects!).sort(
@@ -380,13 +494,16 @@ export function collectConsentForPackage(
       if (touched.length === 0) continue;
       for (const p of touched) targets.add(p);
 
+      const rawSentence =
+        Object.hasOwn(item.data, field) && typeof item.data[field] === "string"
+          ? normalizeSentence(item.data[field] as string)
+          : "";
       const safeName =
-        item.secret ||
-        mentionsAnySecret(item.name, allItems, { includeOwn: true })
+        item.secret || mentionsAnySecret(item.name, allItems)
           ? secretText
           : flatText(item.name);
       const safeSteps = rawEvents.map((s) =>
-        item.secret || mentionsAnySecret(s, allItems, { includeOwn: true })
+        item.secret || mentionsAnySecret(s, allItems)
           ? secretText
           : flatText(s),
       );
@@ -398,8 +515,8 @@ export function collectConsentForPackage(
           itemText: "",
           typeRef: item.definedBy!,
           field,
-          after: afterField,
-          afterKind,
+          after: eventField?.field,
+          afterKind: eventField?.kind,
           events: safeSteps,
           sentence: "",
           status: "confirmed",
@@ -419,7 +536,14 @@ export function collectConsentForPackage(
       const text = `${safeName} · ${field}${waitLine}\n${body}`;
       items.push({
         text,
-        data: canonicalEffectData(item, field, effect, afterField, normEvents),
+        key: canonicalEffectKey(
+          item,
+          field,
+          rawSentence,
+          effect,
+          eventField?.field,
+          normEvents,
+        ),
       });
     }
   }
@@ -427,50 +551,15 @@ export function collectConsentForPackage(
   return { targets: [...targets].sort(cmpRef), items };
 }
 
-/** True when every required item is already present in `agreedList`. */
-export function isConsentSatisfied(
+/** True when every required key is present in `agreedKeys`. */
+function isConsentSatisfied(
   items: readonly ConsentItem[],
-  agreedList: readonly Json[] | undefined,
+  agreedKeys: readonly string[] | undefined,
 ): boolean {
   if (items.length === 0) return true;
-  if (!agreedList) return false;
-  return items.every((item) => agreedList.some((a) => sameJson(a, item.data)));
-}
-
-/** Compares two consent manifests by revision and canonical data only, ignoring display prose. */
-export function samePendingData(a: PendingConsent, b: PendingConsent): boolean {
-  if (a.revision !== b.revision) return false;
-  if (a.packages.length !== b.packages.length) return false;
-  for (let i = 0; i < a.packages.length; i++) {
-    const pa = a.packages[i]!;
-    const pb = b.packages[i]!;
-    if (
-      pa.id !== pb.id ||
-      pa.hasCode !== pb.hasCode ||
-      pa.items.length !== pb.items.length
-    ) {
-      return false;
-    }
-    for (let j = 0; j < pa.items.length; j++) {
-      if (!sameJson(pa.items[j]!.data, pb.items[j]!.data)) return false;
-    }
-  }
-  if (a.conflicts.length !== b.conflicts.length) return false;
-  for (let i = 0; i < a.conflicts.length; i++) {
-    const ca = a.conflicts[i]!;
-    const cb = b.conflicts[i]!;
-    if (ca.target !== cb.target || ca.options.length !== cb.options.length) {
-      return false;
-    }
-    for (let j = 0; j < ca.options.length; j++) {
-      const oa = ca.options[j]!;
-      const ob = cb.options[j]!;
-      if (oa.package !== ob.package || !sameJson(oa.data, ob.data)) {
-        return false;
-      }
-    }
-  }
-  return true;
+  if (!agreedKeys) return false;
+  const known = new Set(agreedKeys);
+  return items.every((item) => known.has(item.key));
 }
 
 const problemKey = (p: Problem): string =>
@@ -485,7 +574,7 @@ export function resolveGameLibraries(opts: {
   readonly packages: readonly LoadedPackage[];
   readonly preparedCode: PreparedCode;
   readonly brought?: ReadonlyMap<string, Item>;
-  readonly agreed: Readonly<Record<string, readonly Json[]>>;
+  readonly agreed: Readonly<Record<string, readonly string[]>>;
   readonly replacing: Readonly<Record<string, string>>;
   readonly revision: string;
   readonly language?: string;
@@ -540,7 +629,10 @@ export function resolveGameLibraries(opts: {
       const pkg = cur.active.get(pkgId)!;
       if (pkg.info!.kind === "world") continue;
       const consent = collectConsentForPackage(pkgId, cur, language);
-      if (!isConsentSatisfied(consent.items, agreed[pkgId])) {
+      const agreedKeys = Object.hasOwn(agreed, pkgId)
+        ? agreed[pkgId]
+        : undefined;
+      if (!isConsentSatisfied(consent.items, agreedKeys)) {
         dropNow.add(pkgId);
         if (!unagreed.has(pkgId)) {
           unagreed.set(pkgId, {
@@ -636,9 +728,7 @@ export function resolveGameLibraries(opts: {
     const orig = allRes.originals.get(target) ?? cur.originals.get(target);
     if (!orig) continue;
     const allItems = [...allRes.library.items.values()];
-    const targetName = mentionsAnySecret(orig.name, allItems, {
-      includeOwn: true,
-    })
+    const targetName = mentionsAnySecret(orig.name, allItems)
       ? secretLabel(lang)
       : flatText(orig.name);
     const originalText = describeRuleItems([orig], {
@@ -665,7 +755,11 @@ export function resolveGameLibraries(opts: {
           redactSecrets: true,
           originals: ctxOriginals,
         }),
-        data: canonicalReplacementData(cand),
+        key: sha256Key({
+          kind: "replace-option",
+          target: cand.target,
+          trigger: canonicalResolvedTrigger(cand.trigger),
+        }),
       };
     });
     conflicts.push({

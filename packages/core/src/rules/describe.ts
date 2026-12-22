@@ -2,6 +2,7 @@
  * Deterministic plain-language rendering of translated rule items (triggers and
  * hidden counter states) in Chinese and English, using display names only.
  */
+import { buildNameMatcher } from "../create/secret-leak.js";
 import {
   findEffectEntrypoints,
   findType,
@@ -56,38 +57,17 @@ export function formatEffectWaitSuffix(
     : ` (events: ${steps.join(" -> ")})`;
 }
 
-const ASCII_WORD = /[A-Za-z0-9_]/;
-
-function buildSecretMatcher(label: string): RegExp | undefined {
-  const trimmed = label.trim();
-  if (!trimmed) return undefined;
-  const escaped = trimmed.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const startWord = ASCII_WORD.test(trimmed[0]!);
-  const endWord = ASCII_WORD.test(trimmed[trimmed.length - 1]!);
-  const prefix = startWord ? "(?<![A-Za-z0-9_])" : "";
-  const suffix = endWord ? "(?![A-Za-z0-9_])" : "";
-  return new RegExp(`${prefix}${escaped}${suffix}`, "i");
-}
-
 /** True when `text` mentions the name or id of any secret item in `items`. */
 export function mentionsAnySecret(
   text: string,
   items: Iterable<Item>,
-  opts?: { readonly packageId?: string; readonly includeOwn?: boolean },
 ): boolean {
   const trimmed = text.trim();
   if (!trimmed) return false;
   for (const item of items) {
     if (!item.secret) continue;
-    if (
-      !opts?.includeOwn &&
-      opts?.packageId !== undefined &&
-      item.package === opts.packageId
-    ) {
-      continue;
-    }
     for (const label of [item.name, item.id]) {
-      const re = buildSecretMatcher(label);
+      const re = buildNameMatcher(label);
       if (re && re.test(trimmed)) return true;
     }
   }
@@ -315,7 +295,7 @@ export function describeRuleItems(
   const lines: string[] = [];
 
   for (const st of states) {
-    lines.push(formatCounterState(st, lookup, ctx.language));
+    lines.push(formatCounterState(st, lookup, ctx));
   }
   for (const tr of triggers) {
     lines.push(...formatTrigger(tr, lookup, ctx));
@@ -326,7 +306,7 @@ export function describeRuleItems(
 interface NameLookup {
   readonly resolveItem: (rawRef: string) => Item | undefined;
   readonly isHiddenRef: (rawRef: string) => boolean;
-  readonly containsSecretText: (text: string) => boolean;
+  readonly safeText: (text: string, forceRedact?: boolean) => string;
   readonly labelItem: (item: Item) => string;
   readonly labelRef: (rawRef: string) => string;
   readonly labelHolder: (rawRef: string) => string;
@@ -398,14 +378,19 @@ function buildLookup(
     return undefined;
   };
 
+  const hiddenItems = allItems.filter((item) => isHiddenItem(item, ctx));
+
   const isHiddenRef = (rawRef: string): boolean => {
     const item = resolveItem(rawRef);
     return item !== undefined && isHiddenItem(item, ctx);
   };
 
-  const containsSecretText = (text: string): boolean =>
-    ctx.redactSecrets === true &&
-    mentionsAnySecret(text, allItems, { includeOwn: true });
+  // Single choke point for all string values written into plain language:
+  // hides all secrets when `redactSecrets` is true, and always hides foreign secrets.
+  const safeText = (text: string, forceRedact = false): string =>
+    forceRedact || mentionsAnySecret(text, hiddenItems)
+      ? secretLabel(ctx.language)
+      : flatText(text);
 
   const labelItem = (item: Item): string => {
     if (isHiddenItem(item, ctx)) return secretLabel(ctx.language);
@@ -448,7 +433,7 @@ function buildLookup(
   return {
     resolveItem,
     isHiddenRef,
-    containsSecretText,
+    safeText,
     labelItem,
     labelRef,
     labelHolder,
@@ -459,10 +444,19 @@ function buildLookup(
 function formatCounterState(
   st: StateItem,
   lookup: NameLookup,
-  lang: PlainLanguage,
+  ctx: DescribeContext,
 ): string {
-  const zh = lang === "zh";
+  const zh = ctx.language === "zh";
   const label = lookup.labelItem(st);
+  if (isHiddenItem(st, ctx)) {
+    return st.spec.kind === "number"
+      ? zh
+        ? `暗中记一个数：${label}`
+        : `Keep a hidden counter: ${label}`
+      : zh
+        ? `暗中记录：${label}`
+        : `Keep a hidden state: ${label}`;
+  }
   if (st.spec.kind === "number") {
     if (typeof st.initial === "number") {
       return zh
@@ -474,8 +468,8 @@ function formatCounterState(
       : `Keep a hidden counter: ${label}, starting empty`;
   }
   return zh
-    ? `暗中记录：${label}，初始为 ${formatPlainValue(st.initial, lang)}`
-    : `Keep a hidden state: ${label}, starting at ${formatPlainValue(st.initial, lang)}`;
+    ? `暗中记录：${label}，初始为 ${formatPlainValue(st.initial, lookup, ctx.language)}`
+    : `Keep a hidden state: ${label}, starting at ${formatPlainValue(st.initial, lookup, ctx.language)}`;
 }
 
 function formatChancePercent(chance: number): string {
@@ -527,9 +521,7 @@ function formatTrigger(
           : undefined;
       })();
     const targetName = orig
-      ? lookup.containsSecretText(orig.name)
-        ? secretLabel(ctx.language)
-        : flatText(orig.name)
+      ? lookup.safeText(orig.name, isHiddenItem(orig, ctx))
       : flatText(targetRef);
     const pkgLabel = targetPkg ? lookup.labelPackage(targetPkg) : undefined;
     const head = pkgLabel
@@ -582,11 +574,8 @@ function formatTriggerBody(
   ctx: DescribeContext,
 ): string[] {
   const zh = ctx.language === "zh";
-  const redactText = Boolean(ctx.redactSecrets && trigger.secret);
-  const safeText = (text: string): string =>
-    redactText || lookup.containsSecretText(text)
-      ? secretLabel(ctx.language)
-      : flatText(text);
+  const redactText = isHiddenItem(trigger, ctx);
+  const safeText = (text: string): string => lookup.safeText(text, redactText);
 
   if (trigger.each !== undefined) {
     const typeItem = resolveTypeItem(trigger.each.type, lookup, ctx);
@@ -760,10 +749,7 @@ function formatAction(
   redactText = false,
 ): string {
   const zh = ctx.language === "zh";
-  const safeText = (text: string): string =>
-    redactText || lookup.containsSecretText(text)
-      ? secretLabel(ctx.language)
-      : flatText(text);
+  const safeText = (text: string): string => lookup.safeText(text, redactText);
 
   switch (action.kind) {
     case "give": {
@@ -800,7 +786,7 @@ function formatAction(
           : `change ${secretLabel(ctx.language)}`;
       }
       const st = formatStateRef(action.state, lookup, ctx);
-      const val = formatPlainValue(action.value, ctx.language);
+      const val = formatPlainValue(action.value, lookup, ctx.language);
       return zh ? `${st} 设为 ${val}` : `set ${st} to ${val}`;
     }
     case "add": {
@@ -899,7 +885,7 @@ function formatCondition(
     return secretLabel(ctx.language);
   }
   const label = formatStateRef(cond.state, lookup, ctx);
-  return formatComparison(label, cond.test, ctx.language);
+  return formatComparison(label, cond.test, lookup, ctx.language);
 }
 
 function formatHasCondition(
@@ -937,17 +923,18 @@ function formatHasCondition(
 function formatComparison(
   label: string,
   test: Comparison,
+  lookup: NameLookup,
   lang: PlainLanguage,
 ): string {
   const zh = lang === "zh";
   const clauses: string[] = [];
 
   if (test.is !== undefined) {
-    const val = formatPlainValue(test.is, lang);
+    const val = formatPlainValue(test.is, lookup, lang);
     clauses.push(zh ? `为 ${val}` : `is ${val}`);
   }
   if (test.not !== undefined) {
-    const val = formatPlainValue(test.not, lang);
+    const val = formatPlainValue(test.not, lookup, lang);
     clauses.push(zh ? `不是 ${val}` : `is not ${val}`);
   }
   if (test.min !== undefined && test.max !== undefined) {
@@ -967,12 +954,12 @@ function formatComparison(
   }
   if (test.in !== undefined) {
     const list = test.in
-      .map((v) => formatPlainValue(v, lang))
+      .map((v) => formatPlainValue(v, lookup, lang))
       .join(zh ? "、" : ", ");
     clauses.push(zh ? `是 ${list} 之一` : `is one of ${list}`);
   }
   if (test.has !== undefined) {
-    const val = formatPlainValue(test.has, lang);
+    const val = formatPlainValue(test.has, lookup, lang);
     clauses.push(zh ? `包含 ${val}` : `contains ${val}`);
   }
 
@@ -1005,7 +992,11 @@ function formatStateRef(
     : `${whoName}'s ${stateName}${pathPart}`;
 }
 
-function formatPlainValue(value: Json, lang: PlainLanguage): string {
+function formatPlainValue(
+  value: Json,
+  lookup: NameLookup,
+  lang: PlainLanguage,
+): string {
   const zh = lang === "zh";
   if (value === null) return zh ? "空" : "empty";
   if (typeof value === "boolean")
@@ -1013,9 +1004,9 @@ function formatPlainValue(value: Json, lang: PlainLanguage): string {
   if (typeof value === "number") return String(value);
   if (typeof value === "string") {
     const clean = flatText(value);
-    return clean.length > 0 ? clean : zh ? "空文本" : '""';
+    return clean.length > 0 ? lookup.safeText(value) : zh ? "空文本" : '""';
   }
-  return flatText(JSON.stringify(value));
+  return lookup.safeText(JSON.stringify(value));
 }
 
 const wrapParen = (text: string, zh: boolean): string =>

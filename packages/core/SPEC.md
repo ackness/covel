@@ -475,36 +475,53 @@ cannot be replaced.
   and transfer non-secret things of any package in `needs`, including ones
   locked with `by: owner`. Secret targets are always refused.
 - A replaced rule keeps the world rule's name for history (`once`, reset) and
-  runs with the extension's own permissions. A pending `held` event stays bound
-  to whichever package recorded it and freezes while another package holds that
+  runs with the extension's own permissions. One false-to-true cycle of a
+  condition trigger takes effect at most once across swaps: if a replacement
+  already fulfilled it while the condition stayed true, restoring the original
+  rule drops its deferred `held` entry. A pending `held` event stays bound to
+  whichever package recorded it and freezes while another package holds that
   slot.
 - The package ID `mine` is reserved.
 
 **What players are asked.** Pure material, and plugins that only touch their own
 items, activate without asking. Whenever an extension writes another package's
 states or things or replaces a world rule, the kernel lists every resolved
-change in plain language (before and after for replacements, any secret written
-only as a generic placeholder, duplicate names tagged with their package name,
-and whether `code/` is present) and asks the player once per package (`--agree <id>`
-outside a terminal). Until the player agrees, the extension and anything that
-`needs` it stay inactive while the world plays on.
+change in plain language (one entry per rule sentence, standalone trigger, or
+effect; before and after for replacements; any secret name or value written
+only as a generic placeholder; duplicate names tagged with their package name;
+and whether `code/` is present) along with a SHA-256 behavior key, and asks the
+player once per package (`--agree <id>` outside a terminal). Raw rule internals
+never leave the kernel. Until the player agrees, the extension and anything
+that `needs` it stay inactive while the world plays on.
 
 - If two extensions replace the same world rule, the player picks one. Uninstalling
   the chosen one restores the world's original rule.
-- Updating an extension asks again only when changes are added or altered (including
-  the events an effect waits for). Editing prose, removing a rule, or a world
-  upgrade that deletes a replaced target does not ask again; a missing target
-  simply skips that one replacement with a notice.
+- Only items whose current behavior keys were agreed to are allowed to run,
+  including when rebuilding an earlier turn's library for panels or catch-up.
+  Updating an extension asks again whenever changes are added or altered
+  (including renaming or copying a trigger, editing a counting rule's event,
+  changing an effect sentence or its waited events, or a world upgrade changing
+  an inherited condition or repeat mode). Editing prose, removing a rule, or a
+  world upgrade that deletes a replaced target does not ask again; a missing
+  target simply skips that one replacement with a notice.
+- Adding or agreeing to an extension mid-game takes effect from the next story:
+  new characters, places, things, rules and panels appear in `view()` once that
+  story records them in the log.
 
 **What stays after uninstall.** Characters, places and things an extension
 brought into a game remain in that game after the package is removed, with
 their first-seen starting place and opening stock fixed (so reinstalling an
 edited package does not shift counts) and their locks removed while secrets
-stay secret. States, triggers and panels stop running when the package is gone,
-but recorded values stay in the log and pick up where they left off if the
-package is installed again. If an earlier turn still needed settling when a
-package with rules, types, code or effects went missing, that turn is caught up
-as a summary only so half of a trade is never recorded alone.
+stay secret. If a reinstalled package reuses an existing `brought` ID with a
+different item type, the original entity stays in the game and the conflicting
+item is skipped with a notice. States, triggers and panels stop running when
+the package is gone, but recorded values stay in the log and pick up where they
+left off if the package is installed again. If an earlier turn still needed
+settling when a package with rules, types, code or effects went missing or
+lacked consent, that turn is caught up as a summary only so half of a trade is
+never recorded alone. In `covel play`, broken extra `--with` packages are
+disabled with a warning naming their directory and reason while the world plays
+on.
 
 ## Code
 

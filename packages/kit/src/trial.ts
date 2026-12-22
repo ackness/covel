@@ -28,6 +28,7 @@ import {
 } from "@covel/core";
 import { formatProblem } from "./check.js";
 import {
+  codeEntryError,
   codePackageNotice,
   loadPackageCode,
   type PackageWithDir,
@@ -198,6 +199,12 @@ export async function runTrial(options: TrialOptions): Promise<TrialRunResult> {
       }
     }
     loadedArms.set(arm, entries);
+    for (const e of entries) {
+      if (e.pkg.hasCode && e.pkg.info && e.pkg.info.kind !== "world") {
+        const codeErr = codeEntryError(e.dir, e.pkg.info.id);
+        if (codeErr) checkErrors.push(`${e.dir} ${codeErr}`);
+      }
+    }
     const lib = buildLibrary(
       entries.map((e) => e.pkg),
       { code: "unchecked" },
@@ -573,7 +580,12 @@ async function prepareArmInputs(
   const inputs = new Map<string, ArmInput>();
   for (const arm of neededArms) {
     const entries = loadedArms.get(arm) ?? [];
-    const code = await loadPackageCode(entries, { allowCode: true });
+    let code: Map<string, PackageCode>;
+    try {
+      code = await loadPackageCode(entries, { allowCode: true });
+    } catch (err) {
+      return err instanceof Error ? err.message : String(err);
+    }
     const packages = entries.map((e) => e.pkg);
     const lib = buildLibrary(packages, { code });
     const errors = collectLibraryErrors(arm, entries, lib);

@@ -104,13 +104,6 @@ export function resolveTrigger(
       };
 }
 
-export interface InheritedFields {
-  readonly event: boolean;
-  readonly when: boolean;
-  readonly repeat: boolean;
-  readonly chance: boolean;
-}
-
 /**
  * Merges a resolved extension trigger with the world trigger it replaces:
  * keeps the original ref for bookkeeping and the extension's package for
@@ -122,9 +115,7 @@ export function mergeReplacedTrigger(
   ext: TriggerItem,
   orig: TriggerItem,
   report: Report,
-):
-  | { readonly trigger: TriggerItem; readonly inherited: InheritedFields }
-  | undefined {
+): TriggerItem | undefined {
   let ok = true;
   const fail = (message: string, field?: string) => {
     ok = false;
@@ -160,33 +151,22 @@ export function mergeReplacedTrigger(
     }
     if (!ok) return undefined;
     return {
-      trigger: {
-        ...ext,
-        ref: orig.ref,
-        id: orig.id,
-        replaces: orig.ref,
-        when,
-        ...(whenPackage !== undefined ? { whenPackage } : {}),
-        event: undefined,
-        repeat: undefined,
-        chance: undefined,
-        outcomes: [],
-        forbid: ext.forbid,
-      },
-      inherited: {
-        event: false,
-        when: inheritedWhen,
-        repeat: false,
-        chance: false,
-      },
+      ...ext,
+      ref: orig.ref,
+      id: orig.id,
+      replaces: orig.ref,
+      when,
+      ...(whenPackage !== undefined ? { whenPackage } : {}),
+      event: undefined,
+      repeat: undefined,
+      chance: undefined,
+      outcomes: [],
+      forbid: ext.forbid,
     };
   }
 
-  const inheritedEvent = ext.event === undefined && orig.event !== undefined;
   const event = ext.event ?? orig.event;
-  const inheritedRepeat = ext.repeat === undefined && orig.repeat !== undefined;
   const repeat = ext.repeat ?? orig.repeat;
-  const inheritedChance = ext.chance === undefined && orig.chance !== undefined;
   const chance = ext.chance ?? orig.chance;
 
   if (when === undefined && event === undefined) {
@@ -213,25 +193,17 @@ export function mergeReplacedTrigger(
 
   if (!ok) return undefined;
   return {
-    trigger: {
-      ...ext,
-      ref: orig.ref,
-      id: orig.id,
-      replaces: orig.ref,
-      ...(when !== undefined ? { when } : {}),
-      ...(whenPackage !== undefined ? { whenPackage } : {}),
-      ...(event !== undefined ? { event } : {}),
-      ...(repeat !== undefined ? { repeat } : {}),
-      ...(chance !== undefined ? { chance } : {}),
-      outcomes: ext.outcomes,
-      forbid: undefined,
-    },
-    inherited: {
-      event: inheritedEvent,
-      when: inheritedWhen,
-      repeat: inheritedRepeat,
-      chance: inheritedChance,
-    },
+    ...ext,
+    ref: orig.ref,
+    id: orig.id,
+    replaces: orig.ref,
+    ...(when !== undefined ? { when } : {}),
+    ...(whenPackage !== undefined ? { whenPackage } : {}),
+    ...(event !== undefined ? { event } : {}),
+    ...(repeat !== undefined ? { repeat } : {}),
+    ...(chance !== undefined ? { chance } : {}),
+    outcomes: ext.outcomes,
+    forbid: undefined,
   };
 }
 

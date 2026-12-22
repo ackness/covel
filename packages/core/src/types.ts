@@ -607,8 +607,8 @@ export type LogEvent =
       readonly type: "packages";
       /** Sorted active packages from here on, flagging rule-bearing ones for old-turn recovery. */
       readonly use: readonly StoryPackage[];
-      /** Packages requiring consent -> their agreed canonical rule/effect entries. */
-      readonly agreed: Readonly<Record<string, readonly Json[]>>;
+      /** Packages requiring consent -> SHA-256 keys of their agreed rule/effect items. */
+      readonly agreed: Readonly<Record<string, readonly string[]>>;
       /** Target trigger ref -> chosen extension package ID. */
       readonly replacing: Readonly<Record<string, string>>;
       /** Newly appearing non-world characters, places and things. */

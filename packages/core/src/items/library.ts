@@ -49,7 +49,6 @@ import {
   resolveAction,
   resolveCond,
   resolveTrigger,
-  type InheritedFields,
   type TriggerScope,
 } from "./trigger-resolve.js";
 import { findType, formatScopedTypeError } from "./type-lookup.js";
@@ -84,7 +83,6 @@ export interface ResolvedReplacement {
   readonly sourceRef: string;
   readonly target: string;
   readonly trigger: TriggerItem;
-  readonly inherited: InheritedFields;
 }
 
 export interface AssembleLibraryOptions extends BuildLibraryOptions {
@@ -165,6 +163,7 @@ export function assembleLibrary(
     options?.keepWorldOnIdCollision === true,
   );
 
+  const secretItemsByPkg = collectSecretItemsByPkg(packages);
   const result = assemble(
     active,
     loadCode(active, exported, unchecked, problems),
@@ -172,6 +171,7 @@ export function assembleLibrary(
     options?.brought,
     options?.replacing,
     options?.sanitizeForPlayer === true,
+    secretItemsByPkg,
   );
   return {
     library: result.library,
@@ -188,14 +188,83 @@ export function buildLibrary(
   return assembleLibrary(packages, options).library;
 }
 
+interface SecretItemInfo {
+  readonly id: string;
+  readonly name: string;
+}
+
+function collectSecretItemsByPkg(
+  packages: readonly LoadedPackage[],
+): Map<string, readonly SecretItemInfo[]> {
+  const byPkg = new Map<string, SecretItemInfo[]>();
+  const add = (pkgId: string, id: string, name: string) => {
+    let list = byPkg.get(pkgId);
+    if (!list) {
+      list = [];
+      byPkg.set(pkgId, list);
+    }
+    list.push({ id, name });
+  };
+  for (const pkg of packages) {
+    const pkgId = pkg.info?.id;
+    if (!pkgId) continue;
+    for (const item of pkg.items) {
+      if (item.secret) add(pkgId, item.id, item.name);
+    }
+    for (const rule of pkg.rules) {
+      for (const item of rule.items) {
+        if (item.secret) add(pkgId, item.id, item.name);
+      }
+    }
+  }
+  return byPkg;
+}
+
 const FOREIGN_REF_RE =
   /([a-z0-9][a-z0-9-]*(?:\/[a-z0-9][a-z0-9-]*)?)#[^\s"',;)]+/g;
 
+function textMentionsOwnSecret(
+  text: string | undefined,
+  pkgId: string,
+  ownSecrets: readonly SecretItemInfo[],
+): boolean {
+  if (!text || ownSecrets.length === 0) return false;
+  for (const s of ownSecrets) {
+    if (text.includes(`"${s.id}"`) || text.includes(`${pkgId}#${s.id}`)) {
+      return true;
+    }
+    const name = s.name.trim();
+    if (name && name !== s.id && text.includes(name)) return true;
+  }
+  return false;
+}
+
 /**
- * Scrubs foreign item references from one non-world plugin problem so players
- * and translation models see missing and secret foreign targets identically.
+ * Scrubs foreign item references (and, when `ownSecrets` is passed for
+ * player-facing diagnostics, the package's own secret items) so players and
+ * translation models never learn hidden names, IDs, or structure.
  */
-export function sanitizePluginProblem(p: Problem, pkgId: string): Problem {
+export function sanitizePluginProblem(
+  p: Problem,
+  pkgId: string,
+  ownSecrets?: readonly SecretItemInfo[],
+): Problem {
+  const secrets = ownSecrets ?? [];
+  if (secrets.length > 0 && p.item !== undefined) {
+    const bareItem = p.item.startsWith(`${pkgId}#`)
+      ? p.item.slice(pkgId.length + 1)
+      : p.item;
+    if (secrets.some((s) => s.id === bareItem)) {
+      return {
+        level: p.level,
+        message: "a secret item has a problem",
+        ...(p.package !== undefined ? { package: p.package } : {}),
+        ...(p.file !== undefined ? { file: p.file } : {}),
+        ...(p.line !== undefined ? { line: p.line } : {}),
+      };
+    }
+  }
+
   const hasForeign = (text: string | undefined): boolean => {
     if (!text) return false;
     for (const m of text.matchAll(FOREIGN_REF_RE)) {
@@ -203,34 +272,55 @@ export function sanitizePluginProblem(p: Problem, pkgId: string): Problem {
     }
     return false;
   };
-  if (!hasForeign(p.message) && !hasForeign(p.field) && !hasForeign(p.hint)) {
-    return p;
+
+  if (
+    textMentionsOwnSecret(p.message, pkgId, secrets) ||
+    textMentionsOwnSecret(p.field, pkgId, secrets)
+  ) {
+    return {
+      level: p.level,
+      message: "a secret item has a problem",
+      ...(p.package !== undefined ? { package: p.package } : {}),
+      ...(p.file !== undefined ? { file: p.file } : {}),
+      ...(p.line !== undefined ? { line: p.line } : {}),
+      ...(p.item !== undefined ? { item: p.item } : {}),
+    };
   }
-  const cleanField = p.field
-    ? p.field
-        .split(".")
-        .filter((seg) => !hasForeign(seg))
-        .join(".") || undefined
-    : undefined;
-  return {
-    level: p.level,
-    message: "target is not available",
-    ...(p.package !== undefined ? { package: p.package } : {}),
-    ...(p.file !== undefined ? { file: p.file } : {}),
-    ...(p.line !== undefined ? { line: p.line } : {}),
-    ...(p.item !== undefined ? { item: p.item } : {}),
-    ...(cleanField !== undefined ? { field: cleanField } : {}),
-  };
+
+  if (hasForeign(p.message) || hasForeign(p.field) || hasForeign(p.hint)) {
+    const cleanField = p.field
+      ? p.field
+          .split(".")
+          .filter((seg) => !hasForeign(seg))
+          .join(".") || undefined
+      : undefined;
+    return {
+      level: p.level,
+      message: "target is not available",
+      ...(p.package !== undefined ? { package: p.package } : {}),
+      ...(p.file !== undefined ? { file: p.file } : {}),
+      ...(p.line !== undefined ? { line: p.line } : {}),
+      ...(p.item !== undefined ? { item: p.item } : {}),
+      ...(cleanField !== undefined ? { field: cleanField } : {}),
+    };
+  }
+
+  if (textMentionsOwnSecret(p.hint, pkgId, secrets)) {
+    const { hint: _dropped, ...rest } = p;
+    return rest;
+  }
+  return p;
 }
 
 function sanitizeProblemsForPlayer(
   problems: readonly Problem[],
   worldId: string | undefined,
+  secretItemsByPkg: ReadonlyMap<string, readonly SecretItemInfo[]>,
 ): Problem[] {
   return problems.map((p) =>
     !p.package || p.package === worldId
       ? p
-      : sanitizePluginProblem(p, p.package),
+      : sanitizePluginProblem(p, p.package, secretItemsByPkg.get(p.package)),
   );
 }
 
@@ -241,6 +331,7 @@ function assemble(
   brought?: ReadonlyMap<string, Item>,
   replacing?: Readonly<Record<string, string>>,
   sanitizeForPlayer = false,
+  secretItemsByPkg: ReadonlyMap<string, readonly SecretItemInfo[]> = new Map(),
 ): {
   readonly library: Library;
   readonly originals: ReadonlyMap<string, TriggerItem>;
@@ -265,8 +356,9 @@ function assemble(
     }
   }
 
-  // Restore missing brought entities before resolving `stock` and `at` so active
-  // packages can still reference them; strip `byOwner` on restored uninstalled things.
+  // Restore missing brought entities (and preserve original entities if a
+  // reinstalled package reused the same ID for a different type) before
+  // resolving `stock` and `at`; strip `byOwner` on restored things.
   const restoredRefs = new Set<string>();
   if (brought) {
     for (const [ref, entity] of brought) {
@@ -277,7 +369,16 @@ function assemble(
       ) {
         continue;
       }
-      if (items.has(ref)) continue;
+      const existing = items.get(ref);
+      if (existing !== undefined) {
+        if (existing.type === entity.type) continue;
+        reportAt(
+          problems,
+          itemWho(existing),
+          `item "${existing.id}" changed type from "${entity.type}" to "${existing.type}"; keeping the original ${entity.type} from this game and skipping this item`,
+          { field: "type", notice: true },
+        );
+      }
       restoredRefs.add(ref);
       const restored: Item =
         entity.type === "thing"
@@ -437,7 +538,7 @@ function assemble(
       ...base,
       ...starts,
       problems: sanitizeForPlayer
-        ? sanitizeProblemsForPlayer(problems, worldId)
+        ? sanitizeProblemsForPlayer(problems, worldId, secretItemsByPkg)
         : problems,
     }),
     originals,
@@ -545,8 +646,7 @@ function resolveReplacements(
       package: item.package,
       sourceRef: item.ref,
       target: targetRef,
-      trigger: merged.trigger,
-      inherited: merged.inherited,
+      trigger: merged,
     };
     const list = byTarget.get(targetRef);
     if (list) list.push(entry);

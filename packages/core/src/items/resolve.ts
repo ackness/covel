@@ -72,26 +72,48 @@ function buildTriggers(
   return new Map(list.map((t) => [t.ref, t]));
 }
 
-function deriveItemSteps(item: OtherItem, typeItem: TypeItem): TriggerItem[] {
-  const eventEntry = Object.entries(typeItem.fields).find(
+export interface ItemEventField {
+  readonly field: string;
+  readonly kind: "list" | "single";
+  readonly events: readonly string[];
+}
+
+/** Extracts the `means: "event"` field and non-empty trimmed event sentences of a typed item. */
+export function extractEventField(
+  item: OtherItem,
+  typeItem: TypeItem,
+): ItemEventField | undefined {
+  const entry = Object.entries(typeItem.fields).find(
     ([, spec]) => spec.means === "event",
   );
-  if (!eventEntry) return [];
-  const [fieldName, fieldSpec] = eventEntry;
-  const raw = Object.hasOwn(item.data, fieldName)
-    ? item.data[fieldName]
-    : undefined;
-  const rawList =
+  if (!entry) return undefined;
+  const [field, fieldSpec] = entry;
+  const kind: "list" | "single" | undefined =
     fieldSpec.spec.kind === "text"
+      ? "single"
+      : fieldSpec.spec.kind === "list"
+        ? "list"
+        : undefined;
+  if (!kind) return undefined;
+  const raw = Object.hasOwn(item.data, field) ? item.data[field] : undefined;
+  const rawList =
+    kind === "single"
       ? typeof raw === "string"
         ? [raw]
         : []
-      : fieldSpec.spec.kind === "list" && Array.isArray(raw)
+      : Array.isArray(raw)
         ? raw
         : [];
-  const sentences = rawList
+  const events = rawList
     .filter((s): s is string => typeof s === "string" && s.trim().length > 0)
     .map((s) => s.trim());
+  return { field, kind, events };
+}
+
+function deriveItemSteps(item: OtherItem, typeItem: TypeItem): TriggerItem[] {
+  const extracted = extractEventField(item, typeItem);
+  if (!extracted) return [];
+  const { field: fieldName, events: sentences } = extracted;
   const count = sentences.length;
   return sentences.map((sentence, i): TriggerItem => {
     const index = i + 1;

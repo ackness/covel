@@ -91,10 +91,7 @@ export const ownerPackageOf = (by: Actor): string | undefined =>
  * Resolves the acting package for permission checks. Replaced triggers keep
  * the world's ref for bookkeeping while carrying the extension's `.package`.
  */
-export const actorPackageOf = (
-  by: Actor,
-  library: Library,
-): string | undefined =>
+const actorPackageOf = (by: Actor, library: Library): string | undefined =>
   by.kind === "trigger"
     ? (library.triggers.get(by.ref)?.package ?? packageOf(by.ref))
     : ownerPackageOf(by);
