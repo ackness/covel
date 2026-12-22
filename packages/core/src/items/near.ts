@@ -33,6 +33,8 @@ export function nearest(
   candidates: Iterable<string>,
   limit = 3,
 ): string[] {
+  // Nobody mistypes a name this long, and comparing it would take a while.
+  if (query.length > 200) return [];
   const q = query.toLowerCase();
   const hits: { name: string; score: number }[] = [];
   for (const name of new Set(candidates)) {

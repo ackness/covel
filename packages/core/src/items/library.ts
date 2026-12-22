@@ -13,7 +13,7 @@ import {
   type Problem,
   type TypeItem,
 } from "../types.js";
-import { allMisfits } from "../values.js";
+import { allMisfits, isRecord } from "../values.js";
 import { readFields } from "./fields.js";
 import { fieldHint, hintOf, nearest } from "./near.js";
 import { createReporter, reportAt, type Report } from "./report.js";
@@ -50,7 +50,8 @@ export function buildLibrary(
     options?.code && options.code !== "unchecked" ? options.code : undefined;
 
   // Also those of packages that stay inactive: their authors need them most.
-  for (const pkg of packages) problems.push(...pkg.problems);
+  for (const pkg of packages)
+    for (const problem of pkg.problems) problems.push(problem);
   const active = chooseActive(packages, codeMap, unchecked, problems);
 
   const code = loadCode(active, codeMap, unchecked, problems);
@@ -66,17 +67,20 @@ export function buildLibrary(
     guards: code.guards,
     turnEnds: code.turnEnds,
   };
-  const names = makeLibrary(base);
-  for (const item of [...items.values()]) {
+  // Names mean the same for every item, also when some of them turn out broken.
+  const names = makeLibrary({ ...base, items: new Map(items) });
+  for (const item of names.items.values()) {
     if (item.type !== "trigger") continue;
     const resolved = resolveTrigger(item, names, code.uncheckedCode, problems);
     if (resolved) items.set(item.ref, resolved);
     else items.delete(item.ref);
   }
-  resolveAbout(items, names, problems);
+  resolveAbout(items, makeLibrary(base), problems);
   matchTypes(items, problems);
-  const { packageInfos, start } = resolveStarts(active, names, problems);
-  return makeLibrary({ ...base, packages: packageInfos, start });
+  return makeLibrary({
+    ...base,
+    ...resolveStarts(active, makeLibrary(base), problems),
+  });
 }
 
 function chooseActive(
@@ -100,12 +104,14 @@ function chooseActive(
         );
       continue;
     }
-    // Playing requires code/ modules so package guards are never silently skipped.
-    if (!unchecked && pkg.hasCode && !codeMap?.has(info.id)) {
+    // Without its guard a package would have to accept changes it forbids.
+    const fault =
+      !unchecked && pkg.hasCode ? codeFault(codeMap?.get(info.id)) : undefined;
+    if (fault) {
       reportAt(
         problems,
         { package: info.id, source: { file: "code/index.js" } },
-        `package "${info.id}" has code/ that was not provided`,
+        `package "${info.id}" stays inactive: ${fault}`,
       );
       continue;
     }
@@ -138,6 +144,14 @@ function chooseActive(
   return active;
 }
 
+function codeFault(code: unknown): string | undefined {
+  if (code === undefined) return "its code/ was not provided";
+  if (!isRecord(code)) return "code/index.js has no object as default export";
+  return code.guard !== undefined && typeof code.guard !== "function"
+    ? '"guard" must be a function'
+    : undefined;
+}
+
 function loadCode(
   active: ReadonlyMap<string, LoadedPackage>,
   codeMap: ReadonlyMap<string, PackageCode> | undefined,
@@ -158,13 +172,7 @@ function loadCode(
     const mod = codeMap?.get(id);
     if (!mod) continue;
     const src = { package: id, source: { file: "code/index.js" } };
-    if (mod.guard !== undefined) {
-      if (typeof mod.guard === "function") guards.set(id, mod.guard);
-      else
-        reportAt(problems, src, '"guard" must be a function', {
-          field: "guard",
-        });
-    }
+    if (mod.guard) guards.set(id, mod.guard);
     if (mod.onTurnEnd !== undefined) {
       if (typeof mod.onTurnEnd === "function") turnEnds.set(id, mod.onTurnEnd);
       else
@@ -281,39 +289,32 @@ function resolveStarts(
   library: Library,
   problems: Problem[],
 ) {
-  const packageInfos: PackageInfo[] = [];
-  const declared: string[] = [];
-  const resolved: string[] = [];
-  for (const pkg of active.values()) {
+  const worlds: { readonly id: string; readonly start: string }[] = [];
+  const packages = [...active.values()].map((pkg): PackageInfo => {
     const info = pkg.info!;
-    if (info.start === undefined) {
-      packageInfos.push(info);
-      continue;
+    if (info.start === undefined) return info;
+    const found = library.resolve(info.start, info.id);
+    if (found.ok) {
+      worlds.push({ id: info.id, start: found.ref });
+      return info;
     }
-    declared.push(info.id);
-    const res = library.resolve(info.start, info.id);
-    if (res.ok) {
-      resolved.push(res.ref);
-      packageInfos.push(info);
-    } else {
-      reportAt(
-        problems,
-        { package: info.id, source: info.source },
-        `start item "${info.start}" does not exist`,
-        { field: "start", hint: hintOf(res.candidates) },
-      );
-      const { start: _drop, ...withoutStart } = info;
-      packageInfos.push(withoutStart);
-    }
-  }
-  let start: string | undefined;
-  if (declared.length > 1)
+    reportAt(
+      problems,
+      { package: info.id, source: info.source },
+      `start item "${info.start}" does not exist`,
+      { field: "start", hint: hintOf(found.candidates) },
+    );
+    return { ...info, start: undefined };
+  });
+  if (worlds.length > 1) {
+    const ids = worlds.map((world) => world.id).sort();
     reportAt(
       problems,
       { source: { file: "package.yaml" } },
-      `several active packages define "start": ${[...declared].sort().join(", ")}`,
+      `several active packages define "start": ${ids.join(", ")}`,
       { field: "start" },
     );
-  else if (declared.length === 1 && resolved.length === 1) start = resolved[0];
-  return { packageInfos, start };
+  }
+  const start = worlds.length === 1 ? worlds[0]!.start : undefined;
+  return { packages, start };
 }

@@ -122,6 +122,38 @@ describe("buildLibrary: packages, needs, start and order independence", () => {
     expect(lib.problems.map((p) => p.item)).toContain("oil");
   });
 
+  it("means the same whatever order packages with broken items come in", () => {
+    const a = pack({
+      "package.yaml": "id: a\nneeds: [b, harbor]\n",
+      "t.yaml":
+        "items:\n  - { type: trigger, id: t, when: { b#bad: 1 }, do: [{ tell: x }] }\n",
+      "n.md": "---\nabout: harbor#mara\n---\nOne.",
+    });
+    const b = pack({
+      "package.yaml": "id: b\nneeds: [harbor]\n",
+      "t.yaml":
+        "items:\n  - { type: trigger, id: bad, when: { none: 1 }, do: [{ tell: x }] }\n",
+      "n.md": "---\nabout: harbor#mara\n---\nTwo.",
+    });
+    const orders = [
+      buildLibrary([worldA, a, b]),
+      buildLibrary([b, a, worldA]),
+    ].map((lib) => ({
+      about: lib.about("harbor#mara").map((i) => i.ref),
+      messages: lib.problems.map((p) => p.message).sort(),
+    }));
+    expect(orders[0]?.about).toEqual(["a#n", "b#n"]);
+    expect(orders[1]).toEqual(orders[0]);
+  });
+
+  it("survives a package with more problems than a function takes arguments", () => {
+    const list = "  - 1\n".repeat(130_000);
+    const flood = pack({ "package.yaml": `id: flood\nitems:\n${list}` });
+    const lib = buildLibrary([flood, worldA]);
+    expect(lib.start).toBe("harbor#arrival");
+    expect(lib.problems.length).toBe(130_000);
+  });
+
   it("errors when start is missing or multiple packages define start", () => {
     const badStart = pack({
       "package.yaml": "id: broken-start\nstart: arival\n",
@@ -251,6 +283,34 @@ describe("buildLibrary, extendLibrary, restrictLibrary and locate", () => {
     });
   });
 
+  it("leaves no name of a hidden item in what stays visible", () => {
+    const world = pack({
+      "package.yaml": "id: w\nstart: arrival\n",
+      "arrival.md": "---\nid: arrival\nabout: ghost\n---\nFog.",
+      "ghost.md": "---\ntype: character\nid: ghost\nsecret: true\n---\nCold.",
+      "rest.yaml": [
+        "items:",
+        "  - { type: type, id: rite, secret: true, fields: { cost: number } }",
+        "  - { type: rite, id: vigil, cost: 1 }",
+        "  - { type: state, id: hoard, secret: true, value: 1 }",
+        "  - { type: trigger, id: poor, when: { hoard: 0 }, do: [{ tell: x }] }",
+        "  - id: seen",
+        "    type: trigger",
+        "    when: Somebody sees the light.",
+        "    do: [{ add: { hoard: 1 } }]",
+        "  - { id: typo, about: gohst }",
+      ].join("\n"),
+    });
+    const full = buildLibrary([world]);
+    expect(full.items.get("w#vigil")).toMatchObject({ definedBy: "w#rite" });
+    const text = JSON.stringify([
+      ...restrictLibrary(full, (item) => !item.secret).items.values(),
+      ...restrictLibrary(full, (item) => !item.secret).problems,
+    ]);
+    expect(text).toContain("Somebody sees the light.");
+    expect(text).not.toMatch(/ghost|hoard|w#rite/);
+  });
+
   it("locates states, character keys (by ID or agent display name), wildcards and paths", () => {
     const lib = buildLibrary([worldA, weatherPkg]);
     const health = lib.items.get("harbor#health")!;
@@ -370,6 +430,15 @@ describe("buildLibrary, extendLibrary, restrictLibrary and locate", () => {
       ["uses-dice", "package.yaml"],
     ]);
 
+    // A package whose guard cannot run must not play without it.
+    for (const broken of [null, "code", { guard: false }]) {
+      const lib = buildLibrary([dice, usesDice], {
+        code: new Map([["covel/dice", broken as unknown as PackageCode]]),
+      });
+      expect(lib.packages).toEqual([]);
+      expect(lib.abilities.size).toBe(0);
+    }
+
     const unchecked = buildLibrary([dice, usesDice], { code: "unchecked" });
     expect(unchecked.problems).toEqual([]);
     const trig = unchecked.items.get("uses-dice#roll-on-turn-2") as TriggerItem;
@@ -434,6 +503,41 @@ describe("buildLibrary: triggers", () => {
     });
     expect(trig.do).toEqual([
       { kind: "add", state: "harbor#health[harbor#mara].hp", value: -1 },
+    ]);
+  });
+
+  it("points at the written field, also where entries were taken apart", () => {
+    const lib = buildLibrary([
+      pack({
+        "package.yaml": "id: p\n",
+        "s.yaml": [
+          "items:",
+          "  - { type: state, id: oil, value: 1 }",
+          "  - { type: state, id: bag, value: {} }",
+          "  - type: trigger",
+          "    id: t",
+          "    when:",
+          "      oil: 1",
+          "      other: 2",
+          "    do:",
+          "      - set:",
+          "          oil: 2",
+          "          missing: 3",
+          "      - tell: x",
+          "  - type: trigger",
+          "    id: deep",
+          "    when: { oil: 1 }",
+          "    do:",
+          "      - tell: x",
+          "      - set: { bag.a.b.c.d.e.f.g: 1 }",
+        ].join("\n"),
+      }),
+    ]);
+    // The path of the last one is deeper than any value may be.
+    expect(lib.problems.map((p) => [p.item, p.line, p.field])).toEqual([
+      ["deep", 19, "do[1].set.bag.a.b.c.d.e.f.g"],
+      ["t", 8, "when.other"],
+      ["t", 12, "do[0].set.missing"],
     ]);
   });
 

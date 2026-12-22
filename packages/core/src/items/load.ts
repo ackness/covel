@@ -10,7 +10,7 @@ import {
   type Problem,
   type Source,
 } from "../types.js";
-import { isRecord } from "../values.js";
+import { isRecord, toJson } from "../values.js";
 import { nearest } from "./near.js";
 import { readItem } from "./read-item.js";
 import {
@@ -56,7 +56,7 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
       reportAt(
         problems,
         { package: info.id, item: item.id, source: item.source },
-        `duplicate item id "${item.id}" at ${loc(secondFile, secondLine)} (first defined at ${loc(first?.file ?? "", first?.line)})`,
+        `duplicate item id "${item.id}" at ${loc(secondFile, secondLine)} (first defined at ${loc(first?.file ?? "", lineAt(first, "id"))})`,
         { field: "id" },
       );
       return;
@@ -68,8 +68,7 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
   if (inlineItems)
     readItemList(
       inlineItems,
-      doc,
-      { pkg: info.id, file: "package.yaml", inheritRoot: false },
+      { pkg: info.id, file: "package.yaml", doc, defaults: {} },
       add,
       problems,
     );
@@ -101,9 +100,8 @@ function readManifest(text: string, problems: Problem[]) {
   const fileRep = createReporter(problems, {
     source: { file: "package.yaml" },
   });
-  const docs = parseDocs(text, "yaml", fileRep.report);
-  if (!docs) return undefined;
-  const doc = docs[0];
+  const [doc, second] = parseDocs(text, "yaml", fileRep.report);
+  if (!doc && fileRep.failed()) return undefined;
   if (!doc || !isRecord(doc.value))
     return fileRep.report("package.yaml must be a mapping", {
       line: doc?.line ?? 1,
@@ -115,8 +113,13 @@ function readManifest(text: string, problems: Problem[]) {
     fields: doc.fields,
   };
   const rep = createReporter(problems, { source });
+  if (second)
+    rep.report('package.yaml holds one document; put its items under "items"', {
+      line: second.line,
+    });
+  const { items: rawItems, ...head } = doc.value;
   // Only `id` is fatal; any other bad manifest field is a notice and ignored.
-  const r = reader(doc.value, rep.report, true);
+  const r = reader(plainFields(head, rep.report), rep.report, true);
   const rawId = r.raw("id");
   if (rawId === undefined)
     return rep.report('package.yaml needs "id"', { field: "id" });
@@ -139,7 +142,6 @@ function readManifest(text: string, problems: Problem[]) {
             notice: true,
           })
         : undefined;
-  const rawItems = r.raw("items");
   const inlineItems = Array.isArray(rawItems)
     ? rawItems
     : rawItems !== undefined
@@ -197,19 +199,25 @@ function readMarkdown(
   let data: Readonly<Record<string, Json>> = {};
   let fields: Readonly<Record<string, number>> | undefined;
   if (split.frontmatter?.trim()) {
-    const docs = parseDocs(
+    const [doc] = parseDocs(
       split.frontmatter,
       "yaml",
       rep.report,
       split.lineOffset,
     );
-    if (!docs) return;
-    if (docs[0]) {
-      if (!isRecord(docs[0].value))
+    if (rep.failed()) return;
+    if (doc) {
+      if (!isRecord(doc.value))
         return void rep.report("frontmatter must be a mapping", {
-          line: docs[0].line,
+          line: doc.line,
         });
-      [data, fields] = [docs[0].value, docs[0].fields];
+      fields = doc.fields;
+      const own = createReporter(problems, {
+        package: pkg,
+        source: { file, fields },
+      });
+      data = plainFields(doc.value, own.report);
+      if (own.failed()) return;
     }
   }
   const item = readItem(data, problems, {
@@ -230,9 +238,7 @@ function readStructured(
   problems: Problem[],
 ) {
   const rep = createReporter(problems, { package: pkg, source: { file } });
-  const docs = parseDocs(content, format, rep.report);
-  if (!docs) return;
-  for (const doc of docs) {
+  for (const doc of parseDocs(content, format, rep.report)) {
     if (!isRecord(doc.value)) {
       rep.report('item file must be a mapping with an "items" list', {
         line: doc.line,
@@ -257,60 +263,68 @@ function readStructured(
       });
       continue;
     }
-    readItemList(
-      doc.value.items,
-      doc,
-      { pkg, file, inheritRoot: true },
-      add,
-      problems,
-    );
+    const { items, ...head } = doc.value;
+    const own = createReporter(problems, {
+      package: pkg,
+      source: { file, line: doc.line, fields: doc.fields },
+    });
+    const defaults = plainFields(head, own.report);
+    // Without one of their defaults the items would mean something else.
+    if (own.failed()) continue;
+    readItemList(items, { pkg, file, doc, defaults }, add, problems);
   }
 }
 
+/** Checks a mapping field by field, so that a report can name the bad one. */
+function plainFields(raw: object, report: Report): Record<string, Json> {
+  const fields: [string, Json][] = [];
+  for (const [name, value] of Object.entries(raw)) {
+    const plain = toJson(value);
+    if (plain.ok) fields.push([name, plain.value]);
+    else report(`"${name}" ${plain.reason}`, { field: name });
+  }
+  return Object.fromEntries(fields);
+}
+
 function readItemList(
-  list: readonly Json[],
-  doc: ParsedDoc,
-  ctx: { pkg: string; file: string; inheritRoot: boolean },
+  list: readonly unknown[],
+  from: {
+    readonly pkg: string;
+    readonly file: string;
+    readonly doc: ParsedDoc;
+    readonly defaults: Readonly<Record<string, Json>>;
+  },
   add: (item: Item) => void,
   problems: Problem[],
 ) {
-  const defaults =
-    ctx.inheritRoot && isRecord(doc.value)
-      ? Object.entries(doc.value).filter(([k]) => k !== "items")
-      : [];
-  const rootLines = ctx.inheritRoot
-    ? Object.entries(doc.fields).filter(
-        ([k]) => k !== "items" && !k.startsWith("items["),
-      )
-    : [];
+  const { pkg, file, doc, defaults } = from;
+  const defaultLines: [string, number][] = [];
+  const entryLines = list.map((): [string, number][] => []);
+  for (const [field, line] of Object.entries(doc.fields)) {
+    const [, index, name] = /^items\[(\d+)\](?:\.(.*))?$/s.exec(field) ?? [];
+    if (index !== undefined)
+      entryLines[Number(index)]?.push([name ?? "", line]);
+    else if (Object.hasOwn(defaults, lineOwner(field)))
+      defaultLines.push([field, line]);
+  }
   list.forEach((entry, i) => {
-    const prefix = `items[${i}]`;
-    const line = doc.fields[prefix] ?? doc.line;
+    const { "": line = doc.line, ...fields } = Object.fromEntries([
+      ...defaultLines,
+      ...entryLines[i]!,
+    ]);
+    const source: Source = { file, line, fields };
+    const rep = createReporter(problems, { package: pkg, source });
     if (!isRecord(entry))
-      return void reportAt(
-        problems,
-        { package: ctx.pkg, source: { file: ctx.file } },
-        'each entry in "items" must be a mapping',
-        { line },
-      );
-    const ownLines = Object.entries(doc.fields)
-      .filter(([k]) => k.startsWith(`${prefix}.`))
-      .map(([k, v]) => [k.slice(prefix.length + 1), v] as const);
-    const item = readItem(
-      Object.fromEntries([...defaults, ...Object.entries(entry)]),
-      problems,
-      {
-        pkg: ctx.pkg,
-        source: {
-          file: ctx.file,
-          line,
-          fields: Object.fromEntries([...rootLines, ...ownLines]),
-        },
-      },
-    );
+      return void rep.report('each entry in "items" must be a mapping');
+    const own = plainFields(entry, rep.report);
+    if (rep.failed()) return;
+    const item = readItem({ ...defaults, ...own }, problems, { pkg, source });
     if (item) add(item);
   });
 }
+
+/** The top-level field that a line such as "fields.hp.min" belongs to. */
+const lineOwner = (field: string) => field.split(/[.[]/, 1)[0]!;
 
 const isIgnoredPath = (p: string) => {
   const s = p.split("/");

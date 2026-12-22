@@ -154,10 +154,17 @@ function withKindsOf(
     return kind ? [[name, { kind }] as const] : [];
   });
   const kinds = new Map(shown);
-  const written = Object.entries(fields).map(([name, spec]) => [
-    name,
-    isRecord(spec) ? { ...kinds.get(name), ...spec } : spec,
-  ]);
+  const written = Object.entries(fields).map(([name, spec]): [string, Json] => {
+    if (!isRecord(spec)) return [name, spec];
+    const full = { ...kinds.get(name), ...spec };
+    const value = Object.hasOwn(initial, name) ? initial[name] : undefined;
+    return [
+      name,
+      isRecord(value) && spec.fields !== undefined
+        ? { ...full, fields: withKindsOf(value, spec.fields) }
+        : full,
+    ];
+  });
   return Object.fromEntries([
     ...written,
     ...shown.filter(([name]) => !Object.hasOwn(fields, name)),

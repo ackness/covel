@@ -44,7 +44,8 @@ Everything in a package is an item: a `type`, an `id` and content.
 - A Markdown file is one item. Its body is the item's `text`; frontmatter holds
   the other fields. Without frontmatter it is a `note` named after the file.
 - A YAML or JSON file holds a list in `items`. Every other field of the file is
-  a default for all of its items. A YAML file can hold several documents.
+  a default for all of its items. A YAML file can hold several documents;
+  only `package.yaml` is always one.
 
 File and folder names mean nothing, except `code/`, `assets/`, `locales/`,
 `setup.md` and `README.md`.
@@ -87,6 +88,8 @@ items:
     min: 0
     max: 100
     rule: 灯塔每亮一小时大约用掉 5，有人添油时增加。
+  - id: harbor-open
+    value: true
   - id: sky
     value: 晴
     options: [晴, 雨, 雾]
@@ -165,7 +168,8 @@ write its full name, `covel/weather#weather`.
 
 Inside a package use the bare `id`; it only ever means an item of the same
 package. For another package's item write `package#id`. Type names are the
-exception: a bare type name finds the one active package that defines it. `health[mara].hp` reaches into one character's record.
+exception: a bare type name means the type this package defines itself, or else
+the one active package that defines it. `health[mara].hp` reaches into one character's record.
 
 Extensions only add. No package can change or remove another package's items.
 

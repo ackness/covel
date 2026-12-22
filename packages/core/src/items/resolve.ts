@@ -48,6 +48,9 @@ export function makeLibrary(parts: Parts): Library {
     if (list) list.push(item);
     else aboutMap.set(item.about, [item]);
   }
+  // Not the order in which packages happened to be given.
+  for (const list of aboutMap.values())
+    list.sort((a, b) => (a.ref < b.ref ? -1 : 1));
   return {
     ...parts,
     resolve: (name, from) => resolveEntry(parts.items, name, from, true),
@@ -67,16 +70,37 @@ export function extendLibrary(
   return makeLibrary({ ...library, items });
 }
 
-/** A view containing only items for which `sees` is true. */
+/**
+ * A view containing only items for which `sees` is true. What is left does not
+ * name hidden items either: links to them are gone, and of the triggers only
+ * the sentences remain, since only those are read by anyone but the kernel.
+ */
 export function restrictLibrary(
   library: Library,
   sees: (item: Item) => boolean,
 ): Library {
+  const seen = new Set<string>();
+  for (const item of library.items.values()) if (sees(item)) seen.add(item.ref);
+  const known = (ref?: string) => (ref && seen.has(ref) ? ref : undefined);
+
   const items = new Map<string, Item>();
-  for (const [ref, item] of library.items) if (sees(item)) items.set(ref, item);
-  const start =
-    library.start && items.has(library.start) ? library.start : undefined;
-  return makeLibrary({ ...library, start, items });
+  for (const ref of seen) {
+    const item = library.items.get(ref)!;
+    // The source lists every written field, for reports to the author only.
+    const plain = { ...item, about: known(item.about), source: undefined };
+    if (plain.type === "other")
+      items.set(ref, { ...plain, definedBy: known(plain.definedBy) });
+    else if (plain.type !== "trigger") items.set(ref, plain);
+    else if (typeof plain.when === "string")
+      items.set(ref, { ...plain, do: [] });
+  }
+  const start = known(library.start);
+  const packages = library.packages.map((info) => ({
+    ...info,
+    start: info.start && start,
+    source: undefined,
+  }));
+  return makeLibrary({ ...library, packages, problems: [], start, items });
 }
 
 /**
@@ -193,10 +217,9 @@ function closest(
   );
   const labels = (e: Entry) => [e.ref, e.id ?? e.name, e.name];
   const known = entries.flatMap(labels);
-  const near = [
-    ...nearest(name, known),
-    ...nearest(name.slice(name.indexOf("#") + 1), known),
-  ];
+  const short = name.slice(name.indexOf("#") + 1);
+  const near = nearest(name, known);
+  if (short !== name) near.push(...nearest(short, known));
   const refs = near.flatMap((label) =>
     entries.filter((e) => labels(e).includes(label)).map((e) => e.ref),
   );
