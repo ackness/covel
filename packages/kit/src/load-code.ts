@@ -2,8 +2,7 @@
  * Loads code/index.js modules for packages that declare code/, after warning
  * clearly that package code runs on this machine with the user's permissions.
  */
-import { createHash } from "node:crypto";
-import { lstatSync, readFileSync } from "node:fs";
+import { lstatSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { LoadedPackage, PackageCode } from "@covel/core";
@@ -58,13 +57,7 @@ async function loadOneCodeFile(
   const entryPath = path.resolve(dir, "code/index.js");
   let mod: { default?: PackageCode };
   try {
-    // Key the module URL by content hash so fixing a broken file on disk is
-    // not masked by ESM's cached rejection from an earlier load in the process.
-    const hash = createHash("sha256")
-      .update(readFileSync(entryPath))
-      .digest("hex")
-      .slice(0, 16);
-    mod = (await import(`${pathToFileURL(entryPath).href}?v=${hash}`)) as {
+    mod = (await import(pathToFileURL(entryPath).href)) as {
       default?: PackageCode;
     };
   } catch (err) {

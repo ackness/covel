@@ -76,10 +76,126 @@ export function mentionsAnySecret(
   return false;
 }
 
+/** Finds the confirmed world `LoadedRule` that compiled `triggerRef`, if any. */
+export function findConfirmedWorldRuleForTrigger(
+  worldPkg: LoadedPackage | undefined,
+  triggerRef: string,
+): LoadedRule | undefined {
+  if (!worldPkg?.info || worldPkg.info.kind !== "world") return undefined;
+  return worldPkg.rules.find(
+    (r) =>
+      r.status === "confirmed" &&
+      r.items.some((it) => it.type === "trigger" && it.ref === triggerRef),
+  );
+}
+
+/**
+ * True when any compiled trigger of `rule` references a secret item other than
+ * the rule's own generated counter states.
+ */
+function ruleReferencesSecretItem(
+  rule: LoadedRule,
+  library: Library,
+  originals: ReadonlyMap<string, TriggerItem>,
+): boolean {
+  const ownCounters = new Set(
+    rule.items.filter((i) => i.type === "state").map((i) => i.ref),
+  );
+
+  const isSecretRef = (rawRef: string, pkgId: string): boolean => {
+    const trimmed = rawRef.trim();
+    if (
+      !trimmed ||
+      trimmed === PLAYER ||
+      trimmed === NONE ||
+      trimmed === "turn"
+    ) {
+      return false;
+    }
+    const res = library.resolve(trimmed, pkgId);
+    const ref = res.ok
+      ? res.ref
+      : trimmed.includes("#")
+        ? trimmed
+        : `${pkgId}#${trimmed}`;
+    if (ownCounters.has(ref)) return false;
+    return library.items.get(ref)?.secret === true;
+  };
+
+  const isSecretStateRef = (rawState: string, pkgId: string): boolean => {
+    const trimmed = rawState.trim();
+    if (trimmed === "turn") return false;
+    const parsed = parseRef(trimmed);
+    if (!parsed) return isSecretRef(trimmed, pkgId);
+    const baseRef = parsed.package
+      ? `${parsed.package}#${parsed.id}`
+      : parsed.id;
+    if (isSecretRef(baseRef, pkgId)) return true;
+    return (
+      parsed.key !== undefined &&
+      parsed.key !== "*" &&
+      isSecretRef(parsed.key, pkgId)
+    );
+  };
+
+  const condRefsSecret = (cond: Condition, pkgId: string): boolean => {
+    if ("all" in cond) return cond.all.some((c) => condRefsSecret(c, pkgId));
+    if ("any" in cond) return cond.any.some((c) => condRefsSecret(c, pkgId));
+    if ("not" in cond) return condRefsSecret(cond.not, pkgId);
+    if ("has" in cond) {
+      return (
+        isSecretRef(cond.has.who, pkgId) || isSecretRef(cond.has.thing, pkgId)
+      );
+    }
+    if ("at" in cond) {
+      return (
+        isSecretRef(cond.at.who, pkgId) || isSecretRef(cond.at.place, pkgId)
+      );
+    }
+    return isSecretStateRef(cond.state, pkgId);
+  };
+
+  const actionRefsSecret = (action: TriggerAction, pkgId: string): boolean => {
+    switch (action.kind) {
+      case "set":
+      case "add":
+        return isSecretStateRef(action.state, pkgId);
+      case "give":
+        return (
+          isSecretRef(action.thing, pkgId) ||
+          isSecretRef(action.from, pkgId) ||
+          isSecretRef(action.to, pkgId)
+        );
+      case "reveal":
+        return true;
+      default:
+        return false;
+    }
+  };
+
+  for (const rawItem of rule.items) {
+    if (rawItem.type !== "trigger") continue;
+    const tr =
+      originals.get(rawItem.ref) ?? library.items.get(rawItem.ref) ?? rawItem;
+    if (tr.type !== "trigger") continue;
+    if (tr.secret) return true;
+    if (tr.each && isSecretRef(tr.each.type, tr.package)) return true;
+    if (tr.when && condRefsSecret(tr.when, tr.whenPackage ?? tr.package)) {
+      return true;
+    }
+    if (
+      tr.outcomes.some((o) => o.do.some((a) => actionRefsSecret(a, tr.package)))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Maps each replaceable world trigger ref to its safe public source sentence
  * when it came from a non-secret `type: rule` whose sentence mentions no
- * secret item of that world.
+ * secret item of that world and whose compiled items reference no secret item.
  */
 export function collectOriginalSentences(
   packages: Iterable<LoadedPackage>,
@@ -107,14 +223,10 @@ export function collectOriginalSentences(
   };
   for (const [ref, orig] of originals) {
     const worldPkg = pkgById.get(orig.package);
-    if (!worldPkg?.info || worldPkg.info.kind !== "world") continue;
-    const rule = worldPkg.rules.find(
-      (r) =>
-        r.status === "confirmed" &&
-        r.items.some((it) => it.type === "trigger" && it.ref === ref),
-    );
-    if (!rule || rule.secret) continue;
+    const rule = findConfirmedWorldRuleForTrigger(worldPkg, ref);
+    if (!rule || rule.secret || !worldPkg) continue;
     if (mentionsAnySecret(rule.sentence, worldItemsOf(worldPkg))) continue;
+    if (ruleReferencesSecretItem(rule, library, originals)) continue;
     out.set(ref, flatText(rule.sentence));
   }
   return out;

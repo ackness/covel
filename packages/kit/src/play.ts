@@ -347,35 +347,48 @@ async function handlePendingConsent(params: {
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     if (pending.packages.length === 0 && pending.conflicts.length === 0) break;
 
+    const activeIds = new Set(game.library.packages.map((p) => p.id));
     const chosen: string[] = [];
     for (const pkg of pending.packages) {
+      const alreadyActive = activeIds.has(pkg.id);
       io.write(formatPendingPackage(pkg, pkgNames, lang));
       if (agreedFlagSet.has(pkg.id)) {
         chosen.push(pkg.id);
       } else if (interactive && io.readLine && agreeFlags === undefined) {
-        const prompt = zh
-          ? `是否启用「${pkg.name}」？[y/N] `
-          : `Enable "${pkg.name}"? [y/N] `;
+        const prompt = alreadyActive
+          ? zh
+            ? `是否同意「${pkg.name}」的这些变更？[y/N] `
+            : `Accept these changes for "${pkg.name}"? [y/N] `
+          : zh
+            ? `是否启用「${pkg.name}」？[y/N] `
+            : `Enable "${pkg.name}"? [y/N] `;
         const ans = await io.readLine(prompt);
         if (ans !== null && /^(?:y|yes)$/i.test(ans.trim())) {
           chosen.push(pkg.id);
         } else {
           io.write(
-            zh
-              ? `已停用扩展「${pkg.name}」（${pkg.id}），世界照常运行。`
-              : `Skipped extension "${pkg.name}" (${pkg.id}); playing without it.`,
+            alreadyActive
+              ? zh
+                ? `「${pkg.name}」（${pkg.id}）照旧启用，新的变更未启用。`
+                : `Keeping "${pkg.name}" (${pkg.id}) as previously agreed; new changes stay inactive.`
+              : zh
+                ? `已停用扩展「${pkg.name}」（${pkg.id}），世界照常运行。`
+                : `Skipped extension "${pkg.name}" (${pkg.id}); playing without it.`,
           );
         }
       } else {
         io.write(
-          zh
-            ? `扩展「${pkg.name}」（${pkg.id}）未同意，暂不启用；加 --agree ${pkg.id} 以启用。`
-            : `Extension "${pkg.name}" (${pkg.id}) is inactive without consent; pass --agree ${pkg.id} to enable it.`,
+          alreadyActive
+            ? zh
+              ? `「${pkg.name}」（${pkg.id}）照旧启用，新的变更尚未同意；加 --agree ${pkg.id} 以同意。`
+              : `Extension "${pkg.name}" (${pkg.id}) stays active as previously agreed; pass --agree ${pkg.id} to accept the new changes.`
+            : zh
+              ? `扩展「${pkg.name}」（${pkg.id}）未同意，暂不启用；加 --agree ${pkg.id} 以启用。`
+              : `Extension "${pkg.name}" (${pkg.id}) is inactive without consent; pass --agree ${pkg.id} to enable it.`,
         );
       }
     }
 
-    const activeIds = new Set(game.library.packages.map((p) => p.id));
     const chosenSet = new Set(chosen);
     const replacing: Record<string, string> = {};
     for (const conflict of pending.conflicts) {
@@ -448,9 +461,14 @@ async function handlePendingConsent(params: {
 
   if (agreedFlagSet.size > 0) {
     const activeAfter = new Set(game.library.packages.map((p) => p.id));
+    const pendingAfter = new Set(game.pending().packages.map((p) => p.id));
     for (const id of agreedFlagSet) {
-      if (activeAfter.has(id)) continue;
-      io.error(`Warning: --agree package "${id}" was not enabled.`);
+      if (activeAfter.has(id) && !pendingAfter.has(id)) continue;
+      if (activeAfter.has(id)) {
+        io.error(`Warning: --agree package "${id}" changes were not applied.`);
+      } else {
+        io.error(`Warning: --agree package "${id}" was not enabled.`);
+      }
     }
   }
 }

@@ -3,6 +3,7 @@ export {
   describeEffect,
   describeRule,
   describeRuleItems,
+  findConfirmedWorldRuleForTrigger,
   findDuplicateGiveOverlaps,
   flatText,
   formatDuplicateGiveHints,

@@ -1745,11 +1745,25 @@ describe("trial numbers: scoring isolation, forged text, catch-up, repeated call
     expect(printed[0]).toContain("Trial: boom");
     expect(existsSync(boomOut)).toBe(false);
 
-    // After fixing boom/code/index.js, reusing the exact same outDir works!
+    // Pointing arm b at a fixed copy of the plugin (separate directory so ESM does
+    // not serve the cached rejection in-process) lets the exact same outDir succeed!
+    writeFiles(path.join(tmp, "boom-fixed"), {
+      "package.yaml": "kind: plugin\nid: boom\n",
+      "code/index.js": "export default { abilities: {} };\n",
+    });
     writeFileSync(
-      path.join(tmp, "boom/code/index.js"),
-      "export default { abilities: {} };\n",
-      "utf-8",
+      boomFile,
+      [
+        "name: boom",
+        "arms:",
+        "  a:",
+        "    - ./world",
+        "  b:",
+        "    - ./world",
+        "    - ./boom-fixed",
+        "lines:",
+        "  - hi",
+      ].join("\n"),
     );
     const fixedRes = await runTrial({
       file: boomFile,

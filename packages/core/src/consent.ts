@@ -17,6 +17,7 @@ import {
   collectOriginalSentences,
   describeEffect,
   describeRuleItems,
+  findConfirmedWorldRuleForTrigger,
   flatText,
   formatEffectWaitSuffix,
   mentionsAnySecret,
@@ -30,7 +31,6 @@ import type {
   Effect,
   Item,
   Json,
-  Library,
   LoadedPackage,
   OtherItem,
   Problem,
@@ -288,12 +288,9 @@ function canonicalOriginalWorldRule(
   if (!repl.inheritedConditionOrEvent) return undefined;
   const orig = assembled.originals.get(repl.target);
   if (!orig) return undefined;
-  const worldPkg = assembled.active.get(orig.package);
-  if (!worldPkg?.info || worldPkg.info.kind !== "world") return undefined;
-  const rule = worldPkg.rules.find(
-    (r) =>
-      r.status === "confirmed" &&
-      r.items.some((it) => it.type === "trigger" && it.ref === orig.ref),
+  const rule = findConfirmedWorldRuleForTrigger(
+    assembled.active.get(orig.package),
+    orig.ref,
   );
   if (!rule) return undefined;
 
@@ -412,6 +409,7 @@ function collectConsentForPackage(
   pkgId: string,
   assembled: AssembledLibrary,
   language: string,
+  originalSentences: ReadonlyMap<string, string>,
 ): PackageConsent {
   const pkg = assembled.active.get(pkgId);
   if (!pkg?.info || pkg.info.kind === "world") {
@@ -421,11 +419,6 @@ function collectConsentForPackage(
   const lang = pickPlainLanguage(language, pkg.info.name);
   const secretText = secretLabel(lang);
   const allItems = [...assembled.library.items.values()];
-  const originalSentences = collectOriginalSentences(
-    assembled.active.values(),
-    assembled.library,
-    assembled.originals,
-  );
   const descCtx: DescribeContext = {
     library: assembled.library,
     package: pkg,
@@ -695,19 +688,32 @@ export function resolveGameLibraries(opts: {
 
   let pool = [...allRes.active.values()];
   let cur = allRes;
+  const sentencesCache = new Map<AssembledLibrary, Map<string, string>>();
+  const sentencesFor = (a: AssembledLibrary): Map<string, string> => {
+    let cached = sentencesCache.get(a);
+    if (!cached) {
+      cached = collectOriginalSentences(
+        a.active.values(),
+        a.library,
+        a.originals,
+      );
+      sentencesCache.set(a, cached);
+    }
+    return cached;
+  };
+  const dropped = new Map<string, LoadedPackage>();
   const unagreed = new Map<
     string,
     {
       readonly pkg: LoadedPackage;
       readonly consent: PackageConsent;
       readonly assembled: AssembledLibrary;
-      readonly library: Library;
-      readonly originals: ReadonlyMap<string, TriggerItem>;
     }
   >();
   const extraRepls = new Map<string, Map<string, ResolvedReplacement>>();
   const recordRepls = (
     repls: ReadonlyMap<string, readonly ResolvedReplacement[]>,
+    onlyPkg?: string,
   ) => {
     for (const [target, list] of repls) {
       let byPkg = extraRepls.get(target);
@@ -716,32 +722,36 @@ export function resolveGameLibraries(opts: {
         extraRepls.set(target, byPkg);
       }
       for (const r of list) {
-        if (!byPkg.has(r.package)) byPkg.set(r.package, r);
+        if (onlyPkg !== undefined && r.package !== onlyPkg) continue;
+        byPkg.set(r.package, r);
       }
     }
   };
 
   for (;;) {
     recordRepls(cur.replacements);
+    const curSentences = sentencesFor(cur);
     const dropNow = new Set<string>();
     for (const pkgId of cur.active.keys()) {
       const pkg = cur.active.get(pkgId)!;
       if (pkg.info!.kind === "world") continue;
-      const consent = collectConsentForPackage(pkgId, cur, language);
+      const consent = collectConsentForPackage(
+        pkgId,
+        cur,
+        language,
+        curSentences,
+      );
       const agreedKeys = Object.hasOwn(agreed, pkgId)
         ? agreed[pkgId]
         : undefined;
       if (!isConsentSatisfied(consent.items, agreedKeys)) {
         dropNow.add(pkgId);
-        if (!unagreed.has(pkgId)) {
-          unagreed.set(pkgId, {
-            pkg,
-            consent,
-            assembled: cur,
-            library: cur.library,
-            originals: cur.originals,
-          });
-        }
+        // Keep the latest consent computed before this package was dropped.
+        unagreed.set(pkgId, {
+          pkg,
+          consent,
+          assembled: cur,
+        });
       }
     }
     if (dropNow.size === 0) break;
@@ -760,6 +770,9 @@ export function resolveGameLibraries(opts: {
       }
       if (!grew) break;
     }
+    for (const pkg of pool) {
+      if (removed.has(pkg.info!.id)) dropped.set(pkg.info!.id, pkg);
+    }
     pool = pool.filter((p) => !removed.has(p.info!.id));
     cur = assembleLibrary(pool, {
       preparedCode,
@@ -768,6 +781,103 @@ export function resolveGameLibraries(opts: {
       replacing,
       sanitizeForPlayer: true,
     });
+  }
+
+  // Re-try dropped packages (including cascade-dropped zero-consent dependents)
+  // in deterministic ID order against the active set so refusing an executor
+  // plugin never keeps an agreed effect plugin stuck in `stale`.
+  const droppedIds = [...dropped.keys()].sort(cmpRef);
+  for (;;) {
+    let added = false;
+    const pendingFromPass = new Map<
+      string,
+      {
+        readonly pkg: LoadedPackage;
+        readonly consent: PackageConsent;
+        readonly assembled: AssembledLibrary;
+      }
+    >();
+    for (const pkgId of droppedIds) {
+      if (cur.active.has(pkgId)) continue;
+      const pkg = dropped.get(pkgId)!;
+      if (!pkg.info!.needs.every((n) => cur.active.has(n))) continue;
+      const inAgreed = Object.hasOwn(agreed, pkgId);
+      if (!inAgreed && unagreed.has(pkgId)) continue;
+
+      const trial = assembleLibrary([...pool, pkg], {
+        preparedCode,
+        keepWorldOnIdCollision: true,
+        brought,
+        replacing,
+        sanitizeForPlayer: true,
+      });
+      if (!trial.active.has(pkgId)) continue;
+
+      const trialSentences = sentencesFor(trial);
+      let pkgConsent: PackageConsent | undefined;
+      let pkgSatisfied = true;
+      const brokenActive: {
+        readonly id: string;
+        readonly pkg: LoadedPackage;
+        readonly consent: PackageConsent;
+      }[] = [];
+      for (const activeId of trial.active.keys()) {
+        const activePkg = trial.active.get(activeId)!;
+        if (activePkg.info!.kind === "world") continue;
+        const c = collectConsentForPackage(
+          activeId,
+          trial,
+          language,
+          trialSentences,
+        );
+        const keys = Object.hasOwn(agreed, activeId)
+          ? agreed[activeId]
+          : undefined;
+        const ok = isConsentSatisfied(c.items, keys);
+        if (activeId === pkgId) {
+          pkgConsent = c;
+          pkgSatisfied = ok;
+        } else if (!ok) {
+          brokenActive.push({ id: activeId, pkg: activePkg, consent: c });
+        }
+      }
+
+      if (pkgSatisfied && brokenActive.length === 0) {
+        pool = [...pool, pkg];
+        cur = trial;
+        recordRepls(cur.replacements);
+        unagreed.delete(pkgId);
+        added = true;
+      } else if (!pkgSatisfied) {
+        // The retried package itself failed consent: list only it, leave active packages untouched.
+        if (pkgConsent && pkgConsent.items.length > 0) {
+          pendingFromPass.set(pkgId, {
+            pkg,
+            consent: pkgConsent,
+            assembled: trial,
+          });
+        }
+      } else {
+        // The retried package itself satisfies consent, but adding it breaks
+        // consent of one or more already-active packages: surface those active
+        // packages' updated consent while keeping them active as previously agreed.
+        for (const broken of brokenActive) {
+          if (broken.consent.items.length === 0) continue;
+          pendingFromPass.set(broken.id, {
+            pkg: broken.pkg,
+            consent: broken.consent,
+            assembled: trial,
+          });
+        }
+      }
+    }
+    if (!added) {
+      for (const [id, entry] of pendingFromPass) {
+        unagreed.set(id, entry);
+        recordRepls(entry.assembled.replacements, id);
+      }
+      break;
+    }
   }
 
   // Keep problems on inactive/unagreed packages from the full pass (e.g. secret-target errors).
@@ -807,6 +917,8 @@ export function resolveGameLibraries(opts: {
   // Build replacement conflicts across active + pending candidate packages.
   const lang = pickPlainLanguage(language, worldInfo?.name ?? "");
   const conflicts: ReplaceConflict[] = [];
+  const allItems = [...allRes.library.items.values()];
+  const conflictSentences = sentencesFor(allRes);
   const allTargets = [...extraRepls.keys()].sort(cmpRef);
   for (const target of allTargets) {
     const byPkg = extraRepls.get(target)!;
@@ -827,12 +939,6 @@ export function resolveGameLibraries(opts: {
 
     const orig = allRes.originals.get(target) ?? cur.originals.get(target);
     if (!orig) continue;
-    const allItems = [...allRes.library.items.values()];
-    const conflictSentences = collectOriginalSentences(
-      allRes.active.values(),
-      allRes.library,
-      allRes.originals,
-    );
     const targetName = mentionsAnySecret(orig.name, allItems)
       ? secretLabel(lang)
       : flatText(orig.name);
@@ -849,24 +955,17 @@ export function resolveGameLibraries(opts: {
         allRes.active.get(cand.package) ?? unagreed.get(cand.package)?.pkg;
       const pkgName = pkg?.info ? flatText(pkg.info.name) : cand.package;
       const ctxAssembled = unagreed.get(cand.package)?.assembled ?? allRes;
-      const ctxLib = unagreed.get(cand.package)?.library ?? allRes.library;
-      const ctxOriginals =
-        unagreed.get(cand.package)?.originals ?? allRes.originals;
-      const ctxSentences = collectOriginalSentences(
-        ctxAssembled.active.values(),
-        ctxLib,
-        ctxOriginals,
-      );
+      const ctxSentences = sentencesFor(ctxAssembled);
       return {
         package: cand.package,
         packageName: pkgName,
         text: describeRuleItems([cand.trigger], {
-          library: ctxLib,
+          library: ctxAssembled.library,
           package: pkg,
           packageId: cand.package,
           language: lang,
           redactSecrets: true,
-          originals: ctxOriginals,
+          originals: ctxAssembled.originals,
           originalSentences: ctxSentences,
         }),
         key: sha256Key({
