@@ -61,6 +61,16 @@ export function isRecord(value: unknown): value is JsonRecord {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** Parses a 1-based positive integer from a number or digit-only string. */
+export function parsePositiveInt(raw: unknown): number | undefined {
+  if (typeof raw === "number" && Number.isInteger(raw) && raw >= 1) return raw;
+  if (typeof raw === "string" && /^\d+$/.test(raw.trim())) {
+    const n = Number(raw.trim());
+    return Number.isSafeInteger(n) && n >= 1 ? n : undefined;
+  }
+  return undefined;
+}
+
 export function sameJson(a: Json | undefined, b: Json | undefined): boolean {
   if (a === b) return true;
   if (Array.isArray(a) && Array.isArray(b))

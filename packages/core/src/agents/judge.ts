@@ -30,7 +30,7 @@ import type {
   PlayerAction,
   TriggerItem,
 } from "../types.js";
-import { isRecord, toJson } from "../values.js";
+import { isRecord, parsePositiveInt, toJson } from "../values.js";
 import { createCallBudget, withSignal, type CallBudget } from "./budget.js";
 import { runAgentLoop } from "./loop.js";
 import { judgeRules } from "./prompts.js";
@@ -144,15 +144,6 @@ function buildLlmJudgeMessages(params: {
     { role: "system", text: judgeRules() },
     { role: "user", text: user },
   ];
-}
-
-function parsePositiveInt(raw: unknown): number | undefined {
-  if (typeof raw === "number" && Number.isInteger(raw) && raw >= 1) return raw;
-  if (typeof raw === "string" && /^\d+$/.test(raw.trim())) {
-    const n = Number(raw.trim());
-    return Number.isSafeInteger(n) && n >= 1 ? n : undefined;
-  }
-  return undefined;
 }
 
 function extractLlmVerdictEntries(

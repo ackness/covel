@@ -15,4 +15,5 @@ export {
   type TextGatewayInput,
 } from "./model.js";
 export { readPackageDir } from "./read-dir.js";
+export { runRules, type RulesOptions, type RulesResult } from "./rules.js";
 export { ephemeralStore, jsonlStore } from "./store.js";

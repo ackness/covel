@@ -115,26 +115,37 @@ export function parseDocs(
   return out;
 }
 
+const countNewlines = (text: string): number => {
+  let count = 0;
+  for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) === 10) count++;
+  return count;
+};
+
 export function splitFrontmatter(raw: string, report: Report) {
   const text = stripBom(raw);
   const open = /^---[ \t]*(?:\r?\n|$)/.exec(text);
-  if (!open) return { lineOffset: 0, body: text };
+  if (!open) return { lineOffset: 0, bodyLine: 1, body: text };
   const after = text.slice(open[0].length);
   const empty = /^---[ \t]*(?:\r?\n|$)/.exec(after);
-  if (empty)
+  if (empty) {
+    const consumed = open[0].length + empty[0].length;
     return {
       frontmatter: "",
       lineOffset: 1,
+      bodyLine: countNewlines(text.slice(0, consumed)) + 1,
       body: after.slice(empty[0].length),
     };
+  }
   const close = /\r?\n---[ \t]*(?:\r?\n|$)/.exec(after);
-  return close
-    ? {
-        frontmatter: after.slice(0, close.index),
-        lineOffset: 1,
-        body: after.slice(close.index + close[0].length),
-      }
-    : report('unclosed frontmatter (missing closing "---")', { line: 1 });
+  if (!close)
+    return report('unclosed frontmatter (missing closing "---")', { line: 1 });
+  const consumed = open[0].length + close.index + close[0].length;
+  return {
+    frontmatter: after.slice(0, close.index),
+    lineOffset: 1,
+    bodyLine: countNewlines(text.slice(0, consumed)) + 1,
+    body: after.slice(close.index + close[0].length),
+  };
 }
 
 const nodeLine = (

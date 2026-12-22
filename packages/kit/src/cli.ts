@@ -10,11 +10,13 @@ import { checkPackages } from "./check.js";
 import { loadPackageCode } from "./load-code.js";
 import { runPlay } from "./play.js";
 import { readPackageDir } from "./read-dir.js";
+import { runRules } from "./rules.js";
 import { runTrial, runTrialScore } from "./trial.js";
 
 const USAGE = [
   "Usage:",
   "  covel check <dir>... [--with <dir>]... [--allow-code]",
+  "  covel rules <dir> [--with <dir>]... [--model <slot>] [--config <file>] [--confirm <all|1,3>]",
   "  covel play <dir> [--with <dir>]... [--host <slot>] [--keeper <slot>] [--judge <slot>] [--save <file>] [--say <text>]... [--language <tag>] [--allow-code]",
   "  covel trial <file> --host <slot> --keeper <slot> [--judge <slot>] --out <dir> [--runs n] [--parallel n] [--max-calls n] [--yes]",
   "  covel trial --score <dir>",
@@ -23,6 +25,14 @@ const USAGE = [
 const CHECK_OPTIONS = {
   with: { type: "string", multiple: true },
   "allow-code": { type: "boolean" },
+  help: { type: "boolean", short: "h" },
+} as const satisfies NonNullable<ParseArgsConfig["options"]>;
+
+const RULES_OPTIONS = {
+  with: { type: "string", multiple: true },
+  model: { type: "string" },
+  config: { type: "string" },
+  confirm: { type: "string" },
   help: { type: "boolean", short: "h" },
 } as const satisfies NonNullable<ParseArgsConfig["options"]>;
 
@@ -99,9 +109,26 @@ export async function runCli(argv: readonly string[]): Promise<CliResult> {
   if (cmd === "-h" || cmd === "--help") return ok(USAGE);
 
   if (cmd === "check") return runCheckCmd(rest);
+  if (cmd === "rules") return runRulesCmd(rest);
   if (cmd === "play") return runPlayCmd(rest);
   if (cmd === "trial") return runTrialCmd(rest);
   return fail(`Unknown command: ${cmd}`);
+}
+
+async function runRulesCmd(args: readonly string[]): Promise<CliResult> {
+  const parsed = parseCommand(args, RULES_OPTIONS);
+  if (!parsed.ok) return parsed.result;
+  if (parsed.positionals.length !== 1)
+    return fail("covel rules takes exactly one package directory");
+
+  const res = await runRules({
+    dir: parsed.positionals[0]!,
+    withDirs: parsed.values.with,
+    modelSlot: parsed.values.model,
+    configPath: parsed.values.config,
+    confirm: parsed.values.confirm,
+  });
+  return { exitCode: res.exitCode, stdout: res.stdout, stderr: res.stderr };
 }
 
 async function runCheckCmd(args: readonly string[]): Promise<CliResult> {

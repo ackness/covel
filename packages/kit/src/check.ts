@@ -139,17 +139,24 @@ export function formatProblem(p: Problem, dir?: string): string {
     p.file && p.line !== undefined ? `${filePath}:${p.line}` : filePath;
   const target =
     p.item && p.field ? `${p.item}.${p.field}` : (p.item ?? p.field);
-  const hint = problemHint(p);
+  const hint = problemHint(p, dir);
   const msg = hint ? `${p.message} (${hint})` : p.message;
   return target ? `${loc} ${target} ${msg}` : `${loc} ${msg}`;
 }
 
-function problemHint(p: Problem): string | undefined {
+function quoteDir(dir: string): string {
+  return /^[\w./:@%+=,-]+$/.test(dir) ? dir : JSON.stringify(dir);
+}
+
+function problemHint(p: Problem, dir?: string): string | undefined {
   // Not for a "needs" that is written wrong.
   if (p.message.includes("stays inactive without")) {
     return p.hint
       ? `${p.hint}; add it with --with <dir>`
       : "add it with --with <dir>";
+  }
+  if (dir && p.hint?.includes("<dir>")) {
+    return p.hint.replaceAll("<dir>", quoteDir(dir));
   }
   return p.hint;
 }

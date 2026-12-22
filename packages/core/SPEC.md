@@ -80,8 +80,9 @@ Everything in a package is an item: a `type`, an `id` and content.
   only `package.yaml` is always one. Tags (`!!set`) and merging (`<<`) are not
   supported.
 
-File and folder names mean nothing, except `code/` and `README.md`, which is for
-people. `assets/`, `locales/` and `setup.md` are kept for later and not read yet.
+File and folder names mean nothing, except `code/`, `README.md`, which is for
+people, and `covel.lock.yaml`, which `covel rules` writes. `assets/`, `locales/`
+and `setup.md` are kept for later and not read yet.
 
 Every item can have:
 
@@ -105,6 +106,7 @@ Every item can have:
 | `state`     | Something that changes during play                                                                                                                          |
 | `playbook`  | How to run a kind of scene. The host sees `summary` and reads `text` when it fits                                                                           |
 | `trigger`   | Something that must happen, when a condition is met or an event took place                                                                                  |
+| `rule`      | What happens, in plain sentences. They become triggers once you have confirmed them                                                                         |
 | `type`      | Defines a new type for others to fill in                                                                                                                    |
 | `view`      | A custom panel; kept for later, has no effect yet                                                                                                           |
 
@@ -283,6 +285,46 @@ and nobody has to repeat them:
 
 There is no arithmetic and there are no variables. For more, write a `playbook`
 or code.
+
+### rule
+
+What happens in a world, in the author's own words:
+
+```markdown
+---
+type: rule
+---
+
+- 玩家把航标灯还给玛拉时，玛拉把铜钥匙给玩家，只给一次。
+- 每次涨潮有三成概率，一条没人的渡船撞上木桩。
+- 雾大时不能开船。
+```
+
+One line is one rule, together with the lines indented below it. In a YAML file, each
+entry of `items` is one, in its `text`. `secret: true` makes what comes of the file
+secret.
+
+A game never reads the sentences. `covel rules <dir> --model <slot>` has a model turn
+each of them into a `trigger`, plus a hidden counter when something has to happen
+several times, and then says in plain words what the sentence will do. That text is
+made from the trigger by code, not by the model:
+
+```text
+1. 玩家把航标灯还给玛拉时，玛拉把铜钥匙给玩家，只给一次。
+   当：玩家把航标灯还给玛拉（只一次）
+     玩家 → 玛拉  航标灯 ×1
+     玛拉 → 玩家  铜钥匙 ×1
+```
+
+`covel rules <dir> --confirm 1,3` (or `all`) puts those in force. What they became is
+kept in `covel.lock.yaml`, which belongs to the package: publish it, do not edit it. A
+rule is not in force while it is not translated, not confirmed, or changed since.
+`covel check` names those; the rest of the package works. When a rule needs something
+that is not there, a thing nobody defined, say, you are told what is missing. The same
+command with `--model` translates again what does not fit the package any more, and you
+confirm it again.
+
+To be exact, write a `trigger` yourself.
 
 ### type
 

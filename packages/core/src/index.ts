@@ -13,6 +13,7 @@ export {
   fieldsToJsonSchema,
   loadPackage,
   locate,
+  LOCK_FILE,
   parseCreated,
   readFields,
   resolveHolder,
@@ -25,6 +26,22 @@ export {
   type ReadFieldsResult,
   type ResolvedRef,
 } from "./items/index.js";
+export {
+  checkLockRules,
+  confirmRules,
+  describeRule,
+  describeRuleItems,
+  mergeRuleLock,
+  pickPlainLanguage,
+  translateRules,
+  type ConfirmFailure,
+  type ConfirmRulesResult,
+  type DescribeContext,
+  type MergeRuleLockResult,
+  type PlainLanguage,
+  type TranslateRulesOptions,
+  type TranslateRulesResult,
+} from "./rules/index.js";
 export { createSearch, type SearchDoc, type SearchHit } from "./search.js";
 export {
   DEFAULT_LIMITS,

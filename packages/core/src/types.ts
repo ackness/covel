@@ -54,11 +54,40 @@ export interface PackageInfo {
   readonly source?: Source;
 }
 
+export type RuleStatus = "untranslated" | "pending" | "confirmed" | "missing";
+
+export type RuleItem = TriggerItem | StateItem;
+
+export interface LoadedRule {
+  readonly sentence: string;
+  readonly file: string;
+  readonly line: number;
+  readonly secret: boolean;
+  readonly status: RuleStatus;
+  /** Translated trigger/state items for pending and confirmed rules. */
+  readonly items: readonly RuleItem[];
+  /** Why this sentence could not be translated, when status is "missing". */
+  readonly missing?: string;
+}
+
+export interface LockRuleEntry {
+  readonly sentence: string;
+  readonly confirmed?: boolean;
+  readonly items?: readonly Readonly<Record<string, Json>>[];
+  readonly missing?: string;
+}
+
+export interface RuleLock {
+  readonly rules: readonly LockRuleEntry[];
+}
+
 export interface LoadedPackage {
   /** Absent when package.yaml cannot be used; then there are only problems. */
   readonly info?: PackageInfo;
-  /** Items as written, not yet matched against other packages. */
+  /** Items as written (plus confirmed rule items), not yet matched against other packages. */
   readonly items: readonly Item[];
+  /** Plain-sentence rules from type: rule files and entries. */
+  readonly rules: readonly LoadedRule[];
   readonly hasCode: boolean;
   readonly problems: readonly Problem[];
 }

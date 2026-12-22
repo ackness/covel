@@ -176,8 +176,7 @@ export const makeTrigger = (
   ...(opts.repeat !== undefined ? { repeat: opts.repeat } : {}),
   ...(opts.chance !== undefined ? { chance: opts.chance } : {}),
   outcomes:
-    opts.outcomes ??
-    (opts.forbid !== undefined ? [] : [{ do: opts.do ?? [] }]),
+    opts.outcomes ?? (opts.forbid !== undefined ? [] : [{ do: opts.do ?? [] }]),
   ...(opts.forbid !== undefined ? { forbid: opts.forbid } : {}),
 });
 
@@ -201,6 +200,7 @@ export function buildTestLibrary(
         suggests: input.suggests ?? [],
       },
       items: input.items ?? [],
+      rules: [],
       hasCode: input.code !== undefined,
       problems: [],
     };

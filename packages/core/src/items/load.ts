@@ -14,6 +14,14 @@ import { isRecord, toJson } from "../values.js";
 import { hintOf, nearest } from "./near.js";
 import { readItem } from "./read-item.js";
 import {
+  applyRuleLock,
+  createRuleCollector,
+  LOCK_FILE,
+  readMarkdownRules,
+  readStructuredRuleEntry,
+  type RuleCollector,
+} from "./rule-read.js";
+import {
   createReporter,
   lineAt,
   reader,
@@ -47,10 +55,10 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
       { source: { file: "package.yaml" } },
       "package.yaml is missing",
     );
-    return { items: [], hasCode, problems };
+    return { items: [], rules: [], hasCode, problems };
   }
   const manifest = readManifest(manifestText, problems);
-  if (!manifest) return { items: [], hasCode, problems };
+  if (!manifest) return { items: [], rules: [], hasCode, problems };
 
   const { info, inlineItems, doc } = manifest;
   if (info.kind === "world" && hasCode) {
@@ -63,6 +71,7 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
   }
 
   const items: Item[] = [];
+  const ruleCollector = createRuleCollector(info.id, problems);
   const seen = new Map<string, Source | undefined>();
   const add = (item: Item) => {
     if (seen.has(item.id)) {
@@ -92,18 +101,46 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
         defaults: {},
       },
       add,
+      ruleCollector,
       problems,
     );
   for (const file of paths) {
-    if (file === "package.yaml" || isIgnoredPath(file)) continue;
+    if (file === "package.yaml" || file === LOCK_FILE || isIgnoredPath(file))
+      continue;
     const content = files.get(file) ?? "";
     const lower = file.toLowerCase();
     if (lower.endsWith(".md"))
-      readMarkdown(info.id, info.kind, file, content, add, problems);
+      readMarkdown(
+        info.id,
+        info.kind,
+        file,
+        content,
+        add,
+        ruleCollector,
+        problems,
+      );
     else if (lower.endsWith(".yaml") || lower.endsWith(".yml"))
-      readStructured(info.id, info.kind, file, content, "yaml", add, problems);
+      readStructured(
+        info.id,
+        info.kind,
+        file,
+        content,
+        "yaml",
+        add,
+        ruleCollector,
+        problems,
+      );
     else if (lower.endsWith(".json"))
-      readStructured(info.id, info.kind, file, content, "json", add, problems);
+      readStructured(
+        info.id,
+        info.kind,
+        file,
+        content,
+        "json",
+        add,
+        ruleCollector,
+        problems,
+      );
     else
       reportAt(
         problems,
@@ -115,7 +152,15 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
         },
       );
   }
-  return { info, items, hasCode, problems };
+  const rules = applyRuleLock({
+    pkg: info.id,
+    pkgKind: info.kind,
+    lockText: files.get(LOCK_FILE),
+    authoredRules: ruleCollector.rules,
+    addItem: add,
+    problems,
+  });
+  return { info, items, rules, hasCode, problems };
 }
 
 function readManifest(text: string, problems: Problem[]) {
@@ -293,6 +338,7 @@ function readMarkdown(
   file: string,
   content: string,
   add: (item: Item) => void,
+  rules: RuleCollector,
   problems: Problem[],
 ) {
   const rep = createReporter(problems, { package: pkg, source: { file } });
@@ -327,6 +373,19 @@ function readMarkdown(
       if (own.failed()) return;
     }
   }
+  if (typeof data.type === "string" && data.type.trim() === "rule") {
+    readMarkdownRules(
+      pkg,
+      file,
+      data,
+      fields,
+      split.body,
+      split.bodyLine,
+      rules,
+      problems,
+    );
+    return;
+  }
   const item = readItem(data, problems, {
     pkg,
     pkgKind,
@@ -344,6 +403,7 @@ function readStructured(
   content: string,
   format: "yaml" | "json",
   add: (item: Item) => void,
+  rules: RuleCollector,
   problems: Problem[],
 ) {
   const rep = createReporter(problems, { package: pkg, source: { file } });
@@ -381,7 +441,13 @@ function readStructured(
     const defaults = plainFields(head, own.report);
     // Without one of their defaults the items would mean something else.
     if (own.failed()) continue;
-    readItemList(items, { pkg, pkgKind, file, doc, defaults }, add, problems);
+    readItemList(
+      items,
+      { pkg, pkgKind, file, doc, defaults },
+      add,
+      rules,
+      problems,
+    );
   }
 }
 
@@ -406,6 +472,7 @@ function readItemList(
     readonly defaults: Readonly<Record<string, Json>>;
   },
   add: (item: Item) => void,
+  rules: RuleCollector,
   problems: Problem[],
 ) {
   const { pkg, pkgKind, file, doc, defaults } = from;
@@ -433,7 +500,12 @@ function readItemList(
       return void rep.report('each entry in "items" must be a mapping');
     const own = plainFields(entry, rep.report);
     if (rep.failed()) return;
-    const item = readItem({ ...defaults, ...own }, problems, {
+    const merged = { ...defaults, ...own };
+    if (typeof merged.type === "string" && merged.type.trim() === "rule") {
+      readStructuredRuleEntry(pkg, merged, source, rules, problems);
+      return;
+    }
+    const item = readItem(merged, problems, {
       pkg,
       pkgKind,
       source,

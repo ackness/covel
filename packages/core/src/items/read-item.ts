@@ -55,7 +55,11 @@ const RESERVED_HOLDERS = new Set<string>([PLAYER, NONE]);
 const CREATED_TYPES = new Set(["note", "character", "place", "thing", "state"]);
 const OPEN_DATA = new Set(["note", "character", "place", "thing", "view"]);
 const CLOSED_TYPES = new Set(["state", "playbook", "trigger", "type"]);
-export const KERNEL_TYPES: readonly string[] = [...OPEN_DATA, ...CLOSED_TYPES];
+export const KERNEL_TYPES: readonly string[] = [
+  ...OPEN_DATA,
+  ...CLOSED_TYPES,
+  "rule",
+];
 
 export type ParseCreatedResult =
   | { readonly ok: true; readonly item: Item }
