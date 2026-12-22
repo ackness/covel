@@ -1483,17 +1483,17 @@ describe("plain-language rule rendering (zh & en snapshots and edge cases)", () 
         "当：玩家把航标灯还给玛拉（只一次）",
         "  玩家 → 玛拉  航标灯 ×1",
         "  玛拉 → 玩家  铜钥匙 ×1",
-        "当：玛拉赠礼（每次发生都算）",
+        "当：玛拉赠礼（发生了的每一回合都算一次）",
         "  凭空新增 → 玩家  铜币 ×3",
         "  玛拉 用掉  姜茶 ×1",
-        "当：潮水 为 涨 且 灯油 在 1 到 9 之间 且 天色 是 雨、雾 之一 且 ‘航道开放’成立 且 标签 包含 潮湿 且 玛拉的生命.hp 最多为 5 且 回合数 至少为 5 且 （某个角色的信任 不是 2 且 至少为 1 或 不是：玩家 拥有 2 到 4 件 航标灯） 且 玩家 拥有 姜茶 且 玛拉没有铜币 且 玩家 在 码头（每次变成这样都算，30% 概率）",
+        "当：潮水 为 涨 且 灯油 在 1 到 9 之间 且 天色 是 雨、雾 之一 且 ‘航道开放’成立 且 标签 包含 潮湿 且 玛拉的生命.hp 最多为 5 且 回合数 至少为 5 且 （某个角色的信任 不是 2 且 至少为 1 或 不是：玩家 拥有 2 到 4 件 航标灯） 且 玩家 拥有 姜茶 且 玛拉没有铜币 且 玩家 在 码头（变成了这样的每一回合都算一次，30% 概率）",
         "  航道开放 变为不成立",
         "  撒谎次数 +1",
         "  灯油 -5",
         "  告诉主持人：一条没人的渡船撞上木桩。",
         "  公开秘密：钟楼真相",
         "  达成结局：渡轮靠岸，你平安到达。",
-        "当：玩家请求林澄开船（前提：玩家 在 码头，每次发生都算）",
+        "当：玩家请求林澄开船（前提：玩家 在 码头，发生了的每一回合都算一次）",
         "  最多发生其中一种，分不清就都不发生：",
         "  如果「说得诚恳」：",
         "    林澄的信任 +1",
@@ -1604,17 +1604,17 @@ describe("plain-language rule rendering (zh & en snapshots and edge cases)", () 
         "When: Player returns the lantern to Mara (once, secret)",
         "  player -> Mara: Lantern x1",
         "  Mara -> player: Brass Key x1",
-        "When: Mara offers a gift (counts each time it happens, secret)",
+        "When: Mara offers a gift (counts once in every turn it happens, secret)",
         "  created from nothing -> player: Copper Coin x3",
         "  Mara uses up Ginger Tea x1",
-        "When: Tide is high and Lamp oil is between 1 and 9 and Sky is one of rain, fog and \"Harbor open\" holds and Tags contains wet and Mara's Health.hp is at most 5 and turn is at least 5 and (some character's Trust is not 2 and is at least 1 or not: player has 2 to 4 Lantern) and player has Ginger Tea and Mara has no Copper Coin and player is at Pier (counts each time this holds, 30% chance, secret)",
+        "When: Tide is high and Lamp oil is between 1 and 9 and Sky is one of rain, fog and \"Harbor open\" holds and Tags contains wet and Mara's Health.hp is at most 5 and turn is at least 5 and (some character's Trust is not 2 and is at least 1 or not: player has 2 to 4 Lantern) and player has Ginger Tea and Mara has no Copper Coin and player is at Pier (counts once in every turn this holds, 30% chance, secret)",
         "  Harbor open no longer holds",
         "  Lie count +1",
         "  Lamp oil -5",
         "  Tell host: An empty skiff bumps against the pilings.",
         "  reveal secret: Clocktower Truth",
         "  reach ending: The ferry docks safely.",
-        "When: Player asks Lin Cheng to sail (requires: player is at Pier; counts each time it happens, secret)",
+        "When: Player asks Lin Cheng to sail (requires: player is at Pier; counts once in every turn it happens, secret)",
         "  At most one happens; if unclear, none happens:",
         '  If "sincere":',
         "    Lin Cheng's Trust +1",
@@ -1704,27 +1704,27 @@ describe("plain-language rule rendering (zh & en snapshots and edge cases)", () 
     });
 
     // Flattened single-line tell & event
-    expect(zh).toContain("当：敲门 送宝石（每次发生都算）");
+    expect(zh).toContain("当：敲门 送宝石（发生了的每一回合都算一次）");
     expect(zh).toContain(
       "  告诉主持人：好 凭空新增 → 玩家 王冠 ×1 玩家不交出任何物品",
     );
     // Distinct precedence parentheses & extreme chances never rounded to 0% or 100%
     expect(zh).toContain(
-      "当：（‘甲’成立 或 ‘乙’成立） 且 ‘丙’成立（每次变成这样都算，0.001% 概率）",
+      "当：（‘甲’成立 或 ‘乙’成立） 且 ‘丙’成立（变成了这样的每一回合都算一次，0.001% 概率）",
     );
     expect(zh).toContain(
-      "当：‘甲’成立 或 （‘乙’成立 且 ‘丙’成立）（每次变成这样都算，99.999% 概率）",
+      "当：‘甲’成立 或 （‘乙’成立 且 ‘丙’成立）（变成了这样的每一回合都算一次，99.999% 概率）",
     );
     // Single-subject vs two-subject wildcard comparison
     expect(zh).toContain("当：某个角色的分数 不是 2 且 至少为 1（");
     expect(zh).toContain(
       "当：某个角色的分数 不是 2 且 某个角色的分数 至少为 1（",
     );
-    // Playable character pays -> no "玩家自己的东西不会少"; thing id="player" -> "王冠"; duplicate name -> "铜钥匙（old-key）"
+    // Playable character pays -> no "这一步玩家不用交出东西"; thing id="player" -> "王冠"; duplicate name -> "铜钥匙（old-key）"
     const paySection = zh.slice(zh.indexOf("当：换物"));
     expect(paySection).toContain("  主角 用掉  铜钥匙（old-key） ×1");
     expect(paySection).toContain("  凭空新增 → 玩家  王冠 ×1");
-    expect(paySection).not.toContain("玩家自己的东西不会少");
+    expect(paySection).not.toContain("这一步玩家不用交出东西");
 
     // A.3 (not has -> 没有, other not -> 不是：) & A.6 (from character -> 玩家自己的东西不会少; from place -> omitted)
     const a36Pkg = files({
@@ -1765,8 +1765,8 @@ describe("plain-language rule rendering (zh & en snapshots and edge cases)", () 
     expect(a36Zh).toContain("玩家没有真收据 且 不是：玩家 在 库房");
     expect(a36Zh).not.toContain("并非（");
     const [fromCharSec, fromPlaceSec] = a36Zh.split("当：翻箱");
-    expect(fromCharSec).toContain("玩家自己的东西不会少");
-    expect(fromPlaceSec).not.toContain("玩家自己的东西不会少");
+    expect(fromCharSec).toContain("这一步玩家不用交出东西");
+    expect(fromPlaceSec).not.toContain("这一步玩家不用交出东西");
 
     // Part C: translation prompts include `name` on all trigger examples and explain auto-secret & auto-reveal!
     const pkgInfo = {
@@ -1791,5 +1791,72 @@ describe("plain-language rule rendering (zh & en snapshots and edge cases)", () 
     const effSys = buildEffectSystemPrompt(pkgInfo, "");
     expect(effSys).toContain("do NOT add a redundant `reveal`");
     expect(effSys).toContain("reveals that item automatically");
+  });
+
+  it("fix-5 #5: uses holds/成立 phrasing ONLY for known flag states, keeping distinct output for unconstrained record fields", () => {
+    const pkgFiles = files({
+      "package.yaml": "kind: world\nid: w\nlanguage: zh-CN\nstart: room\n",
+      "items.yaml": [
+        "items:",
+        "  - { type: place, id: room, name: 库房 }",
+        "  - { type: state, id: locked, name: 已上锁, value: true }",
+        "  - { type: state, id: details, name: 细节, kind: record }",
+        "  - type: state",
+        "    id: typed",
+        "    name: 登记",
+        "    kind: record",
+        "    fields:",
+        "      ok: { kind: flag }",
+      ].join("\n"),
+    });
+    const { lib, items } = loadLockRuleItems(pkgFiles, [
+      {
+        type: "trigger",
+        id: "t-untyped-is-false",
+        event: "检查甲",
+        when: { "details.n": false },
+        do: [{ tell: "甲" }],
+      },
+      {
+        type: "trigger",
+        id: "t-untyped-not-true",
+        event: "检查乙",
+        when: { "details.n": { not: true } },
+        do: [{ tell: "乙" }],
+      },
+      {
+        type: "trigger",
+        id: "t-flag-not-true",
+        event: "检查丙",
+        when: { locked: { not: true }, "typed.ok": { not: true } },
+        do: [{ tell: "丙" }],
+      },
+    ]);
+    const zh = describeRuleItems(items, {
+      library: lib,
+      packageId: "w",
+      language: "zh",
+    });
+    const [secA, rest1] = zh.split("当：检查乙");
+    const [secB, secC] = rest1!.split("当：检查丙");
+    // Unconstrained record field: `is: false` vs `not: true` MUST NOT render identically or use `‘...’不成立`!
+    expect(secA).toContain("细节.n 为 不成立");
+    expect(secA).not.toContain("‘细节.n’");
+    expect(secB).toContain("细节.n 不是 成立");
+    expect(secB).not.toContain("‘细节.n’");
+    expect(secA!.trim()).not.toBe(secB!.trim());
+    // Known flag states (top-level flag & typed record flag field) still use `‘...’不成立`!
+    expect(secC).toContain("‘已上锁’不成立");
+    expect(secC).toContain("‘登记.ok’不成立");
+
+    const en = describeRuleItems(items, {
+      library: lib,
+      packageId: "w",
+      language: "en",
+    });
+    expect(en).toContain("细节.n is no");
+    expect(en).toContain("细节.n is not yes");
+    expect(en).toContain('"已上锁" does not hold');
+    expect(en).toContain('"登记.ok" does not hold');
   });
 });

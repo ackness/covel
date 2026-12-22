@@ -2185,4 +2185,302 @@ describe("organize (core create agent loop)", () => {
     const finalXia = rD1.record.items.find((e) => e.item.id === "xia");
     expect(finalXia?.item.text).toBe("在院子里守门");
   });
+
+  it("fix-5 #4 & #10: re-organizes on deleted/reordered paragraphs, keeps dropped-item paragraphs unorganized, detects same-id plugin upgrades via definition hash, and omits withdraw from draft tool when nothing is open", async () => {
+    // 1. Delete paragraph 2 (which only produced blocking question #1) -> organize MUST run (not skip!),
+    //    prompt tells model to withdraw obsolete questions, and draft tool omits withdraw once open items are gone.
+    const ideaDel1 = [
+      "盐井客栈在山脚，开局从院子开始。",
+      "还没想好库房的门要不要上锁。",
+    ].join("\n\n");
+    const mDel1 = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              world: { id: "salt-inn", name: "盐井客栈", language: "zh-CN" },
+              start: { item: "yard", from: [1] },
+              items: [
+                {
+                  from: [1],
+                  item: { type: "place", id: "yard", name: "院子" },
+                },
+              ],
+              questions: [
+                {
+                  question: "库房的门要不要上锁？",
+                  why: "文档说还没想好。",
+                  suggest: "库房的门默认上锁。",
+                  blocking: true,
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+    ]);
+    const rDel1 = await organize({ idea: ideaDel1, model: mDel1 });
+    expect(rDel1.ok).toBe(true);
+    if (!rDel1.ok) return;
+    // Item 10: Round 1 has zero open items -> ENTIRE request (messages + tools schema) must NOT mention `withdraw`!
+    expect(JSON.stringify(mDel1.requests[0]!)).not.toContain("withdraw");
+
+    // Delete paragraph 2 -> MUST invoke model (not skip!) and include `withdraw` in tool schema since #1 is open.
+    const ideaDel2 = "盐井客栈在山脚，开局从院子开始。";
+    const mDel2 = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: { withdraw: [1], done: true },
+          },
+        ],
+      },
+    ]);
+    const rDel2 = await organize({
+      idea: ideaDel2,
+      record: rDel1.record,
+      model: mDel2,
+    });
+    mDel2.assertDone();
+    expect(rDel2.ok).toBe(true);
+    if (!rDel2.ok) return;
+    expect(mDel2.requests).toHaveLength(1);
+    expect(JSON.stringify(mDel2.requests[0]!.tools)).toContain("withdraw");
+    expect(mDel2.requests[0]!.messages[1]!.text).toContain("no longer in");
+    expect(rDel2.record.questions).toEqual([]);
+
+    // 2. Reordering two paragraphs MUST invoke organize (not skip)!
+    const ideaOrd1 = "院子在客栈中央，开局在这里。\n\n门房老李看守大门。";
+    const mOrd1 = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              world: { id: "ord-inn", name: "顺序客栈", language: "zh-CN" },
+              start: { item: "yard", from: [1] },
+              items: [
+                {
+                  from: [1],
+                  item: { type: "place", id: "yard", name: "院子" },
+                },
+                {
+                  from: [2],
+                  item: {
+                    type: "character",
+                    id: "li",
+                    name: "老李",
+                    at: "yard",
+                  },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+    ]);
+    const rOrd1 = await organize({ idea: ideaOrd1, model: mOrd1 });
+    expect(rOrd1.ok).toBe(true);
+    if (!rOrd1.ok) return;
+    const ideaOrd2 = "门房老李看守大门。\n\n院子在客栈中央，开局在这里。";
+    const mOrd2 = scriptedModel([
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+    ]);
+    const rOrd2 = await organize({
+      idea: ideaOrd2,
+      record: rOrd1.record,
+      model: mOrd2,
+    });
+    mOrd2.assertDone();
+    expect(rOrd2.ok).toBe(true);
+    expect(mOrd2.requests).toHaveLength(1);
+
+    // 3. Partial drop: paragraph 1 creates `square` (valid) and `wallet` (negative stock, rejected 4 times).
+    //    paragraph 1's hash must NOT be recorded in `paragraphHashes`, so re-running organize DOES call the model!
+    const ideaDrop = "开局在广场，地上有个装着负一文钱的钱包。";
+    const badWalletCall = {
+      toolCalls: [
+        {
+          name: "draft",
+          input: {
+            world: { id: "drop-w", name: "广场镇", language: "zh-CN" },
+            start: { item: "square", from: [1] },
+            items: [
+              {
+                from: [1],
+                item: { type: "place", id: "square", name: "广场" },
+              },
+              {
+                from: [1],
+                item: {
+                  type: "thing",
+                  id: "wallet",
+                  name: "钱包",
+                  stock: { square: -1 },
+                },
+              },
+            ],
+            done: true,
+          },
+        },
+      ],
+    };
+    const mDrop1 = scriptedModel([
+      badWalletCall,
+      badWalletCall,
+      badWalletCall,
+      badWalletCall,
+    ]);
+    const rDrop1 = await organize({ idea: ideaDrop, model: mDrop1 });
+    expect(rDrop1.ok).toBe(true);
+    if (!rDrop1.ok) return;
+    expect(rDrop1.dropped.some((d) => d.id === "wallet")).toBe(true);
+    expect(rDrop1.record.paragraphHashes).toEqual([]);
+    // Re-running organize with identical idea MUST call model (not skip) and tag [1] [NEW/CHANGED]!
+    const mDrop2 = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              items: [
+                {
+                  from: [1],
+                  item: {
+                    type: "thing",
+                    id: "wallet",
+                    name: "钱包",
+                    stock: { square: 1 },
+                  },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+    ]);
+    const rDrop2 = await organize({
+      idea: ideaDrop,
+      record: rDrop1.record,
+      model: mDrop2,
+    });
+    mDrop2.assertDone();
+    expect(rDrop2.ok).toBe(true);
+    expect(mDrop2.requests).toHaveLength(1);
+    expect(mDrop2.requests[0]!.messages[1]!.text).toContain(
+      "[1] [NEW/CHANGED]",
+    );
+
+    // 4. Same-ID plugin upgrade (v1 no tables -> v2 adds quest table): record.plugins stores id -> hash,
+    //    triggers organize (not skip), and allows replacing surviving note with quest without new paragraphs!
+    const plugV1 = loadPackage(
+      new Map([
+        [
+          "package.yaml",
+          "kind: plugin\nid: p\nname: 工具插件\nversion: 1.0.0\n",
+        ],
+      ]),
+    );
+    const plugV2 = loadPackage(
+      new Map([
+        [
+          "package.yaml",
+          [
+            "kind: plugin",
+            "id: p",
+            "name: 工具插件",
+            "version: 2.0.0",
+            "items:",
+            "  - type: type",
+            "    id: quest",
+            "    name: 任务",
+            "    text: 任务表",
+            "    fields:",
+            "      steps: [event]",
+          ].join("\n"),
+        ],
+      ]),
+    );
+    const ideaPlug = "开局在港口。目标：修好灯塔。";
+    const mPlug1 = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              world: { id: "plug-w", name: "港口", language: "zh-CN" },
+              start: { item: "port", from: [1] },
+              items: [
+                {
+                  from: [1],
+                  item: { type: "place", id: "port", name: "港口" },
+                },
+                {
+                  from: [1],
+                  item: {
+                    type: "note",
+                    id: "goal",
+                    name: "修好灯塔",
+                    text: "修好灯塔。",
+                  },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+    ]);
+    const rPlug1 = await organize({
+      idea: ideaPlug,
+      plugins: [plugV1],
+      model: mPlug1,
+    });
+    expect(rPlug1.ok).toBe(true);
+    if (!rPlug1.ok) return;
+    expect(typeof (rPlug1.record.plugins as Record<string, string>).p).toBe(
+      "string",
+    );
+    const mPlug2 = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              items: [
+                {
+                  from: [1],
+                  item: {
+                    type: "quest",
+                    id: "goal",
+                    name: "修好灯塔",
+                    steps: ["玩家修好灯塔"],
+                  },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+    ]);
+    const rPlug2 = await organize({
+      idea: ideaPlug,
+      record: rPlug1.record,
+      plugins: [plugV2],
+      model: mPlug2,
+    });
+    mPlug2.assertDone();
+    expect(rPlug2.ok).toBe(true);
+    if (!rPlug2.ok) return;
+    expect(mPlug2.requests).toHaveLength(1);
+    expect(
+      rPlug2.record.items.find((e) => e.item.id === "goal")?.item.type,
+    ).toBe("quest");
+  });
 });

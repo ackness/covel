@@ -15,10 +15,13 @@ import { parseDocs } from "../items/yaml.js";
 import { isItemId, isPackageId, parseRef } from "../refs.js";
 import {
   SESSION,
+  type FieldSpecs,
   type Json,
+  type LoadedPackage,
   type PackageFiles,
   type Problem,
   type TypeItem,
+  type ValueSpec,
 } from "../types.js";
 import { allMisfits, isRecord, toJson } from "../values.js";
 import { hasControlChars } from "./choices.js";
@@ -108,6 +111,93 @@ function canonicalJson(value: Json): Json {
   );
 }
 
+function canonicalValueSpec(spec: ValueSpec): Json {
+  switch (spec.kind) {
+    case "flag":
+      return { kind: "flag" };
+    case "text":
+      return {
+        kind: "text",
+        ...(spec.options !== undefined ? { options: [...spec.options] } : {}),
+      };
+    case "number":
+      return {
+        kind: "number",
+        ...(spec.min !== undefined ? { min: spec.min } : {}),
+        ...(spec.max !== undefined ? { max: spec.max } : {}),
+      };
+    case "list":
+      return {
+        kind: "list",
+        ...(spec.max !== undefined ? { max: spec.max } : {}),
+      };
+    case "record":
+      return {
+        kind: "record",
+        ...(spec.fields !== undefined
+          ? { fields: canonicalFieldSpecs(spec.fields) }
+          : {}),
+      };
+  }
+}
+
+function canonicalFieldSpecs(fields: FieldSpecs): Json {
+  return Object.fromEntries(
+    Object.entries(fields)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([k, f]) => [
+        k,
+        {
+          spec: canonicalValueSpec(f.spec),
+          ...(f.optional ? { optional: true } : {}),
+          ...(f.means !== undefined ? { means: f.means } : {}),
+        },
+      ]),
+  );
+}
+
+/** Deterministic SHA-256 digest of a plugin's type definitions and descriptions. */
+export function hashPluginDefinitions(pkg: LoadedPackage): string {
+  const types = pkg.items
+    .filter((i): i is TypeItem => i.type === "type")
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    .map((t) => ({
+      id: t.id,
+      name: t.name,
+      text: t.text,
+      fields: canonicalFieldSpecs(t.fields),
+    }));
+  const payload = {
+    description: pkg.info?.description ?? "",
+    types,
+  };
+  return sha256Hex(JSON.stringify(payload));
+}
+
+/** Builds a sorted `id -> definition hash` map for active `--with` plugins. */
+export function computePluginHashes(
+  plugins: readonly LoadedPackage[],
+): Record<string, string> {
+  const entries = plugins
+    .filter((p) => p.info !== undefined)
+    .map((p) => [p.info!.id, hashPluginDefinitions(p)] as const)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return Object.fromEntries(entries);
+}
+
+/** True when two plugin hash maps have identical plugin IDs and identical hashes. */
+export function samePluginHashes(
+  a: Readonly<Record<string, string>>,
+  b: Readonly<Record<string, string>>,
+): boolean {
+  const ka = Object.keys(a);
+  const kb = Object.keys(b);
+  return (
+    ka.length === kb.length &&
+    ka.every((k) => Object.hasOwn(b, k) && a[k] === b[k])
+  );
+}
+
 /** Orders item keys canonically so identical content always yields identical YAML bytes. */
 export function canonicalItemRecord(
   item: Readonly<Record<string, Json>>,
@@ -181,7 +271,7 @@ export function parseCreateRecord(
     errors,
     readHash,
   );
-  const plugins = readList(root.plugins, "plugins", errors, readPkgId);
+  const plugins = readPluginHashes(root.plugins, errors);
   const suggests = readList(root.suggests, "suggests", errors, readPkgId);
   const world = readWorld(root.world, errors);
   const start =
@@ -189,7 +279,7 @@ export function parseCreateRecord(
   const items = readRecordedItems(
     root.items,
     world?.id,
-    plugins,
+    plugins ? Object.keys(plugins) : undefined,
     pluginTypes,
     errors,
   );
@@ -574,7 +664,11 @@ export function formatCreateRecord(record: CreateRecord): string {
   const payload: Record<string, unknown> = {
     ideaHash: record.ideaHash,
     paragraphHashes: [...record.paragraphHashes],
-    plugins: [...new Set(record.plugins)].sort(),
+    plugins: Object.fromEntries(
+      Object.entries(record.plugins).sort(([a], [b]) =>
+        a < b ? -1 : a > b ? 1 : 0,
+      ),
+    ),
     world: { ...record.world },
     ...(record.start !== undefined
       ? { start: { item: record.start.item, from: [...record.start.from] } }
@@ -738,6 +832,27 @@ const readPosInt = (val: Json | undefined, field: string, errors: string[]) =>
   typeof val === "number" && Number.isSafeInteger(val) && val >= 1
     ? val
     : pushErr(errors, `"${field}" must be a positive integer`);
+
+function readPluginHashes(
+  val: Json | undefined,
+  errors: string[],
+): Record<string, string> | undefined {
+  if (!isRecord(val)) {
+    errors.push(
+      '"plugins" must be a mapping from plugin package id to SHA-256 hash',
+    );
+    return undefined;
+  }
+  const entries: [string, string][] = [];
+  for (const [k, v] of Object.entries(val).sort(([a], [b]) =>
+    a < b ? -1 : a > b ? 1 : 0,
+  )) {
+    const id = readPkgId(k, `plugins.${k}`, errors);
+    const hash = readHash(v, `plugins.${k}`, errors);
+    if (id && hash) entries.push([id, hash]);
+  }
+  return Object.fromEntries(entries);
+}
 
 function readWorld(
   val: Json | undefined,

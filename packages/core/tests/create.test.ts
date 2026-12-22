@@ -137,7 +137,7 @@ describe("record parsing, canonical serialization, and package derivation", () =
   const sampleRecord: CreateRecord = {
     ideaHash: sha256Hex(sampleIdea),
     paragraphHashes: splitIdea(sampleIdea).map((p) => sha256Hex(p.text)),
-    plugins: ["covel/quests"],
+    plugins: { "covel/quests": sha256Hex("quests") },
     world: { id: "salt-post", name: "盐井驿", language: "zh-CN" },
     start: { item: "yard", from: ["院子里有老井。"] },
     suggests: ["covel/quests"],
@@ -287,7 +287,7 @@ describe("record parsing, canonical serialization, and package derivation", () =
         "plugin item type when plugins empty",
         formatCreateRecord({
           ...sampleRecord,
-          plugins: [],
+          plugins: {},
           items: [
             ...sampleRecord.items,
             {
@@ -450,7 +450,7 @@ describe("applyChoices", () => {
   const baseRecord: CreateRecord = {
     ideaHash: sha256Hex(ideaZh),
     paragraphHashes: splitIdea(ideaZh).map((p) => sha256Hex(p.text)),
-    plugins: [],
+    plugins: {},
     world: { id: "salt-post", name: "盐井驿", language: "zh-CN" },
     suggests: [],
     items: [],
@@ -841,7 +841,7 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
     const record: CreateRecord = {
       ideaHash: sha256Hex(idea),
       paragraphHashes: splitIdea(idea).map((p) => sha256Hex(p.text)),
-      plugins: ["quests"],
+      plugins: { quests: sha256Hex("quests") },
       world: { id: "salt-post", name: "盐井驿", language: "zh-CN" },
       start: { item: "yard", from: ["院子和后巷各有一名守卫。"] },
       suggests: ["quests"],
@@ -1001,7 +1001,7 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
     const baseRec: CreateRecord = {
       ideaHash: sha256Hex(idea),
       paragraphHashes: splitIdea(idea).map((p) => sha256Hex(p.text)),
-      plugins: [],
+      plugins: {},
       world: { id: "salt-post", name: "盐井驿", language: "zh-CN" },
       start: { item: "yard", from: ["院子东侧有守卫甲。"] },
       suggests: [],
@@ -1109,7 +1109,7 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
     const recZh: CreateRecord = {
       ideaHash: sha256Hex(ideaZh),
       paragraphHashes: splitIdea(ideaZh).map((p) => sha256Hex(p.text)),
-      plugins: [],
+      plugins: {},
       world: { id: "salt", name: "盐井驿", language: "zh-CN" },
       start: { item: "yard", from: [longZh] },
       suggests: [],
@@ -1184,7 +1184,7 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
     const recZh: CreateRecord = {
       ideaHash: sha256Hex(ideaZh),
       paragraphHashes: splitIdea(ideaZh).map((p) => sha256Hex(p.text)),
-      plugins: ["covel/quests"],
+      plugins: { "covel/quests": sha256Hex("quests") },
       world: { id: "tea-yard", name: "戏园", language: "zh-CN" },
       start: undefined,
       suggests: ["covel/quests"],
@@ -1441,5 +1441,43 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
         .map((l) => l.field)
         .sort(),
     ).toEqual(["outcome", "stages"]);
+
+    // Fix-5 #9: secret playable character must NOT turn the sole public playable character into "可选主角" / "playable character"!
+    const recWithSecretPlayable: CreateRecord = {
+      ...recZh,
+      items: [
+        ...recZh.items,
+        {
+          from: ["密室里有真收据。"],
+          item: {
+            type: "character",
+            id: "shadow-hero",
+            name: "暗影替身",
+            playable: true,
+            secret: true,
+            at: "yard",
+          },
+        },
+      ],
+    };
+    const listSecretPlayZh = formatCreateListing({
+      idea: ideaZh,
+      record: recWithSecretPlayable,
+      pluginTypes: [questType],
+      commands: { dir: "tea-yard" },
+    });
+    expect(listSecretPlayZh).toContain("[在 院子，主角]");
+    expect(listSecretPlayZh).not.toContain("可选主角");
+    const listSecretPlayEn = formatCreateListing({
+      idea: ideaZh,
+      record: {
+        ...recWithSecretPlayable,
+        world: { id: "tea-yard", name: "Tea Theater", language: "en" },
+      },
+      pluginTypes: [questTypeEn],
+      commands: { dir: "tea-yard" },
+    });
+    expect(listSecretPlayEn).toContain("[at 院子, main character]");
+    expect(listSecretPlayEn).not.toContain("playable character");
   });
 });

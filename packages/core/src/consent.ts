@@ -16,10 +16,10 @@ import { parseRef } from "./refs.js";
 import {
   describeEffect,
   describeRuleItems,
-  flatText,
+  formatEffectHeading,
   formatEffectWaitSuffix,
-  mentionsAnySecret,
   pickPlainLanguage,
+  safeText,
   secretLabel,
   type DescribeContext,
 } from "./rules/index.js";
@@ -332,6 +332,9 @@ function collectConsentForPackage(
   const lang = pickPlainLanguage(language, pkg.info.name);
   const secretText = secretLabel(lang);
   const allItems = [...assembled.library.items.values()];
+  const hiddenItems = allItems.filter((i) => i.secret);
+  const safe = (text: string, forceRedact = false) =>
+    safeText(text, hiddenItems, lang, forceRedact);
   const descCtx: DescribeContext = {
     library: assembled.library,
     package: pkg,
@@ -498,15 +501,10 @@ function collectConsentForPackage(
         Object.hasOwn(item.data, field) && typeof item.data[field] === "string"
           ? normalizeSentence(item.data[field] as string)
           : "";
-      const safeName =
-        item.secret || mentionsAnySecret(item.name, allItems)
-          ? secretText
-          : flatText(item.name);
-      const safeSteps = rawEvents.map((s) =>
-        item.secret || mentionsAnySecret(s, allItems)
-          ? secretText
-          : flatText(s),
-      );
+      const safeName = safe(item.name, item.secret);
+      const safeSteps = rawEvents.map((s) => safe(s, item.secret));
+      const bodyEvents =
+        item.secret && rawEvents.length > 0 ? [secretText] : safeSteps;
       const body = describeEffect(
         {
           itemId: item.id,
@@ -517,7 +515,7 @@ function collectConsentForPackage(
           field,
           after: eventField?.field,
           afterKind: eventField?.kind,
-          events: safeSteps,
+          events: bodyEvents,
           sentence: "",
           status: "confirmed",
           effect,
@@ -532,23 +530,17 @@ function collectConsentForPackage(
           originals: assembled.originals,
         },
       );
-      const waitLine = formatEffectWaitSuffix(safeSteps, lang);
-      const typeLabel =
-        typeItem?.type === "type" ? flatText(typeItem.name) : undefined;
-      const multiEffect =
-        typeItem?.type === "type" &&
-        Object.values(typeItem.fields).filter((f) => f.means === "effect")
-          .length > 1;
-      const fieldTag = multiEffect
-        ? lang === "zh"
-          ? `（${field}）`
-          : ` (${field})`
-        : "";
-      const headLabel = typeLabel
-        ? lang === "zh"
-          ? `${typeLabel}「${safeName}」${fieldTag}`
-          : `${typeLabel} "${safeName}"${fieldTag}`
-        : `${safeName}${fieldTag}`;
+      const waitLine = formatEffectWaitSuffix(safeSteps, lang, {
+        firstOnly: !item.secret,
+        redactAll: item.secret,
+      });
+      const headLabel = formatEffectHeading({
+        typeItem: typeItem?.type === "type" ? typeItem : undefined,
+        itemTitle: safeName,
+        field,
+        lang,
+        safeText: safe,
+      });
       const text = `${headLabel}${waitLine}\n${body}`;
       items.push({
         text,
@@ -710,18 +702,23 @@ export function resolveGameLibraries(opts: {
   };
 
   // Build sorted PendingPackage list.
+  const lang = pickPlainLanguage(language, worldInfo?.name ?? "");
+  const allSecretItems = [...allRes.library.items.values()].filter(
+    (i) => i.secret,
+  );
+  const safeAny = (text: string, forceRedact = false) =>
+    safeText(text, allSecretItems, lang, forceRedact);
   const pendingPackages: PendingPackage[] = [...unagreed.values()]
     .sort((a, b) => cmpRef(a.pkg.info!.id, b.pkg.info!.id))
     .map(({ pkg, consent }) => ({
       id: pkg.info!.id,
-      name: flatText(pkg.info!.name),
+      name: safeAny(pkg.info!.name),
       hasCode: pkg.hasCode,
       targets: consent.targets,
       items: consent.items,
     }));
 
   // Build replacement conflicts across active + pending candidate packages.
-  const lang = pickPlainLanguage(language, worldInfo?.name ?? "");
   const conflicts: ReplaceConflict[] = [];
   const allTargets = [...extraRepls.keys()].sort(cmpRef);
   for (const target of allTargets) {
@@ -743,10 +740,7 @@ export function resolveGameLibraries(opts: {
 
     const orig = allRes.originals.get(target) ?? cur.originals.get(target);
     if (!orig) continue;
-    const allItems = [...allRes.library.items.values()];
-    const targetName = mentionsAnySecret(orig.name, allItems)
-      ? secretLabel(lang)
-      : flatText(orig.name);
+    const targetName = safeAny(orig.name, orig.secret);
     const originalText = describeRuleItems([orig], {
       library: allRes.library,
       packageId: orig.package,
@@ -756,7 +750,9 @@ export function resolveGameLibraries(opts: {
     const options: ReplaceChoiceOption[] = candidates.map((cand) => {
       const pkg =
         allRes.active.get(cand.package) ?? unagreed.get(cand.package)?.pkg;
-      const pkgName = pkg?.info ? flatText(pkg.info.name) : cand.package;
+      const pkgName = pkg?.info
+        ? safeAny(pkg.info.name)
+        : safeAny(cand.package);
       const ctxLib = unagreed.get(cand.package)?.library ?? allRes.library;
       const ctxOriginals =
         unagreed.get(cand.package)?.originals ?? allRes.originals;
@@ -794,4 +790,19 @@ export function resolveGameLibraries(opts: {
       conflicts,
     },
   };
+}
+
+/** True when plugin `pkgId` has confirmed cross-package changes requiring player consent. */
+export function packageNeedsConsent(
+  pkgId: string,
+  packages: readonly LoadedPackage[],
+): boolean {
+  const resolved = resolveGameLibraries({
+    packages,
+    preparedCode: { exports: new Map(), faults: new Map() },
+    agreed: {},
+    replacing: {},
+    revision: "0",
+  });
+  return resolved.pending.packages.some((p) => p.id === pkgId);
 }

@@ -4,6 +4,7 @@ import {
   confirmRules,
   describeEffect,
   describeRule,
+  formatRuleListing,
   inspectRuleLock,
   loadPackage,
   LOCK_FILE,
@@ -1037,7 +1038,7 @@ describe("plain-language effect rendering (complete zh & en snapshots)", () => {
       [
         "上面几步都发生以后自动执行；也可以由玩家在‘任务’面板上点按钮，只一次：",
         "  玛拉 → 玩家  铜币 ×5",
-        "  玩家自己的东西不会少",
+        "  这一步玩家不用交出东西",
       ].join("\n"),
     );
 
@@ -1208,7 +1209,7 @@ describe("plain-language effect rendering (complete zh & en snapshots)", () => {
       [
         'After all steps above happen, runs automatically; can also be run by the player clicking the button on the "Quests" panel, once:',
         "  Mara -> player: Copper Coin x5",
-        "  the player keeps all their own items",
+        "  the player gives up nothing in this step",
       ].join("\n"),
     );
 
@@ -1945,14 +1946,14 @@ describe("audit-3 fixes (core)", () => {
       [
         "现在没有东西会执行它，只一次：",
         "  玛拉 → 玩家  铜币 ×1",
-        "  玩家自己的东西不会少",
+        "  这一步玩家不用交出东西",
       ].join("\n"),
     );
     expect(zhOut[1]).toBe(
       [
-        "上面几步都发生以后自动执行，允许重复（当前无按钮，自动只触发一次）：",
+        "前面这件事发生以后自动执行，允许重复（当前无按钮，自动只触发一次）：",
         "  玛拉 → 玩家  铜币 ×1",
-        "  玩家自己的东西不会少",
+        "  这一步玩家不用交出东西",
       ].join("\n"),
     );
     expect(zhOut[2]).toBe(
@@ -2023,14 +2024,14 @@ describe("audit-3 fixes (core)", () => {
       [
         "Nothing runs it right now, once:",
         "  Mara -> player: Coin x1",
-        "  the player keeps all their own items",
+        "  the player gives up nothing in this step",
       ].join("\n"),
     );
     expect(enOut[1]).toBe(
       [
-        "After all steps above happen, runs automatically, allows repeat (no button right now; automatic trigger runs once):",
+        "After that event happens, runs automatically, allows repeat (no button right now; automatic trigger runs once):",
         "  Mara -> player: Coin x1",
-        "  the player keeps all their own items",
+        "  the player gives up nothing in this step",
       ].join("\n"),
     );
     expect(enOut[2]).toBe(
@@ -2859,5 +2860,152 @@ describe("audit-3 fixes (core)", () => {
     expect(posA).toBeGreaterThan(-1);
     expect(posA).toBeLessThan(posB);
     expect(posB).toBeLessThan(posC);
+  });
+
+  it("fix-5 #6: states secret button items only become clickable once revealed, and lists steps above effect bodies in formatRuleListing", () => {
+    const worldFiles = files({
+      "package.yaml": "kind: world\nid: harbor\nlanguage: zh-CN\nstart: pier\n",
+      "items.yaml": [
+        "items:",
+        "  - { type: place, id: pier, name: 码头 }",
+        "  - { type: character, id: mara, name: 玛拉, at: pier }",
+        "  - { type: thing, id: coin, name: 铜币, stock: { mara: 10, player: 10 } }",
+        "  - { type: thing, id: pass, name: 密令, secret: true, stock: { mara: 1 } }",
+        "  - type: offer",
+        "    id: secret-deal",
+        "    name: 暗市密令",
+        "    secret: true",
+        "    deal: 付给玛拉 2 枚铜币换密令",
+        "  - type: quest",
+        "    id: secret-quest",
+        "    name: 暗线任务",
+        "    secret: true",
+        "    steps: [发现暗号, 找到接头人]",
+        "    reward: 玛拉给玩家 3 枚铜币",
+      ].join("\n"),
+      "covel.lock.yaml": [
+        "effects:",
+        "  - item: secret-deal",
+        "    field: deal",
+        "    sentence: 付给玛拉 2 枚铜币换密令",
+        "    confirmed: true",
+        "    effect:",
+        "      repeat: once",
+        "      do:",
+        "        - give: { thing: coin, from: player, to: mara, count: 2 }",
+        "        - give: { thing: pass, from: mara, to: player }",
+        "  - item: secret-quest",
+        "    field: reward",
+        "    sentence: 玛拉给玩家 3 枚铜币",
+        "    after: steps",
+        "    confirmed: true",
+        "    effect:",
+        "      repeat: once",
+        "      do:",
+        "        - give: { thing: coin, from: mara, to: player, count: 3 }",
+      ].join("\n"),
+    });
+    const insp = inspectRuleLock(worldFiles, [
+      SHOP_PLUGIN_ZH,
+      QUESTS_PLUGIN_ZH,
+    ]);
+    const listZh = formatRuleListing(insp, "zh");
+    // Secret button-only item: says "公开以后，玩家可以在‘交易’面板上点按钮"
+    expect(listZh).toContain(
+      "公开以后，玩家可以在‘交易’面板上点按钮，只一次（秘密）：",
+    );
+    // Secret auto+button quest: lists the steps directly above "上面几步都发生以后" AND marks secret button clickable only once revealed!
+    expect(listZh).toContain(
+      [
+        "2. [已确认] quest「暗线任务」（reward）：玛拉给玩家 3 枚铜币",
+        "   依次要发生：发现暗号 → 找到接头人",
+        "   上面几步都发生以后自动执行；公开以后，玩家也可以在‘任务’面板上点按钮，只一次（秘密）：",
+        "     玛拉 → 玩家  铜币 ×3",
+        "     这一步玩家不用交出东西",
+      ].join("\n"),
+    );
+
+    // English equivalent
+    const enWorld = files({
+      "package.yaml": "kind: world\nid: harbor\nlanguage: en-US\nstart: pier\n",
+      "items.yaml": [
+        "items:",
+        "  - { type: place, id: pier, name: Pier }",
+        "  - { type: character, id: mara, name: Mara, at: pier }",
+        "  - { type: thing, id: coin, name: Coin, stock: { mara: 10, player: 10 } }",
+        "  - { type: thing, id: pass, name: Secret Pass, secret: true, stock: { mara: 1 } }",
+        "  - type: offer",
+        "    id: secret-deal",
+        "    name: Black Market Pass",
+        "    secret: true",
+        "    deal: Pay Mara 2 coins for the pass",
+        "  - type: quest",
+        "    id: secret-quest",
+        "    name: Shadow Trail",
+        "    secret: true",
+        "    steps: [Find the cipher, Meet the contact]",
+        "    reward: Mara gives player 3 coins",
+      ].join("\n"),
+      "covel.lock.yaml": [
+        "effects:",
+        "  - item: secret-deal",
+        "    field: deal",
+        "    sentence: Pay Mara 2 coins for the pass",
+        "    confirmed: true",
+        "    effect:",
+        "      repeat: once",
+        "      do:",
+        "        - give: { thing: coin, from: player, to: mara, count: 2 }",
+        "        - give: { thing: pass, from: mara, to: player }",
+        "  - item: secret-quest",
+        "    field: reward",
+        "    sentence: Mara gives player 3 coins",
+        "    after: steps",
+        "    confirmed: true",
+        "    effect:",
+        "      repeat: once",
+        "      do:",
+        "        - give: { thing: coin, from: mara, to: player, count: 3 }",
+      ].join("\n"),
+    });
+    const shopEn = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: plugin",
+          "id: shop",
+          "items:",
+          "  - { type: type, id: offer, name: Offer, fields: { deal: effect } }",
+          "  - { type: view, id: market, name: Shop, list: offer, show: [name], button: { text: Buy, apply: deal } }",
+        ].join("\n"),
+      }),
+    );
+    const questsEn = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: plugin",
+          "id: quests",
+          "items:",
+          "  - { type: type, id: quest, name: Quest, fields: { steps: [event], reward: effect } }",
+          "  - { type: trigger, id: fin, each: quest, event: steps, do: [{ apply: reward }] }",
+          "  - { type: view, id: board, name: Quests, list: quest, show: [name], button: { text: Claim, apply: reward } }",
+        ].join("\n"),
+      }),
+    );
+    const listEn = formatRuleListing(
+      inspectRuleLock(enWorld, [shopEn, questsEn]),
+      "en",
+    );
+    expect(listEn).toContain(
+      'Once revealed, the player can click the button on the "Shop" panel, once (secret):',
+    );
+    expect(listEn).toContain(
+      [
+        '2. [confirmed] Quest "Shadow Trail": Mara gives player 3 coins',
+        "   In order: Find the cipher -> Meet the contact",
+        '   After all steps above happen, runs automatically; once revealed, the player can also click the button on the "Quests" panel, once (secret):',
+        "     Mara -> player: Coin x3",
+        "     the player gives up nothing in this step",
+      ].join("\n"),
+    );
   });
 });

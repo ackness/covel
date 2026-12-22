@@ -24,7 +24,7 @@ import {
   type TriggerAction,
   type TriggerItem,
   type TypeItem,
-  type ViewItem,
+  type ValueSpec,
 } from "../types.js";
 import type { RuleLockInspection, StuckRule } from "./lock.js";
 import type { LoadedEffect } from "./sentences.js";
@@ -47,20 +47,74 @@ const SECRET_EN = "a secret item";
 export const secretLabel = (lang: PlainLanguage): string =>
   lang === "zh" ? SECRET_ZH : SECRET_EN;
 
-/** Formats the optional event-list header shown beside an effect in a player consent manifest. */
+/**
+ * Formats the optional event-list header shown beside an effect in player consent
+ * manifests (`firstOnly: true` hides steps 2+, `redactAll: true` hides secret steps).
+ */
 export function formatEffectWaitSuffix(
   steps: readonly string[],
   lang: PlainLanguage,
+  opts?: { readonly firstOnly?: boolean; readonly redactAll?: boolean },
 ): string {
   if (steps.length === 0) return "";
+  if (opts?.redactAll) {
+    return lang === "zh"
+      ? `（要发生：${secretLabel("zh")}）`
+      : ` (must happen: ${secretLabel("en")})`;
+  }
   if (steps.length === 1) {
     return lang === "zh"
       ? `（要发生：${steps[0]}）`
       : ` (must happen: ${steps[0]})`;
   }
+  if (opts?.firstOnly) {
+    const rest = steps.length - 1;
+    return lang === "zh"
+      ? `（依次要发生：${steps[0]}，之后还有 ${rest} 步）`
+      : ` (in order: ${steps[0]}, then ${rest} more ${rest === 1 ? "step" : "steps"})`;
+  }
   return lang === "zh"
     ? `（依次要发生：${steps.join(" → ")}）`
     : ` (in order: ${steps.join(" -> ")})`;
+}
+
+/** Shared effect heading formatter used by `covel rules`, `covel create`, and player consent. */
+export function formatEffectHeading(opts: {
+  readonly typeItem?: TypeItem;
+  readonly itemTitle: string;
+  readonly field: string;
+  readonly lang: PlainLanguage;
+  readonly safeText?: (text: string) => string;
+}): string {
+  const { typeItem, itemTitle, field, lang } = opts;
+  const clean = opts.safeText ?? flatText;
+  const typeLabel = typeItem ? clean(typeItem.name) : undefined;
+  const multiEffect =
+    typeItem !== undefined &&
+    Object.values(typeItem.fields).filter((f) => f.means === "effect").length >
+      1;
+  const fieldTag = multiEffect
+    ? lang === "zh"
+      ? `（${clean(field)}）`
+      : ` (${clean(field)})`
+    : "";
+  return typeLabel
+    ? lang === "zh"
+      ? `${typeLabel}「${itemTitle}」${fieldTag}`
+      : `${typeLabel} "${itemTitle}"${fieldTag}`
+    : `${itemTitle}${fieldTag}`;
+}
+
+/** Single choke point for plain-language text: hides secrets and collapses whitespace. */
+export function safeText(
+  text: string,
+  hiddenItems: Iterable<Item>,
+  lang: PlainLanguage,
+  forceRedact = false,
+): string {
+  return forceRedact || mentionsAnySecret(text, hiddenItems)
+    ? secretLabel(lang)
+    : flatText(text);
 }
 
 /** True when `text` mentions the name or id of any secret item in `items`. */
@@ -149,7 +203,7 @@ export function describeEffect(
   const wait =
     eff.after === undefined
       ? ""
-      : eff.afterKind === "list"
+      : eff.afterKind === "list" && eff.events.length !== 1
         ? zh
           ? "上面几步都发生以后"
           : "after all steps above happen"
@@ -159,25 +213,19 @@ export function describeEffect(
 
   const entrypoints = ctx.library
     ? findEffectEntrypoints(ctx.library.items.values(), eff.typeRef, eff.field)
-    : { triggerPackages: [], hasButton: false };
-  const buttonPanels = ctx.library
-    ? [
-        ...new Set(
-          [...ctx.library.items.values()]
-            .filter(
-              (i): i is ViewItem =>
-                i.type === "view" &&
-                i.list === eff.typeRef &&
-                i.button?.apply === eff.field,
-            )
-            .map((v) => flatText(v.name)),
-        ),
-      ]
-    : [];
+    : { triggerPackages: [], hasButton: false, buttonPanels: [] };
+  const buttonPanels = [
+    ...new Set(
+      entrypoints.buttonPanels.map((n) =>
+        plain.redactSecrets === true ? lookup.safeText(n) : flatText(n),
+      ),
+    ),
+  ];
   const triggerLine = formatEffectTriggering(
     wait,
     entrypoints,
     buttonPanels,
+    eff.secret,
     zh,
   );
   const hasEnd = eff.effect.do.some((a) => a.kind === "end");
@@ -220,20 +268,36 @@ function formatEffectTriggering(
   wait: string,
   entrypoints: EffectEntrypoints,
   buttonPanels: readonly string[],
+  secret: boolean,
   zh: boolean,
 ): string {
   const hasAuto = entrypoints.triggerPackages.length > 0;
   const cap = (s: string) => (s ? s[0]!.toUpperCase() + s.slice(1) : s);
+  const panelsZh = buttonPanels.map((n) => `‘${n}’`).join("、");
+  const panelsEn = buttonPanels.map((n) => `"${n}"`).join(", ");
   const panelClause =
     buttonPanels.length > 0
       ? zh
-        ? `由玩家在${buttonPanels.map((n) => `‘${n}’`).join("、")}面板上点按钮`
-        : `by the player clicking the button on the ${buttonPanels.map((n) => `"${n}"`).join(", ")} panel`
+        ? `由玩家在${panelsZh}面板上点按钮`
+        : `by the player clicking the button on the ${panelsEn} panel`
       : zh
         ? "由玩家点按钮"
         : "by the player clicking a button";
+  const secretButtonZh = (also: boolean) =>
+    buttonPanels.length > 0
+      ? `公开以后，玩家${also ? "也" : ""}可以在${panelsZh}面板上点按钮`
+      : `公开以后，玩家${also ? "也" : ""}可以点按钮`;
+  const secretButtonEn = (also: boolean) =>
+    buttonPanels.length > 0
+      ? `the player can ${also ? "also " : ""}click the button on the ${panelsEn} panel`
+      : `the player can ${also ? "also " : ""}click a button`;
 
   if (hasAuto && entrypoints.hasButton) {
+    if (secret) {
+      return zh
+        ? `${wait}自动执行；${secretButtonZh(true)}`
+        : `${wait ? `${cap(wait)}, runs` : "Runs"} automatically; once revealed, ${secretButtonEn(true)}`;
+    }
     return zh
       ? `${wait}自动执行；也可以${panelClause}`
       : `${wait ? `${cap(wait)}, runs` : "Runs"} automatically; can also be run ${panelClause}`;
@@ -244,6 +308,11 @@ function formatEffectTriggering(
       : `${wait ? `${cap(wait)}, runs` : "Runs"} automatically`;
   }
   if (entrypoints.hasButton) {
+    if (secret) {
+      return zh
+        ? `${wait ? `${wait}，` : ""}${secretButtonZh(false)}`
+        : `${wait ? `${cap(wait)}, once revealed, ` : "Once revealed, "}${secretButtonEn(false)}`;
+    }
     return zh
       ? `${wait ? `${wait}，` : ""}${panelClause}执行`
       : `${wait ? `${cap(wait)}, run` : "Run"} ${panelClause}`;
@@ -379,11 +448,6 @@ function buildLookup(
     pkgInfoById.set(ctx.package.info.id, ctx.package.info);
   }
 
-  const labelPackage = (pkgId: string): string => {
-    const info = pkgInfoById.get(pkgId);
-    return info ? flatText(info.name) : pkgId;
-  };
-
   const resolveItem = (rawRef: string): Item | undefined => {
     const trimmed = rawRef.trim();
     const local =
@@ -415,21 +479,28 @@ function buildLookup(
 
   // Single choke point for all string values written into plain language:
   // hides all secrets when `redactSecrets` is true, and always hides foreign secrets.
-  const safeText = (text: string, forceRedact = false): string =>
-    forceRedact || mentionsAnySecret(text, hiddenItems)
-      ? secretLabel(ctx.language)
-      : flatText(text);
+  const safe = (text: string, forceRedact = false): string =>
+    safeText(text, hiddenItems, ctx.language, forceRedact);
+
+  const labelPackage = (pkgId: string): string => {
+    const info = pkgInfoById.get(pkgId);
+    const raw = info ? info.name : pkgId;
+    return ctx.redactSecrets === true ? safe(raw) : flatText(raw);
+  };
 
   const labelItem = (item: Item): string => {
     if (isHiddenItem(item, ctx)) return secretLabel(ctx.language);
-    const name = flatText(item.name);
+    const name =
+      ctx.redactSecrets === true ? safe(item.name) : flatText(item.name);
     // Ignore hidden items so a secret item can never leak through disambiguation.
     const collisions = allItems.filter(
       (other) =>
         other.ref !== item.ref &&
         !isHiddenItem(other, ctx) &&
         (ctx.redactSecrets === true || sameItemType(other, item)) &&
-        flatText(other.name) === name,
+        (ctx.redactSecrets === true
+          ? safe(other.name)
+          : flatText(other.name)) === name,
     );
     if (collisions.length === 0) return name;
     const crossPkg = collisions.some((o) => o.package !== item.package);
@@ -440,7 +511,7 @@ function buildLookup(
         (o) =>
           o.package !== item.package && labelPackage(o.package) === myPkgName,
       );
-      tag = samePkgName ? item.package : myPkgName;
+      tag = samePkgName ? safe(item.package) : myPkgName;
     } else {
       tag = crossPkg ? item.ref : item.id;
     }
@@ -449,7 +520,7 @@ function buildLookup(
 
   const labelRef = (rawRef: string): string => {
     const item = resolveItem(rawRef);
-    return item ? labelItem(item) : flatText(rawRef);
+    return item ? labelItem(item) : safe(rawRef);
   };
 
   const labelHolder = (rawRef: string): string => {
@@ -461,7 +532,7 @@ function buildLookup(
   return {
     resolveItem,
     isHiddenRef,
-    safeText,
+    safeText: safe,
     labelItem,
     labelRef,
     labelHolder,
@@ -653,9 +724,15 @@ function formatTriggerBody(
   } else if (trigger.repeat === "every-turn") {
     modifiers.push(zh ? "每回合末" : "end of every turn");
   } else if (trigger.event !== undefined) {
-    modifiers.push(zh ? "每次发生都算" : "counts each time it happens");
+    modifiers.push(
+      zh ? "发生了的每一回合都算一次" : "counts once in every turn it happens",
+    );
   } else {
-    modifiers.push(zh ? "每次变成这样都算" : "counts each time this holds");
+    modifiers.push(
+      zh
+        ? "变成了这样的每一回合都算一次"
+        : "counts once in every turn this holds",
+    );
   }
   if (trigger.chance !== undefined) {
     const pct = formatChancePercent(trigger.chance);
@@ -744,7 +821,7 @@ function formatOutcomeActions(
   });
   if (givesFromCharToPlayer && !givesFromPlayer) {
     lines.push(
-      `${indent}${zh ? "玩家自己的东西不会少" : "the player keeps all their own items"}`,
+      `${indent}${zh ? "这一步玩家不用交出东西" : "the player gives up nothing in this step"}`,
     );
   }
   return lines;
@@ -807,7 +884,10 @@ function formatAction(
           : `change ${secretLabel(ctx.language)}`;
       }
       const st = formatStateRef(action.state, lookup, ctx);
-      if (typeof action.value === "boolean") {
+      if (
+        typeof action.value === "boolean" &&
+        stateValueSpec(action.state, lookup)?.kind === "flag"
+      ) {
         return zh
           ? `${st} 变为${action.value ? "成立" : "不成立"}`
           : `${st} ${action.value ? "now holds" : "no longer holds"}`;
@@ -936,7 +1016,35 @@ function formatCondition(
     return secretLabel(ctx.language);
   }
   const label = formatStateRef(cond.state, lookup, ctx);
-  return formatComparison(label, cond.test, lookup, ctx.language);
+  const isFlag = stateValueSpec(cond.state, lookup)?.kind === "flag";
+  return formatComparison(label, cond.test, lookup, ctx.language, isFlag);
+}
+
+/** Resolves the ValueSpec of a state ref (walking record `path` through typed `fields`). */
+function stateValueSpec(
+  rawState: string,
+  lookup: NameLookup,
+): ValueSpec | undefined {
+  const trimmed = rawState.trim();
+  if (trimmed === "turn") return { kind: "number" };
+  const parsed = parseRef(trimmed);
+  if (!parsed) return undefined;
+  const baseRef = parsed.package ? `${parsed.package}#${parsed.id}` : parsed.id;
+  const item = lookup.resolveItem(baseRef);
+  if (item?.type !== "state") return undefined;
+  let spec: ValueSpec | undefined = item.spec;
+  for (const seg of parsed.path) {
+    if (
+      spec?.kind === "record" &&
+      spec.fields &&
+      Object.hasOwn(spec.fields, seg)
+    ) {
+      spec = spec.fields[seg]!.spec;
+    } else {
+      return undefined;
+    }
+  }
+  return spec;
 }
 
 function formatHasCondition(
@@ -975,6 +1083,7 @@ function formatComparison(
   test: Comparison,
   lookup: NameLookup,
   lang: PlainLanguage,
+  isFlag: boolean,
 ): string {
   const zh = lang === "zh";
   const flagPhrase = (holds: boolean) =>
@@ -987,10 +1096,20 @@ function formatComparison(
     test.max !== undefined ||
     test.in !== undefined ||
     test.has !== undefined;
-  if (!hasOther && typeof test.is === "boolean" && test.not === undefined) {
+  if (
+    isFlag &&
+    !hasOther &&
+    typeof test.is === "boolean" &&
+    test.not === undefined
+  ) {
     return flagPhrase(test.is);
   }
-  if (!hasOther && typeof test.not === "boolean" && test.is === undefined) {
+  if (
+    isFlag &&
+    !hasOther &&
+    typeof test.not === "boolean" &&
+    test.is === undefined
+  ) {
     return flagPhrase(!test.not);
   }
 
@@ -1275,6 +1394,9 @@ export function formatRuleSentenceBlock(
   const findings = inspection.findings.get(index);
   const lang = pickPlainLanguage(info.language, sentence.sentence);
 
+  const foreignHidden = [...lib.items.values()].filter(
+    (i) => i.secret && i.package !== info.id,
+  );
   const head =
     sentence.kind === "rule"
       ? `${index + 1}. [${ruleStatusLabel(sentence.status, lang)}] ${sentence.sentence}`
@@ -1286,27 +1408,33 @@ export function formatRuleSentenceBlock(
             lang,
           );
           const typeItem = lib.items.get(sentence.effect.typeRef);
-          const typeName =
-            typeItem?.type === "type" ? flatText(typeItem.name) : undefined;
-          const multiEffect =
-            typeItem?.type === "type" &&
-            Object.values(typeItem.fields).filter((f) => f.means === "effect")
-              .length > 1;
-          const fieldTag = multiEffect
-            ? lang === "zh"
-              ? `（${sentence.effect.field}）`
-              : ` (${sentence.effect.field})`
-            : "";
-          const label = typeName
-            ? lang === "zh"
-              ? `${typeName}「${title}」${fieldTag}`
-              : `${typeName} "${title}"${fieldTag}`
-            : `${title}${fieldTag}`;
+          const label = formatEffectHeading({
+            typeItem: typeItem?.type === "type" ? typeItem : undefined,
+            itemTitle: title,
+            field: sentence.effect.field,
+            lang,
+            safeText: (s) => safeText(s, foreignHidden, lang),
+          });
           return lang === "zh"
             ? `${index + 1}. [${ruleStatusLabel(sentence.status, lang)}] ${label}：${sentence.sentence}`
             : `${index + 1}. [${ruleStatusLabel(sentence.status, lang)}] ${label}: ${sentence.sentence}`;
         })();
   const lines = [head];
+
+  if (sentence.kind === "effect" && sentence.effect.events.length > 0) {
+    const safeEvs = sentence.effect.events.map((s) =>
+      safeText(s, foreignHidden, lang),
+    );
+    lines.push(
+      safeEvs.length === 1
+        ? lang === "zh"
+          ? `   要发生：${safeEvs[0]}`
+          : `   Must happen: ${safeEvs[0]}`
+        : lang === "zh"
+          ? `   依次要发生：${safeEvs.join(" → ")}`
+          : `   In order: ${safeEvs.join(" -> ")}`,
+    );
+  }
 
   if (sentence.status === "missing" && sentence.missing) {
     const cleanMissing = flatText(sentence.missing);

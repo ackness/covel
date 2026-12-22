@@ -65,8 +65,8 @@ export interface CreateRecord {
   readonly ideaHash: string;
   /** SHA-256 hashes of every paragraph at the last organize, to detect new/changed paragraphs. */
   readonly paragraphHashes: readonly string[];
-  /** Sorted plugin package IDs passed via `--with` at the last organize. */
-  readonly plugins: readonly string[];
+  /** Sorted map from plugin package ID to SHA-256 hash of its type definitions and descriptions. */
+  readonly plugins: Readonly<Record<string, string>>;
   readonly world: WorldMeta;
   readonly start?: RecordedStart;
   /** Sorted plugin package IDs whose types are actually used in `items`. */

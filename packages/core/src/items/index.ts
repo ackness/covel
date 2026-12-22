@@ -6,6 +6,7 @@ export {
 export {
   assembleLibrary,
   buildLibrary,
+  checkWorldPlayability,
   extendLibrary,
   findEffectEntrypoints,
   locate,
@@ -24,6 +25,7 @@ export {
   type PreparedCode,
   type ResolvedRef,
   type ResolvedReplacement,
+  type WorldPlayability,
 } from "./library.js";
 export { isValidLanguage, loadPackage } from "./load.js";
 export {

@@ -3290,10 +3290,12 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
     expect(confPart.exitCode).toBe(0);
     expect(confPart.stdout).toContain("已记下");
     expect(confPart.stdout).not.toContain("covel.lock.yaml");
-    expect(confPart.stdout).toContain("还不能玩");
+    expect(confPart.stdout).toContain("可以开局");
+    expect(confPart.stdout).toContain("还有 1 条没确认，玩的时候不会生效");
     expect(confPart.stdout).toContain(
       `covel rules ${dir} --with ${questsDir} --confirm all`,
     );
+    expect(confPart.stdout).toContain(`covel play ${dir} --with ${questsDir}`);
 
     const confAll = await runRules({
       dir,
@@ -3426,5 +3428,403 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
     );
     expect(d2FinalItems).toContain("type: plug-a#task");
     expect(d2FinalItems).toContain("id: mission");
+  });
+
+  it("fix-5 #2 & #3: matches covel play playability in confirm/listing, distinguishes plugin consent notice, uses single-quoted paths, preserves --config, and separates <模型> note onto its own line", async () => {
+    // 1. Hand-written world with invalid start (`start: gone`) + 1 valid event rule:
+    //    `covel rules --confirm all` MUST report cannot open (`还不能开局`) instead of "现在可以玩了"!
+    const brokenDir = makeTempDir("covel-fix5-broken-");
+    writeFileSync(
+      path.join(brokenDir, "package.yaml"),
+      [
+        "kind: world",
+        "id: broken-w",
+        "name: 坏起点世界",
+        "language: zh-CN",
+        "start: gone",
+        "items:",
+        "  - { type: place, id: yard, name: 院子 }",
+        "  - { type: rule, text: 玩家敲门时，院子回响。 }",
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(brokenDir, LOCK_FILE),
+      [
+        "rules:",
+        "  - sentence: 玩家敲门时，院子回响。",
+        "    confirmed: false",
+        "    items:",
+        "      - type: trigger",
+        "        id: knock",
+        "        name: 敲门回响",
+        "        event: 玩家敲门",
+        "        do: [{ tell: 院子回响。 }]",
+      ].join("\n"),
+    );
+    const confBroken = await runRules({ dir: brokenDir, confirm: "all" });
+    expect(confBroken.exitCode, confBroken.stderr).toBe(0);
+    expect(confBroken.stdout).toContain("还不能开局");
+    expect(confBroken.stdout).toContain("gone");
+    expect(confBroken.stdout).not.toContain("现在可以玩了");
+
+    // 2. Valid playable world with 2 rules: confirming #1 only says "可以开局" + "还有 1 条没确认，玩的时候不会生效"
+    //    AND prints BOTH `covel rules ... --confirm all` AND `covel play ...`!
+    //    Also test `$cash` in dir path and explicit `--config`!
+    const baseTmp = makeTempDir("covel-fix5-dollar-");
+    const dollarDir = path.join(baseTmp, "world-$cash");
+    mkdirSync(dollarDir);
+    const customConfig = path.join(baseTmp, "my $cfg.toml");
+    writeFileSync(
+      path.join(dollarDir, "package.yaml"),
+      [
+        "kind: world",
+        "id: dollar-w",
+        "name: 现金镇",
+        "language: zh-CN",
+        "start: yard",
+        "items:",
+        "  - { type: place, id: yard, name: 院子 }",
+        "  - { type: rule, text: 玩家敲门时，门吱呀响。 }",
+        "  - { type: rule, text: 玩家喊人时，狗叫两声。 }",
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(dollarDir, LOCK_FILE),
+      [
+        "rules:",
+        "  - sentence: 玩家敲门时，门吱呀响。",
+        "    confirmed: false",
+        "    items:",
+        "      - type: trigger",
+        "        id: knock",
+        "        name: 敲门",
+        "        event: 玩家敲门",
+        "        do: [{ tell: 门吱呀响。 }]",
+        "  - sentence: 玩家喊人时，狗叫两声。",
+        "    confirmed: false",
+        "    items:",
+        "      - type: trigger",
+        "        id: shout",
+        "        name: 喊人",
+        "        event: 玩家喊人",
+        "        do: [{ tell: 狗叫两声。 }]",
+      ].join("\n"),
+    );
+    const conf1 = await runRules({
+      dir: dollarDir,
+      configPath: customConfig,
+      confirm: "1",
+    });
+    expect(conf1.exitCode, conf1.stderr).toBe(0);
+    expect(conf1.stdout).toContain("可以开局");
+    expect(conf1.stdout).toContain("还有 1 条没确认，玩的时候不会生效");
+    expect(conf1.stdout).toContain(`'${dollarDir}'`);
+    expect(conf1.stdout).not.toContain(`"${dollarDir}"`);
+    expect(conf1.stdout).toContain(`--config '${customConfig}'`);
+    expect(conf1.stdout).toContain("covel play ");
+
+    // Confirm #2 -> all ready: "现在可以玩了。" + `covel play '...' --config '...'`
+    const conf2 = await runRules({
+      dir: dollarDir,
+      configPath: customConfig,
+      confirm: "2",
+    });
+    expect(conf2.exitCode, conf2.stderr).toBe(0);
+    expect(conf2.stdout).toContain("现在可以玩了");
+    expect(conf2.stdout).toContain(
+      `covel play '${dollarDir}' --config '${customConfig}'`,
+    );
+
+    // 3. View-only create on `$cash` dir without record: single-quoted path + `--config` + `<模型>` note on separate line!
+    const noRecDir = path.join(baseTmp, "idea-$cash");
+    mkdirSync(noRecDir);
+    writeFileSync(path.join(noRecDir, IDEA_FILE), "一个关于小镇的故事。\n");
+    const noRecRes = await runCreate({
+      dir: noRecDir,
+      configPath: customConfig,
+    });
+    expect(noRecRes.exitCode).toBe(1);
+    expect(noRecRes.stderr).toContain(
+      `covel create '${noRecDir}' --model <模型> --config '${customConfig}'`,
+    );
+    // `<模型>` explanation must be on its own line, NOT glued onto the command line!
+    const cmdLine = noRecRes.stderr
+      .split("\n")
+      .find((l) => l.includes("covel create "));
+    expect(cmdLine).toBeDefined();
+    expect(cmdLine).not.toContain("llm.toml");
+    expect(noRecRes.stderr).toContain("llm.toml");
+
+    // 4. Plugin confirm wording: cross-package plugin mentions player consent; self-contained plugin does not!
+    const selfPlugDir = path.join(baseTmp, "self-plug");
+    mkdirSync(selfPlugDir);
+    writeFileSync(
+      path.join(selfPlugDir, "package.yaml"),
+      [
+        "kind: plugin",
+        "id: self-plug",
+        "name: 自管插件",
+        "language: zh-CN",
+        "items:",
+        "  - { type: state, id: mood, name: 心情, value: 0, by: owner }",
+        "  - { type: rule, text: 玩家吹哨时，心情加一。 }",
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(selfPlugDir, LOCK_FILE),
+      [
+        "rules:",
+        "  - sentence: 玩家吹哨时，心情加一。",
+        "    confirmed: false",
+        "    items:",
+        "      - type: trigger",
+        "        id: whistle",
+        "        name: 吹哨",
+        "        event: 玩家吹哨",
+        "        do: [{ add: { mood: 1 } }]",
+      ].join("\n"),
+    );
+    const confSelf = await runRules({ dir: selfPlugDir, confirm: "all" });
+    expect(confSelf.exitCode, confSelf.stderr).toBe(0);
+    expect(confSelf.stdout).toContain("这个插件的规则都确认了");
+    expect(confSelf.stdout).not.toContain("还要问玩家同不同意");
+
+    const crossPlugDir = path.join(baseTmp, "cross-plug");
+    mkdirSync(crossPlugDir);
+    writeFileSync(
+      path.join(crossPlugDir, "package.yaml"),
+      [
+        "kind: plugin",
+        "id: cross-plug",
+        "name: 改世界插件",
+        "language: zh-CN",
+        "needs: [dollar-w]",
+        "items:",
+        "  - { type: rule, text: 玩家吹哨时，给玩家一块石头。 }",
+      ].join("\n"),
+    );
+    // Add a thing to dollarDir so cross-plug writes a foreign world thing!
+    writeFileSync(
+      path.join(dollarDir, "package.yaml"),
+      [
+        "kind: world",
+        "id: dollar-w",
+        "name: 现金镇",
+        "language: zh-CN",
+        "start: yard",
+        "items:",
+        "  - { type: place, id: yard, name: 院子 }",
+        "  - { type: thing, id: stone, name: 石头, stock: { yard: 3 }, by: owner }",
+        "  - { type: rule, text: 玩家敲门时，门吱呀响。 }",
+        "  - { type: rule, text: 玩家喊人时，狗叫两声。 }",
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(crossPlugDir, LOCK_FILE),
+      [
+        "rules:",
+        "  - sentence: 玩家吹哨时，给玩家一块石头。",
+        "    confirmed: false",
+        "    items:",
+        "      - type: trigger",
+        "        id: give-stone",
+        "        name: 送石头",
+        "        event: 玩家吹哨",
+        "        do: [{ give: { thing: 'dollar-w#stone', from: 'dollar-w#yard', to: player } }]",
+      ].join("\n"),
+    );
+    const confCross = await runRules({
+      dir: crossPlugDir,
+      withDirs: [dollarDir],
+      confirm: "all",
+    });
+    expect(confCross.exitCode, confCross.stderr).toBe(0);
+    expect(confCross.stdout).toContain(
+      "这个插件的规则都确认了；会改世界的那几条，开局时还要问玩家同不同意",
+    );
+
+    // 5. Fix-5 #8: first interactive run builds package on round 1, answers non-blocking Q on round 2 ->
+    //    still NO "这个世界改过了" hint because no package existed when the command started!
+    //    Then a SECOND invocation that modifies the existing package DOES show "这个世界改过了".
+    const firstInterDir = path.join(baseTmp, "first-interactive");
+    mkdirSync(firstInterDir);
+    writeFileSync(
+      path.join(firstInterDir, IDEA_FILE),
+      "开局在港口。还没想好是否有一只猫。\n",
+    );
+    const mInter = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              world: { id: "port-cat", name: "猫港", language: "zh-CN" },
+              start: { item: "port", from: [1] },
+              items: [
+                {
+                  from: [1],
+                  item: { type: "place", id: "port", name: "港口" },
+                },
+              ],
+              questions: [
+                {
+                  question: "港口要不要放一只猫？",
+                  why: "文档说还没想好。",
+                  suggest: "港口有一只橘猫。",
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              items: [
+                {
+                  from: [3],
+                  item: {
+                    type: "character",
+                    id: "cat",
+                    name: "橘猫",
+                    at: "port",
+                  },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+    ]);
+    const rInter1 = await runCreate({
+      dir: firstInterDir,
+      model: mInter,
+      io: {
+        interactive: true,
+        write() {},
+        error() {},
+        async readLine() {
+          return "港口有一只橘猫。";
+        },
+      },
+    });
+    expect(rInter1.exitCode, rInter1.stderr).toBe(0);
+    expect(rInter1.stdout).not.toContain("这个世界改过了");
+
+    // Second invocation edits idea.md on an ALREADY-existing package -> MUST show "这个世界改过了"
+    writeFileSync(
+      path.join(firstInterDir, IDEA_FILE),
+      `${readFileSync(path.join(firstInterDir, IDEA_FILE), "utf-8")}\n港口多了一盏灯笼。\n`,
+    );
+    const mInter2 = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              items: [
+                {
+                  from: [4],
+                  item: {
+                    type: "thing",
+                    id: "lamp",
+                    name: "灯笼",
+                    stock: { port: 1 },
+                  },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+    ]);
+    const rInter2 = await runCreate({ dir: firstInterDir, model: mInter2 });
+    expect(rInter2.exitCode, rInter2.stderr).toBe(0);
+    expect(rInter2.stdout).toContain("这个世界改过了");
+
+    // 6. Fix-5 #2 (edited idea.md without re-organizing): listing says "可以开局" + "现在玩的是上一版" + both commands!
+    writeFileSync(
+      path.join(firstInterDir, IDEA_FILE),
+      `${readFileSync(path.join(firstInterDir, IDEA_FILE), "utf-8")}\n码头边新增一条旧木船。\n`,
+    );
+    const viewEdited = await runCreate({ dir: firstInterDir });
+    expect(viewEdited.exitCode, viewEdited.stderr).toBe(0);
+    expect(viewEdited.stdout).toContain("可以开局，但还有没生效的内容");
+    expect(viewEdited.stdout).toContain("现在玩的是上一版");
+    expect(viewEdited.stdout).toContain(
+      `covel create ${firstInterDir} --model <模型>`,
+    );
+    expect(viewEdited.stdout).toContain(`covel play ${firstInterDir}`);
+
+    // 7. Fix-5 "不改" (Report 1): same world paired with event-list plugin has NO leak notice;
+    //    paired with plain-list plugin, `covel check` DOES report the secret name leak!
+    const leakWorldDir = path.join(baseTmp, "leak-world");
+    const eventPlugDir = path.join(baseTmp, "event-plug");
+    const plainPlugDir = path.join(baseTmp, "plain-plug");
+    mkdirSync(leakWorldDir);
+    mkdirSync(eventPlugDir);
+    mkdirSync(plainPlugDir);
+    writeFileSync(
+      path.join(leakWorldDir, "package.yaml"),
+      [
+        "kind: world",
+        "id: leak-w",
+        "name: 井村",
+        "language: zh-CN",
+        "start: well",
+        "items:",
+        "  - { type: place, id: well, name: 井边 }",
+        "  - { type: note, id: box, name: 金匣, secret: true, text: 藏在井底。 }",
+        "  - type: quest",
+        "    id: q1",
+        "    name: 查案",
+        "    steps: [去井边, 找到金匣]",
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(eventPlugDir, "package.yaml"),
+      [
+        "kind: plugin",
+        "id: q-event",
+        "name: 事件任务插件",
+        "items:",
+        "  - type: type",
+        "    id: quest",
+        "    name: 任务",
+        "    fields:",
+        "      steps: [event]",
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(plainPlugDir, "package.yaml"),
+      [
+        "kind: plugin",
+        "id: q-plain",
+        "name: 普通列表任务插件",
+        "items:",
+        "  - type: type",
+        "    id: quest",
+        "    name: 任务",
+        "    fields:",
+        "      steps: { kind: list }",
+      ].join("\n"),
+    );
+    const chkEvent = checkPackages([leakWorldDir], [eventPlugDir]);
+    expect(chkEvent.exitCode).toBe(0);
+    expect(chkEvent.problems.filter((p) => p.message.includes("金匣"))).toEqual(
+      [],
+    );
+    const chkPlain = checkPackages([leakWorldDir], [plainPlugDir]);
+    expect(chkPlain.exitCode).toBe(0);
+    expect(
+      chkPlain.problems.some(
+        (p) => p.level === "notice" && p.message.includes("金匣"),
+      ),
+    ).toBe(true);
   });
 });

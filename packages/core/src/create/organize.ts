@@ -27,14 +27,16 @@ import { isRecord, parsePositiveInt, sameJson, toJson } from "../values.js";
 import { cleanSingleLine, isAnswered, normalizeChoiceKey } from "./choices.js";
 import { sha256Hex } from "./hash.js";
 import {
+  buildDraftTool,
   buildOrganizeSystemPrompt,
   buildOrganizeUserPrompt,
-  DRAFT_TOOL,
 } from "./prompt.js";
 import {
   checkKeys,
+  computePluginHashes,
   computeSuggests,
   derivePackageFiles,
+  samePluginHashes,
   validateDraftItem,
 } from "./record.js";
 import { findSecretNameLeaks } from "./secret-leak.js";
@@ -92,7 +94,7 @@ export async function organize(
   const plugins = options.plugins ?? [];
   const pluginCheck = inspectPlugins(plugins);
   if (!pluginCheck.ok) return { ok: false, error: pluginCheck.error };
-  const { pluginTypes, pluginIds } = pluginCheck;
+  const { pluginTypes, pluginHashes } = pluginCheck;
 
   const prev = options.record;
   const currentParagraphTexts = new Set(paragraphs.map((p) => p.text));
@@ -128,15 +130,26 @@ export async function organize(
     : {};
 
   const prevHashSet = new Set(prev?.paragraphHashes ?? []);
+  const currentHashSet = new Set(currentParagraphHashes);
   const newParagraphs: IdeaParagraph[] = prev
     ? paragraphs.filter((_, i) => !prevHashSet.has(currentParagraphHashes[i]!))
     : [];
   const newNonHeadingParagraphs = newParagraphs.filter((p) => !p.heading);
   const newParagraphTexts = new Set(newParagraphs.map((p) => p.text));
-  const pluginsChanged =
+  const sameParagraphOrder =
     prev !== undefined &&
-    (prev.plugins.length !== pluginIds.length ||
-      prev.plugins.some((id, i) => id !== pluginIds[i]));
+    prev.paragraphHashes.length === currentParagraphHashes.length &&
+    prev.paragraphHashes.every((h, i) => h === currentParagraphHashes[i]);
+  const removedParagraphCount = prev
+    ? prev.paragraphHashes.filter((h) => !currentHashSet.has(h)).length
+    : 0;
+  const reorderedParagraphs =
+    prev !== undefined &&
+    !sameParagraphOrder &&
+    removedParagraphCount === 0 &&
+    newParagraphs.length === 0;
+  const pluginsChanged =
+    prev !== undefined && !samePluginHashes(prev.plugins, pluginHashes);
 
   const openQuestions: OpenQuestion[] = prev
     ? prev.questions.filter((q) => !isAnswered(options.idea, q.question))
@@ -172,6 +185,8 @@ export async function organize(
         survivingItems: [...draftItems.values()],
         survivingStart: draftStart,
         newParagraphIndices: newParagraphs.map((p) => p.index),
+        removedParagraphCount,
+        reorderedParagraphs,
         droppedStaleItems,
         followUp,
       }),
@@ -210,6 +225,7 @@ export async function organize(
   const buildRecordSnapshot = (
     itemsMap: ReadonlyMap<string, RecordedItem>,
     start: RecordedStart | undefined,
+    excludeParagraphHashes?: ReadonlySet<string>,
   ): CreateRecord => {
     const worldId = effectiveWorldId();
     const world: WorldMeta = {
@@ -218,10 +234,14 @@ export async function organize(
       language: draftWorld.language ?? defaultLanguage,
     };
     const items = orderItems(itemsMap);
+    const paragraphHashes =
+      excludeParagraphHashes && excludeParagraphHashes.size > 0
+        ? currentParagraphHashes.filter((h) => !excludeParagraphHashes.has(h))
+        : currentParagraphHashes;
     return {
       ideaHash,
-      paragraphHashes: currentParagraphHashes,
-      plugins: pluginIds,
+      paragraphHashes,
+      plugins: pluginHashes,
       world,
       ...(start !== undefined ? { start } : {}),
       suggests: computeSuggests(items, pluginTypes, worldId),
@@ -406,7 +426,8 @@ export async function organize(
     return { issues, triggeredUnusedNew };
   };
 
-  // Skip the organize model when nothing in idea.md is new/unused, plugins match, and the draft is valid.
+  // Skip the organize model ONLY when paragraph hashes match in exact order, plugins & definitions
+  // match, no items/start were dropped as stale, no paragraphs are unused, and validation passes.
   const initialIssues =
     prev && draftItems.size > 0
       ? validateCurrentDraft(draftItems, draftStart, false).issues
@@ -425,7 +446,7 @@ export async function organize(
   );
   if (
     prev !== undefined &&
-    newParagraphs.length === 0 &&
+    sameParagraphOrder &&
     droppedStaleItems.length === 0 &&
     (prev.start === undefined || draftStart !== undefined) &&
     !hasUnused &&
@@ -446,7 +467,9 @@ export async function organize(
     await runAgentLoop({
       model: options.model,
       initialMessages,
-      getTools: () => [DRAFT_TOOL],
+      getTools: () => [
+        buildDraftTool(openQuestions.length > 0 || openSuggestions.length > 0),
+      ],
       getToolChoice: () => ({ tool: "draft" }),
       // +1 so step MAX_ORGANIZE_STEPS-1 still gets forced toolChoice before shouldStop halts.
       maxSteps: MAX_ORGANIZE_STEPS + 1,
@@ -479,6 +502,7 @@ export async function organize(
         const raw = clean.value;
         const callUnattributed: string[] = [];
         const callRejected: DroppedItem[] = [];
+        const callRejectedFromHashes = new Set<string>();
         const notes: string[] = [];
 
         checkKeys(raw, DRAFT_KEYS, "draft", callUnattributed);
@@ -596,6 +620,9 @@ export async function organize(
               worldId,
             );
             if (!validated.ok) {
+              for (const h of extractValidFromHashes(entry.from, paragraphs)) {
+                callRejectedFromHashes.add(h);
+              }
               callRejected.push({
                 id: entryId || label,
                 type:
@@ -816,6 +843,7 @@ export async function organize(
           }
 
           const dropped: DroppedItem[] = [...callRejected];
+          const droppedFromHashes = new Set<string>(callRejectedFromHashes);
           const trimmedItems = new Map(draftItems);
           for (let round = 0; round <= 4; round++) {
             const recheck = validateCurrentDraft(
@@ -824,7 +852,11 @@ export async function organize(
               false,
             );
             if (recheck.issues.length === 0) {
-              resultRecord = buildRecordSnapshot(trimmedItems, draftStart);
+              resultRecord = buildRecordSnapshot(
+                trimmedItems,
+                draftStart,
+                droppedFromHashes,
+              );
               resultDropped = dropped;
               finished = true;
               return `Accepted after dropping ${dropped.length} broken entry(s).`;
@@ -844,6 +876,7 @@ export async function organize(
             for (const [badId, reasons] of badIds) {
               const entry = trimmedItems.get(badId)!;
               trimmedItems.delete(badId);
+              for (const q of entry.from) droppedFromHashes.add(sha256Hex(q));
               dropped.push({
                 id: badId,
                 type:
@@ -924,10 +957,12 @@ function inspectPlugins(plugins: readonly LoadedPackage[]):
   | {
       readonly ok: true;
       readonly pluginTypes: readonly TypeItem[];
-      readonly pluginIds: readonly string[];
+      readonly pluginHashes: Readonly<Record<string, string>>;
     }
   | { readonly ok: false; readonly error: string } {
-  if (plugins.length === 0) return { ok: true, pluginTypes: [], pluginIds: [] };
+  if (plugins.length === 0) {
+    return { ok: true, pluginTypes: [], pluginHashes: {} };
+  }
   const fail = (error: string) => ({ ok: false as const, error });
   for (const pkg of plugins) {
     const err = pkg.problems.find((p) => p.level === "error");
@@ -948,8 +983,28 @@ function inspectPlugins(plugins: readonly LoadedPackage[]):
     pluginTypes: [...lib.items.values()]
       .filter((i): i is TypeItem => i.type === "type")
       .sort((a, b) => (a.ref < b.ref ? -1 : 1)),
-    pluginIds: [...new Set(plugins.map((p) => p.info!.id))].sort(),
+    pluginHashes: computePluginHashes(plugins),
   };
+}
+
+function extractValidFromHashes(
+  rawFrom: Json | undefined,
+  paragraphs: readonly IdeaParagraph[],
+): string[] {
+  const list =
+    parsePositiveInt(rawFrom) !== undefined
+      ? [rawFrom]
+      : Array.isArray(rawFrom)
+        ? rawFrom
+        : [];
+  const hashes: string[] = [];
+  for (const entry of list) {
+    const n = parsePositiveInt(entry);
+    if (n !== undefined && n <= paragraphs.length) {
+      hashes.push(sha256Hex(paragraphs[n - 1]!.text));
+    }
+  }
+  return hashes;
 }
 
 function fallbackWorldId(idea: string): string {

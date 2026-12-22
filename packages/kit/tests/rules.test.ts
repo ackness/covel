@@ -14,6 +14,7 @@ import {
   buildLibrary,
   loadPackage,
   LOCK_FILE,
+  quoteShellArg,
   type OtherItem,
 } from "@covel/core";
 import { scriptedModel, silentJudge } from "@covel/core/testing";
@@ -462,9 +463,9 @@ describe("covel rules & covel check integration", () => {
     expect(wireCalls).toBe(2);
     expect(retryRes.requests).toBe(2);
     expect(retryRes.stdout).toContain("已使用 2 次请求。");
-    // Path with spaces is quoted in the confirm hint!
+    // Path with spaces is single-quoted in the confirm hint!
     expect(retryRes.stdout).toContain(
-      `covel rules ${JSON.stringify(dir)} --confirm all`,
+      `covel rules ${quoteShellArg(dir)} --confirm all`,
     );
 
     // Write failure (covel.lock.yaml replaced by a directory -> EISDIR) returns exitCode 1 instead of throwing.
@@ -557,7 +558,7 @@ describe("covel rules & covel check integration", () => {
     expect(extTr.exitCode).toBe(0);
     expect(extTr.stdout).toContain("当：天色 为 雾");
     expect(extTr.stdout).toContain(
-      `covel rules ${JSON.stringify(extDir)} --with ${JSON.stringify(worldDir)} --confirm all`,
+      `covel rules ${quoteShellArg(extDir)} --with ${quoteShellArg(worldDir)} --confirm all`,
     );
 
     // Confirming WITHOUT --with fails because the plugin stays inactive without mist-harbor!
@@ -876,6 +877,7 @@ describe("covel rules & covel check integration", () => {
           "1. [未翻译] 雾大时不能开船。",
           "2. [未翻译] 玩家把航标灯还给玛拉时，玛拉把铜钥匙给玩家，只给一次。",
           "3. [未翻译] quest「裂开的镜片」：玛拉给玩家 5 枚铜币",
+          "   依次要发生：玩家亲眼看到镜片上的裂痕 → 玩家把裂痕的事告诉玛拉",
           "4. [未翻译] offer「一捆绳子」：在码头付给玛拉 3 枚铜币，买一捆绳子，可以买多次",
         ].join("\n"),
       );
@@ -981,9 +983,10 @@ describe("covel rules & covel check integration", () => {
       expect(tr.stdout).toContain(
         [
           "3. [待确认] quest「裂开的镜片」：玛拉给玩家 5 枚铜币",
+          "   依次要发生：玩家亲眼看到镜片上的裂痕 → 玩家把裂痕的事告诉玛拉",
           "   上面几步都发生以后自动执行；也可以由玩家在‘任务’面板上点按钮，只一次：",
           "     玛拉 → 玩家  铜币 ×5",
-          "     玩家自己的东西不会少",
+          "     这一步玩家不用交出东西",
         ].join("\n"),
       );
       expect(tr.stdout).toContain(
@@ -2114,7 +2117,24 @@ function splitShellLikeArgs(cmd: string): string[] {
   while (i < cmd.length) {
     while (i < cmd.length && cmd[i] === " ") i++;
     if (i >= cmd.length) break;
-    if (cmd[i] === '"') {
+    if (cmd[i] === "'") {
+      let j = i + 1;
+      let val = "";
+      while (j < cmd.length) {
+        if (cmd.slice(j, j + 4) === "'\\''") {
+          val += "'";
+          j += 4;
+        } else if (cmd[j] === "'") {
+          j++;
+          break;
+        } else {
+          val += cmd[j];
+          j++;
+        }
+      }
+      out.push(val);
+      i = j;
+    } else if (cmd[i] === '"') {
       let j = i + 1;
       let val = "";
       while (j < cmd.length && cmd[j] !== '"') {

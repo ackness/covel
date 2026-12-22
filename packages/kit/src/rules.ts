@@ -15,8 +15,10 @@ import {
   loadPackage,
   LOCK_FILE,
   mergeRuleLock,
+  modelSlotNote,
   parseCreateRecord,
   pickPlainLanguage,
+  quoteShellArg,
   RECORD_FILE,
   translateRules,
   validateRecordPluginTypes,
@@ -28,7 +30,7 @@ import {
   type Problem,
   type RuleLockInspection,
 } from "@covel/core";
-import { formatProblem, quoteArg } from "./check.js";
+import { formatProblem } from "./check.js";
 import { formatPostConfirmMessage, resolveOrigPlugins } from "./create.js";
 import { acquirePackageLock, writeFileAtomic, type FileLock } from "./lock.js";
 import { modelFromSlot } from "./model.js";
@@ -80,9 +82,9 @@ function checkCreateRecordWritable(
   const parsed = parseCreateRecord(text);
   if (!parsed.ok) return bad(parsed.error);
   if (parsed.record.writing) {
-    return `Package write is in progress or was interrupted; run \`covel create ${quoteArg(dir)}\` first before running \`covel rules\`.`;
+    return `Package write is in progress or was interrupted; run \`covel create ${quoteShellArg(dir)}\` first before running \`covel rules\`.`;
   }
-  if (withPkgs !== undefined && parsed.record.plugins.length > 0) {
+  if (withPkgs !== undefined && Object.keys(parsed.record.plugins).length > 0) {
     const { missing, origTypes } = resolveOrigPlugins(parsed.record, withPkgs);
     if (missing.length > 0) {
       return `Missing plugin(s) ${missing.join(", ")} recorded in ${RECORD_FILE}; pass them with --with <dir>.`;
@@ -164,7 +166,12 @@ export async function runRules(options: RulesOptions): Promise<RulesResult> {
         const pre = inspectRuleLock(targetFiles, withPkgs);
         const lang = packageUiLanguage(pre);
         const stderr = confirmed.failures
-          ? formatConfirmFailures(confirmed.failures, cmdBase, lang)
+          ? formatConfirmFailures(
+              confirmed.failures,
+              cmdBase,
+              options.configPath,
+              lang,
+            )
           : confirmed.error;
         return { exitCode: 1, stdout: "", stderr };
       }
@@ -193,9 +200,11 @@ export async function runRules(options: RulesOptions): Promise<RulesResult> {
         formatPostConfirmMessage({
           dir: options.dir,
           withDirs,
+          withPkgs,
           inspection,
           confirmedNums,
           lang,
+          configPath: options.configPath,
         }),
       );
     } else {
@@ -463,14 +472,15 @@ function formatDirLoadErrors(
 
 function formatRulesCommand(dir: string, withDirs?: readonly string[]): string {
   const withFlags = (withDirs ?? [])
-    .map((d) => ` --with ${quoteArg(d)}`)
+    .map((d) => ` --with ${quoteShellArg(d)}`)
     .join("");
-  return `covel rules ${quoteArg(dir)}${withFlags}`;
+  return `covel rules ${quoteShellArg(dir)}${withFlags}`;
 }
 
 function formatConfirmFailures(
   failures: readonly ConfirmFailure[],
   cmdBase: string,
+  configPath: string | undefined,
   lang: PlainLanguage,
 ): string {
   const zh = lang === "zh";
@@ -484,13 +494,15 @@ function formatConfirmFailures(
   const needsWith = failures.some((f) =>
     f.errors.some((e) => e.includes("stays inactive")),
   );
+  const configFlag = configPath ? ` --config ${quoteShellArg(configPath)}` : "";
+  const modelCmd = `${cmdBase} --model ${zh ? "<模型>" : "<model>"}${configFlag}`;
   const next = zh
     ? needsWith
-      ? `请用 --with <目录> 提供缺少的依赖包，或修正后重译：${cmdBase} --model <模型>（<模型> 填你在 llm.toml 里起的名字）`
-      : `请修正包内容或重新翻译后再确认：${cmdBase} --model <模型>（<模型> 填你在 llm.toml 里起的名字）`
+      ? `请用 --with <目录> 提供缺少的依赖包，或修正后重译：${modelCmd}\n${modelSlotNote(lang)}`
+      : `请修正包内容或重新翻译后再确认：${modelCmd}\n${modelSlotNote(lang)}`
     : needsWith
-      ? `Pass missing dependencies with --with <dir>, or fix and re-translate: ${cmdBase} --model <model> (<model> is a slot name from llm.toml)`
-      : `Fix the package or re-translate before confirming: ${cmdBase} --model <model> (<model> is a slot name from llm.toml)`;
+      ? `Pass missing dependencies with --with <dir>, or fix and re-translate: ${modelCmd}\n${modelSlotNote(lang)}`
+      : `Fix the package or re-translate before confirming: ${modelCmd}\n${modelSlotNote(lang)}`;
   return [...blocks, next].join("\n");
 }
 

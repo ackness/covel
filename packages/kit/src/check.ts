@@ -7,6 +7,7 @@ import path from "node:path";
 import {
   buildLibrary,
   loadPackage,
+  quoteShellArg,
   secretLeakProblems,
   type Library,
   type LoadedPackage,
@@ -170,10 +171,6 @@ export function formatProblem(
   return target ? `${loc} ${target} ${msg}` : `${loc} ${msg}`;
 }
 
-export function quoteArg(arg: string): string {
-  return /^[\w./:@%+=,-]+$/.test(arg) ? arg : JSON.stringify(arg);
-}
-
 function problemHint(
   p: Problem,
   dir?: string,
@@ -193,14 +190,16 @@ function problemHint(
     !p.message.includes("only read as material")
   ) {
     if (otherDirs.length > 0) {
-      const flags = otherDirs.map((d) => `--with ${quoteArg(d)}`).join(" ");
+      const flags = otherDirs
+        .map((d) => `--with ${quoteShellArg(d)}`)
+        .join(" ");
       hint = hint.replaceAll("--with <plugin-dir>", () => flags);
     } else {
       hint = hint.replaceAll(" --with <plugin-dir>", () => "");
     }
   }
   if (dir && hint.includes("<dir>")) {
-    hint = hint.replaceAll("<dir>", () => quoteArg(dir));
+    hint = hint.replaceAll("<dir>", () => quoteShellArg(dir));
   }
   return hint;
 }

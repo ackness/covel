@@ -8,12 +8,14 @@ import path from "node:path";
 import { createInterface } from "node:readline/promises";
 import {
   applyChoices,
+  assessWorldReadiness,
   commitPendingAppend,
   confirmRules,
   countUnorganizedParagraphs,
   derivePackageFiles,
   formatCreateListing,
   formatCreateRecord,
+  formatNextStepLines,
   formatRuleListing,
   GENERATED_ITEMS_FILE,
   GENERATED_PACKAGE_FILE,
@@ -22,10 +24,13 @@ import {
   loadPackage,
   LOCK_FILE,
   mergeRuleLock,
+  modelSlotNote,
   organize,
+  packageNeedsConsent,
   parseCreateRecord,
   pickPlainLanguage,
   qualifyRecordPluginTypes,
+  quoteShellArg,
   RECORD_FILE,
   say,
   sha256Hex,
@@ -42,7 +47,7 @@ import {
   type RuleLockInspection,
   type TypeItem,
 } from "@covel/core";
-import { formatProblem, quoteArg } from "./check.js";
+import { formatProblem } from "./check.js";
 import { acquirePackageLock, writeFileAtomic } from "./lock.js";
 import { modelFromSlot } from "./model.js";
 import {
@@ -134,7 +139,11 @@ export async function runCreate(options: CreateOptions): Promise<CreateResult> {
     dir: options.dir,
     withDirs,
     modelSlot: options.modelSlot,
+    configPath: options.configPath,
   };
+  const hadPackageAtStart =
+    existsSync(path.join(root, GENERATED_PACKAGE_FILE)) ||
+    existsSync(path.join(root, GENERATED_ITEMS_FILE));
 
   try {
     // 1. Validate directory via readPackageDir (symlinks, size, count) and raw idea/record.
@@ -252,13 +261,21 @@ export async function runCreate(options: CreateOptions): Promise<CreateResult> {
       );
     };
 
+    const configFlag = options.configPath
+      ? ` --config ${quoteShellArg(options.configPath)}`
+      : "";
+    const withFlags = withDirs
+      .map((d) => ` --with ${quoteShellArg(d)}`)
+      .join("");
+    const firstCreateCmd = `covel create ${quoteShellArg(options.dir)}${withFlags} --model ${t("<模型>", "<model>")}${configFlag}`;
+
     // 6. View-only mode (no --model, no choice flags): takes no lock, writes nothing.
     if (!wantsModel && !hasChoiceFlags) {
       if (!record) {
         return fail(
           t(
-            `尚未整理 ${IDEA_FILE}。请先运行：covel create ${quoteArg(options.dir)} --model <模型>（<模型> 填你在 llm.toml 里起的名字）`,
-            `${IDEA_FILE} has not been organized yet. Run: covel create ${quoteArg(options.dir)} --model <model> (<model> is a slot name from llm.toml)`,
+            `尚未整理 ${IDEA_FILE}。请先运行：${firstCreateCmd}\n${modelSlotNote(uiLang)}`,
+            `${IDEA_FILE} has not been organized yet. Run: ${firstCreateCmd}\n${modelSlotNote(uiLang)}`,
           ),
         );
       }
@@ -290,8 +307,8 @@ export async function runCreate(options: CreateOptions): Promise<CreateResult> {
       if (!record) {
         return fail(
           t(
-            `还没有整理记录，不能使用选择参数。请先运行：covel create ${quoteArg(options.dir)} --model <模型>（<模型> 填你在 llm.toml 里起的名字）`,
-            `No ${RECORD_FILE} yet; organize first with: covel create ${quoteArg(options.dir)} --model <model> (<model> is a slot name from llm.toml)`,
+            `还没有整理记录，不能使用选择参数。请先运行：${firstCreateCmd}\n${modelSlotNote(uiLang)}`,
+            `No ${RECORD_FILE} yet; organize first with: ${firstCreateCmd}\n${modelSlotNote(uiLang)}`,
           ),
         );
       }
@@ -370,7 +387,7 @@ export async function runCreate(options: CreateOptions): Promise<CreateResult> {
       if (!writeRes.ok) return fail(writeRes.error);
       record = writeRes.record;
       recordRaw = writeRes.recordRaw;
-      if (writeRes.packageChanged) packageChanged = true;
+      if (writeRes.packageChanged && hadPackageAtStart) packageChanged = true;
 
       const ideaNow = readIdea();
       if (
@@ -486,6 +503,7 @@ export async function runCreate(options: CreateOptions): Promise<CreateResult> {
         dir: options.dir,
         withDirs,
         modelSlot: options.modelSlot,
+        configPath: options.configPath,
         shownFiles,
         shownPluginFiles,
         shownInspection: finalInspection,
@@ -618,7 +636,7 @@ function readRecordIfPresent(
   }
   const parsed = parseCreateRecord(raw);
   if (!parsed.ok) return errResult(invalidRecordError(parsed.error));
-  if (withPkgs && parsed.record.plugins.length > 0) {
+  if (withPkgs && Object.keys(parsed.record.plugins).length > 0) {
     const checked = checkRecordPlugins(
       parsed.record,
       withPkgs,
@@ -638,9 +656,10 @@ export function resolveOrigPlugins(
   const loadedIds = new Set(
     withPkgs.flatMap((p) => (p.info ? [p.info.id] : [])),
   );
-  const origSet = new Set(record.plugins);
+  const recordedIds = Object.keys(record.plugins).sort();
+  const origSet = new Set(recordedIds);
   return {
-    missing: record.plugins.filter((id) => !loadedIds.has(id)),
+    missing: recordedIds.filter((id) => !loadedIds.has(id)),
     origTypes: extractPluginTypes(
       withPkgs.filter((p) => p.info && origSet.has(p.info.id)),
     ),
@@ -938,7 +957,7 @@ interface LockedWriteCtx {
 }
 
 const midWriteError = (dir: string) =>
-  `Package write is in progress in ${dir}; run \`covel create ${quoteArg(dir)}\` first.`;
+  `Package write is in progress in ${dir}; run \`covel create ${quoteShellArg(dir)}\` first.`;
 
 async function appendChoicesLocked(
   ctx: LockedWriteCtx,
@@ -1337,30 +1356,37 @@ async function promptChoicesInteractive(
   return done();
 }
 
-/** Formats the plain-language post-confirm message (no lock filename) plus playability & full next command. */
+/** Formats the plain-language post-confirm message (no lock filename) using the shared readiness/playability check. */
 export function formatPostConfirmMessage(opts: {
   readonly dir: string;
   readonly withDirs: readonly string[];
+  readonly withPkgs?: readonly LoadedPackage[];
   readonly inspection: RuleLockInspection;
   readonly confirmedNums: readonly number[];
   readonly lang: PlainLanguage;
   readonly modelSlot?: string;
+  readonly configPath?: string;
 }): string {
-  const { dir, withDirs, inspection, confirmedNums, lang, modelSlot } = opts;
+  const {
+    dir,
+    withDirs,
+    withPkgs = [],
+    inspection,
+    confirmedNums,
+    lang,
+    modelSlot,
+    configPath,
+  } = opts;
   const t = (zh: string, en: string) => say(lang, zh, en);
   const head = t(
     `已确认第 ${confirmedNums.join("、")} 条，已记下。`,
     `Confirmed #${confirmedNums.join(", #")}; saved.`,
   );
-  const countOf = (st: string) =>
-    inspection.sentences.filter((s) => s.status === st).length;
-  const nPend = countOf("pending");
-  const nUntr = countOf("untranslated");
-  const nMiss = countOf("missing");
 
   const root = path.resolve(dir);
-  let hasRecord = false;
-  let recordGap = false;
+  let record: CreateRecord | undefined;
+  let ideaModified = false;
+  let unorganizedParagraphs = 0;
   try {
     const recPath = path.join(root, RECORD_FILE);
     if (existsSync(recPath)) {
@@ -1368,68 +1394,45 @@ export function formatPostConfirmMessage(opts: {
         readFileChecked(recPath, RECORD_FILE).text,
       );
       if (parsed.ok) {
-        hasRecord = true;
-        const r = parsed.record;
+        record = parsed.record;
         const ideaPath = path.join(root, IDEA_FILE);
-        const ideaFile = existsSync(ideaPath)
-          ? readFileChecked(ideaPath, IDEA_FILE)
-          : undefined;
-        recordGap =
-          r.questions.some((q) => q.blocking === true) ||
-          r.start === undefined ||
-          (ideaFile !== undefined &&
-            (sha256Hex(ideaFile.buf) !== r.ideaHash ||
-              countUnorganizedParagraphs(ideaFile.text, r) > 0));
+        if (existsSync(ideaPath)) {
+          const ideaFile = readFileChecked(ideaPath, IDEA_FILE);
+          ideaModified = sha256Hex(ideaFile.buf) !== record.ideaHash;
+          unorganizedParagraphs = countUnorganizedParagraphs(
+            ideaFile.text,
+            record,
+          );
+        }
       }
     }
   } catch {
     // Ignore unreadable optional record when rendering post-confirm hint.
   }
 
-  const dirArg = quoteArg(dir);
-  const withFlags = withDirs.map((d) => ` --with ${quoteArg(d)}`).join("");
-  const modelArg = modelSlot ? quoteArg(modelSlot) : t("<模型>", "<model>");
-  const modelHint = modelSlot
-    ? ""
-    : t(
-        "（<模型> 填你在 llm.toml 里起的名字）",
-        " (<model> is a slot name from llm.toml)",
-      );
+  const pkgInfo = inspection.package.info;
+  const pluginNeedsConsent =
+    pkgInfo?.kind === "plugin"
+      ? packageNeedsConsent(pkgInfo.id, [inspection.package, ...withPkgs])
+      : false;
 
-  let next: string;
-  if (nPend > 0) {
-    next = t(
-      `还不能玩：还有 ${nPend} 条待确认。\n下一步：covel rules ${dirArg}${withFlags} --confirm all`,
-      `Not ready to play yet: ${nPend} still waiting for confirmation.\nNext: covel rules ${dirArg}${withFlags} --confirm all`,
-    );
-  } else if (nUntr > 0) {
-    next = t(
-      `还不能玩：还有 ${nUntr} 条没翻译。\n下一步：covel rules ${dirArg}${withFlags} --model ${modelArg}${modelHint}`,
-      `Not ready to play yet: ${nUntr} not translated yet.\nNext: covel rules ${dirArg}${withFlags} --model ${modelArg}${modelHint}`,
-    );
-  } else if (nMiss > 0) {
-    const cmd = hasRecord ? "create" : "rules";
-    next = t(
-      `还不能玩：还有 ${nMiss} 条没看懂，请把原句写明白后再翻译。\n下一步：covel ${cmd} ${dirArg}${withFlags} --model ${modelArg}${modelHint}`,
-      `Not ready to play yet: ${nMiss} could not be understood; clarify the wording and re-translate.\nNext: covel ${cmd} ${dirArg}${withFlags} --model ${modelArg}${modelHint}`,
-    );
-  } else if (recordGap) {
-    next = t(
-      `还不能玩：${IDEA_FILE} 还有未整理或必答的内容。\n下一步：covel create ${dirArg}${withFlags} --model ${modelArg}${modelHint}`,
-      `Not ready to play yet: ${IDEA_FILE} still has unorganized edits or required questions.\nNext: covel create ${dirArg}${withFlags} --model ${modelArg}${modelHint}`,
-    );
-  } else if (inspection.package.info?.kind === "plugin") {
-    next = t(
-      `这个插件的规则都已生效。\n下一步：在玩世界时加上 --with ${dirArg}`,
-      `All rules in this plugin are now active.\nNext: pass --with ${dirArg} when playing a world`,
-    );
-  } else {
-    next = t(
-      `现在可以玩了。\n下一步：covel play ${dirArg}${withFlags}`,
-      `Ready to play now.\nNext: covel play ${dirArg}${withFlags}`,
-    );
-  }
-  return `${head}\n${next}`;
+  const readiness = assessWorldReadiness(
+    {
+      inspection,
+      record,
+      ideaModified,
+      unorganizedParagraphs,
+      pluginNeedsConsent,
+    },
+    lang,
+  );
+  const nextLines = formatNextStepLines({
+    readiness,
+    record,
+    commands: { dir, withDirs, modelSlot, configPath },
+    lang,
+  });
+  return [head, ...readiness.statusLines, ...nextLines].join("\n");
 }
 
 async function promptConfirmRulesInteractive(opts: {
@@ -1437,6 +1440,7 @@ async function promptConfirmRulesInteractive(opts: {
   readonly dir: string;
   readonly withDirs: readonly string[];
   readonly modelSlot?: string;
+  readonly configPath?: string;
   readonly shownFiles: PackageFiles;
   readonly shownPluginFiles: readonly PackageFiles[];
   readonly shownInspection: RuleLockInspection;
@@ -1446,8 +1450,18 @@ async function promptConfirmRulesInteractive(opts: {
   readonly emitOut: (text: string) => void;
   readonly signal?: AbortSignal;
 }): Promise<string | undefined> {
-  const { root, dir, withDirs, modelSlot, io, lang, writers, emitOut, signal } =
-    opts;
+  const {
+    root,
+    dir,
+    withDirs,
+    modelSlot,
+    configPath,
+    io,
+    lang,
+    writers,
+    emitOut,
+    signal,
+  } = opts;
   const t = (zh: string, en: string) => say(lang, zh, en);
   const lockPath = path.join(root, LOCK_FILE);
   let curFiles = opts.shownFiles;
@@ -1510,10 +1524,12 @@ async function promptConfirmRulesInteractive(opts: {
           formatPostConfirmMessage({
             dir,
             withDirs,
+            withPkgs: freshWithPkgs,
             inspection: afterInsp,
             confirmedNums: confirmed.confirmed,
             lang,
             modelSlot,
+            configPath,
           }),
         );
         return undefined;

@@ -15,116 +15,124 @@ const POS_INT = { type: "integer", minimum: 1 } as const;
 const POS_INT_LIST = { type: "array", items: POS_INT } as const;
 const str = (description: string) => ({ type: "string", description }) as const;
 
-export const DRAFT_TOOL: ModelTool = {
-  name: "draft",
-  description:
-    "Submit or update world metadata, opening start, items, rules, questions, or suggestions in one or more calls. Pass done: true on the final call to validate and finish.",
-  input: objSchema(
-    {
-      world: objSchema(
-        {
-          id: str(
-            'English kebab-case package id (e.g. "salt-well-inn"). Ignored on re-organize once fixed.',
-          ),
-          name: str("Display name of the world in the document's language."),
-          language: str('Language tag of the document (e.g. "zh-CN" or "en").'),
-        },
-        undefined,
-        true,
-      ),
-      start: objSchema(
-        {
-          item: str(
-            "Item ID where the game opens (usually a place or opening note).",
-          ),
-          from: {
-            ...POS_INT_LIST,
-            description:
-              "1-based paragraph number(s) in <idea> supporting this starting point.",
-          },
-        },
-        ["item", "from"],
-        true,
-      ),
-      items: {
-        type: "array",
-        description:
-          "Items to add or replace by id. Include rule sentences as { type: 'rule', id, text, secret? }.",
-        items: objSchema(
+export function buildDraftTool(hasOpenItems: boolean): ModelTool {
+  return {
+    name: "draft",
+    description:
+      "Submit or update world metadata, opening start, items, rules, questions, or suggestions in one or more calls. Pass done: true on the final call to validate and finish.",
+    input: objSchema(
+      {
+        world: objSchema(
           {
+            id: str(
+              'English kebab-case package id (e.g. "salt-well-inn"). Ignored on re-organize once fixed.',
+            ),
+            name: str("Display name of the world in the document's language."),
+            language: str(
+              'Language tag of the document (e.g. "zh-CN" or "en").',
+            ),
+          },
+          undefined,
+          true,
+        ),
+        start: objSchema(
+          {
+            item: str(
+              "Item ID where the game opens (usually a place or opening note).",
+            ),
             from: {
               ...POS_INT_LIST,
               description:
-                "1-based paragraph number(s) in <idea> that this item comes from.",
-            },
-            item: {
-              type: "object",
-              description:
-                'Item object with required "type" and "id" plus type-specific fields.',
+                "1-based paragraph number(s) in <idea> supporting this starting point.",
             },
           },
-          ["from", "item"],
+          ["item", "from"],
           true,
         ),
-      },
-      questions: {
-        type: "array",
-        description:
-          "Unclear, missing, or contradictory points to ask the author (max 8 open total).",
-        items: objSchema(
-          {
-            question: str("Clear question in the document's language."),
-            why: str("Why this needs an answer, in the document's language."),
-            suggest: str(
-              "A complete, self-contained suggested answer sentence in the document's language.",
-            ),
-            blocking: {
-              type: "boolean",
-              description:
-                "Set true only if the game cannot be played until answered (e.g. missing start).",
+        items: {
+          type: "array",
+          description:
+            "Items to add or replace by id. Include rule sentences as { type: 'rule', id, text, secret? }.",
+          items: objSchema(
+            {
+              from: {
+                ...POS_INT_LIST,
+                description:
+                  "1-based paragraph number(s) in <idea> that this item comes from.",
+              },
+              item: {
+                type: "object",
+                description:
+                  'Item object with required "type" and "id" plus type-specific fields.',
+              },
             },
-          },
-          ["question", "why", "suggest"],
-          true,
-        ),
+            ["from", "item"],
+            true,
+          ),
+        },
+        questions: {
+          type: "array",
+          description:
+            "Unclear, missing, or contradictory points to ask the author (max 8 open total).",
+          items: objSchema(
+            {
+              question: str("Clear question in the document's language."),
+              why: str("Why this needs an answer, in the document's language."),
+              suggest: str(
+                "A complete, self-contained suggested answer sentence in the document's language.",
+              ),
+              blocking: {
+                type: "boolean",
+                description:
+                  "Set true only if the game cannot be played until answered (e.g. missing start).",
+              },
+            },
+            ["question", "why", "suggest"],
+            true,
+          ),
+        },
+        suggestions: {
+          type: "array",
+          description:
+            "Optional additions not in the document (max 8 open total; not accepted on follow-up rounds).",
+          items: objSchema(
+            {
+              title: str("Short title in the document's language."),
+              text: str(
+                "Complete sentence in the document's language to append verbatim if kept (what to add, how many, who holds it, whether secret).",
+              ),
+              why: str("Why it improves play, in the document's language."),
+            },
+            ["title", "text", "why"],
+            true,
+          ),
+        },
+        remove: {
+          type: "array",
+          items: { type: "string" },
+          description: "Item IDs to delete from the draft.",
+        },
+        ...(hasOpenItems
+          ? {
+              withdraw: {
+                type: "array",
+                items: POS_INT,
+                description:
+                  "Numbers of existing open questions or suggestions to withdraw (e.g. answered or whose reason is no longer in <idea>).",
+              },
+            }
+          : {}),
+        done: {
+          type: "boolean",
+          description:
+            "Set true when the entire draft is ready for full validation.",
+        },
       },
-      suggestions: {
-        type: "array",
-        description:
-          "Optional additions not in the document (max 8 open total; not accepted on follow-up rounds).",
-        items: objSchema(
-          {
-            title: str("Short title in the document's language."),
-            text: str(
-              "Complete sentence in the document's language to append verbatim if kept (what to add, how many, who holds it, whether secret).",
-            ),
-            why: str("Why it improves play, in the document's language."),
-          },
-          ["title", "text", "why"],
-          true,
-        ),
-      },
-      remove: {
-        type: "array",
-        items: { type: "string" },
-        description: "Item IDs to delete from the draft.",
-      },
-      withdraw: {
-        type: "array",
-        items: POS_INT,
-        description:
-          "Numbers of existing open questions or suggestions to withdraw (e.g. now answered).",
-      },
-      done: {
-        type: "boolean",
-        description:
-          "Set true when the entire draft is ready for full validation.",
-      },
-    },
-    undefined,
-    true,
-  ),
-};
+      undefined,
+      true,
+    ),
+  };
+}
 
 function formatFieldType(spec: ValueSpec, means?: "event" | "effect"): string {
   if (means === "event") {
@@ -195,7 +203,7 @@ export function buildOrganizeSystemPrompt(opts: {
 }): string {
   const tableSection = formatPluginTables(opts.pluginTypes);
   const withdrawTail = opts.hasOpenItems
-    ? ", and `withdraw` questions or suggestions that are now resolved"
+    ? ", and `withdraw` any open question or suggestion that is now answered or whose reason is no longer in `<idea>`"
     : "";
   const followUpLine = opts.followUp
     ? `\n- **Follow-up round:** The author just answered questions or confirmed additions. Do NOT submit any new \`suggestions\` in this round; focus on incorporating the new paragraphs into items, updating \`start\` if answered${withdrawTail}.`
@@ -287,6 +295,8 @@ export function buildOrganizeUserPrompt(opts: {
     readonly from: readonly string[];
   };
   readonly newParagraphIndices: readonly number[];
+  readonly removedParagraphCount?: number;
+  readonly reorderedParagraphs?: boolean;
   readonly droppedStaleItems: readonly RecordedItem[];
   readonly followUp: boolean;
 }): string {
@@ -351,9 +361,21 @@ export function buildOrganizeUserPrompt(opts: {
         `# New or changed paragraphs to incorporate\nParagraphs: ${opts.newParagraphIndices.map((n) => `[${n}]`).join(", ")}. Make sure relevant items cite these paragraph numbers in \`from\` (re-submit an existing item with the same \`id\`, ALL its fields, and combined \`from\` if an answer clarifies it).`,
       );
     }
+    if (
+      (opts.removedParagraphCount ?? 0) > 0 ||
+      opts.reorderedParagraphs === true
+    ) {
+      const changeNote =
+        (opts.removedParagraphCount ?? 0) > 0
+          ? `${opts.removedParagraphCount} paragraph(s) from the previous draft are no longer in <idea>`
+          : "Paragraph order in <idea> changed";
+      sections.push(
+        `# Document structure changed\n${changeNote}.${hasOpenItems ? " Review every still-open question and suggestion below and `withdraw` any whose reason is no longer in <idea>." : ""}`,
+      );
+    }
     if (p.questions.length > 0) {
       sections.push(
-        `# Still-open questions (use \`withdraw\` with their numbers if now answered)\n${p.questions
+        `# Still-open questions (use \`withdraw\` with their numbers if now answered or if the reason for the question is no longer in <idea>)\n${p.questions
           .map(
             (q) =>
               `- #${q.number}${q.blocking ? " [blocking]" : ""}: ${fullLine(q.question)} (suggest: ${fullLine(q.suggest)})`,
@@ -363,7 +385,7 @@ export function buildOrganizeUserPrompt(opts: {
     }
     if (p.suggestions.length > 0) {
       sections.push(
-        `# Still-open suggestions (use \`withdraw\` if obsolete)\n${p.suggestions.map((s) => `- #${s.number}: ${fullLine(s.title)} — ${fullLine(s.text)}`).join("\n")}`,
+        `# Still-open suggestions (use \`withdraw\` if obsolete or whose reason is no longer in <idea>)\n${p.suggestions.map((s) => `- #${s.number}: ${fullLine(s.title)} — ${fullLine(s.text)}`).join("\n")}`,
       );
     }
     if (p.rejected.length > 0) {
@@ -375,8 +397,8 @@ export function buildOrganizeUserPrompt(opts: {
 
   sections.push(
     opts.followUp
-      ? `Incorporate the new paragraphs into the draft (no new suggestions in this follow-up round)${hasOpenItems ? ", withdraw any resolved questions" : ""}, and pass done: true when finished.`
-      : "Organize <idea> by calling the draft tool (in batches if long), and pass done: true when finished.",
+      ? `Incorporate the new paragraphs into the draft (no new suggestions in this follow-up round)${hasOpenItems ? ", withdraw any resolved or obsolete questions" : ""}, and pass done: true when finished.`
+      : `Organize <idea> by calling the draft tool (in batches if long)${hasOpenItems ? ", withdrawing any open question or suggestion whose reason is no longer in <idea>" : ""}, and pass done: true when finished.`,
   );
 
   return sections.join("\n\n");

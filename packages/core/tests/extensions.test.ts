@@ -3389,4 +3389,206 @@ describe("Step 5 audit-1 fixes: behavior-key consent, single-cycle held, view co
       ["coin", 11],
     ]);
   });
+
+  it("fix-5 #1: hides later effect steps in consent manifests (while hashing full steps in key) and redacts secret names in type, panel, and package names via safeText", async () => {
+    const world = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: world",
+          "id: w",
+          "name: 盐镇",
+          "language: zh-CN",
+          "start: gate",
+          "items:",
+          "  - { type: place, id: gate, name: 村口 }",
+          "  - { type: state, id: score, name: 声望, value: 0, by: owner }",
+          "  - { type: note, id: box, name: 金匣, secret: true, text: 藏在井底。 }",
+        ].join("\n"),
+      }),
+    );
+
+    const makeExt = (step3: string) =>
+      loadPackage(
+        files({
+          "package.yaml": [
+            "kind: plugin",
+            "id: ext",
+            "name: 金匣扩展",
+            "needs: [w]",
+            "items:",
+            "  - type: type",
+            "    id: quest",
+            "    name: 金匣任务",
+            "    fields:",
+            "      steps: [event]",
+            "      reward: effect",
+            "  - type: view",
+            "    id: board",
+            "    name: 金匣面板",
+            "    list: quest",
+            "    show: [name]",
+            "    button: { text: 领取, apply: reward }",
+            "  - type: trigger",
+            "    id: on-done",
+            "    each: quest",
+            "    event: steps",
+            "    do: [{ apply: reward }]",
+            "  - type: quest",
+            "    id: pub-q",
+            "    name: 进村调查",
+            `    steps: [进村, 找到金匣, ${step3}]`,
+            "    reward: 声望加一",
+            "  - type: quest",
+            "    id: sec-q",
+            "    name: 暗线",
+            "    secret: true",
+            "    steps: [暗步甲, 暗步乙, 暗步丙]",
+            "    reward: 声望加二",
+          ].join("\n"),
+          "covel.lock.yaml": [
+            "effects:",
+            "  - item: pub-q",
+            "    field: reward",
+            "    sentence: 声望加一",
+            "    after: steps",
+            "    confirmed: true",
+            "    effect:",
+            "      repeat: once",
+            "      do: [{ add: { 'w#score': 1 } }]",
+            "  - item: sec-q",
+            "    field: reward",
+            "    sentence: 声望加二",
+            "    after: steps",
+            "    confirmed: true",
+            "    effect:",
+            "      repeat: once",
+            "      do: [{ add: { 'w#score': 2 } }]",
+          ].join("\n"),
+        }),
+      );
+
+    const g1 = await openGame({
+      id: "fix5-1-zh",
+      packages: [world, makeExt("他就是凶手")],
+      store: memoryStore(),
+      models: {
+        host: scriptedModel(["开场。"]),
+        keeper: scriptedModel([keep("T0")]),
+        judge: silentJudge,
+      },
+    });
+    const pending1 = g1.pending();
+    expect(pending1.packages).toHaveLength(1);
+    const pkg1 = pending1.packages[0]!;
+    // Package name mentioning secret "金匣" must be redacted!
+    expect(pkg1.name).toBe("一项秘密内容");
+    expect(pkg1.name).not.toContain("金匣");
+    const pubItem = pkg1.items.find((i) => i.text.includes("进村调查"))!;
+    const secItem = pkg1.items.find((i) => !i.text.includes("进村调查"))!;
+    expect(pubItem).toBeDefined();
+    expect(secItem).toBeDefined();
+    // Public item: only step 1 shown + "之后还有 2 步"; NO step 2/3, NO "金匣" in type/panel/steps!
+    expect(pubItem.text).toContain("依次要发生：进村，之后还有 2 步");
+    expect(pubItem.text).not.toContain("金匣");
+    expect(pubItem.text).not.toContain("他就是凶手");
+    // Secret item: wait suffix completely masked (no step texts, no step count!)
+    expect(secItem.text).not.toContain("暗步");
+    expect(secItem.text).not.toContain("之后还有");
+    expect(secItem.text).toContain("公开以后");
+
+    // Changing step 3 MUST change `key` even though consent display hides step 3!
+    const g2 = await openGame({
+      id: "fix5-1-zh-v2",
+      packages: [world, makeExt("真凶在桥下")],
+      store: memoryStore(),
+      models: {
+        host: scriptedModel(["开场。"]),
+        keeper: scriptedModel([keep("T0")]),
+        judge: silentJudge,
+      },
+    });
+    const pubItem2 = g2
+      .pending()
+      .packages[0]!.items.find((i) => i.text.includes("进村调查"))!;
+    expect(pubItem2.text).toBe(pubItem.text);
+    expect(pubItem2.key).not.toBe(pubItem.key);
+
+    // English wording check ("then 2 more steps")
+    const worldEn = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: world",
+          "id: w",
+          "name: Salt Town",
+          "language: en",
+          "start: gate",
+          "items:",
+          "  - { type: place, id: gate, name: Gate }",
+          "  - { type: state, id: score, name: Score, value: 0, by: owner }",
+          "  - { type: note, id: box, name: Gold Box, secret: true, text: Hidden. }",
+        ].join("\n"),
+      }),
+    );
+    const extEn = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: plugin",
+          "id: ext",
+          "name: Gold Box Mod",
+          "needs: [w]",
+          "items:",
+          "  - type: type",
+          "    id: quest",
+          "    name: Gold Box Quest",
+          "    fields:",
+          "      steps: [event]",
+          "      reward: effect",
+          "  - type: view",
+          "    id: board",
+          "    name: Gold Box Panel",
+          "    list: quest",
+          "    show: [name]",
+          "    button: { text: Claim, apply: reward }",
+          "  - type: trigger",
+          "    id: on-done",
+          "    each: quest",
+          "    event: steps",
+          "    do: [{ apply: reward }]",
+          "  - type: quest",
+          "    id: pub-q",
+          "    name: Enter Village",
+          "    steps: [Enter the gate, Find the Gold Box, Unmask the culprit]",
+          "    reward: Gain 1 score",
+        ].join("\n"),
+        "covel.lock.yaml": [
+          "effects:",
+          "  - item: pub-q",
+          "    field: reward",
+          "    sentence: Gain 1 score",
+          "    after: steps",
+          "    confirmed: true",
+          "    effect:",
+          "      repeat: once",
+          "      do: [{ add: { 'w#score': 1 } }]",
+        ].join("\n"),
+      }),
+    );
+    const gEn = await openGame({
+      id: "fix5-1-en",
+      packages: [worldEn, extEn],
+      store: memoryStore(),
+      models: {
+        host: scriptedModel(["Opening."]),
+        keeper: scriptedModel([keep("T0")]),
+        judge: silentJudge,
+      },
+    });
+    const pkgEn = gEn.pending().packages[0]!;
+    expect(pkgEn.name).toBe("a secret item");
+    expect(pkgEn.items[0]!.text).toContain(
+      "in order: Enter the gate, then 2 more steps",
+    );
+    expect(pkgEn.items[0]!.text).not.toContain("Gold Box");
+    expect(pkgEn.items[0]!.text).not.toContain("Unmask the culprit");
+  });
 });

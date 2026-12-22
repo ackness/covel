@@ -9,6 +9,7 @@ export {
 } from "./refs.js";
 export {
   buildLibrary,
+  checkWorldPlayability,
   extendLibrary,
   fieldsToJsonSchema,
   loadPackage,
@@ -25,6 +26,7 @@ export {
   type ParseCreatedResult,
   type ReadFieldsResult,
   type ResolvedRef,
+  type WorldPlayability,
 } from "./items/index.js";
 export {
   confirmRules,
@@ -53,21 +55,28 @@ export {
 } from "./rules/index.js";
 export {
   applyChoices,
+  assessWorldReadiness,
   cleanSingleLine,
   commitPendingAppend,
+  computePluginHashes,
   countUnorganizedParagraphs,
   derivePackageFiles,
   findSecretNameLeaks,
   formatCreateListing,
   formatCreateRecord,
+  formatNextStepLines,
   GENERATED_ITEMS_FILE,
   GENERATED_PACKAGE_FILE,
+  hashPluginDefinitions,
   IDEA_FILE,
   MAX_ORGANIZE_STEPS,
+  modelSlotNote,
   organize,
   parseCreateRecord,
   qualifyRecordPluginTypes,
+  quoteShellArg,
   RECORD_FILE,
+  samePluginHashes,
   say,
   secretLeakProblems,
   sha256Hex,
@@ -75,6 +84,7 @@ export {
   validateRecordPluginTypes,
   type ApplyChoicesOptions,
   type ApplyChoicesResult,
+  type CommandFormatOptions,
   type CreateChoices,
   type CreateListingOptions,
   type CreateRecord,
@@ -93,7 +103,10 @@ export {
   type RejectedEntry,
   type SecretNameLeak,
   type WorldMeta,
+  type WorldReadinessInput,
+  type WorldReadinessSummary,
 } from "./create/index.js";
+export { packageNeedsConsent } from "./consent.js";
 export { createSearch, type SearchDoc, type SearchHit } from "./search.js";
 export {
   DEFAULT_LIMITS,

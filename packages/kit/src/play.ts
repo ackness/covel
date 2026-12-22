@@ -6,6 +6,7 @@
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
 import {
+  checkWorldPlayability,
   foldLog,
   libraryInPlay,
   loadPackage,
@@ -143,7 +144,6 @@ export async function runPlay(
       pkg: loadPackage(readPackageDir(options.dir)),
     };
     const worldId = worldEntry.pkg.info?.id;
-    const worldProblemSet = new Set(worldEntry.pkg.problems);
     let loaded: PackageWithDir[] = [worldEntry];
     for (const withDir of options.withDirs ?? []) {
       const extra = loadExtraPackage(withDir, worldId);
@@ -210,15 +210,9 @@ export async function runPlay(
       return { exitCode: 1 };
     }
 
-    const errors = game.library.problems.filter((p) => p.level === "error");
-    const worldErrors = errors.filter(
-      (p) =>
-        worldProblemSet.has(p) ||
-        (worldId !== undefined && p.package === worldId) ||
-        (worldId === undefined && p.package === undefined),
-    );
-    if (worldErrors.length > 0) {
-      for (const p of worldErrors) {
+    const playability = checkWorldPlayability(worldEntry.pkg, game.library);
+    if (playability.worldErrors.length > 0) {
+      for (const p of playability.worldErrors) {
         io.error(
           formatProblem(
             p,
@@ -228,9 +222,9 @@ export async function runPlay(
       }
       return { exitCode: 1 };
     }
-    const worldErrorSet = new Set(worldErrors);
-    for (const p of errors) {
-      if (worldErrorSet.has(p)) continue;
+    const worldErrorSet = new Set(playability.worldErrors);
+    for (const p of game.library.problems) {
+      if (p.level !== "error" || worldErrorSet.has(p)) continue;
       io.error(
         formatProblem(p, p.package ? dirByPkg.get(p.package) : undefined),
       );
