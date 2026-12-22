@@ -119,6 +119,11 @@ interface ResolvedGameLibraries {
   readonly active: AssembledLibrary;
   /** Pending consent packages and replacement conflicts as of `revision`. */
   readonly pending: PendingConsent;
+  /** What to ask the player when `candidates` all replace `target`. */
+  readonly describeConflict: (
+    target: string,
+    candidates: readonly ResolvedReplacement[],
+  ) => ReplaceConflict | undefined;
 }
 
 function stableJson(value: Json): string {
@@ -1069,34 +1074,18 @@ export function resolveGameLibraries(opts: {
       items: consent.items,
     }));
 
-  // Build replacement conflicts across active + pending candidate packages.
-  const conflicts: ReplaceConflict[] = [];
-  const allTargets = [...extraRepls.keys()].sort(cmpRef);
-  for (const target of allTargets) {
-    const byPkg = extraRepls.get(target)!;
-    const candidates = [...byPkg.values()]
-      .filter((r) => cur.active.has(r.package) || unagreed.has(r.package))
-      .sort((a, b) => cmpRef(a.package, b.package));
-    if (candidates.length < 2) continue;
-
-    const chosen = Object.hasOwn(replacing, target)
-      ? replacing[target]
-      : undefined;
-    const anyPending = candidates.some((c) => unagreed.has(c.package));
-    const resolvedActive =
-      !anyPending &&
-      chosen !== undefined &&
-      candidates.some((c) => c.package === chosen && cur.active.has(c.package));
-    if (resolvedActive) continue;
-
+  const describeConflict = (
+    target: string,
+    candidates: readonly ResolvedReplacement[],
+  ): ReplaceConflict | undefined => {
     const orig = allRes.originals.get(target) ?? cur.originals.get(target);
-    if (!orig) continue;
+    if (!orig) return undefined;
     const allScope = scopeFor(allRes);
     const targetName = safeAny(orig.name, orig.secret);
     const originalText =
       allScope.originalSentences.get(target) ??
       describeRuleItems([orig], describeContext(allScope, orig.package));
-    const options: ReplaceChoiceOption[] = candidates.map((cand) => {
+    const options = candidates.map((cand): ReplaceChoiceOption => {
       const pkg =
         allRes.active.get(cand.package) ?? unagreed.get(cand.package)?.pkg;
       const pkgName = pkg?.info
@@ -1117,12 +1106,29 @@ export function resolveGameLibraries(opts: {
         }),
       };
     });
-    conflicts.push({
-      target,
-      targetName,
-      original: originalText,
-      options,
-    });
+    return { target, targetName, original: originalText, options };
+  };
+
+  // Build replacement conflicts across active + pending candidate packages.
+  const conflicts: ReplaceConflict[] = [];
+  for (const target of [...extraRepls.keys()].sort(cmpRef)) {
+    const candidates = [...extraRepls.get(target)!.values()]
+      .filter((r) => cur.active.has(r.package) || unagreed.has(r.package))
+      .sort((a, b) => cmpRef(a.package, b.package));
+    if (candidates.length < 2) continue;
+
+    const chosen = Object.hasOwn(replacing, target)
+      ? replacing[target]
+      : undefined;
+    const anyPending = candidates.some((c) => unagreed.has(c.package));
+    const resolvedActive =
+      !anyPending &&
+      chosen !== undefined &&
+      candidates.some((c) => c.package === chosen && cur.active.has(c.package));
+    if (resolvedActive) continue;
+
+    const conflict = describeConflict(target, candidates);
+    if (conflict) conflicts.push(conflict);
   }
 
   return {
@@ -1132,6 +1138,7 @@ export function resolveGameLibraries(opts: {
       packages: pendingPackages,
       conflicts,
     },
+    describeConflict,
   };
 }
 

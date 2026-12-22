@@ -233,6 +233,7 @@ export async function runPlay(
     );
     await handlePendingConsent({
       game,
+      loaded,
       agreeFlags: options.agree,
       interactive,
       lang: uiLang,
@@ -310,6 +311,7 @@ function formatPendingPackage(
 
 interface ConsentParams {
   readonly game: Game;
+  readonly loaded: readonly PackageWithDir[];
   readonly agreeFlags?: readonly string[];
   readonly interactive: boolean;
   readonly lang: PlainLanguage;
@@ -365,8 +367,22 @@ async function submitChosen(
   activeIds: ReadonlySet<string>,
   params: ConsentParams,
 ): Promise<AgreeResult | undefined> {
-  const { game, lang, io } = params;
+  const { game, loaded, lang, io } = params;
+  const needsOf = new Map(
+    loaded.flatMap(({ pkg }) =>
+      pkg.info ? [[pkg.info.id, pkg.info.needs]] : [],
+    ),
+  );
   const packages = new Set(chosen);
+  // An extension agreed to earlier is held back through what it still needs.
+  const holdBack = (id: string, seen = new Set<string>()): boolean => {
+    if (activeIds.has(id) || seen.has(id)) return false;
+    seen.add(id);
+    if (packages.delete(id)) return true;
+    return (needsOf.get(id) ?? [])
+      .map((need) => holdBack(need, seen))
+      .includes(true);
+  };
   const replacing: Record<string, string> = {};
   // Questions left open from earlier. Clashes among newly enabled extensions
   // come back from `agree`: only it knows which ones can really be enabled.
@@ -381,9 +397,9 @@ async function submitChosen(
         continue;
       }
       const waiting = conflict.options.filter((o) => !activeIds.has(o.package));
-      const dropped = waiting.filter((o) => packages.delete(o.package));
-      // Agreed to earlier and only enabled by something chosen now.
-      if (waiting.length > 0 && dropped.length === 0) packages.clear();
+      const held = waiting.map((o) => holdBack(o.package));
+      // Never submit the same choice twice.
+      if (waiting.length > 0 && !held.includes(true)) packages.clear();
     }
     if (packages.size === 0 && Object.keys(replacing).length === 0) return;
     const res = await game.agree(pending, {

@@ -504,7 +504,8 @@ that `needs` it stay inactive while the world plays on.
 - If two extensions that are both enabled replace the same world rule, the
   player picks one: `agree` answers `conflict` and hands back the manifest with
   the options that really clash. An extension still waiting for something it
-  `needs` is no option, and picking it holds nothing else up. Uninstalling
+  `needs` is no option, and picking it holds nothing else up; once that arrives
+  and it clashes with an enabled one, the player is asked then. Uninstalling
   the chosen one restores the world's original rule.
 - Only items whose current behavior keys were agreed to are allowed to run,
   including when rebuilding an earlier turn's library for panels or catch-up.

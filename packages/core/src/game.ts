@@ -328,10 +328,7 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
   let pendingRevision = revision;
   let pendingPackagesRef = state.packages;
   const adoptResolved = (next: ReturnType<typeof buildCurrent>): void => {
-    resolved = {
-      active: next.active,
-      pending: { ...next.pending, revision },
-    };
+    resolved = { ...next, pending: { ...next.pending, revision } };
     library = resolved.active.library;
     abilityRegistry = buildAbilityRegistry(library);
     subsetLibraries.clear();
@@ -853,7 +850,7 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
         // waiting for something it needs, and picking it decides nothing.
         const activeBefore = new Set(library.packages.map((p) => p.id));
         const nextReplacing: Record<string, string> = { ...prevReplacing };
-        const undecided = new Map<string, readonly string[]>();
+        const undecided: ReplaceConflict[] = [];
         for (const [target, candidates] of sim.active.replacements) {
           const candIds = candidates.map((c) => c.package);
           const picked =
@@ -871,35 +868,16 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
               nextReplacing[target] = candIds[0]!;
             }
           } else if (candIds.some((pid) => !activeBefore.has(pid))) {
-            undecided.set(target, candIds);
+            const conflict = sim.describeConflict(target, candidates);
+            if (conflict) undecided.push(conflict);
           }
         }
-        if (undecided.size > 0) {
-          const conflicts = [
-            ...new Map(
-              [...current.conflicts, ...sim.pending.conflicts].map((c) => [
-                c.target,
-                c,
-              ]),
-            ).values(),
-          ].flatMap((c) => {
-            const candIds = undecided.get(c.target);
-            return candIds
-              ? [
-                  {
-                    ...c,
-                    options: c.options.filter((o) =>
-                      candIds.includes(o.package),
-                    ),
-                  },
-                ]
-              : [];
-          });
+        if (undecided.length > 0) {
           return {
             ok: false,
             reason: "conflict",
-            pending: toReview(conflicts),
-            message: `Choose one extension for each replaced rule: ${[...undecided].map(([target, ids]) => `"${target}" (${ids.join(", ")})`).join("; ")}.`,
+            pending: toReview(undecided),
+            message: `Choose one extension for each replaced rule: ${undecided.map((c) => `"${c.target}" (${c.options.map((o) => o.package).join(", ")})`).join("; ")}.`,
           };
         }
 

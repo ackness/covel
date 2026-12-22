@@ -4832,6 +4832,46 @@ describe("Step 5 audit-2 fixes: multi-package consent (M1), effect executors (M2
       }),
     ).toEqual({ ok: true });
     expect(result(g3)).toEqual({ active: ["c", "e", "w"], trade: "e" });
+
+    // b was agreed to earlier and only waited for d: enabling d makes it clash
+    // with c, so that is asked too, although neither is on the manifest anymore.
+    const g4 = await open([
+      writer("d"),
+      swap("b", "d"),
+      swap("c"),
+      writer("g"),
+    ]);
+    expect(await g4.agree(g4.pending(), { packages: ["b", "c"] })).toEqual({
+      ok: true,
+    });
+    expect(result(g4)).toEqual({ active: ["c", "w"], trade: "c" });
+    const late = await g4.agree(g4.pending(), { packages: ["d", "g"] });
+    expect(late).toMatchObject({
+      ok: false,
+      reason: "conflict",
+      pending: {
+        conflicts: [
+          {
+            target: "w#trade",
+            options: [
+              { package: "b", packageName: "b" },
+              { package: "c", packageName: "c" },
+            ],
+          },
+        ],
+      },
+    });
+    if (late.ok) return;
+    expect(
+      await g4.agree(late.pending, {
+        packages: ["d", "g"],
+        replacing: { "w#trade": "b" },
+      }),
+    ).toEqual({ ok: true });
+    expect(result(g4)).toEqual({
+      active: ["b", "c", "d", "g", "w"],
+      trade: "b",
+    });
   });
 
   describe("foreign each+apply executor consent (Fix 4)", () => {
