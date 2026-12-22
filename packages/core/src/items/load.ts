@@ -1,234 +1,327 @@
-/**
- * Reads a single package's files into a LoadedPackage without ever throwing.
- */
-import { isMap } from "yaml";
-import type {
-  Item,
-  Json,
-  LoadedPackage,
-  PackageFiles,
-  Problem,
-} from "../types.js";
+/** Reads a single package's files into a LoadedPackage without ever throwing. */
+import { isPackageId } from "../refs.js";
 import {
-  fileError,
-  readItemsSequence,
-  readStructuredFile,
-} from "./load-structured.js";
-import { readManifest } from "./manifest.js";
+  SESSION,
+  type Item,
+  type Json,
+  type LoadedPackage,
+  type PackageFiles,
+  type PackageInfo,
+  type Problem,
+  type Source,
+} from "../types.js";
+import { isRecord } from "../values.js";
+import { nearest } from "./near.js";
 import { readItem } from "./read-item.js";
 import {
-  extractRecord,
-  fieldLine,
-  nodeLine,
-  parseYamlDocuments,
-  splitFrontmatter,
-  type LineMap,
-} from "./yaml-doc.js";
+  createReporter,
+  lineAt,
+  reader,
+  reportAt,
+  type Report,
+} from "./report.js";
+import { parseDocs, splitFrontmatter, type ParsedDoc } from "./yaml.js";
 
 const IGNORED_DIRS = new Set(["code", "assets", "locales"]);
-const IGNORED_ROOT_FILES = new Set(["readme.md", "setup.md"]);
+const IGNORED_ROOT = new Set(["readme.md", "setup.md"]);
 
 export function loadPackage(files: PackageFiles): LoadedPackage {
-  const paths = [...files.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-  const hasCode = paths.some(isCodeFile);
+  const paths = [...files.keys()].sort((a, b) => (a < b ? -1 : 1));
+  const hasCode = paths.some((p) => {
+    const s = p.split("/");
+    return s[0] === "code" && s.length > 1 && !s.some((x) => x.startsWith("."));
+  });
+  const problems: Problem[] = [];
 
   const manifestText = files.get("package.yaml");
   if (manifestText === undefined) {
-    return {
-      items: [],
-      hasCode,
-      problems: [
-        {
-          level: "error",
-          code: "missing-manifest",
-          file: "package.yaml",
-          message: "package.yaml is missing",
-        },
-      ],
-    };
+    reportAt(
+      problems,
+      { source: { file: "package.yaml" } },
+      "package.yaml is missing",
+    );
+    return { items: [], hasCode, problems };
   }
+  const manifest = readManifest(manifestText, problems);
+  if (!manifest) return { items: [], hasCode, problems };
 
-  const manifest = readManifest(manifestText);
-  if (!manifest.ok) {
-    return { items: [], hasCode, problems: manifest.problems };
-  }
-
-  const { info } = manifest;
-  const problems: Problem[] = [...manifest.problems];
+  const { info, inlineItems, doc } = manifest;
   const items: Item[] = [];
-  const seenIds = new Map<
-    string,
-    { readonly file: string; readonly line?: number }
-  >();
-
-  const addItem = (item: Item): void => {
-    const existing = seenIds.get(item.id);
-    if (existing) {
-      const firstLoc = formatLoc(existing.file, existing.line);
-      const secondLine = fieldLine(item, "id", item.source?.line);
+  const seen = new Map<string, Source | undefined>();
+  const add = (item: Item) => {
+    if (seen.has(item.id)) {
+      const first = seen.get(item.id);
+      const secondLine = lineAt(item.source, "id");
       const secondFile = item.source?.file ?? "";
-      problems.push({
-        level: "error",
-        code: "duplicate-id",
-        package: info.id,
-        ...(secondFile ? { file: secondFile } : {}),
-        ...(secondLine !== undefined ? { line: secondLine } : {}),
-        item: item.id,
-        field: "id",
-        message: `duplicate item id "${item.id}" at ${formatLoc(secondFile, secondLine)} (first defined at ${firstLoc})`,
-      });
+      reportAt(
+        problems,
+        { package: info.id, item: item.id, source: item.source },
+        `duplicate item id "${item.id}" at ${loc(secondFile, secondLine)} (first defined at ${loc(first?.file ?? "", first?.line)})`,
+        { field: "id" },
+      );
       return;
     }
-    seenIds.set(item.id, {
-      file: item.source?.file ?? "",
-      line: item.source?.line,
-    });
+    seen.set(item.id, item.source);
     items.push(item);
   };
 
-  if (manifest.inlineItems) {
-    readItemsSequence(
-      info.id,
-      "package.yaml",
-      manifest.inlineItems.seq,
-      manifest.inlineItems.doc,
-      manifest.inlineItems.lineCounter,
-      [],
-      new Map(),
-      addItem,
+  if (inlineItems)
+    readItemList(
+      inlineItems,
+      doc,
+      { pkg: info.id, file: "package.yaml", inheritRoot: false },
+      add,
       problems,
     );
+  for (const file of paths) {
+    if (file === "package.yaml" || isIgnoredPath(file)) continue;
+    const content = files.get(file) ?? "";
+    const lower = file.toLowerCase();
+    if (lower.endsWith(".md"))
+      readMarkdown(info.id, file, content, add, problems);
+    else if (lower.endsWith(".yaml") || lower.endsWith(".yml"))
+      readStructured(info.id, file, content, "yaml", add, problems);
+    else if (lower.endsWith(".json"))
+      readStructured(info.id, file, content, "json", add, problems);
+    else
+      reportAt(
+        problems,
+        { package: info.id, source: { file } },
+        `file "${file}" is not read`,
+        {
+          notice: true,
+          hint: "items belong in .md, .yaml, .yml or .json files",
+        },
+      );
   }
-
-  for (const filePath of paths) {
-    if (filePath === "package.yaml" || isIgnoredPath(filePath)) continue;
-    const content = files.get(filePath) ?? "";
-    const lower = filePath.toLowerCase();
-
-    if (lower.endsWith(".md")) {
-      readMarkdownFile(info.id, filePath, content, addItem, problems);
-    } else if (lower.endsWith(".yaml") || lower.endsWith(".yml")) {
-      readStructuredFile(info.id, filePath, content, "yaml", addItem, problems);
-    } else if (lower.endsWith(".json")) {
-      readStructuredFile(info.id, filePath, content, "json", addItem, problems);
-    } else {
-      problems.push({
-        level: "notice",
-        code: "ignored-file",
-        package: info.id,
-        file: filePath,
-        message: `file "${filePath}" is not read`,
-        hint: "items belong in .md, .yaml, .yml or .json files",
-      });
-    }
-  }
-
   return { info, items, hasCode, problems };
 }
 
-function isCodeFile(filePath: string): boolean {
-  const parts = filePath.split("/");
-  return (
-    parts[0] === "code" &&
-    parts.length > 1 &&
-    !parts.some((p) => p.startsWith("."))
+function readManifest(text: string, problems: Problem[]) {
+  const fileRep = createReporter(problems, {
+    source: { file: "package.yaml" },
+  });
+  const docs = parseDocs(text, "yaml", fileRep.report);
+  if (!docs) return undefined;
+  const doc = docs[0];
+  if (!doc || !isRecord(doc.value))
+    return fileRep.report("package.yaml must be a mapping", {
+      line: doc?.line ?? 1,
+    });
+
+  const source: Source = {
+    file: "package.yaml",
+    line: doc.line,
+    fields: doc.fields,
+  };
+  const rep = createReporter(problems, { source });
+  // Only `id` is fatal; any other bad manifest field is a notice and ignored.
+  const r = reader(doc.value, rep.report, true);
+  const rawId = r.raw("id");
+  if (rawId === undefined)
+    return rep.report('package.yaml needs "id"', { field: "id" });
+  if (typeof rawId !== "string" || !isPackageId(rawId))
+    return rep.report(
+      'package "id" must be lowercase letters, digits and "-", optionally "owner/name"',
+      { field: "id" },
+    );
+  if (rawId === SESSION)
+    return rep.report(`package id "${SESSION}" is reserved`, { field: "id" });
+
+  rep.setPackage(rawId);
+  const rawRep = r.raw("replaces");
+  const replaces =
+    typeof rawRep === "string" && isPackageId(rawRep) && rawRep !== SESSION
+      ? rawRep
+      : rawRep !== undefined
+        ? rep.report('"replaces" must be a valid package id', {
+            field: "replaces",
+            notice: true,
+          })
+        : undefined;
+  const rawItems = r.raw("items");
+  const inlineItems = Array.isArray(rawItems)
+    ? rawItems
+    : rawItems !== undefined
+      ? rep.report('"items" must be a list', { field: "items", notice: true })
+      : undefined;
+
+  const info: PackageInfo = {
+    id: rawId,
+    name: r.text("name") ?? rawId,
+    version: r.text("version") ?? "0.0.0",
+    description: r.text("description", true),
+    language: r.text("language"),
+    start: r.ref("start"),
+    needs: readPkgIds(r.raw("needs"), "needs", rep.report),
+    suggests: readPkgIds(r.raw("suggests"), "suggests", rep.report),
+    replaces,
+    source,
+  };
+  r.unknown("all");
+  return { info, inlineItems, doc };
+}
+
+function readPkgIds(
+  raw: Json | undefined,
+  field: "needs" | "suggests",
+  report: Report,
+) {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw))
+    return (
+      report(`"${field}" must be a list of package ids`, {
+        field,
+        notice: true,
+      }),
+      []
+    );
+  return raw.filter((e): e is string =>
+    typeof e === "string" && isPackageId(e) && e !== SESSION
+      ? true
+      : (report(
+          `entry ${JSON.stringify(e)} in "${field}" is not a valid package id`,
+          { field, notice: true },
+        ),
+        false),
   );
 }
 
-function isIgnoredPath(filePath: string): boolean {
-  const parts = filePath.split("/");
-  if (parts.some((part) => part.startsWith("."))) return true;
-  if (parts.length > 1 && IGNORED_DIRS.has(parts[0]!)) return true;
-  return parts.length === 1 && IGNORED_ROOT_FILES.has(parts[0]!.toLowerCase());
-}
-
-function readMarkdownFile(
-  pkgId: string,
-  filePath: string,
+function readMarkdown(
+  pkg: string,
+  file: string,
   content: string,
-  addItem: (item: Item) => void,
+  add: (item: Item) => void,
   problems: Problem[],
-): void {
-  const split = splitFrontmatter(content);
-  if (!split.ok) {
-    problems.push(
-      fileError(
-        pkgId,
-        filePath,
-        "yaml-syntax",
-        split.error.message,
-        split.error.line,
-      ),
-    );
-    return;
-  }
-
+) {
+  const rep = createReporter(problems, { package: pkg, source: { file } });
+  const split = splitFrontmatter(content, rep.report);
+  if (!split) return;
   let data: Readonly<Record<string, Json>> = {};
-  let lines: LineMap = new Map();
-  if (split.frontmatter !== undefined && split.frontmatter.trim().length > 0) {
-    const parsed = parseYamlDocuments(split.frontmatter, split.lineOffset);
-    if (!parsed.ok) {
-      for (const err of parsed.errors)
-        problems.push(
-          fileError(pkgId, filePath, "yaml-syntax", err.message, err.line),
-        );
-      return;
-    }
-    const first = parsed.docs[0];
-    if (first && first.doc.contents !== null) {
-      if (!isMap(first.doc.contents)) {
-        problems.push(
-          fileError(
-            pkgId,
-            filePath,
-            "invalid-frontmatter",
-            "frontmatter must be a mapping",
-            nodeLine(first.doc.contents, first.lineCounter, split.lineOffset),
-          ),
-        );
-        return;
-      }
-      const recRes = extractRecord(
-        first.doc.contents,
-        first.doc,
-        first.lineCounter,
-        split.lineOffset,
-      );
-      if (!recRes.ok) {
-        problems.push(
-          fileError(
-            pkgId,
-            filePath,
-            "yaml-syntax",
-            recRes.error.message,
-            recRes.error.line,
-          ),
-        );
-        return;
-      }
-      data = recRes.record.data;
-      lines = recRes.record.lines;
+  let fields: Readonly<Record<string, number>> | undefined;
+  if (split.frontmatter?.trim()) {
+    const docs = parseDocs(
+      split.frontmatter,
+      "yaml",
+      rep.report,
+      split.lineOffset,
+    );
+    if (!docs) return;
+    if (docs[0]) {
+      if (!isRecord(docs[0].value))
+        return void rep.report("frontmatter must be a mapping", {
+          line: docs[0].line,
+        });
+      [data, fields] = [docs[0].value, docs[0].fields];
     }
   }
-
-  const res = readItem(data, {
-    pkg: pkgId,
-    file: filePath,
-    line: 1,
-    lines,
-    fallbackId: markdownStem(filePath),
+  const item = readItem(data, problems, {
+    pkg,
+    source: { file, line: 1, fields },
+    fallbackId: file.slice(file.lastIndexOf("/") + 1, -3),
     markdownBody: split.body,
   });
-  problems.push(...res.problems);
-  if (res.ok) addItem(res.item);
+  if (item) add(item);
 }
 
-function markdownStem(filePath: string): string {
-  const slash = filePath.lastIndexOf("/");
-  const base = slash >= 0 ? filePath.slice(slash + 1) : filePath;
-  return base.slice(0, -3);
+function readStructured(
+  pkg: string,
+  file: string,
+  content: string,
+  format: "yaml" | "json",
+  add: (item: Item) => void,
+  problems: Problem[],
+) {
+  const rep = createReporter(problems, { package: pkg, source: { file } });
+  const docs = parseDocs(content, format, rep.report);
+  if (!docs) return;
+  for (const doc of docs) {
+    if (!isRecord(doc.value)) {
+      rep.report('item file must be a mapping with an "items" list', {
+        line: doc.line,
+      });
+      continue;
+    }
+    if (!Object.hasOwn(doc.value, "items")) {
+      const near = Object.keys(doc.value).find(
+        (k) => nearest(k, ["items"], 1).length > 0,
+      );
+      rep.report('missing "items" list', {
+        field: "items",
+        line: doc.line,
+        hint: near ? `did you mean "items" instead of "${near}"?` : undefined,
+      });
+      continue;
+    }
+    if (!Array.isArray(doc.value.items)) {
+      rep.report('"items" must be a list', {
+        field: "items",
+        line: doc.fields.items ?? doc.line,
+      });
+      continue;
+    }
+    readItemList(
+      doc.value.items,
+      doc,
+      { pkg, file, inheritRoot: true },
+      add,
+      problems,
+    );
+  }
 }
 
-function formatLoc(file: string, line?: number): string {
-  return line !== undefined ? `${file}:${line}` : file;
+function readItemList(
+  list: readonly Json[],
+  doc: ParsedDoc,
+  ctx: { pkg: string; file: string; inheritRoot: boolean },
+  add: (item: Item) => void,
+  problems: Problem[],
+) {
+  const defaults =
+    ctx.inheritRoot && isRecord(doc.value)
+      ? Object.entries(doc.value).filter(([k]) => k !== "items")
+      : [];
+  const rootLines = ctx.inheritRoot
+    ? Object.entries(doc.fields).filter(
+        ([k]) => k !== "items" && !k.startsWith("items["),
+      )
+    : [];
+  list.forEach((entry, i) => {
+    const prefix = `items[${i}]`;
+    const line = doc.fields[prefix] ?? doc.line;
+    if (!isRecord(entry))
+      return void reportAt(
+        problems,
+        { package: ctx.pkg, source: { file: ctx.file } },
+        'each entry in "items" must be a mapping',
+        { line },
+      );
+    const ownLines = Object.entries(doc.fields)
+      .filter(([k]) => k.startsWith(`${prefix}.`))
+      .map(([k, v]) => [k.slice(prefix.length + 1), v] as const);
+    const item = readItem(
+      Object.fromEntries([...defaults, ...Object.entries(entry)]),
+      problems,
+      {
+        pkg: ctx.pkg,
+        source: {
+          file: ctx.file,
+          line,
+          fields: Object.fromEntries([...rootLines, ...ownLines]),
+        },
+      },
+    );
+    if (item) add(item);
+  });
 }
+
+const isIgnoredPath = (p: string) => {
+  const s = p.split("/");
+  return (
+    s.some((x) => x.startsWith(".")) ||
+    (s.length > 1 && IGNORED_DIRS.has(s[0]!)) ||
+    (s.length === 1 && IGNORED_ROOT.has(s[0]!.toLowerCase()))
+  );
+};
+const loc = (file: string, line?: number) =>
+  line !== undefined ? `${file}:${line}` : file;

@@ -57,7 +57,7 @@ describe("readFields", () => {
       "unknown option with near-miss hint",
       { x: { kind: "number", mni: 0 } },
       'did you mean "min"?',
-      "x",
+      "x.mni",
     ],
     [
       "min greater than max",
@@ -81,6 +81,12 @@ describe("readFields", () => {
     [
       "negative list max",
       { x: { kind: "list", max: -1 } },
+      "at least 0",
+      "x.max",
+    ],
+    [
+      "fractional list max",
+      { x: { kind: "list", max: 1.5 } },
       "whole number",
       "x.max",
     ],

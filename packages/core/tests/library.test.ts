@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { buildLibrary, loadPackage, parseCreated } from "../src/items/index.js";
+import {
+  buildLibrary,
+  extendLibrary,
+  loadPackage,
+  locate,
+  parseCreated,
+  restrictLibrary,
+} from "../src/items/index.js";
 import type { LoadedPackage, PackageCode, TriggerItem } from "../src/types.js";
 
 function pack(entries: Record<string, string>): LoadedPackage {
@@ -10,7 +17,9 @@ const worldA = pack({
   "package.yaml": "id: harbor\nstart: arrival\n",
   "arrival.md": "---\nid: arrival\n---\nFog settles over the pier.",
   "mara.md":
-    "---\ntype: character\nid: mara\nplayable: false\n---\nKeeper of the light.",
+    "---\ntype: character\nid: mara\nname: Old Mara\nplayable: false\n---\nKeeper of the light.",
+  "secret.md":
+    "---\ntype: character\nid: ghost\nname: Fog Ghost\nsecret: true\n---\nHides in the fog.",
   "states.yaml": [
     "type: state",
     "items:",
@@ -89,7 +98,7 @@ describe("buildLibrary: packages, needs, start and order independence", () => {
     expect(lib.packages).toEqual([]);
     expect(lib.items.size).toBe(0);
     expect(lib.problems).toHaveLength(1);
-    expect(lib.problems[0]?.code).toBe("duplicate-package");
+    expect(lib.problems[0]?.message).toContain("duplicate package id");
   });
 
   it("cascades missing needs while allowing cycles", () => {
@@ -102,7 +111,7 @@ describe("buildLibrary: packages, needs, start and order independence", () => {
     expect(lib.packages.map((p) => p.id).sort()).toEqual(["cyc-a", "cyc-b"]);
     expect(
       lib.problems
-        .filter((p) => p.code === "missing-need")
+        .filter((p) => p.field === "needs")
         .map((p) => p.package)
         .sort(),
     ).toEqual(["mid", "top"]);
@@ -118,8 +127,8 @@ describe("buildLibrary: packages, needs, start and order independence", () => {
     expect(lib1.problems).toContainEqual(
       expect.objectContaining({
         level: "error",
-        code: "missing-start",
         field: "start",
+        line: 2,
         hint: 'did you mean "broken-start#arrival"?',
       }),
     );
@@ -133,29 +142,48 @@ describe("buildLibrary: packages, needs, start and order independence", () => {
     expect(lib2.problems).toContainEqual(
       expect.objectContaining({
         level: "error",
-        code: "multiple-starts",
+        field: "start",
         message: 'several active packages define "start": harbor, second',
+      }),
+    );
+  });
+
+  it("keeps an item with unknown about as ordinary material with a notice", () => {
+    const dangling = pack({
+      "package.yaml": "id: ext\nneeds: [harbor]\n",
+      "note.md": "---\nid: stray\nabout: harbor#mraa\n---\nStill readable.",
+    });
+    const lib = buildLibrary([worldA, dangling]);
+    const item = lib.items.get("ext#stray");
+    expect(item).toBeDefined();
+    expect(item?.about).toBeUndefined();
+    expect(lib.problems).toContainEqual(
+      expect.objectContaining({
+        level: "notice",
+        item: "stray",
+        field: "about",
+        hint: 'did you mean "harbor#mara"?',
       }),
     );
   });
 });
 
-describe("buildLibrary: resolve, custom types, code and created items", () => {
-  it("enforces same-package-only bare resolution with from, and global unique match without from", () => {
+describe("buildLibrary, extendLibrary, restrictLibrary and locate", () => {
+  it("resolves same-package bare IDs with from, and ID or display name without from", () => {
     const otherMara = pack({
       "package.yaml": "id: other\n",
-      "mara.md": "---\ntype: character\nid: mara\n---\nAnother Mara.",
+      "mara.md":
+        "---\ntype: character\nid: mara\nname: Young Mara\n---\nAnother Mara.",
     });
     const created = parseCreated(
-      { type: "note", id: "clue", text: "wet boot" },
+      { type: "note", id: "clue", name: "Wet Boot", text: "by the door" },
       () => false,
     );
     expect(created.ok).toBe(true);
-    const lib = buildLibrary([worldA, weatherPkg, otherMara], {
-      created: created.ok ? [created.item] : [],
-    });
+    const base = buildLibrary([worldA, weatherPkg, otherMara]);
+    const lib = extendLibrary(base, created.ok ? [created.item] : []);
 
-    // With `from`: bare name resolves only in `from`, never another package.
+    // With `from`: bare name resolves only in `from`.
     expect(lib.resolve("lamp-oil", "harbor")).toEqual({
       ok: true,
       ref: "harbor#lamp-oil",
@@ -165,25 +193,83 @@ describe("buildLibrary: resolve, custom types, code and created items", () => {
       reason: "unknown",
       candidates: ["covel/weather#sky"],
     });
-    expect(lib.resolve("covel/weather#sky", "harbor")).toEqual({
-      ok: true,
-      ref: "covel/weather#sky",
-    });
+    expect(lib.resolve("Old Mara", "harbor").ok).toBe(false);
 
-    // Without `from` (agents): unique match succeeds, multiple is ambiguous, near miss capped at 3.
+    // Without `from` (agents): unique ID, else unique display name (case-insensitive).
     expect(lib.resolve("sky")).toEqual({ ok: true, ref: "covel/weather#sky" });
     expect(lib.resolve("clue")).toEqual({ ok: true, ref: "session#clue" });
+    expect(lib.resolve("old mara")).toEqual({ ok: true, ref: "harbor#mara" });
     expect(lib.resolve("mara")).toEqual({
       ok: false,
       reason: "ambiguous",
       candidates: ["harbor#mara", "other#mara"],
     });
-    const near = lib.resolve("lamp-oli");
-    expect(near.ok).toBe(false);
-    if (!near.ok) {
-      expect(near.reason).toBe("unknown");
-      expect(near.candidates).toEqual(["harbor#lamp-oil"]);
-    }
+    expect(lib.resolve("lamp-oli")).toEqual({
+      ok: false,
+      reason: "unknown",
+      candidates: ["harbor#lamp-oil"],
+    });
+  });
+
+  it("hides filtered items completely in restrictLibrary (lookups, candidates and about)", () => {
+    const secretAbout = pack({
+      "package.yaml": "id: secrets\nneeds: [harbor]\n",
+      "note.md":
+        "---\nid: secret-note\nsecret: true\nabout: harbor#mara\n---\nHidden.",
+    });
+    const full = buildLibrary([worldA, weatherPkg, gluePkg, secretAbout]);
+    expect(
+      full
+        .about("harbor#mara")
+        .map((i) => i.ref)
+        .sort(),
+    ).toEqual(["harbor-weather#mara-rain", "secrets#secret-note"]);
+
+    const pub = restrictLibrary(full, (item) => !item.secret);
+    expect(pub.items.has("harbor#ghost")).toBe(false);
+    expect(pub.resolve("ghost")).toEqual({
+      ok: false,
+      reason: "unknown",
+      candidates: [],
+    });
+    expect(pub.resolve("Fog Ghost")).toEqual({
+      ok: false,
+      reason: "unknown",
+      candidates: [],
+    });
+    expect(pub.about("harbor#mara").map((i) => i.ref)).toEqual([
+      "harbor-weather#mara-rain",
+    ]);
+    expect(locate(pub, "trust[Fog Ghost]")).toBe(
+      'unknown character "Fog Ghost"',
+    );
+  });
+
+  it("locates states, character keys (by ID or agent display name), wildcards and paths", () => {
+    const lib = buildLibrary([worldA, weatherPkg]);
+    const health = lib.items.get("harbor#health")!;
+    const trust = lib.items.get("harbor#trust")!;
+
+    expect(locate(lib, "health[Old Mara].hp")).toEqual({
+      state: health,
+      key: "harbor#mara",
+      path: ["hp"],
+    });
+    expect(locate(lib, "trust[*]")).toEqual({
+      state: trust,
+      key: "*",
+      path: [],
+    });
+    expect(locate(lib, "harbor#trust[harbor#mara]", "other")).toEqual({
+      state: trust,
+      key: "harbor#mara",
+      path: [],
+    });
+    expect(locate(lib, "trust")).toContain("needs [character]");
+    expect(locate(lib, "lamp-oil[mara]")).toContain("not per character");
+    expect(locate(lib, "lamp-oli")).toContain(
+      'did you mean "harbor#lamp-oil"?',
+    );
   });
 
   it("matches custom types, notices misfits and ambiguous short names", () => {
@@ -227,14 +313,13 @@ describe("buildLibrary: resolve, custom types, code and created items", () => {
     expect(lib.problems).toContainEqual(
       expect.objectContaining({
         level: "notice",
-        code: "ambiguous-type",
         item: "w-short",
+        field: "type",
       }),
     );
     expect(lib.problems).toContainEqual(
       expect.objectContaining({
         level: "notice",
-        code: "type-misfit",
         item: "w-bad",
         field: "efect",
         hint: 'did you mean "effect"?',
@@ -260,27 +345,20 @@ describe("buildLibrary: resolve, custom types, code and created items", () => {
       ].join("\n"),
     });
 
-    // Playing without code Map drops dice with an error AND cascades to uses-dice.
     const missing = buildLibrary([dice, usesDice]);
     expect(missing.packages).toEqual([]);
-    expect(missing.problems.map((p) => [p.code, p.package])).toEqual([
-      ["missing-code", "covel/dice"],
-      ["missing-need", "uses-dice"],
+    expect(missing.problems.map((p) => [p.package, p.file])).toEqual([
+      ["covel/dice", "code/index.js"],
+      ["uses-dice", "package.yaml"],
     ]);
 
-    // Unchecked mode keeps both active with zero problems and accepts the call.
     const unchecked = buildLibrary([dice, usesDice], { code: "unchecked" });
     expect(unchecked.problems).toEqual([]);
-    expect(unchecked.packages.map((p) => p.id)).toEqual([
-      "covel/dice",
-      "uses-dice",
-    ]);
     const trig = unchecked.items.get("uses-dice#roll-on-turn-2") as TriggerItem;
     expect(trig.do).toEqual([
       { kind: "call", ability: "covel/dice#check", input: { action: "jump" } },
     ]);
 
-    // Playing WITH code Map loads abilities and validates ability names & trigger call inputs.
     const diceCode: PackageCode = {
       abilities: {
         check: {
@@ -288,10 +366,7 @@ describe("buildLibrary: resolve, custom types, code and created items", () => {
           input: { action: "text" },
           run: () => ({ ok: true }),
         },
-        BadName: {
-          description: "Invalid uppercase name.",
-          run: () => null,
-        },
+        BadName: { description: "Invalid uppercase name.", run: () => null },
       },
       guard: () => undefined,
     };
@@ -302,10 +377,7 @@ describe("buildLibrary: resolve, custom types, code and created items", () => {
     expect(playing.abilities.has("covel/dice#BadName")).toBe(false);
     expect(playing.guards.has("covel/dice")).toBe(true);
     expect(playing.problems).toContainEqual(
-      expect.objectContaining({
-        code: "invalid-ability-name",
-        item: "BadName",
-      }),
+      expect.objectContaining({ level: "error", item: "BadName" }),
     );
   });
 });
@@ -351,39 +423,39 @@ describe("buildLibrary: triggers", () => {
     [
       "min on text state",
       'when: { "covel/weather#sky": { min: 1 } }\n    do: [{ tell: x }]',
-      "incompatible-comparison",
+      "cannot compare text",
     ],
     [
       "value outside options",
       'when: { "covel/weather#sky": snow }\n    do: [{ tell: x }]',
-      "incompatible-comparison",
+      "must be one of",
     ],
     [
       "missing character key on each: character",
       'when: { "harbor#trust": { min: 1 } }\n    do: [{ tell: x }]',
-      "missing-character-key",
+      "needs [character]",
     ],
     [
       "wildcard [*] in set",
       'when: { turn: 2 }\n    do: [{ set: { "harbor#trust[*]": 1 } }]',
-      "wildcard-not-allowed",
+      "cannot use [*]",
     ],
     [
       "wildcard [*] in add",
       'when: { turn: 2 }\n    do: [{ add: { "harbor#trust[*]": 1 } }]',
-      "wildcard-not-allowed",
+      "cannot use [*]",
     ],
     [
       "set on another package's by: code state",
       'when: { turn: 2 }\n    do: [{ set: { "harbor#health[harbor#mara].hp": 5 } }]',
-      "by-code-state",
+      "by: code",
     ],
     [
       "bare cross-package state ref",
       "when: { sky: fog }\n    do: [{ tell: x }]",
-      "unknown-ref",
+      'unknown state "sky"',
     ],
-  ])("drops trigger on %s", (_, body, code) => {
+  ])("drops trigger on %s", (_, body, snippet) => {
     const bad = pack({
       "package.yaml": "id: ext\nneeds: [harbor, covel/weather]\n",
       "t.yaml": `type: trigger\nitems:\n  - id: bad-t\n    ${body}\n`,
@@ -391,7 +463,11 @@ describe("buildLibrary: triggers", () => {
     const lib = buildLibrary([worldA, weatherPkg, bad]);
     expect(lib.items.has("ext#bad-t")).toBe(false);
     expect(lib.problems).toContainEqual(
-      expect.objectContaining({ level: "error", code, item: "bad-t" }),
+      expect.objectContaining({
+        level: "error",
+        item: "bad-t",
+        message: expect.stringContaining(snippet),
+      }),
     );
   });
 });

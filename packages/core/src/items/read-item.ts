@@ -1,22 +1,28 @@
 /**
- * Reads a single item record according to SPEC.md. Shared by loadPackage and
+ * Reads one item record according to SPEC.md. Shared by loadPackage and
  * parseCreated so authored and runtime-created items follow identical rules.
  */
 import { formatRef, idFromName, isItemId, parseRef } from "../refs.js";
-import { SESSION, type Item, type Json, type Problem } from "../types.js";
-import { isRecord, toJson } from "../values.js";
-import { didYouMean } from "./near.js";
 import {
-  buildState,
-  buildTrigger,
-  buildTypeItem,
-  readBool,
-  readSummary,
-  type ItemProblemSink,
-} from "./read-types.js";
-import { lookupLine, rememberLines, type LineMap } from "./yaml-doc.js";
+  SESSION,
+  type FieldSpec,
+  type Item,
+  type Json,
+  type Problem,
+  type Source,
+} from "../types.js";
+import { isRecord, kindOf, misfit, toJson } from "../values.js";
+import { parseFields, readValueSpec } from "./fields.js";
+import {
+  createReporter,
+  reader,
+  subReport,
+  type RecordReader,
+  type Report,
+} from "./report.js";
+import { readDo, readWhen } from "./trigger-read.js";
 
-const BASE_FIELDS = [
+const COMMON = new Set([
   "type",
   "id",
   "name",
@@ -24,50 +30,11 @@ const BASE_FIELDS = [
   "secret",
   "about",
   "keys",
-] as const;
-
-const KNOWN_BY_TYPE: Readonly<Record<string, readonly string[]>> = {
-  note: [...BASE_FIELDS, "always"],
-  character: [...BASE_FIELDS, "playable"],
-  state: [
-    ...BASE_FIELDS,
-    "value",
-    "kind",
-    "min",
-    "max",
-    "options",
-    "fields",
-    "each",
-    "rule",
-    "by",
-  ],
-  playbook: [...BASE_FIELDS, "summary"],
-  trigger: [...BASE_FIELDS, "when", "once", "do"],
-  type: [...BASE_FIELDS, "fields"],
-  view: [...BASE_FIELDS],
-};
-
-const OPEN_DATA_TYPES = new Set(["note", "character", "view"]);
+]);
+const RESERVED_STATES = new Set(["turn", "all", "any", "not"]);
 const CREATED_TYPES = new Set(["note", "character", "state"]);
-
-export interface ReadItemContext {
-  readonly pkg: string;
-  readonly file?: string;
-  readonly line?: number;
-  readonly lines?: LineMap;
-  readonly fallbackId?: string;
-  readonly markdownBody?: string;
-  readonly allowedTypes?: ReadonlySet<string>;
-  readonly dedupeId?: (baseId: string) => string;
-}
-
-export type ReadItemResult =
-  | {
-      readonly ok: true;
-      readonly item: Item;
-      readonly problems: readonly Problem[];
-    }
-  | { readonly ok: false; readonly problems: readonly Problem[] };
+const OPEN_DATA = new Set(["note", "character", "view"]);
+const CLOSED_TYPES = new Set(["state", "playbook", "trigger", "type"]);
 
 export type ParseCreatedResult =
   | { readonly ok: true; readonly item: Item }
@@ -81,104 +48,136 @@ export function parseCreated(
   if (!clean.ok) return { ok: false, reason: clean.reason };
   if (!isRecord(clean.value))
     return { ok: false, reason: "created item must be an object" };
-  const result = readItem(clean.value, {
+  const problems: Problem[] = [];
+  const item = readItem(clean.value, problems, {
     pkg: SESSION,
     allowedTypes: CREATED_TYPES,
-    dedupeId(baseId) {
-      let id = baseId;
-      let n = 2;
-      while (taken(formatRef({ package: SESSION, id, path: [] }))) {
-        id = `${baseId}-${n}`;
-        n += 1;
-      }
+    dedupeId(base) {
+      let id = base;
+      for (let n = 2; taken(formatRef({ package: SESSION, id, path: [] })); n++)
+        id = `${base}-${n}`;
       return id;
     },
   });
-  if (!result.ok) {
-    const first = result.problems.find((p) => p.level === "error");
-    return { ok: false, reason: first?.message ?? "invalid item" };
-  }
-  return { ok: true, item: result.item };
+  return item
+    ? { ok: true, item }
+    : {
+        ok: false,
+        reason:
+          problems.find((p) => p.level === "error")?.message ?? "invalid item",
+      };
 }
 
 export function readItem(
   raw: Readonly<Record<string, Json>>,
-  ctx: ReadItemContext,
-): ReadItemResult {
-  const errors: Problem[] = [];
-  const notices: Problem[] = [];
-  let itemLabel = initialLabel(raw, ctx.fallbackId);
+  problems: Problem[],
+  opts: {
+    pkg: string;
+    source?: Source;
+    fallbackId?: string;
+    markdownBody?: string;
+    allowedTypes?: ReadonlySet<string>;
+    dedupeId?: (baseId: string) => string;
+  },
+): Item | undefined {
+  const local: Problem[] = [];
+  const label =
+    typeof raw.id === "string"
+      ? raw.id.trim()
+      : typeof raw.name === "string"
+        ? idFromName(raw.name)
+        : opts.fallbackId
+          ? idFromName(opts.fallbackId)
+          : "";
+  const rep = createReporter(local, {
+    package: opts.pkg,
+    item: label || undefined,
+    source: opts.source,
+  });
+  const r = reader(raw, rep.report);
+  const rawType = readType(r, rep.report, opts.allowedTypes);
+  const { id, name } = readIdentity(
+    r,
+    rep.report,
+    opts.fallbackId,
+    opts.dedupeId,
+  );
+  if (id) rep.setItem(id);
 
-  const push: ItemProblemSink = (level, code, message, field, hint) => {
-    const line = lookupLine(ctx.lines, field) ?? ctx.line;
-    const problem: Problem = {
-      level,
-      code,
-      message,
-      ...(hint ? { hint } : {}),
-      package: ctx.pkg,
-      ...(ctx.file ? { file: ctx.file } : {}),
-      ...(line !== undefined ? { line } : {}),
-      ...(itemLabel ? { item: itemLabel } : {}),
-      ...(field ? { field } : {}),
-    };
-    if (level === "error") errors.push(problem);
-    else notices.push(problem);
-  };
-
-  const rawType = readTypeName(raw, ctx.allowedTypes, push);
-  const { id: finalId, name: finalName } = readIdentity(raw, ctx, push);
-  if (finalId) itemLabel = finalId;
-
-  const about = readAbout(raw, push);
   const base = {
-    ref: finalId ? formatRef({ package: ctx.pkg, id: finalId, path: [] }) : "",
-    package: ctx.pkg,
-    id: finalId,
-    name: finalName,
-    text: readText(raw, rawType, itemLabel, ctx.markdownBody, push),
-    secret: readBool(raw, "secret", push),
-    ...(about !== undefined ? { about } : {}),
-    keys: readKeys(raw, push),
-    data: collectExtraData(raw, rawType, push),
-    ...(ctx.file
-      ? {
-          source: {
-            file: ctx.file,
-            ...(ctx.line !== undefined ? { line: ctx.line } : {}),
-          },
-        }
-      : {}),
+    ref: id ? formatRef({ package: opts.pkg, id, path: [] }) : "",
+    package: opts.pkg,
+    id,
+    name,
+    text: readText(r, rawType, id, opts.markdownBody, rep.report),
+    secret: r.flag("secret") ?? false,
+    about: r.ref("about"),
+    keys: r.texts("keys") ?? [],
+    source: opts.source,
+    data: {} as Readonly<Record<string, Json>>,
   };
 
   let item: Item | undefined;
   switch (rawType) {
     case "note":
-      item = { ...base, type: "note", always: readBool(raw, "always", push) };
+      item = { ...base, type: "note", always: r.flag("always") ?? false };
       break;
     case "character":
       item = {
         ...base,
         type: "character",
-        playable: readBool(raw, "playable", push),
+        playable: r.flag("playable") ?? false,
       };
       break;
     case "state":
-      item = buildState(raw, base, push);
+      item = readState(r, base, rep.report);
       break;
-    case "playbook":
-      item = {
-        ...base,
-        type: "playbook",
-        summary: readSummary(raw, finalName, push),
-      };
+    case "playbook": {
+      const s = r.text("summary", true);
+      if (s === undefined && r.raw("summary") === undefined)
+        rep.report('playbook has no "summary"; using its name', {
+          field: "summary",
+          notice: true,
+        });
+      else if (s !== undefined && !s.trim())
+        rep.report('playbook "summary" is empty', {
+          field: "summary",
+          notice: true,
+        });
+      item = { ...base, type: "playbook", summary: s ?? name };
       break;
-    case "trigger":
-      item = buildTrigger(raw, base, push);
+    }
+    case "trigger": {
+      const once = r.flag("once") ?? false;
+      const [w, d] = [r.raw("when"), r.raw("do")];
+      const when =
+        w === undefined
+          ? rep.report('trigger needs "when"', { field: "when" })
+          : readWhen(w, subReport(rep.report, "when"));
+      const actions =
+        d === undefined
+          ? rep.report('trigger needs "do"', { field: "do" })
+          : readDo(d, subReport(rep.report, "do"));
+      if (when !== undefined && actions !== undefined)
+        item = { ...base, type: "trigger", when, once, do: actions };
       break;
-    case "type":
-      item = buildTypeItem(raw, base, push);
+    }
+    case "type": {
+      const rf = r.raw("fields");
+      const fields =
+        rf === undefined
+          ? rep.report('type item needs "fields"', { field: "fields" })
+          : parseFields(rf, subReport(rep.report, "fields"));
+      if (fields) {
+        for (const k of Object.keys(fields))
+          if (COMMON.has(k))
+            rep.report(`type field "${k}" repeats a common item field`, {
+              field: `fields.${k}`,
+            });
+        item = { ...base, type: "type", fields };
+      }
       break;
+    }
     case "view":
       item = { ...base, type: "view" };
       break;
@@ -187,212 +186,160 @@ export function readItem(
       break;
   }
 
-  if (errors.length > 0 || !item) return { ok: false, problems: errors };
-  if (ctx.lines) rememberLines(item, ctx.lines);
-  return { ok: true, item, problems: notices };
+  if (OPEN_DATA.has(rawType)) r.unknown("near-only");
+  else if (CLOSED_TYPES.has(rawType)) r.unknown("all");
+  if (rep.failed() || !item) {
+    problems.push(...local.filter((p) => p.level === "error"));
+    return undefined;
+  }
+  problems.push(...local);
+  return { ...item, data: r.rest() };
 }
 
-function initialLabel(
-  raw: Readonly<Record<string, Json>>,
-  fallbackId?: string,
-): string | undefined {
-  if (typeof raw.id === "string" && raw.id.trim().length > 0)
-    return raw.id.trim();
-  if (typeof raw.name === "string" && raw.name.trim().length > 0)
-    return idFromName(raw.name) || raw.name.trim();
-  return fallbackId ? idFromName(fallbackId) || fallbackId : undefined;
-}
+function readState(
+  r: RecordReader,
+  base: Omit<Extract<Item, { type: "note" }>, "type" | "always">,
+  report: Report,
+): Item | undefined {
+  if (base.id && RESERVED_STATES.has(base.id))
+    report(`state id "${base.id}" is reserved`, { field: "id" });
+  const initial: Json = r.raw("value") ?? null;
+  const each = r.oneOf("each", ["character"] as const);
+  const rule = r.text("rule", true);
+  const by = r.oneOf("by", ["code"] as const);
+  if (by === "code" && base.package === SESSION)
+    report('created states cannot use "by: code"', { field: "by" });
 
-function readTypeName(
-  raw: Readonly<Record<string, Json>>,
-  allowedTypes: ReadonlySet<string> | undefined,
-  push: ItemProblemSink,
-): string {
-  let rawType = "note";
-  if (Object.hasOwn(raw, "type")) {
-    const t = raw.type;
-    const parsed = typeof t === "string" ? parseRef(t) : undefined;
-    if (
-      typeof t !== "string" ||
-      !parsed ||
-      parsed.key !== undefined ||
-      parsed.path.length > 0
-    ) {
-      push("error", "invalid-type", '"type" must be a valid type name', "type");
-    } else {
-      rawType = t.trim();
+  let spec = readValueSpec(
+    r,
+    report,
+    1,
+    initial !== null ? kindOf(initial) : undefined,
+    (rf) => {
+      if (!isRecord(rf) || !isRecord(initial)) return rf;
+      const out: [string, Json][] = [];
+      for (const [k, v] of Object.entries(rf)) {
+        const hasK =
+          isRecord(v) &&
+          ["kind", "min", "options", "fields"].some((p) => Object.hasOwn(v, p));
+        const kKind =
+          isRecord(v) && !hasK && Object.hasOwn(initial, k)
+            ? kindOf(initial[k]!)
+            : undefined;
+        out.push([
+          k,
+          kKind
+            ? Object.fromEntries([
+                ...Object.entries(v as Record<string, Json>),
+                ["kind", kKind],
+              ])
+            : v,
+        ]);
+      }
+      return Object.fromEntries(out);
+    },
+  );
+
+  if (spec?.kind === "record" && spec.fields && isRecord(initial)) {
+    const merged: [string, FieldSpec][] = Object.entries(spec.fields);
+    for (const [k, v] of Object.entries(initial)) {
+      const kKind = !Object.hasOwn(spec.fields, k) ? kindOf(v) : undefined;
+      if (kKind) merged.push([k, { spec: { kind: kKind }, optional: false }]);
     }
+    spec = { kind: "record", fields: Object.fromEntries(merged) };
   }
-  if (allowedTypes && !allowedTypes.has(rawType)) {
-    push(
-      "error",
-      "disallowed-type",
-      `type "${rawType}" is not allowed; use ${[...allowedTypes].join(", ")}`,
-      "type",
-    );
+  if (spec && initial !== null) {
+    const reason = misfit(spec, initial);
+    if (reason) report(`initial value ${reason}`, { field: "value" });
   }
-  return rawType;
+  return spec
+    ? {
+        ...base,
+        type: "state",
+        spec,
+        initial,
+        each,
+        rule,
+        byCode: by === "code",
+      }
+    : undefined;
+}
+
+function readType(
+  r: RecordReader,
+  report: Report,
+  allowed?: ReadonlySet<string>,
+): string {
+  const raw = r.raw("type");
+  let name = "note";
+  if (raw !== undefined) {
+    const p = typeof raw === "string" ? parseRef(raw) : undefined;
+    if (typeof raw === "string" && p && p.key === undefined && !p.path.length)
+      name = raw.trim();
+    else report('"type" must be a valid type name', { field: "type" });
+  }
+  if (allowed && !allowed.has(name))
+    report(`type "${name}" is not allowed; use ${[...allowed].join(", ")}`, {
+      field: "type",
+    });
+  return name;
 }
 
 function readIdentity(
-  raw: Readonly<Record<string, Json>>,
-  ctx: ReadItemContext,
-  push: ItemProblemSink,
-): { readonly id: string; readonly name: string } {
-  let validName: string | undefined;
-  if (Object.hasOwn(raw, "name")) {
-    if (typeof raw.name !== "string" || raw.name.trim().length === 0)
-      push("error", "invalid-name", '"name" must be non-empty text', "name");
-    else validName = raw.name;
-  }
+  r: RecordReader,
+  report: Report,
+  fallbackId?: string,
+  dedupeId?: (id: string) => string,
+) {
+  const name = r.text("name");
+  const rawId = r.raw("id");
+  const derive = (label: string, src: string) =>
+    idFromName(src) ||
+    report(
+      `cannot derive an id from ${label} "${src}"; give an explicit "id"`,
+      {
+        field: "id",
+        hint: 'add an "id" using letters, digits, "-" or "_"',
+      },
+    );
 
-  let baseId: string | undefined;
-  if (Object.hasOwn(raw, "id")) {
-    if (typeof raw.id !== "string" || !isItemId(raw.id))
-      push(
-        "error",
-        "invalid-id",
-        '"id" must contain only letters, digits, "-" and "_"',
-        "id",
-      );
-    else baseId = raw.id;
-  } else if (validName !== undefined) {
-    const derived = idFromName(validName);
-    if (!derived)
-      push(
-        "error",
-        "invalid-id",
-        `cannot derive an id from name "${validName}"; give an explicit "id"`,
-        "id",
-        'add an "id" using letters, digits, "-" or "_"',
-      );
-    else baseId = derived;
-  } else if (ctx.fallbackId !== undefined) {
-    const derived = idFromName(ctx.fallbackId);
-    if (!derived)
-      push(
-        "error",
-        "invalid-id",
-        `cannot derive an id from file name "${ctx.fallbackId}"; give an explicit "id"`,
-        "id",
-        'add an "id" using letters, digits, "-" or "_"',
-      );
-    else baseId = derived;
-  } else {
-    push("error", "missing-id", 'item needs "id" or "name"', "id");
-  }
+  let base: string | undefined;
+  if (rawId !== undefined)
+    base =
+      typeof rawId === "string" && isItemId(rawId)
+        ? rawId
+        : report('"id" must contain only letters, digits, "-" and "_"', {
+            field: "id",
+          });
+  else if (name !== undefined) base = derive("name", name);
+  else if (fallbackId !== undefined) base = derive("file name", fallbackId);
+  else report('item needs "id" or "name"', { field: "id" });
 
-  const id = baseId ? (ctx.dedupeId ? ctx.dedupeId(baseId) : baseId) : "";
-  return { id, name: validName ?? baseId ?? "" };
+  return {
+    id: base ? (dedupeId ? dedupeId(base) : base) : "",
+    name: name ?? base ?? "",
+  };
 }
 
 function readText(
-  raw: Readonly<Record<string, Json>>,
-  rawType: string,
-  itemLabel: string | undefined,
-  markdownBody: string | undefined,
-  push: ItemProblemSink,
-): string {
-  if (Object.hasOwn(raw, "text") && typeof raw.text !== "string") {
-    push("error", "invalid-text", '"text" must be text', "text");
-    return "";
+  r: RecordReader,
+  type: string,
+  id: string,
+  body: string | undefined,
+  report: Report,
+) {
+  const field = r.text("text", true);
+  if (body === undefined) return field ?? "";
+  const trimmed = body.trim();
+  if (trimmed) {
+    if (field?.trim())
+      report('Markdown body overrides "text" in frontmatter', {
+        field: "text",
+        notice: true,
+      });
+    return trimmed;
   }
-  if (markdownBody !== undefined) {
-    const body = markdownBody.trim();
-    if (body.length > 0) {
-      if (typeof raw.text === "string" && raw.text.trim().length > 0) {
-        push(
-          "notice",
-          "overridden-text",
-          'Markdown body overrides "text" in frontmatter',
-          "text",
-        );
-      }
-      return body;
-    }
-    if (rawType === "note") {
-      push(
-        "notice",
-        "empty-body",
-        `Markdown note "${itemLabel ?? ""}" has an empty body`,
-      );
-    }
-  }
-  return typeof raw.text === "string" ? raw.text : "";
-}
-
-function readAbout(
-  raw: Readonly<Record<string, Json>>,
-  push: ItemProblemSink,
-): string | undefined {
-  if (!Object.hasOwn(raw, "about")) return undefined;
-  const parsed =
-    typeof raw.about === "string" ? parseRef(raw.about) : undefined;
-  if (
-    typeof raw.about !== "string" ||
-    !parsed ||
-    parsed.key !== undefined ||
-    parsed.path.length > 0
-  ) {
-    push(
-      "error",
-      "invalid-about",
-      '"about" must be an item reference without key or path',
-      "about",
-    );
-    return undefined;
-  }
-  return raw.about.trim();
-}
-
-function readKeys(
-  raw: Readonly<Record<string, Json>>,
-  push: ItemProblemSink,
-): readonly string[] {
-  if (!Object.hasOwn(raw, "keys")) return [];
-  if (
-    !Array.isArray(raw.keys) ||
-    !raw.keys.every((k): k is string => typeof k === "string")
-  ) {
-    push("error", "invalid-keys", '"keys" must be a list of text', "keys");
-    return [];
-  }
-  return [...raw.keys];
-}
-
-function collectExtraData(
-  raw: Readonly<Record<string, Json>>,
-  rawType: string,
-  push: ItemProblemSink,
-): Readonly<Record<string, Json>> {
-  const knownFields = Object.hasOwn(KNOWN_BY_TYPE, rawType)
-    ? KNOWN_BY_TYPE[rawType]!
-    : undefined;
-  const knownSet = new Set<string>(knownFields ?? BASE_FIELDS);
-  const dataEntries: [string, Json][] = [];
-  for (const [key, val] of Object.entries(raw)) {
-    if (knownSet.has(key)) continue;
-    dataEntries.push([key, val]);
-    if (!knownFields) continue;
-    const hint = didYouMean(key, knownFields);
-    if (OPEN_DATA_TYPES.has(rawType)) {
-      if (hint)
-        push(
-          "notice",
-          "unknown-field",
-          `field "${key}" looks like a typo on ${rawType}`,
-          key,
-          hint,
-        );
-    } else {
-      push(
-        "notice",
-        "unknown-field",
-        `unknown field "${key}" on ${rawType}`,
-        key,
-        hint,
-      );
-    }
-  }
-  return Object.fromEntries(dataEntries);
+  if (type === "note")
+    report(`Markdown note "${id}" has an empty body`, { notice: true });
+  return field ?? "";
 }

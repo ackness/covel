@@ -1,7 +1,6 @@
 /**
- * Combines LoadedPackages, optional PackageCode (or "unchecked") and in-play
- * created items into an immutable Library. Deterministic and independent of
- * package order (apart from list order).
+ * Builds an immutable Library from LoadedPackages and optional code modules.
+ * Re-exports extendLibrary, restrictLibrary and locate.
  */
 import {
   SESSION,
@@ -12,22 +11,27 @@ import {
   type PackageCode,
   type PackageInfo,
   type Problem,
-  type Resolution,
+  type TypeItem,
 } from "../types.js";
+import { misfitFields } from "../values.js";
+import { readFields } from "./fields.js";
+import { hintOf, nearest } from "./near.js";
+import { reportAt } from "./report.js";
 import {
-  copyLines,
-  loadPackageCode,
-  matchCustomTypes,
-  resolveInMap,
-} from "./library-parts.js";
-import { didYouMean, formatDidYouMean } from "./near.js";
-import { resolveTrigger } from "./trigger-resolve.js";
-import { fieldLine } from "./yaml-doc.js";
+  extendLibrary,
+  locate,
+  makeLibrary,
+  restrictLibrary,
+  splitUnresolved,
+  type LocatedState,
+} from "./resolve.js";
+import { ABILITY_NAME, resolveTrigger } from "./trigger-resolve.js";
+
+export { extendLibrary, locate, restrictLibrary, type LocatedState };
 
 export interface BuildLibraryOptions {
-  /** A Map of loaded code when playing, or "unchecked" for static check. */
+  /** Loaded code modules when playing, or "unchecked" for static check. */
   readonly code?: ReadonlyMap<string, PackageCode> | "unchecked";
-  readonly created?: readonly Item[];
 }
 
 export function buildLibrary(
@@ -37,274 +41,285 @@ export function buildLibrary(
   const problems: Problem[] = [];
   const unchecked = options?.code === "unchecked";
   const codeMap =
-    options?.code !== undefined && options.code !== "unchecked"
-      ? options.code
-      : undefined;
+    options?.code && options.code !== "unchecked" ? options.code : undefined;
 
-  const active = selectActivePackages(packages, codeMap, unchecked, problems);
+  const active = chooseActive(packages, codeMap, unchecked, problems);
   for (const pkg of active.values()) problems.push(...pkg.problems);
 
-  const abilities = new Map<string, Ability>();
-  const guards = new Map<string, NonNullable<PackageCode["guard"]>>();
-  const turnEnds = new Map<string, NonNullable<PackageCode["onTurnEnd"]>>();
-  const uncheckedCodePackages = new Set<string>();
-
-  for (const pkg of active.values()) {
-    const info = pkg.info!;
-    if (unchecked) {
-      if (pkg.hasCode) uncheckedCodePackages.add(info.id);
-      continue;
-    }
-    const pkgCode = codeMap?.get(info.id);
-    if (pkgCode) {
-      loadPackageCode(info.id, pkgCode, abilities, guards, turnEnds, problems);
-    }
-  }
-
+  const code = loadCode(active, codeMap, unchecked, problems);
   const items = new Map<string, Item>();
-  for (const pkg of active.values()) {
+  for (const pkg of active.values())
     for (const item of pkg.items) items.set(item.ref, item);
-  }
-  for (const created of options?.created ?? []) {
-    if (!items.has(created.ref)) items.set(created.ref, created);
-  }
 
-  const resolve = (name: string, from?: string): Resolution =>
-    resolveInMap(items, name, from);
-  const resolveAbility = (name: string, from?: string): Resolution =>
-    resolveInMap(abilities, name, from);
-
-  resolveAboutPass(items, resolve, problems);
-
-  let droppedTrigger = false;
+  const base = {
+    packages: [...active.values()].map((p) => p.info!),
+    problems,
+    items,
+    abilities: code.abilities,
+    guards: code.guards,
+    turnEnds: code.turnEnds,
+  };
+  const preLib = makeLibrary(base);
   for (const item of [...items.values()]) {
     if (item.type !== "trigger") continue;
-    const res = resolveTrigger(item, {
-      items,
-      abilities,
-      uncheckedCodePackages,
-      resolve,
-      resolveAbility,
-    });
-    if (!res.ok) {
-      problems.push(...res.problems);
-      items.delete(item.ref);
-      droppedTrigger = true;
-    } else {
-      copyLines(item, res.item);
-      items.set(item.ref, res.item);
-    }
+    const resolved = resolveTrigger(item, preLib, code.uncheckedCode, problems);
+    if (resolved) items.set(item.ref, resolved);
+    else items.delete(item.ref);
   }
-  if (droppedTrigger) resolveAboutPass(items, resolve, problems);
 
-  matchCustomTypes(items, problems);
-
-  const { packageInfos, start } = resolveStarts(active, resolve, problems);
-
-  const aboutIndex = new Map<string, Item[]>();
-  for (const item of items.values()) {
+  const lib = makeLibrary(base);
+  for (const item of [...items.values()]) {
     if (item.about === undefined) continue;
-    const list = aboutIndex.get(item.about);
-    if (list) list.push(item);
-    else aboutIndex.set(item.about, [item]);
+    const res = lib.resolve(
+      item.about,
+      item.package === SESSION ? undefined : item.package,
+    );
+    if (res.ok) {
+      if (res.ref !== item.about)
+        items.set(item.ref, { ...item, about: res.ref });
+      continue;
+    }
+    const [msg, hint] = splitUnresolved('"about" target', item.about, res);
+    reportAt(
+      problems,
+      { package: item.package, item: item.id, source: item.source },
+      msg,
+      { field: "about", hint, notice: true },
+    );
+    const { about: _drop, ...rest } = item;
+    items.set(item.ref, rest);
   }
 
-  return {
-    packages: packageInfos,
-    problems,
-    ...(start !== undefined ? { start } : {}),
-    items,
-    abilities,
-    guards,
-    turnEnds,
-    resolve,
-    resolveAbility,
-    about: (ref) => aboutIndex.get(ref) ?? [],
-  };
+  matchTypes(items, problems);
+  const { packageInfos, start } = resolveStarts(active, lib, problems);
+  return makeLibrary({ ...base, packages: packageInfos, start });
 }
 
-function selectActivePackages(
+function chooseActive(
   packages: readonly LoadedPackage[],
   codeMap: ReadonlyMap<string, PackageCode> | undefined,
   unchecked: boolean,
   problems: Problem[],
-): Map<string, LoadedPackage> {
+) {
   const counts = new Map<string, number>();
-  const usable: LoadedPackage[] = [];
-
-  for (const pkg of packages) {
-    if (!pkg.info) {
-      problems.push(...pkg.problems);
-      continue;
-    }
-    counts.set(pkg.info.id, (counts.get(pkg.info.id) ?? 0) + 1);
-    usable.push(pkg);
-  }
-
-  const reportedDuplicates = new Set<string>();
+  const usable = packages.filter((p) =>
+    p.info
+      ? (counts.set(p.info.id, (counts.get(p.info.id) ?? 0) + 1), true)
+      : (problems.push(...p.problems), false),
+  );
+  const dup = new Set<string>();
   const active = new Map<string, LoadedPackage>();
   for (const pkg of usable) {
-    const id = pkg.info!.id;
-    if ((counts.get(id) ?? 0) > 1) {
-      if (!reportedDuplicates.has(id)) {
-        reportedDuplicates.add(id);
-        problems.push({
-          level: "error",
-          code: "duplicate-package",
-          package: id,
-          file: "package.yaml",
-          field: "id",
-          message: `duplicate package id "${id}"`,
-        });
+    const info = pkg.info!;
+    if ((counts.get(info.id) ?? 0) > 1) {
+      if (!dup.has(info.id)) {
+        dup.add(info.id);
+        reportAt(
+          problems,
+          { package: info.id, source: info.source },
+          `duplicate package id "${info.id}"`,
+          { field: "id" },
+        );
       }
       continue;
     }
-    // When playing, a package with code/ but no loaded module cannot run its guards.
-    if (!unchecked && pkg.hasCode && !codeMap?.has(id)) {
-      problems.push({
-        level: "error",
-        code: "missing-code",
-        package: id,
-        file: "code/index.js",
-        message: `package "${id}" has code/ that was not provided`,
-      });
+    // Playing requires code/ modules so package guards are never silently skipped.
+    if (!unchecked && pkg.hasCode && !codeMap?.has(info.id)) {
+      reportAt(
+        problems,
+        { package: info.id, source: { file: "code/index.js" } },
+        `package "${info.id}" has code/ that was not provided`,
+      );
       continue;
     }
-    active.set(id, pkg);
+    active.set(info.id, pkg);
   }
-
-  // Cascading `needs` check in synchronized rounds so package order never changes results.
+  // Synchronized rounds so package order never alters cascading missing needs.
   for (;;) {
-    const toDrop: { pkg: LoadedPackage; missing: string[] }[] = [];
-    for (const pkg of active.values()) {
-      const missing = pkg.info!.needs.filter((need) => !active.has(need));
-      if (missing.length > 0) toDrop.push({ pkg, missing });
-    }
-    if (toDrop.length === 0) break;
-
-    const activeIds = [...active.keys()];
-    for (const { pkg, missing } of toDrop) {
-      const info = pkg.info!;
-      const hint =
-        missing.length === 1 ? didYouMean(missing[0]!, activeIds) : undefined;
-      problems.push({
-        level: "error",
-        code: "missing-need",
-        package: info.id,
-        file: "package.yaml",
-        line: fieldLine(info, "needs", 1),
-        field: "needs",
-        message: `package "${info.id}" needs missing package${missing.length > 1 ? "s" : ""}: ${missing.join(", ")}`,
-        ...(hint ? { hint } : {}),
-      });
-    }
-    for (const { pkg } of toDrop) active.delete(pkg.info!.id);
+    const drop = [...active.values()]
+      .map((pkg) => ({
+        pkg,
+        missing: pkg.info!.needs.filter((n) => !active.has(n)),
+      }))
+      .filter((x) => x.missing.length);
+    if (!drop.length) break;
+    const ids = [...active.keys()];
+    for (const { pkg, missing } of drop)
+      reportAt(
+        problems,
+        { package: pkg.info!.id, source: pkg.info!.source },
+        `package "${pkg.info!.id}" needs missing: ${missing.join(", ")}`,
+        {
+          field: "needs",
+          hint:
+            missing.length === 1
+              ? hintOf(nearest(missing[0]!, ids, 1))
+              : undefined,
+        },
+      );
+    for (const { pkg } of drop) active.delete(pkg.info!.id);
   }
-
   return active;
 }
 
-function resolveAboutPass(
-  items: Map<string, Item>,
-  resolve: (name: string, from?: string) => Resolution,
+function loadCode(
+  active: ReadonlyMap<string, LoadedPackage>,
+  codeMap: ReadonlyMap<string, PackageCode> | undefined,
+  unchecked: boolean,
   problems: Problem[],
-): void {
-  for (;;) {
-    let dropped = false;
-    for (const item of [...items.values()]) {
-      if (item.about === undefined) continue;
-      const from = item.package === SESSION ? undefined : item.package;
-      const res = resolve(item.about, from);
-      if (!res.ok) {
-        const hint =
-          res.reason === "ambiguous"
-            ? `use a full name: ${res.candidates.join(", ")}`
-            : formatDidYouMean(res.candidates);
-        const line = fieldLine(item, "about", item.source?.line);
-        problems.push({
-          level: "error",
-          code: res.reason === "ambiguous" ? "ambiguous-ref" : "unknown-ref",
-          package: item.package,
-          ...(item.source?.file ? { file: item.source.file } : {}),
-          ...(line !== undefined ? { line } : {}),
-          item: item.id,
-          field: "about",
-          message:
-            res.reason === "ambiguous"
-              ? `"about" target "${item.about}" is ambiguous`
-              : `unknown "about" target "${item.about}"`,
-          ...(hint ? { hint } : {}),
+) {
+  const abilities = new Map<string, Ability>();
+  const guards = new Map<string, NonNullable<PackageCode["guard"]>>();
+  const turnEnds = new Map<string, NonNullable<PackageCode["onTurnEnd"]>>();
+  const uncheckedCode = new Set<string>();
+
+  for (const pkg of active.values()) {
+    const id = pkg.info!.id;
+    if (unchecked) {
+      if (pkg.hasCode) uncheckedCode.add(id);
+      continue;
+    }
+    const mod = codeMap?.get(id);
+    if (!mod) continue;
+    const src = { package: id, source: { file: "code/index.js" } };
+    if (mod.guard !== undefined) {
+      if (typeof mod.guard === "function") guards.set(id, mod.guard);
+      else
+        reportAt(problems, src, '"guard" must be a function', {
+          field: "guard",
         });
-        items.delete(item.ref);
-        dropped = true;
-      } else if (res.ref !== item.about) {
-        const updated: Item = { ...item, about: res.ref };
-        copyLines(item, updated);
-        items.set(item.ref, updated);
+    }
+    if (mod.onTurnEnd !== undefined) {
+      if (typeof mod.onTurnEnd === "function") turnEnds.set(id, mod.onTurnEnd);
+      else
+        reportAt(problems, src, '"onTurnEnd" must be a function', {
+          field: "onTurnEnd",
+        });
+    }
+    for (const [name, def] of Object.entries(mod.abilities ?? {})) {
+      const who = { ...src, item: name };
+      if (!ABILITY_NAME.test(name))
+        reportAt(problems, who, `invalid ability name "${name}"`);
+      else if (typeof def?.description !== "string" || !def.description.trim())
+        reportAt(problems, who, `ability "${name}" needs a description`, {
+          field: "description",
+        });
+      else if (typeof def.run !== "function")
+        reportAt(problems, who, `ability "${name}" needs a run function`, {
+          field: "run",
+        });
+      else {
+        const parsed =
+          def.input !== undefined
+            ? readFields(def.input)
+            : { ok: true as const, fields: {} };
+        if (!parsed.ok)
+          reportAt(problems, who, parsed.reason, {
+            field: parsed.field ? `input.${parsed.field}` : "input",
+          });
+        else
+          abilities.set(`${id}#${name}`, {
+            ref: `${id}#${name}`,
+            package: id,
+            name,
+            description: def.description,
+            input: parsed.fields,
+            run: def.run,
+          });
       }
     }
-    if (!dropped) break;
+  }
+  return { abilities, guards, turnEnds, uncheckedCode };
+}
+
+function matchTypes(items: Map<string, Item>, problems: Problem[]) {
+  const types = [...items.values()].filter(
+    (i): i is TypeItem => i.type === "type",
+  );
+  const byRef = new Map(types.map((t) => [t.ref, t]));
+  for (const item of [...items.values()]) {
+    if (item.type !== "other") continue;
+    const who = { package: item.package, item: item.id, source: item.source };
+    let def = item.typeName.includes("#")
+      ? byRef.get(item.typeName)
+      : byRef.get(`${item.package}#${item.typeName}`);
+    if (!def && !item.typeName.includes("#")) {
+      const hits = types
+        .filter((t) => t.id === item.typeName)
+        .sort((a, b) => (a.ref < b.ref ? -1 : 1));
+      if (hits.length > 1) {
+        reportAt(
+          problems,
+          who,
+          `type "${item.typeName}" is defined by several packages`,
+          {
+            field: "type",
+            notice: true,
+            hint: `use a full name: ${hits.map((h) => h.ref).join(", ")}`,
+          },
+        );
+        continue;
+      }
+      def = hits[0];
+    }
+    if (!def) continue;
+    const reason = misfitFields(def.fields, item.data);
+    if (!reason) {
+      items.set(item.ref, { ...item, definedBy: def.ref });
+      continue;
+    }
+    const field = /field "([^"]+)"/.exec(reason)?.[1];
+    const hint =
+      field && !Object.hasOwn(def.fields, field)
+        ? hintOf(nearest(field, Object.keys(def.fields), 1))
+        : undefined;
+    reportAt(
+      problems,
+      who,
+      `item "${item.id}" does not fit type "${def.ref}": ${reason}`,
+      { field, hint, notice: true },
+    );
   }
 }
 
 function resolveStarts(
   active: ReadonlyMap<string, LoadedPackage>,
-  resolve: (name: string, from?: string) => Resolution,
+  library: Library,
   problems: Problem[],
-): { readonly packageInfos: PackageInfo[]; readonly start?: string } {
+) {
   const packageInfos: PackageInfo[] = [];
-  const declaredStarts: string[] = [];
-  const resolvedStarts: string[] = [];
-
+  const declared: string[] = [];
+  const resolved: string[] = [];
   for (const pkg of active.values()) {
     const info = pkg.info!;
     if (info.start === undefined) {
       packageInfos.push(info);
       continue;
     }
-    declaredStarts.push(info.id);
-    const res = resolve(info.start, info.id);
-    if (!res.ok) {
-      const hint =
-        res.reason === "ambiguous"
-          ? `use a full name: ${res.candidates.join(", ")}`
-          : formatDidYouMean(res.candidates);
-      problems.push({
-        level: "error",
-        code: "missing-start",
-        package: info.id,
-        file: "package.yaml",
-        line: fieldLine(info, "start", 1),
-        field: "start",
-        message:
-          res.reason === "ambiguous"
-            ? `start item "${info.start}" is ambiguous`
-            : `start item "${info.start}" does not exist`,
-        ...(hint ? { hint } : {}),
-      });
-      const { start: _dropped, ...withoutStart } = info;
-      packageInfos.push(withoutStart);
-    } else {
-      resolvedStarts.push(res.ref);
+    declared.push(info.id);
+    const res = library.resolve(info.start, info.id);
+    if (res.ok) {
+      resolved.push(res.ref);
       packageInfos.push(info);
+    } else {
+      reportAt(
+        problems,
+        { package: info.id, source: info.source },
+        `start item "${info.start}" does not exist`,
+        { field: "start", hint: hintOf(res.candidates) },
+      );
+      const { start: _drop, ...withoutStart } = info;
+      packageInfos.push(withoutStart);
     }
   }
-
   let start: string | undefined;
-  if (declaredStarts.length > 1) {
-    const sorted = [...declaredStarts].sort((a, b) =>
-      a < b ? -1 : a > b ? 1 : 0,
+  if (declared.length > 1)
+    reportAt(
+      problems,
+      { source: { file: "package.yaml" } },
+      `several active packages define "start": ${[...declared].sort().join(", ")}`,
+      { field: "start" },
     );
-    problems.push({
-      level: "error",
-      code: "multiple-starts",
-      file: "package.yaml",
-      field: "start",
-      message: `several active packages define "start": ${sorted.join(", ")}`,
-    });
-  } else if (declaredStarts.length === 1 && resolvedStarts.length === 1) {
-    start = resolvedStarts[0];
-  }
-
-  return { packageInfos, ...(start !== undefined ? { start } : {}) };
+  else if (declared.length === 1 && resolved.length === 1) start = resolved[0];
+  return { packageInfos, start };
 }

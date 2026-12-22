@@ -9,51 +9,70 @@ function files(entries: Record<string, string>): Map<string, string> {
 
 describe("loadPackage", () => {
   it.each([
-    ["missing package.yaml", { "note.md": "hello" }, "missing-manifest"],
+    ["missing package.yaml", { "note.md": "hello" }, "missing"],
     [
       "broken YAML in package.yaml",
       { "package.yaml": "id: [unclosed\n" },
-      "yaml-syntax",
+      "Flow",
     ],
-    [
-      "non-mapping package.yaml",
-      { "package.yaml": "- a\n- b\n" },
-      "invalid-manifest",
-    ],
-    ["missing id", { "package.yaml": "name: Fog\n" }, "missing-id"],
-    ["reserved session id", { "package.yaml": "id: session\n" }, "reserved-id"],
-    ["invalid package id", { "package.yaml": "id: Bad/Id\n" }, "invalid-id"],
-  ])("returns no info or items for %s", (_, input, code) => {
+    ["non-mapping package.yaml", { "package.yaml": "- a\n- b\n" }, "mapping"],
+    ["missing id", { "package.yaml": "name: Fog\n" }, 'needs "id"'],
+    ["reserved session id", { "package.yaml": "id: session\n" }, "reserved"],
+    ["invalid package id", { "package.yaml": "id: Bad/Id\n" }, "lowercase"],
+  ])("returns no info or items for %s", (_, input, snippet) => {
     const pkg = loadPackage(files(input));
     expect(pkg.info).toBeUndefined();
     expect(pkg.items).toEqual([]);
     expect(
-      pkg.problems.some((p) => p.level === "error" && p.code === code),
+      pkg.problems.some(
+        (p) => p.level === "error" && p.message.includes(snippet),
+      ),
     ).toBe(true);
   });
 
-  it("applies manifest defaults and warns on unknown manifest fields with hints", () => {
+  it("applies defaults, coerces numeric text fields, and treats other bad manifest fields as notices", () => {
     const pkg = loadPackage(
       files({
-        "package.yaml": "id: fog-town\nlangauge: zh-CN\n",
+        "package.yaml": [
+          "id: fog-town",
+          "name: 1984",
+          "version: 1.0",
+          "langauge: zh-CN",
+          "needs: not-a-list",
+        ].join("\n"),
+        "a.md": "---\nid: note-1\nname: 404\ntext: 99\n---\n",
       }),
     );
-    expect(pkg.info).toEqual({
-      id: "fog-town",
-      name: "fog-town",
-      version: "0.0.0",
-      needs: [],
-      suggests: [],
-    });
-    expect(pkg.problems).toEqual([
+    expect(pkg.info).toEqual(
+      expect.objectContaining({
+        id: "fog-town",
+        name: "1984",
+        version: "1",
+        needs: [],
+        suggests: [],
+      }),
+    );
+    expect(pkg.items).toHaveLength(1);
+    expect(pkg.items[0]?.name).toBe("404");
+    expect(pkg.items[0]?.text).toBe("99");
+    expect(pkg.problems).toContainEqual(
       expect.objectContaining({
         level: "notice",
         file: "package.yaml",
-        line: 2,
+        line: 4,
         field: "langauge",
         hint: 'did you mean "language"?',
       }),
-    ]);
+    );
+    expect(pkg.problems).toContainEqual(
+      expect.objectContaining({
+        level: "notice",
+        file: "package.yaml",
+        line: 5,
+        field: "needs",
+      }),
+    );
+    expect(pkg.problems.filter((p) => p.level === "error")).toEqual([]);
   });
 
   it("loads inline items from package.yaml without inheriting manifest fields", () => {
@@ -75,13 +94,14 @@ describe("loadPackage", () => {
     );
     expect(pkg.problems).toEqual([]);
     expect(pkg.info?.id).toBe("night-train");
+    expect(pkg.info?.source?.fields?.start).toBe(3);
     expect(pkg.items.map((i) => i.ref)).toEqual([
       "night-train#departure",
       "night-train#conductor",
     ]);
-    // Manifest `name` and `start` must not leak into inline items.
     expect(pkg.items[0]?.name).toBe("departure");
     expect(pkg.items[0]?.data).toEqual({});
+    expect(pkg.items[0]?.source?.fields?.id).toBe(6);
   });
 
   it("tracks exact lines in Markdown frontmatter and notices empty note bodies", () => {
@@ -106,8 +126,8 @@ describe("loadPackage", () => {
     const mara = pkg.items.find((i) => i.id === "mara")!;
     expect(mara.data).toEqual({ nmae: "Mara", role: "keeper" });
     expect(mara.text).toBe("Keeps the lamp lit.");
+    expect(mara.source?.fields?.nmae).toBe(4);
 
-    // Near miss gets a notice on line 4; legitimate `role` gets no problem.
     expect(pkg.problems).toContainEqual(
       expect.objectContaining({
         level: "notice",
@@ -122,9 +142,9 @@ describe("loadPackage", () => {
     expect(pkg.problems).toContainEqual(
       expect.objectContaining({
         level: "notice",
-        code: "empty-body",
         file: "empty.md",
         item: "empty-note",
+        message: expect.stringContaining("empty body"),
       }),
     );
   });
@@ -161,11 +181,7 @@ describe("loadPackage", () => {
       "lamp-oil",
     ]);
     expect(pkg.problems).toContainEqual(
-      expect.objectContaining({
-        level: "error",
-        file: "broken.yaml",
-        code: "yaml-syntax",
-      }),
+      expect.objectContaining({ level: "error", file: "broken.yaml" }),
     );
     expect(pkg.problems).toContainEqual(
       expect.objectContaining({
@@ -201,12 +217,10 @@ describe("loadPackage", () => {
     expect(
       applyChange(health.spec, health.initial, ["hp"], { add: -4 }),
     ).toEqual({ ok: true, value: { hp: 6, wounds: [] } });
-    // Closed because `fields` was given: unknown field is refused.
     expect(
       applyChange(health.spec, health.initial, ["mp"], { set: 5 }).ok,
     ).toBe(false);
 
-    // Open record without `fields` allows new keys.
     const bag = pkg.items.find((i) => i.id === "bag") as StateItem;
     expect(applyChange(bag.spec, bag.initial, ["keys"], { set: 1 })).toEqual({
       ok: true,
@@ -227,7 +241,6 @@ describe("loadPackage", () => {
     expect(pkg.problems).toEqual([
       expect.objectContaining({
         level: "error",
-        code: "duplicate-id",
         file: "b.md",
         line: 2,
         item: "pier",
@@ -255,8 +268,8 @@ describe("loadPackage", () => {
     expect(pkg.problems).toEqual([
       expect.objectContaining({
         level: "notice",
-        code: "ignored-file",
         file: "notes.txt",
+        message: expect.stringContaining("not read"),
       }),
     ]);
   });
@@ -282,11 +295,14 @@ describe("loadPackage", () => {
       }),
     );
     expect(pkg.items).toEqual([]);
-    expect(pkg.problems.map((p) => [p.code, p.field])).toEqual([
-      ["reserved-state-id", "id"],
-      ["reserved-type-field", "fields.name"],
-      ["invalid-id", "id"],
+    expect(pkg.problems.map((p) => p.field)).toEqual([
+      "id",
+      "fields.name",
+      "id",
     ]);
+    expect(pkg.problems[0]?.message).toContain("reserved");
+    expect(pkg.problems[1]?.message).toContain("common");
+    expect(pkg.problems[2]?.message).toContain('explicit "id"');
   });
 
   it("treats untrusted keys like __proto__ as plain data", () => {

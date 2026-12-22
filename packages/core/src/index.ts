@@ -9,11 +9,15 @@ export {
 } from "./refs.js";
 export {
   buildLibrary,
+  extendLibrary,
   fieldsToJsonSchema,
   loadPackage,
+  locate,
   parseCreated,
   readFields,
+  restrictLibrary,
   type BuildLibraryOptions,
+  type LocatedState,
   type ParseCreatedResult,
   type ReadFieldsResult,
 } from "./items/index.js";

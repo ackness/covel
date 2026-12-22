@@ -3,6 +3,13 @@ export {
   readFields,
   type ReadFieldsResult,
 } from "./fields.js";
-export { buildLibrary, type BuildLibraryOptions } from "./library.js";
+export {
+  buildLibrary,
+  extendLibrary,
+  locate,
+  restrictLibrary,
+  type BuildLibraryOptions,
+  type LocatedState,
+} from "./library.js";
 export { loadPackage } from "./load.js";
 export { parseCreated, type ParseCreatedResult } from "./read-item.js";
