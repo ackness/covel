@@ -1,10 +1,17 @@
-import { appendFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  appendFileSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { StaleGameError, type LogEntry } from "@covel/core";
 import { scriptedModel } from "@covel/core/testing";
+import { lockFile } from "../src/lock.js";
 import { runPlay, type PlayIO } from "../src/play.js";
 import { jsonlStore } from "../src/store.js";
 
@@ -49,8 +56,8 @@ function makeBufferIO(
   };
 }
 
-describe("jsonlStore", () => {
-  it("appends one line per batch, never reuses revisions across truncate, and recovers from a torn last line", async () => {
+describe("jsonlStore & lockFile", () => {
+  it("appends one line per batch, never reuses revisions, recovers unterminated torn tail, and rejects complete invalid lines", async () => {
     const file = path.join(makeTempDir(), "save.jsonl");
     const store = jsonlStore(file);
 
@@ -69,15 +76,16 @@ describe("jsonlStore", () => {
     await expect(store.append("g", "0", [e2])).rejects.toBeInstanceOf(
       StaleGameError,
     );
+    await expect(store.truncate("g", rev1, Number.NaN)).rejects.toThrow(
+      /Invalid truncate sequence/,
+    );
 
     const rev2 = await store.append("g", rev1, [e2]);
-    expect(rev2).toBe("2");
-
     const rev3 = await store.truncate("g", rev2, 1);
-    expect(rev3).toBe("3"); // monotonically increasing, never reused
+    expect(rev3).toBe("3");
     expect(await store.read("g")).toEqual({ revision: "3", entries: [e1] });
 
-    // Simulate crash leaving a torn last line at EOF.
+    // Unterminated torn last line (no trailing newline) is discarded on read and cut off on next write.
     appendFileSync(
       file,
       '{"append":[{"seq":2,"turn":2,"event":{"type":"set',
@@ -86,29 +94,80 @@ describe("jsonlStore", () => {
     const afterCrash = await store.read("g");
     expect(afterCrash).toEqual({ revision: "3", entries: [e1] });
 
-    // Next append cuts off the torn tail cleanly and increments revision.
     const rev4 = await store.append("g", afterCrash.revision, [e3]);
     expect(rev4).toBe("4");
     expect(await store.read("g")).toEqual({ revision: "4", entries: [e1, e3] });
 
-    const lines = readFileSync(file, "utf-8").trim().split("\n");
-    expect(lines).toHaveLength(4);
-    expect(JSON.parse(lines[2]!)).toEqual({ truncate: 1 });
+    // Complete invalid lines (ending with \n) or bad sequences throw naming the line number.
+    const badFile = path.join(makeTempDir(), "bad.jsonl");
+    writeFileSync(
+      badFile,
+      `${JSON.stringify({ append: [e1] })}\n{"truncate":"bad"}\n`,
+      "utf-8",
+    );
+    await expect(jsonlStore(badFile).read("g")).rejects.toThrow(/line 2/);
+
+    const badSeqFile = path.join(makeTempDir(), "bad-seq.jsonl");
+    writeFileSync(
+      badSeqFile,
+      `${JSON.stringify({ append: [e1, e1] })}\n`,
+      "utf-8",
+    );
+    await expect(jsonlStore(badSeqFile).read("g")).rejects.toThrow(
+      /line 1.*expected seq 2/,
+    );
+  });
+
+  it("refuses concurrent access while locked by a live PID and takes over a dead-PID lock", () => {
+    const target = path.join(makeTempDir(), "save.jsonl");
+    const lock = lockFile(target);
+    try {
+      expect(() => lockFile(target)).toThrow(
+        new RegExp(`running process ${process.pid}`),
+      );
+    } finally {
+      lock.release();
+    }
+
+    // Stale lock from a dead PID is cleanly replaced.
+    writeFileSync(`${target}.lock`, "99999999\n", "utf-8");
+    const taken = lockFile(target);
+    expect(readFileSync(`${target}.lock`, "utf-8").trim()).toBe(
+      String(process.pid),
+    );
+    taken.release();
   });
 });
 
 describe("covel play", () => {
-  it("runs with --say and --save, shows story/choices/changes, and resumes from the save file", async () => {
+  it("runs with --say and --save, shows story/choices/changes, locks --save, and resumes from the save file", async () => {
     const savePath = path.join(makeTempDir(), "harbor.jsonl");
+
+    // Holding a live lock blocks runPlay on the same --save file.
+    const held = lockFile(savePath);
+    try {
+      const blockedBuf = makeBufferIO();
+      const blocked = await runPlay({
+        dir: libDir("mist-harbor"),
+        savePath,
+        say: ["/quit"],
+        models: { host: scriptedModel([]), keeper: scriptedModel([]) },
+        io: blockedBuf.io,
+      });
+      expect(blocked.exitCode).toBe(1);
+      expect(blockedBuf.err.join("\n")).toContain(
+        `running process ${process.pid}`,
+      );
+    } finally {
+      held.release();
+    }
 
     const host1 = scriptedModel([
       "驳船靠岸，雾气漫过石阶。\n<choices>\n1. 去灯塔找玛拉\n2. 在码头问林澄\n</choices>",
       "你替玛拉把灯芯拨高了一格，油槽肉眼可见地低了下去。\n<choices>\n1. 继续守夜\n</choices>",
     ]);
     const keeper1 = scriptedModel([
-      {
-        toolCalls: [{ name: "record", input: { summary: "抵港" } }],
-      },
+      { toolCalls: [{ name: "record", input: { summary: "抵港" } }] },
       {
         toolCalls: [
           {
@@ -137,7 +196,6 @@ describe("covel play", () => {
     expect(out1).toContain("> 去灯塔找玛拉");
     expect(out1).toContain("灯油: 40 -> 35 — 灯芯拨高耗油");
 
-    // Resume from savePath: no opening call, continues at turn 2, supports /state, /log, /undo, /quit.
     const host2 = scriptedModel([]);
     const keeper2 = scriptedModel([]);
     const buf2 = makeBufferIO(
@@ -161,8 +219,114 @@ describe("covel play", () => {
     keeper2.assertDone();
   });
 
+  it("attributes catch-up keeper summaries/changes to the right story in /log and hides removed states", async () => {
+    const tmp = makeTempDir();
+    const pkgDir = path.join(tmp, "pkg");
+    const savePath = path.join(tmp, "save.jsonl");
+    writeFileSync(path.join(tmp, "dummy"), "");
+    const { mkdirSync } = await import("node:fs");
+    mkdirSync(pkgDir, { recursive: true });
+    writeFileSync(
+      path.join(pkgDir, "package.yaml"),
+      "id: w\nname: W\nstart: intro\n",
+    );
+    writeFileSync(path.join(pkgDir, "intro.md"), "---\nid: intro\n---\nGo.\n");
+    writeFileSync(
+      path.join(pkgDir, "states.yaml"),
+      `type: state
+items:
+  - id: x
+    name: X
+    value: 0
+  - id: hidden
+    name: Hidden
+    secret: true
+    value: 7
+`,
+    );
+
+    // Turn 1: keeper fails; Turn 2: keeper catches up Turn 1 (x -> 5, summary "caught-1") then records Turn 2 ("own-2").
+    const buf1 = makeBufferIO();
+    const r1 = await runPlay({
+      dir: pkgDir,
+      savePath,
+      say: ["next"],
+      models: {
+        host: scriptedModel(["Story 1.", "Story 2."]),
+        keeper: scriptedModel([
+          () => {
+            throw new Error("keeper down on turn 1");
+          },
+          {
+            toolCalls: [
+              {
+                name: "record",
+                input: {
+                  changes: [{ state: "x", set: 5, why: "from story 1" }],
+                  summary: "caught-1",
+                },
+              },
+            ],
+          },
+          {
+            toolCalls: [{ name: "record", input: { summary: "own-2" } }],
+          },
+        ]),
+      },
+      io: buf1.io,
+    });
+    expect(r1.exitCode).toBe(0);
+
+    // Append a historical change for `hidden` directly, then remove `hidden` from the package
+    // to verify changes for states no active package defines are hidden in /log.
+    const store = jsonlStore(savePath);
+    const before = await store.read("save.jsonl");
+    const nextSeq = (before.entries.at(-1)?.seq ?? 0) + 1;
+    await store.append("save.jsonl", before.revision, [
+      {
+        seq: nextSeq,
+        turn: 2,
+        event: {
+          type: "change",
+          by: { kind: "host" },
+          change: {
+            state: "w#hidden",
+            path: [],
+            before: 7,
+            after: 106,
+            why: "secret reason",
+          },
+        },
+      },
+    ]);
+    writeFileSync(
+      path.join(pkgDir, "states.yaml"),
+      `type: state\nitems:\n  - id: x\n    name: X\n    value: 0\n`,
+    );
+
+    const buf2 = makeBufferIO();
+    const r2 = await runPlay({
+      dir: pkgDir,
+      savePath,
+      say: ["/log", "/quit"],
+      models: { host: scriptedModel([]), keeper: scriptedModel([]) },
+      io: buf2.io,
+    });
+    expect(r2.exitCode).toBe(0);
+    const logText = buf2.out.join("\n");
+    const turn1Idx = logText.indexOf("Turn 1:");
+    const turn2Idx = logText.indexOf("Turn 2:");
+    const turn1Part = logText.slice(turn1Idx, turn2Idx);
+    const turn2Part = logText.slice(turn2Idx);
+    expect(turn1Part).toContain("summary: caught-1");
+    expect(turn1Part).toContain("X: 0 -> 5 — from story 1");
+    expect(turn2Part).toContain("summary: own-2");
+    expect(turn2Part).not.toContain("caught-1");
+    expect(logText).not.toContain("w#hidden");
+    expect(logText).not.toContain("106");
+  });
+
   it("refuses code/ packages without --allow-code when non-interactive, asks when interactive, and runs with --allow-code", async () => {
-    // 1. Non-interactive (--say) without --allow-code -> refuses with plain warning.
     const nonInt = makeBufferIO();
     const denied = await runPlay({
       dir: libDir("mist-harbor"),
@@ -175,7 +339,6 @@ describe("covel play", () => {
     expect(nonInt.err.join("\n")).toMatch(/your permissions/i);
     expect(nonInt.err.join("\n")).toContain("--allow-code");
 
-    // 2. Interactive user declines prompt -> aborts before opening game.
     const declinedBuf = makeBufferIO(["n"], true);
     const declined = await runPlay({
       dir: libDir("mist-harbor"),
@@ -186,7 +349,6 @@ describe("covel play", () => {
     expect(declined.exitCode).toBe(1);
     expect(declinedBuf.out.join("\n")).toMatch(/Run this code\?/);
 
-    // 3. --allow-code permits loading covel/dice cleanly.
     const okBuf = makeBufferIO();
     const okRes = await runPlay({
       dir: libDir("mist-harbor"),

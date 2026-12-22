@@ -1,7 +1,7 @@
 /**
  * Terminal play runner (`covel play`): loads packages (asking before running
- * code/), opens or resumes a game, shows stories, numbered choices, and public
- * state changes with reasons, and supports /state, /undo, /log, /quit and --say.
+ * code/), locks `--save` while open, shows stories, numbered choices, and
+ * public changes with reasons, and supports /state, /undo, /log, /quit and --say.
  */
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
@@ -23,6 +23,8 @@ import {
 } from "@covel/core";
 import { formatProblem } from "./check.js";
 import { loadPackageCode, type PackageWithDir } from "./load-code.js";
+import { lockFile, type FileLock } from "./lock.js";
+import { recordsByStory } from "./log-records.js";
 import { listConfiguredTextSlots, modelFromSlot } from "./model.js";
 import { readPackageDir } from "./read-dir.js";
 import { ephemeralStore, jsonlStore } from "./store.js";
@@ -55,6 +57,7 @@ export async function runPlay(
   const { io, close } = options.io
     ? { io: options.io, close: () => {} }
     : createTerminalIO(Boolean(options.say?.length));
+  let saveLock: FileLock | undefined;
 
   try {
     const dirs = [options.dir, ...(options.withDirs ?? [])];
@@ -95,6 +98,8 @@ export async function runPlay(
         io.error("Cannot play: library has no valid start item.");
       return { exitCode: 1 };
     }
+
+    if (options.savePath) saveLock = lockFile(options.savePath);
 
     const models = options.models ?? resolvePlayModels(options);
     const gameId = options.savePath ? path.basename(options.savePath) : "play";
@@ -138,6 +143,7 @@ export async function runPlay(
     io.error(err instanceof Error ? err.message : String(err));
     return { exitCode: 1 };
   } finally {
+    saveLock?.release();
     close();
   }
 }
@@ -239,8 +245,12 @@ async function showTurn(
   const settled = await res.settled;
   const { entries } = await store.read(gameId);
   const full = fullLibrary(library, entries);
-  for (const ch of publicChangesForTurn(entries, res.turn, full)) {
-    io.write(`  ${formatChange(ch, full)}`);
+  const rec = recordsByStory(entries).get(res.turn);
+  if (rec) {
+    for (const { change } of rec.changes) {
+      if (isPublicChange(change, full))
+        io.write(`  ${formatChange(change, full)}`);
+    }
   }
   if (!settled.ok) io.error(`Warning: turn ${res.turn} settled with errors.`);
 }
@@ -299,32 +309,22 @@ async function showLog(
     return;
   }
   const full = fullLibrary(library, entries);
-  const turns = new Map<number, LogEntry[]>();
-  for (const e of entries) {
-    const list = turns.get(e.turn);
-    if (list) list.push(e);
-    else turns.set(e.turn, [e]);
-  }
-  for (const [turn, list] of turns) {
-    const story = list.find((e) => e.event.type === "story");
-    const kept = list.find((e) => e.event.type === "kept");
-    const action =
-      story?.event.type === "story"
-        ? story.event.actions
-            .map((a) => a.text)
-            .filter(Boolean)
-            .join(" / ")
-        : "";
-    io.write(action ? `Turn ${turn}: ${action}` : `Turn ${turn}: (opening)`);
-    if (kept?.event.type === "kept" && kept.event.summary) {
-      io.write(`  summary: ${kept.event.summary}`);
-    } else if (story?.event.type === "story") {
-      io.write(
-        `  story: ${story.event.text.replace(/\s+/g, " ").slice(0, 120)}`,
-      );
+  for (const rec of recordsByStory(entries).values()) {
+    const action = rec.actions
+      .map((a) => a.text)
+      .filter(Boolean)
+      .join(" / ");
+    io.write(
+      action ? `Turn ${rec.turn}: ${action}` : `Turn ${rec.turn}: (opening)`,
+    );
+    if (rec.summary) {
+      io.write(`  summary: ${rec.summary}`);
+    } else if (rec.story) {
+      io.write(`  story: ${rec.story.replace(/\s+/g, " ").slice(0, 120)}`);
     }
-    for (const ch of publicChangesForTurn(entries, turn, full)) {
-      io.write(`  ${formatChange(ch, full)}`);
+    for (const { change } of rec.changes) {
+      if (isPublicChange(change, full))
+        io.write(`  ${formatChange(change, full)}`);
     }
   }
 }
@@ -337,18 +337,15 @@ function fullLibrary(library: Library, entries: readonly LogEntry[]): Library {
   return created.length > 0 ? extendLibrary(library, created) : library;
 }
 
-function publicChangesForTurn(
-  entries: readonly LogEntry[],
-  turn: number,
-  library: Library,
-): AppliedChange[] {
-  return entries.flatMap((e) => {
-    if (e.turn !== turn || e.event.type !== "change") return [];
-    const ch = e.event.change;
-    if (library.items.get(ch.state)?.secret) return [];
-    if (ch.key && library.items.get(ch.key)?.secret) return [];
-    return [ch];
-  });
+/** Hide changes whose state or character is secret or no longer defined in any active package. */
+function isPublicChange(ch: AppliedChange, library: Library): boolean {
+  const st = library.items.get(ch.state);
+  if (!st || st.secret) return false;
+  if (ch.key) {
+    const chItem = library.items.get(ch.key);
+    if (!chItem || chItem.secret) return false;
+  }
+  return true;
 }
 
 function formatChange(ch: AppliedChange, library: Library): string {

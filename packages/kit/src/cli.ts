@@ -153,6 +153,7 @@ async function runTrialCmd(args: readonly string[]): Promise<CliResult> {
   const maxCalls = parseOptionalInt(parsed.values["max-calls"], "--max-calls");
   if (typeof maxCalls === "string") return fail(maxCalls);
 
+  let streamed = false;
   try {
     const res = await runTrial({
       file: parsed.positionals[0]!,
@@ -164,7 +165,14 @@ async function runTrialCmd(args: readonly string[]): Promise<CliResult> {
       parallel,
       maxCalls,
       yes: parsed.values.yes,
+      print: parsed.values.yes
+        ? (text) => {
+            streamed = true;
+            console.log(text);
+          }
+        : undefined,
     });
+    if (streamed) return { exitCode: res.exitCode, stdout: "", stderr: "" };
     return {
       exitCode: res.exitCode,
       stdout: res.exitCode === 0 ? res.output : "",

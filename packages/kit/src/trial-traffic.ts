@@ -1,19 +1,24 @@
 /**
  * Traffic wrapper for `covel trial`: counts provider requests in `onRequest`
- * only (safe under parallel `ctx.ask` calls and forced-tool retries), captures
- * tool outputs and usage, and derives per-turn records from traffic + log.
+ * only, notices fatal provider status codes (401/402/403/429) to stop the
+ * whole trial, matches tool results strictly to the preceding assistant reply,
+ * and attributes log records per story via recordsByStory().
  */
 import type {
   Actor,
-  AppliedChange,
   Item,
-  Json,
   LogEntry,
   Model,
+  ModelMessage,
   ModelReply,
   ModelRequest,
   Problem,
 } from "@covel/core";
+import {
+  recordsByStory,
+  type StoryAbilityCall,
+  type StoryChange,
+} from "./log-records.js";
 
 const KERNEL_TOOLS = new Set([
   "look",
@@ -23,6 +28,7 @@ const KERNEL_TOOLS = new Set([
   "happened",
   "record",
 ]);
+const FATAL_STATUSES = new Set([401, 402, 403, 429]);
 
 export interface TurnToolTrace {
   readonly role: "host" | "keeper";
@@ -32,29 +38,12 @@ export interface TurnToolTrace {
   readonly isAbility?: boolean;
 }
 
-export interface TurnChangeTrace {
-  readonly by: Actor;
-  readonly change: AppliedChange;
-}
-
 export interface TurnCreatedTrace {
   readonly by: Actor;
   readonly type: Item["type"];
   readonly ref: string;
   readonly name: string;
   readonly text: string;
-}
-
-export interface TurnKeptTrace {
-  readonly turn: number;
-  readonly summary: string;
-}
-
-export interface TurnAbilityCallTrace {
-  readonly by: Actor;
-  readonly ability: string;
-  readonly input: Json;
-  readonly output: Json;
 }
 
 export interface TurnRecord {
@@ -70,11 +59,11 @@ export interface TurnRecord {
   readonly cachedInputTokens: number;
   readonly outputTokens: number;
   readonly toolCalls: readonly TurnToolTrace[];
-  readonly changes: readonly TurnChangeTrace[];
+  readonly changes: readonly StoryChange[];
   readonly created: readonly TurnCreatedTrace[];
   readonly triggersFired: readonly string[];
-  readonly keeperSummaries: readonly TurnKeptTrace[];
-  readonly extraAbilityCalls: readonly TurnAbilityCallTrace[];
+  readonly keeperSummary?: string;
+  readonly extraAbilityCalls: readonly StoryAbilityCall[];
   readonly problems: readonly string[];
   readonly refusedChanges: number;
   readonly keeperFailed: boolean;
@@ -85,7 +74,7 @@ export interface GameMetrics {
   readonly arm: string;
   readonly run: number;
   readonly complete: boolean;
-  readonly stoppedByMaxCalls?: boolean;
+  readonly stopped?: string;
   readonly error?: string;
   readonly turns: readonly TurnRecord[];
 }
@@ -100,14 +89,17 @@ export interface CallMeta {
 export interface CallCounter {
   count: number;
   readonly max: number;
-  stopped: boolean;
+  stopped?: string;
+  stop(reason: string): void;
   take(meta: CallMeta): void;
 }
 
-export class MaxCallsError extends Error {
-  constructor(limit: number) {
-    super(`Reached --max-calls limit (${limit})`);
-    this.name = "MaxCallsError";
+export class TrialStoppedError extends Error {
+  readonly reason: string;
+  constructor(reason: string) {
+    super(reason);
+    this.name = "TrialStoppedError";
+    this.reason = reason;
   }
 }
 
@@ -123,12 +115,6 @@ export interface RecordedCall {
   readonly usage?: ModelReply["usage"];
 }
 
-export interface WrappedRoleModel {
-  readonly model: Model;
-  /** Every underlying model request must call this before sending. */
-  readonly onRequest: () => void;
-}
-
 export function createRoleWrapper(params: {
   readonly arm: string;
   readonly run: number;
@@ -138,8 +124,8 @@ export function createRoleWrapper(params: {
   readonly calls: RecordedCall[];
   readonly getTurn: () => number;
   readonly onRequestTaken: () => void;
-  readonly onCapped: () => void;
-}): WrappedRoleModel {
+  readonly onStopped: (reason: string) => void;
+}): { readonly model: Model; readonly onRequest: () => void } {
   const {
     arm,
     run,
@@ -149,43 +135,84 @@ export function createRoleWrapper(params: {
     calls,
     getTurn,
     onRequestTaken,
-    onCapped,
+    onStopped,
   } = params;
-  const pendingById = new Map<string, RecordedCall["toolCalls"][number]>();
+  let lastCalls: RecordedCall["toolCalls"] = [];
 
   const onRequest = (): void => {
     try {
       counter.take({ arm, run, role, turn: getTurn() });
       onRequestTaken();
     } catch (err) {
-      if (err instanceof MaxCallsError) onCapped();
+      if (err instanceof TrialStoppedError) onStopped(err.reason);
       throw err;
     }
   };
 
   const model: Model = async (req: ModelRequest): Promise<ModelReply> => {
-    for (const m of req.messages) {
-      if (m.role !== "tool") continue;
-      const prev = pendingById.get(m.callId);
-      if (prev && prev.result === undefined) prev.result = m.text;
+    // Match tool results only from messages after the last assistant turn so
+    // repeated call IDs never collide and interleaved ctx.ask calls keep lastCalls.
+    if (lastCalls.length > 0 && matchToolResults(req.messages, lastCalls)) {
+      lastCalls = [];
     }
-    const reply = await inner(req);
-    const recorded: RecordedCall = {
-      role,
-      turn: getTurn(),
-      toolCalls: reply.toolCalls.map((tc) => ({
-        id: tc.id,
-        name: tc.name,
-        input: tc.input,
-      })),
-      usage: reply.usage,
-    };
-    for (const tc of recorded.toolCalls) pendingById.set(tc.id, tc);
-    calls.push(recorded);
-    return reply;
+    try {
+      const reply = await inner(req);
+      const recorded: RecordedCall = {
+        role,
+        turn: getTurn(),
+        toolCalls: reply.toolCalls.map((tc) => ({
+          id: tc.id,
+          name: tc.name,
+          input: tc.input,
+        })),
+        usage: reply.usage,
+      };
+      if (recorded.toolCalls.length > 0) lastCalls = recorded.toolCalls;
+      calls.push(recorded);
+      return reply;
+    } catch (err) {
+      const status = (err as { statusCode?: number } | null)?.statusCode;
+      if (status !== undefined && FATAL_STATUSES.has(status)) {
+        const reason = `the provider refused with ${status}`;
+        counter.stop(reason);
+        onStopped(reason);
+      }
+      throw err;
+    }
   };
 
   return { model, onRequest };
+}
+
+function matchToolResults(
+  messages: readonly ModelMessage[],
+  calls: RecordedCall["toolCalls"],
+): boolean {
+  let lastAssistant = -1;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i]!.role === "assistant") {
+      lastAssistant = i;
+      break;
+    }
+  }
+  if (lastAssistant < 0) return false;
+  const toolMsgs = messages
+    .slice(lastAssistant + 1)
+    .filter(
+      (m): m is Extract<ModelMessage, { role: "tool" }> => m.role === "tool",
+    );
+  if (toolMsgs.length === 0) return false;
+  let cursor = 0;
+  for (const tc of calls) {
+    for (let j = cursor; j < toolMsgs.length; j++) {
+      if (toolMsgs[j]!.callId === tc.id) {
+        tc.result = toolMsgs[j]!.text;
+        cursor = j + 1;
+        break;
+      }
+    }
+  }
+  return true;
 }
 
 export function buildTurnRecord(params: {
@@ -201,51 +228,11 @@ export function buildTurnRecord(params: {
   readonly entries: readonly LogEntry[];
   readonly settledProblems: readonly Problem[];
 }): TurnRecord {
-  const { turn, turnCalls, entries } = params;
-  // A failed attempt writes no turn entries; avoid attributing a prior turn's log.
-  const turnEntries = params.ok ? entries.filter((e) => e.turn === turn) : [];
-
-  const changes: TurnChangeTrace[] = [];
-  const created: TurnCreatedTrace[] = [];
-  const triggersFired: string[] = [];
-  const keeperSummaries: TurnKeptTrace[] = [];
-  const extraAbilityCalls: TurnAbilityCallTrace[] = [];
-  let abilityRan = false;
-
-  for (const e of turnEntries) {
-    const ev = e.event;
-    if (ev.type === "change") {
-      changes.push({ by: ev.by, change: ev.change });
-    } else if (ev.type === "create") {
-      created.push({
-        by: ev.by,
-        type: ev.item.type,
-        ref: ev.item.ref,
-        name: ev.item.name,
-        text: ev.item.text,
-      });
-    } else if (ev.type === "trigger" && ev.status === "fired") {
-      triggersFired.push(ev.trigger);
-    } else if (ev.type === "kept") {
-      keeperSummaries.push({ turn: ev.turn, summary: ev.summary });
-    } else if (ev.type === "call") {
-      abilityRan = true;
-      if (ev.by.kind !== "host") {
-        extraAbilityCalls.push({
-          by: ev.by,
-          ability: ev.ability,
-          input: ev.input,
-          output: ev.output,
-        });
-      }
-    }
-  }
-
   const toolCalls: TurnToolTrace[] = [];
   let inputTokens = 0;
   let cachedInputTokens = 0;
   let outputTokens = 0;
-  for (const c of turnCalls) {
+  for (const c of params.turnCalls) {
     if (c.usage) {
       inputTokens += c.usage.input;
       cachedInputTokens += c.usage.cachedInput ?? 0;
@@ -262,10 +249,13 @@ export function buildTurnRecord(params: {
       });
     }
   }
-
-  const hasKept = keeperSummaries.some((k) => k.turn === turn);
+  const keptNow =
+    params.ok &&
+    params.entries.some(
+      (e) => e.event.type === "kept" && e.event.turn === params.turn,
+    );
   return {
-    turn,
+    turn: params.turn,
     ...(params.playerLine !== undefined
       ? { playerLine: params.playerLine }
       : {}),
@@ -279,16 +269,42 @@ export function buildTurnRecord(params: {
     cachedInputTokens,
     outputTokens,
     toolCalls,
-    changes,
-    created,
-    triggersFired,
-    keeperSummaries,
-    extraAbilityCalls,
+    changes: [],
+    created: [],
+    triggersFired: [],
+    extraAbilityCalls: [],
     problems: params.settledProblems.map((p) => p.message),
     refusedChanges: countRefusedChanges(toolCalls),
-    keeperFailed: params.ok && !hasKept,
-    abilityRan,
+    keeperFailed: params.ok && !keptNow,
+    abilityRan: false,
   };
+}
+
+/** Populates each succeeded turn's log-backed records using recordsByStory(). */
+export function attachStoryRecords(
+  turns: readonly TurnRecord[],
+  entries: readonly LogEntry[],
+): TurnRecord[] {
+  const byStory = recordsByStory(entries);
+  return turns.map((t) => {
+    const rec = t.ok ? byStory.get(t.turn) : undefined;
+    if (!rec) return t;
+    return {
+      ...t,
+      changes: rec.changes,
+      created: rec.created.map(({ by, item }) => ({
+        by,
+        type: item.type,
+        ref: item.ref,
+        name: item.name,
+        text: item.text,
+      })),
+      triggersFired: rec.triggersFired,
+      ...(rec.summary !== undefined ? { keeperSummary: rec.summary } : {}),
+      extraAbilityCalls: rec.extraAbilityCalls,
+      abilityRan: rec.abilityRan,
+    };
+  });
 }
 
 // Counts only refusals explicitly reported in tool results. A keeper refusal
@@ -310,8 +326,10 @@ function countRefusedChanges(toolCalls: readonly TurnToolTrace[]): number {
           .filter(
             (l) =>
               l.startsWith("- ") &&
-              !l.startsWith("- character") &&
-              !l.startsWith("- happened"),
+              !l.startsWith('- character "') &&
+              !l.startsWith("- character:") &&
+              !l.startsWith('- happened "') &&
+              !l.startsWith("- happened:"),
           ).length;
       }
     }

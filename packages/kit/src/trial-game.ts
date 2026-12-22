@@ -1,17 +1,19 @@
 /**
- * Runs a single trial game (opening + scripted player lines) with one retry on
- * transient turn failure (never after the call cap), writing game.jsonl,
- * turns.md, and atomic metrics.json on completion.
+ * Runs a single trial game (opening + scripted player lines): archives any
+ * previous unfinished folder to `run-N.partial-K` (never deletes), checks
+ * `counter.stopped` only before starting each step, retries transient turn
+ * errors once (never after a stop), and attaches per-story log records at end.
  */
-import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { openGame, type Library, type Model, type Problem } from "@covel/core";
 import { modelFromSlot } from "./model.js";
 import { jsonlStore } from "./store.js";
 import {
+  attachStoryRecords,
   buildTurnRecord,
   createRoleWrapper,
-  MaxCallsError,
+  TrialStoppedError,
   type CallCounter,
   type GameMetrics,
   type RecordedCall,
@@ -54,8 +56,9 @@ export async function runTrialGame(params: {
     modelsConfig,
     counter,
   } = params;
-  // Reset any partial leftover from an earlier crashed attempt of this game.
-  rmSync(runDir, { recursive: true, force: true });
+
+  // Never delete a prior unfinished folder; move it aside with the next free number.
+  archiveExistingDir(runDir);
   mkdirSync(runDir, { recursive: true });
 
   const store = jsonlStore(path.join(runDir, "game.jsonl"));
@@ -63,7 +66,7 @@ export async function runTrialGame(params: {
   const calls: RecordedCall[] = [];
   let activeTurn = 1;
   let turnRequests = 0;
-  let turnCapped = false;
+  let stepStopped: string | undefined;
   let hostOnRequest = () => {};
   let keeperOnRequest = () => {};
 
@@ -81,9 +84,7 @@ export async function runTrialGame(params: {
         keeper: modelFromSlot(
           modelsConfig.keeperSlot,
           modelsConfig.configPath,
-          {
-            onRequest: () => keeperOnRequest(),
-          },
+          { onRequest: () => keeperOnRequest() },
         ),
       };
 
@@ -99,8 +100,8 @@ export async function runTrialGame(params: {
       onRequestTaken: () => {
         turnRequests += 1;
       },
-      onCapped: () => {
-        turnCapped = true;
+      onStopped: (reason) => {
+        stepStopped ??= reason;
       },
     });
   const hostWrapped = wrap("host", rawModels.host);
@@ -117,20 +118,29 @@ export async function runTrialGame(params: {
     random: modelsConfig.random,
   });
 
-  const turns: TurnRecord[] = [];
-  let stoppedByMaxCalls = false;
+  const rawTurns: TurnRecord[] = [];
+  let gameStopped: string | undefined;
   let fatalError: string | undefined;
   const steps: (string | undefined)[] = [undefined, ...lines];
 
   for (let i = 0; i < steps.length; i++) {
+    // Check global stop only before starting a step so a finished step stays done.
+    if (counter.stopped) {
+      gameStopped = counter.stopped;
+      break;
+    }
+
     const playerLine = steps[i];
     let stepOk = false;
 
-    // Retry a failed turn once (e.g. transient network error), never after the cap.
     for (let attempt = 1; attempt <= 2; attempt++) {
+      if (attempt > 1 && counter.stopped) {
+        gameStopped = counter.stopped;
+        break;
+      }
       activeTurn = game.view().turn + 1;
       turnRequests = 0;
-      turnCapped = false;
+      stepStopped = undefined;
       const callStart = calls.length;
       const t0 = Date.now();
       let story = "";
@@ -138,6 +148,7 @@ export async function runTrialGame(params: {
       let settledProblems: readonly Problem[] = [];
       let turnNum = activeTurn;
       let turnErr: string | undefined;
+
       try {
         const res = playerLine
           ? await game.play([{ text: playerLine }])
@@ -146,15 +157,15 @@ export async function runTrialGame(params: {
         story = res.story;
         storyMs = Date.now() - t0;
         settledProblems = (await res.settled).problems;
-        if (turnCapped) turnErr = `Reached --max-calls limit (${counter.max})`;
+        if (stepStopped) turnErr = stepStopped;
       } catch (err) {
         storyMs = Date.now() - t0;
         turnErr = err instanceof Error ? err.message : String(err);
-        if (err instanceof MaxCallsError) turnCapped = true;
+        if (err instanceof TrialStoppedError) stepStopped ??= err.reason;
       }
       const settledMs = Date.now() - t0;
       const { entries } = await store.read(gameId);
-      turns.push(
+      rawTurns.push(
         buildTurnRecord({
           turn: turnNum,
           playerLine,
@@ -169,8 +180,8 @@ export async function runTrialGame(params: {
           settledProblems,
         }),
       );
-      if (turnCapped || counter.stopped) {
-        stoppedByMaxCalls = true;
+      if (stepStopped) {
+        gameStopped = stepStopped;
         break;
       }
       if (turnErr === undefined) {
@@ -179,15 +190,17 @@ export async function runTrialGame(params: {
       }
       if (attempt === 2) fatalError = turnErr;
     }
-    if (stoppedByMaxCalls || !stepOk) break;
+    if (gameStopped || !stepOk) break;
   }
 
-  const complete = !stoppedByMaxCalls && fatalError === undefined;
+  const finalEntries = (await store.read(gameId)).entries;
+  const turns = attachStoryRecords(rawTurns, finalEntries);
+  const complete = !gameStopped && fatalError === undefined;
   const metrics: GameMetrics = {
     arm,
     run,
     complete,
-    ...(stoppedByMaxCalls ? { stoppedByMaxCalls: true } : {}),
+    ...(gameStopped ? { stopped: gameStopped } : {}),
     ...(fatalError ? { error: fatalError } : {}),
     turns,
   };
@@ -203,6 +216,17 @@ export async function runTrialGame(params: {
     );
   }
   return metrics;
+}
+
+function archiveExistingDir(runDir: string): void {
+  if (!existsSync(runDir)) return;
+  for (let n = 1; ; n++) {
+    const dest = `${runDir}.partial-${n}`;
+    if (!existsSync(dest)) {
+      renameSync(runDir, dest);
+      return;
+    }
+  }
 }
 
 export function writeJsonAtomic(target: string, content: string): void {
