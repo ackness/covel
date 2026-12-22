@@ -22,6 +22,7 @@ import {
   findConfirmedWorldRuleForTrigger,
   formatEffectHeading,
   formatEffectWaitSuffix,
+  formatAutoRun,
   pickPlainLanguage,
   secretLabel,
   type DescribeContext,
@@ -30,6 +31,7 @@ import {
   type SecretMatcher,
 } from "./rules/index.js";
 import { cmpRef } from "./state/index.js";
+import { eachTriggerRef, effectOf } from "./triggers/index.js";
 import type {
   Condition,
   Effect,
@@ -37,6 +39,7 @@ import type {
   Json,
   LoadedPackage,
   OtherItem,
+  PackageInfo,
   Problem,
   StateItem,
   TriggerAction,
@@ -289,16 +292,46 @@ function canonicalTriggerEntry(
     : base;
 }
 
-/** Captures every active trigger and view button capable of executing `(typeRef, field)`. */
+/**
+ * Packages whose triggers and buttons count as built-in executors of an item's
+ * effects: the item's own package, the type's package, the item package's
+ * transitive `needs`, and any world package. Any other plugin executing the
+ * effect via `each`+`apply` is consented on that plugin's own manifest instead.
+ */
+function trustedExecutorPackages(
+  itemPkgId: string,
+  typeRef: string,
+  packages: readonly PackageInfo[],
+): Set<string> {
+  const pkgById = new Map(packages.map((p) => [p.id, p] as const));
+  const trusted = new Set<string>([itemPkgId]);
+  const typePkg = parseRef(typeRef)?.package;
+  if (typePkg) trusted.add(typePkg);
+  for (const p of packages) {
+    if (p.kind === "world") trusted.add(p.id);
+  }
+  const queue = [...(pkgById.get(itemPkgId)?.needs ?? [])];
+  while (queue.length > 0) {
+    const dep = queue.pop()!;
+    if (trusted.has(dep)) continue;
+    trusted.add(dep);
+    for (const next of pkgById.get(dep)?.needs ?? []) queue.push(next);
+  }
+  return trusted;
+}
+
+/** Captures every trusted trigger and view button capable of executing `(typeRef, field)`. */
 function canonicalEffectExecutors(
   allItems: readonly Item[],
   typeRef: string,
   field: string,
+  trustedPackages: ReadonlySet<string>,
 ): Json {
   const triggers = allItems
     .filter(
       (i): i is TriggerItem =>
         i.type === "trigger" &&
+        trustedPackages.has(i.package) &&
         i.each?.type === typeRef &&
         i.outcomes.some((o) =>
           o.do.some((a) => a.kind === "apply" && a.effect === field),
@@ -315,7 +348,11 @@ function canonicalEffectExecutors(
       ...(tr.chance !== undefined ? { chance: tr.chance } : {}),
     }));
   const hasButton = allItems.some(
-    (i) => i.type === "view" && i.list === typeRef && i.button?.apply === field,
+    (i) =>
+      i.type === "view" &&
+      trustedPackages.has(i.package) &&
+      i.list === typeRef &&
+      i.button?.apply === field,
   );
   return { triggers, hasButton };
 }
@@ -328,6 +365,7 @@ function canonicalEffectKey(
   afterField: string | undefined,
   normEvents: readonly string[],
   allItems: readonly Item[],
+  trustedPackages: ReadonlySet<string>,
 ): string {
   const typeRef = item.definedBy ?? "";
   const typePackage = parseRef(typeRef)?.package ?? "";
@@ -337,7 +375,12 @@ function canonicalEffectKey(
     type: typeRef,
     typePackage,
     sentence,
-    executors: canonicalEffectExecutors(allItems, typeRef, field),
+    executors: canonicalEffectExecutors(
+      allItems,
+      typeRef,
+      field,
+      trustedPackages,
+    ),
     ...(afterField !== undefined
       ? { after: afterField, events: [...normEvents] }
       : {}),
@@ -347,6 +390,108 @@ function canonicalEffectKey(
     repeat: effect.repeat,
     do: effect.do.map(canonicalAction),
   });
+}
+
+/** What every entry of one manifest is worded with: one library, one language, one set of secrets. */
+interface ConsentScope {
+  readonly assembled: AssembledLibrary;
+  readonly allItems: readonly Item[];
+  readonly lang: PlainLanguage;
+  readonly secretMatcher: SecretMatcher;
+  readonly playerIndex: PlayerNameIndex;
+  readonly originalSentences: ReadonlyMap<string, string>;
+}
+
+function describeContext(
+  scope: ConsentScope,
+  packageId: string,
+): DescribeContext {
+  const { assembled, lang, secretMatcher, playerIndex, originalSentences } =
+    scope;
+  return {
+    library: assembled.library,
+    package: assembled.active.get(packageId),
+    packageId,
+    language: lang,
+    redactSecrets: true,
+    secretMatcher,
+    playerIndex,
+    originals: assembled.originals,
+    originalSentences,
+  };
+}
+
+function summarizeItemEffect(params: {
+  readonly scope: ConsentScope;
+  readonly item: OtherItem;
+  readonly field: string;
+  readonly effect: Effect;
+  readonly trusted: ReadonlySet<string>;
+  /** Foreign plugin about to run the effect: named in the text, not part of the key. */
+  readonly runner?: string;
+}): {
+  readonly heading: string;
+  readonly waitLine: string;
+  readonly body: string;
+  readonly key: string;
+} {
+  const { scope, item, field, effect, trusted, runner } = params;
+  const { assembled, allItems, lang, secretMatcher } = scope;
+  const safe = (text: string, forceRedact = false) =>
+    secretMatcher.safe(text, lang, forceRedact);
+  const definedBy = assembled.library.items.get(item.definedBy!);
+  const typeItem = definedBy?.type === "type" ? definedBy : undefined;
+  const eventField = typeItem ? extractEventField(item, typeItem) : undefined;
+  const rawEvents = eventField?.events ?? [];
+  const rawSentence =
+    Object.hasOwn(item.data, field) && typeof item.data[field] === "string"
+      ? normalizeSentence(item.data[field] as string)
+      : "";
+  const safeName = safe(item.name, item.secret);
+  const safeSteps = rawEvents.map((s) => safe(s, item.secret));
+  const body = describeEffect(
+    {
+      itemId: item.id,
+      itemRef: item.ref,
+      itemName: safeName,
+      itemText: "",
+      typeRef: item.definedBy!,
+      field,
+      after: eventField?.field,
+      afterKind: eventField?.kind,
+      events:
+        item.secret && rawEvents.length > 0 ? [secretLabel(lang)] : safeSteps,
+      sentence: "",
+      status: "confirmed",
+      effect,
+      secret: item.secret,
+    },
+    {
+      ...describeContext(scope, item.package),
+      executorPackages: runner ? new Set([...trusted, runner]) : trusted,
+    },
+  );
+  return {
+    heading: formatEffectHeading({
+      typeItem,
+      itemTitle: safeName,
+      field,
+      lang,
+      safeText: safe,
+    }),
+    waitLine: formatEffectWaitSuffix(safeSteps, lang, item.secret),
+    body,
+    key: canonicalEffectKey(
+      item,
+      field,
+      rawSentence,
+      effect,
+      eventField?.field,
+      rawEvents.map(normalizeSentence),
+      allItems,
+      trusted,
+    ),
+  };
 }
 
 function foreignWritePackages(
@@ -369,32 +514,15 @@ function foreignWritePackages(
 /** Collects every resolved cross-package change or replacement of plugin `pkgId`. */
 function collectConsentForPackage(
   pkgId: string,
-  assembled: AssembledLibrary,
-  lang: PlainLanguage,
-  originalSentences: ReadonlyMap<string, string>,
-  secretMatcher: SecretMatcher,
-  playerIndex: PlayerNameIndex,
+  scope: ConsentScope,
 ): PackageConsent {
+  const { assembled, allItems } = scope;
   const pkg = assembled.active.get(pkgId);
   if (!pkg?.info || pkg.info.kind === "world") {
     return { targets: [], items: [] };
   }
 
-  const secretText = secretLabel(lang);
-  const allItems = [...assembled.library.items.values()];
-  const safe = (text: string, forceRedact = false) =>
-    secretMatcher.safe(text, lang, forceRedact);
-  const descCtx: DescribeContext = {
-    library: assembled.library,
-    package: pkg,
-    packageId: pkgId,
-    language: lang,
-    redactSecrets: true,
-    secretMatcher,
-    playerIndex,
-    originals: assembled.originals,
-    originalSentences,
-  };
+  const descCtx = describeContext(scope, pkgId);
 
   const targets = new Set<string>();
   const items: ConsentItem[] = [];
@@ -538,12 +666,11 @@ function collectConsentForPackage(
     .sort((a, b) => cmpRef(a.ref, b.ref));
 
   for (const item of ownOthers) {
-    const typeItem = assembled.library.items.get(item.definedBy!);
-    const eventField =
-      typeItem?.type === "type" ? extractEventField(item, typeItem) : undefined;
-    const rawEvents = eventField?.events ?? [];
-    const normEvents = rawEvents.map(normalizeSentence);
-
+    const trusted = trustedExecutorPackages(
+      pkgId,
+      item.definedBy!,
+      assembled.library.packages,
+    );
     for (const [field, effect] of Object.entries(item.effects!).sort(
       ([a], [b]) => cmpRef(a, b),
     )) {
@@ -551,57 +678,152 @@ function collectConsentForPackage(
       if (touched.length === 0) continue;
       for (const p of touched) targets.add(p);
 
-      const rawSentence =
-        Object.hasOwn(item.data, field) && typeof item.data[field] === "string"
-          ? normalizeSentence(item.data[field] as string)
-          : "";
-      const safeName = safe(item.name, item.secret);
-      const safeSteps = rawEvents.map((s) => safe(s, item.secret));
-      const bodyEvents =
-        item.secret && rawEvents.length > 0 ? [secretText] : safeSteps;
-      const body = describeEffect(
-        {
-          itemId: item.id,
-          itemRef: item.ref,
-          itemName: safeName,
-          itemText: "",
-          typeRef: item.definedBy!,
-          field,
-          after: eventField?.field,
-          afterKind: eventField?.kind,
-          events: bodyEvents,
-          sentence: "",
-          status: "confirmed",
-          effect,
-          secret: item.secret,
-        },
-        descCtx,
-      );
-      const waitLine = formatEffectWaitSuffix(safeSteps, lang, item.secret);
-      const headLabel = formatEffectHeading({
-        typeItem: typeItem?.type === "type" ? typeItem : undefined,
-        itemTitle: safeName,
+      const summary = summarizeItemEffect({
+        scope,
+        item,
         field,
-        lang,
-        safeText: safe,
+        effect,
+        trusted,
       });
-      const text = `${headLabel}${waitLine}\n${body}`;
       items.push({
-        text,
-        key: canonicalEffectKey(
-          item,
-          field,
-          rawSentence,
-          effect,
-          eventField?.field,
-          normEvents,
-          allItems,
-        ),
+        text: `${summary.heading}${summary.waitLine}\n${summary.body}`,
+        key: summary.key,
       });
     }
   }
 
   return { targets: [...targets].sort(cmpRef), items };
+}
+
+interface ForeignEachEntry {
+  readonly item: ConsentItem;
+  readonly targets: readonly string[];
+  readonly eachRefs: readonly string[];
+}
+
+/**
+ * Collects consent items for foreign `each`+`apply` pairs authored by `pkgId`
+ * that execute effects on items of another package when `pkgId` is not a
+ * trusted executor of that item.
+ */
+function collectForeignEachConsentForPackage(
+  pkgId: string,
+  scope: ConsentScope,
+): readonly ForeignEachEntry[] {
+  const { assembled, allItems, lang } = scope;
+  const pkg = assembled.active.get(pkgId);
+  if (!pkg?.info || pkg.info.kind === "world") {
+    return [];
+  }
+
+  const allOthers = allItems
+    .filter(
+      (i): i is OtherItem =>
+        i.type === "other" &&
+        i.definedBy !== undefined &&
+        i.package !== pkgId &&
+        i.effects !== undefined,
+    )
+    .sort((a, b) => cmpRef(a.ref, b.ref));
+
+  const eachTriggers = allItems
+    .filter(
+      (i): i is TriggerItem =>
+        i.type === "trigger" && i.package === pkgId && i.each !== undefined,
+    )
+    .sort((a, b) => cmpRef(a.ref, b.ref));
+
+  const entries: ForeignEachEntry[] = [];
+
+  for (const tr of eachTriggers) {
+    const applyFields = [
+      ...new Set(
+        tr.outcomes
+          .flatMap((o) => o.do)
+          .filter(
+            (a): a is Extract<TriggerAction, { kind: "apply" }> =>
+              a.kind === "apply",
+          )
+          .map((a) => a.effect),
+      ),
+    ].sort(cmpRef);
+    if (applyFields.length === 0) continue;
+
+    const typeRef = tr.each!.type;
+    // A package's secret items share one entry, so not even their number leaks.
+    const groups = new Map<
+      string,
+      { text: string; targets: Set<string>; items: OtherItem[]; keys: Json[] }
+    >();
+    for (const item of allOthers) {
+      if (item.definedBy !== typeRef) continue;
+      const trusted = trustedExecutorPackages(
+        item.package,
+        typeRef,
+        assembled.library.packages,
+      );
+      if (trusted.has(pkgId)) continue;
+      const effects = applyFields.flatMap((field) => {
+        const effect = effectOf(item, field);
+        if (!effect) return [];
+        const summary = summarizeItemEffect({
+          scope,
+          item,
+          field,
+          effect,
+          trusted,
+          runner: pkgId,
+        });
+        return [{ effect, summary }];
+      });
+      const first = effects[0];
+      if (!first) continue;
+
+      const groupKey = item.secret ? item.package : item.ref;
+      let group = groups.get(groupKey);
+      if (!group) {
+        group = {
+          text: item.secret
+            ? formatAutoRun(first.summary.heading, lang)
+            : effects
+                .map(
+                  ({ summary: { heading, waitLine, body } }) =>
+                    `${formatAutoRun(heading + waitLine, lang)}\n${body}`,
+                )
+                .join("\n"),
+          targets: new Set(),
+          items: [],
+          keys: [],
+        };
+        groups.set(groupKey, group);
+      }
+      group.items.push(item);
+      group.keys.push(...effects.map((e) => e.summary.key));
+      group.targets.add(item.package);
+      for (const e of effects) {
+        for (const p of foreignWritePackages(e.effect.do, pkgId)) {
+          group.targets.add(p);
+        }
+      }
+    }
+
+    for (const group of groups.values()) {
+      entries.push({
+        item: {
+          text: group.text,
+          key: sha256Key({
+            kind: "each-apply",
+            trigger: canonicalResolvedTrigger(tr),
+            effects: group.keys,
+          }),
+        },
+        targets: [...group.targets],
+        eachRefs: group.items.map((i) => eachTriggerRef(tr.ref, i.ref)),
+      });
+    }
+  }
+
+  return entries;
 }
 
 /** True when every required key is present in `agreedKeys`. */
@@ -660,33 +882,31 @@ export function resolveGameLibraries(opts: {
       ...p.rules.flatMap((r) => r.items),
     ]),
   ]);
-  const indexCache = new Map<AssembledLibrary, PlayerNameIndex>();
-  const indexFor = (a: AssembledLibrary): PlayerNameIndex => {
-    let cached = indexCache.get(a);
+  const scopeCache = new Map<AssembledLibrary, ConsentScope>();
+  const scopeFor = (assembled: AssembledLibrary): ConsentScope => {
+    let cached = scopeCache.get(assembled);
     if (!cached) {
-      cached = createPlayerNameIndex(a.library, lang, allSecretsMatcher);
-      indexCache.set(a, cached);
+      const { active, library, originals } = assembled;
+      cached = {
+        assembled,
+        allItems: [...library.items.values()],
+        lang,
+        secretMatcher: allSecretsMatcher,
+        playerIndex: createPlayerNameIndex(library, lang, allSecretsMatcher),
+        originalSentences: collectOriginalSentences(
+          active.values(),
+          library,
+          originals,
+          allSecretsMatcher,
+        ),
+      };
+      scopeCache.set(assembled, cached);
     }
     return cached;
   };
 
   let pool = [...allRes.active.values()];
   let cur = allRes;
-  const sentencesCache = new Map<AssembledLibrary, Map<string, string>>();
-  const sentencesFor = (a: AssembledLibrary): Map<string, string> => {
-    let cached = sentencesCache.get(a);
-    if (!cached) {
-      cached = collectOriginalSentences(
-        a.active.values(),
-        a.library,
-        a.originals,
-        allSecretsMatcher,
-      );
-      sentencesCache.set(a, cached);
-    }
-    return cached;
-  };
-  const dropped = new Map<string, LoadedPackage>();
   const unagreed = new Map<
     string,
     {
@@ -698,7 +918,6 @@ export function resolveGameLibraries(opts: {
   const extraRepls = new Map<string, Map<string, ResolvedReplacement>>();
   const recordRepls = (
     repls: ReadonlyMap<string, readonly ResolvedReplacement[]>,
-    onlyPkg?: string,
   ) => {
     for (const [target, list] of repls) {
       let byPkg = extraRepls.get(target);
@@ -706,38 +925,36 @@ export function resolveGameLibraries(opts: {
         byPkg = new Map();
         extraRepls.set(target, byPkg);
       }
-      for (const r of list) {
-        if (onlyPkg !== undefined && r.package !== onlyPkg) continue;
-        byPkg.set(r.package, r);
-      }
+      for (const r of list) byPkg.set(r.package, r);
     }
   };
 
   for (;;) {
     recordRepls(cur.replacements);
-    const curSentences = sentencesFor(cur);
-    const curIndex = indexFor(cur);
     const dropNow = new Set<string>();
     for (const pkgId of cur.active.keys()) {
       const pkg = cur.active.get(pkgId)!;
       if (pkg.info!.kind === "world") continue;
-      const consent = collectConsentForPackage(
-        pkgId,
-        cur,
-        lang,
-        curSentences,
-        allSecretsMatcher,
-        curIndex,
-      );
+      const ownConsent = collectConsentForPackage(pkgId, scopeFor(cur));
       const agreedKeys = Object.hasOwn(agreed, pkgId)
         ? agreed[pkgId]
         : undefined;
-      if (!isConsentSatisfied(consent.items, agreedKeys)) {
+      if (!isConsentSatisfied(ownConsent.items, agreedKeys)) {
         dropNow.add(pkgId);
-        // Keep the latest consent computed before this package was dropped.
+        const eachConsent = collectForeignEachConsentForPackage(
+          pkgId,
+          scopeFor(allRes),
+        );
+        const targets = [
+          ...new Set([
+            ...ownConsent.targets,
+            ...eachConsent.flatMap((e) => e.targets),
+          ]),
+        ].sort(cmpRef);
+        const items = [...ownConsent.items, ...eachConsent.map((e) => e.item)];
         unagreed.set(pkgId, {
           pkg,
-          consent,
+          consent: { targets, items },
           assembled: cur,
         });
       }
@@ -758,105 +975,43 @@ export function resolveGameLibraries(opts: {
       }
       if (!grew) break;
     }
-    for (const pkg of pool) {
-      if (removed.has(pkg.info!.id)) dropped.set(pkg.info!.id, pkg);
-    }
     pool = pool.filter((p) => !removed.has(p.info!.id));
     cur = assembleLibrary(pool, assembleOpts);
   }
 
-  // Re-try dropped packages (including cascade-dropped zero-consent dependents)
-  // in deterministic ID order against the active set so refusing an executor
-  // plugin never keeps an agreed effect plugin stuck in `stale`.
-  const droppedIds = [...dropped.keys()].sort(cmpRef);
-  for (;;) {
-    let added = false;
-    const pendingFromPass = new Map<
-      string,
-      {
-        readonly pkg: LoadedPackage;
-        readonly consent: PackageConsent;
-        readonly assembled: AssembledLibrary;
-      }
-    >();
-    for (const pkgId of droppedIds) {
-      if (cur.active.has(pkgId)) continue;
-      const pkg = dropped.get(pkgId)!;
-      if (!pkg.info!.needs.every((n) => cur.active.has(n))) continue;
-      const inAgreed = Object.hasOwn(agreed, pkgId);
-      if (!inAgreed && unagreed.has(pkgId)) continue;
-
-      const trial = assembleLibrary([...pool, pkg], assembleOpts);
-      if (!trial.active.has(pkgId)) continue;
-
-      const trialSentences = sentencesFor(trial);
-      const trialIndex = indexFor(trial);
-      let pkgConsent: PackageConsent | undefined;
-      let pkgSatisfied = true;
-      const brokenActive: {
-        readonly id: string;
-        readonly pkg: LoadedPackage;
-        readonly consent: PackageConsent;
-      }[] = [];
-      for (const activeId of trial.active.keys()) {
-        const activePkg = trial.active.get(activeId)!;
-        if (activePkg.info!.kind === "world") continue;
-        const c = collectConsentForPackage(
-          activeId,
-          trial,
-          lang,
-          trialSentences,
-          allSecretsMatcher,
-          trialIndex,
-        );
-        const keys = Object.hasOwn(agreed, activeId)
-          ? agreed[activeId]
-          : undefined;
-        const ok = isConsentSatisfied(c.items, keys);
-        if (activeId === pkgId) {
-          pkgConsent = c;
-          pkgSatisfied = ok;
-        } else if (!ok) {
-          brokenActive.push({ id: activeId, pkg: activePkg, consent: c });
-        }
-      }
-
-      if (pkgSatisfied && brokenActive.length === 0) {
-        pool = [...pool, pkg];
-        cur = trial;
-        recordRepls(cur.replacements);
-        unagreed.delete(pkgId);
-        added = true;
-      } else if (!pkgSatisfied) {
-        // The retried package itself failed consent: list only it, leave active packages untouched.
-        if (pkgConsent && pkgConsent.items.length > 0) {
-          pendingFromPass.set(pkgId, {
-            pkg,
-            consent: pkgConsent,
-            assembled: trial,
-          });
-        }
-      } else {
-        // The retried package itself satisfies consent, but adding it breaks
-        // consent of one or more already-active packages: surface those active
-        // packages' updated consent while keeping them active as previously agreed.
-        for (const broken of brokenActive) {
-          if (broken.consent.items.length === 0) continue;
-          pendingFromPass.set(broken.id, {
-            pkg: broken.pkg,
-            consent: broken.consent,
-            assembled: trial,
-          });
-        }
-      }
+  // Active packages stay active even when foreign `each`+`apply` pairs are not
+  // yet agreed: only those runs are skipped. The manifest lists pairs with every
+  // installed package, also ones not agreed to yet, so one answer covers all.
+  const unagreedEachRuns = new Set<string>();
+  for (const pkgId of cur.active.keys()) {
+    const pkg = cur.active.get(pkgId)!;
+    if (pkg.info!.kind === "world") continue;
+    const known = new Set(Object.hasOwn(agreed, pkgId) ? agreed[pkgId] : []);
+    const unknownIn = (assembled: AssembledLibrary) =>
+      collectForeignEachConsentForPackage(pkgId, scopeFor(assembled)).filter(
+        (e) => !known.has(e.item.key),
+      );
+    const running = unknownIn(cur);
+    for (const ref of running.flatMap((e) => e.eachRefs)) {
+      unagreedEachRuns.add(ref);
     }
-    if (!added) {
-      for (const [id, entry] of pendingFromPass) {
-        unagreed.set(id, entry);
-        recordRepls(entry.assembled.replacements, id);
-      }
-      break;
-    }
+    const pendingEntries = [
+      ...new Map(
+        [...unknownIn(allRes), ...running].map((e) => [e.item.key, e]),
+      ).values(),
+    ];
+    if (pendingEntries.length === 0) continue;
+    const targets = [...new Set(pendingEntries.flatMap((e) => e.targets))].sort(
+      cmpRef,
+    );
+    unagreed.set(pkgId, {
+      pkg,
+      consent: {
+        targets,
+        items: pendingEntries.map((e) => e.item),
+      },
+      assembled: cur,
+    });
   }
 
   // Keep problems on inactive/unagreed packages from the full pass (e.g. secret-target errors).
@@ -874,9 +1029,14 @@ export function resolveGameLibraries(opts: {
     if (!p.package || !cur.active.has(p.package)) pushProb(p);
   }
   const activeLibrary =
-    mergedProblems.length === cur.library.problems.length
+    mergedProblems.length === cur.library.problems.length &&
+    unagreedEachRuns.size === 0
       ? cur.library
-      : makeLibrary({ ...cur.library, problems: mergedProblems });
+      : makeLibrary({
+          ...cur.library,
+          problems: mergedProblems,
+          unagreedEachRuns,
+        });
   const active: AssembledLibrary = {
     ...cur,
     library: activeLibrary,
@@ -906,8 +1066,7 @@ export function resolveGameLibraries(opts: {
 
   // Build replacement conflicts across active + pending candidate packages.
   const conflicts: ReplaceConflict[] = [];
-  const conflictSentences = sentencesFor(allRes);
-  const allIndex = indexFor(allRes);
+  const allScope = scopeFor(allRes);
   const allTargets = [...extraRepls.keys()].sort(cmpRef);
   for (const target of allTargets) {
     const byPkg = extraRepls.get(target)!;
@@ -930,15 +1089,8 @@ export function resolveGameLibraries(opts: {
     if (!orig) continue;
     const targetName = safeAny(orig.name, orig.secret);
     const originalText =
-      conflictSentences.get(target) ??
-      describeRuleItems([orig], {
-        library: allRes.library,
-        packageId: orig.package,
-        language: lang,
-        redactSecrets: true,
-        secretMatcher: allSecretsMatcher,
-        playerIndex: allIndex,
-      });
+      allScope.originalSentences.get(target) ??
+      describeRuleItems([orig], describeContext(allScope, orig.package));
     const options: ReplaceChoiceOption[] = candidates.map((cand) => {
       const pkg =
         allRes.active.get(cand.package) ?? unagreed.get(cand.package)?.pkg;
@@ -946,21 +1098,13 @@ export function resolveGameLibraries(opts: {
         ? safeAny(pkg.info.name)
         : safeAny(cand.package);
       const ctxAssembled = unagreed.get(cand.package)?.assembled ?? allRes;
-      const ctxSentences = sentencesFor(ctxAssembled);
       return {
         package: cand.package,
         packageName: pkgName,
-        text: describeRuleItems([cand.trigger], {
-          library: ctxAssembled.library,
-          package: pkg,
-          packageId: cand.package,
-          language: lang,
-          redactSecrets: true,
-          secretMatcher: allSecretsMatcher,
-          playerIndex: indexFor(ctxAssembled),
-          originals: ctxAssembled.originals,
-          originalSentences: ctxSentences,
-        }),
+        text: describeRuleItems(
+          [cand.trigger],
+          describeContext(scopeFor(ctxAssembled), cand.package),
+        ),
         key: sha256Key({
           kind: "replace-option",
           target: cand.target,

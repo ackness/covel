@@ -217,6 +217,10 @@ export function safeText(
     : flatText(text);
 }
 
+/** Opening of a consent entry for a plugin that runs another package's effect by itself. */
+export const formatAutoRun = (what: string, lang: PlainLanguage): string =>
+  lang === "zh" ? `会自动执行 ${what}` : `will automatically run ${what}`;
+
 /** True when `text` mentions the name or id of any secret item in `items`. */
 export function mentionsAnySecret(
   text: string,
@@ -419,6 +423,8 @@ interface DescribeItemOptions {
   readonly playerIndex?: PlayerNameIndex;
   readonly originals?: ReadonlyMap<string, TriggerItem>;
   readonly originalSentences?: ReadonlyMap<string, string>;
+  /** When set, limits which packages count as executors when describing an effect. */
+  readonly executorPackages?: ReadonlySet<string>;
 }
 
 /** Renders one LoadedRule's translated items into plain language (empty if untranslated/missing). */
@@ -461,7 +467,12 @@ export function describeEffect(
           : "after that event happens";
 
   const entrypoints = ctx.library
-    ? findEffectEntrypoints(ctx.library.items.values(), eff.typeRef, eff.field)
+    ? findEffectEntrypoints(
+        ctx.library.items.values(),
+        eff.typeRef,
+        eff.field,
+        ctx.executorPackages,
+      )
     : { triggerPackages: [], hasButton: false, buttonPanels: [] };
   const buttonPanels = [
     ...new Set(

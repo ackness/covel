@@ -482,6 +482,11 @@ export interface Library {
   readonly guards: ReadonlyMap<string, NonNullable<PackageCode["guard"]>>;
   readonly turnEnds: ReadonlyMap<string, NonNullable<PackageCode["onTurnEnd"]>>;
   /**
+   * `eachTriggerRef(triggerRef, itemRef)` keys whose foreign `each`+`apply`
+   * execution has not yet been consented to and must be skipped by `eachTriggersFor`.
+   */
+  readonly unagreedEachRuns?: ReadonlySet<string>;
+  /**
    * The item a name means, without key or path. A full ref means itself. A
    * bare ID means an item of package "from", for what authors write. Without
    * "from", for what agents say, it is the only item with that ID, else the

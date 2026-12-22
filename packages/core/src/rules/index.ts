@@ -8,6 +8,7 @@ export {
   findConfirmedWorldRuleForTrigger,
   findDuplicateGiveOverlaps,
   flatText,
+  formatAutoRun,
   formatDuplicateGiveHints,
   formatEffectHeading,
   formatEffectWaitSuffix,

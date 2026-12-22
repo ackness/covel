@@ -2170,7 +2170,7 @@ items:
     expect(warnBuf.err.join("\n")).toMatch(/not-loaded.*not enabled/);
   });
 
-  it("enables --agree e when refused p executes e's effect (N1)", async () => {
+  it("enables --agree e immediately when refused p executes e's effect (Fix 4)", async () => {
     const { mkdirSync } = await import("node:fs");
     const { LOCK_FILE } = await import("@covel/core");
     const tmp = makeTempDir();
@@ -2270,11 +2270,14 @@ items:
     });
     expect(res.exitCode).toBe(0);
     expect(buf.err.join("\n")).toBe("");
-    // e's Apple button ran (10 - 3 = 7), and p stayed inactive (no +1 ping or auto-run)
+    // e printed once (no stale retry!), p stayed inactive, and e's button ran (10 - 3 = 7)
     expect(buf.out.join("\n")).toContain("Coin x7");
+    expect(buf.out.join("\n")).toContain(
+      'will automatically run offer "Apple"',
+    );
   });
 
-  it("keeps already-active e working with accurate wording when newly installed zero-consent p (needs e) adds an executor, and enables both on --agree e (N1b)", async () => {
+  it("asks newly installed zero-consent p (not e) with active wording, skips unagreed pair while keeping e's button working, and runs from next story on --agree p (Fix 4)", async () => {
     const { mkdirSync } = await import("node:fs");
     const { LOCK_FILE } = await import("@covel/core");
     const tmp = makeTempDir();
@@ -2307,7 +2310,7 @@ items:
         "language: zh-CN",
         "needs: [w]",
         "items:",
-        "  - { type: type, id: offer, fields: { step: event, deal: effect } }",
+        "  - { type: type, id: offer, name: 交易, fields: { step: event, deal: effect } }",
         "  - { type: view, id: v, name: 交易, list: offer, show: [name], button: { text: 买, apply: deal } }",
         '  - { type: offer, id: apple, name: 苹果, step: "玩家挥手", deal: "付 3 枚铜板" }',
         '  - { type: offer, id: pear, name: 梨子, step: "玩家点头", deal: "付 3 枚铜板" }',
@@ -2384,9 +2387,9 @@ items:
     expect(openRes.exitCode).toBe(0);
     expect(openBuf.err.join("\n")).toBe("");
 
-    // 2. Reopen with zero-consent p added, WITHOUT --agree e:
-    //    CLI must say e stays active (never "暂不启用" / "未启用" / "已停用"),
-    //    p does not auto-deduct, and e's manual button still works (10 -> 7)!
+    // 2. Reopen with zero-consent p added, WITHOUT --agree p:
+    //    CLI asks p (not e!), prints the exact active wording, skips auto-run on wave,
+    //    and keeps e's manual button working (10 -> 7)!
     const declineBuf = makeBufferIO();
     const declineRes = await runPlay({
       dir: worldDir,
@@ -2405,13 +2408,15 @@ items:
     expect(declineRes.exitCode).toBe(0);
     expect(declineBuf.err.join("\n")).toBe("");
     const declineOut = declineBuf.out.join("\n");
-    expect(declineOut).toContain("自动结账");
-    expect(declineOut).toContain("照旧启用");
+    expect(declineOut).toContain("会自动执行 交易「苹果」");
+    expect(declineOut).toContain(
+      "「自动结账」照旧启用，上面这些先不执行；加 --agree p 以同意",
+    );
     expect(declineOut).not.toContain("暂不启用");
     expect(declineOut).not.toContain("已停用");
     expect(declineOut).toContain("铜板 x7");
 
-    // 3. Reopen interactively and answer "n": wording also confirms e stays active!
+    // 3. Reopen interactively and answer "n": prompt asks specifically about auto-executing!
     const interOut: string[] = [];
     const interErr: string[] = [];
     const interInputs = ["n"];
@@ -2437,10 +2442,10 @@ items:
     expect(interRes.exitCode).toBe(0);
     expect(interErr.join("\n")).toBe("");
     const interText = interOut.join("\n");
-    expect(interText).toContain("照旧启用");
-    expect(interText).not.toContain("已停用");
+    expect(interText).toContain("是否同意「自动结账」自动执行上面这些？");
+    expect(interText).toContain("「自动结账」照旧启用，上面这些先不执行");
 
-    // 4. Reopen with --agree e: both e and p enable, and nodding auto-runs pear's deal (7 -> 4)!
+    // 4. Reopen with --agree p: p's pairs agree cleanly, and nodding auto-runs pear's deal (7 -> 4)!
     const settlePear = {
       toolCalls: [
         {
@@ -2454,7 +2459,7 @@ items:
       dir: worldDir,
       withDirs: [eDir, pDir],
       savePath,
-      agree: ["e"],
+      agree: ["p"],
       say: ["点头", "/state"],
       models: {
         host: scriptedModel([settlePear, "自动扣款。"]),

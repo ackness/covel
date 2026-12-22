@@ -584,6 +584,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
         judge: silentJudge,
       },
     });
+    expect(await gameTwo.agree(gameTwo.pending())).toEqual({ ok: true });
     await (
       await gameTwo.start()
     ).settled;
@@ -2871,6 +2872,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
         ]),
       },
     });
+    expect(await g2.agree(g2.pending())).toEqual({ ok: true });
     await (
       await g2.start()
     ).settled;
@@ -4160,6 +4162,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
         ]),
       },
     });
+    expect(await gB1.agree(gB1.pending())).toEqual({ ok: true });
     await (
       await gB1.start()
     ).settled;
@@ -4216,6 +4219,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
         judge: silentJudge,
       },
     });
+    expect(await gC2.agree(gC2.pending())).toEqual({ ok: true });
     await (
       await gC2.play([{ text: "细看" }])
     ).settled;
