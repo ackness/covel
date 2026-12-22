@@ -7,13 +7,7 @@ import type {
   ModelToolCall,
   Problem,
 } from "../types.js";
-import { abortError } from "./ability.js";
-import type { TurnBudget } from "./budget.js";
-
-export interface LoopToolResult {
-  readonly text: string;
-  readonly problem?: Problem;
-}
+import { abortError, callModel, type CallBudget } from "./budget.js";
 
 export interface AgentLoopOptions {
   readonly model: Model;
@@ -23,12 +17,13 @@ export interface AgentLoopOptions {
     step: number,
   ) => "auto" | "none" | { readonly tool: string };
   readonly maxSteps: number;
-  readonly budget: TurnBudget;
+  readonly budget: CallBudget;
   readonly signal: AbortSignal;
   readonly runTool: (
     call: ModelToolCall,
     signal: AbortSignal,
-  ) => Promise<LoopToolResult> | LoopToolResult;
+  ) => Promise<string> | string;
+  readonly report: (problem: Problem) => void;
   readonly shouldStop?: () => boolean;
 }
 
@@ -36,15 +31,12 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<{
   readonly text: string;
   readonly steps: number;
   readonly messages: readonly ModelMessage[];
-  readonly problems: readonly Problem[];
 }> {
   const messages: ModelMessage[] = [...opts.initialMessages];
-  const problems: Problem[] = [];
   let steps = 0;
 
   for (let step = 0; step < opts.maxSteps; step++) {
     if (opts.signal.aborted) throw abortError(opts.signal.reason);
-    if (opts.budget.expired()) throw new Error("Turn time limit reached");
 
     const tools = opts.getTools();
     const toolChoice =
@@ -53,7 +45,7 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<{
         : (opts.getToolChoice?.(step) ?? "auto");
 
     steps++;
-    const reply = await opts.model({
+    const reply = await callModel(opts.model, {
       messages: [...messages],
       tools,
       toolChoice,
@@ -73,7 +65,6 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<{
         text: reply.toolCalls.length === 0 ? reply.text : "",
         steps,
         messages,
-        problems,
       };
     }
 
@@ -84,7 +75,7 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<{
         messages.push({
           role: "tool",
           callId: call.id,
-          text: "Error: turn call limit or time limit reached; finish without more tool calls.",
+          text: "Error: call limit reached; finish without more tool calls.",
         });
         continue;
       }
@@ -97,13 +88,12 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<{
         continue;
       }
       try {
-        const res = await opts.runTool(call, opts.signal);
+        const text = await opts.runTool(call, opts.signal);
         if (opts.signal.aborted) throw abortError(opts.signal.reason);
-        if (res.problem) problems.push(res.problem);
-        messages.push({ role: "tool", callId: call.id, text: res.text });
+        messages.push({ role: "tool", callId: call.id, text });
       } catch (err) {
         if (opts.signal.aborted) throw abortError(opts.signal.reason);
-        problems.push({
+        opts.report({
           level: "error",
           message: `Tool "${call.name}" threw: ${errorMessage(err)}`,
         });
@@ -114,7 +104,7 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<{
         });
       }
     }
-    if (opts.shouldStop?.()) return { text: "", steps, messages, problems };
+    if (opts.shouldStop?.()) return { text: "", steps, messages };
   }
-  return { text: "", steps, messages, problems };
+  return { text: "", steps, messages };
 }

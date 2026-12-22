@@ -1,4 +1,4 @@
-/** Builds host messages for prompt caching (static system + history + turn user). */
+/** Builds host messages for prompt caching (fair-share static system + history + turn user). */
 import { hostRules } from "../agents/prompts.js";
 import { createSearch } from "../search.js";
 import { packageOf, type Draft, type GameState } from "../state/index.js";
@@ -14,11 +14,11 @@ import type {
   StateItem,
 } from "../types.js";
 import {
+  fitPackageBlock,
   formatSpecSummary,
   formatStateValues,
   formatValue,
   itemSearchDoc,
-  joinWithinBudget,
   neutralizeTags,
   section,
   truncateText,
@@ -28,25 +28,29 @@ import {
 
 const RECENT_TURNS = 8;
 const MAX_RELEVANT = 6;
+const SYSTEM_BUDGET = 32_000;
 
 const typeOf = (i: Item) => (i.type === "other" ? i.typeName : i.type);
 const secretTag = (s: boolean) => (s ? " [secret]" : "");
 const isWorld = (pkg: PackageInfo, lib: Library) =>
-  lib.start ? packageOf(lib.start) === pkg.id : pkg.start !== undefined;
+  lib.start !== undefined && packageOf(lib.start) === pkg.id;
 const isSearchable = (i: Item) =>
   !(i.type === "note" && i.always) &&
   i.type !== "trigger" &&
   i.type !== "type" &&
   i.type !== "view";
 
-function formatPackageBlock(pkg: PackageInfo, lib: Library): string {
+function buildPackageBody(pkg: PackageInfo, lib: Library): string {
   const items = [...lib.items.values()].filter((i) => i.package === pkg.id);
   const abilities = [...lib.abilities.values()].filter(
     (a) => a.package === pkg.id,
   );
+  const heading = (title: string, lines: readonly string[]) =>
+    lines.length > 0 ? `${title}\n${lines.join("\n")}` : undefined;
+
   const parts = [
     pkg.description ? neutralizeTags(pkg.description) : undefined,
-    section(
+    heading(
       "## Always",
       items
         .filter((i): i is NoteItem => i.type === "note" && i.always)
@@ -54,9 +58,8 @@ function formatPackageBlock(pkg: PackageInfo, lib: Library): string {
           (n) =>
             `### ${neutralizeTags(n.name)} (${n.ref})${secretTag(n.secret)}\n${neutralizeTags(n.text)}`,
         ),
-      4_000,
     ),
-    section(
+    heading(
       "## States",
       items
         .filter((i): i is StateItem => i.type === "state")
@@ -71,9 +74,8 @@ function formatPackageBlock(pkg: PackageInfo, lib: Library): string {
               .filter(Boolean)
               .join(" | ")}`,
         ),
-      4_000,
     ),
-    section(
+    heading(
       "## Playbooks",
       items
         .filter((i): i is PlaybookItem => i.type === "playbook")
@@ -81,50 +83,68 @@ function formatPackageBlock(pkg: PackageInfo, lib: Library): string {
           (p) =>
             `- ${p.ref} (${neutralizeTags(p.name)})${secretTag(p.secret)}: ${neutralizeTags(p.summary)}`,
         ),
-      2_000,
     ),
-    section(
-      "## Index",
-      [
-        ...items
-          .filter(
-            (i) =>
-              isSearchable(i) && i.type !== "state" && i.type !== "playbook",
-          )
-          .map(
-            (i) =>
-              `- ${i.ref} [${typeOf(i)}]: ${neutralizeTags(i.name)}${secretTag(i.secret)}`,
-          ),
-        ...abilities.map(
-          (a) =>
-            `- ${a.ref} [ability]: ${truncateText(neutralizeTags(a.description).replace(/\s+/g, " "), 120, "...")}`,
+    heading("## Index", [
+      ...items
+        .filter(
+          (i) => isSearchable(i) && i.type !== "state" && i.type !== "playbook",
+        )
+        .map(
+          (i) =>
+            `- ${i.ref} [${typeOf(i)}]: ${neutralizeTags(i.name)}${secretTag(i.secret)}`,
         ),
-      ],
-      4_000,
-    ),
+      ...abilities.map(
+        (a) =>
+          `- ${a.ref} [ability]: ${truncateText(neutralizeTags(a.description).replace(/\s+/g, " "), 120, "...")}`,
+      ),
+    ]),
   ].filter((p): p is string => Boolean(p));
 
-  return wrapPackageBlock(pkg.id, parts.join("\n\n") || "(no items)", {
-    isWorld: isWorld(pkg, lib),
-    name: `${pkg.name} (${pkg.id})`,
-  });
+  return parts.join("\n\n") || "(no items)";
 }
 
-/** Pure system prompt for the host; identical every turn while library is unchanged. */
+/**
+ * Pure system prompt for the host; identical every turn while library is unchanged.
+ * Shares the 32,000-character budget fairly across packages from short to long.
+ */
 export function buildHostSystemMessage(
   library: Library,
   language: string,
 ): string {
   const rules = hostRules(language);
   if (library.packages.length === 0) return rules;
-  const blocks = library.packages.map((pkg) =>
-    formatPackageBlock(pkg, library),
+
+  const raw = library.packages.map((pkg) => {
+    const opts = {
+      isWorld: isWorld(pkg, library),
+      name: `${pkg.name} (${pkg.id})`,
+    };
+    const body = buildPackageBody(pkg, library);
+    const fullLen = wrapPackageBlock(pkg.id, body, opts).length;
+    return { id: pkg.id, body, opts, fullLen };
+  });
+
+  const sepOverhead = (raw.length - 1) * 2;
+  let remaining = Math.max(
+    1_000,
+    SYSTEM_BUDGET - rules.length - 2 - sepOverhead,
   );
-  return `${rules}\n\n${joinWithinBudget(
-    blocks,
-    Math.max(2_000, 32_000 - rules.length),
-    (n) => `... (${n} package blocks omitted; use look to find their items)`,
-  )}`;
+  let left = raw.length;
+  const order = raw
+    .map((_, i) => i)
+    .sort((a, b) => raw[a]!.fullLen - raw[b]!.fullLen || a - b);
+  const fitted: string[] = Array.from({ length: raw.length }, () => "");
+
+  for (const idx of order) {
+    const entry = raw[idx]!;
+    const share = Math.floor(Math.max(0, remaining) / left);
+    const text = fitPackageBlock(entry.id, entry.body, entry.opts, share);
+    fitted[idx] = text;
+    remaining -= text.length;
+    left--;
+  }
+
+  return `${rules}\n\n${fitted.join("\n\n")}`;
 }
 
 function formatActions(actions: readonly PlayerAction[], lib: Library): string {
@@ -232,6 +252,13 @@ export function buildHostMessages(opts: {
     }
   }
 
+  const createdLines = [...draft.state.created.values()]
+    .reverse()
+    .map(
+      (i) =>
+        `- ${i.ref} [${typeOf(i)}]: ${neutralizeTags(i.name)}${secretTag(i.secret)}`,
+    );
+
   const sections = [
     section(
       "# Current values",
@@ -246,6 +273,7 @@ export function buildHostMessages(opts: {
         }),
       4_000,
     ),
+    section("# Created during play", createdLines, 1_500),
     section(
       "# Must happen",
       state.pendingTells.map((t) => `- ${neutralizeTags(t.text)}`),

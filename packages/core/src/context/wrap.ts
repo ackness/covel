@@ -1,6 +1,6 @@
 /** Safe wrapping of untrusted text, budget truncation, and shared formatters. */
 import type { SearchDoc } from "../search.js";
-import type { Draft } from "../state/index.js";
+import { cmpRef, type Draft } from "../state/index.js";
 import type {
   CharacterItem,
   Item,
@@ -27,6 +27,20 @@ export function wrapPackageBlock(
     .filter(Boolean)
     .join(" ");
   return `<package id="${packageId}">\n${head ? `${head}\n` : ""}${body}\n</package>`;
+}
+
+/** Wraps a package block while fitting within `maxChars`, keeping `</package>` intact. */
+export function fitPackageBlock(
+  packageId: string,
+  body: string,
+  opts: { isWorld?: boolean; name?: string },
+  maxChars: number,
+): string {
+  const full = wrapPackageBlock(packageId, body, opts);
+  if (full.length <= maxChars) return full;
+  const overhead = full.length - body.length;
+  const trimmed = truncateText(body, Math.max(0, maxChars - overhead));
+  return wrapPackageBlock(packageId, trimmed, opts);
 }
 
 export const wrapStoryBlock = (turn: number, text: string): string =>
@@ -137,4 +151,4 @@ export const watchableSentenceTriggers = (
         typeof i.when === "string" &&
         !(i.once && draft.triggerStatus(i.ref).firedEver),
     )
-    .sort((a, b) => a.ref.localeCompare(b.ref));
+    .sort((a, b) => cmpRef(a.ref, b.ref));

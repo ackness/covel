@@ -1,9 +1,5 @@
-/** Package code runner (`runCode`), ability/onTurnEnd invocation, and tool naming. */
-import {
-  fieldsToJsonSchema,
-  readFields,
-  restrictLibrary,
-} from "../items/index.js";
+/** Package code runner (`runCode`), isolated AbilityContext, and ability/onTurnEnd invocation. */
+import { fieldsToJsonSchema, readFields } from "../items/index.js";
 import {
   copyItem,
   copyJson,
@@ -16,116 +12,29 @@ import type {
   AbilityContext,
   Actor,
   Json,
-  Library,
   Model,
-  ModelTool,
   PackageCode,
-  Problem,
 } from "../types.js";
 import { isRecord, misfitFields, toJson } from "../values.js";
-import type { TurnBudget, TurnCallCache } from "./budget.js";
-
-export const ABILITY_TIMEOUT_MS = 20_000;
-export const DIRECT_ABILITY_LIMIT = 12;
-export const HOST_KERNEL_TOOLS = new Set([
-  "look",
-  "change",
-  "create",
-  "plan",
-  "happened",
-]);
-const VALID_NAME = /^[a-zA-Z0-9_-]{1,64}$/;
+import {
+  abortError,
+  callModel,
+  type CallBudget,
+  type TurnCallCache,
+} from "./budget.js";
 
 export interface AbilityEnv {
-  readonly turn: number;
   readonly model: Model;
   readonly random: () => number;
-  readonly budget: TurnBudget;
+  readonly budget: CallBudget;
   readonly callCache: TurnCallCache;
-  readonly signal?: AbortSignal;
-}
-
-export interface AbilityRegistry {
-  readonly byToolName: ReadonlyMap<string, Ability>;
-  readonly toolNameOf: ReadonlyMap<string, string>;
+  readonly signal: AbortSignal;
+  readonly codeMs: number;
 }
 
 export type AbilityCallOutcome =
   | { readonly output: Json; readonly cached: boolean }
-  | { readonly error: string; readonly problem?: Problem };
-
-export function abortError(reason?: unknown): Error {
-  if (reason instanceof Error) return reason;
-  const err = new Error(
-    typeof reason === "string" && reason ? reason : "Aborted",
-  );
-  err.name = "AbortError";
-  return err;
-}
-
-export function buildAbilityRegistry(library: Library): AbilityRegistry {
-  const all = [...library.abilities.values()].sort((a, b) =>
-    a.ref.localeCompare(b.ref),
-  );
-  const counts = new Map<string, number>();
-  for (const a of all) counts.set(a.name, (counts.get(a.name) ?? 0) + 1);
-  const byToolName = new Map<string, Ability>();
-  const toolNameOf = new Map<string, string>();
-  const used = new Set<string>(HOST_KERNEL_TOOLS);
-
-  for (const a of all) {
-    const bare =
-      counts.get(a.name) === 1 && !used.has(a.name) && VALID_NAME.test(a.name);
-    let name = bare
-      ? a.name
-      : `${a.package}_${a.name}`.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64) ||
-        "ability";
-    if (used.has(name)) {
-      for (let i = 2; ; i++) {
-        const next = `${name.slice(0, 63 - String(i).length)}_${i}`;
-        if (!used.has(next)) {
-          name = next;
-          break;
-        }
-      }
-    }
-    used.add(name);
-    byToolName.set(name, a);
-    toolNameOf.set(a.ref, name);
-  }
-  return { byToolName, toolNameOf };
-}
-
-export function selectInitialAbilities(
-  library: Library,
-  recent: readonly string[],
-  limit = DIRECT_ABILITY_LIMIT,
-): string[] {
-  const all = [...library.abilities.values()].sort((a, b) =>
-    a.ref.localeCompare(b.ref),
-  );
-  if (all.length <= limit) return all.map((a) => a.ref);
-  const suggested = new Set(library.packages.flatMap((p) => p.suggests));
-  const picked: string[] = [];
-  const add = (ref: string) => {
-    if (
-      picked.length < limit &&
-      !picked.includes(ref) &&
-      library.abilities.has(ref)
-    )
-      picked.push(ref);
-  };
-  for (const ref of recent) add(ref);
-  for (const a of all) if (suggested.has(a.package)) add(a.ref);
-  for (const a of all) add(a.ref);
-  return picked;
-}
-
-export const abilityToModelTool = (a: Ability, name: string): ModelTool => ({
-  name,
-  description: a.description,
-  input: fieldsToJsonSchema(a.input),
-});
+  | { readonly error: string };
 
 function makeContext(
   sub: Draft,
@@ -135,8 +44,6 @@ function makeContext(
   env: AbilityEnv,
 ): AbilityContext {
   const pkg = ownerPackageOf(actor)!;
-  const view = () =>
-    restrictLibrary(sub.library, (i) => !i.secret || i.package === pkg);
   const alive = () => {
     if (closed() || signal.aborted)
       throw new Error("AbilityContext is no longer active");
@@ -152,10 +59,9 @@ function makeContext(
     fields?: Readonly<Record<string, Json>>,
   ): Promise<string | Readonly<Record<string, Json>>> {
     alive();
-    if (!env.budget.spend())
-      throw new Error("Turn call limit or deadline reached");
+    if (!env.budget.spend()) throw new Error("Call limit reached");
     if (!fields) {
-      const r = await env.model({
+      const r = await callModel(env.model, {
         messages: [{ role: "user", text: prompt }],
         tools: [],
         toolChoice: "none",
@@ -166,7 +72,7 @@ function makeContext(
     }
     const parsed = readFields(fields);
     if (!parsed.ok) throw new Error(parsed.reason);
-    const r = await env.model({
+    const r = await callModel(env.model, {
       messages: [{ role: "user", text: prompt }],
       tools: [
         {
@@ -189,7 +95,7 @@ function makeContext(
   }
 
   return {
-    turn: env.turn,
+    turn: sub.turn,
     signal,
     random(sides) {
       alive();
@@ -199,26 +105,26 @@ function makeContext(
     },
     get(state) {
       alive();
-      const v = sub.get(state, view(), pkg);
+      const v = sub.value(actor, state);
       return v === undefined ? undefined : copyJson(v);
     },
     change(req) {
       if (closed() || signal.aborted)
         return Promise.reject(new Error("AbilityContext is no longer active"));
-      const res = sub.change(actor, req, view());
+      const res = sub.change(actor, req);
       return typeof res === "string"
         ? Promise.reject(new Error(res))
         : Promise.resolve(copyJson(res.change.after));
     },
     item(ref) {
       alive();
-      const lib = view();
+      const lib = sub.viewFor(actor);
       const res = lib.resolve(ref, pkg);
       return res.ok ? copyItem(lib.items.get(res.ref)!) : undefined;
     },
     items(type) {
       alive();
-      const lib = view();
+      const lib = sub.viewFor(actor);
       const res = lib.resolve(type);
       const typeRef =
         res.ok && lib.items.get(res.ref)?.type === "type" ? res.ref : undefined;
@@ -235,7 +141,11 @@ function makeContext(
   };
 }
 
-/** Forks draft, limits time, closes context on exit, and absorbs only on success. */
+/**
+ * Forks draft, bounds execution with `AbortSignal.any([env.signal, timeout])`,
+ * closes context on exit, absorbs events only on success, and always forwards
+ * any child problems (e.g. a throwing guard) to the parent draft.
+ */
 export async function runCode<T>(
   draft: Draft,
   actor: Actor,
@@ -245,48 +155,40 @@ export async function runCode<T>(
   | { readonly value: T }
   | { readonly failure: string; readonly timedOut: boolean }
 > {
-  if (env.signal?.aborted) throw abortError(env.signal.reason);
+  if (env.signal.aborted) throw abortError(env.signal.reason);
   const sub = draft.fork();
-  const ac = new AbortController();
+  const timeout = AbortSignal.timeout(env.codeMs);
+  const signal = AbortSignal.any([env.signal, timeout]);
   let closed = false;
-  let timedOut = false;
 
-  const onParent = () => ac.abort(env.signal?.reason ?? abortError());
-  env.signal?.addEventListener("abort", onParent, { once: true });
-  const ms = Math.min(
-    ABILITY_TIMEOUT_MS,
-    env.budget.remainingMs() ?? ABILITY_TIMEOUT_MS,
-  );
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<never>((_, reject) => {
-    ac.signal.addEventListener(
-      "abort",
-      () => reject(abortError(ac.signal.reason)),
-      { once: true },
-    );
-    timer = setTimeout(() => {
-      timedOut = true;
-      ac.abort(new Error(`timed out after ${ABILITY_TIMEOUT_MS / 1000}s`));
-    }, ms);
+  let onAbort: (() => void) | undefined;
+  const aborted = new Promise<never>((_, reject) => {
+    onAbort = () => reject(abortError(signal.reason));
+    signal.addEventListener("abort", onAbort, { once: true });
   });
 
-  const ctx = makeContext(sub, actor, ac.signal, () => closed, env);
+  const ctx = makeContext(sub, actor, signal, () => closed, env);
   const task = Promise.resolve().then(() => work(ctx));
   task.catch(() => {});
-  deadline.catch(() => {});
+  aborted.catch(() => {});
 
   try {
-    const value = await Promise.race([task, deadline]);
+    const value = await Promise.race([task, aborted]);
     closed = true;
     draft.absorb(sub);
     return { value };
   } catch (err) {
     closed = true;
-    if (env.signal?.aborted) throw abortError(env.signal.reason);
-    return { failure: errorMessage(err), timedOut };
+    // Keep child diagnostics (e.g. throwing guard) even though child events are dropped.
+    draft.problems.push(...sub.problems);
+    if (env.signal.aborted) throw abortError(env.signal.reason);
+    const timedOut = timeout.aborted;
+    return {
+      failure: timedOut ? `timed out after ${env.codeMs}ms` : errorMessage(err),
+      timedOut,
+    };
   } finally {
-    if (timer !== undefined) clearTimeout(timer);
-    env.signal?.removeEventListener("abort", onParent);
+    if (onAbort) signal.removeEventListener("abort", onAbort);
   }
 }
 
@@ -318,15 +220,13 @@ export async function invokeAbility(
     return { output: cached, cached: true };
   }
   if (env.spendBudget && !env.budget.spend()) {
-    return {
-      error: "turn call limit or deadline reached",
-      problem: {
-        level: "error",
-        package: ability.package,
-        item: ability.ref,
-        message: `Ability "${ability.ref}" skipped: turn call limit or deadline reached`,
-      },
-    };
+    draft.problems.push({
+      level: "error",
+      package: ability.package,
+      item: ability.ref,
+      message: `Ability "${ability.ref}" skipped: call limit reached`,
+    });
+    return { error: "call limit reached" };
   }
 
   const res = await runCode(
@@ -345,14 +245,14 @@ export async function invokeAbility(
     },
   );
   if ("failure" in res) {
+    draft.problems.push({
+      level: "error",
+      package: ability.package,
+      item: ability.ref,
+      message: `Ability "${ability.ref}" ${res.timedOut ? res.failure : `threw: ${res.failure}`}`,
+    });
     return {
       error: res.timedOut ? "the ability timed out" : "the ability failed",
-      problem: {
-        level: "error",
-        package: ability.package,
-        item: ability.ref,
-        message: `Ability "${ability.ref}" ${res.timedOut ? res.failure : `threw: ${res.failure}`}`,
-      },
     };
   }
   draft.push({
@@ -371,18 +271,18 @@ export async function invokeTurnEnd(
   packageId: string,
   fn: NonNullable<PackageCode["onTurnEnd"]>,
   env: AbilityEnv,
-): Promise<Problem | undefined> {
+): Promise<void> {
   const res = await runCode(
     draft,
     { kind: "turnEnd", ref: packageId },
     env,
     (ctx) => fn(ctx),
   );
-  return "failure" in res
-    ? {
-        level: "error",
-        package: packageId,
-        message: `onTurnEnd for package "${packageId}" ${res.timedOut ? res.failure : `threw: ${res.failure}`}`,
-      }
-    : undefined;
+  if ("failure" in res) {
+    draft.problems.push({
+      level: "error",
+      package: packageId,
+      message: `onTurnEnd for package "${packageId}" ${res.timedOut ? res.failure : `threw: ${res.failure}`}`,
+    });
+  }
 }

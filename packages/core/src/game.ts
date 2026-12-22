@@ -1,15 +1,14 @@
-/** Game lifecycle: queue, turn, two-phase atomic storage, crash recovery, undo. */
+/** Game lifecycle: queue, turn, per-half limits, two-phase atomic storage, crash recovery, undo. */
 import {
   abortError,
   buildAbilityRegistry,
-  createTurnBudget,
+  createCallBudget,
   createTurnCallCache,
-  DEFAULT_MAX_CALLS,
-  DEFAULT_TURN_DEADLINE_MS,
+  DEFAULT_LIMITS,
   runHostTurn,
   runKeeperForStory,
   type AbilityEnv,
-  type TurnBudget,
+  type Limits,
   type TurnCallCache,
 } from "./agents/index.js";
 import {
@@ -37,7 +36,7 @@ import type {
 } from "./types.js";
 
 const MAX_KEEPER_CATCHUP = 3;
-export type { GameView };
+export { DEFAULT_LIMITS, type GameView, type Limits };
 
 export interface OpenGameOptions {
   readonly id: string;
@@ -46,6 +45,7 @@ export interface OpenGameOptions {
   readonly models: { readonly host: Model; readonly keeper: Model };
   readonly language?: string;
   readonly random?: () => number;
+  readonly limits?: Partial<Limits>;
 }
 
 export interface TurnResult {
@@ -73,7 +73,7 @@ export interface Game {
     actions: readonly PlayerAction[],
     options?: { signal?: AbortSignal },
   ): Promise<TurnResult>;
-  /** Back to the end of an earlier turn. Waits for any running settle. */
+  /** Back to the end of an earlier turn. Waits for a running settle, then truncates. */
   undo(toTurn: number): Promise<void>;
 }
 
@@ -97,6 +97,7 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
     library.packages.find((p) => p.language)?.language ??
     "English";
   const random = options.random ?? Math.random;
+  const limits: Limits = { ...DEFAULT_LIMITS, ...options.limits };
   const abilityRegistry = buildAbilityRegistry(library);
 
   const initial = await store.read(id);
@@ -121,15 +122,15 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
   async function settleTurn(ctx: {
     turn: number;
     hostProblems: readonly Problem[];
-    budget: TurnBudget;
     callCache: TurnCallCache;
     throwOnStoreError: boolean;
   }): Promise<{ readonly ok: boolean; readonly problems: readonly Problem[] }> {
-    const { turn, budget, callCache, throwOnStoreError } = ctx;
-    const problems: Problem[] = [...ctx.hostProblems];
-    let keeperOk = true;
+    const { turn, callCache, throwOnStoreError } = ctx;
     const settleDraft = createDraft(library, state, turn);
-    const ac = new AbortController();
+    settleDraft.problems.push(...ctx.hostProblems);
+    const budget = createCallBudget(limits.settleCalls);
+    const signal = AbortSignal.timeout(limits.settleMs);
+    let keeperOk = true;
 
     try {
       const keeperHappened = new Set<string>();
@@ -143,9 +144,8 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
           story,
           model: models.keeper,
           budget,
-          signal: ac.signal,
+          signal,
         });
-        problems.push(...res.problems);
         if (!res.ok) {
           keeperOk = false;
           break;
@@ -155,24 +155,15 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
       }
 
       const env: AbilityEnv = {
-        turn,
         model: models.host,
         random,
         budget,
         callCache,
-        signal: ac.signal,
+        signal,
+        codeMs: limits.codeMs,
       };
-      problems.push(
-        ...(await runTriggers(settleDraft, {
-          turn,
-          env,
-          keeperHappened,
-          keeperJudged,
-        })),
-      );
-      problems.push(...(await runTurnEnds(settleDraft, env)));
-      for (const p of settleDraft.problems)
-        if (!problems.includes(p)) problems.push(p);
+      await runTriggers(settleDraft, { env, keeperHappened, keeperJudged });
+      await runTurnEnds(settleDraft, env);
 
       settleDraft.push({ type: "settled" });
       const nextEntries = toEntries(state.seq, turn, settleDraft.events);
@@ -181,15 +172,15 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
       state = foldLog(entries);
     } catch (err) {
       if (throwOnStoreError) throw err;
-      problems.push({
+      settleDraft.problems.push({
         level: "error",
         message: `Failed to settle turn ${turn}: ${errorMessage(err)}`,
       });
-      return { ok: false, problems };
+      return { ok: false, problems: settleDraft.problems };
     }
     return {
-      ok: keeperOk && problems.every((p) => p.level !== "error"),
-      problems,
+      ok: keeperOk && settleDraft.problems.every((p) => p.level !== "error"),
+      problems: settleDraft.problems,
     };
   }
 
@@ -200,10 +191,6 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
     await settleTurn({
       turn,
       hostProblems: [],
-      budget: createTurnBudget({
-        maxCalls: DEFAULT_MAX_CALLS,
-        deadlineMs: DEFAULT_TURN_DEADLINE_MS,
-      }),
       callCache: createTurnCallCache(state.callsByTurn.get(turn) ?? []),
       throwOnStoreError: true,
     });
@@ -216,76 +203,63 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
       opening?: { player?: OpeningPlayer };
     } = {},
   ): Promise<TurnResult> {
+    if (turnOpts.signal?.aborted) throw abortError(turnOpts.signal.reason);
     const turn = state.turn + 1;
-    const ac = new AbortController();
-    const ext = turnOpts.signal;
-    const onAbort = () => ac.abort(ext?.reason ?? abortError());
-    if (ext) {
-      if (ext.aborted) throw abortError(ext.reason);
-      ext.addEventListener("abort", onAbort, { once: true });
-    }
+    const timeout = AbortSignal.timeout(limits.hostMs);
+    const signal = turnOpts.signal
+      ? AbortSignal.any([turnOpts.signal, timeout])
+      : timeout;
 
     const hostDraft = createDraft(library, state, turn);
-    const budget = createTurnBudget({
-      maxCalls: DEFAULT_MAX_CALLS,
-      deadlineMs: DEFAULT_TURN_DEADLINE_MS,
-      signal: ac.signal,
-    });
+    const budget = createCallBudget(limits.hostCalls);
     const callCache = createTurnCallCache();
 
-    try {
-      const prepared = turnOpts.opening
-        ? prepareOpening(hostDraft, startRef, turnOpts.opening.player)
-        : undefined;
-      const actions = prepared
-        ? prepared.actions
-        : normalizeActions(rawActions, hostDraft.library);
+    const prepared = turnOpts.opening
+      ? prepareOpening(hostDraft, startRef, turnOpts.opening.player)
+      : undefined;
+    const actions = prepared
+      ? prepared.actions
+      : normalizeActions(rawActions, hostDraft.library);
 
-      const hostRes = await runHostTurn({
-        turn,
-        baseLibrary: library,
-        state,
-        draft: hostDraft,
-        language,
-        actions,
-        model: models.host,
-        random,
-        abilityRegistry,
-        budget,
-        callCache,
-        signal: ac.signal,
-        opening: prepared
-          ? { startItem: prepared.startItem, playerLine: prepared.playerLine }
-          : undefined,
-      });
-      if (ac.signal.aborted) throw abortError(ac.signal.reason);
+    const hostRes = await runHostTurn({
+      baseLibrary: library,
+      state,
+      draft: hostDraft,
+      language,
+      actions,
+      model: models.host,
+      random,
+      abilityRegistry,
+      budget,
+      callCache,
+      signal,
+      codeMs: limits.codeMs,
+      opening: prepared
+        ? { startItem: prepared.startItem, playerLine: prepared.playerLine }
+        : undefined,
+    });
+    if (signal.aborted) throw abortError(signal.reason);
 
-      hostDraft.push({
-        type: "story",
-        actions,
-        text: hostRes.story,
-        choices: hostRes.choices,
-      });
-      const hostEntries = toEntries(state.seq, turn, hostDraft.events);
-      revision = await store.append(id, revision, hostEntries);
-      entries = [...entries, ...hostEntries];
-      state = foldLog(entries);
+    hostDraft.push({
+      type: "story",
+      actions,
+      text: hostRes.story,
+      choices: hostRes.choices,
+    });
+    const hostEntries = toEntries(state.seq, turn, hostDraft.events);
+    revision = await store.append(id, revision, hostEntries);
+    entries = [...entries, ...hostEntries];
+    state = foldLog(entries);
 
-      const settled = settleTurn({
-        turn,
-        hostProblems: hostRes.problems,
-        budget: createTurnBudget({
-          maxCalls: budget.remaining(),
-          deadlineMs: budget.remainingMs() ?? DEFAULT_TURN_DEADLINE_MS,
-        }),
-        callCache,
-        throwOnStoreError: false,
-      });
-      pendingSettle = settled;
-      return { turn, story: hostRes.story, choices: hostRes.choices, settled };
-    } finally {
-      ext?.removeEventListener("abort", onAbort);
-    }
+    // First append is the point of no return; settle gets its own call budget and timeout.
+    const settled = settleTurn({
+      turn,
+      hostProblems: hostDraft.problems,
+      callCache,
+      throwOnStoreError: false,
+    });
+    pendingSettle = settled;
+    return { turn, story: hostRes.story, choices: hostRes.choices, settled };
   }
 
   return {
@@ -308,7 +282,8 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
     },
     undo: (toTurn) =>
       enqueue(async () => {
-        await ensureSettled();
+        // Wait for any in-flight settle, then truncate without settling an unsettled tail.
+        await pendingSettle;
         if (!Number.isInteger(toTurn) || toTurn < 0 || toTurn > state.turn)
           throw new Error(
             `Cannot undo to turn ${toTurn}; current turn is ${state.turn}`,
