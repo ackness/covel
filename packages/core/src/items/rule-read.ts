@@ -8,6 +8,7 @@ import { isItemId } from "../refs.js";
 import type {
   Item,
   Json,
+  LoadedPackage,
   LoadedRule,
   LockEffectEntry,
   LockRuleEntry,
@@ -75,6 +76,21 @@ export type ParsedRuleLock =
 /** Normalizes a rule sentence: trims ends and collapses all whitespace runs to one space. */
 export function normalizeSentence(text: string): string {
   return text.trim().replace(/\s+/g, " ");
+}
+
+/** True when `item` is a non-kernel item whose field still holds this exact normalized sentence. */
+export function effectSentenceInItem(
+  entry: Pick<LockEffectEntry, "field" | "sentence">,
+  item: Item | undefined,
+): boolean {
+  if (item?.type !== "other" || !Object.hasOwn(item.data, entry.field)) {
+    return false;
+  }
+  const rawVal = item.data[entry.field];
+  return (
+    typeof rawVal === "string" &&
+    normalizeSentence(rawVal) === normalizeSentence(entry.sentence)
+  );
 }
 
 export interface RuleCollector {
@@ -837,7 +853,7 @@ export function applyRuleLock(params: {
         `rule in ${LOCK_FILE} no longer matches any sentence and has no effect`,
         {
           notice: true,
-          hint: 'it will be removed the next time "covel rules" writes the lock file',
+          hint: 'it will be removed the next time "covel rules --model" updates the lock file',
         },
       );
     }
@@ -847,6 +863,18 @@ export function applyRuleLock(params: {
     ? lock.effects.map(({ line: _line, ...entry }) => entry)
     : [];
   return { rules: loadedRules, effects };
+}
+
+/** Refs of rule counter states that actually entered `pkg.items` (by object identity). */
+export function ruleCounterRefs(pkg: LoadedPackage): Set<string> {
+  const loaded = new Set<Item>(pkg.items);
+  const refs = new Set<string>();
+  for (const rule of pkg.rules) {
+    for (const item of rule.items) {
+      if (item.type === "state" && loaded.has(item)) refs.add(item.ref);
+    }
+  }
+  return refs;
 }
 
 /** Serializes a RuleLock to canonical `covel.lock.yaml` text. */

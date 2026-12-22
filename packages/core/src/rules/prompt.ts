@@ -7,6 +7,7 @@ import {
   neutralizeTags,
   oneLine,
 } from "../context/index.js";
+import { ruleCounterRefs } from "../items/index.js";
 import { cmpRef } from "../state/index.js";
 import {
   PLAYER,
@@ -30,17 +31,14 @@ export function buildTriggerInventory(
   const pkgId = info.id;
   const needs = new Set(info.kind === "plugin" ? info.needs : []);
   // Keep other rules' internal counter states private so new rules do not couple to them.
-  const ruleStateRefs = new Set(
-    basePkg.rules.flatMap((r) =>
-      r.items.filter((i) => i.type === "state").map((i) => i.ref),
-    ),
-  );
+  const ruleStateRefs = ruleCounterRefs(basePkg);
 
   const inScope = [...baseLib.items.values()]
     .filter(
       (i) =>
         i.type !== "trigger" &&
         i.type !== "type" &&
+        i.type !== "view" &&
         !ruleStateRefs.has(i.ref) &&
         (i.package === pkgId || (needs.has(i.package) && !i.secret)),
     )
@@ -172,6 +170,28 @@ function formatDetailedSpec(spec: ValueSpec): string {
   return `record { ${fields} }`;
 }
 
+const WHEN_FORMAT = [
+  "  - `when`: object checked by code. Multiple entries mean all must hold.",
+  '    - State value or comparison: `{ "tide": "high" }`, `{ "lamp-oil": { "min": 1, "max": 9 } }`. Operators: `is`, `not`, `min`, `max`, `in`, `has` (list entry or record key).',
+  '    - Per-character state: `"trust[mara]"` or `"trust[*]"`. Record field: `"health[mara].hp"`.',
+  '    - Inventory: `{ "has": { "who": "player", "thing": "lamp", "min": 1 } }` (optional `min`/`max`; default `min: 1`).',
+  '    - Location: `{ "at": { "who": "player", "place": "pier" } }`.',
+  '    - Turn number: `{ "turn": { "min": 5 } }`.',
+  "    - Combinators: `all: [...]`, `any: [...]`, `not: { ... }`.",
+].join("\n");
+
+const doActionsFormat = (forRule: boolean) =>
+  [
+    '    - `{ "set": { "<state>": <value> } }`',
+    '    - `{ "add": { "<state>": <number> } }`',
+    '    - `{ "give": { "thing": "<thing>", "from": "<holder|none>", "to": "<holder|none>", "count": 1 } }` (both `from` and `to` required; never both `"none"`)',
+    '    - `{ "tell": "<text>" }`',
+    forRule
+      ? '    - `{ "reveal": "<own-secret-item>" }` (never target your own counter state)'
+      : '    - `{ "reveal": "<own-secret-item>" }`',
+    '    - `{ "end": "<text>" }` (at most one per `do`)',
+  ].join("\n");
+
 export function buildTranslateSystemPrompt(
   info: PackageInfo,
   inventory: string,
@@ -196,13 +216,7 @@ ${inventory}
 Each object in \`items\` has \`type: "trigger"\` (or \`type: "state"\` only for a hidden counter) and a short unique \`id\` (letters, digits, "-" or "_"). Give each a \`name\` of a few words in the author's language: players can see it as the reason of a change, so it gives no secret away. Omit \`text\`.
 
 - **What triggers it** (at least one of \`when\` or \`event\`):
-  - \`when\`: object checked by code. Multiple entries mean all must hold.
-    - State value or comparison: \`{ "tide": "high" }\`, \`{ "lamp-oil": { "min": 1, "max": 9 } }\`. Operators: \`is\`, \`not\`, \`min\`, \`max\`, \`in\`, \`has\` (list entry or record key).
-    - Per-character state: \`"trust[mara]"\` or \`"trust[*]"\`. Record field: \`"health[mara].hp"\`.
-    - Inventory: \`{ "has": { "who": "player", "thing": "lamp", "min": 1 } }\` (optional \`min\`/\`max\`; default \`min: 1\`).
-    - Location: \`{ "at": { "who": "player", "place": "pier" } }\`.
-    - Turn number: \`{ "turn": { "min": 5 } }\`.
-    - Combinators: \`all: [...]\`, \`any: [...]\`, \`not: { ... }\`.
+${WHEN_FORMAT}
   - \`event\`: one sentence (<= 300 chars) of what happened. Can combine with \`when\` as precondition.
 - **How often**:
   - Omit \`repeat\`: each time \`when\` becomes true, or each time \`event\` happens.
@@ -211,12 +225,7 @@ Each object in \`items\` has \`type: "trigger"\` (or \`type: "state"\` only for 
   - \`chance\`: number strictly between 0 and 1 (e.g. \`0.3\` for 30%). Omit when always happens.
 - **What it does** (EXACTLY ONE of \`do\`, \`cases\`, or \`forbid\`):
   - \`do\`: non-empty list of actions:
-    - \`{ "set": { "<state>": <value> } }\`
-    - \`{ "add": { "<state>": <number> } }\`
-    - \`{ "give": { "thing": "<thing>", "from": "<holder|none>", "to": "<holder|none>", "count": 1 } }\` (both \`from\` and \`to\` required; never both \`"none"\`)
-    - \`{ "tell": "<text>" }\`
-    - \`{ "reveal": "<own-secret-item>" }\` (never target your own counter state)
-    - \`{ "end": "<text>" }\` (at most one per \`do\`)
+${doActionsFormat(true)}
   - \`cases\` (requires \`event\`, 2-6 entries): \`[{ "if": "<short label>", "do": [...] }, ...]\`.
   - \`forbid\` (requires \`when\`; NO \`event\`, \`repeat\`, \`chance\`, \`do\`, or \`cases\`): \`"<what must not happen>"\`.
 
@@ -246,4 +255,57 @@ Each object in \`items\` has \`type: "trigger"\` (or \`type: "state"\` only for 
 - **\`[only triggers change it]\`:** such a state keeps its initial value until a trigger uses \`set\` or \`add\`. When a sentence tells how it comes about ("when the player reads the letter"), write that as an \`event\` and \`set\` the state in \`do\`. Wait for it in \`when\` only where another sentence or trigger sets it.
 - **Counting N times:** produce three items: a counter \`state\` starting at \`value: 0\` (\`min: 0\`) with a human-readable \`name\`, a trigger that adds \`1\` each time, and a trigger with \`when: { "<counter>": { "min": N } }\` that executes the outcome.
 - **"Cannot do X" / "not allowed to do X":** write \`when\` + \`forbid\`.`;
+}
+
+export function buildEffectSystemPrompt(
+  info: PackageInfo,
+  inventory: string,
+): string {
+  const langNote = info.language
+    ? `Package language is "${info.language}". Write tell, end, and missing explanations in the author's language.`
+    : "Write tell, end, and missing explanations in the same language as each effect sentence.";
+
+  return `You translate plain-language effect sentences written inside items of package "${info.id}" (${info.kind}) into Covel effect definitions.
+${langNote}
+
+Call the \`translate\` tool once with one result entry for every numbered effect: either \`effect\` or \`missing\`.
+
+# Available names
+
+Use bare IDs for this package's own items, and full \`package#id\` names for items of other packages as listed below.
+
+${inventory}
+
+# Effect format
+
+Each \`effect\` object has ONLY \`when\` (optional), \`repeat\` (required), and \`do\` (required):
+- **Precondition** (optional):
+${WHEN_FORMAT}
+- **How often** (REQUIRED):
+  - \`repeat: "once"\`: default. Use whenever the sentence does not say it can be repeated.
+  - \`repeat: "many"\`: ONLY when the sentence explicitly says it can be repeated (e.g. "can buy multiple times", "repeatable").
+- **What it does** (REQUIRED):
+  - \`do\`: non-empty list of actions:
+${doActionsFormat(false)}
+
+Do NOT write \`event\`, \`chance\`, \`cases\`, \`forbid\`, \`type\`, \`id\`, \`name\`, or \`items\`.
+
+# Examples
+
+1. One-time reward:
+   \`{ "rule": 1, "effect": { "repeat": "once", "do": [{ "give": { "thing": "coin", "from": "mara", "to": "player", "count": 5 } }] } }\`
+2. Repeatable trade with place condition (notice BOTH sides in \`give\`):
+   \`{ "rule": 2, "effect": { "when": { "at": { "who": "player", "place": "pier" } }, "repeat": "many", "do": [{ "give": { "thing": "coin", "from": "player", "to": "mara", "count": 3 } }, { "give": { "thing": "rope", "from": "mara", "to": "player", "count": 1 } }] } }\`
+3. Missing item or unsupported effect:
+   \`{ "rule": 3, "missing": "There is no thing named \\"ferry ticket\\"." }\`
+
+# Rules
+
+- **Never invent names.** If a sentence refers to a character, place, thing, state, option, or secret item that is not in "# Available names" — or requires modifying a \`[read-only]\` item or revealing a non-secret item — answer \`missing\` in the author's language stating what is missing. Also answer \`missing\` for anything effects cannot do (arithmetic, formulas, variables, or waiting on an unmodeled event).
+- **Waiting for the item's own steps/events is automatic — NEVER write it in \`when\`.** If the item has an event or steps field, the kernel already waits until all of them have happened before the effect can run.
+- **\`repeat\` is required:** write \`"many"\` only when the sentence says it can happen more than once (e.g. "can be repeated" / "can buy multiple times"); otherwise always write \`"once"\`.
+- **CRITICAL — Every trade or exchange MUST include BOTH sides in \`give\`.** If the player pays or hands over something and receives something back, include BOTH the \`give\` from the player AND the \`give\` to the player in \`do\`.
+- **Place and presence conditions go in \`when\`:** write "at the pier" or "in person" (at the same place) using \`at\` (and required items or states using \`has\` or state comparisons) in \`when\`.
+- **No \`event\`, \`chance\`, \`cases\`, or \`forbid\`.** Use the item name, description, and event sentences given in the user message as background to resolve pronouns (like "give it to her") to the right names from "# Available names".
+- **\`[only triggers change it]\`:** such a state keeps its initial value until a trigger or effect uses \`set\` or \`add\`. Only wait for it in \`when\` if another trigger or effect sets it.`;
 }

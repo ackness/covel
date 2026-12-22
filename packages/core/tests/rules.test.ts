@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   buildLibrary,
-  checkLockRules,
   confirmRules,
   describeRule,
   describeRuleItems,
+  inspectRuleLock,
   loadPackage,
   LOCK_FILE,
   mergeRuleLock,
@@ -512,19 +512,18 @@ describe("translateRules, mergeRuleLock, confirmRules and live play", () => {
     expect(conf.ok).toBe(true);
     if (!conf.ok) return;
 
-    // 1. Source file error (`secret: wrong` drops all rules in rules.md): merge/confirm MUST preserve old confirmed lock entries!
+    // 1. Source file error (`secret: wrong` fails loading rules.md): merge/confirm refuse without touching lock!
     const badSourceFiles = harborFiles({
       "rules.md": "---\ntype: rule\nsecret: wrong\n---\n- 雾大时不能开船。\n",
       [LOCK_FILE]: conf.lockYaml,
     });
-    const preserved = mergeRuleLock({
+    const refused = mergeRuleLock({
       files: badSourceFiles,
       translations: new Map(),
     });
-    expect(preserved.ok).toBe(true);
-    if (preserved.ok) {
-      expect(preserved.changed).toBe(false);
-      expect(preserved.lockYaml).toBe(conf.lockYaml);
+    expect(refused.ok).toBe(false);
+    if (!refused.ok) {
+      expect(refused.error).toContain("rules.md");
     }
 
     // 2. Change one character in rule 1 -> rule 1 becomes untranslated, rules 2 & 3 remain confirmed.
@@ -807,14 +806,17 @@ describe("translateRules, mergeRuleLock, confirmRules and live play", () => {
       new Map([...pkgFiles, [LOCK_FILE, res.lockYaml]]),
     );
     if (!lock.ok) throw new Error(lock.error);
-    const crossErrs = lock.check(lock.pkg.rules[0]!, [
-      {
-        type: "trigger",
-        id: "peek-knocks",
-        when: { knocks: { min: 1 } },
-        do: [{ tell: "偷看" }],
-      },
-    ]);
+    const crossErrs = lock.check(lock.sentences[0]!, {
+      kind: "rule",
+      items: [
+        {
+          type: "trigger",
+          id: "peek-knocks",
+          when: { knocks: { min: 1 } },
+          do: [{ tell: "偷看" }],
+        },
+      ],
+    });
     expect(crossErrs.some((e) => e.includes('"knocks"'))).toBe(true);
   });
 
@@ -877,7 +879,7 @@ describe("translateRules, mergeRuleLock, confirmRules and live play", () => {
       "pending",
       "pending",
     ]);
-    expect(checkLockRules(goodFiles).size).toBe(0);
+    expect(inspectRuleLock(goodFiles).findings.size).toBe(0);
 
     const stubborn = scriptedModel([
       translate(waits, tells),
@@ -889,9 +891,9 @@ describe("translateRules, mergeRuleLock, confirmRules and live play", () => {
       "pending",
       "pending",
     ]);
-    const found = checkLockRules(
+    const found = inspectRuleLock(
       new Map([...pkgFiles, [LOCK_FILE, bad.lockYaml]]),
-    );
+    ).findings;
     expect([...found.values()].map((f) => f.errors)).toEqual([[], []]);
     expect(
       describeRule(bad.package.rules[0]!, {
