@@ -1,17 +1,16 @@
 /**
  * Bridges @covel/core's Model contract to @covel/ai-provider's llm.toml
- * gateway. Each onRequest corresponds to one wire request: fallback and
- * adapter transport retries are off, a 1-attempt budget blocks adapter
- * resends, and this bridge owns retries (forced-tool fallback + 2 transient
- * retries after 1 s and 4 s).
+ * gateway. Each onRequest corresponds to one wire request: the gateway's
+ * fallback and transport retries are off, and this bridge owns retries
+ * (forced-tool fallback + 2 transient retries after 1 s and 4 s).
  */
 import { existsSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import timers from "node:timers/promises";
 import {
   AiProviderError,
   BUNDLED_MODEL_DB_PATH,
-  OutboundFetchError,
   createGateway,
   createModelDatabase,
   createPresetRegistry,
@@ -37,7 +36,7 @@ import type {
 
 const RETRY_DELAYS_MS = [1_000, 4_000] as const;
 const NO_RETRY_STATUSES = new Set([401, 402, 403, 429]);
-const SINGLE_ATTEMPT_TIMEOUT_MS = 120_000;
+const SINGLE_CALL_TIMEOUT_MS = 120_000;
 
 export interface TextGatewayInput {
   readonly presetId?: string;
@@ -70,7 +69,10 @@ export interface SlotTarget {
 
 export interface ModelBridgeOptions {
   readonly env?: Readonly<Record<string, string | undefined>>;
-  /** Called immediately before every wire request, including retries. */
+  /**
+   * Called once per wire request, before it is sent. The one request an adapter
+   * may repeat on its own is reported right after it.
+   */
   readonly onRequest?: () => void;
 }
 
@@ -205,8 +207,6 @@ export function modelFromGateway(
   let forcedToolRefused = false;
 
   return async (req: ModelRequest): Promise<ModelReply> => {
-    if (req.signal.aborted) throw abortError(req.signal.reason);
-
     const apiKeys = readEnvApiKeys(getEnv());
     let slotInfo: SlotMeta | undefined;
     try {
@@ -226,26 +226,29 @@ export function modelFromGateway(
 
     let retries = 0;
     for (;;) {
-      if (req.signal.aborted) throw abortError(req.signal.reason);
+      req.signal.throwIfAborted();
       options?.onRequest?.();
-      const deadline = Date.now() + SINGLE_ATTEMPT_TIMEOUT_MS;
+      const deadline = Date.now() + SINGLE_CALL_TIMEOUT_MS;
+      // The second attempt is for the Responses adapter, which sends a request
+      // again without encrypted reasoning when the model refuses it.
+      const budget = {
+        maxAttempts: 2,
+        attempts: 0,
+        deadline,
+        ceiling: deadline,
+      };
       const callOptions: GatewayOptions = {
         apiKeys,
         signal: req.signal,
         allowFallback: false,
         transportRetry: false,
-        requestBudget: {
-          maxAttempts: 1,
-          attempts: 0,
-          deadline,
-          ceiling: deadline,
-        },
+        requestBudget: budget,
       };
 
       try {
         return mapReply(await gateway.generateText(request, callOptions));
       } catch (err) {
-        if (req.signal.aborted) throw abortError(req.signal.reason);
+        req.signal.throwIfAborted();
         const statusCode = readStatusCode(err);
 
         if (
@@ -261,10 +264,14 @@ export function modelFromGateway(
           isTransientFailure(err, statusCode) &&
           retries < RETRY_DELAYS_MS.length
         ) {
-          await sleepWithAbort(RETRY_DELAYS_MS[retries++]!, req.signal);
+          await timers.setTimeout(RETRY_DELAYS_MS[retries++]!, undefined, {
+            signal: req.signal,
+          });
           continue;
         }
         throw sanitizeError(err, apiKeys, slotInfo?.apiKey, statusCode);
+      } finally {
+        if (budget.attempts > 1) options?.onRequest?.();
       }
     }
   };
@@ -416,67 +423,21 @@ function readStatusCode(err: unknown): number | undefined {
   return cause && cause !== err ? readStatusCode(cause) : undefined;
 }
 
-function isTransientFailure(
+/** A lost connection or a 5xx; the gateway marks the former as retriable. */
+const isTransientFailure = (
   err: unknown,
   statusCode: number | undefined,
-): boolean {
-  if (statusCode !== undefined) return statusCode >= 500 && statusCode <= 599;
-  if (err instanceof OutboundFetchError) return true;
-  if (
-    err instanceof AiProviderError &&
-    (!err.retriable || err.code !== "PROVIDER_ERROR")
-  )
-    return false;
-  for (let cur: unknown = err; cur && typeof cur === "object";) {
-    const e = cur as {
-      name?: string;
-      code?: string;
-      message?: string;
-      cause?: unknown;
-    };
-    if (
-      e.name === "OutboundFetchError" ||
-      (typeof e.code === "string" &&
-        /^(?:ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|EPIPE|UND_ERR_)/.test(
-          e.code,
-        )) ||
-      (typeof e.message === "string" &&
-        /ECONNRESET|ECONNREFUSED|ETIMEDOUT|fetch failed|socket hang up/i.test(
-          e.message,
-        ))
-    )
-      return true;
-    cur = e.cause !== cur ? e.cause : undefined;
-  }
-  return false;
-}
+): boolean =>
+  statusCode === undefined
+    ? err instanceof AiProviderError &&
+      err.code === "PROVIDER_ERROR" &&
+      err.retriable
+    : statusCode >= 500 && statusCode <= 599;
 
 const isForcedToolChoiceRejection = (err: unknown): boolean =>
   /tool[_\s-]?choice|forced tool|function[_\s-]?calling.*not supported/i.test(
     err instanceof Error ? err.message : String(err),
   );
-
-function abortError(reason: unknown): Error {
-  const err =
-    reason instanceof Error ? reason : new Error(String(reason ?? "Aborted"));
-  err.name = "AbortError";
-  return err;
-}
-
-function sleepWithAbort(ms: number, signal: AbortSignal): Promise<void> {
-  if (signal.aborted) return Promise.reject(abortError(signal.reason));
-  return new Promise((resolve, reject) => {
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(abortError(signal.reason));
-    };
-    const timer = setTimeout(() => {
-      signal.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    signal.addEventListener("abort", onAbort, { once: true });
-  });
-}
 
 function sanitizeError(
   err: unknown,
@@ -489,8 +450,5 @@ function sanitizeError(
     .sort((a, b) => b.length - a.length);
   let msg = err instanceof Error ? err.message : String(err);
   for (const s of secrets) msg = msg.split(s).join("[REDACTED]");
-  const clean = new ModelError(msg, statusCode);
-  if (err instanceof Error && err.name === "AbortError")
-    clean.name = "AbortError";
-  return clean;
+  return new ModelError(msg, statusCode);
 }

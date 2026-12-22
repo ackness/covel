@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import timers from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GatewayOptions, TextGenerationResult } from "@covel/ai-provider";
 import type { ModelRequest } from "@covel/core";
@@ -13,6 +14,11 @@ import {
   type TextGatewayInput,
 } from "../src/model.js";
 
+const realSleep = timers.setTimeout;
+/** Backoff waits end at once; the tests read how long each was meant to be. */
+let waits: number[] = [];
+let onWait: (() => void) | undefined;
+
 const tempDirs: string[] = [];
 
 function makeTempDir(): string {
@@ -22,6 +28,14 @@ function makeTempDir(): string {
 }
 
 beforeEach(() => {
+  waits = [];
+  onWait = undefined;
+  vi.spyOn(timers, "setTimeout").mockImplementation((ms, value, options) => {
+    waits.push(ms ?? 0);
+    const wait = realSleep(0, value, options);
+    onWait?.();
+    return wait;
+  });
   // Fail closed so no test can ever reach a real provider.
   vi.stubGlobal("fetch", () => {
     throw new Error("unexpected real network fetch in model.test.ts");
@@ -29,7 +43,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   while (tempDirs.length > 0) {
     rmSync(tempDirs.pop()!, { recursive: true, force: true });
@@ -98,7 +112,7 @@ describe("modelFromGateway", () => {
     });
     expect(calls[0]!.options?.allowFallback).toBe(false);
     expect(calls[0]!.options?.transportRetry).toBe(false);
-    expect(calls[0]!.options?.requestBudget?.maxAttempts).toBe(1);
+    expect(calls[0]!.options?.requestBudget?.maxAttempts).toBe(2);
     expect(reply.usage).toEqual({ input: 120, cachedInput: 80, output: 35 });
     expect(reply.toolCalls).toEqual([
       { id: "c1", name: "look", input: { ref: "mist-harbor#pier" } },
@@ -263,7 +277,7 @@ describe("modelFromGateway", () => {
     });
 
     const ac = new AbortController();
-    ac.abort("cancelled");
+    ac.abort(new Error("cancelled"));
     await expect(model(baseRequest({ signal: ac.signal }))).rejects.toThrow(
       /cancelled/,
     );
@@ -321,7 +335,7 @@ output = ["image"]
     );
   });
 
-  it("matches wire count 1:1 on 503 x3 (1s + 4s backoff), configured fallback, and Responses include 400", async () => {
+  it("matches wire count 1:1 on 503 x3 (1s + 4s backoff), configured fallback, and the Responses resend", async () => {
     const tomlPath = writeConfig(`
 [covel.primary]
 provider = "mockp"
@@ -347,7 +361,6 @@ features = ["function_calling"]
 `);
 
     // 1. 503 three times -> bridge retries twice (1s, 4s), total 3 wire calls == 3 onRequest hooks, never touches backup.
-    vi.useFakeTimers();
     const urls1: string[] = [];
     let hooks1 = 0;
     vi.stubGlobal("fetch", async (url: string) => {
@@ -360,10 +373,8 @@ features = ["function_calling"]
         hooks1 += 1;
       },
     });
-    const p1 = m1(baseRequest()).catch((e: unknown) => e);
-    await vi.advanceTimersByTimeAsync(1_000);
-    await vi.advanceTimersByTimeAsync(4_000);
-    const err1 = await p1;
+    const err1 = await m1(baseRequest()).catch((e: unknown) => e);
+    expect(waits).toEqual([1_000, 4_000]);
     expect(err1).toBeInstanceOf(ModelError);
     expect((err1 as Error).message).toContain("503");
     expect((err1 as ModelError).statusCode).toBe(503);
@@ -372,7 +383,6 @@ features = ["function_calling"]
     expect(urls1.every((u) => u.startsWith("https://primary.example"))).toBe(
       true,
     );
-    vi.useRealTimers();
 
     // 2. Non-retryable 401/402/403/429 never repeat and never fall back to backup.
     for (const status of [401, 402, 403, 429]) {
@@ -394,8 +404,8 @@ features = ["function_calling"]
       expect(hooks).toBe(1);
     }
 
-    // 3. OpenAI Responses 400 rejecting `include: ["reasoning.encrypted_content"]`:
-    // single-attempt requestBudget blocks the adapter's hidden second send.
+    // 3. A model that refuses encrypted reasoning still answers: the adapter sends
+    // the request again without it, and that second send is counted too.
     const respUrls: string[] = [];
     const respBodies: Record<string, unknown>[] = [];
     let respHooks = 0;
@@ -404,6 +414,18 @@ features = ["function_calling"]
       if (typeof init?.body === "string") {
         respBodies.push(JSON.parse(init.body) as Record<string, unknown>);
       }
+      if (respBodies.at(-1)?.include === undefined)
+        return jsonResponse({
+          id: "resp_1",
+          status: "completed",
+          output: [
+            {
+              type: "message",
+              role: "assistant",
+              content: [{ type: "output_text", text: "The pier is empty." }],
+            },
+          ],
+        });
       return jsonResponse(
         {
           error: {
@@ -420,14 +442,13 @@ features = ["function_calling"]
         respHooks += 1;
       },
     });
-    await expect(mResp(baseRequest())).rejects.toThrow();
+    expect((await mResp(baseRequest())).text).toBe("The pier is empty.");
     expect(respBodies[0]?.include).toContain("reasoning.encrypted_content");
-    expect(respUrls).toHaveLength(1);
-    expect(respHooks).toBe(1);
+    expect(respUrls).toHaveLength(2);
+    expect(respHooks).toBe(2);
   });
 
   it("stops waiting immediately when req.signal aborts during retry backoff", async () => {
-    vi.useFakeTimers();
     const tomlPath = writeConfig(`
 [covel.story]
 provider = "mockp"
@@ -447,11 +468,44 @@ features = ["function_calling"]
       },
     });
     const ac = new AbortController();
-    const p = m(baseRequest({ signal: ac.signal })).catch((e: unknown) => e);
-    await vi.advanceTimersByTimeAsync(200);
-    ac.abort("user aborted");
-    const err = await p;
+    onWait = () => ac.abort(new Error("user aborted"));
+    const err = await m(baseRequest({ signal: ac.signal })).catch(
+      (e: unknown) => e,
+    );
     expect((err as Error).name).toBe("AbortError");
     expect(hooks).toBe(1);
+  });
+
+  it("repeats a lost connection and passes a timeout through as it is", async () => {
+    const tomlPath = writeConfig(`
+[covel.story]
+provider = "mockp"
+model = "chat-a"
+baseUrl = "https://primary.example/v1"
+protocol = "openai-chat-v1"
+features = ["function_calling"]
+`);
+    let hooks = 0;
+    const m = modelFromSlot("story", tomlPath, {
+      env: { MOCKP_API_KEY: "test-key" },
+      onRequest: () => {
+        hooks += 1;
+      },
+    });
+
+    vi.stubGlobal("fetch", async () => {
+      throw new TypeError("fetch failed", {
+        cause: Object.assign(new Error("reset"), { code: "ECONNRESET" }),
+      });
+    });
+    await expect(m(baseRequest())).rejects.toThrow("ECONNRESET");
+    expect(hooks).toBe(3);
+
+    // The reason of a timed-out signal is a DOMException with a read-only name.
+    vi.stubGlobal("fetch", () => new Promise<Response>(() => {}));
+    const timedOut = await m(
+      baseRequest({ signal: AbortSignal.timeout(20) }),
+    ).catch((e: unknown) => e);
+    expect((timedOut as Error).name).toBe("TimeoutError");
   });
 });
