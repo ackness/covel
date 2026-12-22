@@ -770,9 +770,15 @@ importers:
 
   packages/kit:
     dependencies:
+      '@covel/ai-provider':
+        specifier: workspace:*
+        version: link:../ai-provider
       '@covel/core':
         specifier: workspace:*
         version: link:../core
+      yaml:
+        specifier: 'catalog:'
+        version: 2.9.1
     devDependencies:
       '@types/node':
         specifier: 'catalog:'

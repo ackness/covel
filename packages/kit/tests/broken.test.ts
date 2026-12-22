@@ -14,6 +14,7 @@ interface ExpectedProblem {
   readonly line: number;
   readonly item?: string;
   readonly field?: string;
+  readonly hintContains?: string;
   readonly exitCode: 0 | 1;
 }
 
@@ -65,6 +66,7 @@ describe("covel check on deliberately broken packages", () => {
         file: "package.yaml",
         line: 2,
         field: "needs",
+        hintContains: "add it with --with <dir>",
         exitCode: 1,
       },
     ],
@@ -179,7 +181,8 @@ describe("covel check on deliberately broken packages", () => {
       },
     ],
   ])("reports exact file, line, item and field for %s", (name, expected) => {
-    const res = checkPackages([path.join(brokenDir, name)]);
+    const dir = path.join(brokenDir, name);
+    const res = checkPackages([dir]);
     expect(res.exitCode).toBe(expected.exitCode);
     expect(res.problems).toContainEqual(
       expect.objectContaining({
@@ -190,12 +193,20 @@ describe("covel check on deliberately broken packages", () => {
         field: expected.field,
       }),
     );
+
+    const clickable = `${dir}/${expected.file}:${expected.line}`;
     const prefix =
       expected.item && expected.field
-        ? `${expected.file}:${expected.line} ${expected.item}.${expected.field}`
+        ? `  ${clickable} ${expected.item}.${expected.field}`
         : expected.field
-          ? `${expected.file}:${expected.line} ${expected.field}`
-          : `${expected.file}:${expected.line}`;
-    expect(res.output).toContain(prefix);
+          ? `  ${clickable} ${expected.field}`
+          : `  ${clickable}`;
+    const lines = res.output.split("\n");
+    // Summary line comes first, then indented clickable problem lines.
+    expect(lines[0]).not.toMatch(/^\s/);
+    expect(lines.some((line) => line.startsWith(prefix))).toBe(true);
+    if (expected.hintContains) {
+      expect(res.output).toContain(expected.hintContains);
+    }
   });
 });

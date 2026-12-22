@@ -113,8 +113,8 @@ describe("library/ packages", () => {
     });
   });
 
-  it("passes check for mist-harbor-weather with --with mist-harbor and weather, and all four together", () => {
-    const cli = runCli([
+  it("passes check for mist-harbor-weather with --with mist-harbor and weather, and all four together", async () => {
+    const cli = await runCli([
       "check",
       libDir("mist-harbor-weather"),
       "--with",
@@ -124,6 +124,18 @@ describe("library/ packages", () => {
     ]);
     expect(cli.exitCode).toBe(0);
     expect(cli.stdout).toBe("mist-harbor-weather: 3 items, no problems");
+
+    // Without --with, the inactive package still reports its loaded item count
+    // and hints to add the missing needs with --with <dir>.
+    const alone = checkPackages([libDir("mist-harbor-weather")]);
+    expect(alone.exitCode).toBe(1);
+    expect(alone.output.split("\n")[0]).toBe(
+      "mist-harbor-weather: 3 items, 1 error",
+    );
+    expect(alone.output).toContain("add it with --with <dir>");
+    expect(alone.output).toContain(
+      `  ${libDir("mist-harbor-weather")}/package.yaml:5 needs`,
+    );
 
     const all = checkPackages([
       libDir("mist-harbor"),

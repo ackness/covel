@@ -13,7 +13,9 @@
     "clean": "node ../../scripts/remove-paths.mjs dist"
   },
   "dependencies": {
-    "@covel/core": "workspace:*"
+    "@covel/ai-provider": "workspace:*",
+    "@covel/core": "workspace:*",
+    "yaml": "catalog:"
   },
   "devDependencies": {
     "@types/node": "catalog:",
