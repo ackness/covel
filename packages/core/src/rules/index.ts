@@ -1,4 +1,5 @@
 export {
+  describeEffect,
   describeRule,
   describeRuleItems,
   flatText,
@@ -7,13 +8,14 @@ export {
   type PlainLanguage,
 } from "./describe.js";
 export {
-  checkLockRules,
   confirmRules,
+  inspectRuleLock,
   mergeRuleLock,
   type ConfirmFailure,
   type ConfirmRulesResult,
   type MergeRuleLockResult,
   type RuleFindings,
+  type RuleLockInspection,
 } from "./lock.js";
 export {
   translateRules,

@@ -27,10 +27,11 @@ export {
   type ResolvedRef,
 } from "./items/index.js";
 export {
-  checkLockRules,
   confirmRules,
+  describeEffect,
   describeRule,
   describeRuleItems,
+  inspectRuleLock,
   mergeRuleLock,
   pickPlainLanguage,
   translateRules,
@@ -40,6 +41,7 @@ export {
   type MergeRuleLockResult,
   type PlainLanguage,
   type RuleFindings,
+  type RuleLockInspection,
   type TranslateRulesOptions,
   type TranslateRulesResult,
 } from "./rules/index.js";

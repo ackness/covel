@@ -6,7 +6,7 @@ import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type { PackageFiles } from "@covel/core";
 
-const MAX_BYTES = 1_048_576;
+export const MAX_PACKAGE_FILE_BYTES = 1_048_576;
 const MAX_FILES = 2_000;
 const UTF8 = new TextDecoder("utf-8", { fatal: true });
 
@@ -47,7 +47,7 @@ export function readPackageDir(dir: string): PackageFiles {
       count += 1;
       if (count > MAX_FILES)
         throw new Error(`package exceeds the limit of ${MAX_FILES} files`);
-      if (stat.size > MAX_BYTES)
+      if (stat.size > MAX_PACKAGE_FILE_BYTES)
         throw new Error(`file exceeds 1 MB (${stat.size} bytes): ${rel}`);
 
       const top = rel.split("/", 1)[0]!;

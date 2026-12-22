@@ -1,41 +1,45 @@
 /**
- * Checking, merging and confirming what `covel.lock.yaml` holds. Every entry is
+ * Checking, merging and confirming what `covel.lock.yaml` holds for both
+ * `type: rule` sentences and `effect` fields of typed items. Every entry is
  * checked alone, by reading the package as a game would. So a mistake always
  * belongs to one sentence, and none can lean on the counter of another.
  */
 import {
   buildLibrary,
+  effectSentenceInItem,
   formatRuleLock,
   loadPackage,
   LOCK_FILE,
-  normalizeSentence,
   readRawRuleLock,
   stuckTriggers,
 } from "../items/index.js";
-import {
-  formatRef,
-  idFromName,
-  isItemId,
-  numberedId,
-  parseRef,
-} from "../refs.js";
 import type {
-  Json,
+  Library,
   LoadedPackage,
-  LoadedRule,
   LockEffectEntry,
   LockRuleEntry,
   PackageFiles,
   PackageInfo,
   Problem,
 } from "../types.js";
-import { isRecord } from "../values.js";
 import { formatTranslationFailure, pickPlainLanguage } from "./describe.js";
-
-export type RawRuleItem = Readonly<Record<string, Json>>;
+import { renameRuleItems, wordsIn } from "./rename.js";
+import {
+  discoverEffects,
+  effectKey,
+  effectToSentence,
+  entryToCandidate,
+  ruleKey,
+  ruleToSentence,
+  sameEntry,
+  type LockCandidate,
+  type LockEntry,
+  type RuleSentence,
+} from "./sentences.js";
 
 export interface ConfirmFailure {
   readonly number: number;
+  readonly kind: "rule" | "effect";
   readonly sentence: string;
   readonly errors: readonly string[];
 }
@@ -43,6 +47,7 @@ export interface ConfirmFailure {
 interface Failed {
   readonly ok: false;
   readonly error: string;
+  readonly loadErrors?: readonly Problem[];
 }
 
 export interface RuleLockUpdate {
@@ -56,46 +61,77 @@ export interface RuleLockUpdate {
 export type MergeRuleLockResult = RuleLockUpdate | Failed;
 
 export type ConfirmRulesResult =
-  /** `confirmed`: numbers of the rules, from 1. */
+  /** `confirmed`: numbers in the unified list (rules then effects), from 1. */
   | (RuleLockUpdate & { readonly confirmed: readonly number[] })
   | (Failed & { readonly failures?: readonly ConfirmFailure[] });
 
 /** An answer for one sentence, and what the lock said about it when it was asked. */
 export interface RuleTranslation {
-  readonly before: LockRuleEntry | undefined;
-  readonly entry: LockRuleEntry;
+  readonly before: LockEntry | undefined;
+  readonly entry: LockEntry;
+}
+
+interface CheckSentenceOptions {
+  /** Replace errors from other packages with a generic message so secrets never leak to models. */
+  readonly redactForeign?: boolean;
 }
 
 export interface OpenRuleLock {
   readonly ok: true;
   readonly pkg: LoadedPackage;
   readonly info: PackageInfo;
-  /** The first thing in the author's files that cannot be read. */
-  readonly unreadable: string | undefined;
-  /** Every name in the author's items, also of what they refer to in vain. */
+  /** Source load errors across the target package (excluding lock) and every `--with` package. */
+  readonly loadErrors: readonly Problem[];
+  /** Every name in the author's items and existing lock effects. */
   readonly authorNames: ReadonlySet<string>;
-  readonly entryOf: (rule: LoadedRule) => LockRuleEntry | undefined;
-  /** Entries whose sentence is gone. */
-  readonly stale: readonly LockRuleEntry[];
-  /** Existing effect entries in the lock, preserved untouched when rewriting rules. */
-  readonly effects: readonly LockEffectEntry[];
-  /** What is wrong with the items of one rule, as if only that one was confirmed. */
+  /** Unified list: rules first, then effects in item order then type field order. */
+  readonly sentences: readonly RuleSentence[];
+  readonly entryOf: (sentence: RuleSentence) => LockEntry | undefined;
+  /** Rule entries whose sentence is gone. */
+  readonly staleRules: readonly LockRuleEntry[];
+  /** Original lock effects in file order. */
+  readonly rawEffects: readonly LockEffectEntry[];
+  /** Keys of entries in `rawEffects` whose sentence is no longer present in source. */
+  readonly staleEffectKeys: ReadonlySet<string>;
+  /** Count of lock effects still in source that are currently unused (unloaded or non-effect type). */
+  readonly inactiveEffects: number;
+  /** Package IDs in `suggests` that are not currently active. */
+  readonly missingSuggests: readonly string[];
+  /** What is wrong with one rule or effect, as if only that one was confirmed. */
   readonly check: (
-    rule: LoadedRule,
-    items: readonly RawRuleItem[] | undefined,
+    sentence: RuleSentence,
+    candidate: LockCandidate,
+    opts?: CheckSentenceOptions,
   ) => string[];
-  /** Which rules can never act once all of these are in force, by normalized sentence. */
+  /** Which sentences can never act once all of these are in force, by sentence key. */
   readonly stuck: (
-    entries: Iterable<LockRuleEntry>,
+    entries: Iterable<LockEntry>,
   ) => ReadonlyMap<string, StuckRule>;
 }
 
-/** A rule that waits for a value which nothing ever sets. */
+/** A rule or effect that waits for a value which nothing ever sets. */
 export interface StuckRule {
   /** Whether that is so for only some of its triggers. */
   readonly partly: boolean;
   /** Refs of the states it waits for. */
   readonly states: readonly string[];
+}
+
+export interface RuleFindings {
+  readonly errors: readonly string[];
+  readonly stuck?: StuckRule;
+}
+
+export interface RuleLockInspection {
+  readonly package: LoadedPackage;
+  readonly library: Library;
+  readonly sentences: readonly RuleSentence[];
+  readonly findings: ReadonlyMap<number, RuleFindings>;
+  /** Lock effect entries still in source that are currently unused. */
+  readonly inactiveEffects: number;
+  readonly missingSuggests: readonly string[];
+  /** Source load errors across the target package (excluding lock) and `--with` packages. */
+  readonly loadErrors: readonly Problem[];
 }
 
 const fail = (error: string): Failed => ({ ok: false, error });
@@ -132,123 +168,298 @@ export function openRuleLock(
   };
   const plain = read();
   const known = new Set(plain.errors.map(problemKey));
+  const loadErrors = collectLoadErrors(plain.loaded, withPackages);
 
-  const check: OpenRuleLock["check"] = (rule, items = []) => {
-    const { sentence } = rule;
-    const { loaded, library, errors } = read(
-      formatRuleLock({
-        rules: [{ sentence, confirmed: true, items }],
-        effects: [],
-      }),
-    );
-    if (!library.packages.some((p) => p.id === info.id))
-      return errors.filter((p) => p.package === info.id).map(formatProblem);
-    const fresh = errors.filter((p) => !known.has(problemKey(p)));
-    if (fresh.length > 0) return [...new Set(fresh.map(formatProblem))];
-
-    const own = loaded.rules.find((r) => r.sentence === sentence)?.items ?? [];
-    const found = own.some((i) => i.type === "trigger")
-      ? []
-      : ['needs at least one "trigger"'];
-    const states = new Set<string>();
-    for (const item of own) {
-      if (item.type !== "state") continue;
-      states.add(item.ref);
-      // Adding to an empty value is refused, so such a counter never counts.
-      if (item.initial === null)
-        found.push(`state "${item.id}" needs a "value" to start with`);
-    }
-    for (const { ref } of own) {
-      const item = library.items.get(ref);
-      if (item?.type !== "trigger") continue;
-      const actions = item.outcomes.flatMap((o) => o.do);
-      if (actions.some((a) => a.kind === "reveal" && states.has(a.item)))
-        found.push(
-          `"${item.id}" cannot "reveal" the hidden state of this rule`,
-        );
-    }
-    return found;
-  };
-
-  const preservedEffects: LockEffectEntry[] = lock.effects.map(
+  const ruleEntries = new Map<string, LockRuleEntry>(
+    lock.entries.map(({ line: _line, ...e }) => [ruleKey(e.sentence), e]),
+  );
+  const rawEffects: LockEffectEntry[] = lock.effects.map(
     ({ line: _line, ...entry }) => entry,
   );
+  const effectEntries = new Map<string, LockEffectEntry>(
+    rawEffects.map((e) => [effectKey(e.item, e.field, e.sentence), e]),
+  );
+
+  const activeEffects = discoverEffects(
+    plain.loaded,
+    plain.library,
+    effectEntries,
+    info.kind,
+  );
+  const activeEffectByKey = new Map(
+    activeEffects.map((e) => [effectKey(e.itemId, e.field, e.sentence), e]),
+  );
+  const sentences: RuleSentence[] = [
+    ...pkg.rules.map(ruleToSentence),
+    ...activeEffects.map(effectToSentence),
+  ];
+
+  const readIsolated = (lockYaml: string, redactForeign: boolean) => {
+    const res = read(lockYaml);
+    if (!res.library.packages.some((p) => p.id === info.id)) {
+      return {
+        ...res,
+        freshErrors: res.errors
+          .filter((p) => p.package === info.id)
+          .map(formatProblem),
+      };
+    }
+    const fresh = res.errors.filter((p) => !known.has(problemKey(p)));
+    return {
+      ...res,
+      freshErrors: [
+        ...new Set(
+          fresh.map((p) => formatCheckProblem(p, info.id, redactForeign)),
+        ),
+      ],
+    };
+  };
+
+  const check: OpenRuleLock["check"] = (sentence, candidate, opts) => {
+    const redact = opts?.redactForeign === true;
+    if (sentence.kind === "rule") {
+      const items = candidate.kind === "rule" ? (candidate.items ?? []) : [];
+      const { loaded, library, freshErrors } = readIsolated(
+        formatRuleLock({
+          rules: [{ sentence: sentence.sentence, confirmed: true, items }],
+          effects: [],
+        }),
+        redact,
+      );
+      if (freshErrors.length > 0) return freshErrors;
+
+      const own =
+        loaded.rules.find((r) => r.sentence === sentence.sentence)?.items ?? [];
+      const found = own.some((i) => i.type === "trigger")
+        ? []
+        : ['needs at least one "trigger"'];
+      const states = new Set<string>();
+      for (const item of own) {
+        if (item.type !== "state") continue;
+        states.add(item.ref);
+        // Adding to an empty value is refused, so such a counter never counts.
+        if (item.initial === null)
+          found.push(`state "${item.id}" needs a "value" to start with`);
+      }
+      for (const { ref } of own) {
+        const item = library.items.get(ref);
+        if (item?.type !== "trigger") continue;
+        const actions = item.outcomes.flatMap((o) => o.do);
+        if (actions.some((a) => a.kind === "reveal" && states.has(a.item)))
+          found.push(
+            `"${item.id}" cannot "reveal" the hidden state of this rule`,
+          );
+      }
+      return found;
+    }
+
+    const eff = sentence.effect;
+    const rawEffect =
+      candidate.kind === "effect" ? candidate.effect : undefined;
+    if (!rawEffect) return ['missing "effect" definition'];
+    const { library, freshErrors } = readIsolated(
+      formatRuleLock({
+        rules: [],
+        effects: [
+          {
+            item: eff.itemId,
+            field: eff.field,
+            sentence: eff.sentence,
+            ...(eff.after !== undefined ? { after: eff.after } : {}),
+            confirmed: true,
+            effect: rawEffect,
+          },
+        ],
+      }),
+      redact,
+    );
+    if (freshErrors.length > 0) return freshErrors;
+
+    const item = library.items.get(eff.itemRef);
+    if (item?.type !== "other" || !item.effects?.[eff.field]) {
+      return ["effect did not load cleanly"];
+    }
+    return [];
+  };
 
   const stuck: OpenRuleLock["stuck"] = (some) => {
-    const rules = [...some]
-      .filter((e) => e.items)
-      .map((e) => ({ ...e, confirmed: true }));
-    const { loaded, library } = read(
-      formatRuleLock({ rules, effects: preservedEffects }),
-    );
+    const rules: LockRuleEntry[] = [];
+    const effects: LockEffectEntry[] = [];
+    for (const item of some) {
+      if (item.kind === "rule") {
+        if (item.entry.items) rules.push({ ...item.entry, confirmed: true });
+      } else if (item.entry.effect) {
+        const active = activeEffectByKey.get(
+          effectKey(item.entry.item, item.entry.field, item.entry.sentence),
+        );
+        const { after: _oldAfter, ...rest } = item.entry;
+        const nextAfter = active ? active.after : item.entry.after;
+        effects.push({
+          ...rest,
+          ...(nextAfter !== undefined ? { after: nextAfter } : {}),
+          confirmed: true,
+        });
+      }
+    }
+    const { loaded, library } = read(formatRuleLock({ rules, effects }));
     const coded = new Set(
       [loaded, ...withPackages].filter((p) => p.hasCode).map((p) => p.info?.id),
     );
-    const found = new Map(
-      stuckTriggers(library.items, (id) => coded.has(id))
+    const allStuck = stuckTriggers(library.items, (id) => coded.has(id));
+    const foundTriggers = new Map(
+      allStuck
         .filter((s) => s.kind === "trigger")
         .map((s) => [s.trigger.ref, s.states] as const),
     );
     const out = new Map<string, StuckRule>();
     for (const { sentence, items } of loaded.rules) {
       const own = items.filter((i) => i.type === "trigger");
-      const waiting = own.filter((i) => found.has(i.ref));
+      const waiting = own.filter((i) => foundTriggers.has(i.ref));
       if (waiting.length === 0) continue;
-      out.set(normalizeSentence(sentence), {
+      out.set(ruleKey(sentence), {
         partly: waiting.length < own.length,
-        states: [...new Set(waiting.flatMap((i) => found.get(i.ref)!))],
+        states: [...new Set(waiting.flatMap((i) => foundTriggers.get(i.ref)!))],
+      });
+    }
+    for (const entry of allStuck) {
+      if (entry.kind !== "effect" || entry.item.package !== info.id) continue;
+      const active = activeEffects.find(
+        (e) => e.itemId === entry.item.id && e.field === entry.field,
+      );
+      if (!active) continue;
+      out.set(effectKey(active.itemId, active.field, active.sentence), {
+        partly: false,
+        states: entry.states,
       });
     }
     return out;
   };
 
-  const entries = new Map(
-    lock.entries.map((e) => [normalizeSentence(e.sentence), e]),
-  );
-  const seen = new Set(pkg.rules.map((r) => normalizeSentence(r.sentence)));
-  const unreadable = plain.loaded.problems.find((p) => p.level === "error");
+  const seenRules = new Set(pkg.rules.map((r) => ruleKey(r.sentence)));
+  const staleRules: LockRuleEntry[] = lock.entries
+    .filter((e) => !seenRules.has(ruleKey(e.sentence)))
+    .map(({ line: _line, ...entry }) => entry);
+
+  const activePkgIds = new Set(plain.library.packages.map((p) => p.id));
+  const ownItemsById = new Map(plain.loaded.items.map((i) => [i.id, i]));
+
+  const staleEffectKeys = new Set<string>();
+  let inactiveEffects = 0;
+  for (const entry of rawEffects) {
+    const key = effectKey(entry.item, entry.field, entry.sentence);
+    if (activeEffectByKey.has(key)) continue;
+    // Staleness depends only on the source package; any sentence still in source stays verbatim.
+    if (!effectSentenceInItem(entry, ownItemsById.get(entry.item))) {
+      staleEffectKeys.add(key);
+    } else {
+      inactiveEffects++;
+    }
+  }
+
   return {
     ok: true,
     pkg,
     info,
-    unreadable:
-      unreadable && `${unreadable.file}: ${formatProblem(unreadable)}`,
-    authorNames: wordsIn(plain.loaded.items),
-    entryOf: (rule) => entries.get(normalizeSentence(rule.sentence)),
-    stale: lock.entries.filter((e) => !seen.has(normalizeSentence(e.sentence))),
-    effects: preservedEffects,
+    loadErrors,
+    authorNames: new Set([
+      ...wordsIn(plain.loaded.items),
+      ...wordsIn(rawEffects.map((e) => e.effect)),
+    ]),
+    sentences,
+    entryOf: (sentence) => {
+      if (sentence.kind === "rule") {
+        const entry = ruleEntries.get(sentence.key);
+        return entry ? { kind: "rule", entry } : undefined;
+      }
+      const entry = effectEntries.get(sentence.key);
+      return entry ? { kind: "effect", entry } : undefined;
+    },
+    staleRules,
+    rawEffects,
+    staleEffectKeys,
+    inactiveEffects,
+    missingSuggests: info.suggests.filter((id) => !activePkgIds.has(id)),
     check,
     stuck,
   };
 }
 
-export interface RuleFindings {
-  readonly errors: readonly string[];
-  readonly stuck?: StuckRule;
+/** Inspects all rules and active effects of a package for listing and reporting. */
+export function inspectRuleLock(
+  files: PackageFiles,
+  withPackages: readonly LoadedPackage[] = [],
+): RuleLockInspection {
+  const lock = openRuleLock(files, withPackages);
+  if (lock.ok) {
+    const library = buildLibrary([lock.pkg, ...withPackages], {
+      code: "unchecked",
+    });
+    return {
+      package: lock.pkg,
+      library,
+      sentences: lock.sentences,
+      findings: checkLockSentences(lock),
+      inactiveEffects: lock.inactiveEffects,
+      missingSuggests: lock.missingSuggests,
+      loadErrors: lock.loadErrors,
+    };
+  }
+
+  const pkg = loadPackage(files);
+  const library = buildLibrary([pkg, ...withPackages], { code: "unchecked" });
+  const activePkgIds = new Set(library.packages.map((p) => p.id));
+  const missingSuggests =
+    pkg.info?.suggests.filter((id) => !activePkgIds.has(id)) ?? [];
+
+  let sentences: RuleSentence[] = pkg.rules.map(ruleToSentence);
+  let loadErrors: Problem[];
+  if (pkg.info) {
+    const own = new Map(files);
+    own.delete(LOCK_FILE);
+    const plainLoaded = loadPackage(own);
+    const plainLib = buildLibrary([plainLoaded, ...withPackages], {
+      code: "unchecked",
+    });
+    const effects = discoverEffects(
+      plainLoaded,
+      plainLib,
+      new Map(),
+      pkg.info.kind,
+    );
+    sentences = [...sentences, ...effects.map(effectToSentence)];
+    loadErrors = collectLoadErrors(plainLoaded, withPackages);
+  } else {
+    loadErrors = collectLoadErrors(pkg, withPackages);
+  }
+  return {
+    package: pkg,
+    library,
+    sentences,
+    findings: new Map(),
+    inactiveEffects: 0,
+    missingSuggests,
+    loadErrors,
+  };
 }
 
-/** What is wrong with the translated rules of a package, by index in `rules`. */
-export function checkLockRules(
-  files: PackageFiles,
-  withPackages?: readonly LoadedPackage[],
-): Map<number, RuleFindings> {
+function checkLockSentences(lock: OpenRuleLock): Map<number, RuleFindings> {
   const out = new Map<number, RuleFindings>();
-  const lock = openRuleLock(files, withPackages);
-  if (!lock.ok) return out;
-  const { rules } = lock.pkg;
-  const allStuck = lock.stuck(rules.flatMap((r) => lock.entryOf(r) ?? []));
-  rules.forEach((rule, i) => {
-    const items = lock.entryOf(rule)?.items;
-    const errors = items ? lock.check(rule, items) : [];
-    const stuck = allStuck.get(normalizeSentence(rule.sentence));
-    if (errors.length > 0 || stuck)
+  const allEntries = lock.sentences.flatMap((s) => lock.entryOf(s) ?? []);
+  const allStuck = lock.stuck(allEntries);
+  lock.sentences.forEach((sentence, i) => {
+    const entry = lock.entryOf(sentence);
+    const candidate = entry ? entryToCandidate(entry) : undefined;
+    const errors = candidate ? lock.check(sentence, candidate) : [];
+    const stuck = allStuck.get(sentence.key);
+    if (errors.length > 0 || stuck) {
       out.set(i, { errors, ...(stuck ? { stuck } : {}) });
+    }
   });
   return out;
 }
 
 /**
- * Puts new translations, by normalized sentence, into the lock of the package as
+ * Puts new translations, by sentence key, into the lock of the package as
  * it is now, which may have changed since they were asked for.
  */
 export function mergeRuleLock(options: {
@@ -258,36 +469,120 @@ export function mergeRuleLock(options: {
 }): MergeRuleLockResult {
   const lock = openRuleLock(options.files, options.withPackages);
   if (!lock.ok) return lock;
+  if (lock.loadErrors.length > 0) {
+    return {
+      ...fail(formatLoadErrors(lock.loadErrors)),
+      loadErrors: lock.loadErrors,
+    };
+  }
   const { info } = lock;
 
-  const plan = lock.pkg.rules.map((rule) => {
-    const entry = lock.entryOf(rule);
-    const answer = options.translations.get(normalizeSentence(rule.sentence));
+  const plan = lock.sentences.map((sentence) => {
+    const entry = lock.entryOf(sentence);
+    const answer = options.translations.get(sentence.key);
     // Somebody else dealt with it in the meantime: that stands.
     const stands = answer && !sameEntry(answer.before, entry);
-    return { rule, entry, fresh: stands ? undefined : answer?.entry };
+    return { sentence, entry, fresh: stands ? undefined : answer?.entry };
   });
-  // Their sentences may only be out of sight while a file cannot be read.
-  const stale = lock.unreadable ? lock.stale : [];
+
+  const rulePlans = plan.filter((p) => p.sentence.kind === "rule");
+  const effectPlans = plan.filter((p) => p.sentence.kind === "effect");
+
+  // Existing lock effects are already in `lock.authorNames`; only add newly translated effects.
   const taken = new Set([
     ...lock.authorNames,
-    ...wordsIn(plan.filter((p) => !p.fresh).map((p) => p.entry?.items)),
-    ...wordsIn(stale.map((e) => e.items)),
+    ...wordsIn(
+      rulePlans
+        .filter((p) => !p.fresh)
+        .map((p) =>
+          p.entry?.kind === "rule" ? p.entry.entry.items : undefined,
+        ),
+    ),
+    ...wordsIn(
+      effectPlans.map((p) =>
+        p.fresh?.kind === "effect" ? p.fresh.entry.effect : undefined,
+      ),
+    ),
   ]);
-  const next = plan.map(({ rule, entry, fresh }) => {
-    if (!fresh?.items) return fresh ?? entry;
-    const { sentence } = rule;
-    const items = renameRuleItems(fresh.items, taken, info.id);
-    const errors = lock.check(rule, items);
-    if (errors.length === 0) return { sentence, confirmed: false, items };
-    const language = pickPlainLanguage(info.language, sentence);
+
+  const nextRules = rulePlans.map(({ sentence, entry, fresh }) => {
+    const existing = entry?.kind === "rule" ? entry.entry : undefined;
+    const incoming = fresh?.kind === "rule" ? fresh.entry : undefined;
+    if (!incoming?.items) return incoming ?? existing;
+    const items = renameRuleItems(incoming.items, taken, info.id);
+    const errors = lock.check(
+      sentence,
+      { kind: "rule", items },
+      { redactForeign: true },
+    );
+    if (errors.length === 0)
+      return { sentence: sentence.sentence, confirmed: false, items };
+    const language = pickPlainLanguage(info.language, sentence.sentence);
     const missing = formatTranslationFailure(errors.join("; "), language);
-    return { sentence, missing };
+    return { sentence: sentence.sentence, missing };
   });
-  return updated(options.files, lock, [...next, ...stale]);
+
+  const freshEffects = new Map<string, LockEffectEntry>();
+  for (const { sentence, fresh } of effectPlans) {
+    const incoming = fresh?.kind === "effect" ? fresh.entry : undefined;
+    if (!incoming) continue;
+    if (!incoming.effect) {
+      freshEffects.set(sentence.key, incoming);
+      continue;
+    }
+    const eff = (sentence as Extract<RuleSentence, { kind: "effect" }>).effect;
+    const errors = lock.check(
+      sentence,
+      { kind: "effect", effect: incoming.effect },
+      { redactForeign: true },
+    );
+    const base = {
+      item: eff.itemId,
+      field: eff.field,
+      sentence: eff.sentence,
+      ...(eff.after !== undefined ? { after: eff.after } : {}),
+    };
+    if (errors.length === 0) {
+      freshEffects.set(sentence.key, {
+        ...base,
+        confirmed: false,
+        effect: incoming.effect,
+      });
+    } else {
+      const language = pickPlainLanguage(info.language, eff.sentence);
+      const missing = formatTranslationFailure(
+        errors.join("; "),
+        language,
+        "effect",
+      );
+      freshEffects.set(sentence.key, { ...base, missing });
+    }
+  }
+
+  // Keep existing effect order in-place, prune stale entries, and append new ones in discovery order.
+  const placed = new Set<string>();
+  const nextEffects: LockEffectEntry[] = [];
+  for (const entry of lock.rawEffects) {
+    const key = effectKey(entry.item, entry.field, entry.sentence);
+    if (lock.staleEffectKeys.has(key)) continue;
+    const replacement = freshEffects.get(key);
+    if (replacement) {
+      placed.add(key);
+      nextEffects.push(replacement);
+    } else {
+      nextEffects.push(entry);
+    }
+  }
+  for (const { sentence } of effectPlans) {
+    if (placed.has(sentence.key)) continue;
+    const added = freshEffects.get(sentence.key);
+    if (added) nextEffects.push(added);
+  }
+
+  return updated(options.files, lock, nextRules, nextEffects);
 }
 
-/** Puts pending rules in force, all of the chosen ones or none. */
+/** Puts pending rules and effects in force, all of the chosen ones or none. */
 export function confirmRules(
   files: PackageFiles,
   selector: "all" | readonly number[],
@@ -295,53 +590,131 @@ export function confirmRules(
 ): ConfirmRulesResult {
   const lock = openRuleLock(files, withPackages);
   if (!lock.ok) return lock;
-  const { rules } = lock.pkg;
+  if (lock.loadErrors.length > 0) {
+    return {
+      ...fail(formatLoadErrors(lock.loadErrors)),
+      loadErrors: lock.loadErrors,
+    };
+  }
+  const { sentences } = lock;
+  const hasEffects = sentences.some((s) => s.kind === "effect");
 
   const confirmed =
     selector === "all"
-      ? rules.flatMap((r, i) => (r.status === "pending" ? [i + 1] : []))
+      ? sentences.flatMap((s, i) => (s.status === "pending" ? [i + 1] : []))
       : [...new Set(selector)].sort((a, b) => a - b);
   const failures: ConfirmFailure[] = [];
   for (const number of confirmed) {
-    const rule = rules[number - 1];
-    if (!rule)
+    const sentence = sentences[number - 1];
+    if (!sentence) {
       return fail(
-        `rule number ${number} is out of range (package has ${rules.length})`,
+        `${hasEffects ? "entry" : "rule"} number ${number} is out of range (package has ${sentences.length})`,
       );
-    if (rule.status !== "pending")
+    }
+    if (sentence.status !== "pending") {
+      const label = sentence.kind === "rule" ? "rule" : "effect";
+      const target = hasEffects ? "entries" : "rules";
       return fail(
-        `rule #${number} is ${rule.status}, not pending; only pending rules can be confirmed`,
+        `${label} #${number} is ${sentence.status}, not pending; only pending ${target} can be confirmed`,
       );
-    const errors = lock.check(rule, lock.entryOf(rule)?.items);
-    if (errors.length > 0)
-      failures.push({ number, sentence: rule.sentence, errors });
+    }
+    const entry = lock.entryOf(sentence);
+    const candidate = entry ? entryToCandidate(entry) : undefined;
+    const errors = candidate
+      ? lock.check(sentence, candidate)
+      : ["missing lock entry"];
+    if (errors.length > 0) {
+      failures.push({
+        number,
+        kind: sentence.kind,
+        sentence: sentence.sentence,
+        errors,
+      });
+    }
   }
   if (failures.length > 0) {
     const error = failures
-      .map((f) => `rule #${f.number}: ${f.errors.join("; ")}`)
+      .map((f) => `${f.kind} #${f.number}: ${f.errors.join("; ")}`)
       .join("\n");
     return { ...fail(error), failures };
   }
 
   const chosen = new Set(confirmed);
-  const next = rules.map((rule, i) => {
-    const entry = lock.entryOf(rule);
-    return entry && chosen.has(i + 1) ? { ...entry, confirmed: true } : entry;
+  const nextRules: (LockRuleEntry | undefined)[] = [];
+  const confirmedEffects = new Map<string, string | undefined>();
+  sentences.forEach((sentence, i) => {
+    const isChosen = chosen.has(i + 1);
+    if (sentence.kind === "rule") {
+      const entry = lock.entryOf(sentence);
+      const ruleEntry = entry?.kind === "rule" ? entry.entry : undefined;
+      nextRules.push(
+        ruleEntry && isChosen ? { ...ruleEntry, confirmed: true } : ruleEntry,
+      );
+    } else if (isChosen) {
+      confirmedEffects.set(sentence.key, sentence.effect.after);
+    }
   });
-  return { ...updated(files, lock, [...next, ...lock.stale]), confirmed };
+
+  // Confirm touches only chosen effects in-place; all other effects stay verbatim and in order.
+  const nextEffects = lock.rawEffects.map((entry) => {
+    const key = effectKey(entry.item, entry.field, entry.sentence);
+    if (!confirmedEffects.has(key)) return entry;
+    const nextAfter = confirmedEffects.get(key);
+    const { after: _oldAfter, ...rest } = entry;
+    return {
+      ...rest,
+      ...(nextAfter !== undefined ? { after: nextAfter } : {}),
+      confirmed: true,
+    };
+  });
+
+  return {
+    ...updated(files, lock, [...nextRules, ...lock.staleRules], nextEffects),
+    confirmed,
+  };
+}
+
+export function formatLoadErrors(errors: readonly Problem[]): string {
+  const lines = errors.map((p) => {
+    const pkg = p.package ? `[${p.package}] ` : "";
+    const loc =
+      p.file && p.line !== undefined
+        ? `${p.file}:${p.line}`
+        : (p.file ?? "<package>");
+    return `${pkg}${loc}: ${formatProblem(p)}`;
+  });
+  return `Fix this first: ${lines.join("\n")}`;
+}
+
+function collectLoadErrors(
+  plainLoaded: LoadedPackage,
+  withPackages: readonly LoadedPackage[],
+): Problem[] {
+  const out: Problem[] = [];
+  for (const p of plainLoaded.problems) {
+    if (p.level === "error") out.push(p);
+  }
+  for (const wp of withPackages) {
+    for (const p of wp.problems) {
+      if (p.level === "error") out.push(p);
+    }
+  }
+  return out;
 }
 
 function updated(
   files: PackageFiles,
   lock: OpenRuleLock,
-  entries: readonly (LockRuleEntry | undefined)[],
+  ruleEntries: readonly (LockRuleEntry | undefined)[],
+  effectEntries: readonly (LockEffectEntry | undefined)[],
 ): RuleLockUpdate {
-  const rules = entries.filter((e) => e !== undefined);
-  const lockYaml = formatRuleLock({ rules, effects: lock.effects });
+  const rules = ruleEntries.filter((e) => e !== undefined);
+  const effects = effectEntries.filter((e) => e !== undefined);
+  const lockYaml = formatRuleLock({ rules, effects });
   const before = files.get(LOCK_FILE);
   const changed =
     before === undefined
-      ? rules.length > 0 || lock.effects.length > 0
+      ? rules.length > 0 || effects.length > 0
       : before !== lockYaml;
   return {
     ok: true,
@@ -353,100 +726,21 @@ function updated(
   };
 }
 
-/**
- * Gives the items of one rule IDs that are not `taken` yet, and adds them there.
- * Conditions and changes follow a renamed state; `reveal` does not, because it
- * can only mean an item the author wrote.
- */
-export function renameRuleItems(
-  items: readonly RawRuleItem[],
-  taken: Set<string>,
-  pkgId: string,
-): RawRuleItem[] {
-  const words = wordsIn(items);
-  const ownStates = new Set<string>();
-  const renames = new Map<string, string>();
-  const named = items.map((raw) => {
-    const id = effectiveItemId(raw);
-    // Written out, so that the lock shows every ID that is in use.
-    const item = id ? { ...raw, id } : raw;
-    const isState = typeOf(raw) === "state";
-    // Two states of the same name: nobody knows which one is meant. Leave the
-    // duplicate for the check.
-    if (!id || (isState && ownStates.has(id))) return item;
-    if (isState) ownStates.add(id);
-    if (!taken.has(id)) {
-      taken.add(id);
-      return item;
-    }
-    let n = 2;
-    while (taken.has(numberedId(id, n)) || words.has(numberedId(id, n))) n++;
-    const next = numberedId(id, n);
-    taken.add(next);
-    if (isState) renames.set(id, next);
-    return { ...item, id: next };
-  });
-  if (renames.size === 0) return named;
-
-  const rename = (key: string) => {
-    const parsed = parseRef(key);
-    const next = parsed && renames.get(parsed.id);
-    const foreign = parsed?.package !== undefined && parsed.package !== pkgId;
-    return next && !foreign ? formatRef({ ...parsed, id: next }) : key;
-  };
-  return named.map((item) =>
-    typeOf(item) === "trigger"
-      ? (renameStateKeys(item, rename) as RawRuleItem)
-      : item,
-  );
-}
-
-const NAMES_STATES = new Set(["when", "set", "add"]);
-const GROUPS = new Set(["all", "any", "not"]);
-const OTHER_TESTS = new Set(["has", "at", "turn"]);
-
-/** States are only ever named by the keys in `when`, `set` and `add`. */
-function renameStateKeys(
-  raw: Json,
-  rename: (key: string) => string,
-  names = false,
-): Json {
-  if (Array.isArray(raw))
-    return raw.map((entry) => renameStateKeys(entry, rename, names));
-  if (!isRecord(raw)) return raw;
-  return Object.fromEntries(
-    Object.entries(raw).map(([key, value]) => {
-      if (names && !GROUPS.has(key))
-        return [OTHER_TESTS.has(key) ? key : rename(key), value];
-      return [
-        key,
-        renameStateKeys(value, rename, names || NAMES_STATES.has(key)),
-      ];
-    }),
-  );
-}
-
-/** Every word in it that could be an ID; some words too many do no harm. */
-const wordsIn = (value: unknown): Set<string> =>
-  new Set(JSON.stringify(value).match(/[\p{L}\p{M}\p{N}_-]+/gu));
-
-const sameEntry = (
-  a: LockRuleEntry | undefined,
-  b: LockRuleEntry | undefined,
-): boolean =>
-  formatRuleLock({ rules: a ? [a] : [], effects: [] }) ===
-  formatRuleLock({ rules: b ? [b] : [], effects: [] });
-
-const typeOf = (raw: RawRuleItem) =>
-  typeof raw.type === "string" ? raw.type.trim() : undefined;
-
-function effectiveItemId(raw: RawRuleItem): string {
-  if (typeof raw.id === "string" && isItemId(raw.id)) return raw.id;
-  return typeof raw.name === "string" ? idFromName(raw.name) : "";
-}
-
 const problemKey = (p: Problem): string =>
   JSON.stringify([p.package, p.file, p.line, p.item, p.field, p.message]);
+
+function formatCheckProblem(
+  p: Problem,
+  targetPkgId: string,
+  redactForeign: boolean,
+): string {
+  if (redactForeign && p.package !== targetPkgId) {
+    return p.package
+      ? `it breaks something in package "${p.package}"`
+      : "it breaks something in another package";
+  }
+  return formatProblem(p);
+}
 
 function formatProblem(p: Problem): string {
   const target = [p.item, p.field].filter(Boolean).join(".");

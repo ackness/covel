@@ -43,6 +43,19 @@ export function checkPackages(
     ...library.problems,
   ];
 
+  const allDirs = [...targetDirs, ...withDirs];
+  const otherDirsFor = (dir: string): string[] => {
+    const seen = new Set<string>([path.resolve(dir)]);
+    const out: string[] = [];
+    for (const d of allDirs) {
+      const abs = path.resolve(d);
+      if (seen.has(abs)) continue;
+      seen.add(abs);
+      out.push(d);
+    }
+    return out;
+  };
+
   const claimed = new Set<Problem>();
   const lines: string[] = [];
 
@@ -51,9 +64,11 @@ export function checkPackages(
     if (!alwaysShow && own.length === 0) return;
     const id = entry.pkg?.info?.id;
     const count = entry.pkg?.items.length ?? 0;
+    const otherDirs = otherDirsFor(entry.dir);
     lines.push(formatSummary(id ?? entry.label, count, own));
-    for (const p of sortProblems(own))
-      lines.push(`  ${formatProblem(p, entry.dir)}`);
+    for (const p of sortProblems(own)) {
+      lines.push(`  ${formatProblem(p, entry.dir, otherDirs)}`);
+    }
   };
 
   for (const entry of targets) renderEntry(entry, true);
@@ -129,7 +144,11 @@ function sortProblems(list: readonly Problem[]): Problem[] {
 }
 
 /** Formats one problem with a clickable `<dir>/<file>:<line>` prefix when dir is given. */
-export function formatProblem(p: Problem, dir?: string): string {
+export function formatProblem(
+  p: Problem,
+  dir?: string,
+  otherDirs?: readonly string[],
+): string {
   const base = dir?.replace(/[\\/]+$/, "");
   const filePath =
     base && p.file
@@ -139,26 +158,44 @@ export function formatProblem(p: Problem, dir?: string): string {
     p.file && p.line !== undefined ? `${filePath}:${p.line}` : filePath;
   const target =
     p.item && p.field ? `${p.item}.${p.field}` : (p.item ?? p.field);
-  const hint = problemHint(p, dir);
+  const hint = problemHint(p, dir, otherDirs);
   const msg = hint ? `${p.message} (${hint})` : p.message;
   return target ? `${loc} ${target} ${msg}` : `${loc} ${msg}`;
 }
 
-function quoteDir(dir: string): string {
-  return /^[\w./:@%+=,-]+$/.test(dir) ? dir : JSON.stringify(dir);
+export function quoteArg(arg: string): string {
+  return /^[\w./:@%+=,-]+$/.test(arg) ? arg : JSON.stringify(arg);
 }
 
-function problemHint(p: Problem, dir?: string): string | undefined {
+function problemHint(
+  p: Problem,
+  dir?: string,
+  otherDirs?: readonly string[],
+): string | undefined {
   // Not for a "needs" that is written wrong.
   if (p.message.includes("stays inactive without")) {
     return p.hint
       ? `${p.hint}; add it with --with <dir>`
       : "add it with --with <dir>";
   }
-  if (dir && p.hint?.includes("<dir>")) {
-    return p.hint.replaceAll("<dir>", quoteDir(dir));
+  let hint = p.hint;
+  if (!hint) return undefined;
+  if (
+    otherDirs !== undefined &&
+    hint.includes("<plugin-dir>") &&
+    !p.message.includes("only read as material")
+  ) {
+    if (otherDirs.length > 0) {
+      const flags = otherDirs.map((d) => `--with ${quoteArg(d)}`).join(" ");
+      hint = hint.replaceAll("--with <plugin-dir>", () => flags);
+    } else {
+      hint = hint.replaceAll(" --with <plugin-dir>", () => "");
+    }
   }
-  return p.hint;
+  if (dir && hint.includes("<dir>")) {
+    hint = hint.replaceAll("<dir>", () => quoteArg(dir));
+  }
+  return hint;
 }
 
 function formatSummary(

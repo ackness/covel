@@ -36,9 +36,14 @@ import {
   type LocatedState,
   type ResolvedRef,
 } from "./resolve.js";
-import { LOCK_FILE, normalizeSentence } from "./rule-read.js";
+import {
+  effectSentenceInItem,
+  LOCK_FILE,
+  normalizeSentence,
+  ruleCounterRefs,
+} from "./rule-read.js";
 import { stuckTriggers } from "./stuck.js";
-import { readDo, readWhen } from "./trigger-read.js";
+import { readEffectBody } from "./trigger-read.js";
 import {
   resolveAction,
   resolveCond,
@@ -137,6 +142,7 @@ function assemble(
     .filter((item): item is TypeItem => item.type === "type")
     .sort((a, b) => (a.ref < b.ref ? -1 : 1));
   matchTypes(items, types, problems);
+  reportSuggestedUndefinedTypes(active, items, types, problems);
   const pkgById = new Map(base.packages.map((p) => [p.id, p]));
   resolveViews(items, types, pkgById, problems);
 
@@ -174,6 +180,7 @@ function assemble(
     if (resolved) items.set(item.ref, resolved);
     else items.delete(item.ref);
   }
+  reportUnusedEffectFields(items, types, problems);
   resolveEffects(active, items, triggerScopeFor, problems);
   for (const stuck of stuckTriggers(
     items,
@@ -647,7 +654,19 @@ function resolveEffects(
       );
     }
     const matched = new Set<LockEffectEntry>();
-    const scope = triggerScopeFor(pkgId);
+    // Rule counters stay private to their own rule, so dangling effect refs cannot bind to them.
+    const ruleStateRefs = ruleCounterRefs(pkg);
+    const baseScope = triggerScopeFor(pkgId);
+    const scope =
+      ruleStateRefs.size > 0
+        ? {
+            ...baseScope,
+            library: filterLibrary(
+              baseScope.library,
+              (i) => !ruleStateRefs.has(i.ref),
+            ),
+          }
+        : baseScope;
 
     for (const item of [...items.values()]) {
       if (item.package !== pkgId || item.type !== "other" || !item.definedBy)
@@ -696,7 +715,11 @@ function resolveEffects(
             problems,
             itemWho(item),
             `effect in ${LOCK_FILE} was confirmed for event field ${entry.after ? `"${entry.after}"` : "(none)"}, which does not match type "${typeItem.ref}" (${expectedAfter ? `"${expectedAfter}"` : "no event field"}); effect is not active`,
-            { field: fieldName, notice: true },
+            {
+              field: fieldName,
+              notice: true,
+              hint: 'run "covel rules <dir> --with <plugin-dir>" to review, then "--confirm all" or "--confirm <n>"',
+            },
           );
           continue;
         }
@@ -704,7 +727,7 @@ function resolveEffects(
           reportAt(problems, itemWho(item), "effect is not confirmed yet", {
             field: fieldName,
             notice: true,
-            hint: 'run "covel rules <dir> --with <plugin-dir>" to review and confirm',
+            hint: 'run "covel rules <dir> --with <plugin-dir>" to review, then "--confirm all" or "--confirm <n>"',
           });
           continue;
         }
@@ -713,22 +736,13 @@ function resolveEffects(
         if (!rawEff) continue;
         const effRep = createReporter(problems, itemWho(item));
         const sr = subReport(effRep.report, fieldName);
-        const repeat =
-          rawEff.repeat === "once" || rawEff.repeat === "many"
-            ? rawEff.repeat
-            : sr('effect requires "repeat" to be "once" or "many"', {
-                field: "repeat",
-              });
-        const rawWhen =
-          rawEff.when !== undefined ? readWhen(rawEff.when, sr) : undefined;
-        const rawDo = readDo(rawEff.do ?? null, sr, "do", {
-          pkgKind,
-          hasEach: false,
-        });
-        if (effRep.failed() || !rawDo || !repeat) continue;
+        const parsed = readEffectBody(rawEff, pkgKind, sr);
+        if (effRep.failed() || !parsed) continue;
 
-        const when = rawWhen ? resolveCond(rawWhen, scope, sr) : undefined;
-        const actions = rawDo.flatMap(
+        const when = parsed.when
+          ? resolveCond(parsed.when, scope, sr)
+          : undefined;
+        const actions = parsed.do.flatMap(
           (action) => resolveAction(action, scope, sr) ?? [],
         );
         if (effRep.failed()) continue;
@@ -737,7 +751,7 @@ function resolveEffects(
           fieldName,
           {
             ...(when !== undefined ? { when } : {}),
-            repeat,
+            repeat: parsed.repeat,
             do: actions,
           },
         ]);
@@ -755,15 +769,20 @@ function resolveEffects(
     for (const entry of pkg.effects) {
       if (matched.has(entry)) continue;
       const existing = items.get(`${pkgId}#${entry.item}`);
-      // Item and sentence are still there, just without an active package defining its type.
-      if (
-        existing?.type === "other" &&
-        existing.definedBy === undefined &&
-        Object.hasOwn(existing.data, entry.field) &&
-        typeof existing.data[entry.field] === "string" &&
-        normalizeSentence(existing.data[entry.field] as string) ===
-          normalizeSentence(entry.sentence)
-      ) {
+      if (effectSentenceInItem(entry, existing)) {
+        // Sentence is still in source: stay silent when no type matched, or explain when the loaded type does not treat this field as an effect.
+        if (existing?.type === "other" && existing.definedBy !== undefined) {
+          reportAt(
+            problems,
+            { package: pkgId, item: entry.item, source: { file: LOCK_FILE } },
+            `type "${existing.definedBy}" does not treat field "${entry.field}" as an effect, so this translation in ${LOCK_FILE} has no effect and is kept`,
+            {
+              field: entry.field,
+              notice: true,
+              hint: `load the plugin that defines "${entry.field}" as an effect field if you want it active`,
+            },
+          );
+        }
         continue;
       }
       reportAt(
@@ -773,7 +792,150 @@ function resolveEffects(
         {
           field: entry.field,
           notice: true,
-          hint: 'it will be removed the next time "covel rules" writes the lock file',
+          hint: 'it will be removed the next time "covel rules --model" updates the lock file',
+        },
+      );
+    }
+  }
+}
+
+/** One notice per package when undefined-type items sit beside unloaded `suggests` packages. */
+function reportSuggestedUndefinedTypes(
+  active: ReadonlyMap<string, LoadedPackage>,
+  items: ReadonlyMap<string, Item>,
+  types: readonly TypeItem[],
+  problems: Problem[],
+) {
+  for (const pkg of active.values()) {
+    const info = pkg.info!;
+    const missing = info.suggests.filter((id) => !active.has(id));
+    if (missing.length === 0) continue;
+
+    let count = 0;
+    const unknownTypes = new Set<string>();
+    for (const item of items.values()) {
+      if (
+        item.package !== info.id ||
+        item.type !== "other" ||
+        item.definedBy !== undefined
+      ) {
+        continue;
+      }
+      const found = findType(types, item.typeName, item.package, {
+        extraKnown: KERNEL_TYPES,
+      });
+      if (!found.ok && found.kind === "unknown") {
+        count++;
+        unknownTypes.add(item.typeName);
+      }
+    }
+    if (count === 0) continue;
+
+    const typeList = [...unknownTypes].map((t) => `"${t}"`).join(", ");
+    const noun = unknownTypes.size === 1 ? "a type" : "types";
+    const subject =
+      count === 1
+        ? `1 item has ${noun} nobody defines (${typeList}) and is`
+        : `${count} items have ${noun} nobody defines (${typeList}) and are`;
+    reportAt(
+      problems,
+      { package: info.id, source: info.source },
+      `${subject} only read as material`,
+      {
+        field: "suggests",
+        notice: true,
+        hint: `suggested package(s) not loaded: ${missing.join(", ")}; pass the plugin with --with <plugin-dir> to check them`,
+      },
+    );
+  }
+}
+
+export interface EffectEntrypoints {
+  /** Unique package IDs of active `each` triggers that `apply` this effect field. */
+  readonly triggerPackages: readonly string[];
+  /** Whether any active `view` has a button applying this effect field. */
+  readonly hasButton: boolean;
+}
+
+const EMPTY_ENTRYPOINTS: EffectEntrypoints = {
+  triggerPackages: [],
+  hasButton: false,
+};
+
+/** Indexes which active `each` triggers and view buttons can execute each `(typeRef, field)`. */
+function collectEffectEntrypoints(
+  items: Iterable<Item>,
+): Map<string, EffectEntrypoints> {
+  const map = new Map<
+    string,
+    {
+      readonly triggerPackages: string[];
+      readonly seenPkg: Set<string>;
+      hasButton: boolean;
+    }
+  >();
+  const ensure = (typeRef: string, field: string) => {
+    const key = `${typeRef}\0${field}`;
+    let entry = map.get(key);
+    if (!entry) {
+      entry = { triggerPackages: [], seenPkg: new Set(), hasButton: false };
+      map.set(key, entry);
+    }
+    return entry;
+  };
+  for (const item of items) {
+    if (item.type === "trigger" && item.each) {
+      for (const outcome of item.outcomes) {
+        for (const action of outcome.do) {
+          if (action.kind !== "apply") continue;
+          const entry = ensure(item.each.type, action.effect);
+          if (!entry.seenPkg.has(item.package)) {
+            entry.seenPkg.add(item.package);
+            entry.triggerPackages.push(item.package);
+          }
+        }
+      }
+    } else if (item.type === "view" && item.button) {
+      ensure(item.list, item.button.apply).hasButton = true;
+    }
+  }
+  return map;
+}
+
+/** Shared source of truth for which active triggers and buttons run one effect field. */
+export function findEffectEntrypoints(
+  items: Iterable<Item>,
+  typeRef: string,
+  field: string,
+): EffectEntrypoints {
+  return (
+    collectEffectEntrypoints(items).get(`${typeRef}\0${field}`) ??
+    EMPTY_ENTRYPOINTS
+  );
+}
+
+/** Notices `effect` fields of a `type` that neither an `each` trigger nor a view button runs. */
+function reportUnusedEffectFields(
+  items: ReadonlyMap<string, Item>,
+  types: readonly TypeItem[],
+  problems: Problem[],
+) {
+  const entrypoints = collectEffectEntrypoints(items.values());
+
+  for (const typeItem of types) {
+    for (const [fieldName, fieldSpec] of Object.entries(typeItem.fields)) {
+      if (fieldSpec.means !== "effect") continue;
+      const entry = entrypoints.get(`${typeItem.ref}\0${fieldName}`);
+      if (entry && (entry.triggerPackages.length > 0 || entry.hasButton))
+        continue;
+      reportAt(
+        problems,
+        itemWho(typeItem),
+        `effect field "${fieldName}" of type "${typeItem.ref}" will never run: no trigger applies it and no view has a button for it`,
+        {
+          field: `fields.${fieldName}`,
+          notice: true,
+          hint: 'add an "each" trigger with "apply" or a "view" with "button.apply"',
         },
       );
     }

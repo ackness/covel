@@ -4,6 +4,7 @@ import {
   NONE,
   type Comparison,
   type Condition,
+  type Effect,
   type Json,
   type Outcome,
   type PackageInfo,
@@ -533,6 +534,36 @@ export function readDo(
     }
   }
   return ends > 1 ? undefined : actions;
+}
+
+/** Reads an effect body (`when`, `repeat`, `do`) without resolving refs. */
+export function readEffectBody(
+  raw: Readonly<Record<string, Json>>,
+  pkgKind: PackageInfo["kind"],
+  report: Report,
+): Effect | undefined {
+  let ok = true;
+  const sub: Report = (message, opts) => {
+    if (!opts?.notice) ok = false;
+    return report(message, opts);
+  };
+  const repeat =
+    raw.repeat === "once" || raw.repeat === "many"
+      ? raw.repeat
+      : sub('effect requires "repeat" to be "once" or "many"', {
+          field: "repeat",
+        });
+  const when = raw.when !== undefined ? readWhen(raw.when, sub) : undefined;
+  const actions = readDo(raw.do ?? null, sub, "do", {
+    pkgKind,
+    hasEach: false,
+  });
+  if (!ok || !actions || !repeat) return undefined;
+  return {
+    ...(when !== undefined ? { when } : {}),
+    repeat,
+    do: actions,
+  };
 }
 
 function readAction(

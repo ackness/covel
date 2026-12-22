@@ -2,6 +2,11 @@
  * Deterministic plain-language rendering of translated rule items (triggers and
  * hidden counter states) in Chinese and English, using display names only.
  */
+import {
+  findEffectEntrypoints,
+  findType,
+  type EffectEntrypoints,
+} from "../items/index.js";
 import { parseRef } from "../refs.js";
 import {
   NONE,
@@ -17,8 +22,10 @@ import {
   type StateItem,
   type TriggerAction,
   type TriggerItem,
+  type TypeItem,
 } from "../types.js";
 import type { StuckRule } from "./lock.js";
+import type { LoadedEffect } from "./sentences.js";
 
 export type PlainLanguage = "zh" | "en";
 
@@ -49,23 +56,26 @@ export function pickPlainLanguage(
 export function formatTranslationFailure(
   reason: string,
   language: PlainLanguage,
+  kind: "rule" | "effect" = "rule",
 ): string {
   const clean = flatText(reason);
   return language === "zh"
     ? `没译成，换个说法试试。检查出的问题：${clean}`
-    : `Could not translate this rule; try rephrasing it. Issues found: ${clean}`;
+    : `Could not translate this ${kind}; try rephrasing it. Issues found: ${clean}`;
+}
+
+interface DescribeItemOptions {
+  readonly library?: Library;
+  readonly package?: LoadedPackage;
+  readonly packageId: string;
+  readonly language?: string;
+  readonly stuck?: StuckRule;
 }
 
 /** Renders one LoadedRule's translated items into plain language (empty if untranslated/missing). */
 export function describeRule(
   rule: LoadedRule,
-  ctx: {
-    readonly library?: Library;
-    readonly package?: LoadedPackage;
-    readonly packageId: string;
-    readonly language?: string;
-    readonly stuck?: StuckRule;
-  },
+  ctx: DescribeItemOptions,
 ): string {
   if (rule.items.length === 0) return "";
   const { stuck, ...rest } = ctx;
@@ -75,19 +85,159 @@ export function describeRule(
   if (!stuck) return text;
   const lookup = buildLookup(rule.items, plain);
   const names = stuck.states.map((s) => formatStateRef(s, lookup, plain));
-  return `${text}\n${formatStuck(names, stuck.partly, language)}`;
+  return `${text}\n${formatStuck(names, stuck.partly, language, "rule")}`;
+}
+
+/** Renders one LoadedEffect's translated body into plain language (empty if untranslated/missing). */
+export function describeEffect(
+  eff: LoadedEffect,
+  ctx: DescribeItemOptions,
+): string {
+  if (!eff.effect) return "";
+  const { stuck, ...rest } = ctx;
+  const language = pickPlainLanguage(ctx.language, eff.sentence);
+  const zh = language === "zh";
+  const plain = { ...rest, language };
+  const lookup = buildLookup([], plain);
+
+  const wait =
+    eff.after === undefined
+      ? ""
+      : eff.afterKind === "list"
+        ? zh
+          ? `全部 ${eff.after} 做完之后，`
+          : `After all ${eff.after} are done, `
+        : zh
+          ? `${eff.after} 发生之后，`
+          : `After ${eff.after} happens, `;
+
+  const entrypoints = ctx.library
+    ? findEffectEntrypoints(ctx.library.items.values(), eff.typeRef, eff.field)
+    : { triggerPackages: [], hasButton: false };
+  const rawExec = formatEffectExecutor(entrypoints, ctx.library, zh);
+  const exec =
+    !zh && wait === "" ? rawExec[0]!.toUpperCase() + rawExec.slice(1) : rawExec;
+  const hasEnd = eff.effect.do.some((a) => a.kind === "end");
+  const repeat = formatEffectRepeat(eff.effect.repeat, hasEnd, entrypoints, zh);
+
+  const mods: string[] = [];
+  if (eff.effect.when) {
+    const whenText = formatCondition(eff.effect.when, lookup, plain);
+    mods.push(zh ? `前提：${whenText}` : `requires: ${whenText}`);
+  }
+  if (eff.secret) {
+    mods.push(zh ? "秘密" : "secret");
+  }
+  const modText =
+    mods.length === 0
+      ? ""
+      : zh
+        ? `（${mods.join("，")}）`
+        : ` (${mods.join("; ")})`;
+
+  const head = zh
+    ? `${wait}${exec}，${repeat}${modText}：`
+    : `${wait}${exec}, ${repeat}${modText}:`;
+  const lines = [
+    head,
+    ...formatOutcomeActions(eff.effect.do, lookup, plain, "  "),
+  ];
+  if (eff.afterMismatch) {
+    lines.push(formatAfterMismatch(eff.afterMismatch.was, eff.after, language));
+  }
+  if (stuck) {
+    const names = stuck.states.map((s) => formatStateRef(s, lookup, plain));
+    lines.push(formatStuck(names, false, language, "effect"));
+  }
+  return lines.join("\n");
+}
+
+function formatEffectExecutor(
+  entrypoints: EffectEntrypoints,
+  library: Library | undefined,
+  zh: boolean,
+): string {
+  const pkgName = new Map(
+    (library?.packages ?? []).map((p) => [p.id, flatText(p.name)]),
+  );
+  const triggerNames = entrypoints.triggerPackages.map(
+    (id) => pkgName.get(id) ?? id,
+  );
+  const quoteNames = (names: readonly string[]) =>
+    zh
+      ? names.map((n) => `「${n}」`).join("、")
+      : names.map((n) => `"${n}"`).join(", ");
+
+  if (triggerNames.length > 0 && entrypoints.hasButton) {
+    return zh
+      ? `由${quoteNames(triggerNames)}插件或玩家的按钮执行`
+      : `run by the ${quoteNames(triggerNames)} plugin or the player's button`;
+  }
+  if (triggerNames.length > 0) {
+    return zh
+      ? `由${quoteNames(triggerNames)}插件执行`
+      : `run by the ${quoteNames(triggerNames)} plugin`;
+  }
+  if (entrypoints.hasButton) {
+    return zh ? "由玩家的按钮执行" : "run by the player's button";
+  }
+  return zh ? "现在没有东西会执行它" : "nothing runs it right now";
+}
+
+function formatEffectRepeat(
+  repeat: "once" | "many",
+  hasEnd: boolean,
+  entrypoints: EffectEntrypoints,
+  zh: boolean,
+): string {
+  // An ending can be reached at most once per game regardless of `repeat`.
+  if (hasEnd) {
+    return zh
+      ? "只在还没有结局时能执行，最多成功一次"
+      : "only while there is no ending yet, at most once";
+  }
+  if (repeat === "once") return zh ? "只一次" : "once";
+  if (entrypoints.hasButton) return zh ? "可以多次" : "multiple times";
+  if (entrypoints.triggerPackages.length > 0) {
+    return zh
+      ? "允许重复（当前无按钮，自动只触发一次）"
+      : "allows repeat (no button right now; automatic trigger runs once)";
+  }
+  return zh ? "允许重复" : "allows repeat";
+}
+
+function formatAfterMismatch(
+  was: string | undefined,
+  now: string | undefined,
+  language: PlainLanguage,
+): string {
+  if (language === "zh") {
+    const oldLabel = was ? `「${was}」` : "无";
+    const newLabel = now ? `「${now}」` : "无";
+    return `注意：之前确认时等待的事件字段是 ${oldLabel}，现在类型要求 ${newLabel}，请重新确认。`;
+  }
+  const oldLabel = was ? `"${was}"` : "none";
+  const newLabel = now ? `"${now}"` : "none";
+  return `Note: previously confirmed for event field ${oldLabel}, now the type uses ${newLabel}; confirm again.`;
 }
 
 function formatStuck(
   names: readonly string[],
   partly: boolean,
   language: PlainLanguage,
+  kind: "rule" | "effect",
 ): string {
   if (language === "zh") {
     const list = names.map((n) => `「${n}」`).join("、");
+    if (kind === "effect") {
+      return `注意：这条效果不会发生。它在等${list}变成要求的样子，但没有哪条能发生的规则或效果会这样改。`;
+    }
     return `注意：这条规则${partly ? "有一部分" : ""}不会发生。它在等${list}变成要求的样子，但没有哪条能发生的规则会这样改。`;
   }
   const list = names.map((n) => `"${n}"`).join(", ");
+  if (kind === "effect") {
+    return `Note: this effect can never happen. It waits for ${list}, and no rule or effect that can happen ever sets that.`;
+  }
   return `Note: ${partly ? "part of this rule" : "this rule"} can never happen. It waits for ${list}, and no rule that can happen ever sets that.`;
 }
 
@@ -170,15 +320,19 @@ function buildLookup(
 
   const labelItem = (item: Item): string => {
     const name = flatText(item.name);
-    const duplicate = allItems.some(
+    // Ignore foreign secrets so another package's hidden item cannot leak through disambiguation.
+    const collisions = allItems.filter(
       (other) =>
         other.ref !== item.ref &&
-        other.package === item.package &&
+        (!other.secret || other.package === ctx.packageId) &&
         sameItemType(other, item) &&
         flatText(other.name) === name,
     );
-    if (!duplicate) return name;
-    return zh ? `${name}（${item.id}）` : `${name} (${item.id})`;
+    if (collisions.length === 0) return name;
+    const tag = collisions.some((o) => o.package !== item.package)
+      ? item.ref
+      : item.id;
+    return zh ? `${name}（${tag}）` : `${name} (${tag})`;
   };
 
   const labelRef = (rawRef: string): string => {
@@ -229,12 +383,50 @@ function formatChancePercent(chance: number): string {
   return `${rounded}%`;
 }
 
+function resolveTypeItem(
+  rawType: string,
+  lookup: NameLookup,
+  ctx: DescribeContext,
+): TypeItem | undefined {
+  const direct = lookup.resolveItem(rawType);
+  if (direct?.type === "type") return direct;
+  if (!ctx.library) return undefined;
+  const types = [...ctx.library.items.values()].filter(
+    (item): item is TypeItem => item.type === "type",
+  );
+  const pkg = ctx.library.packages.find((p) => p.id === ctx.packageId);
+  const allowedPackages = new Set([ctx.packageId, ...(pkg?.needs ?? [])]);
+  const found = findType(types, rawType.trim(), ctx.packageId, {
+    allowedPackages,
+  });
+  return found.ok ? found.type : undefined;
+}
+
 function formatTrigger(
   trigger: TriggerItem,
   lookup: NameLookup,
   ctx: DescribeContext,
 ): string[] {
   const zh = ctx.language === "zh";
+
+  if (trigger.each !== undefined) {
+    const typeItem = resolveTypeItem(trigger.each.type, lookup, ctx);
+    const typeLabel = typeItem
+      ? lookup.labelItem(typeItem)
+      : flatText(trigger.each.type);
+    const evField = flatText(trigger.each.event);
+    const isSingle = typeItem?.fields[evField]?.spec.kind === "text";
+    const secretPart = trigger.secret ? (zh ? "，秘密" : ", secret") : "";
+    const head = isSingle
+      ? zh
+        ? `当每个「${typeLabel}」条目的 ${evField} 发生时（每个条目各执行一次${secretPart}）：`
+        : `When ${evField} happens for each "${typeLabel}" item (once per item${secretPart}):`
+      : zh
+        ? `当每个「${typeLabel}」条目完成全部 ${evField} 时（每个条目各执行一次${secretPart}）：`
+        : `When each "${typeLabel}" item finishes all ${evField} (once per item${secretPart}):`;
+    const actions = trigger.outcomes[0]?.do ?? [];
+    return [head, ...formatOutcomeActions(actions, lookup, ctx, "  ")];
+  }
 
   if (trigger.forbid !== undefined) {
     const whenText = trigger.when
@@ -405,7 +597,9 @@ function formatAction(
         ? `提示玩家：${flatText(action.text)}`
         : `Notice player: ${flatText(action.text)}`;
     case "apply":
-      return zh ? `执行「${action.effect}」的效果` : `apply "${action.effect}"`;
+      return zh
+        ? `执行该条目「${action.effect}」的效果（单独成组，失败不影响其余）`
+        : `apply this item's "${action.effect}" effect (runs separately; failure does not affect the rest)`;
   }
 }
 
