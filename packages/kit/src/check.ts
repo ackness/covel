@@ -1,6 +1,7 @@
 /**
  * Loads target and context (`--with`) package directories together without
- * running code/, formats problems grouped by file, and summarizes each target.
+ * running code/, prints one block per package with clickable paths and loaded
+ * item counts, and appends any package-unassigned library problems at the end.
  */
 import path from "node:path";
 import {
@@ -20,6 +21,7 @@ export interface CheckResult {
 }
 
 interface Entry {
+  readonly dir: string;
   readonly label: string;
   readonly pkg?: LoadedPackage;
   readonly readError?: Problem;
@@ -30,7 +32,8 @@ export function checkPackages(
   withDirs: readonly string[] = [],
 ): CheckResult {
   const targets = targetDirs.map(loadOne);
-  const all = [...targets, ...withDirs.map(loadOne)];
+  const extras = withDirs.map(loadOne);
+  const all = [...targets, ...extras];
   const pkgs = all.flatMap((e) => (e.pkg ? [e.pkg] : []));
   const library = buildLibrary(pkgs, { code: "unchecked" });
   const problems = [
@@ -38,28 +41,25 @@ export function checkPackages(
     ...library.problems,
   ];
 
-  const unloadedProblems = new Set<Problem>(
-    all.flatMap((e) => (!e.pkg?.info ? (e.pkg?.problems ?? []) : [])),
-  );
-  const lines = formatProblems(problems);
-  for (const entry of targets) {
-    const id = entry.pkg?.info?.id;
-    const items = id
-      ? [...library.items.values()].filter((i) => i.package === id).length
-      : 0;
-    const own = entry.readError
-      ? [entry.readError]
-      : id
-        ? problems.filter((p) => p.package === id)
-        : (entry.pkg?.problems ?? []);
-    lines.push(formatSummary(id ?? entry.label, items, own));
-  }
+  const claimed = new Set<Problem>();
+  const lines: string[] = [];
 
-  const unassigned = library.problems.filter(
-    (p) => p.package === undefined && !unloadedProblems.has(p),
-  );
-  if (unassigned.length > 0)
-    lines.push(formatSummary("library", undefined, unassigned));
+  const renderEntry = (entry: Entry, alwaysShow: boolean): void => {
+    const own = entryProblems(entry, library.problems, claimed);
+    if (!alwaysShow && own.length === 0) return;
+    const id = entry.pkg?.info?.id;
+    const count = entry.pkg?.items.length ?? 0;
+    lines.push(formatSummary(id ?? entry.label, count, own));
+    for (const p of sortProblems(own))
+      lines.push(`  ${formatProblem(p, entry.dir)}`);
+  };
+
+  for (const entry of targets) renderEntry(entry, true);
+  for (const entry of extras) renderEntry(entry, false);
+
+  const rest = library.problems.filter((p) => !claimed.has(p));
+  for (const p of sortProblems(rest)) lines.push(formatProblem(p));
+
   if (pkgs.some((p) => p.hasCode))
     lines.push("note: code/ was not run or checked");
 
@@ -74,58 +74,85 @@ export function checkPackages(
 function loadOne(dir: string): Entry {
   const label = path.basename(path.resolve(dir));
   try {
-    return { label, pkg: loadPackage(readPackageDir(dir)) };
+    return { dir, label, pkg: loadPackage(readPackageDir(dir)) };
   } catch (err) {
     return {
+      dir,
       label,
       readError: {
         level: "error",
-        file: dir,
         message: err instanceof Error ? err.message : String(err),
       },
     };
   }
 }
 
-/** Formats problems grouped by file as `file:line item.field message (hint)`. */
-export function formatProblems(problems: readonly Problem[]): string[] {
-  const byFile = new Map<string, Problem[]>();
-  for (const p of problems) {
-    const key = `${p.package ?? ""}\0${p.file ?? ""}`;
-    const group = byFile.get(key);
-    if (group) group.push(p);
-    else byFile.set(key, [p]);
+function entryProblems(
+  entry: Entry,
+  libraryProblems: readonly Problem[],
+  claimed: Set<Problem>,
+): Problem[] {
+  if (entry.readError) {
+    claimed.add(entry.readError);
+    return [entry.readError];
   }
-  const lines: string[] = [];
-  for (const group of byFile.values()) {
-    group.sort((a, b) => (a.line ?? 0) - (b.line ?? 0));
-    for (const p of group) lines.push(formatProblem(p));
+  const pkg = entry.pkg;
+  if (!pkg) return [];
+  const ownSet = new Set(pkg.problems);
+  const id = pkg.info?.id;
+  const out: Problem[] = [];
+  for (const p of libraryProblems) {
+    if (claimed.has(p)) continue;
+    if (ownSet.has(p) || (id !== undefined && p.package === id)) {
+      claimed.add(p);
+      out.push(p);
+    }
   }
-  return lines;
+  return out;
 }
 
-export function formatProblem(p: Problem): string {
-  const loc = p.file
-    ? p.line !== undefined
-      ? `${p.file}:${p.line}`
-      : p.file
-    : (p.package ?? "<package>");
+function sortProblems(list: readonly Problem[]): Problem[] {
+  return [...list].sort((a, b) => {
+    const fa = a.file ?? "";
+    const fb = b.file ?? "";
+    if (fa !== fb) return fa < fb ? -1 : 1;
+    return (a.line ?? 0) - (b.line ?? 0);
+  });
+}
+
+/** Formats one problem with a clickable `<dir>/<file>:<line>` prefix when dir is given. */
+export function formatProblem(p: Problem, dir?: string): string {
+  const base = dir?.replace(/[\\/]+$/, "");
+  const filePath =
+    base && p.file
+      ? `${base}/${p.file}`
+      : (p.file ?? base ?? p.package ?? "<package>");
+  const loc =
+    p.file && p.line !== undefined ? `${filePath}:${p.line}` : filePath;
   const target =
     p.item && p.field ? `${p.item}.${p.field}` : (p.item ?? p.field);
-  const msg = p.hint ? `${p.message} (${p.hint})` : p.message;
+  const hint = problemHint(p);
+  const msg = hint ? `${p.message} (${hint})` : p.message;
   return target ? `${loc} ${target} ${msg}` : `${loc} ${msg}`;
+}
+
+function problemHint(p: Problem): string | undefined {
+  if (p.level === "error" && p.field === "needs") {
+    return p.hint
+      ? `${p.hint}; add it with --with <dir>`
+      : "add it with --with <dir>";
+  }
+  return p.hint;
 }
 
 function formatSummary(
   label: string,
-  items: number | undefined,
+  items: number,
   problems: readonly Problem[],
 ): string {
   const errors = problems.filter((p) => p.level === "error").length;
   const notices = problems.filter((p) => p.level === "notice").length;
-  const parts: string[] = [];
-  if (items !== undefined)
-    parts.push(`${items} ${items === 1 ? "item" : "items"}`);
+  const parts = [`${items} ${items === 1 ? "item" : "items"}`];
   if (errors === 0 && notices === 0) parts.push("no problems");
   if (errors > 0) parts.push(`${errors} ${errors === 1 ? "error" : "errors"}`);
   if (notices > 0)
