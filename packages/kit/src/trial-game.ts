@@ -9,6 +9,7 @@ import path from "node:path";
 import {
   openGame,
   type DecisionModel,
+  type Game,
   type LoadedPackage,
   type Model,
   type OpeningPlayer,
@@ -165,20 +166,8 @@ export async function runTrialGame(params: {
     random: modelsConfig.random,
   });
 
-  const pending = game.pending();
-  if (pending.packages.length > 0 || pending.conflicts.length > 0) {
-    if (pending.conflicts.length > 0) {
-      throw new Error(
-        `Arm "${arm}" has conflicting replacements for ${pending.conflicts.map((c) => c.target).join(", ")}`,
-      );
-    }
-    const agreed = await game.agree(pending);
-    if (!agreed.ok) {
-      throw new Error(
-        `Arm "${arm}" failed to enable extensions: ${agreed.message}`,
-      );
-    }
-  }
+  const agreeErr = await agreeArmExtensions(game, arm, packages);
+  if (agreeErr) throw new Error(agreeErr);
 
   const rawTurns: TurnRecord[] = [];
   let gameStopped: string | undefined;
@@ -301,4 +290,49 @@ export function writeJsonAtomic(target: string, content: string): void {
   const tmp = `${target}.tmp-${process.pid}-${Date.now()}`;
   writeFileSync(tmp, content, "utf-8");
   renameSync(tmp, target);
+}
+
+/**
+ * Agrees to all non-conflicting pending extensions for a trial arm (retrying
+ * on `stale` or newly-unlocked `needs` dependents) and confirms every package
+ * became active. Returns an error message on failure, or undefined.
+ */
+export async function agreeArmExtensions(
+  game: Game,
+  arm: string,
+  packages: readonly LoadedPackage[],
+): Promise<string | undefined> {
+  const maxRounds = Math.max(2, packages.length + 1);
+  let pending = game.pending();
+  for (let round = 0; round < maxRounds; round++) {
+    if (pending.conflicts.length > 0) {
+      return `Arm "${arm}" has conflicting replacements for ${pending.conflicts.map((c) => c.target).join(", ")}`;
+    }
+    if (pending.packages.length === 0) break;
+    const agreed = await game.agree(pending);
+    if (agreed.ok) {
+      pending = game.pending();
+      continue;
+    }
+    if (agreed.reason === "stale" && round + 1 < maxRounds) {
+      pending = agreed.pending;
+      continue;
+    }
+    return `Arm "${arm}" failed to enable extensions: ${agreed.message}`;
+  }
+  const after = game.pending();
+  if (after.conflicts.length > 0) {
+    return `Arm "${arm}" has conflicting replacements for ${after.conflicts.map((c) => c.target).join(", ")}`;
+  }
+  if (after.packages.length > 0) {
+    return `Arm "${arm}" still has unagreed extensions: ${after.packages.map((p) => p.id).join(", ")}`;
+  }
+  const activeIds = new Set(game.library.packages.map((p) => p.id));
+  const inactive = packages
+    .map((p) => p.info?.id)
+    .filter((id): id is string => id !== undefined && !activeIds.has(id));
+  if (inactive.length > 0) {
+    return `Arm "${arm}" left package(s) inactive: ${inactive.join(", ")}`;
+  }
+  return undefined;
 }

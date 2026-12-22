@@ -2050,4 +2050,123 @@ items:
     });
     expect(brokenRes.exitCode).toBe(1);
   });
+
+  it("enables all --agree packages across stale un-shadowing retry and warns when any --agree package stays inactive (M1)", async () => {
+    const { mkdirSync } = await import("node:fs");
+    const { LOCK_FILE } = await import("@covel/core");
+    const tmp = makeTempDir();
+    const mk = (name: string, filesMap: Record<string, string>): string => {
+      const dir = path.join(tmp, name);
+      mkdirSync(dir, { recursive: true });
+      for (const [rel, body] of Object.entries(filesMap)) {
+        writeFileSync(path.join(dir, rel), body, "utf-8");
+      }
+      return dir;
+    };
+
+    const worldDir = mk("w", {
+      "package.yaml": [
+        "kind: world",
+        "id: w",
+        "start: pier",
+        "items:",
+        "  - { type: place, id: pier, name: Pier }",
+        "  - { type: thing, id: coin, name: Coin, stock: { player: 10 }, by: owner }",
+      ].join("\n"),
+    });
+    const shopDir = mk("shop", {
+      "package.yaml": [
+        "kind: plugin",
+        "id: shop",
+        "items:",
+        "  - { type: type, id: offer, fields: { deal: effect } }",
+        "  - { type: view, id: v, name: Trade, list: offer, show: [name], button: { text: Buy, apply: deal } }",
+      ].join("\n"),
+    });
+    const bDir = mk("b", {
+      "package.yaml": [
+        "kind: plugin",
+        "id: b",
+        "needs: [w]",
+        "items:",
+        "  - { type: type, id: offer, fields: { deal: effect } }",
+        '  - { type: trigger, id: d, when: { turn: { min: 1 } }, repeat: once, do: [{ give: { thing: "w#coin", from: none, to: player, count: 1 } }] }',
+      ].join("\n"),
+    });
+    const eDir = mk("e", {
+      "package.yaml": [
+        "kind: plugin",
+        "id: e",
+        "needs: [w]",
+        "items:",
+        '  - { type: trigger, id: bonus, when: { turn: { min: 1 } }, repeat: once, do: [{ give: { thing: "w#coin", from: none, to: player, count: 1 } }] }',
+      ].join("\n"),
+    });
+    const qDir = mk("q", {
+      "package.yaml": [
+        "kind: plugin",
+        "id: q",
+        "needs: [w]",
+        "items:",
+        '  - { type: trigger, id: a, when: { turn: { min: 1 } }, repeat: once, do: [{ give: { thing: "w#coin", from: none, to: player, count: 2 } }] }',
+        '  - { type: offer, id: apple, name: Apple, deal: "gift" }',
+      ].join("\n"),
+      [LOCK_FILE]: [
+        "rules: []",
+        "effects:",
+        "  - item: apple",
+        "    field: deal",
+        "    sentence: gift",
+        "    confirmed: true",
+        "    effect:",
+        "      repeat: many",
+        "      do:",
+        "        - give:",
+        '            thing: "w#coin"',
+        "            from: none",
+        "            to: player",
+        "            count: 5",
+      ].join("\n"),
+    });
+
+    // --agree e,q declines b -> stale retry un-shadows q#apple -> BOTH e (+1) and q (+2) activate (10 -> 13)!
+    const okBuf = makeBufferIO();
+    const okRes = await runPlay({
+      dir: worldDir,
+      withDirs: [shopDir, bDir, eDir, qDir],
+      agree: ["e,q"],
+      say: ["/state"],
+      models: {
+        host: scriptedModel(["Both enabled."]),
+        keeper: scriptedModel([
+          { toolCalls: [{ name: "record", input: { summary: "ok" } }] },
+        ]),
+        judge: silentJudge,
+      },
+      io: okBuf.io,
+    });
+    expect(okRes.exitCode).toBe(0);
+    expect(okBuf.out.join("\n")).toContain("Coin x13");
+    expect(okBuf.err.join("\n")).toBe("");
+
+    // --agree listing an extension that could not be enabled reports a warning on stderr
+    const warnBuf = makeBufferIO();
+    const warnRes = await runPlay({
+      dir: worldDir,
+      withDirs: [eDir],
+      agree: ["e,not-loaded"],
+      say: ["/state"],
+      models: {
+        host: scriptedModel(["Still plays."]),
+        keeper: scriptedModel([
+          { toolCalls: [{ name: "record", input: { summary: "ok" } }] },
+        ]),
+        judge: silentJudge,
+      },
+      io: warnBuf.io,
+    });
+    expect(warnRes.exitCode).toBe(0);
+    expect(warnBuf.out.join("\n")).toContain("Coin x11");
+    expect(warnBuf.err.join("\n")).toMatch(/not-loaded.*not enabled/);
+  });
 });

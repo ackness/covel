@@ -337,8 +337,9 @@ async function handlePendingConsent(params: {
   );
 
   let pending: PendingConsent = game.pending();
-  for (let attempt = 0; attempt < 2; attempt++) {
-    if (pending.packages.length === 0 && pending.conflicts.length === 0) return;
+  const maxAttempts = Math.max(2, pending.packages.length + 1);
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    if (pending.packages.length === 0 && pending.conflicts.length === 0) break;
 
     const chosen: string[] = [];
     for (const pkg of pending.packages) {
@@ -416,27 +417,35 @@ async function handlePendingConsent(params: {
     }
 
     const finalChosen = [...chosenSet];
-    if (finalChosen.length === 0 && Object.keys(replacing).length === 0) return;
+    if (finalChosen.length === 0 && Object.keys(replacing).length === 0) break;
 
     const res = await game.agree(pending, {
       packages: finalChosen,
       replacing,
     });
-    if (res.ok) return;
+    if (res.ok) break;
     if (res.reason === "unsettled") {
       io.write(
         zh
           ? "上一回合尚未结算，本次暂不启用新扩展；继续游戏或使用 /undo 后再启用。"
           : res.message,
       );
-      return;
+      break;
     }
-    if (res.reason === "stale" && attempt === 0) {
+    if (res.reason === "stale" && attempt + 1 < maxAttempts) {
       pending = res.pending;
       continue;
     }
     io.error(res.message);
-    return;
+    break;
+  }
+
+  if (agreedFlagSet.size > 0) {
+    const activeAfter = new Set(game.library.packages.map((p) => p.id));
+    for (const id of agreedFlagSet) {
+      if (activeAfter.has(id)) continue;
+      io.error(`Warning: --agree package "${id}" was not enabled.`);
+    }
   }
 }
 

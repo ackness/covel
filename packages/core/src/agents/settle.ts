@@ -4,7 +4,7 @@ import {
   formatEventCases,
   oneLine,
 } from "../context/index.js";
-import { cmpRef, heldFor, type Draft } from "../state/index.js";
+import { cmpRef, type Draft } from "../state/index.js";
 import {
   executeTriggerOutcome,
   isEventTrigger,
@@ -167,7 +167,7 @@ export function handleSettle(
     if (seenHeld.has(trigger.ref)) continue;
     seenHeld.add(trigger.ref);
 
-    const heldInfo = heldFor(draft.triggerStatus(trigger.ref), trigger);
+    const heldInfo = draft.triggerStatusFor(trigger).held;
     const followUpTurn = heldInfo
       ? undefined
       : earlierFollowUpTurn(trigger, draft, deniedFollowUps);

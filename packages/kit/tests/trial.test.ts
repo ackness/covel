@@ -1633,4 +1633,141 @@ describe("trial numbers: scoring isolation, forged text, catch-up, repeated call
       }
     }
   });
+
+  it("opens and validates every arm before writing setup.json or calling any model (M5, S5)", async () => {
+    const tmp = makeTempDir();
+    const toml = writeTestToml(tmp);
+    const writeFiles = (dir: string, map: Record<string, string>) => {
+      for (const [rel, body] of Object.entries(map)) {
+        const full = path.join(dir, rel);
+        mkdirSync(path.dirname(full), { recursive: true });
+        writeFileSync(full, body, "utf-8");
+      }
+    };
+
+    writeFiles(path.join(tmp, "world"), {
+      "package.yaml": [
+        "kind: world",
+        "id: w",
+        "name: W",
+        "start: intro",
+        "items:",
+        "  - type: trigger",
+        "    id: trade",
+        "    when: { turn: { min: 1 } }",
+        "    do: [{ tell: hi }]",
+      ].join("\n"),
+      "intro.md": "---\nid: intro\n---\nStart.\n",
+    });
+    for (const id of ["x", "y"]) {
+      writeFiles(path.join(tmp, id), {
+        "package.yaml": [
+          "kind: plugin",
+          `id: ${id}`,
+          "needs: [w]",
+          "items:",
+          "  - type: trigger",
+          "    id: alt",
+          "    replaces: w#trade",
+          `    do: [{ tell: ${id} }]`,
+        ].join("\n"),
+      });
+    }
+    writeFiles(path.join(tmp, "boom"), {
+      "package.yaml": "kind: plugin\nid: boom\n",
+      "code/index.js": 'throw new Error("boom at import");\n',
+    });
+
+    // 1. Replacement conflict in arm b fails BEFORE arm a calls any model or writes setup.json
+    const conflictFile = path.join(tmp, "conflict.yaml");
+    const conflictOut = path.join(tmp, "out-conflict");
+    writeFileSync(
+      conflictFile,
+      [
+        "name: conflict",
+        "arms:",
+        "  a:",
+        "    - ./world",
+        "  b:",
+        "    - ./world",
+        "    - ./x",
+        "    - ./y",
+        "lines:",
+        "  - hi",
+      ].join("\n"),
+    );
+    const conflictRes = await runTrial({
+      file: conflictFile,
+      hostSlot: "story",
+      keeperSlot: "utility",
+      configPath: toml,
+      outDir: conflictOut,
+      yes: true,
+      createModels: neverCalled,
+    });
+    expect(conflictRes.exitCode).toBe(1);
+    expect(conflictRes.output).toContain('Arm "b"');
+    expect(conflictRes.output).toContain("w#trade");
+    expect(existsSync(conflictOut)).toBe(false);
+
+    // 2. Throwing code/index.js in arm b prints plan first, then fails BEFORE writing setup.json or calling models;
+    //    fixing code/index.js lets the SAME outDir succeed!
+    const boomFile = path.join(tmp, "boom.yaml");
+    const boomOut = path.join(tmp, "out-boom");
+    writeFileSync(
+      boomFile,
+      [
+        "name: boom",
+        "arms:",
+        "  a:",
+        "    - ./world",
+        "  b:",
+        "    - ./world",
+        "    - ./boom",
+        "lines:",
+        "  - hi",
+      ].join("\n"),
+    );
+    const printed: string[] = [];
+    const boomRes = await runTrial({
+      file: boomFile,
+      hostSlot: "story",
+      keeperSlot: "utility",
+      configPath: toml,
+      outDir: boomOut,
+      yes: true,
+      print: (t) => printed.push(t),
+      createModels: neverCalled,
+    });
+    expect(boomRes.exitCode).toBe(1);
+    expect(boomRes.output).toContain('Arm "b"');
+    expect(boomRes.output).toContain("boom at import");
+    expect(printed[0]).toContain("Trial: boom");
+    expect(existsSync(boomOut)).toBe(false);
+
+    // After fixing boom/code/index.js, reusing the exact same outDir works!
+    writeFileSync(
+      path.join(tmp, "boom/code/index.js"),
+      "export default { abilities: {} };\n",
+      "utf-8",
+    );
+    const fixedRes = await runTrial({
+      file: boomFile,
+      hostSlot: "story",
+      keeperSlot: "utility",
+      configPath: toml,
+      outDir: boomOut,
+      yes: true,
+      createModels: () => ({
+        host: scriptedModel(["Start.", "Hi."]),
+        keeper: scriptedModel([
+          { toolCalls: [{ name: "record", input: { summary: "s1" } }] },
+          { toolCalls: [{ name: "record", input: { summary: "s2" } }] },
+        ]),
+        judge: silentJudge,
+      }),
+    });
+    expect(fixedRes.exitCode, fixedRes.output).toBe(0);
+    expect(fixedRes.summary?.arms.b?.gamesComplete).toBe(1);
+  });
 });

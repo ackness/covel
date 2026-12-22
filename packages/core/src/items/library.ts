@@ -83,6 +83,8 @@ export interface ResolvedReplacement {
   readonly sourceRef: string;
   readonly target: string;
   readonly trigger: TriggerItem;
+  /** True when the replacement inherited the world trigger's `when` or `event`. */
+  readonly inheritedConditionOrEvent: boolean;
 }
 
 export interface AssembleLibraryOptions extends BuildLibraryOptions {
@@ -641,12 +643,18 @@ function resolveReplacements(
     const rep = createReporter(problems, itemWho(item));
     const merged = mergeReplacedTrigger(resolvedExt, orig, rep.report);
     if (!merged) continue;
+    const inheritedConditionOrEvent =
+      merged.whenPackage !== undefined ||
+      (resolvedExt.forbid === undefined &&
+        resolvedExt.event === undefined &&
+        orig.event !== undefined);
 
     const entry: ResolvedReplacement = {
       package: item.package,
       sourceRef: item.ref,
       target: targetRef,
       trigger: merged,
+      inheritedConditionOrEvent,
     };
     const list = byTarget.get(targetRef);
     if (list) list.push(entry);
