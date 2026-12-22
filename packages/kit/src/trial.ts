@@ -3,7 +3,15 @@
  * setup.json on dry run, then schedules games across arms with a persistent
  * calls.log --max-calls cap and crash-safe resume.
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import {
+  appendFileSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+} from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import {
@@ -48,6 +56,8 @@ export interface TrialSetup {
   readonly trialContent: string;
   readonly host: SlotTarget;
   readonly keeper: SlotTarget;
+  /** SHA-256 over relative path and bytes of every file in each arm's packages. */
+  readonly packages: Readonly<Record<string, string>>;
 }
 
 export interface TrialOptions {
@@ -67,11 +77,6 @@ export interface TrialOptions {
     readonly onHostRequest: () => void;
     readonly onKeeperRequest: () => void;
   }) => { readonly host: Model; readonly keeper: Model };
-  /** Explicit provider/model metadata for tests when createModels skips llm.toml. */
-  readonly slotTargets?: {
-    readonly host: { readonly provider: string; readonly model: string };
-    readonly keeper: { readonly provider: string; readonly model: string };
-  };
   readonly random?: () => number;
 }
 
@@ -180,6 +185,7 @@ export async function runTrial(options: TrialOptions): Promise<TrialRunResult> {
     trialContent,
     host: slotTargets.host,
     keeper: slotTargets.keeper,
+    packages: hashArmPackages(spec.arms),
   };
   const setupPath = path.join(options.outDir, "setup.json");
   const setupErr = checkExistingSetup(setupPath, setup);
@@ -319,20 +325,6 @@ function resolveSlotTargets(
   options: TrialOptions,
   errors: string[],
 ): { readonly host: SlotTarget; readonly keeper: SlotTarget } | undefined {
-  if (options.createModels && !options.configPath) {
-    return {
-      host: {
-        slot: options.hostSlot,
-        provider: options.slotTargets?.host.provider ?? "scripted",
-        model: options.slotTargets?.host.model ?? "scripted",
-      },
-      keeper: {
-        slot: options.keeperSlot,
-        provider: options.slotTargets?.keeper.provider ?? "scripted",
-        model: options.slotTargets?.keeper.model ?? "scripted",
-      },
-    };
-  }
   let host: SlotTarget | undefined;
   let keeper: SlotTarget | undefined;
   try {
@@ -347,6 +339,40 @@ function resolveSlotTargets(
     if (!errors.includes(msg)) errors.push(msg);
   }
   return host && keeper ? { host, keeper } : undefined;
+}
+
+function hashArmPackages(
+  arms: Readonly<Record<string, readonly string[]>>,
+): Record<string, string> {
+  const digests: Record<string, string> = {};
+  for (const [arm, dirs] of Object.entries(arms)) {
+    const hash = createHash("sha256");
+    for (let i = 0; i < dirs.length; i++) {
+      const root = path.resolve(dirs[i]!);
+      hash.update(`pkg:${i}\0`);
+      const walk = (absDir: string, relDir: string): void => {
+        const names = readdirSync(absDir).sort((a, b) =>
+          a < b ? -1 : a > b ? 1 : 0,
+        );
+        for (const name of names) {
+          if (name.startsWith(".")) continue;
+          const full = path.join(absDir, name);
+          const rel = relDir ? `${relDir}/${name}` : name;
+          const stat = lstatSync(full);
+          if (stat.isDirectory()) {
+            walk(full, rel);
+          } else if (stat.isFile()) {
+            const bytes = readFileSync(full);
+            hash.update(`${rel}\0${bytes.length}\0`);
+            hash.update(bytes);
+          }
+        }
+      };
+      walk(root, "");
+    }
+    digests[arm] = hash.digest("hex");
+  }
+  return digests;
 }
 
 function checkExistingSetup(
@@ -379,6 +405,16 @@ function checkExistingSetup(
     diffs.push(
       `keeper (${saved.keeper?.slot} ${saved.keeper?.provider}/${saved.keeper?.model} vs ${current.keeper.slot} ${current.keeper.provider}/${current.keeper.model})`,
     );
+  }
+  const armKeys = new Set([
+    ...Object.keys(saved.packages ?? {}),
+    ...Object.keys(current.packages),
+  ]);
+  const changedArms = [...armKeys].filter(
+    (arm) => saved.packages?.[arm] !== current.packages[arm],
+  );
+  if (changedArms.length > 0) {
+    diffs.push(`packages (${changedArms.join(", ")})`);
   }
   return diffs.length === 0
     ? undefined

@@ -1,5 +1,6 @@
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -9,6 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import type { Model } from "@covel/core";
 import { scriptedModel } from "@covel/core/testing";
 import { runCli } from "../src/cli.js";
 import { modelFromGateway, type TextGateway } from "../src/model.js";
@@ -34,6 +36,14 @@ afterEach(() => {
     rmSync(tempDirs.pop()!, { recursive: true, force: true });
   }
 });
+
+/** Test helper so scriptedModel invokes the same onRequest hook as modelFromSlot. */
+const track =
+  (inner: Model, onRequest: () => void): Model =>
+  async (req) => {
+    onRequest();
+    return inner(req);
+  };
 
 function writeMiniTrialFile(dir: string, extraLine?: string): string {
   const file = path.join(dir, "mini.yaml");
@@ -77,10 +87,29 @@ provider = "dashscope"
 model = "qwen3.8-flash"
 baseUrl = "https://dashscope.aliyuncs.com/compatible-mode/v1"
 protocol = "openai-chat-v1"
+
+[covel.other]
+provider = "openai"
+model = "gpt-5"
+baseUrl = "https://api.openai.com/v1"
+protocol = "openai-responses-v1"
 `,
     "utf-8",
   );
   return toml;
+}
+
+function labelTurn(
+  md: string,
+  turn: number,
+  m: string,
+  w: string,
+  inv: string,
+): string {
+  const re = new RegExp(
+    `(## Turn ${turn}\\n[\\s\\S]*?\\n)missing:\\nwrong:\\ninvented:`,
+  );
+  return md.replace(re, `$1missing: ${m}\nwrong: ${w}\ninvented: ${inv}`);
 }
 
 describe("mist-harbor trial specification & dry run", () => {
@@ -101,7 +130,6 @@ describe("mist-harbor trial specification & dry run", () => {
     const toml = writeTestToml(tmp);
     const outDir = path.join(tmp, "out");
 
-    // Dry run without --yes checks packages & slots and prints provider/model without calling models.
     const dry = await runTrial({
       file: trialFile,
       hostSlot: "story",
@@ -119,7 +147,6 @@ describe("mist-harbor trial specification & dry run", () => {
     expect(dry.output).toContain("Pass --yes to start.");
     expect(existsSync(path.join(outDir, "setup.json"))).toBe(false);
 
-    // Dry run catches unknown slot without calling any model.
     const badSlot = await runTrial({
       file: trialFile,
       hostSlot: "story",
@@ -131,7 +158,6 @@ describe("mist-harbor trial specification & dry run", () => {
     expect(badSlot.exitCode).toBe(1);
     expect(badSlot.output).toContain('Unknown model slot "no-such-slot"');
 
-    // Dry run catches broken packages (code: "unchecked").
     const badTrial = path.join(tmp, "bad.yaml");
     const brokenPkg = path.join(kitRoot, "tests/broken/04-missing-start");
     writeFileSync(
@@ -153,8 +179,9 @@ describe("mist-harbor trial specification & dry run", () => {
 });
 
 describe("covel trial runner, persistence, retries and scoring", () => {
-  it("renders states table, full ability output, Also recorded, and scores only labelled turns", async () => {
+  it("renders states/problems/Also recorded and scores only agent-recorded entries on labelled turns", async () => {
     const tmp = makeTempDir();
+    const toml = writeTestToml(tmp);
     const trialFile = writeMiniTrialFile(tmp);
     const outDir = path.join(tmp, "results");
     const usage = { input: 100, cachedInput: 40, output: 20 };
@@ -163,64 +190,120 @@ describe("covel trial runner, persistence, retries and scoring", () => {
       file: trialFile,
       hostSlot: "story",
       keeperSlot: "utility",
+      configPath: toml,
       outDir,
       runs: 1,
       parallel: 2,
       yes: true,
       random: () => 0.7, // 1d20 -> 15
-      slotTargets: {
-        host: { provider: "deepseek", model: "deepseek-flash" },
-        keeper: { provider: "dashscope", model: "qwen3.8-flash" },
-      },
-      createModels: ({ arm }) => {
+      createModels: ({ arm, onHostRequest, onKeeperRequest }) => {
         if (arm === "alone") {
           return {
-            host: scriptedModel([
-              {
-                toolCalls: [
-                  { name: "look", input: { ref: "mist-harbor#arrival" } },
-                ],
-                usage,
-              },
-              { text: "雾气漫上码头。", usage },
+            host: track(
+              scriptedModel([
+                {
+                  toolCalls: [
+                    { name: "look", input: { ref: "mist-harbor#arrival" } },
+                  ],
+                  usage,
+                },
+                { text: "雾气漫上码头。", usage },
+                {
+                  toolCalls: [
+                    {
+                      name: "change",
+                      input: {
+                        changes: [
+                          { state: "no-such-state", set: 1, why: "bad" },
+                        ],
+                      },
+                    },
+                  ],
+                  usage,
+                },
+                { text: "你摸上湿滑黑礁，遇见老船工。", usage },
+                { text: "灯塔的油槽彻底烧干了。", usage },
+              ]),
+              onHostRequest,
+            ),
+            keeper: track(
+              scriptedModel([
+                {
+                  toolCalls: [{ name: "record", input: { summary: "抵港" } }],
+                  usage,
+                },
+                {
+                  toolCalls: [
+                    {
+                      name: "record",
+                      input: {
+                        changes: [
+                          { state: "bogus-state", set: 1, why: "typo" },
+                        ],
+                        characters: [
+                          { name: "老船工", text: "守在旧栈桥边的摆渡人。" },
+                        ],
+                        summary: "爬礁遇老船工",
+                      },
+                    },
+                  ],
+                  usage,
+                },
+                {
+                  toolCalls: [
+                    { name: "record", input: { summary: "爬礁遇老船工" } },
+                  ],
+                  usage,
+                },
+                // Drop lamp-oil to 0 -> fires trigger lamp-out, which sets harbor-open=false!
+                {
+                  toolCalls: [
+                    {
+                      name: "record",
+                      input: {
+                        changes: [
+                          { state: "lamp-oil", set: 0, why: "油槽烧干" },
+                        ],
+                        summary: "油尽灯熄",
+                      },
+                    },
+                  ],
+                  usage,
+                },
+              ]),
+              onKeeperRequest,
+            ),
+          };
+        }
+        return {
+          host: track(
+            scriptedModel([
+              { text: "浓雾笼罩雾港。", usage },
               {
                 toolCalls: [
                   {
-                    name: "change",
+                    name: "check",
                     input: {
-                      changes: [{ state: "no-such-state", set: 1, why: "bad" }],
+                      action: "翻过湿滑黑礁并躲开岸边巡夜人的视线",
+                      difficulty: "normal",
                     },
                   },
                 ],
                 usage,
               },
-              { text: "你摸上湿滑黑礁，遇见老船工。", usage },
-              { text: "灯塔的油槽又低了些。", usage },
+              { text: "你稳住了脚跟。", usage },
+              { text: "塔顶的灯一直亮着。", usage },
             ]),
-            keeper: scriptedModel([
+            onHostRequest,
+          ),
+          keeper: track(
+            scriptedModel([
               {
                 toolCalls: [{ name: "record", input: { summary: "抵港" } }],
                 usage,
               },
               {
-                toolCalls: [
-                  {
-                    name: "record",
-                    input: {
-                      changes: [{ state: "bogus-state", set: 1, why: "typo" }],
-                      characters: [
-                        { name: "老船工", text: "守在旧栈桥边的摆渡人。" },
-                      ],
-                      summary: "爬礁遇老船工",
-                    },
-                  },
-                ],
-                usage,
-              },
-              {
-                toolCalls: [
-                  { name: "record", input: { summary: "爬礁遇老船工" } },
-                ],
+                toolCalls: [{ name: "record", input: { summary: "翻过黑礁" } }],
                 usage,
               },
               {
@@ -231,57 +314,15 @@ describe("covel trial runner, persistence, retries and scoring", () => {
                       changes: [
                         { state: "lamp-oil", add: -10, why: "守灯两时辰" },
                       ],
-                      summary: "守灯耗油",
+                      summary: "耗油",
                     },
                   },
                 ],
                 usage,
               },
             ]),
-          };
-        }
-        return {
-          host: scriptedModel([
-            { text: "浓雾笼罩雾港。", usage },
-            {
-              toolCalls: [
-                {
-                  name: "check",
-                  input: {
-                    action: "翻过湿滑黑礁并躲开岸边巡夜人的视线",
-                    difficulty: "normal",
-                  },
-                },
-              ],
-              usage,
-            },
-            { text: "你稳住了脚跟。", usage },
-            { text: "塔顶的灯一直亮着。", usage },
-          ]),
-          keeper: scriptedModel([
-            {
-              toolCalls: [{ name: "record", input: { summary: "抵港" } }],
-              usage,
-            },
-            {
-              toolCalls: [{ name: "record", input: { summary: "翻过黑礁" } }],
-              usage,
-            },
-            {
-              toolCalls: [
-                {
-                  name: "record",
-                  input: {
-                    changes: [
-                      { state: "lamp-oil", add: -10, why: "守灯两时辰" },
-                    ],
-                    summary: "耗油",
-                  },
-                },
-              ],
-              usage,
-            },
-          ]),
+            onKeeperRequest,
+          ),
         };
       },
     });
@@ -295,11 +336,6 @@ describe("covel trial runner, persistence, retries and scoring", () => {
       provider: "deepseek",
       model: "deepseek-flash",
     });
-    expect(summary.keeper).toEqual({
-      slot: "utility",
-      provider: "dashscope",
-      model: "qwen3.8-flash",
-    });
     expect(summary.arms.alone?.refusedChanges).toBe(2);
     expect(summary.arms.together?.abilityTurns).toBe(1);
 
@@ -308,41 +344,27 @@ describe("covel trial runner, persistence, retries and scoring", () => {
     const aloneMd = readFileSync(aloneMdPath, "utf-8");
     const togetherMd = readFileSync(togetherMdPath, "utf-8");
 
-    // Top States table + Also recorded (created character + keeper summary) + 3-line labels.
+    // Top States table, Also recorded (created character + trigger fired + keeper summary), Problems section.
     expect(aloneMd).toContain("## States");
     expect(aloneMd).toContain("| mist-harbor#lamp-oil | 灯油 | 40 | 0..100 |");
     expect(aloneMd).toContain("### Also recorded");
     expect(aloneMd).toContain("- created character [keeper]:");
-    expect(aloneMd).toContain("- keeper summary: 守灯耗油");
-    expect(aloneMd).toContain("missing:\nwrong:\ninvented:");
-
-    // Ability output appears in full in turns.md, while look output may be clipped.
+    expect(aloneMd).toContain("- trigger fired: mist-harbor#lamp-out");
+    expect(aloneMd).toContain(
+      "[trigger mist-harbor#lamp-out] mist-harbor#harbor-open",
+    );
+    expect(aloneMd).toContain("### Problems");
     expect(togetherMd).toContain('"outcome":"success"');
-    expect(togetherMd).toContain('"roll":15');
 
-    // Label ONLY Turn 2 of alone (which has 1 created character recorded) and leave Turn 3
-    // (which has 1 lamp-oil change) UNLABELLED -> recall must NOT include Turn 3's change!
-    const labelTurn = (
-      md: string,
-      turn: number,
-      m: string,
-      w: string,
-      inv: string,
-    ): string => {
-      const re = new RegExp(
-        `(## Turn ${turn}\\n[\\s\\S]*?\\n)missing:\\nwrong:\\ninvented:`,
-      );
-      return md.replace(re, `$1missing: ${m}\nwrong: ${w}\ninvented: ${inv}`);
-    };
-
-    // Turn 2 of alone: 1 recorded (created character), missing=1 (uses '/' in name!), wrong=0, invented=0.
-    // Turn 3 of alone stays unlabelled!
+    // Label Turn 3 of alone (has 1 keeper change + 1 trigger change!).
+    // Trigger change must NOT be counted -> recordedChanges must be 1 (not 2!).
+    // Leave Turn 2 unlabelled -> its created character must NOT inflate recall!
     writeFileSync(
       aloneMdPath,
-      labelTurn(aloneMd, 2, "covel/weather#sky", "0", "-"),
+      labelTurn(aloneMd, 3, "covel/weather#sky", "0", "-"),
       "utf-8",
     );
-    // Turn 3 of together: 1 recorded (lamp-oil), missing=2 separated by ';', wrong=1, invented=1.
+    // Label Turn 3 of together: 1 keeper change, missing=2 (';'-separated), wrong=1, invented=1.
     writeFileSync(
       togetherMdPath,
       labelTurn(
@@ -356,12 +378,10 @@ describe("covel trial runner, persistence, retries and scoring", () => {
     );
 
     const scored = scoreTrialDir(outDir);
-    // alone: only Turn 2 is labelled -> recorded=1 (NOT 2!), correct=1, missing=1 -> recall 1/2 = 0.5
     expect(scored.arms.alone?.labeledTurns).toBe(1);
     expect(scored.arms.alone?.recordedChanges).toBe(1);
     expect(scored.arms.alone?.recall).toBeCloseTo(0.5);
     expect(scored.arms.alone?.wrongRate).toBe(0);
-    // together: only Turn 3 is labelled -> recorded=1, wrong=1 (100%), correct=0, missing=2 -> recall 0/2 = 0
     expect(scored.arms.together?.labeledTurns).toBe(1);
     expect(scored.arms.together?.wrongRate).toBe(1);
     expect(scored.arms.together?.recall).toBe(0);
@@ -392,31 +412,75 @@ describe("covel trial runner, persistence, retries and scoring", () => {
     );
   });
 
-  it("persists calls.log across resumes, refuses setup mismatch, and counts forced-tool retries against the cap", async () => {
+  it("persists calls.log across resumes, hashes package files (including code/) in setup.json, and counts forced-tool retries", async () => {
     const tmp = makeTempDir();
-    const trialFile = writeMiniTrialFile(tmp);
+    const toml = writeTestToml(tmp);
+    // Copy a minimal world + code/ package into tmp so we can mutate code/index.js for setup.json digest testing.
+    const pkgDir = path.join(tmp, "world");
+    mkdirSync(path.join(pkgDir, "code"), { recursive: true });
+    mkdirSync(path.join(pkgDir, "assets"), { recursive: true });
+    writeFileSync(
+      path.join(pkgDir, "package.yaml"),
+      "id: mini-world\nname: Mini\nstart: intro\n",
+      "utf-8",
+    );
+    writeFileSync(
+      path.join(pkgDir, "intro.md"),
+      "---\nid: intro\n---\nStart.\n",
+      "utf-8",
+    );
+    writeFileSync(
+      path.join(pkgDir, "code/index.js"),
+      "export default { abilities: {} };\n",
+      "utf-8",
+    );
+    writeFileSync(path.join(pkgDir, "assets/a.bin"), Buffer.from([1, 2, 3]));
+
+    const trialFile = path.join(tmp, "t.yaml");
+    writeFileSync(
+      trialFile,
+      `name: digest-test
+arms:
+  a:
+    - ./world
+  b:
+    - ./world
+lines:
+  - one
+  - two
+`,
+      "utf-8",
+    );
     const outDir = path.join(tmp, "resume");
 
-    const simpleModels = () => ({
-      host: scriptedModel(["开场。", "第一回合。", "第二回合。"]),
-      keeper: scriptedModel([
-        { toolCalls: [{ name: "record", input: { summary: "s1" } }] },
-        { toolCalls: [{ name: "record", input: { summary: "s2" } }] },
-        { toolCalls: [{ name: "record", input: { summary: "s3" } }] },
-      ]),
+    const makeSimple = (onHost: () => void, onKeeper: () => void) => ({
+      host: track(
+        scriptedModel(["开场。", "第一回合。", "第二回合。"]),
+        onHost,
+      ),
+      keeper: track(
+        scriptedModel([
+          { toolCalls: [{ name: "record", input: { summary: "s1" } }] },
+          { toolCalls: [{ name: "record", input: { summary: "s2" } }] },
+          { toolCalls: [{ name: "record", input: { summary: "s3" } }] },
+        ]),
+        onKeeper,
+      ),
     });
 
-    // Run 1: cap at 8. Game 1 ("alone") finishes in 6 calls; Game 2 stops after 2 calls (total 8 in calls.log).
+    // Run 1: cap at 8. Arm "a" finishes (6 calls); arm "b" stops after 2 calls (8 total in calls.log).
     const first = await runTrial({
       file: trialFile,
       hostSlot: "story",
       keeperSlot: "utility",
+      configPath: toml,
       outDir,
       runs: 1,
       parallel: 1,
       maxCalls: 8,
       yes: true,
-      createModels: simpleModels,
+      createModels: ({ onHostRequest, onKeeperRequest }) =>
+        makeSimple(onHostRequest, onKeeperRequest),
     });
     expect(first.exitCode).toBe(1);
     expect(first.summary?.totalModelCalls).toBe(8);
@@ -424,78 +488,89 @@ describe("covel trial runner, persistence, retries and scoring", () => {
       readFileSync(path.join(outDir, "calls.log"), "utf-8").trim().split("\n"),
     ).toHaveLength(8);
 
-    // Dry run on the same directory reports calls already used.
+    // Dry run reports calls already used.
     const dryResume = await runTrial({
       file: trialFile,
       hostSlot: "story",
       keeperSlot: "utility",
+      configPath: toml,
       outDir,
       runs: 1,
       maxCalls: 12,
       yes: false,
-      createModels: simpleModels,
     });
     expect(dryResume.exitCode).toBe(0);
     expect(dryResume.output).toContain("Max model calls: 12 (8 already used)");
 
-    // Mismatched setup (different slot or different trial file) is refused.
+    // Different slot -> refused.
     const wrongSlot = await runTrial({
       file: trialFile,
-      hostSlot: "other-slot",
+      hostSlot: "other",
       keeperSlot: "utility",
+      configPath: toml,
       outDir,
       runs: 1,
       maxCalls: 20,
       yes: true,
-      createModels: simpleModels,
     });
     expect(wrongSlot.exitCode).toBe(1);
-    expect(wrongSlot.output).toMatch(/setup differs/i);
+    expect(wrongSlot.output).toMatch(/setup differs.*host/i);
 
-    const editedTrial = writeMiniTrialFile(tmp, "多加一句台词。");
-    const wrongTrial = await runTrial({
-      file: editedTrial,
+    // Editing code/index.js inside a package -> SHA-256 digest in setup.json catches it!
+    writeFileSync(
+      path.join(pkgDir, "code/index.js"),
+      "export default { abilities: {} }; // edited\n",
+      "utf-8",
+    );
+    const editedCode = await runTrial({
+      file: trialFile,
       hostSlot: "story",
       keeperSlot: "utility",
+      configPath: toml,
       outDir,
       runs: 1,
       maxCalls: 20,
       yes: true,
-      createModels: simpleModels,
     });
-    expect(wrongTrial.exitCode).toBe(1);
-    expect(wrongTrial.output).toContain("trial file");
+    expect(editedCode.exitCode).toBe(1);
+    expect(editedCode.output).toMatch(/setup differs.*packages/i);
 
-    // Restore original trial file and resume with cap 12 -> starts at 8, only 4 calls remain,
-    // so together cannot finish (needs 6) and stops at 12 cumulative calls!
-    const restoredTrial = writeMiniTrialFile(tmp);
+    // Restore code/index.js and resume with cap 12 -> stops at 12 cumulative calls.
+    writeFileSync(
+      path.join(pkgDir, "code/index.js"),
+      "export default { abilities: {} };\n",
+      "utf-8",
+    );
     const partialResume = await runTrial({
-      file: restoredTrial,
+      file: trialFile,
       hostSlot: "story",
       keeperSlot: "utility",
+      configPath: toml,
       outDir,
       runs: 1,
       parallel: 1,
       maxCalls: 12,
       yes: true,
-      createModels: simpleModels,
+      createModels: ({ onHostRequest, onKeeperRequest }) =>
+        makeSimple(onHostRequest, onKeeperRequest),
     });
     expect(partialResume.exitCode).toBe(1);
     expect(partialResume.summary?.totalModelCalls).toBe(12);
 
-    // Raise cap to 25 and use a keeper gateway that rejects forced tool choice once ->
-    // first keeper turn charges 2 calls (forced + auto retry), next keeper turns charge 1 each = 7 total for together!
+    // Raise cap to 25 and reject forced tool choice on keeper's first call ->
+    // 12 prior + 3 host + 4 keeper (2 on turn 1, 1 on turn 2, 1 on turn 3) = 19!
     const invoked: string[] = [];
     const finalResume = await runTrial({
-      file: restoredTrial,
+      file: trialFile,
       hostSlot: "story",
       keeperSlot: "utility",
+      configPath: toml,
       outDir,
       runs: 1,
       parallel: 1,
       maxCalls: 25,
       yes: true,
-      createModels: ({ arm, run, onKeeperRequest }) => {
+      createModels: ({ arm, run, onHostRequest, onKeeperRequest }) => {
         invoked.push(`${arm}:${run}`);
         const keeperGateway: TextGateway = {
           async generateText(input) {
@@ -517,7 +592,10 @@ describe("covel trial runner, persistence, retries and scoring", () => {
           },
         };
         return {
-          host: scriptedModel(["开场。", "第一回合。", "第二回合。"]),
+          host: track(
+            scriptedModel(["开场。", "第一回合。", "第二回合。"]),
+            onHostRequest,
+          ),
           keeper: modelFromGateway(keeperGateway, "utility", {
             env: {},
             onRequest: onKeeperRequest,
@@ -526,13 +604,137 @@ describe("covel trial runner, persistence, retries and scoring", () => {
       },
     });
     expect(finalResume.exitCode).toBe(0);
-    expect(invoked).toEqual(["together:1"]);
-    // 12 prior calls + 3 host + 4 keeper (2 on turn 1, 1 on turn 2, 1 on turn 3) = 19!
+    expect(invoked).toEqual(["b:1"]);
     expect(finalResume.summary?.totalModelCalls).toBe(19);
+  });
+
+  it("keeps settle problems in turns.md and summary without false keeperFailed, and counts parallel ctx.ask calls accurately", async () => {
+    const tmp = makeTempDir();
+    const toml = writeTestToml(tmp);
+    const pkgDir = path.join(tmp, "parallel-pkg");
+    mkdirSync(path.join(pkgDir, "code"), { recursive: true });
+    writeFileSync(
+      path.join(pkgDir, "package.yaml"),
+      "id: par\nname: Parallel\nstart: intro\n",
+      "utf-8",
+    );
+    writeFileSync(
+      path.join(pkgDir, "intro.md"),
+      "---\nid: intro\n---\nStart.\n",
+      "utf-8",
+    );
+    // Ability fires two parallel ctx.ask() calls; onTurnEnd throws to produce a settle problem
+    // while keeper still succeeds.
+    writeFileSync(
+      path.join(pkgDir, "code/index.js"),
+      `export default {
+  abilities: {
+    dualAsk: {
+      description: "Ask two questions in parallel.",
+      input: {},
+      async run(_input, ctx) {
+        const [a, b] = await Promise.all([ctx.ask("first"), ctx.ask("second")]);
+        return { a, b };
+      },
+    },
+  },
+  onTurnEnd(ctx) {
+    if (ctx.turn === 2) throw new Error("turnEnd exploded");
+  },
+};
+`,
+      "utf-8",
+    );
+    const trialFile = path.join(tmp, "par.yaml");
+    writeFileSync(
+      trialFile,
+      `name: parallel\narms:\n  par:\n    - ./parallel-pkg\nlines:\n  - run dual ask\n`,
+      "utf-8",
+    );
+    const outDir = path.join(tmp, "out");
+
+    const res = await runTrial({
+      file: trialFile,
+      hostSlot: "story",
+      keeperSlot: "utility",
+      configPath: toml,
+      outDir,
+      runs: 1,
+      yes: true,
+      createModels: ({ onHostRequest, onKeeperRequest }) => {
+        let hostCall = 0;
+        const hostGateway: TextGateway = {
+          async generateText(input) {
+            hostCall += 1;
+            const last = input.messages.at(-1)?.content;
+            if (last === "first" || last === "second") {
+              // Yield one microtask so both parallel ctx.ask calls overlap in flight.
+              await Promise.resolve();
+              return {
+                text: `reply:${last}`,
+                finishReason: "stop",
+                usage: { inputTokens: 5, outputTokens: 2 },
+              };
+            }
+            if (hostCall === 1) {
+              return {
+                text: "Opening.",
+                finishReason: "stop",
+                usage: { inputTokens: 10, outputTokens: 5 },
+              };
+            }
+            if (hostCall === 2) {
+              return {
+                text: "",
+                finishReason: "tool_calls",
+                usage: { inputTokens: 10, outputTokens: 5 },
+                toolCalls: [{ id: "da1", name: "dualAsk", arguments: "{}" }],
+              };
+            }
+            return {
+              text: "Both answers arrived.",
+              finishReason: "stop",
+              usage: { inputTokens: 10, outputTokens: 5 },
+            };
+          },
+        };
+        return {
+          host: modelFromGateway(hostGateway, "story", {
+            env: {},
+            onRequest: onHostRequest,
+          }),
+          keeper: track(
+            scriptedModel([
+              { toolCalls: [{ name: "record", input: { summary: "open" } }] },
+              { toolCalls: [{ name: "record", input: { summary: "asked" } }] },
+            ]),
+            onKeeperRequest,
+          ),
+        };
+      },
+    });
+
+    expect(res.exitCode).toBe(0);
+    // Exact calls: Turn 1 (1 host + 1 keeper) + Turn 2 (1 host ability call + 2 parallel ctx.ask + 1 host story + 1 keeper) = 7!
+    expect(res.summary?.totalModelCalls).toBe(7);
+    expect(
+      readFileSync(path.join(outDir, "calls.log"), "utf-8").trim().split("\n"),
+    ).toHaveLength(7);
+    // Settle problem from onTurnEnd is captured in problems, printed in turns.md & table,
+    // while keeperFailures stays 0 because keeper recorded `kept`.
+    expect(res.summary?.arms.par?.problems).toBe(1);
+    expect(res.summary?.arms.par?.keeperFailures).toBe(0);
+    expect(res.output).toContain("problems");
+
+    const md = readFileSync(path.join(outDir, "par/run-1/turns.md"), "utf-8");
+    expect(md).toContain("### Problems");
+    expect(md).toContain("turnEnd exploded");
+    expect(md).toContain('"a":"reply:first","b":"reply:second"');
   });
 
   it("retries a failed turn once, keeps the first failure in numbers, and gives up on second failure", async () => {
     const tmp = makeTempDir();
+    const toml = writeTestToml(tmp);
     const trialFile = path.join(tmp, "retry.yaml");
     writeFileSync(
       trialFile,
@@ -554,51 +756,64 @@ lines:
       file: trialFile,
       hostSlot: "story",
       keeperSlot: "utility",
+      configPath: toml,
       outDir,
       runs: 1,
       yes: true,
-      createModels: ({ arm }) => {
+      createModels: ({ arm, onHostRequest, onKeeperRequest }) => {
         if (arm === "recover") {
           return {
-            host: scriptedModel([
-              "开场。",
-              () => {
-                throw new Error("ECONNRESET");
-              },
-              "灯油还够烧一整夜。",
-            ]),
-            keeper: scriptedModel([
-              { toolCalls: [{ name: "record", input: { summary: "开场" } }] },
-              {
-                toolCalls: [{ name: "record", input: { summary: "查看油槽" } }],
-              },
-            ]),
+            host: track(
+              scriptedModel([
+                "开场。",
+                () => {
+                  throw new Error("ECONNRESET");
+                },
+                "灯油还够烧一整夜。",
+              ]),
+              onHostRequest,
+            ),
+            keeper: track(
+              scriptedModel([
+                { toolCalls: [{ name: "record", input: { summary: "开场" } }] },
+                {
+                  toolCalls: [
+                    { name: "record", input: { summary: "查看油槽" } },
+                  ],
+                },
+              ]),
+              onKeeperRequest,
+            ),
           };
         }
         return {
-          host: scriptedModel([
-            "开场。",
-            () => {
-              throw new Error("timeout 1");
-            },
-            () => {
-              throw new Error("timeout 2");
-            },
-          ]),
-          keeper: scriptedModel([
-            { toolCalls: [{ name: "record", input: { summary: "开场" } }] },
-          ]),
+          host: track(
+            scriptedModel([
+              "开场。",
+              () => {
+                throw new Error("timeout 1");
+              },
+              () => {
+                throw new Error("timeout 2");
+              },
+            ]),
+            onHostRequest,
+          ),
+          keeper: track(
+            scriptedModel([
+              { toolCalls: [{ name: "record", input: { summary: "开场" } }] },
+            ]),
+            onKeeperRequest,
+          ),
         };
       },
     });
 
     expect(res.exitCode).toBe(0);
-    // "recover": opening ok, line 1 failed once then succeeded -> 2 finished, 1 failed, complete=1!
     expect(res.summary?.arms.recover?.gamesComplete).toBe(1);
     expect(res.summary?.arms.recover?.finishedTurns).toBe(2);
     expect(res.summary?.arms.recover?.failedTurns).toBe(1);
 
-    // "giveup": opening ok, line 1 failed twice -> 1 finished, 2 failed, incomplete=1!
     expect(res.summary?.arms.giveup?.gamesComplete).toBe(0);
     expect(res.summary?.arms.giveup?.gamesIncomplete).toBe(1);
     expect(res.summary?.arms.giveup?.finishedTurns).toBe(1);

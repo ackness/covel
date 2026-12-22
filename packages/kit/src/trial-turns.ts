@@ -99,6 +99,10 @@ export function renderTurnsMarkdown(params: {
     if (extras.length === 0) out.push("- (none)");
     else out.push(...extras);
 
+    out.push("", "### Problems");
+    if (t.problems.length === 0) out.push("- (none)");
+    else for (const msg of t.problems) out.push(`- ${oneLine(msg)}`);
+
     if (t.ok) {
       out.push("", "missing:", "wrong:", "invented:", "");
     } else {

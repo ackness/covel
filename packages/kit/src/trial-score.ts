@@ -23,6 +23,7 @@ export interface ArmSummary {
   readonly toolCallsByName: Readonly<Record<string, number>>;
   readonly refusedChanges: number;
   readonly keeperFailures: number;
+  readonly problems: number;
   readonly abilityTurns: number;
 }
 
@@ -106,6 +107,7 @@ export function summarizeTrial(params: {
       toolCallsByName,
       refusedChanges: sum(turns, (t) => t.refusedChanges),
       keeperFailures: turns.filter((t) => t.keeperFailed).length,
+      problems: sum(turns, (t) => t.problems.length),
       abilityTurns: turns.filter((t) => t.abilityRan).length,
     };
   }
@@ -131,6 +133,7 @@ export function formatSummaryTable(summary: TrialSummary): string {
       "ms(story/settle)",
       "refused",
       "keeper-fail",
+      "problems",
       "ability-t",
       "tools",
     ],
@@ -148,6 +151,7 @@ export function formatSummaryTable(summary: TrialSummary): string {
       `${a.avgStoryMs}/${a.avgSettledMs}`,
       String(a.refusedChanges),
       String(a.keeperFailures),
+      String(a.problems),
       String(a.abilityTurns),
       tools || "-",
     ]);
@@ -273,20 +277,24 @@ function parseTurnsMarkdown(markdown: string, fileLabel: string) {
       i + 1 < matches.length ? matches[i + 1]!.index! : markdown.length;
     const section = markdown.slice(start, end);
 
+    // Count only what agents (host or keeper) recorded, never code/triggers/setup.
     const changesBlock =
       section.match(/### Changes\s*\n([\s\S]*?)(?=\n### |\nmissing:|$)/)?.[1] ??
       "";
     const recordedChanges = changesBlock
       .split("\n")
       .map((l) => l.trim())
-      .filter((l) => l.startsWith("- ") && l !== "- (none)").length;
+      .filter((l) => /^- \[(?:host|keeper)\] /.test(l)).length;
     const alsoBlock =
-      section.match(/### Also recorded\s*\n([\s\S]*?)(?=\nmissing:|$)/)?.[1] ??
-      "";
+      section.match(
+        /### Also recorded\s*\n([\s\S]*?)(?=\n### |\nmissing:|$)/,
+      )?.[1] ?? "";
     const recordedCharacters = alsoBlock
       .split("\n")
       .map((l) => l.trim())
-      .filter((l) => l.startsWith("- created character ")).length;
+      .filter((l) =>
+        /^- created character \[(?:host|keeper)\]: /.test(l),
+      ).length;
     const recorded = recordedChanges + recordedCharacters;
 
     const rawM = readLabelField(section, "missing");

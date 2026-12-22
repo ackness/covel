@@ -1,7 +1,7 @@
 /**
- * Traffic wrapper for `covel trial`: enforces the shared --max-calls hard cap
- * (backed by calls.log), captures model calls, tool outputs, token usage, and
- * derives per-turn records from model traffic plus the game log.
+ * Traffic wrapper for `covel trial`: counts provider requests in `onRequest`
+ * only (safe under parallel `ctx.ask` calls and forced-tool retries), captures
+ * tool outputs and usage, and derives per-turn records from traffic + log.
  */
 import type {
   Actor,
@@ -12,6 +12,7 @@ import type {
   Model,
   ModelReply,
   ModelRequest,
+  Problem,
 } from "@covel/core";
 
 const KERNEL_TOOLS = new Set([
@@ -74,6 +75,7 @@ export interface TurnRecord {
   readonly triggersFired: readonly string[];
   readonly keeperSummaries: readonly TurnKeptTrace[];
   readonly extraAbilityCalls: readonly TurnAbilityCallTrace[];
+  readonly problems: readonly string[];
   readonly refusedChanges: number;
   readonly keeperFailed: boolean;
   readonly abilityRan: boolean;
@@ -123,7 +125,7 @@ export interface RecordedCall {
 
 export interface WrappedRoleModel {
   readonly model: Model;
-  /** Pass to modelFromSlot/modelFromGateway so fallback retries hit the cap too. */
+  /** Every underlying model request must call this before sending. */
   readonly onRequest: () => void;
 }
 
@@ -150,9 +152,8 @@ export function createRoleWrapper(params: {
     onCapped,
   } = params;
   const pendingById = new Map<string, RecordedCall["toolCalls"][number]>();
-  let sawFirstProviderRequest = false;
 
-  const take = (): void => {
+  const onRequest = (): void => {
     try {
       counter.take({ arm, run, role, turn: getTurn() });
       onRequestTaken();
@@ -162,24 +163,12 @@ export function createRoleWrapper(params: {
     }
   };
 
-  // First provider request is already reserved by model() below; any extra
-  // request (such as a forced-tool fallback retry) charges another call here.
-  const onRequest = (): void => {
-    if (!sawFirstProviderRequest) {
-      sawFirstProviderRequest = true;
-      return;
-    }
-    take();
-  };
-
   const model: Model = async (req: ModelRequest): Promise<ModelReply> => {
     for (const m of req.messages) {
       if (m.role !== "tool") continue;
       const prev = pendingById.get(m.callId);
       if (prev && prev.result === undefined) prev.result = m.text;
     }
-    sawFirstProviderRequest = false;
-    take();
     const reply = await inner(req);
     const recorded: RecordedCall = {
       role,
@@ -210,7 +199,7 @@ export function buildTurnRecord(params: {
   readonly requestCount: number;
   readonly turnCalls: readonly RecordedCall[];
   readonly entries: readonly LogEntry[];
-  readonly settledOk: boolean;
+  readonly settledProblems: readonly Problem[];
 }): TurnRecord {
   const { turn, turnCalls, entries } = params;
   // A failed attempt writes no turn entries; avoid attributing a prior turn's log.
@@ -295,8 +284,9 @@ export function buildTurnRecord(params: {
     triggersFired,
     keeperSummaries,
     extraAbilityCalls,
+    problems: params.settledProblems.map((p) => p.message),
     refusedChanges: countRefusedChanges(toolCalls),
-    keeperFailed: params.ok && (!hasKept || !params.settledOk),
+    keeperFailed: params.ok && !hasKept,
     abilityRan,
   };
 }

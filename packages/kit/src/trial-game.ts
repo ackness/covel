@@ -5,7 +5,7 @@
  */
 import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { openGame, type Library, type Model } from "@covel/core";
+import { openGame, type Library, type Model, type Problem } from "@covel/core";
 import { modelFromSlot } from "./model.js";
 import { jsonlStore } from "./store.js";
 import {
@@ -135,7 +135,7 @@ export async function runTrialGame(params: {
       const t0 = Date.now();
       let story = "";
       let storyMs = 0;
-      let settledOk = false;
+      let settledProblems: readonly Problem[] = [];
       let turnNum = activeTurn;
       let turnErr: string | undefined;
       try {
@@ -145,7 +145,7 @@ export async function runTrialGame(params: {
         turnNum = res.turn;
         story = res.story;
         storyMs = Date.now() - t0;
-        settledOk = (await res.settled).ok;
+        settledProblems = (await res.settled).problems;
         if (turnCapped) turnErr = `Reached --max-calls limit (${counter.max})`;
       } catch (err) {
         storyMs = Date.now() - t0;
@@ -166,7 +166,7 @@ export async function runTrialGame(params: {
           requestCount: turnRequests,
           turnCalls: calls.slice(callStart),
           entries,
-          settledOk,
+          settledProblems,
         }),
       );
       if (turnCapped || counter.stopped) {
