@@ -42,6 +42,8 @@ export interface GameState {
   readonly values: ReadonlyMap<string, Json>;
   readonly eachValues: ReadonlyMap<string, ReadonlyMap<string, Json>>;
   readonly created: ReadonlyMap<string, Item>;
+  /** Turn in which each of them was made. */
+  readonly createdIn: ReadonlyMap<string, number>;
   readonly players: readonly string[];
   readonly plan?: string;
   readonly triggers: ReadonlyMap<string, TriggerStatus>;
@@ -61,6 +63,7 @@ export const EMPTY_STATE: GameState = {
   values: new Map(),
   eachValues: new Map(),
   created: new Map(),
+  createdIn: new Map(),
   players: [],
   triggers: new Map(),
   pendingTells: [],
@@ -181,6 +184,7 @@ export function apply(
       return {
         ...base,
         created: new Map(state.created).set(event.item.ref, event.item),
+        createdIn: new Map(state.createdIn).set(event.item.ref, turn),
       };
     case "call":
       return {

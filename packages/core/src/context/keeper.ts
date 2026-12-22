@@ -1,6 +1,11 @@
 /** Builds keeper messages from a restricted public library view (no secrets, no reasons). */
 import { KEEPER_RULES } from "../agents/prompts.js";
-import type { Draft, GameState, StoryTurn } from "../state/index.js";
+import {
+  packageOf,
+  type Draft,
+  type GameState,
+  type StoryTurn,
+} from "../state/index.js";
 import type {
   CharacterItem,
   Library,
@@ -41,7 +46,12 @@ export function buildKeeperMessages(
   const omit = (label: string) => (n: number) =>
     `... (${n} more ${label} omitted)`;
 
-  const recorded: string[] = [];
+  const { start, packages } = draft.library;
+  const world = packages.find((p) => start && p.id === packageOf(start));
+
+  const recorded = states
+    .filter((st) => (state.createdIn.get(st.ref) ?? 0) >= story.turn)
+    .map((st) => `- Turn ${state.createdIn.get(st.ref)}: ${st.ref} is new`);
   for (const t of [...state.changesByTurn.keys()]
     .filter((k) => k >= story.turn)
     .sort((a, b) => a - b)) {
@@ -66,6 +76,11 @@ export function buildKeeperMessages(
   );
 
   const parts = [
+    world &&
+      `# World\n${[world.name, world.description]
+        .filter(Boolean)
+        .map((t) => neutralizeTags(t!))
+        .join(": ")}`,
     section(
       "# States",
       states.map((st) => {

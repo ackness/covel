@@ -130,7 +130,9 @@ export function locate(
       ? { ok: true, state, path: p.path }
       : no(`state "${state.ref}" is not per character`);
   if (p.key === undefined)
-    return no(`state "${state.ref}" is per character and needs [character]`);
+    return no(
+      `state "${state.ref}" is per character: say whose, as in "${state.ref}[name]"`,
+    );
   if (p.key === "*") return { ok: true, state, key: "*", path: p.path };
 
   const who = library.resolve(p.key, from);

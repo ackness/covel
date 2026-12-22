@@ -12,7 +12,7 @@ import type {
   Problem,
   StateItem,
 } from "../types.js";
-import { applyChange, isRecord, toJson } from "../values.js";
+import { applyChange, isRecord, sameJson, toJson } from "../values.js";
 import {
   apply,
   copyJson,
@@ -173,6 +173,8 @@ export class Draft {
       after: applied.value,
       why,
     };
+    if (sameJson(before, applied.value))
+      return { change, note: applied.note ?? "no change" };
 
     const guard = this.library.guards.get(st.package);
     if (guard) {

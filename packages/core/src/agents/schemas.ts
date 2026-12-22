@@ -1,5 +1,7 @@
 /** Shared tool schemas and small tool-input helpers used by host and keeper. */
-import type { Json, ModelTool, TriggerItem } from "../types.js";
+import { locate } from "../items/index.js";
+import { formatRef, parseRef } from "../refs.js";
+import type { Json, Library, ModelTool, TriggerItem } from "../types.js";
 import { TOOL_TEXT } from "./prompts.js";
 
 const STR = { type: "string" } as const;
@@ -18,7 +20,18 @@ export const objSchema = (
 });
 
 export const CHANGE_ITEM_SCHEMA = objSchema(
-  { state: STR, set: {}, add: NUM, push: {}, remove: {}, why: STR },
+  {
+    state: STR,
+    character: {
+      type: "string",
+      description: "Whose value, for a state that each character has.",
+    },
+    set: {},
+    add: NUM,
+    push: {},
+    remove: {},
+    why: STR,
+  },
   ["state", "why"],
 );
 
@@ -42,11 +55,13 @@ export const HOST_TOOLS: readonly ModelTool[] = [
     input: objSchema(
       {
         type: { type: "string", enum: ["note", "character", "state"] },
-        id: STR,
         name: STR,
         text: STR,
         secret: { type: "boolean" },
-        about: STR,
+        about: {
+          type: "string",
+          description: "Ref of an existing item that this adds to.",
+        },
         keys: STR_LIST,
         value: {},
         kind: {
@@ -83,7 +98,7 @@ export const RECORD_TOOL: ModelTool = {
       changes: { type: "array", items: CHANGE_ITEM_SCHEMA },
       characters: {
         type: "array",
-        items: objSchema({ id: STR, name: STR, text: STR }, ["name"]),
+        items: objSchema({ name: STR, text: STR }, ["name"]),
       },
       happened: STR_LIST,
       summary: STR,
@@ -91,6 +106,26 @@ export const RECORD_TOOL: ModelTool = {
     ["summary"],
   ),
 };
+
+/** Puts the `character` of a change where names of states have it: "trust[mara]". */
+export function withCharacter(
+  change: Readonly<Record<string, Json>>,
+  library: Library,
+): Readonly<Record<string, Json>> {
+  const { state, character } = change;
+  if (typeof state !== "string" || typeof character !== "string") return change;
+  // Found without it: the state has one value, or its name says whose.
+  const ref = locate(library, state).ok ? undefined : parseRef(state);
+  return ref
+    ? { ...change, state: formatRef({ ...ref, key: character.trim() }) }
+    : change;
+}
+
+/** An agent gives a name; the kernel makes the ID from it. */
+export const withoutId = (
+  item: Readonly<Record<string, Json>>,
+): Readonly<Record<string, Json>> =>
+  Object.fromEntries(Object.entries(item).filter(([field]) => field !== "id"));
 
 /** Matches a full trigger ref or a unique bare trigger id on `allowed`. */
 export function matchAllowedTrigger(

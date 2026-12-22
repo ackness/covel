@@ -343,7 +343,7 @@ describe("buildLibrary, extendLibrary, restrictLibrary and locate", () => {
       path: [],
     });
     expect(locate(lib, "trust")).toMatchObject({
-      reason: expect.stringContaining("needs [character]"),
+      reason: expect.stringContaining("say whose"),
     });
     expect(locate(lib, "lamp-oil[mara]")).toMatchObject({
       reason: expect.stringContaining("not per character"),
@@ -578,7 +578,7 @@ describe("buildLibrary: triggers", () => {
     [
       "missing character key on each: character",
       'when: { "harbor#trust": { min: 1 } }\n    do: [{ tell: x }]',
-      "needs [character]",
+      "say whose",
     ],
     [
       "wildcard [*] in set",

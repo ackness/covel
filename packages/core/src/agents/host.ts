@@ -29,7 +29,13 @@ import {
 import { parseChoices } from "./choices.js";
 import { handleLook } from "./look.js";
 import { runAgentLoop } from "./loop.js";
-import { HAPPENED_TOOL, HOST_TOOLS, matchAllowedTrigger } from "./schemas.js";
+import {
+  HAPPENED_TOOL,
+  HOST_TOOLS,
+  matchAllowedTrigger,
+  withCharacter,
+  withoutId,
+} from "./schemas.js";
 
 const HOST_MAX_STEPS = 12;
 
@@ -59,9 +65,10 @@ function handleChange(input: Json, draft: Draft): string {
   if (!list?.length) return "Error: change requires a non-empty changes list.";
 
   return list
-    .map((raw) => {
-      if (!isRecord(raw) || typeof raw.state !== "string")
+    .map((entry) => {
+      if (!isRecord(entry) || typeof entry.state !== "string")
         return "Refused: each change needs a state name.";
+      const raw = withCharacter(entry, draft.library);
       const res = draft.change({ kind: "host" }, raw);
       if (typeof res === "string") return `Refused ${raw.state}: ${res}`;
       const note = res.note ? ` (${res.note})` : "";
@@ -170,8 +177,9 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
       case "change":
         return handleChange(clean.value, draft);
       case "create": {
-        const parsed = parseCreated(clean.value, (ref) =>
-          draft.library.items.has(ref),
+        const parsed = parseCreated(
+          isRecord(clean.value) ? withoutId(clean.value) : clean.value,
+          (ref) => draft.library.items.has(ref),
         );
         if (!parsed.ok) return `Error: ${parsed.reason}`;
         let item = parsed.item;

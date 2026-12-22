@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { openGame } from "../src/game.js";
 import { memoryStore, scriptedModel } from "../src/testing.js";
-import { StaleGameError, type LogEntry } from "../src/types.js";
+import { StaleGameError, type Json, type LogEntry } from "../src/types.js";
 import {
   buildTestLibrary,
   keep,
@@ -913,12 +913,12 @@ describe("openGame and full turn lifecycle", () => {
     const host = scriptedModel(["A shadowy figure slips past the dockhand."]);
     const keeper = scriptedModel([
       // Round 1: tries to create a real new character, a hidden character by name,
-      // a hidden character by id, and one bad state so we can inspect the tool reply.
+      // a hidden character by the id its name makes, and one bad state so we can inspect the tool reply.
       keep("Dockhand and shadows spotted.", {
         characters: [
           { name: "Dockhand", text: "Ties ropes on the quay." },
           { name: "SECRET_SPY_NAME", text: "A figure in the fog." },
-          { id: "spy", name: "Fog Ghost", text: "Another sighting." },
+          { name: "Spy", text: "Another sighting." },
         ],
         changes: [{ state: "nonexistent", set: 1, why: "trigger correction" }],
       }),
@@ -942,7 +942,7 @@ describe("openGame and full turn lifecycle", () => {
     // Accepted lines name what the keeper wrote (no refs), so new and hidden are indistinguishable.
     const toolReply = keeper.requests[1]!.messages.at(-1)!.text;
     expect(toolReply).toContain(
-      "Recorded: character Dockhand, character SECRET_SPY_NAME, character Fog Ghost.",
+      "Recorded: character Dockhand, character SECRET_SPY_NAME, character Spy.",
     );
     expect(toolReply).not.toContain("session#");
     expect(toolReply).not.toContain("harbor#spy");
@@ -959,9 +959,94 @@ describe("openGame and full turn lifecycle", () => {
     expect(game.view().characters.map((c) => c.name)).not.toContain(
       "SECRET_SPY_NAME",
     );
-    expect(game.view().characters.map((c) => c.name)).not.toContain(
-      "Fog Ghost",
+    expect(game.view().characters.map((c) => c.name)).not.toContain("Spy");
+  });
+
+  it("takes tool calls the way models write them", async () => {
+    const store = memoryStore();
+    const call = (name: string, input: Json) => ({
+      toolCalls: [{ name, input }],
+    });
+    const host = scriptedModel([
+      call("change", {
+        changes: [
+          { state: "harbor#trust", character: "Mara", add: 1, why: "helped" },
+          { state: "health.hp", character: "harbor#mara", add: -1, why: "cut" },
+          { state: "oil", character: "Mara", add: -1, why: "an hour passed" },
+          { state: "bell-rung", set: false, why: "still silent" },
+          { state: "trust", add: 1, why: "whose?" },
+        ],
+      }),
+      // A list as JSON text, and an ID that looks like a full name.
+      call("change", {
+        changes: JSON.stringify([{ state: "oil", add: -1, why: "again" }]),
+      }),
+      call("create", {
+        type: "state",
+        id: "session#tide",
+        name: "Tide",
+        kind: "number",
+        value: 2,
+      }),
+      "The tide creeps up while Mara binds her hand.",
+    ]);
+    const keeper = scriptedModel([
+      call("record", {
+        summary: "The tide rose.",
+        changes: JSON.stringify([
+          { state: "session#tide", add: 1, why: "it rose" },
+          { state: "trust", character: "Traveler", add: 1, why: "kept faith" },
+        ]),
+      }),
+      keep("The tide rose.", {
+        changes: [{ state: "session#tide", set: 3, why: "it rose" }],
+      }),
+    ]);
+    const game = await openGame({
+      id: "as-written",
+      library: makeWorldLibrary(),
+      store,
+      models: { host, keeper },
+    });
+    const { problems } = await (await game.start()).settled;
+
+    const replies = host.requests
+      .at(-1)!
+      .messages.flatMap((m) => (m.role === "tool" ? [m.text] : []));
+    expect(replies[0]!.split("\n")).toEqual([
+      "Changed harbor#trust[harbor#mara]: 0 -> 1",
+      expect.stringContaining("Changed harbor#health[harbor#mara]: "),
+      "Changed harbor#oil: 3 -> 2",
+      "Changed harbor#bell-rung: false -> false (no change)",
+      'Refused trust: state "harbor#trust" is per character: say whose, as in "harbor#trust[name]"',
+    ]);
+    expect(replies.slice(1)).toEqual([
+      "Changed harbor#oil: 2 -> 1",
+      "Created state session#tide (Tide).",
+    ]);
+
+    // What the host made in this turn is not counted a second time.
+    const prompt = keeper.requests[0]!.messages.at(-1)!.text;
+    expect(prompt).toContain("# World\nMist Harbor");
+    expect(prompt).toContain("- Turn 1: session#tide is new");
+    expect(prompt).not.toContain("bell-rung false ->");
+    expect(game.view().values).toMatchObject({
+      "session#tide": 2,
+      "harbor#trust": { "harbor#mara": 1, "harbor#hero": 1 },
+    });
+    expect(problems).toEqual([
+      {
+        level: "notice",
+        message:
+          "Keeper's entry for turn 1 was refused: session#tide: already recorded by another actor; do not record it again",
+      },
+    ]);
+
+    const { entries } = await store.read("as-written");
+    const changed = entries.flatMap((e) =>
+      e.event.type === "change" ? [e.event.change.state] : [],
     );
+    expect(changed).not.toContain("harbor#bell-rung");
   });
 
   it("rejects libraries without start and rejects non-playable or secret player characters", async () => {

@@ -8,7 +8,7 @@ import type {
   ModelToolCall,
   Problem,
 } from "../types.js";
-import { sameJson } from "../values.js";
+import { isRecord, sameJson } from "../values.js";
 import { abortError, callModel, type CallBudget } from "./budget.js";
 
 export interface AgentLoopOptions {
@@ -64,7 +64,6 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<{
       continuation: reply.continuation,
     });
 
-    const listed = new Set(tools.map((t) => t.name));
     const answered: { readonly call: ModelToolCall; readonly text: string }[] =
       [];
     for (const call of reply.toolCalls) {
@@ -76,7 +75,12 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<{
       );
       const text = twin
         ? twin.text
-        : await answerCall(call, listed.has(call.name), step, opts);
+        : await answerCall(
+            call,
+            tools.find((t) => t.name === call.name),
+            step,
+            opts,
+          );
       answered.push({ call, text });
       messages.push({ role: "tool", callId: call.id, text });
     }
@@ -85,9 +89,30 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<{
   return { text: "", messages };
 }
 
+/** Some models write a list inside the arguments as JSON text. */
+function parseNested(input: unknown, tool: ModelTool): unknown {
+  const fields = tool.input.properties;
+  if (!isRecord(input) || !isRecord(fields)) return input;
+  return Object.fromEntries(
+    Object.entries(input).map(([name, value]) => {
+      const field = Object.hasOwn(fields, name) ? fields[name] : undefined;
+      const nested =
+        isRecord(field) && (field.type === "array" || field.type === "object");
+      try {
+        return [
+          name,
+          nested && typeof value === "string" ? JSON.parse(value) : value,
+        ];
+      } catch {
+        return [name, value];
+      }
+    }),
+  );
+}
+
 async function answerCall(
   call: ModelToolCall,
-  listed: boolean,
+  tool: ModelTool | undefined,
   step: number,
   opts: AgentLoopOptions,
 ): Promise<string> {
@@ -95,10 +120,11 @@ async function answerCall(
   if (signal.aborted) throw abortError(signal.reason);
   if (!opts.budget.spend())
     return "Error: call limit reached; finish without more tool calls.";
-  if (!listed) return `Error: unknown tool "${call.name}".`;
+  if (!tool) return `Error: unknown tool "${call.name}".`;
   let text: string;
   try {
-    text = await opts.runTool(call, signal, step);
+    const input = parseNested(call.input, tool);
+    text = await opts.runTool({ ...call, input }, signal, step);
   } catch (err) {
     text = "Error: the tool failed.";
     if (!signal.aborted)

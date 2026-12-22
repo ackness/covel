@@ -24,7 +24,12 @@ import type {
 import { isRecord, sameJson, toJson } from "../values.js";
 import type { CallBudget } from "./budget.js";
 import { runAgentLoop } from "./loop.js";
-import { matchAllowedTrigger, RECORD_TOOL } from "./schemas.js";
+import {
+  matchAllowedTrigger,
+  RECORD_TOOL,
+  withCharacter,
+  withoutId,
+} from "./schemas.js";
 
 const KEEPER_MAX_STEPS = 3;
 const KEEPER = { kind: "keeper" } as const;
@@ -48,6 +53,7 @@ interface AcceptedChange {
 
 interface RecordState {
   readonly draft: Draft;
+  readonly storyTurn: number;
   readonly blocked: readonly AppliedChange[];
   readonly allowedTriggers: ReadonlyMap<string, TriggerItem>;
   readonly acceptedTargets: AcceptedChange[];
@@ -76,10 +82,8 @@ function addCharacter(raw: Json, rec: RecordState): string | undefined {
   const norm = label.toLowerCase();
   if (rec.correction && rec.acceptedChars.has(norm)) return undefined;
 
-  const rawId = typeof raw.id === "string" ? raw.id.trim() : "";
   const derivedId = idFromName(label);
-  const matches = (c: CharacterItem) =>
-    c.name.trim().toLowerCase() === norm || (rawId !== "" && c.id === rawId);
+  const matches = (c: CharacterItem) => c.name.trim().toLowerCase() === norm;
 
   const view = rec.draft.viewFor(KEEPER);
   const dup = [...view.items.values()]
@@ -101,7 +105,7 @@ function addCharacter(raw: Json, rec: RecordState): string | undefined {
   }
 
   const created = parseCreated(
-    { ...raw, type: "character", secret: false },
+    { ...withoutId(raw), type: "character", secret: false },
     (ref) => rec.draft.library.items.has(ref),
   );
   if (!created.ok) return `character "${label}": ${created.reason}`;
@@ -111,11 +115,14 @@ function addCharacter(raw: Json, rec: RecordState): string | undefined {
   return undefined;
 }
 
-function addChange(raw: Json, rec: RecordState): string | undefined {
-  if (!isRecord(raw) || typeof raw.state !== "string")
+function addChange(entry: Json, rec: RecordState): string | undefined {
+  if (!isRecord(entry) || typeof entry.state !== "string")
     return "change: needs a state name";
-  const loc = locate(rec.draft.viewFor(KEEPER), raw.state);
-  if (!loc.ok) return `${raw.state}: ${formatUnresolved(loc, false)}`;
+  const view = rec.draft.viewFor(KEEPER);
+  const raw = withCharacter(entry, view);
+  const name = String(raw.state);
+  const loc = locate(view, name);
+  if (!loc.ok) return `${name}: ${formatUnresolved(loc, false)}`;
 
   const ops = CHANGE_OPS.filter(
     (k) => Object.hasOwn(raw, k) && raw[k] !== undefined,
@@ -140,7 +147,10 @@ function addChange(raw: Json, rec: RecordState): string | undefined {
     if (dup) return undefined;
   }
 
+  // A state made in this turn already starts at the value it has after it.
+  const madeIn = rec.draft.state.createdIn.get(loc.state.ref);
   if (
+    (madeIn !== undefined && madeIn >= rec.storyTurn) ||
     rec.blocked.some(
       (o) =>
         o.state === loc.state.ref &&
@@ -148,18 +158,18 @@ function addChange(raw: Json, rec: RecordState): string | undefined {
         pathsOverlap(o.path, loc.path),
     )
   ) {
-    return `${raw.state}: already recorded by another actor; do not record it again`;
+    return `${name}: already recorded by another actor; do not record it again`;
   }
 
   const res = rec.draft.change(KEEPER, raw);
-  if (typeof res === "string") return `${raw.state}: ${res}`;
+  if (typeof res === "string") return `${name}: ${res}`;
   rec.acceptedTargets.push({
     state: loc.state.ref,
     key: loc.key,
     path: loc.path,
     listOp,
   });
-  rec.accepted.push(res.note ? `${raw.state} (${res.note})` : raw.state);
+  rec.accepted.push(res.note ? `${name} (${res.note})` : name);
   return undefined;
 }
 
@@ -203,6 +213,7 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
 
   const rec: RecordState = {
     draft: storyDraft,
+    storyTurn: story.turn,
     blocked: collectBlocked(state, story.turn),
     allowedTriggers: new Map(watched.map((t) => [t.ref, t])),
     acceptedTargets: [],
@@ -256,6 +267,13 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
     }
 
     if (refused.length > 0) roundRefused = true;
+    // No third try: what is still refused is lost, so say it.
+    if (rounds >= 2)
+      for (const line of refused)
+        storyDraft.problems.push({
+          level: "notice",
+          message: `Keeper's entry for turn ${story.turn} was refused: ${line}`,
+        });
     const lines = [
       rec.accepted.length > 0
         ? `Recorded: ${rec.accepted.join(", ")}.`
