@@ -188,7 +188,7 @@ export const SETTLE_TOOL: ModelTool = {
       held: {
         type: "array",
         description:
-          "Confirm held events from earlier turns: whether each happened, and which case if it has cases.",
+          "Confirm held events from earlier turns (and any follow-up step unlocked from confirming one for that same earlier turn): whether each happened, and which case if it has cases.",
         items: objSchema(
           {
             event: STR,

@@ -639,6 +639,7 @@ describe("openGame and full turn lifecycle", () => {
           actions: [{ text: "arrive" }],
           text: "The boat docks.",
           choices: [],
+          packages: library.packages.map((p) => p.id).sort(),
         },
       },
     ];
@@ -1702,6 +1703,7 @@ describe("openGame and full turn lifecycle", () => {
           actions: [{ text: "go" }],
           text: "First.",
           choices: [],
+          packages: library.packages.map((p) => p.id).sort(),
         },
       },
     ]);
@@ -2822,7 +2824,13 @@ describe("openGame and full turn lifecycle", () => {
       {
         seq: 1,
         turn: 1,
-        event: { type: "story", actions: [], text: "Turn 1.", choices: [] },
+        event: {
+          type: "story",
+          actions: [],
+          text: "Turn 1.",
+          choices: [],
+          packages: ["w"],
+        },
       },
       {
         seq: 2,

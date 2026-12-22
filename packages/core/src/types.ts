@@ -219,7 +219,7 @@ export interface TriggerItem extends ItemBase {
 }
 /**
  * Where an event of an item comes from. Its trigger is called after the field,
- * "harbor#lens.steps.2", or "harbor#lens.goal" when the field holds one
+ * "harbor#lens.steps.2", or "harbor#lens.goal.1" when the field holds one
  * sentence. It has `repeat: once` and does nothing itself.
  */
 export interface Step {
@@ -478,6 +478,15 @@ export interface Library {
   about(ref: string): readonly Item[];
 }
 
+/** Straight from the packages. Views and extensions of it cannot be rebuilt. */
+export interface BuiltLibrary extends Library {
+  /**
+   * What it would be with only these of its packages. Built anew, because two
+   * packages that define the same type cost an item its type for good.
+   */
+  only(ids: ReadonlySet<string>): BuiltLibrary;
+}
+
 // ------------------------------------------------------------- state and log
 
 /** Exactly one of set, add, push, remove. */
@@ -577,6 +586,11 @@ export type LogEvent =
       readonly actions: readonly PlayerAction[];
       readonly text: string;
       readonly choices: readonly string[];
+      /**
+       * Sorted IDs of packages active during this turn, so catch-up settlement
+       * after reopening a save never runs plugins added after this turn.
+       */
+      readonly packages: readonly string[];
     }
   /**
    * The keeper has recorded the story of this turn, which can be an earlier
@@ -603,8 +617,11 @@ export type TriggerStatusName =
   | "reset";
 
 export type EventBasis =
-  /** because: what makes its sentence true, in the host's words. */
-  | { readonly by: "host"; readonly because?: string }
+  /**
+   * because: what makes its sentence true, in the host's words.
+   * turn: set only when confirming an event from an earlier turn's story.
+   */
+  | { readonly by: "host"; readonly because?: string; readonly turn?: number }
   | {
       readonly by: "judge";
       /** From a decision model. Not a chance of success in the game. */

@@ -21,6 +21,7 @@ import {
 } from "./opening.js";
 import {
   buildView,
+  cmpRef,
   Draft,
   errorMessage,
   foldLog,
@@ -37,6 +38,7 @@ import {
   runTurnEnds,
 } from "./triggers/index.js";
 import type {
+  BuiltLibrary,
   DecisionModel,
   GameStore,
   Library,
@@ -60,7 +62,7 @@ export {
 
 export interface OpenGameOptions {
   readonly id: string;
-  readonly library: Library;
+  readonly library: BuiltLibrary;
   readonly store: GameStore;
   readonly models: {
     readonly host: Model;
@@ -141,6 +143,24 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
     readonly ok: boolean;
     readonly problems: readonly Problem[];
   }> = Promise.resolve({ ok: true, problems: [] });
+  /** What came up while settling a turn again waits here until a play succeeds. */
+  let recovered: { readonly turn: number; readonly problem: Problem }[] = [];
+
+  const currentPkgIds = library.packages.map((p) => p.id);
+  const subsetLibraries = new Map<string, Library>();
+  const libraryFor = (turn: number): Library => {
+    const recorded = state.storyPackages.get(turn);
+    if (!recorded) return library;
+    const allowed = new Set(recorded);
+    if (currentPkgIds.every((pkgId) => allowed.has(pkgId))) return library;
+    const key = recorded.join("\0");
+    let sub = subsetLibraries.get(key);
+    if (!sub) {
+      sub = library.only(allowed);
+      subsetLibraries.set(key, sub);
+    }
+    return sub;
+  };
 
   const enqueue = <T>(work: () => Promise<T>): Promise<T> => {
     const run = tail.then(work, work);
@@ -159,7 +179,7 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
     lastTry: boolean;
   }): Promise<{ readonly ok: boolean; readonly problems: readonly Problem[] }> {
     const { turn, callCache, lastTry } = ctx;
-    const settleDraft = new Draft(library, state, turn);
+    const settleDraft = new Draft(libraryFor(turn), state, turn);
     settleDraft.problems.push(...ctx.hostProblems);
     const budget = createCallBudget(limits.settleCalls);
     let judgeOk = true;
@@ -170,23 +190,31 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
       const catchUpTurns = toKeep.filter((t) => t < turn);
       const keepCurrent = toKeep.includes(turn);
 
-      // Older catch-up stories run only the keeper (never re-judged).
+      // Older catch-up stories run only the keeper (never re-judged), using
+      // each story's own active packages so later plugins stay invisible to it.
       if (catchUpTurns.length > 0) {
         const catchUpSignal = AbortSignal.timeout(limits.settleMs);
         for (const storyTurn of catchUpTurns) {
           const story = state.stories.find((s) => s.turn === storyTurn);
           if (!story) continue;
+          const catchUpDraft = new Draft(
+            libraryFor(storyTurn),
+            settleDraft.state,
+            turn,
+          );
           const res = await runKeeperForStory({
-            settleDraft,
+            settleDraft: catchUpDraft,
             story,
             model: models.keeper,
             budget,
             signal: catchUpSignal,
           });
           if (!res.ok) {
+            settleDraft.problems.push(...catchUpDraft.problems);
             keeperOk = false;
             break;
           }
+          settleDraft.absorb(catchUpDraft);
           runConditionTriggers(settleDraft, random);
         }
       }
@@ -286,17 +314,31 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
    * Settles the last turn again after a crash or a failed keeper. This comes
    * before the host, so that it plays on from the full record.
    */
-  async function ensureSettled(): Promise<readonly Problem[]> {
+  async function ensureSettled(): Promise<void> {
     await pendingSettle;
-    if (state.unsettledTurn === undefined) return [];
+    if (state.unsettledTurn === undefined) return;
     const turn = state.unsettledTurn;
+    const recorded = state.storyPackages.get(turn);
+    const missingProblems: Problem[] = [];
+    if (recorded !== undefined) {
+      const currentIds = new Set(currentPkgIds);
+      for (const pkgId of recorded) {
+        if (!currentIds.has(pkgId)) {
+          missingProblems.push({
+            level: "notice",
+            package: pkgId,
+            message: `Package "${pkgId}" was active on turn ${turn} but is no longer loaded, so its rules did not run while settling turn ${turn}.`,
+          });
+        }
+      }
+    }
     const { problems } = await settleTurn({
       turn,
-      hostProblems: [],
+      hostProblems: missingProblems,
       callCache: createTurnCallCache(state.callsByTurn.get(turn) ?? []),
       lastTry: true,
     });
-    return problems;
+    recovered.push(...problems.map((problem) => ({ turn, problem })));
   }
 
   async function runTurn(
@@ -304,7 +346,6 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
     turnOpts: {
       signal?: AbortSignal;
       opening?: { player?: OpeningPlayer };
-      earlierProblems?: readonly Problem[];
     } = {},
   ): Promise<TurnResult> {
     if (turnOpts.signal?.aborted) throw abortError(turnOpts.signal.reason);
@@ -357,6 +398,7 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
       actions,
       text: hostRes.story,
       choices: [...hostRes.choices],
+      packages: library.packages.map((p) => p.id).sort(cmpRef),
     });
     const hostEntries = toEntries(state.seq, turn, hostDraft.events);
     revision = await store.append(id, revision, hostEntries);
@@ -364,6 +406,8 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
     state = foldLog(entries);
 
     // First append is the point of no return; settle gets its own call budget and timeout.
+    const earlierProblems = recovered.map((r) => r.problem);
+    recovered = [];
     const settled = settleTurn({
       turn,
       hostProblems: hostDraft.problems,
@@ -371,7 +415,7 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
       lastTry: false,
     }).then(({ ok, problems }) => ({
       ok,
-      problems: [...(turnOpts.earlierProblems ?? []), ...problems],
+      problems: [...earlierProblems, ...problems],
     }));
     pendingSettle = settled;
     return {
@@ -392,8 +436,8 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
     play: (actions, playOpts) =>
       enqueue(async () => {
         if (playOpts?.signal?.aborted) throw abortError(playOpts.signal.reason);
-        const earlierProblems = await ensureSettled();
-        return runTurn(actions, { signal: playOpts?.signal, earlierProblems });
+        await ensureSettled();
+        return runTurn(actions, { signal: playOpts?.signal });
       }),
     undo: (toTurn) =>
       enqueue(async () => {
@@ -408,6 +452,7 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
         revision = await store.truncate(id, revision, targetSeq);
         entries = entries.filter((e) => e.seq <= targetSeq);
         state = foldLog(entries);
+        recovered = recovered.filter((r) => r.turn <= toTurn);
       }),
   };
 }

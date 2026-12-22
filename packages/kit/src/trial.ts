@@ -20,7 +20,7 @@ import {
   buildLibrary,
   loadPackage,
   type DecisionModel,
-  type Library,
+  type BuiltLibrary,
   type Model,
   type OpeningPlayer,
 } from "@covel/core";
@@ -541,7 +541,7 @@ function uniqueCodePackages(
 function collectLibraryErrors(
   arm: string,
   entries: readonly PackageWithDir[],
-  lib: Library,
+  lib: BuiltLibrary,
 ): string[] {
   const dirByPkg = new Map(
     entries
@@ -560,8 +560,8 @@ function collectLibraryErrors(
 async function buildArmLibraries(
   loadedArms: ReadonlyMap<string, PackageWithDir[]>,
   neededArms: ReadonlySet<string>,
-): Promise<Map<string, Library> | string> {
-  const libraries = new Map<string, Library>();
+): Promise<Map<string, BuiltLibrary> | string> {
+  const libraries = new Map<string, BuiltLibrary>();
   for (const arm of neededArms) {
     const entries = loadedArms.get(arm) ?? [];
     const code = await loadPackageCode(entries, { allowCode: true });

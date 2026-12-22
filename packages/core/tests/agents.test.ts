@@ -742,6 +742,7 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
           actions: [{ text: "wait" }],
           text: longStory,
           choices: [],
+          packages: ["w"],
         },
       },
     ]);
@@ -833,6 +834,7 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
           actions: [{ text: "wait" }],
           text: "Quiet morning on the wharf.",
           choices: [],
+          packages: ["w"],
         },
       },
       {
@@ -843,6 +845,7 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
           actions: [{ text: "climb" }],
           text: "The lighthouse beacon flashes green through the fog.",
           choices: [],
+          packages: ["w"],
         },
       },
       {
@@ -2433,7 +2436,13 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
       {
         seq: 1,
         turn: 1,
-        event: { type: "story", actions: [], text: "T1.", choices: [] },
+        event: {
+          type: "story",
+          actions: [],
+          text: "T1.",
+          choices: [],
+          packages: ["w"],
+        },
       },
       {
         seq: 2,
@@ -2558,6 +2567,7 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
           actions: [{ text: "start" }],
           text: longNote,
           choices: [],
+          packages: ["p", "w"],
         },
       },
       {

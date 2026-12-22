@@ -156,6 +156,7 @@ describe("foldLog", () => {
           actions: [{ character: "world#hero", text: "Look around" }],
           text: "Turn 1 story.",
           choices: ["Go in"],
+          packages: ["world"],
         },
       },
       {
@@ -189,6 +190,7 @@ describe("foldLog", () => {
           ],
           text: "Turn 2 story.",
           choices: [],
+          packages: ["world"],
         },
       },
       {

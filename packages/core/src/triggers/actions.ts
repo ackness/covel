@@ -4,9 +4,6 @@
  */
 import {
   canonicalHolder,
-  findGiveShortfalls,
-  formatGiveShortfalls,
-  netGiveDeltas,
   type Draft,
   type GameState,
   type GiveShortfall,
@@ -36,11 +33,16 @@ export const effectRef = (itemRef: string, field: string): string =>
 export const eachTriggerRef = (triggerRef: string, itemRef: string): string =>
   `${triggerRef}[${itemRef}]`;
 
+/** Own-property lookup so prototype names like "constructor" never look confirmed. */
+export const effectOf = (item: OtherItem, field: string): Effect | undefined =>
+  item.effects && Object.hasOwn(item.effects, field)
+    ? item.effects[field]
+    : undefined;
+
 export interface ParsedEffectRef {
   readonly item: OtherItem;
   readonly field: string;
   readonly sentence: string;
-  readonly effect?: Effect;
 }
 
 /** Resolves an effect log name ("harbor#lens.reward") back to its item and field. */
@@ -56,8 +58,7 @@ export function parseEffectRef(
   if (item?.type !== "other") return undefined;
   const raw = Object.hasOwn(item.data, field) ? item.data[field] : undefined;
   const sentence = typeof raw === "string" ? raw.trim() : "";
-  const effect = item.effects?.[field];
-  return { item, field, sentence, ...(effect ? { effect } : {}) };
+  return { item, field, sentence };
 }
 
 /** True when two transfers share the same thing and canonical (from -> to) route. */
@@ -140,20 +141,14 @@ export function executeActionBatch(
       if (typeof prepared === "string") {
         return { ok: false, kind: "refused", reason: prepared };
       }
-      const effective = prepared.gives.filter((g) => g.from !== g.to);
-      const deltas = netGiveDeltas(effective);
-      const lacking = findGiveShortfalls(deltas, sub.library, sub.state);
-      if (lacking.length > 0) {
+      const res = sub.commitGive(actor, prepared);
+      if ("lacking" in res) {
         return {
           ok: false,
           kind: "lacking",
-          lacking,
-          reason: formatGiveShortfalls(lacking, sub.library)!,
+          lacking: res.lacking,
+          reason: res.reason,
         };
-      }
-      const res = sub.commitGive(actor, prepared);
-      if (typeof res === "string") {
-        return { ok: false, kind: "refused", reason: res };
       }
       continue;
     }
@@ -177,7 +172,7 @@ export function executeActionBatch(
     if (action.kind === "notice") {
       const text =
         itemName !== undefined
-          ? action.text.replaceAll("{name}", itemName)
+          ? action.text.replaceAll("{name}", () => itemName)
           : action.text;
       sub.push({ type: "notice", from: actor.ref, text });
       continue;

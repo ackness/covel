@@ -6,6 +6,12 @@ import { sameJson } from "../values.js";
 export interface Limits {
   readonly hostCalls: number;
   readonly hostMs: number;
+  /**
+   * Shared settle budget across the post-story judge and keeper: each judge
+   * batch spends one call (format-error retries within a batch do not spend
+   * extra calls), while the keeper spends one call per executed tool call
+   * (including a correction round; identical stutter calls in one reply run once).
+   */
   readonly settleCalls: number;
   readonly settleMs: number;
   readonly codeMs: number;

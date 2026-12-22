@@ -228,18 +228,3 @@ export function formatGiveShortfalls(
     })
     .join("; ");
 }
-
-/**
- * Checks whether every holder ends with >= 0 after the whole exchange.
- * Returns a human/agent-readable refusal reason, or undefined.
- */
-export function checkGiveDeltas(
-  deltas: ReadonlyMap<string, ReadonlyMap<string, number>>,
-  library: Library,
-  state: GameState,
-): string | undefined {
-  return formatGiveShortfalls(
-    findGiveShortfalls(deltas, library, state),
-    library,
-  );
-}

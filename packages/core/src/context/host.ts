@@ -13,6 +13,7 @@ import {
   hasEffectFields,
   heldEventTriggers,
   isPrevTurnLateFired,
+  prevStepSentenceInTurn,
 } from "../triggers/index.js";
 import {
   PLAYER,
@@ -333,7 +334,11 @@ export function buildHostMessages(opts: {
           "# Settle first",
           "Confirm with settle whether each event actually happened in the turn noted (pick a case if it has cases and none is chosen yet):",
           ...held.map(({ trigger, held: info }) =>
-            formatHeldLine(trigger, info),
+            formatHeldLine(
+              trigger,
+              info,
+              prevStepSentenceInTurn(trigger, info.turn, draft),
+            ),
           ),
         ].join("\n")
       : undefined;

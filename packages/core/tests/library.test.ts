@@ -494,6 +494,12 @@ describe("buildLibrary, extendLibrary, restrictLibrary and locate", () => {
       code: new Map([["covel/dice", changing]]),
     });
     expect(once.guards.get("covel/dice")?.({} as never)).toBe("no");
+    const again = once.only(new Set(["covel/dice"]));
+    expect(again.guards.get("covel/dice")?.({} as never)).toBe("no");
+    expect(once.only(new Set()).guards.size).toBe(0);
+    // Rebuilt from a view, what the view hides would be back.
+    expect(restrictLibrary(once, () => true)).not.toHaveProperty("only");
+    expect(extendLibrary(once, [])).not.toHaveProperty("only");
     for (const broken of [null, "code", { guard: false }, throwing]) {
       const lib = buildLibrary([dice, usesDice], {
         code: new Map([["covel/dice", broken as unknown as PackageCode]]),

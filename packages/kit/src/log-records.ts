@@ -195,8 +195,12 @@ export function recordsByStory(
 }
 
 export function formatEventBasis(basis: EventBasis): string {
-  if (basis.by === "host")
-    return basis.because ? `by host: ${basis.because}` : "by host";
+  if (basis.by === "host") {
+    const turnPart = basis.turn !== undefined ? `, turn ${basis.turn}` : "";
+    return basis.because
+      ? `by host${turnPart}: ${basis.because}`
+      : `by host${turnPart}`;
+  }
   if (basis.by === "player") return "by player";
   if (basis.by === "trigger") return `by trigger ${basis.trigger}`;
   const parts: string[] = [];

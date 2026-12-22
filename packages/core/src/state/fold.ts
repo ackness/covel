@@ -30,7 +30,9 @@ export interface TriggerHandled {
   readonly outcome?: number;
   /** True when recorded after this turn's story (so the next turn narrates it). */
   readonly late?: boolean;
-  /** True when settled by confirming a `held` event from an earlier turn. */
+  /** Earlier story turn in which it happened, when confirmed for an earlier turn. */
+  readonly storyTurn?: number;
+  /** True when settled by confirming an event from an earlier turn's story. */
   readonly fromEarlierTurn?: boolean;
 }
 
@@ -105,6 +107,8 @@ export interface GameState {
   readonly ending?: Ending;
   readonly notices: readonly Notice[];
   readonly stories: readonly StoryTurn[];
+  /** Sorted active package IDs recorded on each turn's story event. */
+  readonly storyPackages: ReadonlyMap<number, readonly string[]>;
   readonly summaries: ReadonlyMap<number, string>;
   readonly unkeptTurns: readonly number[];
   readonly unsettledTurn?: number;
@@ -132,6 +136,7 @@ export const EMPTY_STATE: GameState = {
   revealed: [],
   notices: [],
   stories: [],
+  storyPackages: new Map(),
   summaries: new Map(),
   unkeptTurns: [],
   changesByTurn: new Map(),
@@ -206,6 +211,12 @@ export function readStateValue(
 
 const pushMap = <K, V>(m: ReadonlyMap<K, readonly V[]>, k: K, v: V) =>
   new Map(m).set(k, [...(m.get(k) ?? []), v]);
+
+/** Story turn in which a fired trigger happened, accounting for earlier-turn confirmation. */
+export const firedStoryTurn = (status: TriggerStatus): number | undefined =>
+  status.handled?.status === "fired"
+    ? (status.handled.storyTurn ?? status.handled.turn)
+    : undefined;
 
 /** What triggers handed over after the story of `turn`: the next story tells it. */
 export const lateTriggerGives = (
@@ -372,18 +383,27 @@ export function apply(
       });
       let status: TriggerStatus;
       switch (event.status) {
-        case "fired":
+        case "fired": {
+          const earlierTurn =
+            event.basis?.by === "host" &&
+            event.basis.turn !== undefined &&
+            event.basis.turn < turn
+              ? event.basis.turn
+              : prev.held && prev.held.turn < turn
+                ? prev.held.turn
+                : undefined;
           status = {
             armed: false,
             firedEver: true,
             handled: {
               ...handled("fired"),
-              ...(prev.held && prev.held.turn < turn
-                ? { fromEarlierTurn: true }
+              ...(earlierTurn !== undefined
+                ? { storyTurn: earlierTurn, fromEarlierTurn: true }
                 : {}),
             },
           };
           break;
+        }
         case "missed":
           status = {
             armed: false,
@@ -505,6 +525,7 @@ export function apply(
             choices: event.choices,
           },
         ],
+        storyPackages: new Map(state.storyPackages).set(turn, event.packages),
         unkeptTurns: state.summaries.has(turn)
           ? state.unkeptTurns
           : [...state.unkeptTurns, turn],

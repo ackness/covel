@@ -230,13 +230,24 @@ export function formatEventLine(
   return `- ${trigger.ref}${stepTag}${secret}: ${oneLine(trigger.event ?? "", 300)}${cases}${note}`;
 }
 
+/** Shared wording requiring a follow-up step to happen after its prior step in the same story. */
+export const formatAfterStepClause = (
+  prevSentence: string,
+  storyRef = "this story",
+): string =>
+  `must happen AFTER "${oneLine(prevSentence, 300)}" in ${storyRef}, as a separate event`;
+
 export function formatHeldLine(
   trigger: TriggerItem,
   held: HeldTrigger,
+  afterSentence?: string,
 ): string {
   const secret = trigger.secret ? " [secret]" : "";
   const stepTag = trigger.step
     ? ` [${oneLine(trigger.name, 80)}, step ${trigger.step.index}/${trigger.step.count}]`
+    : "";
+  const seqTag = afterSentence
+    ? ` [${formatAfterStepClause(afterSentence, `turn ${held.turn}`)}]`
     : "";
   let suffix = "";
   if (trigger.outcomes.length > 1) {
@@ -246,7 +257,7 @@ export function formatHeldLine(
       ? ` [case: ${held.outcome! + 1}. ${oneLine(picked.if, 120)}]`
       : ` [cases: ${formatEventCases(trigger)} — pick one if it happened]`;
   }
-  return `- ${trigger.ref}${stepTag}${secret} (turn ${held.turn}): ${oneLine(trigger.event ?? "", 300)}${suffix}`;
+  return `- ${trigger.ref}${stepTag}${secret} (turn ${held.turn}): ${oneLine(trigger.event ?? "", 300)}${seqTag}${suffix}`;
 }
 
 export interface HostEventDescription {
@@ -341,7 +352,7 @@ export function describeLogEventsForHost(
       const parsed = parseEffectRef(ev.trigger, library);
       if (parsed) {
         const sentencePart = parsed.sentence
-          ? `: "${oneLine(parsed.sentence, 200)}"`
+          ? `: "${oneLine(parsed.sentence, 300)}"`
           : "";
         mustHappen.push(
           `- Effect took effect for ${parsed.item.ref} (${oneLine(parsed.item.name)})${sentencePart}.`,
@@ -358,7 +369,7 @@ export function describeLogEventsForHost(
             ? " (can still be claimed later; do not grant it yourself)"
             : " (do not grant it yourself)";
         const label = parsed
-          ? `${ev.trigger} (${oneLine(parsed.item.name)}${parsed.sentence ? `: "${oneLine(parsed.sentence, 160)}"` : ""})`
+          ? `${ev.trigger} (${oneLine(parsed.item.name)}${parsed.sentence ? `: "${oneLine(parsed.sentence, 300)}"` : ""})`
           : ev.trigger;
         refused.push(
           `- ${label}: ${neutralizeTags(ev.reason ?? "could not take effect")}${claimNote}`,

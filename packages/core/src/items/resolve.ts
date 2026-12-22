@@ -80,60 +80,43 @@ function deriveItemSteps(item: OtherItem, typeItem: TypeItem): TriggerItem[] {
   const raw = Object.hasOwn(item.data, fieldName)
     ? item.data[fieldName]
     : undefined;
-  if (fieldSpec.spec.kind === "text") {
-    if (typeof raw !== "string" || !raw.trim()) return [];
-    const sentence = raw.trim();
-    const id = `${item.id}.${fieldName}`;
-    return [
-      {
-        type: "trigger",
-        ref: `${item.ref}.${fieldName}`,
-        package: item.package,
-        id,
-        name: item.name,
-        text: "",
-        secret: item.secret,
-        keys: [],
-        data: {},
-        event: sentence,
-        repeat: "once",
-        outcomes: [{ do: [] }],
-        step: { item: item.ref, index: 1, count: 1 },
+  const rawList =
+    fieldSpec.spec.kind === "text"
+      ? typeof raw === "string"
+        ? [raw]
+        : []
+      : fieldSpec.spec.kind === "list" && Array.isArray(raw)
+        ? raw
+        : [];
+  const sentences = rawList
+    .filter((s): s is string => typeof s === "string" && s.trim().length > 0)
+    .map((s) => s.trim());
+  const count = sentences.length;
+  return sentences.map((sentence, i): TriggerItem => {
+    const index = i + 1;
+    const id = `${item.id}.${fieldName}.${index}`;
+    const after = i > 0 ? `${item.ref}.${fieldName}.${i}` : undefined;
+    return {
+      type: "trigger",
+      ref: `${item.ref}.${fieldName}.${index}`,
+      package: item.package,
+      id,
+      name: item.name,
+      text: "",
+      secret: item.secret,
+      keys: [],
+      data: {},
+      event: sentence,
+      repeat: "once",
+      outcomes: [{ do: [] }],
+      step: {
+        item: item.ref,
+        index,
+        count,
+        ...(after !== undefined ? { after } : {}),
       },
-    ];
-  }
-  if (fieldSpec.spec.kind === "list" && Array.isArray(raw)) {
-    const sentences = raw
-      .filter((s): s is string => typeof s === "string" && s.trim().length > 0)
-      .map((s) => s.trim());
-    const count = sentences.length;
-    return sentences.map((sentence, i): TriggerItem => {
-      const index = i + 1;
-      const id = `${item.id}.${fieldName}.${index}`;
-      const after = i > 0 ? `${item.ref}.${fieldName}.${i}` : undefined;
-      return {
-        type: "trigger",
-        ref: `${item.ref}.${fieldName}.${index}`,
-        package: item.package,
-        id,
-        name: item.name,
-        text: "",
-        secret: item.secret,
-        keys: [],
-        data: {},
-        event: sentence,
-        repeat: "once",
-        outcomes: [{ do: [] }],
-        step: {
-          item: item.ref,
-          index,
-          count,
-          ...(after !== undefined ? { after } : {}),
-        },
-      };
-    });
-  }
-  return [];
+    };
+  });
 }
 
 /** Single constructor for Library; owns triggers, resolve, resolveAbility and about. */
@@ -149,8 +132,17 @@ export function makeLibrary(parts: Parts): Library {
   for (const list of aboutMap.values())
     list.sort((a, b) => (a.ref < b.ref ? -1 : 1));
   const triggers = buildTriggers(parts.items);
+  // Field by field: a library made from another must not take over its `only`.
+  const { packages, problems, start, items, abilities, guards, turnEnds } =
+    parts;
   return {
-    ...parts,
+    packages,
+    problems,
+    start,
+    items,
+    abilities,
+    guards,
+    turnEnds,
     triggers,
     resolve: (name, from) => resolveEntry(parts.items, name, from, true),
     resolveAbility: (name, from) =>

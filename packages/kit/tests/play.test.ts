@@ -869,19 +869,13 @@ items:
     const res = await runPlay({
       dir: worldDir,
       withDirs: [pluginDir],
-      say: ["看镜片", "/log", "/undo 1", "再看一次", "/quit"],
+      say: ["看镜片", "继续", "/log", "/undo 1", "再看一次", "/quit"],
       models: {
         host: scriptedModel([
           "开场。",
-          {
-            toolCalls: [
-              {
-                name: "settle",
-                input: { events: [{ event: "lens.steps.1" }] },
-              },
-            ],
-          },
+          { toolCalls: [{ name: "settle", input: { held: [], events: [] } }] },
           "你发现了裂痕。",
+          "继续前行。",
           {
             toolCalls: [
               {
@@ -894,20 +888,170 @@ items:
         ]),
         keeper: scriptedModel([
           { toolCalls: [{ name: "record", input: { summary: "开场" } }] },
-          { toolCalls: [{ name: "record", input: { summary: "看到裂痕" } }] },
+          // Turn 2 keeper fails -> judge work is dropped so Turn 2 stays unsettled (no notice yet).
+          () => {
+            throw new Error("keeper down T2");
+          },
+          // Turn 3 ensureSettled retries Turn 2 -> judge completes quest under Turn 2, keeper records Turn 2!
+          {
+            toolCalls: [
+              { name: "record", input: { summary: "补结算看到裂痕" } },
+            ],
+          },
+          { toolCalls: [{ name: "record", input: { summary: "继续前行" } }] },
           { toolCalls: [{ name: "record", input: { summary: "再看裂痕" } }] },
         ]),
-        judge: silentJudge,
+        judge: scriptedDecisionModel([
+          // Turn 1: did not happen
+          { answers: { e0: { kind: "boolean", probability: 0.05 } } },
+          // Turn 2 initial attempt: happened (dropped because keeper throws)
+          { answers: { e0: { kind: "boolean", probability: 0.99 } } },
+          // Turn 2 retry inside Turn 3 play: happened -> notice recorded on Turn 2!
+          { answers: { e0: { kind: "boolean", probability: 0.99 } } },
+        ]),
       },
       io: buf.io,
     });
     expect(res.exitCode).toBe(0);
     const out = buf.out.join("\n");
-    // Notice printed on Turn 2, in /log, and again after /undo 1 + Turn 2 replay!
+    // Notice printed once after Turn 3 catch-up settle, once in /log under Turn 2, and once after /undo 1 + replay!
     const noticeLines = buf.out.filter((l) =>
       l.includes("Notice: 完成「裂开的镜片」"),
     );
     expect(noticeLines).toHaveLength(3);
+    // Notice must NOT appear before Turn 3 ("继续前行。"), and in /log it must belong to Turn 2, not Turn 3!
+    const t2StoryIdx = buf.out.findIndex((l) => l.includes("你发现了裂痕。"));
+    const t3StoryIdx = buf.out.findIndex((l) => l.includes("继续前行。"));
+    const firstNoticeIdx = buf.out.findIndex((l) =>
+      l.includes("Notice: 完成「裂开的镜片」"),
+    );
+    expect(firstNoticeIdx).toBeGreaterThan(t3StoryIdx);
+    expect(t3StoryIdx).toBeGreaterThan(t2StoryIdx);
+    const logStart = buf.out.findIndex((l) => l.startsWith("Turn 1:"));
+    const logText = buf.out.slice(logStart).join("\n");
+    const t2Log = logText.slice(
+      logText.indexOf("Turn 2:"),
+      logText.indexOf("Turn 3:"),
+    );
+    const t3Log = logText.slice(
+      logText.indexOf("Turn 3:"),
+      logText.indexOf("Rewound to turn 1."),
+    );
+    expect(t2Log).toContain("Notice: 完成「裂开的镜片」");
+    expect(t3Log).not.toContain("Notice: 完成「裂开的镜片」");
     expect(out).not.toContain("quests#finish");
+  });
+
+  it("does not expose secret each trigger as a public event in /log after swapping plugins", async () => {
+    const tmp = makeTempDir();
+    const worldDir = path.join(tmp, "world");
+    const secretPluginDir = path.join(tmp, "secret-quests");
+    const altPluginDir = path.join(tmp, "alt-plugin");
+    const savePath = path.join(tmp, "game.jsonl");
+    const { mkdirSync } = await import("node:fs");
+    mkdirSync(worldDir, { recursive: true });
+    mkdirSync(secretPluginDir, { recursive: true });
+    mkdirSync(altPluginDir, { recursive: true });
+
+    writeFileSync(
+      path.join(worldDir, "package.yaml"),
+      [
+        "kind: world",
+        "id: harbor",
+        "name: Harbor",
+        "start: pier",
+        "items:",
+        "  - { type: place, id: pier, name: 码头 }",
+        "  - { type: character, id: mara, name: 玛拉, at: pier }",
+        "  - { type: thing, id: coin, name: 铜币, stock: { mara: 10 } }",
+        "  - type: quest",
+        "    id: q",
+        "    name: 问候",
+        "    steps: [打招呼]",
+        "    reward: 玛拉给玩家 5 枚铜币",
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(worldDir, "covel.lock.yaml"),
+      [
+        "effects:",
+        "  - item: q",
+        "    field: reward",
+        "    sentence: 玛拉给玩家 5 枚铜币",
+        "    after: steps",
+        "    confirmed: true",
+        "    effect:",
+        "      repeat: once",
+        "      do:",
+        "        - give: { thing: coin, from: mara, to: player, count: 5 }",
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(secretPluginDir, "package.yaml"),
+      [
+        "kind: plugin",
+        "id: p",
+        "name: Secret Plugin",
+        "items:",
+        "  - { type: type, id: quest, fields: { steps: [event], reward: effect } }",
+        "  - type: trigger",
+        "    id: who-is-the-killer",
+        "    secret: true",
+        "    each: quest",
+        "    event: steps",
+        "    do: [{ apply: reward }]",
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(altPluginDir, "package.yaml"),
+      [
+        "kind: plugin",
+        "id: alt",
+        "name: Alt Plugin",
+        "items:",
+        "  - { type: type, id: quest, fields: { steps: list, reward: event } }",
+      ].join("\n"),
+    );
+
+    const buf1 = makeBufferIO();
+    const r1 = await runPlay({
+      dir: worldDir,
+      withDirs: [secretPluginDir],
+      savePath,
+      say: ["打招呼", "/quit"],
+      models: {
+        host: scriptedModel([
+          "开场。",
+          {
+            toolCalls: [
+              { name: "settle", input: { events: [{ event: "q.steps.1" }] } },
+            ],
+          },
+          "玛拉笑了。",
+        ]),
+        keeper: scriptedModel([
+          { toolCalls: [{ name: "record", input: { summary: "开场" } }] },
+          { toolCalls: [{ name: "record", input: { summary: "打招呼" } }] },
+        ]),
+        judge: silentJudge,
+      },
+      io: buf1.io,
+    });
+    expect(r1.exitCode).toBe(0);
+
+    // Reopen same save with alt plugin (where `reward` is a single-sentence event) and inspect /log!
+    const buf2 = makeBufferIO();
+    const r2 = await runPlay({
+      dir: worldDir,
+      withDirs: [altPluginDir],
+      savePath,
+      say: ["/log", "/quit"],
+      models: { host: scriptedModel([]), keeper: scriptedModel([]) },
+      io: buf2.io,
+    });
+    expect(r2.exitCode).toBe(0);
+    const logOut = buf2.out.join("\n");
+    expect(logOut).not.toContain("who-is-the-killer");
+    expect(logOut).not.toContain("by trigger");
   });
 });

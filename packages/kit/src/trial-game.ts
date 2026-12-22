@@ -9,7 +9,7 @@ import path from "node:path";
 import {
   openGame,
   type DecisionModel,
-  type Library,
+  type BuiltLibrary,
   type Model,
   type OpeningPlayer,
   type Problem,
@@ -56,7 +56,7 @@ export async function runTrialGame(params: {
   readonly arm: string;
   readonly run: number;
   readonly runDir: string;
-  readonly library: Library;
+  readonly library: BuiltLibrary;
   readonly modelsConfig: RunGameModelsConfig;
   readonly counter: CallCounter;
 }): Promise<GameMetrics> {

@@ -5,7 +5,7 @@ import type {
   CharacterItem,
   Item,
   Json,
-  Library,
+  BuiltLibrary,
   LoadedPackage,
   LockEffectEntry,
   NoteItem,
@@ -184,7 +184,7 @@ export const makeTrigger = (
 
 export function buildTestLibrary(
   packagesInput: readonly TestPackageInput[],
-): Library {
+): BuiltLibrary {
   const code = new Map<string, PackageCode>();
   const loaded: LoadedPackage[] = packagesInput.map((input) => {
     const kind = input.kind ?? (input.start !== undefined ? "world" : "plugin");

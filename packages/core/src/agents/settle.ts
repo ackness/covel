@@ -1,5 +1,9 @@
 /** Host `settle` tool: confirms held events first, then settles new events for this turn. */
-import { formatEventCases, oneLine } from "../context/index.js";
+import {
+  formatAfterStepClause,
+  formatEventCases,
+  oneLine,
+} from "../context/index.js";
 import { cmpRef, type Draft } from "../state/index.js";
 import {
   executeTriggerOutcome,
@@ -75,10 +79,33 @@ export function resolveOutcomeCase(
   };
 }
 
+/**
+ * Returns the earlier story turn when `trigger` is the next unconfirmed step of
+ * a step just confirmed for that earlier turn in this turn, so the host can
+ * confirm it under `held` in the same or a follow-up `settle` call.
+ */
+function earlierFollowUpTurn(
+  trigger: TriggerItem,
+  draft: Draft,
+  deniedFollowUps: ReadonlySet<string>,
+): number | undefined {
+  if (deniedFollowUps.has(trigger.ref)) return undefined;
+  if (draft.triggerStatus(trigger.ref).firedEver) return undefined;
+  const afterRef = trigger.step?.after;
+  if (!afterRef) return undefined;
+  const prev = draft.triggerStatus(afterRef).handled;
+  return prev?.status === "fired" &&
+    prev.turn === draft.turn &&
+    prev.storyTurn !== undefined
+    ? prev.storyTurn
+    : undefined;
+}
+
 export function handleSettle(
   input: Json,
   draft: Draft,
   random: () => number,
+  deniedFollowUps: Set<string> = new Set(),
 ): string {
   if (!isRecord(input)) return "Error: settle input must be an object.";
   const rawHeld = input.held;
@@ -101,9 +128,23 @@ export function handleSettle(
   const unlockedFromHeld: {
     readonly step: TriggerItem;
     readonly turn: number;
+    readonly afterSentence: string;
   }[] = [];
 
-  // Phase 1: held events from earlier turns (no `when` re-check; still checks once & single ending).
+  const recordNextStep = (stepTrigger: TriggerItem, storyTurn: number) => {
+    const nextStep = [...draft.library.triggers.values()].find(
+      (t) => t.step?.after === stepTrigger.ref,
+    );
+    if (nextStep) {
+      unlockedFromHeld.push({
+        step: nextStep,
+        turn: storyTurn,
+        afterSentence: stepTrigger.event ?? "",
+      });
+    }
+  };
+
+  // Phase 1: held events from earlier turns (and follow-up steps unlocked for that same earlier turn).
   const seenHeld = new Set<string>();
   for (const entry of heldList) {
     if (
@@ -126,27 +167,39 @@ export function handleSettle(
     seenHeld.add(trigger.ref);
 
     const heldInfo = draft.triggerStatus(trigger.ref).held;
-    if (!heldInfo) {
+    const followUpTurn = heldInfo
+      ? undefined
+      : earlierFollowUpTurn(trigger, draft, deniedFollowUps);
+    if (!heldInfo && followUpTurn === undefined) {
       lines.push(`Refused held ${trigger.ref}: this event is not held.`);
       continue;
     }
     if (!entry.happened) {
-      draft.push({
-        type: "trigger",
-        trigger: trigger.ref,
-        status: "dropped",
-        basis: { by: "host" },
-      });
-      lines.push(`Dropped held event ${trigger.ref}.`);
+      if (heldInfo) {
+        draft.push({
+          type: "trigger",
+          trigger: trigger.ref,
+          status: "dropped",
+          basis: { by: "host" },
+        });
+        lines.push(`Dropped held event ${trigger.ref}.`);
+      } else {
+        // Remember the denial for this host turn so later `held` calls refuse it
+        // without writing `dropped`, keeping it open for `events` and the judge.
+        deniedFollowUps.add(trigger.ref);
+        lines.push(
+          `Noted ${trigger.ref} did not happen in turn ${followUpTurn}; it stays open for this turn.`,
+        );
+      }
       continue;
     }
 
-    const picked = resolveOutcomeCase(entry.case, trigger, heldInfo.outcome);
+    const picked = resolveOutcomeCase(entry.case, trigger, heldInfo?.outcome);
     if (!picked.ok) {
       lines.push(`Refused held ${trigger.ref}: ${picked.reason}.`);
       continue;
     }
-    if (heldInfo.outcome !== undefined && picked.index !== heldInfo.outcome) {
+    if (heldInfo?.outcome !== undefined && picked.index !== heldInfo.outcome) {
       const heldOutcome = trigger.outcomes[heldInfo.outcome];
       const heldLabel = heldOutcome?.if
         ? `case ${heldInfo.outcome + 1} ("${oneLine(heldOutcome.if, 80)}")`
@@ -157,26 +210,42 @@ export function handleSettle(
       continue;
     }
     const outcome = trigger.outcomes[picked.index]!;
-    const blocked = triggerIneligibleReason(trigger, draft, {
-      checkWhen: false,
-      checkNotHeld: false,
-      outcomeIndex: picked.index,
-    });
+    const blocked = heldInfo
+      ? triggerIneligibleReason(trigger, draft, {
+          checkWhen: false,
+          checkNotHeld: false,
+          outcomeIndex: picked.index,
+        })
+      : triggerIneligibleReason(trigger, draft, {
+          allowDropped: true,
+          outcomeIndex: picked.index,
+        });
     if (blocked !== undefined) {
-      // Kernel-skipped held event omits `basis` to distinguish it from a host denial (`happened: false`).
-      draft.push({
-        type: "trigger",
-        trigger: trigger.ref,
-        status: "dropped",
-      });
-      lines.push(`Skipped held event ${trigger.ref}: ${blocked}.`);
+      if (heldInfo) {
+        // Kernel-skipped held event omits `basis` to distinguish it from a host denial (`happened: false`).
+        draft.push({
+          type: "trigger",
+          trigger: trigger.ref,
+          status: "dropped",
+        });
+        lines.push(`Skipped held event ${trigger.ref}: ${blocked}.`);
+      } else {
+        lines.push(`Refused held ${trigger.ref}: ${blocked}.`);
+      }
       continue;
     }
 
+    const storyTurn = heldInfo ? heldInfo.turn : followUpTurn!;
+    const basis =
+      heldInfo?.basis ??
+      (storyTurn < draft.turn
+        ? { by: "host" as const, turn: storyTurn }
+        : { by: "host" as const });
     const res = executeTriggerOutcome(trigger, picked.index, draft, random, {
-      basis: heldInfo.basis ?? { by: "host" },
+      basis,
+      allowDropped: !heldInfo,
       checkWhen: false,
-      checkNotHeld: false,
+      checkNotHeld: !heldInfo,
     });
     if (res === "fired") {
       if (trigger.step) {
@@ -188,12 +257,7 @@ export function handleSettle(
           lines.push(
             `Settled held step ${trigger.ref} (${oneLine(trigger.name, 80)}, step ${trigger.step.index}/${trigger.step.count}).`,
           );
-          const nextStep = [...draft.library.triggers.values()].find(
-            (t) => t.step?.after === trigger.ref,
-          );
-          if (nextStep) {
-            unlockedFromHeld.push({ step: nextStep, turn: heldInfo.turn });
-          }
+          recordNextStep(trigger, storyTurn);
         }
       } else {
         const label = outcome.if ? ` (${oneLine(outcome.if, 80)})` : "";
@@ -269,12 +333,16 @@ export function handleSettle(
     }
   }
 
-  for (const { step, turn } of unlockedFromHeld) {
+  for (const { step, turn, afterSentence } of unlockedFromHeld) {
     if (
+      !deniedFollowUps.has(step.ref) &&
       triggerIneligibleReason(step, draft, { allowDropped: true }) === undefined
     ) {
+      const seq = afterSentence
+        ? ` (${formatAfterStepClause(afterSentence, `turn ${turn}`)})`
+        : "";
       lines.push(
-        `Next step ${step.ref} (${oneLine(step.name, 80)}, step ${step.step!.index}/${step.step!.count}: "${oneLine(step.event ?? "", 160)}") is now unlocked; if the turn ${turn} story already showed it happening too, report it with settle as well.`,
+        `Next step ${step.ref} (${oneLine(step.name, 80)}, step ${step.step!.index}/${step.step!.count}: "${oneLine(step.event ?? "", 300)}") is now unlocked; if the turn ${turn} story already showed it happening too${seq}, report it with settle under "held".`,
       );
     }
   }

@@ -39,7 +39,13 @@ import {
   type GameState,
   type TriggerStatus,
 } from "./fold.js";
-import { checkGiveDeltas, libraryInPlay, placeOf } from "./things.js";
+import {
+  findGiveShortfalls,
+  formatGiveShortfalls,
+  libraryInPlay,
+  placeOf,
+  type GiveShortfall,
+} from "./things.js";
 
 export interface ChangeApplied {
   readonly change: AppliedChange;
@@ -54,6 +60,11 @@ export interface PreparedGive {
 export interface GiveApplied {
   readonly gives: readonly Give[];
   readonly note?: string;
+}
+
+export interface GiveShortfallRefusal {
+  readonly lacking: readonly GiveShortfall[];
+  readonly reason: string;
 }
 
 export interface PreparedMove {
@@ -342,12 +353,20 @@ export class Draft {
     return { gives: resolved, why };
   }
 
-  commitGive(by: Actor, prepared: PreparedGive): GiveApplied | string {
+  commitGive(
+    by: Actor,
+    prepared: PreparedGive,
+  ): GiveApplied | GiveShortfallRefusal {
     const gives = prepared.gives.filter((g) => g.from !== g.to);
     const deltas = netGiveDeltas(gives);
     if (deltas.size === 0) return { gives, note: "no change" };
-    const refusal = checkGiveDeltas(deltas, this.library, this.state);
-    if (refusal) return refusal;
+    const lacking = findGiveShortfalls(deltas, this.library, this.state);
+    if (lacking.length > 0) {
+      return {
+        lacking,
+        reason: formatGiveShortfalls(lacking, this.library)!,
+      };
+    }
 
     // The reason was given for all lines, so it may tell of one that is not kept.
     const why = gives.length === prepared.gives.length ? prepared.why : "";
@@ -357,9 +376,9 @@ export class Draft {
 
   give(by: Actor, request: unknown): GiveApplied | string {
     const prepared = this.prepareGive(by, request);
-    return typeof prepared === "string"
-      ? prepared
-      : this.commitGive(by, prepared);
+    if (typeof prepared === "string") return prepared;
+    const res = this.commitGive(by, prepared);
+    return "lacking" in res ? res.reason : res;
   }
 
   prepareMove(

@@ -8,7 +8,7 @@ import {
   type DecisionModel,
   type DecisionRequest,
   type Game,
-  type Library,
+  type LoadedPackage,
   type LockEffectEntry,
   type OtherItem,
   type PackageCode,
@@ -993,7 +993,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
       await gameA.start()
     ).settled;
     const repliesA = toolTexts(hostA.requests[1]!);
-    expect(repliesA[0]).toMatch(/Refused:.*裂开的镜片.*buttons|button/i);
+    expect(repliesA[0]).toMatch(/Refused:.*裂开的镜片.*buttons?/i);
     expect(repliesA[1]).toMatch(/Refused:.*买绳子/);
     expect(repliesA[2]).toMatch(/^Gave:/);
     expect(repliesA[3]).toMatch(/^Gave:/);
@@ -1062,7 +1062,8 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     expect(stB2.triggers.get("harbor#lens.steps.2")?.held?.turn).toBe(2);
     expect(JSON.stringify(keeperB.requests)).not.toContain("裂开的镜片");
 
-    // C: Catch-up keeper on an older story skips effect give WITHOUT marking `held`.
+    // C: Catch-up keeper on an older story (failed initial + ensureSettled retry so Turn 1 stays in unkeptTurns)
+    // skips effect give WITHOUT marking `held`, even after Turn 2 advances lens to 1/2.
     const storeC = memoryStore();
     const gameC = await openGame({
       id: "catchup-no-double",
@@ -1076,7 +1077,10 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
         ]),
         keeper: scriptedModel([
           () => {
-            throw new Error("keeper down T1");
+            throw new Error("keeper down T1 initial");
+          },
+          () => {
+            throw new Error("keeper down T1 retry");
           },
           keep("补记 T1", {
             gives: [
@@ -1104,7 +1108,17 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
         (p) => p.level === "notice" && p.message.includes("harbor#lens.reward"),
       ),
     ).toBe(true);
-    const stC = foldLog((await storeC.read("catchup-no-double")).entries);
+    const entriesC = (await storeC.read("catchup-no-double")).entries;
+    expect(
+      entriesC.some(
+        (e) =>
+          e.turn === 2 &&
+          e.event.type === "kept" &&
+          e.event.turn === 1 &&
+          e.event.summary === "补记 T1",
+      ),
+    ).toBe(true);
+    const stC = foldLog(entriesC);
     expect(stC.triggers.get("harbor#lens.steps.2")?.held).toBeUndefined();
 
     // E: Host and keeper are ALSO blocked after reward fired this turn AND while reward is refused (pending claim).
@@ -1420,7 +1434,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
       models: {
         host: scriptedModel([
           "开场。",
-          settleCall([{ event: "j1.step", because: "done" }]),
+          settleCall([{ event: "j1.step.1", because: "done" }]),
           "完成。",
         ]),
         keeper: scriptedModel([keep("一"), keep("二")]),
@@ -1462,7 +1476,7 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
         },
       ],
     });
-    const retryLib: Library = buildLibrary([retryWorld, quests]);
+    const retryLib = buildLibrary([retryWorld, quests]);
     const retryStore = memoryStore();
     const retryHost = scriptedModel(["你完成了任务。", "下回合。"]);
     const retryGame = await openGame({
@@ -1688,5 +1702,1715 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     // Already-ended `late-end` is skipped quietly, NOT reported as claimable later!
     expect(t2User).not.toContain("# Did not take effect");
     expect(t2User).not.toContain("# Settle first");
+  });
+
+  it("settles an unsettled story with only the packages active in that turn, then enables new packages next turn", async () => {
+    const world = makeHarborWorld({
+      extraItems: `
+  - type: thing
+    id: badge
+    name: 徽章
+    stock: { mara: 10 }
+  - type: quest
+    id: greet
+    name: 打招呼
+    steps: [向玛拉打招呼]
+    reward: 玛拉给玩家 5 枚徽章
+`,
+      effects: [
+        {
+          item: "greet",
+          field: "reward",
+          sentence: "玛拉给玩家 5 枚徽章",
+          after: "steps",
+          confirmed: true,
+          effect: {
+            repeat: "once",
+            do: [
+              {
+                give: { thing: "badge", from: "mara", to: "player", count: 5 },
+              },
+            ],
+          },
+        },
+      ],
+    });
+    const quests = loadPackage(files({ "package.yaml": QUEST_PLUGIN_YAML }));
+
+    // Direction A: Turn 1 without quests plugin -> host gives 5 badges, keeper fails;
+    // reopen WITH quests plugin -> Turn 1 recovery must NOT judge with quests plugin (still 5 badges),
+    // and Turn 2 uses quests plugin normally.
+    const storeA = memoryStore();
+    const gameA1 = await openGame({
+      id: "unsettled-add-plugin",
+      library: buildLibrary([world]),
+      store: storeA,
+      models: {
+        host: scriptedModel([
+          {
+            toolCalls: [
+              {
+                name: "give",
+                input: {
+                  gives: [
+                    { thing: "badge", from: "mara", to: "player", count: 5 },
+                  ],
+                  why: "打招呼给的奖励",
+                },
+              },
+            ],
+          },
+          "第一回合：你向玛拉打招呼。",
+        ]),
+        keeper: scriptedModel([
+          () => {
+            throw new Error("keeper down T1");
+          },
+        ]),
+        judge: silentJudge,
+      },
+    });
+    const sA1 = await (await gameA1.start()).settled;
+    expect(sA1.ok).toBe(false);
+    expect(thingsOf(gameA1).badge).toBe(5);
+
+    const judgedStories: string[] = [];
+    const judgeA2: DecisionModel = {
+      async decide(req) {
+        judgedStories.push(req.state.story_of_this_turn ?? "");
+        return {
+          answers: Object.fromEntries(
+            Object.keys(req.questions).map((k) => [
+              k,
+              { kind: "boolean" as const, probability: 0.99 },
+            ]),
+          ),
+        };
+      },
+    };
+    const gameA2 = await openGame({
+      id: "unsettled-add-plugin",
+      library: buildLibrary([world, quests]),
+      store: storeA,
+      models: {
+        host: scriptedModel([settleCall(), "第二回合：你再次向玛拉打招呼。"]),
+        keeper: scriptedModel([keep("补记第一回合"), keep("第二回合")]),
+        judge: judgeA2,
+      },
+    });
+    await (
+      await gameA2.play([{ text: "继续" }])
+    ).settled;
+
+    // Judge must only have seen Turn 2's story, never Turn 1's!
+    expect(judgedStories).toEqual(["第二回合：你再次向玛拉打招呼。"]);
+    const entriesA = (await storeA.read("unsettled-add-plugin")).entries;
+    // Turn 1 has only the host's give and its own settled marker; reward fires on Turn 2!
+    const t1Gives = entriesA.filter(
+      (e) => e.turn === 1 && e.event.type === "give",
+    );
+    expect(t1Gives).toHaveLength(1);
+    expect(
+      entriesA.some((e) => e.turn === 1 && e.event.type === "settled"),
+    ).toBe(true);
+    expect(
+      entriesA.some(
+        (e) =>
+          e.turn === 2 &&
+          e.event.type === "trigger" &&
+          e.event.trigger === "harbor#greet.reward" &&
+          e.event.status === "fired",
+      ),
+    ).toBe(true);
+    expect(thingsOf(gameA2).badge).toBe(10);
+
+    // Direction B: Turn 1 WITH quests plugin -> keeper fails; reopen WITHOUT quests plugin ->
+    // settles Turn 1 under turn 1 and gives author a notice naming the missing package.
+    const storeB = memoryStore();
+    const gameB1 = await openGame({
+      id: "unsettled-remove-plugin",
+      library: buildLibrary([world, quests]),
+      store: storeB,
+      models: {
+        host: scriptedModel(["开场。"]),
+        keeper: scriptedModel([
+          () => {
+            throw new Error("keeper down T1");
+          },
+        ]),
+        judge: silentJudge,
+      },
+    });
+    await (
+      await gameB1.start()
+    ).settled;
+
+    const gameB2 = await openGame({
+      id: "unsettled-remove-plugin",
+      library: buildLibrary([world]),
+      store: storeB,
+      models: {
+        host: scriptedModel(["第二回合。"]),
+        keeper: scriptedModel([keep("补记第一回合"), keep("第二回合")]),
+        judge: silentJudge,
+      },
+    });
+    const sB2 = await (await gameB2.play([{ text: "继续" }])).settled;
+    expect(
+      sB2.problems.some(
+        (p) =>
+          p.level === "notice" &&
+          p.package === "quests" &&
+          p.message.includes("quests"),
+      ),
+    ).toBe(true);
+    const entriesB = (await storeB.read("unsettled-remove-plugin")).entries;
+    expect(
+      entriesB.some((e) => e.turn === 1 && e.event.type === "settled"),
+    ).toBe(true);
+  });
+
+  it("blocks standalone host and keeper gives after an each trigger's own exchange is refused this turn", async () => {
+    const world = makeHarborWorld({
+      extraItems: `
+  - type: thing
+    id: token
+    name: 代币
+    stock: { mara: 20, player: 10 }
+  - type: thing
+    id: pass
+    name: 通行卡
+    stock: { mara: 1 }
+  - type: deal
+    id: d1
+    name: 换货
+    steps: [提出交换]
+`,
+    });
+    const broker = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: plugin",
+          "id: broker",
+          "needs: [harbor]",
+          "items:",
+          "  - { type: type, id: deal, fields: { steps: [event] } }",
+          "  - type: trigger",
+          "    id: swap",
+          "    each: deal",
+          "    event: steps",
+          "    do:",
+          '      - { give: { thing: "harbor#token", from: "harbor#mara", to: player, count: 5 } }',
+          '      - { give: { thing: "harbor#pass", from: player, to: "harbor#mara", count: 1 } }',
+        ].join("\n"),
+      }),
+    );
+    const library = buildLibrary([world, broker]);
+
+    // Path A: host settles step -> each exchange refused (no pass); same-turn standalone give refused, apart succeeds.
+    const hostA = scriptedModel([
+      "开场。",
+      settleCall([{ event: "d1.steps.1", because: "提出交换" }]),
+      {
+        toolCalls: [
+          {
+            name: "give",
+            input: {
+              gives: [{ thing: "token", from: "mara", to: "player", count: 5 }],
+              why: "单边给",
+            },
+          },
+        ],
+      },
+      {
+        toolCalls: [
+          {
+            name: "give",
+            input: {
+              gives: [{ thing: "token", from: "mara", to: "player", count: 5 }],
+              why: "另一笔",
+              apart: true,
+            },
+          },
+        ],
+      },
+      "没有通行卡。",
+    ]);
+    const gameA = await openGame({
+      id: "each-refused-host",
+      library,
+      store: memoryStore(),
+      models: {
+        host: hostA,
+        keeper: scriptedModel([keep("一"), keep("二")]),
+        judge: silentJudge,
+      },
+    });
+    await (
+      await gameA.start()
+    ).settled;
+    await (
+      await gameA.play([{ text: "换货" }])
+    ).settled;
+    expect(toolTexts(hostA.requests[3]!)[1]).toMatch(/Refused:.*broker#swap/);
+    expect(toolTexts(hostA.requests[4]!)[2]).toMatch(/^Gave:/);
+    expect(thingsOf(gameA).token).toBe(15);
+
+    // Path B: judge settles step -> each refused; same-turn keeper give skipped (token stays 10);
+    // next-turn standalone host give succeeds (token becomes 15).
+    const storeB = memoryStore();
+    const hostB = scriptedModel([
+      "开场提出交换。",
+      {
+        toolCalls: [
+          {
+            name: "give",
+            input: {
+              gives: [{ thing: "token", from: "mara", to: "player", count: 5 }],
+              why: "下回合单独给",
+            },
+          },
+        ],
+      },
+      "下回合另给。",
+    ]);
+    const gameB = await openGame({
+      id: "each-refused-keeper",
+      library,
+      store: storeB,
+      models: {
+        host: hostB,
+        keeper: scriptedModel([
+          keep("一", {
+            gives: [
+              {
+                thing: "token",
+                from: "mara",
+                to: "player",
+                count: 5,
+                why: "补发",
+              },
+            ],
+          }),
+          keep("二"),
+        ]),
+        judge: scriptedDecisionModel([
+          { answers: { e0: { kind: "boolean", probability: 0.99 } } },
+        ]),
+      },
+    });
+    await (
+      await gameB.start()
+    ).settled;
+    expect(thingsOf(gameB).token).toBe(10);
+    const entriesB1 = (await storeB.read("each-refused-keeper")).entries;
+    expect(entriesB1.some((e) => e.event.type === "give")).toBe(false);
+    expect(
+      foldLog(entriesB1).triggers.get("harbor#d1.steps.1")?.firedEver,
+    ).toBe(true);
+
+    // Next turn: standalone give is allowed again because `each` was refused on Turn 1, not Turn 2.
+    await (
+      await gameB.play([{ text: "下回合" }])
+    ).settled;
+    expect(thingsOf(gameB).token).toBe(15);
+  });
+
+  it("keeps single-sentence step refs distinct from effect refs across plugin swaps", async () => {
+    const world = makeHarborWorld({
+      extraItems: `
+  - type: quest
+    id: q
+    name: 问候
+    steps: [向玛拉问好]
+    reward: 玛拉给玩家 5 枚铜币
+`,
+      effects: [
+        {
+          item: "q",
+          field: "reward",
+          sentence: "玛拉给玩家 5 枚铜币",
+          after: "steps",
+          confirmed: true,
+          effect: {
+            repeat: "once",
+            do: [
+              { give: { thing: "coin", from: "mara", to: "player", count: 5 } },
+            ],
+          },
+        },
+      ],
+    });
+    const eventOnReward = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: plugin",
+          "id: alt",
+          "items:",
+          "  - { type: type, id: quest, fields: { steps: list, reward: event } }",
+        ].join("\n"),
+      }),
+    );
+    const quests = loadPackage(files({ "package.yaml": QUEST_PLUGIN_YAML }));
+
+    const lib1 = buildLibrary([world, eventOnReward]);
+    expect(lib1.triggers.has("harbor#q.reward.1")).toBe(true);
+    expect(lib1.triggers.has("harbor#q.reward")).toBe(false);
+
+    const store = memoryStore();
+    const g1 = await openGame({
+      id: "swap-single-step",
+      library: lib1,
+      store,
+      models: {
+        host: scriptedModel([
+          "开场。",
+          settleCall([{ event: "q.reward.1", because: "triggered alt event" }]),
+          "触发旧插件事件。",
+        ]),
+        keeper: scriptedModel([keep("一"), keep("二")]),
+        judge: silentJudge,
+      },
+    });
+    await (
+      await g1.start()
+    ).settled;
+    await (
+      await g1.play([{ text: "触发" }])
+    ).settled;
+    expect(thingsOf(g1).coin).toBeUndefined();
+
+    // Swap back to quests plugin (steps: [event], reward: effect) -> reward has NEVER fired and MUST grant 5 coins!
+    const g2 = await openGame({
+      id: "swap-single-step",
+      library: buildLibrary([world, quests]),
+      store,
+      models: {
+        host: scriptedModel([
+          settleCall([{ event: "q.steps.1", because: "问好了" }]),
+          "完成真正任务。",
+        ]),
+        keeper: scriptedModel([keep("三")]),
+        judge: silentJudge,
+      },
+    });
+    await (
+      await g2.play([{ text: "问好" }])
+    ).settled;
+    expect(thingsOf(g2).coin).toBe(5);
+  });
+
+  it("ignores Object.prototype field names (constructor, toString, __proto__) when unconfirmed instead of crashing", async () => {
+    const world = makeHarborWorld({
+      extraItems: `
+  - type: quest
+    id: proto-q
+    name: 原型测试
+    steps: [完成测试]
+    constructor: 未确认的构造函数字段
+    toString: 未确认的转字符串字段
+    __proto__: 未确认的原型字段
+    reward: 玛拉给玩家 5 枚铜币
+`,
+      effects: [
+        {
+          item: "proto-q",
+          field: "reward",
+          sentence: "玛拉给玩家 5 枚铜币",
+          after: "steps",
+          confirmed: true,
+          effect: {
+            repeat: "once",
+            do: [
+              { give: { thing: "coin", from: "mara", to: "player", count: 5 } },
+            ],
+          },
+        },
+      ],
+    });
+    const protoPlugin = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: plugin",
+          "id: protop",
+          "items:",
+          "  - type: type",
+          "    id: quest",
+          "    fields:",
+          "      steps: [event]",
+          "      constructor: { kind: effect, optional: true }",
+          "      toString: { kind: effect, optional: true }",
+          "      __proto__: { kind: effect, optional: true }",
+          "      reward: { kind: effect, optional: true }",
+          "  - type: trigger",
+          "    id: finish",
+          "    each: quest",
+          "    event: steps",
+          "    do:",
+          "      - { apply: constructor }",
+          "      - { apply: toString }",
+          "      - { apply: __proto__ }",
+          "      - { apply: reward }",
+        ].join("\n"),
+      }),
+    );
+    const lib = buildLibrary([world, protoPlugin]);
+
+    // Host path
+    const storeHost = memoryStore();
+    const gHost = await openGame({
+      id: "proto-host",
+      library: lib,
+      store: storeHost,
+      models: {
+        host: scriptedModel([
+          "开场。",
+          settleCall([{ event: "proto-q.steps.1", because: "完成" }]),
+          "完成。",
+        ]),
+        keeper: scriptedModel([keep("一"), keep("二")]),
+        judge: silentJudge,
+      },
+    });
+    await (
+      await gHost.start()
+    ).settled;
+    const sHost = await (await gHost.play([{ text: "做" }])).settled;
+    expect(sHost.ok).toBe(true);
+    expect(thingsOf(gHost).coin).toBe(5);
+    const hostEntries = (await storeHost.read("proto-host")).entries;
+    for (const field of ["constructor", "toString", "__proto__"]) {
+      expect(
+        hostEntries.some(
+          (e) =>
+            e.event.type === "trigger" &&
+            e.event.trigger === `harbor#proto-q.${field}` &&
+            e.event.status === "refused",
+        ),
+        field,
+      ).toBe(true);
+    }
+
+    // Judge path
+    const gJudge = await openGame({
+      id: "proto-judge",
+      library: lib,
+      store: memoryStore(),
+      models: {
+        host: scriptedModel(["你完成了测试。"]),
+        keeper: scriptedModel([keep("一")]),
+        judge: scriptedDecisionModel([
+          { answers: { e0: { kind: "boolean", probability: 0.99 } } },
+        ]),
+      },
+    });
+    const sJudge = await (await gJudge.start()).settled;
+    expect(sJudge.ok).toBe(true);
+    expect(thingsOf(gJudge).coin).toBe(5);
+  });
+
+  it("keeper still checks effects and events after another actor gave a different count, and handles event + effect hits together", async () => {
+    const world = makeHarborWorld({
+      extraItems: `
+  - type: thing
+    id: badge
+    name: 徽章
+    stock: { mara: 20 }
+  - type: trigger
+    id: side-gift
+    event: 玛拉送出徽章
+    do: [{ give: { thing: badge, from: mara, to: player, count: 5 } }]
+  - type: quest
+    id: lens
+    name: 裂开的镜片
+    steps: [看到裂痕, 告诉玛拉]
+    reward: 玛拉给玩家 5 枚徽章
+`,
+      effects: [
+        {
+          item: "lens",
+          field: "reward",
+          sentence: "玛拉给玩家 5 枚徽章",
+          after: "steps",
+          confirmed: true,
+          effect: {
+            repeat: "once",
+            do: [
+              {
+                give: { thing: "badge", from: "mara", to: "player", count: 5 },
+              },
+            ],
+          },
+        },
+      ],
+    });
+    const quests = loadPackage(files({ "package.yaml": QUEST_PLUGIN_YAML }));
+
+    // A: Host gives 1-badge tip (apart: true); keeper reports 5-badge reward ->
+    // balance stays 1, last step IS marked held, author notice emitted!
+    const worldNoSide = makeHarborWorld({
+      extraItems: `
+  - type: thing
+    id: badge
+    name: 徽章
+    stock: { mara: 20 }
+  - type: quest
+    id: lens
+    name: 裂开的镜片
+    steps: [看到裂痕, 告诉玛拉]
+    reward: 玛拉给玩家 5 枚徽章
+`,
+      effects: [
+        {
+          item: "lens",
+          field: "reward",
+          sentence: "玛拉给玩家 5 枚徽章",
+          after: "steps",
+          confirmed: true,
+          effect: {
+            repeat: "once",
+            do: [
+              {
+                give: { thing: "badge", from: "mara", to: "player", count: 5 },
+              },
+            ],
+          },
+        },
+      ],
+    });
+    const storeA = memoryStore();
+    const gA = await openGame({
+      id: "keeper-tip-then-reward",
+      library: buildLibrary([worldNoSide, quests]),
+      store: storeA,
+      models: {
+        host: scriptedModel([
+          "开场。",
+          settleCall([{ event: "lens.steps.1", because: "看到" }]),
+          {
+            toolCalls: [
+              {
+                name: "give",
+                input: {
+                  gives: [
+                    { thing: "badge", from: "mara", to: "player", count: 1 },
+                  ],
+                  why: "小费",
+                  apart: true,
+                },
+              },
+            ],
+          },
+          "玛拉给了小费，后来又给了 5 枚徽章。",
+        ]),
+        keeper: scriptedModel([
+          keep("一"),
+          keep("二", {
+            gives: [
+              {
+                thing: "badge",
+                from: "mara",
+                to: "player",
+                count: 5,
+                why: "任务奖",
+              },
+            ],
+          }),
+        ]),
+        judge: silentJudge,
+      },
+    });
+    await (
+      await gA.start()
+    ).settled;
+    const sA2 = await (await gA.play([{ text: "交谈" }])).settled;
+    expect(thingsOf(gA).badge).toBe(1);
+    expect(
+      sA2.problems.some(
+        (p) => p.level === "notice" && p.message.includes("harbor#lens.reward"),
+      ),
+    ).toBe(true);
+    const stA = foldLog((await storeA.read("keeper-tip-then-reward")).entries);
+    expect(stA.triggers.get("harbor#lens.steps.2")?.held?.turn).toBe(2);
+
+    // B: Both an ordinary event AND a quest reward match keeper's 5-badge give -> BOTH are held and notice emitted!
+    const storeB = memoryStore();
+    const gB = await openGame({
+      id: "keeper-event-and-effect",
+      library: buildLibrary([world, quests]),
+      store: storeB,
+      models: {
+        host: scriptedModel([
+          "开场。",
+          settleCall([{ event: "lens.steps.1", because: "看到" }]),
+          "玛拉递来 5 枚徽章。",
+        ]),
+        keeper: scriptedModel([
+          keep("一"),
+          keep("二", {
+            gives: [
+              {
+                thing: "badge",
+                from: "mara",
+                to: "player",
+                count: 5,
+                why: "五枚徽章",
+              },
+            ],
+          }),
+        ]),
+        judge: silentJudge,
+      },
+    });
+    await (
+      await gB.start()
+    ).settled;
+    const sB2 = await (await gB.play([{ text: "拿徽章" }])).settled;
+    expect(thingsOf(gB).badge).toBeUndefined();
+    expect(
+      sB2.problems.some(
+        (p) => p.level === "notice" && p.message.includes("harbor#lens.reward"),
+      ),
+    ).toBe(true);
+    const stB = foldLog((await storeB.read("keeper-event-and-effect")).entries);
+    expect(stB.triggers.get("harbor#side-gift")?.held?.turn).toBe(2);
+    expect(stB.triggers.get("harbor#lens.steps.2")?.held?.turn).toBe(2);
+
+    // C: Reward already gave 5 badges; keeper miscounts as 2 badges -> dismissed (balance stays 5).
+    const gC = await openGame({
+      id: "keeper-miscount-after-reward",
+      library: buildLibrary([worldNoSide, quests]),
+      store: memoryStore(),
+      models: {
+        host: scriptedModel([
+          "开场。",
+          settleCall([
+            { event: "lens.steps.1", because: "a" },
+            { event: "lens.steps.2", because: "b" },
+          ]),
+          "任务完成了。",
+        ]),
+        keeper: scriptedModel([
+          keep("一"),
+          keep("二", {
+            gives: [
+              {
+                thing: "badge",
+                from: "mara",
+                to: "player",
+                count: 2,
+                why: "数错了",
+              },
+            ],
+          }),
+        ]),
+        judge: silentJudge,
+      },
+    });
+    await (
+      await gC.start()
+    ).settled;
+    await (
+      await gC.play([{ text: "完成" }])
+    ).settled;
+    expect(thingsOf(gC).badge).toBe(5);
+  });
+
+  it("lets host confirm unlocked follow-up steps from an earlier turn under held without leaking same-turn order to the next judge", async () => {
+    const world = makeHarborWorld({
+      extraItems: `
+  - type: quest
+    id: chain
+    name: 四步链
+    steps: [步骤A, 步骤B, 步骤C, 步骤D]
+`,
+    });
+    const quests = loadPackage(files({ "package.yaml": QUEST_PLUGIN_YAML }));
+    const library = buildLibrary([world, quests]);
+
+    // Subcase 1 (DecisionModel): Turn 1 fires A and holds B (budget=5).
+    // Turn 2 confirms B via held, gets hint telling host to report C under "held", then confirms C under "held".
+    // Turn 2 story has D only -> DecisionModel question for D must NOT require "AFTER 步骤C"!
+    const decReqs: DecisionRequest[] = [];
+    const decJudge: DecisionModel = {
+      async decide(req) {
+        decReqs.push(req);
+        return {
+          answers: Object.fromEntries(
+            Object.keys(req.questions).map((k) => [
+              k,
+              { kind: "boolean" as const, probability: 0.99 },
+            ]),
+          ),
+        };
+      },
+    };
+    const hostDec = scriptedModel([
+      "第一回合：完成了 A、B、C。",
+      settleCall([], [{ event: "chain.steps.2", happened: true }]),
+      settleCall([], [{ event: "chain.steps.3", happened: true }]),
+      "第二回合：只发生了 D。",
+    ]);
+    const storeDec = memoryStore();
+    const gDec = await openGame({
+      id: "held-followup-dec",
+      library,
+      store: storeDec,
+      limits: { settleCalls: 5 },
+      models: {
+        host: hostDec,
+        keeper: scriptedModel([keep("一"), keep("二")]),
+        judge: decJudge,
+      },
+    });
+    await (
+      await gDec.start()
+    ).settled;
+    await (
+      await gDec.play([{ text: "做 D" }])
+    ).settled;
+
+    const hintReply = toolTexts(hostDec.requests[2]!)[0]!;
+    expect(hintReply).toContain('under "held"');
+    expect(hintReply).toContain("harbor#chain.steps.3");
+    const t2JudgeReq = decReqs.at(-1)!;
+    expect(t2JudgeReq.questions.e0!.text).toContain("步骤D");
+    expect(t2JudgeReq.questions.e0!.text).not.toContain("AFTER");
+    expect(t2JudgeReq.questions.e0!.text).not.toContain("步骤C");
+    const decEntries = (await storeDec.read("held-followup-dec")).entries;
+    expect(
+      decEntries.some(
+        (e) =>
+          e.turn === 2 &&
+          e.event.type === "trigger" &&
+          e.event.trigger === "harbor#chain.steps.3" &&
+          e.event.status === "fired" &&
+          e.event.basis?.by === "host" &&
+          e.event.basis.turn === 1,
+      ),
+    ).toBe(true);
+    expect(
+      foldLog(decEntries).triggers.get("harbor#chain.steps.4")?.firedEver,
+    ).toBe(true);
+
+    // Subcase 2 (LLM judge): Same-call confirmation of B and C under `held`, plus denying D under `held`
+    // keeps D open for Turn 2's LLM judge without `AFTER "步骤C"`.
+    const llmJudge = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "verdict",
+            input: { verdicts: [{ event: 1, answer: "yes", paragraph: 1 }] },
+          },
+        ],
+      },
+      {
+        toolCalls: [
+          {
+            name: "verdict",
+            input: { verdicts: [{ event: 1, answer: "yes", paragraph: 1 }] },
+          },
+        ],
+      },
+    ]);
+    const gLlm = await openGame({
+      id: "held-followup-llm",
+      library,
+      store: memoryStore(),
+      limits: { settleCalls: 5 },
+      models: {
+        host: scriptedModel([
+          "第一回合：完成了 A、B、C。",
+          settleCall(
+            [],
+            [
+              { event: "chain.steps.2", happened: true },
+              { event: "chain.steps.3", happened: true },
+              { event: "chain.steps.4", happened: false },
+            ],
+          ),
+          "第二回合：完成了 D。",
+        ]),
+        keeper: scriptedModel([keep("一"), keep("二")]),
+        judge: llmJudge,
+      },
+    });
+    await (
+      await gLlm.start()
+    ).settled;
+    await (
+      await gLlm.play([{ text: "做 D" }])
+    ).settled;
+    expect(llmJudge.requests).toHaveLength(2);
+    const llmT2User = llmJudge.requests[1]!.messages.find(
+      (m) => m.role === "user",
+    )!.text;
+    expect(llmT2User).toContain("1. 步骤D");
+    expect(llmT2User).not.toContain("AFTER");
+    expect(llmT2User).not.toContain("步骤C");
+
+    // Subcase 3 (both judges): When host reports C under `events` (meaning it happened in Turn 2!),
+    // Turn 2's judge MUST require D to happen AFTER "步骤C".
+    const decReqs3: DecisionRequest[] = [];
+    const gEventsDec = await openGame({
+      id: "events-followup-dec",
+      library,
+      store: memoryStore(),
+      limits: { settleCalls: 5 },
+      models: {
+        host: scriptedModel([
+          "第一回合：完成了 A、B。",
+          settleCall(
+            [{ event: "chain.steps.3", because: "本回合刚做了 C" }],
+            [{ event: "chain.steps.2", happened: true }],
+          ),
+          "第二回合：做了 C 然后做了 D。",
+        ]),
+        keeper: scriptedModel([keep("一"), keep("二")]),
+        judge: {
+          async decide(req) {
+            decReqs3.push(req);
+            return {
+              answers: Object.fromEntries(
+                Object.keys(req.questions).map((k) => [
+                  k,
+                  { kind: "boolean" as const, probability: 0.99 },
+                ]),
+              ),
+            };
+          },
+        },
+      },
+    });
+    await (
+      await gEventsDec.start()
+    ).settled;
+    await (
+      await gEventsDec.play([{ text: "做 C 和 D" }])
+    ).settled;
+    expect(decReqs3.at(-1)!.questions.e0!.text).toContain('AFTER "步骤C"');
+
+    const llmJudge3 = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "verdict",
+            input: { verdicts: [{ event: 1, answer: "yes", paragraph: 1 }] },
+          },
+        ],
+      },
+      {
+        toolCalls: [
+          {
+            name: "verdict",
+            input: { verdicts: [{ event: 1, answer: "yes", paragraph: 1 }] },
+          },
+        ],
+      },
+    ]);
+    const gEventsLlm = await openGame({
+      id: "events-followup-llm",
+      library,
+      store: memoryStore(),
+      limits: { settleCalls: 5 },
+      models: {
+        host: scriptedModel([
+          "第一回合：完成了 A、B。",
+          settleCall(
+            [{ event: "chain.steps.3", because: "本回合刚做了 C" }],
+            [{ event: "chain.steps.2", happened: true }],
+          ),
+          "第二回合：做了 C 然后做了 D。",
+        ]),
+        keeper: scriptedModel([keep("一"), keep("二")]),
+        judge: llmJudge3,
+      },
+    });
+    await (
+      await gEventsLlm.start()
+    ).settled;
+    await (
+      await gEventsLlm.play([{ text: "做 C 和 D" }])
+    ).settled;
+    const llmT2User3 = llmJudge3.requests[1]!.messages.find(
+      (m) => m.role === "user",
+    )!.text;
+    expect(llmT2User3).toContain('AFTER "步骤C"');
+  });
+
+  it("includes same-story sequence wording in host # Settle first when judge stops on budget", async () => {
+    const world = makeHarborWorld({
+      extraItems: `
+  - type: quest
+    id: knock
+    name: 敲两次门
+    steps: [敲门, 敲门]
+`,
+    });
+    const quests = loadPackage(files({ "package.yaml": QUEST_PLUGIN_YAML }));
+    const host = scriptedModel([
+      "你轻轻敲了一下门。",
+      settleCall([], [{ event: "knock.steps.2", happened: false }]),
+      "没有再敲。",
+    ]);
+    const g = await openGame({
+      id: "held-same-turn-order",
+      library: buildLibrary([world, quests]),
+      store: memoryStore(),
+      limits: { settleCalls: 5 },
+      models: {
+        host,
+        keeper: scriptedModel([keep("一"), keep("二")]),
+        judge: scriptedDecisionModel([
+          { answers: { e0: { kind: "boolean", probability: 0.99 } } },
+          { answers: { e0: { kind: "boolean", probability: 0.05 } } },
+        ]),
+      },
+    });
+    await (
+      await g.start()
+    ).settled;
+    await (
+      await g.play([{ text: "等待" }])
+    ).settled;
+    const turn2User = host.requests[1]!.messages.filter(
+      (m) => m.role === "user",
+    ).at(-1)!.text;
+    expect(turn2User).toContain("# Settle first");
+    expect(turn2User).toContain("harbor#knock.steps.2");
+    expect(turn2User).toContain('AFTER "敲门"');
+    expect(turn2User).toContain("separate event");
+  });
+
+  it("does not defer a public quest completion when an each trigger with end is already doomed by an existing ending", async () => {
+    const world = makeHarborWorld({
+      extraItems: `
+  - { type: trigger, id: first-end, when: { turn: 1 }, do: [{ end: 先到的结局。 }] }
+  - type: quest
+    id: after-end
+    name: 终局后的任务
+    steps: [拉响警报]
+    reward: 玛拉交出密信
+`,
+      effects: [
+        {
+          item: "after-end",
+          field: "reward",
+          sentence: "玛拉交出密信",
+          after: "steps",
+          confirmed: true,
+          effect: {
+            repeat: "once",
+            do: [
+              {
+                give: { thing: "relic", from: "mara", to: "player", count: 1 },
+              },
+            ],
+          },
+        },
+      ],
+    });
+    const doomedPlugin = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: plugin",
+          "id: doomed",
+          "items:",
+          "  - { type: type, id: quest, fields: { steps: [event], reward: effect } }",
+          "  - type: trigger",
+          "    id: finish",
+          "    each: quest",
+          "    event: steps",
+          '    do: [{ end: "第二个结局。" }, { apply: reward }]',
+        ].join("\n"),
+      }),
+    );
+
+    const store1 = memoryStore();
+    const g1 = await openGame({
+      id: "doomed-each-end",
+      library: buildLibrary([world, doomedPlugin]),
+      store: store1,
+      models: {
+        host: scriptedModel(["警报拉响了。"]),
+        keeper: scriptedModel([keep("一")]),
+        judge: scriptedDecisionModel([
+          { answers: { e0: { kind: "boolean", probability: 0.99 } } },
+        ]),
+      },
+    });
+    await (
+      await g1.start()
+    ).settled;
+    const entries1 = (await store1.read("doomed-each-end")).entries;
+    const st1 = foldLog(entries1);
+    // Step finished immediately (NOT held!), doomed each refused, ending unchanged, secret relic not given.
+    expect(st1.triggers.get("harbor#after-end.steps.1")?.held).toBeUndefined();
+    expect(st1.triggers.get("harbor#after-end.steps.1")?.firedEver).toBe(true);
+    expect(
+      entries1.some(
+        (e) =>
+          e.event.type === "trigger" &&
+          e.event.trigger === "doomed#finish[harbor#after-end]" &&
+          e.event.status === "refused",
+      ),
+    ).toBe(true);
+    expect(g1.view().ending?.text).toBe("先到的结局。");
+    expect(thingsOf(g1).relic).toBeUndefined();
+
+    // Independent second plugin WITHOUT `end` applying the spoiling secret-relic reward MUST still hold the step!
+    const independentPlugin = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: plugin",
+          "id: other",
+          "needs: [doomed]",
+          "items:",
+          "  - type: trigger",
+          "    id: also",
+          "    each: quest",
+          "    event: steps",
+          "    do: [{ apply: reward }]",
+        ].join("\n"),
+      }),
+    );
+    const store2 = memoryStore();
+    const g2 = await openGame({
+      id: "doomed-plus-spoiling",
+      library: buildLibrary([world, doomedPlugin, independentPlugin]),
+      store: store2,
+      models: {
+        host: scriptedModel(["警报拉响了。"]),
+        keeper: scriptedModel([keep("一")]),
+        judge: scriptedDecisionModel([
+          { answers: { e0: { kind: "boolean", probability: 0.99 } } },
+        ]),
+      },
+    });
+    await (
+      await g2.start()
+    ).settled;
+    const st2 = foldLog((await store2.read("doomed-plus-spoiling")).entries);
+    expect(st2.triggers.get("harbor#after-end.steps.1")?.held?.turn).toBe(1);
+  });
+
+  it("preserves up to 300-char effect sentences for host and keeps dollar signs literal in notice {name}", async () => {
+    const prefix = "在雾港最南端的旧灯塔地下室里整理账本并核对航运记录".repeat(
+      9,
+    ); // > 210 chars
+    const longSentenceA = `${prefix}：获得稀有徽章`;
+    const longSentenceB = `${prefix}：声望加三`;
+    expect(longSentenceA.length).toBeGreaterThan(220);
+    expect(longSentenceA.length).toBeLessThanOrEqual(300);
+
+    const world = makeHarborWorld({
+      coinStock: "mara: 2",
+      extraItems: `
+  - type: quest
+    id: dollar-q
+    name: "A$$B $&"
+    steps: [整理完账本]
+    reward: "${longSentenceA}"
+  - type: quest
+    id: long-ok
+    name: 长句任务
+    steps: [核对完记录]
+    reward: "${longSentenceB}"
+`,
+      effects: [
+        {
+          item: "dollar-q",
+          field: "reward",
+          sentence: longSentenceA,
+          after: "steps",
+          confirmed: true,
+          effect: {
+            repeat: "once",
+            do: [
+              { give: { thing: "coin", from: "mara", to: "player", count: 5 } },
+            ],
+          },
+        },
+        {
+          item: "long-ok",
+          field: "reward",
+          sentence: longSentenceB,
+          after: "steps",
+          confirmed: true,
+          effect: { repeat: "once", do: [{ add: { score: 3 } }] },
+        },
+      ],
+    });
+    const quests = loadPackage(files({ "package.yaml": QUEST_PLUGIN_YAML }));
+    const host = scriptedModel(["开场完成了两个任务。", "下回合。"]);
+    const g = await openGame({
+      id: "long-sentence-and-dollar",
+      library: buildLibrary([world, quests]),
+      store: memoryStore(),
+      models: {
+        host,
+        keeper: scriptedModel([keep("一"), keep("二")]),
+        judge: scriptedDecisionModel([
+          {
+            answers: {
+              e0: { kind: "boolean", probability: 0.99 },
+              e1: { kind: "boolean", probability: 0.99 },
+            },
+          },
+        ]),
+      },
+    });
+    await (
+      await g.start()
+    ).settled;
+    expect(g.view().notices.map((n) => n.text)).toContain("完成「A$$B $&」");
+
+    await (
+      await g.play([{ text: "继续" }])
+    ).settled;
+    const t2User = host.requests[1]!.messages.filter(
+      (m) => m.role === "user",
+    ).at(-1)!.text;
+    // Both 230+ char sentences appear in full (not truncated at 160 or 200 chars)!
+    expect(t2User).toContain("获得稀有徽章");
+    expect(t2User).toContain("声望加三");
+  });
+
+  it("rebuilds the earlier turn's library when a later-installed plugin causes a type-name collision", async () => {
+    const world = makeHarborWorld({
+      extraItems: `
+  - type: thing
+    id: badge
+    name: 徽章
+    stock: { mara: 10 }
+  - type: quest
+    id: greet
+    name: 打招呼
+    steps: [向玛拉打招呼]
+    reward: 玛拉给玩家 5 枚徽章
+`,
+      effects: [
+        {
+          item: "greet",
+          field: "reward",
+          sentence: "玛拉给玩家 5 枚徽章",
+          after: "steps",
+          confirmed: true,
+          effect: {
+            repeat: "once",
+            do: [
+              {
+                give: { thing: "badge", from: "mara", to: "player", count: 5 },
+              },
+            ],
+          },
+        },
+      ],
+    });
+    const p2 = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: plugin",
+          "id: p2",
+          "items:",
+          "  - { type: type, id: quest, fields: { steps: [event], reward: effect } }",
+          "  - type: trigger",
+          "    id: finish",
+          "    each: quest",
+          "    event: steps",
+          "    do: [{ apply: reward }]",
+        ].join("\n"),
+      }),
+    );
+    const p1 = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: plugin",
+          "id: p1",
+          "items:",
+          "  - { type: type, id: quest, fields: { steps: [event], reward: effect } }",
+        ].join("\n"),
+      }),
+    );
+
+    // Control: judge questions when built directly with [world, p2].
+    const controlQuestions: DecisionRequest["questions"][] = [];
+    const controlGame = await openGame({
+      id: "collision-control",
+      library: buildLibrary([world, p2]),
+      store: memoryStore(),
+      models: {
+        host: scriptedModel(["第一回合：你向玛拉打招呼。"]),
+        keeper: scriptedModel([keep("一")]),
+        judge: {
+          async decide(req) {
+            controlQuestions.push(req.questions);
+            return {
+              answers: Object.fromEntries(
+                Object.keys(req.questions).map((k) => [
+                  k,
+                  { kind: "boolean" as const, probability: 0.99 },
+                ]),
+              ),
+            };
+          },
+        },
+      },
+    });
+    await (
+      await controlGame.start()
+    ).settled;
+    expect(thingsOf(controlGame).badge).toBe(5);
+    expect(controlQuestions).toHaveLength(1);
+
+    // Actual: Turn 1 ran with [world, p2] and keeper threw; reopen with [world, p1, p2] (ambiguous `quest`).
+    const store = memoryStore();
+    const g1 = await openGame({
+      id: "collision-reopen",
+      library: buildLibrary([world, p2]),
+      store,
+      models: {
+        host: scriptedModel(["第一回合：你向玛拉打招呼。"]),
+        keeper: scriptedModel([
+          () => {
+            throw new Error("keeper down T1");
+          },
+        ]),
+        judge: scriptedDecisionModel([
+          { answers: { e0: { kind: "boolean", probability: 0.99 } } },
+        ]),
+      },
+    });
+    await (
+      await g1.start()
+    ).settled;
+    expect(thingsOf(g1).badge).toBeUndefined();
+
+    const reopenedLib = buildLibrary([world, p1, p2]);
+    // In the full reopened library, bare `quest` is ambiguous so `definedBy` is gone.
+    expect(
+      (reopenedLib.items.get("harbor#greet") as OtherItem).definedBy,
+    ).toBeUndefined();
+
+    const reopenedJudgeReqs: DecisionRequest[] = [];
+    const g2 = await openGame({
+      id: "collision-reopen",
+      library: reopenedLib,
+      store,
+      models: {
+        host: scriptedModel(["第二回合：你在码头散步。"]),
+        keeper: scriptedModel([keep("补记一"), keep("二")]),
+        judge: {
+          async decide(req) {
+            reopenedJudgeReqs.push(req);
+            return {
+              answers: Object.fromEntries(
+                Object.keys(req.questions).map((k) => [
+                  k,
+                  { kind: "boolean" as const, probability: 0.99 },
+                ]),
+              ),
+            };
+          },
+        },
+      },
+    });
+    await (
+      await g2.play([{ text: "散步" }])
+    ).settled;
+
+    // Turn 1 recovery rebuilt [world, p2]: judge received the exact same question as control,
+    // paid 5 badges under Turn 1, and Turn 2 saw no quest triggers due to ambiguity!
+    expect(reopenedJudgeReqs).toHaveLength(1);
+    expect(reopenedJudgeReqs[0]!.state.story_of_this_turn).toBe(
+      "第一回合：你向玛拉打招呼。",
+    );
+    expect(reopenedJudgeReqs[0]!.questions).toEqual(controlQuestions[0]);
+    expect(thingsOf(g2).badge).toBe(5);
+    const entries = (await store.read("collision-reopen")).entries;
+    expect(
+      entries.some(
+        (e) =>
+          e.turn === 1 &&
+          e.event.type === "trigger" &&
+          e.event.trigger === "harbor#greet.reward" &&
+          e.event.status === "fired",
+      ),
+    ).toBe(true);
+  });
+
+  it("uses each older story's own active packages when catching up an unkept turn after a failed retry", async () => {
+    const world = makeHarborWorld();
+    const scorePlugin = loadPackage(
+      files({
+        "package.yaml": [
+          "kind: plugin",
+          "id: scorer",
+          "items:",
+          "  - { type: state, id: pscore, name: 插件分, value: 0, rule: 每次打招呼加 5 }",
+        ].join("\n"),
+      }),
+    );
+
+    const store = memoryStore();
+    const g1 = await openGame({
+      id: "catchup-old-packages",
+      library: buildLibrary([world]),
+      store,
+      models: {
+        host: scriptedModel(["第一回合：你向玛拉热情打招呼。"]),
+        keeper: scriptedModel([
+          () => {
+            throw new Error("keeper down T1 initial");
+          },
+        ]),
+        judge: silentJudge,
+      },
+    });
+    await (
+      await g1.start()
+    ).settled;
+
+    // Reopen WITH scorer plugin. First retry (ensureSettled) fails again so Turn 1 stays in unkeptTurns;
+    // Turn 2 catch-up keeper runs on Turn 1's story and must NOT see or mutate `scorer#pscore`,
+    // while Turn 2's own keeper CAN record `scorer#pscore`.
+    const keeper2 = scriptedModel([
+      () => {
+        throw new Error("keeper down T1 retry");
+      },
+      keep("补记第一回合", {
+        changes: [{ state: "scorer#pscore", add: 5, why: "第一回合打招呼" }],
+      }),
+      keep("第二回合", {
+        changes: [{ state: "scorer#pscore", add: 3, why: "第二回合记分" }],
+      }),
+    ]);
+    const g2 = await openGame({
+      id: "catchup-old-packages",
+      library: buildLibrary([world, scorePlugin]),
+      store,
+      models: {
+        host: scriptedModel(["第二回合：你在码头看海。"]),
+        keeper: keeper2,
+        judge: silentJudge,
+      },
+    });
+    await (
+      await g2.play([{ text: "看海" }])
+    ).settled;
+
+    // keeper2.requests[1] is Turn 1 catch-up during Turn 2 settle; prompt must NOT expose `scorer#pscore`.
+    const catchUpPrompt = JSON.stringify(keeper2.requests[1]!.messages);
+    expect(catchUpPrompt).not.toContain("scorer#pscore");
+    expect(catchUpPrompt).not.toContain("插件分");
+    // Turn 2's own keeper prompt DOES expose `scorer#pscore`.
+    const turn2Prompt = JSON.stringify(keeper2.requests[2]!.messages);
+    expect(turn2Prompt).toContain("scorer#pscore");
+    // Only Turn 2's +3 took effect (Turn 1 catch-up attempt to add 5 was rejected).
+    expect(g2.view().values["scorer#pscore"]).toBe(3);
+    const entries = (await store.read("catchup-old-packages")).entries;
+    expect(
+      entries.some(
+        (e) =>
+          e.turn === 2 &&
+          e.event.type === "kept" &&
+          e.event.turn === 1 &&
+          e.event.summary === "补记第一回合",
+      ),
+    ).toBe(true);
+  });
+
+  it("remembers denied earlier-turn follow-up steps within the host turn and rejects already-fired steps before checking happened", async () => {
+    const world = makeHarborWorld({
+      coinStock: "mara: 20, player: 10",
+      extraItems: `
+  - type: quest
+    id: chain
+    name: 三步链
+    steps: [步骤A, 步骤B, 步骤C]
+    reward: 玛拉给玩家 5 枚铜币
+`,
+      effects: [
+        {
+          item: "chain",
+          field: "reward",
+          sentence: "玛拉给玩家 5 枚铜币",
+          after: "steps",
+          confirmed: true,
+          effect: {
+            repeat: "once",
+            do: [
+              { give: { thing: "coin", from: "mara", to: "player", count: 5 } },
+            ],
+          },
+        },
+      ],
+    });
+    const quests = loadPackage(files({ "package.yaml": QUEST_PLUGIN_YAML }));
+    const library = buildLibrary([world, quests]);
+
+    const alwaysYes: DecisionModel = {
+      async decide(req) {
+        return {
+          answers: Object.fromEntries(
+            Object.keys(req.questions).map((k) => [
+              k,
+              { kind: "boolean" as const, probability: 0.99 },
+            ]),
+          ),
+        };
+      },
+    };
+
+    // Order 1: confirm B and deny C in the same call -> no unlock hint for C;
+    // later trying held(C, true) in the same turn is refused as not held, no reward paid.
+    const store1 = memoryStore();
+    const host1 = scriptedModel([
+      "第一回合：完成了 A 和 B。",
+      settleCall(
+        [],
+        [
+          { event: "chain.steps.2", happened: true },
+          { event: "chain.steps.3", happened: false },
+        ],
+      ),
+      settleCall([], [{ event: "chain.steps.3", happened: true }]),
+      "第二回合：没有完成 C。",
+    ]);
+    const g1 = await openGame({
+      id: "deny-then-confirm-held",
+      library,
+      store: store1,
+      limits: { settleCalls: 5 },
+      models: {
+        host: host1,
+        keeper: scriptedModel([keep("一"), keep("二")]),
+        judge: scriptedDecisionModel([
+          { answers: { e0: { kind: "boolean", probability: 0.99 } } },
+          { answers: { e0: { kind: "boolean", probability: 0.05 } } },
+        ]),
+      },
+    });
+    await (
+      await g1.start()
+    ).settled;
+    await (
+      await g1.play([{ text: "休息" }])
+    ).settled;
+
+    const reply1a = toolTexts(host1.requests[2]!)[0]!;
+    expect(reply1a).toContain("did not happen in turn 1");
+    expect(reply1a).not.toContain("is now unlocked");
+    const reply1b = toolTexts(host1.requests[3]!)[1]!;
+    expect(reply1b).toContain(
+      "Refused held harbor#chain.steps.3: this event is not held.",
+    );
+    expect(thingsOf(g1).coin).toBe(10);
+    expect(g1.view().notices).toEqual([]);
+    const entries1 = (await store1.read("deny-then-confirm-held")).entries;
+    expect(
+      entries1.some(
+        (e) =>
+          e.event.type === "trigger" &&
+          e.event.trigger === "harbor#chain.steps.3" &&
+          e.event.status === "fired",
+      ),
+    ).toBe(false);
+
+    // Order 2: confirm B and C first -> reward pays once; later held(C, false) is refused as not held.
+    const store2 = memoryStore();
+    const host2 = scriptedModel([
+      "第一回合：完成了 A、B、C。",
+      settleCall(
+        [],
+        [
+          { event: "chain.steps.2", happened: true },
+          { event: "chain.steps.3", happened: true },
+        ],
+      ),
+      settleCall([], [{ event: "chain.steps.3", happened: false }]),
+      "第二回合：已经领奖。",
+    ]);
+    const g2 = await openGame({
+      id: "confirm-then-deny-held",
+      library,
+      store: store2,
+      limits: { settleCalls: 5 },
+      models: {
+        host: host2,
+        keeper: scriptedModel([keep("一"), keep("二")]),
+        judge: alwaysYes,
+      },
+    });
+    await (
+      await g2.start()
+    ).settled;
+    await (
+      await g2.play([{ text: "继续" }])
+    ).settled;
+
+    const reply2b = toolTexts(host2.requests[3]!)[1]!;
+    expect(reply2b).toContain(
+      "Refused held harbor#chain.steps.3: this event is not held.",
+    );
+    expect(reply2b).not.toContain("stays open");
+    expect(thingsOf(g2).coin).toBe(15);
+    expect(g2.view().notices).toEqual([{ turn: 2, text: "完成「三步链」" }]);
+
+    // Order 3: deny C under held (did not happen in turn 1), then report C under `events` in turn 2 -> succeeds!
+    const store3 = memoryStore();
+    const host3 = scriptedModel([
+      "第一回合：完成了 A 和 B。",
+      settleCall(
+        [],
+        [
+          { event: "chain.steps.2", happened: true },
+          { event: "chain.steps.3", happened: false },
+        ],
+      ),
+      settleCall([{ event: "chain.steps.3", because: "本回合刚完成 C" }]),
+      "第二回合：完成了 C。",
+    ]);
+    const g3 = await openGame({
+      id: "deny-held-then-events",
+      library,
+      store: store3,
+      limits: { settleCalls: 5 },
+      models: {
+        host: host3,
+        keeper: scriptedModel([keep("一"), keep("二")]),
+        judge: alwaysYes,
+      },
+    });
+    await (
+      await g3.start()
+    ).settled;
+    await (
+      await g3.play([{ text: "完成 C" }])
+    ).settled;
+
+    expect(thingsOf(g3).coin).toBe(15);
+    const entries3 = (await store3.read("deny-held-then-events")).entries;
+    expect(
+      entries3.some(
+        (e) =>
+          e.turn === 2 &&
+          e.event.type === "trigger" &&
+          e.event.trigger === "harbor#chain.steps.3" &&
+          e.event.status === "fired" &&
+          e.event.basis?.by === "host" &&
+          e.event.basis.turn === undefined,
+      ),
+    ).toBe(true);
+  });
+
+  it("preserves recovery problems when the next host turn throws, delivering them on the next successful play only once", async () => {
+    const world = makeHarborWorld({
+      extraItems: LENS_QUEST_ITEM,
+      effects: [LENS_EFFECT],
+    });
+    const quests = loadPackage(files({ "package.yaml": QUEST_PLUGIN_YAML }));
+    const store = memoryStore();
+
+    const g1 = await openGame({
+      id: "recovery-problems-survive-host-error",
+      library: buildLibrary([world, quests]),
+      store,
+      models: {
+        host: scriptedModel(["开场。"]),
+        keeper: scriptedModel([
+          () => {
+            throw new Error("keeper down T1");
+          },
+        ]),
+        judge: silentJudge,
+      },
+    });
+    await (
+      await g1.start()
+    ).settled;
+
+    // Reopen without `quests`. First play settles Turn 1 (producing missing-package notice), then host throws;
+    // second play succeeds and delivers the notice; third play no longer includes it.
+    const g2 = await openGame({
+      id: "recovery-problems-survive-host-error",
+      library: buildLibrary([world]),
+      store,
+      models: {
+        host: scriptedModel([
+          () => {
+            throw new Error("host crashed");
+          },
+          "第二回合成功。",
+          "第三回合成功。",
+        ]),
+        keeper: scriptedModel([keep("补记一"), keep("二"), keep("三")]),
+        judge: silentJudge,
+      },
+    });
+
+    await expect(g2.play([{ text: "首次尝试" }])).rejects.toThrow(
+      "host crashed",
+    );
+
+    const s2 = await (await g2.play([{ text: "再次尝试" }])).settled;
+    expect(
+      s2.problems.some(
+        (p) =>
+          p.level === "notice" &&
+          p.package === "quests" &&
+          p.message.includes("quests"),
+      ),
+    ).toBe(true);
+
+    const s3 = await (await g2.play([{ text: "第三回合" }])).settled;
+    expect(
+      s3.problems.some((p) => p.level === "notice" && p.package === "quests"),
+    ).toBe(false);
+  });
+
+  it.each([
+    ["drops recovery problems of a turn that undo takes back", 0, false],
+    ["keeps recovery problems of a turn that undo leaves", 1, true],
+  ])("%s", async (_title, toTurn, kept) => {
+    const world = makeHarborWorld({
+      extraItems: LENS_QUEST_ITEM,
+      effects: [LENS_EFFECT],
+    });
+    const quests = loadPackage(files({ "package.yaml": QUEST_PLUGIN_YAML }));
+    const store = memoryStore();
+    const down = () => {
+      throw new Error("down");
+    };
+    const open = (
+      packages: LoadedPackage[],
+      host: Parameters<typeof scriptedModel>[0],
+      keeper: Parameters<typeof scriptedModel>[0],
+    ) =>
+      openGame({
+        id: "recovery-problems-and-undo",
+        library: buildLibrary(packages),
+        store,
+        models: {
+          host: scriptedModel(host),
+          keeper: scriptedModel(keeper),
+          judge: silentJudge,
+        },
+      });
+    const g1 = await open([world, quests], ["开场。"], [down]);
+    await (
+      await g1.start()
+    ).settled;
+
+    const g2 = await open(
+      [world],
+      [down, "接下来。"],
+      [keep("补记一"), keep("接下来")],
+    );
+    await expect(g2.play([{ text: "走" }])).rejects.toThrow("down");
+    await g2.undo(toTurn);
+    const next = await (toTurn === 0 ? g2.start() : g2.play([{ text: "走" }]));
+    const { problems } = await next.settled;
+    expect(problems.some((p) => p.package === "quests")).toBe(kept);
   });
 });

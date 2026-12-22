@@ -128,7 +128,7 @@ function formatGiveRefusal(matches: readonly GiveEventMatch[]): string {
 function formatEffectGiveRefusal(matches: readonly EffectGiveMatch[]): string {
   const parts = matches.map((m) =>
     m.kind === "effect"
-      ? `${m.item.ref} (${oneLine(m.item.name)}${m.sentence ? `: "${oneLine(m.sentence, 200)}"` : ""})`
+      ? `${m.item.ref} (${oneLine(m.item.name)}${m.sentence ? `: "${oneLine(m.sentence, 300)}"` : ""})`
       : `${m.item.ref} (${oneLine(m.item.name)}, via trigger ${m.trigger.ref})`,
   );
   return `Refused: this transfer belongs to ${parts.join("; ")}, which is carried out by rules or a button the player clicks — do not record it with give. If this transfer is genuinely separate from it, repeat the same give with apart: true.`;
@@ -165,7 +165,7 @@ function handleGive(input: Json, draft: Draft): string {
   }
 
   const res = draft.commitGive({ kind: "host" }, prepared);
-  if (typeof res === "string") return `Refused: ${res}`;
+  if ("lacking" in res) return `Refused: ${res.reason}`;
   if (res.note) return `No change (${res.note}).`;
   // The judge and the keeper leave these alone now; the host may still report them.
   // `apart` never consumes or drops effects or item steps.
@@ -334,6 +334,7 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
     !opts.opening && (held.length > 0 || events.length > 0);
   let settleDone = !mustSettleFirst;
   let settleReminded = false;
+  const deniedFollowUps = new Set<string>();
   const giveTool = buildGiveTool(
     hasEventTriggers || hasEffectFields(baseLibrary),
   );
@@ -407,7 +408,7 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
         return withFollowUp(
           draft,
           random,
-          () => handleSettle(clean.value, draft, random),
+          () => handleSettle(clean.value, draft, random, deniedFollowUps),
           false,
         );
       default: {

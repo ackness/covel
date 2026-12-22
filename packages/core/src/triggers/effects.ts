@@ -4,6 +4,7 @@
  */
 import {
   cmpRef,
+  firedStoryTurn,
   type Draft,
   type GameState,
   type GiveShortfall,
@@ -19,6 +20,7 @@ import type {
 import {
   actionsHaveEnd,
   eachTriggerRef,
+  effectOf,
   effectRef,
   executeActionBatch,
   outcomeSpoils,
@@ -85,6 +87,23 @@ export function lastStepOfItem(
 export const isLastStep = (trigger: TriggerItem): boolean =>
   trigger.step !== undefined && trigger.step.index === trigger.step.count;
 
+/**
+ * When `trigger` is a step whose previous step happened in `storyTurn` (fired
+ * directly or confirmed for that story turn), returns the previous step's
+ * sentence so judges and host confirmation require this step to come after it.
+ */
+export function prevStepSentenceInTurn(
+  trigger: TriggerItem,
+  storyTurn: number,
+  draft: Draft,
+): string | undefined {
+  const afterRef = trigger.step?.after;
+  if (!afterRef) return undefined;
+  if (firedStoryTurn(draft.triggerStatus(afterRef)) !== storyTurn)
+    return undefined;
+  return draft.library.triggers.get(afterRef)?.event;
+}
+
 export function eachTriggersFor(
   typeRef: string,
   library: Library,
@@ -117,7 +136,7 @@ export function canEffectStillRun(
   field: string,
   state: GameState,
 ): boolean {
-  const effect = item.effects?.[field];
+  const effect = effectOf(item, field);
   if (!effect) return false;
   if (
     effect.repeat === "once" &&
@@ -139,7 +158,7 @@ export function checkEffect(
   field: string,
   draft: Draft,
 ): EffectCheckResult {
-  const effect = item.effects?.[field];
+  const effect = effectOf(item, field);
   if (!effect) {
     return {
       ok: false,
@@ -233,7 +252,7 @@ export function runEffect(
   }
 
   if (opts.basis.by === "trigger") {
-    const effect = item.effects?.[field];
+    const effect = effectOf(item, field);
     const ended =
       checked.code === "refused" &&
       draft.state.ending !== undefined &&
@@ -273,12 +292,15 @@ export function stepSpoils(trigger: TriggerItem, draft: Draft): boolean {
   for (const eachTrigger of eachTriggersFor(item.definedBy, draft.library)) {
     const actions = eachTrigger.outcomes[0]?.do ?? [];
     const ownActions = actions.filter((a) => a.kind !== "apply");
+    // Once an ending exists, an `each` group with `end` is refused before any of its `apply` actions run.
+    if (draft.state.ending !== undefined && actionsHaveEnd(ownActions))
+      continue;
     if (outcomeSpoils(ownActions, draft)) return true;
     for (const action of actions) {
       if (action.kind !== "apply") continue;
       if (!canEffectStillRun(item, action.effect, draft.state)) continue;
-      const eff = item.effects![action.effect]!;
-      if (outcomeSpoils(eff.do, draft)) return true;
+      const eff = effectOf(item, action.effect);
+      if (eff && outcomeSpoils(eff.do, draft)) return true;
     }
   }
   return false;
@@ -377,6 +399,32 @@ export function findMatchingEffectGives(
   const effective = gives.filter((g) => g.from !== g.to);
   if (effective.length === 0) return [];
   const sinceTurn = opts?.storyTurn ?? draft.turn;
+
+  // Scan triggers once to keep only `each` triggers whose own `give` matches `effective`.
+  const matchingEachByType = new Map<
+    string,
+    {
+      readonly trigger: TriggerItem;
+      readonly ownActions: readonly TriggerAction[];
+    }[]
+  >();
+  for (const trigger of draft.library.triggers.values()) {
+    if (!trigger.each) continue;
+    const ownActions = (trigger.outcomes[0]?.do ?? []).filter(
+      (a) => a.kind !== "apply",
+    );
+    const hits = ownActions.some(
+      (a) =>
+        a.kind === "give" &&
+        effective.some((g) => sameGiveExact(a, g, draft.state)),
+    );
+    if (!hits) continue;
+    const list = matchingEachByType.get(trigger.each.type);
+    const entry = { trigger, ownActions };
+    if (list) list.push(entry);
+    else matchingEachByType.set(trigger.each.type, [entry]);
+  }
+
   const matches: EffectGiveMatch[] = [];
 
   for (const item of draft.library.items.values()) {
@@ -410,29 +458,28 @@ export function findMatchingEffectGives(
       }
     }
 
-    const lastStep = lastStepOfItem(item.ref, draft.library);
-    for (const eachTrigger of eachTriggersFor(item.definedBy, draft.library)) {
-      const ownActions = (eachTrigger.outcomes[0]?.do ?? []).filter(
-        (a) => a.kind !== "apply",
-      );
-      if (!ownActions.some((a) => a.kind === "give")) continue;
+    const eachHits = matchingEachByType.get(item.definedBy);
+    if (!eachHits) continue;
+    let lastStep: TriggerItem | undefined;
+    let lookedUpLastStep = false;
+    for (const { trigger: eachTrigger, ownActions } of eachHits) {
       const ref = eachTriggerRef(eachTrigger.ref, item.ref);
       const status = draft.triggerStatus(ref);
-      const firedSince =
-        status.handled?.status === "fired" && status.handled.turn >= sinceTurn;
-      const canStillRun =
-        lastStep !== undefined &&
-        !draft.triggerStatus(lastStep.ref).firedEver &&
-        !(draft.state.ending !== undefined && actionsHaveEnd(ownActions));
-      if (!canStillRun && !firedSince) continue;
-      const hits = ownActions.some(
-        (a) =>
-          a.kind === "give" &&
-          effective.some((g) => sameGiveExact(a, g, draft.state)),
-      );
-      if (hits) {
-        matches.push({ kind: "each", ref, item, trigger: eachTrigger });
+      // Include `refused` so a failed exchange of this turn still blocks a standalone half-transfer.
+      const handledSince =
+        (status.handled?.status === "fired" ||
+          status.handled?.status === "refused") &&
+        status.handled.turn >= sinceTurn;
+      if (!handledSince) {
+        if (draft.state.ending !== undefined && actionsHaveEnd(ownActions))
+          continue;
+        if (!lookedUpLastStep) {
+          lastStep = lastStepOfItem(item.ref, draft.library);
+          lookedUpLastStep = true;
+        }
+        if (!lastStep || draft.triggerStatus(lastStep.ref).firedEver) continue;
       }
+      matches.push({ kind: "each", ref, item, trigger: eachTrigger });
     }
   }
 

@@ -3,7 +3,11 @@
  * settle, using either a language model (`verdict` tool) or a DecisionModel
  * (`decide`), then executes the unified verdicts through the shared trigger engine.
  */
-import { neutralizeTags, oneLine } from "../context/index.js";
+import {
+  formatAfterStepClause,
+  neutralizeTags,
+  oneLine,
+} from "../context/index.js";
 import {
   cmpRef,
   errorMessage,
@@ -15,6 +19,7 @@ import {
   eligibleEventTriggers,
   executeTriggerOutcome,
   isPrevTurnLateFired,
+  prevStepSentenceInTurn,
   runConditionTriggers,
   triggerIneligibleReason,
   triggerSpoils,
@@ -118,29 +123,6 @@ function formatPlayerWords(
   return lines.length > 0 ? lines.join("\n") : "(opening turn)";
 }
 
-/**
- * If `trigger` is a step whose previous step fired during `storyTurn` (not from
- * confirming an earlier turn's held event), returns that previous step's sentence
- * so the judge requires this step to happen after it as a separate event.
- */
-function prevStepInSameTurn(
-  trigger: TriggerItem,
-  draft: Draft,
-  storyTurn: number,
-): string | undefined {
-  const afterRef = trigger.step?.after;
-  if (!afterRef) return undefined;
-  const prev = draft.triggerStatus(afterRef).handled;
-  if (
-    prev?.turn === storyTurn &&
-    prev.status === "fired" &&
-    !prev.fromEarlierTurn
-  ) {
-    return draft.library.triggers.get(afterRef)?.event;
-  }
-  return undefined;
-}
-
 function buildLlmJudgeMessages(params: {
   readonly earlier: string;
   readonly playerWords: string;
@@ -155,7 +137,7 @@ function buildLlmJudgeMessages(params: {
   const eventLines = params.events.map((t, i) => {
     const after = params.afterSentences.get(t.ref);
     const seqNote = after
-      ? ` (must happen AFTER "${oneLine(after, 300)}" in this story, and as a separate event)`
+      ? ` (${formatAfterStepClause(after, "this story")})`
       : "";
     const head = `${i + 1}. ${oneLine(t.event ?? "", 300)}${seqNote}`;
     if (t.outcomes.length <= 1) return head;
@@ -399,7 +381,7 @@ async function askDecisionJudge(params: {
       questions[`e${i}`] = {
         kind: "boolean",
         text: after
-          ? `Did this happen in story_of_this_turn, AFTER "${after}" and as a separate event? ${t.event!}`
+          ? `Did this happen in story_of_this_turn (${formatAfterStepClause(after, "story_of_this_turn")})? ${t.event!}`
           : `Did this happen in story_of_this_turn? ${t.event!}`,
       };
     } else {
@@ -626,7 +608,7 @@ export async function runJudgeForStory(
       for (const t of batch) asked.add(t.ref);
       const afterSentences = new Map<string, string>();
       for (const t of batch) {
-        const after = prevStepInSameTurn(t, turnDraft, story.turn);
+        const after = prevStepSentenceInTurn(t, story.turn, turnDraft);
         if (after) afterSentences.set(t.ref, after);
       }
 

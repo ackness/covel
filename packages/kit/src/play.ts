@@ -457,6 +457,8 @@ function formatPublicTrigger(
   library: Library,
 ): string | undefined {
   if (tr.status === "reset") return undefined;
+  // Effect executions (player buttons or `each` triggers) are never rendered as public events.
+  if (tr.basis?.by === "trigger" || tr.basis?.by === "player") return undefined;
   const item = library.triggers.get(tr.trigger);
   if (!item || item.secret || !item.event) return undefined;
   if (!tr.basis && tr.status !== "held") return undefined;

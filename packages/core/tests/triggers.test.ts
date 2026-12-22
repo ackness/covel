@@ -483,7 +483,13 @@ describe("runConditionTriggers", () => {
     ]);
     const hd1 = new Draft(heldLib, foldLog([]), 1);
     runConditionTriggers(hd1, () => 0.5);
-    hd1.push({ type: "story", actions: [], text: "T1.", choices: [] });
+    hd1.push({
+      type: "story",
+      actions: [],
+      text: "T1.",
+      choices: [],
+      packages: ["w"],
+    });
     hd1.change(
       { kind: "keeper" },
       { state: "w#ready", set: true, why: "ready" },
@@ -628,6 +634,7 @@ describe("runConditionTriggers", () => {
           actions: [],
           text: "Turn 1 story.",
           choices: [],
+          packages: ["w"],
         },
       },
     ]);
@@ -688,6 +695,7 @@ describe("runConditionTriggers", () => {
             actions: [],
             text: "Turn 1 story.",
             choices: [],
+            packages: ["w"],
           },
         },
       ],

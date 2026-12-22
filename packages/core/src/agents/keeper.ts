@@ -16,6 +16,7 @@ import {
   findMatchingEffectGives,
   findMatchingGiveEvents,
   lastStepOfItem,
+  sameGiveExact,
   sameGiveRoute,
   triggerIneligibleReason,
 } from "../triggers/index.js";
@@ -251,12 +252,6 @@ function addChange(entry: Json, rec: RecordState): string | undefined {
 const sameGiveSide = (a: Give, thing: string, from: string, to: string) =>
   a.thing === thing && (a.from === from || a.to === to);
 
-const sameExactGive = (a: Give, b: Give) =>
-  a.thing === b.thing &&
-  a.from === b.from &&
-  a.to === b.to &&
-  a.count === b.count;
-
 function addGive(entry: Json, rec: RecordState): string | undefined {
   if (!isRecord(entry) || typeof entry.thing !== "string")
     return "give: needs a thing name";
@@ -270,77 +265,76 @@ function addGive(entry: Json, rec: RecordState): string | undefined {
     return refuseName(rec, "thing", label, `${label}: ${prepared}`);
 
   const g = prepared.gives[0]!;
-  // Keeper's own duplicate across any call/round: exact (thing, from, to, count).
-  if (rec.acceptedGives.some((o) => sameExactGive(o, g))) return undefined;
-  // Another actor's transfer blocks overlapping sides for the same thing.
-  if (rec.blockedGives.some((b) => sameGiveSide(b, g.thing, g.from, g.to)))
+  // 1. Keeper's own duplicate across any call/round: exact (thing, from, to, count).
+  if (rec.acceptedGives.some((o) => sameGiveExact(o, g, rec.draft.state)))
+    return undefined;
+  // 2. Exact match against what another actor or the previous post-story trigger already recorded.
+  if (rec.blockedGives.some((b) => sameGiveExact(b, g, rec.draft.state)))
     return dismiss(
       rec,
       `${g.thing}: already recorded by another actor; do not record it again`,
     );
-  // A post-story trigger transfer from the previous turn blocks only exact (thing, from, to) matches.
-  if (rec.toldGives.some((b) => sameGiveRoute(b, g, rec.draft.state)))
+  if (rec.toldGives.some((b) => sameGiveExact(b, g, rec.draft.state)))
     return dismiss(
       rec,
       `${g.thing}: already recorded after the previous story; do not record it again`,
     );
 
-  // When catching up an earlier turn's story, skip any transfer matching any
-  // event's give without marking `held` (asking the host turns later is stale).
-  if (rec.storyTurn < rec.draft.turn) {
-    const matched = findAnyGiveEvents(prepared.gives, rec.draft);
-    if (matched.length > 0) {
-      rec.draft.problems.push({
-        level: "notice",
-        message: `Keeper skipped transfer of ${g.thing} (${g.from} -> ${g.to}) while catching up turn ${rec.storyTurn} because it matches event ${matched.map((t) => t.ref).join(", ")}`,
+  // 3. Collect both event and effect/each hits together so a different-count transfer
+  //    or a matching ordinary event never masks a quest/effect step that needs host review.
+  const catchUp = rec.storyTurn < rec.draft.turn;
+  const catchUpEvents = catchUp
+    ? findAnyGiveEvents(prepared.gives, rec.draft)
+    : [];
+  const currentEvents = catchUp
+    ? []
+    : findMatchingGiveEvents(prepared.gives, rec.draft, {
+        assumeWhenTrue: rec.possibleEvents,
       });
-      rec.deferred.push(`${g.thing} (left for the host to settle)`);
-      return undefined;
-    }
-  } else {
-    // A transfer belonging to an eligible/held/handled event is left to the host
-    // without revealing which rule matched; only currently-eligible ones become `held`.
-    const matched = findMatchingGiveEvents(prepared.gives, rec.draft, {
-      assumeWhenTrue: rec.possibleEvents,
-    });
-    if (matched.length > 0) {
-      for (const m of matched) {
-        if (m.kind === "eligible") {
-          rec.draft.push({
-            type: "trigger",
-            trigger: m.trigger.ref,
-            status: "held",
-          });
-        }
-      }
-      rec.deferred.push(`${g.thing} (left for the host to settle)`);
-      return undefined;
-    }
-  }
-
   const effectMatched = findMatchingEffectGives(prepared.gives, rec.draft, {
     storyTurn: rec.storyTurn,
   });
-  if (effectMatched.length > 0) {
-    rec.draft.problems.push({
-      level: "notice",
-      message: `Keeper skipped transfer of ${g.thing} x${g.count} (${g.from} -> ${g.to}) on turn ${rec.storyTurn} because it matches ${effectMatched.map((m) => m.ref).join(", ")}`,
-    });
-    if (rec.storyTurn === rec.draft.turn) {
-      const heldSteps = new Set<string>();
-      for (const m of effectMatched) {
-        const lastStep = lastStepOfItem(m.item.ref, rec.draft.library);
-        if (
-          lastStep &&
-          !heldSteps.has(lastStep.ref) &&
-          triggerIneligibleReason(lastStep, rec.draft) === undefined
-        ) {
-          heldSteps.add(lastStep.ref);
-          rec.draft.push({
-            type: "trigger",
-            trigger: lastStep.ref,
-            status: "held",
-          });
+  if (
+    catchUpEvents.length > 0 ||
+    currentEvents.length > 0 ||
+    effectMatched.length > 0
+  ) {
+    if (catchUpEvents.length > 0) {
+      rec.draft.problems.push({
+        level: "notice",
+        message: `Keeper skipped transfer of ${g.thing} (${g.from} -> ${g.to}) while catching up turn ${rec.storyTurn} because it matches event ${catchUpEvents.map((t) => t.ref).join(", ")}`,
+      });
+    }
+    for (const m of currentEvents) {
+      if (m.kind === "eligible") {
+        rec.draft.push({
+          type: "trigger",
+          trigger: m.trigger.ref,
+          status: "held",
+        });
+      }
+    }
+    if (effectMatched.length > 0) {
+      rec.draft.problems.push({
+        level: "notice",
+        message: `Keeper skipped transfer of ${g.thing} x${g.count} (${g.from} -> ${g.to}) on turn ${rec.storyTurn} because it matches ${effectMatched.map((m) => m.ref).join(", ")}`,
+      });
+      if (!catchUp) {
+        const heldSteps = new Set<string>();
+        for (const m of effectMatched) {
+          const lastStep = lastStepOfItem(m.item.ref, rec.draft.library);
+          if (
+            lastStep &&
+            !heldSteps.has(lastStep.ref) &&
+            triggerIneligibleReason(lastStep, rec.draft) === undefined
+          ) {
+            heldSteps.add(lastStep.ref);
+            rec.draft.push({
+              type: "trigger",
+              trigger: lastStep.ref,
+              status: "held",
+            });
+          }
         }
       }
     }
@@ -348,8 +342,20 @@ function addGive(entry: Json, rec: RecordState): string | undefined {
     return undefined;
   }
 
+  // 4. Partial overlap with another actor's transfer or previous-turn route: dismiss as likely miscount.
+  if (rec.blockedGives.some((b) => sameGiveSide(b, g.thing, g.from, g.to)))
+    return dismiss(
+      rec,
+      `${g.thing}: already recorded by another actor; do not record it again`,
+    );
+  if (rec.toldGives.some((b) => sameGiveRoute(b, g, rec.draft.state)))
+    return dismiss(
+      rec,
+      `${g.thing}: already recorded after the previous story; do not record it again`,
+    );
+
   const res = rec.draft.commitGive(KEEPER, prepared);
-  if (typeof res === "string") return `${label}: ${res}`;
+  if ("lacking" in res) return `${label}: ${res.reason}`;
   rec.acceptedGives.push(...res.gives);
   rec.accepted.push(
     res.note

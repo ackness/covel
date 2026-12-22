@@ -7,6 +7,7 @@ import {
   PLAYER,
   type Ability,
   type AbilityCode,
+  type BuiltLibrary,
   type Effect,
   type Item,
   type Library,
@@ -67,7 +68,7 @@ export interface BuildLibraryOptions {
 export function buildLibrary(
   packages: readonly LoadedPackage[],
   options?: BuildLibraryOptions,
-): Library {
+): BuiltLibrary {
   const problems: Problem[] = [];
   const unchecked = options?.code === "unchecked";
   const codeMap =
@@ -86,7 +87,18 @@ export function buildLibrary(
     return undefined;
   });
 
-  const code = loadCode(active, exported, unchecked, problems);
+  return assemble(
+    active,
+    loadCode(active, exported, unchecked, problems),
+    problems,
+  );
+}
+
+function assemble(
+  active: ReadonlyMap<string, LoadedPackage>,
+  code: ReturnType<typeof loadCode>,
+  problems: Problem[],
+): BuiltLibrary {
   const items = new Map<string, Item>();
   for (const pkg of active.values()) {
     for (const item of pkg.items) {
@@ -110,9 +122,11 @@ export function buildLibrary(
     packages: [...active.values()].map((p) => p.info!),
     problems,
     items,
-    abilities: code.abilities,
-    guards: code.guards,
-    turnEnds: code.turnEnds,
+    abilities: new Map(
+      [...code.abilities].filter(([, a]) => active.has(a.package)),
+    ),
+    guards: new Map([...code.guards].filter(([id]) => active.has(id))),
+    turnEnds: new Map([...code.turnEnds].filter(([id]) => active.has(id))),
   };
   resolvePlacesAndThings(
     items,
@@ -191,10 +205,22 @@ export function buildLibrary(
     }
   }
   resolveAbout(items, makeLibrary(base), problems);
-  return makeLibrary({
-    ...base,
-    ...resolveStarts(active, makeLibrary(base), problems),
-  });
+  return {
+    ...makeLibrary({
+      ...base,
+      ...resolveStarts(active, makeLibrary(base), problems),
+    }),
+    only: (ids) => {
+      const fresh: Problem[] = [];
+      const wanted = [...active.values()].filter((p) => ids.has(p.info!.id));
+      // The code stays as it was read: what was checked has to be what runs.
+      return assemble(
+        chooseActive(wanted, fresh, () => undefined),
+        code,
+        fresh,
+      );
+    },
+  };
 }
 
 /** Lightweight scoped lookup view for build-time resolution and hints. */
