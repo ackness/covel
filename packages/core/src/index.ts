@@ -21,3 +21,4 @@ export {
   type ParseCreatedResult,
   type ReadFieldsResult,
 } from "./items/index.js";
+export { createSearch, type SearchDoc, type SearchHit } from "./search.js";
