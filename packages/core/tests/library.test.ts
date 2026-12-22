@@ -1,0 +1,397 @@
+import { describe, expect, it } from "vitest";
+import { buildLibrary, loadPackage, parseCreated } from "../src/items/index.js";
+import type { LoadedPackage, PackageCode, TriggerItem } from "../src/types.js";
+
+function pack(entries: Record<string, string>): LoadedPackage {
+  return loadPackage(new Map(Object.entries(entries)));
+}
+
+const worldA = pack({
+  "package.yaml": "id: harbor\nstart: arrival\n",
+  "arrival.md": "---\nid: arrival\n---\nFog settles over the pier.",
+  "mara.md":
+    "---\ntype: character\nid: mara\nplayable: false\n---\nKeeper of the light.",
+  "states.yaml": [
+    "type: state",
+    "items:",
+    "  - id: lamp-oil",
+    "    value: 40",
+    "    min: 0",
+    "    max: 100",
+    "  - id: trust",
+    "    each: character",
+    "    value: 0",
+    "    min: -5",
+    "    max: 5",
+    "  - id: health",
+    "    each: character",
+    "    value: { hp: 10, wounds: [] }",
+    "    fields: { hp: { min: 0, max: 10 } }",
+    "    by: code",
+  ].join("\n"),
+});
+
+const weatherPkg = pack({
+  "package.yaml": "id: covel/weather\n",
+  "weather.yaml": [
+    "type: type",
+    "items:",
+    "  - id: weather",
+    "    fields:",
+    "      effect: text",
+    "      danger: { kind: number, min: 0, max: 3, optional: true }",
+    "---",
+    "type: state",
+    "items:",
+    "  - id: sky",
+    "    value: clear",
+    "    options: [clear, rain, fog]",
+  ].join("\n"),
+  "fog.md":
+    "---\ntype: weather\nid: heavy-fog\neffect: Low visibility.\n---\nThick fog.",
+});
+
+const gluePkg = pack({
+  "package.yaml": "id: harbor-weather\nneeds: [harbor, covel/weather]\n",
+  "about-mara.md":
+    "---\nid: mara-rain\nabout: harbor#mara\n---\nMara watches the barometer.",
+  "triggers.yaml": [
+    "type: trigger",
+    "items:",
+    "  - id: fog-drain",
+    '    when: { "covel/weather#sky": fog, "harbor#trust[*]": { max: 0 } }',
+    "    do:",
+    '      - add: { "harbor#lamp-oil": -5 }',
+    "      - tell: The fog swallows the beam.",
+  ].join("\n"),
+});
+
+describe("buildLibrary: packages, needs, start and order independence", () => {
+  it("produces the same library regardless of package order", () => {
+    const a = buildLibrary([worldA, weatherPkg, gluePkg]);
+    const b = buildLibrary([gluePkg, weatherPkg, worldA]);
+    expect(a.problems).toEqual([]);
+    expect(b.problems).toEqual([]);
+    expect(a.start).toBe("harbor#arrival");
+    expect(b.start).toBe("harbor#arrival");
+    expect([...a.items.keys()].sort()).toEqual([...b.items.keys()].sort());
+    expect(a.about("harbor#mara").map((i) => i.ref)).toEqual([
+      "harbor-weather#mara-rain",
+    ]);
+    expect(b.about("harbor#mara").map((i) => i.ref)).toEqual([
+      "harbor-weather#mara-rain",
+    ]);
+  });
+
+  it("drops neither duplicate package and emits one error", () => {
+    const dup = pack({ "package.yaml": "id: harbor\n" });
+    const lib = buildLibrary([worldA, dup]);
+    expect(lib.packages).toEqual([]);
+    expect(lib.items.size).toBe(0);
+    expect(lib.problems).toHaveLength(1);
+    expect(lib.problems[0]?.code).toBe("duplicate-package");
+  });
+
+  it("cascades missing needs while allowing cycles", () => {
+    const mid = pack({ "package.yaml": "id: mid\nneeds: [missing]\n" });
+    const top = pack({ "package.yaml": "id: top\nneeds: [mid]\n" });
+    const cycA = pack({ "package.yaml": "id: cyc-a\nneeds: [cyc-b]\n" });
+    const cycB = pack({ "package.yaml": "id: cyc-b\nneeds: [cyc-a]\n" });
+
+    const lib = buildLibrary([top, mid, cycA, cycB]);
+    expect(lib.packages.map((p) => p.id).sort()).toEqual(["cyc-a", "cyc-b"]);
+    expect(
+      lib.problems
+        .filter((p) => p.code === "missing-need")
+        .map((p) => p.package)
+        .sort(),
+    ).toEqual(["mid", "top"]);
+  });
+
+  it("errors when start is missing or multiple packages define start", () => {
+    const badStart = pack({
+      "package.yaml": "id: broken-start\nstart: arival\n",
+      "arrival.md": "Hi",
+    });
+    const lib1 = buildLibrary([badStart]);
+    expect(lib1.start).toBeUndefined();
+    expect(lib1.problems).toContainEqual(
+      expect.objectContaining({
+        level: "error",
+        code: "missing-start",
+        field: "start",
+        hint: 'did you mean "broken-start#arrival"?',
+      }),
+    );
+
+    const worldB = pack({
+      "package.yaml": "id: second\nstart: intro\n",
+      "intro.md": "Hello",
+    });
+    const lib2 = buildLibrary([worldA, worldB]);
+    expect(lib2.start).toBeUndefined();
+    expect(lib2.problems).toContainEqual(
+      expect.objectContaining({
+        level: "error",
+        code: "multiple-starts",
+        message: 'several active packages define "start": harbor, second',
+      }),
+    );
+  });
+});
+
+describe("buildLibrary: resolve, custom types, code and created items", () => {
+  it("enforces same-package-only bare resolution with from, and global unique match without from", () => {
+    const otherMara = pack({
+      "package.yaml": "id: other\n",
+      "mara.md": "---\ntype: character\nid: mara\n---\nAnother Mara.",
+    });
+    const created = parseCreated(
+      { type: "note", id: "clue", text: "wet boot" },
+      () => false,
+    );
+    expect(created.ok).toBe(true);
+    const lib = buildLibrary([worldA, weatherPkg, otherMara], {
+      created: created.ok ? [created.item] : [],
+    });
+
+    // With `from`: bare name resolves only in `from`, never another package.
+    expect(lib.resolve("lamp-oil", "harbor")).toEqual({
+      ok: true,
+      ref: "harbor#lamp-oil",
+    });
+    expect(lib.resolve("sky", "harbor")).toEqual({
+      ok: false,
+      reason: "unknown",
+      candidates: ["covel/weather#sky"],
+    });
+    expect(lib.resolve("covel/weather#sky", "harbor")).toEqual({
+      ok: true,
+      ref: "covel/weather#sky",
+    });
+
+    // Without `from` (agents): unique match succeeds, multiple is ambiguous, near miss capped at 3.
+    expect(lib.resolve("sky")).toEqual({ ok: true, ref: "covel/weather#sky" });
+    expect(lib.resolve("clue")).toEqual({ ok: true, ref: "session#clue" });
+    expect(lib.resolve("mara")).toEqual({
+      ok: false,
+      reason: "ambiguous",
+      candidates: ["harbor#mara", "other#mara"],
+    });
+    const near = lib.resolve("lamp-oli");
+    expect(near.ok).toBe(false);
+    if (!near.ok) {
+      expect(near.reason).toBe("unknown");
+      expect(near.candidates).toEqual(["harbor#lamp-oil"]);
+    }
+  });
+
+  it("matches custom types, notices misfits and ambiguous short names", () => {
+    const secondWeather = pack({
+      "package.yaml": "id: alt/weather\n",
+      "t.yaml":
+        "type: type\nitems:\n  - id: weather\n    fields: { effect: text }\n",
+    });
+    const consumer = pack({
+      "package.yaml": "id: consumer\n",
+      "items.yaml": [
+        "items:",
+        "  - type: weather",
+        "    id: w-short",
+        "    effect: Windy.",
+        "  - type: covel/weather#weather",
+        "    id: w-full",
+        "    effect: Calm.",
+        "  - type: covel/weather#weather",
+        "    id: w-bad",
+        "    efect: Typo.",
+        "  - type: folklore",
+        "    id: myth",
+        "    text: Undefined types stay clean.",
+      ].join("\n"),
+    });
+
+    const lib = buildLibrary([weatherPkg, secondWeather, consumer]);
+    const wShort = lib.items.get("consumer#w-short");
+    const wFull = lib.items.get("consumer#w-full");
+    const wBad = lib.items.get("consumer#w-bad");
+    const myth = lib.items.get("consumer#myth");
+
+    expect(wShort?.type === "other" && wShort.definedBy).toBeUndefined();
+    expect(wFull?.type === "other" && wFull.definedBy).toBe(
+      "covel/weather#weather",
+    );
+    expect(wBad?.type === "other" && wBad.definedBy).toBeUndefined();
+    expect(myth?.type === "other" && myth.definedBy).toBeUndefined();
+
+    expect(lib.problems).toContainEqual(
+      expect.objectContaining({
+        level: "notice",
+        code: "ambiguous-type",
+        item: "w-short",
+      }),
+    );
+    expect(lib.problems).toContainEqual(
+      expect.objectContaining({
+        level: "notice",
+        code: "type-misfit",
+        item: "w-bad",
+        field: "efect",
+        hint: 'did you mean "effect"?',
+      }),
+    );
+    expect(lib.problems.some((p) => p.item === "myth")).toBe(false);
+  });
+
+  it("handles code Map when playing (dropping missing code + dependents) vs unchecked mode", () => {
+    const dice = pack({
+      "package.yaml": "id: covel/dice\n",
+      "code/index.js": "",
+    });
+    const usesDice = pack({
+      "package.yaml": "id: uses-dice\nneeds: [covel/dice]\n",
+      "t.yaml": [
+        "type: trigger",
+        "items:",
+        "  - id: roll-on-turn-2",
+        "    when: { turn: 2 }",
+        "    do:",
+        '      - call: { ability: "covel/dice#check", input: { action: "jump" } }',
+      ].join("\n"),
+    });
+
+    // Playing without code Map drops dice with an error AND cascades to uses-dice.
+    const missing = buildLibrary([dice, usesDice]);
+    expect(missing.packages).toEqual([]);
+    expect(missing.problems.map((p) => [p.code, p.package])).toEqual([
+      ["missing-code", "covel/dice"],
+      ["missing-need", "uses-dice"],
+    ]);
+
+    // Unchecked mode keeps both active with zero problems and accepts the call.
+    const unchecked = buildLibrary([dice, usesDice], { code: "unchecked" });
+    expect(unchecked.problems).toEqual([]);
+    expect(unchecked.packages.map((p) => p.id)).toEqual([
+      "covel/dice",
+      "uses-dice",
+    ]);
+    const trig = unchecked.items.get("uses-dice#roll-on-turn-2") as TriggerItem;
+    expect(trig.do).toEqual([
+      { kind: "call", ability: "covel/dice#check", input: { action: "jump" } },
+    ]);
+
+    // Playing WITH code Map loads abilities and validates ability names & trigger call inputs.
+    const diceCode: PackageCode = {
+      abilities: {
+        check: {
+          description: "Roll 1d20.",
+          input: { action: "text" },
+          run: () => ({ ok: true }),
+        },
+        BadName: {
+          description: "Invalid uppercase name.",
+          run: () => null,
+        },
+      },
+      guard: () => undefined,
+    };
+    const playing = buildLibrary([dice, usesDice], {
+      code: new Map([["covel/dice", diceCode]]),
+    });
+    expect(playing.abilities.has("covel/dice#check")).toBe(true);
+    expect(playing.abilities.has("covel/dice#BadName")).toBe(false);
+    expect(playing.guards.has("covel/dice")).toBe(true);
+    expect(playing.problems).toContainEqual(
+      expect.objectContaining({
+        code: "invalid-ability-name",
+        item: "BadName",
+      }),
+    );
+  });
+});
+
+describe("buildLibrary: triggers", () => {
+  it("expands valid trigger refs and resolves character keys and paths", () => {
+    const local = pack({
+      "package.yaml": "id: harbor\nstart: arrival\n",
+      "arrival.md": "Hi",
+      "mara.md": "---\ntype: character\nid: mara\n---\nKeeper.",
+      "data.yaml": [
+        "type: state",
+        "items:",
+        "  - id: health",
+        "    each: character",
+        "    value: { hp: 10, wounds: [] }",
+        "    fields: { hp: { min: 0, max: 10 } }",
+        "    by: code",
+        "---",
+        "type: trigger",
+        "items:",
+        "  - id: hurt-mara",
+        '    when: { turn: { min: 2 }, "health[mara].hp": { max: 5 } }',
+        "    do:",
+        '      - add: { "health[mara].hp": -1 }',
+      ].join("\n"),
+    });
+    const lib = buildLibrary([local]);
+    expect(lib.problems).toEqual([]);
+    const trig = lib.items.get("harbor#hurt-mara") as TriggerItem;
+    expect(trig.when).toEqual({
+      all: [
+        { state: "turn", test: { min: 2 } },
+        { state: "harbor#health[harbor#mara].hp", test: { max: 5 } },
+      ],
+    });
+    expect(trig.do).toEqual([
+      { kind: "add", state: "harbor#health[harbor#mara].hp", value: -1 },
+    ]);
+  });
+
+  it.each<[string, string, string]>([
+    [
+      "min on text state",
+      'when: { "covel/weather#sky": { min: 1 } }\n    do: [{ tell: x }]',
+      "incompatible-comparison",
+    ],
+    [
+      "value outside options",
+      'when: { "covel/weather#sky": snow }\n    do: [{ tell: x }]',
+      "incompatible-comparison",
+    ],
+    [
+      "missing character key on each: character",
+      'when: { "harbor#trust": { min: 1 } }\n    do: [{ tell: x }]',
+      "missing-character-key",
+    ],
+    [
+      "wildcard [*] in set",
+      'when: { turn: 2 }\n    do: [{ set: { "harbor#trust[*]": 1 } }]',
+      "wildcard-not-allowed",
+    ],
+    [
+      "wildcard [*] in add",
+      'when: { turn: 2 }\n    do: [{ add: { "harbor#trust[*]": 1 } }]',
+      "wildcard-not-allowed",
+    ],
+    [
+      "set on another package's by: code state",
+      'when: { turn: 2 }\n    do: [{ set: { "harbor#health[harbor#mara].hp": 5 } }]',
+      "by-code-state",
+    ],
+    [
+      "bare cross-package state ref",
+      "when: { sky: fog }\n    do: [{ tell: x }]",
+      "unknown-ref",
+    ],
+  ])("drops trigger on %s", (_, body, code) => {
+    const bad = pack({
+      "package.yaml": "id: ext\nneeds: [harbor, covel/weather]\n",
+      "t.yaml": `type: trigger\nitems:\n  - id: bad-t\n    ${body}\n`,
+    });
+    const lib = buildLibrary([worldA, weatherPkg, bad]);
+    expect(lib.items.has("ext#bad-t")).toBe(false);
+    expect(lib.problems).toContainEqual(
+      expect.objectContaining({ level: "error", code, item: "bad-t" }),
+    );
+  });
+});
