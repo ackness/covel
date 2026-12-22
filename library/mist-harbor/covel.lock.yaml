@@ -1,0 +1,56 @@
+# Written by "covel rules". Change the sentence, not this file.
+rules: []
+effects:
+  - item: buy-hemp-rope
+    field: deal
+    sentence: 玩家和林澄都在湿木码头与盐仓时，付给林澄 3 枚铜币，得到一捆浸油麻绳，可以买多次。
+    confirmed: true
+    effect:
+      when:
+        all:
+          - at:
+              who: player
+              place: pier
+          - at:
+              who: lin-cheng
+              place: pier
+      repeat: many
+      do:
+        - give:
+            thing: copper-coin
+            from: player
+            to: lin-cheng
+            count: 3
+        - give:
+            thing: hemp-rope
+            from: lin-cheng
+            to: player
+            count: 1
+  - item: cracked-lens
+    field: reward
+    sentence: 玛拉给玩家一壶精炼灯油，玛拉对玩家的信任加 1
+    after: steps
+    confirmed: true
+    effect:
+      repeat: once
+      do:
+        - give:
+            thing: refined-oil
+            from: mara
+            to: player
+            count: 1
+        - add:
+            trust[mara]: 1
+  - item: back-cliff-ledger
+    field: reward
+    sentence: 林澄把半本旧货单交给玩家
+    after: steps
+    confirmed: true
+    effect:
+      repeat: once
+      do:
+        - give:
+            thing: half-manifest
+            from: lin-cheng
+            to: player
+            count: 1

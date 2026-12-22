@@ -1,0 +1,24 @@
+kind: plugin
+id: covel/shop
+name: 交易
+version: 1.0.0
+language: zh-CN
+description: 通用的商品类型与交易面板。
+items:
+  - type: type
+    id: offer
+    name: 商品
+    text: |
+      写一件可交易的商品：`deal` 用一句话写明成交前提、双方交出的物品以及能否多次购买（`name` 为商品名，`text` 可选，用作简短说明）。
+      例：`{ type: offer, id: dried-rations, name: 干粮, text: 结实耐放的麦饼。, deal: 玩家在驿站时，付给店东 2 枚银币，得到一份干粮，可以买多次 }`。
+    fields:
+      deal: effect
+
+  - type: view
+    id: counter
+    name: 交易
+    list: offer
+    show: [name, text, deal]
+    button:
+      text: 成交
+      apply: deal
