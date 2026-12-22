@@ -52,9 +52,16 @@ export function buildLibrary(
   // Also those of packages that stay inactive: their authors need them most.
   for (const pkg of packages)
     for (const problem of pkg.problems) problems.push(problem);
-  const active = chooseActive(packages, codeMap, unchecked, problems);
+  const exported = new Map<string, Exports>();
+  const active = chooseActive(packages, problems, (pkg) => {
+    if (unchecked || !pkg.hasCode) return undefined;
+    const read = readExports(codeMap?.get(pkg.info!.id));
+    if (typeof read === "string") return read;
+    exported.set(pkg.info!.id, read);
+    return undefined;
+  });
 
-  const code = loadCode(active, codeMap, unchecked, problems);
+  const code = loadCode(active, exported, unchecked, problems);
   const items = new Map<string, Item>();
   for (const pkg of active.values())
     for (const item of pkg.items) items.set(item.ref, item);
@@ -85,9 +92,8 @@ export function buildLibrary(
 
 function chooseActive(
   packages: readonly LoadedPackage[],
-  codeMap: ReadonlyMap<string, PackageCode> | undefined,
-  unchecked: boolean,
   problems: Problem[],
+  codeFault: (pkg: LoadedPackage) => string | undefined,
 ) {
   const usable = packages.filter((pkg) => pkg.info);
   const ids = usable.map((pkg) => pkg.info!.id);
@@ -105,8 +111,7 @@ function chooseActive(
       continue;
     }
     // Without its guard a package would have to accept changes it forbids.
-    const fault =
-      !unchecked && pkg.hasCode ? codeFault(codeMap?.get(info.id)) : undefined;
+    const fault = codeFault(pkg);
     if (fault) {
       reportAt(
         problems,
@@ -144,17 +149,29 @@ function chooseActive(
   return active;
 }
 
-function codeFault(code: unknown): string | undefined {
-  if (code === undefined) return "its code/ was not provided";
-  if (!isRecord(code)) return "code/index.js has no object as default export";
-  return code.guard !== undefined && typeof code.guard !== "function"
-    ? '"guard" must be a function'
-    : undefined;
+interface Exports {
+  readonly guard?: PackageCode["guard"];
+  readonly onTurnEnd?: unknown;
+  readonly abilities: readonly (readonly [string, unknown])[];
+}
+
+/** Reads each export once: what was checked has to be what runs. */
+function readExports(module: unknown): Exports | string {
+  if (module === undefined) return "its code/ was not provided";
+  if (!isRecord(module)) return "code/index.js has no object as default export";
+  try {
+    const { guard, onTurnEnd, abilities } = module as PackageCode;
+    return guard === undefined || typeof guard === "function"
+      ? { guard, onTurnEnd, abilities: Object.entries(abilities ?? {}) }
+      : '"guard" must be a function';
+  } catch {
+    return "reading the exports of code/index.js failed";
+  }
 }
 
 function loadCode(
   active: ReadonlyMap<string, LoadedPackage>,
-  codeMap: ReadonlyMap<string, PackageCode> | undefined,
+  exported: ReadonlyMap<string, Exports>,
   unchecked: boolean,
   problems: Problem[],
 ) {
@@ -169,21 +186,29 @@ function loadCode(
       if (pkg.hasCode) uncheckedCode.add(id);
       continue;
     }
-    const mod = codeMap?.get(id);
-    if (!mod) continue;
+    const own = exported.get(id);
+    if (!own) continue;
     const src = { package: id, source: { file: "code/index.js" } };
-    if (mod.guard) guards.set(id, mod.guard);
-    if (mod.onTurnEnd !== undefined) {
-      if (typeof mod.onTurnEnd === "function") turnEnds.set(id, mod.onTurnEnd);
+    if (own.guard) guards.set(id, own.guard);
+    if (own.onTurnEnd !== undefined) {
+      if (typeof own.onTurnEnd === "function")
+        turnEnds.set(
+          id,
+          own.onTurnEnd as NonNullable<PackageCode["onTurnEnd"]>,
+        );
       else
         reportAt(problems, src, '"onTurnEnd" must be a function', {
           field: "onTurnEnd",
         });
     }
-    for (const [name, def] of Object.entries(mod.abilities ?? {})) {
+    for (const [name, def] of own.abilities) {
       const rep = createReporter(problems, { ...src, item: name });
-      const ability = readAbility(id, name, def, rep.report);
-      if (ability) abilities.set(ability.ref, ability);
+      try {
+        const ability = readAbility(id, name, def, rep.report);
+        if (ability) abilities.set(ability.ref, ability);
+      } catch {
+        rep.report(`reading ability "${name}" failed`);
+      }
     }
   }
   return { abilities, guards, turnEnds, uncheckedCode };
@@ -193,17 +218,18 @@ function loadCode(
 function readAbility(
   pkg: string,
   name: string,
-  def: AbilityCode,
+  def: unknown,
   report: Report,
 ): Ability | undefined {
   if (!ABILITY_NAME.test(name)) return report(`invalid ability name "${name}"`);
-  if (typeof def?.description !== "string" || !def.description.trim())
+  const { description, run, input: rawInput } = (def ?? {}) as AbilityCode;
+  if (typeof description !== "string" || !description.trim())
     return report(`ability "${name}" needs a description`, {
       field: "description",
     });
-  if (typeof def.run !== "function")
+  if (typeof run !== "function")
     return report(`ability "${name}" needs a run function`, { field: "run" });
-  const input = readFields(def.input ?? {});
+  const input = readFields(rawInput ?? {});
   if (!input.ok)
     return report(input.reason, {
       field: input.field ? `input.${input.field}` : "input",
@@ -212,9 +238,9 @@ function readAbility(
     ref: `${pkg}#${name}`,
     package: pkg,
     name,
-    description: def.description,
+    description,
     input: input.fields,
-    run: def.run,
+    run,
   };
 }
 

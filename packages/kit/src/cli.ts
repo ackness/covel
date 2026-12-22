@@ -1,10 +1,51 @@
-#!/usr/bin/env node
-/** CLI entry point for `covel check <dir>... [--with <dir>]...`. */
+/**
+ * CLI entry point for `covel check`, `covel play`, and `covel trial`.
+ * Uses node:util parseArgs with one option table per command.
+ */
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { parseArgs, type ParseArgsConfig } from "node:util";
 import { checkPackages } from "./check.js";
+import { runPlay } from "./play.js";
+import { runTrial, runTrialScore } from "./trial.js";
 
-const USAGE = "Usage: covel check <dir>... [--with <dir>]...";
+const USAGE = [
+  "Usage:",
+  "  covel check <dir>... [--with <dir>]...",
+  "  covel play <dir> [--with <dir>]... [--host <slot>] [--keeper <slot>] [--save <file>] [--say <text>]... [--language <tag>] [--allow-code]",
+  "  covel trial <file> --host <slot> --keeper <slot> --out <dir> [--runs n] [--parallel n] [--max-calls n] [--yes]",
+  "  covel trial --score <dir>",
+].join("\n");
+
+const CHECK_OPTIONS = {
+  with: { type: "string", multiple: true },
+  help: { type: "boolean", short: "h" },
+} as const satisfies NonNullable<ParseArgsConfig["options"]>;
+
+const PLAY_OPTIONS = {
+  with: { type: "string", multiple: true },
+  host: { type: "string" },
+  keeper: { type: "string" },
+  config: { type: "string" },
+  save: { type: "string" },
+  say: { type: "string", multiple: true },
+  language: { type: "string" },
+  "allow-code": { type: "boolean" },
+  help: { type: "boolean", short: "h" },
+} as const satisfies NonNullable<ParseArgsConfig["options"]>;
+
+const TRIAL_OPTIONS = {
+  host: { type: "string" },
+  keeper: { type: "string" },
+  config: { type: "string" },
+  out: { type: "string" },
+  runs: { type: "string" },
+  parallel: { type: "string" },
+  "max-calls": { type: "string" },
+  yes: { type: "boolean" },
+  score: { type: "string" },
+  help: { type: "boolean", short: "h" },
+} as const satisfies NonNullable<ParseArgsConfig["options"]>;
 
 export interface CliResult {
   readonly exitCode: 0 | 1;
@@ -12,54 +53,147 @@ export interface CliResult {
   readonly stderr: string;
 }
 
+const ok = (stdout: string): CliResult => ({ exitCode: 0, stdout, stderr: "" });
 const fail = (msg: string): CliResult => ({
   exitCode: 1,
   stdout: "",
   stderr: `${msg}\n${USAGE}`,
 });
 
-export function runCli(argv: readonly string[]): CliResult {
+function parseCommand<T extends NonNullable<ParseArgsConfig["options"]>>(
+  args: readonly string[],
+  options: T,
+) {
+  try {
+    const parsed = parseArgs({
+      args: [...args],
+      options,
+      allowPositionals: true,
+      strict: true,
+    });
+    if ((parsed.values as { help?: boolean }).help) {
+      return { ok: false as const, result: ok(USAGE) };
+    }
+    return {
+      ok: true as const,
+      values: parsed.values,
+      positionals: parsed.positionals,
+    };
+  } catch (err) {
+    return {
+      ok: false as const,
+      result: fail(err instanceof Error ? err.message : String(err)),
+    };
+  }
+}
+
+export async function runCli(argv: readonly string[]): Promise<CliResult> {
   const [cmd, ...rest] = argv;
   if (!cmd) return { exitCode: 1, stdout: "", stderr: USAGE };
-  if (cmd === "-h" || cmd === "--help")
-    return { exitCode: 0, stdout: USAGE, stderr: "" };
-  if (cmd !== "check") return fail(`Unknown command: ${cmd}`);
+  if (cmd === "-h" || cmd === "--help") return ok(USAGE);
 
-  const targets: string[] = [];
-  const withDirs: string[] = [];
-  for (let i = 0; i < rest.length; i++) {
-    const arg = rest[i]!;
-    if (arg === "--with") {
-      const next = rest[i + 1];
-      if (!next || next.startsWith("--"))
-        return fail("--with requires a directory");
-      withDirs.push(next);
-      i += 1;
-    } else if (arg.startsWith("--with=")) {
-      const dir = arg.slice("--with=".length);
-      if (!dir) return fail("--with requires a directory");
-      withDirs.push(dir);
-    } else if (arg === "-h" || arg === "--help") {
-      return { exitCode: 0, stdout: USAGE, stderr: "" };
-    } else if (arg.startsWith("-")) {
-      return fail(`Unknown option: ${arg}`);
-    } else {
-      targets.push(arg);
-    }
-  }
+  if (cmd === "check") return runCheckCmd(rest);
+  if (cmd === "play") return runPlayCmd(rest);
+  if (cmd === "trial") return runTrialCmd(rest);
+  return fail(`Unknown command: ${cmd}`);
+}
 
-  if (targets.length === 0)
+function runCheckCmd(args: readonly string[]): CliResult {
+  const parsed = parseCommand(args, CHECK_OPTIONS);
+  if (!parsed.ok) return parsed.result;
+  if (parsed.positionals.length === 0)
     return fail("Provide at least one package directory");
 
-  const result = checkPackages(targets, withDirs);
-  return { exitCode: result.exitCode, stdout: result.output, stderr: "" };
+  const res = checkPackages(parsed.positionals, parsed.values.with ?? []);
+  return { exitCode: res.exitCode, stdout: res.output, stderr: "" };
+}
+
+async function runPlayCmd(args: readonly string[]): Promise<CliResult> {
+  const parsed = parseCommand(args, PLAY_OPTIONS);
+  if (!parsed.ok) return parsed.result;
+  if (parsed.positionals.length !== 1)
+    return fail("covel play takes exactly one package directory");
+
+  const res = await runPlay({
+    dir: parsed.positionals[0]!,
+    withDirs: parsed.values.with,
+    hostSlot: parsed.values.host,
+    keeperSlot: parsed.values.keeper,
+    configPath: parsed.values.config,
+    savePath: parsed.values.save,
+    say: parsed.values.say,
+    language: parsed.values.language,
+    allowCode: parsed.values["allow-code"],
+  });
+  return { exitCode: res.exitCode, stdout: "", stderr: "" };
+}
+
+async function runTrialCmd(args: readonly string[]): Promise<CliResult> {
+  const parsed = parseCommand(args, TRIAL_OPTIONS);
+  if (!parsed.ok) return parsed.result;
+
+  if (parsed.values.score) {
+    const res = runTrialScore(parsed.values.score);
+    return res.exitCode === 0
+      ? ok(res.output)
+      : { exitCode: 1, stdout: "", stderr: res.output };
+  }
+  if (parsed.positionals.length !== 1)
+    return fail("covel trial takes one trial YAML file (or --score <dir>)");
+  if (!parsed.values.host || !parsed.values.keeper || !parsed.values.out) {
+    return fail(
+      "covel trial requires --host <slot>, --keeper <slot>, and --out <dir>",
+    );
+  }
+
+  const runs = parseOptionalInt(parsed.values.runs, "--runs");
+  if (typeof runs === "string") return fail(runs);
+  const parallel = parseOptionalInt(parsed.values.parallel, "--parallel");
+  if (typeof parallel === "string") return fail(parallel);
+  const maxCalls = parseOptionalInt(parsed.values["max-calls"], "--max-calls");
+  if (typeof maxCalls === "string") return fail(maxCalls);
+
+  try {
+    const res = await runTrial({
+      file: parsed.positionals[0]!,
+      hostSlot: parsed.values.host,
+      keeperSlot: parsed.values.keeper,
+      configPath: parsed.values.config,
+      outDir: parsed.values.out,
+      runs,
+      parallel,
+      maxCalls,
+      yes: parsed.values.yes,
+    });
+    return {
+      exitCode: res.exitCode,
+      stdout: res.exitCode === 0 ? res.output : "",
+      stderr: res.exitCode === 1 ? res.output : "",
+    };
+  } catch (err) {
+    return {
+      exitCode: 1,
+      stdout: "",
+      stderr: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+function parseOptionalInt(
+  raw: string | undefined,
+  flag: string,
+): number | undefined | string {
+  if (raw === undefined) return undefined;
+  if (!/^\d+$/.test(raw) || Number(raw) < 1)
+    return `${flag} must be a positive integer`;
+  return Number(raw);
 }
 
 const isMain =
   process.argv[1] !== undefined &&
   import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
 if (isMain) {
-  const res = runCli(process.argv.slice(2));
+  const res = await runCli(process.argv.slice(2));
   if (res.stdout) console.log(res.stdout);
   if (res.stderr) console.error(res.stderr);
   process.exitCode = res.exitCode;

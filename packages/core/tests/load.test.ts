@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { loadPackage, parseCreated } from "../src/items/index.js";
+import { isItemId } from "../src/refs.js";
 import { SESSION, type StateItem } from "../src/types.js";
 import { applyChange } from "../src/values.js";
 
@@ -19,6 +20,22 @@ describe("loadPackage", () => {
     ["missing id", { "package.yaml": "name: Fog\n" }, 'needs "id"'],
     ["reserved session id", { "package.yaml": "id: session\n" }, "reserved"],
     ["invalid package id", { "package.yaml": "id: Bad/Id\n" }, "lowercase"],
+    [
+      "a broken manifest, also when a second document is fine",
+      { "package.yaml": "id: a\nname: @oops\n---\nid: b\n" },
+      "Plain value",
+    ],
+    ["needs that is no list", { "package.yaml": "id: p\nneeds: a\n" }, "list"],
+    [
+      "a need that nobody can fulfil",
+      { "package.yaml": "id: p\nneeds: [a, B c]\n" },
+      '"B c"',
+    ],
+    [
+      "a need that is no plain value",
+      { "package.yaml": "id: p\nneeds: [a, 1e999]\n" },
+      "too large",
+    ],
   ])("returns no info or items for %s", (_, input, snippet) => {
     const pkg = loadPackage(files(input));
     expect(pkg.info).toBeUndefined();
@@ -38,7 +55,8 @@ describe("loadPackage", () => {
           "name: 1984",
           "version: 1.0",
           "langauge: zh-CN",
-          "needs: not-a-list",
+          "suggests: not-a-list",
+          "needs:",
         ].join("\n"),
         "a.md": "---\nid: note-1\nname: 404\ntext: 99\n---\n",
       }),
@@ -69,7 +87,7 @@ describe("loadPackage", () => {
         level: "notice",
         file: "package.yaml",
         line: 5,
-        field: "needs",
+        field: "suggests",
       }),
     );
     expect(pkg.problems.filter((p) => p.level === "error")).toEqual([]);
@@ -274,7 +292,7 @@ describe("loadPackage", () => {
     ]);
   });
 
-  it("refuses reserved state IDs, common fields in types, and empty derived IDs", () => {
+  it("refuses what an item of its type cannot be", () => {
     const pkg = loadPackage(
       files({
         "package.yaml": "id: guards\n",
@@ -291,6 +309,11 @@ describe("loadPackage", () => {
           "  - type: note",
           "    name: '🌊🌊'",
           "    text: waves",
+          "  - { type: type, id: rite, secret: true, fields: { cost: number } }",
+          "  - type: trigger",
+          "    id: ring",
+          "    when: { turn: 1 }",
+          "    do: [{ call: { ability: ping, input: null } }]",
         ].join("\n"),
       }),
     );
@@ -299,6 +322,8 @@ describe("loadPackage", () => {
       "id",
       "fields.name",
       "id",
+      "secret",
+      "do[0].call.input",
     ]);
     expect(pkg.problems[0]?.message).toContain("reserved");
     expect(pkg.problems[1]?.message).toContain("common");
@@ -323,6 +348,9 @@ describe("loadPackage", () => {
           "---",
           "items:",
           "  - &loop { id: loop, me: *loop }",
+          "  - { id: twice, deep: { a: 1, a: 2 } }",
+          "  - { id: nameless, deep: { null: 1 } }",
+          "  - { id: tagged, deep: !!set { a, b } }",
           "  - id: last",
         ].join("\n"),
         "bad.md": "---\nid: bad\nweight: .inf\n---\nText.",
@@ -330,31 +358,36 @@ describe("loadPackage", () => {
     );
     expect(pkg.info?.id).toBe("mix");
     expect(pkg.items.map((i) => i.id)).toEqual(["inline", "first", "last"]);
-    expect(pkg.problems.map((p) => [p.file, p.line, p.field])).toEqual([
-      ["package.yaml", 3, "value"],
-      ["bad.md", 3, "weight"],
-      ["docs.yaml", 5, undefined],
-      ["docs.yaml", 8, "me"],
+    expect(pkg.problems.map((p) => [p.file, p.line, p.item, p.field])).toEqual([
+      ["package.yaml", 3, "endless", "value"],
+      ["bad.md", 3, "bad", "weight"],
+      ["docs.yaml", 5, undefined, undefined],
+      ["docs.yaml", 9, undefined, undefined],
+      ["docs.yaml", 10, undefined, undefined],
+      ["docs.yaml", 11, undefined, undefined],
+      ["docs.yaml", 8, "loop", "me"],
     ]);
   });
 
-  it("refuses an alias as a field name, which could switch off a secret", () => {
-    const pkg = loadPackage(
-      files({
-        "package.yaml": "id: p\n",
-        "a.yaml": [
-          "items:",
-          "  - id: hidden",
-          "    name: &field secret",
-          "    secret: true",
-          "    *field : false",
-        ].join("\n"),
-      }),
-    );
+  it.each([
+    [
+      "an alias as a field name",
+      "a.yaml",
+      "items:\n  - id: x\n    name: &field secret\n    secret: true\n    *field : false",
+      5,
+    ],
+    ["a merge", "a.md", "---\nid: x\n<<: { secret: true }\n---\nHidden.", 3],
+    ["a tag", "a.md", "---\n!!omap\n- id: x\n- secret: true\n---\nHidden.", 3],
+    [
+      "a second head",
+      "a.md",
+      "---\nid: x\n--- {secret: true}\n---\nHidden.",
+      3,
+    ],
+  ])("drops an item whose secret is lost through %s", (_, name, text, line) => {
+    const pkg = loadPackage(files({ "package.yaml": "id: p\n", [name]: text }));
     expect(pkg.items).toEqual([]);
-    expect(pkg.problems).toMatchObject([
-      { level: "error", file: "a.yaml", line: 5 },
-    ]);
+    expect(pkg.problems).toMatchObject([{ level: "error", file: name, line }]);
   });
 
   it("says that a second document in package.yaml is not read", () => {
@@ -522,6 +555,12 @@ describe("parseCreated", () => {
     expect(res.item.id).toBe("guard-3");
     expect(res.item.name).toBe("Guard");
     expect(res.item.data).toEqual({ role: "watchman" });
+  });
+
+  it("numbers an ID of full length without making it too long", () => {
+    const id = "a".repeat(128);
+    const res = parseCreated({ id }, (ref) => ref === `${SESSION}#${id}`);
+    expect(res.ok && isItemId(res.item.id)).toBe(true);
   });
 
   it.each([

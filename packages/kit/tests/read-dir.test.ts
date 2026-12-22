@@ -53,13 +53,19 @@ describe("readPackageDir", () => {
     expect(loaded.problems).toEqual([]);
   });
 
-  it("refuses symlinks", () => {
+  it("refuses symlinks, including a symlinked root directory with a trailing slash", () => {
     const dir = makeTempDir();
     writeFileSync(path.join(dir, "package.yaml"), "id: sym\n");
     writeFileSync(path.join(dir, "real.md"), "Real");
     symlinkSync(path.join(dir, "real.md"), path.join(dir, "link.md"));
-
     expect(() => readPackageDir(dir)).toThrow(/symlink/i);
+
+    const realPkg = makeTempDir();
+    writeFileSync(path.join(realPkg, "package.yaml"), "id: real\n");
+    const parent = makeTempDir();
+    const symPkg = path.join(parent, "linked-pkg");
+    symlinkSync(realPkg, symPkg);
+    expect(() => readPackageDir(`${symPkg}/`)).toThrow(/symlink/i);
   });
 
   it("refuses files over 1 MB", () => {

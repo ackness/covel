@@ -36,11 +36,13 @@ export function parseRef(text: string): Ref | undefined {
   const match = REF.exec(text.trim());
   if (!match) return undefined;
   const [, owner, id, key, path] = match;
+  const parts = path ? path.slice(1).split(".") : [];
+  if ([id!, ...parts].some((part) => part.length > MAX_ID)) return undefined;
   return {
     ...(owner ? { package: owner } : {}),
     id: id!,
     ...(key ? { key: key.trim() } : {}),
-    path: path ? path.slice(1).split(".") : [],
+    path: parts,
   };
 }
 
@@ -59,8 +61,14 @@ export function idFromName(name: string): string {
     .normalize("NFKC")
     .toLowerCase()
     .replace(/[^\p{L}\p{N}_]+/gu, "-");
-  return [...id]
-    .slice(0, 64)
-    .join("")
-    .replace(/^-+|-+$/g, "");
+  return shorten(id).replace(/^-+|-+$/g, "");
 }
+
+/** The ID for the second, third, ... item that wants the same one. */
+export function numberedId(id: string, n: number): string {
+  return `${shorten(id)}-${n}`;
+}
+
+/** Leaves room for a number, and never ends in half a character. */
+const shorten = (id: string) =>
+  id.slice(0, MAX_ID - 8).replace(/[\uD800-\uDBFF]$/, "");

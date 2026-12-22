@@ -3,9 +3,6 @@
   "version": "0.0.59",
   "private": true,
   "type": "module",
-  "bin": {
-    "covel": "./src/cli.ts"
-  },
   "scripts": {
     "test": "vitest run",
     "test:watch": "vitest",
@@ -13,7 +10,9 @@
     "clean": "node ../../scripts/remove-paths.mjs dist"
   },
   "dependencies": {
-    "@covel/core": "workspace:*"
+    "@covel/ai-provider": "workspace:*",
+    "@covel/core": "workspace:*",
+    "yaml": "catalog:"
   },
   "devDependencies": {
     "@types/node": "catalog:",

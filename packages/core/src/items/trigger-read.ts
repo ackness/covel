@@ -156,11 +156,13 @@ function readAction(
     return fail('"call" must be a mapping with "ability"', field);
   const r = reader(body, subReport(report, field));
   const ability = r.ref("ability");
-  const input = r.raw("input") ?? {};
+  const input = r.raw("input");
   r.unknown("all", true);
   if (r.raw("ability") === undefined)
     return fail('"call" needs "ability"', `${field}.ability`);
-  if (!isRecord(input))
+  if (input !== undefined && !isRecord(input))
     return fail('"call.input" must be a record', `${field}.input`);
-  return [ability ? { kind, ability, input, at: field } : undefined];
+  return [
+    ability ? { kind, ability, input: input ?? {}, at: field } : undefined,
+  ];
 }

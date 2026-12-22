@@ -1,8 +1,13 @@
+export { checkPackages, formatProblem, type CheckResult } from "./check.js";
 export {
-  checkPackages,
-  formatProblem,
-  formatProblems,
-  type CheckResult,
-} from "./check.js";
-export { runCli } from "./cli.js";
+  inspectSlot,
+  listConfiguredTextSlots,
+  modelFromGateway,
+  modelFromSlot,
+  type ModelBridgeOptions,
+  type SlotTarget,
+  type TextGateway,
+  type TextGatewayInput,
+} from "./model.js";
 export { readPackageDir } from "./read-dir.js";
+export { ephemeralStore, jsonlStore } from "./store.js";

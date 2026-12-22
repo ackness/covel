@@ -196,6 +196,7 @@ describe("refs", () => {
     "a[b[c]",
     "a[b#c#d]",
     "a" + ".x".repeat(6000),
+    "a." + "x".repeat(129),
   ])("refuses %j", (text) => {
     expect(parseRef(text)).toBeUndefined();
   });
