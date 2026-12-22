@@ -125,7 +125,7 @@ function makeContext(
     items(type) {
       alive();
       const lib = sub.viewFor(actor);
-      const res = lib.resolve(type);
+      const res = lib.resolve(type, undefined, ["type"]);
       const typeRef =
         res.ok && lib.items.get(res.ref)?.type === "type" ? res.ref : undefined;
       return [...lib.items.values()]

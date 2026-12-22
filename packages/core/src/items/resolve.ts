@@ -377,12 +377,13 @@ function resolveEntry(
     // Bare names in packages only ever mean items of the same package.
     if (map.has(`${from}#${name}`)) return { ok: true, ref: `${from}#${name}` };
   } else {
-    const pick = (pred: (e: Entry) => boolean): Resolution | undefined => {
-      const found = [...map.values()].filter(pred);
-      const fitting = kinds
-        ? found.filter((e) => e.type && kinds.includes(e.type))
-        : [];
-      const refs = (fitting.length > 0 ? fitting : found)
+    const pick = (
+      pred: (e: Entry) => boolean,
+      types?: readonly Item["type"][],
+    ): Resolution | undefined => {
+      const refs = [...map.values()]
+        .filter((e) => !types || (e.type && types.includes(e.type)))
+        .filter(pred)
         .map((e) => e.ref)
         .sort((a, b) => (a < b ? -1 : 1));
       if (refs.length === 1) return { ok: true, ref: refs[0]! };
@@ -390,11 +391,14 @@ function resolveEntry(
         ? { ok: false, reason: "ambiguous", candidates: refs.slice(0, 3) }
         : undefined;
     };
+    const hasId = (e: Entry) => (e.id ?? e.name) === name;
+    const hasName = (e: Entry) =>
+      byName && e.name.toLowerCase() === name.toLowerCase();
+    // An item without a written ID has its name as ID, so what fits goes first.
     const hit =
-      pick((e) => (e.id ?? e.name) === name) ??
-      (byName
-        ? pick((e) => e.name.toLowerCase() === name.toLowerCase())
-        : undefined);
+      (kinds && (pick(hasId, kinds) ?? pick(hasName, kinds))) ??
+      pick(hasId) ??
+      pick(hasName);
     if (hit) return hit;
   }
 

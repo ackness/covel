@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { resolvePlayableCharacter } from "../src/opening.js";
 import {
   copyItem,
   Draft,
@@ -767,9 +768,11 @@ describe("things ledger, Draft.give, Draft.move, and libraryInPlay", () => {
         items: [
           makeNote("w", "intro", {}),
           makeNote("w", "sell-rope", { name: "Rope" }),
+          // Written without an ID, so its ID is the name.
+          makeNote("w", "Rope", { name: "Rope" }),
           makeThing("w", "rope-coil", { name: "Rope", stock: { "w#lin": 2 } }),
           makeNote("w", "about-lin", { name: "Lin" }),
-          makeChar("w", "lin", { name: "Lin", at: "pier" }),
+          makeChar("w", "lin", { name: "Lin", at: "pier", playable: true }),
           makeNote("w", "about-pier", { name: "Old Pier" }),
           makePlace("w", "pier", { name: "Old Pier" }),
           makeThing("w", "seal-a", { name: "Seal", stock: { player: 1 } }),
@@ -793,7 +796,15 @@ describe("things ledger, Draft.give, Draft.move, and libraryInPlay", () => {
       // Two things of one name stay ambiguous.
       expect(hand("Seal", "Old Pier")).toContain('thing "Seal" is ambiguous');
     }
-    expect(lib.resolve("Rope")).toMatchObject({ reason: "ambiguous" });
+    expect(resolvePlayableCharacter("Lin", lib).ref).toBe("w#lin");
+    expect(lib.resolve("Lin")).toMatchObject({ reason: "ambiguous" });
+    // Nothing that fits: say what the name is instead.
+    expect(
+      new Draft(lib, foldLog([])).give(
+        { kind: "host" },
+        { gives: [{ thing: "intro", from: "Lin", to: "player" }], why: "x" },
+      ),
+    ).toBe('"intro" is a note, not a thing');
   });
 
   it("enforces actor permissions for locked things and none endpoints", () => {

@@ -835,6 +835,48 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
     expect(seenByPluginCode).toContain("harbor#hidden-q");
   });
 
+  it("lists every item of a type for plugin code although a note has the type's ID", async () => {
+    const world = makeHarborWorld({
+      extraItems: `
+  - { type: note, id: quest, name: 任务说明 }
+  - { type: quest, id: short, name: 短名, steps: [玩家敲钟] }
+  - { type: quests#quest, id: full, name: 全名, steps: [玩家点灯] }
+`,
+    });
+    const quests = loadPackage(
+      files({
+        "package.yaml": QUEST_PLUGIN_YAML,
+        "code/index.js": "export default {}",
+      }),
+    );
+    let seen: string[] = [];
+    const game = await openGame({
+      id: "type-name",
+      library: buildLibrary([world, quests], {
+        code: new Map<string, PackageCode>([
+          [
+            "quests",
+            {
+              onTurnEnd(ctx) {
+                seen = ctx.items("quest").map((i) => i.ref);
+              },
+            },
+          ],
+        ]),
+      }),
+      store: memoryStore(),
+      models: {
+        host: scriptedModel(["开场。"]),
+        keeper: scriptedModel([keep("开场")]),
+        judge: silentJudge,
+      },
+    });
+    await (
+      await game.start()
+    ).settled;
+    expect(seen.sort()).toEqual(["harbor#full", "harbor#short"]);
+  });
+
   it("defers post-story step completion when reward contains end or a secret thing to player", async () => {
     for (const [kind, effectDo] of [
       ["end", [{ end: "你安全离开了雾港。" }]],

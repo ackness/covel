@@ -18,7 +18,7 @@ export function resolvePlayableCharacter(
   library: Library,
 ): CharacterItem {
   const pub = restrictLibrary(library, (i) => !i.secret);
-  const res = pub.resolve(raw);
+  const res = pub.resolve(raw, undefined, ["character"]);
   if (!res.ok)
     throw new Error(`Unknown or unavailable player character "${raw}"`);
   const item = pub.items.get(res.ref)!;
