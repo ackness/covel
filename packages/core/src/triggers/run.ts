@@ -5,7 +5,12 @@
  * protection, and async onTurnEnd hooks.
  */
 import { invokeTurnEnd, type AbilityEnv } from "../agents/ability.js";
-import { cmpRef, type Draft, type HeldTrigger } from "../state/index.js";
+import {
+  cmpRef,
+  heldFor,
+  type Draft,
+  type HeldTrigger,
+} from "../state/index.js";
 import {
   type EventBasis,
   type Give,
@@ -17,6 +22,7 @@ import {
   executeActionBatch,
   outcomeSpoils,
   sameGiveRoute,
+  triggerOwnerMeta,
 } from "./actions.js";
 import { isLastStep, runAfterLastStep, stepSpoils } from "./effects.js";
 import { evaluateCondition } from "./eval.js";
@@ -92,7 +98,7 @@ export function triggerIneligibleReason(
   opts: CheckTriggerOptions = {},
 ): string | undefined {
   const status = draft.triggerStatus(trigger.ref);
-  if (opts.checkNotHeld !== false && status.held !== undefined) {
+  if (opts.checkNotHeld !== false && heldFor(status, trigger) !== undefined) {
     return 'this event is held from an earlier turn; settle it under "held"';
   }
   if (
@@ -116,7 +122,11 @@ export function triggerIneligibleReason(
     }
     if (
       trigger.when &&
-      evaluateCondition(trigger.when, draft, trigger.package) !== true
+      evaluateCondition(
+        trigger.when,
+        draft,
+        trigger.whenPackage ?? trigger.package,
+      ) !== true
     ) {
       return "its precondition does not hold right now";
     }
@@ -164,7 +174,7 @@ export function heldEventTriggers(
     [];
   for (const trigger of draft.library.triggers.values()) {
     if (!isEventTrigger(trigger)) continue;
-    const held = draft.triggerStatus(trigger.ref).held;
+    const held = heldFor(draft.triggerStatus(trigger.ref), trigger);
     if (held) out.push({ trigger, held });
   }
   return out;
@@ -175,7 +185,7 @@ export function activeForbidTriggers(draft: Draft): TriggerItem[] {
     (t) =>
       isForbidTrigger(t) &&
       t.when !== undefined &&
-      evaluateCondition(t.when, draft, t.package) === true,
+      evaluateCondition(t.when, draft, t.whenPackage ?? t.package) === true,
   );
 }
 
@@ -195,8 +205,9 @@ function activeOutcomesForGiveCheck(
   if (item.repeat === "once" && status.firedEver) return [];
   const canRun = (o: Outcome) =>
     !(outcomeHasEnd(o) && draft.state.ending !== undefined);
-  if (kind === "held" && status.held?.outcome !== undefined) {
-    const chosen = item.outcomes[status.held.outcome];
+  const activeHeld = heldFor(status, item);
+  if (kind === "held" && activeHeld?.outcome !== undefined) {
+    const chosen = item.outcomes[activeHeld.outcome];
     return chosen && canRun(chosen) ? [chosen] : [];
   }
   return item.outcomes.filter(canRun);
@@ -251,7 +262,7 @@ export function findMatchingGiveEvents(
         draft,
       );
 
-    if (status.held !== undefined) {
+    if (heldFor(status, item) !== undefined) {
       if (matchesKind("held")) matches.push({ trigger: item, kind: "held" });
       continue;
     }
@@ -336,6 +347,7 @@ export function executeTriggerOutcome(
   const outcome = trigger.outcomes[outcomeIndex]!;
   const multi = trigger.outcomes.length > 1;
   const meta = {
+    ...triggerOwnerMeta(trigger),
     ...(multi ? { outcome: outcomeIndex } : {}),
     ...(opts.basis ? { basis: opts.basis } : {}),
   };
@@ -400,8 +412,15 @@ function syncConditionResets(
   for (const t of list) {
     const status = draft.triggerStatus(t.ref);
     if (status.armed || (t.repeat === "once" && status.firedEver)) continue;
-    if (evaluateCondition(t.when!, draft, t.package) === false) {
-      draft.push({ type: "trigger", trigger: t.ref, status: "reset" });
+    if (
+      evaluateCondition(t.when!, draft, t.whenPackage ?? t.package) === false
+    ) {
+      draft.push({
+        type: "trigger",
+        trigger: t.ref,
+        ...triggerOwnerMeta(t),
+        status: "reset",
+      });
     }
   }
 }
@@ -419,7 +438,7 @@ export function runHeldNonEventTriggers(
     (t) =>
       !isEventTrigger(t) &&
       !isEachTrigger(t) &&
-      draft.triggerStatus(t.ref).held !== undefined,
+      heldFor(draft.triggerStatus(t.ref), t) !== undefined,
   );
 
   for (const t of held) {
@@ -430,7 +449,12 @@ export function runHeldNonEventTriggers(
         outcomeIndex: 0,
       }) !== undefined
     ) {
-      draft.push({ type: "trigger", trigger: t.ref, status: "dropped" });
+      draft.push({
+        type: "trigger",
+        trigger: t.ref,
+        ...triggerOwnerMeta(t),
+        status: "dropped",
+      });
       continue;
     }
     const res = executeTriggerOutcome(t, 0, draft, random, {
@@ -466,7 +490,12 @@ export function runConditionTriggers(draft: Draft, random: () => number): void {
         continue;
       const outcome = t.outcomes[0]!;
       if (afterStory && outcomeSpoils(outcome.do, draft)) {
-        draft.push({ type: "trigger", trigger: t.ref, status: "held" });
+        draft.push({
+          type: "trigger",
+          trigger: t.ref,
+          ...triggerOwnerMeta(t),
+          status: "held",
+        });
         continue;
       }
       const res = executeTriggerOutcome(t, 0, draft, random, {
@@ -494,7 +523,12 @@ export function runEveryTurnTriggers(draft: Draft, random: () => number): void {
     if (triggerIneligibleReason(t, draft, { outcomeIndex: 0 }) !== undefined)
       continue;
     if (afterStory && outcomeSpoils(t.outcomes[0]!.do, draft)) {
-      draft.push({ type: "trigger", trigger: t.ref, status: "held" });
+      draft.push({
+        type: "trigger",
+        trigger: t.ref,
+        ...triggerOwnerMeta(t),
+        status: "held",
+      });
       continue;
     }
     const res = executeTriggerOutcome(t, 0, draft, random, {

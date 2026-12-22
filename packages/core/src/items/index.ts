@@ -4,18 +4,26 @@ export {
   type ReadFieldsResult,
 } from "./fields.js";
 export {
+  assembleLibrary,
   buildLibrary,
   extendLibrary,
   findEffectEntrypoints,
   locate,
+  makeLibrary,
+  prepareCode,
   resolveHolder,
   resolvePlace,
   restrictLibrary,
+  sanitizePluginProblem,
   unresolved,
+  type AssembledLibrary,
+  type AssembleLibraryOptions,
   type BuildLibraryOptions,
   type EffectEntrypoints,
   type LocatedState,
+  type PreparedCode,
   type ResolvedRef,
+  type ResolvedReplacement,
 } from "./library.js";
 export { isValidLanguage, loadPackage } from "./load.js";
 export {

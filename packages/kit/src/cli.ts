@@ -19,7 +19,7 @@ const USAGE = [
   "  covel check <dir>... [--with <dir>]... [--allow-code]",
   "  covel create <dir> [--model <slot>] [--with <dir>]... [--config <file>] [--keep <1,3>]... [--drop <2>]... [--answer <n=text>]... [--defaults] [--overwrite]",
   "  covel rules <dir> [--with <dir>]... [--model <slot>] [--config <file>] [--confirm <all|1,3>]",
-  "  covel play <dir> [--with <dir>]... [--host <slot>] [--keeper <slot>] [--judge <slot>] [--save <file>] [--say <text>]... [--language <tag>] [--allow-code]",
+  "  covel play <dir> [--with <dir>]... [--agree <id>]... [--host <slot>] [--keeper <slot>] [--judge <slot>] [--save <file>] [--say <text>]... [--language <tag>] [--allow-code]",
   "  covel trial <file> --host <slot> --keeper <slot> [--judge <slot>] --out <dir> [--runs n] [--parallel n] [--max-calls n] [--yes]",
   "  covel trial --score <dir>",
 ].join("\n");
@@ -52,6 +52,7 @@ const RULES_OPTIONS = {
 
 const PLAY_OPTIONS = {
   with: { type: "string", multiple: true },
+  agree: { type: "string", multiple: true },
   host: { type: "string" },
   keeper: { type: "string" },
   judge: { type: "string" },
@@ -207,6 +208,7 @@ async function runPlayCmd(args: readonly string[]): Promise<CliResult> {
   const res = await runPlay({
     dir: parsed.positionals[0]!,
     withDirs: parsed.values.with,
+    agree: parsed.values.agree,
     hostSlot: parsed.values.host,
     keeperSlot: parsed.values.keeper,
     judgeSlot: parsed.values.judge,

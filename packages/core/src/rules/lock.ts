@@ -5,12 +5,13 @@
  * belongs to one sentence, and none can lean on the counter of another.
  */
 import {
-  buildLibrary,
+  assembleLibrary,
   effectSentenceInItem,
   formatRuleLock,
   loadPackage,
   LOCK_FILE,
   readRawRuleLock,
+  sanitizePluginProblem,
   stuckTriggers,
 } from "../items/index.js";
 import type {
@@ -21,6 +22,7 @@ import type {
   PackageFiles,
   PackageInfo,
   Problem,
+  TriggerItem,
 } from "../types.js";
 import { formatTranslationFailure, pickPlainLanguage } from "./describe.js";
 import { renameRuleItems, wordsIn } from "./rename.js";
@@ -125,6 +127,8 @@ export interface RuleFindings {
 export interface RuleLockInspection {
   readonly package: LoadedPackage;
   readonly library: Library;
+  /** Pre-replacement world triggers so `replaces` renders before vs after cleanly. */
+  readonly originals?: ReadonlyMap<string, TriggerItem>;
   readonly sentences: readonly RuleSentence[];
   readonly findings: ReadonlyMap<number, RuleFindings>;
   /** Lock effect entries still in source that are currently unused. */
@@ -160,11 +164,12 @@ export function openRuleLock(
     if (lockYaml === undefined) own.delete(LOCK_FILE);
     else own.set(LOCK_FILE, lockYaml);
     const loaded = loadPackage(own);
-    const library = buildLibrary([loaded, ...withPackages], {
+    const assembled = assembleLibrary([loaded, ...withPackages], {
       code: "unchecked",
     });
+    const { library, originals } = assembled;
     const errors = library.problems.filter((p) => p.level === "error");
-    return { loaded, library, errors };
+    return { loaded, library, originals, errors };
   };
   const plain = read();
   const known = new Set(plain.errors.map(problemKey));
@@ -241,13 +246,24 @@ export function openRuleLock(
         if (item.initial === null)
           found.push(`state "${item.id}" needs a "value" to start with`);
       }
-      for (const { ref } of own) {
-        const item = library.items.get(ref);
-        if (item?.type !== "trigger") continue;
+      for (const raw of own) {
+        if (raw.type !== "trigger") continue;
+        const lookupRef = raw.replaces ?? raw.ref;
+        const item = library.items.get(lookupRef);
+        if (item?.type !== "trigger" || item.package !== info.id) {
+          if (raw.replaces !== undefined) {
+            found.push(
+              redact
+                ? "target is not available"
+                : `replaced trigger "${raw.replaces}" is not available`,
+            );
+          }
+          continue;
+        }
         const actions = item.outcomes.flatMap((o) => o.do);
         if (actions.some((a) => a.kind === "reveal" && states.has(a.item)))
           found.push(
-            `"${item.id}" cannot "reveal" the hidden state of this rule`,
+            `"${raw.id}" cannot "reveal" the hidden state of this rule`,
           );
       }
       return found;
@@ -314,11 +330,15 @@ export function openRuleLock(
     const out = new Map<string, StuckRule>();
     for (const { sentence, items } of loaded.rules) {
       const own = items.filter((i) => i.type === "trigger");
-      const waiting = own.filter((i) => foundTriggers.has(i.ref));
+      const waiting = own.filter((i) => foundTriggers.has(i.replaces ?? i.ref));
       if (waiting.length === 0) continue;
       out.set(ruleKey(sentence), {
         partly: waiting.length < own.length,
-        states: [...new Set(waiting.flatMap((i) => foundTriggers.get(i.ref)!))],
+        states: [
+          ...new Set(
+            waiting.flatMap((i) => foundTriggers.get(i.replaces ?? i.ref)!),
+          ),
+        ],
       });
     }
     for (const entry of allStuck) {
@@ -391,12 +411,13 @@ export function inspectRuleLock(
 ): RuleLockInspection {
   const lock = openRuleLock(files, withPackages);
   if (lock.ok) {
-    const library = buildLibrary([lock.pkg, ...withPackages], {
+    const assembled = assembleLibrary([lock.pkg, ...withPackages], {
       code: "unchecked",
     });
     return {
       package: lock.pkg,
-      library,
+      library: assembled.library,
+      originals: assembled.originals,
       sentences: lock.sentences,
       findings: checkLockSentences(lock),
       inactiveEffects: lock.inactiveEffects,
@@ -406,7 +427,10 @@ export function inspectRuleLock(
   }
 
   const pkg = loadPackage(files);
-  const library = buildLibrary([pkg, ...withPackages], { code: "unchecked" });
+  const assembled = assembleLibrary([pkg, ...withPackages], {
+    code: "unchecked",
+  });
+  const library = assembled.library;
   const activePkgIds = new Set(library.packages.map((p) => p.id));
   const missingSuggests =
     pkg.info?.suggests.filter((id) => !activePkgIds.has(id)) ?? [];
@@ -417,9 +441,9 @@ export function inspectRuleLock(
     const own = new Map(files);
     own.delete(LOCK_FILE);
     const plainLoaded = loadPackage(own);
-    const plainLib = buildLibrary([plainLoaded, ...withPackages], {
+    const plainLib = assembleLibrary([plainLoaded, ...withPackages], {
       code: "unchecked",
-    });
+    }).library;
     const effects = discoverEffects(
       plainLoaded,
       plainLib,
@@ -434,6 +458,7 @@ export function inspectRuleLock(
   return {
     package: pkg,
     library,
+    originals: assembled.originals,
     sentences,
     findings: new Map(),
     inactiveEffects: 0,
@@ -765,12 +790,13 @@ function formatCheckProblem(
   targetPkgId: string,
   redactForeign: boolean,
 ): string {
-  if (redactForeign && p.package !== targetPkgId) {
+  if (!redactForeign) return formatProblem(p);
+  if (p.package !== targetPkgId) {
     return p.package
       ? `it breaks something in package "${p.package}"`
       : "it breaks something in another package";
   }
-  return formatProblem(p);
+  return formatProblem(sanitizePluginProblem(p, targetPkgId));
 }
 
 function formatProblem(p: Problem): string {

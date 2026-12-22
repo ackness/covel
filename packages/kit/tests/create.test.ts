@@ -567,7 +567,8 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
     const store = memoryStore();
     const game = await openGame({
       id: "salt-game",
-      library: lib,
+      packages: [worldPkg, questsPkg],
+      code: new Map(),
       store,
       models: { host, keeper, judge: silentJudge },
     });
@@ -638,7 +639,8 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
     expect(aloneLib.problems.filter((p) => p.level === "error")).toEqual([]);
     const aloneGame = await openGame({
       id: "salt-alone",
-      library: aloneLib,
+      packages: [worldPkg],
+      code: new Map(),
       store: memoryStore(),
       models: {
         host: scriptedModel([

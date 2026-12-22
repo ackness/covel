@@ -321,7 +321,7 @@ describe("effect translation, confirmation, ordering and live execution", () => 
     ]);
     const game = await openGame({
       id: "eff-live",
-      library: libAll,
+      packages: [confAll.package, ...plugins],
       store: memoryStore(),
       models: {
         host,

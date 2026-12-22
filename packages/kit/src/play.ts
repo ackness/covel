@@ -6,12 +6,13 @@
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
 import {
-  buildLibrary,
   foldLog,
   libraryInPlay,
   loadPackage,
   NONE,
   openGame,
+  parseRef,
+  pickPlainLanguage,
   PLAYER,
   type AppliedChange,
   type DecisionModel,
@@ -29,6 +30,9 @@ import {
   type Panel,
   type PanelButton,
   type PanelRow,
+  type PendingConsent,
+  type PendingPackage,
+  type PlainLanguage,
   type PressRefusal,
   type TurnResult,
 } from "@covel/core";
@@ -62,6 +66,8 @@ export interface PlayIO {
 export interface PlayOptions {
   readonly dir: string;
   readonly withDirs?: readonly string[];
+  /** Non-interactive extension consent package IDs (`--agree <id>`). */
+  readonly agree?: readonly string[];
   readonly hostSlot?: string;
   readonly keeperSlot?: string;
   readonly judgeSlot?: string;
@@ -100,11 +106,23 @@ export async function runPlay(
   let saveLock: FileLock | undefined;
 
   try {
-    const dirs = [options.dir, ...(options.withDirs ?? [])];
-    const loaded: PackageWithDir[] = dirs.map((dir) => ({
-      dir,
-      pkg: loadPackage(readPackageDir(dir)),
-    }));
+    const worldEntry: PackageWithDir = {
+      dir: options.dir,
+      pkg: loadPackage(readPackageDir(options.dir)),
+    };
+    const loaded: PackageWithDir[] = [worldEntry];
+    for (const withDir of options.withDirs ?? []) {
+      try {
+        loaded.push({
+          dir: withDir,
+          pkg: loadPackage(readPackageDir(withDir)),
+        });
+      } catch (err) {
+        io.error(
+          `Warning: skipping "${withDir}": ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
     const dirByPkg = new Map(
       loaded
         .filter((e) => e.pkg.info)
@@ -123,21 +141,8 @@ export async function runPlay(
           : undefined,
     });
 
-    const library = buildLibrary(
-      loaded.map((e) => e.pkg),
-      { code },
-    );
-    const errors = library.problems.filter((p) => p.level === "error");
-    if (errors.length > 0 || !library.start) {
-      for (const p of errors) {
-        io.error(
-          formatProblem(p, p.package ? dirByPkg.get(p.package) : undefined),
-        );
-      }
-      if (!library.start)
-        io.error("Cannot play: library has no valid start item.");
-      return { exitCode: 1 };
-    }
+    const loadedPackages = loaded.map((e) => e.pkg);
+    const worldId = worldEntry.pkg.info?.id;
 
     if (options.savePath) saveLock = lockFile(options.savePath);
 
@@ -146,12 +151,64 @@ export async function runPlay(
     const store = options.savePath
       ? jsonlStore(options.savePath)
       : ephemeralStore();
-    const game = await openGame({
-      id: gameId,
-      library,
-      store,
-      models,
-      language: options.language,
+
+    let game: Game;
+    try {
+      game = await openGame({
+        id: gameId,
+        packages: loadedPackages,
+        code,
+        store,
+        models,
+        language: options.language,
+      });
+    } catch (err) {
+      const worldErrors = worldEntry.pkg.problems.filter(
+        (p) => p.level === "error",
+      );
+      if (worldErrors.length > 0) {
+        for (const p of worldErrors) io.error(formatProblem(p, worldEntry.dir));
+      }
+      io.error(err instanceof Error ? err.message : String(err));
+      return { exitCode: 1 };
+    }
+
+    const errors = game.library.problems.filter((p) => p.level === "error");
+    const worldErrors = errors.filter(
+      (p) =>
+        p.package === undefined ||
+        (worldId !== undefined && p.package === worldId),
+    );
+    if (worldErrors.length > 0) {
+      for (const p of worldErrors) {
+        io.error(
+          formatProblem(p, p.package ? dirByPkg.get(p.package) : undefined),
+        );
+      }
+      return { exitCode: 1 };
+    }
+    const extraErrors = errors.filter(
+      (p) =>
+        p.package !== undefined &&
+        (worldId === undefined || p.package !== worldId),
+    );
+    for (const p of extraErrors) {
+      io.error(
+        formatProblem(p, p.package ? dirByPkg.get(p.package) : undefined),
+      );
+    }
+
+    const uiLang = pickPlainLanguage(
+      options.language ?? worldEntry.pkg.info?.language,
+      worldEntry.pkg.info?.name ?? "",
+    );
+    await handlePendingConsent({
+      game,
+      loaded,
+      agreeFlags: options.agree,
+      interactive,
+      lang: uiLang,
+      io,
     });
 
     const initialEntries = (await store.read(gameId)).entries;
@@ -160,8 +217,8 @@ export async function runPlay(
       shownNotices: initial.notices.length,
       seenSeq: initialEntries.at(-1)?.seq ?? 0,
     };
-    if (initial.turn === 0) {
-      await showTurn(await game.start(), game, library, store, gameId, ui, io);
+    if (initial.stories.length === 0) {
+      await showTurn(await game.start(), game, store, gameId, ui, io);
     } else {
       io.write(`Resumed at turn ${initial.turn}.`);
       const last = initial.stories.at(-1);
@@ -170,9 +227,7 @@ export async function runPlay(
 
     if (options.say && options.say.length > 0) {
       for (const line of options.say) {
-        if (
-          !(await handleLine(line, game, library, store, gameId, ui, io, false))
-        )
+        if (!(await handleLine(line, game, store, gameId, ui, io, false)))
           break;
       }
       return { exitCode: 0 };
@@ -182,8 +237,7 @@ export async function runPlay(
     for (;;) {
       const line = await io.readLine("\n> ");
       if (line === null) break;
-      if (!(await handleLine(line, game, library, store, gameId, ui, io, true)))
-        break;
+      if (!(await handleLine(line, game, store, gameId, ui, io, true))) break;
     }
     return { exitCode: 0 };
   } catch (err) {
@@ -192,6 +246,165 @@ export async function runPlay(
   } finally {
     saveLock?.release();
     close();
+  }
+}
+
+function formatPendingPackage(
+  pkg: PendingPackage,
+  pkgNames: ReadonlyMap<string, string>,
+  lang: PlainLanguage,
+): string {
+  const zh = lang === "zh";
+  const targetsText = pkg.targets
+    .map((id) => pkgNames.get(id) ?? id)
+    .map((n) => (zh ? `「${n}」` : `"${n}"`))
+    .join(zh ? "、" : ", ");
+  const head = zh
+    ? `扩展「${pkg.name}」（${pkg.id}）会改动${targetsText}：`
+    : `Extension "${pkg.name}" (${pkg.id}) modifies ${targetsText}:`;
+  const lines = [head];
+  pkg.items.forEach((item, i) => {
+    const itemLines = item.text.split("\n");
+    lines.push(`  ${i + 1}. ${itemLines[0] ?? ""}`);
+    for (let j = 1; j < itemLines.length; j++) {
+      lines.push(`     ${itemLines[j]}`);
+    }
+  });
+  lines.push(
+    pkg.hasCode
+      ? zh
+        ? "  包含代码（已允许运行）。"
+        : "  Contains code (allowed to run)."
+      : zh
+        ? "  不含代码。"
+        : "  No code.",
+  );
+  return lines.join("\n");
+}
+
+async function handlePendingConsent(params: {
+  readonly game: Game;
+  readonly loaded: readonly PackageWithDir[];
+  readonly agreeFlags?: readonly string[];
+  readonly interactive: boolean;
+  readonly lang: PlainLanguage;
+  readonly io: PlayIO;
+}): Promise<void> {
+  const { game, loaded, agreeFlags, interactive, lang, io } = params;
+  const zh = lang === "zh";
+  const pkgNames = new Map(
+    loaded
+      .filter((e) => e.pkg.info)
+      .map((e) => [e.pkg.info!.id, e.pkg.info!.name] as const),
+  );
+  const agreedFlagSet = new Set(
+    (agreeFlags ?? [])
+      .flatMap((raw) => raw.split(","))
+      .map((s) => s.trim())
+      .filter(Boolean),
+  );
+
+  let pending: PendingConsent = game.pending();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (pending.packages.length === 0 && pending.conflicts.length === 0) return;
+
+    const chosen: string[] = [];
+    for (const pkg of pending.packages) {
+      io.write(formatPendingPackage(pkg, pkgNames, lang));
+      if (agreedFlagSet.has(pkg.id)) {
+        chosen.push(pkg.id);
+      } else if (interactive && io.readLine && agreeFlags === undefined) {
+        const prompt = zh
+          ? `是否启用「${pkg.name}」？[y/N] `
+          : `Enable "${pkg.name}"? [y/N] `;
+        const ans = await io.readLine(prompt);
+        if (ans !== null && /^(?:y|yes)$/i.test(ans.trim())) {
+          chosen.push(pkg.id);
+        } else {
+          io.write(
+            zh
+              ? `已停用扩展「${pkg.name}」（${pkg.id}），世界照常运行。`
+              : `Skipped extension "${pkg.name}" (${pkg.id}); playing without it.`,
+          );
+        }
+      } else {
+        io.write(
+          zh
+            ? `扩展「${pkg.name}」（${pkg.id}）未同意，暂不启用；加 --agree ${pkg.id} 以启用。`
+            : `Extension "${pkg.name}" (${pkg.id}) is inactive without consent; pass --agree ${pkg.id} to enable it.`,
+        );
+      }
+    }
+
+    const activeIds = new Set(game.library.packages.map((p) => p.id));
+    const chosenSet = new Set(chosen);
+    const replacing: Record<string, string> = {};
+    for (const conflict of pending.conflicts) {
+      const activeOpts = conflict.options.filter(
+        (o) => activeIds.has(o.package) || chosenSet.has(o.package),
+      );
+      if (activeOpts.length < 2) continue;
+
+      if (interactive && io.readLine) {
+        io.write(
+          zh
+            ? `多个扩展都要替换「${conflict.targetName}」（${conflict.target}）：`
+            : `Multiple extensions replace "${conflict.targetName}" (${conflict.target}):`,
+        );
+        io.write(zh ? "  原来：" : "  Before:");
+        for (const l of conflict.original.split("\n")) io.write(`    ${l}`);
+        activeOpts.forEach((opt, i) => {
+          io.write(`  ${i + 1}. ${opt.packageName}（${opt.package}）`);
+          for (const l of opt.text.split("\n")) io.write(`     ${l}`);
+        });
+        const ans = await io.readLine(
+          zh
+            ? `请选择要使用哪一个 [1-${activeOpts.length}]：`
+            : `Choose one [1-${activeOpts.length}]: `,
+        );
+        const pick = ans ? Number(ans.trim()) : NaN;
+        if (Number.isInteger(pick) && pick >= 1 && pick <= activeOpts.length) {
+          replacing[conflict.target] = activeOpts[pick - 1]!.package;
+        } else {
+          for (const opt of activeOpts) chosenSet.delete(opt.package);
+          io.write(
+            zh
+              ? `未选择「${conflict.targetName}」的替换扩展，相关待启用扩展暂不启用。`
+              : `No choice made for "${conflict.targetName}"; conflicting pending extensions stay inactive.`,
+          );
+        }
+      } else {
+        for (const opt of activeOpts) chosenSet.delete(opt.package);
+        io.error(
+          zh
+            ? `多个扩展都要替换「${conflict.targetName}」（${conflict.target}），非交互模式无法选择，相关待启用扩展暂不启用。`
+            : `Multiple extensions replace "${conflict.targetName}" (${conflict.target}); cannot choose non-interactively, skipping conflicting pending extensions.`,
+        );
+      }
+    }
+
+    const finalChosen = [...chosenSet];
+    if (finalChosen.length === 0 && Object.keys(replacing).length === 0) return;
+
+    const res = await game.agree(pending, {
+      packages: finalChosen,
+      replacing,
+    });
+    if (res.ok) return;
+    if (res.reason === "unsettled") {
+      io.write(
+        zh
+          ? "上一回合尚未结算，本次暂不启用新扩展；继续游戏或使用 /undo 后再启用。"
+          : res.message,
+      );
+      return;
+    }
+    if (res.reason === "stale" && attempt === 0) {
+      pending = res.pending;
+      continue;
+    }
+    io.error(res.message);
+    return;
   }
 }
 
@@ -232,7 +445,6 @@ function resolvePlayModels(options: PlayOptions): {
 async function handleLine(
   raw: string,
   game: Game,
-  library: Library,
   store: GameStore,
   gameId: string,
   ui: PlayUI,
@@ -244,7 +456,7 @@ async function handleLine(
   if (input === "/quit" || input === "/exit") return false;
   if (input === "/state") {
     const { entries } = await store.read(gameId);
-    const full = libraryInPlay(library, foldLog(entries));
+    const full = libraryInPlay(game.library, foldLog(entries));
     showState(game.view(), full, io);
     return true;
   }
@@ -252,7 +464,7 @@ async function handleLine(
     const view = game.view();
     const { entries } = await store.read(gameId);
     const state = foldLog(entries);
-    const full = libraryInPlay(library, state);
+    const full = libraryInPlay(game.library, state);
     ui.lastPanels = flattenPanelRows(view.panels).map(({ panel, row }) => ({
       view: panel.view,
       item: row.item,
@@ -265,7 +477,6 @@ async function handleLine(
     await handlePress(
       input.slice("/press".length).trim(),
       game,
-      library,
       store,
       gameId,
       ui,
@@ -274,7 +485,7 @@ async function handleLine(
     return true;
   }
   if (input === "/log") {
-    await showLog(library, store, gameId, io);
+    await showLog(game.library, store, gameId, io);
     return true;
   }
   if (input === "/undo" || input.startsWith("/undo ")) {
@@ -309,15 +520,7 @@ async function handleLine(
     }
   }
   try {
-    await showTurn(
-      await game.play([{ text }]),
-      game,
-      library,
-      store,
-      gameId,
-      ui,
-      io,
-    );
+    await showTurn(await game.play([{ text }]), game, store, gameId, ui, io);
   } catch (err) {
     // Recovery (`ensureSettled`) may have already persisted `kept.without` before `play` threw.
     try {
@@ -337,7 +540,6 @@ async function handleLine(
 async function showTurn(
   res: TurnResult,
   game: Game,
-  library: Library,
   store: GameStore,
   gameId: string,
   ui: PlayUI,
@@ -347,7 +549,7 @@ async function showTurn(
   const settled = await res.settled;
   const { entries } = await store.read(gameId);
   const state = foldLog(entries);
-  const full = libraryInPlay(library, state);
+  const full = libraryInPlay(game.library, state);
   const rec = recordsByStory(entries).get(res.turn);
   if (rec) {
     showPublicRecords(rec, full, state, io);
@@ -488,7 +690,6 @@ function showPanels(
 async function handlePress(
   arg: string,
   game: Game,
-  library: Library,
   store: GameStore,
   gameId: string,
   ui: PlayUI,
@@ -537,7 +738,7 @@ async function handlePress(
   });
   const { entries } = await store.read(gameId);
   const state = foldLog(entries);
-  const full = libraryInPlay(library, state);
+  const full = libraryInPlay(game.library, state);
 
   if (!res.ok) {
     io.write(
@@ -722,6 +923,8 @@ function formatPublicTrigger(
   }
   const item = library.triggers.get(tr.trigger);
   if (!item || item.secret || !item.event) return undefined;
+  const eventPkg = tr.package ?? parseRef(tr.trigger)?.package;
+  if (eventPkg !== undefined && eventPkg !== item.package) return undefined;
   if (!tr.basis && tr.status !== "held") return undefined;
   const caseText =
     tr.outcome !== undefined && item.outcomes[tr.outcome]?.if

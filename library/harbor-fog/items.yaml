@@ -1,0 +1,18 @@
+items:
+  - type: note
+    id: barometer
+    name: 玛拉的旧气压表
+    about: mist-harbor#mara
+    keys: [气压表, 起雾, 海雾]
+    text: 灯塔窗台钉着一只铜壳气压表。表针往下沉时海雾很快压进航道，玛拉不得不把灯芯拨高一格。
+  - type: state
+    id: fog
+    name: 海雾
+    value: false
+    rule: 海雾压进港湾时变为真，风散雾开时变为假。
+  - type: thing
+    id: arrow
+    name: 信号箭
+    stock: { player: 3 }
+    keys: [信号箭, 响箭, 箭]
+    text: 三支缠着红油布的信号箭，起雾迷航时朝天放出能给港里报信。

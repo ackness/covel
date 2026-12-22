@@ -4,12 +4,13 @@ import {
   formatEventCases,
   oneLine,
 } from "../context/index.js";
-import { cmpRef, type Draft } from "../state/index.js";
+import { cmpRef, heldFor, type Draft } from "../state/index.js";
 import {
   executeTriggerOutcome,
   isEventTrigger,
   runConditionTriggers,
   triggerIneligibleReason,
+  triggerOwnerMeta,
 } from "../triggers/index.js";
 import type { Json, TriggerItem } from "../types.js";
 import { isRecord } from "../values.js";
@@ -166,7 +167,7 @@ export function handleSettle(
     if (seenHeld.has(trigger.ref)) continue;
     seenHeld.add(trigger.ref);
 
-    const heldInfo = draft.triggerStatus(trigger.ref).held;
+    const heldInfo = heldFor(draft.triggerStatus(trigger.ref), trigger);
     const followUpTurn = heldInfo
       ? undefined
       : earlierFollowUpTurn(trigger, draft, deniedFollowUps);
@@ -179,6 +180,7 @@ export function handleSettle(
         draft.push({
           type: "trigger",
           trigger: trigger.ref,
+          ...triggerOwnerMeta(trigger),
           status: "dropped",
           basis: { by: "host" },
         });
@@ -226,6 +228,7 @@ export function handleSettle(
         draft.push({
           type: "trigger",
           trigger: trigger.ref,
+          ...triggerOwnerMeta(trigger),
           status: "dropped",
         });
         lines.push(`Skipped held event ${trigger.ref}: ${blocked}.`);

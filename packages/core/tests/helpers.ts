@@ -5,7 +5,7 @@ import type {
   CharacterItem,
   Item,
   Json,
-  BuiltLibrary,
+  Library,
   LoadedPackage,
   LockEffectEntry,
   NoteItem,
@@ -182,11 +182,12 @@ export const makeTrigger = (
   ...(opts.forbid !== undefined ? { forbid: opts.forbid } : {}),
 });
 
-export function buildTestLibrary(
-  packagesInput: readonly TestPackageInput[],
-): BuiltLibrary {
+export function makeTestPackages(packagesInput: readonly TestPackageInput[]): {
+  readonly packages: LoadedPackage[];
+  readonly code: Map<string, PackageCode>;
+} {
   const code = new Map<string, PackageCode>();
-  const loaded: LoadedPackage[] = packagesInput.map((input) => {
+  const packages: LoadedPackage[] = packagesInput.map((input) => {
     const kind = input.kind ?? (input.start !== undefined ? "world" : "plugin");
     if (input.code) code.set(input.id, input.code);
     return {
@@ -208,7 +209,14 @@ export function buildTestLibrary(
       problems: [],
     };
   });
-  return buildLibrary(loaded, { code });
+  return { packages, code };
+}
+
+export function buildTestLibrary(
+  packagesInput: readonly TestPackageInput[],
+): Library {
+  const { packages, code } = makeTestPackages(packagesInput);
+  return buildLibrary(packages, { code });
 }
 
 /** Shorthand for a scripted keeper reply calling `record`. */

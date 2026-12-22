@@ -40,6 +40,7 @@ export interface StoryCreated {
 
 export interface StoryTrigger {
   readonly trigger: string;
+  readonly package?: string;
   readonly status: TriggerStatusName;
   readonly outcome?: number;
   readonly basis?: EventBasis;
@@ -154,6 +155,14 @@ export function recordsByStory(
       flushKeeper(e.turn);
       continue;
     }
+    if (
+      ev.type === "packages" ||
+      ev.type === "plan" ||
+      ev.type === "player" ||
+      ev.type === "tell"
+    ) {
+      continue;
+    }
 
     const dst = get(e.turn);
     if (ev.type === "story") {
@@ -170,6 +179,7 @@ export function recordsByStory(
     } else if (ev.type === "trigger") {
       dst.triggers.push({
         trigger: ev.trigger,
+        ...(ev.package !== undefined ? { package: ev.package } : {}),
         status: ev.status,
         ...(ev.outcome !== undefined ? { outcome: ev.outcome } : {}),
         ...(ev.basis !== undefined ? { basis: ev.basis } : {}),

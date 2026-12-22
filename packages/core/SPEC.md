@@ -22,15 +22,15 @@ suggests: [covel/dice] # goes well together, not required
 
 `kind` and `id` are required. A game has exactly one world and any number of plugins.
 
-|                                                                 | World         | Plugin                                                                       |
-| --------------------------------------------------------------- | ------------- | ---------------------------------------------------------------------------- |
-| `start`, the item the game opens with                           | required      | no                                                                           |
-| `needs: [mist-harbor]`; inactive while one of them is missing   | no            | yes                                                                          |
-| `suggests`                                                      | yes           | yes                                                                          |
-| Notes, characters, places, things, states, playbooks, triggers  | yes           | yes                                                                          |
-| Filling in the types of plugins, with sentences                 | yes           | yes                                                                          |
-| `type`, `view`, `code/`; `each`, `apply`, `notice` in a trigger | no            | yes                                                                          |
-| What its triggers and effects read and change                   | its own items | its own, and those of `needs` that are neither secret nor locked for changes |
+|                                                                 | World         | Plugin                                                                             |
+| --------------------------------------------------------------- | ------------- | ---------------------------------------------------------------------------------- |
+| `start`, the item the game opens with                           | required      | no                                                                                 |
+| `needs: [mist-harbor]`; inactive while one of them is missing   | no            | yes                                                                                |
+| `suggests`                                                      | yes           | yes                                                                                |
+| Notes, characters, places, things, states, playbooks, triggers  | yes           | yes                                                                                |
+| Filling in the types of plugins, with sentences                 | yes           | yes                                                                                |
+| `type`, `view`, `code/`; `each`, `apply`, `notice` in a trigger | no            | yes                                                                                |
+| What its triggers and effects read and change                   | its own items | its own, and non-secret items of `needs` (locked ones too, once the player agrees) |
 
 A world works on its own: it never requires a plugin. What a package may not have
 is reported and left out; the rest of it works.
@@ -442,7 +442,69 @@ package. For another package's item write `package#id`. Type names are the
 exception: a bare type name means the type this package defines itself, or else
 the one active package that defines it. `health[mara].hp` reaches into one character's record.
 
-Extensions only add. No package can change or remove another package's items.
+No package can remove another package's items. An extension can change a
+dependent package's non-secret states and things, or replace a public rule of
+its world, once the player agrees.
+
+## Extensions of a world
+
+An extension is a plugin with `needs: [<world>]`. The smallest one changes a
+world rule in a single sentence:
+
+```yaml
+kind: plugin
+id: cheaper-lamp
+needs: [mist-harbor]
+language: zh-CN
+items:
+  - type: rule
+    id: alt-exchange
+    text: 还灯改成给两枚铜币。
+```
+
+Translate and confirm its rules with `covel rules <dir> --with <world-dir> --model <slot>`
+and `--confirm all`. During translation, the model sees the world's replaceable
+public rules and can emit a trigger with `replaces: mist-harbor#exchange`,
+writing only what changes. Any omitted `event`, `when`, `repeat` or `chance`
+stays as in the world's rule (evaluated with the world's own permissions, so a
+hidden counter still counts from where it was), and `repeat: once` cannot be
+relaxed. Steps, effects, `each` triggers, plugin triggers, and secret rules
+cannot be replaced.
+
+- Triggers and effects of an extension can read and change non-secret states
+  and transfer non-secret things of any package in `needs`, including ones
+  locked with `by: owner`. Secret targets are always refused.
+- A replaced rule keeps the world rule's name for history (`once`, reset) and
+  runs with the extension's own permissions. A pending `held` event stays bound
+  to whichever package recorded it and freezes while another package holds that
+  slot.
+- The package ID `mine` is reserved.
+
+**What players are asked.** Pure material, and plugins that only touch their own
+items, activate without asking. Whenever an extension writes another package's
+states or things or replaces a world rule, the kernel lists every resolved
+change in plain language (before and after for replacements, any secret written
+only as a generic placeholder, duplicate names tagged with their package name,
+and whether `code/` is present) and asks the player once per package (`--agree <id>`
+outside a terminal). Until the player agrees, the extension and anything that
+`needs` it stay inactive while the world plays on.
+
+- If two extensions replace the same world rule, the player picks one. Uninstalling
+  the chosen one restores the world's original rule.
+- Updating an extension asks again only when changes are added or altered (including
+  the events an effect waits for). Editing prose, removing a rule, or a world
+  upgrade that deletes a replaced target does not ask again; a missing target
+  simply skips that one replacement with a notice.
+
+**What stays after uninstall.** Characters, places and things an extension
+brought into a game remain in that game after the package is removed, with
+their first-seen starting place and opening stock fixed (so reinstalling an
+edited package does not shift counts) and their locks removed while secrets
+stay secret. States, triggers and panels stop running when the package is gone,
+but recorded values stay in the log and pick up where they left off if the
+package is installed again. If an earlier turn still needed settling when a
+package with rules, types, code or effects went missing, that turn is caught up
+as a summary only so half of a trade is never recorded alone.
 
 ## Code
 

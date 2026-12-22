@@ -24,6 +24,7 @@ import {
   runConditionTriggers,
   runHeldNonEventTriggers,
   sameGiveRoute,
+  triggerOwnerMeta,
   type EffectGiveMatch,
   type GiveEventMatch,
 } from "../triggers/index.js";
@@ -176,6 +177,7 @@ function handleGive(input: Json, draft: Draft): string {
     draft.push({
       type: "trigger",
       trigger: m.trigger.ref,
+      ...triggerOwnerMeta(m.trigger),
       status: "dropped",
       basis: { by: "host" },
     });

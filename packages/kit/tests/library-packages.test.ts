@@ -163,7 +163,8 @@ async function openPkgs(
   const store = memoryStore();
   const game = await openGame({
     id: "g",
-    library,
+    packages: pkgs,
+    code: new Map(),
     store,
     models: { host, keeper, judge: opts.judge ?? silentJudge },
     random: () => 0.5,
@@ -349,9 +350,22 @@ describe("library/ packages", () => {
       libDir("mist-harbor-weather"),
       libDir("quests"),
       libDir("shop"),
+      libDir("harbor-fog"),
     ]);
     expect(six.exitCode).toBe(0);
     expect(six.problems).toEqual([]);
+
+    const fogCheck = checkPackages(
+      [libDir("harbor-fog")],
+      [libDir("mist-harbor")],
+    );
+    expect(fogCheck.exitCode).toBe(0);
+    expect(fogCheck.problems.filter((p) => p.package === "harbor-fog")).toEqual(
+      [],
+    );
+    expect(fogCheck.output.split("\n")[0]).toBe(
+      "harbor-fog: 4 items, no problems",
+    );
   });
 
   it("passes check for covel/quests and covel/shop alone with no code and no world names", () => {

@@ -454,7 +454,7 @@ describe("translateRules, mergeRuleLock, confirmRules and live play", () => {
 
     const game = await openGame({
       id: "spec-rules-game",
-      library: lib,
+      packages: [confirmedPkg],
       store: memoryStore(),
       models: { host, keeper, judge: silentJudge },
       random: () => 0.2,
@@ -1176,7 +1176,7 @@ describe("translateRules, mergeRuleLock, confirmRules and live play", () => {
     const store = memoryStore();
     const game = await openGame({
       id: "secret-counter-game",
-      library: lib,
+      packages: [conf.package],
       store,
       models: { host, keeper, judge: silentJudge },
     });
@@ -1284,7 +1284,8 @@ describe("translateRules, mergeRuleLock, confirmRules and live play", () => {
     const sys = model.requests[0]!.messages[0]!.text;
     expect(sys).toContain("mist-harbor#sky (天色)");
     expect(sys).toContain("mist-harbor#lamp (航标灯)");
-    expect(sys).toContain("[read-only]");
+    expect(sys).not.toContain("[read-only]");
+    expect(sys).toContain("[only triggers change it]");
     expect(sys).toContain("mist-harbor#guy (过客) [character] | at: unknown");
     expect(sys).toContain(
       "mist-harbor#box (木箱) [thing] | opening stock: mist-harbor#pier (码头): 2",

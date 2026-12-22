@@ -22,6 +22,7 @@ import {
   prevStepSentenceInTurn,
   runConditionTriggers,
   triggerIneligibleReason,
+  triggerOwnerMeta,
   triggerSpoils,
 } from "../triggers/index.js";
 import type {
@@ -520,6 +521,7 @@ export function applyJudgeVerdicts(
       draft.push({
         type: "trigger",
         trigger: v.trigger.ref,
+        ...triggerOwnerMeta(v.trigger),
         status: "unsure",
         basis: v.basis,
       });
@@ -538,6 +540,7 @@ export function applyJudgeVerdicts(
     draft.push({
       type: "trigger",
       trigger: v.trigger.ref,
+      ...triggerOwnerMeta(v.trigger),
       status: "held",
       ...(multi ? { outcome: v.outcome } : {}),
       basis: v.basis,

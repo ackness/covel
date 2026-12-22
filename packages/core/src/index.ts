@@ -97,6 +97,9 @@ export { createSearch, type SearchDoc, type SearchHit } from "./search.js";
 export {
   DEFAULT_LIMITS,
   openGame,
+  type AgreeChoices,
+  type AgreeResult,
+  type ConsentItem,
   type Game,
   type GameView,
   type HeldThing,
@@ -108,8 +111,12 @@ export {
   type PanelButton,
   type PanelCell,
   type PanelRow,
+  type PendingConsent,
+  type PendingPackage,
   type PressRefusal,
   type PressResult,
+  type ReplaceChoiceOption,
+  type ReplaceConflict,
   type TurnResult,
 } from "./game.js";
 export {

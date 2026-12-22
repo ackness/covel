@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  buildLibrary,
   foldLog,
   loadPackage,
   LOCK_FILE,
@@ -168,7 +167,7 @@ describe("Step 3 panels and buttons (GameView.panels, GameView.revealed, Game.pr
     // Without the plugin defining `quest`, no panels exist.
     const noPluginGame = await openGame({
       id: "no-panels",
-      library: buildLibrary([world]),
+      packages: [world],
       store: memoryStore(),
       models: {
         host: scriptedModel(["开场。"]),
@@ -200,7 +199,7 @@ describe("Step 3 panels and buttons (GameView.panels, GameView.revealed, Game.pr
 
     const game = await openGame({
       id: "panels-view",
-      library: buildLibrary([world, quests, tracker]),
+      packages: [world, quests, tracker],
       store: memoryStore(),
       models: {
         host: scriptedModel([
@@ -418,7 +417,7 @@ describe("Step 3 panels and buttons (GameView.panels, GameView.revealed, Game.pr
     });
     const quests = loadPackage(files({ "package.yaml": QUEST_PLUGIN_YAML }));
     const shop = loadPackage(files({ "package.yaml": SHOP_PLUGIN_YAML }));
-    const library = buildLibrary([world, quests, shop]);
+    const pkgs = [world, quests, shop];
 
     // Wrap memoryStore to verify each press uses ONE atomic append.
     const inner = memoryStore();
@@ -454,7 +453,7 @@ describe("Step 3 panels and buttons (GameView.panels, GameView.revealed, Game.pr
 
     const game = await openGame({
       id: "press-atomic",
-      library,
+      packages: pkgs,
       store,
       models: {
         host,
@@ -527,7 +526,7 @@ describe("Step 3 panels and buttons (GameView.panels, GameView.revealed, Game.pr
     // Reopen save -> button results persist!
     const reopened = await openGame({
       id: "press-atomic",
-      library,
+      packages: pkgs,
       store: inner,
       models: { host, keeper, judge: silentJudge },
     });
@@ -701,7 +700,8 @@ describe("Step 3 panels and buttons (GameView.panels, GameView.revealed, Game.pr
     const store = memoryStore();
     const game = await openGame({
       id: "refusals",
-      library: buildLibrary([world, shop, guardedPlugin], { code }),
+      packages: [world, shop, guardedPlugin],
+      code,
       store,
       models: {
         host: scriptedModel(["开场。"]),
@@ -797,13 +797,13 @@ describe("Step 3 panels and buttons (GameView.panels, GameView.revealed, Game.pr
       ],
     });
     const shop = loadPackage(files({ "package.yaml": SHOP_PLUGIN_YAML }));
-    const library = buildLibrary([world, shop]);
+    const pkgs = [world, shop];
 
     // 1. In-flight settle: view() shows `unsettled`, press() waits for settle to finish then succeeds!
     const gate = deferred<void>();
     const gameWait = await openGame({
       id: "wait-settle",
-      library,
+      packages: pkgs,
       store: memoryStore(),
       models: {
         host: scriptedModel(["开场。"]),
@@ -834,7 +834,7 @@ describe("Step 3 panels and buttons (GameView.panels, GameView.revealed, Game.pr
     // 2. Keeper fails -> unsettled, balance unchanged; next play settles Turn 1 & Turn 2 -> press works!
     const gameUnsettled = await openGame({
       id: "unsettled-press",
-      library,
+      packages: pkgs,
       store: memoryStore(),
       models: {
         host: scriptedModel(["开场。", "第二回合。"]),
@@ -877,7 +877,7 @@ describe("Step 3 panels and buttons (GameView.panels, GameView.revealed, Game.pr
     let hostCalls = 0;
     const gameStalePlay = await openGame({
       id: "stale-play",
-      library,
+      packages: pkgs,
       store: memoryStore(),
       models: {
         host: async () => {
@@ -916,7 +916,7 @@ describe("Step 3 panels and buttons (GameView.panels, GameView.revealed, Game.pr
     };
     const gameStaleUndo = await openGame({
       id: "stale-undo",
-      library,
+      packages: pkgs,
       store: slowUndoStore,
       models: {
         host: scriptedModel(["开场。", "第二回合。"]),
@@ -952,7 +952,7 @@ describe("Step 3 panels and buttons (GameView.panels, GameView.revealed, Game.pr
     };
     const gameAba = await openGame({
       id: "stale-aba",
-      library,
+      packages: pkgs,
       store: slowAbaStore,
       models: {
         host: scriptedModel(["开场。", "旧第二回合。", "新第二回合。"]),
@@ -1016,14 +1016,14 @@ describe("Step 3 panels and buttons (GameView.panels, GameView.revealed, Game.pr
       ],
     });
     const shop = loadPackage(files({ "package.yaml": SHOP_PLUGIN_YAML }));
-    const library = buildLibrary([world, shop]);
+    const pkgs = [world, shop];
 
     // A: Non-spoiling condition trigger fires immediately; spoiling condition trigger is held until Turn 2 start!
     const storeA = memoryStore();
     const hostA = scriptedModel(["开场。", "第二回合：揭晓秘密。"]);
     const gA = await openGame({
       id: "chain-and-spoil",
-      library,
+      packages: pkgs,
       store: storeA,
       models: {
         host: hostA,
@@ -1060,7 +1060,7 @@ describe("Step 3 panels and buttons (GameView.panels, GameView.revealed, Game.pr
     const hostB = scriptedModel(["开场。", "尾声。"]);
     const gB = await openGame({
       id: "direct-reveal-end",
-      library,
+      packages: pkgs,
       store: memoryStore(),
       models: {
         host: hostB,
@@ -1154,7 +1154,7 @@ describe("Step 3 panels and buttons (GameView.panels, GameView.revealed, Game.pr
 
     const game = await openGame({
       id: "ui-errors",
-      library: buildLibrary([world, quests, shop, noBtnPlugin]),
+      packages: [world, quests, shop, noBtnPlugin],
       store: memoryStore(),
       models: {
         host: scriptedModel(["开场。"]),
@@ -1240,7 +1240,7 @@ describe("Step 3 panels and buttons (GameView.panels, GameView.revealed, Game.pr
     const store = memoryStore();
     const g1 = await openGame({
       id: "press-current-turn-pkgs",
-      library: buildLibrary([world, shop]),
+      packages: [world, shop],
       store,
       models: {
         host: scriptedModel(["开场。"]),
@@ -1254,7 +1254,7 @@ describe("Step 3 panels and buttons (GameView.panels, GameView.revealed, Game.pr
     // Reopen WITH `addon` before Turn 2: Turn 1's view & press MUST stay on `[world, shop]`!
     const g2 = await openGame({
       id: "press-current-turn-pkgs",
-      library: buildLibrary([world, shop, addon]),
+      packages: [world, shop, addon],
       store,
       models: {
         host: scriptedModel(["第二回合。"]),
@@ -1325,7 +1325,7 @@ describe("Step 3 panels and buttons (GameView.panels, GameView.revealed, Game.pr
     const store = memoryStore();
     const g1 = await openGame({
       id: "unbound-revealed-redact",
-      library: buildLibrary([world, quests]),
+      packages: [world, quests],
       store,
       models: {
         host: scriptedModel([
@@ -1358,7 +1358,7 @@ describe("Step 3 panels and buttons (GameView.panels, GameView.revealed, Game.pr
     // Reopen WITHOUT type plugin -> custom data withheld (no `步骤丙`), name/text kept!
     const gNoType = await openGame({
       id: "unbound-revealed-redact",
-      library: buildLibrary([world]),
+      packages: [world],
       store,
       models: { host: scriptedModel([]), keeper: scriptedModel([]) },
     });
@@ -1374,7 +1374,7 @@ describe("Step 3 panels and buttons (GameView.panels, GameView.revealed, Game.pr
     // Reopen WITH ambiguous second type plugin -> still withheld after Turn 3 (where both plugins are active)!
     const gAmb = await openGame({
       id: "unbound-revealed-redact",
-      library: buildLibrary([world, quests, dupQuests]),
+      packages: [world, quests, dupQuests],
       store,
       models: {
         host: scriptedModel(["第三回合。"]),
@@ -1427,7 +1427,7 @@ describe("Step 3 panels and buttons (GameView.panels, GameView.revealed, Game.pr
     const shop = loadPackage(files({ "package.yaml": SHOP_PLUGIN_YAML }));
     const game = await openGame({
       id: "press-snapshot-target",
-      library: buildLibrary([world, shop]),
+      packages: [world, shop],
       store: memoryStore(),
       models: {
         host: scriptedModel(["开场。"]),
@@ -1510,7 +1510,7 @@ describe("Step 3 panels and buttons (GameView.panels, GameView.revealed, Game.pr
 
     const game = await openGame({
       id: "unlocked-button-no-double",
-      library: buildLibrary([world, shop]),
+      packages: [world, shop],
       store,
       models: { host, keeper },
     });
@@ -1591,7 +1591,7 @@ describe("Step 3 panels and buttons (GameView.panels, GameView.revealed, Game.pr
     const store = memoryStore();
     const g1 = await openGame({
       id: "revealed-turn-pkg-scope",
-      library: buildLibrary([world, qs]),
+      packages: [world, qs],
       store,
       models: {
         host: scriptedModel([
@@ -1622,7 +1622,7 @@ describe("Step 3 panels and buttons (GameView.panels, GameView.revealed, Game.pr
     // `plain#quest` MUST NOT bind early or expose `步骤丙`, neither right on reopen nor after play + undo(2)!
     const gPlain = await openGame({
       id: "revealed-turn-pkg-scope",
-      library: buildLibrary([world, plain]),
+      packages: [world, plain],
       store,
       models: {
         host: scriptedModel(["第三回合。"]),
@@ -1651,7 +1651,7 @@ describe("Step 3 panels and buttons (GameView.panels, GameView.revealed, Game.pr
     // (bound to `qs#quest` with `[步骤甲, 步骤乙]`, hiding `步骤丙`); on Turn 3 ambiguity clears `data`.
     const gDup = await openGame({
       id: "revealed-turn-pkg-scope",
-      library: buildLibrary([world, qs, dup]),
+      packages: [world, qs, dup],
       store,
       models: {
         host: scriptedModel(["第三回合。"]),
@@ -1707,7 +1707,7 @@ describe("Step 3 panels and buttons (GameView.panels, GameView.revealed, Game.pr
     const shop = loadPackage(files({ "package.yaml": SHOP_PLUGIN_YAML }));
     const game = await openGame({
       id: "turn-zero-no-button",
-      library: buildLibrary([world, shop]),
+      packages: [world, shop],
       store: memoryStore(),
       models: {
         host: scriptedModel(["开场。"]),

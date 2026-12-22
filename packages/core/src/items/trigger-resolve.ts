@@ -104,6 +104,137 @@ export function resolveTrigger(
       };
 }
 
+export interface InheritedFields {
+  readonly event: boolean;
+  readonly when: boolean;
+  readonly repeat: boolean;
+  readonly chance: boolean;
+}
+
+/**
+ * Merges a resolved extension trigger with the world trigger it replaces:
+ * keeps the original ref for bookkeeping and the extension's package for
+ * execution permissions, inherits omitted `event`/`when`/`repeat`/`chance`
+ * (keeping the world's permissions for inherited `when`), and forbids relaxing
+ * `repeat: "once"`.
+ */
+export function mergeReplacedTrigger(
+  ext: TriggerItem,
+  orig: TriggerItem,
+  report: Report,
+):
+  | { readonly trigger: TriggerItem; readonly inherited: InheritedFields }
+  | undefined {
+  let ok = true;
+  const fail = (message: string, field?: string) => {
+    ok = false;
+    report(message, field ? { field } : undefined);
+  };
+
+  if (
+    orig.repeat === "once" &&
+    ext.repeat !== undefined &&
+    ext.repeat !== "once"
+  ) {
+    fail(
+      `cannot relax "repeat: once" of replaced trigger "${orig.ref}"`,
+      "repeat",
+    );
+  }
+  const inheritedWhen = ext.when === undefined && orig.when !== undefined;
+  const when = ext.when ?? orig.when;
+  const whenPackage = inheritedWhen ? orig.package : undefined;
+
+  if (ext.forbid !== undefined) {
+    if (orig.event !== undefined) {
+      fail('cannot replace an "event" trigger with "forbid"', "forbid");
+    }
+    if (orig.repeat === "once") {
+      fail(
+        `cannot replace a "repeat: once" trigger ("${orig.ref}") with "forbid"`,
+        "forbid",
+      );
+    }
+    if (when === undefined) {
+      fail('"forbid" requires "when"', "forbid");
+    }
+    if (!ok) return undefined;
+    return {
+      trigger: {
+        ...ext,
+        ref: orig.ref,
+        id: orig.id,
+        replaces: orig.ref,
+        when,
+        ...(whenPackage !== undefined ? { whenPackage } : {}),
+        event: undefined,
+        repeat: undefined,
+        chance: undefined,
+        outcomes: [],
+        forbid: ext.forbid,
+      },
+      inherited: {
+        event: false,
+        when: inheritedWhen,
+        repeat: false,
+        chance: false,
+      },
+    };
+  }
+
+  const inheritedEvent = ext.event === undefined && orig.event !== undefined;
+  const event = ext.event ?? orig.event;
+  const inheritedRepeat = ext.repeat === undefined && orig.repeat !== undefined;
+  const repeat = ext.repeat ?? orig.repeat;
+  const inheritedChance = ext.chance === undefined && orig.chance !== undefined;
+  const chance = ext.chance ?? orig.chance;
+
+  if (when === undefined && event === undefined) {
+    fail('trigger needs "when" or "event"');
+  }
+  if (ext.outcomes.length > 1 && event === undefined) {
+    fail('"cases" requires "event"', "cases");
+  }
+  if (repeat === "every-turn") {
+    if (event !== undefined) {
+      fail('"every-turn" cannot be used with "event"', "repeat");
+    }
+    for (const outcome of ext.outcomes) {
+      for (const action of outcome.do) {
+        if (action.kind === "reveal" || action.kind === "end") {
+          fail(
+            `"every-turn" trigger cannot use "${action.kind}"`,
+            action.field,
+          );
+        }
+      }
+    }
+  }
+
+  if (!ok) return undefined;
+  return {
+    trigger: {
+      ...ext,
+      ref: orig.ref,
+      id: orig.id,
+      replaces: orig.ref,
+      ...(when !== undefined ? { when } : {}),
+      ...(whenPackage !== undefined ? { whenPackage } : {}),
+      ...(event !== undefined ? { event } : {}),
+      ...(repeat !== undefined ? { repeat } : {}),
+      ...(chance !== undefined ? { chance } : {}),
+      outcomes: ext.outcomes,
+      forbid: undefined,
+    },
+    inherited: {
+      event: inheritedEvent,
+      when: inheritedWhen,
+      repeat: inheritedRepeat,
+      chance: inheritedChance,
+    },
+  };
+}
+
 /** Checks package scope before lookup so out-of-scope errors never leak secrets. */
 function checkScope(
   rawRef: string,
@@ -284,7 +415,12 @@ export function resolveAction(
   if (action.kind === "set" || action.kind === "add") {
     const t = resolveState(action.state, ctx, false, sr);
     if (!t) return undefined;
-    if (t.state.byOwner && t.state.package !== ctx.from)
+    // Plugin triggers/effects may write public locked states in `needs` (gated by player consent).
+    if (
+      t.state.byOwner &&
+      t.state.package !== ctx.from &&
+      !(ctx.kind === "plugin" && ctx.needs.has(t.state.package))
+    )
       return sr(
         `state "${t.state.ref}" has by: owner and can only be changed by "${t.state.package}"`,
       );
@@ -344,7 +480,12 @@ function resolveThingRef(
     sr(`"${raw}" is a ${item.type}, not a thing`, { field: "thing" });
     return undefined;
   }
-  if (checkOwner && item.byOwner && item.package !== ctx.from) {
+  if (
+    checkOwner &&
+    item.byOwner &&
+    item.package !== ctx.from &&
+    !(ctx.kind === "plugin" && ctx.needs.has(item.package))
+  ) {
     sr(
       `thing "${item.ref}" has by: owner and can only be given by "${item.package}"`,
       { field: "thing" },

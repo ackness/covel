@@ -13,7 +13,23 @@ import {
   type Limits,
   type TurnCallCache,
 } from "./agents/index.js";
-import { isValidLanguage } from "./items/index.js";
+import {
+  collectConsentForPackage,
+  resolveGameLibraries,
+  samePendingData,
+  type AgreeChoices,
+  type AgreeResult,
+  type ConsentItem,
+  type PendingConsent,
+  type PendingPackage,
+  type ReplaceChoiceOption,
+  type ReplaceConflict,
+} from "./consent.js";
+import {
+  assembleLibrary,
+  isValidLanguage,
+  prepareCode,
+} from "./items/index.js";
 import {
   normalizeActions,
   prepareOpening,
@@ -30,6 +46,7 @@ import {
 } from "./panels.js";
 import {
   cmpRef,
+  copyItem,
   Draft,
   errorMessage,
   foldLog,
@@ -44,22 +61,30 @@ import {
   runEveryTurnTriggers,
   runTurnEnds,
 } from "./triggers/index.js";
-import type {
-  BuiltLibrary,
-  DecisionModel,
-  GameStore,
-  Library,
-  LogEntry,
-  LogEvent,
-  Model,
-  PlayerAction,
-  Problem,
-  StoryPackage,
+import {
+  SESSION,
+  type DecisionModel,
+  type GameStore,
+  type Item,
+  type Json,
+  type Library,
+  type LoadedPackage,
+  type LogEntry,
+  type LogEvent,
+  type Model,
+  type PackageCode,
+  type PlayerAction,
+  type Problem,
+  type StoryPackage,
 } from "./types.js";
+import { sameJson } from "./values.js";
 
 const MAX_KEEPER_CATCHUP = 3;
 export {
   DEFAULT_LIMITS,
+  type AgreeChoices,
+  type AgreeResult,
+  type ConsentItem,
   type Ending,
   type GameView,
   type HeldThing,
@@ -70,13 +95,18 @@ export {
   type PanelButton,
   type PanelCell,
   type PanelRow,
+  type PendingConsent,
+  type PendingPackage,
   type PressRefusal,
   type PressResult,
+  type ReplaceChoiceOption,
+  type ReplaceConflict,
 };
 
 export interface OpenGameOptions {
   readonly id: string;
-  readonly library: BuiltLibrary;
+  readonly packages: readonly LoadedPackage[];
+  readonly code?: ReadonlyMap<string, PackageCode>;
   readonly store: GameStore;
   readonly models: {
     readonly host: Model;
@@ -106,6 +136,12 @@ export interface TurnResult {
 }
 
 export interface Game {
+  /** Active library as it stands now (updates after agree or undo). */
+  readonly library: Library;
+  /** Extensions waiting for player consent and any replacement conflicts. */
+  pending(): PendingConsent;
+  /** Commits player consent for the manifest returned by `pending()`, taking effect next turn. */
+  agree(manifest: PendingConsent, choices?: AgreeChoices): Promise<AgreeResult>;
   /** Current values, characters, stories and choices; without secrets. */
   view(): GameView;
   /** The opening, when the log is empty. Uses library.start. */
@@ -124,6 +160,41 @@ export interface Game {
   }): Promise<PressResult>;
 }
 
+const sameStoryPackages = (
+  a: readonly StoryPackage[],
+  b: readonly StoryPackage[],
+): boolean =>
+  a.length === b.length &&
+  a.every((p, i) => p.id === b[i]!.id && p.rules === b[i]!.rules);
+
+const sameStringRecord = (
+  a: Readonly<Record<string, string>>,
+  b: Readonly<Record<string, string>>,
+): boolean => {
+  const ka = Object.keys(a);
+  const kb = Object.keys(b);
+  return (
+    ka.length === kb.length &&
+    ka.every((k) => Object.hasOwn(b, k) && a[k] === b[k])
+  );
+};
+
+const sameAgreedRecord = (
+  a: Readonly<Record<string, readonly Json[]>>,
+  b: Readonly<Record<string, readonly Json[]>>,
+): boolean => {
+  const ka = Object.keys(a);
+  const kb = Object.keys(b);
+  return (
+    ka.length === kb.length &&
+    ka.every(
+      (k) =>
+        Object.hasOwn(b, k) &&
+        a[k]!.length === b[k]!.length &&
+        a[k]!.every((v, i) => sameJson(v, b[k]![i]!)),
+    )
+  );
+};
 const toEntries = (
   afterSeq: number,
   turn: number,
@@ -158,19 +229,62 @@ function recordStoryPackages(lib: Library): StoryPackage[] {
     );
 }
 
+/** Collects newly appearing non-world characters, places and things for `packages.brought`. */
+function collectNewBrought(
+  lib: Library,
+  worldPkg: string,
+  prevBrought: ReadonlyMap<string, Item>,
+): Item[] {
+  const out: Item[] = [];
+  for (const item of lib.items.values()) {
+    if (
+      item.type !== "character" &&
+      item.type !== "place" &&
+      item.type !== "thing"
+    ) {
+      continue;
+    }
+    if (item.package === worldPkg || item.package === SESSION) continue;
+    if (prevBrought.has(item.ref)) continue;
+    out.push({ ...copyItem(item), source: undefined });
+  }
+  out.sort((a, b) => cmpRef(a.ref, b.ref));
+  return out;
+}
+
 export async function openGame(options: OpenGameOptions): Promise<Game> {
-  const { id, library, store, models } = options;
+  const { id, packages, store, models } = options;
   const limits = resolveLimits(options.limits);
   if (options.language !== undefined && !isValidLanguage(options.language)) {
     throw new Error(
       `Invalid language "${options.language}": must be one line of at most 40 letters, marks, digits, spaces, "-", "_", "(" or ")"`,
     );
   }
+
+  const preparedCode = prepareCode(packages, options.code);
+  const initial = await store.read(id);
+  let revision = initial.revision;
+  let entries: LogEntry[] = [...initial.entries];
+  let state = foldLog(entries);
+
+  const buildCurrent = (lang?: string) =>
+    resolveGameLibraries({
+      packages,
+      preparedCode,
+      brought: state.packages?.brought,
+      agreed: state.packages?.agreed ?? {},
+      replacing: state.packages?.replacing ?? {},
+      revision,
+      language: lang ?? options.language,
+    });
+  let resolved = buildCurrent();
+  let assembled = resolved.active;
+  let library = assembled.library;
   if (!library.start || !library.items.has(library.start))
     throw new Error("Cannot open game: library has no valid start item");
 
   const startRef = library.start;
-  const worldPkg = packageOf(startRef);
+  const worldPkg = packageOf(startRef)!;
   const language =
     options.language ??
     library.packages.find((p) => p.id === worldPkg)?.language ??
@@ -178,12 +292,8 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
     "English";
   const random = options.random ?? Math.random;
   const judgeModel = models.judge ?? models.keeper;
-  const abilityRegistry = buildAbilityRegistry(library);
+  let abilityRegistry = buildAbilityRegistry(library);
 
-  const initial = await store.read(id);
-  let revision = initial.revision;
-  let entries: LogEntry[] = [...initial.entries];
-  let state = foldLog(entries);
   let tail: Promise<void> = Promise.resolve();
   let pendingSettle: Promise<{
     readonly ok: boolean;
@@ -194,28 +304,62 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
   /** Incremented whenever play or undo moves the timeline, so queued presses go stale even across undo+play. */
   let turnEpoch = 0;
 
-  const currentPkgIds = library.packages.map((p) => p.id);
-  const currentPkgSet = new Set(currentPkgIds);
-  const currentStoryPackages = recordStoryPackages(library);
-  const subsetLibraries = new Map<string, Library>();
+  const subsetLibraries = new Map<number, Library>();
+  let pendingRevision = revision;
+  let pendingPackagesRef = state.packages;
+  const syncLibrary = (): void => {
+    resolved = buildCurrent(language);
+    assembled = resolved.active;
+    library = assembled.library;
+    abilityRegistry = buildAbilityRegistry(library);
+    subsetLibraries.clear();
+    pendingRevision = revision;
+    pendingPackagesRef = state.packages;
+  };
+  const currentPending = (): PendingConsent => {
+    if (pendingRevision !== revision || pendingPackagesRef !== state.packages) {
+      resolved = buildCurrent(language);
+      pendingRevision = revision;
+      pendingPackagesRef = state.packages;
+    }
+    return resolved.pending;
+  };
+
   const libraryFor = (turn: number): Library => {
-    const recorded = state.storyPackages.get(turn);
-    if (!recorded) return library;
-    const allowed = new Set(recorded.map((p) => p.id));
-    if (currentPkgIds.every((pkgId) => allowed.has(pkgId))) return library;
-    const key = recorded.map((p) => p.id).join("\0");
-    let sub = subsetLibraries.get(key);
+    const snap = state.storyPackages.get(turn);
+    if (!snap) return library;
+    const allowed = new Set(snap.use.map((p) => p.id));
+    const currentIds = library.packages.map((p) => p.id);
+    if (
+      snap === state.packages &&
+      currentIds.length === allowed.size &&
+      currentIds.every((pkgId) => allowed.has(pkgId)) &&
+      sameStringRecord(snap.replacing, state.packages?.replacing ?? {})
+    ) {
+      return library;
+    }
+    let sub = subsetLibraries.get(turn);
     if (!sub) {
-      sub = library.only(allowed);
-      subsetLibraries.set(key, sub);
+      const subset = [...assembled.active.values()].filter((p) =>
+        allowed.has(p.info!.id),
+      );
+      sub = assembleLibrary(subset, {
+        preparedCode,
+        keepWorldOnIdCollision: true,
+        brought: snap.brought,
+        replacing: snap.replacing,
+        sanitizeForPlayer: true,
+      }).library;
+      subsetLibraries.set(turn, sub);
     }
     return sub;
   };
   const missingRulePackagesFor = (turn: number): string[] => {
-    const recorded = state.storyPackages.get(turn);
-    if (!recorded) return [];
-    return recorded
-      .filter((p) => p.rules && !currentPkgSet.has(p.id))
+    const snap = state.storyPackages.get(turn);
+    if (!snap) return [];
+    const rebuiltIds = new Set(libraryFor(turn).packages.map((p) => p.id));
+    return snap.use
+      .filter((p) => p.rules && !rebuiltIds.has(p.id))
       .map((p) => p.id);
   };
   /**
@@ -420,8 +564,9 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
     const missingProblems: Problem[] = [];
     // Missing rule packages are persisted on `kept.without` instead; only missing material packages emit a notice.
     if (recorded !== undefined && missingRulePackagesFor(turn).length === 0) {
-      for (const { id: pkgId } of recorded) {
-        if (!currentPkgSet.has(pkgId)) {
+      const rebuiltIds = new Set(libraryFor(turn).packages.map((p) => p.id));
+      for (const { id: pkgId } of recorded.use) {
+        if (!rebuiltIds.has(pkgId)) {
           missingProblems.push({
             level: "notice",
             package: pkgId,
@@ -454,6 +599,27 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
       : timeout;
 
     const hostDraft = new Draft(library, state, turn);
+    const nextUse = recordStoryPackages(library);
+    const prevPackages = state.packages;
+    const newBrought = collectNewBrought(
+      library,
+      worldPkg,
+      prevPackages?.brought ?? new Map(),
+    );
+    if (
+      !prevPackages ||
+      !sameStoryPackages(nextUse, prevPackages.use) ||
+      newBrought.length > 0
+    ) {
+      hostDraft.push({
+        type: "packages",
+        use: nextUse,
+        agreed: prevPackages?.agreed ?? {},
+        replacing: prevPackages?.replacing ?? {},
+        brought: newBrought,
+        mine: prevPackages?.mine ?? [],
+      });
+    }
     const budget = createCallBudget(limits.hostCalls);
     const callCache = createTurnCallCache();
 
@@ -496,7 +662,6 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
       actions,
       text: hostRes.story,
       choices: [...hostRes.choices],
-      packages: currentStoryPackages,
     });
     const hostEntries = toEntries(state.seq, turn, hostDraft.events);
     revision = await store.append(id, revision, hostEntries);
@@ -526,10 +691,174 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
   }
 
   return {
+    get library() {
+      return library;
+    },
+    pending: () => currentPending(),
+    agree: (manifest, choices) =>
+      enqueue(async (): Promise<AgreeResult> => {
+        await pendingSettle;
+        const current = currentPending();
+        if (state.unsettledTurn !== undefined) {
+          return {
+            ok: false,
+            reason: "unsettled",
+            pending: current,
+            message:
+              "The previous turn is not settled yet; continue playing or undo before changing extensions.",
+          };
+        }
+        if (!samePendingData(manifest, current)) {
+          return {
+            ok: false,
+            reason: "stale",
+            pending: current,
+            message:
+              "Pending consent changed; review the updated manifest before agreeing.",
+          };
+        }
+        if (current.packages.length === 0 && current.conflicts.length === 0) {
+          return { ok: true };
+        }
+
+        const pendingById = new Map(current.packages.map((p) => [p.id, p]));
+        const chosenPkgIds =
+          choices?.packages !== undefined
+            ? [
+                ...new Set(
+                  choices.packages.filter((pid) => pendingById.has(pid)),
+                ),
+              ]
+            : current.packages.map((p) => p.id);
+
+        const prevAgreed = state.packages?.agreed ?? {};
+        const prevReplacing = state.packages?.replacing ?? {};
+        const nextAgreed: Record<string, readonly Json[]> = { ...prevAgreed };
+        for (const pid of chosenPkgIds) {
+          nextAgreed[pid] = pendingById.get(pid)!.items.map((i) => i.data);
+        }
+
+        const sim = resolveGameLibraries({
+          packages,
+          preparedCode,
+          brought: state.packages?.brought,
+          agreed: nextAgreed,
+          replacing: prevReplacing,
+          revision,
+          language,
+        });
+
+        // Verify no chosen package gained unseen cross-package writes under this subset,
+        // and store only the items actually active so inactive rules are never pre-authorized.
+        for (const pid of chosenPkgIds) {
+          if (!sim.active.active.has(pid)) {
+            if (Object.hasOwn(prevAgreed, pid))
+              nextAgreed[pid] = prevAgreed[pid]!;
+            else delete nextAgreed[pid];
+            continue;
+          }
+          const shown = pendingById.get(pid)!.items;
+          const actual = collectConsentForPackage(pid, sim.active, language);
+          const unseen = actual.items.some(
+            (a) => !shown.some((s) => sameJson(s.data, a.data)),
+          );
+          if (unseen) {
+            return {
+              ok: false,
+              reason: "stale",
+              pending: current,
+              message: `Selecting this subset changed what "${pid}" modifies; review the updated manifest.`,
+            };
+          }
+          nextAgreed[pid] = actual.items.map((i) => i.data);
+        }
+
+        const conflictTargets = new Set(current.conflicts.map((c) => c.target));
+        const nextReplacing: Record<string, string> = { ...prevReplacing };
+        for (const [target, candidates] of sim.active.replacements) {
+          const candIds = candidates.map((c) => c.package);
+          const explicit =
+            choices?.replacing && Object.hasOwn(choices.replacing, target)
+              ? choices.replacing[target]
+              : undefined;
+          if (explicit !== undefined) {
+            if (!candIds.includes(explicit)) {
+              return {
+                ok: false,
+                reason: "conflict",
+                pending: current,
+                message: `Invalid replacement choice "${explicit}" for "${target}".`,
+              };
+            }
+            nextReplacing[target] = explicit;
+          } else if (candidates.length === 1) {
+            const onlyPkg = candidates[0]!.package;
+            // Preserve a prior choice for an uninstalled extension rather than letting another silently take over.
+            if (
+              !Object.hasOwn(nextReplacing, target) ||
+              chosenPkgIds.includes(onlyPkg)
+            ) {
+              nextReplacing[target] = onlyPkg;
+            }
+          } else if (candidates.length > 1) {
+            const existing = Object.hasOwn(nextReplacing, target)
+              ? nextReplacing[target]
+              : undefined;
+            if (
+              conflictTargets.has(target) ||
+              existing === undefined ||
+              !candIds.includes(existing)
+            ) {
+              return {
+                ok: false,
+                reason: "conflict",
+                pending: current,
+                message: `Choose one extension to replace "${target}": ${candIds.join(", ")}.`,
+              };
+            }
+          }
+        }
+
+        const finalRes = resolveGameLibraries({
+          packages,
+          preparedCode,
+          brought: state.packages?.brought,
+          agreed: nextAgreed,
+          replacing: nextReplacing,
+          revision,
+          language,
+        });
+        const nextUse = recordStoryPackages(finalRes.active.library);
+        if (
+          state.packages &&
+          sameStoryPackages(nextUse, state.packages.use) &&
+          sameAgreedRecord(nextAgreed, state.packages.agreed) &&
+          sameStringRecord(nextReplacing, state.packages.replacing)
+        ) {
+          return { ok: true };
+        }
+
+        const nextEntries = toEntries(state.seq, state.turn, [
+          {
+            type: "packages",
+            use: nextUse,
+            agreed: nextAgreed,
+            replacing: nextReplacing,
+            brought: [],
+            mine: state.packages?.mine ?? [],
+          },
+        ]);
+        revision = await store.append(id, revision, nextEntries);
+        entries = [...entries, ...nextEntries];
+        state = foldLog(entries);
+        syncLibrary();
+        return { ok: true };
+      }),
     view: () => buildView(library, state, libraryFor(state.turn)),
     start: (player) =>
       enqueue(async () => {
-        if (entries.length > 0) throw new Error("Game has already started");
+        if (state.stories.length > 0)
+          throw new Error("Game has already started");
         return runTurn([], { opening: { player } });
       }),
     play: (actions, playOpts) =>
@@ -552,11 +881,12 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
         if (targetSeq < state.seq) turnEpoch++;
         entries = entries.filter((e) => e.seq <= targetSeq);
         state = foldLog(entries);
+        syncLibrary();
         recovered = recovered.filter((r) => r.turn <= toTurn);
       }),
     press: ({ view, item }) => {
       const pressedEpoch = turnEpoch;
-      if (state.turn === 0) {
+      if (state.stories.length === 0) {
         return Promise.reject(
           new Error("Cannot press button: game has not started yet"),
         );

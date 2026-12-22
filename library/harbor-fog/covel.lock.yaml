@@ -1,0 +1,14 @@
+# Written by "covel rules". Change the sentence, not this file.
+rules:
+  - sentence: 起雾时，每回合灯油减 5。
+    confirmed: true
+    items:
+      - type: trigger
+        id: fog-drains-oil
+        name: 起雾耗油
+        when:
+          fog: true
+        repeat: every-turn
+        do:
+          - add:
+              mist-harbor#lamp-oil: -5

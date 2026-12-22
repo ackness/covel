@@ -9,9 +9,10 @@ import path from "node:path";
 import {
   openGame,
   type DecisionModel,
-  type BuiltLibrary,
+  type LoadedPackage,
   type Model,
   type OpeningPlayer,
+  type PackageCode,
   type Problem,
 } from "@covel/core";
 import { judgeFromSlot, modelFromSlot } from "./model.js";
@@ -56,7 +57,8 @@ export async function runTrialGame(params: {
   readonly arm: string;
   readonly run: number;
   readonly runDir: string;
-  readonly library: BuiltLibrary;
+  readonly packages: readonly LoadedPackage[];
+  readonly code?: ReadonlyMap<string, PackageCode>;
   readonly modelsConfig: RunGameModelsConfig;
   readonly counter: CallCounter;
 }): Promise<GameMetrics> {
@@ -68,7 +70,8 @@ export async function runTrialGame(params: {
     arm,
     run,
     runDir,
-    library,
+    packages,
+    code,
     modelsConfig,
     counter,
   } = params;
@@ -150,7 +153,8 @@ export async function runTrialGame(params: {
 
   const game = await openGame({
     id: gameId,
-    library,
+    packages,
+    code,
     store,
     models: {
       host: hostWrapped.model,
@@ -160,6 +164,21 @@ export async function runTrialGame(params: {
     language,
     random: modelsConfig.random,
   });
+
+  const pending = game.pending();
+  if (pending.packages.length > 0 || pending.conflicts.length > 0) {
+    if (pending.conflicts.length > 0) {
+      throw new Error(
+        `Arm "${arm}" has conflicting replacements for ${pending.conflicts.map((c) => c.target).join(", ")}`,
+      );
+    }
+    const agreed = await game.agree(pending);
+    if (!agreed.ok) {
+      throw new Error(
+        `Arm "${arm}" failed to enable extensions: ${agreed.message}`,
+      );
+    }
+  }
 
   const rawTurns: TurnRecord[] = [];
   let gameStopped: string | undefined;
@@ -249,7 +268,13 @@ export async function runTrialGame(params: {
   };
   writeFileSync(
     path.join(runDir, "turns.md"),
-    renderTurnsMarkdown({ trialName, arm, run, library, turns }),
+    renderTurnsMarkdown({
+      trialName,
+      arm,
+      run,
+      library: game.library,
+      turns,
+    }),
     "utf-8",
   );
   if (complete) {
