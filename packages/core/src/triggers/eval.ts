@@ -1,6 +1,6 @@
 /** Three-valued evaluation of trigger conditions; unknown stays unknown under `not`. */
-import { parseRef } from "../refs.js";
-import { resolveItem, traversePath, type Draft } from "../state/index.js";
+import { locate } from "../items/index.js";
+import { traversePath, type Draft } from "../state/index.js";
 import type { Comparison, Condition, Json } from "../types.js";
 import { isRecord, sameJson } from "../values.js";
 
@@ -10,12 +10,9 @@ function compare(value: Json | undefined, test: Comparison): Tri {
   if (value === undefined || value === null) return "unknown";
   if (test.is !== undefined && !sameJson(value, test.is)) return "false";
   if (test.not !== undefined && sameJson(value, test.not)) return "false";
-  if (test.min !== undefined && (typeof value !== "number" || value < test.min))
-    return "false";
-  if (test.max !== undefined && (typeof value !== "number" || value > test.max))
-    return "false";
-  if (test.in !== undefined && !test.in.some((c) => sameJson(value, c)))
-    return "false";
+  if (test.min !== undefined && (typeof value !== "number" || value < test.min)) return "false";
+  if (test.max !== undefined && (typeof value !== "number" || value > test.max)) return "false";
+  if (test.in !== undefined && !test.in.some((c) => sameJson(value, c))) return "false";
   if (test.has !== undefined) {
     if (Array.isArray(value)) {
       const hit = value.some(
@@ -27,11 +24,8 @@ function compare(value: Json | undefined, test: Comparison): Tri {
       );
       if (!hit) return "false";
     } else if (isRecord(value)) {
-      if (typeof test.has !== "string" || !Object.hasOwn(value, test.has))
-        return "false";
-    } else {
-      return "false";
-    }
+      if (typeof test.has !== "string" || !Object.hasOwn(value, test.has)) return "false";
+    } else return "false";
   }
   return "true";
 }
@@ -66,32 +60,18 @@ export function evaluateCondition(
   }
   if (condition.state === "turn") return compare(turn, condition.test);
 
-  const parsed = parseRef(condition.state);
-  if (!parsed) return "unknown";
-  const raw = parsed.package ? `${parsed.package}#${parsed.id}` : parsed.id;
-  const stRes = resolveItem(draft.library, draft.state.created, raw, {
-    from: fromPackage,
-    expectedType: "state",
-  });
-  if (!stRes.ok) return "unknown";
-  const st = draft.getItem(stRes.ref);
-  if (!st || st.type !== "state") return "unknown";
-
+  const loc = locate(draft.library, condition.state, fromPackage);
+  if (typeof loc === "string") return "unknown";
   const readAt = (charRef?: string) => {
-    const whole = draft.getWhole(st, charRef);
-    return parsed.path.length === 0 ? whole : traversePath(whole, parsed.path);
+    const whole = draft.getWhole(loc.state, charRef);
+    return loc.path.length === 0 ? whole : traversePath(whole, loc.path);
   };
 
-  if (parsed.key === "*") {
-    if (st.each !== "character") return "unknown";
+  if (loc.key === "*") {
     const chars = new Set(
-      draft
-        .allItems()
-        .filter((i) => i.type === "character")
-        .map((i) => i.ref),
+      [...draft.library.items.values()].filter((i) => i.type === "character").map((i) => i.ref),
     );
-    for (const k of draft.state.eachValues.get(st.ref)?.keys() ?? [])
-      chars.add(k);
+    for (const k of draft.state.eachValues.get(loc.state.ref)?.keys() ?? []) chars.add(k);
     if (chars.size === 0) return "unknown";
     let unknown = false;
     for (const charRef of chars) {
@@ -101,15 +81,5 @@ export function evaluateCondition(
     }
     return unknown ? "unknown" : "false";
   }
-
-  if (st.each === "character") {
-    if (!parsed.key) return "unknown";
-    const chRes = resolveItem(draft.library, draft.state.created, parsed.key, {
-      from: fromPackage,
-      expectedType: "character",
-    });
-    return chRes.ok ? compare(readAt(chRes.ref), condition.test) : "unknown";
-  }
-
-  return parsed.key ? "unknown" : compare(readAt(), condition.test);
+  return compare(readAt(loc.key), condition.test);
 }

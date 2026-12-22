@@ -1,6 +1,6 @@
 /** Builds host messages for prompt caching (static system + history + turn user). */
 import { hostRules } from "../agents/prompts.js";
-import type { CreateSearchFn } from "../deps.js";
+import { createSearch } from "../deps.js";
 import { packageOf, type Draft, type GameState } from "../state/index.js";
 import type {
   CharacterItem,
@@ -27,15 +27,7 @@ import {
 
 const RECENT_TURNS = 8;
 const MAX_RELEVANT = 6;
-const B = {
-  pkg: 4_000,
-  playbooks: 2_000,
-  system: 32_000,
-  earlier: 3_000,
-  turn: 4_000,
-  tells: 2_000,
-  material: 6_000,
-} as const;
+const B = { pkg: 4_000, playbooks: 2_000, system: 32_000, earlier: 3_000, turn: 4_000, tells: 2_000, material: 6_000 } as const;
 
 const typeOf = (i: Item) => (i.type === "other" ? i.typeName : i.type);
 const secretMark = (s: boolean) => (s ? " [secret]" : "");
@@ -44,23 +36,14 @@ const isWorld = (pkg: PackageInfo, lib: Library) =>
 
 function formatPackageBlock(pkg: PackageInfo, library: Library): string {
   const items = [...library.items.values()].filter((i) => i.package === pkg.id);
-  const abilities = [...library.abilities.values()].filter(
-    (a) => a.package === pkg.id,
-  );
-  const sections: string[] = pkg.description
-    ? [neutralizeTags(pkg.description)]
-    : [];
+  const abilities = [...library.abilities.values()].filter((a) => a.package === pkg.id);
+  const sections: string[] = pkg.description ? [neutralizeTags(pkg.description)] : [];
 
-  const always = items.filter(
-    (i): i is NoteItem => i.type === "note" && i.always,
-  );
+  const always = items.filter((i): i is NoteItem => i.type === "note" && i.always);
   if (always.length > 0) {
     sections.push(
       `## Always\n${joinWithinBudget(
-        always.map(
-          (n) =>
-            `### ${neutralizeTags(n.name)} (${n.ref})${secretMark(n.secret)}\n${neutralizeTags(n.text)}`,
-        ),
+        always.map((n) => `### ${neutralizeTags(n.name)} (${n.ref})${secretMark(n.secret)}\n${neutralizeTags(n.text)}`),
         B.pkg,
       )}`,
     );
@@ -82,16 +65,11 @@ function formatPackageBlock(pkg: PackageInfo, library: Library): string {
     sections.push(`## States\n${joinWithinBudget(lines, B.pkg)}`);
   }
 
-  const playbooks = items.filter(
-    (i): i is PlaybookItem => i.type === "playbook",
-  );
+  const playbooks = items.filter((i): i is PlaybookItem => i.type === "playbook");
   if (playbooks.length > 0) {
     sections.push(
       `## Playbooks\n${joinWithinBudget(
-        playbooks.map(
-          (p) =>
-            `- ${p.ref} (${neutralizeTags(p.name)})${secretMark(p.secret)}: ${neutralizeTags(p.summary)}`,
-        ),
+        playbooks.map((p) => `- ${p.ref} (${neutralizeTags(p.name)})${secretMark(p.secret)}: ${neutralizeTags(p.summary)}`),
         B.playbooks,
       )}`,
     );
@@ -107,17 +85,12 @@ function formatPackageBlock(pkg: PackageInfo, library: Library): string {
           i.type !== "trigger" &&
           i.type !== "type",
       )
-      .map(
-        (i) =>
-          `- ${i.ref} [${typeOf(i)}]: ${neutralizeTags(i.name)}${secretMark(i.secret)}`,
-      ),
+      .map((i) => `- ${i.ref} [${typeOf(i)}]: ${neutralizeTags(i.name)}${secretMark(i.secret)}`),
     ...abilities.map(
-      (a) =>
-        `- ${a.ref} [ability]: ${truncateText(neutralizeTags(a.description).replace(/\s+/g, " "), 120, "...")}`,
+      (a) => `- ${a.ref} [ability]: ${truncateText(neutralizeTags(a.description).replace(/\s+/g, " "), 120, "...")}`,
     ),
   ];
-  if (index.length > 0)
-    sections.push(`## Index\n${joinWithinBudget(index, B.pkg)}`);
+  if (index.length > 0) sections.push(`## Index\n${joinWithinBudget(index, B.pkg)}`);
 
   return wrapPackageBlock(pkg.id, sections.join("\n\n") || "(no items)", {
     isWorld: isWorld(pkg, library),
@@ -126,15 +99,10 @@ function formatPackageBlock(pkg: PackageInfo, library: Library): string {
 }
 
 /** Pure system prompt for the host; identical every turn while library is unchanged. */
-export function buildHostSystemMessage(
-  library: Library,
-  language: string,
-): string {
+export function buildHostSystemMessage(library: Library, language: string): string {
   const rules = hostRules(language);
   if (library.packages.length === 0) return rules;
-  const blocks = library.packages.map((pkg) =>
-    formatPackageBlock(pkg, library),
-  );
+  const blocks = library.packages.map((pkg) => formatPackageBlock(pkg, library));
   return `${rules}\n\n${joinWithinBudget(
     blocks,
     Math.max(2_000, B.system - rules.length),
@@ -142,23 +110,22 @@ export function buildHostSystemMessage(
   )}`;
 }
 
-function formatActions(actions: readonly PlayerAction[], draft: Draft): string {
+function formatActions(actions: readonly PlayerAction[], lib: Library): string {
   if (actions.length === 0) return "(no player action)";
   return actions
     .map((a) => {
       if (!a.character) return neutralizeTags(a.text);
-      const item = draft.getItem(a.character);
+      const item = lib.items.get(a.character);
       return `${item ? `${neutralizeTags(item.name)} (${item.ref})` : a.character}: ${neutralizeTags(a.text)}`;
     })
     .join("\n");
 }
 
-function buildHistory(state: GameState, draft: Draft): ModelMessage[] {
+function buildHistory(state: GameState, lib: Library): ModelMessage[] {
   if (state.stories.length === 0) return [];
   const split = Math.max(0, state.stories.length - RECENT_TURNS);
   const older = state.stories.slice(0, split);
   const recent = state.stories.slice(split);
-
   const earlier =
     older.length > 0
       ? `# Earlier turns\n${joinWithinBudget(
@@ -169,9 +136,8 @@ function buildHistory(state: GameState, draft: Draft): ModelMessage[] {
           B.earlier,
         )}\n\n`
       : "";
-
   return recent.flatMap((s, i): ModelMessage[] => {
-    const user = truncateText(formatActions(s.actions, draft), B.turn);
+    const user = truncateText(formatActions(s.actions, lib), B.turn);
     return [
       { role: "user", text: i === 0 && earlier ? `${earlier}${user}` : user },
       { role: "assistant", text: truncateText(s.text, B.turn), toolCalls: [] },
@@ -193,9 +159,7 @@ function formatMaterial(items: readonly Item[], library: Library): string {
       .map((i) =>
         [
           `### ${neutralizeTags(i.name)} (${i.ref}) [${typeOf(i)}]${secretMark(i.secret)}`,
-          i.type === "playbook" && i.summary
-            ? `Summary: ${neutralizeTags(i.summary)}`
-            : "",
+          i.type === "playbook" && i.summary ? `Summary: ${neutralizeTags(i.summary)}` : "",
           i.text ? neutralizeTags(i.text) : "",
           Object.keys(i.data).length > 0 ? `Data: ${formatValue(i.data)}` : "",
         ]
@@ -211,22 +175,16 @@ function formatMaterial(items: readonly Item[], library: Library): string {
   return `# Relevant material\n${joinWithinBudget(blocks, B.material)}`;
 }
 
-export interface HostMessagesOptions {
-  readonly library: Library;
+export function buildHostMessages(opts: {
+  readonly baseLibrary: Library;
   readonly state: GameState;
   readonly draft: Draft;
   readonly language: string;
   readonly actions: readonly PlayerAction[];
-  readonly createSearch: CreateSearchFn;
   readonly opening?: { readonly startItem: Item; readonly playerLine?: string };
-}
-
-export function buildHostMessages(
-  options: HostMessagesOptions,
-): readonly ModelMessage[] {
-  const { library, state, draft, language, actions, createSearch, opening } =
-    options;
-  const all = draft.allItems();
+}): readonly ModelMessage[] {
+  const { baseLibrary, state, draft, language, actions, opening } = opts;
+  const all = [...draft.library.items.values()];
   const states = all.filter((i): i is StateItem => i.type === "state");
   const chars = all.filter((i): i is CharacterItem => i.type === "character");
   const sections: string[] = [];
@@ -234,7 +192,7 @@ export function buildHostMessages(
   if (states.length > 0) {
     const lines = states.map((st) => {
       const extra =
-        !library.items.has(st.ref) && st.rule
+        !baseLibrary.items.has(st.ref) && st.rule
           ? ` | ${formatSpecSummary(st.spec)} — ${neutralizeTags(st.rule)}`
           : "";
       return `- ${st.ref} (${neutralizeTags(st.name)})${secretMark(st.secret)}: ${formatStateValues(st, draft, chars)}${extra}`;
@@ -272,21 +230,18 @@ export function buildHostMessages(
           i.type !== "view",
       )
       .map(itemSearchDoc);
-    for (const hit of createSearch(docs)(
-      query,
-      MAX_RELEVANT - selected.length,
-    )) {
-      const item = draft.getItem(hit.ref);
+    for (const hit of createSearch(docs)(query, MAX_RELEVANT - selected.length)) {
+      const item = draft.library.items.get(hit.ref);
       if (item && !picked.has(item.ref)) {
         selected.push(item);
         picked.add(item.ref);
       }
     }
   }
-  const material = formatMaterial(selected, library);
+  const material = formatMaterial(selected, baseLibrary);
   if (material) sections.push(material);
 
-  const secrets = watchableSentenceTriggers(draft, true);
+  const secrets = watchableSentenceTriggers(draft.library, draft, true);
   if (secrets.length > 0) {
     sections.push(
       `# Secret sentences to watch\n${joinWithinBudget(
@@ -303,20 +258,17 @@ export function buildHostMessages(
   sections.push(
     opening
       ? `# Opening\n${truncateText(
-          [
-            "Begin the story using the opening material above.",
-            opening.playerLine ?? "",
-          ]
+          ["Begin the story using the opening material above.", opening.playerLine ?? ""]
             .filter(Boolean)
             .join("\n"),
           B.turn,
         )}`
-      : `# Players' actions\n${truncateText(formatActions(actions, draft), B.turn)}`,
+      : `# Players' actions\n${truncateText(formatActions(actions, draft.library), B.turn)}`,
   );
 
   return [
-    { role: "system", text: buildHostSystemMessage(library, language) },
-    ...buildHistory(state, draft),
+    { role: "system", text: buildHostSystemMessage(baseLibrary, language) },
+    ...buildHistory(state, draft.library),
     { role: "user", text: sections.join("\n\n") },
   ];
 }

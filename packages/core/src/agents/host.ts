@@ -1,9 +1,6 @@
 /** Host agent turn: kernel tools, dynamic abilities, empty-story retry, <choices>. */
-import {
-  buildHostMessages,
-  watchableSentenceTriggers,
-} from "../context/index.js";
-import type { CoreDeps } from "../deps.js";
+import { buildHostMessages, watchableSentenceTriggers } from "../context/index.js";
+import { parseCreated } from "../items/index.js";
 import type { Draft, GameState } from "../state/index.js";
 import { canTriggerFire, fireTrigger } from "../triggers/index.js";
 import type {
@@ -54,9 +51,7 @@ export const CHANGE_ITEM_SCHEMA = objSchema(
   ["state", "why"],
 );
 
-export const toChangeRequest = (
-  raw: Readonly<Record<string, Json>>,
-): ChangeRequest => ({
+export const toChangeRequest = (raw: Readonly<Record<string, Json>>): ChangeRequest => ({
   state: raw.state as string,
   set: raw.set,
   add: typeof raw.add === "number" ? raw.add : undefined,
@@ -66,19 +61,8 @@ export const toChangeRequest = (
 });
 
 const HOST_TOOLS: readonly ModelTool[] = [
-  {
-    name: "look",
-    description: TOOL_TEXT.look,
-    input: objSchema({ ref: STR, query: STR }, undefined, true),
-  },
-  {
-    name: "change",
-    description: TOOL_TEXT.change,
-    input: objSchema(
-      { changes: { type: "array", items: CHANGE_ITEM_SCHEMA } },
-      ["changes"],
-    ),
-  },
+  { name: "look", description: TOOL_TEXT.look, input: objSchema({ ref: STR, query: STR }, undefined, true) },
+  { name: "change", description: TOOL_TEXT.change, input: objSchema({ changes: { type: "array", items: CHANGE_ITEM_SCHEMA } }, ["changes"]) },
   {
     name: "create",
     description: TOOL_TEXT.create,
@@ -92,10 +76,7 @@ const HOST_TOOLS: readonly ModelTool[] = [
         about: STR,
         keys: STR_LIST,
         value: {},
-        kind: {
-          type: "string",
-          enum: ["number", "text", "flag", "list", "record"],
-        },
+        kind: { type: "string", enum: ["number", "text", "flag", "list", "record"] },
         min: NUM,
         max: NUM,
         options: STR_LIST,
@@ -105,11 +86,7 @@ const HOST_TOOLS: readonly ModelTool[] = [
       ["type", "name"],
     ),
   },
-  {
-    name: "plan",
-    description: TOOL_TEXT.plan,
-    input: objSchema({ text: STR }, ["text"], true),
-  },
+  { name: "plan", description: TOOL_TEXT.plan, input: objSchema({ text: STR }, ["text"], true) },
 ];
 
 const HAPPENED_TOOL: ModelTool = {
@@ -120,14 +97,13 @@ const HAPPENED_TOOL: ModelTool = {
 
 export interface HostTurnOptions {
   readonly turn: number;
-  readonly library: Library;
+  readonly baseLibrary: Library;
   readonly state: GameState;
   readonly draft: Draft;
   readonly language: string;
   readonly actions: readonly PlayerAction[];
   readonly model: Model;
   readonly random: () => number;
-  readonly deps: CoreDeps;
   readonly abilityRegistry: AbilityRegistry;
   readonly budget: TurnBudget;
   readonly callCache: TurnCallCache;
@@ -204,19 +180,16 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
   readonly choices: readonly string[];
   readonly problems: readonly Problem[];
 }> {
-  const { draft, library, state, deps, abilityRegistry, budget, signal } = opts;
-  const watchableSecrets = watchableSentenceTriggers(draft, true);
+  const { draft, baseLibrary, state, abilityRegistry, budget, signal } = opts;
+  const watchableSecrets = watchableSentenceTriggers(draft.library, draft, true);
   const allowedSecrets = new Map(watchableSecrets.map((t) => [t.ref, t]));
   const reportedSecrets = new Set<string>();
-  const activeAbilities = new Set(
-    selectInitialAbilities(library, state.recentAbilities),
-  );
+  const activeAbilities = new Set(selectInitialAbilities(baseLibrary, state.recentAbilities));
   const extraProblems: Problem[] = [];
   const env: AbilityEnv = {
     turn: opts.turn,
     model: opts.model,
     random: opts.random,
-    deps,
     budget,
     callCache: opts.callCache,
     signal,
@@ -225,19 +198,13 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
   const getTools = (): readonly ModelTool[] => {
     const abilityTools = [...activeAbilities]
       .map((ref) => {
-        const a = library.abilities.get(ref);
+        const a = baseLibrary.abilities.get(ref);
         const name = abilityRegistry.toolNameOf.get(ref);
-        return a && name
-          ? abilityToModelTool(a, name, deps.fieldsToJsonSchema)
-          : undefined;
+        return a && name ? abilityToModelTool(a, name) : undefined;
       })
       .filter((t): t is ModelTool => t !== undefined)
       .sort((a, b) => a.name.localeCompare(b.name));
-    return [
-      ...HOST_TOOLS,
-      ...(allowedSecrets.size > 0 ? [HAPPENED_TOOL] : []),
-      ...abilityTools,
-    ];
+    return [...HOST_TOOLS, ...(allowedSecrets.size > 0 ? [HAPPENED_TOOL] : []), ...abilityTools];
   };
 
   const runTool = async (call: ModelToolCall): Promise<LoopToolResult> => {
@@ -245,26 +212,19 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
     if (!clean.ok) return { text: `Error: ${clean.reason}` };
     switch (call.name) {
       case "look":
-        return {
-          text: handleLook(clean.value, {
-            draft,
-            state,
-            deps,
-            registry: abilityRegistry,
-            activeAbilities,
-          }),
-        };
+        return { text: handleLook(clean.value, { draft, state, registry: abilityRegistry, activeAbilities }) };
       case "change":
         return { text: handleChange(clean.value, draft) };
       case "create": {
-        const parsed = deps.parseCreated(clean.value, (ref) =>
-          draft.hasItem(ref),
-        );
+        const parsed = parseCreated(clean.value, (ref) => draft.library.items.has(ref));
         if (!parsed.ok) return { text: `Error: ${parsed.reason}` };
-        draft.push({ type: "create", by: { kind: "host" }, item: parsed.item });
-        return {
-          text: `Created ${parsed.item.type} ${parsed.item.ref} (${parsed.item.name}).`,
-        };
+        let item = parsed.item;
+        if (item.about) {
+          const target = draft.library.resolve(item.about);
+          if (target.ok) item = { ...item, about: target.ref };
+        }
+        draft.push({ type: "create", by: { kind: "host" }, item });
+        return { text: `Created ${item.type} ${item.ref} (${item.name}).` };
       }
       case "plan":
         if (!isRecord(clean.value) || typeof clean.value.text !== "string")
@@ -284,13 +244,7 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
       default: {
         const ability = abilityRegistry.byToolName.get(call.name);
         if (!ability) return { text: `Error: unknown tool "${call.name}".` };
-        const res = await invokeAbility(
-          draft,
-          ability,
-          { kind: "host" },
-          clean.value,
-          env,
-        );
+        const res = await invokeAbility(draft, ability, { kind: "host" }, clean.value, env);
         return "error" in res
           ? { text: `Error: ${res.error}.`, problem: res.problem }
           : { text: JSON.stringify(res.output) };
@@ -301,12 +255,11 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
   const loopRes = await runAgentLoop({
     model: opts.model,
     initialMessages: buildHostMessages({
-      library,
+      baseLibrary,
       state,
       draft,
       language: opts.language,
       actions: opts.actions,
-      createSearch: deps.createSearch,
       opening: opts.opening,
     }),
     getTools,
@@ -330,20 +283,12 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
       signal,
     });
     if (signal.aborted) throw abortError(signal.reason);
-    parsed =
-      retry.toolCalls.length === 0
-        ? parseChoices(retry.text)
-        : { story: "", choices: [] };
-    if (parsed.story.length === 0)
-      throw new Error("Host returned an empty story");
+    parsed = retry.toolCalls.length === 0 ? parseChoices(retry.text) : { story: "", choices: [] };
+    if (parsed.story.length === 0) throw new Error("Host returned an empty story");
   }
 
   for (const t of watchableSecrets) {
-    if (
-      !reportedSecrets.has(t.ref) &&
-      !t.once &&
-      !draft.triggerStatus(t.ref).armed
-    ) {
+    if (!reportedSecrets.has(t.ref) && !t.once && !draft.triggerStatus(t.ref).armed) {
       draft.push({ type: "trigger", trigger: t.ref, status: "reset" });
     }
   }

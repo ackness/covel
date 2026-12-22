@@ -1,14 +1,7 @@
 /** Safe wrapping of untrusted text, budget truncation, and shared formatters. */
 import type { SearchDoc } from "../deps.js";
 import type { Draft } from "../state/index.js";
-import type {
-  CharacterItem,
-  Item,
-  Json,
-  StateItem,
-  TriggerItem,
-  ValueSpec,
-} from "../types.js";
+import type { CharacterItem, Item, Json, Library, StateItem, TriggerItem, ValueSpec } from "../types.js";
 
 /** Neutralises XML-like tags so untrusted text cannot close wrapper blocks. */
 export const neutralizeTags = (text: string): string =>
@@ -19,10 +12,7 @@ export function wrapPackageBlock(
   body: string,
   opts: { isWorld?: boolean; name?: string } = {},
 ): string {
-  const head = [
-    opts.isWorld ? "[world]" : "",
-    opts.name ? neutralizeTags(opts.name) : "",
-  ]
+  const head = [opts.isWorld ? "[world]" : "", opts.name ? neutralizeTags(opts.name) : ""]
     .filter(Boolean)
     .join(" ");
   return `<package id="${packageId}">\n${head ? `${head}\n` : ""}${body}\n</package>`;
@@ -43,8 +33,7 @@ export function truncateText(
 export function joinWithinBudget(
   lines: readonly string[],
   maxChars: number,
-  omitted: (n: number) => string = (n) =>
-    `... (${n} more omitted; use look to find them)`,
+  omitted: (n: number) => string = (n) => `... (${n} more omitted; use look to find them)`,
 ): string {
   const kept: string[] = [];
   let used = 0;
@@ -70,20 +59,14 @@ export function formatSpecSummary(spec: ValueSpec): string {
       : "number";
   }
   if (spec.kind === "text")
-    return spec.options
-      ? `text (${spec.options.map(neutralizeTags).join(" | ")})`
-      : "text";
-  if (spec.kind === "list")
-    return spec.max !== undefined ? `list (max ${spec.max})` : "list";
+    return spec.options ? `text (${spec.options.map(neutralizeTags).join(" | ")})` : "text";
+  if (spec.kind === "list") return spec.max !== undefined ? `list (max ${spec.max})` : "list";
   if (spec.kind === "record")
-    return spec.fields
-      ? `record { ${Object.keys(spec.fields).join(", ")} }`
-      : "record";
+    return spec.fields ? `record { ${Object.keys(spec.fields).join(", ")} }` : "record";
   return "flag";
 }
 
-export const formatValue = (value: Json): string =>
-  neutralizeTags(JSON.stringify(value));
+export const formatValue = (value: Json): string => neutralizeTags(JSON.stringify(value));
 
 export function formatStateValues(
   state: StateItem,
@@ -93,10 +76,7 @@ export function formatStateValues(
   if (state.each !== "character") return formatValue(draft.getWhole(state));
   if (chars.length === 0) return `default ${formatValue(state.initial)}`;
   return chars
-    .map(
-      (c) =>
-        `${neutralizeTags(c.name)} (${c.ref}): ${formatValue(draft.getWhole(state, c.ref))}`,
-    )
+    .map((c) => `${neutralizeTags(c.name)} (${c.ref}): ${formatValue(draft.getWhole(state, c.ref))}`)
     .join(", ");
 }
 
@@ -112,11 +92,11 @@ export function itemSearchDoc(item: Item): SearchDoc {
 }
 
 export const watchableSentenceTriggers = (
+  library: Library,
   draft: Draft,
   secret: boolean,
 ): TriggerItem[] =>
-  draft
-    .allItems()
+  [...library.items.values()]
     .filter(
       (i): i is TriggerItem =>
         i.type === "trigger" &&

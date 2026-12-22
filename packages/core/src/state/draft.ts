@@ -1,10 +1,10 @@
-/** Working copy of one turn: `{ state, events }` updated only via `push(event)`. */
-import { formatRef, parseRef } from "../refs.js";
+/** Working copy of one turn: `{ state, events, library }` updated only via `push(event)`. */
+import { extendLibrary, locate, restrictLibrary } from "../items/index.js";
+import { formatRef } from "../refs.js";
 import type {
   Actor,
   AppliedChange,
   ChangeRequest,
-  Item,
   Json,
   Library,
   LogEvent,
@@ -16,55 +16,31 @@ import {
   apply,
   copyJson,
   errorMessage,
+  packageOf,
+  readStateValue,
+  traversePath,
   type GameState,
   type TriggerStatus,
 } from "./fold.js";
-import {
-  aboutItemsOf,
-  allItemsOf,
-  getItemByRef,
-  packageOf,
-  parseAgentRef,
-  readStateWholeValue,
-  resolveItem,
-  traversePath,
-} from "./resolve.js";
 
 export interface ChangeApplied {
   readonly change: AppliedChange;
   readonly note?: string;
 }
 
-export interface ResolvedTarget {
-  readonly state: StateItem;
-  readonly key?: string;
-  readonly path: readonly string[];
-}
-
 export interface Draft {
-  readonly library: Library;
   readonly turn: number;
+  /** Extended library containing base items plus all items created up to this point. */
+  library: Library;
   state: GameState;
   readonly events: LogEvent[];
   readonly problems: Problem[];
 
   push(event: LogEvent): void;
-  get(
-    stateRef: string,
-    options?: {
-      readonly from?: string;
-      readonly lenient?: boolean;
-      readonly isVisible?: (item: Item) => boolean;
-    },
-  ): Json | undefined;
+  get(stateRef: string, view?: Library, from?: string): Json | undefined;
   getWhole(stateItem: StateItem, charRef?: string): Json;
-  resolveTarget(by: Actor, stateText: string): ResolvedTarget | string;
-  change(by: Actor, request: ChangeRequest): ChangeApplied | string;
+  change(by: Actor, request: ChangeRequest, view?: Library): ChangeApplied | string;
   triggerStatus(triggerRef: string): TriggerStatus;
-  hasItem(ref: string): boolean;
-  getItem(ref: string): Item | undefined;
-  allItems(): Item[];
-  about(ref: string): Item[];
   fork(): Draft;
   absorb(child: Draft): void;
 }
@@ -78,40 +54,21 @@ export function ownerPackageOf(by: Actor): string | undefined {
     : undefined;
 }
 
-export function visibilityForActor(by: Actor): (item: Item) => boolean {
+/** Restricted library view for an actor: hidden items do not exist in it. */
+export function libraryForActor(library: Library, by: Actor): Library {
   if (by.kind === "keeper")
-    return (i) => !i.secret && (i.type !== "state" || !i.byCode);
+    return restrictLibrary(library, (i) => !i.secret && (i.type !== "state" || !i.byCode));
   if (by.kind === "ability" || by.kind === "turnEnd") {
     const pkg = ownerPackageOf(by);
-    return (i) => !i.secret || i.package === pkg;
+    return restrictLibrary(library, (i) => !i.secret || i.package === pkg);
   }
-  return () => true;
-}
-
-function formatResolutionError(
-  kind: string,
-  name: string,
-  res: {
-    readonly reason: "unknown" | "ambiguous";
-    readonly candidates: readonly string[];
-  },
-): string {
-  const list = res.candidates.join(", ");
-  if (res.reason === "ambiguous")
-    return list
-      ? `ambiguous ${kind} "${name}"; use one of: ${list}`
-      : `ambiguous ${kind} "${name}"`;
-  return list
-    ? `unknown ${kind} "${name}" (did you mean: ${list})`
-    : `unknown ${kind} "${name}"`;
+  return library;
 }
 
 function sanitizeOp(
   req: ChangeRequest,
 ): Pick<ChangeRequest, "set" | "add" | "push" | "remove"> | string {
-  const op: { set?: Json; add?: number; push?: Json; remove?: Json } = {
-    add: req.add,
-  };
+  const op: { set?: Json; add?: number; push?: Json; remove?: Json } = { add: req.add };
   for (const field of ["set", "push", "remove"] as const) {
     if (req[field] === undefined) continue;
     const clean = toJson(req[field]);
@@ -122,13 +79,18 @@ function sanitizeOp(
 }
 
 export function createDraft(
-  library: Library,
+  baseLibrary: Library,
   initialState: GameState,
   turn = initialState.turn + 1,
 ): Draft {
+  const startLib =
+    initialState.created.size > 0
+      ? extendLibrary(baseLibrary, [...initialState.created.values()])
+      : baseLibrary;
+
   const draft: Draft = {
-    library,
     turn,
+    library: startLib,
     state: initialState,
     events: [],
     problems: [],
@@ -136,131 +98,45 @@ export function createDraft(
     push(event) {
       draft.state = apply(draft.state, event, turn);
       draft.events.push(event);
-    },
-
-    get(stateRef, options = {}) {
-      const isVisible = options.isVisible ?? (() => true);
-      const parsed = options.lenient
-        ? parseAgentRef(stateRef)
-        : parseRef(stateRef);
-      if (!parsed) return undefined;
-      const raw = parsed.package ? `${parsed.package}#${parsed.id}` : parsed.id;
-      const lookup = {
-        from: options.from,
-        lenient: options.lenient,
-        isVisible,
-        includeCandidates: false,
-      };
-      const stRes = resolveItem(library, draft.state.created, raw, {
-        ...lookup,
-        expectedType: "state",
-      });
-      if (!stRes.ok) return undefined;
-      const item = getItemByRef(library, draft.state.created, stRes.ref);
-      if (!item || item.type !== "state" || !isVisible(item)) return undefined;
-
-      let charRef: string | undefined;
-      if (item.each === "character") {
-        if (!parsed.key || parsed.key === "*") return undefined;
-        const chRes = resolveItem(library, draft.state.created, parsed.key, {
-          ...lookup,
-          expectedType: "character",
-        });
-        if (!chRes.ok) return undefined;
-        const ch = getItemByRef(library, draft.state.created, chRes.ref);
-        if (!ch || ch.type !== "character" || !isVisible(ch)) return undefined;
-        charRef = ch.ref;
-      } else if (parsed.key) return undefined;
-
-      const whole = draft.getWhole(item, charRef);
-      return parsed.path.length === 0
-        ? whole
-        : traversePath(whole, parsed.path);
-    },
-
-    getWhole: (st, charRef) =>
-      readStateWholeValue(
-        st,
-        draft.state.values,
-        draft.state.eachValues,
-        charRef,
-      ),
-
-    resolveTarget(by, stateText) {
-      const lenient = by.kind === "host" || by.kind === "keeper";
-      const from = ownerPackageOf(by);
-      const isVisible = visibilityForActor(by);
-      const lookup = {
-        from,
-        lenient,
-        isVisible,
-        includeCandidates: by.kind === "host",
-      };
-      const parsed = lenient ? parseAgentRef(stateText) : parseRef(stateText);
-      if (!parsed) return `invalid state reference "${stateText}"`;
-
-      const raw = parsed.package ? `${parsed.package}#${parsed.id}` : parsed.id;
-      const stRes = resolveItem(library, draft.state.created, raw, {
-        ...lookup,
-        expectedType: "state",
-      });
-      if (!stRes.ok) return formatResolutionError("state", raw, stRes);
-      const item = getItemByRef(library, draft.state.created, stRes.ref);
-      if (!item || !isVisible(item)) return `unknown state "${raw}"`;
-      if (item.type !== "state")
-        return `"${item.ref}" is a ${item.type}, not a state`;
-
-      let key: string | undefined;
-      if (item.each === "character") {
-        if (!parsed.key)
-          return `state "${item.ref}" is per character; write ${item.ref}[character]`;
-        if (parsed.key === "*")
-          return `state "${item.ref}" needs one character in [...], not "*"`;
-        const chRes = resolveItem(library, draft.state.created, parsed.key, {
-          ...lookup,
-          expectedType: "character",
-        });
-        if (!chRes.ok)
-          return formatResolutionError("character", parsed.key, chRes);
-        const ch = getItemByRef(library, draft.state.created, chRes.ref);
-        if (!ch || !isVisible(ch)) return `unknown character "${parsed.key}"`;
-        if (ch.type !== "character")
-          return `"${ch.ref}" is a ${ch.type}, not a character`;
-        key = ch.ref;
-      } else if (parsed.key) {
-        return `state "${item.ref}" is not per character; remove [${parsed.key}]`;
+      if (event.type === "create") {
+        draft.library = extendLibrary(draft.library, [event.item]);
       }
-
-      return { state: item, key, path: parsed.path };
     },
 
-    change(by, request) {
-      const target = draft.resolveTarget(by, request.state);
-      if (typeof target === "string") return target;
-      const { state: st, key, path } = target;
-      if (st.byCode && ownerPackageOf(by) !== st.package)
+    get(stateRef, view, from) {
+      const loc = locate(view ?? draft.library, stateRef, from);
+      if (typeof loc === "string" || loc.key === "*") return undefined;
+      const whole = readStateValue(loc.state, draft.state, loc.key);
+      return loc.path.length === 0 ? whole : traversePath(whole, loc.path);
+    },
+
+    getWhole: (st, charRef) => readStateValue(st, draft.state, charRef),
+
+    change(by, request, view) {
+      const from = ownerPackageOf(by);
+      const lib = view ?? libraryForActor(draft.library, by);
+      const loc = locate(lib, request.state, from);
+      if (typeof loc === "string") return loc;
+      if (loc.key === "*")
+        return `state "${loc.state.ref}" needs one character in [...], not "*"`;
+
+      const { state: st, key, path } = loc;
+      if (st.byCode && from !== st.package)
         return `state "${st.ref}" can only be changed by code or triggers of package "${st.package}"`;
       const why = request.why.trim();
       if (!why) return "a change must say why";
       const op = sanitizeOp(request);
       if (typeof op === "string") return op;
 
-      const before = copyJson(draft.getWhole(st, key));
+      const before = copyJson(readStateValue(st, draft.state, key));
       const applied = applyChange(st.spec, before, path, op);
-      if (!applied.ok) {
+      if (!applied.ok)
         return `${formatRef({ package: st.package, id: st.id, key, path })}: ${applied.reason}`;
-      }
-      const after = copyJson(applied.value);
-      const change: AppliedChange = {
-        state: st.ref,
-        key,
-        path: [...path],
-        before,
-        after,
-        why,
-      };
 
-      const guard = library.guards.get(st.package);
+      const after = copyJson(applied.value);
+      const change: AppliedChange = { state: st.ref, key, path: [...path], before, after, why };
+
+      const guard = draft.library.guards.get(st.package);
       if (guard) {
         try {
           const refusal = guard({
@@ -286,11 +162,7 @@ export function createDraft(
     },
 
     triggerStatus: (ref) => draft.state.triggers.get(ref) ?? DEFAULT_TRIGGER,
-    hasItem: (ref) => library.items.has(ref) || draft.state.created.has(ref),
-    getItem: (ref) => getItemByRef(library, draft.state.created, ref),
-    allItems: () => allItemsOf(library, draft.state.created),
-    about: (ref) => aboutItemsOf(library, draft.state.created, ref),
-    fork: () => createDraft(library, draft.state, turn),
+    fork: () => createDraft(draft.library, draft.state, turn),
     absorb(child) {
       for (const e of child.events) draft.push(e);
       draft.problems.push(...child.problems);
