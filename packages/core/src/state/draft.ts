@@ -37,6 +37,15 @@ export const ownerPackageOf = (by: Actor): string | undefined =>
       ? packageOf(by.ref)
       : undefined;
 
+/** Base library extended with any items created during play. */
+export const libraryWithCreated = (
+  library: Library,
+  state: GameState,
+): Library =>
+  state.created.size > 0
+    ? extendLibrary(library, [...state.created.values()])
+    : library;
+
 /** The single place that decides which library items an actor can see. */
 export function libraryForActor(library: Library, by: Actor): Library {
   if (by.kind === "keeper")
@@ -82,10 +91,7 @@ export class Draft {
   constructor(baseLibrary: Library, state: GameState, turn = state.turn + 1) {
     this.turn = turn;
     this.state = state;
-    this.library =
-      state.created.size > 0
-        ? extendLibrary(baseLibrary, [...state.created.values()])
-        : baseLibrary;
+    this.library = libraryWithCreated(baseLibrary, state);
   }
 
   push(event: LogEvent): void {
@@ -103,13 +109,23 @@ export class Draft {
   /** Reads a state value through `by`'s visibility and package scope. */
   value(by: Actor, stateRef: string): Json | undefined {
     const loc = locate(this.viewFor(by), stateRef, ownerPackageOf(by));
-    if (!loc.ok || loc.key === "*") return undefined;
-    const whole = readStateValue(loc.state, this.state, loc.key);
-    return loc.path.length === 0 ? whole : traversePath(whole, loc.path);
+    return !loc.ok || loc.key === "*"
+      ? undefined
+      : this.read(loc.state, loc.key, loc.path);
   }
 
-  getWhole(st: StateItem, charRef?: string): Json {
-    return readStateValue(st, this.state, charRef);
+  read(st: StateItem, charRef?: string): Json;
+  read(
+    st: StateItem,
+    charRef: string | undefined,
+    path: readonly string[],
+  ): Json | undefined;
+  read(
+    st: StateItem,
+    charRef?: string,
+    path: readonly string[] = [],
+  ): Json | undefined {
+    return traversePath(readStateValue(st, this.state, charRef), path);
   }
 
   change(by: Actor, request: ChangeRequest): ChangeApplied | string {
@@ -181,9 +197,3 @@ export class Draft {
     this.problems.push(...child.problems);
   }
 }
-
-export const createDraft = (
-  library: Library,
-  state: GameState,
-  turn?: number,
-): Draft => new Draft(library, state, turn);

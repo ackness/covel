@@ -58,24 +58,20 @@ export function selectInitialAbilities(
   recent: readonly string[],
   limit = DIRECT_ABILITY_LIMIT,
 ): string[] {
-  const all = [...library.abilities.values()].sort((a, b) =>
-    cmpRef(a.ref, b.ref),
-  );
-  if (all.length <= limit) return all.map((a) => a.ref);
+  const all = [...library.abilities.values()]
+    .sort((a, b) => cmpRef(a.ref, b.ref))
+    .map((a) => a.ref);
+  if (all.length <= limit) return all;
   const suggested = new Set(library.packages.flatMap((p) => p.suggests));
-  const picked: string[] = [];
-  const add = (ref: string) => {
-    if (
-      picked.length < limit &&
-      !picked.includes(ref) &&
-      library.abilities.has(ref)
-    )
-      picked.push(ref);
-  };
-  for (const ref of recent) add(ref);
-  for (const a of all) if (suggested.has(a.package)) add(a.ref);
-  for (const a of all) add(a.ref);
-  return picked;
+  return [
+    ...new Set([
+      ...recent.filter((ref) => library.abilities.has(ref)),
+      ...all.filter((ref) =>
+        suggested.has(library.abilities.get(ref)!.package),
+      ),
+      ...all,
+    ]),
+  ].slice(0, limit);
 }
 
 export const abilityToModelTool = (a: Ability, name: string): ModelTool => ({

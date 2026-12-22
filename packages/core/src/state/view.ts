@@ -1,6 +1,7 @@
 /** Player-facing game view without secrets or author problems. */
-import { extendLibrary, restrictLibrary } from "../items/index.js";
+import { restrictLibrary } from "../items/index.js";
 import type { CharacterItem, Json, Library, StateItem } from "../types.js";
+import { libraryWithCreated } from "./draft.js";
 import {
   copyItem,
   copyJson,
@@ -18,11 +19,10 @@ export interface GameView {
 }
 
 export function buildView(library: Library, state: GameState): GameView {
-  const full =
-    state.created.size > 0
-      ? extendLibrary(library, [...state.created.values()])
-      : library;
-  const pub = restrictLibrary(full, (i) => !i.secret);
+  const pub = restrictLibrary(
+    libraryWithCreated(library, state),
+    (i) => !i.secret,
+  );
   const items = [...pub.items.values()];
   const chars = items.filter((i): i is CharacterItem => i.type === "character");
 

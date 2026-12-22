@@ -5,13 +5,17 @@ import {
   createTurnCallCache,
   handleLook,
   invokeAbility,
+  matchAllowedTrigger,
   parseChoices,
   runAgentLoop,
   runHostTurn,
   selectInitialAbilities,
 } from "../src/agents/index.js";
-import { buildHostSystemMessage } from "../src/context/index.js";
-import { createDraft, foldLog } from "../src/state/index.js";
+import {
+  buildHostMessages,
+  buildHostSystemMessage,
+} from "../src/context/index.js";
+import { Draft, foldLog } from "../src/state/index.js";
 import { scriptedModel } from "../src/testing.js";
 import type { AbilityCode, ModelTool, Problem } from "../src/types.js";
 import {
@@ -20,6 +24,7 @@ import {
   makeNote,
   makePlaybook,
   makeState,
+  makeTrigger,
 } from "./helpers.js";
 
 describe("parseChoices", () => {
@@ -67,9 +72,10 @@ describe("runAgentLoop", () => {
         ],
         continuation: { token: "keep-me" },
       },
-      // On the last step (step 2 of 2), toolChoice is "none"; even if model returns a tool call it must not run.
+      // On the last step (step 2 of 2), toolChoice is "none": text counts, tool calls are not run,
+      // and the final reply is NOT pushed into messages (keeping retry histories provider-valid).
       {
-        text: "ignored thinking",
+        text: "Final text despite stray tool call.",
         toolCalls: [{ id: "c4", name: "ping", input: {} }],
       },
     ]);
@@ -96,7 +102,8 @@ describe("runAgentLoop", () => {
     });
 
     expect(executed).toEqual(["ping", "boom"]);
-    expect(res.text).toBe("");
+    expect(res.text).toBe("Final text despite stray tool call.");
+    expect(res.messages.at(-1)?.role).toBe("tool");
     expect(problems).toHaveLength(1);
     expect(problems[0]!.message).toContain("secret stack detail");
 
@@ -148,7 +155,7 @@ describe("runAgentLoop", () => {
 
     const budget = createCallBudget(4);
     const askModel = scriptedModel(["a1", "a2", "a3"]);
-    const draft = createDraft(library, foldLog([]));
+    const draft = new Draft(library, foldLog([]));
     const ability = library.abilities.get("w#spam")!;
 
     // Spend 1 call for the ability invocation itself, leaving 3 for ctx.ask.
@@ -168,7 +175,7 @@ describe("runAgentLoop", () => {
       },
     );
 
-    expect(res).toEqual({ output: { ok: 3, fail: 3 }, cached: false });
+    expect(res).toEqual({ output: { ok: 3, fail: 3 } });
     expect(askModel.requests).toHaveLength(3);
     expect(budget.remaining()).toBe(0);
   });
@@ -284,7 +291,7 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
       },
     ]);
 
-    const draft = createDraft(library, foldLog([]));
+    const draft = new Draft(library, foldLog([]));
     const res = await invokeAbility(
       draft,
       library.abilities.get("plugin#probe")!,
@@ -301,7 +308,6 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
     );
 
     expect(res).toEqual({
-      cached: false,
       output: {
         otherSecret: null,
         otherSecretChar: null,
@@ -348,7 +354,7 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
       },
     ]);
 
-    const draft = createDraft(library, foldLog([]));
+    const draft = new Draft(library, foldLog([]));
     const res = await invokeAbility(
       draft,
       library.abilities.get("w#slow")!,
@@ -404,7 +410,7 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
       },
     ]);
 
-    const draft = createDraft(library, foldLog([]));
+    const draft = new Draft(library, foldLog([]));
     const res = await invokeAbility(
       draft,
       library.abilities.get("w#risky")!,
@@ -463,7 +469,7 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
     ]);
 
     const reg = buildAbilityRegistry(library);
-    const draft = createDraft(library, foldLog([]));
+    const draft = new Draft(library, foldLog([]));
 
     // skill9 is sorted after skill1, skill10..13, skill2..8 -> outside top 12 initially.
     const initial = selectInitialAbilities(library, [], 12);
@@ -566,7 +572,7 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
     expect(sys.slice(addonStart)).not.toContain("[world]");
   });
 
-  it("shares the 32,000-char system budget fairly so small packages stay complete beside a 60,000-char world", () => {
+  it("shares the 32,000-char system budget fairly and places States before Always so rules survive truncation", () => {
     const huge = "The tide rises around the sunken breakwater. ".repeat(1_400);
     expect(huge.length).toBeGreaterThan(60_000);
 
@@ -575,7 +581,12 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
         id: "world",
         name: "Endless Sea",
         start: "arrival",
-        items: [makeNote("world", "arrival", { always: true, text: huge })],
+        items: [
+          makeNote("world", "arrival", { always: true, text: huge }),
+          makeState("world", "tide", { kind: "number", min: 0, max: 10 }, 2, {
+            rule: "STATE_RULE_MUST_SURVIVE: rises by 1 every watch.",
+          }),
+        ],
       },
       {
         id: "weather",
@@ -601,11 +612,90 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
 
     const sys = buildHostSystemMessage(library, "English");
     expect(sys.length).toBeLessThanOrEqual(32_000);
+    expect(sys).toContain("STATE_RULE_MUST_SURVIVE: rises by 1 every watch.");
+    expect(sys.indexOf("## States")).toBeLessThan(sys.indexOf("## Always"));
     expect(sys).toContain("WEATHER_FULL_MARKER: Rain dampens every lantern.");
     expect(sys).toContain("DICE_FULL_MARKER: Roll 1d20 for risky acts.");
     expect(sys).toContain("... (more omitted; use look to find it)");
     // All three package blocks have intact closing tags.
     expect(sys.match(/<\/package>/g)).toHaveLength(3);
+  });
+
+  it("searches player actions before the last story so long stories do not drown out player keywords", () => {
+    const stormNotes = Array.from({ length: 6 }, (_, i) =>
+      makeNote("w", `storm-${i + 1}`, {
+        name: `Storm ${i + 1}`,
+        text: `Cyclone tempest hurricane gale ${i + 1}`,
+      }),
+    );
+    const library = buildTestLibrary([
+      {
+        id: "w",
+        start: "s",
+        items: [
+          makeNote("w", "s", { text: "Start." }),
+          ...stormNotes,
+          makeNote("w", "brass-key", {
+            name: "Brass Key",
+            text: "Opens the padlock on the brass lantern locker.",
+          }),
+          makeNote("w", "lantern-oil", {
+            name: "Lantern Locker",
+            text: "Spare wicks and brass lantern glass.",
+          }),
+        ],
+      },
+    ]);
+
+    const longStory =
+      "The cyclone tempest hurricane gale hammered the harbor walls. ".repeat(
+        40,
+      );
+    const state = foldLog([
+      {
+        seq: 1,
+        turn: 1,
+        event: {
+          type: "story",
+          actions: [{ text: "wait" }],
+          text: longStory,
+          choices: [],
+        },
+      },
+    ]);
+    const draft = new Draft(library, state, 2);
+    const msgs = buildHostMessages({
+      baseLibrary: library,
+      state,
+      draft,
+      language: "English",
+      actions: [{ text: "" }, { text: "Inspect the brass lantern locker" }],
+    });
+    const userMsg = msgs.at(-1)!.text;
+    const relevant = userMsg.slice(userMsg.indexOf("# Relevant material"));
+    expect(relevant).toContain("w#brass-key");
+    expect(relevant).toContain("w#lantern-oil");
+    // Remaining slots up to 6 are filled from the last story (4 storm notes).
+    expect(relevant.match(/### /g)).toHaveLength(6);
+    // Empty-text action did not leave a leading blank line in # Players' actions.
+    expect(userMsg).toContain(
+      "# Players' actions\nInspect the brass lantern locker",
+    );
+  });
+
+  it("matchAllowedTrigger matches bare trigger ids even when a note shares the id, and refuses ambiguous ids", () => {
+    const t1 = makeTrigger("a", "omen", "A crow lands on the bell.", []);
+    const t2 = makeTrigger("b", "omen", "Another omen happens.", []);
+    const onlyA = new Map([[t1.ref, t1]]);
+    const both = new Map([
+      [t1.ref, t1],
+      [t2.ref, t2],
+    ]);
+
+    expect(matchAllowedTrigger("a#omen", onlyA)).toBe(t1);
+    expect(matchAllowedTrigger("omen", onlyA)).toBe(t1);
+    expect(matchAllowedTrigger("omen", both)).toBeUndefined();
+    expect(matchAllowedTrigger("b#omen", both)).toBe(t2);
   });
 
   it("look reads back story refs returned by search and locates state refs with [character] and .path", () => {
@@ -661,7 +751,7 @@ describe("ability registry, isolation, timeout, dedupe, and look", () => {
         event: { type: "kept", turn: 3, summary: "Green beacon seen." },
       },
     ]);
-    const draft = createDraft(library, state, 4);
+    const draft = new Draft(library, state, 4);
     const ctx = {
       draft,
       state,

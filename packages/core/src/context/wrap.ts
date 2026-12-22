@@ -115,12 +115,12 @@ export function formatStateValues(
   draft: Draft,
   chars: readonly CharacterItem[],
 ): string {
-  if (st.each !== "character") return formatValue(draft.getWhole(st));
+  if (st.each !== "character") return formatValue(draft.read(st));
   if (chars.length === 0) return `default ${formatValue(st.initial)}`;
   return chars
     .map(
       (c) =>
-        `${neutralizeTags(c.name)} (${c.ref}): ${formatValue(draft.getWhole(st, c.ref))}`,
+        `${neutralizeTags(c.name)} (${c.ref}): ${formatValue(draft.read(st, c.ref))}`,
     )
     .join(", ");
 }

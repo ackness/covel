@@ -29,11 +29,9 @@ export interface AgentLoopOptions {
 
 export async function runAgentLoop(opts: AgentLoopOptions): Promise<{
   readonly text: string;
-  readonly steps: number;
   readonly messages: readonly ModelMessage[];
 }> {
   const messages: ModelMessage[] = [...opts.initialMessages];
-  let steps = 0;
 
   for (let step = 0; step < opts.maxSteps; step++) {
     if (opts.signal.aborted) throw abortError(opts.signal.reason);
@@ -44,7 +42,6 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<{
         ? "none"
         : (opts.getToolChoice?.(step) ?? "auto");
 
-    steps++;
     const reply = await callModel(opts.model, {
       messages: [...messages],
       tools,
@@ -53,20 +50,16 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<{
     });
     if (opts.signal.aborted) throw abortError(opts.signal.reason);
 
+    if (toolChoice === "none" || reply.toolCalls.length === 0) {
+      return { text: reply.text, messages };
+    }
+
     messages.push({
       role: "assistant",
       text: reply.text,
       toolCalls: reply.toolCalls,
       continuation: reply.continuation,
     });
-
-    if (toolChoice === "none" || reply.toolCalls.length === 0) {
-      return {
-        text: reply.toolCalls.length === 0 ? reply.text : "",
-        steps,
-        messages,
-      };
-    }
 
     const listed = new Set(tools.map((t) => t.name));
     for (const call of reply.toolCalls) {
@@ -104,7 +97,7 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<{
         });
       }
     }
-    if (opts.shouldStop?.()) return { text: "", steps, messages };
+    if (opts.shouldStop?.()) return { text: "", messages };
   }
-  return { text: "", steps, messages };
+  return { text: "", messages };
 }

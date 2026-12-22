@@ -1,6 +1,6 @@
 /** Three-valued trigger condition evaluation (`boolean | undefined`). */
 import { locate } from "../items/index.js";
-import { traversePath, type Draft } from "../state/index.js";
+import type { Draft } from "../state/index.js";
 import type { Comparison, Condition, Json } from "../types.js";
 import { isRecord, sameJson } from "../values.js";
 
@@ -51,17 +51,17 @@ export function evaluateCondition(condition: Condition, draft: Draft): Truth {
 
   const loc = locate(draft.library, condition.state);
   if (!loc.ok) return undefined;
-  const readAt = (charRef?: string) => {
-    const whole = draft.getWhole(loc.state, charRef);
-    return loc.path.length === 0 ? whole : traversePath(whole, loc.path);
-  };
 
   if (loc.key === "*") {
     const chars = [...draft.library.items.values()]
       .filter((i) => i.type === "character")
       .map((i) => i.ref);
     if (chars.length === 0) return undefined;
-    return some(chars.map((c) => compare(readAt(c), condition.test)));
+    return some(
+      chars.map((c) =>
+        compare(draft.read(loc.state, c, loc.path), condition.test),
+      ),
+    );
   }
-  return compare(readAt(loc.key), condition.test);
+  return compare(draft.read(loc.state, loc.key, loc.path), condition.test);
 }

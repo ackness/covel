@@ -121,6 +121,13 @@ function makeWorldLibrary(
     {
       id: "dice",
       name: "Dice",
+      // Note sharing bare id with trigger harbor#public-bell to verify matchAllowedTrigger ignores notes.
+      items: [
+        makeNote("dice", "public-bell", {
+          name: "Bell Lore",
+          text: "An unrelated note sharing the trigger's bare id.",
+        }),
+      ],
       code: {
         abilities: {
           check: {
@@ -260,10 +267,35 @@ describe("openGame and full turn lifecycle", () => {
       expect(viewJson).not.toContain(secret);
     }
 
-    // Turn 2 receives must-happen tells AND lists created session items newest first.
-    const t2 = await game.play([{ character: "harbor#hero", text: "Wait" }]);
+    // Opening stored the chosen player character with empty text; keeper marked [player].
+    expect(view.stories[0]!.actions).toEqual([
+      { character: "harbor#hero", text: "" },
+    ]);
+    const t1User = host.requests[0]!.messages.at(-1)!.text;
+    expect(t1User).toContain(
+      "# Player characters\n- harbor#hero (Traveler): A stranger on the pier.",
+    );
+    const k1User = keeper.requests[0]!.messages.at(-1)!.text;
+    expect(k1User).toContain("- harbor#hero (Traveler) [player]:");
+    expect(k1User).toContain("- harbor#mara (Mara):");
+    expect(k1User).not.toContain("- harbor#mara (Mara) [player]");
+
+    // Turn 2 omits character -> single player is filled in automatically;
+    // turn 1's empty-text opening action does not show "Traveler (harbor#hero): " in history.
+    const t2 = await game.play([{ text: "Wait" }]);
     await t2.settled;
+    expect(game.view().stories[1]!.actions).toEqual([
+      { character: "harbor#hero", text: "Wait" },
+    ]);
+    const t2HistUser = host.requests[2]!.messages[1]!.text;
+    expect(t2HistUser).toBe("(no player action)");
     const t2User = host.requests[2]!.messages.at(-1)!.text;
+    expect(t2User).toContain(
+      "# Player characters\n- harbor#hero (Traveler): A stranger on the pier.",
+    );
+    expect(t2User).toContain(
+      "# Players' actions\nTraveler (harbor#hero): Wait",
+    );
     expect(t2User).toContain("Footsteps echo upstairs.");
     expect(t2User).toContain("The lighthouse lamp goes dark.");
     expect(t2User).toContain("# Created during play");
@@ -812,14 +844,23 @@ describe("openGame and full turn lifecycle", () => {
     expect(game.view().values["harbor#oil"]).toBe(3);
   });
 
-  it("retries once on an empty story and fails with nothing stored if still empty", async () => {
+  it("retries once on an empty story with provider-valid history, accepts toolChoice none text with stray tool calls, and fails with nothing stored if still empty", async () => {
     const library = makeWorldLibrary();
     const store = memoryStore();
 
     const host = scriptedModel([
-      // Turn 1: empty first, then succeeds on retry.
-      "   ",
-      "Recovered story.",
+      // Turn 1: step 1 calls plan (using the 1 hostCall), step 2 has toolChoice "none" and returns
+      // empty text with a stray tool call; retry gets clean messages (no unanswered tool call or
+      // empty assistant reply) and returns text alongside another stray tool call which still counts.
+      { toolCalls: [{ name: "plan", input: { text: "initial plan" } }] },
+      {
+        text: "   ",
+        toolCalls: [{ name: "plan", input: { text: "stray-must-not-run" } }],
+      },
+      {
+        text: "Recovered story.",
+        toolCalls: [{ name: "plan", input: { text: "stray2-must-not-run" } }],
+      },
       // Turn 2: empty twice -> fails, nothing stored.
       "<choices>\nOnly markup\n</choices>",
       "   ",
@@ -830,6 +871,7 @@ describe("openGame and full turn lifecycle", () => {
       id: "empty",
       library,
       store,
+      limits: { hostCalls: 1 },
       models: { host, keeper },
     });
 
@@ -837,10 +879,89 @@ describe("openGame and full turn lifecycle", () => {
     expect(t1.story).toBe("Recovered story.");
     await t1.settled;
 
+    // Retry message history has no empty assistant message and no unanswered tool calls.
+    const retryMsgs = host.requests[2]!.messages;
+    expect(retryMsgs.at(-2)?.role).toBe("tool");
+    expect(retryMsgs.at(-1)).toEqual({
+      role: "user",
+      text: "Please write the story for this turn now.",
+    });
+    for (let i = 0; i < retryMsgs.length; i++) {
+      const m = retryMsgs[i]!;
+      if (m.role === "assistant") {
+        expect(m.text.trim().length > 0 || m.toolCalls.length > 0).toBe(true);
+        if (m.toolCalls.length > 0) {
+          expect(retryMsgs[i + 1]?.role).toBe("tool");
+        }
+      }
+    }
+    const loggedPlans = (await store.read("empty")).entries
+      .filter((e) => e.event.type === "plan")
+      .map((e) => (e.event as { type: "plan"; text: string }).text);
+    expect(loggedPlans).toEqual(["initial plan"]);
+
     const beforeFail = await store.read("empty");
     await expect(game.play([{ text: "next" }])).rejects.toThrow("empty story");
     const afterFail = await store.read("empty");
     expect(afterFail).toEqual(beforeFail);
+  });
+
+  it("hides existing secret characters from keeper creation and answers indistinguishably", async () => {
+    const library = makeWorldLibrary();
+    const store = memoryStore();
+
+    const host = scriptedModel(["A shadowy figure slips past the dockhand."]);
+    const keeper = scriptedModel([
+      // Round 1: tries to create a real new character, a hidden character by name,
+      // a hidden character by id, and one bad state so we can inspect the tool reply.
+      keep("Dockhand and shadows spotted.", {
+        characters: [
+          { name: "Dockhand", text: "Ties ropes on the quay." },
+          { name: "SECRET_SPY_NAME", text: "A figure in the fog." },
+          { id: "spy", name: "Fog Ghost", text: "Another sighting." },
+        ],
+        changes: [{ state: "nonexistent", set: 1, why: "trigger correction" }],
+      }),
+      // Round 2 (correction): resends hidden character -> deduplicated silently.
+      keep("Dockhand and shadows spotted.", {
+        characters: [{ name: "SECRET_SPY_NAME", text: "Resent" }],
+      }),
+    ]);
+
+    const game = await openGame({
+      id: "hidden-char",
+      library,
+      store,
+      models: { host, keeper },
+    });
+
+    const t1 = await game.start();
+    const s1 = await t1.settled;
+    expect(s1).toEqual({ ok: true, problems: [] });
+
+    // Accepted lines name what the keeper wrote (no refs), so new and hidden are indistinguishable.
+    const toolReply = keeper.requests[1]!.messages.at(-1)!.text;
+    expect(toolReply).toContain(
+      "Accepted (already recorded): character Dockhand, character SECRET_SPY_NAME, character Fog Ghost.",
+    );
+    expect(toolReply).not.toContain("session#");
+    expect(toolReply).not.toContain("harbor#spy");
+
+    // Only Dockhand was created; hidden characters were NOT duplicated.
+    const createdChars = (await store.read("hidden-char")).entries
+      .filter((e) => e.event.type === "create")
+      .map(
+        (e) =>
+          (e.event as { type: "create"; item: { name: string } }).item.name,
+      );
+    expect(createdChars).toEqual(["Dockhand"]);
+    expect(game.view().characters.map((c) => c.name)).toContain("Dockhand");
+    expect(game.view().characters.map((c) => c.name)).not.toContain(
+      "SECRET_SPY_NAME",
+    );
+    expect(game.view().characters.map((c) => c.name)).not.toContain(
+      "Fog Ghost",
+    );
   });
 
   it("rejects libraries without start and rejects non-playable or secret player characters", async () => {

@@ -30,12 +30,10 @@ export {
   type GameView,
   type Limits,
   type OpenGameOptions,
+  type OpeningPlayer,
   type TurnResult,
 } from "./game.js";
 export {
-  apply,
-  createDraft,
-  Draft,
   foldLog,
   type GameState,
   type PendingTell,

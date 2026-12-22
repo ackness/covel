@@ -1,11 +1,5 @@
 /** Shared tool schemas and small tool-input helpers used by host and keeper. */
-import type {
-  ChangeRequest,
-  Json,
-  Library,
-  ModelTool,
-  TriggerItem,
-} from "../types.js";
+import type { ChangeRequest, Json, ModelTool, TriggerItem } from "../types.js";
 import { TOOL_TEXT } from "./prompts.js";
 
 const STR = { type: "string" } as const;
@@ -109,17 +103,14 @@ export const toChangeRequest = (
   why: typeof raw.why === "string" ? raw.why : "",
 });
 
-/** Matches a full trigger ref or a bare trigger id that resolves to a trigger on `allowed`. */
+/** Matches a full trigger ref or a unique bare trigger id on `allowed`. */
 export function matchAllowedTrigger(
   raw: string,
   allowed: ReadonlyMap<string, TriggerItem>,
-  library: Library,
 ): TriggerItem | undefined {
   const name = raw.trim();
   const direct = allowed.get(name);
   if (direct) return direct;
-  const res = library.resolve(name);
-  if (res.ok) return allowed.get(res.ref);
   const byId = [...allowed.values()].filter((t) => t.id === name);
   return byId.length === 1 ? byId[0] : undefined;
 }

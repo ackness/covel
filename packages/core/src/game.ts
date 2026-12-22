@@ -18,7 +18,7 @@ import {
 } from "./opening.js";
 import {
   buildView,
-  createDraft,
+  Draft,
   errorMessage,
   foldLog,
   packageOf,
@@ -36,7 +36,7 @@ import type {
 } from "./types.js";
 
 const MAX_KEEPER_CATCHUP = 3;
-export { DEFAULT_LIMITS, type GameView, type Limits };
+export { DEFAULT_LIMITS, type GameView, type Limits, type OpeningPlayer };
 
 export interface OpenGameOptions {
   readonly id: string;
@@ -126,7 +126,7 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
     throwOnStoreError: boolean;
   }): Promise<{ readonly ok: boolean; readonly problems: readonly Problem[] }> {
     const { turn, callCache, throwOnStoreError } = ctx;
-    const settleDraft = createDraft(library, state, turn);
+    const settleDraft = new Draft(library, state, turn);
     settleDraft.problems.push(...ctx.hostProblems);
     const budget = createCallBudget(limits.settleCalls);
     const signal = AbortSignal.timeout(limits.settleMs);
@@ -210,7 +210,7 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
       ? AbortSignal.any([turnOpts.signal, timeout])
       : timeout;
 
-    const hostDraft = createDraft(library, state, turn);
+    const hostDraft = new Draft(library, state, turn);
     const budget = createCallBudget(limits.hostCalls);
     const callCache = createTurnCallCache();
 
@@ -219,7 +219,7 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
       : undefined;
     const actions = prepared
       ? prepared.actions
-      : normalizeActions(rawActions, hostDraft.library);
+      : normalizeActions(rawActions, hostDraft.library, state.players);
 
     const hostRes = await runHostTurn({
       baseLibrary: library,
@@ -270,16 +270,12 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
         if (entries.length > 0) throw new Error("Game has already started");
         return runTurn([], { opening: { player } });
       }),
-    play: (actions, playOpts) => {
-      if (playOpts?.signal?.aborted)
-        return Promise.reject(abortError(playOpts.signal.reason));
-      return enqueue(async () => {
+    play: (actions, playOpts) =>
+      enqueue(async () => {
         if (playOpts?.signal?.aborted) throw abortError(playOpts.signal.reason);
         await ensureSettled();
-        if (playOpts?.signal?.aborted) throw abortError(playOpts.signal.reason);
         return runTurn(actions, { signal: playOpts?.signal });
-      });
-    },
+      }),
     undo: (toTurn) =>
       enqueue(async () => {
         // Wait for any in-flight settle, then truncate without settling an unsettled tail.

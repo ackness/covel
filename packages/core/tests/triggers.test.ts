@@ -4,7 +4,7 @@ import {
   createTurnCallCache,
   type AbilityEnv,
 } from "../src/agents/index.js";
-import { createDraft, foldLog } from "../src/state/index.js";
+import { Draft, foldLog } from "../src/state/index.js";
 import { scriptedModel } from "../src/testing.js";
 import {
   evaluateCondition,
@@ -57,7 +57,7 @@ describe("evaluateCondition (three-valued)", () => {
         ],
       },
     ]);
-    const draft = createDraft(library, foldLog([]));
+    const draft = new Draft(library, foldLog([]));
 
     expect(
       evaluateCondition({ state: "w#empty", test: { is: 1 } }, draft),
@@ -139,7 +139,7 @@ describe("runTriggers", () => {
     let entries: LogEntry[] = [];
 
     const step = async (turn: number, setOil?: number) => {
-      const draft = createDraft(library, foldLog(entries));
+      const draft = new Draft(library, foldLog(entries));
       if (setOil !== undefined) {
         draft.change(
           { kind: "host" },
@@ -186,7 +186,7 @@ describe("runTriggers", () => {
       },
     ]);
 
-    const draft = createDraft(library, foldLog([]));
+    const draft = new Draft(library, foldLog([]));
     await runTriggers(draft, {
       env: makeEnv(),
       keeperHappened: new Set(),
@@ -229,7 +229,7 @@ describe("runTriggers", () => {
     ]);
 
     // Turn 1: a-watch fires and disarms while x stays 0.
-    const d1 = createDraft(library, foldLog([]), 1);
+    const d1 = new Draft(library, foldLog([]), 1);
     await runTriggers(d1, {
       env: makeEnv(),
       keeperHappened: new Set(),
@@ -238,7 +238,7 @@ describe("runTriggers", () => {
     const entries = appendDraftEvents([], 1, d1.events);
 
     // Turn 2: c-pulse sets x=1 (a-watch resets on next pass), b-restore sets x=0, a-watch re-fires once.
-    const d2 = createDraft(library, foldLog(entries), 2);
+    const d2 = new Draft(library, foldLog(entries), 2);
     d2.change({ kind: "host" }, { state: "w#pulse", set: true, why: "pulse" });
     await runTriggers(d2, {
       env: makeEnv(),
@@ -285,7 +285,7 @@ describe("runTriggers", () => {
       },
     ]);
 
-    const draft = createDraft(library, foldLog([]));
+    const draft = new Draft(library, foldLog([]));
     await runTriggers(draft, {
       env: makeEnv(),
       keeperHappened: new Set(),
@@ -329,7 +329,7 @@ describe("runTriggers", () => {
       },
     ]);
 
-    const draft = createDraft(library, foldLog([]));
+    const draft = new Draft(library, foldLog([]));
     await runTurnEnds(draft, makeEnv());
 
     expect(draft.problems).toHaveLength(1);

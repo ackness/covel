@@ -4,6 +4,7 @@ import {
   watchableSentenceTriggers,
 } from "../context/index.js";
 import { locate, parseCreated } from "../items/index.js";
+import { idFromName } from "../refs.js";
 import {
   errorMessage,
   formatUnresolved,
@@ -75,27 +76,42 @@ function collectBlocked(
 function addCharacter(raw: Json, rec: RecordState): string | undefined {
   if (!isRecord(raw) || typeof raw.name !== "string" || !raw.name.trim())
     return "character: needs a non-empty name";
-  const norm = raw.name.trim().toLowerCase();
+  const label = raw.name.trim();
+  const norm = label.toLowerCase();
   if (rec.correction && rec.acceptedChars.has(norm)) return undefined;
+
+  const rawId = typeof raw.id === "string" ? raw.id.trim() : "";
+  const derivedId = idFromName(label);
+  const matches = (c: CharacterItem) =>
+    c.name.trim().toLowerCase() === norm || (rawId !== "" && c.id === rawId);
 
   const view = rec.draft.viewFor(KEEPER);
   const dup = [...view.items.values()]
     .filter((i): i is CharacterItem => i.type === "character")
-    .find(
-      (c) =>
-        c.name.trim().toLowerCase() === norm ||
-        (typeof raw.id === "string" && c.id === raw.id.trim()),
-    );
-  if (dup) return `character "${raw.name}": already exists as ${dup.ref}`;
+    .find(matches);
+  if (dup) return `character "${label}": already exists as ${dup.ref}`;
+
+  // Hidden character already exists: create nothing and reply as if recorded.
+  const hidden = [...rec.draft.library.items.values()].some(
+    (i) =>
+      i.type === "character" &&
+      i.secret &&
+      (matches(i) || (derivedId !== "" && i.id === derivedId)),
+  );
+  if (hidden) {
+    rec.acceptedChars.add(norm);
+    rec.accepted.push(`character ${label}`);
+    return undefined;
+  }
 
   const created = parseCreated(
     { ...raw, type: "character", secret: false },
     (ref) => rec.draft.library.items.has(ref),
   );
-  if (!created.ok) return `character "${raw.name}": ${created.reason}`;
+  if (!created.ok) return `character "${label}": ${created.reason}`;
   rec.draft.push({ type: "create", by: KEEPER, item: created.item });
   rec.acceptedChars.add(norm);
-  rec.accepted.push(`character ${created.item.ref}`);
+  rec.accepted.push(`character ${label}`);
   return undefined;
 }
 
@@ -130,11 +146,7 @@ function addChange(raw: Json, rec: RecordState): string | undefined {
 
 function addHappened(raw: Json, rec: RecordState): string | undefined {
   if (typeof raw !== "string") return "happened: event name must be text";
-  const trigger = matchAllowedTrigger(
-    raw,
-    rec.allowedTriggers,
-    rec.draft.viewFor(KEEPER),
-  );
+  const trigger = matchAllowedTrigger(raw, rec.allowedTriggers);
   if (!trigger) return `happened "${raw}": unknown event`;
   if (rec.correction && rec.acceptedHappened.has(trigger.ref)) return undefined;
   rec.acceptedHappened.add(trigger.ref);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createDraft, foldLog } from "../src/state/index.js";
+import { Draft, foldLog } from "../src/state/index.js";
 import { memoryStore } from "../src/testing.js";
 import {
   StaleGameError,
@@ -127,7 +127,7 @@ describe("foldLog", () => {
         turn: 1,
         event: {
           type: "story",
-          actions: [{ text: "Look around" }],
+          actions: [{ character: "world#hero", text: "Look around" }],
           text: "Turn 1 story.",
           choices: ["Go in"],
         },
@@ -157,7 +157,10 @@ describe("foldLog", () => {
         turn: 2,
         event: {
           type: "story",
-          actions: [{ text: "Wait" }],
+          actions: [
+            { character: "world#hero", text: "Wait" },
+            { character: "world#ally", text: "Watch" },
+          ],
           text: "Turn 2 story.",
           choices: [],
         },
@@ -173,16 +176,17 @@ describe("foldLog", () => {
       { from: "world#t2", text: "Must happen in turn 3" },
     ]);
     expect(state.stories.map((s) => s.turn)).toEqual([1, 2]);
+    expect(state.players).toEqual(["world#hero", "world#ally"]);
     expect(state.summaries.get(1)).toBe("Turn 1 happened.");
     expect(state.unkeptTurns).toEqual([2]);
     expect(state.unsettledTurn).toBe(2);
   });
 });
 
-describe("createDraft", () => {
+describe("Draft", () => {
   it("resolves lenient agent names, clamps additions and reports the clamp note", () => {
     const library = makeFixtureLibrary();
-    const draft = createDraft(library, foldLog([]));
+    const draft = new Draft(library, foldLog([]));
 
     // Display name (no spaces) and clamped add
     const clamped = draft.change(
@@ -213,7 +217,7 @@ describe("createDraft", () => {
 
   it("allows byCode changes only from owning package abilities, triggers and turnEnd", () => {
     const library = makeFixtureLibrary();
-    const draft = createDraft(library, foldLog([]));
+    const draft = new Draft(library, foldLog([]));
 
     const req: ChangeRequest = {
       state: "world#health[world#mara].hp",
@@ -250,7 +254,7 @@ describe("createDraft", () => {
 
   it("enforces package-scoped bare names with no cross-package fallback", () => {
     const library = makeFixtureLibrary();
-    const draft = createDraft(library, foldLog([]));
+    const draft = new Draft(library, foldLog([]));
 
     // Package "other" has no "lamp-oil"; bare name must NOT fall back to "world#lamp-oil".
     const res = draft.change(
@@ -262,7 +266,7 @@ describe("createDraft", () => {
 
   it("protects stored state from external mutation and throwing guards", () => {
     const library = makeFixtureLibrary();
-    const draft = createDraft(library, foldLog([]));
+    const draft = new Draft(library, foldLog([]));
 
     const external = { hp: 8, wounds: ["cut"] };
     const ok = draft.change(
@@ -404,7 +408,7 @@ describe("createDraft", () => {
     ],
   ])("refuses %s", (_, by, req, expected) => {
     const library = makeFixtureLibrary();
-    const draft = createDraft(library, foldLog([]));
+    const draft = new Draft(library, foldLog([]));
     const res = draft.change(by, req);
     expect(typeof res).toBe("string");
     expect(res).toContain(expected);

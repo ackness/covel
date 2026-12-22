@@ -20,7 +20,6 @@ export const DEFAULT_LIMITS: Limits = {
 };
 
 export interface CallBudget {
-  readonly maxCalls: number;
   remaining(): number;
   spend(): boolean;
 }
@@ -28,7 +27,6 @@ export interface CallBudget {
 export function createCallBudget(maxCalls: number): CallBudget {
   let used = 0;
   return {
-    maxCalls,
     remaining: () => Math.max(0, maxCalls - used),
     spend() {
       if (used >= maxCalls) return false;
@@ -46,11 +44,7 @@ export interface TurnCallCache {
 export function createTurnCallCache(
   initial: readonly RecordedCall[] = [],
 ): TurnCallCache {
-  const rows = initial.map((c) => ({
-    ability: c.ability,
-    input: c.input,
-    output: c.output,
-  }));
+  const rows: RecordedCall[] = [...initial];
   return {
     find: (ability, input) =>
       rows.find((e) => e.ability === ability && sameJson(e.input, input))
@@ -70,24 +64,38 @@ export function abortError(reason?: unknown): Error {
   return err;
 }
 
-/** Races a model call against its signal so a hanging model never stalls a turn. */
-export async function callModel(
-  model: Model,
-  request: ModelRequest,
-): Promise<ModelReply> {
-  const { signal } = request;
-  if (signal.aborted) throw abortError(signal.reason);
+/** Races a promise against an AbortSignal, removing the listener on exit. */
+export async function withSignal<T>(
+  promise: Promise<T>,
+  signal: AbortSignal,
+): Promise<T> {
+  if (signal.aborted) {
+    promise.catch(() => {});
+    throw abortError(signal.reason);
+  }
   let onAbort: (() => void) | undefined;
   const aborted = new Promise<never>((_, reject) => {
     onAbort = () => reject(abortError(signal.reason));
     signal.addEventListener("abort", onAbort, { once: true });
   });
-  const call = Promise.resolve().then(() => model(request));
-  call.catch(() => {});
+  promise.catch(() => {});
   aborted.catch(() => {});
   try {
-    return await Promise.race([call, aborted]);
+    return await Promise.race([promise, aborted]);
   } finally {
     if (onAbort) signal.removeEventListener("abort", onAbort);
   }
+}
+
+/** Races a model call against its signal so a hanging model never stalls a turn. */
+export function callModel(
+  model: Model,
+  request: ModelRequest,
+): Promise<ModelReply> {
+  if (request.signal.aborted)
+    return Promise.reject(abortError(request.signal.reason));
+  return withSignal(
+    Promise.resolve().then(() => model(request)),
+    request.signal,
+  );
 }

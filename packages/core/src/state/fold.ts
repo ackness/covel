@@ -42,6 +42,7 @@ export interface GameState {
   readonly values: ReadonlyMap<string, Json>;
   readonly eachValues: ReadonlyMap<string, ReadonlyMap<string, Json>>;
   readonly created: ReadonlyMap<string, Item>;
+  readonly players: readonly string[];
   readonly plan?: string;
   readonly triggers: ReadonlyMap<string, TriggerStatus>;
   readonly pendingTells: readonly PendingTell[];
@@ -60,6 +61,7 @@ export const EMPTY_STATE: GameState = {
   values: new Map(),
   eachValues: new Map(),
   created: new Map(),
+  players: [],
   triggers: new Map(),
   pendingTells: [],
   stories: [],
@@ -213,9 +215,15 @@ export function apply(
       };
     case "plan":
       return { ...base, plan: event.text };
-    case "story":
+    case "story": {
+      const players = [...state.players];
+      for (const a of event.actions) {
+        if (a.character && !players.includes(a.character))
+          players.push(a.character);
+      }
       return {
         ...base,
+        players,
         stories: [
           ...state.stories,
           {
@@ -230,6 +238,7 @@ export function apply(
           : [...state.unkeptTurns, turn],
         unsettledTurn: turn,
       };
+    }
     case "kept":
       return {
         ...base,

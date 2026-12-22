@@ -13,7 +13,6 @@ import { fieldsToJsonSchema, locate, unresolved } from "../items/index.js";
 import { createSearch, type SearchDoc } from "../search.js";
 import {
   formatUnresolved,
-  traversePath,
   type Draft,
   type GameState,
 } from "../state/index.js";
@@ -115,9 +114,7 @@ function readRef(ref: string, ctx: LookContext): string {
       if (!loc.ok) return formatUnresolved(loc);
       const blocks = [formatItem(loc.state, draft, chars)];
       if (loc.key !== "*") {
-        const whole = draft.getWhole(loc.state, loc.key);
-        const val =
-          loc.path.length === 0 ? whole : traversePath(whole, loc.path);
+        const val = draft.read(loc.state, loc.key, loc.path);
         blocks.push(
           `${neutralizeTags(ref)}: ${val === undefined ? "empty" : formatValue(val)}`,
         );
@@ -149,7 +146,7 @@ function readRef(ref: string, ctx: LookContext): string {
           charStates
             .map(
               (st) =>
-                `- ${st.ref} (${neutralizeTags(st.name)})${st.secret ? " [secret]" : ""}: ${formatValue(draft.getWhole(st, item.ref))}`,
+                `- ${st.ref} (${neutralizeTags(st.name)})${st.secret ? " [secret]" : ""}: ${formatValue(draft.read(st, item.ref))}`,
             )
             .join("\n"),
       );

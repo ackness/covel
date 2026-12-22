@@ -40,7 +40,7 @@ export function prepareOpening(
     return {
       startItem,
       playerLine: `Player character: ${ch.name} (${ch.ref})`,
-      actions: [],
+      actions: [{ character: ch.ref, text: "" }],
     };
   }
   if (player && "name" in player) {
@@ -71,13 +71,18 @@ export function prepareOpening(
 export function normalizeActions(
   actions: readonly PlayerAction[],
   library: Library,
+  players: readonly string[] = [],
 ): PlayerAction[] {
-  return actions.map((a) =>
-    a.character === undefined
-      ? { text: a.text }
-      : {
-          character: resolvePlayableCharacter(a.character, library).ref,
-          text: a.text,
-        },
-  );
+  const solo = players.length === 1 ? players[0] : undefined;
+  return actions.map((a) => {
+    if (a.character !== undefined) {
+      return {
+        character: resolvePlayableCharacter(a.character, library).ref,
+        text: a.text,
+      };
+    }
+    return solo !== undefined
+      ? { character: solo, text: a.text }
+      : { text: a.text };
+  });
 }

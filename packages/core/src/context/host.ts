@@ -27,6 +27,7 @@ import {
 } from "./wrap.js";
 
 const RECENT_TURNS = 8;
+const PLAYER_RELEVANT = 4;
 const MAX_RELEVANT = 6;
 const SYSTEM_BUDGET = 32_000;
 
@@ -51,15 +52,6 @@ function buildPackageBody(pkg: PackageInfo, lib: Library): string {
   const parts = [
     pkg.description ? neutralizeTags(pkg.description) : undefined,
     heading(
-      "## Always",
-      items
-        .filter((i): i is NoteItem => i.type === "note" && i.always)
-        .map(
-          (n) =>
-            `### ${neutralizeTags(n.name)} (${n.ref})${secretTag(n.secret)}\n${neutralizeTags(n.text)}`,
-        ),
-    ),
-    heading(
       "## States",
       items
         .filter((i): i is StateItem => i.type === "state")
@@ -73,6 +65,15 @@ function buildPackageBody(pkg: PackageInfo, lib: Library): string {
             ]
               .filter(Boolean)
               .join(" | ")}`,
+        ),
+    ),
+    heading(
+      "## Always",
+      items
+        .filter((i): i is NoteItem => i.type === "note" && i.always)
+        .map(
+          (n) =>
+            `### ${neutralizeTags(n.name)} (${n.ref})${secretTag(n.secret)}\n${neutralizeTags(n.text)}`,
         ),
     ),
     heading(
@@ -148,8 +149,8 @@ export function buildHostSystemMessage(
 }
 
 function formatActions(actions: readonly PlayerAction[], lib: Library): string {
-  if (actions.length === 0) return "(no player action)";
   return actions
+    .filter((a) => a.text.trim().length > 0)
     .map((a) => {
       if (!a.character) return neutralizeTags(a.text);
       const item = lib.items.get(a.character);
@@ -164,19 +165,22 @@ function buildHistory(state: GameState, lib: Library): ModelMessage[] {
   const older = state.stories.slice(0, split);
   const earlier =
     older.length > 0
-      ? `${section(
+      ? (section(
           "# Earlier turns",
           older.map((s) => {
             const sum = state.summaries.get(s.turn);
             return `- Turn ${s.turn}: ${sum ? neutralizeTags(sum) : truncateText(neutralizeTags(s.text), 200, "...")}`;
           }),
           3_000,
-        )}\n\n`
+        ) ?? "")
       : "";
   return state.stories.slice(split).flatMap((s, i): ModelMessage[] => {
     const user = truncateText(formatActions(s.actions, lib), 4_000);
+    const text =
+      [i === 0 ? earlier : "", user].filter(Boolean).join("\n\n") ||
+      "(no player action)";
     return [
-      { role: "user", text: i === 0 && earlier ? `${earlier}${user}` : user },
+      { role: "user", text },
       { role: "assistant", text: truncateText(s.text, 4_000), toolCalls: [] },
     ];
   });
@@ -228,29 +232,41 @@ export function buildHostMessages(opts: {
 
   const selected: Item[] = opening ? [opening.startItem] : [];
   const picked = new Set(selected.map((i) => i.ref));
-  const query = [
-    ...actions.map((a) => a.text),
-    opening?.playerLine ?? "",
-    opening?.startItem.text ?? "",
-    state.stories.at(-1)?.text ?? "",
-  ]
-    .join(" ")
-    .trim();
-  if (query && selected.length < MAX_RELEVANT) {
-    const docs = all
-      .filter((i) => !picked.has(i.ref) && isSearchable(i))
-      .map(itemSearchDoc);
-    for (const hit of createSearch(docs)(
-      query,
-      MAX_RELEVANT - selected.length,
-    )) {
+  const search = createSearch(all.filter(isSearchable).map(itemSearchDoc));
+  const pull = (query: string, cap: number) => {
+    const q = query.trim();
+    if (!q || selected.length >= cap) return;
+    for (const hit of search(q, cap)) {
+      if (selected.length >= cap) break;
       const item = draft.library.items.get(hit.ref);
       if (item && !picked.has(item.ref)) {
         selected.push(item);
         picked.add(item.ref);
       }
     }
+  };
+  if (opening) {
+    pull(`${opening.startItem.text} ${opening.playerLine ?? ""}`, MAX_RELEVANT);
+  } else {
+    pull(actions.map((a) => a.text).join(" "), PLAYER_RELEVANT);
+    pull(state.stories.at(-1)?.text ?? "", MAX_RELEVANT);
   }
+
+  const playerRefs = [
+    ...new Set([
+      ...state.players,
+      ...actions.flatMap((a) => (a.character ? [a.character] : [])),
+    ]),
+  ];
+  const playerLines = playerRefs
+    .map((ref) => draft.library.items.get(ref))
+    .filter((i): i is CharacterItem => i?.type === "character")
+    .map((ch) => {
+      const blurb = ch.text.trim()
+        ? `: ${truncateText(neutralizeTags(ch.text).replace(/\s+/g, " "), 300, "...")}`
+        : "";
+      return `- ${ch.ref} (${neutralizeTags(ch.name)})${blurb}`;
+    });
 
   const createdLines = [...draft.state.created.values()]
     .reverse()
@@ -260,6 +276,7 @@ export function buildHostMessages(opts: {
     );
 
   const sections = [
+    section("# Player characters", playerLines, 2_000),
     section(
       "# Current values",
       all
@@ -292,7 +309,7 @@ export function buildHostMessages(opts: {
       : undefined,
     opening
       ? `# Opening\n${truncateText(["Begin the story using the opening material above.", opening.playerLine ?? ""].filter(Boolean).join("\n"), 4_000)}`
-      : `# Players' actions\n${truncateText(formatActions(actions, draft.library), 4_000)}`,
+      : `# Players' actions\n${truncateText(formatActions(actions, draft.library) || "(no player action)", 4_000)}`,
   ].filter((s): s is string => Boolean(s));
 
   return [

@@ -19,6 +19,7 @@ import { isRecord, misfitFields, toJson } from "../values.js";
 import {
   abortError,
   callModel,
+  withSignal,
   type CallBudget,
   type TurnCallCache,
 } from "./budget.js";
@@ -33,8 +34,7 @@ export interface AbilityEnv {
 }
 
 export type AbilityCallOutcome =
-  | { readonly output: Json; readonly cached: boolean }
-  | { readonly error: string };
+  { readonly output: Json } | { readonly error: string };
 
 function makeContext(
   sub: Draft,
@@ -160,20 +160,13 @@ export async function runCode<T>(
   const timeout = AbortSignal.timeout(env.codeMs);
   const signal = AbortSignal.any([env.signal, timeout]);
   let closed = false;
-
-  let onAbort: (() => void) | undefined;
-  const aborted = new Promise<never>((_, reject) => {
-    onAbort = () => reject(abortError(signal.reason));
-    signal.addEventListener("abort", onAbort, { once: true });
-  });
-
   const ctx = makeContext(sub, actor, signal, () => closed, env);
-  const task = Promise.resolve().then(() => work(ctx));
-  task.catch(() => {});
-  aborted.catch(() => {});
 
   try {
-    const value = await Promise.race([task, aborted]);
+    const value = await withSignal(
+      Promise.resolve().then(() => work(ctx)),
+      signal,
+    );
     closed = true;
     draft.absorb(sub);
     return { value };
@@ -187,8 +180,6 @@ export async function runCode<T>(
       failure: timedOut ? `timed out after ${env.codeMs}ms` : errorMessage(err),
       timedOut,
     };
-  } finally {
-    if (onAbort) signal.removeEventListener("abort", onAbort);
   }
 }
 
@@ -217,7 +208,7 @@ export async function invokeAbility(
       input,
       output: cached,
     });
-    return { output: cached, cached: true };
+    return { output: cached };
   }
   if (env.spendBudget && !env.budget.spend()) {
     draft.problems.push({
@@ -263,7 +254,7 @@ export async function invokeAbility(
     output: res.value,
   });
   env.callCache.record(ability.ref, input, res.value);
-  return { output: res.value, cached: false };
+  return { output: res.value };
 }
 
 export async function invokeTurnEnd(

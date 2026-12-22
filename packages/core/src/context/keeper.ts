@@ -27,6 +27,7 @@ export function buildKeeperMessages(
 ): readonly ModelMessage[] {
   const items = [...keeperLib.items.values()];
   const chars = items.filter((i): i is CharacterItem => i.type === "character");
+  const players = new Set(state.players);
   const states = items.filter((i): i is StateItem => i.type === "state");
   const omit = (label: string) => (n: number) =>
     `... (${n} more ${label} omitted)`;
@@ -62,10 +63,11 @@ export function buildKeeperMessages(
     section(
       "# Known characters",
       chars.map((ch) => {
+        const tag = players.has(ch.ref) ? " [player]" : "";
         const blurb = ch.text
           ? `: ${truncateText(neutralizeTags(ch.text).replace(/\s+/g, " "), 120, "...")}`
           : "";
-        return `- ${ch.ref} (${neutralizeTags(ch.name)})${blurb}`;
+        return `- ${ch.ref} (${neutralizeTags(ch.name)})${tag}${blurb}`;
       }),
       3_000,
       omit("characters"),

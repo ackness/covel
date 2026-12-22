@@ -99,7 +99,7 @@ async function handleHappened(
       lines.push("Refused: trigger name must be text.");
       continue;
     }
-    const trigger = matchAllowedTrigger(entry, allowed, draft.library);
+    const trigger = matchAllowedTrigger(entry, allowed);
     if (!trigger) {
       lines.push(`Refused: unknown event "${entry}".`);
       continue;
@@ -242,10 +242,7 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
       signal,
     });
     if (signal.aborted) throw abortError(signal.reason);
-    parsed =
-      retry.toolCalls.length === 0
-        ? parseChoices(retry.text)
-        : { story: "", choices: [] };
+    parsed = parseChoices(retry.text);
     if (parsed.story.length === 0)
       throw new Error("Host returned an empty story");
   }
