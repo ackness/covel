@@ -445,38 +445,57 @@ describe("Step 3 execution: steps, each, effects, judge follow-up, double-give, 
       coinStock: "mara: 2",
     });
     const quests = loadPackage(files({ "package.yaml": QUEST_PLUGIN_YAML }));
-    const poorLib = buildLibrary([poorWorld, quests]);
-    const hostPoor = scriptedModel([
-      "开场。",
-      settleCall([
-        { event: "lens.steps.1", because: "a" },
-        { event: "lens.steps.2", because: "b" },
-      ]),
-      "没钱发奖。",
-    ]);
-    const gamePoor = await openGame({
-      id: "poor",
-      library: poorLib,
-      store: memoryStore(),
-      models: {
-        host: hostPoor,
-        keeper: scriptedModel([keep("开场"), keep("完成但缺币")]),
-        judge: silentJudge,
-      },
-    });
-    await (
-      await gamePoor.start()
-    ).settled;
-    await (
-      await gamePoor.play([{ text: "完成" }])
-    ).settled;
-    expect(thingsOf(gamePoor)).toEqual({});
-    expect(gamePoor.view().notices).toEqual([
-      { turn: 2, text: "完成「裂开的镜片」" },
-    ]);
-    const poorReply = toolTexts(hostPoor.requests[2]!)[0]!;
-    expect(poorReply).toContain("short 3 of 铜币");
-    expect(poorReply).toContain("can still be claimed later");
+    const questsWithButton = loadPackage(
+      files({
+        "package.yaml": `${QUEST_PLUGIN_YAML}  - type: view
+    id: board
+    list: quest
+    show: [name, reward]
+    button: { text: 领取, apply: reward }
+`,
+      }),
+    );
+    // Only a button can pay it later, so without one the host promises nothing.
+    for (const [plugin, claim] of [
+      [
+        questsWithButton,
+        "(can still be claimed later; do not grant it yourself)",
+      ],
+      [quests, "short 3 of 铜币 (harbor#coin) (do not grant it yourself)"],
+    ] as const) {
+      const poorLib = buildLibrary([poorWorld, plugin]);
+      const hostPoor = scriptedModel([
+        "开场。",
+        settleCall([
+          { event: "lens.steps.1", because: "a" },
+          { event: "lens.steps.2", because: "b" },
+        ]),
+        "没钱发奖。",
+      ]);
+      const gamePoor = await openGame({
+        id: "poor",
+        library: poorLib,
+        store: memoryStore(),
+        models: {
+          host: hostPoor,
+          keeper: scriptedModel([keep("开场"), keep("完成但缺币")]),
+          judge: silentJudge,
+        },
+      });
+      await (
+        await gamePoor.start()
+      ).settled;
+      await (
+        await gamePoor.play([{ text: "完成" }])
+      ).settled;
+      expect(thingsOf(gamePoor)).toEqual({});
+      expect(gamePoor.view().notices).toEqual([
+        { turn: 2, text: "完成「裂开的镜片」" },
+      ]);
+      const poorReply = toolTexts(hostPoor.requests[2]!)[0]!;
+      expect(poorReply).toContain("short 3 of 铜币");
+      expect(poorReply).toContain(claim);
+    }
 
     // 2. Unconfirmed reward: step completes, notice fires, host sees unconfirmed reason.
     const unconfWorld = makeHarborWorld({

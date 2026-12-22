@@ -470,9 +470,14 @@ export interface Library {
    * The item a name means, without key or path. A full ref means itself. A
    * bare ID means an item of package "from", for what authors write. Without
    * "from", for what agents say, it is the only item with that ID, else the
-   * only one with that name, whatever its case.
+   * only one with that name, whatever its case. Items share names, such as a
+   * thing and the offer that sells it: `kinds` says which types can be meant.
    */
-  resolve(name: string, from?: string): Resolution;
+  resolve(
+    name: string,
+    from?: string,
+    kinds?: readonly Item["type"][],
+  ): Resolution;
   resolveAbility(name: string, from?: string): Resolution;
   /** The items whose about names this ref. */
   about(ref: string): readonly Item[];

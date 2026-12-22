@@ -310,7 +310,7 @@ export class Draft {
       )
         return `give count must be a whole number between 1 and ${MAX_THING_COUNT}`;
 
-      const tRes = lib.resolve(entry.thing, fromPkg);
+      const tRes = lib.resolve(entry.thing, fromPkg, ["thing"]);
       if (!tRes.ok)
         return formatUnresolved(
           unresolved("thing", entry.thing, tRes),

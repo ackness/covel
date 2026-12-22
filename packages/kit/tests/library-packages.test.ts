@@ -178,7 +178,7 @@ async function settled<T extends { readonly settled: Promise<unknown> }>(
   turnPromise: Promise<T>,
 ) {
   const turn = await turnPromise;
-  await turn.settled;
+  expect(await turn.settled).toMatchObject({ ok: true });
   return turn;
 }
 
@@ -396,6 +396,7 @@ describe("library/ packages", () => {
     const counter = shopCheck.library.items.get("covel/shop#counter") as
       ViewItem | undefined;
     expect(counter?.name).toBe("交易");
+    expect(counter?.show).toEqual(["name", "text", "deal"]);
     expect(counter?.button).toEqual({ text: "成交", apply: "deal" });
 
     // Neither plugin carries code/ nor mentions any world, character, place, or item from worlds.
@@ -680,7 +681,9 @@ describe("library/ packages", () => {
     expect(terminalOut).toContain("任务");
     expect(terminalOut).toContain("裂开的折射镜");
     expect(terminalOut).toContain("交易");
-    expect(terminalOut).toContain("浸油麻绳");
+    // The player reads the price and the reward before pressing anything.
+    expect(terminalOut).toContain("付给林澄 3 枚铜币，得到一捆浸油麻绳");
+    expect(terminalOut).toContain("玛拉给玩家一壶精炼灯油");
     for (const token of secretTokens) {
       expect(terminalOut).not.toContain(token);
     }

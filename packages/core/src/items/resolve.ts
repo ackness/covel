@@ -46,6 +46,7 @@ type Parts = Pick<
   | "turnEnds"
 >;
 type Entry = {
+  readonly type?: Item["type"];
   readonly ref: string;
   readonly package: string;
   readonly id?: string;
@@ -144,7 +145,8 @@ export function makeLibrary(parts: Parts): Library {
     guards,
     turnEnds,
     triggers,
-    resolve: (name, from) => resolveEntry(parts.items, name, from, true),
+    resolve: (name, from, kinds) =>
+      resolveEntry(parts.items, name, from, true, kinds),
     resolveAbility: (name, from) =>
       resolveEntry(parts.abilities, name, from, false),
     about: (ref) => aboutMap.get(ref) ?? [],
@@ -228,7 +230,7 @@ export function locate(
   const p = parseRef(from === undefined ? withoutLabel(text) : text);
   if (!p) return no(`invalid state reference "${text}"`);
   const base = p.package ? `${p.package}#${p.id}` : p.id;
-  const found = library.resolve(base, from);
+  const found = library.resolve(base, from, ["state"]);
   if (!found.ok) return unresolved("state", base, found);
 
   const state = library.items.get(found.ref)!;
@@ -244,8 +246,11 @@ export function locate(
     );
   if (p.key === "*") return { ok: true, state, key: "*", path: p.path };
 
-  const own = library.resolve(p.key, from);
-  const who = own.ok || !anyCharacter ? own : library.resolve(p.key);
+  const own = library.resolve(p.key, from, ["character"]);
+  const who =
+    own.ok || !anyCharacter
+      ? own
+      : library.resolve(p.key, undefined, ["character"]);
   if (!who.ok) return unresolved("character", p.key, who);
   const character = library.items.get(who.ref)!;
   return character.type === "character"
@@ -269,7 +274,7 @@ export function resolvePlace(
       ? { ok: true, ref: NONE }
       : no('"none" is not a place');
   if (isKeyword(name, PLAYER, opts.from)) return no('"player" is not a place');
-  const found = library.resolve(name, opts.from);
+  const found = library.resolve(name, opts.from, ["place"]);
   if (!found.ok) return unresolved("place", name, found);
   const item = library.items.get(found.ref)!;
   return item.type === "place"
@@ -300,7 +305,11 @@ export function resolveHolder(
     return opts.allowNone
       ? { ok: true, ref: NONE }
       : no(`"none" is not a ${label}`);
-  const found = library.resolve(name, opts.from);
+  const found = library.resolve(
+    name,
+    opts.from,
+    allowPlaces ? ["character", "place"] : ["character"],
+  );
   if (!found.ok) return unresolved(label, name, found);
   const item = library.items.get(found.ref)!;
   const okType =
@@ -351,6 +360,7 @@ function resolveEntry(
   raw: string,
   from: string | undefined,
   byName: boolean,
+  kinds?: readonly Item["type"][],
 ): Resolution {
   const name = from === undefined ? withoutLabel(raw) : raw.trim();
   if (!name) return { ok: false, reason: "unknown", candidates: [] };
@@ -368,8 +378,11 @@ function resolveEntry(
     if (map.has(`${from}#${name}`)) return { ok: true, ref: `${from}#${name}` };
   } else {
     const pick = (pred: (e: Entry) => boolean): Resolution | undefined => {
-      const refs = [...map.values()]
-        .filter(pred)
+      const found = [...map.values()].filter(pred);
+      const fitting = kinds
+        ? found.filter((e) => e.type && kinds.includes(e.type))
+        : [];
+      const refs = (fitting.length > 0 ? fitting : found)
         .map((e) => e.ref)
         .sort((a, b) => (a < b ? -1 : 1));
       if (refs.length === 1) return { ok: true, ref: refs[0]! };

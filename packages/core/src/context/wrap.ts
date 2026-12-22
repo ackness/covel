@@ -1,4 +1,5 @@
 /** Safe wrapping of untrusted text, budget truncation, and shared formatters. */
+import { findEffectEntrypoints } from "../items/index.js";
 import type { SearchDoc } from "../search.js";
 import {
   cmpRef,
@@ -391,10 +392,17 @@ export function describeLogEventsForHost(
       if (ev.basis?.by === "trigger") {
         if (firedEffects.has(ev.trigger)) continue;
         const parsed = parseEffectRef(ev.trigger, library);
-        const claimNote =
-          parsed && canEffectStillRun(parsed.item, parsed.field, state)
-            ? " (can still be claimed later; do not grant it yourself)"
-            : " (do not grant it yourself)";
+        const claimable =
+          parsed?.item.definedBy !== undefined &&
+          canEffectStillRun(parsed.item, parsed.field, state) &&
+          findEffectEntrypoints(
+            library.items.values(),
+            parsed.item.definedBy,
+            parsed.field,
+          ).hasButton;
+        const claimNote = claimable
+          ? " (can still be claimed later; do not grant it yourself)"
+          : " (do not grant it yourself)";
         const label = parsed
           ? `${ev.trigger} (${oneLine(parsed.item.name)}${parsed.sentence ? `: "${oneLine(parsed.sentence, 300)}"` : ""})`
           : ev.trigger;
