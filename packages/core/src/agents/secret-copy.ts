@@ -20,9 +20,12 @@ import { isRecord } from "../values.js";
 const DENSE = /\p{Script=Han}|\d/u;
 const WORD = /[a-z0-9_]/;
 
+/** Quotes, brackets and emphasis: a copy may well lose or change them. */
+const MARKS = /["'“”‘’「」『』()（）[\]*_`]/g;
+
 /** As compared: one line, lower case, and tags as they were before a prompt escaped them. */
 const plain = (text: string): string =>
-  flatText(text).replaceAll("&lt;", "<").toLowerCase();
+  flatText(text).replaceAll("&lt;", "<").replace(MARKS, "").toLowerCase();
 
 /** Every piece of text in `value`, map keys included. */
 const allText = (value: unknown): string[] =>
@@ -57,11 +60,13 @@ function stateValues(st: StateItem, draft: Draft): string[] {
 }
 
 /**
- * The text and each of its sentences, bare: an agent rarely quotes a whole note.
- * Shorter pieces are ordinary words such as "calm".
+ * The text, each of its sentences and what is quoted in it, bare: an agent
+ * rarely repeats a whole note. Shorter pieces are ordinary words such as "calm".
  */
 const pieces = (text: string): string[] =>
-  [text, ...text.split(/[。！？!?；;…\n]|\.(?=\s|$)/u)]
+  [text, ...(text.match(/["“「『][^"“”「」『』]+/g) ?? [])]
+    .map((part) => part.replace(MARKS, ""))
+    .flatMap((part) => [part, ...part.split(/[。！？!?；;…\n]|\.(?=\s|$)/u)])
     .map((part) => plain(part).replace(/^[\p{P}\s]+|[\p{P}\s]+$/gu, ""))
     .filter((part) => part.length >= (DENSE.test(part) ? 4 : 5));
 
