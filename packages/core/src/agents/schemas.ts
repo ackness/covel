@@ -271,11 +271,38 @@ export const VERDICT_TOOL: ModelTool = {
   ),
 };
 
+function givesProps(refused: number | undefined): Record<string, Json> {
+  const gives = { type: "array", items: KEEPER_GIVE_ITEM_SCHEMA };
+  if (refused === undefined) return { gives };
+  if (refused === 0) return {};
+  return {
+    exchanges: {
+      type: "array",
+      description:
+        "Corrections of exchanges that were refused. What is recorded already does not belong here.",
+      items: objSchema(
+        {
+          exchange: {
+            type: "integer",
+            minimum: 1,
+            maximum: refused,
+            description: "The number under which it was refused.",
+          },
+          gives,
+        },
+        ["exchange", "gives"],
+      ),
+    },
+  };
+}
+
 export function buildRecordTool(
   opts: {
     readonly hasThings?: boolean;
     readonly hasPlaces?: boolean;
     readonly summaryOnly?: boolean;
+    /** Once gives were reported, only refused exchanges can be recorded: 1 to this number. */
+    readonly refusedExchanges?: number;
   } = {},
 ): ModelTool {
   if (opts.summaryOnly) {
@@ -300,9 +327,7 @@ export function buildRecordTool(
   };
   const props: Record<string, Json> = {
     changes: { type: "array", items: CHANGE_ITEM_SCHEMA },
-    ...(opts.hasThings
-      ? { gives: { type: "array", items: KEEPER_GIVE_ITEM_SCHEMA } }
-      : {}),
+    ...(opts.hasThings ? givesProps(opts.refusedExchanges) : {}),
     ...(opts.hasPlaces
       ? { moves: { type: "array", items: KEEPER_MOVE_ITEM_SCHEMA } }
       : {}),

@@ -13,7 +13,6 @@ import {
 } from "../items/index.js";
 import { idFromName } from "../refs.js";
 import {
-  canonicalHolder,
   errorMessage,
   formatUnresolved,
   lateTriggerGives,
@@ -90,18 +89,18 @@ interface RecordState {
   readonly blockedMoves: ReadonlySet<string>;
   readonly possibleEvents?: ReadonlySet<string>;
   readonly acceptedTargets: AcceptedChange[];
-  /** Every `record` call is a deal of its own; what others had moved is left out of these. */
-  readonly recordedDeals: (readonly Give[])[];
-  /** Targets/routes already refused by a `check` or deferred to host: never retry on round 2. */
+  /** The exchanges of the first report: one that comes again there, entry for entry, is a repeat. */
+  readonly reported: (readonly ReportedGive[])[];
+  /** Numbers of refused exchanges that the keeper may still correct. */
+  readonly open: Set<number>;
+  /** The first report is in: from here on only refused exchanges count, each under its number. */
+  numbered: boolean;
+  /** Targets already refused by a `check`: never retry on round 2. */
   readonly checkRefusedChanges: {
     readonly state: string;
     readonly key?: string;
     readonly path: readonly string[];
   }[];
-  /** Deals refused by a check or left to a rule: no wording of the keeper brings them back. */
-  readonly stoppedDeals: (readonly Give[])[];
-  /** Entries of deals that were refused whole and that the keeper may correct. */
-  sentBack: readonly ReportedGive[];
   readonly acceptedMoves: Set<string>;
   readonly acceptedChars: Set<string>;
   correction: boolean;
@@ -323,14 +322,14 @@ function tellNotRecorded(
   rec: RecordState,
   gives: readonly Give[],
   reason: string,
-  unknown: readonly ReportedGive[] = [],
+  unknown: readonly string[] = [],
 ): void {
   if (gives.length + unknown.length === 0) return;
   const described = [
     ...gives.map((g) =>
       formatGiveForHost(g, rec.view, rec.draft.state).replace(/\.$/, ""),
     ),
-    ...unknown.map((g) => `"${oneLine(g.thing, 80)}" changing hands`),
+    ...unknown.map((name) => `"${oneLine(name, 80)}" changing hands`),
   ].join("; ");
   rec.draft.push({
     type: "tell",
@@ -339,145 +338,66 @@ function tellNotRecorded(
   });
 }
 
-/** Reads an entry that was refused as far as it can be read, to know its correction again. */
-function asReported(
-  entry: Readonly<Record<string, Json>>,
-  name: string,
-  rec: RecordState,
-): ReportedGive {
-  const thing = rec.view.resolve(name, undefined, ["thing"]);
-  const end = (raw: Json | undefined): string => {
-    if (typeof raw !== "string") return "";
-    const found = resolveHolder(rec.view, raw, {
+/** Reads an entry as far as it can be read, whether or not it can be recorded. */
+function asReported(entry: Json, rec: RecordState): ReportedGive {
+  const raw = isRecord(entry) ? entry : {};
+  const text = (field: string): string => {
+    const value = Object.hasOwn(raw, field) ? raw[field] : undefined;
+    return typeof value === "string" ? value.trim() : "";
+  };
+  const end = (field: string): string => {
+    const found = resolveHolder(rec.view, text(field), {
       allowNone: true,
       players: rec.draft.state.players,
     });
-    return found.ok ? found.ref : raw;
+    return found.ok ? found.ref : text(field);
   };
+  const thing = rec.view.resolve(text("thing"), undefined, ["thing"]);
   return {
-    thing: thing.ok ? thing.ref : name,
-    from: end(entry.from),
-    to: end(entry.to),
-    count: typeof entry.count === "number" ? entry.count : 1,
+    thing: thing.ok ? thing.ref : text("thing"),
+    from: end("from"),
+    to: end("to"),
+    count: typeof raw.count === "number" ? raw.count : 1,
   };
 }
 
-/** `gives` without one whole earlier deal; undefined when it does not contain all of it. */
-function withoutDeal(
-  gives: readonly Give[],
-  deal: readonly Give[],
-  state: GameState,
-): Give[] | undefined {
-  const rest = [...gives];
-  for (const d of deal) {
-    const i = rest.findIndex((g) => sameGiveExact(d, g, state));
-    if (i < 0) return undefined;
-    rest.splice(i, 1);
-  }
-  return rest;
-}
-
-/** Same but for one of thing, giver, taker and number: that is what a correction looks like. */
-const differsInOne = (
-  a: ReportedGive,
-  b: ReportedGive,
-  state: GameState,
-): boolean =>
-  [
-    a.thing === b.thing,
-    canonicalHolder(a.from, state) === canonicalHolder(b.from, state),
-    canonicalHolder(a.to, state) === canonicalHolder(b.to, state),
-    a.count === b.count,
-  ].filter((same) => !same).length <= 1;
-
-/** Pairs entries with those that were sent back, the closest first and each only once. */
-function pairWithSentBack(
-  gives: readonly Give[],
-  rec: RecordState,
-  tests: readonly (typeof sameGiveExact)[],
-) {
-  const open = [...rec.sentBack];
-  const corrected = new Set<Give>();
-  for (const test of tests)
-    for (const g of gives) {
-      if (corrected.has(g)) continue;
-      const i = open.findIndex((o) => test(o, g, rec.draft.state));
-      if (i < 0) continue;
-      open.splice(i, 1);
-      corrected.add(g);
-    }
-  return { open, corrected };
+interface GivesResult {
+  /** Refusals that are final. */
+  readonly settled: readonly string[];
+  /** Why none of the exchange was recorded, when other words could still help. */
+  readonly again?: string;
 }
 
 /**
- * What a call adds to the earlier deals of this keeper. One that repeats such a deal entry for
- * entry adds nothing. A correction may put everything into one call: there each entry counts as
- * the correction of one that was sent back, or as a repeat, in whatever number.
- * `again` is an entry of a stopped deal: nothing that comes with it may be recorded.
- */
-function takeFresh(
-  gives: readonly Give[],
-  complete: boolean,
-  rec: RecordState,
-): { readonly fresh: readonly Give[]; readonly again?: Give } {
-  const { state } = rec.draft;
-  // Just what was asked for again, with at most another number, is no repeat of the others.
-  const asked =
-    rec.correction &&
-    pairWithSentBack(gives, rec, [sameGiveExact, sameGiveRoute]).corrected
-      .size === gives.length;
-  if (complete && !asked) {
-    const repeats = (deal: readonly Give[]) =>
-      withoutDeal(gives, deal, state)?.length === 0;
-    if (rec.recordedDeals.some(repeats)) return { fresh: [] };
-    if (rec.stoppedDeals.some(repeats)) return { fresh: [], again: gives[0] };
-  }
-  if (!rec.correction) return { fresh: gives };
-
-  const pair = (rest: readonly Give[]) =>
-    pairWithSentBack(rest, rec, [sameGiveExact, sameGiveRoute, differsInOne]);
-  let rest = gives;
-  let { open, corrected } = pair(rest);
-  if (corrected.size < rest.length) {
-    for (const deal of rec.recordedDeals)
-      rest = withoutDeal(rest, deal, state) ?? rest;
-    ({ open, corrected } = pair(rest));
-  }
-  rec.sentBack = open;
-  const knownFrom = (deals: readonly (readonly Give[])[]) => (g: Give) =>
-    !corrected.has(g) && deals.flat().some((o) => sameGiveRoute(o, g, state));
-  const recorded = knownFrom(rec.recordedDeals);
-  const stopped = knownFrom(rec.stoppedDeals);
-  rest = rest.filter((g) => !recorded(g));
-  return {
-    fresh: rest.filter((g) => !stopped(g)),
-    again: rest.find(stopped),
-  };
-}
-
-/**
- * Commits all `gives` of ONE `record` call as a single atomic exchange: if any
- * entry fails validation, matches a rule/event/reward, or is refused by a
- * check, none of the exchange is recorded.
+ * Commits the gives of ONE exchange as a whole: if any entry fails validation,
+ * matches a rule/event/reward, or is refused by a check, none is recorded.
  */
 function addGives(
   entries: readonly Json[],
   summary: string,
   rec: RecordState,
-): string[] {
-  if (entries.length === 0) return [];
+): GivesResult {
+  if (entries.length === 0) return { settled: [] };
+  const { state } = rec.draft;
+  if (!rec.numbered) {
+    const reported = entries.map((entry) => asReported(entry, rec));
+    const repeats = (earlier: readonly ReportedGive[]) =>
+      earlier.length === reported.length &&
+      earlier.every((g, i) => sameGiveExact(g, reported[i]!, state));
+    if (rec.reported.some(repeats)) return { settled: [] };
+    rec.reported.push(reported);
+  }
   const entryWhys = entries
     .map((e) => (isRecord(e) && typeof e.why === "string" ? e.why.trim() : ""))
     .filter(Boolean);
   const batchWhy = [...new Set(entryWhys)].join("; ") || summary;
 
-  const { state } = rec.draft;
   const prepared: Give[] = [];
-  const unknown: ReportedGive[] = [];
-  const lines: string[] = [];
+  const unknown: string[] = [];
+  const failed: string[] = [];
   for (const entry of entries) {
     if (!isRecord(entry) || typeof entry.thing !== "string") {
-      lines.push("give: needs a thing name");
+      failed.push("give: needs a thing name");
       continue;
     }
     const label = entry.thing;
@@ -490,16 +410,13 @@ function addGives(
       prepared.push(one.gives[0]!);
       continue;
     }
-    unknown.push(asReported(entry, label, rec));
-    lines.push(refuseName(rec, "thing", label, `${label}: ${one}`));
+    unknown.push(label);
+    failed.push(refuseName(rec, "thing", label, `${label}: ${one}`));
   }
-  const failed = [...lines];
-  const sendBack = (gives: readonly Give[]) => {
-    rec.sentBack = [...rec.sentBack, ...gives, ...unknown];
-  };
 
   // 1. What another actor already moved is done: leave it out and record the rest,
   //    or a price paid by a rule would cost the player the goods.
+  const settled: string[] = [];
   const leaveOut = (
     gives: readonly Give[],
     done: readonly Give[],
@@ -508,48 +425,21 @@ function addGives(
   ): Give[] =>
     gives.filter((g) => {
       if (!done.some((d) => same(d, g, state))) return true;
-      lines.push(dismiss(rec, `${g.thing}: ${why}; do not record it again`));
+      settled.push(`${g.thing}: ${why}; do not record it again`);
       return false;
     });
   const BY_OTHER = "already recorded by another actor";
   const AFTER_LAST = "already recorded after the previous story";
-  let rest: readonly Give[] = leaveOut(
-    prepared,
-    rec.toldGives,
-    sameGiveExact,
-    AFTER_LAST,
-  );
+  let rest = leaveOut(prepared, rec.toldGives, sameGiveExact, AFTER_LAST);
   rest = leaveOut(rest, rec.blockedGives, sameGiveExact, BY_OTHER);
   if (rest.length === 0) {
-    sendBack([]);
-    return lines;
+    // Asking again only helps when one of the names could be meant for something known.
+    return failed.every((line) => rec.settled.has(line))
+      ? { settled: [...settled, ...failed] }
+      : { settled, again: failed.join("; ") };
   }
 
-  // 2. What this keeper reported before is not recorded again, nor what was stopped.
-  const { fresh, again } = takeFresh(rest, failed.length === 0, rec);
-  rest = fresh;
-  if (again) {
-    tellNotRecorded(
-      rec,
-      rest,
-      "it was reported together with something that could not be recorded",
-      unknown,
-    );
-    rec.stoppedDeals.push(rest);
-    lines.push(
-      dismiss(
-        rec,
-        `${again.thing}: already refused or left for the host to settle; do not record it again`,
-      ),
-    );
-    return lines;
-  }
-  if (rest.length === 0) {
-    sendBack([]);
-    return lines;
-  }
-
-  // 3. Collect both event and effect/each hits together so a different-count transfer
+  // 2. Collect both event and effect/each hits together so a different-count transfer
   //    or a matching ordinary event never masks a quest/effect step that needs host review.
   const catchUp = rec.storyTurn < rec.draft.turn;
   const catchUpEvents = catchUp ? findAnyGiveEvents(rest, rec.draft) : [];
@@ -626,24 +516,17 @@ function addGives(
       `only ${[...new Set(owners)].join(", ") || "a rule"} can carry out this exchange`,
       unknown,
     );
-    // The whole deal is stopped, so a better name for one entry would not help.
-    for (const l of failed) rec.settled.add(l);
-    rec.stoppedDeals.push(rest);
     for (const g of rest) {
       rec.deferred.push(`${g.thing} (left for the host to settle)`);
     }
-    return lines;
+    // The whole exchange is stopped, so a better name for one entry would not help.
+    return { settled: [...settled, ...failed] };
   }
 
-  if (failed.length > 0) {
-    // Without the hopeless name the rest of the exchange can still be recorded: worth another try.
-    for (const l of failed) rec.settled.delete(l);
-    sendBack(rest);
-    return lines;
-  }
+  // Even without a hopeless name the rest of the exchange can still be recorded: worth another try.
+  if (failed.length > 0) return { settled, again: failed.join("; ") };
 
-  // 4. Partial overlap with what another actor moved: most likely the same transfer, miscounted.
-  const deal = rest;
+  // 3. Partial overlap with what another actor moved: most likely the same transfer, miscounted.
   rest = leaveOut(
     rest,
     rec.blockedGives,
@@ -651,28 +534,20 @@ function addGives(
     BY_OTHER,
   );
   rest = leaveOut(rest, rec.toldGives, sameGiveRoute, AFTER_LAST);
-  if (rest.length === 0) return lines;
+  if (rest.length === 0) return { settled };
 
   const res = rec.draft.commitGive(KEEPER, {
     gives: rest,
     why: batchWhy,
   });
-  if ("lacking" in res) {
-    sendBack(rest);
-    return [...lines, `${rest.map((g) => g.thing).join(", ")}: ${res.reason}`];
-  }
+  const things = rest.map((g) => g.thing).join(", ");
+  if ("lacking" in res) return { settled, again: `${things}: ${res.reason}` };
   if ("checkRefused" in res) {
-    rec.stoppedDeals.push(deal);
     tellNotRecorded(rec, rest, res.reason);
-    return [
-      ...lines,
-      dismiss(
-        rec,
-        `${rest.map((g) => g.thing).join(", ")}: ${res.reason} (do not retry)`,
-      ),
-    ];
+    return {
+      settled: [...settled, `${things}: ${res.reason} (do not retry)`],
+    };
   }
-  rec.recordedDeals.push(deal);
   for (const g of rest) {
     rec.accepted.push(
       res.note
@@ -680,7 +555,7 @@ function addGives(
         : `give ${g.thing} (${g.from} -> ${g.to})`,
     );
   }
-  return lines;
+  return { settled };
 }
 
 function addMove(entry: Json, rec: RecordState): string | undefined {
@@ -736,9 +611,6 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
     !summaryOnly && visibleItems.some((i) => i.type === "thing");
   const hasPlaces =
     !summaryOnly && visibleItems.some((i) => i.type === "place");
-  const recordTool = buildRecordTool(
-    summaryOnly ? { summaryOnly: true } : { hasThings, hasPlaces },
-  );
   const { messages: initialMessages, unseenStates } = buildKeeperMessages(
     initialView,
     storyDraft,
@@ -765,10 +637,10 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
     blockedMoves: blocked.moved,
     possibleEvents: opts.possibleEvents,
     acceptedTargets: [],
-    recordedDeals: [],
+    reported: [],
+    open: new Set(),
+    numbered: false,
     checkRefusedChanges: [],
-    stoppedDeals: [],
-    sentBack: [],
     acceptedMoves: new Set(),
     acceptedChars: new Set(),
     correction: false,
@@ -798,6 +670,7 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
       roundStep = step;
       rounds++;
       rec.correction = rounds > 1;
+      rec.numbered = rec.reported.length > 0;
       roundRefused = false;
     }
     rec.accepted = [];
@@ -828,21 +701,41 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
       }
     }
 
-    let exchangeRefused = false;
-    // Handovers last (after characters, changes and moves) and as one atomic batch.
+    /** Records one exchange; `n` is the number it was refused under before. */
+    const exchange = (entries: readonly Json[], n = rec.open.size + 1) => {
+      const { settled, again } = addGives(entries, summary, rec);
+      refused.push(...settled.map((line) => dismiss(rec, line)));
+      if (again === undefined) return;
+      if (!rec.numbered) rec.open.add(n);
+      refused.push(`exchange ${n}: ${again}`);
+    };
+    // Handovers last (after characters, changes and moves), every exchange as one atomic batch.
     if (summaryOnly || !rec.hasThings) {
       if (Object.hasOwn(input, "gives") && input.gives !== undefined) {
         const line = 'record has no field "gives"';
         refused.push(summaryOnly ? dismiss(rec, line) : line);
       }
-    } else if (input.gives !== undefined) {
-      if (!Array.isArray(input.gives)) {
-        refused.push("gives: must be a list");
-      } else {
-        const lines = addGives(input.gives, summary, rec);
-        refused.push(...lines);
-        exchangeRefused =
-          input.gives.length > 1 && lines.some((l) => !rec.settled.has(l));
+    } else if (!rec.numbered) {
+      const gives = input.gives ?? [];
+      if (Array.isArray(gives)) exchange(gives);
+      else refused.push("gives: must be a list");
+    } else {
+      // Anything but a numbered correction would have to be guessed: a repeat, or a second deal?
+      if (rec.open.size > 0 && Array.isArray(input.gives) && input.gives[0])
+        refused.push('gives: a correction goes into "exchanges"');
+      const exchanges = input.exchanges ?? [];
+      for (const entry of Array.isArray(exchanges) ? exchanges : [exchanges]) {
+        if (
+          !isRecord(entry) ||
+          typeof entry.exchange !== "number" ||
+          !Array.isArray(entry.gives)
+        )
+          refused.push(
+            'exchanges: each needs "exchange" and a list of "gives"',
+          );
+        else if (rec.open.delete(entry.exchange))
+          exchange(entry.gives, entry.exchange);
+        else refused.push(`exchange ${entry.exchange}: not open to correct`);
       }
     }
 
@@ -868,9 +761,9 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
         lines.push(
           "Call record once more with only the corrected entries (or leave them out).",
         );
-        if (exchangeRefused)
+        if (correctable.some((line) => line.startsWith("exchange ")))
           lines.push(
-            "The gives of one call are one exchange and none of them was recorded: repeat all of them, without what cannot be recorded.",
+            'None of a refused exchange was recorded. Correct it in "exchanges", under its number and with all of its gives except what cannot be recorded.',
           );
       }
     }
@@ -884,7 +777,19 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
     await runAgentLoop({
       model: opts.model,
       initialMessages,
-      getTools: () => [recordTool],
+      getTools: () => [
+        buildRecordTool(
+          summaryOnly
+            ? { summaryOnly: true }
+            : {
+                hasThings,
+                hasPlaces,
+                ...(rec.reported.length > 0
+                  ? { refusedExchanges: rec.open.size }
+                  : {}),
+              },
+        ),
+      ],
       getToolChoice: () =>
         summaries.length === 0 ? { tool: "record" } : "auto",
       maxSteps: KEEPER_MAX_STEPS,

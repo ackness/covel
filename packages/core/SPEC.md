@@ -412,8 +412,9 @@ items:
   the host hears of it in the next turn.
 - What an effect on a `secret` item did is told to the host alone. The story is not
   asked to bring it in.
-- When something is short, players and plugins learn who lacks what only if everything
-  and everybody in that exchange was public before it.
+- When something is short, players, plugins and the story learn who lacks what only if
+  everything and everybody in that exchange was public before it. The host also learns it
+  of a transfer it tried itself.
 - Other packages do not learn of a `secret` item before all of its events have
   happened, unless a trigger does `reveal` it earlier. Then it is no longer secret.
 - A type has at most one field with events, and every item of it fills it in. An effect
@@ -625,7 +626,7 @@ When a named export is missing or is not a function, that runtime is skipped and
 the rest of the package works — except for `at: check`, where any failure (a bad
 `on`, missing `code/`, or missing/non-function export) keeps the whole plugin
 and packages that `needs` it inactive so nothing it meant to block slips through.
-So does an error in any of its files that has the word `check` in it.
+So does an error in any of its files that has `check` anywhere in it.
 Extra unused exports in `code/index.js` produce a notice.
 
 ### Permissions (`read` and `writes`)
@@ -701,11 +702,13 @@ later fails, those chained triggers roll back with it.
 
 **`ctx.ask`** uses the game's judge model (either a `DecisionModel` or a plain
 LLM), sending only `question` and `about` with no story or secrets. Uncertainty,
-refusals, invalid answers, model errors, and reaching the per-turn `asks` limit
-all return `null` (reaching the limit also reports an author notice). Quota is
+refusals, invalid or conflicting answers, model errors, and reaching the per-turn
+`asks` limit all return `null` (reaching the limit also reports an author notice).
+A request with any other field throws and costs nothing. Quota is
 spent per runtime per turn before sending the request, so concurrent and
 rolled-back runs still count. Each query is recorded in the log as an `asked`
-event; any decision-model probability stays in the log and is never returned.
+event, with `null` when the function ended before the answer came; any
+decision-model probability stays in the log and is never returned.
 
 **`ctx.create`** creates `session` items without `acts`, `secret`, or `by`, and
 rejects duplicate IDs (including frozen ones). Creating a `thing` with `stock`
@@ -797,9 +800,10 @@ author.
   already moved is left out as done; any `check`-refused change or transfer batch
   is dismissed without retry and reported to the host on the next turn. Several
   `record` calls in one reply are separate exchanges, even at the same price; only
-  one that repeats another entry for entry is dropped. A keeper that is asked to
-  correct an entry may repeat the others: what is recorded or was stopped does not
-  count again, in no other amount either.
+  one that repeats another entry for entry, in the same order, is dropped. An exchange
+  the keeper may still correct gets a number, and nothing of it is recorded until then.
+  It corrects each one as a whole and once, under that number in `exchanges`; other
+  `gives` count only in its first reply.
 
 Code is plain JavaScript that imports nothing but its own files in `code/`. Keep
 everything a game must remember in states: a module variable is shared by all

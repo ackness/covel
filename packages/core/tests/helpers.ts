@@ -271,6 +271,7 @@ export const keep = (
     readonly changes?: readonly Record<string, unknown>[];
     readonly characters?: readonly Record<string, unknown>[];
     readonly gives?: readonly Record<string, unknown>[];
+    readonly exchanges?: readonly Record<string, unknown>[];
     readonly moves?: readonly Record<string, unknown>[];
   } = {},
 ): ScriptedReply => ({
@@ -282,6 +283,7 @@ export const keep = (
         changes: extra.changes ?? [],
         characters: extra.characters ?? [],
         ...(extra.gives ? { gives: extra.gives } : {}),
+        ...(extra.exchanges ? { exchanges: extra.exchanges } : {}),
         ...(extra.moves ? { moves: extra.moves } : {}),
       },
     },
