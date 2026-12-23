@@ -689,6 +689,8 @@ again with `replacing`.
 
 ## Runtimes
 
+For two examples to copy, start with [PLUGIN-GUIDE.md](PLUGIN-GUIDE.md).
+
 A plugin adds behavior with `type: runtime` items. Each runtime is written in
 one of two ways: a JavaScript **function** (`function` naming an export in
 `code/index.js`, for exact calculation) or an **agent** (`agent` holding a
