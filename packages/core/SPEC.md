@@ -69,6 +69,8 @@ items:
 
 The player plays a `playable` character or one made at the start. It is a character
 like any other: it has its own value of every state with `each: character`.
+`covel play` takes the world's only `playable` character, and asks when there are
+several (`--as <name>` picks one).
 
 ## Items
 

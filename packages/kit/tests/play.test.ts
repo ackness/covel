@@ -3482,6 +3482,82 @@ items:
     expect(bufAgree.out.join("\n")).toContain("风灯不重。");
   });
 
+  describe("who the player plays", () => {
+    const start = async (
+      characters: string,
+      opts: { playAs?: string; answers?: string[] } = {},
+    ) => {
+      const dir = path.join(makeTempDir(), "inn");
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(
+        path.join(dir, "package.yaml"),
+        `kind: world
+id: inn
+name: 客栈
+language: zh-CN
+start: hall
+items:
+  - { type: place, id: hall, name: 大堂 }
+${characters}
+`,
+      );
+      const buf = makeBufferIO(opts.answers, Boolean(opts.answers));
+      const opening: string[] = [];
+      const res = await runPlay({
+        dir,
+        playAs: opts.playAs,
+        ...(opts.answers ? {} : { say: ["/quit"] }),
+        models: {
+          host: async (req) => {
+            opening.push(JSON.stringify(req.messages));
+            return scriptedModel(["开场。"])(req);
+          },
+          keeper: scriptedModel([
+            { toolCalls: [{ name: "record", input: { summary: "开场" } }] },
+          ]),
+          judge: silentJudge,
+        },
+        io: buf.io,
+      });
+      const line = /Player character: ([^ ]+)/.exec(opening[0] ?? "")?.[1];
+      return { res, out: buf.out.join("\n"), err: buf.err.join("\n"), line };
+    };
+    const guest =
+      "  - { type: character, id: guest, name: 老顾客, playable: true }";
+    const cook =
+      "  - { type: character, id: cook, name: 帮厨, playable: true }";
+    const hidden =
+      "  - { type: character, id: spy, name: 暗桩, playable: true, secret: true }";
+
+    it("is the only playable character, without a word about secret ones", async () => {
+      const { out, line } = await start(`${guest}\n${hidden}`);
+      expect(line).toBe("老顾客");
+      expect(out).toContain("你扮演：老顾客");
+      expect(out).not.toContain("暗桩");
+    });
+
+    it("is nobody in particular when the world offers no one", async () => {
+      const { out, line } = await start(
+        "  - { type: character, id: yun, name: 云娘 }",
+      );
+      expect(line).toBeUndefined();
+      expect(out).not.toContain("扮演");
+    });
+
+    it("is picked by number, by --as, or left open with a hint", async () => {
+      const both = `${guest}\n${cook}`;
+      expect((await start(both, { answers: ["2"] })).line).toBe("帮厨");
+      expect((await start(both, { answers: [""] })).line).toBeUndefined();
+      expect((await start(both, { playAs: "帮厨" })).line).toBe("帮厨");
+      const open = await start(both);
+      expect(open.line).toBeUndefined();
+      expect(open.out).toContain("--as");
+      const wrong = await start(both, { playAs: "掌柜" });
+      expect(wrong.res.exitCode).toBe(1);
+      expect(wrong.err).toContain("掌柜");
+    });
+  });
+
   it("announces world acts on new game, passes quotes, prints character replies as a separate paragraph, and hides acts and private tells in covel play", async () => {
     const tmp = makeTempDir();
     const worldDir = path.join(tmp, "acts-world");

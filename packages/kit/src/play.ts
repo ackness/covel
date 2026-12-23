@@ -85,6 +85,8 @@ export interface PlayOptions {
   readonly configPath?: string;
   readonly savePath?: string;
   readonly say?: readonly string[];
+  /** Playable character to play as (`--as <id or name>`). */
+  readonly playAs?: string;
   readonly language?: string;
   readonly allowCode?: boolean;
   /** Injected models for tests (skips llm.toml loading). */
@@ -270,7 +272,17 @@ export async function runPlay(
           uiLang === "zh" ? `这个世界里：${cost}` : `This world: ${cost}`,
         );
       }
-      await showTurn(await game.start(), game, store, gameId, ui, io);
+      const character =
+        options.playAs ??
+        (await chooseCharacter(game.library, worldId, consentParams));
+      await showTurn(
+        await game.start(character ? { character } : undefined),
+        game,
+        store,
+        gameId,
+        ui,
+        io,
+      );
     } else {
       io.write(`Resumed at turn ${initial.turn}.`);
       const last = initial.stories.at(-1);
@@ -299,6 +311,48 @@ export async function runPlay(
     saveLock?.release();
     close();
   }
+}
+
+/** The world's playable character: the only one, or the one the player picks. */
+async function chooseCharacter(
+  library: Library,
+  worldId: string | undefined,
+  { interactive, lang, io }: ConsentParams,
+): Promise<string | undefined> {
+  const zh = lang === "zh";
+  const offered = [...library.items.values()].filter(
+    (i): i is CharacterItem =>
+      i.type === "character" &&
+      i.package === worldId &&
+      i.playable &&
+      !i.secret,
+  );
+  let pick = offered.length === 1 ? offered[0] : undefined;
+  if (offered.length > 1) {
+    io.write(zh ? "可以扮演：" : "You can play:");
+    offered.forEach((ch, i) =>
+      io.write(`  ${i + 1}. ${cleanSingleLine(ch.name)}（${ch.id}）`),
+    );
+    if (interactive && io.readLine) {
+      const ans = await io.readLine(
+        zh
+          ? `你扮演谁？[1-${offered.length}，直接回车则谁也不扮演]：`
+          : `Who do you play? [1-${offered.length}, or Enter for none of them]: `,
+      );
+      pick = offered[Number(ans?.trim() || NaN) - 1];
+    } else {
+      io.write(
+        zh
+          ? "用 --as <名字> 选一个；这一局谁也不扮演。"
+          : "Pick one with --as <name>; this game plays none of them.",
+      );
+    }
+  }
+  if (pick) {
+    const name = cleanSingleLine(pick.name);
+    io.write(zh ? `你扮演：${name}` : `You play: ${name}`);
+  }
+  return pick?.ref;
 }
 
 const askYes = async (prompt: string, io: PlayIO): Promise<boolean> => {
