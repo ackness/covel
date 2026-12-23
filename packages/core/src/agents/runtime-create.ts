@@ -21,6 +21,8 @@ import {
   pickPlainLanguage,
 } from "../rules/describe.js";
 import {
+  canonicalHolder,
+  createdMisfits,
   formatUnresolved,
   resolveRuntimeHolder,
   runtimeSeesSecretOrPublic,
@@ -43,7 +45,7 @@ import {
   type TriggerAction,
   type TypeItem,
 } from "../types.js";
-import { allMisfits, isRecord, MAX_THING_COUNT, toJson } from "../values.js";
+import { isRecord, MAX_THING_COUNT, toJson } from "../values.js";
 
 const FORBIDDEN_CREATE_FIELDS = ["acts", "secret", "by"] as const;
 
@@ -129,7 +131,13 @@ function resolveDynamicEffect(params: {
         { gives: [{ thing, from, to, count }], why: fieldName },
       );
       if (typeof prepared === "string") throw new Error(prepared);
-      return { kind: "give", ...prepared.gives[0]! };
+      const [one] = prepared.gives;
+      if (
+        canonicalHolder(one!.from, sub.state) ===
+        canonicalHolder(one!.to, sub.state)
+      )
+        throw new Error('"from" and "to" are the same person');
+      return { kind: "give", ...one! };
     }
     if (action.kind === "set" || action.kind === "add") {
       const p = parseRef(action.state);
@@ -340,7 +348,6 @@ export function createFromRuntime(params: {
   // Custom typed item ("填表")
   const typeItem = customType!;
   const resolvedEffects: Record<string, Effect> = {};
-  const plainSentences: Record<string, string> = {};
   const textHint = `${typeof raw.name === "string" ? raw.name : ""} ${typeof raw.text === "string" ? raw.text : ""}`;
 
   for (const [fieldName, fieldSpec] of Object.entries(typeItem.fields)) {
@@ -361,7 +368,6 @@ export function createFromRuntime(params: {
       textHint,
     });
     resolvedEffects[fieldName] = effect;
-    plainSentences[fieldName] = plainText;
     payload[fieldName] = plainText;
   }
 
@@ -380,17 +386,11 @@ export function createFromRuntime(params: {
     throw new Error(`item "${parsed.ref}" already exists`);
   }
 
-  // Validate all non-effect fields (including event sentences and unknown fields)
-  // via `allMisfits`, substituting a short placeholder for already-validated
-  // kernel-rendered effect text so long multi-action summaries never fail `MAX_SENTENCE`.
-  const dataForCheck: Record<string, Json> = { ...parsed.data };
-  for (const fieldName of Object.keys(plainSentences)) {
-    dataForCheck[fieldName] = "ok";
-  }
-  const misfits = allMisfits(typeItem.fields, dataForCheck);
-  if (misfits.length > 0) {
-    throw new Error(misfits[0]!.reason);
-  }
+  const [misfit] = createdMisfits(typeItem, {
+    data: parsed.data,
+    effects: resolvedEffects,
+  });
+  if (misfit) throw new Error(misfit.reason);
 
   const finalItem: OtherItem = {
     ...parsed,

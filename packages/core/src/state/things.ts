@@ -14,7 +14,9 @@ import {
   type Library,
   type OtherItem,
   type ThingItem,
+  type TypeItem,
 } from "../types.js";
+import { allMisfits } from "../values.js";
 import { cmpRef, type GameState } from "./fold.js";
 
 /** Maps the primary player character's ref to PLAYER; leaves other holders unchanged. */
@@ -56,11 +58,21 @@ function isItemSecret(item: Item, state: GameState): boolean {
   return !hasPlayerEverHeld(item, state);
 }
 
+/** Where an entry made in play does not fit its table. The kernel wrote its effect texts, however long. */
+export const createdMisfits = (
+  type: TypeItem,
+  { data, effects = {} }: Pick<OtherItem, "data" | "effects">,
+) =>
+  allMisfits(type.fields, {
+    ...data,
+    ...Object.fromEntries(Object.keys(effects).map((field) => [field, "ok"])),
+  });
+
 /**
  * Dynamic typed items (`OtherItem` with `definedBy`) freeze whenever their
  * defining type, creator runtime, or required `creates`/`writes` permissions
- * are currently inactive; built-in kinds (`character`, `place`, `thing`, `note`)
- * never freeze.
+ * are currently inactive, or the type has changed so that they no longer fit;
+ * built-in kinds (`character`, `place`, `thing`, `note`) never freeze.
  */
 function isDynamicItemActive(
   item: OtherItem,
@@ -68,7 +80,9 @@ function isDynamicItemActive(
   library: Library,
 ): boolean {
   if (!item.definedBy) return true;
-  if (library.items.get(item.definedBy)?.type !== "type") return false;
+  const type = library.items.get(item.definedBy);
+  if (type?.type !== "type" || createdMisfits(type, item).length > 0)
+    return false;
   if (creator?.kind !== "runtime") return true;
   const rt = library.runtimes.get(creator.ref);
   if (!rt || !rt.creates.types.includes(item.definedBy)) return false;

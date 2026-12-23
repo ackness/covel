@@ -98,7 +98,7 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
     )
       return;
     if (/\bsecret\b["']?\s*(?:[:：]|true\b)/.test(text)) broken = "secret";
-    else if (mentionsCheck(text)) broken ??= "check";
+    else if (text.includes("check")) broken ??= "check";
   };
   const ruleCollector = createRuleCollector(info.id, problems);
   const seen = new Map<string, Source | undefined>();

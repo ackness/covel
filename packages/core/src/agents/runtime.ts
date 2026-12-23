@@ -72,6 +72,7 @@ function makeContext(
   rt: Runtime,
   signal: AbortSignal,
   closed: () => boolean,
+  waiting: Set<{ readonly question: string }>,
   env: RuntimeEnv,
 ): RuntimeContext {
   const pkg = rt.package;
@@ -363,10 +364,11 @@ function makeContext(
       }
       // Spend before sending the request so concurrent calls and rolled-back runs count.
       askCounts.set(rt.ref, spent + 1);
+      waiting.add(req);
       const res = env.judge
         ? await askJudge({ model: env.judge, request: req, signal })
         : { answer: null };
-      if (!closed()) {
+      if (waiting.delete(req)) {
         // Log directly onto the outermost draft so `asked` survives nested tool/agent rollbacks.
         (env.askDraft ?? outerDraft).push({
           type: "asked",
@@ -414,7 +416,8 @@ async function runRuntimeFn(
   const timeout = AbortSignal.timeout(env.codeMs);
   const signal = env.signal ? AbortSignal.any([env.signal, timeout]) : timeout;
   let closed = false;
-  const ctx = makeContext(draft, sub, rt, signal, () => closed, env);
+  const waiting = new Set<{ readonly question: string }>();
+  const ctx = makeContext(draft, sub, rt, signal, () => closed, waiting, env);
   const startedAt = performance.now();
 
   const checkTimeout = () => {
@@ -453,6 +456,16 @@ async function runRuntimeFn(
     const timedOut =
       signal.aborted || performance.now() - startedAt > env.codeMs;
     return { failure: timedOut ? "timed out" : errorMessage(err), timedOut };
+  } finally {
+    // Nobody hears a later answer, but the question was asked and paid for: a replay counts it too.
+    for (const { question } of waiting)
+      (env.askDraft ?? draft).push({
+        type: "asked",
+        runtime: rt.ref,
+        question,
+        answer: null,
+      });
+    waiting.clear();
   }
 }
 

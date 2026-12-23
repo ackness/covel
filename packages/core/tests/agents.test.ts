@@ -1394,7 +1394,9 @@ describe("runtime registry, isolation, timeout, dedupe, and look", () => {
 
     const twice = await record(
       { gives: [{ ...give("a cup of tea"), why: "drunk" }] },
-      keep("Tea on the pier.", { gives: [{ ...give("tea"), why: "drunk" }] }),
+      keep("Tea on the pier.", {
+        exchanges: [{ exchange: 1, gives: [{ ...give("tea"), why: "drunk" }] }],
+      }),
     );
     expect(
       thingCount(library.items.get("w#tea") as ThingItem, PLAYER, twice.state),
@@ -1474,19 +1476,32 @@ describe("runtime registry, isolation, timeout, dedupe, and look", () => {
         ],
       },
       {
-        gives: [
-          { ...paid, why },
-          { ...got("bread"), why },
+        exchanges: [
+          {
+            exchange: 1,
+            gives: [
+              { ...paid, why },
+              { ...got("bread"), why },
+            ],
+          },
         ],
       },
     );
     expect(again).toMatchObject({ coin: 3, bread: 1 });
-    expect(again.model.requests[1]!.messages.at(-1)!.text).toContain(
-      "none of them was recorded",
+    const [asked] = again.model.requests.slice(1);
+    expect(asked!.messages.at(-1)!.text).toMatch(
+      /- exchange 1: glimmer: [^]*None of a refused exchange was recorded/,
     );
+    // Gives that are recorded already can only come back as a correction, so nothing else is offered.
+    expect(asked!.tools[0]!.input.properties).toMatchObject({
+      exchanges: {
+        items: { properties: { exchange: { minimum: 1, maximum: 1 } } },
+      },
+    });
+    expect(asked!.tools[0]!.input.properties).not.toHaveProperty("gives");
   });
 
-  it("takes every record call for a deal of its own: only a complete repeat is dropped, a correction pays what was sent back, and the host hears of what nobody asks about", async () => {
+  it("takes every record call for a deal of its own: only a complete repeat is dropped, a refused one is corrected by its number, and the host hears of what nobody asks about", async () => {
     const goods = ["bread", "tea", "cake"];
     const library = buildTestLibrary([
       {
@@ -1534,6 +1549,16 @@ describe("runtime registry, isolation, timeout, dedupe, and look", () => {
         input: { summary: "Bought.", gives } as Record<string, Json>,
       })),
     });
+    /** The second reply: each exchange under the number it was refused with. */
+    const fix = (...corrected: [number, ReturnType<typeof deal>][]) => ({
+      toolCalls: corrected.map(([exchange, gives]) => ({
+        name: "record",
+        input: {
+          summary: "Bought.",
+          exchanges: [{ exchange, gives }],
+        } as Record<string, Json>,
+      })),
+    });
     /** The same with a wrong change, so that the keeper is asked again. */
     const withTypo = (exchange: ReturnType<typeof deal>) => {
       const out = reply(exchange);
@@ -1572,64 +1597,57 @@ describe("runtime registry, isolation, timeout, dedupe, and look", () => {
     for (const [replies, expected] of [
       [[reply(deal("bread"), deal("tea"))], both],
       [[reply(deal("bread"), deal("bread"))], [7, 1, 0, 0]],
-      [[reply(deal("bread"), deal("teapot")), reply(deal("tea"))], both],
-      [
-        [
-          reply(deal("bread"), deal("teapot")),
-          reply(deal("bread"), deal("tea")),
-        ],
-        both,
-      ],
-      [
-        [
-          reply(deal("bread"), deal("teapot")),
-          reply([...deal("bread"), ...deal("tea")]),
-        ],
-        both,
-      ],
       [[reply(deal("cake"), deal("tea"))], [7, 0, 1, 0]],
-      [
-        [reply(deal("cake"), deal("teapot")), reply(deal("tea"))],
-        [7, 0, 1, 0],
-      ],
-      [
-        [reply(deal("cake"), deal("teapot")), reply(deal("cake", 1))],
-        [10, 0, 0, 0],
-      ],
       // A payment beside a purchase at the same price, as often as it is reported.
       [[reply(deal("bread"), [pay()])], [4, 1, 0, 0]],
       [[reply([pay()], [pay(), pay()])], [1, 0, 0, 0]],
       [[reply(deal("cake"), [pay()])], [7, 0, 0, 0]],
-      // The price was the wrong entry: the correction pays it, whatever was paid before.
-      ...[pay(3, "coins"), pay(30)].flatMap((wrong) => {
-        const first = reply(deal("bread"), [wrong, get("tea")]);
-        return [
-          [[first, reply(deal("tea"))], both],
-          [[first, reply([...deal("bread"), ...deal("tea")])], both],
+      [[reply(deal("bread"), deal("bread").reverse())], [4, 2, 0, 0]],
+      // A wrong name does not open the way for a smaller part of what a rule carries out.
+      [[reply([...deal("cake"), get("teapot")])], [10, 0, 0, 0]],
+      // Whatever else was paid, a correction records what stands under its number, and that once.
+      ...[
+        deal("teapot"),
+        [pay(3, "coins"), get("tea")],
+        deal("tea", 30),
+      ].flatMap(
+        (wrong) =>
           [
-            [first, reply(deal("bread"))],
-            [7, 1, 0, 0],
-          ],
-        ] as const;
-      }),
-      [
-        [reply([pay()], [pay(3, "coins"), get("tea")]), reply(deal("tea"))],
-        [4, 0, 1, 0],
-      ],
+            [[reply(deal("bread"), wrong), fix([1, deal("tea")])], both],
+            [
+              [reply(deal("bread"), wrong), reply(deal("bread"))],
+              [7, 1, 0, 0],
+            ],
+            [
+              [reply(wrong, wrong), fix([1, deal("tea")], [1, deal("tea")])],
+              [7, 0, 1, 0],
+            ],
+            [
+              [reply(deal("cake"), wrong), fix([1, deal("tea")])],
+              [7, 0, 1, 0],
+            ],
+            [
+              [reply([pay(2)], wrong), fix([1, deal("tea", 4)])],
+              [4, 0, 1, 0],
+            ],
+          ] as const,
+      ),
       [
         [
-          reply(deal("bread"), [get("teapot"), get("tea")]),
-          reply([...deal("bread"), get("tea")]),
+          reply(deal("loaf"), deal("teapot")),
+          fix([2, deal("tea")], [1, deal("bread")], [3, deal("tea")]),
         ],
-        [7, 1, 1, 0],
+        both,
       ],
-      // Nothing was asked again of this one: another number is no second payment.
+      // Without a number it stays unknown whether it is a repeat, a correction or a smaller try.
+      [
+        [reply(deal("cake"), deal("teapot")), reply(deal("cake", 1))],
+        [10, 0, 0, 0],
+      ],
       [
         [withTypo([pay()]), reply([pay(1)])],
         [7, 0, 0, 0],
       ],
-      // A wrong name does not open the way for a smaller part of what a rule carries out.
-      [[reply([...deal("cake"), get("teapot")])], [10, 0, 0, 0]],
     ] as const)
       expect((await run(foldLog([]), replies)).bag).toEqual(expected);
 
@@ -3435,7 +3453,14 @@ describe("places and things: prompts, tools, look, create, and keeper dedupe", (
           ],
         },
         keep("Fixed.", {
-          gives: [{ thing: "coin", from: "a", to: "b", count: 1, why: "b" }],
+          exchanges: [
+            {
+              exchange: 1,
+              gives: [
+                { thing: "coin", from: "a", to: "b", count: 1, why: "b" },
+              ],
+            },
+          ],
         }),
       ]),
       budget: createCallBudget(4),

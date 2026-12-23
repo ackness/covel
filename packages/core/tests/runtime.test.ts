@@ -1120,6 +1120,14 @@ describe("runtime audit fixes (fix-2 & fix-3)", () => {
       },
     ],
     [
+      "check after an escaped line break in package.yaml",
+      "package.yaml",
+      {
+        "package.yaml": `kind: plugin\nid: p\nplan: "a prep\\ncheck"\nitems:\n${stateLine}\n`,
+        "code/index.js": "",
+      },
+    ],
+    [
       "unclosed markdown frontmatter",
       "limit.md",
       {
@@ -4631,7 +4639,7 @@ describe("runtime Phase 2c (ctx.ask, creates, ctx.create, dynamic typed items, a
     const dmJudge = scriptedDecisionModel([
       // Turn 1 (three-types): 2 calls only (3rd hits limit and never calls judge!)
       { answers: { q: { kind: "boolean", probability: 0.93 } } },
-      { answers: { q: { kind: "choice", choice: "opt_3" } } },
+      { answers: { q: { kind: "choice", choice: "3" } } },
       // Turn 2 (scale-and-unsure): scale 4 + boolean 0.65 (unsure -> null)
       { answers: { q: { kind: "choice", choice: "4" } } },
       { answers: { q: { kind: "boolean", probability: 0.65 } } },

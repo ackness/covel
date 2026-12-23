@@ -380,11 +380,13 @@ export function describeLogEventsForHost(
       isEffectBasis(ev.basis)
     ) {
       const parsed = parseEffectRef(ev.trigger, library);
-      const sentencePart = parsed?.sentence
+      // Its entry is frozen or gone by now: there is nothing left to name.
+      if (!parsed) continue;
+      const sentencePart = parsed.sentence
         ? `: "${oneLine(parsed.sentence, 300)}"`
         : "";
-      // The story has to tell of everything under `# Must happen`: nothing secret or gone goes there.
-      if (parsed && !parsed.item.secret)
+      // The story has to tell of everything under `# Must happen`: nothing secret goes there.
+      if (!parsed.item.secret)
         mustHappen.push(
           `- Effect took effect for ${parsed.item.ref} (${oneLine(parsed.item.name)})${sentencePart}.`,
         );

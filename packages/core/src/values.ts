@@ -392,6 +392,19 @@ function findEntry(list: readonly Json[], wanted: Json): number {
   return -1;
 }
 
+/** What is known about the value at a path; nothing for a record without described fields. */
+export const specAt = (
+  spec: ValueSpec,
+  path: readonly string[],
+): ValueSpec | undefined =>
+  path.reduce<ValueSpec | undefined>(
+    (at, field) =>
+      at?.kind === "record" && at.fields && Object.hasOwn(at.fields, field)
+        ? at.fields[field]!.spec
+        : undefined,
+    spec,
+  );
+
 /** The kind of a value no field describes: what it holds, or what the operation needs. */
 function specOf(value: Json, operation: Operation, deeper: boolean): ValueSpec {
   if (deeper) return { kind: "record" };

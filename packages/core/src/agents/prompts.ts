@@ -110,7 +110,7 @@ The host has already recorded the changes listed as done. Do not record them aga
 
 Use only the names listed below. What is not listed is not tracked: leave it out, the summary can tell it.
 
-If entries are refused, call the tool again with only those entries, corrected or left out. The others are already recorded.
+If entries are refused, call the tool again with only those entries, corrected or left out. The others are already recorded.${opts.hasThings ? " A refused exchange has a number: correct it as a whole, under that number." : ""}
 
 When nothing changed, send empty lists and the summary. Leaving something out is better than inventing it.
 

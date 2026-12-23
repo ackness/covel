@@ -6,6 +6,7 @@ import { buildNameMatcher } from "../create/secret-leak.js";
 import {
   findEffectEntrypoints,
   findType,
+  locate,
   type EffectEntrypoints,
 } from "../items/index.js";
 import { parseRef } from "../refs.js";
@@ -26,6 +27,7 @@ import {
   type TypeItem,
   type ValueSpec,
 } from "../types.js";
+import { specAt } from "../values.js";
 import type { RuleLockInspection, StuckRule } from "./lock.js";
 import type { LoadedEffect } from "./sentences.js";
 
@@ -541,7 +543,31 @@ export function describeDynamicActions(
   if (actions.length === 0) return "";
   const lookup = buildLookup([], ctx);
   const sep = ctx.language === "zh" ? "；" : "; ";
-  return actions.map((a) => formatAction(a, lookup, ctx)).join(sep);
+  return actions
+    .map((a) => formatAction(a, lookup, ctx) + formatAddLimit(a, lookup, ctx))
+    .join(sep);
+}
+
+/** Where `add` stops: nobody confirms these texts, so they have to say it themselves. */
+function formatAddLimit(
+  action: TriggerAction,
+  lookup: NameLookup,
+  ctx: DescribeContext,
+): string {
+  if (
+    action.kind !== "add" ||
+    !ctx.library ||
+    isHiddenStateRef(action.state, lookup)
+  )
+    return "";
+  const loc = locate(ctx.library, action.state, ctx.packageId);
+  const spec = loc.ok ? specAt(loc.state.spec, loc.path) : undefined;
+  if (spec?.kind !== "number") return "";
+  const limit = action.value > 0 ? spec.max : spec.min;
+  if (limit === undefined) return "";
+  const zh = ctx.language === "zh";
+  if (action.value > 0) return zh ? `（最高 ${limit}）` : ` (at most ${limit})`;
+  return zh ? `（最低 ${limit}）` : ` (at least ${limit})`;
 }
 
 function formatEffectTriggering(

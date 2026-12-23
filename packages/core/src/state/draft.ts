@@ -59,6 +59,9 @@ import {
 } from "./things.js";
 import { presentHeldBy } from "./present.js";
 
+/** All that anybody is told when the reason involves something secret. */
+const REFUSED = "change was refused";
+
 export interface ChangeApplied {
   readonly change: AppliedChange;
   readonly note?: string;
@@ -344,7 +347,7 @@ export class Draft {
   ): SyncCheckOutcome {
     const failedMsg = publicTarget
       ? `check for "${targetLabel}" failed`
-      : "change was refused";
+      : REFUSED;
     let refusal: unknown;
     try {
       refusal = invoke();
@@ -361,7 +364,7 @@ export class Draft {
     if (typeof refusal === "string" && refusal.trim().length > 0) {
       return {
         ok: false,
-        reason: publicTarget ? refusal.trim() : "change was refused",
+        reason: publicTarget ? refusal.trim() : REFUSED,
         publicReason: publicTarget,
       };
     }
@@ -654,12 +657,17 @@ export class Draft {
           libraryBefore.items.get(h)?.secret === false
         );
       };
+      const publicReason = gives.every((g) =>
+        [g.thing, g.from, g.to].every(isKnown),
+      );
       return {
         lacking,
-        reason: formatGiveShortfalls(lacking, this.library)!,
-        publicReason: gives.every((g) =>
-          [g.thing, g.from, g.to].every(isKnown),
-        ),
+        // What a rule was refused for is told in the story; only the host's own try may name secrets.
+        reason:
+          publicReason || by.kind === "host"
+            ? formatGiveShortfalls(lacking, this.library)!
+            : REFUSED,
+        publicReason,
       };
     }
 
