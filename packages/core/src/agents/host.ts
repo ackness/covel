@@ -348,7 +348,7 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
           actsMs: opts.actsMs ?? DEFAULT_LIMITS.actsMs,
           hasMinds,
           onSaid: ({ ref, name }, text) => {
-            if (!onProgress) return;
+            if (!onProgress || signal.aborted) return;
             const reply: TurnProgress = {
               type: "said",
               character: ref,

@@ -1624,6 +1624,11 @@ items:
     { reason: "wrong format", calls: malformed.toolCalls },
     { reason: "missing case", calls: ring.toolCalls },
     {
+      reason: "a current event reported as held",
+      calls: settleCall([], [], [{ event: "w#ring", happened: true }])
+        .toolCalls,
+    },
+    {
       reason: "two malformed settles with acts",
       acts: true,
       calls: [

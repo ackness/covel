@@ -423,7 +423,8 @@ export function handleSettle(
         ? "Settled: none."
         : lines.join("\n"),
     ok: true,
-    hasErrors: errors.length > 0,
+    // Wider than `errors`: an entry refused for its place or its time may be corrected too.
+    hasErrors: lines.some((line) => line.startsWith("Refused")),
     speechAssigned,
   };
 }
