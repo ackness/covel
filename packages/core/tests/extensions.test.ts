@@ -6271,7 +6271,7 @@ describe("Step 5 audit-2 fixes: multi-package consent (M1), effect executors (M2
       expect(items[0]!.text).not.toContain("前提：");
     });
 
-    it("retains broken secret names and ids on LoadedPackage to redact player diagnostics and consent while preserving author check errors", async () => {
+    it("keeps a plugin inactive while a file with secret items in it has errors, telling players nothing of that file", async () => {
       const world = loadPackage(
         files({
           "package.yaml": [
@@ -6282,45 +6282,83 @@ describe("Step 5 audit-2 fixes: multi-package consent (M1), effect executors (M2
             "start: dock",
             "items:",
             "  - { type: place, id: dock, name: 码头 }",
-            '  - { type: state, id: msg, name: 口令, value: "无" }',
+            "  - { type: state, id: fame, name: 声望, value: 0 }",
           ].join("\n"),
         }),
       );
-      for (const explicitId of [undefined, "black-ritual"]) {
-        const ext = loadPackage(
+      const secret = "  - { type: state, id: fox, secret: true,";
+      const cases: Record<string, string> = {
+        "states.yaml": `items:\n${secret} name: 夜行客, value: .inf }\n`,
+        "夜行客.md": "---\ntype: state\nsecret: true\nvalue: .inf\n---\n",
+        // The file name, a name over two lines, an ID made from the name, an empty ID.
+        "夜行客-设定.yaml":
+          "type: state\nsecret: true\nname: 夜行客\nitems:\n  - value: .inf\n",
+        "block.yaml":
+          "items:\n  - type: state\n    id: hid\n    name: >-\n      夜行客\n    secret: true\n    kind: number\n    value: 错误\n",
+        "slug.yaml":
+          "items:\n  - type: state\n    name: 夜行客\n    secret: true\n    kind: number\n    value: none\n",
+        "empty.yaml":
+          "items:\n  - type: state\n    id:\n    name: 夜行客\n    secret: true\n    value: 0\n",
+        "states.json":
+          '{"items":[{"type":"state","name":"\\u591c行客","secret" : true,"value":{}, "kind":"number"}]}',
+      };
+      const open = (plugin: LoadedPackage) =>
+        openGame({
+          id: "broken-secret",
+          packages: [world, plugin],
+          store: memoryStore(),
+          models: { host: scriptedModel([]), keeper: scriptedModel([]) },
+        });
+      const extension = (extra: Record<string, string>) =>
+        loadPackage(
           files({
             "package.yaml": [
               "kind: plugin",
               "id: club",
               "name: 行会",
-              "language: zh-CN",
               "needs: [isle]",
               "items:",
-              explicitId
-                ? `  - { type: state, id: ${explicitId}, name: 幕后凶手, secret: true, kind: number, value: 未知 }`
-                : "  - { type: state, name: 幕后凶手, secret: true, kind: number, value: 未知 }",
-              '  - { type: trigger, id: t, event: 幕后凶手现身, do: [{ set: { "isle#msg": "警报" } }] }',
+              '  - { type: trigger, id: t, event: 夜行客现身, do: [{ add: { "isle#fame": 3 } }] }',
             ].join("\n"),
+            ...extra,
           }),
         );
-        // Author `pkg.problems` still retains full diagnostic.
-        expect(ext.problems.some((p) => p.message.includes("number"))).toBe(
-          true,
-        );
-        const g = await openGame({
-          id: `broken-secret-${explicitId ?? "auto"}`,
-          packages: [world, ext],
-          store: memoryStore(),
-          models: { host: scriptedModel([]), keeper: scriptedModel([]) },
-        });
-        const probJson = JSON.stringify(g.library.problems);
-        expect(probJson).toContain("a secret item has a problem");
-        expect(probJson).not.toContain("幕后凶手");
-        if (explicitId) expect(probJson).not.toContain(explicitId);
-        const consentText = g.pending().packages[0]!.items[0]!.text;
-        expect(consentText).toContain("一项秘密内容");
-        expect(consentText).not.toContain("幕后凶手");
+      for (const [name, text] of Object.entries(cases)) {
+        const broken = extension({ [name]: text });
+        const game = await open(broken);
+        expect(
+          game.library.packages.map((p) => p.id),
+          name,
+        ).toEqual(["isle"]);
+        expect(game.pending().packages, name).toEqual([]);
+        expect(game.library.problems, name).toEqual([
+          expect.objectContaining({
+            level: "error",
+            package: "club",
+            message:
+              'package "club" stays inactive: a file with "secret" items has errors',
+            file: undefined,
+          }),
+        ]);
+        // Its author still sees where the error is.
+        const author = buildLibrary([world, broken]).problems;
+        expect(
+          author.some((p) => p.file === name && p.line),
+          name,
+        ).toBe(true);
       }
+
+      // An error elsewhere only costs its own entry, and an ID may say "secret".
+      const apart = await open(
+        extension({
+          "good.yaml": `items:\n${secret} name: 夜行客, value: 1 }\n`,
+          "bad.yaml":
+            "items:\n  - { type: state, id: secret-door, kind: number, value: x }\n",
+        }),
+      );
+      const asked = apart.pending().packages[0]!.items[0]!.text;
+      expect(asked).toContain("一项秘密内容");
+      expect(asked).not.toContain("夜行客");
     });
 
     it("disambiguates same-name table rows in player consent by package name or ref ordinal without leaking internal ids", async () => {
@@ -6395,7 +6433,7 @@ describe("Step 5 audit-2 fixes: multi-package consent (M1), effect executors (M2
       expect(items[1]!.text).not.toContain("d2-slug");
     });
 
-    it("captures defaults-inherited broken secret markers, strips file/line from player secret problems, redacts object keys in secret rules/effects, and redacts secret `each` conditions (fix-9 #3b, #4, #5, #6)", async () => {
+    it("redacts object keys in secret rules/effects, and redacts secret `each` conditions (fix-9 #5, #6)", async () => {
       const world = loadPackage(
         files({
           "package.yaml": [
@@ -6412,108 +6450,6 @@ describe("Step 5 audit-2 fixes: multi-package consent (M1), effect executors (M2
           ].join("\n"),
         }),
       );
-
-      // #3b: file-level defaults provide secret: true and name while entry provides id + invalid `.inf`.
-      const ext3b = loadPackage(
-        files({
-          "package.yaml": [
-            "kind: plugin",
-            "id: club",
-            "name: 行会",
-            "language: zh-CN",
-            "needs: [isle]",
-            "items:",
-            '  - { type: trigger, id: t, event: 幕后凶手现身, do: [{ add: { "isle#fame": 3 } }] }',
-          ].join("\n"),
-          "states.yaml": [
-            "type: state",
-            "secret: true",
-            "name: 幕后凶手",
-            "items:",
-            "  - id: noir",
-            "    value: .inf",
-          ].join("\n"),
-        }),
-      );
-      expect(ext3b.brokenSecrets).toEqual([
-        { name: "幕后凶手" },
-        { id: "noir" },
-      ]);
-      const g3b = await openGame({
-        id: "fix9-3b",
-        packages: [world, ext3b],
-        store: memoryStore(),
-        models: { host: scriptedModel([]), keeper: scriptedModel([]) },
-      });
-      const text3b = g3b.pending().packages[0]!.items[0]!.text;
-      expect(text3b).toContain("一项秘密内容");
-      expect(text3b).not.toContain("幕后凶手");
-      expect(text3b).not.toContain("noir");
-
-      // #4: broken secret markdown file `幕后凶手.md` drops `file` and `line` in player problems.
-      const ext4 = loadPackage(
-        files({
-          "package.yaml": [
-            "kind: plugin",
-            "id: club",
-            "name: 行会",
-            "language: zh-CN",
-            "needs: [isle]",
-            "items:",
-            '  - { type: trigger, id: t, event: 幕后凶手现身, do: [{ add: { "isle#fame": 3 } }] }',
-          ].join("\n"),
-          "幕后凶手.md":
-            "---\ntype: state\nsecret: true\nkind: number\nvalue: 未知\n---\n",
-        }),
-      );
-      const g4 = await openGame({
-        id: "fix9-4",
-        packages: [world, ext4],
-        store: memoryStore(),
-        models: { host: scriptedModel([]), keeper: scriptedModel([]) },
-      });
-      const secProb = g4.library.problems.find(
-        (p) => p.message === "a secret item has a problem",
-      );
-      expect(secProb).toBeDefined();
-      expect(secProb!.package).toBe("club");
-      expect(secProb!.file).toBeUndefined();
-      expect(secProb!.line).toBeUndefined();
-      expect(JSON.stringify(g4.library.problems)).not.toContain("幕后凶手");
-
-      // A secret entry dropped before anything of it is read: only the raw file still has its name.
-      for (const [name, text] of [
-        ["幕后凶手.md", "---\ntype: state\nsecret: true\nvalue: .inf\n---\n"],
-        [
-          "states.yaml",
-          "items:\n  - type: state\n    secret: true\n    name: 幕后凶手\n    value: 0\n    value: 1\n",
-        ],
-      ] as const) {
-        const broken = loadPackage(
-          files({
-            "package.yaml": [
-              "kind: plugin",
-              "id: club",
-              "name: 行会",
-              "needs: [isle]",
-              "items:",
-              '  - { type: trigger, id: t, event: 幕后凶手现身, do: [{ add: { "isle#fame": 3 } }] }',
-            ].join("\n"),
-            [name]: text,
-          }),
-        );
-        const game = await openGame({
-          id: `dropped-${name}`,
-          packages: [world, broken],
-          store: memoryStore(),
-          models: { host: scriptedModel([]), keeper: scriptedModel([]) },
-        });
-        const shown = JSON.stringify([game.library.problems, game.pending()]);
-        expect(shown).not.toContain("幕后凶手");
-        expect(shown).toContain("一项秘密内容");
-        expect(shown).toContain("行会");
-        expect(JSON.stringify(broken.problems)).toContain(name);
-      }
 
       // #5a (secret trigger) & #5b (secret confirmed effect): object keys redacted; numbers & public target kept!
       const actions: Json[] = [

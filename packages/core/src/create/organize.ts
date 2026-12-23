@@ -112,6 +112,8 @@ export async function organize(
 
   // Single persistent ledger hydrated from `prev.unsettled` (monotonic `!n` keys, never reused).
   const ledger = new Map<string, UnsettledItem>();
+  // A round after author choices takes no suggestions, so rejected ones wait for the next full round.
+  const waitingSuggestions: UnsettledItem[] = [];
   let nextAnonKey = prev?.nextUnsettled ?? 1;
   for (const u of prev?.unsettled ?? []) {
     if (u.key.startsWith("!")) {
@@ -124,20 +126,24 @@ export async function organize(
     ) {
       continue;
     }
-    ledger.set(u.key, u);
+    if (options.followUp && u.list === "suggestions")
+      waitingSuggestions.push(u);
+    else ledger.set(u.key, u);
   }
   // Quotes of entries whose resubmission passed the shape check; a later rejection still needs them.
   const clearedQuotes = new Map<string, readonly string[]>();
   const recordLedger = (entry: {
     /** An item id, or the `!n` key of the entry this one replaces. */
     readonly id?: string;
+    readonly list?: UnsettledItem["list"];
     readonly type: string;
     readonly name?: string;
     readonly reason: string;
     readonly from: readonly string[];
   }): string => {
+    const known = entry.id !== undefined ? ledger.get(entry.id) : undefined;
     const key =
-      entry.id && (isItemId(entry.id) || ledger.has(entry.id))
+      entry.id && (isItemId(entry.id) || (known && known.list === entry.list))
         ? entry.id
         : `!${nextAnonKey++}`;
     const prevEntry = ledger.get(key);
@@ -145,6 +151,7 @@ export async function organize(
     const from = [...new Set([...earlier, ...entry.from])];
     ledger.set(key, {
       key,
+      ...(entry.list ? { list: entry.list } : {}),
       type: entry.type,
       ...(entry.name
         ? { name: entry.name }
@@ -283,8 +290,6 @@ export async function organize(
   let stepCount = 0;
   let lastStepSeen = -1;
   let textOnlySkips = 0;
-  // Surviving items flagged by validation (or mismatched plugin tables) may be edited without new paragraphs.
-  const flaggedIds = new Set<string>(mismatchedTableItems.keys());
 
   const effectiveWorldId = (): string =>
     prev ? prev.world.id : (draftWorld.id ?? fallbackId);
@@ -314,7 +319,7 @@ export async function organize(
       language: draftWorld.language ?? defaultLanguage,
     };
     const items = orderItems(itemsMap);
-    const unsettled = [...ledger.values()];
+    const unsettled = [...ledger.values(), ...waitingSuggestions];
     return {
       ideaHash,
       paragraphHashes: currentParagraphHashes,
@@ -551,11 +556,6 @@ export async function organize(
     prev && draftItems.size > 0
       ? validateCurrentDraft(draftItems, draftStart, false, false, true).issues
       : undefined;
-  if (prev && initialIssues) {
-    for (const iss of initialIssues) {
-      if (iss.itemId) flaggedIds.add(iss.itemId);
-    }
-  }
   const usedQuotes = new Set<string>([
     ...[...draftItems.values()].flatMap((e) => e.from),
     ...(draftStart?.from ?? []),
@@ -723,6 +723,17 @@ export async function organize(
         let acceptedItems = 0;
         const reportedConflictIds = new Set<string>();
         const worldId = effectiveWorldId();
+        const accept = (id: string, recorded: RecordedItem) => {
+          const settled = ledger.get(id);
+          if (settled) clearedQuotes.set(id, settled.from);
+          ledger.delete(id);
+          mismatchedTableItems.delete(id);
+          untouchedSurviving.delete(id);
+          draftItems.set(id, recorded);
+          if (survivingById.has(id)) survivingById.set(id, recorded);
+          acceptedItems++;
+        };
+        const withoutBasis = new Map<string, RecordedItem>();
         if (Array.isArray(rawItems)) {
           rawItems.forEach((entry, i) => {
             const label = `items[${i}]`;
@@ -790,16 +801,11 @@ export async function organize(
               return;
             }
 
-            const settled = ledger.get(validated.id);
-            if (settled) clearedQuotes.set(validated.id, settled.from);
-            ledger.delete(validated.id);
-            mismatchedTableItems.delete(validated.id);
             const prevAccepted = survivingById.get(validated.id);
             if (
               prevAccepted &&
               !sameRecordedItem(prevAccepted, validated.recorded) &&
-              !pluginsChanged &&
-              !flaggedIds.has(validated.id)
+              !pluginsChanged
             ) {
               const hasNewBasis =
                 validated.recorded.from.some((q) => newParagraphTexts.has(q)) &&
@@ -810,19 +816,28 @@ export async function organize(
                 );
               if (!hasNewBasis) {
                 draftItems.set(validated.id, prevAccepted);
-                notes.push(
-                  `Restored last accepted item "${validated.id}" unchanged because the resubmission had no new source basis (cite all new paragraphs already supporting it).`,
-                );
+                withoutBasis.set(validated.id, validated.recorded);
                 return;
               }
             }
-
-            untouchedSurviving.delete(validated.id);
-            draftItems.set(validated.id, validated.recorded);
-            if (prevAccepted)
-              survivingById.set(validated.id, validated.recorded);
-            acceptedItems++;
+            accept(validated.id, validated.recorded);
           });
+        }
+        if (withoutBasis.size > 0) {
+          // Without a new source an accepted item may change only to mend an error it has right now.
+          const { issues } = validateCurrentDraft(
+            draftItems,
+            draftStart,
+            false,
+          );
+          const broken = new Set(issues.map((iss) => iss.itemId));
+          for (const [id, recorded] of withoutBasis) {
+            if (broken.has(id)) accept(id, recorded);
+            else
+              notes.push(
+                `Restored last accepted item "${id}" unchanged because the resubmission had no new source basis (cite all new paragraphs already supporting it).`,
+              );
+          }
         }
 
         if (raw.start !== undefined) {
@@ -868,7 +883,7 @@ export async function organize(
           seenKeys: Set<string>,
           max: number,
         ) => {
-          const plural = `${kind}s`;
+          const plural = `${kind}s` as const;
           if (!Array.isArray(rawList)) {
             callUnattributed.push(
               `"${plural}" must be a list of ${kind} objects`,
@@ -885,11 +900,12 @@ export async function organize(
                 : undefined;
             // Resubmitting under the same name replaces the rejected entry.
             const earlier = [...ledger.values()].find(
-              (u) => u.type === kind && u.name && u.name === rawName,
+              (u) => u.list === plural && u.name && u.name === rawName,
             );
             const reject = (reason: string) => {
               const key = recordLedger({
                 id: earlier?.key,
+                list: plural,
                 type: kind,
                 name: rawName,
                 reason,
@@ -969,14 +985,6 @@ export async function organize(
           );
           if (check.triggeredUnusedNew) warnedUnusedNew = true;
           if (check.triggeredCarriedQuestions) warnedCarriedQuestions = true;
-          if (
-            newParagraphs.length > 0 &&
-            [...survivingById.keys()].every((id) => draftItems.has(id))
-          ) {
-            for (const iss of check.issues) {
-              if (iss.itemId) flaggedIds.add(iss.itemId);
-            }
-          }
 
           const unresolvedErrors = [...ledger.values()].map(formatLedgerLine);
           const allDoneErrors = [

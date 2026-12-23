@@ -815,10 +815,16 @@ function readUnsettled(
   const obj = readObj(
     entry,
     where,
-    ["key", "type", "name", "reason", "from"],
+    ["key", "list", "type", "name", "reason", "from"],
     errors,
   );
   if (!obj) return undefined;
+  const { list } = obj;
+  if (list !== undefined && list !== "questions" && list !== "suggestions")
+    return pushErr(
+      errors,
+      `${where}.list must be "questions" or "suggestions"`,
+    );
   const key =
     typeof obj.key === "string" &&
     (isItemId(obj.key.trim()) || ANON_KEY.test(obj.key.trim()))
@@ -835,7 +841,14 @@ function readUnsettled(
   const reason = readStr(obj.reason, `${where}.reason`, errors);
   const from = readList(obj.from, `${where}.from`, errors, readStr);
   return key && type && reason && from
-    ? { key, type, ...(name !== undefined ? { name } : {}), reason, from }
+    ? {
+        key,
+        ...(list ? { list } : {}),
+        type,
+        ...(name !== undefined ? { name } : {}),
+        reason,
+        from,
+      }
     : undefined;
 }
 

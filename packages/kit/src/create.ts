@@ -390,8 +390,8 @@ export async function runCreate(options: CreateOptions): Promise<CreateResult> {
         return fail(
           say(
             lang,
-            `整理没有完成：${org.error}\n这次的整理没有写入任何文件。`,
-            `Organize failed: ${org.error}\nNothing from this run was written.`,
+            `整理没有完成：${org.error}\n这次整理的结果没有保存。`,
+            `Organize failed: ${org.error}\nThe result of this run was not saved.`,
           ),
         );
       }

@@ -64,6 +64,8 @@ export interface PendingAppend {
 export interface UnsettledItem {
   /** Valid item ID, or monotonic anonymous key ("!1", "!2", ...). */
   readonly key: string;
+  /** Where it was submitted when it is no item: a plugin's table may be called "question" too. */
+  readonly list?: "questions" | "suggestions";
   readonly type: string;
   readonly name?: string;
   readonly reason: string;

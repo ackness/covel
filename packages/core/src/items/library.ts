@@ -24,13 +24,7 @@ import { allMisfits, isRecord } from "../values.js";
 import { readFields } from "./fields.js";
 import { fieldHint, hintOf, nearest } from "./near.js";
 import { KERNEL_TYPES } from "./read-item.js";
-import {
-  createReporter,
-  fileStem,
-  reportAt,
-  subReport,
-  type Report,
-} from "./report.js";
+import { createReporter, reportAt, subReport, type Report } from "./report.js";
 import {
   extendLibrary,
   locate,
@@ -145,8 +139,10 @@ export function assembleLibrary(
   const prepared = options?.preparedCode;
 
   // Also those of packages that stay inactive: their authors need them most.
-  for (const pkg of packages)
+  for (const pkg of packages) {
+    if (pkg.brokenSecret && options?.sanitizeForPlayer) continue;
     for (const problem of pkg.problems) problems.push(problem);
+  }
   const exported = new Map<string, Exports>();
   const active = chooseActive(
     packages,
@@ -225,9 +221,6 @@ function collectSecretItemsByPkg(
         if (item.secret) add(pkgId, item.id, item.name);
       }
     }
-    for (const s of pkg.brokenSecrets ?? []) {
-      if (s.id || s.name) add(pkgId, s.id ?? "", s.name ?? "");
-    }
   }
   return byPkg;
 }
@@ -268,12 +261,11 @@ export function sanitizePluginProblem(
   ownSecrets?: readonly SecretItemInfo[],
 ): Problem {
   const secrets = ownSecrets ?? [];
-  // An item without an ID takes its name for one, or in Markdown that of its file.
+  // An item without an ID may be reported by its name.
   const isSecret = (word: string | undefined) =>
     word && secrets.some((s) => s.id === word || s.name === word);
   if (
     isSecret(p.item?.replace(`${pkgId}#`, "")) ||
-    isSecret(p.file && fileStem(p.file)) ||
     textMentionsOwnSecret(p.message, pkgId, secrets) ||
     textMentionsOwnSecret(p.field, pkgId, secrets)
   ) {
@@ -736,6 +728,14 @@ function chooseActive(
           `duplicate package id "${info.id}"`,
           { field: "id" },
         );
+      continue;
+    }
+    if (pkg.brokenSecret) {
+      reportAt(
+        problems,
+        { package: info.id },
+        `package "${info.id}" stays inactive: a file with "secret" items has errors`,
+      );
       continue;
     }
     // Without its guard a package would have to accept changes it forbids.

@@ -9,7 +9,6 @@ import {
   type PackageFiles,
   type PackageInfo,
   type Problem,
-  type SecretMarker,
   type Source,
 } from "../types.js";
 import { isRecord, toJson } from "../values.js";
@@ -80,21 +79,16 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
   }
 
   const items: Item[] = [];
-  const brokenSecrets: SecretMarker[] = [];
-  const noteBrokenFile = (file: string, text: string, since: number) => {
-    // What a broken entry was cannot be told from its remains, so once an errored file mentions
-    // "secret", every name in it is kept from players until its author fixes it.
+  let brokenSecret = false;
+  const noteBrokenFile = (text: string, since: number) => {
+    // What a broken entry was cannot be told from its remains, so nothing of a plugin that may
+    // have lost a secret is shown. A world stays playable: its own problems are shown as they are.
     if (
-      /\bsecret\b/.test(text) &&
+      info.kind === "plugin" &&
+      /\bsecret\b["']?\s*:/.test(text) &&
       problems.slice(since).some((p) => p.level === "error")
-    ) {
-      brokenSecrets.push(
-        ...writtenNames(file, text).filter(
-          // The package's own ID and name are in the open.
-          (s) => s.id !== info.id && s.name !== info.name,
-        ),
-      );
-    }
+    )
+      brokenSecret = true;
   };
   const ruleCollector = createRuleCollector(info.id, problems);
   const seen = new Map<string, Source | undefined>();
@@ -129,7 +123,7 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
       ruleCollector,
       problems,
     );
-  noteBrokenFile("package.yaml", manifestText, 0);
+  noteBrokenFile(manifestText, 0);
   for (const file of paths) {
     if (file === "package.yaml" || file === LOCK_FILE || isIgnoredPath(file))
       continue;
@@ -178,7 +172,7 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
           hint: "items belong in .md, .yaml, .yml or .json files",
         },
       );
-    noteBrokenFile(file, content, before);
+    noteBrokenFile(content, before);
   }
   const lockText = files.get(LOCK_FILE);
   const beforeLock = problems.length;
@@ -190,7 +184,7 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
     addItem: add,
     problems,
   });
-  if (lockText) noteBrokenFile(LOCK_FILE, lockText, beforeLock);
+  if (lockText) noteBrokenFile(lockText, beforeLock);
   return {
     info,
     items,
@@ -198,7 +192,7 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
     effects,
     hasCode,
     problems,
-    ...(brokenSecrets.length > 0 ? { brokenSecrets } : {}),
+    ...(brokenSecret ? { brokenSecret } : {}),
   };
 }
 
@@ -372,20 +366,6 @@ function readPkgIds(
       { field, notice },
     );
   return wrong.length && !notice ? undefined : raw.filter(valid);
-}
-
-/** Every ID and name written in a file, however broken, and the ID its file name stands for. */
-function writtenNames(file: string, text: string): SecretMarker[] {
-  const found: SecretMarker[] = file.toLowerCase().endsWith(".md")
-    ? [{ id: fileStem(file), name: fileStem(file) }]
-    : [];
-  const field =
-    /(?:^|[\s{,])["']?(id|name)["']?\s*:\s*(?:"([^"\n]*)"|'([^'\n]*)'|([^\n,}#]+))/g;
-  for (const [, key, double, single, plain] of text.matchAll(field)) {
-    const value = (double ?? single ?? plain ?? "").trim();
-    if (value) found.push(key === "id" ? { id: value } : { name: value });
-  }
-  return found;
 }
 
 function readMarkdown(

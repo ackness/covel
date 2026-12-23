@@ -22,11 +22,11 @@ const POS_INT_LIST = { type: "array", items: POS_INT } as const;
 const str = (description: string) => ({ type: "string", description }) as const;
 
 /** How the model settles one rejected entry. */
-export function unsettledFix({ key, type }: UnsettledItem): string {
+export function unsettledFix({ key, list }: UnsettledItem): string {
   const drop = `or pass "${key}" in "remove" to drop it`;
   if (!key.startsWith("!")) return `fix and resubmit with id "${key}", ${drop}`;
-  return type === "question" || type === "suggestion"
-    ? `resubmit it complete in "${type}s" and pass "${key}" in "remove", ${drop}`
+  return list
+    ? `resubmit it complete in "${list}" and pass "${key}" in "remove", ${drop}`
     : `resubmit with a valid "id" and pass "${key}" in "remove", ${drop}`;
 }
 

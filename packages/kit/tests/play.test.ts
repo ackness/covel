@@ -2777,8 +2777,7 @@ items:
       });
       expect(res.exitCode).toBe(0);
       const out = `${buf.out.join("\n")}\n${buf.err.join("\n")}`;
-      expect(out).toContain("a secret item has a problem");
-      expect(out).toContain("一项秘密内容");
+      expect(out).toContain('club package "club" stays inactive');
       expect(out).not.toContain("幕后凶手");
       expect(out).not.toContain("black-ritual");
 
@@ -2816,7 +2815,7 @@ items:
     expect(brokenBuf.err.join("\n")).toContain("hidden-val");
 
     // Fix-9 #4: broken secret markdown file `幕后凶手.md` never exposes its filename in player stderr,
-    // printing only package-level `club a secret item has a problem`; author `covel check` keeps file:line.
+    // printing only that `club` stays inactive; author `covel check` keeps file:line.
     const extFileDir = path.join(tmp, "ext-file");
     mkdirSync(extFileDir, { recursive: true });
     writeFileSync(
@@ -2851,7 +2850,7 @@ items:
     });
     expect(fileRes.exitCode).toBe(0);
     expect(fileBuf.err.join("\n")).toContain(
-      "club a secret item has a problem",
+      'club package "club" stays inactive',
     );
     expect(
       `${fileBuf.out.join("\n")}\n${fileBuf.err.join("\n")}`,

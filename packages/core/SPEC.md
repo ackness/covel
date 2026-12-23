@@ -176,6 +176,9 @@ give what they do not have.
   up, but never add one to a thing a package made. The host can create new things.
 - Lock a thing with `by: owner` when it must only change hands the way your
   triggers say.
+- While a plugin's file with `secret:` in it has an error, the whole plugin stays
+  inactive, and players are told only that: what a broken entry was cannot be
+  told from its remains. `covel check` shows its author where the error is.
 - A `secret` thing is no longer secret once the player has it. Let its text say
   what it looks like, and put what it reveals into a secret note.
 - `weight` is grams for one of them.
@@ -493,10 +496,7 @@ while the key still covers them all; before and after for replacements,
 showing a replaced public rule's source sentence when neither the sentence nor
 its compiled items mention or reference any secret across the manifest's
 packages; any secret name or value written only as a generic placeholder,
-including in state paths, type, panel and target package names; once a file with
-an error contains the word `secret`, every ID and name written in it counts as
-secret until its author fixes it, and players only learn that the package has a
-problem with a secret item; and an extension's own secret rules/effects (whose when/event/`each` condition, written
+including in state paths, type, panel and target package names; and an extension's own secret rules/effects (whose when/event/`each` condition, written
 string values, and written object keys are hidden while targets and numeric
 changes stay visible); duplicate names tagged with their package name
 (or an ordinal by ref when package names do not separate them, never internal

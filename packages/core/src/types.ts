@@ -107,12 +107,6 @@ export interface Addition {
   readonly lock: RuleLock;
 }
 
-/** Name and ID of a broken/skipped entry that declared `secret: true`, for player-side redaction. */
-export interface SecretMarker {
-  readonly id?: string;
-  readonly name?: string;
-}
-
 export interface LoadedPackage {
   /** Absent when package.yaml cannot be used; then there are only problems. */
   readonly info?: PackageInfo;
@@ -127,8 +121,8 @@ export interface LoadedPackage {
   readonly effects: readonly LockEffectEntry[];
   readonly hasCode: boolean;
   readonly problems: readonly Problem[];
-  /** Broken or skipped entries that declared `secret: true`, retained for player-side redaction. */
-  readonly brokenSecrets?: readonly SecretMarker[];
+  /** A plugin file with `secret:` in it has errors: the plugin stays inactive until that is fixed. */
+  readonly brokenSecret?: true;
 }
 
 // ------------------------------------------------------------------- items
