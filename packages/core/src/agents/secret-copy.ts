@@ -16,13 +16,28 @@ import type {
 } from "../types.js";
 import { isRecord } from "../values.js";
 
-/** These say more with fewer characters: a code, or anything in Chinese. */
-const DENSE = /\p{Script=Han}|\d/u;
+/** These say more with fewer characters, and need no spaces: a code, or scripts such as Chinese. */
+const DENSE =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\d]/u;
 const WORD = /[a-z0-9_]/;
+
+/**
+ * Without quotes, brackets and emphasis, which a copy may well lose or change.
+ * Two Latin words around them stay two: "Kestrel's", "Kestrel(she".
+ */
+const unmarked = (text: string): string =>
+  text.replace(/["'“”‘’「」『』()（）[\]*_`]+/g, (marks, at: number, all) =>
+    /[a-z0-9]/i.test(all[at - 1] ?? "") &&
+    /[a-z0-9]/i.test(all[at + marks.length] ?? "")
+      ? /['’]/.test(marks)
+        ? "'"
+        : " "
+      : "",
+  );
 
 /** As compared: one line, lower case, and tags as they were before a prompt escaped them. */
 const plain = (text: string): string =>
-  flatText(text).replaceAll("&lt;", "<").toLowerCase();
+  unmarked(flatText(text).replaceAll("&lt;", "<")).toLowerCase();
 
 /** Every piece of text in `value`, map keys included. */
 const allText = (value: unknown): string[] =>
@@ -57,13 +72,21 @@ function stateValues(st: StateItem, draft: Draft): string[] {
 }
 
 /**
- * The text and each of its sentences, bare: an agent rarely quotes a whole note.
- * Shorter pieces are ordinary words such as "calm".
+ * The text, each of its sentences and what is quoted in it, bare: an agent
+ * rarely repeats a whole note. Too short, or one word out of many, says nothing.
  */
-const pieces = (text: string): string[] =>
-  [text, ...text.split(/[。！？!?；;…\n]|\.(?=\s|$)/u)]
-    .map((part) => plain(part).replace(/^[\p{P}\s]+|[\p{P}\s]+$/gu, ""))
-    .filter((part) => part.length >= (DENSE.test(part) ? 4 : 5));
+function pieces(text: string): string[] {
+  const bare = (part: string) =>
+    plain(part).replace(/^[\p{P}\s]+|[\p{P}\s]+$/gu, "");
+  const quoted = text.match(/["“「『][^"“”「」『』]+/g) ?? [];
+  const sentences = [text, ...quoted]
+    .flatMap((part) => unmarked(part).split(/[。！？!?；;…\n]|\.(?=\s|$)/u))
+    .map(bare)
+    .filter((part) => DENSE.test(part) || part.includes(" "));
+  return [bare(text), ...sentences].filter(
+    (part) => part.length >= (DENSE.test(part) ? 4 : 5),
+  );
+}
 
 /** What must not be repeated of a secret; a state may have changed during the call. */
 function secretTexts(item: Item, before: Draft, after: Draft): string[] {

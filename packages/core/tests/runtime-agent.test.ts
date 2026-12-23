@@ -2677,7 +2677,7 @@ describe("agent runtimes audit-7 regressions", () => {
             type: "note",
             id: "lamp",
             name: "灯",
-            text: "The duke hired smugglers. The prince is the assassin.\n- 王子是刺客。",
+            text: 'The duke hired smugglers. The **prince** is the assassin.\n- 王子是刺客。\nMara said, "The baker isn\'t to blame. Ask the duke." Then she left.\n## Background\nThey call it an "accident".\nほんとうはかれがやった。',
             clue: "He limps on the left.",
             secret: true,
           },
@@ -2807,12 +2807,15 @@ describe("agent runtimes audit-7 regressions", () => {
       [["answer", { notice: "Rumor: the prince is the assassin!" }], "p#lamp"],
       [change("journal", "The prince is the assassin, they say"), "p#lamp"],
       [["answer", { notice: "原来王子是刺客" }], "p#lamp"],
+      [["answer", { notice: "The baker isn’t to blame!" }], "p#lamp"],
+      [["answer", { notice: "Then she left." }], "p#lamp"],
+      [["answer", { notice: "ほんとうはかれがやった" }], "p#lamp"],
       [["answer", { notice: "He limps on the left." }], "p#lamp"],
       [["answer", { notice: "看见一盏灯。" }], "p#lamp"],
       [["answer", { notice: "Sign with &lt;b>raven&lt;/b>." }], "p#letter"],
-      [change("journal", "Ask the old ferryman."), "p#culprit"],
+      [change("journal", "It is the old ferryman’s boat."), "p#culprit"],
       [["answer", { notice: "Try 8350." }], "p#safe"],
-      [change("count", 1, "It was the old ferryman."), "p#culprit"],
+      [change("count", 1, "It was **the old ferryman**(again)."), "p#culprit"],
       [
         ["create", { type: "note", name: "n", text: "p#gold is low" }],
         "p#gold",
@@ -2833,6 +2836,8 @@ describe("agent runtimes audit-7 regressions", () => {
       // IDs and names of states, a public name, and a field called like a secret
       ["answer", { notice: "Gold and lamp oil show progress." }],
       change("journal", "玛拉来了。"),
+      // One word of a secret text
+      change("journal", "accident", "In the background, an accident."),
       // A value that is an everyday word, and a sentence the author also wrote in public
       ["answer", { notice: "是的，他在码头撑船。" }],
       ["create", { type: "note", name: "set", text: "A set of cups." }],
