@@ -327,6 +327,8 @@ export interface RuntimeCreates {
 export interface RuntimeItem extends ItemBase {
   readonly type: "runtime";
   readonly at: RuntimeAt;
+  /** Only for `at: after`. Resolved in the package's trigger scope. */
+  readonly when?: Condition;
   readonly description?: string;
   /** Only for `at: check`: "give" or a state ref (resolved by buildLibrary). */
   readonly on?: string;
@@ -600,6 +602,7 @@ export interface Runtime {
   readonly package: string;
   readonly id: string;
   readonly at: RuntimeAt;
+  readonly when?: Condition;
   readonly description?: string;
   /** "give" or resolved full state ref, for `at: check`. */
   readonly on?: string;

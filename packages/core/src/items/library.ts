@@ -440,7 +440,7 @@ function assemble(
   });
   resolveViews(items, types, base.runtimes, pkgById, problems);
 
-  // Names mean the same for every trigger and effect, also when some turn out broken.
+  // All conditions use the same names, even when some items turn out broken.
   // Compute each package's trigger lookup scope once rather than per trigger.
   const names = makeLibrary({ ...base, items: new Map(items) });
   const triggerScopeByPkg = new Map<string, TriggerScope>();
@@ -465,6 +465,22 @@ function assemble(
   };
   const rawReplaces: TriggerItem[] = [];
   for (const item of names.items.values()) {
+    if (item.type === "runtime" && item.when) {
+      const rep = createReporter(problems, itemWho(item));
+      const when = resolveCond(
+        item.when,
+        triggerScopeFor(item.package),
+        rep.report,
+      );
+      if (rep.failed()) {
+        items.delete(item.ref);
+        base.runtimes.delete(item.ref);
+      } else {
+        items.set(item.ref, { ...item, when });
+        base.runtimes.set(item.ref, { ...base.runtimes.get(item.ref)!, when });
+      }
+      continue;
+    }
     if (item.type !== "trigger") continue;
     if (item.replaces !== undefined) {
       rawReplaces.push(item);
@@ -534,10 +550,10 @@ function assemble(
     agentWritableStates(base.runtimes),
   )) {
     const namesText = stuck.states.map((s) => `"${s}"`).join(" or ");
-    if (stuck.kind === "trigger") {
+    if (stuck.kind !== "effect") {
       reportAt(
         problems,
-        itemWho(stuck.trigger),
+        itemWho(stuck.kind === "trigger" ? stuck.trigger : stuck.item),
         `"when" can never hold: nothing ever gives ${namesText} such a value`,
         {
           field: "when",

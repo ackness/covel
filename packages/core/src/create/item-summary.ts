@@ -176,7 +176,12 @@ export function itemSummarizer(
       const { item } = entry;
       const when =
         item.at === "after"
-          ? t("每回合末运行", "runs after each turn")
+          ? item.when
+            ? t(
+                "故事讲完后，条件满足时运行",
+                "runs after the story when its condition holds",
+              )
+            : t("每回合末运行", "runs after each turn")
           : item.at === "check"
             ? item.on === "give"
               ? t("物品易手前检查", "checks transfers")

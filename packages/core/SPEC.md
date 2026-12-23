@@ -617,7 +617,7 @@ that `needs` it stay inactive while the world plays on.
   it reads (calling out `story` separately), and how many extra model calls it
   may make per turn (including any `asks` of an agent's `tools`, and the game's
   host-call limit for `call` agents), with secrets redacted. Its key hashes
-  `at`, `on`, `read`, `writes`, `creates`, `asks`, whether it is an agent, the
+  `at`, `when`, `on`, `read`, `writes`, `creates`, `asks`, whether it is an agent, the
   effect fields of any type in `writes`, and the full names and keys of its
   `tools` (consent-requiring `tools` also have their own entries), so editing
   prompts, `description`, or code does not ask again. When several installed
@@ -763,7 +763,7 @@ and `function` and `agent` are mutually exclusive.
 | -------- | ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
 | `call`   | The host, as a tool (or an agent of this package via `tools`) (default)  | `description` (required), `function` or `agent`, `input`, `read`, `writes`, `creates`, `asks` (fn), `tools`/`output` (agent) |
 | `player` | A panel button `button: { text, run: <runtime id> }` (invisible to host) | `description`, `function`, `read`, `writes`, `creates`                                                                       |
-| `after`  | The kernel, once every turn after the keeper                             | `description`, `function` or `agent`, `read`, `writes`, `creates`, `asks` (fn), `tools`/`output` (agent)                     |
+| `after`  | The kernel, after the keeper if the optional condition holds             | `when`, `description`, `function` or `agent`, `read`, `writes`, `creates`, `asks` (fn), `tools`/`output` (agent)             |
 | `check`  | The kernel, before a transfer (`on: give`) or a change to an own state   | `description`, `function`, `on` (required)                                                                                   |
 
 - **`call`** (default): requires a non-empty `description` and receives
@@ -778,8 +778,13 @@ and `function` and `agent` are mutually exclusive.
   before writing so a normal refusal returns `{ notice: "..." }` without
   mutating state; throw if a partial write must roll back completely (writing
   zero bytes to the log).
-- **`after`**: runs once every turn after the keeper and before `every-turn`
-  triggers (skipped on summary-only catch-up turns). Depended-on packages
+- **`after`** runs once per turn after the keeper and before `every-turn`
+  triggers (skipped on summary-only catch-up turns). With `when`, it runs each
+  turn the condition is true. The kernel checks it just before running the
+  function or agent, using the same [conditions](#trigger) and names as a trigger
+  in this package. It can check its own secrets and public items in `needs`
+  without granting the runtime access to them. A false or unknown result leaves
+  undelivered steps for the next run. Depended-on packages
   (`needs`) run first, peers and mutual-dependency cycles by package ID, then
   authored order within each package. Each runs in its own draft with its own
   timeout, unaffected by keeper timeouts; failure drops only its own writes.
@@ -921,20 +926,38 @@ kind: plugin
 id: covel/personal-story
 needs: [covel/quests]
 items:
+  - { type: state, id: pending, value: false, by: owner, secret: true }
+  - type: trigger
+    id: worth-following
+    event: The player makes a promise or a choice that affects someone else.
+    do: [{ set: { pending: true } }]
   - type: runtime
     id: weave
-    description: Create a personal quest when the player has none or just made a major choice.
+    at: after
+    when: { pending: true }
     agent: |
-      Write one personal quest that follows the people or threads the player cares about.
-      Use only unlocked things as rewards.
+      Read this turn's story. If the player has no unfinished personal quest,
+      use create to write one that follows a promise or someone they care about.
+      Keep it separate from the main story. Reward only with public unlocked things.
+      You may give the host one sentence in tell for the next story.
+      If there is no good lead, create nothing and leave tell out.
     read: [story, character, place, thing, state, "covel/quests#quest"]
     creates: ["covel/quests#quest"]
     writes: [thing]
+    output:
+      tell: { kind: text, optional: true }
+  - type: trigger
+    id: clear-pending
+    when: { pending: true }
+    repeat: every-turn
+    do: [{ set: { pending: false } }]
 ```
 
-An `after` agent runs once at the end of each turn, whether or not anything
-happened. This one, added to the `items` above, tells the player something when a
-quest step was finished:
+The host or judge spots the event. The last trigger clears the flag even if
+`weave` failed, so each event gets one attempt.
+
+Without `when`, an `after` agent runs every turn. Add this one to the `items`
+above to tell the player how someone reacted to a finished quest step.
 
 ```yaml
 - type: runtime
@@ -958,7 +981,7 @@ quest step was finished:
   entry per line, up to 8,000 characters for each kind; what does not fit is
   counted, not cut in half. It cannot look anything else up. A `call` agent
   refuses an `input` over 8,000 characters. Events that do not fit an `after`
-  agent come next turn.
+  agent wait for its next run.
 - **What it can do**: `writes` states and `creates` give it the `change` and
   `create` tools. A refusal says why, and it may try again. States it may not
   know of are refused like ones that do not exist.
@@ -978,7 +1001,7 @@ quest step was finished:
   [What players are asked](#extensions-of-a-world).
 - **Limits**: 6 model calls on the host model and `settleMs` for the whole run.
   Calls of a `call` agent count towards the host's. If it runs out or fails,
-  nothing it did is kept, and an `after` agent gets the same events next turn.
+  nothing it did is kept, and an `after` agent gets the same events on its next run.
 
 ## covel create
 

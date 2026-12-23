@@ -33,6 +33,12 @@ items:
 The host sees the rumor like any other state and lets people repeat it. It calls the
 model a few more times every turn (six at most), so players are asked before it starts.
 
+To run an `after` agent or function only on certain turns, add a
+[trigger condition](SPEC.md#trigger) such as `when: { turn: { min: 3 } }`.
+This one runs from turn three onward. In `library/personal-story`, a promise or
+choice sets a private flag. After the story, `weave` checks that flag and can
+write a quest for the next turn. An `every-turn` trigger then clears the flag.
+
 ## A function
 
 `package.yaml`, and next to it `code/index.js`:

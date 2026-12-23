@@ -5,6 +5,7 @@
 import type {
   ChangeRequest,
   Comparison,
+  Condition,
   FieldSpecs,
   Json,
   ValueSpec,
@@ -426,6 +427,36 @@ export function kindOf(value: Json): ValueSpec["kind"] | undefined {
   if (typeof value === "boolean") return "flag";
   if (Array.isArray(value)) return "list";
   return value === null ? undefined : "record";
+}
+
+export function canonicalCondition(cond: Condition): Json {
+  if ("all" in cond) return { all: cond.all.map(canonicalCondition) };
+  if ("any" in cond) return { any: cond.any.map(canonicalCondition) };
+  if ("not" in cond) return { not: canonicalCondition(cond.not) };
+  if ("has" in cond) {
+    return {
+      has: {
+        who: cond.has.who,
+        thing: cond.has.thing,
+        ...(cond.has.min !== undefined ? { min: cond.has.min } : {}),
+        ...(cond.has.max !== undefined ? { max: cond.has.max } : {}),
+      },
+    };
+  }
+  if ("at" in cond) {
+    return { at: { who: cond.at.who, place: cond.at.place } };
+  }
+  return {
+    state: cond.state,
+    test: {
+      ...(cond.test.is !== undefined ? { is: cond.test.is } : {}),
+      ...(cond.test.not !== undefined ? { not: cond.test.not } : {}),
+      ...(cond.test.min !== undefined ? { min: cond.test.min } : {}),
+      ...(cond.test.max !== undefined ? { max: cond.test.max } : {}),
+      ...(cond.test.in !== undefined ? { in: [...cond.test.in] } : {}),
+      ...(cond.test.has !== undefined ? { has: cond.test.has } : {}),
+    },
+  };
 }
 
 /** Deterministic canonical JSON form of a ValueSpec for hashing and consent keys. */

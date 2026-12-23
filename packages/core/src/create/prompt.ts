@@ -417,7 +417,7 @@ export function buildOrganizeSystemPrompt(opts: {
   - \`at: "call"\` (default): \`description\` required; \`(input, ctx) => result\`; declare \`read\`/\`writes\`/\`creates\` explicitly (e.g. \`read: ["thing"]\` for \`ctx.held("player")\`).
   - \`at: "check"\`: \`on: "give"\` or \`on: "<own-state>"\` required; synchronous, NO \`ctx\`. On \`give\`: \`({ who, before, after })\` where lists hold \`{ id, name, count, ...customFields }\`; return a non-empty refusal string to refuse, or \`undefined\` to allow.
   - \`at: "player"\`: panel button \`button: { text, run: "<id>" }\`; \`({ item }, ctx)\`.
-  - \`at: "after"\`: runs every turn after the keeper; \`({ events }, ctx)\`.
+  - \`at: "after"\`: runs after the keeper with \`({ events }, ctx)\`.
 - \`ctx\` helpers: \`ctx.get(stateRef)\` (e.g. \`"trust[mara]"\`), \`ctx.change({ state, set|add|push|remove, why })\`, \`ctx.held(holder)\`, \`ctx.give([{ thing, from, to, count? }], why)\`, \`ctx.random(sides)\`, \`ctx.turn\`.
 - Include a boundary example (exact limit passing, plus one step past the limit refused).`
     : "";
@@ -463,7 +463,8 @@ ${SHARED_ALLOWED_TYPES_BODY}
 - Plugin/extension-only types (each entry MUST include \`because\`, never \`secret: true\`; omit \`because\` on all other types):
   - \`type\`: defines a table. \`fields\` maps field names to \`"event"\` | \`"[event]"\` (at most one per type) | \`"effect"\` | \`"text"\` | \`"number"\` | \`"flag"\` | \`"list"\` | \`"record"\` or \`{ kind, optional?, min?, max?, options? }\`. Write \`text\` explaining what world authors fill in, with one filled example.
   - \`view\`: player panel. \`list\` (type ID or own public list state), \`show\` (list of field names, e.g. \`["name", ...]\`), optional \`button: { text, apply: "<effect-field>" }\`${opts.allowCode ? ' or `{ text, run: "<player-runtime-id>" }`' : ""}.
-  ${runtimeBullet}${codeSection}
+  ${runtimeBullet}
+    Only \`at: "after"\` accepts \`when\`, a trigger condition such as \`{ "ready": true }\`. The runtime runs after the story each turn the condition holds, or every turn if omitted.${codeSection}
 
 # Runnable examples (\`examples\`)
 

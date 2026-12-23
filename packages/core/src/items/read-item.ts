@@ -40,6 +40,7 @@ import {
 } from "./report.js";
 import {
   readTriggerFields,
+  readWhen,
   reportUnknownTriggerFields,
 } from "./trigger-read.js";
 
@@ -392,6 +393,7 @@ interface RuntimeFieldRule {
 /** Single authority for which `runtime` fields fit each `at` and implementation kind. */
 const RUNTIME_FIELD_RULES: Readonly<Record<string, RuntimeFieldRule>> = {
   agent: { ats: ["call", "after"] },
+  when: { ats: ["after"] },
   on: { ats: ["check"], impls: ["function"] },
   input: { ats: ["call"] },
   read: { ats: ["call", "player", "after"] },
@@ -492,6 +494,11 @@ function readRuntime(
     }
   }
 
+  const rawWhen = r.raw("when");
+  const when =
+    !badFields.has("when") && rawWhen !== undefined
+      ? readWhen(rawWhen, report)
+      : undefined;
   const input: FieldSpecs =
     !badFields.has("input") && r.raw("input") !== undefined
       ? (parseFields(r.raw("input")!, subReport(report, "input")) ?? {})
@@ -536,6 +543,7 @@ function readRuntime(
     ...base,
     type: "runtime",
     at,
+    ...(when ? { when } : {}),
     ...(description !== undefined ? { description } : {}),
     ...(on !== undefined ? { on } : {}),
     ...(impl === "function" ? { fn } : { agent }),

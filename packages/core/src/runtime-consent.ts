@@ -27,6 +27,7 @@ import {
   type TriggerAction,
   type ViewItem,
 } from "./types.js";
+import { canonicalCondition } from "./values.js";
 
 const KIND_LABELS: Readonly<Record<string, readonly [string, string]>> = {
   character: ["人物", "characters"],
@@ -125,6 +126,7 @@ export function canonicalRuntimePayload(
     },
   };
   if (rt.on !== undefined) out.on = rt.on;
+  if (rt.when) out.when = canonicalCondition(rt.when);
   if (rt.asks !== undefined) out.asks = rt.asks;
   if (writeTypes.length > 0) {
     out.effectFields = writeTypes.map((type) => ({
@@ -179,17 +181,29 @@ export function describeRuntime(
     .sort((a, b) => cmpRef(a.ref, b.ref));
 
   // The host is not the only one to call it: an agent of the package may, on its own.
-  const alsoAfter = [...library.runtimes.values()].some(
-    (r) => r.at === "after" && r.tools.includes(rt.ref),
-  );
-  let whenPart = alsoAfter
-    ? t(
+  let whenPart = t("主持人需要时运行", "Runs when the host needs it");
+  if (rt.at === "call") {
+    const agents = [...library.runtimes.values()].filter(
+      (r) => r.at === "after" && r.tools.includes(rt.ref),
+    );
+    if (agents.some((r) => !r.when)) {
+      whenPart = t(
         "主持人需要时，或每回合故事之后自动运行",
         "Runs when the host needs it, or by itself after each turn's story",
-      )
-    : t("主持人需要时运行", "Runs when the host needs it");
-  if (rt.at === "after") {
-    whenPart = t("每回合故事之后运行", "Runs after each turn's story");
+      );
+    } else if (agents.length) {
+      whenPart = t(
+        "主持人需要时运行，故事讲完后也可能由满足条件的助手调用",
+        "Runs when the host needs it, or after the story when the agent's condition holds",
+      );
+    }
+  } else if (rt.at === "after") {
+    whenPart = rt.when
+      ? t(
+          "故事讲完后，条件满足时运行",
+          "Runs after the story when its condition holds",
+        )
+      : t("每回合故事之后运行", "Runs after each turn's story");
   } else if (rt.at === "player") {
     const btns = uniq(
       views

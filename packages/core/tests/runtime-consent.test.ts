@@ -7,6 +7,7 @@ import {
   type PackageCode,
 } from "../src/index.js";
 import { memoryStore, scriptedModel, silentJudge } from "../src/testing.js";
+import { makeRuntime, makeState, makeTestPackages } from "./helpers.js";
 
 const pack = (files: Record<string, string>): LoadedPackage =>
   loadPackage(new Map(Object.entries(files)));
@@ -124,6 +125,40 @@ const open = async (
 const noop = () => undefined;
 
 describe("runtime pre-activation consent (step 6 section 11)", () => {
+  it("describes conditional after runs without revealing the condition and keys consent by it", async () => {
+    const manifest = async (value: boolean) => {
+      const { packages, code } = makeTestPackages([
+        {
+          id: "helper",
+          items: [
+            makeState("helper", "hidden", { kind: "flag" }, false, {
+              secret: true,
+            }),
+            makeRuntime("helper", "lookup", { asks: 1 }),
+            makeRuntime("helper", "echo", {
+              at: "after",
+              when: { state: "hidden", test: { is: value } },
+              agent: "Echo",
+              tools: ["lookup"],
+            }),
+          ],
+          code: { lookup: noop },
+        },
+      ]);
+      const game = await open([WORLD_EN, ...packages], { code });
+      return game.pending().packages[0]!.items;
+    };
+    const items = await manifest(true);
+    expect(items.map((i) => i.text)).toEqual([
+      expect.stringContaining(
+        "when the host needs it, or after the story when the agent's condition holds",
+      ),
+      expect.stringContaining("Runs after the story when its condition holds"),
+    ]);
+    expect(JSON.stringify(items)).not.toMatch(/hidden/i);
+    expect(items[1]!.key).not.toBe((await manifest(false))[1]!.key);
+  });
+
   it("asks before enabling for every consent-requiring runtime kind and activates non-consent runtimes immediately", async () => {
     const depState = pack({
       "package.yaml": [

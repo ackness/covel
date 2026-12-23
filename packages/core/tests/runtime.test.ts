@@ -104,6 +104,7 @@ describe("runtime contract section 1: parsing, named exports, unsupported fields
         "  - { type: runtime, id: both-impl, description: d, function: f, agent: a }",
         "  - { type: runtime, id: def-fn, description: d, function: default }",
         "  - { type: runtime, id: call-on, description: d, function: f, on: s }",
+        "  - { type: runtime, id: call-when, description: d, agent: a, when: { s: 0 } }",
         "  - { type: runtime, id: after-in, at: after, function: f, input: { x: number } }",
         "  - { type: runtime, id: player-rt, at: player, function: f }",
         "  - { type: runtime, id: player-asks, at: player, function: f, asks: 1 }",
@@ -157,6 +158,9 @@ describe("runtime contract section 1: parsing, named exports, unsupported fields
       expect.objectContaining({ field: "function" }),
     );
     expect(errFor("call-on")[0]?.message).toContain("at: check");
+    expect(errFor("call-when")[0]?.message).toBe(
+      '"when" is only allowed on "at: after" (not "at: call")',
+    );
     expect(errFor("after-in")[0]?.message).toContain("at: call");
     expect(errFor("player-rt")).toEqual([]);
     expect(lib.runtimes.get("p#player-rt")?.at).toBe("player");
@@ -195,6 +199,44 @@ describe("runtime contract section 1: parsing, named exports, unsupported fields
       thing: false,
       types: [],
     });
+  });
+
+  it("checks after conditions in the same scope as triggers and drops only broken runtimes", () => {
+    const dep = pack({
+      "package.yaml": `kind: plugin
+id: dep
+items:
+  - { type: state, id: ready, value: true }
+  - { type: state, id: hidden, value: true, secret: true }`,
+    });
+    const plugin = pack({
+      "package.yaml": `kind: plugin
+id: p
+needs: [dep]
+items:
+  - { type: state, id: locked, by: owner, value: false }
+  - { type: runtime, id: valid, at: after, agent: A, when: { "dep#ready": true } }
+  - { type: runtime, id: stuck, at: after, agent: A, when: { locked: true } }
+  - { type: runtime, id: missing, at: after, agent: A, when: { missing: true } }
+  - { type: runtime, id: hidden, at: after, agent: A, when: { "dep#hidden": true } }
+  - { type: runtime, id: outside, at: after, agent: A, when: { "other#s": true } }
+  - { type: runtime, id: bad, at: after, agent: A, when: {} }`,
+    });
+    const lib = buildLibrary([dep, plugin], { code: "unchecked" });
+    expect([...lib.runtimes.keys()]).toEqual(["p#valid", "p#stuck"]);
+    expect(lib.runtimes.get("p#valid")?.when).toEqual({
+      state: "dep#ready",
+      test: { is: true },
+    });
+    expect(lib.problems.map((p) => [p.level, p.field, p.message])).toEqual(
+      expect.arrayContaining([
+        ["error", "when", "condition object cannot be empty"],
+        ["error", "when.missing", 'unknown state "missing"'],
+        ["error", "when.dep#hidden", 'unknown state "dep#hidden"'],
+        ["error", "when.other#s", expect.stringContaining('is not in "needs"')],
+        ["notice", "when", expect.stringContaining('"when" can never hold')],
+      ]),
+    );
   });
 
   it("rejects default exports and drops only broken call/after runtimes, while any broken check disables the whole plugin and its dependents", () => {
@@ -3271,6 +3313,67 @@ describe("runtime contract section 2, 5 & 9: ctx.apply, at: player buttons, list
         input: { events: events.map((event) => ({ event })), held: [] },
       },
     ],
+  });
+
+  it("checks when just before each after run and retains steps until the condition holds", async () => {
+    const world = pack({
+      "package.yaml": `kind: world
+id: w
+start: pier
+items:
+  - { type: place, id: pier, name: Pier }
+  - { type: quest, id: lens, steps: [Find the lens] }`,
+    });
+    const tracker = pack({
+      "package.yaml": `kind: plugin
+id: tracker
+items:
+  - { type: type, id: quest, fields: { steps: [event] } }
+  - { type: state, id: ready, kind: flag, secret: true, by: owner }
+  - { type: runtime, id: enable, at: after, when: { turn: 2 }, function: enable, writes: [ready] }
+  - { type: runtime, id: watch, at: after, when: { not: { ready: false } }, function: watch, read: [quest] }`,
+      "code/index.js": "",
+    });
+    const seen: [number, string[]][] = [];
+    const code = {
+      enable(_input: unknown, ctx: RuntimeContext) {
+        ctx.change({ state: "ready", set: true, why: "ready" });
+      },
+      watch(input: { events: readonly AfterEvent[] }, ctx: RuntimeContext) {
+        seen.push([ctx.turn, input.events.map((e) => e.item.ref)]);
+      },
+    };
+    const game = await openGame({
+      id: "after-when",
+      packages: [world, tracker],
+      code: new Map([["tracker", code]]),
+      store: memoryStore(),
+      models: {
+        host: scriptedModel([
+          settleEvents("w#lens.steps.1"),
+          "Found it.",
+          "Wait.",
+          "Wait again.",
+        ]),
+        keeper: scriptedModel([keep("one"), keep("two"), keep("three")]),
+        judge: silentJudge,
+      },
+    });
+    expect(game.library.problems).toEqual([]);
+    await (
+      await game.start()
+    ).settled;
+    expect(seen).toEqual([]);
+    await (
+      await game.play([{ text: "wait" }])
+    ).settled;
+    await (
+      await game.play([{ text: "wait" }])
+    ).settled;
+    expect(seen).toEqual([
+      [2, ["w#lens"]],
+      [3, []],
+    ]);
   });
 
   it("acceptance #7: delivers after events in order with retry on failure/crash/undo, skips uninstalled turns, holds secret steps until reveal, delivers summary-only steps next turn, and writes no empty delivered logs", async () => {

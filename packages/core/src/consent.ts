@@ -44,7 +44,6 @@ import { eachTriggerRef, effectOf } from "./triggers/index.js";
 import {
   MINE,
   type CharacterItem,
-  type Condition,
   type Effect,
   type Item,
   type Json,
@@ -56,7 +55,7 @@ import {
   type TriggerAction,
   type TriggerItem,
 } from "./types.js";
-import { canonicalValueSpec, isRecord } from "./values.js";
+import { canonicalCondition, canonicalValueSpec, isRecord } from "./values.js";
 
 /** One resolved cross-package change or replacement shown to the player. */
 export interface ConsentItem {
@@ -173,36 +172,6 @@ function canonicalCounterState(st: StateItem): Json {
     initial: st.initial,
     spec: canonicalValueSpec(st.spec),
     ...(st.each !== undefined ? { each: st.each } : {}),
-  };
-}
-
-function canonicalCondition(cond: Condition): Json {
-  if ("all" in cond) return { all: cond.all.map(canonicalCondition) };
-  if ("any" in cond) return { any: cond.any.map(canonicalCondition) };
-  if ("not" in cond) return { not: canonicalCondition(cond.not) };
-  if ("has" in cond) {
-    return {
-      has: {
-        who: cond.has.who,
-        thing: cond.has.thing,
-        ...(cond.has.min !== undefined ? { min: cond.has.min } : {}),
-        ...(cond.has.max !== undefined ? { max: cond.has.max } : {}),
-      },
-    };
-  }
-  if ("at" in cond) {
-    return { at: { who: cond.at.who, place: cond.at.place } };
-  }
-  return {
-    state: cond.state,
-    test: {
-      ...(cond.test.is !== undefined ? { is: cond.test.is } : {}),
-      ...(cond.test.not !== undefined ? { not: cond.test.not } : {}),
-      ...(cond.test.min !== undefined ? { min: cond.test.min } : {}),
-      ...(cond.test.max !== undefined ? { max: cond.test.max } : {}),
-      ...(cond.test.in !== undefined ? { in: [...cond.test.in] } : {}),
-      ...(cond.test.has !== undefined ? { has: cond.test.has } : {}),
-    },
   };
 }
 

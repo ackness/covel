@@ -460,6 +460,7 @@ const FIELD_LABELS: Readonly<Record<string, readonly [string, string]>> = {
   show: ["显示字段", "shown fields"],
   button: ["按钮", "button"],
   agent: ["agent 提示", "agent prompt"],
+  when: ["运行条件", "run condition"],
 };
 
 /** Live open merge conflicts formatted in plain language for both listing and terminal prompts. */

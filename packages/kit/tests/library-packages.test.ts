@@ -326,7 +326,7 @@ describe("library/ packages", () => {
       ]);
       expect(agentRes.exitCode).toBe(0);
       expect(agentRes.stdout).toContain(
-        "covel/personal-story: 2 items, no problems",
+        "covel/personal-story: 5 items, no problems",
       );
     } finally {
       rmSync(tmp, { recursive: true, force: true });
@@ -581,7 +581,7 @@ describe("library/ packages", () => {
       "covel/light-bag: 2 items, no problems",
     );
     expect(allWithCode.stdout).toContain(
-      "covel/personal-story: 2 items, no problems",
+      "covel/personal-story: 4 items, no problems",
     );
     expect(allWithCode.stdout).toContain(
       "covel/six-streak: 2 items, no problems",
@@ -1223,7 +1223,7 @@ describe("library/ packages", () => {
       libDir("quests"),
     ]);
     expect(storyRes.exitCode).toBe(0);
-    expect(storyRes.stdout).toBe("covel/personal-story: 2 items, no problems");
+    expect(storyRes.stdout).toBe("covel/personal-story: 4 items, no problems");
     expect(loadDir(libDir("personal-story")).hasCode).toBe(false);
 
     const streakRes = await runCli([
@@ -1924,7 +1924,6 @@ items:
     const questsPkg = loadDir(libDir("quests"));
     const storyPkg = loadDir(libDir("personal-story"));
     const store: GameStore = memoryStore();
-    const agentRequests: ModelRequest[] = [];
 
     const openPersonal = async (
       pkgs: readonly LoadedPackage[],
@@ -1933,21 +1932,13 @@ items:
       judge: Model | DecisionModel = silentJudge,
     ) => {
       const scripted = scriptedModel(hostSteps);
-      const hostModel: Model = async (req) => {
-        if (
-          (req.messages[0]?.text ?? "").startsWith("You are a plugin agent")
-        ) {
-          agentRequests.push(req);
-        }
-        return scripted(req);
-      };
       const keeper = scriptedModel(keeperSteps);
       const game = await openGame({
         id: "personal-acc-6",
         packages: pkgs,
         code: new Map(),
         store,
-        models: { host: hostModel, keeper, judge },
+        models: { host: scripted, keeper, judge },
         random: () => 0.5,
       });
       expect(await game.agree(game.pending())).toEqual({ ok: true });
@@ -1981,20 +1972,44 @@ items:
     expect(
       unagreedStoryGame.pending().packages[0]!.items.map((i) => i.text),
     ).toEqual([
-      "主持人需要时运行：可新建「任务」，并在新建内容中安排未上锁物品的转移。会读取故事，以及人物、地点、物品、公开状态、「任务」；每次最多调用 6 次模型，与主持人共用本回合最多 30 次的上限。",
+      "故事讲完后，条件满足时运行：可新建「任务」，并在新建内容中安排未上锁物品的转移。会读取故事，以及人物、地点、物品、公开状态、「任务」；每回合最多多调用 6 次模型。",
     ]);
     await settled(unagreedStoryGame.start());
     expect(
       unagreedStoryHost.requests[0]!.tools.map((t) => t.name),
     ).not.toContain("weave");
 
-    // Start with zero prefilled quests, weave creates a 2-step quest after locked coin is refused, step 1 completes.
+    const judge: DecisionModel = {
+      async decide(req) {
+        const story = String(req.state.story_of_this_turn ?? "");
+        return {
+          answers: Object.fromEntries(
+            Object.entries(req.questions).map(([k, q]) => [
+              k,
+              {
+                kind: "boolean" as const,
+                probability:
+                  (story.includes("系牢了缆绳") &&
+                    q.text.includes("把麻绳系牢")) ||
+                  (story.includes("你答应玛拉") &&
+                    q.text.includes("玩家许下承诺"))
+                    ? 0.95
+                    : 0.01,
+              },
+            ]),
+          ),
+        };
+      },
+    };
+
+    // The host misses the promise. The judge finds it in the finished story.
+    const tell = "玛拉指了指栈桥边露出的一截绳头。";
     const s1 = await openPersonal(
       [emptyQuestWorld, questsPkg, storyPkg],
       [
         "码头上弥漫着薄雾，玛拉正在检查缆绳。",
         settleStep(),
-        call("weave", {}),
+        "你答应玛拉帮她找到断缆。",
         // Agent attempt 1: locked copper-coin reward -> refused!
         call("create", {
           type: "covel/quests#quest",
@@ -2035,20 +2050,36 @@ items:
             ],
           },
         }),
-        "已补写个人任务「修补断缆」。",
+        call("answer", { tell }),
         settleStep([{ event: "session#mend-rope.steps.1" }]),
         "你在栈桥边找到了断开的麻绳。",
       ],
-      [rec(), rec()],
+      [rec(), rec(), rec()],
+      judge,
     );
 
     await settled(s1.game.start());
+    expect(s1.scripted.requests).toHaveLength(1);
     expect(panelNamed(s1.game, "任务").rows).toEqual([]);
 
     await settled(s1.game.play([{ text: "在码头帮玛拉找断缆绳" }]));
     expect(panelNamed(s1.game, "任务").rows.map((r) => r.item)).toEqual([
       "session#mend-rope",
     ]);
+    expect(
+      s1.scripted.requests.flatMap((r) => r.tools.map((t) => t.name)),
+    ).not.toContain("weave");
+    expect(
+      (await store.read("personal-acc-6")).entries.flatMap(({ event }) =>
+        event.type === "change" &&
+        event.change.state === "covel/personal-story#pending"
+          ? [event.change.after]
+          : [],
+      ),
+    ).toEqual([true, false]);
+    const next = s1.scripted.requests.length;
+    await settled(s1.game.play([{ text: "查看栈桥" }]));
+    expect(s1.scripted.requests[next]!.messages.at(-1)!.text).toContain(tell);
     expect(
       rowInPanel(s1.game, "任务", "session#mend-rope").cells.find(
         (c) => c.kind === "steps",
@@ -2061,8 +2092,13 @@ items:
     expect(thingCounts(s1.game)).toEqual({});
 
     // Locked coin was refused and zero secrets leaked into the agent prompts.
+    const agentRequests = s1.scripted.requests.filter((r) =>
+      r.messages[0]?.text.startsWith("You are a plugin agent"),
+    );
     expect(agentRequests).toHaveLength(3);
-    // It sees what the player does right now, not only the last story.
+    expect(agentRequests[0]!.messages.at(-1)!.text).toContain(
+      "你答应玛拉帮她找到断缆。",
+    );
     expect(agentRequests[0]!.messages.at(-1)!.text).toContain(
       "在码头帮玛拉找断缆绳",
     );
@@ -2083,6 +2119,8 @@ items:
       "绝密走私计划",
       "暗线计时",
       "secret-clock",
+      "待写的个人任务",
+      "covel/personal-story#pending",
     ]) {
       expect(agentDump, `agent prompt leaked "${secretWord}"`).not.toContain(
         secretWord,
@@ -2110,25 +2148,6 @@ items:
     neither.scripted.assertDone();
 
     // Reinstall both -> next turn activates both plugins again; half-done quest resumes at step 1 done / step 2 current, then judge catches step 2 and pays once.
-    const step2Judge: DecisionModel = {
-      async decide(req) {
-        const tied = String(req.state.story_of_this_turn ?? "").includes(
-          "系牢了缆绳",
-        );
-        return {
-          answers: Object.fromEntries(
-            Object.entries(req.questions).map(([k, q]) => [
-              k,
-              {
-                kind: "boolean" as const,
-                probability:
-                  tied && q.text.includes("把麻绳系牢") ? 0.95 : 0.01,
-              },
-            ]),
-          ),
-        };
-      },
-    };
     const restored = await openPersonal(
       [emptyQuestWorld, questsPkg, storyPkg],
       [
@@ -2138,7 +2157,7 @@ items:
         "你替玛拉把麻绳重新系牢了缆绳。",
       ],
       [rec(), rec()],
-      step2Judge,
+      judge,
     );
     await settled(restored.game.play([{ text: "查看断缆进度" }]));
     expect(
@@ -2197,10 +2216,10 @@ items:
 
     const hostWithAll = scriptedModel([
       "冷雾漫过雾港码头。",
-      settleStep(),
+      settleStep([{ event: "covel/personal-story#worth-following" }]),
       call("weigh", {}),
       call("check", { action: "爬上湿石阶" }),
-      call("weave", {}),
+      "你答应帮忙巡灯，掂了掂行囊，稳步走上湿石阶。",
       call("create", {
         type: "covel/quests#quest",
         id: "fog-watch",
@@ -2208,8 +2227,7 @@ items:
         text: "沿堤岸看一眼雾灯。",
         steps: ["玩家沿堤岸查看雾灯"],
       }),
-      "已创建个人任务「雾夜巡灯」。",
-      "你掂了掂行囊，稳步走上湿石阶。",
+      call("answer", { tell: "雾灯在堤岸上忽明忽暗。" }),
     ]);
     const keeperWithAll = scriptedModel([rec(), rec()]);
     const withAll = await openGame({
@@ -2233,7 +2251,10 @@ items:
     });
     expect(await withAll.agree(withAll.pending())).toEqual({ ok: true });
     await settled(withAll.start());
-    await settled(withAll.play([{ text: "检查背包并登上石阶" }]));
+    await settled(withAll.play([{ text: "答应帮忙巡灯，检查背包并登上石阶" }]));
+    expect(
+      hostWithAll.requests.flatMap((r) => r.tools.map((t) => t.name)),
+    ).not.toContain("weave");
     expect(panelNamed(withAll, "任务").rows.map((r) => r.item)).toContain(
       "session#fog-watch",
     );

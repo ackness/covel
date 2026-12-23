@@ -19,6 +19,7 @@ import {
   type Draft,
 } from "../state/index.js";
 import {
+  evaluateCondition,
   publicEffectFailure,
   runConditionTriggers,
   runEffect,
@@ -638,7 +639,7 @@ function collectAfterEvents(
 }
 
 /**
- * Runs every active `at: after` runtime once per turn in dependency order.
+ * Runs eligible `at: after` runtimes once per turn in dependency order.
  * Each runtime gets its own forked draft and its own independent timeout so
  * neither keeper timeouts nor sibling failures affect it.
  */
@@ -653,6 +654,8 @@ export async function runAfterRuntimes(
     hostBudget: undefined,
   };
   for (const rt of orderAfterRuntimes(draft.library)) {
+    if (rt.when && evaluateCondition(rt.when, draft, rt.package) !== true)
+      continue;
     const { events, stepRefs } = collectAfterEvents(draft, rt);
     await executeRuntime(
       draft,

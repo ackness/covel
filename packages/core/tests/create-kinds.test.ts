@@ -14,6 +14,7 @@ import {
   inspectRuleLock,
   loadPackage,
   mergeRuleLock,
+  openConflicts,
   organize,
   parseCreateRecord,
   planPackage,
@@ -253,7 +254,8 @@ describe("covel create: package kinds, because, acts, runtimes, and each rules",
   ])(
     "rejects function runtimes (%s), accepts agent runtimes with because, and blocks type in worlds and mid-game extend",
     async (_label, officialPlugins, expectedHint) => {
-      const idea = "通用助手插件：掷骰检定并点评。\n\n每回合末写一句旁白。";
+      const idea =
+        "通用助手插件：掷骰检定并点评。\n\n从第二回合起，每回合末写一句旁白。";
       const pkg = {
         id: "helper",
         name: "助手",
@@ -298,6 +300,7 @@ describe("covel create: package kinds, because, acts, runtimes, and each rules",
                 type: "runtime",
                 id: "echo",
                 at: "after",
+                when: { turn: { min: 2 } },
                 agent: "根据本回合剧情写一句简短旁白。",
                 read: ["story"],
                 output: { notice: { kind: "text", optional: true } },
@@ -314,8 +317,30 @@ describe("covel create: package kinds, because, acts, runtimes, and each rules",
       )!.text;
       expect(fb).toContain(expectedHint);
       expect(fb).toContain("because");
-      if (res.ok)
+      expect(model.requests[0]!.messages[0]!.text).toContain(
+        'Only `at: "after"` accepts `when`',
+      );
+      if (res.ok) {
         expect(res.record.items.map((i) => i.item.id)).toEqual(["n1", "echo"]);
+        expect(
+          formatCreateListing({
+            idea,
+            record: res.record,
+            commands: { dir: "./helper" },
+          }),
+        ).toContain("故事讲完后，条件满足时运行");
+        const echo = res.record.items[1]!.item;
+        const conflict = openConflicts({
+          record: {
+            ...res.record,
+            was: { items: [{ ...echo, when: { turn: 1 } }] },
+            conflicts: [{ number: 1, part: "echo", field: "when" }],
+          },
+          disk: { items: [{ ...echo, when: { turn: 3 } }] },
+          lang: "zh",
+        });
+        expect(conflict[0]?.text).toContain("运行条件");
+      }
 
       if (!officialPlugins) return;
       const wModel = scriptedModel([

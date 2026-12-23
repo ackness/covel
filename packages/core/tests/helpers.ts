@@ -188,6 +188,7 @@ export const makeRuntime = (
   id: string,
   opts: {
     readonly at?: RuntimeItem["at"];
+    readonly when?: RuntimeItem["when"];
     readonly description?: string;
     readonly on?: string;
     readonly fn?: string;
@@ -223,6 +224,7 @@ export const makeRuntime = (
         ? { description: `Run ${id}.` }
         : {}),
     ...(opts.on !== undefined ? { on: opts.on } : {}),
+    ...(opts.when !== undefined ? { when: opts.when } : {}),
     ...(opts.agent !== undefined
       ? { agent: opts.agent }
       : { fn: opts.fn ?? id }),

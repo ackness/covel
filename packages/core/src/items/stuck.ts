@@ -1,5 +1,5 @@
 /**
- * Finds triggers and effects whose `when` can never hold, because it needs a
+ * Finds conditions that can never hold because they need a
  * value of a locked state that nothing ever sets. Nobody would notice in a
  * game: what can never happen looks like what has not happened yet.
  */
@@ -10,12 +10,18 @@ import type {
   Json,
   OtherItem,
   Runtime,
+  RuntimeItem,
   TriggerAction,
   TriggerItem,
 } from "../types.js";
 import { compareValue, isRecord } from "../values.js";
 
 export type StuckTrigger =
+  | {
+      readonly kind: "runtime";
+      readonly item: RuntimeItem;
+      readonly states: readonly string[];
+    }
   | {
       readonly kind: "trigger";
       readonly trigger: TriggerItem;
@@ -48,7 +54,7 @@ export function agentWritableStates(
   return out;
 }
 
-/** For resolved triggers and item effects. Code can change any state of its package; bound agents only their declared `writes`. */
+/** Code can change any state of its package. Bound agents can only change their declared `writes`. */
 export function stuckTriggers(
   items: ReadonlyMap<string, Item>,
   hasCode: (pkg: string) => boolean,
@@ -111,6 +117,15 @@ export function stuckTriggers(
           when: item.when,
           actions: item.outcomes.flatMap((o) => o.do),
           toResult: (states) => ({ kind: "trigger", trigger: item, states }),
+        },
+        [],
+      );
+    } else if (item.type === "runtime" && item.when) {
+      waiting.set(
+        {
+          when: item.when,
+          actions: [],
+          toResult: (states) => ({ kind: "runtime", item, states }),
         },
         [],
       );
