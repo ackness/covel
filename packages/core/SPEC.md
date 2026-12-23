@@ -950,13 +950,14 @@ quest step was finished:
   know of are refused like ones that do not exist.
 - **Secrets**: own secrets named in `read` or `writes` are marked for it. What it
   copies from them is refused wherever players would read it, also through one of
-  its `tools`, and the author gets a notice. What counts is a name, a ref, the
+  its `tools` or after it has changed the state, and the author gets a notice. What counts is a name, a ref, the
   whole text, field or value, a sentence, a quote, and what stands between two
   punctuation marks if it is three words or longer (five characters where words
-  are not spaced; commas do not part). Case, punctuation and markup make no
+  are not spaced; commas do not part). Case, punctuation and simple markup make no
   difference. For a secret state only the value and description count, not its
   name. This stops careless copies, not every leak: numbers, very short values,
-  one word or half a sentence out of a text and paraphrases get through. Do not
+  one of a field's or state's `options`, one word or half a sentence out of a text
+  and paraphrases get through. Do not
   give an agent a secret it does not need, and keep a password in a field or
   state of its own.
 - **Consent**: a package with an agent stays off until the player agrees, see

@@ -26,6 +26,7 @@ const UNSPACED_TEXT = new RegExp(UNSPACED, "u");
 /** These say more with fewer characters: such scripts, and a code. */
 const DENSE = new RegExp(`${UNSPACED}|\\d`, "u");
 
+const LINK = /\[([^[\]]*)\]\([^()\s]*\)/g;
 /** No words of the text: HTML that marks up a line, and where a link leads. */
 const TAG_OR_TARGET =
   /<\/?(?:a|b|br|code|del|em|font|i|ins|mark|p|s|small|span|strong|sub|sup|u)(?:\s[^<>]*=[^<>]*|\s*\/)?>|\]\([^()\s]*\)/gi;
@@ -90,8 +91,17 @@ function stateValues(st: StateItem, draft: Draft): string[] {
 }
 
 const SENTENCE_END = /(?!\.)\p{Sentence_Terminal}|[;；…]|\.(?![a-z\d])/iu;
-/** What sets one stretch of a text apart from the next: all but commas, emphasis and what stands inside a word. */
-const PARTED = /(?:[^\p{L}\p{M}\p{Nd}\s,，'’*_~`-]|\n|\s-+\s|--)+/u;
+/** With the quotes inside it, and each of those on its own. */
+const QUOTES = [
+  /"[^"]+|“[^”]+|„[^“”]+|«[^»]+|「[^」]+|『[^』]+/g,
+  /["“„«「『][^"“”„«»「」『』]+/g,
+];
+/**
+ * What sets one stretch of a text apart from the next: all but commas, emphasis
+ * and what stands inside a word. In "2、" the comma belongs to the number.
+ */
+const PARTED =
+  /(?:[^\p{L}\p{M}\p{Nd}\s,，、،'’*_~`-]|(?<=[\p{Nd}一二三四五六七八九十])、|\n|\s-+\s|--)+/u;
 
 /**
  * What a copy may consist of: the whole text, a sentence or line of it, a quote,
@@ -99,8 +109,8 @@ const PARTED = /(?:[^\p{L}\p{M}\p{Nd}\s,，'’*_~`-]|\n|\s-+\s|--)+/u;
  * before it. Too short, or one word out of many, says nothing.
  */
 function pieces(text: string): string[] {
-  const bare = text.replace(TAG_OR_TARGET, " ");
-  const quoted = bare.match(/["“„«「『][^"“”„«»「」『』]+/g) ?? [];
+  const bare = text.replace(LINK, "$1").replace(TAG_OR_TARGET, " ");
+  const quoted = QUOTES.flatMap((quote) => bare.match(quote) ?? []);
   const sentences = [bare, ...bare.split(/[\n|]/), ...quoted]
     .flatMap((part) => part.split(SENTENCE_END))
     .filter((part) => /\d/.test(part) || wordsOf(part).length > 1);
@@ -122,19 +132,15 @@ function typeFields(item: Item, { library }: Draft): FieldSpecs | undefined {
   return type?.type === "type" ? type.fields : undefined;
 }
 
-/** What must not be repeated of a secret; a state may have changed during the call. */
-function secretTexts(item: Item, before: Draft, after: Draft): string[] {
-  const fields = typeFields(item, after);
+/** What must not be repeated of a secret; `drafts` hold what its state was and is. */
+function secretTexts(item: Item, drafts: readonly Draft[]): string[] {
+  const fields = typeFields(item, drafts.at(-1)!);
   const said = [
     item.text,
     item.type === "playbook" ? item.summary : "",
     ...freeText(item.data as Json, { kind: "record", fields }),
     ...(item.type === "state"
-      ? [
-          item.rule ?? "",
-          ...stateValues(item, before),
-          ...stateValues(item, after),
-        ]
+      ? [item.rule ?? "", ...drafts.flatMap((d) => stateValues(item, d))]
       : []),
   ].flatMap(pieces);
   // A state is named after what it tracks, often a plain word like "gold".
@@ -144,12 +150,14 @@ function secretTexts(item: Item, before: Draft, after: Draft): string[] {
 
 /** What players can read of one log entry. */
 function readByPlayers(event: LogEvent, draft: Draft): string[] {
+  const stateFields = (state?: Item) =>
+    state?.type === "state" ? fieldsOf(state.spec) : undefined;
   switch (event.type) {
     case "change": {
       const { state: ref, before, after, why } = event.change;
       const state = draft.library.items.get(ref);
       if (state?.secret) return [];
-      const fields = state?.type === "state" ? fieldsOf(state.spec) : undefined;
+      const fields = stateFields(state);
       const there = new Set(allText(before));
       return [...allText(after, fields).filter((t) => !there.has(t)), why];
     }
@@ -159,10 +167,20 @@ function readByPlayers(event: LogEvent, draft: Draft): string[] {
     case "end":
       return [event.text];
     case "create": {
-      const { secret, name, text, data } = event.item;
-      return secret
-        ? []
-        : [name, text, ...allText(data, typeFields(event.item, draft))];
+      const { item } = event;
+      if (item.secret) return [];
+      const effects = item.type === "other" ? (item.effects ?? {}) : {};
+      // A panel tells what an effect will do; the rest of it is made of refs.
+      const toSet = Object.values(effects).flatMap((effect) =>
+        effect.do.flatMap((action) => {
+          if (action.kind !== "set") return [];
+          const [ref] = action.state.split(/[.[]/, 1);
+          const state = draft.library.items.get(ref!);
+          return allText(action.value, stateFields(state));
+        }),
+      );
+      const own = allText(item.data, typeFields(item, draft));
+      return [item.name, item.text, ...own, ...toSet];
     }
     default:
       return [];
@@ -174,14 +192,19 @@ export interface CopiedSecret {
   readonly text: string;
 }
 
-/** The secret that the agent typed into `input` and that players would now read. */
+/**
+ * The secret that the agent typed into `input` and that players would now read.
+ * `drafts` are what the agent was shown at first, and how things stood before
+ * and stand after the call: a state that it has changed since is still a secret.
+ */
 export function findCopiedSecret(
   input: Json,
+  params: ReadonlySet<string>,
   events: readonly LogEvent[],
-  before: Draft,
-  after: Draft,
+  drafts: readonly [shown: Draft, before: Draft, after: Draft],
   rt: Runtime,
 ): CopiedSecret | undefined {
+  const [, before, after] = drafts;
   // What the call itself revealed is no secret any more.
   const secrets = [...after.library.items.values()].filter(
     (i) => i.secret && runtimeCanSeeItem(i, rt),
@@ -193,9 +216,12 @@ export function findCopiedSecret(
   if (!shown) return undefined;
   // Not the names of the parameters: those are the tool's.
   const typed = join(
-    (isRecord(input) ? Object.values(input) : [input]).flatMap((v) =>
-      allText(v),
-    ),
+    isRecord(input)
+      ? Object.entries(input).flatMap(([key, v]) => [
+          ...(params.has(key) ? [] : [key]),
+          ...allText(v),
+        ])
+      : allText(input),
   );
   // The author may have written the same name or sentence in public, too.
   let inPublic: ReadonlySet<string> | undefined;
@@ -208,7 +234,7 @@ export function findCopiedSecret(
     return inPublic.has(secret);
   };
   for (const item of secrets) {
-    for (const text of secretTexts(item, before, after)) {
+    for (const text of secretTexts(item, drafts)) {
       const secret = words(text);
       if (
         secret &&
