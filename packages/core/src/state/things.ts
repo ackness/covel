@@ -6,6 +6,13 @@
 import { extendLibrary } from "../items/index.js";
 import { parseRef } from "../refs.js";
 import {
+  createPlayerNameIndex,
+  createSecretMatcher,
+  describeDynamicActions,
+  type PlainLanguage,
+  type PlayerNameIndex,
+} from "../rules/describe.js";
+import {
   NONE,
   PLAYER,
   type Actor,
@@ -16,7 +23,7 @@ import {
   type ThingItem,
   type TypeItem,
 } from "../types.js";
-import { allMisfits } from "../values.js";
+import { allMisfits, sameJson } from "../values.js";
 import { cmpRef, type GameState } from "./fold.js";
 
 /** Maps the primary player character's ref to PLAYER; leaves other holders unchanged. */
@@ -58,15 +65,29 @@ function isItemSecret(item: Item, state: GameState): boolean {
   return !hasPlayerEverHeld(item, state);
 }
 
-/** Where an entry made in play does not fit its table. The kernel wrote its effect texts, however long. */
+type MadeEntry = Pick<OtherItem, "data" | "effects">;
+
+/** Where an entry made in play does not fit its table. The kernel tells its effects, so any text does. */
 export const createdMisfits = (
   type: TypeItem,
-  { data, effects = {} }: Pick<OtherItem, "data" | "effects">,
+  { data, effects = {} }: MadeEntry,
 ) =>
   allMisfits(type.fields, {
     ...data,
     ...Object.fromEntries(Object.keys(effects).map((field) => [field, "ok"])),
   });
+
+/** What the table asks of each field that is filled in: an event, an effect or a plain value. */
+export const filledMeans = (
+  type: TypeItem,
+  { data, effects }: MadeEntry,
+): Record<string, string> =>
+  Object.fromEntries(
+    Object.keys({ ...data, ...effects }).map((field) => [
+      field,
+      type.fields[field]?.means ?? "value",
+    ]),
+  );
 
 /**
  * Dynamic typed items (`OtherItem` with `definedBy`) freeze whenever their
@@ -81,7 +102,11 @@ function isDynamicItemActive(
 ): boolean {
   if (!item.definedBy) return true;
   const type = library.items.get(item.definedBy);
-  if (type?.type !== "type" || createdMisfits(type, item).length > 0)
+  if (
+    type?.type !== "type" ||
+    !sameJson(filledMeans(type, item), item.made?.means) ||
+    createdMisfits(type, item).length > 0
+  )
     return false;
   if (creator?.kind !== "runtime") return true;
   const rt = library.runtimes.get(creator.ref);
@@ -102,6 +127,43 @@ function isDynamicItemActive(
     }
   }
   return true;
+}
+
+/**
+ * Tells what the effects of entries made in play do, as things stand now: a
+ * limit, a name or what is secret may have changed since they were made.
+ */
+function tellMadeEffects(library: Library, state: GameState): Library {
+  const names = new Map<PlainLanguage, PlayerNameIndex>();
+  const told: Item[] = [];
+  for (const ref of state.created.keys()) {
+    const item = library.items.get(ref);
+    if (item?.type !== "other" || !item.made || !item.effects) continue;
+    const { language } = item.made;
+    let playerIndex = names.get(language);
+    if (!playerIndex) {
+      playerIndex = createPlayerNameIndex(
+        library,
+        language,
+        createSecretMatcher(library.items.values()),
+      );
+      names.set(language, playerIndex);
+    }
+    const ctx = {
+      library,
+      packageId: item.package,
+      language,
+      redactSecrets: true,
+      playerIndex,
+    };
+    const texts = Object.entries(item.effects).map(([field, effect]) => [
+      field,
+      describeDynamicActions(effect.do, ctx),
+    ]);
+    const data = { ...item.data, ...Object.fromEntries(texts) };
+    if (!sameJson(data, item.data)) told.push({ ...item, data });
+  }
+  return told.length > 0 ? extendLibrary(library, told) : library;
 }
 
 /**
@@ -132,7 +194,10 @@ export function libraryInPlay(library: Library, state: GameState): Library {
     const cur = library.items.get(next.ref);
     if (!cur || cur.secret !== next.secret) updates.push(next);
   }
-  return updates.length > 0 ? extendLibrary(library, updates) : library;
+  return tellMadeEffects(
+    updates.length > 0 ? extendLibrary(library, updates) : library,
+    state,
+  );
 }
 
 /** Current count = opening stock + logged deltas. */

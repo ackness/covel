@@ -225,7 +225,7 @@ export function restrictLibrary(
       items.set(item.ref, { ...plain, stock });
     } else if (plain.type === "other") {
       // Effects may name secrets of their own package; strip them from restricted views.
-      const { effects: _effects, ...rest } = plain;
+      const { effects: _effects, made: _made, ...rest } = plain;
       const definedBy = known(plain.definedBy);
       items.set(item.ref, {
         ...rest,

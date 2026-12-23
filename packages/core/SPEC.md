@@ -719,11 +719,13 @@ Custom typed items created in play take effect immediately in the same turn
 (steps are judged/settled, panels show them); their effect fields take
 `{ do: [...] }` with only `give`, `set`, and `add` actions, checked at creation
 and execution against the creating runtime's `writes` (never inheriting
-extension privileges), running at most once, with player-facing text rendered in
-plain language by the kernel (redacting secrets). Dynamic typed items freeze
-whenever their creating runtime, required permissions, or defining type's
-package is inactive (hidden from panels, judging, lookups, and `apply`, while
-keeping their IDs reserved), and resume their progress when loaded again.
+extension privileges), running at most once. The kernel tells players what they
+do in plain language, by the definitions as they are now and redacting secrets.
+Dynamic typed items freeze whenever their creating runtime, required permissions,
+or defining type's package is inactive, or the type has changed so that they no
+longer fit it or a field they fill in means something else (hidden from panels,
+judging, lookups, and `apply`, while keeping their IDs reserved), and resume their
+progress once all of that is back.
 Built-in kinds (`character`, `place`, `thing`, `note`) never freeze. Dynamic
 items live in `session`, never in `mine` or exports.
 
@@ -803,7 +805,8 @@ author.
   one that repeats another entry for entry, in the same order, is dropped. An exchange
   the keeper may still correct gets a number, and nothing of it is recorded until then.
   It corrects each one as a whole and once, under that number in `exchanges`; other
-  `gives` count only in its first reply.
+  `gives` count only in its first reply. A number that comes to nothing is reported
+  to the author.
 
 Code is plain JavaScript that imports nothing but its own files in `code/`. Keep
 everything a game must remember in states: a module variable is shared by all

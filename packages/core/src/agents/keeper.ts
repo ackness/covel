@@ -13,6 +13,7 @@ import {
 } from "../items/index.js";
 import { idFromName } from "../refs.js";
 import {
+  canonicalHolder,
   errorMessage,
   formatUnresolved,
   lateTriggerGives,
@@ -73,9 +74,6 @@ interface AcceptedChange {
   readonly listOp?: { readonly kind: "push" | "remove"; readonly value: Json };
 }
 
-/** An entry as reported. A name that could not be resolved stays as it was written. */
-type ReportedGive = Pick<Give, "thing" | "from" | "to" | "count">;
-
 interface RecordState {
   readonly draft: Draft;
   view: Library;
@@ -89,12 +87,10 @@ interface RecordState {
   readonly blockedMoves: ReadonlySet<string>;
   readonly possibleEvents?: ReadonlySet<string>;
   readonly acceptedTargets: AcceptedChange[];
-  /** The exchanges of the first report: one that comes again there, entry for entry, is a repeat. */
-  readonly reported: (readonly ReportedGive[])[];
-  /** Numbers of refused exchanges that the keeper may still correct. */
-  readonly open: Set<number>;
-  /** The first report is in: from here on only refused exchanges count, each under its number. */
-  numbered: boolean;
+  /** The exchanges of the first reply: one that comes again there, entry for entry, is a repeat. */
+  readonly reported: (readonly Json[])[];
+  /** Refused exchanges that the keeper may still correct, by number, and why each was refused. */
+  readonly open: Map<number, string>;
   /** Targets already refused by a `check`: never retry on round 2. */
   readonly checkRefusedChanges: {
     readonly state: string;
@@ -103,6 +99,7 @@ interface RecordState {
   }[];
   readonly acceptedMoves: Set<string>;
   readonly acceptedChars: Set<string>;
+  /** The first reply is in: from here on only refused exchanges count, each under its number. */
   correction: boolean;
   accepted: string[];
   deferred: string[];
@@ -116,26 +113,28 @@ function dismiss(rec: RecordState, line: string): string {
   return line;
 }
 
-/** Refuses a name; for good when nothing of this type is called anything like it. */
-function refuseName(
+/** Whether something of this type is called anything like it. */
+function couldMean(view: Library, type: Item["type"], name: string): boolean {
+  const label = name.toLowerCase();
+  const { items } = view;
+  const found = view.resolve(name, undefined, [type]);
+  return found.ok
+    ? items.get(found.ref)!.type === type
+    : found.candidates.some((ref) => items.get(ref)?.type === type) ||
+        [...items.values()].some(
+          (i) =>
+            i.type === type &&
+            (label.includes(i.name.toLowerCase()) || label.includes(i.id)),
+        );
+}
+
+/** Refuses a name; for good when it could mean nothing known. */
+const refuseName = (
   rec: RecordState,
   type: Item["type"],
   name: string,
   line: string,
-): string {
-  const label = name.toLowerCase();
-  const { items } = rec.view;
-  const found = rec.view.resolve(name, undefined, [type]);
-  const meant = found.ok
-    ? items.get(found.ref)!.type === type
-    : found.candidates.some((ref) => items.get(ref)?.type === type) ||
-      [...items.values()].some(
-        (i) =>
-          i.type === type &&
-          (label.includes(i.name.toLowerCase()) || label.includes(i.id)),
-      );
-  return meant ? line : dismiss(rec, line);
-}
+): string => (couldMean(rec.view, type, name) ? line : dismiss(rec, line));
 
 const samePath = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((p, i) => p === b[i]);
@@ -338,28 +337,33 @@ function tellNotRecorded(
   });
 }
 
-/** Reads an entry as far as it can be read, whether or not it can be recorded. */
-function asReported(entry: Json, rec: RecordState): ReportedGive {
-  const raw = isRecord(entry) ? entry : {};
-  const text = (field: string): string => {
-    const value = Object.hasOwn(raw, field) ? raw[field] : undefined;
-    return typeof value === "string" ? value.trim() : "";
-  };
-  const end = (field: string): string => {
-    const found = resolveHolder(rec.view, text(field), {
+/** An entry with its names resolved. What cannot be read stays as it was written, a wrong count too. */
+function asReported(entry: Json, rec: RecordState): Json {
+  if (!isRecord(entry)) return entry;
+  const { state } = rec.draft;
+  const thing =
+    typeof entry.thing === "string"
+      ? rec.view.resolve(entry.thing, undefined, ["thing"])
+      : undefined;
+  const end = (name: Json | undefined): Json => {
+    if (typeof name !== "string") return name ?? null;
+    const found = resolveHolder(rec.view, name, {
       allowNone: true,
-      players: rec.draft.state.players,
+      players: state.players,
     });
-    return found.ok ? found.ref : text(field);
+    return found.ok ? canonicalHolder(found.ref, state) : name;
   };
-  const thing = rec.view.resolve(text("thing"), undefined, ["thing"]);
-  return {
-    thing: thing.ok ? thing.ref : text("thing"),
-    from: end("from"),
-    to: end("to"),
-    count: typeof raw.count === "number" ? raw.count : 1,
-  };
+  return [
+    thing?.ok ? thing.ref : (entry.thing ?? null),
+    end(entry.from),
+    end(entry.to),
+    entry.count === undefined ? 1 : entry.count,
+  ];
 }
+
+/** What a model gave where a list belongs, as a list. */
+const asList = (value: Json | undefined): readonly Json[] =>
+  value === undefined ? [] : Array.isArray(value) ? value : [value];
 
 interface GivesResult {
   /** Refusals that are final. */
@@ -379,13 +383,14 @@ function addGives(
 ): GivesResult {
   if (entries.length === 0) return { settled: [] };
   const { state } = rec.draft;
-  if (!rec.numbered) {
-    const reported = entries.map((entry) => asReported(entry, rec));
-    const repeats = (earlier: readonly ReportedGive[]) =>
-      earlier.length === reported.length &&
-      earlier.every((g, i) => sameGiveExact(g, reported[i]!, state));
-    if (rec.reported.some(repeats)) return { settled: [] };
-    rec.reported.push(reported);
+  if (!rec.correction) {
+    // Both are read now: a name can have come to mean somebody since the earlier one.
+    const read = (list: readonly Json[]) =>
+      list.map((entry) => asReported(entry, rec));
+    const now = read(entries);
+    if (rec.reported.some((earlier) => sameJson(read(earlier), now)))
+      return { settled: [] };
+    rec.reported.push(entries);
   }
   const entryWhys = entries
     .map((e) => (isRecord(e) && typeof e.why === "string" ? e.why.trim() : ""))
@@ -395,9 +400,13 @@ function addGives(
   const prepared: Give[] = [];
   const unknown: string[] = [];
   const failed: string[] = [];
+  // Asking again only helps when one of the names could be meant for something known.
+  // A correction is the last word, so whatever is wrong with it gets reported.
+  let worthAnother = rec.correction;
   for (const entry of entries) {
     if (!isRecord(entry) || typeof entry.thing !== "string") {
       failed.push("give: needs a thing name");
+      worthAnother = true;
       continue;
     }
     const label = entry.thing;
@@ -411,7 +420,8 @@ function addGives(
       continue;
     }
     unknown.push(label);
-    failed.push(refuseName(rec, "thing", label, `${label}: ${one}`));
+    failed.push(`${label}: ${one}`);
+    worthAnother ||= couldMean(rec.view, "thing", label);
   }
 
   // 1. What another actor already moved is done: leave it out and record the rest,
@@ -432,12 +442,10 @@ function addGives(
   const AFTER_LAST = "already recorded after the previous story";
   let rest = leaveOut(prepared, rec.toldGives, sameGiveExact, AFTER_LAST);
   rest = leaveOut(rest, rec.blockedGives, sameGiveExact, BY_OTHER);
-  if (rest.length === 0) {
-    // Asking again only helps when one of the names could be meant for something known.
-    return failed.every((line) => rec.settled.has(line))
-      ? { settled: [...settled, ...failed] }
-      : { settled, again: failed.join("; ") };
-  }
+  if (rest.length === 0)
+    return failed.length > 0 && worthAnother
+      ? { settled, again: failed.join("; ") }
+      : { settled: [...settled, ...failed] };
 
   // 2. Collect both event and effect/each hits together so a different-count transfer
   //    or a matching ordinary event never masks a quest/effect step that needs host review.
@@ -638,8 +646,7 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
     possibleEvents: opts.possibleEvents,
     acceptedTargets: [],
     reported: [],
-    open: new Set(),
-    numbered: false,
+    open: new Map(),
     checkRefusedChanges: [],
     acceptedMoves: new Set(),
     acceptedChars: new Set(),
@@ -670,7 +677,6 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
       roundStep = step;
       rounds++;
       rec.correction = rounds > 1;
-      rec.numbered = rec.reported.length > 0;
       roundRefused = false;
     }
     rec.accepted = [];
@@ -706,8 +712,9 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
       const { settled, again } = addGives(entries, summary, rec);
       refused.push(...settled.map((line) => dismiss(rec, line)));
       if (again === undefined) return;
-      if (!rec.numbered) rec.open.add(n);
-      refused.push(`exchange ${n}: ${again}`);
+      const line = `exchange ${n}: ${again}`;
+      if (!rec.correction) rec.open.set(n, line);
+      refused.push(line);
     };
     // Handovers last (after characters, changes and moves), every exchange as one atomic batch.
     if (summaryOnly || !rec.hasThings) {
@@ -715,16 +722,18 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
         const line = 'record has no field "gives"';
         refused.push(summaryOnly ? dismiss(rec, line) : line);
       }
-    } else if (!rec.numbered) {
-      const gives = input.gives ?? [];
-      if (Array.isArray(gives)) exchange(gives);
-      else refused.push("gives: must be a list");
+    } else if (!rec.correction) {
+      exchange(asList(input.gives));
     } else {
       // Anything but a numbered correction would have to be guessed: a repeat, or a second deal?
-      if (rec.open.size > 0 && Array.isArray(input.gives) && input.gives[0])
-        refused.push('gives: a correction goes into "exchanges"');
-      const exchanges = input.exchanges ?? [];
-      for (const entry of Array.isArray(exchanges) ? exchanges : [exchanges]) {
+      if (
+        asList(input.gives).length > 0 &&
+        (rec.open.size > 0 || rec.reported.length === 0)
+      )
+        refused.push(
+          'gives: only the first reply reports them; a correction goes into "exchanges"',
+        );
+      for (const entry of asList(input.exchanges)) {
         if (
           !isRecord(entry) ||
           typeof entry.exchange !== "number" ||
@@ -733,6 +742,8 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
           refused.push(
             'exchanges: each needs "exchange" and a list of "gives"',
           );
+        // Nothing in place of it is no correction: it stays open and gets reported.
+        else if (entry.gives.length === 0) continue;
         else if (rec.open.delete(entry.exchange))
           exchange(entry.gives, entry.exchange);
         else refused.push(`exchange ${entry.exchange}: not open to correct`);
@@ -741,13 +752,7 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
 
     const correctable = refused.filter((line) => !rec.settled.has(line));
     if (correctable.length > 0) roundRefused = true;
-    // No third try: what is still refused is lost, so say it.
-    if (rounds >= 2)
-      for (const line of correctable)
-        storyDraft.problems.push({
-          level: "notice",
-          message: `Keeper's entry for turn ${story.turn} was refused: ${line}`,
-        });
+    if (rounds >= 2) correctable.forEach(reportLost);
     const lines: string[] = [];
     if (rec.accepted.length > 0)
       lines.push(`Recorded: ${rec.accepted.join(", ")}.`);
@@ -773,6 +778,12 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
   };
 
   const beforeProblems = storyDraft.problems.length;
+  // No third try: what is still refused is lost, so say it.
+  const reportLost = (line: string) =>
+    storyDraft.problems.push({
+      level: "notice",
+      message: `Keeper's entry for turn ${story.turn} was refused: ${line}`,
+    });
   try {
     await runAgentLoop({
       model: opts.model,
@@ -784,9 +795,7 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
             : {
                 hasThings,
                 hasPlaces,
-                ...(rec.reported.length > 0
-                  ? { refusedExchanges: rec.open.size }
-                  : {}),
+                ...(rounds > 0 ? { refusedExchanges: rec.open.size } : {}),
               },
         ),
       ],
@@ -807,6 +816,7 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
   }
 
   if (summaries.length > 0) {
+    for (const line of rec.open.values()) reportLost(line);
     const summary = [...new Set(summaries)].join(" ");
     storyDraft.push({
       type: "kept",

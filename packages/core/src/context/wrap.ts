@@ -398,8 +398,9 @@ export function describeLogEventsForHost(
       if (ev.basis?.by === "trigger") {
         if (firedEffects.has(ev.trigger)) continue;
         const parsed = parseEffectRef(ev.trigger, library);
+        if (!parsed) continue;
         const claimable =
-          parsed?.item.definedBy !== undefined &&
+          parsed.item.definedBy !== undefined &&
           canEffectStillRun(parsed.item, parsed.field, state) &&
           findEffectEntrypoints(
             library.items.values(),
@@ -409,9 +410,7 @@ export function describeLogEventsForHost(
         const claimNote = claimable
           ? " (can still be claimed later; do not grant it yourself)"
           : " (do not grant it yourself)";
-        const label = parsed
-          ? `${ev.trigger} (${oneLine(parsed.item.name)}${parsed.sentence ? `: "${oneLine(parsed.sentence, 300)}"` : ""})`
-          : ev.trigger;
+        const label = `${ev.trigger} (${oneLine(parsed.item.name)}${parsed.sentence ? `: "${oneLine(parsed.sentence, 300)}"` : ""})`;
         refused.push(
           `- ${label}: ${neutralizeTags(ev.reason ?? "could not take effect")}${claimNote}`,
         );

@@ -2,8 +2,7 @@
  * Runtime item creation (`ctx.create`): enforces `creates` permissions,
  * forbids `acts`/`secret`/`by`, rejects duplicate IDs (including frozen
  * session items), distributes `thing` stock atomically through `on: give`
- * checks, and validates dynamic typed items with `do` effects and kernel-built
- * plain-language summaries.
+ * checks, and validates dynamic typed items with `do` effects.
  */
 import {
   KERNEL_TYPES,
@@ -16,13 +15,11 @@ import {
   type Report,
 } from "../items/index.js";
 import { parseRef } from "../refs.js";
-import {
-  describeDynamicActions,
-  pickPlainLanguage,
-} from "../rules/describe.js";
+import { pickPlainLanguage } from "../rules/describe.js";
 import {
   canonicalHolder,
   createdMisfits,
+  filledMeans,
   formatUnresolved,
   resolveRuntimeHolder,
   runtimeSeesSecretOrPublic,
@@ -93,10 +90,8 @@ function resolveDynamicEffect(params: {
   readonly fieldName: string;
   readonly rt: Runtime;
   readonly sub: Draft;
-  readonly language?: string;
-  readonly textHint: string;
-}): { readonly effect: Effect; readonly plainText: string } {
-  const { rawEffect, fieldName, rt, sub, language, textHint } = params;
+}): Effect {
+  const { rawEffect, fieldName, rt, sub } = params;
   if (!isRecord(rawEffect)) {
     throw new Error(`effect field "${fieldName}" must be an object with "do"`);
   }
@@ -172,19 +167,7 @@ function resolveDynamicEffect(params: {
       `dynamic effect "${fieldName}" only allows "give", "set", and "add" actions (got "${action.kind}")`,
     );
   };
-  const resolvedActions = parsed.map(resolveOne);
-
-  const plainLang = pickPlainLanguage(language, textHint);
-  const plainText = describeDynamicActions(resolvedActions, {
-    library: sub.library,
-    packageId: pkg,
-    language: plainLang,
-    redactSecrets: true,
-  });
-  return {
-    effect: { repeat: "once", do: resolvedActions },
-    plainText,
-  };
+  return { repeat: "once", do: parsed.map(resolveOne) };
 }
 
 /** Creates one session item for `ctx.create` onto `sub`, chaining condition triggers on success. */
@@ -348,7 +331,6 @@ export function createFromRuntime(params: {
   // Custom typed item ("填表")
   const typeItem = customType!;
   const resolvedEffects: Record<string, Effect> = {};
-  const textHint = `${typeof raw.name === "string" ? raw.name : ""} ${typeof raw.text === "string" ? raw.text : ""}`;
 
   for (const [fieldName, fieldSpec] of Object.entries(typeItem.fields)) {
     if (fieldSpec.means !== "effect") continue;
@@ -359,16 +341,14 @@ export function createFromRuntime(params: {
       }
       continue;
     }
-    const { effect, plainText } = resolveDynamicEffect({
+    resolvedEffects[fieldName] = resolveDynamicEffect({
       rawEffect: rawEff,
       fieldName,
       rt,
       sub,
-      language,
-      textHint,
     });
-    resolvedEffects[fieldName] = effect;
-    payload[fieldName] = plainText;
+    // Its text is not kept: the kernel tells it anew by how things stand.
+    delete payload[fieldName];
   }
 
   payload.type = typeItem.ref;
@@ -386,10 +366,8 @@ export function createFromRuntime(params: {
     throw new Error(`item "${parsed.ref}" already exists`);
   }
 
-  const [misfit] = createdMisfits(typeItem, {
-    data: parsed.data,
-    effects: resolvedEffects,
-  });
+  const entry = { data: parsed.data, effects: resolvedEffects };
+  const [misfit] = createdMisfits(typeItem, entry);
   if (misfit) throw new Error(misfit.reason);
 
   const finalItem: OtherItem = {
@@ -399,6 +377,10 @@ export function createFromRuntime(params: {
     ...(Object.keys(resolvedEffects).length > 0
       ? { effects: resolvedEffects }
       : {}),
+    made: {
+      means: filledMeans(typeItem, entry),
+      language: pickPlainLanguage(language, `${parsed.name} ${parsed.text}`),
+    },
   };
   sub.push({ type: "create", by: actor, item: finalItem });
   runConditionTriggers(sub, random);
