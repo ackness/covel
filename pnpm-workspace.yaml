@@ -112,6 +112,11 @@ overrides:
   "semver@<5.7.3": 5.7.3
   "semver@>=6.0.0 <6.3.2": 6.3.2
   "semver@>=7.0.0 <7.8.6": 7.8.6
+  # Vary wildcard matching fix (GHSA-f27v-pv5m-c5g6, #51) for the cache behind
+  # electron-builder's Electron downloads.
+  "http-cache-semantics@<4.3.0": 4.3.0
+  # Surrogate-pair crash fix (GHSA-wp8c-jm64-5g84) for the copy jsdom brings.
+  "parse5@>=7.0.0 <8.1.1": 8.1.1
 
 patchedDependencies:
   "node-gyp@12.4.0": patches/node-gyp@12.4.0.patch
