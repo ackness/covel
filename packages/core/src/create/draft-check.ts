@@ -99,7 +99,9 @@ export function collectAuthorOwned(
   for (const [part, { kind, entry }] of edits) {
     if (kind !== "added" || !entry || part === "") continue;
     const { type = null, id = null } = entry;
-    const readable = [entry, { type, id }].find((e) => canRead(worldId, e));
+    // The least that can be read; a state needs a value too.
+    const bare = { type, id, ...(type === "state" ? { value: 0 } : {}) };
+    const readable = [entry, bare].find((e) => canRead(worldId, e));
     if (readable) added.push(readable);
     // An id that the document had first stays with it; the save asks which one counts.
     if (

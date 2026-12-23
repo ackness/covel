@@ -4309,27 +4309,33 @@ describe("step 8: field-by-field hand-edit merge", () => {
     expect(item("deng")?.text).toBe("爱唠叨");
   });
 
-  it("lets the model refer to an entry that the author has yet to mend", async () => {
-    const { dir, item, byHand, inDocument } = await generated();
-    byHand((text) => `${text}  - { type: place, id: tavern, keys: 123 }\n`);
-    inDocument("话不多", "爱唠叨");
-    const { model } = makeTownModel();
-    const res = await runCreate({
-      dir,
-      model: async (req) => {
-        const reply = await model(req);
-        for (const { item } of reply.toolCalls[0]!.input.items)
-          if (item.id === "deng") Object.assign(item, { at: "tavern" });
-        return reply;
-      },
-    });
-    expect(res.requests).toBe(1);
-    expect(res.stderr).toContain("keys");
-    byHand((text) => text.replace("123", "[酒]"));
-    const next = await runCreate({ dir, model: scriptedModel([]) });
-    expect(next.exitCode, next.stderr).toBe(0);
-    expect(item("deng")).toMatchObject({ at: "tavern", text: "爱唠叨" });
-  });
+  it.each([
+    ["place", "type: place", { at: "tavern" }],
+    ["state", "type: state, value: 1", { about: "tavern" }],
+  ])(
+    "lets the model refer to a %s that the author has yet to mend",
+    async (_, head, ref) => {
+      const { dir, item, byHand, inDocument } = await generated();
+      byHand((text) => `${text}  - { ${head}, id: tavern, keys: 123 }\n`);
+      inDocument("话不多", "爱唠叨");
+      const { model } = makeTownModel();
+      const res = await runCreate({
+        dir,
+        model: async (req) => {
+          const reply = await model(req);
+          for (const { item } of reply.toolCalls[0]!.input.items)
+            if (item.id === "deng") Object.assign(item, ref);
+          return reply;
+        },
+      });
+      expect(res.requests).toBe(1);
+      expect(res.stderr).toContain("keys");
+      byHand((text) => text.replace("123", "[酒]"));
+      const next = await runCreate({ dir, model: scriptedModel([]) });
+      expect(next.exitCode, next.stderr).toBe(0);
+      expect(item("deng")).toMatchObject({ ...ref, text: "爱唠叨" });
+    },
+  );
 
   it("has the model mark a rule secret even if the author wrote the same one as a secret", async () => {
     const rule = "找到黑印就赢了。";

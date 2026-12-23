@@ -308,6 +308,34 @@ describe("mergePackageData (table-driven)", () => {
 });
 
 describe("applyConflictChoice and crash-recovery idempotency", () => {
+  it("still sees a type that changed after one field of a new entry was settled", () => {
+    const bell = (more: PackageItem) =>
+      withItem(BASE, { type: "place", id: "bell", ...more });
+    const byHand = { name: "钟亭", text: "旧的。" };
+    const inDocument = { name: "钟楼", text: "新的。" };
+    const settled = (side: "keep" | "drop") =>
+      applyConflictChoice(
+        BASE,
+        bell(byHand),
+        bell(inDocument),
+        { part: "bell", field: "text" },
+        side,
+      );
+    const note = { type: "note" };
+    const kept = mergePackageData(
+      settled("keep"),
+      bell({ ...byHand, ...note }),
+      bell(inDocument),
+    );
+    expect(findItem(kept.data, "bell")?.type).toBe("note");
+    const dropped = mergePackageData(
+      settled("drop"),
+      bell(byHand),
+      bell({ ...inDocument, ...note }),
+    );
+    expect(findItem(dropped.data, "bell")?.type).toBe("note");
+  });
+
   it.each([
     [
       "item field",
@@ -581,6 +609,27 @@ describe("withoutSettled post-write recovery, syncConflicts, handEdits, openConf
     expect(second.write).toBeUndefined();
     expect(second.error).toContain(take);
     expect(second.error).not.toContain(touch);
+
+    // Nor does a secret that is out in part let the rest of it through, or its namesake.
+    const [stairs, ledger] = ["密道在第三级台阶下面。", "密道尽头锁着账本。"];
+    const told = (sign: string) => [
+      ...things({ stock: { pier: 1 } }, sign),
+      ...[stairs, ledger].map((text, i) => ({
+        type: "note",
+        id: `s${i}`,
+        name: "密道",
+        text,
+        secret: true,
+      })),
+    ];
+    for (const [out, now, id] of [
+      ["密道封了。", stairs, "s0"],
+      [stairs, ledger, "s1"],
+    ] as const) {
+      const more = plan(told(out), record(told(out)), record(told(now)));
+      expect(more.write).toBeUndefined();
+      expect(more.error).toContain(`repeats the text of secret "密道" (${id})`);
+    }
 
     // What the author shows on purpose does not hold up the rest.
     const shown = things({ stock: { player: 1 }, secret: true }, "晴");

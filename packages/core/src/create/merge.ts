@@ -155,7 +155,7 @@ export function applyConflictChoice(
         ? {}
         : part.startsWith(RULE_PREFIX)
           ? { type: "rule", text: part.slice(RULE_PREFIX.length) }
-          : { id: part };
+          : { type: fieldOf(src, "type") ?? "note", id: part };
     const value = fieldOf(src, field);
     map.set(
       part,
