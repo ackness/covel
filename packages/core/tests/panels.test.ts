@@ -1331,6 +1331,7 @@ describe("Step 3 panels and buttons (GameView.panels, GameView.revealed, Game.pr
       models: {
         host: scriptedModel([
           "开场。",
+          settleCall([]),
           {
             toolCalls: [
               {
@@ -1597,6 +1598,7 @@ describe("Step 3 panels and buttons (GameView.panels, GameView.revealed, Game.pr
       models: {
         host: scriptedModel([
           "开场。",
+          settleCall([]),
           {
             toolCalls: [
               {

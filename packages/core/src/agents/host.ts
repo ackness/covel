@@ -36,9 +36,11 @@ import {
   type Json,
   type Library,
   type Model,
+  type ModelMessage,
   type ModelTool,
   type ModelToolCall,
   type PlayerAction,
+  type TurnProgress,
 } from "../types.js";
 import { isRecord, MAX_THING_COUNT, toJson } from "../values.js";
 import { activePlayerSet, createTurnMinds, hasMind } from "./acts.js";
@@ -55,9 +57,10 @@ import {
   DEFAULT_LIMITS,
   type CallBudget,
 } from "./budget.js";
-import { parseChoices } from "./choices.js";
+import { parseChoices, storySoFar } from "./choices.js";
 import { handleLook } from "./look.js";
 import { runAgentLoop } from "./loop.js";
+import { WRITE_PLAN_REQUEST } from "./prompts.js";
 import {
   applyChangeTool,
   buildGiveTool,
@@ -67,6 +70,7 @@ import {
   MOVE_TOOL,
   SPEAK_TOOL,
   withoutId,
+  WRITE_PLAN_TOOL,
 } from "./schemas.js";
 import { handleSettle } from "./settle.js";
 
@@ -89,7 +93,11 @@ export interface HostTurnOptions {
   readonly settleMs?: number;
   readonly actsMs?: number;
   readonly opening?: { readonly startItem: Item; readonly playerLine?: string };
+  readonly onProgress?: (progress: TurnProgress) => void;
 }
+
+/** Exempt from the general settle check. Speak and hear have their own stricter check. */
+const BEFORE_SETTLED = new Set(["settle", "look", "speak", "hear", "plan"]);
 
 function formatGiveRefusal(matches: readonly GiveEventMatch[]): string {
   const parts = matches.map(({ trigger, kind }) => {
@@ -302,9 +310,23 @@ async function withFollowUp(
 export async function runHostTurn(opts: HostTurnOptions): Promise<{
   readonly story: string;
   readonly choices: readonly string[];
+  /** Present when the host asked to bring its notes up to date. Rejects when that fails. */
+  readonly writePlan?: (signal: AbortSignal) => Promise<string>;
 }> {
-  const { draft, baseLibrary, state, runtimeRegistry, budget, signal, random } =
-    opts;
+  const {
+    draft,
+    baseLibrary,
+    state,
+    runtimeRegistry,
+    budget,
+    signal,
+    random,
+    onProgress,
+  } = opts;
+
+  // Even a held trigger can reveal someone the players did not know yet.
+  const itemsAtStart = draft.library.items;
+  const pendingReplies: TurnProgress[] = [];
 
   // Run held non-event spoilers first (without re-checking `when`), then
   // normal turn-start condition triggers before building the host prompt.
@@ -325,6 +347,17 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
           signal,
           actsMs: opts.actsMs ?? DEFAULT_LIMITS.actsMs,
           hasMinds,
+          onSaid: ({ ref, name }, text) => {
+            if (!onProgress || signal.aborted) return;
+            const reply: TurnProgress = {
+              type: "said",
+              character: ref,
+              name,
+              text,
+            };
+            if (itemsAtStart.get(ref)?.secret) pendingReplies.push(reply);
+            else onProgress(reply);
+          },
         })
       : undefined;
 
@@ -359,6 +392,9 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
   // Whether the host had a chance to say who the spoken lines were for.
   let speechSettled = false;
   let settleReminded = false;
+  // Other calls in this reply cannot account for changes or errors from settle.
+  let mustReadSettleStep = -1;
+  let planAsked = false;
   const deniedFollowUps = new Set<string>();
   const activeRuntimes = new Set(
     selectInitialRuntimes(baseLibrary, state.recentRuntimes),
@@ -405,9 +441,18 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
     ];
   };
 
-  const runTool = async (call: ModelToolCall): Promise<string> => {
+  const runTool = async (
+    call: ModelToolCall,
+    _signal: AbortSignal,
+    step: number,
+  ): Promise<string> => {
     const clean = toJson(call.input);
     if (!clean.ok) return `Error: ${clean.reason}`;
+    if (!BEFORE_SETTLED.has(call.name)) {
+      if (mustReadSettleStep === step)
+        return `Error: not done. Read the answer of settle first, then call ${call.name} again if that is still needed.`;
+      if (!settleDone) return `Error: call settle first, then ${call.name}.`;
+    }
     if (hasMinds && minds && (call.name === "speak" || call.name === "hear")) {
       if (!settleSucceeded || (!speechSettled && minds.needsSpeechSettle()))
         return `Error: call settle first before using ${call.name}; list in "speech" which spoken lines were for whom.`;
@@ -440,12 +485,11 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
           handleCreate(clean.value, draft),
         );
       case "plan":
-        if (!isRecord(clean.value) || typeof clean.value.text !== "string")
-          return "Error: plan requires text.";
-        draft.push({ type: "plan", text: clean.value.text });
-        return "Plan updated.";
-      case "settle":
-        return withFollowUp(
+        planAsked = true;
+        return "You will be asked for your notes once the story is told.";
+      case "settle": {
+        const before = draft.events.length;
+        const answer = await withFollowUp(
           draft,
           random,
           async () => {
@@ -464,6 +508,7 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
                   }
                 : undefined,
             );
+            if (res.hasErrors) mustReadSettleStep = step;
             if (!hasMinds || !minds) {
               settleDone = true;
               return res.text;
@@ -484,6 +529,23 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
           },
           false,
         );
+        if (
+          draft.events
+            .slice(before)
+            .some(
+              (e) =>
+                e.type !== "heard" &&
+                e.type !== "said" &&
+                !(
+                  e.type === "trigger" &&
+                  e.status === "dropped" &&
+                  e.basis?.by === "host"
+                ),
+            )
+        )
+          mustReadSettleStep = step;
+        return answer;
+      }
       default: {
         const rt = runtimeRegistry.byToolName.get(call.name);
         if (!rt) return `Error: unknown tool "${call.name}".`;
@@ -508,24 +570,44 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
     }
   };
 
+  const onText = onProgress
+    ? (raw: string) => {
+        const text = storySoFar(raw);
+        if (!text || signal.aborted) return;
+        for (const reply of pendingReplies.splice(0)) {
+          onProgress(reply);
+          if (signal.aborted) return;
+        }
+        onProgress({ type: "story", text });
+      }
+    : undefined;
+  const remindToSettle = (): string | undefined => {
+    if (settleDone) return undefined;
+    if (settleReminded) {
+      settleDone = true;
+      return undefined;
+    }
+    settleReminded = true;
+    return held.length === 0 &&
+      events.length === 0 &&
+      minds?.needsSpeechSettle()
+      ? 'Before writing the story, call settle first to list in "speech" which numbered lines under "# Spoken lines" were actually spoken aloud (pass an empty list if none were spoken aloud).'
+      : "Before writing the story, call settle first to confirm any held events and report any events that happened (pass empty lists if none happened).";
+  };
   const loopRes = await runAgentLoop({
     model: opts.model,
     initialMessages,
     getTools,
-    getToolChoice: () => (!settleDone ? { tool: "settle" } : "auto"),
-    onSkippedTool: (tool) => {
-      if (tool !== "settle") return undefined;
-      if (settleReminded) {
-        settleDone = true;
-        return undefined;
-      }
-      settleReminded = true;
-      return held.length === 0 &&
-        events.length === 0 &&
-        minds?.needsSpeechSettle()
-        ? 'Before writing the story, call settle first to list in "speech" which numbered lines under "# Spoken lines" were actually spoken aloud (pass an empty list if none were spoken aloud).'
-        : "Before writing the story, call settle first to confirm any held events and report any events that happened (pass empty lists if none happened).";
+    onText,
+    // The first reply may do more than settle; after it, settling can wait no longer.
+    getToolChoice: (step) =>
+      settleDone ? "auto" : step === 0 ? "required" : { tool: "settle" },
+    rankCall: ({ name }) => {
+      if (!settleDone && name === "settle") return -1;
+      return name === "speak" || name === "hear" ? 1 : 0;
     },
+    onSkippedTool: remindToSettle,
+    onNoToolCalls: remindToSettle,
     maxSteps: HOST_MAX_STEPS,
     budget,
     signal,
@@ -546,6 +628,7 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
       tools: getTools(),
       toolChoice: "none",
       signal,
+      ...(onText ? { onText } : {}),
     });
     if (signal.aborted) throw abortError(signal.reason);
     parsed = parseChoices(retry.text);
@@ -553,5 +636,28 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
       throw new Error("Host returned an empty story");
   }
 
-  return { story: parsed.story, choices: parsed.choices };
+  if (!planAsked) return parsed;
+  const messages: readonly ModelMessage[] = [
+    ...loopRes.messages,
+    { role: "assistant", text: parsed.story, toolCalls: [] },
+    { role: "user", text: WRITE_PLAN_REQUEST },
+  ];
+  const tools = getTools().map((t) =>
+    t.name === "plan" ? WRITE_PLAN_TOOL : t,
+  );
+  return {
+    ...parsed,
+    async writePlan(planSignal) {
+      const reply = await callModel(opts.model, {
+        messages,
+        tools,
+        toolChoice: { tool: "plan" },
+        signal: planSignal,
+      });
+      const input = reply.toolCalls.find((c) => c.name === "plan")?.input;
+      if (!isRecord(input) || typeof input.text !== "string")
+        throw new Error('Expected a plan call with a "text" field.');
+      return input.text.trim();
+    },
+  };
 }

@@ -66,10 +66,13 @@ import {
 } from "./model.js";
 import { MAX_PACKAGE_FILE_BYTES, readPackageDir } from "./read-dir.js";
 import { ephemeralStore, jsonlStore } from "./store.js";
+import { turnDisplay, type TurnDisplay } from "./turn-display.js";
 
 export interface PlayIO {
   write(text: string): void;
   error(text: string): void;
+  /** Shows text as it comes, without ending the line. Without it, a story shows once it is complete. */
+  stream?(text: string): void;
   readLine?(prompt: string): Promise<string | null>;
   readonly interactive?: boolean;
 }
@@ -276,7 +279,8 @@ export async function runPlay(
         options.playAs ??
         (await chooseCharacter(game.library, worldId, consentParams));
       await showTurn(
-        await game.start(character ? { character } : undefined),
+        (onProgress) =>
+          game.start(character ? { character } : undefined, { onProgress }),
         game,
         store,
         gameId,
@@ -286,7 +290,10 @@ export async function runPlay(
     } else {
       io.write(`Resumed at turn ${initial.turn}.`);
       const last = initial.stories.at(-1);
-      if (last) showStoryAndChoices(last.text, initial.choices, io);
+      if (last) {
+        io.write(last.text);
+        if (initial.choices.length > 0) showChoices(initial.choices, io);
+      }
     }
 
     if (options.say && options.say.length > 0) {
@@ -816,7 +823,14 @@ async function handleLine(
     }
   }
   try {
-    await showTurn(await game.play([{ text }]), game, store, gameId, ui, io);
+    await showTurn(
+      (onProgress) => game.play([{ text }], { onProgress }),
+      game,
+      store,
+      gameId,
+      ui,
+      io,
+    );
   } catch (err) {
     // Recovery (`ensureSettled`) may have already persisted `kept.without` before `play` threw.
     try {
@@ -834,35 +848,38 @@ async function handleLine(
 }
 
 async function showTurn(
-  res: TurnResult,
+  run: (onProgress: TurnDisplay["onProgress"]) => Promise<TurnResult>,
   game: Game,
   store: GameStore,
   gameId: string,
   ui: PlayUI,
   io: PlayIO,
 ): Promise<void> {
-  const read = async () => {
+  const display = turnDisplay(io, ui.consent.lang);
+  const read = async (turn: number) => {
     const { entries } = await store.read(gameId);
     const state = foldLog(entries);
     const full = libraryInPlay(game.library, state);
-    return { entries, state, full, rec: recordsByStory(entries).get(res.turn) };
+    return { entries, state, full, rec: recordsByStory(entries).get(turn) };
   };
-  const pre = await read();
-  let hadReply = false;
-  for (const s of pre.rec?.said ?? []) {
-    const ch = pre.full.items.get(s.character);
-    if (!ch || ch.secret) continue;
-    io.write(
-      ui.consent.lang === "zh"
-        ? `${ch.name}：${s.text}`
-        : `${ch.name}: ${s.text}`,
+  let res: TurnResult;
+  try {
+    res = await run(display.onProgress);
+    const pre = await read(res.turn);
+    display.finish(
+      (pre.rec?.said ?? []).flatMap(({ character, text }) => {
+        const ch = pre.full.items.get(character);
+        return ch && !ch.secret ? [{ character, name: ch.name, text }] : [];
+      }),
+      res.story,
     );
-    hadReply = true;
+  } catch (err) {
+    display.stop();
+    throw err;
   }
-  if (hadReply) io.write("");
-  showStoryAndChoices(res.story, res.choices, io);
+  if (res.choices.length > 0) showChoices(res.choices, io);
   const settled = await res.settled;
-  const { entries, state, full, rec } = await read();
+  const { entries, state, full, rec } = await read(res.turn);
   if (rec) showPublicRecords(rec, full, state, io);
   showNewNotices(game, ui, io);
   showNewWithout(entries, ui, io);
@@ -1393,15 +1410,6 @@ function showPublicRecords(
   }
 }
 
-function showStoryAndChoices(
-  story: string,
-  choices: readonly string[],
-  io: PlayIO,
-): void {
-  if (story) io.write(story);
-  if (choices.length > 0) showChoices(choices, io);
-}
-
 function showChoices(choices: readonly string[], io: PlayIO): void {
   io.write("");
   choices.forEach((choice, i) => io.write(`${i + 1}. ${choice}`));
@@ -1633,6 +1641,9 @@ function createTerminalIO(nonInteractive: boolean): {
       interactive,
       write: (text) => console.log(text),
       error: (text) => console.error(text),
+      ...(process.stdout.isTTY
+        ? { stream: (text: string) => void process.stdout.write(text) }
+        : {}),
       readLine: rl
         ? async (prompt) => {
             try {

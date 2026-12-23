@@ -1975,6 +1975,7 @@ describe("runtime contract section 4 & 10: on: give, writes: thing, ctx.held/giv
       },
       "玛拉递来铜币，但你背不动。",
       // Turn 3: drop 1 arrow to pier (now 950g) + place-to-none heavy crate (not checked!).
+      { toolCalls: [{ name: "settle", input: {} }] },
       {
         toolCalls: [
           {
@@ -4189,6 +4190,7 @@ describe("runtime contract section 2, 5 & 9: ctx.apply, at: player buttons, list
         ],
       },
       "Turn 1.",
+      settleEvents(),
       {
         toolCalls: [
           { name: "applier", input: { item: "w#q3", field: "reward" } },
@@ -4227,9 +4229,9 @@ describe("runtime contract section 2, 5 & 9: ctx.apply, at: player buttons, list
     await (
       await gRace.play([{ text: "next" }])
     ).settled;
-    const t2ApplyReply = hostRace.requests[4]!.messages.find(
+    const t2ApplyReply = hostRace.requests[5]!.messages.filter(
       (m) => m.role === "tool",
-    )!.text;
+    ).at(-1)!.text;
     expect(JSON.parse(t2ApplyReply)).toEqual({
       res: "already took effect once",
     });

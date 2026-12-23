@@ -437,6 +437,7 @@ describe("library/ packages", () => {
       "冷雾漫过码头。",
       {
         toolCalls: [
+          { name: "settle", input: {} },
           { name: "check", input: { action: "翻墙" } },
           { name: "check", input: { action: "稳住脚步" } },
           // Host must be refused when trying to edit covel/dice#rolls (by: owner).
@@ -451,7 +452,12 @@ describe("library/ packages", () => {
         ],
       },
       "你翻过湿墙又稳住脚步。",
-      call("check", { action: "撬锁" }),
+      {
+        toolCalls: [
+          { name: "settle", input: {} },
+          { name: "check", input: { action: "撬锁" } },
+        ],
+      },
       "锁舌咔哒一声弹开。",
     ]);
     const keeper = scriptedModel([rec(), rec(), rec()]);
@@ -1112,8 +1118,8 @@ describe("library/ packages", () => {
       [ferryPkg, loadDir(libDir("quests")), loadDir(libDir("shop"))],
       [
         "江雾很重，你站在渡口边。",
-        call("move", { who: "player", to: "waiting-room" }),
         settleStep([{ event: "night-ferry#greet-attendant.steps.1" }]),
+        call("move", { who: "player", to: "waiting-room" }),
         "你推门走进候船室跟小满打招呼，她正在炉边温着姜茶。",
         settleStep([{ event: "night-ferry#lost-stub.steps.1" }]),
         "小满听你提起挂钟，低头把一张旧票根递了过来。",

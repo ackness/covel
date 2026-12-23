@@ -22,6 +22,17 @@ function parseChoiceLines(raw: string): string[] {
   return out;
 }
 
+/** What can be shown of a story still being written: it stops where a choices tag is, or may be, coming. */
+export function storySoFar(raw: string): string {
+  for (const tag of raw.matchAll(/<\s*\/?\s*([a-z]*)/gi)) {
+    const word = tag[1]!.toLowerCase();
+    const unfinished = tag.index + tag[0].length === raw.length;
+    if (word === "choices" || (unfinished && "choices".startsWith(word)))
+      return raw.slice(0, tag.index).trim();
+  }
+  return raw.trim();
+}
+
 export function parseChoices(raw: string): ParsedStory {
   let choices: string[] = [];
   const withoutBlocks = raw.replace(CHOICES_BLOCK, (_, body: string) => {

@@ -958,8 +958,15 @@ export type ModelMessage =
 export interface ModelRequest {
   readonly messages: readonly ModelMessage[];
   readonly tools: readonly ModelTool[];
-  readonly toolChoice: "auto" | "none" | { readonly tool: string };
+  /** `required`: at least one call, of whichever tool. */
+  readonly toolChoice: "auto" | "none" | "required" | { readonly tool: string };
   readonly signal: AbortSignal;
+  /**
+   * Set when somebody is waiting to read the text. A model that can write piece
+   * by piece calls it with all of the text so far, which starts over when it
+   * has to try again. Others ignore it.
+   */
+  readonly onText?: (soFar: string) => void;
 }
 export interface ModelReply {
   readonly text: string;
@@ -971,6 +978,21 @@ export interface ModelReply {
     readonly output: number;
   };
 }
+/**
+ * What can be shown of a turn before it is over. Nothing of it is recorded yet,
+ * and nothing will be when the turn fails.
+ */
+export type TurnProgress =
+  /** A character with `acts` said this. */
+  | {
+      readonly type: "said";
+      readonly character: string;
+      readonly name: string;
+      readonly text: string;
+    }
+  /** All of the story so far. Usually it grows; it may also start over. */
+  | { readonly type: "story"; readonly text: string };
+
 /** The only way the core reaches a model that writes. */
 export type Model = (request: ModelRequest) => Promise<ModelReply>;
 

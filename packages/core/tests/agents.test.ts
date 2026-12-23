@@ -11,6 +11,7 @@ import {
   runKeeperForStory,
   selectInitialRuntimes,
 } from "../src/agents/index.js";
+import { storySoFar } from "../src/agents/choices.js";
 import { handleSettle } from "../src/agents/settle.js";
 import {
   buildHostMessages,
@@ -63,6 +64,19 @@ describe("parseChoices", () => {
     ["no choices block", "Only story here.", "Only story here.", []],
   ])("parses %s without leaving markup", (_, raw, story, choices) => {
     expect(parseChoices(raw)).toEqual({ story, choices });
+  });
+
+  it("never shows markup of a story that is still being written, and only ever adds to it", () => {
+    const raw =
+      "Fog rolls in, 3 < 4.\n\nThe <b>bell</b> rings.\n< Choices >\n1. Enter\n</choices>";
+    let shown = "";
+    for (let end = 0; end <= raw.length; end++) {
+      const next = storySoFar(raw.slice(0, end));
+      expect(next.toLowerCase()).not.toMatch(/<\s*(?:c(?:h|$)|$)/);
+      expect(next.startsWith(shown)).toBe(true);
+      shown = next;
+    }
+    expect(shown).toBe(parseChoices(raw).story);
   });
 });
 
@@ -667,8 +681,8 @@ describe("runtime registry, isolation, timeout, dedupe, and look", () => {
     expect(sys.match(/<\/package>/g)).toHaveLength(3);
   });
 
-  it("searches player actions before the last story so long stories do not drown out player keywords", () => {
-    const stormNotes = Array.from({ length: 6 }, (_, i) =>
+  it("gives what the players speak of, then who and what is around them, and only then what the last story touched", () => {
+    const stormNotes = Array.from({ length: 20 }, (_, i) =>
       makeNote("w", `storm-${i + 1}`, {
         name: `Storm ${i + 1}`,
         text: `Cyclone tempest hurricane gale ${i + 1}`,
@@ -677,9 +691,12 @@ describe("runtime registry, isolation, timeout, dedupe, and look", () => {
     const library = buildTestLibrary([
       {
         id: "w",
-        start: "s",
+        start: "pier",
         items: [
-          makeNote("w", "s", { text: "Start." }),
+          makePlace("w", "pier", { name: "Pier" }),
+          makePlace("w", "mill", { name: "Mill" }),
+          makeChar("w", "mara", { name: "Mara", at: "pier" }),
+          makeChar("w", "tove", { name: "Tove", at: "mill" }),
           ...stormNotes,
           makeNote("w", "brass-key", {
             name: "Brass Key",
@@ -721,8 +738,12 @@ describe("runtime registry, isolation, timeout, dedupe, and look", () => {
     const relevant = userMsg.slice(userMsg.indexOf("# Relevant material"));
     expect(relevant).toContain("w#brass-key");
     expect(relevant).toContain("w#lantern-oil");
-    // Remaining slots up to 6 are filled from the last story (4 storm notes).
-    expect(relevant.match(/### /g)).toHaveLength(6);
+    // Nobody mentioned Mara, but she stands beside the player.
+    expect(relevant).toContain("w#pier");
+    expect(relevant).toContain("w#mara");
+    expect(relevant).not.toContain("w#tove");
+    // Remaining slots up to 16 are filled from the last story (12 storm notes).
+    expect(relevant.match(/### /g)).toHaveLength(16);
     // Empty-text action did not leave a leading blank line in # Players' actions.
     expect(userMsg).toContain(
       "# Players' actions\nInspect the brass lantern locker",
@@ -1010,7 +1031,7 @@ describe("runtime registry, isolation, timeout, dedupe, and look", () => {
     });
 
     // Step 0 forced settle!
-    expect(model.requests[0]!.toolChoice).toEqual({ tool: "settle" });
+    expect(model.requests[0]!.toolChoice).toBe("required");
     const prompt = model.requests[0]!.messages.at(-1)!.text;
     expect(prompt).toContain("# Events");
     expect(prompt).toContain("w#a-first [secret]: First secret event.");
@@ -1876,7 +1897,7 @@ describe("runtime registry, isolation, timeout, dedupe, and look", () => {
           },
         ],
       },
-      // Step 1: pick case 2 for held-cases AND try standalone give for lamp (must be blocked by refused big-trade!).
+      // Step 1: pick case 2 for held-cases. That changes the game, so a give beside it waits.
       {
         toolCalls: [
           {
@@ -1894,7 +1915,19 @@ describe("runtime registry, isolation, timeout, dedupe, and look", () => {
           },
         ],
       },
-      // Step 2: repeat give with apart: true -> succeeds!
+      // Step 2: try standalone give for lamp (must be blocked by refused big-trade!).
+      {
+        toolCalls: [
+          {
+            name: "give",
+            input: {
+              gives: [{ thing: "lamp", from: "player", to: "mara", count: 1 }],
+              why: "hand over single lamp",
+            },
+          },
+        ],
+      },
+      // Step 3: repeat give with apart: true -> succeeds!
       {
         toolCalls: [
           {
@@ -1943,7 +1976,12 @@ describe("runtime registry, isolation, timeout, dedupe, and look", () => {
     expect(step1Tools[0]).toContain(
       "Settled held event w#held-cases (harshly).",
     );
-    expect(step1Tools[1]).toContain("belongs to event w#big-trade");
+    expect(step1Tools[1]).toContain(
+      "Read the answer of settle first, then call give again",
+    );
+    expect(
+      model.requests[3]!.messages.filter((m) => m.role === "tool").at(-1)!.text,
+    ).toContain("belongs to event w#big-trade");
 
     // Final state: trust = -2, held-chance missed (not firedEver, held cleared), lamp transferred via apart!
     expect(draft.value({ kind: "host" }, "w#trust")).toBe(-2);
@@ -2598,7 +2636,7 @@ describe("runtime registry, isolation, timeout, dedupe, and look", () => {
     expect(r2.story).toBe("The harbor stays quiet.");
     expect(m2.requests).toHaveLength(2);
 
-    // Case 3: calls another tool (look) on step 0 -> runs look, reminds once -> settles on step 1!
+    // Case 3: only looks something up on step 0 -> settles on step 1!
     const d3 = new Draft(library, foldLog([]), 2);
     const m3 = scriptedModel([
       { toolCalls: [{ name: "look", input: { ref: "pier" } }] },
@@ -2622,10 +2660,11 @@ describe("runtime registry, isolation, timeout, dedupe, and look", () => {
     });
     expect(r3.story).toBe("After checking the pier, the bell rings.");
     expect(d3.value({ kind: "host" }, "w#bell")).toBe(1);
-    expect(m3.requests[1]!.toolChoice).toEqual({ tool: "settle" });
-    expect(m3.requests[1]!.messages.at(-1)!.text).toContain(
-      "call settle first",
-    );
+    expect(m3.requests.map((r) => r.toolChoice)).toEqual([
+      "required",
+      { tool: "settle" },
+      "auto",
+    ]);
   });
 
   it("syncs forbid changes by text, keeps secret gives out of Must happen, hides when-only misses/refusals from host, deduplicates secret give+reveal bodies, and refreshes system rules for created things/places", async () => {

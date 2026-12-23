@@ -18,6 +18,7 @@ import {
   type PackageFiles,
   type PlayerAction,
   type TriggerItem,
+  type TurnProgress,
 } from "../src/index.js";
 import { extractQuotes } from "../src/agents/acts.js";
 import { formatRuleLock, loadMinePackage } from "../src/items/index.js";
@@ -71,6 +72,8 @@ async function openActsHarness(opts: {
   judge?: Model;
   limits?: Parameters<typeof openGame>[0]["limits"];
   random?: () => number;
+  signal?: AbortSignal;
+  onProgress?: (progress: TurnProgress) => void;
 }) {
   const store = opts.store ?? memoryStore();
   const hostReqs: ModelRequest[] = [];
@@ -142,7 +145,10 @@ async function openActsHarness(opts: {
         : Array.isArray(actions)
           ? actions
           : [actions];
-    const turn = await game.play(list);
+    const turn = await game.play(list, {
+      signal: opts.signal,
+      onProgress: opts.onProgress,
+    });
     const settled = await turn.settled;
     hostQueue.length = 0;
     return { turn, settled };
@@ -623,14 +629,17 @@ items:
     expect(h.mindReqs).toHaveLength(0);
 
     // Next turn: host denies held event; Xiao Man knows judge private tell, NEVER knows denied held tell.
-    await h.play(
-      "我问小满「你怎么了？」",
-      settleCall(
-        [{ words: 1, to: "harbor#xiaoman" }],
-        [],
-        [{ event: "harbor#held-spoil", happened: false }],
-      ),
-    );
+    await h.play("我问小满「你怎么了？」", {
+      toolCalls: [
+        ...settleCall(
+          [{ words: 1, to: "harbor#xiaoman" }],
+          [],
+          [{ event: "harbor#held-spoil", happened: false }],
+        ).toolCalls,
+        { name: "change", input: { state: "trust", add: 1, why: "关心" } },
+      ],
+    });
+    expect(h.game.view().values["harbor#trust"]).toBe(2);
     expect(h.mindReqs).toHaveLength(1);
     const afterJudge = dumpReq(h.mindReqs[0]!);
     expect(afterJudge).toContain("父亲留下的账本");
@@ -1414,7 +1423,7 @@ items:
     });
     expect(hBadSettle.hostReqs).toHaveLength(2);
     expect(hBadSettle.hostReqs.map((r) => r.toolChoice)).toEqual([
-      { tool: "settle" },
+      "required",
       "auto",
     ]);
   });
@@ -1531,7 +1540,7 @@ items:
       ),
     );
     expect(h1.hostReqs.map((r) => r.toolChoice)).toEqual([
-      { tool: "settle" },
+      "required",
       { tool: "settle" },
       "auto",
     ]);
@@ -1554,7 +1563,7 @@ items:
       { toolCalls: [{ name: "settle", input: { events: 5 } }] },
     );
     expect(h2.hostReqs.map((r) => r.toolChoice)).toEqual([
-      { tool: "settle" },
+      "required",
       { tool: "settle" },
       "auto",
     ]);
@@ -1571,7 +1580,7 @@ items:
       settleCall([{ words: 1, to: "w#ning" }], [{ event: "w#ring" }]),
     );
     expect(h3.hostReqs.map((r) => r.toolChoice)).toEqual([
-      { tool: "settle" },
+      "required",
       { tool: "settle" },
       "auto",
       "auto",
@@ -1579,6 +1588,300 @@ items:
     expect(h3.game.view().values["w#bell"]).toBe(1);
     expect(h3.mindReqs).toHaveLength(1);
     expect(dumpReq(h3.mindReqs[0]!)).toContain("你听见港钟响了。");
+  });
+
+  const pierYaml = `
+kind: world
+id: w
+start: pier
+items:
+  - { type: place, id: pier, name: 渡口 }
+  - { type: place, id: tower, name: 灯塔 }
+  - { type: state, id: bell, value: 0 }
+`;
+  const pier = pkg(`${pierYaml}
+  - { type: trigger, id: ring, event: 敲钟, when: { at: { who: player, place: pier } }, do: [{ add: { bell: 1 } }] }
+`);
+  const ring = settleCall([], [{ event: "w#ring" }]);
+  const move = toolCall("move", { who: "player", to: "tower" });
+
+  it("blocks a move both before settle and alongside an event that changes the game", async () => {
+    const h = await openActsHarness({ world: pier });
+    await h.start();
+    await h.play("敲钟后去灯塔", move, {
+      toolCalls: [...move.toolCalls, ...ring.toolCalls],
+    });
+    expect(h.hostReqs[1]!.messages.at(-1)!.text).toContain("call settle first");
+    expect(h.hostReqs[2]!.messages.at(-2)!.text).toContain(
+      "Read the answer of settle first, then call move again",
+    );
+    expect(h.game.view().place?.ref).toBe("w#pier");
+    expect(h.game.view().values["w#bell"]).toBe(1);
+  });
+
+  const malformed = toolCall("settle", { events: "w#ring" });
+  it.each([
+    { reason: "wrong format", calls: malformed.toolCalls },
+    { reason: "missing case", calls: ring.toolCalls },
+    {
+      reason: "a current event reported as held",
+      calls: settleCall([], [], [{ event: "w#ring", happened: true }])
+        .toolCalls,
+    },
+    {
+      reason: "two malformed settles with acts",
+      acts: true,
+      calls: [
+        ...malformed.toolCalls,
+        ...toolCall("settle", { events: 5 }).toolCalls,
+      ],
+    },
+    {
+      reason: "a clean settle after an error",
+      calls: [...malformed.toolCalls, ...settleCall().toolCalls],
+    },
+  ])(
+    "blocks a move in the same reply as a settle error ($reason)",
+    async ({ calls, acts }) => {
+      const h = await openActsHarness({
+        world: pkg(`${pierYaml}
+  - type: trigger
+    id: ring
+    event: 敲钟
+    when: { at: { who: player, place: pier } }
+    cases:
+      - { if: 一声, do: [{ add: { bell: 1 } }] }
+      - { if: 两声, do: [{ add: { bell: 2 } }] }
+${acts ? "  - { type: character, id: ning, name: 阿宁, at: pier, acts: 沉稳。 }" : ""}
+`),
+      });
+      await h.start();
+      await h.play(
+        "敲一声钟后去灯塔",
+        { toolCalls: [...move.toolCalls, ...calls] },
+        settleCall([], [{ event: "w#ring", case: 1 }]),
+      );
+      expect(h.game.view().place?.ref).toBe("w#pier");
+      expect(h.game.view().values["w#bell"]).toBe(1);
+      expect(h.hostReqs[1]!.toolChoice).toBe("auto");
+      expect(h.hostReqs[1]!.messages.find((m) => m.role === "tool")!.text).toBe(
+        "Error: not done. Read the answer of settle first, then call move again if that is still needed.",
+      );
+    },
+  );
+
+  it("settles before spending the last call on a lookup", async () => {
+    const h = await openActsHarness({ world: pier, limits: { hostCalls: 1 } });
+    await h.start();
+    await h.play("敲钟", {
+      toolCalls: [{ name: "look", input: { ref: "pier" } }, ...ring.toolCalls],
+    });
+    expect(h.game.view().values["w#bell"]).toBe(1);
+    expect(h.hostReqs[1]!.messages.at(-2)!.text).toContain(
+      "call limit reached",
+    );
+  });
+
+  it("settles before identical changes on either side of it and applies them once", async () => {
+    const h = await openActsHarness({ world: pier });
+    await h.start();
+    const change = {
+      name: "change",
+      input: { state: "bell", add: 2, why: "调钟" },
+    };
+    await h.play("调钟", {
+      toolCalls: [change, ...settleCall().toolCalls, change],
+    });
+    expect(h.game.view().values["w#bell"]).toBe(2);
+    const answers = h.hostReqs[1]!.messages.filter((m) => m.role === "tool");
+    expect(answers[0]!.text).toBe(answers[2]!.text);
+    expect(answers[1]!.text).toContain("Settled: none");
+  });
+
+  const hiddenSpy = `
+kind: world
+id: w
+start: pier
+items:
+  - { type: place, id: pier, name: 渡口 }
+  - { type: character, id: spy, name: 影子, secret: true, acts: 警惕。 }
+`;
+
+  it("keeps a newly revealed reply private if the host fails before the story", async () => {
+    const progress: TurnProgress[] = [];
+    const h = await openActsHarness({
+      world: pkg(`${hiddenSpy}
+  - { type: trigger, id: out, event: 现身, do: [{ reveal: spy }] }
+`),
+      onProgress: (p) => progress.push(p),
+    });
+    await h.start();
+    await expect(
+      h.play(
+        "你是谁",
+        {
+          toolCalls: [
+            ...settleCall([], [{ event: "out" }]).toolCalls,
+            { name: "speak", input: { character: "spy", words: "你是谁" } },
+          ],
+        },
+        () => {
+          throw new Error("model is down");
+        },
+      ),
+    ).rejects.toThrow("model is down");
+    expect(h.mindReqs).toHaveLength(1);
+    expect(progress).toEqual([]);
+  });
+
+  it("stops before the next held reply and the story when the first reply cancels the turn", async () => {
+    const ac = new AbortController();
+    const progress: TurnProgress[] = [];
+    const h = await openActsHarness({
+      world: pkg(`${hiddenSpy}
+  - { type: character, id: spy2, name: 暗桩, secret: true, acts: 沉稳。 }
+  - { type: trigger, id: out, event: 现身, do: [{ reveal: spy }, { reveal: spy2 }] }
+`),
+      signal: ac.signal,
+      onProgress: (p) => {
+        progress.push(p);
+        ac.abort(new Error("cancelled on first reply"));
+      },
+    });
+    await h.start();
+    await expect(
+      h.play(
+        "出来",
+        {
+          toolCalls: [
+            ...settleCall([], [{ event: "out" }]).toolCalls,
+            { name: "speak", input: { character: "spy", words: "出来" } },
+            { name: "speak", input: { character: "spy2", words: "出来" } },
+          ],
+        },
+        (req) => {
+          req.onText?.("雾散了。");
+          return "雾散了。";
+        },
+      ),
+    ).rejects.toThrow("cancelled on first reply");
+    expect(h.mindReqs).toHaveLength(2);
+    expect(progress).toMatchObject([{ type: "said", character: "w#spy" }]);
+  });
+
+  it("holds a turn-start reveal until the first story fragment, then treats the character as known next turn", async () => {
+    const progress: TurnProgress[] = [];
+    const h = await openActsHarness({
+      world: pkg(`${hiddenSpy}
+  - { type: state, id: bell, value: 0 }
+  - { type: trigger, id: tick, when: { turn: 1 }, repeat: every-turn, do: [{ add: { bell: 1 } }] }
+  - { type: trigger, id: out, when: { bell: 1 }, do: [{ reveal: spy }] }
+`),
+      onProgress: (p) => progress.push(p),
+    });
+    await h.start();
+    expect(await h.logEvents()).toContainEqual(
+      expect.objectContaining({
+        type: "trigger",
+        trigger: "w#out",
+        status: "held",
+      }),
+    );
+    const action = { text: "谁", speech: [{ words: "谁", to: "w#spy" }] };
+    const reply = {
+      type: "said",
+      character: "w#spy",
+      name: "影子",
+      text: "（点头）知道了。",
+    };
+    await h.play(action, (req) => {
+      req.onText?.(" ");
+      expect(progress).toEqual([]);
+      req.onText?.("雾");
+      req.onText?.("雾散了。");
+      return "雾散了。";
+    });
+    expect(progress).toEqual([
+      reply,
+      { type: "story", text: "雾" },
+      { type: "story", text: "雾散了。" },
+    ]);
+    progress.length = 0;
+    await h.play(action, () => {
+      expect(progress).toEqual([reply]);
+      return "天亮了。";
+    });
+  });
+
+  it("lets one reply settle, look and overhear, whatever the order, and shows replies and story before the turn is over", async () => {
+    const progress: TurnProgress[] = [];
+    const h = await openActsHarness({
+      world: pkg(`
+kind: world
+id: w
+language: zh-CN
+start: pier
+items:
+  - { type: place, id: pier, name: 渡口 }
+  - { type: state, id: bell, value: 0 }
+  - { type: character, id: ning, name: 阿宁, at: pier, acts: 沉稳。 }
+  - { type: character, id: bo, name: 阿伯, at: pier, acts: 耳背。 }
+  - { type: trigger, id: ring, event: 敲钟, do: [{ add: { bell: 1 } }] }
+`),
+      mindHandler: async () => ({ text: "走吧。", toolCalls: [] }),
+      onProgress: (p) => progress.push(p),
+    });
+    await h.start();
+    await h.play(
+      "我对阿宁说「走吗」",
+      {
+        toolCalls: [
+          { name: "hear", input: { character: "w#bo", words: [1] } },
+          { name: "change", input: { state: "bell", set: 9, why: "早了" } },
+          {
+            name: "settle",
+            input: {
+              events: [{ event: "w#ring" }],
+              speech: [{ words: 1, to: "w#ning" }],
+            },
+          },
+          { name: "look", input: { ref: "w#pier" } },
+          { name: "change", input: { state: "bell", set: 9, why: "同时" } },
+        ],
+      },
+      (req) => {
+        for (const soFar of [
+          "船",
+          "船离了岸。\n<cho",
+          "船离了岸。\n<choices>\n回",
+        ])
+          req.onText?.(soFar);
+        return "船离了岸。\n<choices>\n回头\n</choices>";
+      },
+    );
+
+    expect(h.hostReqs.map((r) => [r.toolChoice, Boolean(r.onText)])).toEqual([
+      ["required", false],
+      ["auto", true],
+    ]);
+    const answers = h.hostReqs[1]!.messages.filter((m) => m.role === "tool");
+    expect(answers.map((m) => m.callId)).toEqual(
+      [1, 2, 3, 4, 5].map((n) => `call-1-${n}`),
+    );
+    expect(answers[0]!.text).toContain("overheard line 1");
+    expect(answers[1]!.text).toContain(
+      "Read the answer of settle first, then call change again",
+    );
+    expect(answers[2]!.text).toContain("Settled w#ring");
+    expect(answers[3]!.text).toContain("渡口");
+    expect(answers[4]!.text).toBe(answers[1]!.text);
+    expect(h.game.view().values["w#bell"]).toBe(1);
+    expect(progress).toEqual([
+      { type: "said", character: "w#ning", name: "阿宁", text: "走吧。" },
+      { type: "story", text: "船" },
+      { type: "story", text: "船离了岸。" },
+      { type: "story", text: "船离了岸。" },
+    ]);
   });
 
   it("Acceptance 9: player-controlled characters (including 2nd player on first multiplayer turn) and secret characters cannot be reached and never leak", async () => {

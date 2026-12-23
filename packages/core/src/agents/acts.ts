@@ -368,6 +368,8 @@ export function createTurnMinds(opts: {
   signal: AbortSignal;
   actsMs: number;
   hasMinds: boolean;
+  /** Receives replies in recording order once all replies in the batch are in. */
+  onSaid?: (character: CharacterItem, text: string) => void;
 }) {
   const { draft, actions, players, model, language, signal, actsMs, hasMinds } =
     opts;
@@ -447,7 +449,9 @@ export function createTurnMinds(opts: {
 
   const saveReply = (ch: CharacterItem, text: string | null) => {
     results.set(ch.ref, text);
-    if (text !== null) draft.push({ type: "said", character: ch.ref, text });
+    if (text === null) return;
+    draft.push({ type: "said", character: ch.ref, text });
+    opts.onSaid?.(ch, text);
   };
 
   const pickTarget = (input: Json, verb: string): CharacterItem | string => {
