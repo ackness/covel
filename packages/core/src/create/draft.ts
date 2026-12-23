@@ -1,0 +1,557 @@
+/**
+ * The draft of one organize run: it starts from what the last run took and
+ * still stands in the document, and every `draft` call changes it.
+ */
+import { hintOf, nearest } from "../items/near.js";
+import type { Json, LoadedPackage, TypeItem } from "../types.js";
+import { isRecord, parsePositiveInt, sameJson } from "../values.js";
+import {
+  cleanSingleLine,
+  isAnswered,
+  normalizeChoiceKey,
+  unsettledParagraphHashes,
+} from "./choices.js";
+import type { ParsedDraftCall } from "./draft-call.js";
+import { checkDraft, type DraftIssue } from "./draft-check.js";
+import {
+  citedQuotes,
+  PROMPTS,
+  readItemEntry,
+  readPrompt,
+  readStart,
+  readWorld,
+  type PromptList,
+} from "./draft-parts.js";
+import { sha256Hex } from "./hash.js";
+import { buildOrganizeUserPrompt } from "./prompt.js";
+import {
+  computeSuggests,
+  KERNEL_DRAFT_TYPES,
+  samePluginHashes,
+  validateDraftItem,
+} from "./record.js";
+import type { IdeaParagraph } from "./split.js";
+import type {
+  CreateRecord,
+  OpenQuestion,
+  OpenSuggestion,
+  OrganizeResult,
+  RecordedItem,
+  RecordedStart,
+  WorldMeta,
+} from "./types.js";
+import { Unsettled } from "./unsettled.js";
+
+/** Dropping one item can break another, so the leftovers are dropped in rounds. */
+const MAX_DROP_ROUNDS = 4;
+
+export interface DraftOptions {
+  readonly idea: string;
+  readonly paragraphs: readonly IdeaParagraph[];
+  readonly plugins: readonly LoadedPackage[];
+  readonly pluginTypes: readonly TypeItem[];
+  readonly pluginHashes: Readonly<Record<string, string>>;
+  readonly last?: CreateRecord;
+  /** Right after author choices: no new suggestions. */
+  readonly followUp: boolean;
+}
+
+/** An item the last run took whose quotes are all still in the document. */
+interface Kept {
+  /** How it was last taken. Without a new source it stays that way. */
+  recorded: RecordedItem;
+  untouched: boolean;
+  /** Why it does not fit its plugin table any more. */
+  misfit?: string;
+}
+
+/** What one `draft` call did, for the reply to the model. */
+interface CallReport {
+  /** Mistakes that belong to no entry. */
+  readonly errors: string[];
+  /** One line for each entry that went to the unsettled ones. */
+  readonly rejected: Set<string>;
+  readonly notes: string[];
+  accepted: number;
+  removed: number;
+}
+
+export class Draft {
+  readonly unsettled: Unsettled;
+  readonly questions: OpenQuestion[];
+  readonly suggestions: OpenSuggestion[];
+  private readonly items = new Map<string, RecordedItem>();
+  private readonly kept = new Map<string, Kept>();
+  private readonly world: { -readonly [K in keyof WorldMeta]?: WorldMeta[K] };
+  private start: RecordedStart | undefined;
+  private nextNumber: number;
+  private readonly reminded = new Set<string>();
+
+  private readonly hashes: readonly string[];
+  private readonly newParagraphs: readonly IdeaParagraph[];
+  private readonly newTexts: ReadonlySet<string>;
+  /** Items of the last run whose quotes are gone. */
+  private readonly stale: readonly RecordedItem[];
+  private readonly goneParagraphs: number;
+  private readonly sameOrder: boolean;
+  private readonly pluginsChanged: boolean;
+
+  constructor(private readonly options: DraftOptions) {
+    const { last, paragraphs, pluginTypes } = options;
+    const texts = new Set(paragraphs.map((p) => p.text));
+    const stands = (from: readonly string[]) => from.every((q) => texts.has(q));
+
+    this.unsettled = new Unsettled(last, texts, options.followUp);
+    this.world = { ...last?.world };
+    this.start =
+      last?.start && stands(last.start.from) ? last.start : undefined;
+    this.nextNumber = last?.nextNumber ?? 1;
+    this.questions = (last?.questions ?? []).filter(
+      (q) => !isAnswered(options.idea, q.question),
+    );
+    this.suggestions = [...(last?.suggestions ?? [])];
+
+    this.stale = (last?.items ?? []).filter((entry) => !stands(entry.from));
+    for (const entry of last?.items ?? []) {
+      if (!stands(entry.from)) continue;
+      const id = String(entry.item.id);
+      const kept: Kept = { recorded: entry, untouched: true };
+      if (!KERNEL_DRAFT_TYPES.has(String(entry.item.type).trim())) {
+        const fit = validateDraftItem(
+          entry.item,
+          id,
+          last!.world.id,
+          pluginTypes,
+        );
+        if (fit.ok) kept.recorded = { from: entry.from, item: fit.item };
+        else kept.misfit = fit.errors.join("; ");
+      }
+      this.kept.set(id, kept);
+      this.items.set(id, kept.recorded);
+    }
+
+    this.hashes = paragraphs.map((p) => sha256Hex(p.text));
+    const before = last?.paragraphHashes ?? [];
+    const known = new Set(before);
+    const now = new Set(this.hashes);
+    const retry = unsettledParagraphHashes(this.unsettled.list());
+    this.newParagraphs = last
+      ? paragraphs.filter((_, i) => {
+          const hash = this.hashes[i]!;
+          return !known.has(hash) || retry.has(hash);
+        })
+      : [];
+    this.newTexts = new Set(this.newParagraphs.map((p) => p.text));
+    this.goneParagraphs = before.filter((hash) => !now.has(hash)).length;
+    this.sameOrder = sameJson([...before], [...this.hashes]);
+    this.pluginsChanged =
+      last !== undefined &&
+      !samePluginHashes(last.plugins, options.pluginHashes);
+  }
+
+  get hasOpenPrompts(): boolean {
+    return this.questions.length > 0 || this.suggestions.length > 0;
+  }
+
+  userPrompt(): string {
+    const { last, paragraphs, followUp } = this.options;
+    return buildOrganizeUserPrompt({
+      paragraphs,
+      previous: last && { ...last, questions: this.questions },
+      survivingItems: [...this.items.values()],
+      survivingStart: this.start,
+      newParagraphIndices: this.newParagraphs.map((p) => p.index),
+      removedParagraphCount: this.goneParagraphs,
+      reorderedParagraphs:
+        last !== undefined &&
+        !this.sameOrder &&
+        this.goneParagraphs === 0 &&
+        this.newParagraphs.length === 0,
+      droppedStaleItems: this.stale,
+      mismatchedTableItems: [...this.kept].flatMap(([id, { misfit }]) =>
+        misfit === undefined ? [] : [{ id, reason: misfit }],
+      ),
+      unsettledItems: this.unsettled.list(),
+      followUp,
+    });
+  }
+
+  /** Nothing to organize: same document, same plugins, nothing left over, nothing wrong. */
+  isUpToDate(): boolean {
+    const { last } = this.options;
+    return (
+      last !== undefined &&
+      this.sameOrder &&
+      !this.pluginsChanged &&
+      this.unsettled.size === 0 &&
+      this.stale.length === 0 &&
+      (last.start === undefined || this.start !== undefined) &&
+      this.uncited(this.options.paragraphs).length === 0 &&
+      this.check(true).length === 0
+    );
+  }
+
+  toRecord(): CreateRecord {
+    const { last, idea, pluginHashes, pluginTypes } = this.options;
+    const id = this.worldId;
+    // Items keep the places they had; rules are numbered by them.
+    const places = new Map(
+      (last?.items ?? []).map(({ item }, i) => [String(item.id), i]),
+    );
+    const placeOf = (id: string) => places.get(id) ?? places.size;
+    const items = [...this.items]
+      .sort(([a], [b]) => placeOf(a) - placeOf(b))
+      .map(([, entry]) => entry);
+    return {
+      ideaHash: sha256Hex(idea),
+      paragraphHashes: this.hashes,
+      ...this.unsettled.toRecord(),
+      plugins: pluginHashes,
+      world: {
+        id,
+        name: this.world.name?.trim() || id,
+        language:
+          this.world.language ??
+          (/\p{Script=Han}/u.test(idea) ? "zh-CN" : "en"),
+      },
+      ...(this.start !== undefined ? { start: this.start } : {}),
+      suggests: computeSuggests(items, pluginTypes, id),
+      items,
+      nextNumber: this.nextNumber,
+      questions: [...this.questions],
+      suggestions: [...this.suggestions],
+      rejected: [...(last?.rejected ?? [])],
+      ...(last?.files !== undefined ? { files: last.files } : {}),
+    };
+  }
+
+  /** What is wrong with the draft now. `allowMaterial`: see `DraftCheckOptions`. */
+  check(allowMaterial = false): DraftIssue[] {
+    return checkDraft({
+      record: this.toRecord(),
+      worldIsNamed: Boolean(this.world.name?.trim()),
+      plugins: this.options.plugins,
+      pluginTypes: this.options.pluginTypes,
+      isUntouched: (id) => this.kept.get(id)?.untouched === true,
+      misfitOf: (id) => this.kept.get(id)?.misfit,
+      allowMaterial,
+    });
+  }
+
+  /** Things worth a second look, each said only once: calling `done` again confirms them. */
+  reminders(): string[] {
+    const out: string[] = [];
+    const remind = (about: string, needed: boolean, text: () => string) => {
+      if (!needed || this.reminded.has(about)) return;
+      this.reminded.add(about);
+      out.push(text());
+    };
+    const unused = this.uncited(this.newParagraphs);
+    remind(
+      "unused",
+      unused.length > 0,
+      () =>
+        `new or changed paragraph(s) ${unused.map((p) => `[${p.index}]`).join(", ")} were not cited by any item or start; incorporate them (re-submitting affected items with combined "from" or updating "start"), or call done again if they intentionally produce no item`,
+    );
+    const old = this.questions.filter((q) =>
+      this.options.last?.questions.some((o) => o.number === q.number),
+    );
+    remind(
+      "questions",
+      this.goneParagraphs > 0 && old.length > 0,
+      () =>
+        `earlier paragraph(s) were edited or removed, and older open question(s) remain: ${old.map((q) => `#${q.number} ("${cleanSingleLine(q.question)}")`).join(", ")}; use "withdraw" for any whose reason is no longer in <idea>, or call done again to keep those that still need an answer`,
+    );
+    return out;
+  }
+
+  apply(call: ParsedDraftCall): CallReport {
+    const { raw } = call;
+    const report: CallReport = {
+      errors: [...call.errors],
+      rejected: new Set(),
+      notes: [],
+      accepted: 0,
+      removed: 0,
+    };
+    if (raw.world !== undefined) {
+      const isFixed = this.options.last !== undefined;
+      readWorld(raw.world, this.world, isFixed, report.errors, report.notes);
+    }
+    this.remove(call, report);
+    this.takeItems(call, report);
+    if (raw.start !== undefined) {
+      const read = readStart(raw.start, this.options.paragraphs);
+      if (read.ok) this.start = read.start;
+      else report.errors.push(...read.errors);
+    }
+    if (raw.withdraw !== undefined) this.withdraw(raw.withdraw, report);
+    if (raw.questions !== undefined)
+      this.takePrompts("questions", raw.questions, report);
+    if (raw.suggestions !== undefined && !this.options.followUp) {
+      this.takePrompts("suggestions", raw.suggestions, report);
+    } else if (Array.isArray(raw.suggestions) && raw.suggestions.length > 0) {
+      report.notes.push(
+        "Ignored new suggestions: follow-up rounds after author choices do not accept new suggestions.",
+      );
+    }
+    return report;
+  }
+
+  describe({ accepted, removed }: CallReport): string {
+    return [
+      accepted > 0 ? `accepted ${accepted} item(s)` : "",
+      removed > 0 ? `removed ${removed} item(s)` : "",
+      `total items in draft: ${this.items.size}`,
+    ]
+      .filter(Boolean)
+      .join(", ");
+  }
+
+  /**
+   * The model did not get it right: new and edited items that are still wrong
+   * become unsettled. An error on an untouched item means that this run conflicts
+   * with it. Then the run fails and the package stays as it was, rather than
+   * losing the item or writing something broken.
+   */
+  finishWithoutBroken(): OrganizeResult {
+    for (let round = 0; ; round++) {
+      const issues = this.check(true);
+      if (issues.length === 0) return { ok: true, record: this.toRecord() };
+      const reasons = new Map<string, string[]>();
+      for (const { itemId, message } of issues) {
+        if (!itemId || !this.items.has(itemId)) continue;
+        if (this.kept.get(itemId)?.untouched) continue;
+        reasons.set(itemId, [...(reasons.get(itemId) ?? []), message]);
+      }
+      if (round === MAX_DROP_ROUNDS || reasons.size === 0) {
+        return { ok: false, error: issues.map((i) => i.message).join("; ") };
+      }
+      for (const [id, messages] of reasons) {
+        const { item, from } = this.items.get(id)!;
+        this.items.delete(id);
+        this.unsettled.reject({
+          ...labelsOf(item),
+          reason: messages.join("; "),
+          from,
+        });
+      }
+    }
+  }
+
+  private get worldId(): string {
+    return this.world.id ?? fallbackWorldId(this.options.idea);
+  }
+
+  /** Paragraphs other than headings that neither an item nor the start cites. */
+  private uncited(paragraphs: readonly IdeaParagraph[]): IdeaParagraph[] {
+    const cited = new Set([
+      ...[...this.items.values()].flatMap((entry) => entry.from),
+      ...(this.start?.from ?? []),
+    ]);
+    return paragraphs.filter((p) => !p.heading && !cited.has(p.text));
+  }
+
+  private remove(call: ParsedDraftCall, report: CallReport): void {
+    for (const id of call.removeSet) {
+      if (call.conflictedReasons.has(id) || call.removeDupes.has(id)) continue;
+      const wasUnsettled = this.unsettled.drop(id);
+      const wasInDraft = this.items.delete(id);
+      if (wasInDraft) this.touch(id);
+      if (wasInDraft || wasUnsettled) {
+        report.removed++;
+      } else if (!this.unsettled.isSpentKey(id)) {
+        const known = [
+          ...this.items.keys(),
+          ...this.unsettled.list().map((u) => u.key),
+        ];
+        const hint = hintOf(nearest(id, known, 1));
+        report.errors.push(
+          `remove: item "${id}" does not exist in draft${hint ? ` (${hint})` : ""}`,
+        );
+      }
+    }
+  }
+
+  private takeItems(call: ParsedDraftCall, report: CallReport): void {
+    const { paragraphs, pluginTypes } = this.options;
+    const unfounded = new Map<string, RecordedItem>();
+    call.rawItems?.forEach((raw, i) => {
+      const read = readItemEntry(
+        raw,
+        `items[${i}]`,
+        paragraphs,
+        pluginTypes,
+        this.worldId,
+      );
+      const labels = labelsOf(isRecord(raw) ? (raw.item ?? null) : undefined);
+      const conflict = call.conflictedReasons.get(labels.id ?? "");
+      if (conflict !== undefined || !read.ok) {
+        const cited = isRecord(raw) ? citedQuotes(raw.from, paragraphs) : [];
+        const removed = call.removeSet.has(labels.id ?? "")
+          ? (this.items.get(labels.id!)?.from ?? [])
+          : [];
+        const line = this.unsettled.reject({
+          ...labels,
+          reason: conflict ?? (read.ok ? "" : read.errors.join("; ")),
+          from: [...cited, ...removed],
+        });
+        report.rejected.add(line);
+        return;
+      }
+      const last = this.kept.get(read.id)?.recorded;
+      if (last && !this.mayReplace(last, read.recorded)) {
+        this.items.set(read.id, last);
+        unfounded.set(read.id, read.recorded);
+      } else {
+        this.accept(read.id, read.recorded, report);
+      }
+    });
+    if (unfounded.size === 0) return;
+
+    // Without a new source a kept item may change only to mend an error it has right now.
+    const broken = new Set(this.check().map((issue) => issue.itemId));
+    for (const [id, recorded] of unfounded) {
+      if (broken.has(id)) this.accept(id, recorded, report);
+      else
+        report.notes.push(
+          `Restored last accepted item "${id}" unchanged because the resubmission had no new source basis (cite all new paragraphs already supporting it).`,
+        );
+    }
+  }
+
+  private mayReplace(last: RecordedItem, next: RecordedItem): boolean {
+    if (this.pluginsChanged) return true;
+    const isNew = (quote: string) => this.newTexts.has(quote);
+    return (
+      (sameJson([...last.from], [...next.from]) &&
+        sameJson(last.item, next.item)) ||
+      (next.from.some(isNew) &&
+        last.from.every((q) => !isNew(q) || next.from.includes(q)))
+    );
+  }
+
+  private accept(id: string, recorded: RecordedItem, report: CallReport): void {
+    this.unsettled.settle(id);
+    this.items.set(id, recorded);
+    this.touch(id, recorded);
+    report.accepted++;
+  }
+
+  private touch(id: string, recorded?: RecordedItem): void {
+    const kept = this.kept.get(id);
+    if (!kept) return;
+    this.kept.set(id, {
+      recorded: recorded ?? kept.recorded,
+      untouched: false,
+    });
+  }
+
+  private withdraw(raw: Json, report: CallReport): void {
+    if (!Array.isArray(raw)) {
+      report.errors.push(
+        '"withdraw" must be a list of positive integer numbers',
+      );
+      return;
+    }
+    raw.forEach((entry, i) => {
+      const number = parsePositiveInt(entry);
+      if (number === undefined) {
+        report.errors.push(`withdraw[${i}]: must be a positive integer`);
+        return;
+      }
+      for (const list of [this.questions, this.suggestions]) {
+        const at = list.findIndex((open) => open.number === number);
+        if (at < 0) continue;
+        list.splice(at, 1);
+        return;
+      }
+      report.errors.push(
+        `withdraw: #${number} is not an open question or suggestion`,
+      );
+    });
+  }
+
+  private takePrompts(list: PromptList, raw: Json, report: CallReport): void {
+    const { kind, title, key, max } = PROMPTS[list];
+    if (!Array.isArray(raw)) {
+      report.errors.push(`"${list}" must be a list of ${kind} objects`);
+      return;
+    }
+    const open: { readonly number: number }[] = this[list];
+    const seen = new Set([
+      ...(this.options.last?.rejected ?? [])
+        .filter((r) => r.kind === kind)
+        .map((r) => normalizeChoiceKey(r.text)),
+      ...(list === "questions"
+        ? this.questions.map((q) => normalizeChoiceKey(q.question))
+        : this.suggestions.map((s) => normalizeChoiceKey(s.text))),
+    ]);
+    raw.forEach((entry, i) => {
+      const label = `${list}[${i}]`;
+      const name =
+        isRecord(entry) && typeof entry[title] === "string"
+          ? cleanSingleLine(entry[title]) || undefined
+          : undefined;
+      // Resubmitting under the same name replaces the rejected entry.
+      const earlier = this.unsettled
+        .list()
+        .find((u) => u.list === list && u.name && u.name === name);
+      const reject = (reason: string) => {
+        const line = this.unsettled.reject({
+          id: earlier?.key,
+          list,
+          type: kind,
+          name,
+          reason,
+          from: [],
+        });
+        report.rejected.add(line);
+      };
+      const read = readPrompt(entry, label, list);
+      if (!read.ok) return reject(read.errors.join("; "));
+      const { text, blocking } = read;
+      const same = normalizeChoiceKey(text[key]!);
+      const isKnown =
+        seen.has(same) ||
+        (list === "questions" && isAnswered(this.options.idea, text[key]!));
+      if (!isKnown && open.length >= max)
+        return reject(`${label}: at most ${max} open ${list} are allowed`);
+      if (earlier) this.unsettled.drop(earlier.key);
+      if (isKnown) return;
+      seen.add(same);
+      open.push({
+        number: this.nextNumber++,
+        ...text,
+        ...(blocking ? { blocking } : {}),
+      });
+    });
+  }
+}
+
+/** What the ledger says about an item, however broken it is. */
+function labelsOf(item: Json | undefined): {
+  readonly id?: string;
+  readonly type: string;
+  readonly name?: string;
+} {
+  if (item === undefined) return { type: "item" };
+  const text = (key: string) => {
+    const value = isRecord(item) ? item[key] : undefined;
+    return typeof value === "string" ? value.trim() || undefined : undefined;
+  };
+  return {
+    id: text("id"),
+    type: text("type") ?? "unknown",
+    name: text("name"),
+  };
+}
+
+function fallbackWorldId(idea: string): string {
+  const letters = sha256Hex(idea)
+    .slice(0, 12)
+    .replace(/../g, (hex) =>
+      String.fromCharCode(97 + (parseInt(hex, 16) % 26)),
+    );
+  return `world-${letters}`;
+}
