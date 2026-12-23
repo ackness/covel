@@ -7,6 +7,7 @@
 import { flatText } from "../rules/describe.js";
 import { runtimeCanSeeItem, type Draft } from "../state/index.js";
 import type {
+  FieldSpecs,
   Item,
   Json,
   LogEvent,
@@ -21,32 +22,51 @@ const UNSPACED = `[${["Han", "Hiragana", "Katakana", "Thai", "Lao", "Khmer", "My
 const LETTERS = `(?:(?!${UNSPACED})[\\p{L}\\p{M}\\p{N}])+`;
 /** In those scripts each character counts as a word; an ID like harbor#lamp is one, too. */
 const WORDS = new RegExp(`${UNSPACED}|${LETTERS}(?:#${LETTERS})?`, "gu");
+const UNSPACED_TEXT = new RegExp(UNSPACED, "u");
 /** These say more with fewer characters: such scripts, and a code. */
 const DENSE = new RegExp(`${UNSPACED}|\\d`, "u");
+
+/** No words of the text: HTML that marks up a line, and where a link leads. */
+const TAG_OR_TARGET =
+  /<\/?(?:a|b|br|code|del|em|font|i|ins|mark|p|s|small|span|strong|sub|sup|u)(?:\s[^<>]*=[^<>]*|\s*\/)?>|\]\([^()\s]*\)/gi;
+
+function wordsOf(text: string): readonly string[] {
+  const plain = text
+    .replaceAll("&lt;", "<") // as a prompt escapes tags
+    .replace(TAG_OR_TARGET, " ")
+    .normalize("NFKC")
+    .replace(/\p{Cf}/gu, "")
+    .toLowerCase();
+  return plain.match(WORDS) ?? [];
+}
 
 /**
  * Only the words, spaced, so that one text can be looked for in another: a copy
  * may well change the case, the punctuation, the markup or the line breaks.
  */
 const words = (text: string): string => {
-  const found = text
-    .replaceAll("&lt;", "<") // as a prompt escapes tags
-    .normalize("NFKC")
-    .replace(/\p{Cf}/gu, "")
-    .toLowerCase()
-    .match(WORDS);
-  return found ? ` ${found.join(" ")} ` : "";
+  const found = wordsOf(text);
+  return found.length > 0 ? ` ${found.join(" ")} ` : "";
 };
 
-/** Every piece of text in `value`, map keys included. */
-const allText = (value: unknown): string[] =>
+/** Every piece of text in `value`, map keys included unless an author named the field. */
+const allText = (value: unknown, fields?: FieldSpecs): string[] =>
   typeof value === "string"
     ? [value]
     : Array.isArray(value)
-      ? value.flatMap(allText)
+      ? value.flatMap((v) => allText(v))
       : isRecord(value)
-        ? Object.entries(value).flatMap(([k, v]) => [k, ...allText(v)])
+        ? Object.entries(value).flatMap(([key, v]) => {
+            const field = fields?.[key];
+            return [
+              ...(field ? [] : [key]),
+              ...allText(v, fieldsOf(field?.spec)),
+            ];
+          })
         : [];
+
+const fieldsOf = (spec?: ValueSpec): FieldSpecs | undefined =>
+  spec?.kind === "record" ? spec.fields : undefined;
 
 /** Text written freely, unlike one of a few options that anybody can guess. */
 function freeText(value: Json, spec?: ValueSpec): string[] {
@@ -54,9 +74,8 @@ function freeText(value: Json, spec?: ValueSpec): string[] {
     return spec?.kind === "text" && spec.options ? [] : [value];
   if (Array.isArray(value)) return value.flatMap((v) => freeText(v));
   if (!isRecord(value)) return [];
-  const fields = spec?.kind === "record" ? spec.fields : undefined;
   return Object.entries(value).flatMap(([k, v]) =>
-    freeText(v, fields?.[k]?.spec),
+    freeText(v, fieldsOf(spec)?.[k]?.spec),
   );
 }
 
@@ -71,34 +90,41 @@ function stateValues(st: StateItem, draft: Draft): string[] {
 }
 
 const SENTENCE_END = /(?!\.)\p{Sentence_Terminal}|[;；…]|\.(?![a-z\d])/iu;
-/** "1)", "[x]", "2、": a copy leaves it out. */
-const LIST_MARK = /^[^\p{L}\p{N}]*[\da-z]{1,3}[)\].、]/iu;
+/** What sets one stretch of a text apart from the next: all but commas, emphasis and what stands inside a word. */
+const PARTED = /(?:[^\p{L}\p{M}\p{Nd}\s,，'’*_~`-]|\n|\s-+\s|--)+/u;
 
 /**
- * The text, each of its sentences and lines, and what is quoted in it: an agent
- * rarely repeats a whole note. Too short, or one word out of many, says nothing.
+ * What a copy may consist of: the whole text, a sentence or line of it, a quote,
+ * or a longer stretch between two marks, whatever label, number or link comes
+ * before it. Too short, or one word out of many, says nothing.
  */
 function pieces(text: string): string[] {
-  const quoted = text.match(/["“„«「『][^"“”„«»「」『』]+/g) ?? [];
-  const parts = [text, ...text.split(/[\n|]/), ...quoted]
+  const bare = text.replace(TAG_OR_TARGET, " ");
+  const quoted = bare.match(/["“„«「『][^"“”„«»「」『』]+/g) ?? [];
+  const sentences = [bare, ...bare.split(/[\n|]/), ...quoted]
     .flatMap((part) => part.split(SENTENCE_END))
-    .flatMap((part) => [part, part.replace(LIST_MARK, "")])
-    // What follows "Truth:"
-    .flatMap((part) => [part, ...part.split(/：|:\s/).slice(1)])
-    .filter((part) => /\S \S/.test(words(part)) || /\d/.test(part));
-  return [...new Set([text, ...parts])].filter(
-    (part) =>
-      words(part).replaceAll(" ", "").length >= (DENSE.test(part) ? 4 : 5),
+    .filter((part) => /\d/.test(part) || wordsOf(part).length > 1);
+  const stretches = bare
+    .split(PARTED)
+    .filter(
+      (part) => wordsOf(part).length >= (UNSPACED_TEXT.test(part) ? 5 : 3),
+    );
+  return [...new Set([text, ...sentences, ...stretches])].filter(
+    (part) => wordsOf(part).join("").length >= (DENSE.test(part) ? 4 : 5),
   );
+}
+
+function typeFields(item: Item, { library }: Draft): FieldSpecs | undefined {
+  const type =
+    item.type === "other" && item.definedBy
+      ? library.items.get(item.definedBy)
+      : undefined;
+  return type?.type === "type" ? type.fields : undefined;
 }
 
 /** What must not be repeated of a secret; a state may have changed during the call. */
 function secretTexts(item: Item, before: Draft, after: Draft): string[] {
-  const type =
-    item.type === "other" && item.definedBy
-      ? after.library.items.get(item.definedBy)
-      : undefined;
-  const fields = type?.type === "type" ? type.fields : undefined;
+  const fields = typeFields(item, after);
   const said = [
     item.text,
     item.type === "playbook" ? item.summary : "",
@@ -116,22 +142,16 @@ function secretTexts(item: Item, before: Draft, after: Draft): string[] {
   return [...names, ...said];
 }
 
-/** Values alone: the names of fields are the author's. */
-const valuesOf = (value: unknown): string[] =>
-  typeof value === "string"
-    ? [value]
-    : typeof value === "object" && value
-      ? Object.values(value).flatMap(valuesOf)
-      : [];
-
 /** What players can read of one log entry. */
 function readByPlayers(event: LogEvent, draft: Draft): string[] {
   switch (event.type) {
     case "change": {
-      const { state, before, after, why } = event.change;
-      if (draft.library.items.get(state)?.secret) return [];
+      const { state: ref, before, after, why } = event.change;
+      const state = draft.library.items.get(ref);
+      if (state?.secret) return [];
+      const fields = state?.type === "state" ? fieldsOf(state.spec) : undefined;
       const there = new Set(allText(before));
-      return [...allText(after).filter((text) => !there.has(text)), why];
+      return [...allText(after, fields).filter((t) => !there.has(t)), why];
     }
     case "give":
       return [event.why];
@@ -139,9 +159,10 @@ function readByPlayers(event: LogEvent, draft: Draft): string[] {
     case "end":
       return [event.text];
     case "create": {
-      if (event.item.secret) return [];
-      const { type: _type, ...written } = event.item;
-      return valuesOf(written);
+      const { secret, name, text, data } = event.item;
+      return secret
+        ? []
+        : [name, text, ...allText(data, typeFields(event.item, draft))];
     }
     default:
       return [];
@@ -169,21 +190,31 @@ export function findCopiedSecret(
   // Joined so that no match runs from one text into the next.
   const join = (texts: string[]) => texts.map(words).join("|");
   const shown = join(events.flatMap((e) => readByPlayers(e, after)));
-  const typed = join(allText(input));
-  // The author may have written the same name or sentence in public, too.
-  const inPublic = new Set(
-    [...before.library.items.values()]
-      .filter((i) => !i.secret)
-      .flatMap((i) => [i.name, ...pieces(i.text)].map(words)),
+  if (!shown) return undefined;
+  // Not the names of the parameters: those are the tool's.
+  const typed = join(
+    (isRecord(input) ? Object.values(input) : [input]).flatMap((v) =>
+      allText(v),
+    ),
   );
+  // The author may have written the same name or sentence in public, too.
+  let inPublic: ReadonlySet<string> | undefined;
+  const isPublic = (secret: string): boolean => {
+    inPublic ??= new Set(
+      [...before.library.items.values()]
+        .filter((i) => !i.secret)
+        .flatMap((i) => [i.name, ...pieces(i.text)].map(words)),
+    );
+    return inPublic.has(secret);
+  };
   for (const item of secrets) {
     for (const text of secretTexts(item, before, after)) {
       const secret = words(text);
       if (
         secret &&
-        !inPublic.has(secret) &&
+        shown.includes(secret) &&
         typed.includes(secret) &&
-        shown.includes(secret)
+        !isPublic(secret)
       )
         return {
           item,
