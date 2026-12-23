@@ -2696,6 +2696,31 @@ describe("agent runtimes audit-7 regressions", () => {
             text: "秘史".repeat(33_000),
             secret: true,
           },
+          // Every way of setting a sentence apart that a copy leaves out
+          {
+            type: "note",
+            id: "marks",
+            name: "Night plan",
+            text: [
+              "> The duke lied.\n+ Mara burned the map.\n~~The baker was framed.~~ The miller hid it.",
+              "| Who | What |\n| Mara | The ferryman forged it. |",
+              "1) The watchman took a bribe.\n2、没人看守大门。\n3.老管家调换了钥匙。\n- [x] The oil was drained.",
+              "«The abbot hid it.» Then he vanished. {The rope was cut.} The sexton fled.[1] The cargo sank.(Only Ann knew.)",
+              "Truth: The clerk did it.\n真相：老医师换了药。\nIt was quiet. Tom\nlied. 他是\n凶手。",
+              "هل هو؟ الأمير هو القاتل.\nនេះជាការកុហក។ ព្រះអង្គម្ចាស់គឺជាឃាតករ។\nそれは嘘です．彼がやった．",
+            ].join("\n"),
+            secret: true,
+          },
+          {
+            type: "playbook",
+            id: "ambush",
+            name: "Chapel scene",
+            summary: "They wait behind the chapel.",
+            text: "Slowly.",
+            secret: true,
+          },
+          { type: "note", id: "status", name: "status", secret: true },
+          { type: "state", id: "ledger", value: { status: "open" } },
           { type: "state", id: "gold", name: "gold", value: 5, secret: true },
           {
             type: "state",
@@ -2744,9 +2769,18 @@ describe("agent runtimes audit-7 regressions", () => {
             id: "task",
             description: "Task.",
             agent: "Work.",
-            read: ["lamp", "letter", "tome", "ferry"],
+            read: [
+              "lamp",
+              "letter",
+              "tome",
+              "ferry",
+              "marks",
+              "ambush",
+              "status",
+            ],
             writes: [
               "journal",
+              "ledger",
               "count",
               "gold",
               "culprit",
@@ -2820,6 +2854,32 @@ describe("agent runtimes audit-7 regressions", () => {
         ["create", { type: "note", name: "n", text: "p#gold is low" }],
         "p#gold",
       ],
+      [["answer", { notice: "They wait behind the chapel" }], "p#ambush"],
+      [change("ledger", { "Night plan": "x" }), "p#marks"],
+      ...[
+        "The duke lied.",
+        "| _Mara_ burned the map |",
+        "The baker was framed.",
+        "The miller\nhid it.",
+        "The ferryman forged it.",
+        "The watchman took a bribe.",
+        "没人看守大门",
+        "**老管家**调换了「钥匙」",
+        "The oil was drained.",
+        "The abbot hid it.",
+        "Then he vanished.",
+        "The rope was cut.",
+        "The sexton fled.",
+        "The cargo sank.",
+        "Only Ann knew.",
+        "The clerk did it.",
+        "老医师换了药。",
+        "Tom lied.",
+        "他是凶手。",
+        "الأمير هو القاتل.",
+        "ព្រះអង្គម្ចាស់គឺជាឃាតករ",
+        "彼がやった",
+      ].map((notice) => [["answer", { notice }], "p#marks"] as const),
     ] as const;
     for (const [[name, input], ref] of refused) {
       const { draft, reply, out } = await run(name, { ...input });
@@ -2841,6 +2901,8 @@ describe("agent runtimes audit-7 regressions", () => {
       // A value that is an everyday word, and a sentence the author also wrote in public
       ["answer", { notice: "是的，他在码头撑船。" }],
       ["create", { type: "note", name: "set", text: "A set of cups." }],
+      // A name that the state's own field has
+      change("ledger", { status: "closed" }),
       // Only the secret state itself holds it
       change("culprit", "the old ferryman's son", "The old plan changed."),
       // The author's own words, set off by the agent

@@ -894,10 +894,12 @@ quest step was finished:
 - **Secrets**: own secrets named in `read` or `writes` are marked for it. What it
   copies from them (a name, a ref, a whole sentence of the text, a text field or
   value) is refused wherever players would read it, also through one of its
-  `tools`, and the author gets a notice. For a secret state only the value and
-  description count, not its name. Numbers, very short values, one word out of a
-  text and paraphrases are not caught: do not give an agent a secret it does not
-  need, and keep a password in a field or state of its own.
+  `tools`, and the author gets a notice. Case, punctuation and markup make no
+  difference. For a secret state only the value and description count, not its
+  name. This stops careless copies, not every leak: numbers, very short values,
+  one word or half a sentence out of a text and paraphrases get through. Do not
+  give an agent a secret it does not need, and keep a password in a field or
+  state of its own.
 - **Consent**: a package with an agent stays off until the player agrees, see
   [What players are asked](#extensions-of-a-world).
 - **Limits**: 6 model calls on the host model and `settleMs` for the whole run.
