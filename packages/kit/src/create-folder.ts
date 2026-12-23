@@ -166,13 +166,13 @@ export class WorldFolder {
           `${GENERATED_PACKAGE_FILE} belongs to another package (${found}), not this record's package (${record.package.id}); nothing was changed. Re-run with --overwrite to replace it.`,
         );
       }
-      disk = data;
+      disk =
+        state.diskCode !== undefined ? { ...data, code: state.diskCode } : data;
     }
     if (
       state.diskText === undefined &&
       state.diskCode !== undefined &&
-      !overwrite &&
-      record === undefined
+      !overwrite
     ) {
       throw this.error(
         `目录里已经有 ${CODE_FILE}，但没有 ${RECORD_FILE} 记录，未覆盖任何文件。如确认要覆盖，请加上 --overwrite。`,
@@ -206,9 +206,8 @@ export class WorldFolder {
       record,
       last,
       disk,
-      diskText: state.diskText,
-      diskCode: overwrite ? undefined : state.diskCode,
-      rawDiskCode: state.diskCode,
+      diskText:
+        overwrite && state.diskCode !== undefined ? undefined : state.diskText,
       extraFiles: state.extraFiles,
       plugins,
       lang: this.lang,
@@ -239,7 +238,8 @@ export class WorldFolder {
       }
       if (plan.write.code !== undefined) {
         if (plan.write.code === null) {
-          this.removeFile(CODE_FILE, state.diskCode);
+          if (state.diskCode !== undefined)
+            this.removeFile(CODE_FILE, state.diskCode);
         } else {
           mkdirSync(path.dirname(this.path(CODE_FILE)), { recursive: true });
           this.replace(CODE_FILE, plan.write.code, state.diskCode);
@@ -270,28 +270,30 @@ export class WorldFolder {
     before: string | undefined,
   ): void {
     const file = this.path(name);
-    writeFileAtomic(file, text, MAX_PACKAGE_FILE_BYTES, () => {
-      this.hooks.beforeSwap?.(file);
-      if (this.read(name) === before) return;
-      throw this.error(
-        `${name} 刚好也在被别处保存，没有覆盖它，请再运行一次`,
-        `${name} was being saved by something else at the same moment and was left alone; run this again`,
-      );
-    });
+    writeFileAtomic(file, text, MAX_PACKAGE_FILE_BYTES, () =>
+      this.assertUnchanged(file, name, before),
+    );
     this.hooks.afterSwap?.(file);
   }
 
   private removeFile(name: string, before: string | undefined): void {
     const file = this.path(name);
-    this.hooks.beforeSwap?.(file);
-    if (this.read(name) !== before) {
-      throw this.error(
-        `${name} 刚好也在被别处保存，没有覆盖它，请再运行一次`,
-        `${name} was being saved by something else at the same moment and was left alone; run this again`,
-      );
-    }
+    this.assertUnchanged(file, name, before);
     rmSync(file, { force: true });
     this.hooks.afterSwap?.(file);
+  }
+
+  private assertUnchanged(
+    file: string,
+    name: string,
+    before: string | undefined,
+  ): void {
+    this.hooks.beforeSwap?.(file);
+    if (this.read(name) === before) return;
+    throw this.error(
+      `${name} 刚好也在被别处保存，没有覆盖它，请再运行一次`,
+      `${name} was being saved by something else at the same moment and was left alone; run this again`,
+    );
   }
 
   private path(name: string): string {

@@ -2,20 +2,17 @@
 import { describe, expect, it } from "vitest";
 import {
   applyChoices,
-  CODE_FILE,
   derivePackageFiles,
   formatCreateListing,
   formatCreateRecord,
-  formatExampleReports,
   loadPackage,
   organize,
   parseCreateRecord,
+  parsePackageYaml,
   planPackage,
   runExamples,
   sha256Hex,
-  validatePluginCode,
   withoutSettled,
-  type AuthorExample,
   type CreateRecord,
   type Json,
   type PackageCode,
@@ -27,8 +24,12 @@ import {
   hasFailingStep,
   needsExamples,
   parseExamples,
+  validatePluginCode,
+  type AuthorExample,
+  type ExampleStep,
 } from "../src/create/example-schema.js";
-import { mergeCode } from "../src/create/merge.js";
+import { formatExampleReports } from "../src/create/examples.js";
+import { mergePackageData } from "../src/create/merge.js";
 import { scriptedModel } from "../src/testing.js";
 
 const makeRecord = (
@@ -181,9 +182,9 @@ describe("examples schema & single-file plugin code checks", () => {
           title: "Bad",
           steps: [
             { give: { thing: "a", from: "b", to: "c" }, wait: 1 },
-            { change: { state: "s" } },
             { event: "e", input: { x: 1 } },
             { wait: 0 },
+            { wait: 1, bogus: true },
           ],
         },
       ],
@@ -192,11 +193,9 @@ describe("examples schema & single-file plugin code checks", () => {
     );
     expect(parsed).toEqual([]);
     expect(errs.join("\n")).toContain("exactly one of");
-    expect(errs.join("\n")).toContain(
-      "specify exactly one of set, add, push, remove",
-    );
     expect(errs.join("\n")).toContain('only allowed with "call"');
     expect(errs.join("\n")).toContain("positive integer");
+    expect(errs.join("\n")).toContain('unknown field "bogus"');
   });
 });
 
@@ -446,13 +445,105 @@ items:
     if (!res.ok) return;
     expect(translateCalls).toBe(1);
     expect(res.translations?.size).toBe(1);
-    expect(res.exampleReports).toHaveLength(2);
-    expect(
-      res.exampleReports?.every(
-        (r) => !r.setupError && r.steps.every((s) => !s.mismatch),
-      ),
-    ).toBe(true);
   });
+
+  it.each<{ readonly label: string; readonly step: ExampleStep }>([
+    {
+      label: "give with unknown thing",
+      step: {
+        give: { thing: "ghost", from: "player", to: "mara" },
+        refused: true,
+      },
+    },
+    {
+      label: "change with unknown state",
+      step: { change: { state: "ghost", set: 1 }, refused: true },
+    },
+    {
+      label: "press with unknown panel",
+      step: { press: { view: "ghost", item: "lamp-sale" }, refused: true },
+    },
+    {
+      label: "event with unknown trigger",
+      step: { event: "no-such-event", refused: true },
+    },
+    {
+      label: "call with unknown runtime",
+      step: { call: "no-such-fn", refused: true },
+    },
+    {
+      label: "call with tool Error (invalid input)",
+      step: { call: "peek", input: { bonus: "not-a-number" }, refused: true },
+    },
+    {
+      label: "then with unknown item",
+      step: { wait: 1, then: { has: { who: "player", thing: "ghost" } } },
+    },
+  ])(
+    "rejects a miswritten step ($label) even when refused: true is set",
+    async ({ step }) => {
+      const pkgYaml = `kind: plugin
+id: shop
+name: Shop
+description: Shop test.
+language: en
+items:
+  - type: type
+    id: ware
+    name: Ware
+    text: Item for sale.
+    fields:
+      deal: effect
+  - type: view
+    id: counter
+    name: Counter
+    list: ware
+    show: [name, deal]
+    button: { text: Buy, apply: deal }
+  - type: state
+    id: charge
+    name: Charge
+    value: 5
+  - type: runtime
+    id: peek
+    description: Peek.
+    function: peek
+    input:
+      bonus: number
+`;
+      const res = await runExamples({
+        packageFiles: new Map([["package.yaml", pkgYaml]]),
+        code: "export function peek({ bonus = 0 }) { return { bonus }; }\n",
+        loadCode: loadCodeInMem,
+        examples: [
+          {
+            title: "Bad step",
+            items: [
+              { type: "place", id: "yard", name: "Yard" },
+              { type: "character", id: "mara", name: "Mara", at: "yard" },
+              {
+                type: "thing",
+                id: "coin",
+                name: "Coin",
+                stock: { player: 1 },
+              },
+              {
+                type: "ware",
+                id: "lamp-sale",
+                name: "Lamp",
+                deal: {
+                  do: [{ give: { thing: "coin", from: "player", to: "mara" } }],
+                },
+              },
+            ],
+            steps: [step],
+          },
+        ],
+        lang: "en",
+      });
+      expect(res.failures.length).toBeGreaterThan(0);
+    },
+  );
 });
 
 describe("code/index.js 3-way merge, conflict choices, and world reclassification cleanup", () => {
@@ -482,23 +573,8 @@ describe("code/index.js 3-way merge, conflict choices, and world reclassificatio
   const diskCode = "export function limit() { return 'mine'; }\n";
   const docCode = "export function limit() { return 'doc'; }\n";
 
-  it("merges code/index.js with pick semantics and resolves CODE_FILE conflicts via --keep and --drop", () => {
-    expect(mergeCode(baseCode, diskCode, baseCode)).toEqual({ code: diskCode });
-    expect(mergeCode(baseCode, baseCode, docCode)).toEqual({ code: docCode });
-    const clash = mergeCode(baseCode, diskCode, docCode);
-    expect(clash.conflict).toEqual({
-      part: CODE_FILE,
-      disk: diskCode,
-      next: docCode,
-    });
-
-    const last = makeRecord(["Bag limit 1000g."], pkgMeta, bagItems, {
-      code: baseCode,
-    });
-    const next = makeRecord(["Bag limit 500g."], pkgMeta, bagItems, {
-      code: docCode,
-    });
-    const disk = {
+  it("merges code inside PackageData with pick semantics and resolves conflicts via --keep and --drop", () => {
+    const basePkg = {
       kind: "plugin" as const,
       id: "bag",
       name: "Bag",
@@ -506,34 +582,68 @@ describe("code/index.js 3-way merge, conflict choices, and world reclassificatio
       language: "en",
       items: bagItems.map((e) => e.item),
     };
+    const disk = { ...basePkg, code: diskCode };
+    expect(
+      mergePackageData({ ...basePkg, code: baseCode }, disk, {
+        ...basePkg,
+        code: baseCode,
+      }).data.code,
+    ).toBe(diskCode);
+    expect(
+      mergePackageData(
+        { ...basePkg, code: baseCode },
+        { ...basePkg, code: baseCode },
+        { ...basePkg, code: docCode },
+      ).data.code,
+    ).toBe(docCode);
+    const clash = mergePackageData({ ...basePkg, code: baseCode }, disk, {
+      ...basePkg,
+      code: docCode,
+    });
+    expect(clash.conflicts).toEqual([
+      { part: "", field: "code", disk: diskCode, next: docCode },
+    ]);
+
+    // Hand-written `code:` inside package.yaml is rejected as an unknown field.
+    const badYaml = parsePackageYaml(
+      "kind: plugin\nid: bag\nname: Bag\ncode: export function x() {}\nitems: []\n",
+    );
+    expect(badYaml.ok).toBe(false);
+    if (!badYaml.ok) expect(badYaml.error).toContain('unknown field "code"');
+
+    const last = makeRecord(["Bag limit 1000g."], pkgMeta, bagItems, {
+      code: baseCode,
+    });
+    const next = makeRecord(["Bag limit 500g."], pkgMeta, bagItems, {
+      code: docCode,
+    });
     const diskText = derivePackageFiles(last).get("package.yaml")!;
     const plan = planPackage({
       record: next,
       last,
       disk,
       diskText,
-      diskCode,
-      rawDiskCode: diskCode,
       extraFiles: new Map(),
       plugins: [],
       lang: "en",
     });
     expect(plan.write).toBeUndefined();
-    expect(plan.record.conflicts).toEqual([{ number: 1, part: CODE_FILE }]);
-    expect(plan.record.wasCode).toBe(baseCode);
+    expect(plan.record.conflicts).toEqual([
+      { number: 1, part: "", field: "code" },
+    ]);
+    expect(plan.record.was?.code).toBe(baseCode);
 
-    // Round-trip record with code, examples, and wasCode.
+    // Round-trip record with code, examples, and was.code.
     const reparsed = parseCreateRecord(formatCreateRecord(plan.record));
     expect(reparsed.ok).toBe(true);
     if (!reparsed.ok) return;
-    expect(reparsed.record.wasCode).toBe(baseCode);
+    expect(reparsed.record.was?.code).toBe(baseCode);
 
     // Listing shows code badge, warning, and conflict text.
     const listing = formatCreateListing({
       idea: "Bag limit 500g.",
       record: plan.record,
       disk,
-      diskCode,
       commands: { dir: "./bag", hasCode: true },
     });
     expect(listing).toContain("(contains code)");
@@ -546,7 +656,6 @@ describe("code/index.js 3-way merge, conflict choices, and world reclassificatio
       record: plan.record,
       choices: { keep: [1] },
       disk,
-      diskCode,
     });
     expect(kept.ok).toBe(true);
     if (!kept.ok) return;
@@ -555,15 +664,12 @@ describe("code/index.js 3-way merge, conflict choices, and world reclassificatio
       last: kept.nextRecord,
       disk,
       diskText,
-      diskCode,
-      rawDiskCode: diskCode,
       extraFiles: new Map(),
       plugins: [],
       lang: "en",
     });
     expect(afterKeep.write).toBeUndefined();
     expect(afterKeep.record.was).toBeUndefined();
-    expect(afterKeep.record.wasCode).toBeUndefined();
 
     // --drop 1 replaces code/index.js with docCode.
     const dropped = applyChoices({
@@ -571,7 +677,6 @@ describe("code/index.js 3-way merge, conflict choices, and world reclassificatio
       record: plan.record,
       choices: { drop: [1] },
       disk,
-      diskCode,
     });
     expect(dropped.ok).toBe(true);
     if (!dropped.ok) return;
@@ -580,8 +685,6 @@ describe("code/index.js 3-way merge, conflict choices, and world reclassificatio
       last: dropped.nextRecord,
       disk,
       diskText,
-      diskCode,
-      rawDiskCode: diskCode,
       extraFiles: new Map(),
       plugins: [],
       lang: "en",
@@ -590,14 +693,11 @@ describe("code/index.js 3-way merge, conflict choices, and world reclassificatio
     expect(afterDrop.write?.packageYaml).toBeUndefined();
 
     // Hand-editing code/index.js to match docCode settles withoutSettled cleanly.
-    const settled = withoutSettled(
-      plan.record,
-      "Bag limit 500g.",
-      disk,
-      docCode,
-    );
+    const settled = withoutSettled(plan.record, "Bag limit 500g.", {
+      ...basePkg,
+      code: docCode,
+    });
     expect(settled.was).toBeUndefined();
-    expect(settled.wasCode).toBeUndefined();
     expect(settled.conflicts).toBeUndefined();
 
     // Reclassifying plugin -> world schedules code/index.js deletion (`code: null`).
@@ -615,10 +715,8 @@ describe("code/index.js 3-way merge, conflict choices, and world reclassificatio
     const reclassPlan = planPackage({
       record: asWorld,
       last,
-      disk,
+      disk: { ...basePkg, code: baseCode },
       diskText,
-      diskCode: baseCode,
-      rawDiskCode: baseCode,
       extraFiles: new Map(),
       plugins: [],
       lang: "en",

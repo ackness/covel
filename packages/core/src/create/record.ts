@@ -30,7 +30,11 @@ import {
   toJson,
 } from "../values.js";
 import { sha256Hex } from "./hash.js";
-import { parseExamples, validatePluginCode } from "./example-schema.js";
+import {
+  CODE_FILE,
+  parseExamples,
+  validatePluginCode,
+} from "./example-schema.js";
 import {
   conflictKey,
   partKey,
@@ -90,7 +94,6 @@ const ROOT_KEYS = [
   "suggestions",
   "rejected",
   "was",
-  "wasCode",
   "conflicts",
 ];
 
@@ -369,13 +372,6 @@ export function parseCreateRecord(text: string): ParseRecordResult {
     root.was === undefined
       ? undefined
       : readPackageData(root.was, "was", errors);
-  const wasCode =
-    root.wasCode === undefined
-      ? undefined
-      : typeof root.wasCode === "string"
-        ? root.wasCode
-        : pushErr(errors, '"wasCode" must be text');
-  if (wasCode !== undefined && !was) errors.push('"wasCode" requires "was"');
   const conflicts =
     root.conflicts === undefined
       ? undefined
@@ -439,7 +435,6 @@ export function parseCreateRecord(text: string): ParseRecordResult {
       suggestions: suggestions!,
       rejected: rejected!,
       ...(was !== undefined ? { was } : {}),
-      ...(wasCode !== undefined ? { wasCode } : {}),
       ...(conflicts && conflicts.length > 0 ? { conflicts } : {}),
     },
   };
@@ -778,7 +773,6 @@ export function formatCreateRecord(record: CreateRecord): string {
     suggestions: record.suggestions.map((s) => ({ ...s })),
     rejected: record.rejected.map((r) => ({ ...r })),
     ...(record.was ? { was: canonicalPackage(record.was) } : {}),
-    ...(record.wasCode !== undefined ? { wasCode: record.wasCode } : {}),
     ...(record.conflicts?.length
       ? {
           conflicts: record.conflicts.map((c) => ({
@@ -816,16 +810,17 @@ function canonicalPackage(data: PackageData): Record<string, Json> {
   return { ...canonicalRecord(head, HEAD_KEY_ORDER), items };
 }
 
-/** Derives decoded `package.yaml` data from a record. */
+/** Derives decoded package data (`package.yaml` header/items + optional `code`) from a record. */
 export const derivePackageData = ({
   package: p,
   start,
   needs,
   suggests,
   items,
+  code,
 }: Pick<
   CreateRecord,
-  "package" | "start" | "needs" | "suggests" | "items"
+  "package" | "start" | "needs" | "suggests" | "items" | "code"
 >): PackageData => ({
   kind: manifestKindOf(p.kind),
   id: p.id,
@@ -837,12 +832,15 @@ export const derivePackageData = ({
     ? { needs: [...new Set(needs)].sort() }
     : {}),
   ...(suggests.length > 0 ? { suggests: [...new Set(suggests)].sort() } : {}),
+  ...(code !== undefined ? { code } : {}),
   items: items.map(({ item }) => serializePackageItem(item)),
 });
 
-/** Serializes `PackageData` to deterministic `package.yaml` text. */
-export const formatPackageYaml = (data: PackageData): string =>
-  `${GENERATED_HEADER}${stringify(canonicalPackage(data), { aliasDuplicateObjects: false, lineWidth: 0 })}`;
+/** Serializes `PackageData` to deterministic `package.yaml` text (excluding `code`). */
+export const formatPackageYaml = (data: PackageData): string => {
+  const { code: _code, ...yamlData } = data;
+  return `${GENERATED_HEADER}${stringify(canonicalPackage(yamlData), { aliasDuplicateObjects: false, lineWidth: 0 })}`;
+};
 
 export type ParsePackageYamlResult =
   | {
@@ -857,6 +855,9 @@ export function parsePackageYaml(text: string): ParsePackageYamlResult {
   const parsed = parseSingleYamlMap(text, GENERATED_PACKAGE_FILE);
   if (!parsed.ok) return parsed;
   const errors: string[] = [];
+  if (Object.hasOwn(parsed.root, "code")) {
+    errors.push(`unknown field "code" (put code in ${CODE_FILE})`);
+  }
   const data = readPackageData(parsed.root, GENERATED_PACKAGE_FILE, errors);
   if (!data || errors.length > 0)
     return {
@@ -1253,6 +1254,8 @@ function readPackageData(
   errors: string[],
 ): PackageData | undefined {
   if (!isRecord(val)) return pushErr(errors, `"${where}" must be a mapping`);
+  if (val.code !== undefined && typeof val.code !== "string")
+    errors.push(`"${where}.code" must be text`);
   if (val.items === undefined) return val;
   if (!Array.isArray(val.items))
     return pushErr(errors, `"${where}.items" must be a list`);

@@ -312,4 +312,39 @@ describe("kit covel create: --allow-code, code/index.js conflicts, and crash rec
     expect(res.stderr).toContain(CODE_FILE);
     expect(res.stderr).toContain("--overwrite");
   });
+
+  it("refuses overwriting hand-edited code/index.js when package.yaml was deleted, unless --overwrite", async () => {
+    const dir = makeDir();
+    writeFileSync(path.join(dir, IDEA_FILE), BAG_IDEA);
+
+    const created = await runCreate({
+      dir,
+      allowCode: true,
+      model: scriptedModel([draft(bagDraft(1000))]),
+    });
+    expect(created.exitCode, created.stderr).toBe(0);
+
+    const handEdited = bagCode(900);
+    writeFileSync(path.join(dir, CODE_FILE), handEdited);
+    rmSync(path.join(dir, GENERATED_PACKAGE_FILE));
+
+    const refused = await runCreate({
+      dir,
+      allowCode: true,
+      model: scriptedModel([]),
+    });
+    expect(refused.exitCode).toBe(1);
+    expect(refused.stderr).toContain(CODE_FILE);
+    expect(refused.stderr).toContain("--overwrite");
+    expect(readFileSync(path.join(dir, CODE_FILE), "utf8")).toBe(handEdited);
+
+    const overwritten = await runCreate({
+      dir,
+      allowCode: true,
+      overwrite: true,
+      model: scriptedModel([]),
+    });
+    expect(overwritten.exitCode, overwritten.stderr).toBe(0);
+    expect(readFileSync(path.join(dir, CODE_FILE), "utf8")).toBe(bagCode(1000));
+  });
 });

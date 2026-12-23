@@ -3,6 +3,7 @@ export {
   createPlayerNameIndex,
   createSecretMatcher,
   describeCondition,
+  describeDynamicActions,
   describeEffect,
   describeRule,
   describeRuleItems,
@@ -39,6 +40,7 @@ export {
   type OpenRuleLock,
   type RuleFindings,
   type RuleLockInspection,
+  type RuleTranslation,
 } from "./lock.js";
 export {
   translateRules,

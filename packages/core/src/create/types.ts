@@ -10,9 +10,9 @@ import type {
   PackageFiles,
   PackageInfo,
 } from "../types.js";
-import type { TranslateRulesResult } from "../rules/index.js";
+import type { RuleTranslation } from "../rules/index.js";
 import type { AuthorExample } from "./example-schema.js";
-import type { CodeLoader, ExampleReport } from "./examples.js";
+import type { CodeLoader } from "./examples.js";
 import type { PackageData } from "./merge.js";
 
 export const IDEA_FILE = "idea.md";
@@ -120,10 +120,8 @@ export interface CreateRecord {
   readonly questions: readonly OpenQuestion[];
   readonly suggestions: readonly OpenSuggestion[];
   readonly rejected: readonly RejectedEntry[];
-  /** Package snapshot `package.yaml` was last written from; present only while the package has not caught up. */
+  /** Package snapshot (`package.yaml` + optional `code`) last written from; present while behind. */
   readonly was?: PackageData;
-  /** Snapshot `code/index.js` was last written from while behind (`was` present). */
-  readonly wasCode?: string;
   /** Open merge conflicts awaiting `--keep` or `--drop`. */
   readonly conflicts?: readonly OpenConflict[];
 }
@@ -132,10 +130,8 @@ export interface OrganizeOptions {
   readonly idea: string;
   readonly record?: CreateRecord;
   readonly plugins?: readonly LoadedPackage[];
-  /** Current parsed `package.yaml` on disk; omitted on first run or `--overwrite`. */
+  /** Current parsed package on disk (including `code` if present); omitted on first run or `--overwrite`. */
   readonly disk?: PackageData;
-  /** Current `code/index.js` on disk; omitted on first run or `--overwrite`. */
-  readonly diskCode?: string;
   /** Existing `covel.lock.yaml` on disk so already-translated rules are reused for examples. */
   readonly lockYaml?: string;
   /** Other package files in the folder (never modified by `covel create`). */
@@ -157,8 +153,7 @@ export type OrganizeResult =
       readonly ok: true;
       readonly record: CreateRecord;
       /** Rules translated while verifying examples, ready to save unconfirmed without re-translating. */
-      readonly translations?: TranslateRulesResult["translations"];
-      readonly exampleReports?: readonly ExampleReport[];
+      readonly translations?: ReadonlyMap<string, RuleTranslation>;
     }
   | {
       readonly ok: false;

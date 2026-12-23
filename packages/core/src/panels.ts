@@ -22,14 +22,15 @@ import {
   stepsOfItem,
   type EffectFailure,
 } from "./triggers/index.js";
-import type {
-  Json,
-  Library,
-  OtherItem,
-  StateItem,
-  TypeItem,
-  ViewButton,
-  ViewItem,
+import {
+  PLAYER,
+  type Json,
+  type Library,
+  type OtherItem,
+  type StateItem,
+  type TypeItem,
+  type ViewButton,
+  type ViewItem,
 } from "./types.js";
 import { isRecord } from "./values.js";
 
@@ -55,6 +56,49 @@ export type PressResult =
       /** Present with "refused" only for public `on: give` check refusals. */
       readonly reason?: string;
     };
+
+const PRESS_REFUSAL_TEXT: Readonly<
+  Record<PressRefusal, readonly [zh: string, en: string]>
+> = {
+  unsettled: ["上一回合还没记录完", "last turn is not settled yet"],
+  stale: ["游戏进度已变化，请重试", "the game moved on; try again"],
+  unconfirmed: ["还没确认", "not confirmed by the author yet"],
+  unfinished: ["步骤还没完成", "finish all steps first"],
+  used: ["已经用过", "already used"],
+  condition: ["条件不满足", "requirements are not met right now"],
+  lacking: ["缺少所需物品", "missing required items"],
+  refused: ["暂时无法执行", "cannot be used right now"],
+};
+
+/** Renders a failed panel button press in plain Chinese or English. */
+export function formatPressRefusal(
+  pr: Pick<
+    Extract<PressResult, { readonly ok: false }>,
+    "refusal" | "lacking" | "reason"
+  >,
+  library: Library,
+  lang: "zh" | "en",
+): string {
+  const zh = lang === "zh";
+  if (pr.reason) return pr.reason.replace(/\s+/g, " ").trim();
+  if (pr.refusal === "lacking" && pr.lacking?.length) {
+    return pr.lacking
+      .map((s) => {
+        const who =
+          s.who === PLAYER
+            ? zh
+              ? "玩家"
+              : "Player"
+            : (library.items.get(s.who)?.name ?? s.who);
+        const thing = library.items.get(s.thing)?.name ?? s.thing;
+        return zh
+          ? `${who}缺少 ${thing} ×${s.missing}`
+          : `${who} is short ${s.missing} ${thing}`;
+      })
+      .join(zh ? "；" : "; ");
+  }
+  return PRESS_REFUSAL_TEXT[pr.refusal][zh ? 0 : 1];
+}
 
 export interface PanelButton {
   readonly text: string;

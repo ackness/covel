@@ -143,13 +143,12 @@ export function loadPackageLibs(
   data: PackageData,
   extraFiles: PackageFiles,
   withPackages: readonly LoadedPackage[],
-  hasCode = false,
 ) {
   const files = new Map([
     [GENERATED_PACKAGE_FILE, formatPackageYaml(data)],
     ...extraFiles,
   ]);
-  if (hasCode) files.set(CODE_FILE, "");
+  if (typeof data.code === "string") files.set(CODE_FILE, "");
   const loaded = loadPackage(files);
   const needs = new Set(loaded.info?.needs ?? []);
   const targetWorld = withPackages.find((p) => p.info?.kind === "world");
@@ -233,7 +232,6 @@ function draftIssues(options: DraftCheckOptions): DraftIssue[] {
       fromPackageMap(draftMap),
       author?.extraFiles ?? new Map(),
       plugins,
-      record.code !== undefined,
     );
   const { issues: tableIssues, material } = unfitRows(withPlugins, options);
   const found: RawIssue[] = [

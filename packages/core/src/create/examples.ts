@@ -2,28 +2,36 @@
  * Runs author examples in the real game engine (`openGame`, `random: () => 0`,
  * silent judge, in-memory store) and formats step-by-step plain-language results.
  */
-import { parse, stringify } from "yaml";
+import { stringify } from "yaml";
 import { buildRuntimeRegistry } from "../agents/index.js";
-import { openGame, type Game, type PressResult } from "../game.js";
+import { openGame, type Game } from "../game.js";
 import {
-  buildLibrary,
   findType,
   loadPackage,
+  locate,
   LOCK_FILE,
+  resolveHolder,
+  unresolved,
 } from "../items/index.js";
 import { readWhen } from "../items/trigger-read.js";
 import { resolveCond } from "../items/trigger-resolve.js";
 import { memoryStore, silentJudge } from "../memory-store.js";
+import { formatPressRefusal } from "../panels.js";
 import {
+  confirmRules,
   describeCondition,
+  describeDynamicActions,
   flatText,
+  mergeRuleLock,
+  translateRules,
+  type DescribeContext,
   type PlainLanguage,
+  type RuleTranslation,
 } from "../rules/index.js";
 import { Draft, foldLog } from "../state/index.js";
 import { evaluateCondition, isEventTrigger } from "../triggers/index.js";
 import {
   NONE,
-  PLAYER,
   type Json,
   type Library,
   type LoadedPackage,
@@ -34,7 +42,12 @@ import {
   type PackageFiles,
   type TypeItem,
 } from "../types.js";
-import { isRecord, sameJson } from "../values.js";
+import {
+  isRecord,
+  MAX_THING_COUNT,
+  parsePositiveInt,
+  sameJson,
+} from "../values.js";
 import { say } from "./choices.js";
 import {
   CODE_FILE,
@@ -42,7 +55,8 @@ import {
   type AuthorExample,
   type ExampleStep,
 } from "./example-schema.js";
-import { GENERATED_PACKAGE_FILE } from "./types.js";
+import { derivePackageFiles } from "./record.js";
+import { GENERATED_PACKAGE_FILE, type CreateRecord } from "./types.js";
 
 const EXAMPLE_WORLD = "example";
 const YAML_OPTS = { aliasDuplicateObjects: false, lineWidth: 0 } as const;
@@ -58,7 +72,7 @@ export type CodeLoader = (
 export interface ExampleStepReport {
   readonly action: string;
   readonly outcome: string;
-  /** Present when the actual outcome disagrees with the example's expectation. */
+  /** Present when the step is invalid or disagrees with the example's expectation. */
   readonly mismatch?: string;
 }
 
@@ -78,28 +92,6 @@ export interface RunExamplesOptions {
   readonly lang: PlainLanguage;
 }
 
-/** Returns a copy of `lockYaml` with every translated rule/effect confirmed in memory only. */
-export function confirmLockInMemory(lockYaml: string): string {
-  const doc = parse(lockYaml) as unknown;
-  if (!isRecord(doc)) return lockYaml;
-  const mark = (list: Json | undefined) =>
-    Array.isArray(list)
-      ? list.map((e) =>
-          isRecord(e) && e.missing === undefined
-            ? { ...e, confirmed: true }
-            : e,
-        )
-      : list;
-  return stringify(
-    {
-      ...doc,
-      ...(doc.rules !== undefined ? { rules: mark(doc.rules) } : {}),
-      ...(doc.effects !== undefined ? { effects: mark(doc.effects) } : {}),
-    },
-    YAML_OPTS,
-  );
-}
-
 /** Builds a tiny synthetic world package for a generic plugin's example `items`. */
 function buildMiniWorld(
   rawItems: readonly Readonly<Record<string, Json>>[] | undefined,
@@ -108,17 +100,17 @@ function buildMiniWorld(
   const items = rawItems ? [...rawItems] : [];
   let start = items.find((i) => i.type === "place" && typeof i.id === "string")
     ?.id as string | undefined;
-  if (!start) {
-    start = "room";
-    items.unshift({ type: "place", id: start, name: "Room" });
-  }
+  if (!start)
+    items.unshift({ type: "place", id: (start = "room"), name: "Room" });
   const lockEffects: Record<string, Json>[] = [];
   const cleanItems = items.map((raw) => {
-    const rawType = typeof raw.type === "string" ? raw.type.trim() : "";
-    const found = rawType ? findType(types, rawType, EXAMPLE_WORLD) : undefined;
+    const found =
+      typeof raw.type === "string"
+        ? findType(types, raw.type.trim(), EXAMPLE_WORLD)
+        : undefined;
     if (!found?.ok) return raw;
     const after = Object.entries(found.type.fields).find(
-      ([, spec]) => spec.means === "event",
+      ([, s]) => s.means === "event",
     )?.[0];
     const copy: Record<string, Json> = { ...raw };
     for (const [field, spec] of Object.entries(found.type.fields)) {
@@ -135,20 +127,68 @@ function buildMiniWorld(
     }
     return copy;
   });
-  const pkgYaml = stringify(
-    {
-      kind: "world",
-      id: EXAMPLE_WORLD,
-      name: "Example",
-      start,
-      items: cleanItems,
-    },
-    YAML_OPTS,
-  );
-  const files = new Map<string, string>([[GENERATED_PACKAGE_FILE, pkgYaml]]);
+  const pkg = {
+    kind: "world",
+    id: EXAMPLE_WORLD,
+    name: "Example",
+    start,
+    items: cleanItems,
+  };
+  const files = new Map([[GENERATED_PACKAGE_FILE, stringify(pkg, YAML_OPTS)]]);
   if (lockEffects.length > 0)
     files.set(LOCK_FILE, stringify({ effects: lockEffects }, YAML_OPTS));
   return loadPackage(files);
+}
+
+/** Translates pending rules (caching across retries) and runs `record.examples` in memory. */
+export async function verifyDraftExamples(opts: {
+  readonly record: CreateRecord;
+  readonly extraFiles?: PackageFiles;
+  readonly plugins: readonly LoadedPackage[];
+  readonly lockYaml?: string;
+  readonly loadCode?: CodeLoader;
+  readonly withCode?: ReadonlyMap<string, PackageCode>;
+  readonly model: Model;
+  readonly signal: AbortSignal;
+  readonly lang: PlainLanguage;
+  readonly cache: Map<string, RuleTranslation>;
+}): Promise<
+  { readonly ok: true } | { readonly ok: false; readonly errors: string[] }
+> {
+  const { record, plugins, cache } = opts;
+  if (!record.examples?.length) return { ok: true };
+  const files = new Map([
+    ...(opts.extraFiles ?? []),
+    ...derivePackageFiles(record),
+  ]);
+  if (opts.lockYaml !== undefined) files.set(LOCK_FILE, opts.lockYaml);
+  if (record.code !== undefined) files.set(CODE_FILE, "");
+  const apply = () => {
+    const m = cache.size
+      ? mergeRuleLock({ files, withPackages: plugins, translations: cache })
+      : undefined;
+    if (m?.ok) files.set(LOCK_FILE, m.lockYaml);
+  };
+  apply();
+  const tr = await translateRules({
+    files,
+    withPackages: plugins,
+    model: opts.model,
+    signal: opts.signal,
+  });
+  for (const [k, v] of tr.translations) cache.set(k, v);
+  apply();
+  const ex = await runExamples({
+    packageFiles: files,
+    withPackages: plugins,
+    code: record.code,
+    loadCode: opts.loadCode,
+    withCode: opts.withCode,
+    examples: record.examples,
+    lang: opts.lang,
+  });
+  const errors = [...tr.errors, ...ex.failures];
+  return errors.length > 0 ? { ok: false, errors } : { ok: true };
 }
 
 /** Runs every example through `openGame` and returns author reports and failure messages. */
@@ -168,16 +208,18 @@ export async function runExamples(options: RunExamplesOptions): Promise<{
   });
 
   const files = new Map(options.packageFiles);
-  const rawLock = files.get(LOCK_FILE);
-  if (rawLock !== undefined) files.set(LOCK_FILE, confirmLockInMemory(rawLock));
   if (options.code !== undefined) files.set(CODE_FILE, "");
+  if (files.has(LOCK_FILE)) {
+    const confirmed = confirmRules(files, "all", withPackages);
+    if (confirmed.ok) files.set(LOCK_FILE, confirmed.lockYaml);
+  }
   const targetPkg = loadPackage(files);
   const pkgId = targetPkg.info?.id ?? "package";
 
   const codeMap = new Map<string, PackageCode>(options.withCode ?? []);
   if (options.code !== undefined) {
-    const syntaxErr = validatePluginCode(options.code);
-    if (syntaxErr) return failAll(syntaxErr);
+    const err = validatePluginCode(options.code);
+    if (err) return failAll(err);
     if (!options.loadCode) return failAll("code loader is unavailable");
     const loaded = await options.loadCode(pkgId, options.code);
     if (!loaded.ok) return failAll(loaded.error);
@@ -190,81 +232,287 @@ export async function runExamples(options: RunExamplesOptions): Promise<{
   const withWorld = withPackages.find((p) => p.info?.kind === "world");
   const withPlugins = withPackages.filter((p) => p.info?.kind === "plugin");
   const isWorld = targetPkg.info?.kind === "world";
-  const isExt =
+  const extWorld =
     !isWorld &&
-    Boolean(
-      withWorld?.info && targetPkg.info?.needs.includes(withWorld.info.id),
-    );
-  const worldId = isWorld ? pkgId : isExt ? withWorld!.info!.id : EXAMPLE_WORLD;
+    withWorld?.info &&
+    targetPkg.info?.needs.includes(withWorld.info.id)
+      ? withWorld
+      : undefined;
+  const worldId = isWorld ? pkgId : (extWorld?.info!.id ?? EXAMPLE_WORLD);
 
   const reports: ExampleReport[] = [];
   const failures: string[] = [];
   for (const ex of examples) {
-    const packages = isWorld
-      ? [targetPkg, ...withPlugins]
-      : isExt
-        ? [withWorld!, targetPkg, ...withPlugins]
-        : [buildMiniWorld(ex.items, allTypes), targetPkg, ...withPlugins];
-    const report = await runOneExample(ex, {
-      packages,
-      code: codeMap,
+    const base = isWorld
+      ? []
+      : [extWorld ?? buildMiniWorld(ex.items, allTypes)];
+    const r = await runOneExample(
+      ex,
+      [...base, targetPkg, ...withPlugins],
+      codeMap,
       pkgId,
       worldId,
       lang,
-    });
-    reports.push(report);
-    if (report.setupError) {
-      failures.push(`example "${ex.title}": ${report.setupError}`);
-    } else {
-      report.steps.forEach((s, i) => {
+    );
+    reports.push(r);
+    if (r.setupError) failures.push(`example "${ex.title}": ${r.setupError}`);
+    else
+      r.steps.forEach((s, i) => {
         if (s.mismatch)
           failures.push(
             `example "${ex.title}" step ${i + 1} (${s.action}): ${s.mismatch} (actual: ${s.outcome})`,
           );
       });
-    }
   }
   return { reports, failures };
 }
 
-interface QueuedCall {
-  readonly tool: string;
-  readonly input: Json;
-  readonly lookRef?: string;
-  looked?: boolean;
-  called?: boolean;
-  reply?: string;
+type ToolPlan =
+  | { readonly say: string; readonly error: string }
+  | {
+      readonly say: string;
+      readonly tool: string;
+      readonly input: Json;
+      readonly lookRef?: string;
+      readonly mayBeNoop?: boolean;
+      readonly happened: (e: LogEvent) => boolean;
+    };
+
+function resolveItem(
+  lib: Library,
+  raw: Json | undefined,
+  kind?: "thing" | "view",
+) {
+  const s = typeof raw === "string" ? raw.trim() : "";
+  if (!s)
+    return { ok: false as const, reason: `missing ${kind ?? "item"} name` };
+  const res = lib.resolve(s, undefined, kind ? [kind] : undefined);
+  if (!res.ok) {
+    const u = unresolved(kind ?? "item", s, res);
+    return {
+      ok: false as const,
+      reason: u.hint ? `${u.reason} (${u.hint})` : u.reason,
+    };
+  }
+  return kind && lib.items.get(res.ref)?.type !== kind
+    ? { ok: false as const, reason: `"${s}" is not a ${kind}` }
+    : res;
+}
+
+function resolveEvent(
+  lib: Library,
+  raw: string,
+  worldId: string,
+  pkgId: string,
+) {
+  const direct = [raw, `${worldId}#${raw}`, `${pkgId}#${raw}`].find((c) =>
+    lib.triggers.has(c),
+  );
+  if (direct) return direct;
+  const hits = [...lib.triggers.values()].filter(
+    (tr) => isEventTrigger(tr) && tr.id === raw,
+  );
+  return hits.length === 1 ? hits[0]!.ref : undefined;
+}
+
+function planToolStep(
+  step: ExampleStep,
+  lib: Library,
+  pkgId: string,
+  worldId: string,
+  registry: ReturnType<typeof buildRuntimeRegistry>,
+  dctx: DescribeContext,
+): ToolPlan {
+  const t = (zh: string, en: string) => say(dctx.language, zh, en);
+  if (step.give) {
+    const { thing, from, to, count } = step.give;
+    const n = count === undefined ? 1 : parsePositiveInt(count);
+    const th = resolveItem(lib, thing, "thing");
+    const h = { allowNone: true, places: true };
+    const fr = resolveHolder(lib, typeof from === "string" ? from : "", h);
+    const toR = resolveHolder(lib, typeof to === "string" ? to : "", h);
+    const err =
+      (!th.ok && th.reason) ||
+      (!fr.ok && fr.reason) ||
+      (!toR.ok && toR.reason) ||
+      ((n === undefined || n > MAX_THING_COUNT) &&
+        "give.count must be a whole number >= 1") ||
+      (fr.ok &&
+        toR.ok &&
+        fr.ref === NONE &&
+        toR.ref === NONE &&
+        'give cannot have both from and to as "none"');
+    if (err || !th.ok || !fr.ok || !toR.ok || n === undefined)
+      return { say: t("转移物品", "Give"), error: err || "invalid give step" };
+    const give = { thing: th.ref, from: fr.ref, to: toR.ref, count: n };
+    return {
+      say: describeDynamicActions([{ kind: "give", ...give }], dctx),
+      tool: "give",
+      input: { gives: [give], why: "example" },
+      mayBeNoop: true,
+      happened: (e) => e.type === "give",
+    };
+  }
+  if (step.change) {
+    const s =
+      typeof step.change.state === "string" ? step.change.state.trim() : "";
+    const ops = ["set", "add", "push", "remove"].filter(
+      (k) => step.change![k] !== undefined,
+    );
+    const chRaw = step.change.character;
+    const ch =
+      chRaw !== undefined
+        ? resolveHolder(lib, typeof chRaw === "string" ? chRaw : "", {
+            places: false,
+          })
+        : undefined;
+    const loc =
+      s && (!ch || ch.ok)
+        ? locate(lib, ch?.ok ? `${s}[${ch.ref}]` : s)
+        : undefined;
+    const badAdd =
+      step.change.add !== undefined &&
+      (typeof step.change.add !== "number" ||
+        !Number.isFinite(step.change.add));
+    const err =
+      (!s && "missing state name") ||
+      (ch && !ch.ok && ch.reason) ||
+      (loc && !loc.ok && loc.reason) ||
+      (ops.length !== 1 &&
+        "change needs exactly one of set, add, push, remove") ||
+      (badAdd && "change.add must be a finite number");
+    if (err || !loc?.ok)
+      return {
+        say: t("修改状态", "Change state"),
+        error: err || "invalid change step",
+      };
+    const name = flatText(loc.state.name);
+    return {
+      say: t(`修改「${name}」`, `Change ${name}`),
+      tool: "change",
+      input: { changes: [{ ...step.change, why: "example" }] },
+      mayBeNoop: true,
+      happened: (e) => e.type === "change",
+    };
+  }
+  if (step.event !== undefined) {
+    const evRef = resolveEvent(lib, step.event, worldId, pkgId);
+    const trig = evRef ? lib.triggers.get(evRef) : undefined;
+    const label = flatText(trig?.event ?? trig?.name ?? step.event);
+    const action = t(`发生「${label}」`, `Event "${label}"`);
+    if (!evRef || !trig)
+      return { say: action, error: `unknown event "${step.event}"` };
+    let caseNum: number | undefined;
+    if (step.case !== undefined) {
+      if (
+        typeof step.case === "number" &&
+        Number.isInteger(step.case) &&
+        step.case >= 1 &&
+        step.case <= trig.outcomes.length
+      )
+        caseNum = step.case;
+      else if (typeof step.case === "string") {
+        const idx = trig.outcomes.findIndex((o) => o.if === step.case);
+        if (idx >= 0) caseNum = idx + 1;
+      }
+      if (caseNum === undefined)
+        return { say: action, error: `unknown case "${String(step.case)}"` };
+    }
+    return {
+      say: action,
+      tool: "settle",
+      input: {
+        events: [
+          {
+            event: evRef,
+            happened: true,
+            ...(caseNum ? { case: caseNum } : {}),
+            because: "example",
+          },
+        ],
+        held: [],
+      },
+      happened: (e) =>
+        e.type === "trigger" && e.trigger === evRef && e.status === "fired",
+    };
+  }
+  const name = step.call!;
+  const action = t(`调用「${name}」`, `Call "${name}"`);
+  const found = lib.resolveRuntime(name, undefined);
+  const tool = found.ok ? registry.toolNameOf.get(found.ref) : undefined;
+  if (!found.ok || !tool)
+    return { say: action, error: `unknown call runtime "${name}"` };
+  return {
+    say: action,
+    tool,
+    input: step.input ?? {},
+    lookRef: found.ref,
+    happened: (e) => e.type === "call" && e.runtime === found.ref,
+  };
+}
+
+function checkThen(
+  raw: Readonly<Record<string, Json>>,
+  entries: readonly LogEntry[],
+  lib: Library,
+  pkgId: string,
+  worldId: string,
+  dctx: DescribeContext,
+): string | undefined {
+  const errs: string[] = [];
+  const cond = readWhen(raw, (m) => (errs.push(m), undefined));
+  const needs = new Set(lib.packages.map((p) => p.id));
+  const resolveFrom = (from: string) => {
+    const e: string[] = [];
+    const res = cond
+      ? resolveCond(
+          cond,
+          { from, kind: "plugin", needs, library: lib },
+          (m) => (e.push(m), undefined),
+        )
+      : undefined;
+    return { res, errs: e };
+  };
+  let resolved = resolveFrom(worldId);
+  if (resolved.errs.length > 0 && pkgId !== worldId) {
+    const alt = resolveFrom(pkgId);
+    if (alt.errs.length === 0) resolved = alt;
+  }
+  if (errs.length + resolved.errs.length > 0 || !resolved.res)
+    return `invalid condition: ${[...errs, ...resolved.errs].join("; ")}`;
+  const st = foldLog(entries);
+  if (evaluateCondition(resolved.res, new Draft(lib, st, st.turn)) === true)
+    return undefined;
+  const exp = describeCondition(resolved.res, dctx);
+  return say(dctx.language, `当初预期：${exp}`, `expected: ${exp}`);
 }
 
 async function runOneExample(
   ex: AuthorExample,
-  ctx: {
-    readonly packages: readonly LoadedPackage[];
-    readonly code: ReadonlyMap<string, PackageCode>;
-    readonly pkgId: string;
-    readonly worldId: string;
-    readonly lang: PlainLanguage;
-  },
+  packages: readonly LoadedPackage[],
+  code: ReadonlyMap<string, PackageCode>,
+  pkgId: string,
+  worldId: string,
+  lang: PlainLanguage,
 ): Promise<ExampleReport> {
-  const { packages, code, pkgId, worldId, lang } = ctx;
+  const t = (zh: string, en: string) => say(lang, zh, en);
   const fail = (setupError: string): ExampleReport => ({
     title: ex.title,
     setupError,
     steps: [],
   });
-  const fatal = buildLibrary(packages, { code }).problems.find(
-    (p) =>
-      p.level === "error" &&
-      (p.package === pkgId || p.package === worldId || !p.package),
-  );
-  if (fatal)
-    return fail(`${fatal.item ? `${fatal.item}: ` : ""}${fatal.message}`);
-
-  let queued: QueuedCall | null = null;
-  const emptySettle = () => ({
+  let queued: {
+    tool: string;
+    input: Json;
+    lookRef?: string;
+    looked?: boolean;
+    called?: boolean;
+    reply?: string;
+  } | null = null;
+  const settleCall = {
     text: "",
     toolCalls: [{ id: "s0", name: "settle", input: { events: [], held: [] } }],
-  });
+  };
   const host: Model = async (req) => {
     const last = req.messages.at(-1);
     if (queued?.called && last?.role === "tool" && queued.reply === undefined)
@@ -272,11 +520,11 @@ async function runOneExample(
     const forced =
       typeof req.toolChoice === "object" ? req.toolChoice.tool : undefined;
     if (queued && !queued.called) {
-      if (queued.tool !== "settle" && forced === "settle") return emptySettle();
+      if (queued.tool !== "settle" && forced === "settle") return settleCall;
       if (
         queued.lookRef &&
         !queued.looked &&
-        !req.tools.some((t) => t.name === queued!.tool)
+        !req.tools.some((x) => x.name === queued!.tool)
       ) {
         queued.looked = true;
         return {
@@ -292,9 +540,7 @@ async function runOneExample(
         toolCalls: [{ id: "act", name: queued.tool, input: queued.input }],
       };
     }
-    return forced === "settle"
-      ? emptySettle()
-      : { text: "Done.", toolCalls: [] };
+    return forced === "settle" ? settleCall : { text: "Done.", toolCalls: [] };
   };
   const keeper: Model = async () => ({
     text: "",
@@ -313,6 +559,13 @@ async function runOneExample(
       models: { host, keeper, judge: silentJudge },
       language: lang === "zh" ? "zh-CN" : "en",
     });
+    const fatal = g.library.problems.find(
+      (p) =>
+        p.level === "error" &&
+        (p.package === pkgId || p.package === worldId || !p.package),
+    );
+    if (fatal)
+      return fail(`${fatal.item ? `${fatal.item}: ` : ""}${fatal.message}`);
     const pending = g.pending();
     if (pending.packages.length > 0 || pending.conflicts.length > 0) {
       const replacing = Object.fromEntries(
@@ -326,362 +579,175 @@ async function runOneExample(
       if (!agreed.ok) return fail(agreed.reason);
     }
     const started = await (await g.start()).settled;
-    if (!started.ok) {
+    if (!started.ok)
       return fail(
         started.problems.find((p) => p.level === "error")?.message ??
           "opening turn failed",
       );
-    }
   } catch (err) {
     return fail(err instanceof Error ? err.message : String(err));
   }
 
-  const registry = buildRuntimeRegistry(g.library);
-  const playQueued = async (tool: string, input: Json, lookRef?: string) => {
-    queued = { tool, input, lookRef };
-    const settled = await (await g.play([{ text: "step" }])).settled;
-    const reply = queued.reply ?? "";
-    queued = null;
-    return {
-      reply,
-      error: settled.problems.find((p) => p.level === "error")?.message,
-    };
+  const lib = g.library;
+  const registry = buildRuntimeRegistry(lib);
+  const dctx: DescribeContext = {
+    packageId: worldId,
+    library: lib,
+    language: lang,
   };
-
   const steps: ExampleStepReport[] = [];
+
   for (const step of ex.steps) {
     const beforeLen = (await store.read("ex")).entries.length;
-    steps.push(
-      await runStep(step, {
-        g,
-        store,
-        beforeLen,
-        pkgId,
-        worldId,
-        lang,
-        registry,
-        playQueued,
-        clearQueued: () => (queued = null),
-      }),
-    );
+    let action = "";
+    let stepError: string | undefined;
+    let refused = false;
+    let reason: string | undefined;
+    let callOutput: Json | undefined;
+    let toolPlan: Exclude<ToolPlan, { readonly error: string }> | undefined;
+    let toolRes:
+      { readonly reply: string; readonly error?: string } | undefined;
+
+    if (step.wait !== undefined) {
+      action = t(
+        `经过 ${step.wait} 回合`,
+        `Wait ${step.wait} ${step.wait === 1 ? "turn" : "turns"}`,
+      );
+      for (let i = 0; i < step.wait; i++) {
+        queued = null;
+        await (
+          await g.play([{ text: "wait" }])
+        ).settled;
+      }
+    } else if (step.press) {
+      const v = resolveItem(lib, step.press.view, "view");
+      const it = resolveItem(lib, step.press.item);
+      const vItem = v.ok ? lib.items.get(v.ref) : undefined;
+      const tItem = it.ok ? lib.items.get(it.ref) : undefined;
+      const btn = vItem?.type === "view" ? vItem.button?.text : undefined;
+      const vName = flatText(vItem?.name ?? String(step.press.view ?? ""));
+      const iName = flatText(tItem?.name ?? String(step.press.item ?? ""));
+      action = btn
+        ? t(
+            `在「${vName}」点「${iName}」的「${btn}」`,
+            `Press "${btn}" on ${iName} (${vName})`,
+          )
+        : t(`在「${vName}」点「${iName}」`, `Press ${iName} (${vName})`);
+      if (!v.ok) stepError = v.reason;
+      else if (vItem?.type !== "view" || !vItem.button)
+        stepError = `panel "${String(step.press.view)}" has no button`;
+      else if (!it.ok) stepError = it.reason;
+      else if (tItem?.type !== "other" || tItem.definedBy !== vItem.list)
+        stepError = `"${String(step.press.item)}" is not in panel "${String(step.press.view)}"`;
+      else {
+        const pr = await g.press({ view: v.ref, item: it.ref });
+        if (!pr.ok) {
+          refused = true;
+          reason = formatPressRefusal(pr, lib, lang);
+        }
+      }
+    } else {
+      const plan = planToolStep(step, lib, pkgId, worldId, registry, dctx);
+      action = plan.say;
+      if ("error" in plan) stepError = plan.error;
+      else {
+        toolPlan = plan;
+        queued = { tool: plan.tool, input: plan.input, lookRef: plan.lookRef };
+        const settled = await (await g.play([{ text: "step" }])).settled;
+        toolRes = {
+          reply: queued.reply ?? "",
+          error: settled.problems.find((p) => p.level === "error")?.message,
+        };
+        queued = null;
+      }
+    }
+
+    const allEntries = (await store.read("ex")).entries;
+    const stepEvents = allEntries.slice(beforeLen).map((e) => e.event);
+    if (toolPlan && toolRes) {
+      const hit = stepEvents.find(toolPlan.happened);
+      if (/^Error:/i.test(toolRes.reply)) {
+        // Tool `Error:` means broken example input or runtime failure, never a rule refusal.
+        stepError = toolRes.error ?? stripPrefix(toolRes.reply);
+      } else if (hit) {
+        if (hit.type === "call") callOutput = hit.output;
+      } else if (!toolPlan.mayBeNoop || /^Refused\b/i.test(toolRes.reply)) {
+        refused = true;
+        const trigRef = stepEvents.find(
+          (e) => e.type === "trigger" && e.status === "refused",
+        );
+        reason =
+          (trigRef?.type === "trigger" && trigRef.reason) ||
+          toolRes.error ||
+          stripPrefix(toolRes.reply.split("\n")[0] ?? "");
+      }
+    }
+
+    if (stepError !== undefined) {
+      steps.push({
+        action,
+        outcome: t(`步骤有误：${stepError}`, `step error: ${stepError}`),
+        mismatch: stepError,
+      });
+      continue;
+    }
+
+    const effects = summarizeEvents(stepEvents, dctx, lang);
+    const outcome = refused
+      ? t(
+          `拒绝：${reason || "无法执行"}`,
+          `refused: ${reason || "not allowed"}`,
+        )
+      : [
+          callOutput !== undefined ? formatCallOutput(callOutput) : "",
+          effects === action ? "" : effects,
+        ]
+          .filter(Boolean)
+          .join("; ") || t("成功", "ok");
+
+    const mismatches: string[] = [];
+    if ((step.refused === true) !== refused) {
+      mismatches.push(
+        step.refused
+          ? t(
+              "原本预期会被拒绝，实际执行成功",
+              "expected refusal, but it succeeded",
+            )
+          : t(
+              `原本预期成功，实际被拒绝（${reason ?? "原因不明"}）`,
+              `expected to succeed, but was refused (${reason ?? "unknown reason"})`,
+            ),
+      );
+    }
+    if (step.returns !== undefined && !refused) {
+      if (!isRecord(callOutput))
+        mismatches.push(
+          t(
+            `返回值不符合预期（实际：${formatCallOutput(callOutput ?? null)}）`,
+            `expected object return, got ${formatCallOutput(callOutput ?? null)}`,
+          ),
+        );
+      else
+        for (const [k, exp] of Object.entries(step.returns))
+          if (!sameJson(callOutput[k], exp))
+            mismatches.push(
+              t(
+                `返回 ${k} 预期为 ${JSON.stringify(exp)}，实际为 ${JSON.stringify(callOutput[k])}`,
+                `expected ${k} = ${JSON.stringify(exp)}, got ${JSON.stringify(callOutput[k])}`,
+              ),
+            );
+    }
+    if (step.then !== undefined) {
+      const err = checkThen(step.then, allEntries, lib, pkgId, worldId, dctx);
+      if (err) mismatches.push(err);
+    }
+    steps.push({
+      action,
+      outcome,
+      ...(mismatches.length > 0 ? { mismatch: mismatches.join("; ") } : {}),
+    });
   }
   return { title: ex.title, steps };
-}
-
-interface StepContext {
-  readonly g: Game;
-  readonly store: ReturnType<typeof memoryStore>;
-  readonly beforeLen: number;
-  readonly pkgId: string;
-  readonly worldId: string;
-  readonly lang: PlainLanguage;
-  readonly registry: ReturnType<typeof buildRuntimeRegistry>;
-  readonly playQueued: (
-    tool: string,
-    input: Json,
-    lookRef?: string,
-  ) => Promise<{ readonly reply: string; readonly error?: string }>;
-  readonly clearQueued: () => void;
-}
-
-async function runStep(
-  step: ExampleStep,
-  ctx: StepContext,
-): Promise<ExampleStepReport> {
-  const { g, store, beforeLen, pkgId, worldId, lang, registry } = ctx;
-  const lib = g.library;
-  const label = (ref: string) => nameOf(ref, lib, lang);
-  const item = (raw: string) => resolveItemRef(raw, lib, worldId, pkgId);
-  const t = (zh: string, en: string) => say(lang, zh, en);
-
-  let action = "";
-  let refused = false;
-  let reason: string | undefined;
-  let toolCheck:
-    | {
-        readonly kind: "give" | "change";
-        readonly reply: string;
-        readonly error?: string;
-      }
-    | {
-        readonly kind: "event" | "call";
-        readonly ref: string;
-        readonly reply: string;
-        readonly error?: string;
-      }
-    | undefined;
-
-  if (step.press) {
-    const viewRef = resolvePanelRef(step.press.view, lib, pkgId);
-    const itemRef = item(step.press.item);
-    const viewItem = lib.items.get(viewRef);
-    const btn = viewItem?.type === "view" ? viewItem.button?.text : undefined;
-    action = btn
-      ? t(
-          `在「${label(viewRef)}」点「${label(itemRef)}」的「${btn}」`,
-          `Press "${btn}" on ${label(itemRef)} (${label(viewRef)})`,
-        )
-      : t(
-          `在「${label(viewRef)}」点「${label(itemRef)}」`,
-          `Press ${label(itemRef)} (${label(viewRef)})`,
-        );
-    const pr = await g.press({ view: viewRef, item: itemRef });
-    if (!pr.ok) {
-      refused = true;
-      reason = formatPressRefusal(pr, lib, lang);
-    }
-  } else if (step.give) {
-    const { thing, from, to, count = 1 } = step.give;
-    action = t(
-      `${label(item(from))} → ${label(item(to))} ${label(item(thing))} ×${count}`,
-      `${label(item(from))} -> ${label(item(to))}: ${count} ${label(item(thing))}`,
-    );
-    toolCheck = {
-      kind: "give",
-      ...(await ctx.playQueued("give", {
-        gives: [{ thing, from, to, count }],
-        why: "example",
-      })),
-    };
-  } else if (step.change) {
-    action = t(
-      `修改「${label(item(step.change.state))}」`,
-      `Change ${label(item(step.change.state))}`,
-    );
-    toolCheck = {
-      kind: "change",
-      ...(await ctx.playQueued("change", {
-        changes: [{ ...step.change, why: "example" }],
-      })),
-    };
-  } else if (step.event !== undefined) {
-    const evRef = resolveEventRef(step.event, lib, worldId, pkgId);
-    const trig = evRef ? lib.triggers.get(evRef) : undefined;
-    action = t(
-      `发生「${flatText(trig?.event ?? trig?.name ?? step.event)}」`,
-      `Event "${flatText(trig?.event ?? trig?.name ?? step.event)}"`,
-    );
-    if (!evRef || !trig) {
-      refused = true;
-      reason = `unknown event "${step.event}"`;
-    } else {
-      const caseNum =
-        typeof step.case === "number"
-          ? step.case
-          : typeof step.case === "string"
-            ? trig.outcomes.findIndex((o) => o.if === step.case) + 1 || -1
-            : undefined;
-      if (caseNum === -1) {
-        refused = true;
-        reason = `unknown case "${step.case}"`;
-      } else {
-        const res = await ctx.playQueued("settle", {
-          events: [
-            {
-              event: evRef,
-              happened: true,
-              ...(caseNum !== undefined ? { case: caseNum } : {}),
-              because: "example",
-            },
-          ],
-          held: [],
-        });
-        toolCheck = { kind: "event", ref: evRef, ...res };
-      }
-    }
-  } else if (step.call !== undefined) {
-    const rtRef = step.call.includes("#") ? step.call : `${pkgId}#${step.call}`;
-    const toolName = registry.toolNameOf.get(rtRef);
-    action = t(`调用「${step.call}」`, `Call "${step.call}"`);
-    if (!toolName) {
-      refused = true;
-      reason = `unknown call runtime "${step.call}"`;
-    } else {
-      const res = await ctx.playQueued(toolName, step.input ?? {}, rtRef);
-      toolCheck = { kind: "call", ref: rtRef, ...res };
-    }
-  } else {
-    const turns = step.wait ?? 1;
-    action = t(
-      `经过 ${turns} 回合`,
-      `Wait ${turns} ${turns === 1 ? "turn" : "turns"}`,
-    );
-    for (let i = 0; i < turns; i++) {
-      ctx.clearQueued();
-      await (
-        await g.play([{ text: "wait" }])
-      ).settled;
-    }
-  }
-
-  const allEntries = (await store.read("ex")).entries;
-  const stepEvents = allEntries.slice(beforeLen).map((e) => e.event);
-  let callOutput: Json | undefined;
-  if (toolCheck?.kind === "give" || toolCheck?.kind === "change") {
-    if (
-      !stepEvents.some((e) => e.type === toolCheck.kind) &&
-      /^(?:Refused\b|Error:)/.test(toolCheck.reply)
-    ) {
-      refused = true;
-      reason = toolCheck.error ?? stripPrefix(toolCheck.reply);
-    }
-  } else if (toolCheck?.kind === "event") {
-    const fired = stepEvents.some(
-      (e) =>
-        e.type === "trigger" &&
-        e.trigger === toolCheck.ref &&
-        e.status === "fired",
-    );
-    if (!fired) {
-      refused = true;
-      const trigRef = stepEvents.find(
-        (e) =>
-          e.type === "trigger" &&
-          e.trigger === toolCheck.ref &&
-          e.status === "refused",
-      );
-      reason =
-        (trigRef?.type === "trigger" && trigRef.reason) ||
-        toolCheck.error ||
-        stripPrefix(toolCheck.reply.split("\n")[0] ?? "");
-    }
-  } else if (toolCheck?.kind === "call") {
-    const callEv = stepEvents.find(
-      (e) => e.type === "call" && e.runtime === toolCheck.ref,
-    );
-    if (callEv?.type === "call") callOutput = callEv.output;
-    else {
-      refused = true;
-      reason = toolCheck.error ?? stripPrefix(toolCheck.reply);
-    }
-  }
-
-  const effects = summarizeEvents(stepEvents, lib, lang);
-  const shownEffects = effects === action ? "" : effects;
-  const callText =
-    callOutput !== undefined ? formatCallOutput(callOutput) : undefined;
-  const outcome = refused
-    ? t(`拒绝：${reason || "无法执行"}`, `refused: ${reason || "not allowed"}`)
-    : [callText, shownEffects].filter(Boolean).join("; ") || t("成功", "ok");
-
-  const mismatches = checkExpectations({
-    step,
-    refused,
-    reason,
-    callOutput,
-    allEntries,
-    lib,
-    pkgId,
-    worldId,
-    lang,
-  });
-  return {
-    action,
-    outcome,
-    ...(mismatches.length > 0 ? { mismatch: mismatches.join("; ") } : {}),
-  };
-}
-
-function checkExpectations(opts: {
-  readonly step: ExampleStep;
-  readonly refused: boolean;
-  readonly reason: string | undefined;
-  readonly callOutput: Json | undefined;
-  readonly allEntries: readonly LogEntry[];
-  readonly lib: Library;
-  readonly pkgId: string;
-  readonly worldId: string;
-  readonly lang: PlainLanguage;
-}): string[] {
-  const {
-    step,
-    refused,
-    reason,
-    callOutput,
-    allEntries,
-    lib,
-    pkgId,
-    worldId,
-    lang,
-  } = opts;
-  const t = (zh: string, en: string) => say(lang, zh, en);
-  const out: string[] = [];
-  if ((step.refused === true) !== refused) {
-    out.push(
-      step.refused
-        ? t(
-            "原本预期会被拒绝，实际执行成功",
-            "expected refusal, but it succeeded",
-          )
-        : t(
-            `原本预期成功，实际被拒绝（${reason ?? "原因不明"}）`,
-            `expected to succeed, but was refused (${reason ?? "unknown reason"})`,
-          ),
-    );
-  }
-  if (step.returns !== undefined && !refused) {
-    if (!isRecord(callOutput)) {
-      out.push(
-        t(
-          `返回值不符合预期（实际：${formatCallOutput(callOutput ?? null)}）`,
-          `expected object return matching ${formatCallOutput(step.returns)}, got ${formatCallOutput(callOutput ?? null)}`,
-        ),
-      );
-    } else {
-      for (const [k, expected] of Object.entries(step.returns)) {
-        if (!sameJson(callOutput[k], expected))
-          out.push(
-            t(
-              `返回 ${k} 预期为 ${JSON.stringify(expected)}，实际为 ${JSON.stringify(callOutput[k])}`,
-              `expected ${k} = ${JSON.stringify(expected)}, got ${JSON.stringify(callOutput[k])}`,
-            ),
-          );
-      }
-    }
-  }
-  if (step.then !== undefined) {
-    const parseErrs: string[] = [];
-    const cond = readWhen(step.then, (m) => (parseErrs.push(m), undefined));
-    const tryResolve = (from: string) => {
-      const errs: string[] = [];
-      const res = cond
-        ? resolveCond(
-            cond,
-            {
-              from,
-              kind: "plugin",
-              needs: new Set(lib.packages.map((p) => p.id)),
-              library: lib,
-            },
-            (m) => (errs.push(m), undefined),
-          )
-        : undefined;
-      return { res, errs };
-    };
-    let attempt = tryResolve(worldId);
-    if (attempt.errs.length > 0 && pkgId !== worldId) {
-      const alt = tryResolve(pkgId);
-      if (alt.errs.length === 0) attempt = alt;
-    }
-    const errs = [...parseErrs, ...attempt.errs];
-    if (errs.length > 0 || !attempt.res) {
-      out.push(`invalid condition: ${errs.join("; ")}`);
-    } else {
-      const state = foldLog(allEntries);
-      if (
-        evaluateCondition(attempt.res, new Draft(lib, state, state.turn)) !==
-        true
-      ) {
-        const expected = describeCondition(attempt.res, {
-          packageId: worldId,
-          library: lib,
-          language: lang,
-        });
-        out.push(t(`当初预期：${expected}`, `expected: ${expected}`));
-      }
-    }
-  }
-  return out;
 }
 
 /** Renders example run reports in plain language for the `covel create` checklist. */
@@ -690,128 +756,53 @@ export function formatExampleReports(
   lang: PlainLanguage,
 ): string[] {
   const t = (zh: string, en: string) => say(lang, zh, en);
-  const lines: string[] = [];
-  for (const r of reports) {
-    lines.push(say(lang, `${flatText(r.title)}：`, `${flatText(r.title)}:`));
-    if (r.setupError) {
-      lines.push(
-        `  ${t(`无法运行：${flatText(r.setupError)}`, `Could not run: ${flatText(r.setupError)}`)}`,
-      );
-      continue;
-    }
-    r.steps.forEach((s, i) => {
-      const flag = s.mismatch
-        ? t(
-            ` [与预期不符：${s.mismatch}]`,
-            ` [did not match expected: ${s.mismatch}]`,
-          )
-        : "";
-      lines.push(`  ${i + 1}. ${s.action} — ${s.outcome}${flag}`);
-    });
-  }
-  return lines;
+  return reports.flatMap((r) => [
+    t(`${flatText(r.title)}：`, `${flatText(r.title)}:`),
+    ...(r.setupError
+      ? [
+          `  ${t(`无法运行：${flatText(r.setupError)}`, `Could not run: ${flatText(r.setupError)}`)}`,
+        ]
+      : r.steps.map(
+          (s, i) =>
+            `  ${i + 1}. ${s.action} — ${s.outcome}${s.mismatch ? t(` [与预期不符：${s.mismatch}]`, ` [did not match expected: ${s.mismatch}]`) : ""}`,
+        )),
+  ]);
 }
 
 const stripPrefix = (text: string): string =>
   text.replace(/^(?:Refused(?:\s+[^:]+)?|Error):\s*/i, "").trim();
 
-const nameOf = (ref: string, lib: Library, lang: PlainLanguage): string =>
-  ref === PLAYER
-    ? say(lang, "玩家", "Player")
-    : ref === NONE
-      ? say(lang, "消耗", "none")
-      : flatText(lib.items.get(ref)?.name ?? ref);
-
-const resolveItemRef = (
-  raw: string,
-  lib: Library,
-  worldId: string,
-  pkgId: string,
-): string =>
-  raw === PLAYER || raw === NONE || lib.items.has(raw)
-    ? raw
-    : lib.items.has(`${worldId}#${raw}`)
-      ? `${worldId}#${raw}`
-      : lib.items.has(`${pkgId}#${raw}`)
-        ? `${pkgId}#${raw}`
-        : raw;
-
-const resolvePanelRef = (raw: string, lib: Library, pkgId: string): string =>
-  lib.items.has(raw)
-    ? raw
-    : lib.items.has(`${pkgId}#${raw}`)
-      ? `${pkgId}#${raw}`
-      : ([...lib.items.values()].find((i) => i.type === "view" && i.id === raw)
-          ?.ref ?? raw);
-
-function resolveEventRef(
-  raw: string,
-  lib: Library,
-  worldId: string,
-  pkgId: string,
-): string | undefined {
-  for (const cand of [raw, `${worldId}#${raw}`, `${pkgId}#${raw}`]) {
-    if (lib.triggers.has(cand)) return cand;
-  }
-  const hits = [...lib.triggers.values()].filter(
-    (tr) => isEventTrigger(tr) && tr.id === raw,
-  );
-  return hits.length === 1 ? hits[0]!.ref : undefined;
-}
-
-function formatPressRefusal(
-  pr: Extract<PressResult, { readonly ok: false }>,
-  lib: Library,
-  lang: PlainLanguage,
-): string {
-  if (pr.reason) return flatText(pr.reason);
-  if (pr.lacking?.length) {
-    return pr.lacking
-      .map((s) =>
-        say(
-          lang,
-          `${nameOf(s.who, lib, lang)}缺少 ${nameOf(s.thing, lib, lang)} ×${s.missing}`,
-          `${nameOf(s.who, lib, lang)} is short ${s.missing} ${nameOf(s.thing, lib, lang)}`,
-        ),
-      )
-      .join(say(lang, "；", "; "));
-  }
-  const map: Record<string, readonly [string, string]> = {
-    used: ["已经用过", "already used"],
-    condition: ["条件不满足", "condition not met"],
-    unfinished: ["步骤还没完成", "not finished yet"],
-    unconfirmed: ["还没确认", "not confirmed yet"],
-  };
-  return map[pr.refusal] ? say(lang, ...map[pr.refusal]!) : pr.refusal;
-}
-
-function summarizeEvents(
+const summarizeEvents = (
   events: readonly LogEvent[],
-  lib: Library,
+  dctx: DescribeContext,
   lang: PlainLanguage,
-): string {
-  const parts: string[] = [];
-  for (const e of events) {
-    if (e.type === "give") {
-      for (const g of e.gives)
-        parts.push(
-          say(
-            lang,
-            `${nameOf(g.from, lib, lang)} → ${nameOf(g.to, lib, lang)} ${nameOf(g.thing, lib, lang)} ×${g.count}`,
-            `${nameOf(g.from, lib, lang)} -> ${nameOf(g.to, lib, lang)}: ${g.count} ${nameOf(g.thing, lib, lang)}`,
-          ),
-        );
-    } else if (e.type === "change") {
-      const who = e.change.key ? `[${nameOf(e.change.key, lib, lang)}]` : "";
-      parts.push(
-        `${nameOf(e.change.state, lib, lang)}${who} = ${JSON.stringify(e.change.after)}`,
-      );
-    } else if (e.type === "notice") {
-      parts.push(flatText(e.text));
-    }
-  }
-  return parts.join(say(lang, "；", "; "));
-}
+): string =>
+  events
+    .map((e) =>
+      e.type === "give"
+        ? describeDynamicActions(
+            e.gives.map((g) => ({ kind: "give" as const, ...g })),
+            dctx,
+          )
+        : e.type === "change"
+          ? describeDynamicActions(
+              [
+                {
+                  kind: "set",
+                  state: e.change.key
+                    ? `${e.change.state}[${e.change.key}]`
+                    : e.change.state,
+                  value: e.change.after,
+                },
+              ],
+              dctx,
+            )
+          : e.type === "notice"
+            ? flatText(e.text)
+            : "",
+    )
+    .filter(Boolean)
+    .join(say(lang, "；", "; "));
 
 const formatCallOutput = (output: Json): string =>
   isRecord(output)

@@ -17,7 +17,6 @@ import { itemSummarizer, plainValue } from "./item-summary.js";
 import {
   conflictKey,
   handEdits,
-  mergeCode,
   mergePackageData,
   partKey,
   RULE_PREFIX,
@@ -44,10 +43,8 @@ export interface CreateListingOptions {
   readonly record: CreateRecord;
   /** The package on disk; absent before the first one is made. */
   readonly inspection?: RuleLockInspection;
-  /** Current parsed `package.yaml` on disk, for marking hand edits and live conflicts. */
+  /** Current parsed package on disk (including `code` if present), for marking hand edits and conflicts. */
   readonly disk?: PackageData;
-  /** Current `code/index.js` on disk, for code badge, hand-edit marker, and conflicts. */
-  readonly diskCode?: string;
   /** Live results from running `record.examples` against the current package. */
   readonly exampleReports?: readonly ExampleReport[];
   /** True when the package has code and `--allow-code` was not passed, so examples were not run. */
@@ -98,7 +95,7 @@ export function formatCreateListing(options: CreateListingOptions): string {
     ["没用到的段落", "Unused paragraphs", listUnused(idea, record, lang)],
   ];
   const hasCode = Boolean(
-    options.diskCode !== undefined ||
+    typeof options.disk?.code === "string" ||
     record.code !== undefined ||
     inspection?.package.hasCode,
   );
@@ -206,14 +203,7 @@ function shownPackage({
 }
 
 function listContents(
-  {
-    idea,
-    record,
-    disk,
-    diskCode,
-    extraFiles,
-    withPackages = [],
-  }: CreateListingOptions,
+  { idea, record, disk, extraFiles, withPackages = [] }: CreateListingOptions,
   lang: PlainLanguage,
 ): string[] {
   const t = (zh: string, en: string) => say(lang, zh, en);
@@ -331,15 +321,13 @@ function listContents(
       }
     }
   }
-  const activeCode = diskCode ?? record.code;
-  if (activeCode !== undefined) {
-    const baseCode = record.was ? record.wasCode : record.code;
-    const codeTag =
-      diskCode !== undefined && diskCode !== baseCode
-        ? baseCode === undefined
-          ? ownTag
-          : handTag
-        : "";
+  if (typeof shownPkg.code === "string") {
+    const codeEdited = edits.get("")?.fields?.includes("code") === true;
+    const codeTag = codeEdited
+      ? typeof base.code !== "string"
+        ? ownTag
+        : handTag
+      : "";
     lines.push(t("代码：", "Code:"), `  - ${CODE_FILE}${codeTag}`);
   }
   return lines;
@@ -366,14 +354,7 @@ function listUnused(
 }
 
 function listOpen(
-  {
-    idea,
-    record,
-    disk,
-    diskCode,
-    extraFiles,
-    withPackages,
-  }: CreateListingOptions,
+  { idea, record, disk, extraFiles, withPackages }: CreateListingOptions,
   lang: PlainLanguage,
 ): string[] {
   const t = (zh: string, en: string) => say(lang, zh, en);
@@ -381,7 +362,6 @@ function listOpen(
   const conflicts = openConflicts({
     record,
     disk,
-    diskCode,
     extraFiles,
     withPackages,
     idea,
@@ -486,26 +466,18 @@ const FIELD_LABELS: Readonly<Record<string, readonly [string, string]>> = {
 export function openConflicts(opts: {
   readonly record: CreateRecord;
   readonly disk?: PackageData;
-  readonly diskCode?: string;
   readonly extraFiles?: PackageFiles;
   readonly withPackages?: readonly LoadedPackage[];
   readonly idea?: string;
   readonly lang: PlainLanguage;
 }): readonly { readonly number: number; readonly text: string }[] {
-  const { record, disk, diskCode, extraFiles, idea = "", lang } = opts;
+  const { record, disk, extraFiles, idea = "", lang } = opts;
   if (!record.was || !disk || !record.conflicts?.length) return [];
   const t = (zh: string, en: string) => say(lang, zh, en);
-  const codeConflict = mergeCode(
-    record.wasCode,
-    diskCode,
-    record.code,
-  ).conflict;
   const byKey = new Map(
-    [
-      ...mergePackageData(record.was, disk, derivePackageData(record))
-        .conflicts,
-      ...(codeConflict ? [codeConflict] : []),
-    ].map((c) => [conflictKey(c), c]),
+    mergePackageData(record.was, disk, derivePackageData(record)).conflicts.map(
+      (c) => [conflictKey(c), c],
+    ),
   );
   // Feed every known item into `labelItems` so duplicate names are told apart cleanly.
   const byId = new Map<string, RecordedItem>(
@@ -552,7 +524,7 @@ export function openConflicts(opts: {
   return record.conflicts.flatMap((open) => {
     const c = byKey.get(conflictKey(open));
     if (!c) return [];
-    if (c.part === CODE_FILE) {
+    if (c.part === "" && c.field === "code") {
       return [
         {
           number: open.number,

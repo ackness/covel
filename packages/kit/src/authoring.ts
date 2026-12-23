@@ -177,12 +177,13 @@ export function readOrigin(dir: string): {
   if (!parsed.ok) return {};
   const idea = read(IDEA_FILE);
   const pkg = parsePackageYaml(read(GENERATED_PACKAGE_FILE) ?? "");
-  const disk = pkg.ok ? pkg.data : undefined;
   const diskCode = read(CODE_FILE);
-  return {
-    record: withoutSettled(parsed.record, idea ?? "", disk, diskCode),
-    idea,
-  };
+  const disk = pkg.ok
+    ? diskCode !== undefined
+      ? { ...pkg.data, code: diskCode }
+      : pkg.data
+    : undefined;
+  return { record: withoutSettled(parsed.record, idea ?? "", disk), idea };
 }
 
 export const errorText = (err: unknown): string =>

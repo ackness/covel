@@ -24,7 +24,6 @@ import {
   withoutSettled,
   type CreateChoices,
   type CreateRecord,
-  type ExampleReport,
   type LoadedPackage,
   type Model,
   type PackageCode,
@@ -88,10 +87,11 @@ const wantsModel = (options: CreateOptions): boolean =>
   options.modelSlot !== undefined || options.model !== undefined;
 
 const diskOf = (state: FolderState, overwrite = false) =>
-  !overwrite && state.parsed?.ok ? state.parsed.data : undefined;
-
-const diskCodeOf = (state: FolderState, overwrite = false) =>
-  !overwrite ? state.diskCode : undefined;
+  !overwrite && state.parsed?.ok
+    ? state.diskCode !== undefined
+      ? { ...state.parsed.data, code: state.diskCode }
+      : state.parsed.data
+    : undefined;
 
 export async function runCreate(options: CreateOptions): Promise<CreateResult> {
   const { dir, io, signal } = options;
@@ -150,7 +150,6 @@ class CreateRun {
         record,
         folder.readIdea(),
         diskOf(state, options.overwrite),
-        diskCodeOf(state, options.overwrite),
       );
     this.caughtUp = record?.was !== undefined && !this.record?.was;
     this.hadPackage = state.files.has(GENERATED_PACKAGE_FILE);
@@ -218,7 +217,6 @@ class CreateRun {
         record: this.record,
         plugins: this.plugins,
         disk,
-        diskCode: diskCodeOf(state, overwrite),
         lockYaml: state.files.get(LOCK_FILE),
         extraFiles: state.extraFiles,
         officialPlugins,
@@ -236,10 +234,9 @@ class CreateRun {
       }
       this.save(result.record, this.record);
       if (
-        result.translations &&
-        result.translations.size > 0 &&
+        result.translations?.size &&
         isReady(this.record!) &&
-        this.record!.was === undefined
+        !this.record!.was
       ) {
         const merged = mergeRuleLock({
           files: this.folder.inspect().files,
@@ -260,7 +257,6 @@ class CreateRun {
       const liveConflicts = openConflicts({
         record: this.record!,
         disk: diskOf(now),
-        diskCode: diskCodeOf(now),
         extraFiles: now.extraFiles,
         withPackages: this.plugins,
         idea,
@@ -304,15 +300,8 @@ class CreateRun {
   } {
     if (!this.record) throw this.notOrganizedYet();
     const idea = this.folder.readIdea();
-    const state = this.folder.inspect();
-    const disk = diskOf(state, this.options.overwrite);
-    const applied = applyChoices({
-      idea,
-      record: this.record,
-      choices,
-      disk,
-      diskCode: diskCodeOf(state, this.options.overwrite),
-    });
+    const disk = diskOf(this.folder.inspect(), this.options.overwrite);
+    const applied = applyChoices({ idea, record: this.record, choices, disk });
     if (!applied.ok) throw new Error(applied.error);
     const { appendText, nextRecord } = applied;
     const settledConflict =
@@ -352,32 +341,8 @@ class CreateRun {
     const inspection = state.files.has(GENERATED_PACKAGE_FILE)
       ? inspectRuleLock(state.files, this.plugins)
       : undefined;
-    const hasCode =
-      state.diskCode !== undefined ||
-      Boolean(inspection?.package.hasCode) ||
-      this.plugins.some((p) => p.hasCode);
-    let exampleReports: readonly ExampleReport[] | undefined;
-    let examplesSkippedForCode = false;
-    if (
-      !beforeAsking &&
-      record.examples?.length &&
-      state.files.has(GENERATED_PACKAGE_FILE)
-    ) {
-      if (hasCode && !this.options.allowCode) {
-        examplesSkippedForCode = true;
-      } else {
-        const ex = await runExamples({
-          packageFiles: state.files,
-          withPackages: this.plugins,
-          code: state.diskCode,
-          loadCode: this.options.allowCode ? loadCodeSource : undefined,
-          withCode: await this.loadWithCode(),
-          examples: record.examples,
-          lang: this.lang,
-        });
-        exampleReports = ex.reports;
-      }
-    }
+    const { hasCode, exampleReports, examplesSkippedForCode } =
+      await this.checkExamples(state, inspection, beforeAsking);
     const baseCommands = commandsWithWorld(this.options, this.plugins);
     this.print(
       formatCreateListing({
@@ -385,7 +350,6 @@ class CreateRun {
         record,
         inspection,
         disk: diskOf(state),
-        diskCode: state.diskCode,
         extraFiles: state.extraFiles,
         withPackages: this.plugins,
         packageChanged: this.packageChanged,
@@ -398,17 +362,52 @@ class CreateRun {
     return { state, inspection };
   }
 
+  private async checkExamples(
+    state: FolderState,
+    inspection: RuleLockInspection | undefined,
+    beforeAsking: boolean,
+  ) {
+    const hasCode =
+      state.diskCode !== undefined ||
+      Boolean(inspection?.package.hasCode) ||
+      this.plugins.some((p) => p.hasCode);
+    const examples = this.record!.examples;
+    if (
+      beforeAsking ||
+      !examples?.length ||
+      !state.files.has(GENERATED_PACKAGE_FILE)
+    )
+      return { hasCode, examplesSkippedForCode: false };
+    if (hasCode && !this.options.allowCode)
+      return { hasCode, examplesSkippedForCode: true };
+    const ex = await runExamples({
+      packageFiles: state.files,
+      withPackages: this.plugins,
+      code: state.diskCode,
+      loadCode: this.options.allowCode ? loadCodeSource : undefined,
+      withCode: await this.loadWithCode(),
+      examples,
+      lang: this.lang,
+    });
+    return {
+      hasCode,
+      exampleReports: ex.reports,
+      examplesSkippedForCode: false,
+    };
+  }
+
   private async loadWithCode(): Promise<ReadonlyMap<string, PackageCode>> {
     if (this.withCodeCache) return this.withCodeCache;
-    if (!this.options.allowCode || !this.plugins.some((p) => p.hasCode)) {
-      this.withCodeCache = new Map();
-      return this.withCodeCache;
-    }
-    const entries = this.plugins.map((pkg, i) => ({
-      dir: this.options.withDirs![i]!,
-      pkg,
-    }));
-    this.withCodeCache = await loadPackageCode(entries, { allowCode: true });
+    this.withCodeCache =
+      this.options.allowCode && this.plugins.some((p) => p.hasCode)
+        ? await loadPackageCode(
+            this.plugins.map((pkg, i) => ({
+              dir: this.options.withDirs![i]!,
+              pkg,
+            })),
+            { allowCode: true },
+          )
+        : new Map();
     return this.withCodeCache;
   }
 

@@ -4,20 +4,14 @@
  * often enough and what is still wrong is set aside.
  */
 import { createCallBudget, runAgentLoop } from "../agents/index.js";
-import { buildLibrary, loadPackage, LOCK_FILE } from "../items/index.js";
-import {
-  mergeRuleLock,
-  pickPlainLanguage,
-  translateRules,
-  type TranslateRulesResult,
-} from "../rules/index.js";
+import { buildLibrary, loadPackage } from "../items/index.js";
+import { pickPlainLanguage, type RuleTranslation } from "../rules/index.js";
 import { errorMessage } from "../state/index.js";
 import type { LoadedPackage, TypeItem } from "../types.js";
 import { withoutSettled } from "./choices.js";
 import { createDraftStepTracker, parseDraftCall } from "./draft-call.js";
 import { Draft } from "./draft.js";
-import { CODE_FILE } from "./example-schema.js";
-import { runExamples } from "./examples.js";
+import { verifyDraftExamples } from "./examples.js";
 import { buildDraftTool, buildOrganizeSystemPrompt } from "./prompt.js";
 import { derivePackageFiles } from "./record.js";
 import { splitIdea } from "./split.js";
@@ -56,15 +50,8 @@ export async function organize(
   const inspected = inspectWithPackages(plugins, options.record);
   if (!inspected.ok) return { ok: false, error: inspected.error };
   const { targetWorld, withPlugins, pluginTypes } = inspected;
-  const {
-    idea,
-    record,
-    disk,
-    diskCode,
-    extraFiles,
-    officialPlugins,
-    allowCode,
-  } = options;
+  const { idea, record, disk, extraFiles, officialPlugins, allowCode } =
+    options;
   const draft = new Draft({
     idea,
     paragraphs,
@@ -73,7 +60,7 @@ export async function organize(
     pluginTypes,
     officialPlugins,
     allowCode,
-    last: record && withoutSettled(record, idea, disk, diskCode),
+    last: record && withoutSettled(record, idea, disk),
     disk,
     extraFiles,
   });
@@ -87,79 +74,39 @@ export async function organize(
   const allowedKeys = allowCode
     ? [...BASE_DRAFT_KEYS, "code"]
     : [...BASE_DRAFT_KEYS];
-  type CachedTranslation =
-    TranslateRulesResult["translations"] extends ReadonlyMap<string, infer V>
-      ? V
-      : never;
-  const cachedTranslations = new Map<string, CachedTranslation>();
+  const cachedTranslations = new Map<string, RuleTranslation>();
   let result: OrganizeResult | undefined;
   let rejections = 0;
   const fail = (error: string): string => {
     result = { ok: false, error };
     return `Failed: ${error}`;
   };
+  const accept = (nextRecord: CreateRecord): OrganizeResult => ({
+    ok: true,
+    record: nextRecord,
+    ...(cachedTranslations.size > 0
+      ? { translations: cachedTranslations }
+      : {}),
+  });
+  const checkExamples = (nextRecord: CreateRecord) =>
+    verifyDraftExamples({
+      record: nextRecord,
+      extraFiles,
+      plugins,
+      lockYaml: options.lockYaml,
+      loadCode: options.loadCode,
+      withCode: options.withCode,
+      model: options.model,
+      signal,
+      lang: pickPlainLanguage(nextRecord.package.language, idea),
+      cache: cachedTranslations,
+    });
   const steps = createDraftStepTracker({
     maxSteps: MAX_ORGANIZE_STEPS,
     reminder:
       "Call the draft tool to submit items, questions, or suggestions, and set done: true when finished.",
     onGiveUp: () => fail("Model replied with text instead of calling draft."),
   });
-
-  const verifyExamples = async (
-    nextRecord: CreateRecord,
-  ): Promise<
-    | { readonly ok: true; readonly result: OrganizeResult }
-    | { readonly ok: false; readonly errors: readonly string[] }
-  > => {
-    if (!nextRecord.examples?.length)
-      return { ok: true, result: { ok: true, record: nextRecord } };
-    const files = new Map<string, string>([
-      ...(extraFiles ?? []),
-      ...derivePackageFiles(nextRecord),
-    ]);
-    if (options.lockYaml !== undefined) files.set(LOCK_FILE, options.lockYaml);
-    if (nextRecord.code !== undefined) files.set(CODE_FILE, "");
-    const applyCached = () => {
-      if (cachedTranslations.size === 0) return;
-      const merged = mergeRuleLock({
-        files,
-        withPackages: plugins,
-        translations: cachedTranslations,
-      });
-      if (merged.ok) files.set(LOCK_FILE, merged.lockYaml);
-    };
-    applyCached();
-    const tr = await translateRules({
-      files,
-      withPackages: plugins,
-      model: options.model,
-      signal,
-    });
-    for (const [k, v] of tr.translations) cachedTranslations.set(k, v);
-    applyCached();
-    const exRes = await runExamples({
-      packageFiles: files,
-      withPackages: plugins,
-      code: nextRecord.code,
-      loadCode: options.loadCode,
-      withCode: options.withCode,
-      examples: nextRecord.examples,
-      lang: pickPlainLanguage(nextRecord.package.language, idea),
-    });
-    const exErrors = [...tr.errors, ...exRes.failures];
-    if (exErrors.length > 0) return { ok: false, errors: exErrors };
-    return {
-      ok: true,
-      result: {
-        ok: true,
-        record: nextRecord,
-        ...(cachedTranslations.size > 0
-          ? { translations: cachedTranslations }
-          : {}),
-        exampleReports: exRes.reports,
-      },
-    };
-  };
 
   const runDraft = async (input: unknown): Promise<string> => {
     const parsed = parseDraftCall(input, {
@@ -186,40 +133,38 @@ export async function organize(
       ].join("\n");
     }
 
-    const open = [
+    let open = [
       ...report.errors,
       ...draft.unsettled.lines(),
       ...draft.check().map((issue) => issue.message),
       ...draft.reminders(),
     ];
+    let exampleErrors = false;
     if (open.length === 0) {
-      const checked = await verifyExamples(draft.toRecord());
+      const nextRecord = draft.toRecord();
+      const checked = await checkExamples(nextRecord);
       if (checked.ok) {
-        result = checked.result;
+        result = accept(nextRecord);
         return "Accepted. Draft validated cleanly.";
       }
-      rejections++;
-      if (rejections <= MAX_DONE_REJECTIONS) {
-        return [
-          `Done rejected (${rejections}/${MAX_DONE_REJECTIONS}; ${MAX_DONE_REJECTIONS - rejections} retry left before failing):`,
-          ...checked.errors.map((e) => `- ${e}`),
-          ...notes,
-          "Fix the package, code, or examples and call draft again with done: true.",
-        ].join("\n");
-      }
-      return fail(
-        `Examples still failed after ${MAX_DONE_REJECTIONS} retries: ${checked.errors.join("; ")}`,
-      );
+      open = [...checked.errors];
+      exampleErrors = true;
     }
     rejections++;
     if (rejections <= MAX_DONE_REJECTIONS) {
       return [
-        `Done rejected (${rejections}/${MAX_DONE_REJECTIONS}; ${MAX_DONE_REJECTIONS - rejections} retry left before broken items are dropped):`,
+        `Done rejected (${rejections}/${MAX_DONE_REJECTIONS}; ${MAX_DONE_REJECTIONS - rejections} retry left before ${exampleErrors ? "failing" : "broken items are dropped"}):`,
         ...open.map((e) => `- ${e}`),
         ...notes,
-        "Fix these issues and call draft again with done: true.",
+        exampleErrors
+          ? "Fix the package, code, or examples and call draft again with done: true."
+          : "Fix these issues and call draft again with done: true.",
       ].join("\n");
     }
+    if (exampleErrors)
+      return fail(
+        `Examples still failed after ${MAX_DONE_REJECTIONS} retries: ${open.join("; ")}`,
+      );
     if (report.errors.length > 0)
       return fail(
         `Could not finish after ${MAX_DONE_REJECTIONS} retries: ${report.errors.join("; ")}`,
@@ -229,12 +174,12 @@ export async function organize(
       return fail(
         `Could not produce a valid package after ${MAX_DONE_REJECTIONS} retries: ${finished.error}`,
       );
-    const checked = await verifyExamples(finished.record);
+    const checked = await checkExamples(finished.record);
     if (!checked.ok)
       return fail(
         `Examples still failed after ${MAX_DONE_REJECTIONS} retries: ${checked.errors.join("; ")}`,
       );
-    result = checked.result;
+    result = accept(finished.record);
     return `Accepted with ${draft.unsettled.size} unsettled entry(s).`;
   };
 
