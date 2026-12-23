@@ -2704,10 +2704,16 @@ describe("agent runtimes audit-7 regressions", () => {
             text: [
               "> The duke lied.\n+ Mara burned the map.\n~~The baker was framed.~~ The miller hid it.",
               "| Who | What |\n| Mara | The ferryman forged it. |",
-              "1) The watchman took a bribe.\n2、没人看守大门。\n3.老管家调换了钥匙。\n- [x] The oil was drained.",
+              "1) The watchman took a bribe.\n2、没人看守大门。\n三、仓库里藏了人。\n3.老管家调换了钥匙。\n- [x] The oil was drained.",
               "«The abbot hid it.» Then he vanished. {The rope was cut.} The sexton fled.[1] The cargo sank.(Only Ann knew.)",
               "Truth: The clerk did it.\n真相：老医师换了药。\nIt was quiet. Tom\nlied. 他是\n凶手。",
               "هل هو؟ الأمير هو القاتل.\nនេះជាការកុហក។ ព្រះអង្គម្ចាស់គឺជាឃាតករ។\nそれは嘘です．彼がやった．",
+              "**Fact:** The abbess forged the will.\n- **The Prince** — He hired two smugglers.\n[Aside] The clock was stopped.",
+              "**线索:** 井水被人下了药。\n（一）钟楼的绳子断了。\n① 公爵雇了走私犯。\n【内情】港口并没有断油。\n- **船夫**——他故意放走了人。",
+              "Ask [the old keeper](keeper.md) about the lens. | The bell rang.<br>He burned the harbor map. |",
+              "「綱を切った」そう言って彼女は消えた。玛拉说“那个「药」是假的货色。”",
+              "【秘密】彼は、犯人だ。\nマラは「あの『鍵』は偽物だ。」と言った。",
+              "【真相】小满把[镜片](l.md)藏在[地窖](c.md)里。\nElle a dit : « Le “chef” est ici. »",
             ].join("\n"),
             secret: true,
           },
@@ -2719,7 +2725,7 @@ describe("agent runtimes audit-7 regressions", () => {
             text: "Slowly.",
             secret: true,
           },
-          { type: "note", id: "status", name: "status", secret: true },
+          { type: "note", id: "status-note", name: "status", secret: true },
           { type: "state", id: "ledger", value: { status: "open" } },
           { type: "state", id: "gold", name: "gold", value: 5, secret: true },
           {
@@ -2742,6 +2748,19 @@ describe("agent runtimes audit-7 regressions", () => {
           { type: "note", id: "pier", name: "码头", text: "他在码头撑船。" },
           { type: "state", id: "set", value: 0, secret: true },
           { type: "state", id: "journal", value: "" },
+          {
+            type: "state",
+            id: "report",
+            kind: "record",
+            fields: { status: "text" },
+          },
+          {
+            type: "type",
+            id: "status-card",
+            fields: { status: "text", more: "record" },
+          },
+          { type: "type", id: "bounty", fields: { reward: "effect" } },
+          { type: "place", id: "status", name: "Status House" },
           { type: "state", id: "count", value: 0 },
           {
             type: "trigger",
@@ -2762,7 +2781,7 @@ describe("agent runtimes audit-7 regressions", () => {
             id: "hint",
             description: "Give the author's hint.",
             function: "hint",
-            input: { about: "text" },
+            input: { about: "text", status: { kind: "text", optional: true } },
           },
           {
             type: "runtime",
@@ -2776,11 +2795,12 @@ describe("agent runtimes audit-7 regressions", () => {
               "ferry",
               "marks",
               "ambush",
-              "status",
+              "status-note",
             ],
             writes: [
               "journal",
               "ledger",
+              "report",
               "count",
               "gold",
               "culprit",
@@ -2789,7 +2809,7 @@ describe("agent runtimes audit-7 regressions", () => {
               "safe",
               "set",
             ],
-            creates: ["note"],
+            creates: ["note", "character", "status-card", "bounty"],
             tools: ["jot", "hint"],
             output: { notice: "text" },
           },
@@ -2802,12 +2822,15 @@ describe("agent runtimes audit-7 regressions", () => {
         ctx.change({ state: "journal", set: line, why: "Noted." });
         return { notice: `Journal: ${line}` };
       },
-      hint: () => ({ notice: "Remember: the prince is the assassin." }),
+      hint: () => ({
+        notice: "Remember the status: the prince is the assassin.",
+      }),
     };
     const lib = buildLibrary([MIN_WORLD, plugin], {
       code: new Map([["p", code]]),
     });
-    const run = async (name: string, input: Record<string, Json>) => {
+    type Call = readonly [name: string, input: Record<string, Json>];
+    const run = async (...calls: readonly Call[]) => {
       const draft = new Draft(lib, foldLog([]), 1);
       let reply: string | undefined;
       let step = 0;
@@ -2821,13 +2844,13 @@ describe("agent runtimes audit-7 regressions", () => {
           codeMs: 5_000,
           settleMs: 5_000,
           model: async (req) => {
+            if (step === calls.length) reply = req.messages.at(-1)!.text;
+            const [name, input] = calls[step] ?? [
+              "answer",
+              { notice: "Done." },
+            ];
             step += 1;
-            if (step > 1) reply ??= req.messages.at(-1)!.text;
-            const call =
-              step === 1
-                ? { name, input }
-                : { name: "answer", input: { notice: "Done." } };
-            return { text: "", toolCalls: [{ id: `c${step}`, ...call }] };
+            return { text: "", toolCalls: [{ id: `c${step}`, name, input }] };
           },
         },
       );
@@ -2856,6 +2879,38 @@ describe("agent runtimes audit-7 regressions", () => {
       ],
       [["answer", { notice: "They wait behind the chapel" }], "p#ambush"],
       [change("ledger", { "Night plan": "x" }), "p#marks"],
+      [
+        [
+          "create",
+          {
+            type: "status-card",
+            name: "n",
+            status: "fine",
+            more: { "The rope was cut": 1 },
+          },
+        ],
+        "p#marks",
+      ],
+      // What an effect will write, and a field that the agent made up
+      [
+        [
+          "create",
+          {
+            type: "bounty",
+            name: "n",
+            reward: {
+              do: [{ set: { journal: "The prince is the assassin." } }],
+            },
+          },
+        ],
+        "p#lamp",
+      ],
+      [
+        ["create", { type: "character", name: "n", "The rope was cut": 1 }],
+        "p#marks",
+      ],
+      // Marks around a copy hide nothing
+      [["answer", { notice: "<The rope was cut>" }], "p#marks"],
       ...[
         "The duke lied.",
         "| _Mara_ burned the map |",
@@ -2864,6 +2919,7 @@ describe("agent runtimes audit-7 regressions", () => {
         "The ferryman forged it.",
         "The watchman took a bribe.",
         "没人看守大门",
+        "仓库里藏了人",
         "**老管家**调换了「钥匙」",
         "The oil was drained.",
         "The abbot hid it.",
@@ -2879,10 +2935,26 @@ describe("agent runtimes audit-7 regressions", () => {
         "الأمير هو القاتل.",
         "ព្រះអង្គម្ចាស់គឺជាឃាតករ",
         "彼がやった",
+        "The abbess forged the will.",
+        "He hired two smugglers.",
+        "The clock was stopped.",
+        "井水被人下了药",
+        "钟楼的绳子断了",
+        "公爵雇了走私犯",
+        "港口并没有断油",
+        "他故意放走了人",
+        "Ask the old keeper about the lens.",
+        "He burned the harbor map.",
+        "そう言って彼女は消えた",
+        "那个药是假的货色",
+        "彼は、犯人だ",
+        "あの『鍵』は偽物だ",
+        "小满把镜片藏在地窖里",
+        "Le chef est ici.",
       ].map((notice) => [["answer", { notice }], "p#marks"] as const),
     ] as const;
     for (const [[name, input], ref] of refused) {
-      const { draft, reply, out } = await run(name, { ...input });
+      const { draft, reply, out } = await run([name, { ...input }]);
       expect(reply, ref).toMatch(/^Refused: players would read ".+\[secret\]/s);
       expect(out).toEqual({ output: { notice: "Done." } });
       expect(draft.state.notices.map((n) => n.text)).toEqual(["Done."]);
@@ -2908,12 +2980,30 @@ describe("agent runtimes audit-7 regressions", () => {
       // The author's own words, set off by the agent
       change("count", 3),
       ["hint", { about: "p#lamp" }],
+      // Fields and parameters that somebody called like a secret, and where a new one is
+      change("report", { status: "open" }),
+      ["hint", { about: "x", status: "calm" }],
+      ["create", { type: "status-card", name: "n", status: "fine", more: {} }],
+      ["create", { type: "character", name: "Bo", at: "p#status" }],
+      [
+        "create",
+        { type: "bounty", name: "n", reward: { do: [{ set: { count: 1 } }] } },
+      ],
     ] as const;
     for (const [name, input] of allowed) {
-      const { draft, reply } = await run(name, { ...input });
+      const { draft, reply } = await run([name, { ...input }]);
       expect(reply ?? "", name).not.toContain("[secret]");
       expect(draft.problems).toEqual([]);
     }
+
+    // What the agent was shown stays a secret after it has changed the state itself
+    const later = await run(change("culprit", "caught"), [
+      "answer",
+      { notice: "It was the old ferryman." },
+    ]);
+    expect(later.reply).toMatch(
+      /^Refused: players would read "the old ferryman"/,
+    );
   });
 
   it("answers the same about a hidden state and a missing one when a character is named", async () => {

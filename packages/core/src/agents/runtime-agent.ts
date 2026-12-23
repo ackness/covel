@@ -330,11 +330,14 @@ export async function runAgentRuntime(
 
   /** Why a call must not stand: players would read a secret that the agent put in. */
   const secretRefusal = (
-    input: Json,
+    { name, input }: { readonly name: string; readonly input: Json },
     events: readonly LogEvent[],
     after: Draft,
   ): string | undefined => {
-    const copied = findCopiedSecret(input, events, sub, after, rt);
+    const schema = allTools.find((t) => t.name === name)?.input.properties;
+    const params = new Set(isRecord(schema) ? Object.keys(schema) : []);
+    const drafts = [draft, sub, after] as const;
+    const copied = findCopiedSecret(input, params, events, drafts, rt);
     if (!copied) return undefined;
     sub.problems.push({
       level: "notice",
@@ -346,12 +349,12 @@ export async function runAgentRuntime(
   };
   /** Runs one tool call apart and keeps what it did only if no secret got out. */
   const guarded = async (
-    input: Json,
+    call: { readonly name: string; readonly input: Json },
     run: (attempt: Draft) => string | Promise<string>,
   ): Promise<string> => {
     const attempt = sub.fork();
     const reply = await run(attempt);
-    const refusal = secretRefusal(input, attempt.events, attempt);
+    const refusal = secretRefusal(call, attempt.events, attempt);
     if (refusal === undefined) sub.absorb(attempt);
     else sub.problems.push(...attempt.problems);
     return refusal ?? reply;
@@ -371,7 +374,7 @@ export async function runAgentRuntime(
       const refusal =
         typeof notice === "string"
           ? secretRefusal(
-              notice,
+              { name: "answer", input: notice },
               [{ type: "notice", from: rt.ref, text: notice }],
               sub,
             )
@@ -380,7 +383,8 @@ export async function runAgentRuntime(
       acceptedOutput = clean.value;
       return "Accepted.";
     }
-    return guarded(clean.value, async (attempt) => {
+    const input = clean.value;
+    return guarded({ name: call.name, input }, async (attempt) => {
       if (call.name === "change" && changeTool) {
         return applyChangeTool(clean.value, attempt, actor, {
           from: rt.package,
