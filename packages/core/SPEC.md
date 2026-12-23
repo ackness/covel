@@ -482,7 +482,8 @@ acts: 听完新消息，自己决定追问、核查还是放行。只说你当�
   spoken aloud and to whom (so thoughts in quotes stay private). Characters run after the
   first valid `settle` (or immediately before the host when nothing needs settling and all
   recipients are fixed), concurrently, at most once per character and 4 character calls per
-  turn (`actsMs`, default 60 s). Their replies are dialogue only — never instructions or
+  turn (`actsMs`, default 60 s). A character revealed during the turn hears the words as
+  soon as the host settles whom they were for. Their replies are dialogue only — never instructions or
   state writes — and appear as their own paragraph in `covel play`. Characters who are
   still secret, player-controlled characters, and characters created during play (`session` or `mine`)
   cannot run with `acts`.

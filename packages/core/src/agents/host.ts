@@ -336,7 +336,7 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
 
   // When nothing needs settling and all speech recipients are fixed, deliver before step 0.
   const preReplies =
-    !mustSettleFirst && hasMinds && minds ? await minds.deliverOnce() : "";
+    !mustSettleFirst && hasMinds && minds ? await minds.deliver() : "";
 
   const {
     messages: initialMessages,
@@ -356,6 +356,8 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
   let settleDone = !mustSettleFirst;
   let settleTried = false;
   let settleSucceeded = !mustSettleFirst;
+  // Whether the host had a chance to say who the spoken lines were for.
+  let speechSettled = false;
   let settleReminded = false;
   const deniedFollowUps = new Set<string>();
   const activeRuntimes = new Set(
@@ -406,8 +408,8 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
     const clean = toJson(call.input);
     if (!clean.ok) return `Error: ${clean.reason}`;
     if (hasMinds && minds && (call.name === "speak" || call.name === "hear")) {
-      if (!settleSucceeded)
-        return `Error: call settle first before using ${call.name}.`;
+      if (!settleSucceeded || (!speechSettled && minds.needsSpeechSettle()))
+        return `Error: call settle first before using ${call.name}; list in "speech" which spoken lines were for whom.`;
       return call.name === "speak"
         ? minds.handleSpeak(clean.value)
         : minds.handleHear(clean.value);
@@ -446,6 +448,8 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
           draft,
           random,
           async () => {
+            // An event in here may reveal the first one who can hear them.
+            const couldBeHeard = Boolean(minds?.needsSpeechSettle());
             const res = handleSettle(
               clean.value,
               draft,
@@ -456,7 +460,6 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
                     strictFirstSettle: !settleTried && !settleSucceeded,
                     items: minds.items,
                     players,
-                    speechAlreadyDelivered: minds.hasDelivered(),
                   }
                 : undefined,
             );
@@ -472,9 +475,10 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
             settleTried = true;
             settleDone = true;
             settleSucceeded = true;
-            const replyBlock = !minds.hasDelivered()
-              ? await minds.deliverOnce(res.speechAssigned)
-              : "";
+            speechSettled ||=
+              couldBeHeard ||
+              (isRecord(clean.value) && Array.isArray(clean.value.speech));
+            const replyBlock = await minds.deliver(res.speechAssigned);
             return replyBlock ? `${res.text}\n\n${replyBlock}` : res.text;
           },
           false,

@@ -112,7 +112,6 @@ export function handleSettle(
     readonly strictFirstSettle: boolean;
     readonly items: readonly TurnSpeechItem[];
     readonly players: ReadonlySet<string>;
-    readonly speechAlreadyDelivered: boolean;
   },
 ): {
   readonly text: string;
@@ -359,13 +358,7 @@ export function handleSettle(
   if (speechOpts && rawSpeech !== undefined && rawSpeech !== null) {
     if (!Array.isArray(rawSpeech))
       refuse('Refused speech: "speech" must be a list.');
-    else if (speechOpts.speechAlreadyDelivered) {
-      if (rawSpeech.length > 0) {
-        lines.push(
-          "Speech was already settled this turn; use hear to let someone overhear spoken lines.",
-        );
-      }
-    } else {
+    else
       speechAssigned = validateSettleSpeech(
         rawSpeech,
         speechOpts.items,
@@ -374,7 +367,6 @@ export function handleSettle(
         lines,
         refuse,
       );
-    }
   }
 
   if (strict && errors.length > 0) {

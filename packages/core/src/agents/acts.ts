@@ -45,6 +45,8 @@ export interface TurnSpeechItem {
   readonly source: "box" | "quote";
   /** Public `[acts]` ref when fixed by player, `null` when invalid, `undefined` when unaddressed. */
   readonly fixedTo: string | null | undefined;
+  /** Who the host said it was for (`"none"` for nobody in particular), once it did. */
+  settledTo?: string;
   spoken: boolean;
 }
 
@@ -165,6 +167,10 @@ export function validateSettleSpeech(
     else if (item.fixedTo !== undefined)
       lines.push(
         `Refused speech line ${num}: recipient was already set by the player and cannot be changed.`,
+      );
+    else if (item.settledTo !== undefined)
+      lines.push(
+        `Refused speech line ${num}: already settled this turn; use hear to let someone else overhear it.`,
       );
     else if (!target)
       lines.push(
@@ -400,7 +406,6 @@ export function createTurnMinds(opts: {
   const budget = createCallBudget(ACTS_MAX_CALLS_PER_TURN);
   const results = new Map<string, string | null>();
   const heardWords = new Map<string, Set<number>>();
-  let delivered = false;
 
   const recordHeard = (charRef: string, item: TurnSpeechItem): boolean => {
     const seen =
@@ -484,24 +489,20 @@ export function createTurnMinds(opts: {
     spokenLines: hasMinds
       ? formatSpokenLines(items, draft.library, players)
       : undefined,
-    hasDelivered: () => delivered,
 
-    async deliverOnce(assigned: ReadonlyMap<number, string> = new Map()) {
-      // With nobody to hear them yet, the words wait for whoever is revealed later this turn.
-      if (delivered || !hasMind(draft.library, players, true)) return "";
-      delivered = true;
+    /** Passes on what has a recipient and was not passed on before; those who hear it reply. */
+    async deliver(assigned: ReadonlyMap<number, string> = new Map()) {
       const targets = new Map<string, CharacterItem>();
       for (const item of items) {
-        const to =
-          typeof item.fixedTo === "string"
-            ? item.fixedTo
-            : assigned.has(item.num)
-              ? ((item.spoken = true), assigned.get(item.num)!)
-              : undefined;
+        const settled = assigned.get(item.num);
+        if (settled !== undefined) {
+          item.settledTo = settled;
+          item.spoken = true;
+        }
+        const to = item.fixedTo ?? item.settledTo;
         const ch = to && to !== NONE ? draft.library.items.get(to) : undefined;
-        if (!isEligibleMind(ch, players)) continue;
-        recordHeard(ch.ref, item);
-        targets.set(ch.ref, ch);
+        if (isEligibleMind(ch, players) && recordHeard(ch.ref, item))
+          targets.set(ch.ref, ch);
       }
       if (targets.size === 0) return "";
 
@@ -509,11 +510,17 @@ export function createTurnMinds(opts: {
       const snapshot = draft.state;
       const list = [...targets.values()];
       const texts = await Promise.all(
-        list.map((ch) => callOne(ch, snapshot, budget.spend())),
+        list.map((ch) =>
+          results.has(ch.ref)
+            ? undefined
+            : callOne(ch, snapshot, budget.spend()),
+        ),
       );
       if (signal.aborted) throw abortError(signal.reason);
       const lines = list.map((ch, i) => {
-        const text = texts[i]!;
+        const text = texts[i];
+        if (text === undefined)
+          return `- ${charLabel(ch)} heard this too, but already had their turn to speak.`;
         saveReply(ch, text);
         return text !== null
           ? `- ${charLabel(ch)}: ${formatValue(text)}`

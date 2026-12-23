@@ -1296,7 +1296,7 @@ items:
   });
 
   it("keeps the player's words for a secret character who is revealed during the turn, and never tells how many are secret", async () => {
-    const world = pkg(`
+    const worldYaml = `
 kind: world
 id: w
 language: zh-CN
@@ -1306,7 +1306,8 @@ items:
   - { type: character, id: spy, name: 影子, at: pier, text: 跟踪的人。, acts: 不轻易开口。, secret: true }
   - { type: state, id: bell, name: 钟声, value: 0 }
   - { type: trigger, id: out, name: 现身, when: { bell: 1 }, repeat: once, do: [{ reveal: spy }] }
-`);
+`;
+    const world = pkg(worldYaml);
     const h = await openActsHarness({ world });
     await h.start();
     await h.play(
@@ -1320,6 +1321,41 @@ items:
     expect(dumpReq(h.hostReqs[0]!)).not.toContain("settle.speech");
     expect(h.mindReqs).toHaveLength(1);
     expect(dumpReq(h.mindReqs[0]!)).toContain("出来吧");
+
+    // However the host gets there, the words arrive and nobody speaks twice.
+    const ring = toolCall("change", { state: "bell", set: 1, why: "钟响了" });
+    const toSpy = settleCall([{ words: 1, to: "w#spy" }]);
+    const speak = toolCall("speak", { character: "w#spy" });
+    const byEvent = `  - { type: trigger, id: emerge, name: 走出来, event: 影子走出来, do: [{ reveal: spy }] }\n`;
+    for (const [how, extra, replies] of [
+      ["speak before settle", "", [ring, speak, toSpy, speak]],
+      ["speak, then the words", "", [ring, settleCall(), speak, toSpy]],
+      [
+        "revealed inside settle",
+        byEvent,
+        [toolCall("settle", { events: [{ event: "emerge" }] }), speak, toSpy],
+      ],
+      [
+        "words in a wrong format first",
+        "",
+        [
+          ring,
+          toolCall("settle", { speech: [{ words: "1", to: "w#spy" }] }),
+          toSpy,
+        ],
+      ],
+    ] as const) {
+      const g = await openActsHarness({ world: pkg(worldYaml + extra) });
+      await g.start();
+      await g.play("我敲响钟，喊道「出来吧」", ...replies);
+      const spoken = (await g.logEvents()).flatMap((e) =>
+        e.type === "heard" || e.type === "said" ? [e.type] : [],
+      );
+      expect(spoken.sort(), how).toEqual(["heard", "said"]);
+      expect(g.mindReqs, how).toHaveLength(1);
+      if (how !== "speak, then the words")
+        expect(dumpReq(g.mindReqs[0]!), how).toContain("出来吧");
+    }
 
     const plugin = pkg(`
 kind: plugin
