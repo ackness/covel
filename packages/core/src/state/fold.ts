@@ -671,8 +671,42 @@ export function apply(
           }
         }
       }
-      const prevNs = new Set((state.packages?.mine ?? []).map((a) => a.n));
+      const prevMine = state.packages?.mine ?? [];
+      const prevNs = new Set(prevMine.map((a) => a.n));
       const curNs = new Set(event.mine.map((a) => a.n));
+      const removedMine = prevMine.filter((a) => !curNs.has(a.n));
+      let nextTriggers: Map<string, TriggerStatus> | undefined;
+      if (removedMine.length > 0) {
+        // Clear `mine`'s per-package trigger record for removed replacements so a
+        // later replacement on the same target cannot inherit a stale `held` record,
+        // while leaving `firedEver`, shared records, and other packages untouched.
+        const targetsOf = (list: readonly Addition[]) =>
+          new Set(
+            list.flatMap((add) =>
+              add.lock.rules.flatMap((r) =>
+                (r.items ?? []).flatMap((it) =>
+                  typeof it.replaces === "string" && it.replaces.trim()
+                    ? [it.replaces.trim()]
+                    : [],
+                ),
+              ),
+            ),
+          );
+        const stillReplaced = targetsOf(event.mine);
+        for (const targetRef of targetsOf(removedMine)) {
+          if (stillReplaced.has(targetRef)) continue;
+          const status = state.triggers.get(targetRef);
+          if (!status?.byPackage?.has(MINE)) continue;
+          const nextByPkg = new Map(status.byPackage);
+          nextByPkg.delete(MINE);
+          nextTriggers ??= new Map(state.triggers);
+          const { byPackage: _old, ...rest } = status;
+          nextTriggers.set(
+            targetRef,
+            nextByPkg.size > 0 ? { ...rest, byPackage: nextByPkg } : rest,
+          );
+        }
+      }
       const newlyAdded = event.mine.filter((a) => !prevNs.has(a.n));
       const pendingMineAdditions = [
         ...state.pendingMineAdditions.filter((a) => curNs.has(a.n)),
@@ -680,6 +714,7 @@ export function apply(
       ];
       return {
         ...base,
+        triggers: nextTriggers ?? state.triggers,
         packages: {
           use: event.use,
           agreed: event.agreed,
@@ -697,7 +732,10 @@ export function apply(
         ...base,
         pendingForHost: [],
         pendingFirstForPlayer: new Set(),
-        pendingMineAdditions: [],
+        // Only clear newly-added prompts once `mine` was actually active in this story.
+        pendingMineAdditions: state.packages?.use.some((p) => p.id === MINE)
+          ? []
+          : state.pendingMineAdditions,
         players: union(
           state.players,
           event.actions.flatMap((a) => a.character ?? []),

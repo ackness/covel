@@ -131,17 +131,20 @@ function makeTranslateTool(kind: "rule" | "effect"): ModelTool {
 export async function translateRules(
   options: TranslateRulesOptions,
 ): Promise<TranslateRulesResult> {
-  return translateRulesInternal(options, false);
+  return translateRulesInternal(options);
 }
 
 /** Internal entry allowing the reserved `MINE` package to share the exact same translator. */
 export async function translateRulesInternal(
   options: TranslateRulesOptions,
-  allowMine: boolean,
+  opts?: {
+    readonly allowMine?: boolean;
+    readonly onlySentences?: (sentence: RuleSentence) => boolean;
+  },
 ): Promise<TranslateRulesResult> {
   const signal = options.signal ?? new AbortController().signal;
   const lock = openRuleLock(options.files, options.withPackages, {
-    allowMine,
+    allowMine: opts?.allowMine,
   });
   if (!lock.ok) throw new Error(lock.error);
   const { pkg, info } = lock;
@@ -161,6 +164,7 @@ export async function translateRulesInternal(
 
   // Also what was translated once and does not fit the package any more.
   const toTranslate = lock.sentences.filter((sentence) => {
+    if (opts?.onlySentences && !opts.onlySentences(sentence)) return false;
     const entry = lock.entryOf(sentence);
     const candidate = entry ? entryToCandidate(entry) : undefined;
     return !candidate || lock.check(sentence, candidate).length > 0;

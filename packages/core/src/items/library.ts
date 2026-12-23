@@ -646,10 +646,7 @@ function resolveReplacements(
     const merged = mergeReplacedTrigger(resolvedExt, orig, rep.report);
     if (!merged) continue;
     const inheritedConditionOrEvent =
-      merged.whenPackage !== undefined ||
-      (resolvedExt.forbid === undefined &&
-        resolvedExt.event === undefined &&
-        orig.event !== undefined);
+      merged.whenPackage !== undefined || merged.eventPackage !== undefined;
 
     const entry: ResolvedReplacement = {
       package: item.package,

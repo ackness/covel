@@ -117,7 +117,7 @@ export function parseDraftCall(
   };
 }
 
-/** Tracks agent-loop step budget and repeated text-only replies without tool calls. */
+/** Tracks agent-loop step budget and repeated skipped tool calls (text-only or wrong tool name). */
 export function createDraftStepTracker(opts: {
   readonly maxSteps: number;
   readonly reminder: string;
@@ -125,7 +125,8 @@ export function createDraftStepTracker(opts: {
 }) {
   let stepCount = 0;
   let lastStepSeen = -1;
-  let textOnlySkips = 0;
+  let skippedTools = 0;
+  let gaveUp = false;
   return {
     recordStep(step: number): void {
       if (step !== lastStepSeen) {
@@ -133,11 +134,12 @@ export function createDraftStepTracker(opts: {
         stepCount++;
       }
     },
-    exhausted: (): boolean => stepCount >= opts.maxSteps,
+    exhausted: (): boolean => gaveUp || stepCount >= opts.maxSteps,
     onSkippedTool(text: string): string | undefined {
       stepCount++;
-      textOnlySkips++;
-      if (textOnlySkips >= 2 || stepCount >= opts.maxSteps) {
+      skippedTools++;
+      if (skippedTools >= 2 || stepCount >= opts.maxSteps) {
+        gaveUp = true;
         opts.onGiveUp(text);
         return undefined;
       }

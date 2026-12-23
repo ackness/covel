@@ -176,10 +176,10 @@ const FRAMEWORK_CHINESE_LINES = {
   // Author-facing and player-facing Chinese/English plain-language rendering and CLI output.
   "packages/core/src/context/host.ts": 2,
   "packages/core/src/create/choices.ts": 14,
-  "packages/core/src/create/extend.ts": 6,
+  "packages/core/src/create/extend.ts": 3,
   "packages/core/src/create/listing.ts": 104,
   "packages/core/src/game.ts": 4,
-  "packages/core/src/midgame.ts": 31,
+  "packages/core/src/midgame.ts": 32,
   "packages/core/src/mine.ts": 1,
   "packages/core/src/rules/describe.ts": 115,
   "packages/kit/src/authoring.ts": 5,
@@ -187,7 +187,7 @@ const FRAMEWORK_CHINESE_LINES = {
   "packages/kit/src/create-folder.ts": 3,
   "packages/kit/src/create.ts": 8,
   "packages/kit/src/lock.ts": 1,
-  "packages/kit/src/play.ts": 35,
+  "packages/kit/src/play.ts": 37,
   "packages/kit/src/rules.ts": 11,
   // Player-name locale pair written into imported world content.
   "apps/server/src/world-import/st/macros.ts": 1,

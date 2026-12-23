@@ -158,6 +158,12 @@ export function createSecretMatcher(items: Iterable<Item>): SecretMatcher {
   return { matches, safe };
 }
 
+const NO_SECRET_MATCHER: SecretMatcher = {
+  matches: () => false,
+  safe: (text, lang, forceRedact = false) =>
+    forceRedact ? secretLabel(lang) : flatText(text),
+};
+
 /** Shared O(1) name-collision & package-label index builder (no cross-call cache). */
 function buildNameIndex(
   items: Iterable<Item>,
@@ -166,6 +172,7 @@ function buildNameIndex(
   redactSecrets: boolean,
   isHidden: (item: Item) => boolean,
   matcher: SecretMatcher,
+  ownPkgId?: string,
 ): PlayerNameIndex {
   const itemList = [...items];
   const mineSecretMatcher = createSecretMatcher(
@@ -174,7 +181,13 @@ function buildNameIndex(
   const byName = new Map<string, Item[]>();
   const displayNameByRef = new Map<string, string>();
   const displayPkg = (id: string, raw: string) =>
-    redactSecrets && id !== MINE ? matcher.safe(raw, language) : flatText(raw);
+    redactSecrets
+      ? id !== MINE
+        ? matcher.safe(raw, language)
+        : flatText(raw)
+      : id === ownPkgId
+        ? flatText(raw)
+        : matcher.safe(raw, language);
   for (const item of itemList) {
     if (isHidden(item)) continue;
     // `mine` authors cannot see foreign secrets, so matching names on `mine` are coincidence and stay unredacted.
@@ -183,7 +196,9 @@ function buildNameIndex(
           item.name,
           language,
         )
-      : flatText(item.name);
+      : item.package === ownPkgId
+        ? flatText(item.name)
+        : matcher.safe(item.name, language);
     displayNameByRef.set(item.ref, name);
     const list = byName.get(name);
     if (list) list.push(item);
@@ -490,11 +505,7 @@ export function describeEffect(
       )
     : { triggerPackages: [], hasButton: false, buttonPanels: [] };
   const buttonPanels = [
-    ...new Set(
-      entrypoints.buttonPanels.map((n) =>
-        plain.redactSecrets === true ? lookup.safeForeignText(n) : flatText(n),
-      ),
-    ),
+    ...new Set(entrypoints.buttonPanels.map((n) => lookup.safeForeignText(n))),
   ];
   // The table's own plugin running its effects goes without saying; name everyone
   // once another plugin does, so a player sees why this change came up.
@@ -838,6 +849,7 @@ function buildLookup(
       ctx.redactSecrets === true,
       (item) => isHiddenItem(item, ctx),
       matcher,
+      ctx.packageId,
     );
   }
   const {
@@ -848,8 +860,13 @@ function buildLookup(
     pkgLabelById,
   } = index;
   // For `mine`, authored strings are redacted only against `mine`'s own secrets
-  // so coincidental matches with world secrets are preserved as written.
-  const ownMatcher = ctx.packageId === MINE ? mineSecretMatcher : allMatcher;
+  // (when redacting) so coincidental matches with world secrets stay verbatim.
+  const ownMatcher =
+    ctx.packageId === MINE
+      ? ctx.redactSecrets === true
+        ? mineSecretMatcher
+        : NO_SECRET_MATCHER
+      : allMatcher;
 
   const isHiddenRef = (rawRef: string): boolean => {
     const item = resolveItem(rawRef);
@@ -1004,17 +1021,26 @@ function formatTrigger(
         ? `替换规则「${targetName}」：`
         : `Replaces rule "${targetName}":`;
 
-    const inheritedEvent =
-      orig && trigger.event === undefined && orig.event !== undefined
-        ? lookup.safeForeignText(orig.event, isHiddenItem(orig, ctx))
-        : undefined;
+    const inheritedWhen = Boolean(
+      orig &&
+      ((trigger.when === undefined && orig.when !== undefined) ||
+        (trigger.whenPackage !== undefined &&
+          trigger.whenPackage !== trigger.package)),
+    );
+    const inheritedEvent = Boolean(
+      orig &&
+      trigger.forbid === undefined &&
+      ((trigger.event === undefined && orig.event !== undefined) ||
+        (trigger.eventPackage !== undefined &&
+          trigger.eventPackage !== trigger.package)),
+    );
     const effectiveNow: TriggerItem = orig
       ? {
           ...trigger,
           replaces: undefined,
           ...(trigger.forbid === undefined
             ? {
-                event: trigger.event ?? inheritedEvent,
+                event: trigger.event ?? orig.event,
                 when: trigger.when ?? orig.when,
                 repeat: trigger.repeat ?? orig.repeat,
                 chance: trigger.chance ?? orig.chance,
@@ -1031,10 +1057,10 @@ function formatTrigger(
         ...formatTriggerBody(effectiveNow, lookup, ctx).map((l) => `  ${l}`),
       ];
     }
-    // When `mine` replaces a world rule in a player manifest, `Before:` and any
-    // inherited world `when` still redact world secrets while `mine`'s own `After:` does not.
+    // When `mine` replaces a world rule, `Before:` and any inherited world
+    // `when`/`event` still redact world secrets while `mine`'s own `After:` does not.
     const origLookup: NameLookup =
-      ctx.packageId === MINE && ctx.redactSecrets === true
+      ctx.packageId === MINE
         ? {
             ...lookup,
             safeText: lookup.safeForeignText,
@@ -1050,9 +1076,8 @@ function formatTrigger(
       effectiveNow,
       lookup,
       ctx,
-      trigger.when === undefined && orig.when !== undefined
-        ? origLookup
-        : undefined,
+      inheritedWhen ? origLookup : lookup,
+      inheritedEvent ? origLookup : lookup,
     );
     return [
       head,
@@ -1070,6 +1095,7 @@ function formatTriggerBody(
   lookup: NameLookup,
   ctx: DescribeContext,
   whenLookup: NameLookup = lookup,
+  eventLookup: NameLookup = lookup,
 ): string[] {
   const zh = ctx.language === "zh";
   const redactText = isHiddenItem(trigger, ctx);
@@ -1157,7 +1183,7 @@ function formatTriggerBody(
       ? `当：${secretLabel("zh")}（${modifiers.join("，")}）`
       : `When: ${secretLabel("en")} (${modifiers.join(", ")})`;
   } else if (trigger.event !== undefined) {
-    const eventText = safeText(trigger.event);
+    const eventText = eventLookup.safeText(trigger.event, redactText);
     if (trigger.when) {
       const whenText = formatCondition(trigger.when, whenLookup, ctx);
       head = zh

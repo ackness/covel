@@ -62,7 +62,7 @@ import {
   listConfiguredTextSlots,
   modelFromSlot,
 } from "./model.js";
-import { readPackageDir } from "./read-dir.js";
+import { MAX_PACKAGE_FILE_BYTES, readPackageDir } from "./read-dir.js";
 import { ephemeralStore, jsonlStore } from "./store.js";
 
 export interface PlayIO {
@@ -1042,12 +1042,6 @@ async function handleAdd(
       );
       return;
     }
-    if (proposal.pending.conflicts.length > 0) {
-      for (const conflict of proposal.pending.conflicts) {
-        await askReplacement(conflict, consent);
-      }
-      return;
-    }
     const chosen = proposal.pending.packages
       .filter((p) => p.id === MINE || agreedFlagSet.has(p.id))
       .map((p) => p.id);
@@ -1058,6 +1052,10 @@ async function handleAdd(
           ? `已添加（#${proposal.addition.n}），下一回合生效。`
           : `Added (#${proposal.addition.n}); takes effect next turn.`,
       );
+    } else if (res.reason === "conflict") {
+      for (const conflict of res.conflicts) {
+        await askReplacement(conflict, consent);
+      }
     } else {
       io.error(res.message);
     }
@@ -1085,8 +1083,9 @@ async function handleAdd(
       if (await askAutoRunConsent(otherPkg, zh, io)) chosen.push(otherPkg.id);
     }
 
+    // Submit actual chosen packages first; only ask when the kernel reports real active conflicts.
     const replacing: Record<string, string> = {};
-    let conflicts = [...proposal.pending.conflicts];
+    let conflicts: readonly ReplaceConflict[] = [];
     let staleNext: PendingAddition | undefined;
     for (;;) {
       for (const conflict of conflicts) {
@@ -1113,13 +1112,8 @@ async function handleAdd(
         );
         return;
       }
-      if (
-        res.reason === "conflict" &&
-        res.proposal &&
-        res.proposal.pending.conflicts.length > 0
-      ) {
-        proposal = res.proposal;
-        conflicts = [...proposal.pending.conflicts];
+      if (res.reason === "conflict" && res.conflicts.length > 0) {
+        conflicts = res.conflicts;
         continue;
       }
       if (res.reason === "stale" && res.proposal) {
@@ -1215,6 +1209,27 @@ function handleExport(
   const res = game.exportMine(exportId);
   if (!res.ok) {
     io.write(res.error);
+    return;
+  }
+  const oversized = [...res.files.entries()]
+    .map(([relPath, content]) => ({
+      relPath,
+      bytes: Buffer.byteLength(content, "utf8"),
+    }))
+    .filter((f) => f.bytes > MAX_PACKAGE_FILE_BYTES);
+  if (oversized.length > 0) {
+    const detail = oversized
+      .map((f) =>
+        zh
+          ? `${f.relPath}（${f.bytes} 字节）`
+          : `${f.relPath} (${f.bytes} bytes)`,
+      )
+      .join(zh ? "、" : ", ");
+    io.error(
+      zh
+        ? `导出失败：${detail} 超过了单文件 ${MAX_PACKAGE_FILE_BYTES} 字节（1 MB）的上限，未创建目录。`
+        : `Export failed: ${detail} exceeds the ${MAX_PACKAGE_FILE_BYTES}-byte (1 MB) limit; directory not created.`,
+    );
     return;
   }
   try {

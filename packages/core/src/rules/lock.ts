@@ -218,7 +218,17 @@ export function openRuleLock(
           .map(formatProblem),
       };
     }
-    const fresh = res.errors.filter((p) => !known.has(problemKey(p)));
+    // When redacting foreign details, missing replacement targets (which degrade
+    // to a notice in normal loads) must match secret-target errors verbatim.
+    const fresh = res.library.problems.filter(
+      (p) =>
+        (p.level === "error" ||
+          (redactForeign &&
+            p.package === info.id &&
+            p.field === "replaces" &&
+            p.message.endsWith("does not exist; skipping this replacement"))) &&
+        !known.has(problemKey(p)),
+    );
     return {
       ...res,
       freshErrors: [
@@ -277,7 +287,7 @@ export function openRuleLock(
           if (raw.replaces !== undefined) {
             found.push(
               redact
-                ? "target is not available"
+                ? `${raw.id}.replaces: target is not available`
                 : `replaced trigger "${raw.replaces}" is not available`,
             );
           }
@@ -340,28 +350,41 @@ export function openRuleLock(
         });
       }
     }
-    const { loaded, library } = read(formatRuleLock({ rules, effects }));
+    const { loaded, library, replacements } = read(
+      formatRuleLock({ rules, effects }),
+    );
     const coded = new Set(
       [loaded, ...withPackages].filter((p) => p.hasCode).map((p) => p.info?.id),
     );
     const allStuck = stuckTriggers(library.items, (id) => coded.has(id));
+    // Only attribute stuck diagnostics to this package's own active candidate triggers
+    // (when competing replacements leave the world's original trigger in place, skip it).
     const foundTriggers = new Map(
       allStuck
-        .filter((s) => s.kind === "trigger")
-        .map((s) => [s.trigger.ref, s.states] as const),
+        .filter(
+          (s): s is Extract<typeof s, { kind: "trigger" }> =>
+            s.kind === "trigger" && s.trigger.package === info.id,
+        )
+        .map((s) => [s.trigger.ref, s] as const),
     );
     const out = new Map<string, StuckRule>();
     for (const { sentence, items } of loaded.rules) {
       const own = items.filter((i) => i.type === "trigger");
-      const waiting = own.filter((i) => foundTriggers.has(i.replaces ?? i.ref));
+      const waiting = own.flatMap((i) => {
+        const entry = foundTriggers.get(i.replaces ?? i.ref);
+        if (!entry) return [];
+        if (i.replaces !== undefined) {
+          const cand = replacements
+            .get(i.replaces)
+            ?.find((c) => c.sourceRef === i.ref);
+          if (!cand || cand.trigger !== entry.trigger) return [];
+        }
+        return [entry.states];
+      });
       if (waiting.length === 0) continue;
       out.set(ruleKey(sentence), {
         partly: waiting.length < own.length,
-        states: [
-          ...new Set(
-            waiting.flatMap((i) => foundTriggers.get(i.replaces ?? i.ref)!),
-          ),
-        ],
+        states: [...new Set(waiting.flat())],
       });
     }
     for (const entry of allStuck) {

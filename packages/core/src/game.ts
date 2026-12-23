@@ -366,6 +366,8 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
   let recovered: { readonly turn: number; readonly problem: Problem }[] = [];
   /** Incremented whenever play or undo moves the timeline, so queued presses go stale even across undo+play. */
   let turnEpoch = 0;
+  /** Last staged mid-game proposal shown to the player by this game instance (in memory only). */
+  let lastProposal: PendingAddition | undefined;
 
   const subsetLibraries = new Map<number, Library>();
   let pendingRevision = revision;
@@ -394,11 +396,7 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
     if (snap.mine.length === 0) return undefined;
     const curMineNs = new Set((state.packages?.mine ?? []).map((a) => a.n));
     const kept = snap.mine.filter((a) => curMineNs.has(a.n));
-    const dropped = snap.mine.filter((a) => !curMineNs.has(a.n));
-    // If any rule-bearing addition from that turn was removed, treat `mine` as missing
-    // so catch-up records summary only rather than half a rule set.
-    if (dropped.some(additionHasRules) || kept.length === 0) return undefined;
-    return buildMinePkg(kept, worldPkg, language);
+    return kept.length > 0 ? buildMinePkg(kept, worldPkg, language) : undefined;
   };
 
   const libraryFor = (turn: number): Library => {
@@ -439,8 +437,18 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
     const snap = state.storyPackages.get(turn);
     if (!snap) return [];
     const rebuiltIds = new Set(libraryFor(turn).packages.map((p) => p.id));
+    // Removing any rule-bearing addition from that turn still keeps catch-up summary-only
+    // without hiding remaining additions on the current panels.
+    const curMineNs = new Set((state.packages?.mine ?? []).map((a) => a.n));
+    const mineDroppedRules = snap.mine.some(
+      (a) => !curMineNs.has(a.n) && additionHasRules(a),
+    );
     return snap.use
-      .filter((p) => p.rules && !rebuiltIds.has(p.id))
+      .filter(
+        (p) =>
+          p.rules &&
+          (!rebuiltIds.has(p.id) || (p.id === MINE && mineDroppedRules)),
+      )
       .map((p) => p.id);
   };
   /**
@@ -665,6 +673,35 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
     recovered.push(...problems.map((problem) => ({ turn, problem })));
   }
 
+  /** Combines `limits.hostMs` timeout with an optional caller signal and cleans up the timer. */
+  const withHostTimeout = async <T>(
+    external: AbortSignal | undefined,
+    run: (signal: AbortSignal) => Promise<T>,
+  ): Promise<T> => {
+    if (external?.aborted) throw abortError(external.reason);
+    const timeout = new AbortController();
+    const timer = setTimeout(
+      () =>
+        timeout.abort(
+          new DOMException(
+            "The operation was aborted due to timeout",
+            "TimeoutError",
+          ),
+        ),
+      limits.hostMs,
+    );
+    const signal = external
+      ? AbortSignal.any([external, timeout.signal])
+      : timeout.signal;
+    try {
+      const result = await run(signal);
+      if (signal.aborted) throw abortError(signal.reason);
+      return result;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
   async function runTurn(
     rawActions: readonly PlayerAction[],
     turnOpts: {
@@ -674,10 +711,6 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
   ): Promise<TurnResult> {
     if (turnOpts.signal?.aborted) throw abortError(turnOpts.signal.reason);
     const turn = state.turn + 1;
-    const timeout = AbortSignal.timeout(limits.hostMs);
-    const signal = turnOpts.signal
-      ? AbortSignal.any([turnOpts.signal, timeout])
-      : timeout;
 
     const hostDraft = new Draft(library, state, turn);
     const nextUse = recordStoryPackages(library);
@@ -719,24 +752,25 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
       if (firstChar) hostDraft.push({ type: "player", character: firstChar });
     }
 
-    const hostRes = await runHostTurn({
-      baseLibrary: library,
-      state,
-      draft: hostDraft,
-      language,
-      actions,
-      model: models.host,
-      random,
-      abilityRegistry,
-      budget,
-      callCache,
-      signal,
-      codeMs: limits.codeMs,
-      opening: prepared
-        ? { startItem: prepared.startItem, playerLine: prepared.playerLine }
-        : undefined,
-    });
-    if (signal.aborted) throw abortError(signal.reason);
+    const hostRes = await withHostTimeout(turnOpts.signal, (signal) =>
+      runHostTurn({
+        baseLibrary: library,
+        state,
+        draft: hostDraft,
+        language,
+        actions,
+        model: models.host,
+        random,
+        abilityRegistry,
+        budget,
+        callCache,
+        signal,
+        codeMs: limits.codeMs,
+        opening: prepared
+          ? { startItem: prepared.startItem, playerLine: prepared.playerLine }
+          : undefined,
+      }),
+    );
 
     hostDraft.push({
       type: "story",
@@ -785,6 +819,7 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
     otherActivePackages: activeNonMinePackages(),
     pluginTypes: activePluginTypes(),
     currentPending: currentPending(),
+    lastProposal,
     preparedCode,
     packagesWithMine: (mineList) =>
       packagesWithMine(mineList, worldPkg, language),
@@ -857,21 +892,23 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
       ).library;
       const snapFullLib = libraryInPlay(library, snapState);
 
-      const drafted = await extendGame({
-        note,
-        worldId: worldPkg,
-        worldName: worldInfo?.name ?? worldPkg,
-        language,
-        lang: plainLang,
-        activeLibrary: snapNoBroughtLib,
-        fullLibrary: snapFullLib,
-        state: snapState,
-        otherActivePackages: snapOtherActive,
-        existingMine: snapMine,
-        usedMineIds: snapState.usedMineIds,
-        model: models.host,
-        signal: proposeOpts?.signal,
-      });
+      const drafted = await withHostTimeout(proposeOpts?.signal, (signal) =>
+        extendGame({
+          note,
+          worldId: worldPkg,
+          worldName: worldInfo?.name ?? worldPkg,
+          language,
+          lang: plainLang,
+          activeLibrary: snapNoBroughtLib,
+          fullLibrary: snapFullLib,
+          state: snapState,
+          otherActivePackages: snapOtherActive,
+          existingMine: snapMine,
+          usedMineIds: snapState.usedMineIds,
+          model: models.host,
+          signal,
+        }),
+      );
       if (!drafted.ok) {
         return {
           ok: false,
@@ -898,6 +935,7 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
       if (!staged.ok) {
         return { ok: false, reason: "error", message: staged.message };
       }
+      lastProposal = structuredClone(staged.proposal);
       return { ok: true, proposal: staged.proposal };
     },
     agreeAddition: (proposal, choices) =>
@@ -911,8 +949,14 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
           };
         }
         const res = planAgreeAddition(planContext(), proposal, choices);
-        if (!res.ok) return res;
+        if (!res.ok) {
+          if (res.reason === "stale" && res.proposal) {
+            lastProposal = structuredClone(res.proposal);
+          }
+          return res;
+        }
         await appendPackages(res.event, res.finalRes);
+        lastProposal = undefined;
         return { ok: true };
       }),
     removeAddition: (n) =>
