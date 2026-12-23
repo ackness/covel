@@ -9,8 +9,13 @@ import { errorMessage } from "../state/index.js";
 import type { LoadedPackage, TypeItem } from "../types.js";
 import { createDraftStepTracker, parseDraftCall } from "./draft-call.js";
 import { Draft } from "./draft.js";
+import { sha256Hex } from "./hash.js";
 import { buildDraftTool, buildOrganizeSystemPrompt } from "./prompt.js";
-import { computePluginHashes, derivePackageFiles } from "./record.js";
+import {
+  computePluginHashes,
+  derivePackageFiles,
+  samePluginHashes,
+} from "./record.js";
 import { splitIdea } from "./split.js";
 import type { CreateRecord, OrganizeOptions, OrganizeResult } from "./types.js";
 
@@ -46,14 +51,19 @@ export async function organize(
   const inspected = inspectPlugins(plugins, options.record);
   if (!inspected.ok) return { ok: false, error: inspected.error };
   const { pluginTypes, pluginHashes } = inspected;
-  const followUp = options.followUp === true;
+  // Suggestions are for something new to look at, not for a second look at the same.
+  const { record } = options;
+  const followUp =
+    record !== undefined &&
+    sha256Hex(options.idea) === record.ideaHash &&
+    samePluginHashes(record.plugins, pluginHashes);
   const draft = new Draft({
     idea: options.idea,
     paragraphs,
     plugins,
     pluginTypes,
     pluginHashes,
-    last: options.record,
+    last: record,
     followUp,
   });
   if (draft.isUpToDate()) return { ok: true, record: draft.toRecord() };
@@ -136,7 +146,7 @@ export async function organize(
             pluginTypes,
             plugins,
             followUp,
-            hasPrevious: options.record !== undefined,
+            hasPrevious: record !== undefined,
             hasOpenItems: draft.hasOpenPrompts,
           }),
         },
@@ -202,7 +212,7 @@ function inspectPlugins(
       return fail(`Plugin "${pkg.info.id}" has load error: ${err.message}`);
   }
   // An extension may need the world as it was last organized.
-  const world = record ? [loadPackage(derivePackageFiles(record).files)] : [];
+  const world = record ? [loadPackage(derivePackageFiles(record))] : [];
   const lib = buildLibrary([...world, ...plugins], { code: "unchecked" });
   const activeIds = new Set(lib.packages.map((p) => p.id));
   const inactive = plugins.find((p) => !activeIds.has(p.info!.id))?.info!.id;

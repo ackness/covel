@@ -1,7 +1,6 @@
 export {
   applyChoices,
   cleanSingleLine,
-  commitPendingAppend,
   countUnorganizedParagraphs,
   say,
   type ApplyChoicesOptions,
@@ -25,9 +24,9 @@ export {
   derivePackageFiles,
   formatCreateRecord,
   hashPluginDefinitions,
+  isUneditedGeneratedFile,
   parseCreateRecord,
   samePluginHashes,
-  type DerivedPackage,
   type ParseRecordResult,
 } from "./record.js";
 export {
@@ -44,12 +43,10 @@ export {
   type ApplyChoicesResult,
   type CreateChoices,
   type CreateRecord,
-  type GeneratedFileHashes,
   type OpenQuestion,
   type OpenSuggestion,
   type OrganizeOptions,
   type OrganizeResult,
-  type PendingAppend,
   type RecordedItem,
   type RecordedStart,
   type RejectedEntry,

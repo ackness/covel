@@ -19,7 +19,7 @@ export const MAX_PACKAGE_FILE_BYTES = 1_048_576;
 export const MAX_PACKAGE_FILES = 2_000;
 const MAX_READ_ATTEMPTS = 3;
 const UTF8 = new TextDecoder("utf-8", { fatal: true });
-export const UTF8_KEEP_BOM = new TextDecoder("utf-8", {
+const UTF8_KEEP_BOM = new TextDecoder("utf-8", {
   fatal: true,
   ignoreBOM: true,
 });
@@ -77,8 +77,8 @@ function tryFs<T>(fn: () => T): T {
   }
 }
 
-/** Reads raw bytes of one package file, refusing symlinks, non-files, >1 MB, and NUL bytes. */
-export function readRawFileChecked(absPath: string, relLabel: string): Buffer {
+/** Reads one UTF-8 file (keeping any BOM), refusing symlinks, non-files, >1 MB, and NUL bytes. */
+export function readFileChecked(absPath: string, relLabel: string): string {
   const st = lstatSync(absPath);
   if (st.isSymbolicLink())
     throw new Error(`Symlink is not allowed: ${relLabel}`);
@@ -92,17 +92,8 @@ export function readRawFileChecked(absPath: string, relLabel: string): Buffer {
   }
   if (buf.includes(0))
     throw new Error(`Non-text file is not allowed: ${relLabel}`);
-  return buf;
-}
-
-/** Reads and UTF-8 decodes one package file (preserving any leading BOM). */
-export function readFileChecked(
-  absPath: string,
-  relLabel: string,
-): { readonly buf: Buffer; readonly text: string } {
-  const buf = readRawFileChecked(absPath, relLabel);
   try {
-    return { buf, text: UTF8_KEEP_BOM.decode(buf) };
+    return UTF8_KEEP_BOM.decode(buf);
   } catch {
     throw new Error(`Non-UTF-8 file is not allowed: ${relLabel}`);
   }

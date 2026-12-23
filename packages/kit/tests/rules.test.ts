@@ -1900,7 +1900,7 @@ describe("covel rules & covel check integration", () => {
       try {
         const res = await runRules({ dir, confirm: "all" });
         expect(res.exitCode).toBe(1);
-        expect(res.stderr).toContain("Timed out waiting for package lock");
+        expect(res.stderr).toContain(`process ${process.pid}`);
       } finally {
         stuck.release();
       }

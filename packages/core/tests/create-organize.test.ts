@@ -7,6 +7,7 @@ import {
   loadPackage,
   MAX_ORGANIZE_STEPS,
   organize,
+  sha256Hex,
   type CreateRecord,
   type Json,
   type LoadedPackage,
@@ -358,7 +359,6 @@ describe("organize (core create agent loop)", () => {
       record: chosen.nextRecord,
       plugins: [quests],
       model: model2,
-      followUp: true,
     });
     model2.assertDone();
     expect(r2.ok).toBe(true);
@@ -393,7 +393,7 @@ describe("organize (core create agent loop)", () => {
 
     // Package loads cleanly BOTH with and without plugins.
     const derived = derivePackageFiles(r2.record);
-    const loaded = loadPackage(derived.files);
+    const loaded = loadPackage(derived);
     expect(
       buildLibrary([loaded, quests], { code: "unchecked" }).problems.filter(
         (p) => p.level === "error",
@@ -1159,7 +1159,7 @@ describe("organize (core create agent loop)", () => {
     expect(plugFb).toContain('bare type "playbook"');
     expect(plugFb).toContain("plug#playbook");
     // Final derived package parses p1 as `other` (plugin table), NOT kernel `playbook`!
-    const derivedPlug = loadPackage(derivePackageFiles(rPlug.record).files);
+    const derivedPlug = loadPackage(derivePackageFiles(rPlug.record));
     expect(derivedPlug.items.find((i) => i.id === "p1")?.type).toBe("other");
     // Already-answered question "茶壶归谁？" was dropped!
     expect(rPlug.record.questions).toEqual([]);
@@ -1970,7 +1970,6 @@ describe("organize (core create agent loop)", () => {
       idea: idea2,
       record: r1.record,
       plugins: [questsLong],
-      followUp: true,
       model: m2,
     });
     m2.assertDone();
@@ -4155,7 +4154,7 @@ describe("organize when this run conflicts with what was kept", () => {
     ]);
   });
 
-  it("leaves a rejected suggestion for the next full round after author choices", async () => {
+  it("leaves a rejected suggestion until the author writes something new", async () => {
     const lines = ["城门开局。"];
     const garden = { title: "小花园", text: "城门后有一座小花园。" };
     const next = [...lines, "城门有卫兵。"];
@@ -4168,23 +4167,27 @@ describe("organize when this run conflicts with what was kept", () => {
       remove: ["!1"],
       done: true,
     };
-    const run = async (record: CreateRecord, followUp: boolean) => {
+    const run = async (idea: string, record: CreateRecord) => {
       const model = drafts(mend);
-      const idea = [...next, "卫兵换过班。"].join("\n\n");
-      const res = await organize({ idea, record, model, followUp });
+      const res = await organize({ idea, record, model });
       if (!res.ok) throw new Error(res.error);
       return {
         record: res.record,
         asked: model.requests[0]!.messages[1]!.text,
       };
     };
-    const chosen = await run(suggested.record, true);
+    // The tool wrote the last line itself, so the record knows the document.
+    const idea = [...next, "卫兵换过班。"].join("\n\n");
+    const chosen = await run(idea, {
+      ...suggested.record,
+      ideaHash: sha256Hex(idea),
+    });
     expect(chosen.asked).not.toContain(garden.title);
     expect(chosen.record.suggestions).toEqual([]);
     expect(chosen.record.unsettled).toMatchObject([
       { key: "!1", list: "suggestions", name: garden.title },
     ]);
-    const full = await run(chosen.record, false);
+    const full = await run(`${idea}\n\n天快亮了。`, chosen.record);
     expect(full.asked).toContain(garden.title);
     expect(full.record.suggestions).toHaveLength(1);
     expect(full.record.unsettled).toBeUndefined();

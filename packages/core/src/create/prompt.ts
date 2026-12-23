@@ -334,7 +334,7 @@ export function buildOrganizeSystemPrompt(opts: {
     ? ", and `withdraw` any open question or suggestion that is now answered or whose reason is no longer in `<idea>`"
     : "";
   const followUpLine = opts.followUp
-    ? `\n- **Follow-up round:** The author just answered questions or confirmed additions. Do NOT submit any new \`suggestions\` in this round; focus on incorporating the new paragraphs into items, updating \`start\` if answered${withdrawTail}.`
+    ? `\n- **Follow-up round:** Nothing is new except answers and additions the author confirmed. Do NOT submit any new \`suggestions\` in this round; focus on incorporating the new paragraphs into items, updating \`start\` if answered${withdrawTail}.`
     : "";
   const incrementalLine = opts.hasPrevious
     ? `\n- **Updating an earlier draft:** Surviving items whose source paragraphs did not change are already loaded into your draft (their complete JSON is shown below). Keep their IDs stable. Only submit items that are new or need updating (re-submitting an item replaces it completely, so include ALL fields and copy unchanged fields verbatim, citing both original and new paragraph numbers in \`from\`), or \`remove\` items that should be deleted${withdrawTail}.`

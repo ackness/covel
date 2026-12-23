@@ -14,7 +14,7 @@ export interface Rejection extends Omit<UnsettledItem, "key"> {
 
 export class Unsettled {
   private readonly entries = new Map<string, UnsettledItem>();
-  /** Suggestions are not taken right after author choices; these wait for the next full round. */
+  /** Suggestions wait until the author writes something new. */
   private readonly waiting: UnsettledItem[] = [];
   /** Quotes of entries that were taken; if they are rejected again, these still count. */
   private readonly takenQuotes = new Map<string, readonly string[]>();

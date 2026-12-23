@@ -1,6 +1,6 @@
 /**
  * Data structures for `covel create`: the record persisted in `idea.record.yaml`,
- * choice selection, organize inputs/outputs, and crash-recovery markers.
+ * choice selection and organize inputs/outputs.
  */
 import type { Json, LoadedPackage, Model } from "../types.js";
 
@@ -46,20 +46,6 @@ export interface RejectedEntry {
   readonly text: string;
 }
 
-export interface GeneratedFileHashes {
-  readonly "package.yaml": string;
-  readonly "items.yaml": string;
-}
-
-/** Recorded before appending to `idea.md` so an interrupted append can resume cleanly. */
-export interface PendingAppend {
-  readonly beforeHash: string;
-  readonly beforeSize: number;
-  readonly text: string;
-  readonly processedNumbers: readonly number[];
-  readonly rejected: readonly RejectedEntry[];
-}
-
 /** Pending rejected item carried across runs until fixed, removed, or its quotes vanish. */
 export interface UnsettledItem {
   /** Valid item ID, or monotonic anonymous key ("!1", "!2", ...). */
@@ -94,11 +80,6 @@ export interface CreateRecord {
   readonly questions: readonly OpenQuestion[];
   readonly suggestions: readonly OpenSuggestion[];
   readonly rejected: readonly RejectedEntry[];
-  /** SHA-256 hashes of generated files from the last completed (or in-flight) write. */
-  readonly files?: GeneratedFileHashes;
-  /** Present during the 3-step package swap so `covel rules` pauses and `covel create` resumes from step 2. */
-  readonly writing?: true;
-  readonly pendingAppend?: PendingAppend;
 }
 
 export interface OrganizeOptions {
@@ -106,8 +87,6 @@ export interface OrganizeOptions {
   readonly record?: CreateRecord;
   readonly plugins?: readonly LoadedPackage[];
   readonly model: Model;
-  /** True right after author choices were appended: no new suggestions accepted. */
-  readonly followUp?: boolean;
   readonly signal?: AbortSignal;
 }
 
@@ -133,14 +112,8 @@ export type ApplyChoicesResult =
       readonly ok: true;
       /** Exact UTF-8 text to append to `idea.md` (empty when only dropping entries). */
       readonly appendText: string;
-      /** Numbers of questions/suggestions resolved by this batch. */
-      readonly processedNumbers: readonly number[];
-      /** Entries newly added to `record.rejected`. */
-      readonly rejected: readonly RejectedEntry[];
-      /** Updated record after the append completes cleanly. */
+      /** The record once that text is in `idea.md`. */
       readonly nextRecord: CreateRecord;
-      /** True when at least one choice was applied. */
-      readonly changed: boolean;
     }
   | {
       readonly ok: false;

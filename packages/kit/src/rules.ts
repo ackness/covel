@@ -33,10 +33,11 @@ import {
 import { formatProblem } from "./check.js";
 import {
   checkWithPackagesActive,
+  errorText,
   formatPostConfirmMessage,
   missingRecordPlugins,
   readOptionalRecordContext,
-} from "./create.js";
+} from "./authoring.js";
 import { acquirePackageLock, writeFileAtomic, type FileLock } from "./lock.js";
 import { modelFromSlot } from "./model.js";
 import {
@@ -66,10 +67,7 @@ export interface RulesResult {
   readonly requests?: number;
 }
 
-/**
- * Refuses writes/confirmations when `idea.record.yaml` is broken or marks an
- * interrupted `covel create` package write. Missing record is fine (hand-authored worlds).
- */
+/** Refuses writes when `idea.record.yaml` is broken. Having none is fine (hand-written packages). */
 function checkCreateRecordWritable(
   dir: string,
   withPkgs?: readonly LoadedPackage[],
@@ -79,16 +77,13 @@ function checkCreateRecordWritable(
     `${msg}. Refusing to modify ${LOCK_FILE}; fix or remove ${RECORD_FILE} first.`;
   let text: string;
   try {
-    text = readFileChecked(recPath, RECORD_FILE).text;
+    text = readFileChecked(recPath, RECORD_FILE);
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     return bad(errorText(err));
   }
   const parsed = parseCreateRecord(text);
   if (!parsed.ok) return bad(parsed.error);
-  if (parsed.record.writing) {
-    return `Package write is in progress or was interrupted; run \`covel create ${quoteShellArg(dir)}\` first before running \`covel rules\`.`;
-  }
   if (withPkgs !== undefined) {
     const missing = missingRecordPlugins(parsed.record, withPkgs);
     if (missing.length > 0) {
@@ -119,15 +114,15 @@ export async function runRules(options: RulesOptions): Promise<RulesResult> {
     const parsed = parseConfirmSelector(options.confirm!);
     if (!parsed.ok) return { exitCode: 1, stdout: "", stderr: parsed.error };
 
-    // Validate the package directory and unfinished create writes before taking any lock.
+    // Validate the package directory and the create record before taking any lock.
     try {
       readPackageDir(options.dir);
     } catch (err) {
       return { exitCode: 1, stdout: "", stderr: errorText(err) };
     }
-    const midWriteBefore = checkCreateRecordWritable(options.dir);
-    if (midWriteBefore) {
-      return { exitCode: 1, stdout: "", stderr: midWriteBefore };
+    const recordErr = checkCreateRecordWritable(options.dir);
+    if (recordErr) {
+      return { exitCode: 1, stdout: "", stderr: recordErr };
     }
 
     let fileLock: FileLock;
@@ -146,9 +141,9 @@ export async function runRules(options: RulesOptions): Promise<RulesResult> {
       if (!inputs.ok) return { exitCode: 1, stdout: "", stderr: inputs.error };
       const { targetFiles } = inputs;
       withPkgs = inputs.withPkgs;
-      const midWriteLocked = checkCreateRecordWritable(options.dir, withPkgs);
-      if (midWriteLocked) {
-        return { exitCode: 1, stdout: "", stderr: midWriteLocked };
+      const recordErrNow = checkCreateRecordWritable(options.dir, withPkgs);
+      if (recordErrNow) {
+        return { exitCode: 1, stdout: "", stderr: recordErrNow };
       }
 
       const confirmed = confirmRules(targetFiles, parsed.selector, withPkgs);
@@ -243,9 +238,9 @@ export async function runRules(options: RulesOptions): Promise<RulesResult> {
   const { targetFiles, targetPkg, withPkgs } = initial;
 
   if (wantsTranslate) {
-    const midWriteBefore = checkCreateRecordWritable(options.dir, withPkgs);
-    if (midWriteBefore) {
-      return { exitCode: 1, stdout: "", stderr: midWriteBefore, requests: 0 };
+    const recordErr = checkCreateRecordWritable(options.dir, withPkgs);
+    if (recordErr) {
+      return { exitCode: 1, stdout: "", stderr: recordErr, requests: 0 };
     }
     const pre = inspectRuleLock(targetFiles, withPkgs);
     if (pre.loadErrors.length > 0) {
@@ -326,12 +321,12 @@ export async function runRules(options: RulesOptions): Promise<RulesResult> {
         }
         finalFiles = reread.targetFiles;
         finalWithPkgs = reread.withPkgs;
-        const midWriteLocked = checkCreateRecordWritable(
+        const recordErrNow = checkCreateRecordWritable(
           options.dir,
           finalWithPkgs,
         );
-        if (midWriteLocked) {
-          return { exitCode: 1, stdout: "", stderr: midWriteLocked, requests };
+        if (recordErrNow) {
+          return { exitCode: 1, stdout: "", stderr: recordErrNow, requests };
         }
 
         const merged = mergeRuleLock({
@@ -620,6 +615,3 @@ function tryWriteAtomic(filePath: string, content: string): string | undefined {
     return `Failed to write ${LOCK_FILE}: ${errorText(err)}`;
   }
 }
-
-const errorText = (err: unknown): string =>
-  err instanceof Error ? err.message : String(err);

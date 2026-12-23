@@ -4,7 +4,6 @@ import {
   applyChoices,
   assessWorldReadiness,
   buildLibrary,
-  commitPendingAppend,
   computePluginHashes,
   countUnorganizedParagraphs,
   derivePackageFiles,
@@ -16,6 +15,7 @@ import {
   formatRuleListing,
   IDEA_FILE,
   inspectRuleLock,
+  isUneditedGeneratedFile,
   loadPackage,
   LOCK_FILE,
   parseCreateRecord,
@@ -206,14 +206,6 @@ describe("record parsing, canonical serialization, and package derivation", () =
   });
 
   it("rejects corrupted records with specific errors instead of guessing", () => {
-    const validDerived = derivePackageFiles(sampleRecord);
-    const withWriting = formatCreateRecord({
-      ...sampleRecord,
-      files: validDerived.hashes,
-      writing: true,
-    });
-    expect(parseCreateRecord(withWriting).ok).toBe(true);
-
     const badCases: [string, string][] = [
       ["empty", ""],
       ["bad yaml", "ideaHash: [unclosed"],
@@ -234,28 +226,6 @@ describe("record parsing, canonical serialization, and package derivation", () =
         formatCreateRecord({
           ...sampleRecord,
           suggestions: [{ ...sampleRecord.suggestions[0]!, number: 1 }],
-        }),
-      ],
-      ["writing: false", `${formatCreateRecord(sampleRecord)}writing: false\n`],
-      [
-        "writing: object",
-        `${formatCreateRecord(sampleRecord)}writing:\n  packageChanged: false\n`,
-      ],
-      [
-        "writing without files",
-        `${formatCreateRecord(sampleRecord)}writing: true\n`,
-      ],
-      [
-        "writing with tampered files hash",
-        withWriting.replace(validDerived.hashes["items.yaml"], "0".repeat(64)),
-      ],
-      [
-        "writing while blocking question open",
-        formatCreateRecord({
-          ...sampleRecord,
-          files: validDerived.hashes,
-          questions: [{ ...sampleRecord.questions[0]!, blocking: true }],
-          writing: true,
         }),
       ],
       [
@@ -296,71 +266,6 @@ describe("record parsing, canonical serialization, and package derivation", () =
               item: { type: "quest", id: "q1", name: "x" },
             },
           ],
-        }),
-      ],
-      [
-        "pendingAppend non-open number",
-        formatCreateRecord({
-          ...sampleRecord,
-          pendingAppend: {
-            beforeHash: sampleRecord.ideaHash,
-            beforeSize: 10,
-            text: "- x\n",
-            processedNumbers: [99],
-            rejected: [],
-          },
-        }),
-      ],
-      [
-        "pendingAppend duplicate number",
-        formatCreateRecord({
-          ...sampleRecord,
-          pendingAppend: {
-            beforeHash: sampleRecord.ideaHash,
-            beforeSize: 10,
-            text: "- x\n",
-            processedNumbers: [1, 1],
-            rejected: [],
-          },
-        }),
-      ],
-      [
-        "pendingAppend empty text",
-        formatCreateRecord({
-          ...sampleRecord,
-          pendingAppend: {
-            beforeHash: sampleRecord.ideaHash,
-            beforeSize: 10,
-            text: "",
-            processedNumbers: [1],
-            rejected: [],
-          },
-        }),
-      ],
-      [
-        "pendingAppend control char NUL",
-        formatCreateRecord({
-          ...sampleRecord,
-          pendingAppend: {
-            beforeHash: sampleRecord.ideaHash,
-            beforeSize: 10,
-            text: "- bad\x00text\n",
-            processedNumbers: [1],
-            rejected: [],
-          },
-        }),
-      ],
-      [
-        "pendingAppend empty processedNumbers",
-        formatCreateRecord({
-          ...sampleRecord,
-          pendingAppend: {
-            beforeHash: sampleRecord.ideaHash,
-            beforeSize: 10,
-            text: "- x\n",
-            processedNumbers: [],
-            rejected: [],
-          },
         }),
       ],
       [
@@ -437,18 +342,26 @@ describe("record parsing, canonical serialization, and package derivation", () =
   });
 
   it("derives byte-deterministic package.yaml and items.yaml stripping rule ids", () => {
-    const d1 = derivePackageFiles(sampleRecord);
-    const d2 = derivePackageFiles(sampleRecord);
-    expect(d1.packageYaml).toBe(d2.packageYaml);
-    expect(d1.itemsYaml).toBe(d2.itemsYaml);
-    expect(d1.hashes).toEqual(d2.hashes);
-    expect(d1.itemsYaml).not.toContain("lock-gate");
-    expect(d1.itemsYaml).toContain("type: rule");
-    expect(d1.itemsYaml).toContain("secret: true");
-    expect(d1.packageYaml).toContain("suggests:");
-    expect(d1.packageYaml).toContain("covel/quests");
+    const files = derivePackageFiles(sampleRecord);
+    expect([...derivePackageFiles(sampleRecord)]).toEqual([...files]);
+    const items = files.get("items.yaml")!;
+    expect(items).not.toContain("lock-gate");
+    expect(items).toContain("type: rule");
+    expect(items).toContain("secret: true");
+    expect(files.get("package.yaml")).toContain("suggests:");
+    expect(files.get("package.yaml")).toContain("covel/quests");
 
-    const pkg = loadPackage(d1.files);
+    // Each file tells by itself whether somebody edited it.
+    expect([...files.values()].every(isUneditedGeneratedFile)).toBe(true);
+    for (const edited of [
+      `${items}# mine\n`,
+      items.replace("type: rule", "type: note"),
+      items.split("\n").slice(2).join("\n"),
+      "",
+    ])
+      expect(isUneditedGeneratedFile(edited)).toBe(false);
+
+    const pkg = loadPackage(files);
     expect(pkg.problems.filter((p) => p.level === "error")).toEqual([]);
     expect(pkg.rules).toHaveLength(1);
     expect(pkg.rules[0]!.secret).toBe(true);
@@ -520,7 +433,7 @@ describe("applyChoices", () => {
     );
     expect(res.appendText).toContain("- 增加一个盐库地点。");
     expect(res.appendText).not.toContain("马夫");
-    expect(res.rejected).toEqual([
+    expect(res.nextRecord.rejected).toEqual([
       { kind: "suggestion", text: "增加一名马夫角色。" },
     ]);
     expect(res.nextRecord.questions).toEqual([]);
@@ -605,30 +518,6 @@ describe("applyChoices", () => {
         applyChoices({ idea: ideaZh, record: baseRecord, choices }).ok,
       ).toBe(false);
     }
-
-    // commitPendingAppend clears pendingAppend cleanly.
-    const committed = commitPendingAppend(
-      {
-        ...baseRecord,
-        pendingAppend: {
-          beforeHash: baseRecord.ideaHash,
-          beforeSize: Buffer.byteLength(ideaZh, "utf8"),
-          text: "",
-          processedNumbers: [4],
-          rejected: [{ kind: "suggestion", text: "增加一名马夫角色。" }],
-        },
-      },
-      {
-        beforeHash: baseRecord.ideaHash,
-        beforeSize: Buffer.byteLength(ideaZh, "utf8"),
-        text: "",
-        processedNumbers: [4],
-        rejected: [{ kind: "suggestion", text: "增加一名马夫角色。" }],
-      },
-    );
-    expect(committed.pendingAppend).toBeUndefined();
-    expect(committed.suggestions.map((s) => s.number)).toEqual([3]);
-    expect(committed.rejected).toHaveLength(1);
   });
 
   it("strips NUL and control characters from choices and preserves UTF-8 BOM across repeated appends", () => {
@@ -956,7 +845,7 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
         },
       ],
     });
-    const pkgFiles = new Map([...derived.files, [LOCK_FILE, lockYaml]]);
+    const pkgFiles = new Map([...derived, [LOCK_FILE, lockYaml]]);
     const inspection = inspectRuleLock(pkgFiles, [questsPlugin]);
 
     const overlaps = findDuplicateGiveOverlaps(inspection);
@@ -995,7 +884,7 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
     expect(listing).not.toContain("items:");
 
     // Also verify the derived world loads without plugins with zero errors.
-    const alone = buildLibrary([loadPackage(derived.files)]);
+    const alone = buildLibrary([loadPackage(derived)]);
     expect(alone.problems.filter((p) => p.level === "error")).toEqual([]);
   });
 
@@ -1055,7 +944,7 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
       effects: [],
     });
     const missingInsp = inspectRuleLock(
-      new Map([...derived.files, [LOCK_FILE, missingLock]]),
+      new Map([...derived, [LOCK_FILE, missingLock]]),
       [],
     );
 
@@ -2030,7 +1919,7 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
     const uList = formatCreateListing({
       idea: uIdea,
       record: recUnsettled,
-      ruleInspection: inspectRuleLock(derivePackageFiles(recUnsettled).files),
+      ruleInspection: inspectRuleLock(derivePackageFiles(recUnsettled)),
     });
     const uSec1 = uList.split("\n\n")[0]!;
     expect(uSec1).toContain("没有收下「灯」（第 2 段）：");

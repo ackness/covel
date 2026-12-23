@@ -17,6 +17,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
+import { say, type PlainLanguage } from "@covel/core";
 
 export interface FileLock {
   release(): void;
@@ -198,7 +199,7 @@ export function lockFile(targetPath: string, opts?: LockFileOptions): FileLock {
   }
 }
 
-/** Shared short package write lock used by both `covel rules` and `covel create`. */
+/** One package lock for `covel create`, which holds it for its whole run, and `covel rules`. */
 export function packageLockTarget(dir: string): string {
   // Dot-prefixed inside the package so readPackageDir ignores it.
   return path.join(path.resolve(dir), ".covel-rules");
@@ -207,7 +208,11 @@ export function packageLockTarget(dir: string): string {
 export async function acquirePackageLock(
   dir: string,
   signal?: AbortSignal,
-  opts?: { readonly waitMs?: number; readonly retryMs?: number },
+  opts?: {
+    readonly waitMs?: number;
+    readonly retryMs?: number;
+    readonly lang?: PlainLanguage;
+  },
 ): Promise<FileLock> {
   const lockTarget = packageLockTarget(dir);
   const lockPath = `${lockTarget}.lock`;
@@ -229,7 +234,11 @@ export async function acquirePackageLock(
       const left = deadline - Date.now();
       if (left <= 0) {
         throw new Error(
-          `Timed out waiting for package lock (${lockPath}): ${err.message}. If you are sure no other covel process is running, you can delete ${lockPath} and ${takeoverPath}.`,
+          say(
+            opts?.lang ?? "en",
+            `另一个 covel 命令正在处理这个目录${err.pid ? `（进程 ${err.pid}）` : ""}，请等它结束再运行。确定没有别的 covel 在运行时，可以删掉 ${lockPath} 和 ${takeoverPath}。`,
+            `Another covel command${err.pid ? ` (process ${err.pid})` : ""} is working on this folder; run this again once it is done. If you are sure no other covel process is running, you can delete ${lockPath} and ${takeoverPath}.`,
+          ),
         );
       }
       await new Promise((r) => setTimeout(r, Math.min(retryMs, left)));

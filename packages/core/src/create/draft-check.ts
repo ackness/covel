@@ -41,7 +41,7 @@ export interface DraftCheckOptions {
 
 export function checkDraft(options: DraftCheckOptions): DraftIssue[] {
   const { record, plugins } = options;
-  const loaded = loadPackage(derivePackageFiles(record).files);
+  const loaded = loadPackage(derivePackageFiles(record));
   const libraries = [[loaded, ...plugins], [loaded]].map((packages) =>
     buildLibrary(packages, { code: "unchecked" }),
   );

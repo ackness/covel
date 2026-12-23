@@ -8,6 +8,7 @@ import { isRecord, parsePositiveInt, sameJson } from "../values.js";
 import {
   cleanSingleLine,
   isAnswered,
+  isStated,
   normalizeChoiceKey,
   unsettledParagraphHashes,
 } from "./choices.js";
@@ -52,7 +53,7 @@ export interface DraftOptions {
   readonly pluginTypes: readonly TypeItem[];
   readonly pluginHashes: Readonly<Record<string, string>>;
   readonly last?: CreateRecord;
-  /** Right after author choices: no new suggestions. */
+  /** The author wrote nothing since the last run but choices: no new suggestions. */
   readonly followUp: boolean;
 }
 
@@ -109,7 +110,9 @@ export class Draft {
     this.questions = (last?.questions ?? []).filter(
       (q) => !isAnswered(options.idea, q.question),
     );
-    this.suggestions = [...(last?.suggestions ?? [])];
+    this.suggestions = (last?.suggestions ?? []).filter(
+      (s) => !isStated(options.idea, s.text),
+    );
 
     this.stale = (last?.items ?? []).filter((entry) => !stands(entry.from));
     for (const entry of last?.items ?? []) {
@@ -221,7 +224,6 @@ export class Draft {
       questions: [...this.questions],
       suggestions: [...this.suggestions],
       rejected: [...(last?.rejected ?? [])],
-      ...(last?.files !== undefined ? { files: last.files } : {}),
     };
   }
 
@@ -292,7 +294,7 @@ export class Draft {
       this.takePrompts("suggestions", raw.suggestions, report);
     } else if (Array.isArray(raw.suggestions) && raw.suggestions.length > 0) {
       report.notes.push(
-        "Ignored new suggestions: follow-up rounds after author choices do not accept new suggestions.",
+        "Ignored new suggestions: the author wrote nothing new to suggest something about.",
       );
     }
     return report;
