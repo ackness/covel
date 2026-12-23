@@ -29,6 +29,7 @@ import {
   toJson,
 } from "../values.js";
 import { sha256Hex } from "./hash.js";
+import { parseExamples, validatePluginCode } from "./example-schema.js";
 import {
   conflictKey,
   partKey,
@@ -81,11 +82,14 @@ const ROOT_KEYS = [
   "needs",
   "suggests",
   "items",
+  "code",
+  "examples",
   "nextNumber",
   "questions",
   "suggestions",
   "rejected",
   "was",
+  "wasCode",
   "conflicts",
 ];
 
@@ -319,10 +323,27 @@ export function parseCreateRecord(text: string): ParseRecordResult {
     if (pkg.kind !== "extension" && needs !== undefined && needs.length > 0)
       errors.push('"needs" is only allowed for an extension');
   }
+  const code =
+    root.code === undefined
+      ? undefined
+      : typeof root.code === "string"
+        ? root.code
+        : pushErr(errors, '"code" must be text');
+  if (code !== undefined) {
+    if (pkg?.kind === "world")
+      errors.push('"code" is not allowed on a world package');
+    const codeErr = validatePluginCode(code);
+    if (codeErr) errors.push(codeErr);
+  }
+  const examples =
+    root.examples === undefined
+      ? undefined
+      : parseExamples(root.examples, "examples", errors);
   const items = readRecordedItems(
     root.items,
     pkg,
     plugins ? Object.keys(plugins) : undefined,
+    code !== undefined,
     errors,
   );
   const nextNumber = readPosInt(root.nextNumber, "nextNumber", errors);
@@ -338,6 +359,13 @@ export function parseCreateRecord(text: string): ParseRecordResult {
     root.was === undefined
       ? undefined
       : readPackageData(root.was, "was", errors);
+  const wasCode =
+    root.wasCode === undefined
+      ? undefined
+      : typeof root.wasCode === "string"
+        ? root.wasCode
+        : pushErr(errors, '"wasCode" must be text');
+  if (wasCode !== undefined && !was) errors.push('"wasCode" requires "was"');
   const conflicts =
     root.conflicts === undefined
       ? undefined
@@ -394,11 +422,14 @@ export function parseCreateRecord(text: string): ParseRecordResult {
       ...(needs && needs.length > 0 ? { needs } : {}),
       suggests: suggests!,
       items: items!,
+      ...(code !== undefined ? { code } : {}),
+      ...(examples && examples.length > 0 ? { examples } : {}),
       nextNumber: nextNumber!,
       questions: questions!,
       suggestions: suggestions!,
       rejected: rejected!,
       ...(was !== undefined ? { was } : {}),
+      ...(wasCode !== undefined ? { wasCode } : {}),
       ...(conflicts && conflicts.length > 0 ? { conflicts } : {}),
     },
   };
@@ -486,6 +517,7 @@ export function validateDraftItem(
     readonly pkgKind?: PackageInfo["kind"];
     readonly ownTypeIds?: ReadonlySet<string>;
     readonly officialPlugins?: readonly AvailablePlugin[];
+    readonly allowCode?: boolean;
   },
 ):
   | {
@@ -573,6 +605,7 @@ export function validateDraftItem(
   if (
     allowPluginTypes &&
     rawType === "runtime" &&
+    !opts?.allowCode &&
     (rawItem.function !== undefined ||
       rawItem.at === "check" ||
       rawItem.at === "player")
@@ -724,6 +757,10 @@ export function formatCreateRecord(record: CreateRecord): string {
       ...(e.because !== undefined ? { because: e.because } : {}),
       item: canonicalItemRecord(e.item),
     })),
+    ...(record.code !== undefined ? { code: record.code } : {}),
+    ...(record.examples && record.examples.length > 0
+      ? { examples: record.examples.map((ex) => ({ ...ex })) }
+      : {}),
     nextNumber: record.nextNumber,
     questions: record.questions.map(({ blocking, ...q }) => ({
       ...q,
@@ -732,6 +769,7 @@ export function formatCreateRecord(record: CreateRecord): string {
     suggestions: record.suggestions.map((s) => ({ ...s })),
     rejected: record.rejected.map((r) => ({ ...r })),
     ...(record.was ? { was: canonicalPackage(record.was) } : {}),
+    ...(record.wasCode !== undefined ? { wasCode: record.wasCode } : {}),
     ...(record.conflicts?.length
       ? {
           conflicts: record.conflicts.map((c) => ({
@@ -1100,6 +1138,7 @@ function readRecordedItems(
   val: Json | undefined,
   pkg: PackageMeta | undefined,
   plugins: readonly string[] | undefined,
+  allowCode: boolean,
   errors: string[],
 ): RecordedItem[] | undefined {
   const seenIds = new Set<string>();
@@ -1123,7 +1162,7 @@ function readRecordedItems(
       `${where}.item`,
       pkg?.id ?? "world",
       undefined,
-      { plugins, pkgKind, ownTypeIds },
+      { plugins, pkgKind, ownTypeIds, allowCode },
     );
     if (!checked.ok) {
       errors.push(...checked.errors);

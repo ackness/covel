@@ -10,20 +10,24 @@ import {
   IDEA_FILE,
   inspectRuleLock,
   loadPackage,
+  LOCK_FILE,
   mergeRuleLock,
   modelSlotNote,
   openConflicts,
   organize,
   pickPlainLanguage,
   quoteShellArg,
+  runExamples,
   say,
   sha256Hex,
   translateRules,
   withoutSettled,
   type CreateChoices,
   type CreateRecord,
+  type ExampleReport,
   type LoadedPackage,
   type Model,
+  type PackageCode,
   type PackageFiles,
   type PlainLanguage,
   type RuleLockInspection,
@@ -51,6 +55,7 @@ import {
   type FolderState,
 } from "./create-folder.js";
 import { acquirePackageLock } from "./lock.js";
+import { loadCodeSource, loadPackageCode } from "./load-code.js";
 import { countedModel, type ModelChoice } from "./model.js";
 import { readPackageDir } from "./read-dir.js";
 
@@ -60,6 +65,7 @@ export interface CreateOptions extends ChoiceFlags, ModelChoice {
   readonly dir: string;
   readonly withDirs?: readonly string[];
   readonly overwrite?: boolean;
+  readonly allowCode?: boolean;
   readonly io?: CreateIO;
   readonly fsHooks?: CreateFsHooks;
   readonly signal?: AbortSignal;
@@ -83,6 +89,9 @@ const wantsModel = (options: CreateOptions): boolean =>
 
 const diskOf = (state: FolderState, overwrite = false) =>
   !overwrite && state.parsed?.ok ? state.parsed.data : undefined;
+
+const diskCodeOf = (state: FolderState, overwrite = false) =>
+  !overwrite ? state.diskCode : undefined;
 
 export async function runCreate(options: CreateOptions): Promise<CreateResult> {
   const { dir, io, signal } = options;
@@ -125,6 +134,7 @@ class CreateRun {
   private readonly caughtUp: boolean;
   private packageChanged = false;
   private record: CreateRecord | undefined;
+  private withCodeCache: ReadonlyMap<string, PackageCode> | undefined;
 
   constructor(
     private readonly options: CreateOptions,
@@ -140,6 +150,7 @@ class CreateRun {
         record,
         folder.readIdea(),
         diskOf(state, options.overwrite),
+        diskCodeOf(state, options.overwrite),
       );
     this.caughtUp = record?.was !== undefined && !this.record?.was;
     this.hadPackage = state.files.has(GENERATED_PACKAGE_FILE);
@@ -183,13 +194,13 @@ class CreateRun {
     if (!wantsModel(options)) {
       // An answer only gets into the package once it is organized.
       if (chosen?.settledConflict) this.save(this.record!, this.record);
-      this.show();
+      await this.show();
       return [];
     }
     const model = countedModel(options, this.countRequest);
     await this.organize(model);
     const failures = await this.translate(model);
-    await this.confirm(this.show());
+    await this.confirm(await this.show());
     return failures.map((e) => `Translation batch failed: ${e}`);
   }
 
@@ -205,8 +216,13 @@ class CreateRun {
         record: this.record,
         plugins: this.plugins,
         disk,
+        diskCode: diskCodeOf(state, overwrite),
+        lockYaml: state.files.get(LOCK_FILE),
         extraFiles: state.extraFiles,
         officialPlugins: loadOfficialCodedPlugins(),
+        allowCode: this.options.allowCode,
+        loadCode: this.options.allowCode ? loadCodeSource : undefined,
+        withCode: await this.loadWithCode(),
         model,
         signal,
       });
@@ -217,6 +233,20 @@ class CreateRun {
         );
       }
       this.save(result.record, this.record);
+      if (
+        result.translations &&
+        result.translations.size > 0 &&
+        isReady(this.record!) &&
+        this.record!.was === undefined
+      ) {
+        const merged = mergeRuleLock({
+          files: this.folder.inspect().files,
+          withPackages: this.plugins,
+          translations: result.translations,
+        });
+        if (!merged.ok) throw new Error(merged.error);
+        if (merged.changed) this.folder.saveLock(merged.lockYaml);
+      }
 
       const { questions, suggestions, conflicts = [] } = this.record!;
       if (!io?.interactive || !io.readLine) return;
@@ -224,10 +254,11 @@ class CreateRun {
         return;
       // Choices are about the text that was organized, not about what replaced it.
       if (this.folder.readIdea() !== idea) return;
-      const { state: now } = this.show(true);
+      const { state: now } = await this.show(true);
       const liveConflicts = openConflicts({
         record: this.record!,
         disk: diskOf(now),
+        diskCode: diskCodeOf(now),
         extraFiles: now.extraFiles,
         idea,
         lang: this.lang,
@@ -270,8 +301,15 @@ class CreateRun {
   } {
     if (!this.record) throw this.notOrganizedYet();
     const idea = this.folder.readIdea();
-    const disk = diskOf(this.folder.inspect(), this.options.overwrite);
-    const applied = applyChoices({ idea, record: this.record, choices, disk });
+    const state = this.folder.inspect();
+    const disk = diskOf(state, this.options.overwrite);
+    const applied = applyChoices({
+      idea,
+      record: this.record,
+      choices,
+      disk,
+      diskCode: diskCodeOf(state, this.options.overwrite),
+    });
     if (!applied.ok) throw new Error(applied.error);
     const { appendText, nextRecord } = applied;
     const settledConflict =
@@ -305,26 +343,70 @@ class CreateRun {
   }
 
   /** Prints the checklist and returns the package it is about. */
-  private show(beforeAsking = false): Shown {
+  private async show(beforeAsking = false): Promise<Shown> {
     const record = this.record!;
     const state = this.folder.inspect();
     const inspection = state.files.has(GENERATED_PACKAGE_FILE)
       ? inspectRuleLock(state.files, this.plugins)
       : undefined;
+    const hasCode =
+      state.diskCode !== undefined ||
+      Boolean(inspection?.package.hasCode) ||
+      this.plugins.some((p) => p.hasCode);
+    let exampleReports: readonly ExampleReport[] | undefined;
+    let examplesSkippedForCode = false;
+    if (
+      !beforeAsking &&
+      record.examples?.length &&
+      state.files.has(GENERATED_PACKAGE_FILE)
+    ) {
+      if (hasCode && !this.options.allowCode) {
+        examplesSkippedForCode = true;
+      } else {
+        const ex = await runExamples({
+          packageFiles: state.files,
+          withPackages: this.plugins,
+          code: state.diskCode,
+          loadCode: this.options.allowCode ? loadCodeSource : undefined,
+          withCode: await this.loadWithCode(),
+          examples: record.examples,
+          lang: this.lang,
+        });
+        exampleReports = ex.reports;
+      }
+    }
+    const baseCommands = commandsWithWorld(this.options, this.plugins);
     this.print(
       formatCreateListing({
         idea: this.folder.readIdea(),
         record,
         inspection,
         disk: diskOf(state),
+        diskCode: state.diskCode,
         extraFiles: state.extraFiles,
         withPackages: this.plugins,
         packageChanged: this.packageChanged,
         beforeAsking,
-        commands: commandsWithWorld(this.options, this.plugins),
+        exampleReports,
+        examplesSkippedForCode,
+        commands: hasCode ? { ...baseCommands, hasCode: true } : baseCommands,
       }),
     );
     return { state, inspection };
+  }
+
+  private async loadWithCode(): Promise<ReadonlyMap<string, PackageCode>> {
+    if (this.withCodeCache) return this.withCodeCache;
+    if (!this.options.allowCode || !this.plugins.some((p) => p.hasCode)) {
+      this.withCodeCache = new Map();
+      return this.withCodeCache;
+    }
+    const entries = this.plugins.map((pkg, i) => ({
+      dir: this.options.withDirs![i]!,
+      pkg,
+    }));
+    this.withCodeCache = await loadPackageCode(entries, { allowCode: true });
+    return this.withCodeCache;
   }
 
   /** In a terminal, puts what was shown and waits for it into force once the author says yes. */

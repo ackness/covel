@@ -177,9 +177,18 @@ export function itemSummarizer(
       const when =
         item.at === "after"
           ? t("每回合末运行", "runs after each turn")
-          : t("主持人可调用", "host tool");
+          : item.at === "check"
+            ? item.on === "give"
+              ? t("物品易手前检查", "checks transfers")
+              : t("修改状态前检查", "checks state changes")
+            : item.at === "player"
+              ? t("按钮触发", "button action")
+              : t("主持人可调用", "host tool");
+      const how = item.function
+        ? t("，代码函数", ", code function")
+        : t("，由单独的 agent 运行", ", separate agent");
       const desc = textOf(item.description) || textOf(item.text);
-      return `${labels.of(entry)} [${when}${t("，由单独的 agent 运行", ", separate agent")}]${desc ? ` — ${desc}` : ""}`;
+      return `${labels.of(entry)} [${when}${how}]${desc ? ` — ${desc}` : ""}`;
     },
     rule: (entry) => textOf(entry.item.text),
   };

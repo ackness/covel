@@ -996,8 +996,8 @@ Plugin:    "Bounties for any world: each names a deed and a pay, paid once when 
 ```
 
 ```bash
-covel create <dir> --model <slot> [--with <world-or-plugin-dir>]...
-covel create <dir> # review the checklist without calling a model
+covel create <dir> --model <slot> [--with <world-or-plugin-dir>]... [--allow-code]
+covel create <dir> [--allow-code] # review the checklist without calling a model
 ```
 
 `covel create` classifies the document as a **world**, an **extension** of one
@@ -1020,14 +1020,37 @@ checklist, and runs one flow for all three:
 - **Choosing mechanisms:** the model picks in order from simplest to strongest:
   (1) core items and `rule` sentences, (2) rows filling an active `--with`
   plugin's table, (3) `type` (new table, with author instructions and an
-  example) and `view` (player panel), (4) `runtime` with `agent` (prompt). Each
-  `type`, `view`, and `runtime` carries a `because` explanation kept in
+  example) and `view` (player panel), (4) `runtime` with `agent` (prompt),
+  (5) only when `--allow-code` is passed, `runtime` with `function` backed by a
+  single self-contained `code/index.js` (no imports or `require`). Each `type`,
+  `view`, and `runtime` carries a `because` explanation kept in
   `idea.record.yaml` (never written to `package.yaml`) and shown verbatim in the
   checklist. `trigger` and `playbook` stay disallowed — per-table rules are
   written as `rule` sentences and translated to `each` triggers (firing once per
-  item) awaiting confirmation. `function` runtimes (`code/`) are rejected for
-  now, naming available official coded plugins (or suggesting an existing
-  plugin).
+  item) awaiting confirmation. Without `--allow-code`, `code` is absent from the
+  draft tool and `function`/`at: check`/`at: player` runtimes are rejected,
+  naming available official coded plugins (or suggesting `--allow-code`).
+- **Runnable examples (`examples`):** any package defining a `type`, `view`, or
+  function `runtime` must include at least 2 runnable `examples` (kept in
+  `idea.record.yaml`, never written to `package.yaml`), including at least one
+  step expected not to succeed (`refused: true` or a top-level `not` in `then`).
+  General plugins provide synthetic `items` per example; worlds and extensions
+  run directly against their world. Before saving, `covel create` translates any
+  pending rules (saved unconfirmed to `covel.lock.yaml` so they are never
+  translated twice and never auto-confirmed), runs every example through the
+  real engine (`openGame`, `random: () => 0`, silent judge, in-memory store),
+  sends mismatches back to the model up to 3 retries (failing without writing on
+  the 3rd retry), and shows the live plain-language step results in the
+  checklist on every view (skipping execution of `code/index.js` unless
+  `--allow-code` is passed).
+- **Coded packages (`--allow-code`):** `--allow-code` lets the model write
+  `code/index.js` and lets `covel create` execute it on this computer without a
+  sandbox. The checklist marks coded packages on the first line with a
+  no-sandbox warning and includes `--allow-code` in next-step commands. Hand
+  edits to `code/index.js` merge as one whole-file unit alongside `package.yaml`
+  (with `wasCode` in `idea.record.yaml`, `--keep`/`--drop` conflict resolution,
+  and crash-safe ordering), and live examples re-run against the disk
+  `code/index.js` whenever `--allow-code` is passed.
 - **Characters with `acts`:** characters whose thoughts, withholding, or
   independent decisions are described get `acts` (checked against secret item
   names and noted in the checklist for extra model calls); ordinary characters

@@ -31,6 +31,11 @@ import {
   type PromptList,
 } from "./draft-parts.js";
 import { sha256Hex } from "./hash.js";
+import {
+  parseExamples,
+  validatePluginCode,
+  type AuthorExample,
+} from "./example-schema.js";
 import type { PackageData } from "./merge.js";
 import { buildOrganizeUserPrompt } from "./prompt.js";
 import {
@@ -66,6 +71,7 @@ export interface DraftOptions {
   readonly targetWorld?: LoadedPackage;
   readonly pluginTypes: readonly TypeItem[];
   readonly officialPlugins?: readonly AvailablePlugin[];
+  readonly allowCode?: boolean;
   /** The last run, without what the document has settled since. */
   readonly last?: CreateRecord;
   /** Current parsed `package.yaml` on disk (omitted on first run or `--overwrite`). */
@@ -106,6 +112,8 @@ export class Draft {
   private readonly standing: ReadonlyMap<string, Kept>;
   private readonly pkg: { -readonly [K in keyof PackageMeta]?: PackageMeta[K] };
   private start: RecordedStart | undefined;
+  private code: string | undefined;
+  private examples: readonly AuthorExample[] | undefined;
   private nextNumber: number;
   private readonly reminded = new Set<string>();
 
@@ -140,6 +148,8 @@ export class Draft {
     this.pkg = { ...last?.package };
     this.start =
       last?.start && stands(last.start.from) ? last.start : undefined;
+    this.code = last?.code;
+    this.examples = last?.examples;
     this.nextNumber = last?.nextNumber ?? 1;
     this.questions = [...(last?.questions ?? [])];
     this.suggestions = [...(last?.suggestions ?? [])];
@@ -158,7 +168,10 @@ export class Draft {
           id,
           last!.package.id,
           allTypes,
-          { pkgKind: manifestKindOf(last!.package.kind) },
+          {
+            pkgKind: manifestKindOf(last!.package.kind),
+            allowCode: last!.code !== undefined || options.allowCode === true,
+          },
         );
         if (fit.ok) kept.recorded = { ...entry, item: fit.item };
         else kept.misfit = fit.errors.join("; ");
@@ -310,6 +323,10 @@ export class Draft {
       ...(needs ? { needs } : {}),
       suggests: computeSuggests(items, pluginTypes, id),
       items,
+      ...(this.code !== undefined ? { code: this.code } : {}),
+      ...(this.examples && this.examples.length > 0
+        ? { examples: this.examples }
+        : {}),
       nextNumber: this.nextNumber,
       questions: [...this.questions],
       suggestions: [...this.suggestions],
@@ -382,9 +399,39 @@ export class Draft {
       });
       if (this.pkg.kind && this.pkg.kind !== "world" && raw.start === undefined)
         this.start = undefined;
+      if (this.pkg.kind === "world" && raw.code === undefined)
+        this.code = undefined;
+      if (
+        this.options.last &&
+        this.pkg.kind &&
+        this.pkg.kind !== this.options.last.package.kind &&
+        raw.examples === undefined
+      )
+        this.examples = undefined;
     }
     this.remove(call, report);
     this.takeItems(call, report);
+    if (raw.code !== undefined && this.options.allowCode === true) {
+      if (typeof raw.code !== "string") {
+        report.errors.push('"code" must be a JavaScript string');
+      } else {
+        const err = validatePluginCode(raw.code);
+        if (err) report.errors.push(err);
+        else this.code = raw.code;
+      }
+    }
+    if (raw.examples !== undefined) {
+      const before = report.errors.length;
+      const parsed = parseExamples(
+        raw.examples,
+        "examples",
+        report.errors,
+        cleanSingleLine,
+      );
+      if (parsed !== undefined && report.errors.length === before) {
+        this.examples = parsed.length > 0 ? parsed : undefined;
+      }
+    }
     if (raw.start !== undefined && !(this.sameSource && this.start)) {
       const read = readStart(raw.start, this.options.paragraphs);
       if (read.ok) this.start = read.start;
@@ -518,7 +565,11 @@ export class Draft {
         paragraphs,
         this.effectivePluginTypes(),
         this.pkgId,
-        { pkgKind, officialPlugins },
+        {
+          pkgKind,
+          officialPlugins,
+          allowCode: this.options.allowCode === true,
+        },
       );
       const labels = labelsOf(isRecord(raw) ? (raw.item ?? null) : undefined);
       const conflict = call.conflictedReasons.get(labels.id ?? "");

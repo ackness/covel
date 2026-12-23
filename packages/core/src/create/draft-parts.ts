@@ -110,6 +110,7 @@ export function readItemEntry(
   opts?: {
     readonly pkgKind?: PackageInfo["kind"];
     readonly officialPlugins?: readonly AvailablePlugin[];
+    readonly allowCode?: boolean;
   },
 ): Read<{ readonly id: string; readonly recorded: RecordedItem }> {
   if (!isRecord(entry)) {

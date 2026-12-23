@@ -2,6 +2,7 @@ export {
   collectOriginalSentences,
   createPlayerNameIndex,
   createSecretMatcher,
+  describeCondition,
   describeEffect,
   describeRule,
   describeRuleItems,

@@ -8,6 +8,8 @@ export interface CommandOptions {
   readonly withDirs?: readonly string[];
   /** Target world directory for an extension (`covel play <worldDir> --with <dir>`). */
   readonly worldDir?: string;
+  /** True when the package contains `code/index.js` so suggested commands include `--allow-code`. */
+  readonly hasCode?: boolean;
   readonly modelSlot?: string;
   readonly configPath?: string;
 }
@@ -45,17 +47,18 @@ export function formatNextSteps(
     ? ` --config ${quoteShellArg(options.configPath)}`
     : "";
   const { modelSlot } = options;
+  const codeFlag = options.hasCode ? " --allow-code" : "";
   const model = ` --model ${modelSlot === undefined ? t("<模型>", "<model>") : quoteShellArg(modelSlot, false)}${config}`;
-  const create = `covel create ${target}${model}`;
-  const play = `covel play ${target}${config}`;
+  const create = `covel create ${target}${model}${codeFlag}`;
+  const play = `covel play ${target}${config}${codeFlag}`;
   const useWorld = options.worldDir
     ? quoteShellArg(options.worldDir)
     : t("<世界>", "<world>");
   const extraWith = (options.withDirs ?? [])
     .filter((d) => d !== options.worldDir)
     .map((d) => quoteShellArg(d));
-  const usePlay = `covel play ${[useWorld, dir, ...extraWith].join(" --with ")}${config}`;
-  const check = `covel check ${target}`;
+  const usePlay = `covel play ${[useWorld, dir, ...extraWith].join(" --with ")}${config}${codeFlag}`;
+  const check = `covel check ${target}${codeFlag}`;
   const next = t("下一步：", "Next: ");
   const handle = t(
     "处理问题或补充并继续整理：",
@@ -75,8 +78,8 @@ export function formatNextSteps(
     resolve: [
       t("解决冲突：", "Resolve conflicts: "),
       t(
-        `covel create ${target}${config} --keep <编号>（留手改的）或 --drop <编号>（用文档的）`,
-        `covel create ${target}${config} --keep <n> (keep hand edit) or --drop <n> (use document)`,
+        `covel create ${target}${config}${codeFlag} --keep <编号>（留手改的）或 --drop <编号>（用文档的）`,
+        `covel create ${target}${config}${codeFlag} --keep <n> (keep hand edit) or --drop <n> (use document)`,
       ),
     ],
     answer: [handle, create],

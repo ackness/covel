@@ -10,11 +10,14 @@ import type { Json, LoadedPackage, PackageFiles, TypeItem } from "../types.js";
 import { isRecord } from "../values.js";
 import { say } from "./choices.js";
 import { isRecordReady, loadExtraPackage } from "./draft-check.js";
+import { CODE_FILE } from "./example-schema.js";
+import { formatExampleReports, type ExampleReport } from "./examples.js";
 import { labelItems } from "./item-label.js";
 import { itemSummarizer, plainValue } from "./item-summary.js";
 import {
   conflictKey,
   handEdits,
+  mergeCode,
   mergePackageData,
   partKey,
   RULE_PREFIX,
@@ -43,6 +46,12 @@ export interface CreateListingOptions {
   readonly inspection?: RuleLockInspection;
   /** Current parsed `package.yaml` on disk, for marking hand edits and live conflicts. */
   readonly disk?: PackageData;
+  /** Current `code/index.js` on disk, for code badge, hand-edit marker, and conflicts. */
+  readonly diskCode?: string;
+  /** Live results from running `record.examples` against the current package. */
+  readonly exampleReports?: readonly ExampleReport[];
+  /** True when the package has code and `--allow-code` was not passed, so examples were not run. */
+  readonly examplesSkippedForCode?: boolean;
   /** Extra author-written files in the folder, for resolving display names in listing/conflicts. */
   readonly extraFiles?: PackageFiles;
   /** The `--with` packages loaded alongside the world. */
@@ -88,8 +97,36 @@ export function formatCreateListing(options: CreateListingOptions): string {
     ],
     ["没用到的段落", "Unused paragraphs", listUnused(idea, record, lang)],
   ];
-  const banner = formatKindBanner(record, withPackages, lang);
+  const hasCode = Boolean(
+    options.diskCode !== undefined ||
+    record.code !== undefined ||
+    inspection?.package.hasCode,
+  );
+  const bannerLines = [
+    formatKindBanner(record, withPackages, lang, hasCode),
+    ...(hasCode
+      ? [
+          say(
+            lang,
+            "注意：这个包含代码，会在你的电脑上运行模型写的代码，没有沙箱。",
+            "Warning: This package contains code and will run model-written JavaScript on this computer without a sandbox.",
+          ),
+        ]
+      : []),
+  ];
+  const banner = bannerLines.join("\n");
   if (options.beforeAsking) return `${banner}\n${joinSections(contents, lang)}`;
+  const exampleLines = options.exampleReports?.length
+    ? formatExampleReports(options.exampleReports, lang)
+    : options.examplesSkippedForCode
+      ? [
+          say(
+            lang,
+            "（这个包含代码，加上 --allow-code 才会在这台电脑上无沙箱运行示例）",
+            "(This package contains code; pass --allow-code to run its examples on this computer without a sandbox.)",
+          ),
+        ]
+      : undefined;
   const sections: Section[] = [
     [
       kind === "world" ? "还差什么才能玩" : "还差什么才能用",
@@ -99,6 +136,9 @@ export function formatCreateListing(options: CreateListingOptions): string {
       readiness.statusLines,
     ],
     ...contents,
+    ...(exampleLines
+      ? ([["试跑例子", "Examples", exampleLines]] as Section[])
+      : []),
     ["问题与补充", "Questions & suggestions", listOpen(options, lang)],
     [
       "规则与效果译文",
@@ -114,6 +154,7 @@ function formatKindBanner(
   record: CreateRecord,
   withPackages: readonly LoadedPackage[] | undefined,
   lang: PlainLanguage,
+  hasCode: boolean,
 ): string {
   const { kind, why: rawWhy } = record.package;
   const why = flatText(rawWhy);
@@ -132,7 +173,8 @@ function formatKindBanner(
     ],
   };
   const end = /[。！？.!?]$/.test(why) ? "" : say(lang, "。", ".");
-  return `${say(lang, ...leads[kind])}${why}${end}`;
+  const codeMark = hasCode ? say(lang, "（含代码）", " (contains code)") : "";
+  return `${say(lang, ...leads[kind])}${why}${end}${codeMark}`;
 }
 
 type Section = [zh: string, en: string, lines: readonly string[]];
@@ -164,7 +206,14 @@ function shownPackage({
 }
 
 function listContents(
-  { idea, record, disk, extraFiles, withPackages = [] }: CreateListingOptions,
+  {
+    idea,
+    record,
+    disk,
+    diskCode,
+    extraFiles,
+    withPackages = [],
+  }: CreateListingOptions,
   lang: PlainLanguage,
 ): string[] {
   const t = (zh: string, en: string) => say(lang, zh, en);
@@ -284,6 +333,17 @@ function listContents(
       }
     }
   }
+  const activeCode = diskCode ?? record.code;
+  if (activeCode !== undefined) {
+    const baseCode = record.was ? record.wasCode : record.code;
+    const codeTag =
+      diskCode !== undefined && diskCode !== baseCode
+        ? baseCode === undefined
+          ? ownTag
+          : handTag
+        : "";
+    lines.push(t("代码：", "Code:"), `  - ${CODE_FILE}${codeTag}`);
+  }
   return lines;
 }
 
@@ -303,7 +363,7 @@ function listUnused(
 }
 
 function listOpen(
-  { idea, record, disk, extraFiles }: CreateListingOptions,
+  { idea, record, disk, diskCode, extraFiles }: CreateListingOptions,
   lang: PlainLanguage,
 ): string[] {
   const t = (zh: string, en: string) => say(lang, zh, en);
@@ -311,6 +371,7 @@ function listOpen(
   const conflicts = openConflicts({
     record,
     disk,
+    diskCode,
     extraFiles,
     idea,
     lang,
@@ -414,17 +475,25 @@ const FIELD_LABELS: Readonly<Record<string, readonly [string, string]>> = {
 export function openConflicts(opts: {
   readonly record: CreateRecord;
   readonly disk?: PackageData;
+  readonly diskCode?: string;
   readonly extraFiles?: PackageFiles;
   readonly idea?: string;
   readonly lang: PlainLanguage;
 }): readonly { readonly number: number; readonly text: string }[] {
-  const { record, disk, extraFiles, idea = "", lang } = opts;
+  const { record, disk, diskCode, extraFiles, idea = "", lang } = opts;
   if (!record.was || !disk || !record.conflicts?.length) return [];
   const t = (zh: string, en: string) => say(lang, zh, en);
+  const codeConflict = mergeCode(
+    record.wasCode,
+    diskCode,
+    record.code,
+  ).conflict;
   const byKey = new Map(
-    mergePackageData(record.was, disk, derivePackageData(record)).conflicts.map(
-      (c) => [conflictKey(c), c],
-    ),
+    [
+      ...mergePackageData(record.was, disk, derivePackageData(record))
+        .conflicts,
+      ...(codeConflict ? [codeConflict] : []),
+    ].map((c) => [conflictKey(c), c]),
   );
   // Feed every known item into `labelItems` so duplicate names are told apart cleanly.
   const byId = new Map<string, RecordedItem>(
@@ -466,6 +535,17 @@ export function openConflicts(opts: {
   return record.conflicts.flatMap((open) => {
     const c = byKey.get(conflictKey(open));
     if (!c) return [];
+    if (c.part === CODE_FILE) {
+      return [
+        {
+          number: open.number,
+          text: t(
+            `${CODE_FILE} 在包里手改过，文档也改了代码。留手改的，还是用文档的？`,
+            `${CODE_FILE} was edited by hand in the package and also changed by the document. Keep the hand edit, or use the document's code?`,
+          ),
+        },
+      ];
+    }
     const ruleText = c.part.startsWith(RULE_PREFIX)
       ? c.part.slice(RULE_PREFIX.length)
       : undefined;

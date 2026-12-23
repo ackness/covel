@@ -17,6 +17,11 @@ import {
   type TypeItem,
 } from "../types.js";
 import {
+  CODE_FILE,
+  examplesRequirementErrors,
+  validatePluginCode,
+} from "./example-schema.js";
+import {
   fromPackageMap,
   handEdits,
   partKey,
@@ -134,10 +139,14 @@ export function loadPackageLibs(
   data: PackageData,
   extraFiles: PackageFiles,
   withPackages: readonly LoadedPackage[],
+  hasCode = false,
 ) {
-  const loaded = loadPackage(
-    new Map([[GENERATED_PACKAGE_FILE, formatPackageYaml(data)], ...extraFiles]),
-  );
+  const files = new Map([
+    [GENERATED_PACKAGE_FILE, formatPackageYaml(data)],
+    ...extraFiles,
+  ]);
+  if (hasCode) files.set(CODE_FILE, "");
+  const loaded = loadPackage(files);
   const needs = new Set(loaded.info?.needs ?? []);
   const targetWorld = withPackages.find((p) => p.info?.kind === "world");
   const withPlugins = withPackages.filter((p) => p.info?.kind === "plugin");
@@ -220,6 +229,7 @@ function draftIssues(options: DraftCheckOptions): DraftIssue[] {
       fromPackageMap(draftMap),
       author?.extraFiles ?? new Map(),
       plugins,
+      record.code !== undefined,
     );
   const { issues: tableIssues, material } = unfitRows(withPlugins, options);
   const found: RawIssue[] = [
@@ -279,6 +289,30 @@ function missingBasics({ record, pkg }: DraftCheckOptions): RawIssue[] {
     messages.push(
       `only a world package can have "start"; omit "start" when package.kind is "${record.package.kind}"`,
     );
+  const hasFnRuntime = record.items.some(
+    ({ item }) => item.type === "runtime" && item.function !== undefined,
+  );
+  if (hasFnRuntime && !record.code)
+    messages.push(
+      'package has function runtime(s) but no "code"; submit the complete code/index.js in "code"',
+    );
+  if (record.code !== undefined) {
+    if (isWorld)
+      messages.push(
+        'a world package cannot have "code"; omit "code" or set package.kind to "plugin" or "extension"',
+      );
+    else {
+      const codeErr = validatePluginCode(record.code);
+      if (codeErr) messages.push(codeErr);
+    }
+  }
+  messages.push(
+    ...examplesRequirementErrors(
+      record.items,
+      record.examples,
+      record.package.kind,
+    ),
+  );
   return messages.map((message) => ({ message }));
 }
 

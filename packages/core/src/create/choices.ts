@@ -9,9 +9,11 @@ import {
   type PlainLanguage,
 } from "../rules/index.js";
 import { sha256Hex } from "./hash.js";
+import { CODE_FILE } from "./example-schema.js";
 import {
   applyConflictChoice,
   conflictKey,
+  mergeCode,
   mergePackageData,
   samePackageData,
   type PackageData,
@@ -53,11 +55,13 @@ export interface ApplyChoicesOptions {
   readonly choices: CreateChoices;
   /** Current parsed `package.yaml` on disk, needed when resolving merge conflicts. */
   readonly disk?: PackageData;
+  /** Current `code/index.js` on disk, needed when resolving code merge conflicts. */
+  readonly diskCode?: string;
 }
 
 /** Validates choices against `idea` + `record`, producing append text and next record state. */
 export function applyChoices(opts: ApplyChoicesOptions): ApplyChoicesResult {
-  const { idea, record, choices, disk } = opts;
+  const { idea, record, choices, disk, diskCode } = opts;
   const lang = pickPlainLanguage(record.package.language, idea);
   const fail = (zh: string, en: string): ApplyChoicesResult => ({
     ok: false,
@@ -200,6 +204,7 @@ export function applyChoices(opts: ApplyChoicesOptions): ApplyChoicesResult {
   const bullets: string[] = [];
   const addedRejected: RejectedEntry[] = [];
   let nextWas = record.was;
+  let nextWasCode = record.wasCode;
   const nextPkgData =
     nextWas && disk && processedNumbers.some((n) => conflictByNum.has(n))
       ? derivePackageData(record)
@@ -208,13 +213,17 @@ export function applyChoices(opts: ApplyChoicesOptions): ApplyChoicesResult {
   for (const num of processedNumbers) {
     const c = conflictByNum.get(num);
     if (c) {
-      nextWas = applyConflictChoice(
-        nextWas!,
-        disk!,
-        nextPkgData!,
-        c,
-        dropSet.has(num) ? "drop" : "keep",
-      );
+      if (c.part === CODE_FILE) {
+        nextWasCode = dropSet.has(num) ? diskCode : record.code;
+      } else {
+        nextWas = applyConflictChoice(
+          nextWas!,
+          disk!,
+          nextPkgData!,
+          c,
+          dropSet.has(num) ? "drop" : "keep",
+        );
+      }
       continue;
     }
     const q = questionByNum.get(num);
@@ -255,7 +264,7 @@ export function applyChoices(opts: ApplyChoicesOptions): ApplyChoicesResult {
   const remainingConflicts = (record.conflicts ?? []).filter(
     (c) => !done.has(c.number),
   );
-  const { conflicts: _dropped, ...baseRecord } = record;
+  const { conflicts: _dropped, wasCode: _wc, ...baseRecord } = record;
   return {
     ok: true,
     appendText,
@@ -271,6 +280,9 @@ export function applyChoices(opts: ApplyChoicesOptions): ApplyChoicesResult {
         ),
       ],
       ...(nextWas !== undefined ? { was: nextWas } : {}),
+      ...(nextWas !== undefined && nextWasCode !== undefined
+        ? { wasCode: nextWasCode }
+        : {}),
       ...(remainingConflicts.length > 0
         ? { conflicts: remainingConflicts }
         : {}),
@@ -349,25 +361,38 @@ export function withoutSettled(
   record: CreateRecord,
   idea: string,
   disk?: PackageData,
+  diskCode?: string,
 ): CreateRecord {
   let was = record.was;
+  let wasCode = record.wasCode;
   let conflicts = record.conflicts;
   if (was && disk) {
     const merged = mergePackageData(was, disk, derivePackageData(record));
-    if (merged.conflicts.length === 0 && samePackageData(merged.data, disk)) {
+    const codeMerged = mergeCode(wasCode, diskCode, record.code);
+    const allConflicts = [
+      ...merged.conflicts,
+      ...(codeMerged.conflict ? [codeMerged.conflict] : []),
+    ];
+    if (
+      allConflicts.length === 0 &&
+      samePackageData(merged.data, disk) &&
+      codeMerged.code === diskCode
+    ) {
       was = undefined;
+      wasCode = undefined;
       conflicts = undefined;
     } else if (conflicts?.length) {
-      const live = new Set(merged.conflicts.map(conflictKey));
+      const live = new Set(allConflicts.map(conflictKey));
       conflicts = conflicts.filter((c) => live.has(conflictKey(c)));
     }
   }
-  const { was: _w, conflicts: _c, ...rest } = record;
+  const { was: _w, wasCode: _wc, conflicts: _c, ...rest } = record;
   return {
     ...rest,
     questions: record.questions.filter((q) => !isAnswered(idea, q.question)),
     suggestions: record.suggestions.filter((s) => !isStated(idea, s.text)),
     ...(was !== undefined ? { was } : {}),
+    ...(was !== undefined && wasCode !== undefined ? { wasCode } : {}),
     ...(conflicts && conflicts.length > 0 ? { conflicts } : {}),
   };
 }

@@ -204,6 +204,88 @@ describe("kit covel create: CLI, filesystem safety, official catalog, and power-
               },
             },
           ],
+          examples: [
+            {
+              title: "完成悬赏拿到铜币",
+              items: [
+                { type: "place", id: "yard", name: "院子" },
+                { type: "character", id: "mara", name: "玛拉", at: "yard" },
+                {
+                  type: "thing",
+                  id: "coin",
+                  name: "铜币",
+                  by: "owner",
+                  stock: { mara: 5 },
+                },
+                {
+                  type: "bounty",
+                  id: "rats",
+                  name: "清老鼠",
+                  deed: "玩家清掉地窖的老鼠",
+                  pay: {
+                    do: [
+                      {
+                        give: {
+                          thing: "coin",
+                          from: "mara",
+                          to: "player",
+                          count: 2,
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+              steps: [
+                {
+                  event: "rats.deed.1",
+                  // oxlint-disable-next-line unicorn/no-thenable -- ExampleStep schema field is named "then".
+                  then: { has: { who: "player", thing: "coin", min: 2 } },
+                },
+              ],
+            },
+            {
+              title: "没做事拿不到报酬",
+              items: [
+                { type: "place", id: "yard", name: "院子" },
+                { type: "character", id: "mara", name: "玛拉", at: "yard" },
+                {
+                  type: "thing",
+                  id: "coin",
+                  name: "铜币",
+                  by: "owner",
+                  stock: { mara: 5 },
+                },
+                {
+                  type: "bounty",
+                  id: "rats",
+                  name: "清老鼠",
+                  deed: "玩家清掉地窖的老鼠",
+                  pay: {
+                    do: [
+                      {
+                        give: {
+                          thing: "coin",
+                          from: "mara",
+                          to: "player",
+                          count: 2,
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+              steps: [
+                {
+                  wait: 1,
+                  // oxlint-disable-next-line unicorn/no-thenable -- ExampleStep schema field is named "then".
+                  then: {
+                    not: { has: { who: "player", thing: "coin", min: 1 } },
+                  },
+                },
+              ],
+            },
+          ],
           done: true,
         }),
         {

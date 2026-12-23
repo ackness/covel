@@ -4,12 +4,20 @@
  * often enough and what is still wrong is set aside.
  */
 import { createCallBudget, runAgentLoop } from "../agents/index.js";
-import { buildLibrary, loadPackage } from "../items/index.js";
+import { buildLibrary, loadPackage, LOCK_FILE } from "../items/index.js";
+import {
+  mergeRuleLock,
+  pickPlainLanguage,
+  translateRules,
+  type TranslateRulesResult,
+} from "../rules/index.js";
 import { errorMessage } from "../state/index.js";
 import type { LoadedPackage, TypeItem } from "../types.js";
 import { withoutSettled } from "./choices.js";
 import { createDraftStepTracker, parseDraftCall } from "./draft-call.js";
 import { Draft } from "./draft.js";
+import { CODE_FILE } from "./example-schema.js";
+import { runExamples } from "./examples.js";
 import { buildDraftTool, buildOrganizeSystemPrompt } from "./prompt.js";
 import { derivePackageFiles } from "./record.js";
 import { splitIdea } from "./split.js";
@@ -25,10 +33,11 @@ import type { CreateRecord, OrganizeOptions, OrganizeResult } from "./types.js";
 export const MAX_ORGANIZE_STEPS = 24;
 const MAX_DONE_REJECTIONS = 3;
 
-const DRAFT_KEYS = [
+const BASE_DRAFT_KEYS = [
   "package",
   "start",
   "items",
+  "examples",
   "questions",
   "suggestions",
   "remove",
@@ -47,7 +56,15 @@ export async function organize(
   const inspected = inspectWithPackages(plugins, options.record);
   if (!inspected.ok) return { ok: false, error: inspected.error };
   const { targetWorld, withPlugins, pluginTypes } = inspected;
-  const { idea, record, disk, extraFiles, officialPlugins } = options;
+  const {
+    idea,
+    record,
+    disk,
+    diskCode,
+    extraFiles,
+    officialPlugins,
+    allowCode,
+  } = options;
   const draft = new Draft({
     idea,
     paragraphs,
@@ -55,7 +72,8 @@ export async function organize(
     targetWorld,
     pluginTypes,
     officialPlugins,
-    last: record && withoutSettled(record, idea, disk),
+    allowCode,
+    last: record && withoutSettled(record, idea, disk, diskCode),
     disk,
     extraFiles,
   });
@@ -65,6 +83,14 @@ export async function organize(
   }
   if (draft.isUpToDate()) return { ok: true, record: draft.toRecord() };
 
+  const allowedKeys = allowCode
+    ? [...BASE_DRAFT_KEYS, "code"]
+    : [...BASE_DRAFT_KEYS];
+  type CachedTranslation =
+    TranslateRulesResult["translations"] extends ReadonlyMap<string, infer V>
+      ? V
+      : never;
+  const cachedTranslations = new Map<string, CachedTranslation>();
   let result: OrganizeResult | undefined;
   let rejections = 0;
   const fail = (error: string): string => {
@@ -78,9 +104,65 @@ export async function organize(
     onGiveUp: () => fail("Model replied with text instead of calling draft."),
   });
 
-  const runDraft = (input: unknown): string => {
+  const verifyExamples = async (
+    nextRecord: CreateRecord,
+  ): Promise<
+    | { readonly ok: true; readonly result: OrganizeResult }
+    | { readonly ok: false; readonly errors: readonly string[] }
+  > => {
+    if (!nextRecord.examples?.length)
+      return { ok: true, result: { ok: true, record: nextRecord } };
+    const files = new Map<string, string>([
+      ...(extraFiles ?? []),
+      ...derivePackageFiles(nextRecord),
+    ]);
+    if (options.lockYaml !== undefined) files.set(LOCK_FILE, options.lockYaml);
+    if (nextRecord.code !== undefined) files.set(CODE_FILE, "");
+    const applyCached = () => {
+      if (cachedTranslations.size === 0) return;
+      const merged = mergeRuleLock({
+        files,
+        withPackages: plugins,
+        translations: cachedTranslations,
+      });
+      if (merged.ok) files.set(LOCK_FILE, merged.lockYaml);
+    };
+    applyCached();
+    const tr = await translateRules({
+      files,
+      withPackages: plugins,
+      model: options.model,
+      signal,
+    });
+    for (const [k, v] of tr.translations) cachedTranslations.set(k, v);
+    applyCached();
+    const exRes = await runExamples({
+      packageFiles: files,
+      withPackages: plugins,
+      code: nextRecord.code,
+      loadCode: options.loadCode,
+      withCode: options.withCode,
+      examples: nextRecord.examples,
+      lang: pickPlainLanguage(nextRecord.package.language, idea),
+    });
+    const exErrors = [...tr.errors, ...exRes.failures];
+    if (exErrors.length > 0) return { ok: false, errors: exErrors };
+    return {
+      ok: true,
+      result: {
+        ok: true,
+        record: nextRecord,
+        ...(cachedTranslations.size > 0
+          ? { translations: cachedTranslations }
+          : {}),
+        exampleReports: exRes.reports,
+      },
+    };
+  };
+
+  const runDraft = async (input: unknown): Promise<string> => {
     const parsed = parseDraftCall(input, {
-      allowedKeys: DRAFT_KEYS,
+      allowedKeys,
       itemsShape: "{ from, item }",
     });
     if (!parsed.ok) return parsed.error;
@@ -110,8 +192,23 @@ export async function organize(
       ...draft.reminders(),
     ];
     if (open.length === 0) {
-      result = { ok: true, record: draft.toRecord() };
-      return "Accepted. Draft validated cleanly.";
+      const checked = await verifyExamples(draft.toRecord());
+      if (checked.ok) {
+        result = checked.result;
+        return "Accepted. Draft validated cleanly.";
+      }
+      rejections++;
+      if (rejections <= MAX_DONE_REJECTIONS) {
+        return [
+          `Done rejected (${rejections}/${MAX_DONE_REJECTIONS}; ${MAX_DONE_REJECTIONS - rejections} retry left before failing):`,
+          ...checked.errors.map((e) => `- ${e}`),
+          ...notes,
+          "Fix the package, code, or examples and call draft again with done: true.",
+        ].join("\n");
+      }
+      return fail(
+        `Examples still failed after ${MAX_DONE_REJECTIONS} retries: ${checked.errors.join("; ")}`,
+      );
     }
     rejections++;
     if (rejections <= MAX_DONE_REJECTIONS) {
@@ -131,7 +228,12 @@ export async function organize(
       return fail(
         `Could not produce a valid package after ${MAX_DONE_REJECTIONS} retries: ${finished.error}`,
       );
-    result = finished;
+    const checked = await verifyExamples(finished.record);
+    if (!checked.ok)
+      return fail(
+        `Examples still failed after ${MAX_DONE_REJECTIONS} retries: ${checked.errors.join("; ")}`,
+      );
+    result = checked.result;
     return `Accepted with ${draft.unsettled.size} unsettled entry(s).`;
   };
 
@@ -146,6 +248,7 @@ export async function organize(
             plugins: withPlugins,
             hasTargetWorld: targetWorld !== undefined,
             officialPlugins,
+            allowCode,
             followUp: draft.followUp,
             hasPrevious: record !== undefined,
             hasOpenItems: draft.hasOpenPrompts,
@@ -153,7 +256,7 @@ export async function organize(
         },
         { role: "user", text: draft.userPrompt() },
       ],
-      getTools: () => [buildDraftTool(draft.hasOpenPrompts)],
+      getTools: () => [buildDraftTool(draft.hasOpenPrompts, allowCode)],
       getToolChoice: () => ({ tool: "draft" }),
       // +1 so step MAX_ORGANIZE_STEPS-1 still gets forced toolChoice before shouldStop halts.
       maxSteps: MAX_ORGANIZE_STEPS + 1,

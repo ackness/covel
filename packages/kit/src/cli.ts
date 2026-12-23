@@ -19,11 +19,13 @@ import { runTrial, runTrialScore } from "./trial.js";
 const USAGE = [
   "Usage:",
   "  covel check <dir>... [--with <dir>]... [--allow-code]",
-  "  covel create <dir> [--model <slot>] [--with <dir>]... [--config <file>] [--keep <1,3>]... [--drop <2>]... [--answer <n=text>]... [--defaults] [--overwrite]",
+  "  covel create <dir> [--model <slot>] [--with <dir>]... [--config <file>] [--keep <1,3>]... [--drop <2>]... [--answer <n=text>]... [--defaults] [--overwrite] [--allow-code]",
   "  covel rules <dir> [--with <dir>]... [--model <slot>] [--config <file>] [--confirm <all|1,3>]",
   "  covel play <dir> [--with <dir>]... [--agree <id>]... [--host <slot>] [--keeper <slot>] [--judge <slot>] [--save <file>] [--as <character>] [--say <text>]... [--language <tag>] [--allow-code]",
   "  covel trial <file> --host <slot> --keeper <slot> [--judge <slot>] --out <dir> [--runs n] [--parallel n] [--max-calls n] [--yes]",
   "  covel trial --score <dir>",
+  "",
+  "Note: --allow-code allows code/index.js (including model-written code in `covel create`) to run on this computer without a sandbox.",
 ].join("\n");
 
 const CHECK_OPTIONS = {
@@ -41,6 +43,7 @@ const CREATE_OPTIONS = {
   answer: { type: "string", multiple: true },
   defaults: { type: "boolean" },
   overwrite: { type: "boolean" },
+  "allow-code": { type: "boolean" },
   help: { type: "boolean", short: "h" },
 } as const satisfies NonNullable<ParseArgsConfig["options"]>;
 
@@ -152,6 +155,7 @@ async function runCreateCmd(args: readonly string[]): Promise<CliResult> {
       answer: parsed.values.answer,
       defaults: parsed.values.defaults,
       overwrite: parsed.values.overwrite,
+      allowCode: parsed.values["allow-code"],
       io: term.io,
     });
     return { exitCode: res.exitCode, stdout: "", stderr: "" };

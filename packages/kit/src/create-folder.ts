@@ -7,9 +7,10 @@
  * `was` (what `package.yaml` was last written from) so a cut at any point never
  * mistakes an outdated package for hand edits.
  */
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import {
+  CODE_FILE,
   formatCreateRecord,
   GENERATED_PACKAGE_FILE,
   IDEA_FILE,
@@ -53,10 +54,12 @@ export interface FolderState {
   readonly extraFiles: PackageFiles;
   /** Raw bytes of `package.yaml` (preserving BOM for atomic-swap checks). */
   readonly diskText: string | undefined;
+  /** Raw text of `code/index.js`, if present. */
+  readonly diskCode: string | undefined;
   readonly parsed: ParsePackageYamlResult | undefined;
 }
 
-const OWN_FILES = [GENERATED_PACKAGE_FILE, LOCK_FILE];
+const OWN_FILES = [GENERATED_PACKAGE_FILE, LOCK_FILE, CODE_FILE];
 
 /** Whether the record has all that a package needs. Until then an earlier package stays. */
 export const isReady = isRecordReady;
@@ -78,9 +81,17 @@ export class WorldFolder {
       [...snapshot.files].filter(([rel]) => !OWN_FILES.includes(rel)),
     );
     const diskText = this.read(GENERATED_PACKAGE_FILE);
+    const diskCode = this.read(CODE_FILE);
     const parsed =
       diskText !== undefined ? parsePackageYaml(diskText) : undefined;
-    return { snapshot, files: snapshot.files, extraFiles, diskText, parsed };
+    return {
+      snapshot,
+      files: snapshot.files,
+      extraFiles,
+      diskText,
+      diskCode,
+      parsed,
+    };
   }
 
   readRecord(): CreateRecord | undefined {
@@ -152,6 +163,17 @@ export class WorldFolder {
       }
       disk = data;
     }
+    if (
+      state.diskText === undefined &&
+      state.diskCode !== undefined &&
+      !overwrite &&
+      record === undefined
+    ) {
+      throw this.error(
+        `目录里已经有 ${CODE_FILE}，但没有 ${RECORD_FILE} 记录，未覆盖任何文件。如确认要覆盖，请加上 --overwrite。`,
+        `Refusing to overwrite existing ${CODE_FILE} without ${RECORD_FILE}. Re-run with --overwrite to replace it.`,
+      );
+    }
     const tooMany = checkPackageFileLimit(state.snapshot, OWN_FILES);
     if (tooMany) throw new Error(tooMany);
     return disk;
@@ -180,6 +202,8 @@ export class WorldFolder {
       last,
       disk,
       diskText: state.diskText,
+      diskCode: overwrite ? undefined : state.diskCode,
+      rawDiskCode: state.diskCode,
       extraFiles: state.extraFiles,
       plugins,
       lang: this.lang,
@@ -188,7 +212,11 @@ export class WorldFolder {
     if (plan.unconfirm) this.unconfirm(plan.record.package.id);
     if (plan.write) {
       this.saveRecord(plan.write.before);
-      if (state.parsed?.ok && state.parsed.hasAuthorComments) {
+      if (
+        plan.write.packageYaml !== undefined &&
+        state.parsed?.ok &&
+        state.parsed.hasAuthorComments
+      ) {
         warn?.(
           say(
             this.lang,
@@ -197,11 +225,21 @@ export class WorldFolder {
           ),
         );
       }
-      this.replace(
-        GENERATED_PACKAGE_FILE,
-        plan.write.packageYaml,
-        state.diskText,
-      );
+      if (plan.write.packageYaml !== undefined) {
+        this.replace(
+          GENERATED_PACKAGE_FILE,
+          plan.write.packageYaml,
+          state.diskText,
+        );
+      }
+      if (plan.write.code !== undefined) {
+        if (plan.write.code === null) {
+          this.removeFile(CODE_FILE, state.diskCode);
+        } else {
+          mkdirSync(path.dirname(this.path(CODE_FILE)), { recursive: true });
+          this.replace(CODE_FILE, plan.write.code, state.diskCode);
+        }
+      }
     }
     this.saveRecord(plan.record);
     if (plan.error) throw new Error(plan.error);
@@ -235,6 +273,19 @@ export class WorldFolder {
         `${name} was being saved by something else at the same moment and was left alone; run this again`,
       );
     });
+    this.hooks.afterSwap?.(file);
+  }
+
+  private removeFile(name: string, before: string | undefined): void {
+    const file = this.path(name);
+    this.hooks.beforeSwap?.(file);
+    if (this.read(name) !== before) {
+      throw this.error(
+        `${name} 刚好也在被别处保存，没有覆盖它，请再运行一次`,
+        `${name} was being saved by something else at the same moment and was left alone; run this again`,
+      );
+    }
+    rmSync(file, { force: true });
     this.hooks.afterSwap?.(file);
   }
 

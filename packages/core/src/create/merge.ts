@@ -10,6 +10,7 @@ import { normalizeSentence } from "../items/index.js";
 import { idFromName } from "../refs.js";
 import type { Json } from "../types.js";
 import { isRecord, sameJson } from "../values.js";
+import { CODE_FILE } from "./example-schema.js";
 import type { OpenConflict } from "./types.js";
 
 export type PackageItem = Readonly<Record<string, Json>>;
@@ -133,6 +134,19 @@ export function mergePackageData(
     }
   }
   return { data: fromPackageMap(out), conflicts };
+}
+
+/** Three-way merge of `code/index.js` using the same `pick` rule as package entries. */
+export function mergeCode(
+  was: string | undefined,
+  disk: string | undefined,
+  next: string | undefined,
+): { readonly code: string | undefined; readonly conflict?: MergeConflict } {
+  let conflict: MergeConflict | undefined;
+  const code = pick(was, disk, next, () => {
+    conflict = { part: CODE_FILE, disk, next };
+  });
+  return { code, conflict };
 }
 
 /** Updates `was` so the chosen side (`keep` = hand edit, `drop` = document) wins on the next merge. */

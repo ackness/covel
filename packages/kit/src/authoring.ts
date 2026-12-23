@@ -6,6 +6,7 @@ import {
   assessReadiness,
   buildLibrary,
   cleanSingleLine,
+  CODE_FILE,
   formatNextSteps,
   GENERATED_PACKAGE_FILE,
   IDEA_FILE,
@@ -119,6 +120,9 @@ export function formatPostConfirmMessage(opts: {
     { ...readOrigin(commands.dir), inspection, withPackages },
     lang,
   );
+  const hasCode =
+    inspection.package.hasCode || withPackages.some((p) => p.hasCode);
+  const baseCommands = commandsWithWorld(commands, withPackages);
   return [
     say(
       lang,
@@ -128,7 +132,7 @@ export function formatPostConfirmMessage(opts: {
     ...readiness.statusLines,
     ...formatNextSteps(
       readiness,
-      commandsWithWorld(commands, withPackages),
+      hasCode ? { ...baseCommands, hasCode: true } : baseCommands,
       lang,
       "first",
     ),
@@ -174,7 +178,11 @@ export function readOrigin(dir: string): {
   const idea = read(IDEA_FILE);
   const pkg = parsePackageYaml(read(GENERATED_PACKAGE_FILE) ?? "");
   const disk = pkg.ok ? pkg.data : undefined;
-  return { record: withoutSettled(parsed.record, idea ?? "", disk), idea };
+  const diskCode = read(CODE_FILE);
+  return {
+    record: withoutSettled(parsed.record, idea ?? "", disk, diskCode),
+    idea,
+  };
 }
 
 export const errorText = (err: unknown): string =>

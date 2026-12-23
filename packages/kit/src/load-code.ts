@@ -70,6 +70,26 @@ async function loadOneCodeFile(
   return { ok: true, code: { ...mod } };
 }
 
+/** Loads in-memory JavaScript source as an ESM module without writing a temp file. */
+export async function loadCodeSource(
+  id: string,
+  source: string,
+): Promise<
+  | { readonly ok: true; readonly code: PackageCode }
+  | { readonly ok: false; readonly error: string }
+> {
+  const url = `data:text/javascript;base64,${Buffer.from(source, "utf8").toString("base64")}`;
+  try {
+    const mod = (await import(url)) as Record<string, unknown>;
+    return { ok: true, code: { ...mod } };
+  } catch (err) {
+    return {
+      ok: false,
+      error: `Package "${id}" failed to load code/index.js: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+}
+
 export async function loadPackageCode(
   entries: readonly PackageWithDir[],
   options: LoadCodeOptions = {},

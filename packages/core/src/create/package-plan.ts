@@ -13,6 +13,7 @@ import {
   worldProblems,
 } from "./draft-check.js";
 import {
+  mergeCode,
   mergePackageData,
   samePackageData,
   syncConflicts,
@@ -28,7 +29,9 @@ export interface PackagePlan {
   readonly write?: {
     /** Saved first, so that a run cut off in between is not taken for hand edits. */
     readonly before: CreateRecord;
-    readonly packageYaml: string;
+    readonly packageYaml?: string;
+    /** New `code/index.js` text to write, or `null` to delete an obsolete file. */
+    readonly code?: string | null;
   };
   /** Saved last. */
   readonly record: CreateRecord;
@@ -42,16 +45,34 @@ export function planPackage(opts: {
   /** The package on disk; absent when its hand edits do not count (`--overwrite`). */
   readonly disk?: PackageData;
   readonly diskText?: string;
+  /** Current `code/index.js` on disk; absent on `--overwrite` or when no file exists. */
+  readonly diskCode?: string;
+  /** Raw `code/index.js` existence/text even on `--overwrite`, to detect actual changes. */
+  readonly rawDiskCode?: string;
   readonly extraFiles: PackageFiles;
   readonly plugins: readonly LoadedPackage[];
   readonly lang: PlainLanguage;
 }): PackagePlan {
-  const { last, disk, diskText, extraFiles, plugins, lang } = opts;
-  const { was, conflicts: _conflicts, ...record } = opts.record;
+  const { last, disk, diskText, diskCode, extraFiles, plugins, lang } = opts;
+  const rawDiskCode = opts.rawDiskCode ?? diskCode;
+  const { was, wasCode, conflicts: _conflicts, ...record } = opts.record;
   const base = was ?? last?.was ?? (last && derivePackageData(last));
+  const baseCode =
+    was !== undefined
+      ? wasCode
+      : last?.was !== undefined
+        ? last.wasCode
+        : last?.code;
+  const withWas = (r: CreateRecord): CreateRecord => ({
+    ...r,
+    was: base ?? { items: [] },
+    ...(baseCode !== undefined ? { wasCode: baseCode } : {}),
+  });
   // Of a package that no record made, everything counts as written by hand.
   const behind: CreateRecord =
-    diskText === undefined ? record : { ...record, was: base ?? { items: [] } };
+    diskText === undefined && rawDiskCode === undefined
+      ? record
+      : withWas(record);
   if (!isRecordReady(record)) return { unconfirm: false, record: behind };
 
   const next = derivePackageData(record);
@@ -59,25 +80,45 @@ export function planPackage(opts: {
     disk && base
       ? mergePackageData(base, disk, next)
       : { data: next, conflicts: [] };
-  if (merged.conflicts.length > 0) {
+  const codeMerge =
+    (disk !== undefined || diskCode !== undefined) &&
+    (base !== undefined || diskCode !== undefined)
+      ? mergeCode(baseCode, diskCode, record.code)
+      : { code: record.code };
+  const allConflicts = [
+    ...merged.conflicts,
+    ...(codeMerge.conflict ? [codeMerge.conflict] : []),
+  ];
+  if (allConflicts.length > 0) {
     const open = syncConflicts(
       last?.conflicts,
-      merged.conflicts,
+      allConflicts,
       record.nextNumber,
     );
     return { unconfirm: false, record: { ...behind, ...open } };
   }
 
   const packageYaml = formatPackageYaml(merged.data);
-  const isWritten = disk
+  const pkgChanged = !(disk
     ? samePackageData(merged.data, disk)
-    : packageYaml === diskText;
-  if (isWritten)
+    : packageYaml === diskText);
+  const codeChanged = codeMerge.code !== rawDiskCode;
+  if (!pkgChanged && !codeChanged)
     return {
-      unconfirm: base === undefined || !samePackageData(base, next),
+      unconfirm:
+        base === undefined ||
+        !samePackageData(base, next) ||
+        baseCode !== record.code,
       record,
     };
-  const problems = mergedProblems(merged.data, disk, extraFiles, plugins);
+  const problems = mergedProblems(
+    merged.data,
+    disk,
+    extraFiles,
+    plugins,
+    codeMerge.code !== undefined,
+    diskCode !== undefined,
+  );
   if (problems.length > 0) {
     const list = problems.join("\n");
     return {
@@ -90,7 +131,16 @@ export function planPackage(opts: {
       ),
     };
   }
-  return { unconfirm: true, write: { before: behind, packageYaml }, record };
+  const before = codeChanged && pkgChanged ? withWas(record) : behind;
+  return {
+    unconfirm: true,
+    write: {
+      before,
+      ...(pkgChanged ? { packageYaml } : {}),
+      ...(codeChanged ? { code: codeMerge.code ?? null } : {}),
+    },
+    record,
+  };
 }
 
 /**
@@ -103,15 +153,18 @@ function mergedProblems(
   disk: PackageData | undefined,
   extraFiles: PackageFiles,
   plugins: readonly LoadedPackage[],
+  mergedHasCode: boolean,
+  diskHasCode: boolean,
 ): string[] {
   const types = plugins.flatMap((p) =>
     p.items.filter((i): i is TypeItem => i.type === "type"),
   );
-  const read = (data: PackageData) => {
+  const read = (data: PackageData, hasCode: boolean) => {
     const { loaded, alone, libraries, extraSecrets } = loadPackageLibs(
       data,
       extraFiles,
       plugins,
+      hasCode,
     );
     const id = loaded.info?.id ?? "";
     const describe = (issue: { file?: string; message: string }) =>
@@ -128,7 +181,9 @@ function mergedProblems(
       ].map(describe),
     };
   };
-  const { errors, exposed } = read(merged);
-  const known = new Set(disk && exposed.length > 0 ? read(disk).exposed : []);
+  const { errors, exposed } = read(merged, mergedHasCode);
+  const known = new Set(
+    disk && exposed.length > 0 ? read(disk, diskHasCode).exposed : [],
+  );
   return [...new Set([...errors, ...exposed.filter((e) => !known.has(e))])];
 }

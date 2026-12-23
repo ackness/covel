@@ -6,9 +6,13 @@ import type {
   Json,
   LoadedPackage,
   Model,
+  PackageCode,
   PackageFiles,
   PackageInfo,
 } from "../types.js";
+import type { TranslateRulesResult } from "../rules/index.js";
+import type { AuthorExample } from "./example-schema.js";
+import type { CodeLoader, ExampleReport } from "./examples.js";
 import type { PackageData } from "./merge.js";
 
 export const IDEA_FILE = "idea.md";
@@ -107,6 +111,10 @@ export interface CreateRecord {
   /** Sorted plugin package IDs whose types are actually used in `items`. */
   readonly suggests: readonly string[];
   readonly items: readonly RecordedItem[];
+  /** Model-generated `code/index.js` when `--allow-code` was used; kept for 3-way merge. */
+  readonly code?: string;
+  /** Runnable examples submitted with `type`, `view`, or function `runtime`; record only. */
+  readonly examples?: readonly AuthorExample[];
   /** Monotonic next number for questions, suggestions, and conflicts (never reused). */
   readonly nextNumber: number;
   readonly questions: readonly OpenQuestion[];
@@ -114,6 +122,8 @@ export interface CreateRecord {
   readonly rejected: readonly RejectedEntry[];
   /** Package snapshot `package.yaml` was last written from; present only while the package has not caught up. */
   readonly was?: PackageData;
+  /** Snapshot `code/index.js` was last written from while behind (`was` present). */
+  readonly wasCode?: string;
   /** Open merge conflicts awaiting `--keep` or `--drop`. */
   readonly conflicts?: readonly OpenConflict[];
 }
@@ -124,10 +134,20 @@ export interface OrganizeOptions {
   readonly plugins?: readonly LoadedPackage[];
   /** Current parsed `package.yaml` on disk; omitted on first run or `--overwrite`. */
   readonly disk?: PackageData;
+  /** Current `code/index.js` on disk; omitted on first run or `--overwrite`. */
+  readonly diskCode?: string;
+  /** Existing `covel.lock.yaml` on disk so already-translated rules are reused for examples. */
+  readonly lockYaml?: string;
   /** Other package files in the folder (never modified by `covel create`). */
   readonly extraFiles?: PackageFiles;
   /** Available official coded plugins read from `library/`, listed when code is requested. */
   readonly officialPlugins?: readonly AvailablePlugin[];
+  /** Enables generating `function` runtimes and `code/index.js`. */
+  readonly allowCode?: boolean;
+  /** Loader provided by kit to import single-file JS code without core touching the filesystem. */
+  readonly loadCode?: CodeLoader;
+  /** Already-loaded code modules for `--with` packages. */
+  readonly withCode?: ReadonlyMap<string, PackageCode>;
   readonly model: Model;
   readonly signal?: AbortSignal;
 }
@@ -136,6 +156,9 @@ export type OrganizeResult =
   | {
       readonly ok: true;
       readonly record: CreateRecord;
+      /** Rules translated while verifying examples, ready to save unconfirmed without re-translating. */
+      readonly translations?: TranslateRulesResult["translations"];
+      readonly exampleReports?: readonly ExampleReport[];
     }
   | {
       readonly ok: false;

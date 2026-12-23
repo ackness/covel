@@ -462,6 +462,14 @@ interface DescribeItemOptions {
 }
 
 /** Renders one LoadedRule's translated items into plain language (empty if untranslated/missing). */
+/** Renders a resolved Condition into plain language using the shared rule describer. */
+export function describeCondition(
+  cond: Condition,
+  ctx: DescribeContext,
+): string {
+  return formatCondition(cond, buildLookup([], ctx), ctx);
+}
+
 export function describeRule(
   rule: LoadedRule,
   ctx: DescribeItemOptions,
