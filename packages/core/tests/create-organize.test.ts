@@ -8,6 +8,7 @@ import {
   MAX_ORGANIZE_STEPS,
   organize,
   type CreateRecord,
+  type Json,
   type LoadedPackage,
 } from "../src/index.js";
 import { scriptedModel } from "../src/testing.js";
@@ -3898,5 +3899,182 @@ describe("organize (core create agent loop)", () => {
     if (!r12Fix.ok) return;
     expect(r12Fix.record.unsettled).toBeUndefined();
     expect(r12Fix.record.questions).toHaveLength(1);
+  });
+});
+
+describe("organize when this run conflicts with what was kept", () => {
+  const world = { id: "pass", name: "关城", language: "zh-CN" };
+  const gate = { type: "place", id: "gate", name: "城门" };
+  const chief = { type: "character", id: "chief", name: "校尉" };
+  const cite = (item: Record<string, Json>, ...from: number[]) => ({
+    item,
+    from,
+  });
+  const done = { done: true };
+  /** Sends the given drafts, then `done` alone for as long as it is asked. */
+  const drafts = (...inputs: Record<string, Json>[]) =>
+    scriptedModel(
+      [...inputs, done, done, done, done].map((input) => ({
+        toolCalls: [{ name: "draft", input }],
+      })),
+    );
+  const first = async (
+    lines: readonly string[],
+    ...items: ReturnType<typeof cite>[]
+  ) => {
+    const res = await organize({
+      idea: lines.join("\n\n"),
+      model: drafts({
+        world,
+        start: { item: "gate", from: [1] },
+        items: [cite(gate, 1), ...items],
+        done: true,
+      }),
+    });
+    if (!res.ok) throw new Error(res.error);
+    return res.record;
+  };
+  const again = (
+    record: CreateRecord,
+    lines: readonly string[],
+    ...inputs: Record<string, Json>[]
+  ) =>
+    organize({
+      idea: lines.join("\n\n"),
+      record,
+      model: drafts(...inputs),
+    });
+
+  it("fails without a record when a kept item loses its holder, and accepts the fix without a new paragraph", async () => {
+    const mail = { type: "thing", id: "mail", name: "密信" };
+    const [a, b, c] = ["城门开局。", "校尉值班。", "值班的人有一封信。"];
+    const record = await first(
+      [a, b, c],
+      cite(chief, 2),
+      cite({ ...mail, stock: { chief: 1 } }, 3),
+    );
+    const stuck = await again(record, [a, c]);
+    expect(stuck).toMatchObject({ ok: false });
+    expect(!stuck.ok && stuck.error).toContain("chief");
+
+    const fixed = await again(record, [a, c], {
+      items: [cite({ ...mail, stock: {} }, 2)],
+      done: true,
+    });
+    expect(fixed.ok && fixed.record.items.map((e) => e.item.id)).toEqual([
+      "gate",
+      "mail",
+    ]);
+  });
+
+  it("fails rather than show a secret that a kept item now reveals", async () => {
+    const lines = ["城门开局。", "校尉保管一封密信。"];
+    const letter = { type: "thing", id: "mail", name: "密信", secret: true };
+    const held = await first(
+      lines,
+      cite(chief, 2),
+      cite({ ...letter, stock: { chief: 1 } }, 2),
+    );
+    const playable = await again(held, [...lines, "玩家可以扮演校尉。"], {
+      items: [cite({ ...chief, playable: true }, 2, 3)],
+    });
+    expect(!playable.ok && playable.error).toContain("secret thing");
+
+    const seal = { type: "state", id: "seal", name: "印记", value: "白鹤使者" };
+    const named = await first(lines, cite(seal, 2));
+    const secret = {
+      type: "note",
+      id: "envoy",
+      name: "白鹤使者",
+      secret: true,
+    };
+    const revealed = await again(named, [...lines, "白鹤使者是秘密。"], {
+      items: [cite(secret, 3)],
+    });
+    expect(!revealed.ok && revealed.error).toContain("白鹤使者");
+  });
+
+  it("rejects the edited rule, not the kept one it now repeats", async () => {
+    const lines = ["城门开局，晨起和夜袭各有奖励。"];
+    const morning = { type: "rule", id: "morning", text: "晨起时记一功。" };
+    const evening = { type: "rule", id: "evening", text: "夜袭时记两功。" };
+    const record = await first(
+      lines,
+      cite(morning, 1),
+      cite({ ...evening, secret: true }, 1),
+    );
+    const res = await again(record, [...lines, "晨起改成夜袭。"], {
+      items: [cite({ ...morning, text: evening.text }, 1, 2)],
+    });
+    if (!res.ok) throw new Error(res.error);
+    expect(res.record.items.map((e) => e.item.id)).toEqual(["gate", "evening"]);
+    expect(res.record.unsettled?.map((u) => u.key)).toEqual(["morning"]);
+  });
+
+  it("keeps every quote of a rejected item whose resubmission is rejected later", async () => {
+    const lines = ["城门开局。", "校尉有信。", "一共一封。"];
+    const mail = (stock: Record<string, Json>, ...from: number[]) =>
+      cite({ type: "thing", id: "mail", name: "密信", stock }, ...from);
+    const record = await first(lines, mail({ gate: -1 }, 2, 3));
+    const res = await again(record, lines, {
+      items: [mail({ nobody: 1 }, 3)],
+    });
+    if (!res.ok) throw new Error(res.error);
+    expect(res.record.unsettled).toMatchObject([
+      { key: "mail", from: lines.slice(1) },
+    ]);
+  });
+
+  it("settles rejected questions one by one, by the same question or by key", async () => {
+    const job = { question: "职业？", why: "未定。" };
+    const home = { question: "出身？", why: "未定。" };
+    const suggest = "出身平民。";
+    const idea = "城门开局，出身和职业未定。";
+    const start = {
+      world,
+      start: { item: "gate", from: [1] },
+      items: [cite(gate, 1)],
+    };
+    const run = async (...inputs: Record<string, Json>[]) => {
+      const model = drafts({ ...start, questions: [job, home] }, ...inputs);
+      const res = await organize({ idea, model });
+      if (!res.ok) throw new Error(res.error);
+      return { ...res.record, requests: model.requests };
+    };
+    const fixHome = { questions: [{ ...home, suggest }] };
+    const one = await run(fixHome);
+    expect(one.unsettled).toMatchObject([
+      { key: "!1", type: "question", name: "职业？", from: [] },
+    ]);
+
+    const both = await run(fixHome, { remove: ["!1"], done: true });
+    expect(both.unsettled).toBeUndefined();
+    expect(both.questions.map((q) => q.question)).toEqual(["出身？"]);
+    expect(JSON.stringify(both.requests[1]!.messages)).toContain(
+      'resubmit it complete in \\"questions\\"',
+    );
+  });
+
+  it("organizes with an extension that needs this world", async () => {
+    const lines = ["城门开局。"];
+    const record = await first(lines);
+    const extension = loadPackage(
+      new Map([
+        ["package.yaml", "kind: plugin\nid: ext\nname: 扩展\nneeds: [pass]\n"],
+      ]),
+    );
+    const res = await organize({
+      idea: lines.join(),
+      record,
+      plugins: [extension],
+      model: drafts(done),
+    });
+    expect(res).toMatchObject({ ok: true });
+    const missing = await organize({
+      idea: lines.join(),
+      plugins: [extension],
+      model: scriptedModel([]),
+    });
+    expect(!missing.ok && missing.error).toContain("pass");
   });
 });

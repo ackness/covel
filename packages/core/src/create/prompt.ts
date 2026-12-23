@@ -21,6 +21,15 @@ const POS_INT = { type: "integer", minimum: 1 } as const;
 const POS_INT_LIST = { type: "array", items: POS_INT } as const;
 const str = (description: string) => ({ type: "string", description }) as const;
 
+/** How the model settles one rejected entry. */
+export function unsettledFix({ key, type }: UnsettledItem): string {
+  const drop = `or pass "${key}" in "remove" to drop it`;
+  if (!key.startsWith("!")) return `fix and resubmit with id "${key}", ${drop}`;
+  return type === "question" || type === "suggestion"
+    ? `resubmit it complete in "${type}s" and pass "${key}" in "remove", ${drop}`
+    : `resubmit with a valid "id" and pass "${key}" in "remove", ${drop}`;
+}
+
 export function buildDraftTool(hasOpenItems: boolean): ModelTool {
   return {
     name: "draft",
@@ -400,12 +409,12 @@ export function buildOrganizeUserPrompt(opts: {
     }
     if (opts.unsettledItems && opts.unsettledItems.length > 0) {
       sections.push(
-        `# Unsettled items from earlier run (fix and re-submit with the SAME \`id\`, or for "!n" keys submit a valid \`id\` and pass "!n" in \`remove\`, or pass the key in \`remove\` to drop)\n${opts.unsettledItems
+        `# Unsettled items from earlier run\n${opts.unsettledItems
           .map((u) => {
             const nums = quoteNums(u.from);
             const fromTag = nums ? ` | from: [${nums}]` : "";
             const nameTag = u.name ? ` (${fullLine(u.name)})` : "";
-            return `- \`${u.key}\`${nameTag} [${u.type}]${fromTag}: ${fullLine(u.reason)}`;
+            return `- \`${u.key}\`${nameTag} [${u.type}]${fromTag}: ${fullLine(u.reason)} — ${unsettledFix(u)}`;
           })
           .join("\n")}`,
       );

@@ -6435,7 +6435,10 @@ describe("Step 5 audit-2 fixes: multi-package consent (M1), effect executors (M2
           ].join("\n"),
         }),
       );
-      expect(ext3b.brokenSecrets).toEqual([{ id: "noir", name: "幕后凶手" }]);
+      expect(ext3b.brokenSecrets).toEqual([
+        { name: "幕后凶手" },
+        { id: "noir" },
+      ]);
       const g3b = await openGame({
         id: "fix9-3b",
         packages: [world, ext3b],
@@ -6477,6 +6480,40 @@ describe("Step 5 audit-2 fixes: multi-package consent (M1), effect executors (M2
       expect(secProb!.file).toBeUndefined();
       expect(secProb!.line).toBeUndefined();
       expect(JSON.stringify(g4.library.problems)).not.toContain("幕后凶手");
+
+      // A secret entry dropped before anything of it is read: only the raw file still has its name.
+      for (const [name, text] of [
+        ["幕后凶手.md", "---\ntype: state\nsecret: true\nvalue: .inf\n---\n"],
+        [
+          "states.yaml",
+          "items:\n  - type: state\n    secret: true\n    name: 幕后凶手\n    value: 0\n    value: 1\n",
+        ],
+      ] as const) {
+        const broken = loadPackage(
+          files({
+            "package.yaml": [
+              "kind: plugin",
+              "id: club",
+              "name: 行会",
+              "needs: [isle]",
+              "items:",
+              '  - { type: trigger, id: t, event: 幕后凶手现身, do: [{ add: { "isle#fame": 3 } }] }',
+            ].join("\n"),
+            [name]: text,
+          }),
+        );
+        const game = await openGame({
+          id: `dropped-${name}`,
+          packages: [world, broken],
+          store: memoryStore(),
+          models: { host: scriptedModel([]), keeper: scriptedModel([]) },
+        });
+        const shown = JSON.stringify([game.library.problems, game.pending()]);
+        expect(shown).not.toContain("幕后凶手");
+        expect(shown).toContain("一项秘密内容");
+        expect(shown).toContain("行会");
+        expect(JSON.stringify(broken.problems)).toContain(name);
+      }
 
       // #5a (secret trigger) & #5b (secret confirmed effect): object keys redacted; numbers & public target kept!
       const actions: Json[] = [

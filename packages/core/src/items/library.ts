@@ -24,7 +24,13 @@ import { allMisfits, isRecord } from "../values.js";
 import { readFields } from "./fields.js";
 import { fieldHint, hintOf, nearest } from "./near.js";
 import { KERNEL_TYPES } from "./read-item.js";
-import { createReporter, reportAt, subReport, type Report } from "./report.js";
+import {
+  createReporter,
+  fileStem,
+  reportAt,
+  subReport,
+  type Report,
+} from "./report.js";
 import {
   extendLibrary,
   locate,
@@ -262,18 +268,20 @@ export function sanitizePluginProblem(
   ownSecrets?: readonly SecretItemInfo[],
 ): Problem {
   const secrets = ownSecrets ?? [];
-  const secretProblem = (): Problem => ({
-    level: p.level,
-    message: "a secret item has a problem",
-    ...(p.package !== undefined ? { package: p.package } : {}),
-  });
-  if (secrets.length > 0 && p.item !== undefined) {
-    const bareItem = p.item.startsWith(`${pkgId}#`)
-      ? p.item.slice(pkgId.length + 1)
-      : p.item;
-    if (secrets.some((s) => s.id !== "" && s.id === bareItem)) {
-      return secretProblem();
-    }
+  // An item without an ID takes its name for one, or in Markdown that of its file.
+  const isSecret = (word: string | undefined) =>
+    word && secrets.some((s) => s.id === word || s.name === word);
+  if (
+    isSecret(p.item?.replace(`${pkgId}#`, "")) ||
+    isSecret(p.file && fileStem(p.file)) ||
+    textMentionsOwnSecret(p.message, pkgId, secrets) ||
+    textMentionsOwnSecret(p.field, pkgId, secrets)
+  ) {
+    return {
+      level: p.level,
+      message: "a secret item has a problem",
+      ...(p.package !== undefined ? { package: p.package } : {}),
+    };
   }
 
   const hasForeign = (text: string | undefined): boolean => {
@@ -283,13 +291,6 @@ export function sanitizePluginProblem(
     }
     return false;
   };
-
-  if (
-    textMentionsOwnSecret(p.message, pkgId, secrets) ||
-    textMentionsOwnSecret(p.field, pkgId, secrets)
-  ) {
-    return secretProblem();
-  }
 
   if (hasForeign(p.message) || hasForeign(p.field) || hasForeign(p.hint)) {
     const cleanField = p.field

@@ -177,7 +177,7 @@ const FRAMEWORK_CHINESE_LINES = {
   "packages/core/src/create/choices.ts": 14,
   "packages/core/src/create/listing.ts": 104,
   "packages/core/src/rules/describe.ts": 115,
-  "packages/kit/src/create.ts": 39,
+  "packages/kit/src/create.ts": 40,
   "packages/kit/src/play.ts": 16,
   "packages/kit/src/rules.ts": 11,
   // Player-name locale pair written into imported world content.

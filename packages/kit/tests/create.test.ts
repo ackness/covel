@@ -4560,3 +4560,89 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
     }
   });
 });
+
+describe("covel create with a --with package that stops being active", () => {
+  const plugin = (needs = "") =>
+    `kind: plugin\nid: tide\nname: 潮汐\nlanguage: zh-CN\n${needs}`;
+  const idea = "码头开局，掌柜叫什么还没定。";
+  const input = {
+    world: { id: "isle", name: "岛", language: "zh-CN" },
+    start: { item: "dock", from: [1] },
+    items: [{ from: [1], item: { type: "place", id: "dock", name: "码头" } }],
+    questions: [
+      { question: "掌柜叫什么？", why: "没写。", suggest: "掌柜叫老陈。" },
+    ],
+    done: true,
+  };
+  const draft = { toolCalls: [{ name: "draft", input }] };
+  const setUp = () => {
+    const root = makeTempDir();
+    const [dir, plug] = [path.join(root, "isle"), path.join(root, "tide")];
+    for (const d of [dir, plug]) mkdirSync(d);
+    writeFileSync(path.join(dir, IDEA_FILE), idea);
+    writeFileSync(path.join(plug, "package.yaml"), plugin());
+    const needHelper = () =>
+      writeFileSync(
+        path.join(plug, "package.yaml"),
+        plugin("needs: [helper]\n"),
+      );
+    return { opts: { dir, withDirs: [plug] }, dir, needHelper };
+  };
+  const cutAfterFirstWrite: CreateFsHooks = {
+    writeAtomic(file, content) {
+      writeFileSync(file, content);
+      throw new Error("cut");
+    },
+  };
+
+  it.each(["pendingAppend", "writing"] as const)(
+    "stops before finishing an interrupted write (%s)",
+    async (left) => {
+      const { opts, dir, needHelper } = setUp();
+      if (left === "pendingAppend") {
+        const made = await runCreate({
+          ...opts,
+          model: scriptedModel([draft]),
+        });
+        expect(made.exitCode, made.stderr).toBe(0);
+      }
+      const cut = await runCreate({
+        ...opts,
+        ...(left === "writing"
+          ? { model: scriptedModel([draft]) }
+          : { defaults: true }),
+        fsHooks: cutAfterFirstWrite,
+      });
+      expect(cut.exitCode).toBe(1);
+      const files = () =>
+        readdirSync(dir).map((f) => [
+          f,
+          readFileSync(path.join(dir, f), "utf-8"),
+        ]);
+      const before = files();
+      expect(JSON.stringify(before)).toContain(`${left}:`);
+
+      needHelper();
+      const res = await runCreate(opts);
+      expect(res.exitCode).toBe(1);
+      expect(res.stderr).toContain("helper");
+      expect(files()).toEqual(before);
+    },
+  );
+
+  it("says so when the package changed while the model worked", async () => {
+    const { opts, dir, needHelper } = setUp();
+    const reply = scriptedModel([draft]);
+    const res = await runCreate({
+      ...opts,
+      model: async (req) => {
+        needHelper();
+        return reply(req);
+      },
+    });
+    expect(res.exitCode).toBe(1);
+    expect(res.stderr).toContain("helper");
+    expect(res.stdout).not.toContain("covel create");
+    expect(existsSync(path.join(dir, RECORD_FILE))).toBe(true);
+  });
+});

@@ -493,9 +493,10 @@ while the key still covers them all; before and after for replacements,
 showing a replaced public rule's source sentence when neither the sentence nor
 its compiled items mention or reference any secret across the manifest's
 packages; any secret name or value written only as a generic placeholder,
-including in state paths, type, panel and target package names, broken `secret: true` entries (including file-level defaults, with player-facing
-diagnostics reduced to a package-level notice omitting file and line), and an
-extension's own secret rules/effects (whose when/event/`each` condition, written
+including in state paths, type, panel and target package names; once a file with
+an error contains the word `secret`, every ID and name written in it counts as
+secret until its author fixes it, and players only learn that the package has a
+problem with a secret item; and an extension's own secret rules/effects (whose when/event/`each` condition, written
 string values, and written object keys are hidden while targets and numeric
 changes stay visible); duplicate names tagged with their package name
 (or an ordinal by ref when package names do not separate them, never internal
@@ -666,23 +667,23 @@ suggested answer for every unanswered question.
 Edit `idea.md` as your source of truth and re-run `covel create <dir> --model <slot>`
 whenever it changes (keep passing the same `--with` plugins; to drop a plugin, copy
 `idea.md` alone into an empty folder). Both `covel create` and `covel rules` check
-every `--with` package right away and stop without writing if any passed package
-cannot activate (e.g. missing `needs` or load error). When every paragraph hash
+every `--with` package before anything else and stop without writing, not even
+finishing an interrupted write, if one cannot activate (e.g. missing `needs` or load error). When every paragraph hash
 matches in the same order, the `--with` plugins and their table definitions and
 descriptions have not changed, no items were dropped or paragraphs left unused, and
 validation passes, `covel create` skips calling the organize model and goes straight
 to translating rules and effects. Plugin table types are stored as full names
-(`pkg#type`) in the record and `items.yaml`. Unsettled rejected items (and any
-malformed `question` / `suggestion` entries still failing on the final `done`)
+(`pkg#type`) in the record and `items.yaml`. Unsettled rejected items, questions and suggestions
 persist in `unsettled` inside `idea.record.yaml` (with monotonic `!n` keys for
 entries without a valid `id`, keeping all original cited paragraphs intact) until
 fixed, explicitly removed, or every cited paragraph vanishes, while `paragraphHashes`
 stays complete so deletions, reorders, and retries are all detected cleanly.
 Untouched surviving items whose source quotes remain and were neither resubmitted nor
-removed are never dropped on the final `done` (including existing items that no
-longer fit an updated plugin table, which stay in `items` as material and recover
-automatically when switching back without re-running the model when nothing else
-changed). Unusable plugin table rows are listed by their disk names (tagged with `id`
+removed are never dropped. If one of them still has an error on the final `done`,
+this run's changes conflict with it: the run fails, nothing is written and the
+previous package stays playable. The exception is a row that no longer fits an
+updated plugin table: it stays in `items` as material and recovers automatically
+when switching back without re-running the model when nothing else changed. Unusable plugin table rows are listed by their disk names (tagged with `id`
 on duplicates) in one combined notice. Do not edit the generated
 `package.yaml`, `items.yaml`, `idea.record.yaml` or `covel.lock.yaml` by hand; if
 `package.yaml` or `items.yaml` was changed outside the tool, `covel create` stops

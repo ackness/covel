@@ -25,6 +25,7 @@ import {
 } from "./rule-read.js";
 import {
   createReporter,
+  fileStem,
   lineAt,
   reader,
   reportAt,
@@ -80,8 +81,20 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
 
   const items: Item[] = [];
   const brokenSecrets: SecretMarker[] = [];
-  const onBrokenSecret = (marker: SecretMarker) => {
-    if (marker.id || marker.name) brokenSecrets.push(marker);
+  const noteBrokenFile = (file: string, text: string, since: number) => {
+    // What a broken entry was cannot be told from its remains, so once an errored file mentions
+    // "secret", every name in it is kept from players until its author fixes it.
+    if (
+      /\bsecret\b/.test(text) &&
+      problems.slice(since).some((p) => p.level === "error")
+    ) {
+      brokenSecrets.push(
+        ...writtenNames(file, text).filter(
+          // The package's own ID and name are in the open.
+          (s) => s.id !== info.id && s.name !== info.name,
+        ),
+      );
+    }
   };
   const ruleCollector = createRuleCollector(info.id, problems);
   const seen = new Map<string, Source | undefined>();
@@ -96,7 +109,6 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
         `duplicate item id "${item.id}" at ${loc(secondFile, secondLine)} (first defined at ${loc(first?.file ?? "", lineAt(first, "id"))})`,
         { field: "id" },
       );
-      if (item.secret) onBrokenSecret({ id: item.id, name: item.name });
       return;
     }
     seen.set(item.id, item.source);
@@ -116,13 +128,14 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
       add,
       ruleCollector,
       problems,
-      onBrokenSecret,
     );
+  noteBrokenFile("package.yaml", manifestText, 0);
   for (const file of paths) {
     if (file === "package.yaml" || file === LOCK_FILE || isIgnoredPath(file))
       continue;
     const content = files.get(file) ?? "";
     const lower = file.toLowerCase();
+    const before = problems.length;
     if (lower.endsWith(".md"))
       readMarkdown(
         info.id,
@@ -132,7 +145,6 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
         add,
         ruleCollector,
         problems,
-        onBrokenSecret,
       );
     else if (lower.endsWith(".yaml") || lower.endsWith(".yml"))
       readStructured(
@@ -144,7 +156,6 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
         add,
         ruleCollector,
         problems,
-        onBrokenSecret,
       );
     else if (lower.endsWith(".json"))
       readStructured(
@@ -156,7 +167,6 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
         add,
         ruleCollector,
         problems,
-        onBrokenSecret,
       );
     else
       reportAt(
@@ -168,15 +178,19 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
           hint: "items belong in .md, .yaml, .yml or .json files",
         },
       );
+    noteBrokenFile(file, content, before);
   }
+  const lockText = files.get(LOCK_FILE);
+  const beforeLock = problems.length;
   const { rules, effects } = applyRuleLock({
     pkg: info.id,
     pkgKind: info.kind,
-    lockText: files.get(LOCK_FILE),
+    lockText,
     authoredRules: ruleCollector.rules,
     addItem: add,
     problems,
   });
+  if (lockText) noteBrokenFile(LOCK_FILE, lockText, beforeLock);
   return {
     info,
     items,
@@ -360,21 +374,18 @@ function readPkgIds(
   return wrong.length && !notice ? undefined : raw.filter(valid);
 }
 
-function recordRawSecretMarker(
-  raw: Record<string, unknown>,
-  defaults: Readonly<Record<string, Json>>,
-  onBrokenSecret: (marker: SecretMarker) => void,
-) {
-  const merged = { ...defaults, ...raw };
-  if (merged.secret !== true) return;
-  const id = typeof merged.id === "string" ? merged.id.trim() : "";
-  const name = typeof merged.name === "string" ? merged.name.trim() : "";
-  if (id || name) {
-    onBrokenSecret({
-      ...(id ? { id } : {}),
-      ...(name ? { name } : {}),
-    });
+/** Every ID and name written in a file, however broken, and the ID its file name stands for. */
+function writtenNames(file: string, text: string): SecretMarker[] {
+  const found: SecretMarker[] = file.toLowerCase().endsWith(".md")
+    ? [{ id: fileStem(file), name: fileStem(file) }]
+    : [];
+  const field =
+    /(?:^|[\s{,])["']?(id|name)["']?\s*:\s*(?:"([^"\n]*)"|'([^'\n]*)'|([^\n,}#]+))/g;
+  for (const [, key, double, single, plain] of text.matchAll(field)) {
+    const value = (double ?? single ?? plain ?? "").trim();
+    if (value) found.push(key === "id" ? { id: value } : { name: value });
   }
+  return found;
 }
 
 function readMarkdown(
@@ -385,7 +396,6 @@ function readMarkdown(
   add: (item: Item) => void,
   rules: RuleCollector,
   problems: Problem[],
-  onBrokenSecret: (marker: SecretMarker) => void,
 ) {
   const rep = createReporter(problems, { package: pkg, source: { file } });
   const split = splitFrontmatter(content, rep.report);
@@ -415,12 +425,8 @@ function readMarkdown(
         item: writtenId(doc.value),
         source: { file, fields },
       });
-      const fallbackId = file.slice(file.lastIndexOf("/") + 1, -3);
       data = plainFields(doc.value, own.report);
-      if (own.failed()) {
-        recordRawSecretMarker(doc.value, { id: fallbackId }, onBrokenSecret);
-        return;
-      }
+      if (own.failed()) return;
     }
   }
   if (typeof data.type === "string" && data.type.trim() === "rule") {
@@ -440,9 +446,8 @@ function readMarkdown(
     pkg,
     pkgKind,
     source: { file, line: 1, fields },
-    fallbackId: file.slice(file.lastIndexOf("/") + 1, -3),
+    fallbackId: fileStem(file),
     markdownBody: split.body,
-    onBrokenSecret,
   });
   if (item) add(item);
 }
@@ -456,7 +461,6 @@ function readStructured(
   add: (item: Item) => void,
   rules: RuleCollector,
   problems: Problem[],
-  onBrokenSecret: (marker: SecretMarker) => void,
 ) {
   const rep = createReporter(problems, { package: pkg, source: { file } });
   for (const doc of parseDocs(content, format, rep.report)) {
@@ -499,7 +503,6 @@ function readStructured(
       add,
       rules,
       problems,
-      onBrokenSecret,
     );
   }
 }
@@ -527,7 +530,6 @@ function readItemList(
   add: (item: Item) => void,
   rules: RuleCollector,
   problems: Problem[],
-  onBrokenSecret: (marker: SecretMarker) => void,
 ) {
   const { pkg, pkgKind, file, doc, defaults } = from;
   const defaultLines: [string, number][] = [];
@@ -553,10 +555,7 @@ function readItemList(
     if (!isRecord(entry))
       return void rep.report('each entry in "items" must be a mapping');
     const own = plainFields(entry, rep.report);
-    if (rep.failed()) {
-      recordRawSecretMarker(entry, defaults, onBrokenSecret);
-      return;
-    }
+    if (rep.failed()) return;
     const merged = { ...defaults, ...own };
     if (typeof merged.type === "string" && merged.type.trim() === "rule") {
       readStructuredRuleEntry(pkg, merged, source, rules, problems);
@@ -566,7 +565,6 @@ function readItemList(
       pkg,
       pkgKind,
       source,
-      onBrokenSecret,
     });
     if (item) add(item);
   });

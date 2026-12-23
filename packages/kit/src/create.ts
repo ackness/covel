@@ -156,6 +156,22 @@ export async function runCreate(options: CreateOptions): Promise<CreateResult> {
     let recordRaw = scan.recordRaw;
     let followUp = false;
 
+    // Stop on a --with package that cannot be active before recovery writes anything. idea.md may
+    // still be cut mid-character here, so a record decides the language.
+    const uiLang = record
+      ? pickPlainLanguage(record.world.language, record.world.name)
+      : pickPlainLanguage(undefined, readIdea().text);
+    const t = (zh: string, en: string) => say(uiLang, zh, en);
+    const pluginsRes = loadWithPlugins(
+      withDirs,
+      scan.snapshot.files.has(GENERATED_PACKAGE_FILE)
+        ? loadPackage(scan.snapshot.files)
+        : undefined,
+      uiLang,
+    );
+    if (!pluginsRes.ok) return fail(pluginsRes.error);
+    const { withPkgs, pluginTypes } = pluginsRes;
+
     // 2. Resume any interrupted append on raw bytes BEFORE decoding idea.md or checking new CLI flags.
     if (record?.pendingAppend) {
       const resumed = await withPackageLock<AppendOutcome>(
@@ -192,8 +208,6 @@ export async function runCreate(options: CreateOptions): Promise<CreateResult> {
     }
 
     const currentIdea = readIdea();
-    const uiLang = pickPlainLanguage(record?.world.language, currentIdea.text);
-    const t = (zh: string, en: string) => say(uiLang, zh, en);
 
     // 3. Resume any interrupted package write (always strips confirmations on resume).
     if (record?.writing) {
@@ -224,14 +238,7 @@ export async function runCreate(options: CreateOptions): Promise<CreateResult> {
       : ({ ok: true, choices: undefined } as const);
     if (!parsedChoices.ok) return fail(parsedChoices.error);
 
-    // 5. Load --with plugins, verify every passed package can activate, and ensure recorded plugins are present.
-    const diskTarget = existsSync(path.join(root, GENERATED_PACKAGE_FILE))
-      ? loadPackage(readPackageDir(root))
-      : undefined;
-    const pluginsRes = loadWithPlugins(withDirs, diskTarget, uiLang);
-    if (!pluginsRes.ok) return fail(pluginsRes.error);
-    const { withPkgs, pluginTypes } = pluginsRes;
-
+    // 5. Every plugin the record was organized with must be passed again.
     const checkMissing = (rec: CreateRecord) => {
       const missing = missingRecordPlugins(rec, withPkgs);
       return missing.length > 0
@@ -383,8 +390,8 @@ export async function runCreate(options: CreateOptions): Promise<CreateResult> {
         return fail(
           say(
             lang,
-            `整理没有完成：${org.error}`,
-            `Organize failed: ${org.error}`,
+            `整理没有完成：${org.error}\n这次的整理没有写入任何文件。`,
+            `Organize failed: ${org.error}\nNothing from this run was written.`,
           ),
         );
       }
@@ -491,6 +498,22 @@ export async function runCreate(options: CreateOptions): Promise<CreateResult> {
       : undefined;
     const shownPluginFiles = withDirs.map((d) => readPackageDir(d));
     const shownPlugins = shownPluginFiles.map((f) => loadPackage(f));
+    // They may have changed while the model worked.
+    const shownErr = checkWithPackagesActive({
+      target: shownFiles && loadPackage(shownFiles),
+      withPkgs: shownPlugins,
+      withDirs,
+      lang: finalLang,
+    });
+    if (shownErr) {
+      return fail(
+        say(
+          finalLang,
+          `整理结果已经写好，但 --with 的包刚才变了：\n${shownErr}`,
+          `The result is saved, but a --with package changed meanwhile:\n${shownErr}`,
+        ),
+      );
+    }
     const shownPluginTypes = extractPluginTypes(shownPlugins).sort((a, b) =>
       a.ref < b.ref ? -1 : 1,
     );
