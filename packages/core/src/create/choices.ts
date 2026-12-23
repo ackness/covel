@@ -58,7 +58,7 @@ export interface ApplyChoicesOptions {
 /** Validates choices against `idea` + `record`, producing append text and next record state. */
 export function applyChoices(opts: ApplyChoicesOptions): ApplyChoicesResult {
   const { idea, record, choices, disk } = opts;
-  const lang = pickPlainLanguage(record.world.language, idea);
+  const lang = pickPlainLanguage(record.package.language, idea);
   const fail = (zh: string, en: string): ApplyChoicesResult => ({
     ok: false,
     error: say(lang, zh, en),
@@ -130,7 +130,7 @@ export function applyChoices(opts: ApplyChoicesOptions): ApplyChoicesResult {
       if (q.blocking) {
         return fail(
           `#${num} 是必答问题，不能删掉；请用 --answer 或 --defaults 回答。`,
-          `#${num} is required before the world can be played and cannot be dropped; answer it with --answer or --defaults.`,
+          `#${num} is required and cannot be dropped; answer it with --answer or --defaults.`,
         );
       }
       continue;

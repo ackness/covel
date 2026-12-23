@@ -2,7 +2,10 @@
  * The draft of one organize run: it starts from what the last run took and
  * still stands in the document, and every `draft` call changes it.
  */
+import { KERNEL_TYPES } from "../items/index.js";
 import { hintOf, nearest } from "../items/near.js";
+import { parseRef } from "../refs.js";
+import { pickPlainLanguage } from "../rules/index.js";
 import type { Json, LoadedPackage, PackageFiles, TypeItem } from "../types.js";
 import { isRecord, parsePositiveInt, sameJson } from "../values.js";
 import {
@@ -10,6 +13,7 @@ import {
   isAnswered,
   isStated,
   normalizeChoiceKey,
+  say,
   unsettledParagraphHashes,
 } from "./choices.js";
 import type { ParsedDraftCall } from "./draft-call.js";
@@ -25,27 +29,31 @@ import {
   readItemEntry,
   readPrompt,
   readStart,
-  readWorld,
   type PromptList,
 } from "./draft-parts.js";
 import { sha256Hex } from "./hash.js";
 import type { PackageData } from "./merge.js";
 import { buildOrganizeUserPrompt } from "./prompt.js";
 import {
+  computePluginHashes,
   computeSuggests,
-  KERNEL_DRAFT_TYPES,
+  parseOwnTypes,
+  readPackageFields,
   samePluginHashes,
   validateDraftItem,
 } from "./record.js";
 import type { IdeaParagraph } from "./split.js";
-import type {
-  CreateRecord,
-  OpenQuestion,
-  OpenSuggestion,
-  OrganizeResult,
-  RecordedItem,
-  RecordedStart,
-  WorldMeta,
+import {
+  manifestKindOf,
+  type AuthorKind,
+  type AvailablePlugin,
+  type CreateRecord,
+  type OpenQuestion,
+  type OpenSuggestion,
+  type OrganizeResult,
+  type PackageMeta,
+  type RecordedItem,
+  type RecordedStart,
 } from "./types.js";
 import { Unsettled } from "./unsettled.js";
 
@@ -56,8 +64,9 @@ export interface DraftOptions {
   readonly idea: string;
   readonly paragraphs: readonly IdeaParagraph[];
   readonly plugins: readonly LoadedPackage[];
+  readonly targetWorld?: LoadedPackage;
   readonly pluginTypes: readonly TypeItem[];
-  readonly pluginHashes: Readonly<Record<string, string>>;
+  readonly officialPlugins?: readonly AvailablePlugin[];
   /** The last run, without what the document has settled since. */
   readonly last?: CreateRecord;
   /** Current parsed `package.yaml` on disk (omitted on first run or `--overwrite`). */
@@ -96,7 +105,7 @@ export class Draft {
   private readonly kept = new Map<string, Kept>();
   /** `kept` before this run touched any of it. */
   private readonly standing: ReadonlyMap<string, Kept>;
-  private readonly world: { -readonly [K in keyof WorldMeta]?: WorldMeta[K] };
+  private readonly pkg: { -readonly [K in keyof PackageMeta]?: PackageMeta[K] };
   private start: RecordedStart | undefined;
   private nextNumber: number;
   private readonly reminded = new Set<string>();
@@ -111,7 +120,8 @@ export class Draft {
   /** Items of the last run whose quotes are gone. */
   private readonly stale: readonly RecordedItem[];
   private readonly goneParagraphs: number;
-  private readonly sameOrder: boolean;
+  /** The document has the paragraphs it had last time. */
+  readonly sameOrder: boolean;
   private readonly pluginsChanged: boolean;
   private readonly author: AuthorOwned;
 
@@ -123,10 +133,13 @@ export class Draft {
     this.ideaHash = sha256Hex(options.idea);
     this.pluginsChanged =
       last !== undefined &&
-      !samePluginHashes(last.plugins, options.pluginHashes);
+      !samePluginHashes(
+        last.plugins,
+        computePluginHashes(options.plugins, last.package.kind),
+      );
     this.followUp = last?.ideaHash === this.ideaHash && !this.pluginsChanged;
     this.unsettled = new Unsettled(last, texts, this.followUp);
-    this.world = { ...last?.world };
+    this.pkg = { ...last?.package };
     this.start =
       last?.start && stands(last.start.from) ? last.start : undefined;
     this.nextNumber = last?.nextNumber ?? 1;
@@ -134,18 +147,22 @@ export class Draft {
     this.suggestions = [...(last?.suggestions ?? [])];
 
     this.stale = (last?.items ?? []).filter((entry) => !stands(entry.from));
+    const allTypes = last
+      ? [...pluginTypes, ...parseOwnTypes(last.items, last.package.id)]
+      : pluginTypes;
     for (const entry of last?.items ?? []) {
       if (!stands(entry.from)) continue;
       const id = String(entry.item.id);
       const kept: Kept = { recorded: entry, untouched: true };
-      if (!KERNEL_DRAFT_TYPES.has(String(entry.item.type).trim())) {
+      if (!KERNEL_TYPES.includes(String(entry.item.type).trim())) {
         const fit = validateDraftItem(
           entry.item,
           id,
-          last!.world.id,
-          pluginTypes,
+          last!.package.id,
+          allTypes,
+          { pkgKind: manifestKindOf(last!.package.kind) },
         );
-        if (fit.ok) kept.recorded = { from: entry.from, item: fit.item };
+        if (fit.ok) kept.recorded = { ...entry, item: fit.item };
         else kept.misfit = fit.errors.join("; ");
       }
       this.kept.set(id, kept);
@@ -173,7 +190,7 @@ export class Draft {
     this.goneParagraphs = before.filter((hash) => !now.has(hash)).length;
     this.sameOrder = sameJson([...before], [...this.hashes]);
     this.author = collectAuthorOwned(
-      this.worldId,
+      this.pkgId,
       last,
       options.disk,
       options.extraFiles,
@@ -185,7 +202,7 @@ export class Draft {
   }
 
   userPrompt(): string {
-    const { last, paragraphs } = this.options;
+    const { last, paragraphs, targetWorld } = this.options;
     return buildOrganizeUserPrompt({
       paragraphs,
       previous: last,
@@ -204,6 +221,7 @@ export class Draft {
       ),
       unsettledItems: this.unsettled.list(),
       author: this.author,
+      targetWorld,
       followUp: this.followUp,
     });
   }
@@ -215,6 +233,32 @@ export class Draft {
     );
   }
 
+  /** Hard stop when the judged package kind clashes with `--with` (missing or forbidden world). */
+  kindStopError(atDone = false): string | undefined {
+    const kind = this.pkg.kind;
+    const why = this.pkg.why?.trim() ?? "";
+    const last = this.options.last?.package.kind;
+    // Until `done` the model may still say another kind than last time, or why.
+    if (!kind || (!atDone && (!why || kind === last))) return undefined;
+    const lang = pickPlainLanguage(this.pkg.language, this.options.idea);
+    if (kind === "extension" && !this.options.targetWorld) {
+      return say(
+        lang,
+        `这份文档是给已有世界用的扩展${why ? `（${why}）` : ""}，但没有通过 --with 传入那个世界。请加上 --with <那个世界的目录> 再运行；这次没有写入任何文件。`,
+        `This document is an extension for an existing world${why ? ` (${why})` : ""}, but no world was passed with --with. Re-run with --with <world-dir>; nothing was written.`,
+      );
+    }
+    const w = this.options.targetWorld?.info;
+    if (kind === "world" && w) {
+      return say(
+        lang,
+        `这份文档是独立的世界${why ? `（${why}）` : ""}，不能同时通过 --with 传入另一个世界「${w.name}」（${w.id}）。请去掉那个世界的 --with 参数再运行；这次没有写入任何文件。`,
+        `This document is a standalone world${why ? ` (${why})` : ""} and cannot be organized with another world "${w.name}" (${w.id}) in --with. Remove that world's --with flag and run again; nothing was written.`,
+      );
+    }
+    return undefined;
+  }
+
   /** Nothing to organize: same document, same plugins, nothing left over, nothing wrong. */
   isUpToDate(): boolean {
     const { last } = this.options;
@@ -223,36 +267,50 @@ export class Draft {
       this.sameSource &&
       this.unsettled.size === 0 &&
       this.stale.length === 0 &&
-      (last.start === undefined || this.start !== undefined) &&
+      (last.package.kind !== "world" ||
+        last.start === undefined ||
+        this.start !== undefined) &&
       this.uncited(this.options.paragraphs).length === 0 &&
       this.check(true).length === 0
     );
   }
 
   toRecord(): CreateRecord {
-    const { last, idea, pluginHashes, pluginTypes } = this.options;
-    const id = this.worldId;
+    const { last, idea, plugins, targetWorld, pluginTypes } = this.options;
+    const kind: AuthorKind = this.pkg.kind ?? "world";
+    const id = this.pkgId;
     // Items keep the places they had; rules are numbered by them.
     const places = new Map(
       (last?.items ?? []).map(({ item }, i) => [String(item.id), i]),
     );
-    const placeOf = (id: string) => places.get(id) ?? places.size;
+    const placeOf = (itemId: string) => places.get(itemId) ?? places.size;
     const items = [...this.items]
       .sort(([a], [b]) => placeOf(a) - placeOf(b))
       .map(([, entry]) => entry);
+    const needs =
+      kind === "extension" && targetWorld?.info
+        ? [targetWorld.info.id]
+        : undefined;
     return {
       ideaHash: this.ideaHash,
       paragraphHashes: this.hashes,
       ...this.unsettled.toRecord(),
-      plugins: pluginHashes,
-      world: {
+      plugins: computePluginHashes(plugins, kind),
+      package: {
         id,
-        name: this.world.name?.trim() || id,
+        name: this.pkg.name?.trim() || id,
         language:
-          this.world.language ??
-          (/\p{Script=Han}/u.test(idea) ? "zh-CN" : "en"),
+          this.pkg.language ?? (/\p{Script=Han}/u.test(idea) ? "zh-CN" : "en"),
+        kind,
+        why: this.pkg.why?.trim() || "",
+        ...(this.pkg.description !== undefined
+          ? { description: this.pkg.description }
+          : {}),
       },
-      ...(this.start !== undefined ? { start: this.start } : {}),
+      ...(kind === "world" && this.start !== undefined
+        ? { start: this.start }
+        : {}),
+      ...(needs ? { needs } : {}),
       suggests: computeSuggests(items, pluginTypes, id),
       items,
       nextNumber: this.nextNumber,
@@ -264,12 +322,18 @@ export class Draft {
 
   /** What is wrong with the draft now. `allowMaterial`: see `DraftCheckOptions`. */
   check(allowMaterial = false): DraftIssue[] {
+    const record = this.toRecord();
+    // Preserve explicit start submitted on a non-world so missingBasics rejects it clearly.
+    const checked =
+      this.start !== undefined && record.package.kind !== "world"
+        ? { ...record, start: this.start }
+        : record;
     return checkDraft({
-      record: this.toRecord(),
+      record: checked,
       last: this.options.last,
-      worldIsNamed: Boolean(this.world.name?.trim()),
+      pkg: this.pkg,
       plugins: this.options.plugins,
-      pluginTypes: this.options.pluginTypes,
+      pluginTypes: this.effectivePluginTypes(),
       author: this.author,
       isUntouched: (id) => this.kept.get(id)?.untouched === true,
       misfitOf: (id) => this.kept.get(id)?.misfit,
@@ -313,10 +377,26 @@ export class Draft {
       accepted: 0,
       removed: 0,
     };
-    if (raw.world !== undefined && !this.sameSource) {
-      const isFixed = this.options.last !== undefined;
-      readWorld(raw.world, this.world, isFixed, report.errors, report.notes);
+    if (raw.package !== undefined && !this.sameSource) {
+      const { pkgId, pkg } = this;
+      const before = { ...pkg };
+      readPackageFields(raw.package, pkg, report.errors, {
+        idIsFixed: this.options.last !== undefined,
+        notes: report.notes,
+        clean: cleanSingleLine,
+      });
+      this.renameOwnTables(pkgId);
+      // What a plugin says it does is no description of a world.
+      if (
+        pkg.kind === "world" &&
+        before.kind !== "world" &&
+        pkg.description === before.description
+      )
+        delete pkg.description;
     }
+    // Left out as asked, so it does not come back with a later call.
+    if (this.pkg.kind && this.pkg.kind !== "world" && raw.start === undefined)
+      this.start = undefined;
     this.remove(call, report);
     this.takeItems(call, report);
     if (raw.start !== undefined && !(this.sameSource && this.start)) {
@@ -385,8 +465,31 @@ export class Draft {
     }
   }
 
-  private get worldId(): string {
-    return this.world.id ?? fallbackWorldId(this.options.idea);
+  private get pkgId(): string {
+    return (
+      this.pkg.id ??
+      fallbackPackageId(this.options.idea, this.pkg.kind ?? "world")
+    );
+  }
+
+  /** Rows name their table in full, and the package may get its ID only after them. */
+  private renameOwnTables(before: string): void {
+    if (this.pkgId === before) return;
+    for (const [id, entry] of this.items) {
+      const table = parseRef(String(entry.item.type));
+      if (table?.package !== before) continue;
+      if (this.options.pluginTypes.some((t) => t.ref === entry.item.type))
+        continue;
+      const item = { ...entry.item, type: `${this.pkgId}#${table.id}` };
+      this.items.set(id, { ...entry, item });
+    }
+  }
+
+  private effectivePluginTypes(): readonly TypeItem[] {
+    return [
+      ...this.options.pluginTypes,
+      ...parseOwnTypes(this.items.values(), this.pkgId),
+    ];
   }
 
   /** Paragraphs other than headings that neither an item nor the start cites. */
@@ -426,15 +529,23 @@ export class Draft {
   }
 
   private takeItems(call: ParsedDraftCall, report: CallReport): void {
-    const { paragraphs, pluginTypes } = this.options;
+    const { paragraphs, officialPlugins } = this.options;
+    const pkgKind = this.pkg.kind ? manifestKindOf(this.pkg.kind) : "plugin";
     const unfounded = new Map<string, RecordedItem>();
-    call.rawItems?.forEach((raw, i) => {
+    // Process `type` definitions first so rows of a newly defined type in the same call validate.
+    const isType = (raw: Json) =>
+      isRecord(raw) && isRecord(raw.item) && raw.item.type === "type";
+    const ordered = (call.rawItems ?? [])
+      .map((raw, i) => ({ raw, i }))
+      .sort((a, b) => Number(isType(b.raw)) - Number(isType(a.raw)));
+    for (const { raw, i } of ordered) {
       const read = readItemEntry(
         raw,
         `items[${i}]`,
         paragraphs,
-        pluginTypes,
-        this.worldId,
+        this.effectivePluginTypes(),
+        this.pkgId,
+        { pkgKind, officialPlugins },
       );
       const labels = labelsOf(isRecord(raw) ? (raw.item ?? null) : undefined);
       const conflict = call.conflictedReasons.get(labels.id ?? "");
@@ -449,7 +560,7 @@ export class Draft {
           from: [...cited, ...removed],
         });
         report.rejected.add(line);
-        return;
+        continue;
       }
       if (this.author.ids.has(read.id)) {
         const where = this.author.ids.get(read.id);
@@ -457,17 +568,18 @@ export class Draft {
           report.notes.push(
             `Left out item "${read.id}": the author has written it in ${where}, and that is the one that counts.`,
           );
-          return;
+          continue;
         }
         report.errors.push(
           `item "${read.id}" collides with an author-owned item${where ? ` in ${where}` : ""}; author-owned items must not be rewritten and their IDs cannot be reused — choose a different id or omit it`,
         );
-        return;
+        continue;
       }
       const last = this.kept.get(read.id)?.recorded;
       const isSame =
         last !== undefined &&
         sameJson([...last.from], [...read.recorded.from]) &&
+        last.because === read.recorded.because &&
         sameJson(last.item, read.recorded.item);
       if (isSame) {
         // Nothing changes, so it stays an item that this run has not touched.
@@ -480,7 +592,7 @@ export class Draft {
       } else {
         this.accept(read.id, read.recorded, report);
       }
-    });
+    }
     if (unfounded.size === 0) return;
 
     // Without a new source a kept item may change only to mend an error it has right now.
@@ -632,11 +744,11 @@ function labelsOf(item: Json | undefined): {
   };
 }
 
-function fallbackWorldId(idea: string): string {
+function fallbackPackageId(idea: string, kind: AuthorKind): string {
   const letters = sha256Hex(idea)
     .slice(0, 12)
     .replace(/../g, (hex) =>
       String.fromCharCode(97 + (parseInt(hex, 16) % 26)),
     );
-  return `world-${letters}`;
+  return `${kind}-${letters}`;
 }

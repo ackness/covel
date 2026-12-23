@@ -11,7 +11,7 @@ import { withoutSettled } from "./choices.js";
 import { createDraftStepTracker, parseDraftCall } from "./draft-call.js";
 import { Draft } from "./draft.js";
 import { buildDraftTool, buildOrganizeSystemPrompt } from "./prompt.js";
-import { computePluginHashes, derivePackageFiles } from "./record.js";
+import { derivePackageFiles } from "./record.js";
 import { splitIdea } from "./split.js";
 import type { CreateRecord, OrganizeOptions, OrganizeResult } from "./types.js";
 
@@ -26,7 +26,7 @@ export const MAX_ORGANIZE_STEPS = 24;
 const MAX_DONE_REJECTIONS = 3;
 
 const DRAFT_KEYS = [
-  "world",
+  "package",
   "start",
   "items",
   "questions",
@@ -44,20 +44,26 @@ export async function organize(
   if (paragraphs.length === 0) return { ok: false, error: "idea.md is empty." };
 
   const plugins = options.plugins ?? [];
-  const inspected = inspectPlugins(plugins, options.record);
+  const inspected = inspectWithPackages(plugins, options.record);
   if (!inspected.ok) return { ok: false, error: inspected.error };
-  const { pluginTypes, pluginHashes } = inspected;
-  const { idea, record, disk, extraFiles } = options;
+  const { targetWorld, withPlugins, pluginTypes } = inspected;
+  const { idea, record, disk, extraFiles, officialPlugins } = options;
   const draft = new Draft({
     idea,
     paragraphs,
     plugins,
+    targetWorld,
     pluginTypes,
-    pluginHashes,
+    officialPlugins,
     last: record && withoutSettled(record, idea, disk),
     disk,
     extraFiles,
   });
+  // The same document is still of the same kind: no need to ask a model.
+  if (draft.sameOrder) {
+    const staticStop = draft.kindStopError(true);
+    if (staticStop) return { ok: false, error: staticStop };
+  }
   if (draft.isUpToDate()) return { ok: true, record: draft.toRecord() };
 
   let result: OrganizeResult | undefined;
@@ -80,6 +86,8 @@ export async function organize(
     });
     if (!parsed.ok) return parsed.error;
     const report = draft.apply(parsed.call);
+    const kindStop = draft.kindStopError(parsed.call.done);
+    if (kindStop) return fail(kindStop);
     const notes = report.notes.map((n) => `Note: ${n}`);
 
     if (!parsed.call.done) {
@@ -122,7 +130,7 @@ export async function organize(
     const finished = draft.finishWithoutBroken();
     if (!finished.ok)
       return fail(
-        `Could not produce a valid world package after ${MAX_DONE_REJECTIONS} retries: ${finished.error}`,
+        `Could not produce a valid package after ${MAX_DONE_REJECTIONS} retries: ${finished.error}`,
       );
     result = finished;
     return `Accepted with ${draft.unsettled.size} unsettled entry(s).`;
@@ -136,7 +144,9 @@ export async function organize(
           role: "system",
           text: buildOrganizeSystemPrompt({
             pluginTypes,
-            plugins,
+            plugins: withPlugins,
+            hasTargetWorld: targetWorld !== undefined,
+            officialPlugins,
             followUp: draft.followUp,
             hasPrevious: record !== undefined,
             hasOpenItems: draft.hasOpenPrompts,
@@ -178,47 +188,61 @@ export async function organize(
   );
 }
 
-function inspectPlugins(
-  plugins: readonly LoadedPackage[],
+function inspectWithPackages(
+  withPackages: readonly LoadedPackage[],
   record: CreateRecord | undefined,
 ):
   | {
       readonly ok: true;
+      readonly targetWorld?: LoadedPackage;
+      readonly withPlugins: readonly LoadedPackage[];
       readonly pluginTypes: readonly TypeItem[];
-      readonly pluginHashes: Readonly<Record<string, string>>;
     }
   | { readonly ok: false; readonly error: string } {
-  if (plugins.length === 0) {
-    return { ok: true, pluginTypes: [], pluginHashes: {} };
+  if (withPackages.length === 0) {
+    return { ok: true, withPlugins: [], pluginTypes: [] };
   }
   const fail = (error: string) => ({ ok: false as const, error });
-  for (const pkg of plugins) {
+  for (const pkg of withPackages) {
     const err = pkg.problems.find((p) => p.level === "error");
     if (!pkg.info)
       return fail(
-        `Plugin package failed to load: ${err?.message ?? "invalid package.yaml"}`,
+        `--with package failed to load: ${err?.message ?? "invalid package.yaml"}`,
       );
-    if (pkg.info.kind !== "plugin")
-      return fail(`--with package "${pkg.info.id}" is a world, not a plugin`);
     if (err)
-      return fail(`Plugin "${pkg.info.id}" has load error: ${err.message}`);
+      return fail(
+        `--with package "${pkg.info.id}" has load error: ${err.message}`,
+      );
   }
-  // An extension may need the world as it was last organized.
-  const world = record ? [loadPackage(derivePackageFiles(record))] : [];
-  const lib = buildLibrary([...world, ...plugins], { code: "unchecked" });
+  const worlds = withPackages.filter((p) => p.info!.kind === "world");
+  if (worlds.length > 1) {
+    return fail(
+      `Only one world may be passed with --with; got ${worlds.map((w) => w.info!.id).join(", ")}`,
+    );
+  }
+  const targetWorld = worlds[0];
+  const withPlugins = withPackages.filter((p) => p.info!.kind === "plugin");
+  // Without a `--with` world, a `--with` extension may need the world as last organized.
+  const base =
+    !targetWorld && record?.package.kind === "world"
+      ? [loadPackage(derivePackageFiles(record))]
+      : [];
+  const lib = buildLibrary([...base, ...withPackages], { code: "unchecked" });
   const activeIds = new Set(lib.packages.map((p) => p.id));
-  const inactive = plugins.find((p) => !activeIds.has(p.info!.id))?.info!.id;
+  const inactive = withPackages.find((p) => !activeIds.has(p.info!.id))?.info!
+    .id;
   if (inactive !== undefined) {
     const why = lib.problems.find(
       (p) => p.package === inactive && p.level === "error",
     );
-    return fail(`Plugin "${inactive}" is inactive: ${why?.message}`);
+    return fail(`--with package "${inactive}" is inactive: ${why?.message}`);
   }
   return {
     ok: true,
+    ...(targetWorld ? { targetWorld } : {}),
+    withPlugins,
     pluginTypes: [...lib.items.values()]
       .filter((i): i is TypeItem => i.type === "type")
       .sort((a, b) => (a.ref < b.ref ? -1 : 1)),
-    pluginHashes: computePluginHashes(plugins),
   };
 }

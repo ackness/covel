@@ -1,4 +1,4 @@
-/** The checklist `covel create` prints: what the world has, what is open, what to do next. */
+/** The checklist `covel create` prints: what the package has, what is open, what to do next. */
 import {
   flatText,
   formatRuleListing,
@@ -9,7 +9,7 @@ import {
 import type { Json, LoadedPackage, PackageFiles, TypeItem } from "../types.js";
 import { isRecord } from "../values.js";
 import { say } from "./choices.js";
-import { loadExtraPackage } from "./draft-check.js";
+import { isRecordReady, loadExtraPackage } from "./draft-check.js";
 import { labelItems } from "./item-label.js";
 import { itemSummarizer, plainValue } from "./item-summary.js";
 import {
@@ -24,9 +24,17 @@ import {
 } from "./merge.js";
 import { formatNextSteps, type CommandOptions } from "./next-steps.js";
 import { assessReadiness } from "./readiness.js";
-import { derivePackageData } from "./record.js";
+import { derivePackageData, parseOwnTypes } from "./record.js";
 import { paragraphNumbers, splitIdea } from "./split.js";
-import type { CreateRecord, RecordedItem } from "./types.js";
+import type { AuthorKind, CreateRecord, RecordedItem } from "./types.js";
+
+const KIND_LABELS: Readonly<
+  Record<AuthorKind, readonly [zh: string, en: string]>
+> = {
+  world: ["世界", "World"],
+  extension: ["扩展", "Extension"],
+  plugin: ["插件", "Plugin"],
+};
 
 export interface CreateListingOptions {
   readonly idea: string;
@@ -48,35 +56,48 @@ export interface CreateListingOptions {
 
 export function formatCreateListing(options: CreateListingOptions): string {
   const { idea, record, inspection, withPackages } = options;
-  const lang = pickPlainLanguage(record.world.language, idea);
+  const lang = pickPlainLanguage(record.package.language, idea);
+  const { kind } = record.package;
   const readiness = assessReadiness(
     { inspection, withPackages, record, idea },
     lang,
   );
   const nextSteps = formatNextSteps(readiness, options.commands, lang, "all");
+  const [kindZh, kindEn] = KIND_LABELS[kind];
   if (options.packageChanged) {
     nextSteps.push(
       say(
         lang,
-        "提示：这个世界改过了。以前没玩完的存档还想接着玩，就先把旧目录复制一份；新的要从头开一局。",
-        "Note: This world changed. To finish an older save, copy the old folder first; start a new game for the updated world.",
+        kind === "world"
+          ? "提示：这个世界改过了。以前没玩完的存档还想接着玩，就先把旧目录复制一份；新的要从头开一局。"
+          : `提示：这个${kindZh}改过了。以前没玩完的存档还想接着玩，请保留旧版本，或重新开一局。`,
+        kind === "world"
+          ? "Note: This world changed. To finish an older save, copy the old folder first; start a new game for the updated world."
+          : `Note: This ${kind} changed. Keep the older version to finish an existing save, or start a new game.`,
       ),
     );
   }
-  const world = flatText(
-    String(shownPackage(options).data.name ?? record.world.name),
+  const title = flatText(
+    String(shownPackage(options).data.name ?? record.package.name),
   );
   const contents: Section[] = [
     [
-      `世界内容（${world}）`,
-      `World contents (${world})`,
+      `${kindZh}内容（${title}）`,
+      `${kindEn} contents (${title})`,
       listContents(options, lang),
     ],
     ["没用到的段落", "Unused paragraphs", listUnused(idea, record, lang)],
   ];
-  if (options.beforeAsking) return joinSections(contents, lang);
+  const banner = formatKindBanner(record, withPackages, lang);
+  if (options.beforeAsking) return `${banner}\n${joinSections(contents, lang)}`;
   const sections: Section[] = [
-    ["还差什么才能玩", "What is still needed to play", readiness.statusLines],
+    [
+      kind === "world" ? "还差什么才能玩" : "还差什么才能用",
+      kind === "world"
+        ? "What is still needed to play"
+        : "What is still needed to use",
+      readiness.statusLines,
+    ],
     ...contents,
     ["问题与补充", "Questions & suggestions", listOpen(options, lang)],
     [
@@ -86,7 +107,32 @@ export function formatCreateListing(options: CreateListingOptions): string {
     ],
     ["下一步", "Next steps", nextSteps],
   ];
-  return joinSections(sections, lang);
+  return `${banner}\n${joinSections(sections, lang)}`;
+}
+
+function formatKindBanner(
+  record: CreateRecord,
+  withPackages: readonly LoadedPackage[] | undefined,
+  lang: PlainLanguage,
+): string {
+  const { kind, why: rawWhy } = record.package;
+  const why = flatText(rawWhy);
+  const world = withPackages?.find(
+    (p) =>
+      p.info?.kind === "world" &&
+      (!record.needs?.length || record.needs.includes(p.info.id)),
+  );
+  const worldName = flatText(world?.info?.name ?? record.needs?.[0] ?? "");
+  const leads: Record<AuthorKind, readonly [string, string]> = {
+    world: ["这会是世界，因为", "This will be a world, because "],
+    plugin: ["这会是通用插件，因为", "This will be a general plugin, because "],
+    extension: [
+      `这会是给${worldName}用的扩展，因为`,
+      `This will be an extension for ${worldName}, because `,
+    ],
+  };
+  const end = /[。！？.!?]$/.test(why) ? "" : say(lang, "。", ".");
+  return `${say(lang, ...leads[kind])}${why}${end}`;
 }
 
 type Section = [zh: string, en: string, lines: readonly string[]];
@@ -125,8 +171,8 @@ function listContents(
   const numbers = paragraphNumbers(idea);
   const { base, data: shownPkg } = shownPackage({ record, disk });
   const edits = disk ? handEdits(base, disk) : new Map();
-  const fromByPart = new Map(
-    record.items.map(({ from, item }) => [partKey(item), from]),
+  const recByPart = new Map(
+    record.items.map((entry) => [partKey(entry.item), entry]),
   );
   const handTag = t(" [手改过]", " [edited by hand]");
   const ownTag = t(" [手写]", " [hand-written]");
@@ -136,25 +182,37 @@ function listContents(
   const display = shownItems.map((item) => {
     const part = partKey(item);
     const edit = edits.get(part);
+    const rec = recByPart.get(part);
     const tag =
       edit?.kind === "added" ? ownTag : edit?.kind === "edited" ? handTag : "";
-    return { entry: { from: fromByPart.get(part) ?? [], item }, tag };
+    return {
+      entry: {
+        from: rec?.from ?? [],
+        ...(rec?.because !== undefined ? { because: rec.because } : {}),
+        item,
+      },
+      tag,
+    };
   });
 
   const labels = labelItems(
     [
       ...display.map((d) => d.entry),
-      ...extraRecorded(record.world.id, extraFiles),
+      ...extraRecorded(record.package.id, extraFiles),
     ],
     numbers,
     lang,
-  );
-  const tables = withPackages.flatMap((p) =>
-    p.items.filter((i): i is TypeItem => i.type === "type"),
+    namesIn(withPackages),
   );
   const items = display.map((d) => d.entry);
+  const tables = [
+    ...parseOwnTypes(items, record.package.id),
+    ...withPackages.flatMap((p) =>
+      p.items.filter((i): i is TypeItem => i.type === "type"),
+    ),
+  ];
   const summarize = itemSummarizer(
-    { world: record.world, items },
+    { package: record.package, items },
     labels,
     tables,
     lang,
@@ -173,19 +231,23 @@ function listContents(
     return t(`原话：${parts.join("；")}`, `Source: ${parts.join("; ")}`);
   };
 
-  const lines = [t("起点：未定", "Start: not set yet")];
+  const lines: string[] = [];
   const startEdited = edits.get("")?.fields?.includes("start") === true;
   const startId =
     typeof shownPkg.start === "string" ? shownPkg.start : undefined;
-  if (startId) {
-    const from = startEdited ? [] : (record.start?.from ?? []);
-    const source = from.length > 0 ? quote(from) : undefined;
-    const note = source
-      ? t(`（${source}）`, ` (${source})`)
-      : startEdited
-        ? handTag
-        : "";
-    lines[0] = `${t("起点：", "Start: ")}${labels.byId(startId)}${note}`;
+  if (record.package.kind === "world" || startId) {
+    if (startId) {
+      const from = startEdited ? [] : (record.start?.from ?? []);
+      const source = from.length > 0 ? quote(from) : undefined;
+      const note = source
+        ? t(`（${source}）`, ` (${source})`)
+        : startEdited
+          ? handTag
+          : "";
+      lines.push(`${t("起点：", "Start: ")}${labels.byId(startId)}${note}`);
+    } else {
+      lines.push(t("起点：未定", "Start: not set yet"));
+    }
   }
   const titles: Readonly<Record<string, string>> = {
     place: t("地点：", "Places:"),
@@ -193,6 +255,9 @@ function listContents(
     note: t("资料：", "Notes:"),
     state: t("会变的东西：", "States:"),
     thing: t("开局物品：", "Starting things:"),
+    type: t("新表：", "New tables:"),
+    view: t("面板：", "Panels:"),
+    runtime: t("插件能力：", "Plugin runtimes:"),
     table: t("玩家要做什么：", "Player goals & tables:"),
     secret: t("秘密：", "Secrets:"),
     rule: t("规则句子：", "Rules:"),
@@ -210,10 +275,20 @@ function listContents(
       lines.push(
         `  - ${summarize(entry)}${tag}${entry.from.length > 0 ? ` | ${quote(entry.from)}` : ""}`,
       );
+      if (entry.because) {
+        lines.push(
+          `    ${t("为什么需要它：", "Why needed: ")}${flatText(entry.because)}`,
+        );
+      }
     }
   }
   return lines;
 }
+
+const namesIn = (packages: readonly LoadedPackage[] = []) =>
+  new Map(
+    packages.flatMap((p) => p.items.map((i) => [i.ref, flatText(i.name)])),
+  );
 
 function listUnused(
   idea: string,
@@ -231,7 +306,7 @@ function listUnused(
 }
 
 function listOpen(
-  { idea, record, disk, extraFiles }: CreateListingOptions,
+  { idea, record, disk, extraFiles, withPackages }: CreateListingOptions,
   lang: PlainLanguage,
 ): string[] {
   const t = (zh: string, en: string) => say(lang, zh, en);
@@ -240,6 +315,7 @@ function listOpen(
     record,
     disk,
     extraFiles,
+    withPackages,
     idea,
     lang,
   }).flatMap(({ number, text }) => [
@@ -288,12 +364,12 @@ function listRules(
   inspection: RuleLockInspection | undefined,
   lang: PlainLanguage,
 ): string[] {
-  if (!record.start || record.questions.some((q) => q.blocking === true)) {
+  if (!isRecordReady(record)) {
     return [
       say(
         lang,
-        "（先答完必答问题把世界整理出来，再翻译规则与效果）",
-        "(answer required questions first; rules and effects are translated once the world is ready)",
+        "（先答完必答问题把包整理出来，再翻译规则与效果）",
+        "(answer required questions first; rules and effects are translated once the package is ready)",
       ),
     ];
   }
@@ -303,30 +379,39 @@ function listRules(
 }
 
 const extraRecorded = (
-  worldId: string,
+  pkgId: string,
   extraFiles?: PackageFiles,
 ): RecordedItem[] =>
-  (loadExtraPackage(worldId, extraFiles)?.items ?? []).map((i) => ({
+  (loadExtraPackage(pkgId, extraFiles)?.items ?? []).map((i) => ({
     from: [],
     item: { type: i.type, id: i.id, name: i.name },
   }));
 
 const FIELD_LABELS: Readonly<Record<string, readonly [string, string]>> = {
+  kind: ["种类", "kind"],
   type: ["种类", "type"],
   name: ["名字", "name"],
+  description: ["简介", "description"],
   text: ["介绍", "description"],
   stock: ["位置", "location"],
   at: ["位置", "location"],
+  acts: ["角色扮演提示", "character agent prompt"],
   value: ["开局数值", "starting value"],
   by: ["谁能改", "who can change it"],
   secret: ["秘密", "secret"],
   playable: ["能不能扮演", "playable"],
   rule: ["变化规则", "change rule"],
   start: ["开局地点", "start"],
+  needs: ["依赖", "needs"],
   language: ["语言", "language"],
   about: ["所属条目", "about"],
   suggests: ["推荐插件", "suggested plugins"],
   always: ["总是展示", "always shown"],
+  fields: ["字段", "fields"],
+  list: ["列表", "list"],
+  show: ["显示字段", "shown fields"],
+  button: ["按钮", "button"],
+  agent: ["agent 提示", "agent prompt"],
 };
 
 /** Live open merge conflicts formatted in plain language for both listing and terminal prompts. */
@@ -334,6 +419,7 @@ export function openConflicts(opts: {
   readonly record: CreateRecord;
   readonly disk?: PackageData;
   readonly extraFiles?: PackageFiles;
+  readonly withPackages?: readonly LoadedPackage[];
   readonly idea?: string;
   readonly lang: PlainLanguage;
 }): readonly { readonly number: number; readonly text: string }[] {
@@ -356,11 +442,16 @@ export function openConflicts(opts: {
     if (k && !byId.has(k) && !k.startsWith(RULE_PREFIX) && !k.startsWith("\0"))
       byId.set(k, { from: [], item });
   }
-  for (const e of extraRecorded(record.world.id, extraFiles)) {
+  for (const e of extraRecorded(record.package.id, extraFiles)) {
     const k = partKey(e.item);
     if (!byId.has(k)) byId.set(k, e);
   }
-  const labels = labelItems([...byId.values()], paragraphNumbers(idea), lang);
+  const labels = labelItems(
+    [...byId.values()],
+    paragraphNumbers(idea),
+    lang,
+    namesIn(opts.withPackages),
+  );
 
   const fmtVal = (field: string, v: Json | undefined): string => {
     if (v === undefined) return t("没写", "not set");
@@ -388,9 +479,10 @@ export function openConflicts(opts: {
     const ruleText = c.part.startsWith(RULE_PREFIX)
       ? c.part.slice(RULE_PREFIX.length)
       : undefined;
+    const [kindZh, kindEn] = KIND_LABELS[record.package.kind];
     const subject =
       c.part === ""
-        ? t("世界", "World")
+        ? t(kindZh, kindEn)
         : ruleText !== undefined
           ? t(`规则「${ruleText}」`, `Rule "${ruleText}"`)
           : labels.byId(c.part);

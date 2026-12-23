@@ -1531,7 +1531,7 @@ describe("audit fixes: counter isolation from effects (4) and plain-language eac
         "language: zh-CN",
         "items:",
         "  - { type: type, id: quest, name: 任务, fields: { steps: [event], reward: effect } }",
-        "  - { type: type, id: vow, name: 誓言, fields: { oath: event, outcome: effect } }",
+        "  - { type: type, id: vow, name: 誓言, fields: { oath: event, outcome: effect, price: effect } }",
       ].join("\n"),
       "rules.md":
         "---\ntype: rule\n---\n- 每个任务做完后发提示并给奖励。\n- 每个誓言实现后执行结果。\n",
@@ -1598,7 +1598,7 @@ describe("audit fixes: counter isolation from effects (4) and plain-language eac
       ).toBe(
         [
           "当每个「誓言」条目发生对应事件时（每个条目各执行一次）：",
-          "  执行该条目的效果（单独成组，失败不影响其余）",
+          "  执行该条目的效果（outcome）（单独成组，失败不影响其余）",
         ].join("\n"),
       );
     }

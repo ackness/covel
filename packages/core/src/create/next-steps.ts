@@ -6,6 +6,8 @@ import type { NextStep, Readiness } from "./readiness.js";
 export interface CommandOptions {
   readonly dir: string;
   readonly withDirs?: readonly string[];
+  /** Target world directory for an extension (`covel play <worldDir> --with <dir>`). */
+  readonly worldDir?: string;
   readonly modelSlot?: string;
   readonly configPath?: string;
 }
@@ -46,6 +48,13 @@ export function formatNextSteps(
   const model = ` --model ${modelSlot === undefined ? t("<模型>", "<model>") : quoteShellArg(modelSlot, false)}${config}`;
   const create = `covel create ${target}${model}`;
   const play = `covel play ${target}${config}`;
+  const useWorld = options.worldDir
+    ? quoteShellArg(options.worldDir)
+    : t("<世界>", "<world>");
+  const extraWith = (options.withDirs ?? [])
+    .filter((d) => d !== options.worldDir)
+    .map((d) => quoteShellArg(d));
+  const usePlay = `covel play ${[useWorld, dir, ...extraWith].join(" --with ")}${config}`;
   const check = `covel check ${target}`;
   const next = t("下一步：", "Next: ");
   const handle = t(
@@ -61,13 +70,7 @@ export function formatNextSteps(
         `fix the error(s) above, then run ${check}`,
       ),
     ],
-    use: [
-      next,
-      t(
-        `在玩世界时加上 --with ${dir}`,
-        `pass --with ${dir} when playing a world`,
-      ),
-    ],
+    use: [t("配合世界试玩：", "Play with a world: "), usePlay],
     organize: [t("继续整理：", "Organize now: "), create],
     resolve: [
       t("解决冲突：", "Resolve conflicts: "),
@@ -100,7 +103,9 @@ export function formatNextSteps(
   const shown =
     show === "first"
       ? steps.filter((step) => step !== "choose").slice(0, 1)
-      : steps.filter((step) => step !== "play" || steps.length === 1);
+      : steps.filter(
+          (step) => (step !== "play" && step !== "use") || steps.length === 1,
+        );
   const lines = shown.flatMap((step) => {
     const [purpose, action] = texts[step];
     const line = (show === "first" ? next : purpose) + action;

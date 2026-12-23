@@ -27,8 +27,17 @@ import {
   type PackageItem,
 } from "./merge.js";
 import { derivePackageData, formatPackageYaml } from "./record.js";
-import { describeLeak, findSecretNameLeaks } from "./secret-leak.js";
-import { GENERATED_PACKAGE_FILE, type CreateRecord } from "./types.js";
+import {
+  describeLeak,
+  findSecretNameLeaks,
+  leakRemedy,
+  type SecretNameLeak,
+} from "./secret-leak.js";
+import {
+  GENERATED_PACKAGE_FILE,
+  type CreateRecord,
+  type PackageMeta,
+} from "./types.js";
 
 /** What the author wrote without the model. */
 export interface AuthorOwned {
@@ -58,7 +67,8 @@ export interface DraftCheckOptions {
   readonly record: CreateRecord;
   /** What the last run took. */
   readonly last?: CreateRecord;
-  readonly worldIsNamed: boolean;
+  /** Package metadata fields supplied by the model so far (may be partial). */
+  readonly pkg: Partial<PackageMeta>;
   readonly plugins: readonly LoadedPackage[];
   readonly pluginTypes: readonly TypeItem[];
   readonly author?: AuthorOwned;
@@ -72,22 +82,22 @@ export interface DraftCheckOptions {
 
 /** Loads only extra author-written package files alongside a stub manifest. */
 export function loadExtraPackage(
-  worldId: string,
+  pkgId: string,
   extraFiles: PackageFiles | undefined,
 ): LoadedPackage | undefined {
   if (!extraFiles || extraFiles.size === 0) return undefined;
-  const stub = `kind: world\nid: ${worldId}\nstart: _\nitems: []\n`;
+  const stub = `kind: plugin\nid: ${pkgId}\nitems: []\n`;
   return loadPackage(new Map([[GENERATED_PACKAGE_FILE, stub], ...extraFiles]));
 }
 
 /** Collects author-owned items and hand edits from extra files and `package.yaml`. */
 export function collectAuthorOwned(
-  worldId: string,
+  pkgId: string,
   last: CreateRecord | undefined,
   disk: PackageData | undefined,
   extraFiles: PackageFiles = new Map(),
 ): AuthorOwned {
-  const extraPkg = loadExtraPackage(worldId, extraFiles);
+  const extraPkg = loadExtraPackage(pkgId, extraFiles);
   const was = last?.was ?? (last ? derivePackageData(last) : undefined);
   const edits =
     disk && was ? handEdits(was, disk) : new Map<string, HandEdit>();
@@ -101,7 +111,7 @@ export function collectAuthorOwned(
     const { type = null, id = null } = entry;
     // The least that can be read; a state needs a value too.
     const bare = { type, id, ...(type === "state" ? { value: 0 } : {}) };
-    const readable = [entry, bare].find((e) => canRead(worldId, e));
+    const readable = [entry, bare].find((e) => canRead(pkgId, e));
     if (readable) added.push(readable);
     // An id that the document had first stays with it; the save asks which one counts.
     if (
@@ -115,31 +125,43 @@ export function collectAuthorOwned(
   return { extraFiles, extraPkg, edits, added, ids };
 }
 
-const canRead = (worldId: string, entry: PackageItem): boolean => {
-  const alone = { kind: "world", id: worldId, start: "_", items: [entry] };
-  return !loadPackage(
-    new Map([[GENERATED_PACKAGE_FILE, formatPackageYaml(alone)]]),
+const canRead = (pkgId: string, entry: PackageItem): boolean =>
+  !loadPackage(
+    new Map([
+      [
+        GENERATED_PACKAGE_FILE,
+        formatPackageYaml({ kind: "plugin", id: pkgId, items: [entry] }),
+      ],
+    ]),
   ).problems.some((p) => p.level === "error");
-};
 
-export function loadWorldLibs(
+export function loadPackageLibs(
   data: PackageData,
   extraFiles: PackageFiles,
-  plugins: readonly LoadedPackage[],
+  withPackages: readonly LoadedPackage[],
 ) {
   const loaded = loadPackage(
     new Map([[GENERATED_PACKAGE_FILE, formatPackageYaml(data)], ...extraFiles]),
   );
-  const alone = buildLibrary([loaded], { code: "unchecked" });
-  const withPlugins =
-    plugins.length > 0
-      ? buildLibrary([loaded, ...plugins], { code: "unchecked" })
+  const needs = new Set(loaded.info?.needs ?? []);
+  const targetWorld = withPackages.find((p) => p.info?.kind === "world");
+  const withPlugins = withPackages.filter((p) => p.info?.kind === "plugin");
+  const needsWorld =
+    targetWorld?.info && needs.has(targetWorld.info.id) ? [targetWorld] : [];
+  const alone = buildLibrary([loaded, ...needsWorld], { code: "unchecked" });
+  const withAll =
+    withPlugins.length > 0
+      ? buildLibrary([loaded, ...needsWorld, ...withPlugins], {
+          code: "unchecked",
+        })
       : alone;
   return {
     loaded,
     alone,
-    withPlugins,
-    libraries: new Set([withPlugins, alone]),
+    withPlugins: withAll,
+    libraries: new Set([withAll, alone]),
+    targetWorld,
+    extraSecrets: needsWorld,
   };
 }
 
@@ -198,19 +220,21 @@ function draftIssues(options: DraftCheckOptions): DraftIssue[] {
     const part = partKey(entry);
     if (!draftMap.has(part)) draftMap.set(part, entry);
   }
-  const { loaded, alone, withPlugins, libraries } = loadWorldLibs(
-    fromPackageMap(draftMap),
-    author?.extraFiles ?? new Map(),
-    plugins,
-  );
+  const { loaded, alone, withPlugins, libraries, targetWorld, extraSecrets } =
+    loadPackageLibs(
+      fromPackageMap(draftMap),
+      author?.extraFiles ?? new Map(),
+      plugins,
+    );
   const { issues: tableIssues, material } = unfitRows(withPlugins, options);
   const found: RawIssue[] = [
     ...missingBasics(options),
     ...repeatedRules(options),
-    ...libraryIssues(libraries, loaded, record),
+    ...libraryIssues(libraries, loaded, record, targetWorld),
     ...tableIssues,
-    ...exposedSecretThings(loaded, alone, record.world.id),
-    ...exposedSecrets(loaded, options),
+    ...exposedSecretThings(loaded, alone, record.package.id),
+    ...exposedSecrets(loaded, options, extraSecrets),
+    ...secretsOfUnrelatedWorld(loaded, options, targetWorld),
   ];
   const fromAuthor = ({ file, itemId, sentence }: RawIssue) =>
     (file !== undefined && file !== GENERATED_PACKAGE_FILE) ||
@@ -229,18 +253,37 @@ function draftIssues(options: DraftCheckOptions): DraftIssue[] {
 export const waitsForAnswer = (record: CreateRecord): boolean =>
   record.questions.some((q) => q.blocking === true);
 
-function missingBasics({
-  record,
-  worldIsNamed,
-}: DraftCheckOptions): RawIssue[] {
+/** Whether the record has all required metadata/start and no blocking questions. */
+export const isRecordReady = (record: CreateRecord): boolean =>
+  (record.package.kind !== "world" || record.start !== undefined) &&
+  !waitsForAnswer(record);
+
+function missingBasics({ record, pkg }: DraftCheckOptions): RawIssue[] {
   const messages: string[] = [];
-  if (!worldIsNamed)
+  const isWorld = record.package.kind === "world";
+  if (!pkg.name?.trim())
     messages.push(
-      "world.name is required; provide world: { id, name, language }",
+      "package.name is required; provide package: { id, name, language, kind, why }",
     );
-  if (record.start === undefined && !waitsForAnswer(record))
+  if (pkg.kind === undefined)
+    messages.push(
+      'package.kind is required ("world", "extension", or "plugin")',
+    );
+  if (!pkg.why?.trim())
+    messages.push(
+      "package.why is required (briefly state why this document is a world, extension, or plugin)",
+    );
+  if (!isWorld && !record.package.description?.trim())
+    messages.push(
+      `package.description is required when package.kind is "${record.package.kind}"`,
+    );
+  if (isWorld && record.start === undefined && !waitsForAnswer(record))
     messages.push(
       'missing "start": specify start: { item, from } pointing to the opening item, or add a blocking: true question if the document leaves the starting point undecided',
+    );
+  if (!isWorld && record.start !== undefined)
+    messages.push(
+      `only a world package can have "start"; omit "start" when package.kind is "${record.package.kind}"`,
     );
   return messages.map((message) => ({ message }));
 }
@@ -289,11 +332,15 @@ function libraryIssues(
   libraries: ReadonlySet<Library>,
   loaded: LoadedPackage,
   record: CreateRecord,
+  targetWorld?: LoadedPackage,
 ): RawIssue[] {
-  return worldProblems(libraries, loaded, record.world.id)
+  const pluginWorld =
+    record.package.kind === "plugin" ? targetWorld?.info?.id : undefined;
+  return worldProblems(libraries, loaded, record.package.id)
     .filter(
       (p) =>
         !(
+          record.package.kind === "world" &&
           record.start === undefined &&
           waitsForAnswer(record) &&
           p.file === GENERATED_PACKAGE_FILE &&
@@ -301,7 +348,15 @@ function libraryIssues(
           p.message === 'world package needs "start"'
         ),
     )
-    .map((p) => problemIssue(p, p.item));
+    .map((p) => {
+      const issue = problemIssue(p, p.item);
+      return pluginWorld && p.message.includes(`"${pluginWorld}#`)
+        ? {
+            ...issue,
+            message: `${issue.message}; a general plugin cannot reference world "${pluginWorld}" — set package.kind to "extension" or remove it`,
+          }
+        : issue;
+    });
 }
 
 /** Rows written for a plugin table have to fit one. */
@@ -309,18 +364,18 @@ function unfitRows(
   library: Library,
   options: DraftCheckOptions,
 ): { readonly issues: RawIssue[]; readonly material: ReadonlySet<string> } {
-  const worldId = options.record.world.id;
+  const pkgId = options.record.package.id;
   const issues: RawIssue[] = [];
   const material = new Set<string>();
   for (const item of library.items.values()) {
-    if (item.package !== worldId || item.type !== "other") continue;
+    if (item.package !== pkgId || item.type !== "other") continue;
     if (item.definedBy !== undefined) continue;
     if (options.allowMaterial && options.isUntouched(item.id)) {
       material.add(item.id);
       continue;
     }
     const related = library.problems.filter(
-      (p) => p.package === worldId && p.item === item.id,
+      (p) => p.package === pkgId && p.item === item.id,
     );
     if (related.length > 0) {
       issues.push(
@@ -343,16 +398,16 @@ function unfitRows(
 
 /** What the player holds, or may hold by picking a character, is seen at once. */
 export function exposedSecretThings(
-  world: LoadedPackage,
+  pkg: LoadedPackage,
   library: Library,
-  worldId: string,
+  pkgId: string,
 ): RawIssue[] {
-  return world.items.flatMap((item) => {
+  return pkg.items.flatMap((item) => {
     if (item.type !== "thing" || !item.secret) return [];
     return Object.keys(item.stock).flatMap((rawHolder) => {
-      const holder = resolveHolder(library, rawHolder, { from: worldId });
+      const holder = resolveHolder(library, rawHolder, { from: pkgId });
       if (!holder.ok) return [];
-      const who = world.items.find((i) => i.ref === holder.ref);
+      const who = library.items.get(holder.ref);
       const where =
         holder.ref === PLAYER
           ? '"player" stock (items held by the player are immediately public)'
@@ -372,45 +427,69 @@ export function exposedSecretThings(
   });
 }
 
+/** A plugin is not about the world passed along, but the model has read the secrets of that world, too. */
+function secretsOfUnrelatedWorld(
+  pkg: LoadedPackage,
+  options: DraftCheckOptions,
+  world: LoadedPackage | undefined,
+): RawIssue[] {
+  if (!world || options.record.package.kind !== "plugin") return [];
+  const { last, record } = options;
+  const lastRules = new Set(
+    last?.items
+      .filter(({ item }) => item.type === "rule" && item.secret !== true)
+      .map(({ item }) => normalizeSentence(String(item.text ?? ""))) ?? [],
+  );
+  // What was there before cannot come from it; own secrets were already checked above.
+  return exposedSecrets(pkg, options, [world], (leak, ruleId) => {
+    if (!leak.foreign) return false;
+    const id = leak.itemId ?? ruleId;
+    if (id !== undefined) return !options.isUntouched(id);
+    if (leak.sentence !== undefined)
+      return !lastRules.has(normalizeSentence(leak.sentence));
+    return (
+      !last ||
+      (leak.field !== "name" && leak.field !== "description") ||
+      last.package[leak.field] !== record.package[leak.field]
+    );
+  });
+}
+
 /** Later steps of an event list may name secrets: players see them only when they get there. */
 function exposedSecrets(
-  world: LoadedPackage,
+  pkg: LoadedPackage,
   { record, pluginTypes }: DraftCheckOptions,
+  extraSecrets: readonly LoadedPackage[],
+  keep?: (leak: SecretNameLeak, ruleId?: string) => boolean,
 ): RawIssue[] {
-  return findSecretNameLeaks(world, pluginTypes).map((leak) => {
+  return findSecretNameLeaks(pkg, pluginTypes, extraSecrets).flatMap((leak) => {
+    const rule =
+      leak.sentence === undefined
+        ? undefined
+        : record.items.find(
+            ({ item }) =>
+              item.type === "rule" &&
+              normalizeSentence(String(item.text ?? "")) ===
+                normalizeSentence(leak.sentence!),
+          );
+    const ruleId =
+      rule?.item.id !== undefined ? String(rule.item.id) : undefined;
+    if (keep && !keep(leak, ruleId)) return [];
     const what = describeLeak(leak);
-    const remedy = (mark: string) =>
-      [
-        "remove it from public text",
-        mark,
-        leak.copied ? "" : `give "${leak.secretName}" a longer name`,
-      ]
-        .filter(Boolean)
-        .join(", or ");
-    if (leak.itemId) {
-      return {
-        itemId: leak.itemId,
+    const remedy = (holder?: string) =>
+      leakRemedy(leak, "it", holder, pkg.info?.id);
+    const message = leak.itemId
+      ? `item "${leak.itemId}" field "${leak.field}" ${what}; ${remedy(`"${leak.itemId}"`)}`
+      : leak.sentence === undefined
+        ? `package.${leak.field} ${what}; ${remedy()}`
+        : `public rule${ruleId ? ` "${ruleId}"` : ""} ${what}; ${remedy("the rule")}`;
+    return [
+      {
+        itemId: leak.itemId ?? ruleId,
         file: leak.file,
-        message: `item "${leak.itemId}" field "${leak.field}" ${what}; ${remedy(`mark "${leak.itemId}" secret: true`)}`,
-      };
-    }
-    if (leak.sentence === undefined)
-      return {
-        file: leak.file,
-        message: `world.${leak.field} ${what}; ${remedy("")}`,
-      };
-    const sentence = normalizeSentence(leak.sentence);
-    const rule = record.items.find(
-      ({ item }) =>
-        item.type === "rule" &&
-        normalizeSentence(String(item.text ?? "")) === sentence,
-    );
-    const ruleId = rule && String(rule.item.id);
-    return {
-      itemId: ruleId,
-      file: leak.file,
-      sentence: leak.sentence,
-      message: `public rule${ruleId ? ` "${ruleId}"` : ""} ${what}; ${remedy("mark the rule secret: true")}`,
-    };
+        sentence: leak.sentence,
+        message,
+      },
+    ];
   });
 }

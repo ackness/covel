@@ -521,7 +521,6 @@ export async function extendGame(
               label,
               MINE,
               pluginTypes,
-              { pkgKind: "plugin" },
             );
             if (!checked.ok) {
               entryErrors.push(...checked.errors);

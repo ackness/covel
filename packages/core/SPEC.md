@@ -976,52 +976,108 @@ quest step was finished:
 
 ## covel create
 
-To build a world without learning YAML, put a folder with a single `idea.md` and
-write your world any way you like — notes, headings, bullets, rough scenes, even
-things you have not decided yet.
+To build a world, an extension of a world, or a general plugin without learning
+YAML, put a folder with a single `idea.md` and write in plain language — notes,
+headings, bullets, rough scenes, even things you have not decided yet. Three
+minimal examples:
+
+```text
+World:     "The night ferry opens on the quay; Aning keeps quiet about the drowned pilot until shown the harbour seal."
+           -> covel create ./ferry --model main
+           -> standalone world (kind: world, start: quay; Aning gets `acts` and a secret private-tell rule)
+
+Extension: "In Mist Harbor, returning the lamp pays 2 coins instead of the cellar key."
+           -> covel create ./lamp-coins --with ./mist-harbor --model main
+           -> extension (kind: plugin, needs: [mist-harbor]; replaces the world rule once confirmed)
+
+Plugin:    "Bounties for any world: each names a deed and a pay, paid once when done, shown on a board."
+           -> covel create ./bounties --model main
+           -> general plugin (kind: plugin; defines a `type`, a `view`, and a per-table `rule` translated to `each`)
+```
 
 ```bash
-covel create <dir> --model <slot> [--with <plugin-dir>]...
+covel create <dir> --model <slot> [--with <world-or-plugin-dir>]...
 covel create <dir> # review the checklist without calling a model
 ```
 
-`covel create` has a model organize `idea.md` into items and rules, lists what it
-extracted beside your original lines, asks about unclear or missing points, and
-offers optional suggestions separately. In a terminal it walks through each
-question (Enter accepts the suggestion) and each suggestion (Enter drops it),
-appends your choices to the end of `idea.md`, organizes again, and translates
-rules and effects for you to confirm. Outside a terminal, apply choices with:
+`covel create` classifies the document as a **world**, an **extension** of one
+world, or a general **plugin**, states its reason on the first line of the
+checklist, and runs one flow for all three:
+
+- **Worlds** require a `start` item (or a required question about it), cannot
+  define `type`, `view`, or `runtime`, and stop if another world is passed with
+  `--with`.
+- **Extensions** write `kind: plugin`, `needs: [<world>]`, and `description`.
+  At most one world may be passed with `--with`; an extension document without
+  one stops with the reason and the `--with <world-dir>` flag to add, writing
+  nothing. The model sees the `--with` world's items (full `world#id` names,
+  states, starting stock, `[secret]` items, and replaceable public rule
+  sentences), but nothing players or the host may read can name the world's
+  secrets or repeat their text: names, texts, rules, buttons, table and panel
+  columns, runtime descriptions and inputs/outputs, and the prompts of
+  characters and agents. The same goes for a general plugin that is organized
+  next to a world.
+- **General plugins** write `kind: plugin` and `description` without `needs` or
+  `start`, and may only reference their own items (any reference to a `--with`
+  world is rejected).
+- **Choosing mechanisms:** the model picks in order from simplest to strongest:
+  (1) core items and `rule` sentences, (2) rows filling an active `--with`
+  plugin's table, (3) `type` (new table, with author instructions and an
+  example) and `view` (player panel), (4) `runtime` with `agent` (prompt). Each
+  `type`, `view`, and `runtime` carries a `because` explanation kept in
+  `idea.record.yaml` (never written to `package.yaml`) and shown verbatim in the
+  checklist. `trigger` and `playbook` stay disallowed — per-table rules are
+  written as `rule` sentences and translated to `each` triggers (firing once per
+  item) awaiting confirmation. `function` runtimes (`code/`) are rejected for
+  now, naming available official coded plugins (or suggesting an existing
+  plugin).
+- **Characters with `acts`:** characters whose thoughts, withholding, or
+  independent decisions are described get `acts` (checked against secret item
+  names and noted in the checklist for extra model calls); ordinary characters
+  do not, and `acts` is never suggested unprompted.
+
+`covel create` lists what it extracted beside your original lines, asks about
+unclear or missing points, and offers optional suggestions separately. In a
+terminal it walks through each conflict, question (Enter accepts the
+suggestion), and suggestion (Enter drops it), appends your choices to the end of
+`idea.md`, organizes again, and translates rules and effects for you to confirm.
+Outside a terminal, apply choices with:
 
 ```bash
 covel create <dir> --model <slot> --keep 1,3 --drop 2 --answer "4=on the second floor" --defaults
 ```
 
 `--answer` also edits a suggestion before keeping it; `--defaults` accepts the
-suggested answer for every unanswered question.
+suggested answer for every unanswered question. Next steps follow the package
+kind (`covel play <dir>` for a world, `covel play <world> --with <dir>` for an
+extension or plugin).
 
 Every answer is written into `idea.md` as soon as you give it. Ctrl+C stops at once,
 and the next run goes on with what is still open.
 
 `idea.md` stays the source. Edit it and run the same command again whenever you
-like. An item whose lines are still there keeps its name and content; only what you
-wrote anew or changed is organized. When neither the document nor a plugin changed,
-nothing that is already in the world changes. Keep passing the same `--with`
-plugins; to drop one, copy `idea.md` alone into an empty folder. A `--with` package
-that cannot activate (a missing `needs`, an error) stops the command before it
-writes anything.
+like. An item whose lines are still there keeps its name and content, and the
+package's `kind` stays fixed while the document has not changed; if editing the
+document causes the model to reclassify `kind`, it merges as a header change and
+the checklist's first line announces the new kind. When neither the document nor
+a `--with` package changed, nothing that is already in the package changes. Keep
+passing the same `--with` packages; to drop one, copy `idea.md` alone into an
+empty folder. A `--with` package that cannot activate (a missing `needs`, an
+error) stops the command before it writes anything.
 
-The world is one generated file, `package.yaml`. It is replaced as a whole and only
-by a world that can be read without errors, so a run that fails or is cut off leaves
-the previous world playable. After a change, all rules and effects wait for you to
-confirm them again.
+The package is one generated file, `package.yaml`. It is replaced as a whole and
+only by a package that can be read without errors, so a run that fails or is cut
+off leaves the previous package intact. After a change, all rules and effects
+wait for you to confirm them again.
 
 What could not be taken is listed with the reason, until a later run gets it right or
 the lines it came from are gone. When it was a change to an item, the item stays as it
 was until then. Rows that no longer fit the table of an updated
-plugin stay in the world as material and work again once they fit.
+plugin stay in the package as material and work again once they fit.
 
 You can edit `package.yaml` by hand — hand edits are merged field by field on
-later runs instead of overwritten. For example:
+later runs instead of overwritten, for worlds, extensions, and plugins alike.
+For example:
 
 ```text
 1. Edit the lamp's `stock` to `{ pier: 1 }` in `package.yaml`, and change the
@@ -1050,7 +1106,7 @@ later runs instead of overwritten. For example:
 - Comments in `package.yaml` are not preserved when `package.yaml` is rewritten;
   you are warned right before a rewrite that drops them. Do not edit
   `idea.record.yaml` or `covel.lock.yaml` by hand. A broken `package.yaml`, a
-  `package.yaml` with another `id`, or a pre-existing `package.yaml` without
+  `package.yaml` with another `id` or a `kind` changed by hand, or a pre-existing `package.yaml` without
   `idea.record.yaml` stops before writing unless you pass `--overwrite` (which
   discards hand edits and regenerates from `idea.md`).
 - Other package files in the folder (such as `more.yaml` or `.md` item files)
@@ -1074,3 +1130,7 @@ The rest of the package still works. `covel check <folder>` lists every problem
 whole text — for a public item whose type has an event list, steps after the first are hidden until reached, so only
 step 1, the item's name, text, effect fields and other public fields are checked);
 with `--allow-code` it also loads `code/index.js` and checks what that exports.
+Secrets of the packages in `needs` count like the package's own when both are
+given. The prompt of an agent may name an own secret item (except a secret
+state's display name, which the runtime does not block) or repeat its text only
+when its `read` or `writes` explicitly names that item.

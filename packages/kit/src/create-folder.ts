@@ -13,7 +13,9 @@ import {
   formatCreateRecord,
   GENERATED_PACKAGE_FILE,
   IDEA_FILE,
+  isRecordReady,
   LOCK_FILE,
+  manifestKindOf,
   parseCreateRecord,
   parsePackageYaml,
   pickPlainLanguage,
@@ -57,9 +59,7 @@ export interface FolderState {
 const OWN_FILES = [GENERATED_PACKAGE_FILE, LOCK_FILE];
 
 /** Whether the record has all that a package needs. Until then an earlier package stays. */
-export const isReady = (record: CreateRecord): boolean =>
-  record.start !== undefined &&
-  !record.questions.some((q) => q.blocking === true);
+export const isReady = isRecordReady;
 
 export class WorldFolder {
   /** What the author writes in, as far as `idea.md` tells. */
@@ -137,11 +137,22 @@ export class WorldFolder {
         );
       }
       const data = state.parsed.data;
-      if (data.kind !== "world" || data.id !== record.world.id) {
+      const expectedKind = manifestKindOf(record.package.kind);
+      const wasKind =
+        typeof record.was?.kind === "string" ? record.was.kind : undefined;
+      if (
+        (data.kind !== expectedKind && data.kind !== wasKind) ||
+        data.id !== record.package.id
+      ) {
         const found = typeof data.id === "string" ? data.id : "(none)";
+        if (found === record.package.id)
+          throw this.error(
+            `${GENERATED_PACKAGE_FILE} 的 kind 被改成了 ${String(data.kind)}，和记录的 ${expectedKind} 对不上，未修改任何文件。种类由 ${IDEA_FILE} 决定：请改回来，或加上 --overwrite 重新生成。`,
+            `The kind in ${GENERATED_PACKAGE_FILE} was changed to ${String(data.kind)}, but the record says ${expectedKind}; nothing was changed. The kind follows from ${IDEA_FILE}: change it back, or re-run with --overwrite to regenerate.`,
+          );
         throw this.error(
-          `${GENERATED_PACKAGE_FILE} 属于另一个包（${found}），不是当前记录的世界（${record.world.id}），未修改任何文件。如确认要覆盖，请加上 --overwrite。`,
-          `${GENERATED_PACKAGE_FILE} belongs to another package (${found}), not this record's world (${record.world.id}); nothing was changed. Re-run with --overwrite to replace it.`,
+          `${GENERATED_PACKAGE_FILE} 属于另一个包（${found}），不是当前记录的包（${record.package.id}），未修改任何文件。如确认要覆盖，请加上 --overwrite。`,
+          `${GENERATED_PACKAGE_FILE} belongs to another package (${found}), not this record's package (${record.package.id}); nothing was changed. Re-run with --overwrite to replace it.`,
         );
       }
       disk = data;
@@ -179,7 +190,7 @@ export class WorldFolder {
       lang: this.lang,
     });
     // Confirmations go first, so none is left whatever happens after.
-    if (plan.unconfirm) this.unconfirm(plan.record.world.id);
+    if (plan.unconfirm) this.unconfirm(plan.record.package.id);
     if (plan.write) {
       this.saveRecord(plan.write.before);
       if (state.parsed?.ok && state.parsed.hasAuthorComments) {

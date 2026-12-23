@@ -2130,9 +2130,7 @@ describe("covel rules & covel check integration", () => {
       expect(confCodePlug.exitCode, confCodePlug.stderr).toBe(0);
       expect(confCodePlug.stdout).toContain("刚确认的：");
       expect(confCodePlug.stdout).not.toContain("刚生效的");
-      expect(confCodePlug.stdout).toContain(
-        "会改世界的那几条，开局时还要问玩家同不同意",
-      );
+      expect(confCodePlug.stdout).toContain("开局时还要问玩家同不同意");
     });
 
     it("rejects covel rules --with <second-world> immediately with exit 1 without writing (fix-9 Rule 2)", async () => {
@@ -2431,9 +2429,7 @@ describe("covel rules & covel check integration", () => {
       });
       expect(conf.exitCode, conf.stderr).toBe(0);
       expect(conf.stdout).not.toContain("stays inactive");
-      expect(conf.stdout).toContain(
-        "会改世界的那几条，开局时还要问玩家同不同意",
-      );
+      expect(conf.stdout).toContain("开局时还要问玩家同不同意");
 
       const list = await runRules({
         dir: chDir,

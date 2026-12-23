@@ -69,6 +69,8 @@ export {
   GENERATED_PACKAGE_FILE,
   hashPluginDefinitions,
   IDEA_FILE,
+  isRecordReady,
+  manifestKindOf,
   MAX_ORGANIZE_STEPS,
   modelSlotNote,
   openConflicts,
@@ -86,6 +88,8 @@ export {
   withoutSettled,
   type ApplyChoicesOptions,
   type ApplyChoicesResult,
+  type AuthorKind,
+  type AvailablePlugin,
   type CommandOptions,
   type CreateChoices,
   type CreateListingOptions,
@@ -97,6 +101,7 @@ export {
   type OrganizeOptions,
   type OrganizeResult,
   type PackageData,
+  type PackageMeta,
   type ParsePackageYamlResult,
   type ParseRecordResult,
   type Readiness,
@@ -106,7 +111,6 @@ export {
   type RejectedEntry,
   type SecretNameLeak,
   type UnsettledItem,
-  type WorldMeta,
 } from "./create/index.js";
 export { packageNeedsConsent } from "./consent.js";
 export { describeActsCharacters } from "./runtime-consent.js";

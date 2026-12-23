@@ -30,8 +30,10 @@ import {
 } from "@covel/core";
 import {
   checkWithPackagesActive,
+  commandsWithWorld,
   errorText,
   formatPostConfirmMessage,
+  loadOfficialCodedPlugins,
   missingRecordPlugins,
 } from "./authoring.js";
 import {
@@ -147,8 +149,16 @@ class CreateRun {
       !options.overwrite && this.hadPackage
         ? loadPackage(state.files)
         : undefined;
+    // A package that was a world may become an extension of one, or has in the record already.
+    const mayBeNoWorld =
+      wantsModel(options) ||
+      (this.record !== undefined && this.record.package.kind !== "world");
+    const isOldWorld =
+      mayBeNoWorld &&
+      targetPkg?.info?.kind === "world" &&
+      this.plugins.some((p) => p.info?.kind === "world");
     const inactive = checkWithPackagesActive({
-      target: targetPkg?.info ? targetPkg : undefined,
+      target: isOldWorld ? undefined : targetPkg,
       withPkgs: this.plugins,
       withDirs: options.withDirs ?? [],
       lang: this.lang,
@@ -168,7 +178,7 @@ class CreateRun {
     if (choices || wantsModel(options)) {
       this.folder.checkWritable(this.record, options.overwrite === true);
       // It may have been brought in line by hand, so what was confirmed before is void.
-      if (this.caughtUp) this.folder.unconfirm(this.record!.world.id);
+      if (this.caughtUp) this.folder.unconfirm(this.record!.package.id);
     }
     const chosen = choices && this.apply(choices);
     if (!wantsModel(options)) {
@@ -187,6 +197,7 @@ class CreateRun {
   /** Organizes, and in a terminal asks and organizes again until nothing is chosen. */
   private async organize(model: Model): Promise<void> {
     const { io, signal, overwrite = false } = this.options;
+    const officialPlugins = loadOfficialCodedPlugins();
     for (;;) {
       const idea = this.folder.readIdea();
       const state = this.folder.inspect();
@@ -197,6 +208,7 @@ class CreateRun {
         plugins: this.plugins,
         disk,
         extraFiles: state.extraFiles,
+        officialPlugins,
         model,
         signal,
       });
@@ -219,6 +231,7 @@ class CreateRun {
         record: this.record!,
         disk: diskOf(now),
         extraFiles: now.extraFiles,
+        withPackages: this.plugins,
         idea,
         lang: this.lang,
       });
@@ -311,7 +324,7 @@ class CreateRun {
         withPackages: this.plugins,
         packageChanged: this.packageChanged,
         beforeAsking,
-        commands: this.options,
+        commands: commandsWithWorld(this.options, this.plugins),
       }),
     );
     return { state, inspection };
@@ -371,7 +384,7 @@ class CreateRun {
 
   private get lang(): PlainLanguage {
     return this.record
-      ? pickPlainLanguage(this.record.world.language, "")
+      ? pickPlainLanguage(this.record.package.language, "")
       : this.folder.lang;
   }
 
@@ -395,7 +408,11 @@ class CreateRun {
 
   private requireRecordedPlugins(): void {
     if (!this.record) return;
-    const missing = missingRecordPlugins(this.record, this.plugins);
+    // What extended a world may be something else by now; organizing finds out.
+    const optional = wantsModel(this.options) ? this.record.needs : undefined;
+    const missing = missingRecordPlugins(this.record, this.plugins).filter(
+      (id) => !optional?.includes(id),
+    );
     if (missing.length === 0) return;
     const { dir } = this.options;
     throw this.error(

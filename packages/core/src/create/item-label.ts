@@ -16,6 +16,7 @@ export function labelItems(
   items: readonly RecordedItem[],
   paragraphs: ReadonlyMap<string, number>,
   lang: PlainLanguage,
+  foreignNames?: ReadonlyMap<string, string>,
 ): ItemLabels {
   const byId = new Map(
     items.flatMap((entry) =>
@@ -33,8 +34,9 @@ export function labelItems(
           ? Object.keys(item.stock)[0]
           : undefined;
     if (id === PLAYER) return player;
-    const place = typeof id === "string" ? byId.get(id) : undefined;
-    return place && nameOf(place);
+    if (typeof id !== "string") return undefined;
+    const place = byId.get(id);
+    return place ? nameOf(place) : foreignNames?.get(id);
   };
   const sourceOf = ({ from: [quote] }: RecordedItem): string | undefined => {
     if (!quote) return undefined;
@@ -76,7 +78,11 @@ export function labelItems(
     of,
     byId(id) {
       const entry = byId.get(id);
-      return entry ? of(entry) : id === PLAYER ? player : id;
+      return entry
+        ? of(entry)
+        : id === PLAYER
+          ? player
+          : (foreignNames?.get(id) ?? id);
     },
   };
 }

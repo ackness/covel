@@ -7,9 +7,9 @@ import type { LoadedPackage, PackageFiles, TypeItem } from "../types.js";
 import { say } from "./choices.js";
 import {
   exposedSecretThings,
-  loadWorldLibs,
+  isRecordReady,
+  loadPackageLibs,
   problemIssue,
-  waitsForAnswer,
   worldProblems,
 } from "./draft-check.js";
 import {
@@ -52,8 +52,7 @@ export function planPackage(opts: {
   // Of a package that no record made, everything counts as written by hand.
   const behind: CreateRecord =
     diskText === undefined ? record : { ...record, was: base ?? { items: [] } };
-  if (record.start === undefined || waitsForAnswer(record))
-    return { unconfirm: false, record: behind };
+  if (!isRecordReady(record)) return { unconfirm: false, record: behind };
 
   const next = derivePackageData(record);
   const merged =
@@ -109,7 +108,7 @@ function mergedProblems(
     p.items.filter((i): i is TypeItem => i.type === "type"),
   );
   const read = (data: PackageData) => {
-    const { loaded, alone, libraries } = loadWorldLibs(
+    const { loaded, alone, libraries, extraSecrets } = loadPackageLibs(
       data,
       extraFiles,
       plugins,
@@ -123,7 +122,7 @@ function mergedProblems(
       ),
       exposed: [
         ...exposedSecretThings(loaded, alone, id),
-        ...secretLeakProblems(loaded, types).map((p) =>
+        ...secretLeakProblems(loaded, types, extraSecrets).map((p) =>
           problemIssue(p, p.item),
         ),
       ].map(describe),

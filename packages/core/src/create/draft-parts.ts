@@ -1,12 +1,11 @@
-/** Reads the parts of a `draft` call: world, start, items, questions and suggestions. */
-import { isValidLanguage } from "../items/index.js";
-import { isItemId, isPackageId } from "../refs.js";
-import { SESSION, type Json, type TypeItem } from "../types.js";
+/** Reads the parts of a `draft` call: start, items, questions and suggestions. */
+import { isItemId } from "../refs.js";
+import type { Json, PackageInfo, TypeItem } from "../types.js";
 import { isRecord, parsePositiveInt } from "../values.js";
 import { cleanSingleLine } from "./choices.js";
-import { checkKeys, validateDraftItem } from "./record.js";
+import { checkKeys, readBecause, validateDraftItem } from "./record.js";
 import type { IdeaParagraph } from "./split.js";
-import type { RecordedItem, RecordedStart, WorldMeta } from "./types.js";
+import type { AvailablePlugin, RecordedItem, RecordedStart } from "./types.js";
 
 type Read<T> =
   | ({ readonly ok: true } & T)
@@ -40,49 +39,6 @@ function readText(
   const clean = typeof obj[key] === "string" ? cleanSingleLine(obj[key]) : "";
   if (!clean) errors.push(`${label}.${key}: must be non-empty text`);
   return clean || undefined;
-}
-
-/** Fills in what is right; the rest goes to `errors` and `notes`. */
-export function readWorld(
-  raw: Json,
-  target: { -readonly [K in keyof WorldMeta]?: WorldMeta[K] },
-  idIsFixed: boolean,
-  errors: string[],
-  notes: string[],
-): void {
-  if (!isRecord(raw)) {
-    errors.push('"world" must be an object with id, name, and language');
-    return;
-  }
-  checkKeys(raw, ["id", "name", "language"], "world", errors);
-  if (raw.id !== undefined && !idIsFixed) {
-    const id = typeof raw.id === "string" ? raw.id.trim() : "";
-    if (
-      /^[a-z][a-z0-9-]{0,60}$/.test(id) &&
-      isPackageId(id) &&
-      id !== SESSION &&
-      !id.includes("/")
-    ) {
-      target.id = id;
-    } else {
-      notes.push(
-        'world.id was not valid English lowercase kebab-case; a generated "world-..." id will be used.',
-      );
-    }
-  }
-  if (raw.name !== undefined) {
-    const name = readText(raw, "name", "world", errors);
-    if (name) target.name = name;
-  }
-  if (raw.language !== undefined) {
-    if (typeof raw.language !== "string" || !isValidLanguage(raw.language)) {
-      errors.push(
-        'world.language must be a valid language tag such as "zh-CN" or "en"',
-      );
-    } else {
-      target.language = raw.language.trim();
-    }
-  }
 }
 
 /** The quotes behind the paragraph numbers that exist, for an entry that is rejected anyway. */
@@ -150,7 +106,11 @@ export function readItemEntry(
   label: string,
   paragraphs: readonly IdeaParagraph[],
   pluginTypes: readonly TypeItem[],
-  worldId: string,
+  pkgId: string,
+  opts?: {
+    readonly pkgKind?: PackageInfo["kind"];
+    readonly officialPlugins?: readonly AvailablePlugin[];
+  },
 ): Read<{ readonly id: string; readonly recorded: RecordedItem }> {
   if (!isRecord(entry)) {
     return {
@@ -161,7 +121,7 @@ export function readItemEntry(
   const errors: string[] = [];
   checkKeys(
     entry,
-    ["from", "item"],
+    ["from", "because", "item"],
     label,
     errors,
     "wrap item fields inside { from: [...], item: { ... } }",
@@ -171,11 +131,28 @@ export function readItemEntry(
     errors.push(`${label}.item must be an object with "type" and "id"`);
     return { ok: false, errors };
   }
-  const read = validateDraftItem(entry.item, label, worldId, pluginTypes);
+  const rawType =
+    typeof entry.item.type === "string" ? entry.item.type.trim() : "";
+  const because = readBecause(
+    rawType,
+    entry.because,
+    label,
+    errors,
+    cleanSingleLine,
+  );
+  const read = validateDraftItem(entry.item, label, pkgId, pluginTypes, opts);
   if (!read.ok) errors.push(...read.errors);
   return errors.length > 0 || !read.ok
     ? { ok: false, errors }
-    : { ok: true, id: read.id, recorded: { from, item: read.item } };
+    : {
+        ok: true,
+        id: read.id,
+        recorded: {
+          from,
+          ...(because !== undefined ? { because } : {}),
+          item: read.item,
+        },
+      };
 }
 
 /** The texts of a question or suggestion, by field name. */
