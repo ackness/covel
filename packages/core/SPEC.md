@@ -976,7 +976,8 @@ later runs instead of overwritten. For example:
   entries stay deleted while the document leaves them alone, and hand-edited
   entries are marked in the checklist. When only `package.yaml` changed and
   `idea.md` did not, `covel create` skips the model and leaves `package.yaml`
-  byte-for-byte untouched.
+  byte-for-byte untouched. If that edit brings a waiting package in line with
+  the document, its rules have to be confirmed again.
 - Conflicts are recorded by `{ number, part, field? }` and share numbering with
   questions and suggestions. `--answer` is rejected for conflicts, `--defaults`
   skips them (neither side is default), and in a terminal each conflict is asked

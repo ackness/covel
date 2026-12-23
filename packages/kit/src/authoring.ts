@@ -5,11 +5,14 @@ import {
   buildLibrary,
   cleanSingleLine,
   formatNextSteps,
+  GENERATED_PACKAGE_FILE,
   IDEA_FILE,
   packageNeedsConsent,
   parseCreateRecord,
+  parsePackageYaml,
   RECORD_FILE,
   say,
+  withoutSettled,
   type CommandOptions,
   type CreateRecord,
   type LoadedPackage,
@@ -135,7 +138,11 @@ export function readOrigin(dir: string): {
     }
   };
   const parsed = parseCreateRecord(read(RECORD_FILE) ?? "");
-  return parsed.ok ? { record: parsed.record, idea: read(IDEA_FILE) } : {};
+  if (!parsed.ok) return {};
+  const idea = read(IDEA_FILE);
+  const pkg = parsePackageYaml(read(GENERATED_PACKAGE_FILE) ?? "");
+  const disk = pkg.ok ? pkg.data : undefined;
+  return { record: withoutSettled(parsed.record, idea ?? "", disk), idea };
 }
 
 export const errorText = (err: unknown): string =>

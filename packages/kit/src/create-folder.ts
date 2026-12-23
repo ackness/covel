@@ -155,7 +155,14 @@ export class WorldFolder {
   saveRecord(record: CreateRecord): void {
     const text = formatCreateRecord(record);
     const before = this.read(RECORD_FILE);
-    if (before !== text) this.replace(RECORD_FILE, text, before);
+    if (before === text) return;
+    // A package that was behind and is not any more may have caught up by hand,
+    // so what was confirmed for the old one goes first.
+    if (before !== undefined && !record.was) {
+      const old = parseCreateRecord(before);
+      if (old.ok && old.record.was) this.unconfirm(record.world.id);
+    }
+    this.replace(RECORD_FILE, text, before);
   }
 
   /** Plans the save in core and writes files along the single crash-safe `was` sequence. */

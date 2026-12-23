@@ -19,10 +19,12 @@ import {
 import {
   fromPackageMap,
   handEdits,
+  partKey,
   RULE_PREFIX,
   toPackageMap,
   type HandEdit,
   type PackageData,
+  type PackageItem,
 } from "./merge.js";
 import { derivePackageData, formatPackageYaml } from "./record.js";
 import { describeLeak, findSecretNameLeaks } from "./secret-leak.js";
@@ -33,6 +35,8 @@ export interface AuthorOwned {
   readonly extraFiles: PackageFiles;
   readonly extraPkg?: LoadedPackage;
   readonly edits: ReadonlyMap<string, HandEdit>;
+  /** New entries in `package.yaml`; one that cannot be read is left for the save to report. */
+  readonly added: readonly PackageItem[];
   /** Ids the model must not take, with the file each is in. */
   readonly ids: ReadonlyMap<string, string>;
 }
@@ -87,19 +91,26 @@ export function collectAuthorOwned(
   const ids = new Map(
     (extraPkg?.items ?? []).map((i) => [i.id, i.source?.file ?? "extra file"]),
   );
-  for (const [part, edit] of edits) {
+  const added: PackageItem[] = [];
+  for (const [part, { kind, entry }] of edits) {
+    if (kind !== "added" || !entry || part === "") continue;
+    if (canRead(worldId, entry)) added.push(entry);
     if (
-      edit.kind === "added" &&
-      part &&
       !part.startsWith(RULE_PREFIX) &&
       !part.startsWith("\0") &&
       !ids.has(part)
-    ) {
+    )
       ids.set(part, GENERATED_PACKAGE_FILE);
-    }
   }
-  return { extraFiles, extraPkg, edits, ids };
+  return { extraFiles, extraPkg, edits, added, ids };
 }
+
+const canRead = (worldId: string, entry: PackageItem): boolean => {
+  const alone = { kind: "world", id: worldId, start: "_", items: [entry] };
+  return !loadPackage(
+    new Map([[GENERATED_PACKAGE_FILE, formatPackageYaml(alone)]]),
+  ).problems.some((p) => p.level === "error");
+};
 
 export function loadWorldLibs(
   data: PackageData,
@@ -144,17 +155,15 @@ export function worldProblems(
 }
 
 /**
- * Checks the model's draft together with author-added entries and extra files
- * (omitting hand-deleted entries, leaving hand-edited fields to the pre-write check).
+ * Checks the model's draft next to what the author added. What they changed or
+ * deleted is not looked at here: only the save knows what comes of both.
  */
 export function checkDraft(options: DraftCheckOptions): DraftIssue[] {
   const { record, plugins, author } = options;
   const draftMap = toPackageMap(derivePackageData(record));
-  for (const [part, edit] of author?.edits ?? []) {
-    if (edit.kind === "deleted") draftMap.delete(part);
-    else if (edit.kind === "added" && edit.entry)
-      draftMap.set(part, edit.entry);
-  }
+  // Where the author has taken over an id, theirs counts.
+  for (const id of author?.ids.keys() ?? []) draftMap.delete(id);
+  for (const entry of author?.added ?? []) draftMap.set(partKey(entry), entry);
   const { loaded, alone, withPlugins, libraries } = loadWorldLibs(
     fromPackageMap(draftMap),
     author?.extraFiles ?? new Map(),

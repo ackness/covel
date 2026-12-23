@@ -3602,6 +3602,81 @@ describe("covel create while something else changes", () => {
     expect(stdout).toContain("[pending] At dawn gain one.");
   });
 
+  /** A world whose only rule waits to be confirmed; `input` is what the model made of it. */
+  const makeRuled = async () => {
+    const dir = makeWorld("Start at the dock. At dawn gain 1 gold.");
+    const input = (text: string) => {
+      const base = world("dock", text);
+      const gold = { type: "state", id: "count", name: "Gold", value: 0 };
+      const rule = { type: "rule", id: "r", text: "At dawn gain one." };
+      return {
+        ...base,
+        items: [
+          ...base.items,
+          { from: [1], item: gold },
+          { from: [1], item: rule },
+        ],
+      };
+    };
+    const rise = {
+      type: "trigger",
+      id: "rise",
+      event: "At dawn",
+      do: [{ add: { count: 1 } }],
+    };
+    const model = scriptedModel([
+      draft(input("Old.")),
+      translation({ items: [rise] }),
+    ]);
+    expect((await runCreate({ dir, model })).exitCode).toBe(0);
+    return { dir, input };
+  };
+
+  it("confirms nothing for a world that was brought in line with the document by hand", async () => {
+    const { dir, input } = await makeRuled();
+    const byHand = (from: string, to: string) =>
+      writeFileSync(
+        path.join(dir, GENERATED_PACKAGE_FILE),
+        read(dir, GENERATED_PACKAGE_FILE).replace(from, to),
+      );
+    byHand("Old.", "Mine.");
+    makeWorld("Start at the new dock. At dawn gain 1 gold.", dir);
+    const clash = await runCreate({
+      dir,
+      model: scriptedModel([draft(input("New."))]),
+    });
+    expect(clash.stdout).toContain('"Mine."');
+    await runRules({ dir, confirm: "all" });
+    expect(read(dir, LOCK_FILE)).toContain("confirmed: true");
+
+    byHand("Mine.", "New.");
+    byHand("Gold", "Poison");
+    const res = await runCreate({ dir, model: scriptedModel([]) });
+    expect(res.exitCode, res.stderr).toBe(0);
+    expect(read(dir, RECORD_FILE)).not.toContain("was:");
+    expect(read(dir, LOCK_FILE)).not.toContain("confirmed: true");
+  });
+
+  it("does not call a world unfinished that was only cut off after it was written", async () => {
+    const { dir, input } = await makeRuled();
+    makeWorld("Start at the new dock. At dawn gain 1 gold.", dir);
+    await runCreate({
+      dir,
+      model: scriptedModel([draft(input("New."))]),
+      fsHooks: {
+        afterSwap(file) {
+          if (path.basename(file) === GENERATED_PACKAGE_FILE)
+            throw new Error("cut");
+        },
+      },
+    });
+    expect(read(dir, RECORD_FILE)).toContain("was:");
+    expect(read(dir, GENERATED_PACKAGE_FILE)).toContain("New.");
+    const { stdout } = await runRules({ dir, confirm: "all" });
+    expect(stdout).toContain("Confirmed #1");
+    expect(stdout).not.toContain("cut off");
+  });
+
   it("keeps the old world whole until the new one replaces it, and says which one can be played", async () => {
     const dir = makeWorld("Start at the dock.");
     await runCreate({ dir, model: scriptedModel([draft(world())]) });
@@ -4091,5 +4166,84 @@ describe("step 8: field-by-field hand-edit merge", () => {
     const lamp = afterPkg.items.find((i) => i.id === "lamp");
     expect(lamp?.type === "thing" && lamp.stock).toEqual({ pier: 1 });
     expect(afterPkg.items.find((i) => i.id === "deng")?.text).toBe("爱唠叨");
+  });
+
+  const generated = async () => {
+    const dir = makeTempDir();
+    writeFileSync(path.join(dir, IDEA_FILE), IDEA_ZH);
+    await runCreate({ dir, model: makeTownModel().model });
+    const pkgPath = path.join(dir, GENERATED_PACKAGE_FILE);
+    return {
+      dir,
+      item: (id: string) =>
+        loadPackage(readPackageDir(dir)).items.find((i) => i.id === id),
+      byHand: (change: (text: string) => string) =>
+        writeFileSync(pkgPath, change(readFileSync(pkgPath, "utf-8"))),
+      inDocument: (from: string, to: string) =>
+        writeFileSync(path.join(dir, IDEA_FILE), IDEA_ZH.replace(from, to)),
+    };
+  };
+
+  it("does not blame the model for what the author took out together with everything that used it", async () => {
+    const { dir, item, byHand, inDocument } = await generated();
+    byHand((text) =>
+      text
+        .replace(/  - type: place\n    id: pier\n    name: 码头\n/, "")
+        .replace("start: pier", "start: tower")
+        .replace("pier: 1", "tower: 1"),
+    );
+    expect(item("pier")).toBeUndefined();
+    inDocument("话不多", "爱唠叨");
+    const res = await runCreate({ dir, model: makeTownModel().model });
+    expect(res.exitCode, res.stderr).toBe(0);
+    expect(res.requests).toBe(1);
+    expect(item("pier")).toBeUndefined();
+    expect(item("deng")?.text).toBe("爱唠叨");
+  });
+
+  it("still has the model correct an item that the author has deleted", async () => {
+    const { dir, item, byHand, inDocument } = await generated();
+    byHand((text) =>
+      text.replace(/  - type: thing\n    id: lamp\n(    .*\n)+/, ""),
+    );
+    expect(item("lamp")).toBeUndefined();
+    inDocument("雾灯是铜的", "雾灯是银的");
+    const { model } = makeTownModel();
+    let calls = 0;
+    const res = await runCreate({
+      dir,
+      model: async (req) => {
+        const reply = await model(req);
+        if (++calls === 1)
+          for (const { item } of reply.toolCalls[0]!.input.items)
+            if (item.id === "lamp")
+              Object.assign(item, { stock: { attic: 1 } });
+        return reply;
+      },
+    });
+    expect(res.requests).toBe(2);
+    expect(res.stdout).toContain("「雾灯」在包里手删了");
+    const taken = await runCreate({ dir, drop: ["1"] });
+    expect(taken.exitCode, taken.stderr).toBe(0);
+    expect(item("lamp")?.text).toBe("一盏银灯。");
+  });
+
+  it("asks the model once, and keeps its work, while an entry written by hand cannot be read", async () => {
+    for (const entry of [
+      "  - type: note\n    text: 没有名字。\n",
+      '  - type: rule\n    text: ""\n',
+    ]) {
+      const { dir, item, byHand, inDocument } = await generated();
+      byHand((text) => text + entry);
+      inDocument("话不多", "爱唠叨");
+      const res = await runCreate({ dir, model: makeTownModel().model });
+      expect(res.exitCode).toBe(1);
+      expect(res.requests).toBe(1);
+      expect(item("deng")?.text).toBe("话不多");
+      byHand((text) => text.replace(entry, ""));
+      const next = await runCreate({ dir, model: scriptedModel([]) });
+      expect(next.exitCode, next.stderr).toBe(0);
+      expect(item("deng")?.text).toBe("爱唠叨");
+    }
   });
 });

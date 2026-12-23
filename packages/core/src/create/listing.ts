@@ -63,7 +63,7 @@ export function formatCreateListing(options: CreateListingOptions): string {
       ),
     );
   }
-  const world = flatText(record.world.name);
+  const world = flatText(String(shownPackage(options).data.name));
   const contents: Section[] = [
     [
       `世界内容（${world}）`,
@@ -102,15 +102,26 @@ const joinSections = (
     )
     .join("\n\n");
 
+/** What the package holds, or will once it is written. */
+function shownPackage({
+  record,
+  disk,
+}: Pick<CreateListingOptions, "record" | "disk">): {
+  readonly base: PackageData;
+  readonly data: PackageData;
+} {
+  const next = derivePackageData(record);
+  const base = record.was ?? next;
+  return { base, data: disk ? mergePackageData(base, disk, next).data : next };
+}
+
 function listContents(
   { idea, record, disk, extraFiles, withPackages = [] }: CreateListingOptions,
   lang: PlainLanguage,
 ): string[] {
   const t = (zh: string, en: string) => say(lang, zh, en);
   const numbers = paragraphNumbers(idea);
-  const nextPkg = derivePackageData(record);
-  const base = record.was ?? nextPkg;
-  const shownPkg = disk ? mergePackageData(base, disk, nextPkg).data : nextPkg;
+  const { base, data: shownPkg } = shownPackage({ record, disk });
   const edits = disk ? handEdits(base, disk) : new Map();
   const fromByPart = new Map(
     record.items.map(({ from, item }) => [partKey(item), from]),
@@ -139,7 +150,13 @@ function listContents(
   const tables = withPackages.flatMap((p) =>
     p.items.filter((i): i is TypeItem => i.type === "type"),
   );
-  const summarize = itemSummarizer(record, labels, tables, lang);
+  const items = display.map((d) => d.entry);
+  const summarize = itemSummarizer(
+    { world: record.world, items },
+    labels,
+    tables,
+    lang,
+  );
 
   const shown = new Set<string>();
   const quote = (from: readonly string[]): string => {
@@ -344,6 +361,8 @@ export function openConflicts(opts: {
 
   const fmtVal = (field: string, v: Json | undefined): string => {
     if (v === undefined) return t("没写", "not set");
+    if (typeof v === "boolean" && field !== "value")
+      return v ? t("是", "yes") : t("否", "no");
     if (field === "by" && v === "owner")
       return t("只有规则能改", "only rules can change it");
     if (
@@ -373,19 +392,23 @@ export function openConflicts(opts: {
           ? t(`规则「${ruleText}」`, `Rule "${ruleText}"`)
           : labels.byId(c.part);
     if (c.field === undefined) {
+      const which =
+        ruleText !== undefined ? subject : t(`「${subject}」`, `"${subject}"`);
       const text =
         c.disk !== undefined
           ? t(
-              `「${subject}」在包里手改过，但文档里已经删掉了。留手改的，还是按文档删掉？`,
-              `"${subject}" was edited by hand in the package, but removed from the document. Keep the hand edit, or delete it?`,
+              `${which}在包里手改过，但文档里已经删掉了。留手改的，还是按文档删掉？`,
+              `${which} was edited by hand in the package, but removed from the document. Keep the hand edit, or delete it?`,
             )
           : t(
-              `「${subject}」在包里手删了，但文档里又改了它。保持删掉，还是按文档恢复？`,
-              `"${subject}" was deleted by hand in the package, but updated in the document. Keep it deleted, or restore it from the document?`,
+              `${which}在包里手删了，但文档里又改了它。保持删掉，还是按文档恢复？`,
+              `${which} was deleted by hand in the package, but updated in the document. Keep it deleted, or restore it from the document?`,
             );
       return [{ number: open.number, text }];
     }
-    const named = FIELD_LABELS[c.field];
+    const named = Object.hasOwn(FIELD_LABELS, c.field)
+      ? FIELD_LABELS[c.field]
+      : undefined;
     const fieldText = named
       ? say(lang, named[0], named[1])
       : t(`「${c.field}」`, `"${c.field}"`);

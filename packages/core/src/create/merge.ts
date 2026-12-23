@@ -56,11 +56,12 @@ export function toPackageMap(data: PackageData): Map<string, PackageItem> {
   items.forEach((raw, i) => {
     if (!isRecord(raw)) return;
     const key = partKey(raw, i);
-    const entry =
-      isRule(raw) && typeof raw.text === "string"
-        ? { ...raw, text: normalizeSentence(raw.text) }
-        : raw;
-    if (!map.has(key)) map.set(key, entry);
+    if (map.has(key)) return;
+    if (key.startsWith("\0")) map.set(key, raw);
+    else if (isRule(raw))
+      map.set(key, { ...raw, text: key.slice(RULE_PREFIX.length) });
+    // What may be left out is spelled out, or a new name would change the id.
+    else map.set(key, { type: "note", ...raw, id: key });
   });
   return map;
 }
@@ -79,6 +80,13 @@ export function samePackageData(a: PackageData, b: PackageData): boolean {
     am.size === bm.size && [...am].every(([k, v]) => sameJson(v, bm.get(k)))
   );
 }
+
+/** Own fields only: an author may well call one "constructor". */
+const fieldOf = (
+  entry: PackageItem | undefined,
+  field: string,
+): Json | undefined =>
+  entry !== undefined && Object.hasOwn(entry, field) ? entry[field] : undefined;
 
 // Absent entries and absent fields are both `undefined`, so whole entries and fields share one rule.
 const pick = <T extends Json | undefined>(
@@ -107,19 +115,15 @@ export function mergePackageData(
   for (const part of new Set(["", ...nMap.keys(), ...dMap.keys()])) {
     const [w, d, n] = [wMap.get(part), dMap.get(part), nMap.get(part)];
     if (d !== undefined && n !== undefined) {
-      const wObj = w ?? {};
-      const merged: Record<string, Json> = {};
-      for (const field of new Set([
-        ...Object.keys(n),
-        ...Object.keys(d),
-        ...Object.keys(wObj),
-      ])) {
-        const val = pick(wObj[field], d[field], n[field], () =>
-          conflicts.push({ part, field, disk: d[field], next: n[field] }),
+      const fields = new Set([...Object.keys(n), ...Object.keys(d)]);
+      const merged = [...fields].flatMap((field) => {
+        const [disk, next] = [fieldOf(d, field), fieldOf(n, field)];
+        const value = pick(fieldOf(w, field), disk, next, () =>
+          conflicts.push({ part, field, disk, next }),
         );
-        if (val !== undefined) merged[field] = val;
-      }
-      out.set(part, merged);
+        return value === undefined ? [] : [[field, value] as const];
+      });
+      out.set(part, Object.fromEntries(merged));
     } else {
       const chosen = pick(w, d, n, () =>
         conflicts.push({ part, disk: d, next: n }),
@@ -151,10 +155,14 @@ export function applyConflictChoice(
         : part.startsWith(RULE_PREFIX)
           ? { type: "rule", text: part.slice(RULE_PREFIX.length) }
           : { id: part };
-    const entry: Record<string, Json> = { ...(map.get(part) ?? seed) };
-    if (src?.[field] === undefined) delete entry[field];
-    else entry[field] = src[field]!;
-    map.set(part, entry);
+    const value = fieldOf(src, field);
+    map.set(
+      part,
+      Object.fromEntries([
+        ...Object.entries(map.get(part) ?? seed).filter(([f]) => f !== field),
+        ...(value === undefined ? [] : [[field, value] as const]),
+      ]),
+    );
   }
   return fromPackageMap(map);
 }
@@ -172,7 +180,7 @@ export function handEdits(
     else {
       const fields = [
         ...new Set([...Object.keys(b), ...Object.keys(d)]),
-      ].filter((f) => !sameJson(b[f], d[f]));
+      ].filter((f) => !sameJson(fieldOf(b, f), fieldOf(d, f)));
       if (fields.length > 0)
         out.set(part, { kind: "edited", fields, entry: d });
     }

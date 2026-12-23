@@ -237,6 +237,28 @@ describe("mergePackageData (table-driven)", () => {
       ).conflicts,
     ).toEqual([{ part: "bell", field: "text", disk: "A", next: "B" }]);
 
+    // What a hand edit leaves out stays what it was: a new name gives no new id.
+    const bell = { type: "note", id: "bell", name: "Bell", text: "A" };
+    const short = mergePackageData(
+      withItem(BASE, bell),
+      withItem(BASE, { name: "Bell", text: "A" }),
+      withItem(BASE, { ...bell, name: "Big bell" }),
+    );
+    expect(short.conflicts).toEqual([]);
+    expect(findItem(short.data, "bell")).toEqual({ ...bell, name: "Big bell" });
+
+    // Any word may be a field, also one that every object has.
+    const odd = { ...bell, constructor: "smith" };
+    const taken = mergePackageData(
+      withItem(BASE, odd),
+      withItem(BASE, bell),
+      withItem(BASE, odd),
+    );
+    expect(findItem(taken.data, "bell")).toEqual(bell);
+    expect(
+      handEdits(withItem(BASE, odd), withItem(BASE, bell)).get("bell"),
+    ).toMatchObject({ kind: "edited", fields: ["constructor"] });
+
     // Rules normalize whitespace and participate in field/whole-entry conflicts.
     const ruleText = "玩家把雾灯交给阿灯时，阿灯给玩家一枚铜哨。";
     const ruleDisk: PackageData = {
@@ -334,6 +356,14 @@ describe("applyConflictChoice and crash-recovery idempotency", () => {
       "both added same id with differing field",
       withItem(BASE, { type: "note", id: "bell", text: "A" }),
       withItem(BASE, { type: "note", id: "bell", text: "B" }),
+      { part: "bell", field: "text" },
+      (d: PackageData) => expect(findItem(d, "bell")?.text).toBe("A"),
+      (d: PackageData) => expect(findItem(d, "bell")?.text).toBe("B"),
+    ],
+    [
+      "both added, by hand without id and type",
+      withItem(BASE, { name: "bell", text: "A" }),
+      withItem(BASE, { type: "note", id: "bell", name: "bell", text: "B" }),
       { part: "bell", field: "text" },
       (d: PackageData) => expect(findItem(d, "bell")?.text).toBe("A"),
       (d: PackageData) => expect(findItem(d, "bell")?.text).toBe("B"),
@@ -729,6 +759,36 @@ describe("withoutSettled post-write recovery, syncConflicts, handEdits, openConf
     expect(wholeZh[0]?.text).toContain(
       "「雾灯」在包里手改过，但文档里已经删掉了",
     );
+
+    // A rule is quoted once, and a switch is a word, not `true`.
+    const rule = { type: "rule", text: "雾大时不能开船。" };
+    const seal = (p: PackageData, fields: Record<string, unknown>) =>
+      patchItem(p, "seal", (i) => {
+        delete i.secret;
+        Object.assign(i, fields);
+      });
+    expect(
+      openConflicts({
+        record: {
+          ...record,
+          was: seal(withItem(baseWithSeal, rule), { constructor: "lee" }),
+          conflicts: [
+            { number: 7, part: `${RULE_PREFIX}${rule.text}` },
+            { number: 8, part: "seal", field: "secret" },
+            { number: 9, part: "seal", field: "constructor" },
+          ],
+        },
+        disk: seal(withItem(disk, { ...rule, secret: true }), {
+          secret: false,
+          constructor: "smith",
+        }),
+        lang: "zh",
+      }).map((c) => c.text),
+    ).toEqual([
+      expect.stringMatching(/^规则「雾大时不能开船。」在包里手改过/),
+      "密印的秘密：文档写的是「是」，包里手改成了「否」。",
+      "密印的「constructor」：文档写的是「没写」，包里手改成了「smith」。",
+    ]);
   });
 
   it("parses package.yaml strictly and detects author comments without false positives on strings or block scalars", () => {

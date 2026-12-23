@@ -19,7 +19,9 @@ export function labelItems(
 ): ItemLabels {
   const byId = new Map(
     items.flatMap((entry) =>
-      typeof entry.item.id === "string" ? [[entry.item.id, entry]] : [],
+      typeof entry.item.id === "string" && entry.item.type !== "rule"
+        ? [[entry.item.id, entry]]
+        : [],
     ),
   );
   const player = say(lang, "玩家", "player");

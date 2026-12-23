@@ -27,21 +27,21 @@ const NOT_LISTED = new Set([
 ]);
 
 export function itemSummarizer(
-  record: CreateRecord,
+  { world, items }: Pick<CreateRecord, "world" | "items">,
   labels: ItemLabels,
   types: readonly TypeItem[],
   lang: PlainLanguage,
 ): (entry: RecordedItem) => string {
   const t = (zh: string, en: string) => say(lang, zh, en);
   const plain = (value: Json) => plainValue(value, lang);
-  const playable = record.items.filter(
+  const playable = items.filter(
     ({ item }) =>
       item.type === "character" &&
       item.playable === true &&
       item.secret !== true,
   );
   const tableOf = ({ item }: RecordedItem): TypeItem | undefined => {
-    const found = findType(types, String(item.type), record.world.id);
+    const found = findType(types, String(item.type), world.id);
     return found.ok ? found.type : undefined;
   };
   /** The label, what is in brackets, and the text of the item. */
