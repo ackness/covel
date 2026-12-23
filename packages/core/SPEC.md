@@ -237,7 +237,9 @@ items:
   host reports it while it settles the turn; a judge looks for what the host missed
   once the story is told. With a `when` next to it, the event only counts while
   that holds. Both also know which events only wait for the player to be in a
-  certain place: the host records the move and then the event.
+  certain place. The host can report the move and the event in one reply.
+  Events that can happen here count first. The kernel then records as many
+  moves as it takes to let the other events happen, in the order given.
 
 | In `when`                                    | Holds when                                                                     |
 | -------------------------------------------- | ------------------------------------------------------------------------------ |

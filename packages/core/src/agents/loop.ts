@@ -12,6 +12,13 @@ import type {
 import { isRecord, sameJson } from "../values.js";
 import { abortError, callModel, type CallBudget } from "./budget.js";
 
+/** Identical calls share an answer, even when another tool handles them first. */
+export interface ReplyCall {
+  readonly call: ModelToolCall;
+  readonly tool: ModelTool | undefined;
+  text?: string;
+}
+
 export interface AgentLoopOptions {
   readonly model: Model;
   readonly initialMessages: readonly ModelMessage[];
@@ -26,6 +33,7 @@ export interface AgentLoopOptions {
     call: ModelToolCall,
     signal: AbortSignal,
     step: number,
+    calls: readonly ReplyCall[],
   ) => Promise<string> | string;
   readonly report: (problem: Problem) => void;
   readonly shouldStop?: () => boolean;
@@ -103,39 +111,37 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<{
       continuation: reply.continuation,
     });
 
-    const answered: { readonly call: ModelToolCall; readonly text: string }[] =
-      [];
-    const { rankCall } = opts;
-    const calls = rankCall
-      ? [...reply.toolCalls].sort((a, b) => rankCall(a) - rankCall(b))
-      : reply.toolCalls;
-    for (const call of calls) {
+    const calls: ReplyCall[] = [];
+    const results = reply.toolCalls.map((call) => {
       // Some models stutter.
       const once =
         opts.dedupeCalls !== false && (opts.dedupeCalls?.(call) ?? true);
       const twin = once
-        ? answered.find(
+        ? calls.find(
             (a) =>
               a.call.name === call.name &&
               sameJson(a.call.input as Json, call.input as Json),
           )
         : undefined;
-      const text = twin
-        ? twin.text
-        : await answerCall(
-            call,
-            tools.find((t) => t.name === call.name),
-            step,
-            opts,
-          );
-      answered.push({ call, text });
+      if (twin) return twin;
+      const entry: ReplyCall = {
+        call,
+        tool: tools.find((t) => t.name === call.name),
+      };
+      calls.push(entry);
+      return entry;
+    });
+    const { rankCall } = opts;
+    if (rankCall) calls.sort((a, b) => rankCall(a.call) - rankCall(b.call));
+    for (const entry of calls) {
+      entry.text ??= await answerCall(entry, step, opts, calls);
       if (opts.stopAfterCall?.()) return { text: "", messages };
     }
-    for (const call of reply.toolCalls)
+    for (const [i, call] of reply.toolCalls.entries())
       messages.push({
         role: "tool",
         callId: call.id,
-        text: answered.find((a) => a.call === call)!.text,
+        text: results[i]!.text!,
       });
     if (
       typeof toolChoice === "object" &&
@@ -173,10 +179,10 @@ function parseNested(input: unknown, tool: ModelTool): unknown {
 }
 
 async function answerCall(
-  call: ModelToolCall,
-  tool: ModelTool | undefined,
+  { call, tool }: ReplyCall,
   step: number,
   opts: AgentLoopOptions,
+  calls: readonly ReplyCall[],
 ): Promise<string> {
   const { signal } = opts;
   if (signal.aborted) throw abortError(signal.reason);
@@ -186,7 +192,7 @@ async function answerCall(
   let text: string;
   try {
     const input = parseNested(call.input, tool);
-    text = await opts.runTool({ ...call, input }, signal, step);
+    text = await opts.runTool({ ...call, input }, signal, step, calls);
   } catch (err) {
     text = "Error: the tool failed.";
     if (!signal.aborted)

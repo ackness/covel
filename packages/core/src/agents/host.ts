@@ -12,6 +12,7 @@ import {
   lateTriggerGives,
   type Draft,
   type GameState,
+  type MoveApplied,
 } from "../state/index.js";
 import {
   activeForbidTriggers,
@@ -59,7 +60,7 @@ import {
 } from "./budget.js";
 import { parseChoices, storySoFar } from "./choices.js";
 import { handleLook } from "./look.js";
-import { runAgentLoop } from "./loop.js";
+import { runAgentLoop, type ReplyCall } from "./loop.js";
 import { WRITE_PLAN_REQUEST } from "./prompts.js";
 import {
   applyChangeTool,
@@ -183,8 +184,7 @@ function handleGive(input: Json, draft: Draft): string {
   return `Gave: ${res.gives.map((g) => `${g.thing} x${g.count} (${g.from} -> ${g.to})`).join(", ")}.${note}`;
 }
 
-function handleMove(input: Json, draft: Draft): string {
-  const res = draft.move({ kind: "host" }, input);
+function formatMove(res: MoveApplied | string): string {
   if (typeof res === "string") return `Refused: ${res}`;
   const dest = res.to === NONE ? "unknown" : res.to;
   return res.note
@@ -448,6 +448,7 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
     call: ModelToolCall,
     _signal: AbortSignal,
     step: number,
+    calls: readonly ReplyCall[],
   ): Promise<string> => {
     const clean = toJson(call.input);
     if (!clean.ok) return `Error: ${clean.reason}`;
@@ -481,7 +482,7 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
         );
       case "move":
         return withFollowUp(draft, random, () =>
-          handleMove(clean.value, draft),
+          formatMove(draft.move({ kind: "host" }, clean.value)),
         );
       case "create":
         return withFollowUp(draft, random, () =>
@@ -498,6 +499,8 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
           async () => {
             // An event in here may reveal the first one who can hear them.
             const couldBeHeard = Boolean(minds?.needsSpeechSettle());
+            // This settle is the first unanswered call. Keep earlier calls' budget slots.
+            const pending = calls.filter((c) => c.text === undefined);
             const res = handleSettle(
               clean.value,
               draft,
@@ -510,7 +513,14 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
                     players,
                   }
                 : undefined,
+              pending
+                .slice(1, 1 + budget.remaining())
+                .filter((c) => c.tool === MOVE_TOOL),
             );
+            for (const [move, result] of res.moved) {
+              budget.spend();
+              move.text = formatMove(result);
+            }
             if (res.hasErrors) mustReadSettleStep = step;
             if (!hasMinds || !minds) {
               settleDone = true;

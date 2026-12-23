@@ -2528,6 +2528,79 @@ describe("openGame and full turn lifecycle", () => {
     },
   );
 
+  it("chains a character's arrival once before settling the event at the next stop", async () => {
+    const library = makeTestPackages([
+      {
+        id: "w",
+        start: "pier",
+        items: [
+          makePlace("w", "pier"),
+          makePlace("w", "shop"),
+          makePlace("w", "tower"),
+          makeChar("w", "mara", { at: "w#pier" }),
+          makeState("w", "oil", { kind: "number" }, 0),
+          makeTrigger("w", "refill", {
+            when: { at: { who: "w#mara", place: "w#shop" } },
+            do: [{ kind: "add", state: "w#oil", value: 1 }],
+          }),
+          makeTrigger("w", "light", {
+            event: "Mara lights the lamp.",
+            when: {
+              all: [
+                { at: { who: "w#mara", place: "w#tower" } },
+                { state: "w#oil", test: { is: 1 } },
+              ],
+            },
+            do: [{ kind: "tell", text: "The lantern shines." }],
+          }),
+        ],
+      },
+    ]);
+    const shop = { name: "move", input: { who: "mara", to: "shop" } };
+    const host = scriptedModel([
+      "At the pier.",
+      {
+        toolCalls: [
+          { name: "settle", input: { events: [{ event: "light" }] } },
+          shop,
+          { name: "move", input: { who: "mara", to: "tower" } },
+          shop,
+        ],
+      },
+      "The lantern shines.",
+    ]);
+    const game = await openGame({
+      id: "light",
+      ...library,
+      store: memoryStore(),
+      models: {
+        host,
+        keeper: scriptedModel([keep("Pier."), keep("Light.")]),
+        judge: silentJudge,
+      },
+    });
+    await (
+      await game.start()
+    ).settled;
+    await (
+      await game.play([{ text: "Send Mara for oil to light the lamp." }])
+    ).settled;
+    expect(game.view().values["w#oil"]).toBe(1);
+    const answers = host.requests[2]!.messages.filter(
+      (m) => m.role === "tool",
+    ).map((m) => m.text);
+    expect(answers).toEqual([
+      expect.stringContaining("Settled w#light."),
+      "Moved w#mara to w#shop.",
+      "Moved w#mara to w#tower.",
+      "Moved w#mara to w#shop.",
+    ]);
+    expect(answers[0]!.match(/w#refill changed w#oil: 0 -> 1/g)).toHaveLength(
+      1,
+    );
+    expect(answers[0]).toContain("The lantern shines.");
+  });
+
   it("chains condition triggers at turn start (including opening and turn: N), host writes, keeper, onTurnEnd, and every-turn", async () => {
     const library = makeTestPackages([
       {

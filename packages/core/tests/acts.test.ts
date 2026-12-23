@@ -1618,11 +1618,98 @@ items:
   - { type: place, id: tower, name: 灯塔 }
   - { type: state, id: bell, value: 0 }
 `;
-  const pier = pkg(`${pierYaml}
+  const pierWithBell = `${pierYaml}
   - { type: trigger, id: ring, event: 敲钟, when: { at: { who: player, place: pier } }, do: [{ add: { bell: 1 } }] }
-`);
+`;
+  const pier = pkg(pierWithBell);
   const ring = settleCall([], [{ event: "w#ring" }]);
   const move = toolCall("move", { who: "player", to: "tower" });
+
+  const bells = (acts: boolean) =>
+    pkg(`${pierWithBell}
+  - { type: trigger, id: listen, event: 听钟声, when: { bell: 1 }, do: [{ add: { bell: 1 } }] }
+  - { type: trigger, id: answer, event: 敲响灯塔的钟, when: { at: { who: player, place: tower } }, do: [{ add: { bell: 2 } }] }
+${acts ? "  - { type: character, id: ning, name: 阿宁, at: pier, acts: 沉稳。 }" : ""}
+`);
+  const bothBells = settleCall([], [{ event: "answer" }, { event: "ring" }]);
+
+  it.each([false, true])(
+    "settles both bells in one reply, first here and then there (acts: %s)",
+    async (acts) => {
+      const h = await openActsHarness({
+        world: bells(acts),
+        limits: { hostCalls: 2 },
+      });
+      await h.start();
+      await h.play("敲钟后去灯塔敲钟", {
+        toolCalls: [
+          ...move.toolCalls,
+          ...bothBells.toolCalls,
+          ...move.toolCalls,
+          { name: "look", input: { ref: "tower" } },
+        ],
+      });
+      expect(h.hostReqs).toHaveLength(2);
+      expect(h.game.view().values["w#bell"]).toBe(3);
+      expect(
+        (await h.logEvents()).filter((e) => e.type === "move"),
+      ).toHaveLength(1);
+      const answers = h.hostReqs[1]!.messages.filter((m) => m.role === "tool");
+      expect(answers.map((m) => [m.callId, m.text])).toEqual([
+        ["call-1-1", "Moved player to w#tower."],
+        [
+          "call-1-2",
+          expect.stringContaining("Settled w#ring.\nSettled w#answer."),
+        ],
+        ["call-1-3", "Moved player to w#tower."],
+        ["call-1-4", expect.stringContaining("call limit reached")],
+      ]);
+    },
+  );
+
+  it("rolls back the walk on a strict settle error and accepts the corrected reply", async () => {
+    const h = await openActsHarness({ world: bells(true) });
+    await h.start();
+    await h.play(
+      "敲钟后去灯塔敲钟",
+      {
+        toolCalls: [
+          ...settleCall([], [{ event: "answer" }, { event: "typo" }]).toolCalls,
+          ...move.toolCalls,
+        ],
+      },
+      { toolCalls: [...bothBells.toolCalls, ...move.toolCalls] },
+    );
+    expect(h.hostReqs[1]!.messages.at(-2)!.text).toContain(
+      "Nothing was settled",
+    );
+    expect(h.hostReqs[1]!.messages.at(-1)!.text).toContain("Error: not done");
+    expect(h.hostReqs[2]!.messages.at(-1)!.text).toBe(
+      "Moved player to w#tower.",
+    );
+    expect(h.game.view().values["w#bell"]).toBe(3);
+  });
+
+  it("only takes a walk when the walk itself unlocks an event", async () => {
+    const h = await openActsHarness({ world: bells(false) });
+    await h.start();
+    await h.play("敲钟后去灯塔", {
+      toolCalls: [
+        ...settleCall([], [{ event: "listen" }, { event: "ring" }]).toolCalls,
+        ...move.toolCalls,
+      ],
+    });
+    expect(h.game.view().place?.ref).toBe("w#pier");
+    expect(h.game.view().values["w#bell"]).toBe(1);
+    await h.play("听钟声后去灯塔敲钟", {
+      toolCalls: [
+        ...settleCall([], [{ event: "listen" }, { event: "answer" }]).toolCalls,
+        ...move.toolCalls,
+      ],
+    });
+    expect(h.game.view().place?.ref).toBe("w#tower");
+    expect(h.game.view().values["w#bell"]).toBe(4);
+  });
 
   it("blocks a move both before settle and alongside an event that changes the game", async () => {
     const h = await openActsHarness({ world: pier });

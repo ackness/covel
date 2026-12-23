@@ -2645,6 +2645,71 @@ describe("runtime registry, isolation, timeout, dedupe, and look", () => {
     expect(draft.value({ kind: "host" }, "w#open")).toBe(true);
   });
 
+  it("discards a wrong walk and takes only the moves needed in the corrected reply", async () => {
+    const library = buildTestLibrary([
+      {
+        id: "w",
+        start: "shop",
+        items: [
+          makePlace("w", "shop"),
+          makePlace("w", "yard"),
+          makePlace("w", "pier"),
+          makeTrigger("w", "splash", {
+            when: { at: { who: PLAYER, place: "w#pier" } },
+            do: [{ kind: "tell", text: "Water splashes." }],
+          }),
+          makeTrigger("w", "dig", {
+            event: "The player digs",
+            when: { at: { who: PLAYER, place: "w#yard" } },
+            do: [{ kind: "tell", text: "A shovel hits stone." }],
+          }),
+        ],
+      },
+    ]);
+    const draft = new Draft(library, foldLog([]), 2);
+    const dig = { name: "settle", input: { events: '[{"event":"dig"}]' } };
+    const move = (to: string) => ({
+      name: "move",
+      input: { who: "player", to },
+    });
+    const model = scriptedModel([
+      { toolCalls: [dig, move("pier")] },
+      { toolCalls: [dig, move("missing"), move("yard"), move("pier")] },
+      "The shovel hits stone.",
+    ]);
+    await runHostTurn({
+      baseLibrary: library,
+      state: foldLog([]),
+      draft,
+      language: "English",
+      actions: [{ text: "I go to the yard and dig." }],
+      model,
+      random: () => 0.5,
+      runtimeRegistry: buildRuntimeRegistry(library),
+      budget: createCallBudget(10),
+      signal: new AbortController().signal,
+      codeMs: 5_000,
+    });
+    const replies = model.requests[2]!.messages.filter(
+      (m) => m.role === "tool",
+    );
+    const blocked = expect.stringContaining("Error: not done");
+    expect(replies.map((m) => m.text)).toEqual([
+      expect.stringContaining(
+        "player is at shop (w#shop), not at yard (w#yard)",
+      ),
+      blocked,
+      expect.stringContaining("Settled w#dig."),
+      blocked,
+      "Moved player to w#yard.",
+      blocked,
+    ]);
+    expect(draft.events.filter((e) => e.type === "move")).toMatchObject([
+      { to: "w#yard" },
+    ]);
+    expect(draft.triggerStatus("w#splash").firedEver).toBe(false);
+  });
+
   it("reminds once when forced settle is skipped on step 0, then either settles or finishes without failing", async () => {
     const library = buildTestLibrary([
       {

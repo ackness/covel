@@ -4,7 +4,7 @@ import {
   formatEventCases,
   oneLine,
 } from "../context/index.js";
-import { cmpRef, type Draft } from "../state/index.js";
+import { cmpRef, type Draft, type MoveApplied } from "../state/index.js";
 import {
   executeTriggerOutcome,
   isEventTrigger,
@@ -13,8 +13,9 @@ import {
   triggerOwnerMeta,
 } from "../triggers/index.js";
 import type { Json, TriggerItem } from "../types.js";
-import { isRecord } from "../values.js";
+import { isRecord, toJson } from "../values.js";
 import { validateSettleSpeech, type TurnSpeechItem } from "./acts.js";
+import type { ReplyCall } from "./loop.js";
 
 /** Resolves a full trigger ref or unique bare trigger id among event triggers. */
 export function resolveEventTrigger(
@@ -116,7 +117,9 @@ export function handleSettle(
     readonly items: readonly TurnSpeechItem[];
     readonly players: ReadonlySet<string>;
   },
+  moves: readonly ReplyCall[] = [],
 ): {
+  readonly moved: ReadonlyMap<ReplyCall, MoveApplied>;
   readonly text: string;
   readonly ok: boolean;
   readonly hasErrors: boolean;
@@ -125,6 +128,7 @@ export function handleSettle(
   const fail = (text: string) => ({
     text,
     ok: false,
+    moved: new Map<ReplyCall, MoveApplied>(),
     hasErrors: true,
     speechAssigned: new Map<number, string>(),
   });
@@ -294,6 +298,36 @@ export function handleSettle(
   }
 
   // Phase 2: new events caused in this turn.
+  const settleEvent = (
+    trigger: TriggerItem,
+    index: number,
+    because: string,
+  ) => {
+    const res = executeTriggerOutcome(trigger, index, draft, random, {
+      basis: { by: "host", ...(because ? { because } : {}) },
+      allowDropped: true,
+      checkWhen: false,
+    });
+    if (res !== "fired") return;
+    if (trigger.step) {
+      const { index, count } = trigger.step;
+      const progress =
+        index === count ? " — completed" : `, step ${index}/${count}`;
+      lines.push(
+        `Settled ${trigger.ref} (${oneLine(trigger.name, 80)}${progress}).`,
+      );
+    } else {
+      const outcome = trigger.outcomes[index]!;
+      const label = outcome.if ? ` (${oneLine(outcome.if, 80)})` : "";
+      lines.push(`Settled ${trigger.ref}${label}.`);
+    }
+    runConditionTriggers(draft, random);
+  };
+
+  const waiting = new Map<
+    TriggerItem,
+    { index: number; because: string; refusal: string }
+  >();
   const seenEvents = new Set<string>();
   for (const entry of rawEvents ?? []) {
     if (!isRecord(entry) || typeof entry.event !== "string") {
@@ -326,14 +360,11 @@ export function handleSettle(
     const blocked = triggerIneligibleReason(trigger, draft, {
       allowDropped: true,
     });
-    if (blocked !== undefined) {
-      lines.push(`Refused ${trigger.ref}: ${blocked}.`);
-      continue;
-    }
-
     const picked = resolveOutcomeCase(entry.case, trigger);
     if (!picked.ok) {
-      refuse(`Refused ${trigger.ref}: ${picked.reason}.`);
+      if (blocked !== undefined)
+        lines.push(`Refused ${trigger.ref}: ${blocked}.`);
+      else refuse(`Refused ${trigger.ref}: ${picked.reason}.`);
       continue;
     }
     const outcomeBlocked = triggerIneligibleReason(trigger, draft, {
@@ -341,37 +372,61 @@ export function handleSettle(
       checkWhen: false,
       outcomeIndex: picked.index,
     });
-    if (outcomeBlocked !== undefined) {
-      lines.push(`Refused ${trigger.ref}: ${outcomeBlocked}.`);
-      continue;
-    }
-
-    const outcome = trigger.outcomes[picked.index]!;
     const because =
       typeof entry.because === "string" ? oneLine(entry.because, 300) : "";
-    const res = executeTriggerOutcome(trigger, picked.index, draft, random, {
-      basis: { by: "host", ...(because ? { because } : {}) },
-      allowDropped: true,
-      checkWhen: false,
-    });
-    if (res === "fired") {
-      if (trigger.step) {
-        if (trigger.step.index === trigger.step.count) {
-          lines.push(
-            `Settled ${trigger.ref} (${oneLine(trigger.name, 80)} — completed).`,
-          );
-        } else {
-          lines.push(
-            `Settled ${trigger.ref} (${oneLine(trigger.name, 80)}, step ${trigger.step.index}/${trigger.step.count}).`,
-          );
-        }
-      } else {
-        const label = outcome.if ? ` (${oneLine(outcome.if, 80)})` : "";
-        lines.push(`Settled ${trigger.ref}${label}.`);
-      }
-      runConditionTriggers(draft, random);
+    if (blocked !== undefined || outcomeBlocked !== undefined) {
+      const refusal = `Refused ${trigger.ref}: ${blocked ?? outcomeBlocked}.`;
+      if (moves.length && trigger.when && outcomeBlocked === undefined)
+        waiting.set(trigger, { index: picked.index, because, refusal });
+      else lines.push(refusal);
+      continue;
+    }
+    settleEvent(trigger, picked.index, because);
+  }
+
+  // A later event here may have met the condition without a walk.
+  for (const [trigger, { refusal }] of waiting) {
+    if (
+      triggerIneligibleReason(trigger, draft, { allowDropped: true }) ===
+      undefined
+    ) {
+      waiting.delete(trigger);
+      lines.push(refusal);
     }
   }
+
+  // Keep a walk only as far as the last event it made possible.
+  const moved = new Map<ReplyCall, MoveApplied>();
+  const tried = new Map<ReplyCall, MoveApplied>();
+  let walk = draft;
+  for (const move of moves) {
+    if (!waiting.size) break;
+    const input = toJson(move.call.input);
+    if (!input.ok) continue;
+    if (walk === draft) walk = draft.fork();
+    const result = walk.move({ kind: "host" }, input.value);
+    if (typeof result === "string" || result.note) continue;
+    tried.set(move, result);
+    runConditionTriggers(walk, random);
+    for (const [trigger, { index, because }] of waiting) {
+      if (
+        triggerIneligibleReason(trigger, walk, {
+          allowDropped: true,
+          outcomeIndex: index,
+        }) !== undefined
+      )
+        continue;
+      if (walk !== draft) {
+        draft.absorb(walk);
+        walk = draft;
+        for (const [call, applied] of tried) moved.set(call, applied);
+        tried.clear();
+      }
+      waiting.delete(trigger);
+      settleEvent(trigger, index, because);
+    }
+  }
+  for (const { refusal } of waiting.values()) lines.push(refusal);
 
   let speechAssigned: ReadonlyMap<number, string> = new Map();
   if (speechOpts && rawSpeech !== undefined && rawSpeech !== null) {
@@ -423,6 +478,7 @@ export function handleSettle(
         ? "Settled: none."
         : lines.join("\n"),
     ok: true,
+    moved,
     // Wider than `errors`: an entry refused for its place or its time may be corrected too.
     hasErrors: lines.some((line) => line.startsWith("Refused")),
     speechAssigned,
