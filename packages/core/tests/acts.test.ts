@@ -736,6 +736,16 @@ items:
       ["a quoted line", "我心想「他在撒谎」，朝阿甲笑笑", "他在撒谎"],
       ["a quoted line with its marks", "我心想「他在撒谎」", "「他在撒谎」"],
       [
+        "a quoted line about someone else",
+        "我心想「他在撒谎」",
+        "「你在撒谎」",
+      ],
+      [
+        "a quoted line with text beside it",
+        "我心想「灯在包里」，朝阿甲笑笑",
+        "「灯在包里」，笑笑",
+      ],
+      [
         "text beside a line that was spoken",
         "我对阿甲说「灯掉了」，其实灯在我包里",
         "灯在我包里",
@@ -760,16 +770,16 @@ items:
       expect(dumpReq(h.mindReqs[0]!)).toContain("什么时候开门");
     });
 
-    it("may skip what is not said aloud", async () => {
+    it.each([
+      ["我跟阿甲说我来晚了，问他是不是真要走", "我来晚了……你是不是真要走？"],
+      ["我告诉阿甲：你们，快走", "你们，快走"],
+    ])("may skip what is not said aloud: %s", async (text, words) => {
       const h = await openActsHarness({ world });
       await h.start();
-      await h.play(
-        "我跟阿甲说我来晚了，问他是不是真要走",
-        speak("a", "我来晚了……你是不是真要走？"),
-      );
+      await h.play(text, speak("a", words));
       const got = dumpReq(h.mindReqs[0]!);
-      expect(got).toContain("我来晚了……你是不是真要走？");
-      expect(got).not.toContain("问他");
+      expect(got).toContain(words);
+      expect(got).not.toMatch(/问他|告诉/);
     });
 
     it("are not looked for when the app said what is spoken", async () => {

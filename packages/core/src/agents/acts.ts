@@ -63,8 +63,11 @@ const QUOTE_PAIRS: Readonly<Record<string, string>> = {
 };
 const CLOSING_QUOTES = Object.values(QUOTE_PAIRS);
 
-const withoutPronouns = (text: string) =>
-  text.replace(/[你您我他她它咱]们?/gu, "");
+const withoutQuoteMarks = (text: string) => text.replace(/[「」『』“”"]/gu, "");
+
+/** What counts when a phrase is looked up: no quote marks, no Chinese pronouns. */
+const bare = (text: string) =>
+  withoutQuoteMarks(text).replace(/[你您我他她它咱]们?/gu, "");
 
 /**
  * Extracts outermost matched quoted spans (`「」`, `『』`, `“”`, `"…"`), discarding
@@ -463,24 +466,29 @@ export function createTurnMinds(opts: {
    * Speech the host picked out of an action without quotation marks. It may skip
    * what is not said aloud ("I ask her whether"), so each piece between
    * punctuation is looked up by itself, in the player's order, whatever its
-   * Chinese pronouns: 问她还走不走 is said as 你还走不走. Nothing counts
-   * beside a quote that was spoken: there the player already showed which words
-   * are said aloud.
+   * Chinese pronouns: 问她还走不走 is said as 你还走不走. What stands inside a
+   * quote is a numbered line and never comes this way; only a piece that reaches
+   * beyond the quote does, such as a sentence with a shop's name in it. Nothing
+   * counts beside a quote that was spoken: there the player already showed which
+   * words are said aloud.
    */
   const pickWords = (raw: Json | undefined): Words | string | null => {
     if (raw === undefined || raw === null) return null;
     if (typeof raw !== "string") return 'Error: "words" must be text.';
     const words = raw.trim();
-    const pieces = words.split(/\p{P}+/u).flatMap((p) => p.trim() || []);
+    const pieces = withoutQuoteMarks(words)
+      .split(/\p{P}+/u)
+      .flatMap((p) => p.trim() || []);
     if (pieces.length === 0) return null;
     const source = written.find(({ text, quotes }) => {
       if (quotes.some((q) => q.spoken)) return false;
-      if (pieces.every((p) => quotes.some((q) => q.words.includes(p))))
-        return false;
-      const said = withoutPronouns(text);
+      const said = bare(text);
       let from = 0;
       return pieces.every((p) => {
-        const piece = withoutPronouns(p) || p;
+        const piece = bare(p);
+        // Nothing but a pronoun: only its own spelling can be looked up.
+        if (!piece) return text.includes(p);
+        if (quotes.some((q) => bare(q.words).includes(piece))) return false;
         const at = said.indexOf(piece, from);
         from = at + piece.length;
         return at >= 0;
