@@ -15,6 +15,7 @@ import { parseDocs } from "../items/yaml.js";
 import { isItemId, isPackageId, parseRef } from "../refs.js";
 import {
   SESSION,
+  type Item,
   type Json,
   type LoadedPackage,
   type PackageFiles,
@@ -146,15 +147,24 @@ function canonicalJson(value: Json): Json {
   );
 }
 
+const withoutSource = (item: Item): Item => ({ ...item, source: undefined });
+
 /** Deterministic SHA-256 digest of a `--with` package's definitions (plugin types or world contents). */
 export function hashPluginDefinitions(pkg: LoadedPackage): string {
   if (pkg.info?.kind === "world") {
+    // Where something is written down changes nothing.
+    const rules = pkg.rules.map((r) => ({
+      ...r,
+      items: r.items.map(withoutSource),
+      file: undefined,
+      line: undefined,
+    }));
     return sha256Hex(
-      JSON.stringify(
-        { info: pkg.info, items: pkg.items, rules: pkg.rules },
-        (k, v) =>
-          k === "source" || k === "file" || k === "line" ? undefined : v,
-      ),
+      JSON.stringify({
+        info: { ...pkg.info, source: undefined },
+        items: pkg.items.map(withoutSource),
+        rules,
+      }),
     );
   }
   const types = pkg.items

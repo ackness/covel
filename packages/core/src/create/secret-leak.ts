@@ -24,6 +24,7 @@ export interface SecretNameLeak {
   /** Absent for a rule, and for the name of the package itself. */
   readonly itemId?: string;
   readonly itemName?: string;
+  readonly itemType?: Item["type"];
   readonly sentence?: string;
   readonly field: string;
   readonly file?: string;
@@ -42,7 +43,8 @@ function escapeRegExp(text: string): string {
 export function buildNameMatcher(name: string): RegExp | undefined {
   const trimmed = name.trim();
   if (!trimmed) return undefined;
-  const escaped = trimmed.split(/\s+/).map(escapeRegExp).join("\\s+");
+  // A field of a table may be named after it, with "_" for the spaces.
+  const escaped = trimmed.split(/\s+/).map(escapeRegExp).join("[\\s_]+");
   const startWord = ASCII_WORD.test(trimmed[0]!);
   const endWord = ASCII_WORD.test(trimmed[trimmed.length - 1]!);
   const prefix = startWord ? "(?<![A-Za-z0-9_])" : "";
@@ -102,6 +104,13 @@ function collectPublicFields(
   if (item.type === "playbook" && item.summary.trim()) {
     out.push({ field: "summary", text: item.summary });
   }
+  // Panels head their columns with the names of the fields.
+  if (item.type === "type")
+    collectSpecStrings("fields", { kind: "record", fields: item.fields }, out);
+  if (item.type === "view" && item.button)
+    out.push({ field: "button", text: item.button.text });
+  if (item.type === "runtime" && item.agent)
+    out.push({ field: "agent", text: item.agent });
   for (const [key, val] of Object.entries(item.data)) {
     if (key.trim()) out.push({ field: key, text: key });
     const fieldSpec = typeItem?.fields[key];
@@ -140,6 +149,15 @@ interface Secret {
   readonly copied?: true;
   readonly foreign?: true;
 }
+
+/** The kernel keeps an agent from telling the secrets it was given; it cannot guard one that it does not know of. */
+const maySay = (item: Item, { id, foreign }: Secret, pkgId: string): boolean =>
+  item.type === "runtime" &&
+  !foreign &&
+  id !== undefined &&
+  [...item.read, ...item.writes].some(
+    (r) => r === id || r === `${pkgId}#${id}`,
+  );
 
 /** Matches a public text that repeats all of `text`, if that says enough to be told apart. */
 function copyOf(
@@ -224,7 +242,7 @@ export function findSecretNameLeaks(
 
   for (const item of pkg.items) {
     const fields =
-      item.secret || item.type === "trigger" || item.type === "type"
+      item.secret || item.type === "trigger"
         ? []
         : collectPublicFields(item, resolveItemType(item, allTypes, pkgId));
     if (item.type === "character" && item.acts?.trim())
@@ -233,11 +251,13 @@ export function findSecretNameLeaks(
       for (const secret of secrets) {
         if (field === "acts" && !secret.foreign && secret.id === item.id)
           continue;
+        if (field === "agent" && maySay(item, secret, pkgId)) continue;
         if (!secret.re.test(text)) continue;
         addLeak({
           ...leakOf(secret),
           itemId: item.id,
           itemName: item.name,
+          itemType: item.type,
           field,
           file: item.source?.file,
           line: item.source?.fields?.[field] ?? item.source?.line,
@@ -272,6 +292,34 @@ export const describeLeak = ({
   (copied ? "repeats the text of secret" : "mentions secret item") +
   ` "${secretName}"${secretId !== undefined ? ` (${secretId})` : ""}`;
 
+/** What may be done about it; `holder` is what the public text belongs to, if that can be secret at all. */
+export function leakRemedy(
+  leak: SecretNameLeak,
+  subject: string,
+  holder?: string,
+): string {
+  const { secretId, secretName, copied, foreign, itemType, field } = leak;
+  const inActs = itemType === "character" && field === "acts";
+  const inAgent = itemType === "runtime" && field === "agent";
+  const canHide =
+    holder !== undefined &&
+    !inActs &&
+    !["type", "view", "runtime"].includes(itemType ?? "");
+  const ways = [
+    inActs
+      ? `remove ${subject} from "acts" (tell the character privately through a secret rule instead)`
+      : `remove ${subject} from ${inAgent ? '"agent"' : "public text"}`,
+    ...(inAgent && !foreign && secretId !== undefined
+      ? [`add "${secretId}" to "read", so that the kernel keeps it untold`]
+      : []),
+    ...(canHide ? [`mark ${holder} secret: true`] : []),
+    ...(copied || foreign ? [] : [`give "${secretName}" a longer name`]),
+  ];
+  return ways.length > 2
+    ? `${ways.slice(0, -1).join(", ")}, or ${ways.at(-1)}`
+    : ways.join(" or ");
+}
+
 /** Converts leaks into `notice` Problems for `covel check`. */
 export function secretLeakProblems(
   pkg: LoadedPackage,
@@ -280,23 +328,21 @@ export function secretLeakProblems(
 ): Problem[] {
   const pkgId = pkg.info?.id;
   return findSecretNameLeaks(pkg, types, extraSecretPkgs).map((leak) => {
-    const { secretName, copied, foreign, field } = leak;
+    const { secretName, copied, field } = leak;
     const inRule = leak.sentence !== undefined;
-    const inActs = field === "acts";
-    const subject = copied ? "it" : `"${secretName}"`;
-    const ways = [
-      inActs
-        ? `remove ${subject} from "acts" (tell the character privately through a secret rule instead)`
-        : `remove ${subject} from public text`,
-      ...(!inActs && (inRule || leak.itemId !== undefined)
-        ? [`mark ${inRule ? "the rule" : "this item"} secret: true`]
-        : []),
-      ...(copied || foreign ? [] : [`give "${secretName}" a longer name`]),
-    ];
+    const inActs = leak.itemType === "character" && field === "acts";
     return {
       level: "notice",
       message: `${inActs ? 'character "acts"' : `public ${inRule ? `rule "${leak.sentence}"` : field}`} ${describeLeak(leak)}`,
-      hint: joinOr(ways),
+      hint: leakRemedy(
+        leak,
+        copied ? "it" : `"${secretName}"`,
+        inRule
+          ? "the rule"
+          : leak.itemId !== undefined
+            ? "this item"
+            : undefined,
+      ),
       ...(pkgId !== undefined ? { package: pkgId } : {}),
       ...(leak.file !== undefined ? { file: leak.file } : {}),
       ...(leak.line !== undefined ? { line: leak.line } : {}),
@@ -305,8 +351,3 @@ export function secretLeakProblems(
     };
   });
 }
-
-const joinOr = (ways: readonly string[]): string =>
-  ways.length > 2
-    ? `${ways.slice(0, -1).join(", ")}, or ${ways.at(-1)}`
-    : ways.join(" or ");

@@ -133,13 +133,13 @@ export function assessReadiness(
         partly: say(
           lang,
           "还有没生效的内容：",
-          "Some rules are not active yet:",
+          "Some parts are not active yet:",
         ),
         ready: needsConsent
           ? say(
               lang,
-              "这个插件的规则都确认了；会改世界的那几条，开局时还要问玩家同不同意。",
-              "All rules in this plugin are confirmed; rules that modify the world still ask the player for consent when starting a game.",
+              "这个插件的规则都确认了；开局时还要问玩家同不同意。",
+              "All rules in this plugin are confirmed; the player is still asked for consent when starting a game.",
             )
           : say(
               lang,
@@ -357,23 +357,23 @@ function withoutPlugin(
   return reasons;
 }
 
-/** Names of the world's table rows that are only read as notes, told apart by id where needed. */
+/** Names of the package's table rows that are only read as notes, told apart by id where needed. */
 function unusedRows(
   { package: pkg, library }: RuleLockInspection,
   record: CreateRecord | undefined,
   lang: PlainLanguage,
 ): string[] {
-  const world = pkg.info;
-  if (world?.kind !== "world") return [];
+  if (!pkg.info) return [];
+  const { id } = pkg.info;
   const items = [...library.items.values()];
   const types = items.filter((i): i is TypeItem => i.type === "type");
   const rows = items.filter(
-    (i): i is OtherItem => i.type === "other" && i.package === world.id,
+    (i): i is OtherItem => i.type === "other" && i.package === id,
   );
   // By hand, any word may be used as a type; only a table that was meant to be one is worth a note.
   const isMeantAsTable = (row: OtherItem): boolean => {
     if (record || parseRef(row.typeName)?.package) return true;
-    const found = findType(types, row.typeName, world.id);
+    const found = findType(types, row.typeName, id);
     return found.ok || found.kind === "ambiguous";
   };
   const names = rows.map((row) => flatText(row.name));
@@ -428,8 +428,8 @@ function unansweredQuestions(
   return [
     say(
       lang,
-      `还有 ${questions.length} 个必须回答的问题（${detail}）；答了才会写进世界。`,
-      `${questions.length} required question(s) still need an answer (${detail}); answers will be written into the world once given.`,
+      `还有 ${questions.length} 个必须回答的问题（${detail}）；答了才会写进去。`,
+      `${questions.length} required question(s) still need an answer (${detail}); what depends on them is written once they are answered.`,
     ),
   ];
 }

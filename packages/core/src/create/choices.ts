@@ -130,7 +130,7 @@ export function applyChoices(opts: ApplyChoicesOptions): ApplyChoicesResult {
       if (q.blocking) {
         return fail(
           `#${num} 是必答问题，不能删掉；请用 --answer 或 --defaults 回答。`,
-          `#${num} is required before the world can be played and cannot be dropped; answer it with --answer or --defaults.`,
+          `#${num} is required and cannot be dropped; answer it with --answer or --defaults.`,
         );
       }
       continue;

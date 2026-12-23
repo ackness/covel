@@ -145,6 +145,11 @@ export class WorldFolder {
         data.id !== record.package.id
       ) {
         const found = typeof data.id === "string" ? data.id : "(none)";
+        if (found === record.package.id)
+          throw this.error(
+            `${GENERATED_PACKAGE_FILE} 的 kind 被改成了 ${String(data.kind)}，和记录的 ${expectedKind} 对不上，未修改任何文件。种类由 ${IDEA_FILE} 决定：请改回来，或加上 --overwrite 重新生成。`,
+            `The kind in ${GENERATED_PACKAGE_FILE} was changed to ${String(data.kind)}, but the record says ${expectedKind}; nothing was changed. The kind follows from ${IDEA_FILE}: change it back, or re-run with --overwrite to regenerate.`,
+          );
         throw this.error(
           `${GENERATED_PACKAGE_FILE} 属于另一个包（${found}），不是当前记录的包（${record.package.id}），未修改任何文件。如确认要覆盖，请加上 --overwrite。`,
           `${GENERATED_PACKAGE_FILE} belongs to another package (${found}), not this record's package (${record.package.id}); nothing was changed. Re-run with --overwrite to replace it.`,

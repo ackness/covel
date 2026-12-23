@@ -25,10 +25,6 @@ import {
   type RecordedItem,
 } from "../src/index.js";
 import { extendGame } from "../src/create/extend.js";
-import {
-  buildTranslateSystemPrompt,
-  buildTriggerInventory,
-} from "../src/rules/prompt.js";
 import { scriptedModel } from "../src/testing.js";
 
 const HARBOR_YAML = `kind: world
@@ -43,6 +39,7 @@ items:
   - { type: state, id: oil, name: 灯油, value: 40, min: 0, max: 100 }
   - { type: note, id: cellar-secret, name: 走私密账, secret: true, text: 玛拉藏着旧账本。 }
   - { type: trigger, id: fog-bell, name: 雾钟自鸣, when: { oil: 0 }, do: [{ tell: 雾钟响了。 }] }
+  - { type: trigger, id: hush, name: 密账现形, secret: true, when: { oil: 1 }, do: [{ reveal: cellar-secret }] }
   - { type: rule, text: 玩家还灯时，玛拉给玩家 1 枚铜币，只一次。 }
 `;
 
@@ -191,6 +188,12 @@ describe("covel create: package kinds, because, acts, runtimes, and each rules",
     const commented = `# author comment\n\n${HARBOR_YAML.replace("items:\n", "\n# items below\nitems:\n\n")}`;
     expect(hashPluginDefinitions(makeWorld(commented))).toBe(
       hashPluginDefinitions(makeWorld()),
+    );
+    // A field of the author's own may have any name.
+    const sourced = (from: string) =>
+      makeWorld(HARBOR_YAML.replace("text: 守灯人。", `source: ${from}`));
+    expect(hashPluginDefinitions(sourced("灯塔"))).not.toBe(
+      hashPluginDefinitions(sourced("海上")),
     );
   });
 
@@ -351,6 +354,22 @@ describe("covel create: package kinds, because, acts, runtimes, and each rules",
 
       const harbor = makeWorld();
       const harborLib = buildLibrary([harbor], { code: "unchecked" });
+      const midModel = scriptedModel([
+        draft({
+          items: [
+            {
+              item: {
+                type: "type",
+                id: "bounty",
+                name: "悬赏",
+                fields: { deed: "event" },
+              },
+            },
+          ],
+          done: true,
+        }),
+        draft({ cannot: "中途不能新增表。", done: true }),
+      ]);
       const extMid = await extendGame({
         note: "加一张悬赏表",
         worldId: "harbor",
@@ -363,24 +382,12 @@ describe("covel create: package kinds, because, acts, runtimes, and each rules",
         otherActivePackages: [harbor],
         existingMine: [],
         usedMineIds: new Set(),
-        model: scriptedModel([
-          draft({
-            items: [
-              {
-                item: {
-                  type: "type",
-                  id: "bounty",
-                  name: "悬赏",
-                  fields: { deed: "event" },
-                },
-              },
-            ],
-            done: true,
-          }),
-          draft({ cannot: "中途不能新增表。", done: true }),
-        ]),
+        model: midModel,
       });
-      expect(extMid.ok).toBe(false);
+      expect(extMid).toMatchObject({ ok: false, kind: "cannot" });
+      expect(
+        midModel.requests[1]!.messages.find((m) => m.role === "tool")!.text,
+      ).toContain('type "type" is not allowed');
     },
   );
 
@@ -499,9 +506,12 @@ describe("covel create: package kinds, because, acts, runtimes, and each rules",
       "[secret]",
       "玩家还灯时，玛拉给玩家 1 枚铜币，只一次。",
       "harbor#fog-bell",
+      "`harbor#oil` [state] (灯油) | number 0..100 | starts: 40",
     ]) {
       expect(userMsg).toContain(token);
     }
+    // Nobody else can replace a secret rule, so it is not offered.
+    expect(userMsg).not.toContain("harbor#hush");
     expect(
       extModel.requests[1]!.messages.find((m) => m.role === "tool")!.text,
     ).toContain("走私密账");
@@ -583,22 +593,221 @@ describe("covel create: package kinds, because, acts, runtimes, and each rules",
     }
   });
 
-  it("keeps translate prompt byte-identical without own event tables, and enables each + once-only missing when one exists", async () => {
-    const plainWorld = makeWorld();
-    const inv = buildTriggerInventory(
-      plainWorld,
-      buildLibrary([plainWorld], { code: "unchecked" }),
+  it.each([
+    [
+      "a button",
+      {
+        because: "看得见。",
+        item: {
+          type: "view",
+          id: "board",
+          name: "线索板",
+          list: "clue",
+          show: ["name"],
+          button: { text: "领走走私密账", apply: "pay" },
+        },
+      },
+    ],
+    [
+      "a column of a table",
+      {
+        because: "记线索。",
+        item: {
+          type: "type",
+          id: "trace",
+          name: "痕迹",
+          fields: { 走私密账: "text" },
+        },
+      },
+    ],
+    [
+      "the prompt of an agent",
+      {
+        because: "每回合提醒。",
+        item: {
+          type: "runtime",
+          id: "whisper",
+          at: "after",
+          agent: "提醒玩家去找走私密账。",
+          read: ["story"],
+        },
+      },
+    ],
+  ])(
+    "keeps a secret of the extended world out of %s",
+    async (_label, leaking) => {
+      const model = scriptedModel([
+        draft({
+          package: {
+            id: "clues",
+            name: "线索",
+            language: "zh-CN",
+            kind: "extension",
+            why: "你写了雾港",
+            description: "给雾港加线索。",
+          },
+          items: [
+            {
+              from: [1],
+              because: "记线索。",
+              item: {
+                type: "type",
+                id: "clue",
+                name: "线索",
+                fields: { deed: "event", pay: "effect" },
+              },
+            },
+            { from: [1], ...leaking },
+          ],
+          done: true,
+        }),
+        draft({ remove: [leaking.item.id], done: true }),
+      ]);
+      const res = await organize({
+        idea: "给雾港加一张线索表。",
+        plugins: [makeWorld()],
+        model,
+      });
+      expect(res.ok, res.ok ? "" : res.error).toBe(true);
+      expect(
+        model.requests[1]!.messages.find((m) => m.role === "tool")!.text,
+      ).toContain('mentions secret item "走私密账" (harbor#cellar-secret)');
+    },
+  );
+
+  it("lets an agent hear of a secret of its own package only through read", () => {
+    const leaksOf = (read: string) =>
+      findSecretNameLeaks(
+        loadPackage(
+          new Map([
+            [
+              "package.yaml",
+              `kind: plugin
+id: ciphers
+items:
+  - { type: note, id: cipher, name: Silver Cipher, secret: true, text: Hidden. }
+  - { type: runtime, id: hint, at: after, agent: Hint at the Silver Cipher., read: [${read}] }
+`,
+            ],
+          ]),
+        ),
+      ).map((l) => [l.itemId, l.field, l.secretId]);
+    expect(leaksOf("story")).toEqual([["hint", "agent", "cipher"]]);
+    expect(leaksOf("story, note")).toHaveLength(1);
+    expect(leaksOf("story, cipher")).toEqual([]);
+    expect(leaksOf('"ciphers#cipher"')).toEqual([]);
+  });
+
+  it("keeps a secret of an unrelated --with world out of a plugin, but leaves alone what the plugin already said", async () => {
+    const pkg = {
+      id: "books",
+      name: "账本",
+      language: "zh-CN",
+      kind: "plugin",
+      why: "哪个世界都能用",
+      description: "记账。",
+    };
+    const note = {
+      type: "note",
+      id: "n1",
+      name: "说明",
+      text: "翻翻走私密账。",
+    };
+    const idea = "一条通用资料。";
+    const said = (more: Record<string, Json>) =>
+      draft({
+        package: pkg,
+        items: [{ from: [1], item: { ...note, ...more } }],
+        done: true,
+      });
+    const model = scriptedModel([said({}), said({ text: "翻翻账本。" })]);
+    const res = await organize({ idea, plugins: [makeWorld()], model });
+    expect(res.ok, res.ok ? "" : res.error).toBe(true);
+    expect(model.requests).toHaveLength(2);
+
+    const alone = await organize({ idea, model: scriptedModel([said({})]) });
+    expect(alone.ok, alone.ok ? "" : alone.error).toBe(true);
+    if (!alone.ok) return;
+    const again = await organize({
+      idea,
+      record: alone.record,
+      plugins: [makeWorld()],
+      model: scriptedModel([]),
+    });
+    expect(again.ok, again.ok ? "" : again.error).toBe(true);
+  });
+
+  it("keeps rows of its own table when the package gets its ID later, and forgets a start as soon as it is left out", async () => {
+    const pkg = {
+      name: "Sights",
+      language: "en",
+      kind: "plugin",
+      why: "it names no world",
+      description: "Sights to see.",
+    };
+    const items: Json = [
+      {
+        from: [1],
+        because: "No table for it.",
+        item: { type: "type", id: "sight", fields: { look: "text" } },
+      },
+      {
+        from: [1],
+        item: { type: "sight", id: "pond", name: "Pond", look: "Green." },
+      },
+    ];
+    const early: Record<string, Json>[] = [
+      {},
+      { package: { ...pkg, id: "draft-a" } },
+    ];
+    for (const first of early) {
+      const model = scriptedModel([
+        draft({ ...first, items }),
+        draft({
+          package: { ...pkg, id: "sights" },
+          start: { item: "pond", from: [1] },
+          done: true,
+        }),
+        draft({ done: true }),
+      ]);
+      const res = await organize({ idea: "Sights, like the pond.", model });
+      expect(res.ok, res.ok ? "" : res.error).toBe(true);
+      if (!res.ok) continue;
+      expect(model.requests).toHaveLength(3);
+      expect(res.record.unsettled ?? []).toEqual([]);
+      expect(res.record.items.map(({ item }) => item.type)).toEqual([
+        "type",
+        "sights#sight",
+      ]);
+    }
+  });
+
+  it("explains each only to a package with an event table of its own, and enables each + once-only missing there", async () => {
+    const plain = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "translate",
+            input: { results: [{ rule: 1, missing: "看不懂。" }] },
+          },
+        ],
+      },
+    ]);
+    const colors = `kind: plugin
+id: colors
+name: 颜色
+language: zh-CN
+items:
+  - { type: type, id: color, name: 颜色, fields: { hex: text } }
+  - { type: rule, text: 每种颜色只用一次。 }
+`;
+    await translateRules({
+      files: new Map([["package.yaml", colors]]),
+      model: plain,
+    });
+    expect(plain.requests[0]!.messages[0]!.text).not.toContain(
+      "Own tables with event fields",
     );
-    const pWithout = buildTranslateSystemPrompt(
-      plainWorld.info!,
-      inv,
-      "",
-      false,
-    );
-    expect(
-      buildTranslateSystemPrompt(plainWorld.info!, inv, "", false, []),
-    ).toBe(pWithout);
-    expect(pWithout).not.toContain("Own tables with event fields");
 
     const files = new Map([
       [
@@ -674,6 +883,25 @@ items:
     expect([...lib.triggers.values()].map((x) => x.each?.type)).toEqual([
       "bounties#bounty",
     ]);
+  });
+
+  it("says when a row of the plugin's own table does not fit it any more", () => {
+    const paras = ["悬赏要写做什么和给多少。", "第一条：清老鼠。"];
+    const base = basePluginRecord();
+    const record = makeRecord(paras, base.package, [
+      { ...base.items[0]!, from: [paras[0]!] },
+      {
+        from: [paras[1]!],
+        item: { type: "bounties#bounty", id: "rats", name: "清老鼠" },
+      },
+    ]);
+    const listing = formatCreateListing({
+      idea: paras.join("\n\n"),
+      record,
+      inspection: inspectRuleLock(derivePackageFiles(record)),
+      commands: { dir: "./bounties" },
+    });
+    expect(listing).toContain("「清老鼠」的插件没加载或和插件的表对不上");
   });
 
   it("detects secret leaks in character acts, renders listing/next-steps, and plans kind reclassification", () => {

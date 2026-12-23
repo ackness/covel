@@ -640,33 +640,49 @@ function formatTargetWorldSection(world: LoadedPackage): string | undefined {
       i.type === "character" && i.playable && "[playable]",
       i.type === "character" && i.acts && "[acts]",
     ].filter(Boolean);
-    const where =
-      i.type === "character" && i.at
-        ? ` | at: ${holderRef(i.at)}`
-        : i.type === "thing" && Object.keys(i.stock).length > 0
-          ? ` | stock: ${Object.entries(i.stock)
-              .map(([h, n]) => `${holderRef(h)}: ${n}`)
-              .join(", ")}`
-          : "";
+    const facts =
+      i.type === "character"
+        ? [i.at && `at: ${holderRef(i.at)}`]
+        : i.type === "thing"
+          ? [
+              Object.keys(i.stock).length > 0 &&
+                `stock: ${Object.entries(i.stock)
+                  .map(([h, n]) => `${holderRef(h)}: ${n}`)
+                  .join(", ")}`,
+            ]
+          : i.type === "state"
+            ? [
+                formatSpecSummary(i.spec),
+                `starts: ${neutralizeTags(JSON.stringify(i.initial))}`,
+                i.each && `one per ${i.each}`,
+                i.byOwner && "only rules change it",
+                i.rule && `changes: ${fullLine(i.rule)}`,
+              ]
+            : [];
+    const detail = facts
+      .filter(Boolean)
+      .map((f) => ` | ${f}`)
+      .join("");
     const text = i.text.trim() ? ` — ${fullLine(i.text)}` : "";
-    return `- \`${i.ref}\` [${i.type === "other" ? i.typeName : i.type}] (${fullLine(i.name)})${flags.length ? ` ${flags.join(" ")}` : ""}${where}${text}`;
+    return `- \`${i.ref}\` [${i.type === "other" ? i.typeName : i.type}] (${fullLine(i.name)})${flags.length ? ` ${flags.join(" ")}` : ""}${detail}${text}`;
   });
   const fromRule = new Set(
     world.rules.flatMap((r) => r.items.map((i) => i.ref)),
   );
+  // Nobody else can replace a secret rule.
   const ruleLines = [
     ...world.rules
-      .filter((r) => r.status === "confirmed")
-      .map((r) => `- ${fullLine(r.sentence)}${r.secret ? " [secret]" : ""}`),
+      .filter((r) => r.status === "confirmed" && !r.secret)
+      .map((r) => `- ${fullLine(r.sentence)}`),
     ...world.items
       .filter(
         (i): i is TriggerItem =>
-          i.type === "trigger" && i.each === undefined && !fromRule.has(i.ref),
+          i.type === "trigger" &&
+          i.each === undefined &&
+          !i.secret &&
+          !fromRule.has(i.ref),
       )
-      .map(
-        (t) =>
-          `- \`${t.ref}\` (${fullLine(t.name)})${t.secret ? " [secret]" : ""}`,
-      ),
+      .map((t) => `- \`${t.ref}\` (${fullLine(t.name)})`),
   ];
   return [
     `# World passed with --with (for extensions only; use full \`${worldId}#<id>\` refs; keep \`[secret]\` items out of public text)\nWorld: ${fullLine(info.name)} (\`${worldId}\`)${info.language ? `, language: ${fullLine(info.language)}` : ""}${info.start ? `, start: \`${worldId}#${info.start}\`` : ""}`,

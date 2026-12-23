@@ -149,15 +149,16 @@ class CreateRun {
       !options.overwrite && this.hadPackage
         ? loadPackage(state.files)
         : undefined;
-    const withHasWorld = this.plugins.some((p) => p.info?.kind === "world");
-    // While organizing, allow `--with <world>` alongside an old world so reclassification or kindStopError handles it.
-    const targetForCheck =
-      targetPkg?.info &&
-      !(wantsModel(options) && targetPkg.info.kind === "world" && withHasWorld)
-        ? targetPkg
-        : undefined;
+    // A package that was a world may become an extension of one, or has in the record already.
+    const mayBeNoWorld =
+      wantsModel(options) ||
+      (this.record !== undefined && this.record.package.kind !== "world");
+    const isOldWorld =
+      mayBeNoWorld &&
+      targetPkg?.info?.kind === "world" &&
+      this.plugins.some((p) => p.info?.kind === "world");
     const inactive = checkWithPackagesActive({
-      target: targetForCheck,
+      target: isOldWorld ? undefined : targetPkg,
       withPkgs: this.plugins,
       withDirs: options.withDirs ?? [],
       lang: this.lang,
@@ -196,6 +197,7 @@ class CreateRun {
   /** Organizes, and in a terminal asks and organizes again until nothing is chosen. */
   private async organize(model: Model): Promise<void> {
     const { io, signal, overwrite = false } = this.options;
+    const officialPlugins = loadOfficialCodedPlugins();
     for (;;) {
       const idea = this.folder.readIdea();
       const state = this.folder.inspect();
@@ -206,7 +208,7 @@ class CreateRun {
         plugins: this.plugins,
         disk,
         extraFiles: state.extraFiles,
-        officialPlugins: loadOfficialCodedPlugins(),
+        officialPlugins,
         model,
         signal,
       });
@@ -229,6 +231,7 @@ class CreateRun {
         record: this.record!,
         disk: diskOf(now),
         extraFiles: now.extraFiles,
+        withPackages: this.plugins,
         idea,
         lang: this.lang,
       });

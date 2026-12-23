@@ -1700,7 +1700,7 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
       commands: { dir: "worlds/tea", modelSlot: "main" },
     });
     expect(list8Zh).toContain("现在玩的内容里还没有这些");
-    expect(list8Zh).toContain("答了才会写进世界");
+    expect(list8Zh).toContain("答了才会写进去");
     expect(list8Zh).not.toContain("上一版");
     expect(list8Zh).toContain("1 条已译效果现在用不上");
 
@@ -1726,7 +1726,7 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
     const enText = readyEn.statusLines.join("\n");
     expect(enText).toContain("what you play now does not include them yet");
     expect(enText).toContain(
-      "answers will be written into the world once given",
+      "what depends on them is written once they are answered",
     );
     expect(enText).not.toContain("previous version");
     expect(enText).toContain("1 translated effect");

@@ -244,6 +244,64 @@ describe("kit covel create: CLI, filesystem safety, official catalog, and power-
     expect(text).not.toContain("harbor");
   });
 
+  it("settles by hand what is open after a world became an extension, without a model", async () => {
+    const root = makeTmp();
+    const [dir, world] = [path.join(root, "mod"), path.join(root, "harbor")];
+    for (const d of [dir, world]) mkdirSync(d);
+    writeFileSync(
+      path.join(world, GENERATED_PACKAGE_FILE),
+      "kind: world\nid: harbor\nname: Harbor\nstart: quay\nitems:\n  - { type: place, id: quay }\n",
+    );
+    const packageFile = path.join(dir, GENERATED_PACKAGE_FILE);
+    const run = (
+      idea: string,
+      input: Record<string, Json>,
+      withDirs = [world],
+    ) => {
+      writeFileSync(path.join(dir, IDEA_FILE), idea);
+      const model = scriptedModel([draft({ ...input, done: true })]);
+      return runCreate({ dir, withDirs, model });
+    };
+    const meta = { id: "mill", language: "en", why: "it says so" };
+    const items = (n: number) => [
+      { from: [n], item: { type: "place", id: "mill", name: "Mill" } },
+    ];
+    const first = await run(
+      "A mill.\n",
+      {
+        package: { ...meta, name: "Mill", kind: "world" },
+        start: { item: "mill", from: [1] },
+        items: items(1),
+      },
+      [],
+    );
+    expect(first.exitCode, first.stderr).toBe(0);
+    writeFileSync(
+      packageFile,
+      readFileSync(packageFile, "utf8").replace("name: Mill", "name: My Mill"),
+    );
+    const second = await run("A mill in Harbor.\n", {
+      package: {
+        ...meta,
+        name: "Harbor Mill",
+        kind: "extension",
+        description: "A mill.",
+      },
+      items: items(1),
+    });
+    expect(second.exitCode, second.stderr).toBe(0);
+    expect(second.stdout).toContain("--keep 1");
+
+    const withDirs = [world];
+    const look = await runCreate({ dir, withDirs });
+    expect(look.exitCode, look.stderr).toBe(0);
+    const kept = await runCreate({ dir, withDirs, keep: ["1"] });
+    expect(kept.exitCode, kept.stderr).toBe(0);
+    const text = readFileSync(packageFile, "utf8");
+    expect(text).toContain("kind: plugin");
+    expect(text).toContain("name: My Mill");
+  });
+
   it("writes a plugin, prints plugin play hint on confirm, and recovers cleanly from a power cut mid kind-change", async () => {
     const dir = makeTmp();
     writeFileSync(

@@ -4,6 +4,7 @@
  */
 import { KERNEL_TYPES } from "../items/index.js";
 import { hintOf, nearest } from "../items/near.js";
+import { parseRef } from "../refs.js";
 import { pickPlainLanguage } from "../rules/index.js";
 import type { Json, LoadedPackage, PackageFiles, TypeItem } from "../types.js";
 import { isRecord, parsePositiveInt, sameJson } from "../values.js";
@@ -377,14 +378,25 @@ export class Draft {
       removed: 0,
     };
     if (raw.package !== undefined && !this.sameSource) {
-      readPackageFields(raw.package, this.pkg, report.errors, {
+      const { pkgId, pkg } = this;
+      const before = { ...pkg };
+      readPackageFields(raw.package, pkg, report.errors, {
         idIsFixed: this.options.last !== undefined,
         notes: report.notes,
         clean: cleanSingleLine,
       });
-      if (this.pkg.kind && this.pkg.kind !== "world" && raw.start === undefined)
-        this.start = undefined;
+      this.renameOwnTables(pkgId);
+      // What a plugin says it does is no description of a world.
+      if (
+        pkg.kind === "world" &&
+        before.kind !== "world" &&
+        pkg.description === before.description
+      )
+        delete pkg.description;
     }
+    // Left out as asked, so it does not come back with a later call.
+    if (this.pkg.kind && this.pkg.kind !== "world" && raw.start === undefined)
+      this.start = undefined;
     this.remove(call, report);
     this.takeItems(call, report);
     if (raw.start !== undefined && !(this.sameSource && this.start)) {
@@ -458,6 +470,19 @@ export class Draft {
       this.pkg.id ??
       fallbackPackageId(this.options.idea, this.pkg.kind ?? "world")
     );
+  }
+
+  /** Rows name their table in full, and the package may get its ID only after them. */
+  private renameOwnTables(before: string): void {
+    if (this.pkgId === before) return;
+    for (const [id, entry] of this.items) {
+      const table = parseRef(String(entry.item.type));
+      if (table?.package !== before) continue;
+      if (this.options.pluginTypes.some((t) => t.ref === entry.item.type))
+        continue;
+      const item = { ...entry.item, type: `${this.pkgId}#${table.id}` };
+      this.items.set(id, { ...entry, item });
+    }
   }
 
   private effectivePluginTypes(): readonly TypeItem[] {

@@ -44,7 +44,14 @@ export function checkPackages(
   const allTypes = [...library.items.values()].filter(
     (i): i is TypeItem => i.type === "type",
   );
-  const leakProblems = pkgs.flatMap((pkg) => secretLeakProblems(pkg, allTypes));
+  // An extension is written by who knows the secrets of its world.
+  const leakProblems = pkgs.flatMap((pkg) =>
+    secretLeakProblems(
+      pkg,
+      allTypes,
+      pkgs.filter(({ info }) => info && pkg.info?.needs.includes(info.id)),
+    ),
+  );
   const allLibraryProblems = [...library.problems, ...leakProblems];
   const problems = [
     ...all.flatMap((e) => (e.readError ? [e.readError] : [])),

@@ -2636,7 +2636,7 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
     });
     expect(confCross.exitCode, confCross.stderr).toBe(0);
     expect(confCross.stdout).toContain(
-      "这个插件的规则都确认了；会改世界的那几条，开局时还要问玩家同不同意",
+      "这个插件的规则都确认了；开局时还要问玩家同不同意",
     );
 
     // 5. Fix-5 #8: first interactive run builds package on round 1, answers non-blocking Q on round 2 ->

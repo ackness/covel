@@ -194,7 +194,7 @@ const FRAMEWORK_CHINESE_LINES = {
   "packages/core/src/runtime-consent.ts": 34,
   "packages/kit/src/authoring.ts": 5,
   "packages/kit/src/create-ask.ts": 25,
-  "packages/kit/src/create-folder.ts": 6,
+  "packages/kit/src/create-folder.ts": 7,
   "packages/kit/src/create.ts": 8,
   "packages/kit/src/lock.ts": 1,
   "packages/kit/src/play.ts": 43,
