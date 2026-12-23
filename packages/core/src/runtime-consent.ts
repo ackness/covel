@@ -193,8 +193,8 @@ export function describeRuntime(
       );
     } else if (agents.length) {
       whenPart = t(
-        "主持人需要时运行，故事讲完后也可能由满足条件的助手调用",
-        "Runs when the host needs it, or after the story when the agent's condition holds",
+        "主持人需要时，或故事讲完后条件满足时自动运行",
+        "Runs when the host needs it, or by itself after the story when its condition holds",
       );
     }
   } else if (rt.at === "after") {

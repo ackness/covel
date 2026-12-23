@@ -215,15 +215,27 @@ id: p
 needs: [dep]
 items:
   - { type: state, id: locked, by: owner, value: false }
+  - { type: state, id: opened, by: owner, value: false }
+  - { type: runtime, id: opener, at: after, agent: A, when: { turn: 3 }, writes: [opened] }
+  - { type: runtime, id: next, at: after, agent: A, when: { opened: true } }
   - { type: runtime, id: valid, at: after, agent: A, when: { "dep#ready": true } }
-  - { type: runtime, id: stuck, at: after, agent: A, when: { locked: true } }
+  - { type: runtime, id: stuck, at: after, agent: A, when: { locked: true }, writes: [locked] }
   - { type: runtime, id: missing, at: after, agent: A, when: { missing: true } }
   - { type: runtime, id: hidden, at: after, agent: A, when: { "dep#hidden": true } }
   - { type: runtime, id: outside, at: after, agent: A, when: { "other#s": true } }
   - { type: runtime, id: bad, at: after, agent: A, when: {} }`,
     });
     const lib = buildLibrary([dep, plugin], { code: "unchecked" });
-    expect([...lib.runtimes.keys()]).toEqual(["p#valid", "p#stuck"]);
+    expect([...lib.runtimes.keys()]).toEqual([
+      "p#opener",
+      "p#next",
+      "p#valid",
+      "p#stuck",
+    ]);
+    // Its own `writes` cannot open the condition it waits for.
+    expect(
+      lib.problems.filter((p) => p.level === "notice").map((p) => p.item),
+    ).toEqual(["stuck"]);
     expect(lib.runtimes.get("p#valid")?.when).toEqual({
       state: "dep#ready",
       test: { is: true },

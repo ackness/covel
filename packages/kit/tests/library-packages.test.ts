@@ -2204,6 +2204,28 @@ items:
     expect(panelNamed(restoredAgain.game, "任务").rows).toEqual([]);
     expect(thingCounts(restoredAgain.game)).toEqual({});
     expect(restoredAgain.game.view().notices).toEqual([]);
+
+    // One promise, one attempt: a failed one is not repeated in a quiet turn.
+    const failing = await openPersonal(
+      [emptyQuestWorld, questsPkg, storyPkg],
+      [
+        settleStep([{ event: "covel/personal-story#worth-following" }]),
+        "你答应玛拉帮她找到断缆。",
+        () => {
+          throw new Error("offline");
+        },
+        settleStep(),
+        "潮水慢慢退去。",
+      ],
+      [rec(), rec()],
+    );
+    const promised = await failing.game.play([{ text: "答应玛拉" }]);
+    expect((await promised.settled).problems).toEqual([
+      expect.objectContaining({ message: expect.stringContaining("offline") }),
+    ]);
+    await settled(failing.game.play([{ text: "等潮水退去" }]));
+    expect(panelNamed(failing.game, "任务").rows).toEqual([]);
+    failing.scripted.assertDone();
   });
 
   it("plays mist-harbor cleanly after uninstalling all plugins including light-bag, personal-story, and six-streak (acceptance #13)", async () => {

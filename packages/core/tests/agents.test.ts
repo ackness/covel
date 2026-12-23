@@ -3613,6 +3613,73 @@ describe("places and things: prompts, tools, look, create, and keeper dedupe", (
     expect(settleDraft.events.filter((e) => e.type === "move")).toHaveLength(2);
   });
 
+  it.each([
+    {
+      name: "the end of the story, also after a secret stop of the host in that turn",
+      moves: ["w#vault", "w#tower"],
+      turn: 1,
+      expected: "w#pier",
+    },
+    {
+      name: "the place a later story started from",
+      moves: ["w#tower"],
+      turn: 2,
+      expected: "w#tower",
+    },
+    {
+      name: "a secret place the host left them in, without telling the keeper",
+      moves: ["w#tower", "w#vault"],
+      turn: 1,
+      expected: "w#vault",
+    },
+  ])("keeps people at $name", async ({ moves, turn, expected }) => {
+    const library = buildTestLibrary([
+      {
+        id: "w",
+        start: "pier",
+        items: [
+          makePlace("w", "pier", { name: "Pier" }),
+          makePlace("w", "tower", { name: "Tower" }),
+          makePlace("w", "vault", { name: "Vault", secret: true }),
+          makeChar("w", "lin", { name: "Lin", at: "pier" }),
+        ],
+      },
+    ]);
+    const settleDraft = new Draft(
+      library,
+      foldLog(
+        moves.map((to, i) => ({
+          seq: i + 1,
+          turn: 1,
+          event: { type: "move", by: { kind: "host" }, who: "w#lin", to },
+        })),
+      ),
+      turn,
+    );
+    const model = scriptedModel([
+      keep("", { moves: [{ who: "lin", to: "pier" }] }),
+      keep("Lin came back."),
+    ]);
+    await runKeeperForStory({
+      settleDraft,
+      story: {
+        turn: 1,
+        actions: [],
+        text: "Lin came back to the pier.",
+        choices: [],
+      },
+      model,
+      budget: createCallBudget(6),
+      signal: new AbortController().signal,
+    });
+    expect(placeOf("w#lin", library, settleDraft.state)).toBe(expected);
+    // The answer is the same each time: another one would tell of the vault.
+    expect(JSON.stringify(model.requests[1]!.messages)).toContain(
+      "Recorded: move w#lin -> w#pier.",
+    );
+    expect(settleDraft.problems).toEqual([]);
+  });
+
   it("reads look player as the player even when nothing is known about them", () => {
     const library = buildTestLibrary([
       { id: "w", start: "s", items: [makeNote("w", "s")] },

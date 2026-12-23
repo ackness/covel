@@ -19,7 +19,6 @@ import {
   lateTriggerGives,
   pathsOverlap,
   type Draft,
-  type GameState,
   type StoryTurn,
 } from "../state/index.js";
 import {
@@ -139,7 +138,8 @@ const refuseName = (
 const samePath = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((p, i) => p === b[i]);
 
-function collectBlocked(state: GameState, storyTurn: number, view: Library) {
+function collectBlocked(draft: Draft, storyTurn: number, view: Library) {
+  const { state } = draft;
   const changes: AppliedChange[] = [];
   for (const [turn, list] of state.changesByTurn) {
     if (turn >= storyTurn)
@@ -151,15 +151,19 @@ function collectBlocked(state: GameState, storyTurn: number, view: Library) {
       for (const r of list) if (r.by.kind !== "keeper") gives.push(...r.gives);
   }
   // Where the story leaves somebody counts, also after a move of the host in the same turn:
-  // it may have recorded only the first leg. A place the keeper cannot see is not its to correct.
+  // it may have recorded only the first leg. Not once a later story started from there,
+  // and not if the host left them in a place the keeper cannot see.
+  const catchUp = storyTurn < draft.turn;
   const moved = new Set<string>();
   for (const [turn, list] of state.movesByTurn) {
-    if (turn >= storyTurn)
-      for (const { by, who, to } of list) {
-        const hidden = to !== NONE && !view.items.has(to);
-        if (by.kind !== "keeper" && (turn > storyTurn || hidden))
-          moved.add(who);
-      }
+    if (turn < storyTurn) continue;
+    for (const { by, who, to } of list) {
+      if (by.kind === "keeper") continue;
+      const holder = canonicalHolder(who, state);
+      const hidden = to !== NONE && !view.items.has(to);
+      if (catchUp || hidden) moved.add(holder);
+      else moved.delete(holder);
+    }
   }
   return { changes, gives, moved };
 }
@@ -584,17 +588,14 @@ function addMove(entry: Json, rec: RecordState): string | undefined {
     return refuseName(rec, "place", entry.to, `${entry.who}: ${prepared}`);
 
   if (rec.correction && rec.acceptedMoves.has(prepared.who)) return undefined;
-  if (rec.blockedMoves.has(prepared.who))
-    return dismiss(
-      rec,
-      `${entry.who}: already moved by another actor; do not record it again`,
-    );
-
-  const res = rec.draft.commitMove(KEEPER, prepared);
+  // The answer is the same for one that does not count, or it would give a secret place away.
+  const note = rec.blockedMoves.has(prepared.who)
+    ? undefined
+    : rec.draft.commitMove(KEEPER, prepared).note;
   rec.acceptedMoves.add(prepared.who);
   rec.accepted.push(
-    res.note
-      ? `move ${prepared.who} (${res.note})`
+    note
+      ? `move ${prepared.who} (${note})`
       : `move ${prepared.who} -> ${prepared.to}`,
   );
   return undefined;
@@ -638,7 +639,7 @@ export async function runKeeperForStory(opts: KeeperStoryOptions): Promise<{
       message: `${unseenStates} states did not fit into the keeper's prompt on turn ${story.turn}, so it cannot record changes of them`,
     });
 
-  const blocked = collectBlocked(storyDraft.state, story.turn, initialView);
+  const blocked = collectBlocked(storyDraft, story.turn, initialView);
   const rec: RecordState = {
     draft: storyDraft,
     view: initialView,

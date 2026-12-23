@@ -464,7 +464,7 @@ ${SHARED_ALLOWED_TYPES_BODY}
   - \`type\`: defines a table. \`fields\` maps field names to \`"event"\` | \`"[event]"\` (at most one per type) | \`"effect"\` | \`"text"\` | \`"number"\` | \`"flag"\` | \`"list"\` | \`"record"\` or \`{ kind, optional?, min?, max?, options? }\`. Write \`text\` explaining what world authors fill in, with one filled example.
   - \`view\`: player panel. \`list\` (type ID or own public list state), \`show\` (list of field names, e.g. \`["name", ...]\`), optional \`button: { text, apply: "<effect-field>" }\`${opts.allowCode ? ' or `{ text, run: "<player-runtime-id>" }`' : ""}.
   ${runtimeBullet}
-    Only \`at: "after"\` accepts \`when\`, a trigger condition such as \`{ "ready": true }\`. The runtime runs after the story each turn the condition holds, or every turn if omitted.${codeSection}
+    Only \`at: "after"\` accepts \`when\`, a trigger condition such as \`{ "ready": true }\` or \`{ "turn": { "min": 3 } }\`. The runtime runs after the story each turn the condition holds, or every turn if omitted.${codeSection}
 
 # Runnable examples (\`examples\`)
 

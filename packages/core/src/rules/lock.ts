@@ -5,7 +5,6 @@
  * belongs to one sentence, and none can lean on the counter of another.
  */
 import {
-  agentWritableStates,
   assembleLibrary,
   effectSentenceInItem,
   formatRuleLock,
@@ -360,7 +359,7 @@ export function openRuleLock(
     const allStuck = stuckTriggers(
       library.items,
       (id) => coded.has(id),
-      agentWritableStates(library.runtimes),
+      library.runtimes,
     );
     // Only attribute stuck diagnostics to this package's own active candidate triggers
     // (when competing replacements leave the world's original trigger in place, skip it).

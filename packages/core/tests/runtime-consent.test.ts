@@ -151,7 +151,7 @@ describe("runtime pre-activation consent (step 6 section 11)", () => {
     const items = await manifest(true);
     expect(items.map((i) => i.text)).toEqual([
       expect.stringContaining(
-        "when the host needs it, or after the story when the agent's condition holds",
+        "when the host needs it, or by itself after the story when its condition holds",
       ),
       expect.stringContaining("Runs after the story when its condition holds"),
     ]);

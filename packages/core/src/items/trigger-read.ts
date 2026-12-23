@@ -430,8 +430,8 @@ function readCases(
 export function readWhen(raw: Json, report: Report): Condition | undefined {
   if (typeof raw === "string") {
     return report(
-      '"when" must be a condition object; write a sentence in "event"',
-      { field: "when", hint: 'put the sentence in "event"' },
+      '"when" must be a condition object; write a sentence in the "event" of a trigger',
+      { field: "when", hint: 'put the sentence in "event" of a trigger' },
     );
   }
   return isRecord(raw)

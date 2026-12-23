@@ -39,39 +39,30 @@ export type StuckTrigger =
 interface StuckNode {
   readonly when?: Condition;
   readonly actions: readonly TriggerAction[];
+  /** States its agent can change to anything. */
+  readonly writes?: readonly string[];
   readonly toResult: (states: readonly string[]) => StuckTrigger;
-}
-
-/** State refs that an active bound agent runtime declares in `writes`. */
-export function agentWritableStates(
-  runtimes: ReadonlyMap<string, Runtime>,
-): ReadonlySet<string> {
-  const out = new Set<string>();
-  for (const rt of runtimes.values()) {
-    if (rt.agent === undefined) continue;
-    for (const ref of rt.writes.states) out.add(ref);
-  }
-  return out;
 }
 
 /** Code can change any state of its package. Bound agents can only change their declared `writes`. */
 export function stuckTriggers(
   items: ReadonlyMap<string, Item>,
   hasCode: (pkg: string) => boolean,
-  writableStates?: ReadonlySet<string>,
+  runtimes: ReadonlyMap<string, Runtime>,
 ): StuckTrigger[] {
   const changes = new Map<string, { path: string; value?: Json }[]>();
+  const change = (ref: string, by: { value?: Json }) => {
+    const { state, path } = split(ref);
+    const known = changes.get(state) ?? [];
+    changes.set(state, known);
+    known.push({ path: path.join("."), ...by });
+  };
 
   /** Every value it can have, or undefined when that is not known. */
   const possible = (ref: string): readonly Json[] | undefined => {
     const { state, path } = split(ref);
     const item = items.get(state);
-    if (
-      item?.type !== "state" ||
-      !item.byOwner ||
-      hasCode(item.package) ||
-      writableStates?.has(state)
-    )
+    if (item?.type !== "state" || !item.byOwner || hasCode(item.package))
       return undefined;
     const values = [
       path.reduce<Json>(
@@ -120,11 +111,13 @@ export function stuckTriggers(
         },
         [],
       );
-    } else if (item.type === "runtime" && item.when) {
+    } else if (item.type === "runtime") {
+      const bound = runtimes.get(item.ref);
       waiting.set(
         {
           when: item.when,
           actions: [],
+          writes: bound?.agent === undefined ? [] : bound.writes.states,
           toResult: (states) => ({ kind: "runtime", item, states }),
         },
         [],
@@ -148,7 +141,7 @@ export function stuckTriggers(
     }
   }
 
-  // What one trigger or effect sets can be what the next one waits for.
+  // What one trigger, effect or agent sets can be what the next one waits for.
   for (let left = -1; left !== waiting.size;) {
     left = waiting.size;
     for (const node of waiting.keys()) {
@@ -159,15 +152,11 @@ export function stuckTriggers(
       }
       waiting.delete(node);
       for (const action of node.actions) {
-        if (action.kind !== "set" && action.kind !== "add") continue;
-        const { state, path } = split(action.state);
-        const known = changes.get(state) ?? [];
-        changes.set(state, known);
-        known.push({
-          path: path.join("."),
-          ...(action.kind === "set" ? { value: action.value } : {}),
-        });
+        if (action.kind === "set")
+          change(action.state, { value: action.value });
+        else if (action.kind === "add") change(action.state, {});
       }
+      for (const state of node.writes ?? []) change(state, {});
     }
   }
   return [...waiting]

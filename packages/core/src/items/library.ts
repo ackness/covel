@@ -47,7 +47,7 @@ import {
   validatePackageChecks,
   type RuntimeExports,
 } from "./runtime-resolve.js";
-import { agentWritableStates, stuckTriggers } from "./stuck.js";
+import { stuckTriggers } from "./stuck.js";
 import { readEffectBody } from "./trigger-read.js";
 import {
   mergeReplacedTrigger,
@@ -547,7 +547,7 @@ function assemble(
   for (const stuck of stuckTriggers(
     items,
     (pkg) => active.get(pkg)?.hasCode ?? false,
-    agentWritableStates(base.runtimes),
+    base.runtimes,
   )) {
     const namesText = stuck.states.map((s) => `"${s}"`).join(" or ");
     if (stuck.kind !== "effect") {
@@ -557,7 +557,7 @@ function assemble(
         `"when" can never hold: nothing ever gives ${namesText} such a value`,
         {
           field: "when",
-          hint: 'it is locked with "by: owner", so a trigger of its package has to set it',
+          hint: 'it is locked with "by: owner", so a trigger, effect or agent of its package has to set it',
           notice: true,
         },
       );
@@ -568,7 +568,7 @@ function assemble(
         `"when" of effect "${stuck.field}" can never hold: nothing ever gives ${namesText} such a value`,
         {
           field: stuck.field,
-          hint: 'it is locked with "by: owner", so a trigger or effect of its package has to set it',
+          hint: 'it is locked with "by: owner", so a trigger, effect or agent of its package has to set it',
           notice: true,
         },
       );
