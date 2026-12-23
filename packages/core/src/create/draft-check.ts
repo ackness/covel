@@ -16,6 +16,7 @@ import {
   type Problem,
   type TypeItem,
 } from "../types.js";
+import { isRecord } from "../values.js";
 import {
   CODE_FILE,
   examplesRequirementErrors,
@@ -77,6 +78,7 @@ export interface DraftCheckOptions {
   readonly plugins: readonly LoadedPackage[];
   readonly pluginTypes: readonly TypeItem[];
   readonly author?: AuthorOwned;
+  readonly hasCode?: boolean;
   /** Items that an earlier run took and nobody touched in this one. */
   readonly isUntouched: (id: string) => boolean;
   /** Why an earlier row does not fit its plugin table any more. */
@@ -139,6 +141,32 @@ const canRead = (pkgId: string, entry: PackageItem): boolean =>
       ],
     ]),
   ).problems.some((p) => p.level === "error");
+
+/** Keeps disk `code/index.js` when no code comes from the document while a function runtime remains. */
+export function keepDiskCode(
+  data: PackageData,
+  diskCode: string | undefined,
+  extra?: PackageFiles | LoadedPackage,
+): PackageData {
+  if (
+    typeof data.code === "string" ||
+    diskCode === undefined ||
+    data.kind === "world"
+  )
+    return data;
+  const extraPkg =
+    extra &&
+    ("items" in extra
+      ? extra
+      : loadExtraPackage(String(data.id ?? "pkg"), extra));
+  const hasFn =
+    (Array.isArray(data.items) &&
+      data.items.some(
+        (i) => isRecord(i) && i.type === "runtime" && i.function !== undefined,
+      )) ||
+    extraPkg?.items.some((i) => i.type === "runtime" && i.fn !== undefined);
+  return hasFn ? { ...data, code: diskCode } : data;
+}
 
 export function loadPackageLibs(
   data: PackageData,
@@ -230,7 +258,11 @@ function draftIssues(options: DraftCheckOptions): DraftIssue[] {
   }
   const { loaded, alone, withPlugins, libraries, targetWorld, extraSecrets } =
     loadPackageLibs(
-      fromPackageMap(draftMap),
+      keepDiskCode(
+        fromPackageMap(draftMap),
+        options.hasCode ? "" : undefined,
+        author?.extraPkg,
+      ),
       author?.extraFiles ?? new Map(),
       plugins,
     );

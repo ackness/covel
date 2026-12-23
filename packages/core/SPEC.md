@@ -1058,10 +1058,11 @@ checklist, and runs one flow for all three:
   (excluding `#ref` references; own secrets are allowed). Hand edits to
   `code/index.js` merge as one whole-file unit alongside `package.yaml`
   (recorded inside `was` in `idea.record.yaml`, with `--keep`/`--drop` conflict
-  resolution and crash-safe ordering); removing all function runtimes clears
-  `code` and deletes `code/index.js` (or reports a conflict if hand-edited), and
-  live examples re-run against the disk `code/index.js` whenever `--allow-code`
-  is passed.
+  resolution and crash-safe ordering); removing the last function runtime clears
+  `code` and deletes `code/index.js` once no hand-edited or author-owned
+  function runtime remains (or reports a conflict if `code/index.js` was
+  hand-edited), and live examples re-run against the disk `code/index.js`
+  whenever `--allow-code` is passed.
 - **Characters with `acts`:** characters whose thoughts, withholding, or
   independent decisions are described get `acts` (checked against secret item
   names and noted in the checklist for extra model calls); ordinary characters

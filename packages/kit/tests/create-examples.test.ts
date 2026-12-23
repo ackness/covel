@@ -682,6 +682,181 @@ describe("kit covel create: --allow-code, code/index.js conflicts, and crash rec
     expect(existsSync(path.join(conflictDir, CODE_FILE))).toBe(false);
   });
 
+  it.each<{
+    readonly label: string;
+    readonly setup: (dir: string) => void;
+    readonly overwrite?: boolean;
+    readonly needsKeep?: boolean;
+  }>([
+    {
+      label: "hand-edited doc function runtime kept via --keep",
+      setup: (dir) => {
+        const pkgPath = path.join(dir, GENERATED_PACKAGE_FILE);
+        writeFileSync(
+          pkgPath,
+          readFileSync(pkgPath, "utf8").replace(
+            "返回玩家负重。",
+            "手改后的负重说明。",
+          ),
+        );
+      },
+      needsKeep: true,
+    },
+    {
+      label: "hand-added at:check runtime in package.yaml",
+      setup: (dir) => {
+        const codePath = path.join(dir, CODE_FILE);
+        writeFileSync(
+          codePath,
+          `${readFileSync(codePath, "utf8")}export function handCheck({ after }) { if (after.length > 5) return "太多"; }\n`,
+        );
+        const pkgPath = path.join(dir, GENERATED_PACKAGE_FILE);
+        writeFileSync(
+          pkgPath,
+          `${readFileSync(pkgPath, "utf8")}  - type: runtime\n    id: hand-check\n    description: 手写检查。\n    at: check\n    on: give\n    function: handCheck\n`,
+        );
+      },
+    },
+    {
+      label: "at:check runtime in extra.yaml even with --overwrite",
+      setup: (dir) => {
+        const codePath = path.join(dir, CODE_FILE);
+        writeFileSync(
+          codePath,
+          `${readFileSync(codePath, "utf8")}export function extraCheck({ after }) { if (after.length > 5) return "太多"; }\n`,
+        );
+        writeFileSync(
+          path.join(dir, "extra.yaml"),
+          "items:\n  - type: runtime\n    id: extra-check\n    description: 额外文件检查。\n    at: check\n    on: give\n    function: extraCheck\n",
+        );
+      },
+      overwrite: true,
+    },
+    {
+      label: "hand-added non-check function runtime in package.yaml",
+      setup: (dir) => {
+        const pkgPath = path.join(dir, GENERATED_PACKAGE_FILE);
+        writeFileSync(
+          pkgPath,
+          `${readFileSync(pkgPath, "utf8")}  - type: runtime\n    id: hand-weigh\n    description: 手写称重。\n    read: [thing]\n    function: weigh\n`,
+        );
+      },
+    },
+  ])(
+    "keeps code/index.js while a function runtime remains ($label), stays conflict-free on next organize, and deletes code after --drop",
+    async ({ setup, overwrite, needsKeep }) => {
+      const plainIdea = "通用轻装插件：只写一条提醒，不需要计算重量。\n";
+      const plainDraft = (extraItems: Json[] = []): Record<string, Json> => ({
+        package: {
+          id: "bag",
+          name: "轻装提醒",
+          language: "zh-CN",
+          kind: "plugin",
+          why: "通用插件",
+          description: "纯文字提醒。",
+        },
+        items: [
+          {
+            from: [1],
+            item: {
+              type: "note",
+              id: "light",
+              name: "轻装",
+              text: "轻装上阵。",
+            },
+          },
+          ...extraItems,
+        ],
+        examples: [],
+        done: true,
+      });
+
+      const dir = makeDir();
+      writeFileSync(path.join(dir, IDEA_FILE), BAG_IDEA);
+      const created = await runCreate({
+        dir,
+        allowCode: true,
+        model: scriptedModel([draft(bagDraft(1000))]),
+      });
+      expect(created.exitCode, created.stderr).toBe(0);
+
+      setup(dir);
+      const savedCode = readFileSync(path.join(dir, CODE_FILE), "utf8");
+      writeFileSync(path.join(dir, IDEA_FILE), plainIdea);
+
+      const first = await runCreate({
+        dir,
+        allowCode: true,
+        overwrite,
+        model: scriptedModel([draft(plainDraft())]),
+      });
+      expect(first.exitCode, first.stderr).toBe(0);
+
+      if (needsKeep) {
+        expect(first.stdout).toContain("冲突");
+        const kept = await runCreate({ dir, keep: ["1"] });
+        expect(kept.exitCode, kept.stderr).toBe(0);
+      } else if (first.stdout.includes("冲突")) {
+        // When code/index.js itself was also hand-edited alongside a hand-added runtime, keeping it succeeds too.
+        const kept = await runCreate({ dir, keep: ["1"] });
+        expect(kept.exitCode, kept.stderr).toBe(0);
+      }
+      expect(existsSync(path.join(dir, CODE_FILE))).toBe(true);
+      expect(readFileSync(path.join(dir, CODE_FILE), "utf8")).toBe(savedCode);
+
+      // Re-organizing again after keeping the code must not report new conflicts or delete code/index.js.
+      writeFileSync(
+        path.join(dir, IDEA_FILE),
+        `${plainIdea}\n再加一条普通提示。\n`,
+      );
+      const next = await runCreate({
+        dir,
+        allowCode: true,
+        model: scriptedModel([
+          draft(
+            plainDraft([
+              {
+                from: [2],
+                item: {
+                  type: "note",
+                  id: "tip",
+                  name: "提示",
+                  text: "再加一条普通提示。",
+                },
+              },
+            ]),
+          ),
+        ]),
+      });
+      expect(next.exitCode, next.stderr).toBe(0);
+      expect(next.stdout).not.toContain("冲突");
+      expect(readFileSync(path.join(dir, CODE_FILE), "utf8")).toBe(savedCode);
+
+      if (needsKeep) {
+        // Dropping the hand-edited runtime leaves no function runtimes, so code/index.js must be deleted.
+        const dropDir = makeDir();
+        writeFileSync(path.join(dropDir, IDEA_FILE), BAG_IDEA);
+        await runCreate({
+          dir: dropDir,
+          allowCode: true,
+          model: scriptedModel([draft(bagDraft(1000))]),
+        });
+        setup(dropDir);
+        writeFileSync(path.join(dropDir, IDEA_FILE), plainIdea);
+        const clash = await runCreate({
+          dir: dropDir,
+          allowCode: true,
+          model: scriptedModel([draft(plainDraft())]),
+        });
+        expect(clash.exitCode, clash.stderr).toBe(0);
+        expect(clash.stdout).toContain("冲突");
+        const dropped = await runCreate({ dir: dropDir, drop: ["1"] });
+        expect(dropped.exitCode, dropped.stderr).toBe(0);
+        expect(existsSync(path.join(dropDir, CODE_FILE))).toBe(false);
+      }
+    },
+  );
+
   it("reports foreign secret leaks in code/index.js as notices in covel check while ignoring #refs and own secrets", () => {
     const worldDir = makeDir();
     writeFileSync(

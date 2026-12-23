@@ -8,6 +8,7 @@ import { say } from "./choices.js";
 import {
   exposedSecretThings,
   isRecordReady,
+  keepDiskCode,
   loadPackageLibs,
   problemIssue,
   worldProblems,
@@ -82,16 +83,21 @@ export function planPackage(opts: {
     return { unconfirm: false, record: { ...behind, ...open } };
   }
 
-  const packageYaml = formatPackageYaml(merged.data);
+  const finalData = keepDiskCode(
+    merged.data,
+    diskCode ?? codeOf(disk),
+    extraFiles,
+  );
+  const packageYaml = formatPackageYaml(finalData);
   const pkgChanged = !(disk
-    ? samePackageData(withoutCode(merged.data), withoutCode(disk))
+    ? samePackageData(withoutCode(finalData), withoutCode(disk))
     : packageYaml === diskText);
-  const nextCode = codeOf(merged.data);
+  const nextCode = codeOf(finalData);
   const codeChanged = nextCode !== (diskCode ?? codeOf(disk));
   if (!pkgChanged && !codeChanged) {
     return { unconfirm: !base || !samePackageData(base, next), record };
   }
-  const problems = mergedProblems(merged.data, disk, extraFiles, plugins);
+  const problems = mergedProblems(finalData, disk, extraFiles, plugins);
   if (problems.length > 0) {
     const list = problems.join("\n");
     return {

@@ -73,6 +73,7 @@ export interface DraftOptions {
   readonly pluginTypes: readonly TypeItem[];
   readonly officialPlugins?: readonly AvailablePlugin[];
   readonly allowCode?: boolean;
+  readonly hasCode?: boolean;
   /** The last run, without what the document has settled since. */
   readonly last?: CreateRecord;
   /** Current parsed `package.yaml` on disk (omitted on first run or `--overwrite`). */
@@ -358,6 +359,7 @@ export class Draft {
       plugins: this.options.plugins,
       pluginTypes: this.effectivePluginTypes(),
       author: this.author,
+      hasCode: this.options.hasCode,
       isUntouched: (id) => this.kept.get(id)?.untouched === true,
       misfitOf: (id) => this.kept.get(id)?.misfit,
       allowMaterial,

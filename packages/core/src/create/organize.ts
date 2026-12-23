@@ -52,6 +52,7 @@ export async function organize(
   const { targetWorld, withPlugins, pluginTypes } = inspected;
   const { idea, record, disk, extraFiles, officialPlugins, allowCode } =
     options;
+  const hasCode = options.hasCode === true || disk?.code !== undefined;
   const draft = new Draft({
     idea,
     paragraphs,
@@ -60,6 +61,7 @@ export async function organize(
     pluginTypes,
     officialPlugins,
     allowCode,
+    hasCode,
     last: record && withoutSettled(record, idea, disk),
     disk,
     extraFiles,
@@ -70,10 +72,7 @@ export async function organize(
     if (staticStop) return { ok: false, error: staticStop };
   }
   if (draft.isUpToDate()) return { ok: true, record: draft.toRecord() };
-  if (
-    !allowCode &&
-    (record?.code !== undefined || disk?.code !== undefined || options.hasCode)
-  ) {
+  if (!allowCode && (record?.code !== undefined || hasCode)) {
     return {
       ok: false,
       needsAllowCode: true,
