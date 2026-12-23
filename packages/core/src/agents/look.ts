@@ -36,7 +36,7 @@ import {
   type StateItem,
 } from "../types.js";
 import { isRecord } from "../values.js";
-import type { RuntimeRegistry } from "./runtimes.js";
+import { isRunnableRuntime, type RuntimeRegistry } from "./runtimes.js";
 
 const LOOK_LIMIT = 8;
 const LOOK_BUDGET = 6_000;
@@ -102,7 +102,7 @@ function findCallRuntime(
   const res = lib.resolveRuntime(raw);
   if (!res.ok) return undefined;
   const rt = lib.runtimes.get(res.ref);
-  return rt?.at === "call" && rt.fn !== undefined ? rt : undefined;
+  return rt?.at === "call" && isRunnableRuntime(rt) ? rt : undefined;
 }
 
 function pushAbout(
@@ -297,7 +297,7 @@ export function handleLook(input: Json, ctx: LookContext): string {
     });
   }
   for (const rt of lib.runtimes.values()) {
-    if (rt.at !== "call" || rt.fn === undefined) continue;
+    if (rt.at !== "call" || !isRunnableRuntime(rt)) continue;
     const key = `runtime:${rt.ref}`;
     const desc = rt.description ?? "";
     docs.push({ ref: key, title: rt.id, text: desc });

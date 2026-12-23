@@ -259,7 +259,7 @@ export function fieldsToJsonSchema(
   };
 }
 
-function specToSchema(spec: ValueSpec): Readonly<Record<string, Json>> {
+export function specToSchema(spec: ValueSpec): Readonly<Record<string, Json>> {
   if (spec.kind === "number")
     return {
       type: "number",

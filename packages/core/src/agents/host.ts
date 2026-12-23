@@ -76,6 +76,7 @@ export interface HostTurnOptions {
   readonly budget: CallBudget;
   readonly signal: AbortSignal;
   readonly codeMs: number;
+  readonly settleMs?: number;
   readonly opening?: { readonly startItem: Item; readonly playerLine?: string };
 }
 
@@ -347,6 +348,9 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
     random,
     signal,
     codeMs: opts.codeMs,
+    settleMs: opts.settleMs,
+    model: opts.model,
+    hostBudget: budget,
     judge: opts.judge,
     askCounts: opts.askCounts,
     language: opts.language,

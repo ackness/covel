@@ -526,7 +526,14 @@ function assemble(
   resolveEffects(active, items, triggerScopeFor, problems);
   for (const stuck of stuckTriggers(
     items,
-    (pkg) => active.get(pkg)?.hasCode ?? false,
+    (pkg) =>
+      (active.get(pkg)?.hasCode ?? false) ||
+      [...base.runtimes.values()].some(
+        (r) =>
+          r.package === pkg &&
+          r.agent !== undefined &&
+          r.writes.states.length > 0,
+      ),
   )) {
     const namesText = stuck.states.map((s) => `"${s}"`).join(" or ");
     if (stuck.kind === "trigger") {

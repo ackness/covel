@@ -371,20 +371,19 @@ type RuntimeImpl = "function" | "agent";
 interface RuntimeFieldRule {
   readonly ats: readonly RuntimeAt[];
   readonly impls?: readonly RuntimeImpl[];
-  readonly notSupported?: true;
 }
 
 /** Single authority for which `runtime` fields fit each `at` and implementation kind. */
 const RUNTIME_FIELD_RULES: Readonly<Record<string, RuntimeFieldRule>> = {
-  agent: { ats: ["call", "after"], notSupported: true },
+  agent: { ats: ["call", "after"] },
   on: { ats: ["check"], impls: ["function"] },
   input: { ats: ["call"] },
   read: { ats: ["call", "player", "after"] },
   writes: { ats: ["call", "player", "after"] },
   creates: { ats: ["call", "player", "after"] },
   asks: { ats: ["call", "after"], impls: ["function"] },
-  tools: { ats: ["call", "after"], impls: ["agent"], notSupported: true },
-  output: { ats: ["call", "after"], impls: ["agent"], notSupported: true },
+  tools: { ats: ["call", "after"], impls: ["agent"] },
+  output: { ats: ["call", "after"], impls: ["agent"] },
 };
 
 const formatRuntimeScope = (rule: RuntimeFieldRule): string => {
@@ -408,7 +407,6 @@ function readRuntime(
   const hasFn = r.raw("function") !== undefined;
   const hasAgent = r.raw("agent") !== undefined;
   const fn = hasFn ? r.text("function")?.trim() : undefined;
-  if (hasAgent) r.text("agent");
   if (!hasFn && !hasAgent) {
     report(
       at === "check" || at === "player"
@@ -445,11 +443,13 @@ function readRuntime(
         { field },
       );
       badFields.add(field);
-    } else if (rule.notSupported) {
-      report(`"${field}" is not supported yet`, { field });
-      badFields.add(field);
     }
   }
+
+  const agent =
+    hasAgent && !hasFn && !badFields.has("agent")
+      ? r.text("agent")?.trim()
+      : undefined;
 
   const description =
     r.raw("description") !== undefined
@@ -481,7 +481,14 @@ function readRuntime(
       ? (parseFields(r.raw("input")!, subReport(report, "input")) ?? {})
       : {};
 
-  const readList = (field: "read" | "writes" | "creates"): string[] => {
+  const output: FieldSpecs | undefined =
+    !badFields.has("output") && r.raw("output") !== undefined
+      ? parseFields(r.raw("output")!, subReport(report, "output"))
+      : undefined;
+
+  const readList = (
+    field: "read" | "writes" | "creates" | "tools",
+  ): string[] => {
     if (badFields.has(field) || r.raw(field) === undefined) return [];
     const out: string[] = [];
     for (const entry of r.texts(field) ?? []) {
@@ -494,12 +501,19 @@ function readRuntime(
   const read = readList("read");
   const writes = readList("writes");
   const creates = readList("creates");
+  const tools = readList("tools");
   const asks =
     !badFields.has("asks") && r.raw("asks") !== undefined
       ? r.number("asks", true, 1)
       : undefined;
 
-  if (!at || !fn || fn === "default" || hasAgent || (at === "check" && !on)) {
+  if (
+    !at ||
+    !impl ||
+    (impl === "function" && (!fn || fn === "default")) ||
+    (impl === "agent" && !agent) ||
+    (at === "check" && !on)
+  ) {
     return undefined;
   }
   return {
@@ -508,12 +522,14 @@ function readRuntime(
     at,
     ...(description !== undefined ? { description } : {}),
     ...(on !== undefined ? { on } : {}),
-    fn,
+    ...(impl === "function" ? { fn } : { agent }),
     input,
     read,
     writes,
     creates,
     ...(asks !== undefined ? { asks } : {}),
+    tools,
+    ...(output !== undefined ? { output } : {}),
   };
 }
 

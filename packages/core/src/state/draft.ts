@@ -177,7 +177,8 @@ function runtimeGiveView(library: Library, rt: Runtime | undefined): Library {
   return restrictLibrary(
     library,
     (i) =>
-      (i.type === "thing" && (!i.secret || i.package === rt.package)) ||
+      (i.type === "thing" &&
+        (!i.secret || (rt.agent === undefined && i.package === rt.package))) ||
       ((i.type === "character" || i.type === "place") &&
         runtimeSeesSecretOrPublic(i, rt)),
   );
@@ -593,16 +594,21 @@ export class Draft {
         return `"${entry.thing}" is a ${thing.type}, not a thing`;
       if (by.kind === "trigger" && thing.secret && fromPkg !== thing.package)
         return "target is not available";
-      if (
-        thing.byOwner &&
-        fromPkg !== thing.package &&
-        !(
-          by.kind === "trigger" &&
-          !thing.secret &&
-          triggerCanWritePackage(fromPkg, thing.package, this.library)
-        )
-      )
-        return `thing "${thing.ref}" is locked (by: owner) and can only be given by package "${thing.package}"`;
+      if (thing.byOwner) {
+        if (by.kind === "runtime" && rt?.agent !== undefined) {
+          return `thing "${thing.ref}" is locked (by: owner); agent runtimes can only use unlocked things`;
+        }
+        if (
+          fromPkg !== thing.package &&
+          !(
+            by.kind === "trigger" &&
+            !thing.secret &&
+            triggerCanWritePackage(fromPkg, thing.package, this.library)
+          )
+        ) {
+          return `thing "${thing.ref}" is locked (by: owner) and can only be given by package "${thing.package}"`;
+        }
+      }
 
       const fRes = resolveEnd(entry.from);
       if (!fRes.ok) return formatUnresolved(fRes, withHint);

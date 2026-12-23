@@ -323,8 +323,10 @@ export interface RuntimeItem extends ItemBase {
   readonly description?: string;
   /** Only for `at: check`: "give" or a state ref (resolved by buildLibrary). */
   readonly on?: string;
-  /** Named export in `code/index.js`. */
-  readonly fn: string;
+  /** Named export in `code/index.js` (mutually exclusive with `agent`). */
+  readonly fn?: string;
+  /** Author prompt for an agent runtime (mutually exclusive with `fn`). */
+  readonly agent?: string;
   /** Only for `at: call`. */
   readonly input: FieldSpecs;
   /** Raw `read` entries as authored. */
@@ -335,6 +337,10 @@ export interface RuntimeItem extends ItemBase {
   readonly creates: readonly string[];
   /** Max `ctx.ask` judge queries per turn for this runtime (function `call`/`after` only). */
   readonly asks?: number;
+  /** Raw `tools` entries as authored (agent `call`/`after` only: own `call` function IDs). */
+  readonly tools: readonly string[];
+  /** Declared structured output fields (agent `call`/`after` only). */
+  readonly output?: FieldSpecs;
 }
 /** Any other type, defined by a package or by nobody. */
 export interface OtherItem extends ItemBase {
@@ -585,8 +591,14 @@ export interface Runtime {
   readonly writes: RuntimeWrites;
   readonly creates: RuntimeCreates;
   readonly asks?: number;
-  /** Bound JS function when code was loaded (absent in "unchecked" mode). */
+  /** Bound JS function when code was loaded (absent in "unchecked" mode and for agents). */
   readonly fn?: RuntimeFn | StateCheckFn | GiveCheckFn;
+  /** Author prompt when this runtime is an agent (absent for function runtimes). */
+  readonly agent?: string;
+  /** Resolved full refs of own `at: call` function runtimes usable as tools (for agents). */
+  readonly tools: readonly string[];
+  /** Declared structured output fields (for agents; absent means free-text reply). */
+  readonly output?: FieldSpecs;
 }
 
 // ----------------------------------------------------------------- library

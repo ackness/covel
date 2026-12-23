@@ -162,7 +162,8 @@ describe("runtime contract section 1: parsing, named exports, unsupported fields
     expect(lib.runtimes.get("p#player-rt")?.at).toBe("player");
     expect(errFor("player-asks")[0]?.message).toContain("at: call");
     expect(errFor("player-input")[0]?.message).toContain("at: call");
-    expect(errFor("agent-rt")[0]?.message).toContain("not supported yet");
+    expect(errFor("agent-rt")).toEqual([]);
+    expect(lib.runtimes.get("p#agent-rt")?.agent).toBe("Do something.");
     expect(errFor("creates-rt")).toEqual([]);
     expect(lib.runtimes.get("p#creates-rt")?.creates).toEqual({
       kinds: ["note"],

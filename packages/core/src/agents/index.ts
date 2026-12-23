@@ -1,5 +1,6 @@
 export * from "./runtimes.js";
 export * from "./runtime.js";
+export * from "./runtime-agent.js";
 export * from "./budget.js";
 export * from "./choices.js";
 export * from "./host.js";

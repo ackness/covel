@@ -20,20 +20,26 @@ export interface RuntimeRegistry {
   readonly toolNameOf: ReadonlyMap<string, string>;
 }
 
+export const isRunnableRuntime = (r: Runtime): boolean =>
+  r.fn !== undefined || r.agent !== undefined;
+
 const activeCallRuntimes = (library: Library): Runtime[] =>
   [...library.runtimes.values()]
-    .filter((r) => r.at === "call" && r.fn !== undefined)
+    .filter((r) => r.at === "call" && isRunnableRuntime(r))
     .sort((a, b) => cmpRef(a.ref, b.ref));
 
-/** Assigns tool names once per game from all active `at: call` runtimes in code-point ref order. */
-export function buildRuntimeRegistry(library: Library): RuntimeRegistry {
-  const all = activeCallRuntimes(library);
+/** Assigns unique valid model tool names to `runtimes` in code-point ref order, avoiding `reserved`. */
+export function buildRuntimeToolRegistry(
+  runtimes: readonly Runtime[],
+  reserved: ReadonlySet<string>,
+): RuntimeRegistry {
+  const all = [...runtimes].sort((a, b) => cmpRef(a.ref, b.ref));
   const counts = new Map<string, number>();
   for (const r of all) counts.set(r.id, (counts.get(r.id) ?? 0) + 1);
 
   const byToolName = new Map<string, Runtime>();
   const toolNameOf = new Map<string, string>();
-  const used = new Set<string>(HOST_KERNEL_TOOLS);
+  const used = new Set<string>(reserved);
 
   for (const r of all) {
     const bare =
@@ -56,6 +62,14 @@ export function buildRuntimeRegistry(library: Library): RuntimeRegistry {
     toolNameOf.set(r.ref, name);
   }
   return { byToolName, toolNameOf };
+}
+
+/** Assigns tool names once per game from all active `at: call` runtimes in code-point ref order. */
+export function buildRuntimeRegistry(library: Library): RuntimeRegistry {
+  return buildRuntimeToolRegistry(
+    activeCallRuntimes(library),
+    HOST_KERNEL_TOOLS,
+  );
 }
 
 export function selectInitialRuntimes(

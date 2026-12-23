@@ -542,6 +542,8 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
             await runAfterRuntimes(settleDraft, {
               random,
               codeMs: limits.codeMs,
+              settleMs: limits.settleMs,
+              model: models.host,
               judge: judgeModel,
               askCounts: askCountsFor(turn),
               language,
@@ -674,6 +676,7 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
       budget,
       signal,
       codeMs: limits.codeMs,
+      settleMs: limits.settleMs,
       opening: prepared
         ? { startItem: prepared.startItem, playerLine: prepared.playerLine }
         : undefined,

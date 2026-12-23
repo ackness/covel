@@ -1,6 +1,7 @@
 export {
   fieldsToJsonSchema,
   readFields,
+  specToSchema,
   type ReadFieldsResult,
 } from "./fields.js";
 export {

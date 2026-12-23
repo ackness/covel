@@ -1,5 +1,6 @@
 /** Builds host messages for prompt caching (fair-share static system + history + turn user). */
 import { hostRules } from "../agents/prompts.js";
+import { isRunnableRuntime } from "../agents/runtimes.js";
 import { createSearch } from "../search.js";
 import {
   openingStock,
@@ -68,7 +69,7 @@ const isSearchable = (i: Item) =>
 function buildPackageBody(pkg: PackageInfo, lib: Library): string {
   const items = [...lib.items.values()].filter((i) => i.package === pkg.id);
   const callRuntimes = [...lib.runtimes.values()].filter(
-    (r) => r.package === pkg.id && r.at === "call" && r.fn !== undefined,
+    (r) => r.package === pkg.id && r.at === "call" && isRunnableRuntime(r),
   );
   const heading = (title: string, lines: readonly string[]) =>
     lines.length > 0 ? `${title}\n${lines.join("\n")}` : undefined;

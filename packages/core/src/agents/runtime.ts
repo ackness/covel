@@ -18,7 +18,6 @@ import {
   type Draft,
 } from "../state/index.js";
 import {
-  hasStoryThisTurn,
   publicEffectFailure,
   runConditionTriggers,
   runEffect,
@@ -29,11 +28,9 @@ import {
   type Actor,
   type AfterEvent,
   type CodeItem,
-  type DecisionModel,
   type Item,
   type Json,
   type Library,
-  type Model,
   type Runtime,
   type RuntimeContext,
   type RuntimeFn,
@@ -42,26 +39,21 @@ import {
 import { isRecord, misfitFields, sameJson, toJson } from "../values.js";
 import { abortError, withSignal } from "./budget.js";
 import { askJudge, normalizeAskRequest } from "./judge.js";
+import {
+  emitReturnMessages,
+  readRuntimeStory,
+  runAgentRuntime,
+  type RuntimeCallOutcome,
+  type RuntimeEnv,
+} from "./runtime-agent.js";
 import { createFromRuntime } from "./runtime-create.js";
+import { isRunnableRuntime } from "./runtimes.js";
 
-const MAX_NOTICE = 300;
-const MAX_TELL = 1_000;
+export type { RuntimeCallOutcome, RuntimeEnv };
+
 const ITEM_READ_KINDS = new Set<string>(
   READ_KINDS.filter((k) => k !== "story"),
 );
-
-export interface RuntimeEnv {
-  readonly random: () => number;
-  readonly signal?: AbortSignal;
-  readonly codeMs: number;
-  readonly judge?: Model | DecisionModel;
-  /** Mutable per-turn counter keyed by runtime ref (survives sub-draft rollbacks). */
-  readonly askCounts?: Map<string, number>;
-  readonly language?: string;
-}
-
-export type RuntimeCallOutcome =
-  { readonly output: Json } | { readonly error: string };
 
 function matchReadableType(rawType: string, rt: Runtime): string | undefined {
   if (rt.reads.types.includes(rawType)) return rawType;
@@ -375,7 +367,8 @@ function makeContext(
         ? await askJudge({ model: env.judge, request: req, signal })
         : { answer: null };
       if (!closed()) {
-        outerDraft.push({
+        // Log directly onto the outermost draft so `asked` survives nested tool/agent rollbacks.
+        (env.askDraft ?? outerDraft).push({
           type: "asked",
           runtime: rt.ref,
           question: req.question,
@@ -394,45 +387,9 @@ function makeContext(
           `Runtime "${rt.ref}" is not allowed to read story; add "story" to "read"`,
         );
       }
-      const last = sub.state.stories.at(-1);
-      if (!last) return undefined;
-      const earlier = sub.state.stories.slice(0, -1).flatMap((s) => {
-        const summary = sub.state.summaries.get(s.turn);
-        return summary !== undefined ? [{ turn: s.turn, summary }] : [];
-      });
-      return {
-        turn: last.turn,
-        actions: last.actions.map((a) => ({
-          ...(a.character !== undefined ? { character: a.character } : {}),
-          text: a.text,
-        })),
-        text: last.text,
-        earlier,
-      };
+      return readRuntimeStory(sub);
     },
   };
-}
-
-function emitReturnMessages(sub: Draft, rt: Runtime, value: Json): void {
-  if (!isRecord(value)) return;
-  const notice = typeof value.notice === "string" ? value.notice.trim() : "";
-  if (notice) {
-    sub.push({
-      type: "notice",
-      from: rt.ref,
-      text: notice.slice(0, MAX_NOTICE),
-    });
-  }
-  const tell = typeof value.tell === "string" ? value.tell.trim() : "";
-  if (tell) {
-    sub.push({
-      type: "tell",
-      from: rt.ref,
-      text: tell.slice(0, MAX_TELL),
-      // Tells emitted before this turn's story (e.g. a `call` runtime) are delivered next turn.
-      ...(hasStoryThisTurn(sub) ? {} : { nextTurn: true as const }),
-    });
-  }
 }
 
 /**
@@ -544,13 +501,22 @@ export async function invokeCallRuntime(
     return { output: copyJson(prior.output) };
   }
 
-  const res = await runRuntimeFn(draft, runtime, input, env);
+  const res =
+    runtime.agent !== undefined
+      ? await runAgentRuntime(
+          draft,
+          runtime,
+          { kind: "call", input },
+          env,
+          invokeCallRuntime,
+        )
+      : await runRuntimeFn(draft, runtime, input, env);
   if ("failure" in res) {
     draft.problems.push({
       level: "error",
       package: runtime.package,
       item: runtime.id,
-      message: `Runtime "${runtime.ref}" ${res.timedOut ? res.failure : `threw: ${res.failure}`}`,
+      message: `Runtime "${runtime.ref}" ${res.timedOut ? res.failure : `${runtime.agent !== undefined ? "failed" : "threw"}: ${res.failure}`}`,
     });
     return {
       error: res.timedOut ? "the runtime timed out" : "the runtime failed",
@@ -601,7 +567,7 @@ function orderPackagesByNeeds(library: Library): string[] {
 /** Active `at: after` runtimes ordered by package dependencies, package ID, then authored order within each package. */
 export function orderAfterRuntimes(library: Library): Runtime[] {
   const afters = [...library.runtimes.values()].filter(
-    (rt) => rt.at === "after" && rt.fn !== undefined,
+    (rt) => rt.at === "after" && isRunnableRuntime(rt),
   );
   return orderPackagesByNeeds(library).flatMap((pkgId) =>
     afters.filter((rt) => rt.package === pkgId),
@@ -647,29 +613,47 @@ export async function runAfterRuntimes(
   draft: Draft,
   env: RuntimeEnv,
 ): Promise<void> {
+  // Each `after` runtime owns its own timeout and step budget, never sharing the host's or keeper's.
+  const afterEnv: RuntimeEnv = {
+    ...env,
+    signal: undefined,
+    hostBudget: undefined,
+  };
   for (const rt of orderAfterRuntimes(draft.library)) {
     const { events, stepRefs } = collectAfterEvents(draft, rt);
-    const res = await runRuntimeFn(
-      draft,
-      rt,
-      { events: events as unknown as Json },
-      env,
+    const onSuccess =
       stepRefs.length > 0
-        ? (sub) => {
+        ? (sub: Draft) => {
             sub.push({
               type: "delivered",
               runtime: rt.ref,
               steps: stepRefs,
             });
           }
-        : undefined,
-    );
+        : undefined;
+    const res =
+      rt.agent !== undefined
+        ? await runAgentRuntime(
+            draft,
+            rt,
+            { kind: "after", events },
+            afterEnv,
+            invokeCallRuntime,
+            onSuccess,
+          )
+        : await runRuntimeFn(
+            draft,
+            rt,
+            { events: events as unknown as Json },
+            afterEnv,
+            onSuccess,
+          );
     if ("failure" in res) {
       draft.problems.push({
         level: "error",
         package: rt.package,
         item: rt.id,
-        message: `After runtime "${rt.ref}" ${res.timedOut ? res.failure : `threw: ${res.failure}`}`,
+        message: `After runtime "${rt.ref}" ${res.timedOut ? res.failure : `${rt.agent !== undefined ? "failed" : "threw"}: ${res.failure}`}`,
       });
     }
   }

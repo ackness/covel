@@ -14,7 +14,7 @@ import { abortError, callModel, type CallBudget } from "./budget.js";
 export interface AgentLoopOptions {
   readonly model: Model;
   readonly initialMessages: readonly ModelMessage[];
-  readonly getTools: () => readonly ModelTool[];
+  readonly getTools: (step: number) => readonly ModelTool[];
   readonly getToolChoice?: (
     step: number,
   ) => "auto" | "none" | { readonly tool: string };
@@ -37,6 +37,10 @@ export interface AgentLoopOptions {
     toolName: string,
     step: number,
   ) => string | undefined;
+  /** When true, the final step uses `getToolChoice(step)` instead of forcing `"none"`. */
+  readonly allowLastStepTool?: boolean;
+  /** Called when a reply under `"auto"` has no tool calls; returning text appends a reminder and continues. */
+  readonly onNoToolCalls?: (step: number) => string | undefined;
 }
 
 export async function runAgentLoop(opts: AgentLoopOptions): Promise<{
@@ -48,9 +52,10 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<{
   for (let step = 0; step < opts.maxSteps; step++) {
     if (opts.signal.aborted) throw abortError(opts.signal.reason);
 
-    const tools = opts.getTools();
+    const tools = opts.getTools(step);
     const toolChoice =
-      step === opts.maxSteps - 1 || opts.budget.remaining() === 0
+      opts.budget.remaining() === 0 ||
+      (step === opts.maxSteps - 1 && !opts.allowLastStepTool)
         ? "none"
         : (opts.getToolChoice?.(step) ?? "auto");
 
@@ -69,7 +74,7 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<{
       const reminder =
         typeof toolChoice === "object"
           ? opts.onSkippedTool?.(toolChoice.tool, step)
-          : undefined;
+          : opts.onNoToolCalls?.(step);
       if (reminder !== undefined) {
         if (reply.text.trim().length > 0 || reply.continuation !== undefined) {
           messages.push({

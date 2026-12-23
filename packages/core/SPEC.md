@@ -614,12 +614,12 @@ Field shorthand is the same everywhere: a kind, or an object with `kind` and its
 limits. Only plugins can define `runtime` items, and a `runtime` cannot set
 `secret: true` or `about`.
 
-| `at`     | Who runs it                                                              | Allowed fields                                                                     |
-| -------- | ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------- |
-| `call`   | The host, as a tool (default when `at` is omitted)                       | `description` (required), `function`, `input`, `read`, `writes`, `creates`, `asks` |
-| `player` | A panel button `button: { text, run: <runtime id> }` (invisible to host) | `description`, `function`, `read`, `writes`, `creates`                             |
-| `after`  | The kernel, once every turn after the keeper                             | `description`, `function`, `read`, `writes`, `creates`, `asks`                     |
-| `check`  | The kernel, before a transfer (`on: give`) or a change to an own state   | `description`, `function`, `on` (required)                                         |
+| `at`     | Who runs it                                                              | Allowed fields                                                                                                               |
+| -------- | ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| `call`   | The host, as a tool (or an agent of this package via `tools`) (default)  | `description` (required), `function` or `agent`, `input`, `read`, `writes`, `creates`, `asks` (fn), `tools`/`output` (agent) |
+| `player` | A panel button `button: { text, run: <runtime id> }` (invisible to host) | `description`, `function`, `read`, `writes`, `creates`                                                                       |
+| `after`  | The kernel, once every turn after the keeper                             | `description`, `function` or `agent`, `read`, `writes`, `creates`, `asks` (fn), `tools`/`output` (agent)                     |
+| `check`  | The kernel, before a transfer (`on: give`) or a change to an own state   | `description`, `function`, `on` (required)                                                                                   |
 
 When a named export is missing or is not a function, that runtime is skipped and
 the rest of the package works — except for `at: check`, where any failure (a bad
@@ -800,6 +800,66 @@ author.
   one that repeats another entry for entry is dropped. A keeper that is asked to
   correct an entry may repeat the others: what is recorded or was stopped does not
   count again, in no other amount either.
+
+### Agent runtimes (`agent`)
+
+A `call` or `after` runtime can use `agent: <prompt>` instead of `function` — no
+`code/` folder is required:
+
+```yaml
+kind: plugin
+id: personal-story
+needs: [quests]
+items:
+  - type: runtime
+    id: weave
+    description: Create a personal quest when the player has none or just made a major choice.
+    agent: |
+      Write one personal quest that follows the people or threads the player cares about.
+      Use only unlocked things as rewards.
+    read: [story, character, place, thing, state, "quests#quest"]
+    creates: ["quests#quest"]
+    writes: [thing]
+```
+
+- **Fields**: `agent` (non-empty prompt text) is mutually exclusive with
+  `function`. `tools` lists IDs of this package's own `at: call` **function**
+  runtimes (referencing an agent, another `at`, another package, or a function
+  that failed to build is an error and disables the agent). `output` uses the
+  same field shorthand as `input`. Writing a type name in an agent's `writes` is
+  an error; execute effects through a `call` function listed in `tools` instead.
+- **Materials**: everything declared in `read` is passed directly in the prompt
+  using the same visibility rules and YAML-shaped JSON as functions (public
+  items plus explicitly named own secrets, marked `[secret]`), one item per
+  line, up to 8,000 characters per category on whole-item boundaries with the
+  omitted count noted. `story` gives the latest full story, players' words, and
+  earlier summaries packed from most recent backwards. Writable states are
+  always included with their current values and rules even when omitted from
+  `read`. `call` agents also receive `input`; `after` agents receive `events`
+  with the same success-only delivery rules as `after` functions. Agents have no
+  lookup tool.
+- **Tools and permissions**: listed `tools` run with each function's own
+  permissions via `call` (their calls do not affect the host's `recentRuntimes`,
+  and colliding names with `change`/`create`/`answer` are renamed automatically);
+  `change` is given when own states are writable; `create` is given when
+  `creates` is set (parameter schema generated from `creates` and type fields,
+  with `{ do: [...] }` effect fields allowing only `give`, `set`, and `add`);
+  `answer` is given when `output` is set. `writes: [thing]` on an agent only
+  allows creating `thing` items with `stock` (checked by `on: give`) and using
+  **public unlocked** things in dynamic rewards (never `by: owner` things, even
+  of its own package — enforced at both creation and execution). Agents have no
+  direct transfer tool.
+- **Execution and failure**: runs on the host model in a forked draft for up to
+  6 model calls (`call` agents spend 1 from the host's turn budget per model
+  call and share the host signal plus `settleMs`; `after` agents have their own
+  6 calls and `settleMs`, unaffected by keeper timeouts). When `output` is set,
+  only a valid `answer` call finishes the run (stopping immediately without
+  running later calls in the same reply; the 6th call offers only `answer` and
+  forces it). Without `output`, the final reply text (possibly empty) is the
+  result and the 6th call offers no tools. `notice` and `tell` in structured
+  results are delivered identically to function returns. Failure rolls back all
+  writes, creates, tool writes, `call` records and `delivered` marks; `asked`
+  judge records from called tools and author-visible problems are preserved.
 
 Code is plain JavaScript that imports nothing but its own files in `code/`. Keep
 everything a game must remember in states: a module variable is shared by all

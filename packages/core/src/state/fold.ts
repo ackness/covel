@@ -473,10 +473,14 @@ export function apply(
     case "call":
       return {
         ...base,
-        recentRuntimes: [
-          event.runtime,
-          ...state.recentRuntimes.filter((r) => r !== event.runtime),
-        ],
+        // Only direct host calls influence which call tools the host sees first next turn.
+        recentRuntimes:
+          event.by.kind === "host"
+            ? [
+                event.runtime,
+                ...state.recentRuntimes.filter((r) => r !== event.runtime),
+              ]
+            : state.recentRuntimes,
         callsByTurn: pushMap(state.callsByTurn, turn, {
           runtime: event.runtime,
           input: event.input,

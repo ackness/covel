@@ -3,7 +3,7 @@
  * package-disabling rule for broken `at: check` runtimes, and resolves
  * `read`/`writes` declarations and function bindings for `runtime` items.
  */
-import { parseRef } from "../refs.js";
+import { isItemId, parseRef } from "../refs.js";
 import {
   CREATE_KINDS,
   READ_KINDS,
@@ -61,24 +61,25 @@ function bindRuntimeExport(
   unchecked: boolean,
   report: Report,
 ): RuntimeFn | StateCheckFn | GiveCheckFn | undefined {
+  const fnName = rt.fn!;
   if (!pkg.hasCode) {
     report(
-      `runtime "${rt.id}" needs function "${rt.fn}" in code/index.js, but package "${pkg.info!.id}" has no code/`,
+      `runtime "${rt.id}" needs function "${fnName}" in code/index.js, but package "${pkg.info!.id}" has no code/`,
       { field: "function" },
     );
     return undefined;
   }
   if (unchecked) return undefined;
-  const val = exports?.get(rt.fn);
+  const val = exports?.get(fnName);
   if (val === undefined) {
-    report(`code/index.js does not export function "${rt.fn}"`, {
+    report(`code/index.js does not export function "${fnName}"`, {
       field: "function",
-      hint: hintOf(nearest(rt.fn, functionExportNames(exports), 1)),
+      hint: hintOf(nearest(fnName, functionExportNames(exports), 1)),
     });
     return undefined;
   }
   if (typeof val !== "function") {
-    report(`export "${rt.fn}" in code/index.js must be a function`, {
+    report(`export "${fnName}" in code/index.js must be a function`, {
       field: "function",
     });
     return undefined;
@@ -259,10 +260,26 @@ export function resolveRuntimes(params: {
       .filter((i) => !UNREADABLE_ITEM_TYPES.has(i.type))
       .map((i) => i.ref);
 
+    const ownRuntimesById = new Map<string, RuntimeItem>();
+    const fnRuntimes: RuntimeItem[] = [];
+    const agentRuntimes: RuntimeItem[] = [];
     for (const rt of pkg.items) {
+      if (rt.type !== "runtime") continue;
+      ownRuntimesById.set(rt.id, rt);
       // Only bind items that actually survived in `items` (skip any displaced by brought entities).
-      if (rt.type !== "runtime" || items.get(rt.ref) !== rt) continue;
-      requestedFns.add(rt.fn);
+      if (items.get(rt.ref) !== rt) continue;
+      if (rt.agent !== undefined) agentRuntimes.push(rt);
+      else fnRuntimes.push(rt);
+    }
+    const ownCallFnIds = [...ownRuntimesById.values()]
+      .filter((r) => r.agent === undefined && r.at === "call")
+      .map((r) => r.id);
+
+    // Resolve function runtimes before agent runtimes so `tools` can verify
+    // that every referenced `at: call` function built cleanly regardless of order.
+    for (const rt of [...fnRuntimes, ...agentRuntimes]) {
+      const isAgent = rt.agent !== undefined;
+      if (!isAgent) requestedFns.add(rt.fn!);
 
       const rep = createReporter(problems, itemWho(rt));
       const kinds: ReadKind[] = [];
@@ -273,6 +290,7 @@ export function resolveRuntimes(params: {
       let writesThing = false;
       const createKinds: CreateKind[] = [];
       const createTypes: string[] = [];
+      const resolvedTools: string[] = [];
       let onRef: string | undefined;
       let boundFn: RuntimeFn | StateCheckFn | GiveCheckFn | undefined;
 
@@ -280,8 +298,8 @@ export function resolveRuntimes(params: {
         onRef = rt.on === "give" ? "give" : `${id}#${parseRef(rt.on!)!.id}`;
         items.set(rt.ref, { ...rt, on: onRef });
         if (!unchecked && ownExports) {
-          boundFn = ownExports.get(rt.fn) as StateCheckFn | GiveCheckFn;
-          usedExports.add(rt.fn);
+          boundFn = ownExports.get(rt.fn!) as StateCheckFn | GiveCheckFn;
+          usedExports.add(rt.fn!);
         }
       } else {
         for (const raw of rt.read) {
@@ -358,7 +376,7 @@ export function resolveRuntimes(params: {
           }
         }
 
-        // Own package states, "thing", and types (own or `needs`) for `ctx.apply`.
+        // Own package states, "thing", and (for functions only) types in scope for `ctx.apply`.
         for (const raw of rt.writes) {
           if (raw === "thing") {
             writesThing = true;
@@ -382,7 +400,20 @@ export function resolveRuntimes(params: {
           const foundType = findType(types, raw, id, {
             allowedPackages: allowedPkgs,
           });
-          if (foundType.ok) {
+          if (
+            isAgent &&
+            (foundType.ok ||
+              foundType.kind === "ambiguous" ||
+              foundType.kind === "outside-needs")
+          ) {
+            rep.report(
+              `agent runtime "${rt.id}" cannot include type "${raw}" in "writes"; apply effects through a "call" function runtime listed in "tools"`,
+              {
+                field: "writes",
+                hint: 'declare a "call" function runtime with that type in "writes" and list its id in "tools"',
+              },
+            );
+          } else if (foundType.ok) {
             if (!writeTypes.includes(foundType.type.ref))
               writeTypes.push(foundType.type.ref);
           } else if (
@@ -393,20 +424,36 @@ export function resolveRuntimes(params: {
             rep.report(message, { field: "writes", hint });
           } else if (p.package !== undefined && p.package !== id) {
             rep.report(
-              `cannot write "${raw}": "writes" only allows states of "${id}", "thing", or types in scope`,
+              isAgent
+                ? `cannot write "${raw}": agent "writes" only allows states of "${id}" or "thing"`
+                : `cannot write "${raw}": "writes" only allows states of "${id}", "thing", or types in scope`,
               { field: "writes" },
             );
           } else if (own) {
-            rep.report(`"${raw}" is a ${own.type}, not a state or type`, {
-              field: "writes",
-            });
+            rep.report(
+              isAgent
+                ? `"${raw}" is a ${own.type}, not a state`
+                : `"${raw}" is a ${own.type}, not a state or type`,
+              { field: "writes" },
+            );
           } else {
-            rep.report(`unknown state or type "${raw}" in "writes"`, {
-              field: "writes",
-              hint: hintOf(
-                nearest(p.id, ["thing", ...ownStateIds, ...allowedTypeIds], 1),
-              ),
-            });
+            rep.report(
+              isAgent
+                ? `unknown state "${raw}" in "writes"`
+                : `unknown state or type "${raw}" in "writes"`,
+              {
+                field: "writes",
+                hint: hintOf(
+                  nearest(
+                    p.id,
+                    isAgent
+                      ? ["thing", ...ownStateIds]
+                      : ["thing", ...ownStateIds, ...allowedTypeIds],
+                    1,
+                  ),
+                ),
+              },
+            );
           }
         }
 
@@ -452,8 +499,78 @@ export function resolveRuntimes(params: {
           }
         }
 
-        boundFn = bindRuntimeExport(pkg, rt, ownExports, unchecked, rep.report);
-        if (boundFn) usedExports.add(rt.fn);
+        if (isAgent) {
+          for (const raw of rt.tools) {
+            if (!isItemId(raw)) {
+              const p = parseRef(raw);
+              if (p?.package !== undefined && p.package !== id) {
+                rep.report(
+                  `tool "${raw}" cannot reference another package "${p.package}"; "tools" only accepts IDs of "call" function runtimes in "${id}"`,
+                  { field: "tools" },
+                );
+              } else if (p?.package === id) {
+                rep.report(
+                  `tool "${raw}" must be a bare runtime ID of "${id}", not a full ref`,
+                  { field: "tools", hint: `use "${p.id}"` },
+                );
+              } else {
+                rep.report(`invalid runtime id "${raw}" in "tools"`, {
+                  field: "tools",
+                });
+              }
+              continue;
+            }
+            const targetRt = ownRuntimesById.get(raw);
+            if (!targetRt) {
+              const other = items.get(`${id}#${raw}`);
+              if (other) {
+                rep.report(
+                  `"${raw}" in "tools" is a ${other.type}, not a "call" function runtime`,
+                  { field: "tools" },
+                );
+              } else {
+                rep.report(`unknown runtime "${raw}" in "tools"`, {
+                  field: "tools",
+                  hint: hintOf(nearest(raw, ownCallFnIds, 1)),
+                });
+              }
+              continue;
+            }
+            if (targetRt.agent !== undefined) {
+              rep.report(
+                `tool "${raw}" is an agent runtime; "tools" only allows "call" function runtimes`,
+                { field: "tools" },
+              );
+              continue;
+            }
+            if (targetRt.at !== "call") {
+              rep.report(
+                `tool "${raw}" has "at: ${targetRt.at}"; "tools" only allows "at: call" function runtimes`,
+                { field: "tools" },
+              );
+              continue;
+            }
+            if (!runtimes.has(targetRt.ref)) {
+              rep.report(
+                `agent runtime "${rt.id}" cannot use tool "${raw}" because function runtime "${targetRt.ref}" failed to build`,
+                { field: "tools" },
+              );
+              continue;
+            }
+            if (!resolvedTools.includes(targetRt.ref)) {
+              resolvedTools.push(targetRt.ref);
+            }
+          }
+        } else {
+          boundFn = bindRuntimeExport(
+            pkg,
+            rt,
+            ownExports,
+            unchecked,
+            rep.report,
+          );
+          if (boundFn) usedExports.add(rt.fn!);
+        }
       }
 
       if (rep.failed()) {
@@ -481,6 +598,9 @@ export function resolveRuntimes(params: {
           },
           ...(rt.asks !== undefined ? { asks: rt.asks } : {}),
           ...(boundFn ? { fn: boundFn } : {}),
+          ...(rt.agent !== undefined ? { agent: rt.agent } : {}),
+          tools: resolvedTools,
+          ...(rt.output !== undefined ? { output: rt.output } : {}),
         });
       }
     }

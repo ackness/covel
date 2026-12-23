@@ -191,16 +191,21 @@ export const makeRuntime = (
     readonly description?: string;
     readonly on?: string;
     readonly fn?: string;
+    readonly agent?: string;
     readonly input?: Readonly<Record<string, Json>>;
     readonly read?: readonly string[];
     readonly writes?: readonly string[];
     readonly creates?: readonly string[];
     readonly asks?: number;
+    readonly tools?: readonly string[];
+    readonly output?: Readonly<Record<string, Json>>;
   } = {},
 ): RuntimeItem => {
   const at = opts.at ?? "call";
   const parsed = opts.input ? readFields(opts.input) : undefined;
   if (parsed && !parsed.ok) throw new Error(parsed.reason);
+  const parsedOut = opts.output ? readFields(opts.output) : undefined;
+  if (parsedOut && !parsedOut.ok) throw new Error(parsedOut.reason);
   return {
     type: "runtime",
     ref: `${pkg}#${id}`,
@@ -218,12 +223,16 @@ export const makeRuntime = (
         ? { description: `Run ${id}.` }
         : {}),
     ...(opts.on !== undefined ? { on: opts.on } : {}),
-    fn: opts.fn ?? id,
+    ...(opts.agent !== undefined
+      ? { agent: opts.agent }
+      : { fn: opts.fn ?? id }),
     input: parsed?.fields ?? {},
     read: opts.read ?? [],
     writes: opts.writes ?? [],
     creates: opts.creates ?? [],
     ...(opts.asks !== undefined ? { asks: opts.asks } : {}),
+    tools: opts.tools ?? [],
+    ...(parsedOut !== undefined ? { output: parsedOut.fields } : {}),
   };
 };
 
