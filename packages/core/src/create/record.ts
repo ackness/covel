@@ -173,7 +173,7 @@ export function hashPluginDefinitions(pkg: LoadedPackage): string {
   return sha256Hex(JSON.stringify(payload));
 }
 
-/** Builds a sorted `id -> definition hash` map for active `--with` packages. Generic plugins ignore worlds. */
+/** Builds a sorted `id -> definition hash` map for active `--with` packages. Only extensions look at a world. */
 export function computePluginHashes(
   plugins: readonly LoadedPackage[],
   authorKind?: AuthorKind,
@@ -182,7 +182,7 @@ export function computePluginHashes(
     .filter(
       (p) =>
         p.info !== undefined &&
-        !(authorKind === "plugin" && p.info.kind === "world"),
+        (p.info.kind === "plugin" || authorKind === "extension"),
     )
     .map((p) => [p.info!.id, hashPluginDefinitions(p)] as const)
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));

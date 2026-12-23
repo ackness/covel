@@ -405,7 +405,11 @@ class CreateRun {
 
   private requireRecordedPlugins(): void {
     if (!this.record) return;
-    const missing = missingRecordPlugins(this.record, this.plugins);
+    // What extended a world may be something else by now; organizing finds out.
+    const optional = wantsModel(this.options) ? this.record.needs : undefined;
+    const missing = missingRecordPlugins(this.record, this.plugins).filter(
+      (id) => !optional?.includes(id),
+    );
     if (missing.length === 0) return;
     const { dir } = this.options;
     throw this.error(

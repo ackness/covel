@@ -199,6 +199,51 @@ describe("kit covel create: CLI, filesystem safety, official catalog, and power-
     expect(again.stdout).toContain("Pond");
   });
 
+  it("lets an extension become a world of its own, once the other world is left out", async () => {
+    const root = makeTmp();
+    const [dir, world] = [path.join(root, "mod"), path.join(root, "harbor")];
+    for (const d of [dir, world]) mkdirSync(d);
+    writeFileSync(
+      path.join(world, GENERATED_PACKAGE_FILE),
+      "kind: world\nid: harbor\nname: Harbor\nstart: quay\nitems:\n  - { type: place, id: quay }\n",
+    );
+    const organized = (idea: string, input: Record<string, Json>) => {
+      writeFileSync(path.join(dir, IDEA_FILE), idea);
+      return scriptedModel([draft({ ...input, done: true })]);
+    };
+    const meta = {
+      id: "mill",
+      name: "Mill",
+      language: "en",
+      why: "it says so",
+    };
+    const mill = (more: Record<string, Json>) => [
+      { from: [1], item: { type: "place", id: "mill", name: "Mill", ...more } },
+    ];
+    const extension = organized("In Harbor there is a mill.\n", {
+      package: { ...meta, kind: "extension", description: "A mill." },
+      items: mill({ about: "harbor#quay" }),
+    });
+    const first = await runCreate({ dir, withDirs: [world], model: extension });
+    expect(first.exitCode, first.stderr).toBe(0);
+    // Without the world, and without a change that could explain it.
+    const forgot = await runCreate({ dir, model: scriptedModel([]) });
+    expect(forgot.stderr).toContain("--with");
+    expect(forgot.requests).toBe(0);
+
+    const own = organized("A mill, a world of its own.\n", {
+      package: { ...meta, kind: "world" },
+      start: { item: "mill", from: [1] },
+      items: mill({}),
+    });
+    const res = await runCreate({ dir, model: own });
+    expect(res.exitCode, res.stderr).toBe(0);
+    expect(res.stdout).toContain("Ready to play now.");
+    const text = readFileSync(path.join(dir, GENERATED_PACKAGE_FILE), "utf8");
+    expect(text).toContain("kind: world");
+    expect(text).not.toContain("harbor");
+  });
+
   it("writes a plugin, prints plugin play hint on confirm, and recovers cleanly from a power cut mid kind-change", async () => {
     const dir = makeTmp();
     writeFileSync(

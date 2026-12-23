@@ -119,7 +119,8 @@ export class Draft {
   /** Items of the last run whose quotes are gone. */
   private readonly stale: readonly RecordedItem[];
   private readonly goneParagraphs: number;
-  private readonly sameOrder: boolean;
+  /** The document has the paragraphs it had last time. */
+  readonly sameOrder: boolean;
   private readonly pluginsChanged: boolean;
   private readonly author: AuthorOwned;
 
@@ -225,7 +226,7 @@ export class Draft {
   }
 
   /** The model looks at the same as last time, so what was taken then has no reason to change. */
-  get sameSource(): boolean {
+  private get sameSource(): boolean {
     return (
       this.options.last !== undefined && this.sameOrder && !this.pluginsChanged
     );
@@ -235,8 +236,9 @@ export class Draft {
   kindStopError(atDone = false): string | undefined {
     const kind = this.pkg.kind;
     const why = this.pkg.why?.trim() ?? "";
-    // Wait for `why` (unless `done`) so the stop message can quote the model's reason.
-    if (!kind || (!why && !atDone)) return undefined;
+    const last = this.options.last?.package.kind;
+    // Until `done` the model may still say another kind than last time, or why.
+    if (!kind || (!atDone && (!why || kind === last))) return undefined;
     const lang = pickPlainLanguage(this.pkg.language, this.options.idea);
     if (kind === "extension" && !this.options.targetWorld) {
       return say(
@@ -245,8 +247,8 @@ export class Draft {
         `This document is an extension for an existing world${why ? ` (${why})` : ""}, but no world was passed with --with. Re-run with --with <world-dir>; nothing was written.`,
       );
     }
-    if (kind === "world" && this.options.targetWorld?.info) {
-      const w = this.options.targetWorld.info;
+    const w = this.options.targetWorld?.info;
+    if (kind === "world" && w) {
       return say(
         lang,
         `这份文档是独立的世界${why ? `（${why}）` : ""}，不能同时通过 --with 传入另一个世界「${w.name}」（${w.id}）。请去掉那个世界的 --with 参数再运行；这次没有写入任何文件。`,
