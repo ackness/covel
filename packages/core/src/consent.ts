@@ -889,16 +889,13 @@ export function resolveGameLibraries(opts: {
   // Build ONE secret matcher lazily only when a plugin manifest or conflict actually needs it.
   let cachedSecretMatcher: SecretMatcher | undefined;
   const getSecretMatcher = (): SecretMatcher =>
-    (cachedSecretMatcher ??= createSecretMatcher(
-      [
-        ...allRes.library.items.values(),
-        ...packages.flatMap((p) => [
-          ...p.items,
-          ...p.rules.flatMap((r) => r.items),
-        ]),
-      ],
-      packages.flatMap((p) => p.brokenSecret ?? []),
-    ));
+    (cachedSecretMatcher ??= createSecretMatcher([
+      ...allRes.library.items.values(),
+      ...packages.flatMap((p) => [
+        ...p.items,
+        ...p.rules.flatMap((r) => r.items),
+      ]),
+    ]));
   const scopeCache = new Map<AssembledLibrary, ConsentScope>();
   const scopeFor = (assembled: AssembledLibrary): ConsentScope => {
     let cached = scopeCache.get(assembled);

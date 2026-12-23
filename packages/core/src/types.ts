@@ -121,11 +121,8 @@ export interface LoadedPackage {
   readonly effects: readonly LockEffectEntry[];
   readonly hasCode: boolean;
   readonly problems: readonly Problem[];
-  /**
-   * A plugin file with `secret:` in it has errors: the plugin stays inactive until that is fixed.
-   * Holds the IDs and names its secret entries were written with: other plugins may mention them.
-   */
-  readonly brokenSecret?: readonly string[];
+  /** A plugin file with `secret:` in it has errors: the plugin stays inactive until that is fixed. */
+  readonly brokenSecret?: true;
 }
 
 // ------------------------------------------------------------------- items

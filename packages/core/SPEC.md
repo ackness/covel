@@ -178,8 +178,8 @@ give what they do not have.
   triggers say.
 - While a plugin's file with `secret:` in it has an error, the whole plugin stays
   inactive, and players are told only that: what a broken entry was cannot be
-  told from its remains. Another plugin that mentions such an entry by its ID or
-  name does not give it away either. `covel check` shows its author where the error is.
+  told from its remains. It counts as not installed: what another plugin says in
+  its own words is shown. `covel check` shows its author where the error is.
 - A `secret` thing is no longer secret once the player has it. Let its text say
   what it looks like, and put what it reveals into a secret note.
 - `weight` is grams for one of them.

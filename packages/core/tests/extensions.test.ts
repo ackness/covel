@@ -6323,6 +6323,8 @@ describe("Step 5 audit-2 fixes: multi-package consent (M1), effect executors (M2
             ...extra,
           }),
         );
+      const others = extension({}, "gossip");
+      const alone = (await open(others)).pending();
       for (const [name, text] of Object.entries(cases)) {
         const broken = extension({ [name]: text });
         const game = await open(broken);
@@ -6346,15 +6348,8 @@ describe("Step 5 audit-2 fixes: multi-package consent (M1), effect executors (M2
           author.some((p) => p.file === name && p.line),
           name,
         ).toBe(true);
-        // Another plugin that speaks of it stays active, and must not name it either.
-        const { packages } = (
-          await open(broken, extension({}, "gossip"))
-        ).pending();
-        expect(
-          packages.map((p) => p.id),
-          name,
-        ).toEqual(["gossip"]);
-        expect(packages[0]!.items[0]!.text, name).toContain("当：一项秘密内容");
+        // For other plugins it is as if it were not there.
+        expect((await open(broken, others)).pending(), name).toEqual(alone);
       }
       // A colon that is not one, or none at all.
       for (const typo of ["secret：true", "secret true"]) {

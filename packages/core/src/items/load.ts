@@ -46,12 +46,6 @@ export function isValidLanguage(value: string): boolean {
   return value.trim().length > 0 && VALID_LANGUAGE.test(value);
 }
 
-/** Takes an item as read, if it is any good, and as written. */
-type AddItem = (
-  item: Item | undefined,
-  raw: Readonly<Record<string, Json>>,
-) => void;
-
 export function loadPackage(files: PackageFiles): LoadedPackage {
   const paths = [...files.keys()].sort((a, b) => (a < b ? -1 : 1));
   const codePaths = paths.filter((p) => {
@@ -86,7 +80,6 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
 
   const items: Item[] = [];
   let brokenSecret = false;
-  const secretNames: string[] = [];
   const noteBrokenFile = (text: string, since: number) => {
     // What a broken entry was cannot be told from its remains, so nothing of a plugin that may
     // have lost a secret is shown. A world stays playable: its own problems are shown as they are.
@@ -116,13 +109,6 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
     items.push(item);
   };
 
-  const addWritten: AddItem = (item, raw) => {
-    if (raw.secret)
-      for (const name of [raw.id, raw.name])
-        if (typeof name === "string") secretNames.push(name);
-    if (item) add(item);
-  };
-
   if (inlineItems)
     readItemList(
       inlineItems,
@@ -133,7 +119,7 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
         doc,
         defaults: {},
       },
-      addWritten,
+      add,
       ruleCollector,
       problems,
     );
@@ -150,7 +136,7 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
         info.kind,
         file,
         content,
-        addWritten,
+        add,
         ruleCollector,
         problems,
       );
@@ -161,7 +147,7 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
         file,
         content,
         "yaml",
-        addWritten,
+        add,
         ruleCollector,
         problems,
       );
@@ -172,7 +158,7 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
         file,
         content,
         "json",
-        addWritten,
+        add,
         ruleCollector,
         problems,
       );
@@ -206,7 +192,7 @@ export function loadPackage(files: PackageFiles): LoadedPackage {
     effects,
     hasCode,
     problems,
-    ...(brokenSecret ? { brokenSecret: secretNames } : {}),
+    ...(brokenSecret ? { brokenSecret } : {}),
   };
 }
 
@@ -387,7 +373,7 @@ function readMarkdown(
   pkgKind: PackageInfo["kind"],
   file: string,
   content: string,
-  add: AddItem,
+  add: (item: Item) => void,
   rules: RuleCollector,
   problems: Problem[],
 ) {
@@ -420,7 +406,7 @@ function readMarkdown(
         source: { file, fields },
       });
       data = plainFields(doc.value, own.report);
-      if (own.failed()) return add(undefined, { id: fileStem(file), ...data });
+      if (own.failed()) return;
     }
   }
   if (typeof data.type === "string" && data.type.trim() === "rule") {
@@ -443,7 +429,7 @@ function readMarkdown(
     fallbackId: fileStem(file),
     markdownBody: split.body,
   });
-  add(item, { id: fileStem(file), ...data });
+  if (item) add(item);
 }
 
 function readStructured(
@@ -452,7 +438,7 @@ function readStructured(
   file: string,
   content: string,
   format: "yaml" | "json",
-  add: AddItem,
+  add: (item: Item) => void,
   rules: RuleCollector,
   problems: Problem[],
 ) {
@@ -521,7 +507,7 @@ function readItemList(
     readonly doc: ParsedDoc;
     readonly defaults: Readonly<Record<string, Json>>;
   },
-  add: AddItem,
+  add: (item: Item) => void,
   rules: RuleCollector,
   problems: Problem[],
 ) {
@@ -548,8 +534,9 @@ function readItemList(
     });
     if (!isRecord(entry))
       return void rep.report('each entry in "items" must be a mapping');
-    const merged = { ...defaults, ...plainFields(entry, rep.report) };
-    if (rep.failed()) return add(undefined, merged);
+    const own = plainFields(entry, rep.report);
+    if (rep.failed()) return;
+    const merged = { ...defaults, ...own };
     if (typeof merged.type === "string" && merged.type.trim() === "rule") {
       readStructuredRuleEntry(pkg, merged, source, rules, problems);
       return;
@@ -559,7 +546,7 @@ function readItemList(
       pkgKind,
       source,
     });
-    add(item, merged);
+    if (item) add(item);
   });
 }
 
