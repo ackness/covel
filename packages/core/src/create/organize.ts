@@ -117,13 +117,13 @@ export async function organize(
       const n = Number(u.key.slice(1));
       if (Number.isInteger(n) && n >= nextAnonKey) nextAnonKey = n + 1;
     }
-    if (u.from.length > 0) {
-      const kept = u.from.filter((q) => currentParagraphTexts.has(q));
-      if (kept.length === 0) continue;
-      ledger.set(u.key, { ...u, from: kept });
-    } else {
-      ledger.set(u.key, u);
+    if (
+      u.from.length > 0 &&
+      !u.from.some((q) => currentParagraphTexts.has(q))
+    ) {
+      continue;
     }
+    ledger.set(u.key, u);
   }
   const recordLedger = (entry: {
     readonly id?: string;
@@ -159,12 +159,10 @@ export async function organize(
   // `draftItems` (as material) rather than entering `unsettled`, so their content is never lost.
   const draftItems = new Map<string, RecordedItem>();
   const survivingById = new Map<string, RecordedItem>();
+  const untouchedSurviving = new Set<string>();
   const originalOrder = new Map<string, number>();
   const droppedStaleItems: RecordedItem[] = [];
-  const mismatchedTableItems = new Map<
-    string,
-    { readonly entry: RecordedItem; readonly reason: string }
-  >();
+  const mismatchedTableItems = new Map<string, string>();
   if (prev) {
     prev.items.forEach((entry, idx) => {
       const id = String(entry.item.id);
@@ -173,30 +171,20 @@ export async function organize(
         droppedStaleItems.push(entry);
         return;
       }
-      const rawType = String(entry.item.type).trim();
-      if (!KERNEL_DRAFT_TYPES.has(rawType)) {
+      untouchedSurviving.add(id);
+      let kept = entry;
+      if (!KERNEL_DRAFT_TYPES.has(String(entry.item.type).trim())) {
         const fit = validateDraftItem(
           entry.item,
           id,
           prev.world.id,
           pluginTypes,
         );
-        if (!fit.ok) {
-          draftItems.set(id, entry);
-          survivingById.set(id, entry);
-          mismatchedTableItems.set(id, {
-            entry,
-            reason: fit.errors.join("; "),
-          });
-          return;
-        }
-        const normalized: RecordedItem = { from: entry.from, item: fit.item };
-        draftItems.set(id, normalized);
-        survivingById.set(id, normalized);
-        return;
+        if (fit.ok) kept = { from: entry.from, item: fit.item };
+        else mismatchedTableItems.set(id, fit.errors.join("; "));
       }
-      draftItems.set(id, entry);
-      survivingById.set(id, entry);
+      draftItems.set(id, kept);
+      survivingById.set(id, kept);
     });
   }
 
@@ -273,7 +261,9 @@ export async function organize(
         removedParagraphCount,
         reorderedParagraphs,
         droppedStaleItems,
-        mismatchedTableItems: [...mismatchedTableItems.values()],
+        mismatchedTableItems: [...mismatchedTableItems.entries()].map(
+          ([id, reason]) => ({ id, reason }),
+        ),
         unsettledItems: [...ledger.values()],
         followUp,
       }),
@@ -289,6 +279,11 @@ export async function organize(
   let stepCount = 0;
   let lastStepSeen = -1;
   let textOnlySkips = 0;
+  let pendingPromptErrors: {
+    readonly kind: "question" | "suggestion";
+    readonly name?: string;
+    readonly reason: string;
+  }[] = [];
   // Surviving items flagged by validation (or mismatched plugin tables) may be edited without new paragraphs.
   const flaggedIds = new Set<string>(mismatchedTableItems.keys());
 
@@ -344,23 +339,37 @@ export async function organize(
     start: RecordedStart | undefined,
     includeUnusedNew: boolean,
     includeCarriedQuestions = false,
-    ignoreMismatchedTable = false,
+    ignoreUntouched = false,
   ): {
     readonly issues: DraftIssue[];
     readonly triggeredUnusedNew: boolean;
     readonly triggeredCarriedQuestions: boolean;
   } => {
     const issues: DraftIssue[] = [];
+    const seenErr = new Set<string>();
+    const pushIssue = (issue: DraftIssue) => {
+      if (
+        ignoreUntouched &&
+        issue.itemId &&
+        untouchedSurviving.has(issue.itemId)
+      ) {
+        return;
+      }
+      const k = `${issue.itemId ?? ""}\0${issue.message}`;
+      if (seenErr.has(k)) return;
+      seenErr.add(k);
+      issues.push(issue);
+    };
     const hasBlocking = openQuestions.some((q) => q.blocking === true);
 
     if (!draftWorld.name?.trim()) {
-      issues.push({
+      pushIssue({
         message:
           "world.name is required; provide world: { id, name, language }",
       });
     }
     if (start === undefined && !hasBlocking) {
-      issues.push({
+      pushIssue({
         message:
           'missing "start": specify start: { item, from } pointing to the opening item, or add a blocking: true question if the document leaves the starting point undecided',
       });
@@ -372,7 +381,7 @@ export async function organize(
       const norm = normalizeSentence(String(entry.item.text ?? ""));
       const firstId = ruleIdByNorm.get(norm);
       if (firstId) {
-        issues.push({
+        pushIssue({
           itemId: id,
           message: `rule "${id}" duplicates rule "${firstId}" ("${norm}"); keep only one`,
         });
@@ -386,14 +395,6 @@ export async function organize(
     const loaded = loadPackage(derived.files);
     const libWith = buildLibrary([loaded, ...plugins], { code: "unchecked" });
     const libAlone = buildLibrary([loaded], { code: "unchecked" });
-
-    const seenErr = new Set<string>();
-    const pushIssue = (issue: DraftIssue) => {
-      const k = `${issue.itemId ?? ""}\0${issue.message}`;
-      if (seenErr.has(k)) return;
-      seenErr.add(k);
-      issues.push(issue);
-    };
 
     const ignoreMissingStart = (p: Problem): boolean =>
       start === undefined &&
@@ -415,7 +416,11 @@ export async function organize(
 
     for (const lib of [libWith, libAlone]) {
       for (const p of lib.problems) {
-        const isDanglingRef = p.field === "at" || p.field === "about";
+        const isDanglingRef =
+          p.field === "about" ||
+          (p.field === "at" &&
+            p.item !== undefined &&
+            itemsMap.get(p.item)?.item.type === "character");
         if (p.level !== "error" && !isDanglingRef) continue;
         if (p.package && p.package !== snap.world.id) continue;
         if (ignoreMissingStart(p)) continue;
@@ -423,22 +428,20 @@ export async function organize(
       }
     }
 
-    // Items filling a plugin table must match an active type cleanly unless carried as mismatched.
+    // Items filling a plugin table must match an active type cleanly unless untouched from an earlier run.
     for (const item of libWith.items.values()) {
       if (item.package !== snap.world.id || item.type !== "other") continue;
       if (item.definedBy !== undefined) continue;
-      if (ignoreMismatchedTable && mismatchedTableItems.has(item.id)) continue;
       const related = libWith.problems.filter(
         (p) => p.package === snap.world.id && p.item === item.id,
       );
       if (related.length > 0) {
         for (const p of related) pushProblem(p, item.id);
       } else {
-        const mismatch = mismatchedTableItems.get(item.id);
         pushIssue({
           itemId: item.id,
           message:
-            mismatch?.reason ??
+            mismatchedTableItems.get(item.id) ??
             `item "${item.id}" has type "${item.typeName}" which does not match any active plugin type`,
         });
       }
@@ -690,7 +693,10 @@ export async function organize(
           if (conflictedReasons.has(id) || removeDupes.has(id)) continue;
           const clearedLedger = ledger.delete(id);
           const inDraft = !id.startsWith("!") && draftItems.delete(id);
-          if (inDraft) mismatchedTableItems.delete(id);
+          if (inDraft) {
+            mismatchedTableItems.delete(id);
+            untouchedSurviving.delete(id);
+          }
           if (!inDraft && !clearedLedger) {
             const hint = hintOf(
               nearest(id, [...draftItems.keys(), ...ledger.keys()], 1),
@@ -799,6 +805,7 @@ export async function organize(
               }
             }
 
+            untouchedSurviving.delete(validated.id);
             draftItems.set(validated.id, validated.recorded);
             if (prevAccepted)
               survivingById.set(validated.id, validated.recorded);
@@ -856,12 +863,22 @@ export async function organize(
             );
             return;
           }
+          pendingPromptErrors = pendingPromptErrors.filter(
+            (e) => e.kind !== kind,
+          );
           const target = kind === "question" ? openQuestions : openSuggestions;
           rawList.forEach((entry, i) => {
             const label = `${plural}[${i}]`;
+            const nameField = kind === "question" ? "question" : "title";
+            const rawName =
+              isRecord(entry) && typeof entry[nameField] === "string"
+                ? cleanSingleLine(entry[nameField]) || undefined
+                : undefined;
             const parsed = parseDraftPromptEntry(entry, label, kind);
             if (!parsed.ok) {
-              callPromptErrors.push(parsed.errors.join("; "));
+              const reason = parsed.errors.join("; ");
+              callPromptErrors.push(reason);
+              pendingPromptErrors.push({ kind, name: rawName, reason });
               return;
             }
             if (
@@ -872,9 +889,9 @@ export async function organize(
               return;
             }
             if (target.length >= max) {
-              callPromptErrors.push(
-                `${label}: at most ${max} open ${plural} are allowed`,
-              );
+              const reason = `${label}: at most ${max} open ${plural} are allowed`;
+              callPromptErrors.push(reason);
+              pendingPromptErrors.push({ kind, name: rawName, reason });
               return;
             }
             seenKeys.add(parsed.key);
@@ -952,7 +969,7 @@ export async function organize(
           const unresolvedErrors = [...ledger.values()].map(formatLedgerLine);
           const allDoneErrors = [
             ...callUnattributed,
-            ...callPromptErrors,
+            ...pendingPromptErrors.map((e) => e.reason),
             ...unresolvedErrors,
             ...check.issues.map((iss) => iss.message),
           ];
@@ -973,13 +990,22 @@ export async function organize(
             ].join("\n");
           }
 
-          // 4th done: fail on unattributed call errors; otherwise record broken items in `unsettled`
-          // while keeping carried mismatched plugin-table rows intact in `items`.
+          // 4th done: fail on unattributed call errors; otherwise record unresolved prompt errors and
+          // broken edited/new items in `unsettled`, skipping untouched surviving items.
           if (callUnattributed.length > 0) {
             failedReason = `Could not finish after ${MAX_DONE_REJECTIONS} retries: ${callUnattributed.join("; ")}`;
             finished = true;
             return `Failed: ${failedReason}`;
           }
+          for (const e of pendingPromptErrors) {
+            recordLedger({
+              type: e.kind,
+              name: e.name,
+              reason: e.reason,
+              from: [],
+            });
+          }
+          pendingPromptErrors = [];
 
           const trimmedItems = new Map(draftItems);
           for (let round = 0; round <= 4; round++) {
@@ -1300,7 +1326,6 @@ function parseDraftPromptEntry(
   | {
       readonly ok: true;
       readonly key: string;
-      readonly name: string;
       readonly question?: Omit<OpenQuestion, "number">;
       readonly suggestion?: Omit<OpenSuggestion, "number">;
     }
@@ -1339,7 +1364,6 @@ function parseDraftPromptEntry(
     return {
       ok: true,
       key: normalizeChoiceKey(v.question!),
-      name: v.question!,
       question: {
         question: v.question!,
         why: v.why!,
@@ -1351,7 +1375,6 @@ function parseDraftPromptEntry(
   return {
     ok: true,
     key: normalizeChoiceKey(v.text!),
-    name: v.title!,
     suggestion: { title: v.title!, text: v.text!, why: v.why! },
   };
 }

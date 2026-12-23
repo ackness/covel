@@ -3507,4 +3507,396 @@ describe("organize (core create agent loop)", () => {
     )!.text;
     expect(fb).toContain("Gold  Box");
   });
+
+  it("keeps untouched surviving rows on 4th done across required `at` and renamed `steps->goals` with secret step 2, deduplicates mismatched JSON in prompt, preserves full unsettled `from` across alternating edits, and records failing questions/suggestions into unsettled (fix-9 #1, #2, #12, #13)", async () => {
+    const plugBase = loadPackage(
+      new Map([
+        [
+          "package.yaml",
+          [
+            "kind: plugin",
+            "id: quests",
+            "name: 任务",
+            "items:",
+            "  - type: type",
+            "    id: quest",
+            "    name: 任务",
+            "    fields:",
+            "      steps: [event]",
+            "      reward: { kind: effect, optional: true }",
+          ].join("\n"),
+        ],
+      ]),
+    );
+    const plugNeedAt = loadPackage(
+      new Map([
+        [
+          "package.yaml",
+          [
+            "kind: plugin",
+            "id: quests",
+            "name: 任务",
+            "items:",
+            "  - type: type",
+            "    id: quest",
+            "    name: 任务",
+            "    fields:",
+            "      steps: [event]",
+            "      at: text",
+            "      reward: { kind: effect, optional: true }",
+          ].join("\n"),
+        ],
+      ]),
+    );
+    const plugGoals = loadPackage(
+      new Map([
+        [
+          "package.yaml",
+          [
+            "kind: plugin",
+            "id: quests",
+            "name: 任务",
+            "items:",
+            "  - type: type",
+            "    id: quest",
+            "    name: 任务",
+            "    fields:",
+            "      goals: [event]",
+            "      reward: { kind: effect, optional: true }",
+          ].join("\n"),
+        ],
+      ]),
+    );
+
+    const idea1 = "在码头开局，点灯并找出幕后凶手后声望加五。";
+    const init1 = await organize({
+      idea: idea1,
+      plugins: [plugBase],
+      model: scriptedModel([
+        {
+          toolCalls: [
+            {
+              name: "draft",
+              input: {
+                world: { id: "isle", name: "岛", language: "zh-CN" },
+                start: { item: "dock", from: [1] },
+                items: [
+                  {
+                    from: [1],
+                    item: { type: "place", id: "dock", name: "码头" },
+                  },
+                  {
+                    from: [1],
+                    item: { type: "state", id: "fame", name: "声望", value: 0 },
+                  },
+                  {
+                    from: [1],
+                    item: {
+                      type: "note",
+                      id: "sec",
+                      name: "幕后凶手",
+                      secret: true,
+                      text: "真相",
+                    },
+                  },
+                  {
+                    from: [1],
+                    item: {
+                      type: "quest",
+                      id: "q",
+                      name: "灯火",
+                      steps: ["点灯", "找出幕后凶手"],
+                      reward: "声望加五。",
+                    },
+                  },
+                ],
+                done: true,
+              },
+            },
+          ],
+        },
+      ]),
+    });
+    expect(init1.ok).toBe(true);
+    if (!init1.ok) return;
+
+    // 1a (required `at: text`) and 1b (`steps` -> `goals` with secret in step 2) + #13 (no duplicate JSON in prompt):
+    for (const nextPlug of [plugNeedAt, plugGoals]) {
+      const m = scriptedModel([
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+      ]);
+      const res = await organize({
+        idea: idea1,
+        record: init1.record,
+        plugins: [nextPlug],
+        model: m,
+      });
+      m.assertDone();
+      expect(res.ok).toBe(true);
+      if (!res.ok) return;
+      expect(res.record.items.some((e) => e.item.id === "q")).toBe(true);
+      expect(res.record.unsettled).toBeUndefined();
+
+      // #13: mismatched table item JSON appears only ONCE (under Surviving items), not duplicated under mismatched section.
+      const userMsg = m.requests[0]!.messages.find(
+        (msg) => msg.role === "user",
+      )!.text;
+      const matches = userMsg.match(/"找出幕后凶手"/g) ?? [];
+      expect(matches).toHaveLength(1);
+
+      // Re-run with unchanged doc & plugin -> 0 requests!
+      const mZero = scriptedModel([]);
+      const again = await organize({
+        idea: idea1,
+        record: res.record,
+        plugins: [nextPlug],
+        model: mZero,
+      });
+      expect(again.ok).toBe(true);
+      expect(mZero.requests).toHaveLength(0);
+    }
+
+    // Newly submitted character with dangling `at` is STILL rejected (and dropped on 4th done).
+    const mCharAt = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "draft",
+            input: {
+              items: [
+                {
+                  from: [2],
+                  item: {
+                    type: "character",
+                    id: "ghost",
+                    name: "过客",
+                    at: "no-place",
+                  },
+                },
+              ],
+              done: true,
+            },
+          },
+        ],
+      },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+      { toolCalls: [{ name: "draft", input: { done: true } }] },
+    ]);
+    const rCharAt = await organize({
+      idea: `${idea1}\n\n有位过客来了。`,
+      record: init1.record,
+      plugins: [plugBase],
+      model: mCharAt,
+    });
+    expect(rCharAt.ok).toBe(true);
+    if (!rCharAt.ok) return;
+    expect(rCharAt.record.items.some((e) => e.item.id === "ghost")).toBe(false);
+    expect(rCharAt.record.unsettled?.map((u) => u.key)).toEqual(["ghost"]);
+
+    // #2: unsettled `from` stays intact when paragraphs A & B alternate; only drops once BOTH A & B are gone.
+    const a = "一箱银币在码头。";
+    const b = "银币共五枚。";
+    const r2a = await organize({
+      idea: `码头开局。\n\n${a}\n\n${b}`,
+      model: scriptedModel([
+        {
+          toolCalls: [
+            {
+              name: "draft",
+              input: {
+                world: { id: "isle", name: "岛", language: "zh-CN" },
+                start: { item: "dock", from: [1] },
+                items: [
+                  {
+                    from: [1],
+                    item: { type: "place", id: "dock", name: "码头" },
+                  },
+                  {
+                    from: [2, 3],
+                    item: {
+                      type: "thing",
+                      id: "coin",
+                      name: "银币",
+                      stock: { dock: -1 },
+                    },
+                  },
+                ],
+                done: true,
+              },
+            },
+          ],
+        },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+      ]),
+    });
+    expect(r2a.ok).toBe(true);
+    if (!r2a.ok) return;
+    expect(r2a.record.unsettled?.[0]?.from).toEqual([a, b]);
+
+    // Delete A, keep B -> full [a, b] retained!
+    const r2b = await organize({
+      idea: `码头开局。\n\n${b}`,
+      record: r2a.record,
+      model: scriptedModel([
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+      ]),
+    });
+    expect(r2b.ok).toBe(true);
+    if (!r2b.ok) return;
+    expect(r2b.record.unsettled?.[0]?.from).toEqual([a, b]);
+
+    // Restore A, delete B -> STILL in unsettled (not dropped)!
+    const r2c = await organize({
+      idea: `码头开局。\n\n${a}`,
+      record: r2b.record,
+      model: scriptedModel([
+        {
+          toolCalls: [
+            {
+              name: "draft",
+              input: {
+                items: [
+                  {
+                    from: [2],
+                    item: {
+                      type: "note",
+                      id: "box",
+                      name: "箱子",
+                      text: "在码头。",
+                    },
+                  },
+                ],
+                done: true,
+              },
+            },
+          ],
+        },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+      ]),
+    });
+    expect(r2c.ok).toBe(true);
+    if (!r2c.ok) return;
+    expect(r2c.record.unsettled?.map((u) => u.key)).toEqual(["coin"]);
+    expect(r2c.record.unsettled?.[0]?.from).toEqual([a, b]);
+
+    // Delete BOTH A & B -> NOW dropped!
+    const r2d = await organize({
+      idea: "码头开局。",
+      record: r2c.record,
+      model: scriptedModel([
+        { toolCalls: [{ name: "draft", input: { done: true } }] },
+      ]),
+    });
+    expect(r2d.ok).toBe(true);
+    if (!r2d.ok) return;
+    expect(r2d.record.unsettled).toBeUndefined();
+
+    // #12: invalid question / suggestion still failing on 4th done lands in `unsettled` as `!n` with type & empty `from`.
+    const badQ = {
+      questions: [
+        { question: "主角的身份？", why: "还没定。", blocking: true },
+      ],
+      suggestions: [{ title: "加一只猫", text: "码头有一只黑猫。" }],
+      done: true,
+    };
+    const r12 = await organize({
+      idea: "码头开局，人物身份还没想好。",
+      model: scriptedModel([
+        {
+          toolCalls: [
+            {
+              name: "draft",
+              input: {
+                world: { id: "isle", name: "岛", language: "zh-CN" },
+                start: { item: "dock", from: [1] },
+                items: [
+                  {
+                    from: [1],
+                    item: { type: "place", id: "dock", name: "码头" },
+                  },
+                ],
+                ...badQ,
+              },
+            },
+          ],
+        },
+        { toolCalls: [{ name: "draft", input: badQ }] },
+        { toolCalls: [{ name: "draft", input: badQ }] },
+        { toolCalls: [{ name: "draft", input: badQ }] },
+      ]),
+    });
+    expect(r12.ok).toBe(true);
+    if (!r12.ok) return;
+    expect(r12.record.unsettled).toHaveLength(2);
+    expect(r12.record.unsettled?.[0]).toMatchObject({
+      key: "!1",
+      type: "question",
+      from: [],
+    });
+    expect(r12.record.unsettled?.[0]?.reason).toContain("suggest");
+    expect(r12.record.unsettled?.[1]).toMatchObject({
+      key: "!2",
+      type: "suggestion",
+      from: [],
+    });
+    expect(r12.record.unsettled?.[1]?.reason).toContain("why");
+
+    // Fixing an invalid question on retry 2 succeeds cleanly with ZERO unsettled entries!
+    const r12Fix = await organize({
+      idea: "码头开局，人物身份还没想好。",
+      model: scriptedModel([
+        {
+          toolCalls: [
+            {
+              name: "draft",
+              input: {
+                world: { id: "isle", name: "岛", language: "zh-CN" },
+                start: { item: "dock", from: [1] },
+                items: [
+                  {
+                    from: [1],
+                    item: { type: "place", id: "dock", name: "码头" },
+                  },
+                ],
+                questions: [{ question: "主角的身份？", why: "还没定。" }],
+                done: true,
+              },
+            },
+          ],
+        },
+        {
+          toolCalls: [
+            {
+              name: "draft",
+              input: {
+                questions: [
+                  {
+                    question: "主角的身份？",
+                    why: "还没定。",
+                    suggest: "主角是守灯人。",
+                  },
+                ],
+                done: true,
+              },
+            },
+          ],
+        },
+      ]),
+    });
+    expect(r12Fix.ok).toBe(true);
+    if (!r12Fix.ok) return;
+    expect(r12Fix.record.unsettled).toBeUndefined();
+    expect(r12Fix.record.questions).toHaveLength(1);
+  });
 });

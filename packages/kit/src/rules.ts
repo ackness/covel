@@ -32,6 +32,7 @@ import {
 } from "@covel/core";
 import { formatProblem } from "./check.js";
 import {
+  checkWithPackagesActive,
   formatPostConfirmMessage,
   missingRecordPlugins,
   readOptionalRecordContext,
@@ -220,7 +221,7 @@ export async function runRules(options: RulesOptions): Promise<RulesResult> {
             ? "No pending rules or effects to confirm."
             : "No pending rules to confirm.",
       );
-      const notes = rulesInactiveNotes(options.dir, inspection, withPkgs, lang);
+      const notes = rulesInactiveNotes(options.dir, inspection, lang);
       if (notes) out.push(notes);
     }
     return {
@@ -231,7 +232,14 @@ export async function runRules(options: RulesOptions): Promise<RulesResult> {
   }
 
   const initial = readPackageInputs(options.dir, withDirs);
-  if (!initial.ok) return { exitCode: 1, stdout: "", stderr: initial.error };
+  if (!initial.ok) {
+    return {
+      exitCode: 1,
+      stdout: "",
+      stderr: initial.error,
+      ...(wantsTranslate ? { requests: 0 } : {}),
+    };
+  }
   const { targetFiles, targetPkg, withPkgs } = initial;
 
   if (wantsTranslate) {
@@ -378,12 +386,7 @@ export async function runRules(options: RulesOptions): Promise<RulesResult> {
           : `To confirm, run: ${confirmCmd}\nOr confirm specific entries by replacing all with numbers, e.g. --confirm 1,3`,
       );
     }
-    const notes = rulesInactiveNotes(
-      options.dir,
-      inspection,
-      finalWithPkgs,
-      lang,
-    );
+    const notes = rulesInactiveNotes(options.dir, inspection, lang);
     if (notes) footer.push(notes);
     const listing = formatRuleListing(inspection);
     const stdout = [listing, footer.join("\n")].filter(Boolean).join("\n\n");
@@ -415,7 +418,7 @@ export async function runRules(options: RulesOptions): Promise<RulesResult> {
   );
   const lang = packageUiLanguage(inspection);
   const listing = formatRuleListing(inspection);
-  const notes = rulesInactiveNotes(options.dir, inspection, withPkgs, lang);
+  const notes = rulesInactiveNotes(options.dir, inspection, lang);
   const stdout = [listing, notes].filter(Boolean).join("\n\n");
   const stderrLines = [...lockErrors, ...loadErrors];
   if (stderrLines.length > 0) {
@@ -455,6 +458,17 @@ function readPackageInputs(
       error: errs.join("\n") || "package.yaml is missing or invalid",
     };
   }
+  const lang = pickPlainLanguage(
+    targetPkg.info.language,
+    `${targetPkg.info.name} ${targetPkg.rules.map((r) => r.sentence).join(" ")}`,
+  );
+  const withErr = checkWithPackagesActive({
+    target: targetPkg,
+    withPkgs,
+    withDirs,
+    lang,
+  });
+  if (withErr) return { ok: false, error: withErr };
   return { ok: true, targetSnap, targetFiles, targetPkg, withPkgs };
 }
 
@@ -591,17 +605,10 @@ function formatConfirmedListing(
 function rulesInactiveNotes(
   dir: string,
   inspection: RuleLockInspection,
-  withPkgs: readonly LoadedPackage[],
   lang: PlainLanguage,
 ): string | undefined {
-  const { record, idea } = readOptionalRecordContext(path.resolve(dir));
-  return formatRulesInactiveNotes({
-    inspection,
-    withPackages: withPkgs,
-    record,
-    idea,
-    lang,
-  });
+  const { record } = readOptionalRecordContext(path.resolve(dir));
+  return formatRulesInactiveNotes({ inspection, record, lang });
 }
 
 /** Writes to a hidden temp file in the same directory, then renames into place. */

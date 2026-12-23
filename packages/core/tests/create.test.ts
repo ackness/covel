@@ -1807,7 +1807,7 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
         configPath: "-offline.toml",
       },
     });
-    expect(listingSynced).toContain("可以把那句话改写一下，或者换回原来的插件");
+    expect(listingSynced).toContain("1 条已译效果现在用不上");
     expect(listingSynced).not.toContain("请重新整理");
     // Pending ordinary rule gets its confirm command AND dash paths get `./` prefix!
     expect(listingSynced).toContain(
@@ -1863,70 +1863,7 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
     expect(leaks2.map((l) => l.itemId)).toEqual(["hint"]);
   });
 
-  it("reports inactive passed plugins and disambiguates duplicate mismatched table rows by paragraph number", () => {
-    // (a) Plugin requires missing `helper` -> listing explains why plugin is inactive, marks quest inactive,
-    //     does NOT say ready, and does NOT suggest re-organizing.
-    const needsPlug = loadPackage(
-      new Map([
-        [
-          "package.yaml",
-          [
-            "kind: plugin",
-            "id: covel/quests",
-            "name: 任务插件",
-            "needs: [helper]",
-            "items:",
-            "  - { type: type, id: quest, name: 任务, fields: { steps: [event] } }",
-          ].join("\n"),
-        ],
-      ]),
-    );
-    const idea1 = "开局在码头，要点灯。\n";
-    const h1 = sha256Hex("开局在码头，要点灯。");
-    const rec1: CreateRecord = {
-      ideaHash: sha256Hex(idea1),
-      paragraphHashes: [h1],
-      plugins: computePluginHashes([needsPlug]),
-      world: { id: "isle", name: "岛", language: "zh-CN" },
-      start: { item: "dock", from: ["开局在码头，要点灯。"] },
-      suggests: ["covel/quests"],
-      items: [
-        {
-          from: ["开局在码头，要点灯。"],
-          item: { type: "place", id: "dock", name: "码头" },
-        },
-        {
-          from: ["开局在码头，要点灯。"],
-          item: {
-            type: "covel/quests#quest",
-            id: "q",
-            name: "灯火",
-            steps: ["点灯"],
-          },
-        },
-      ],
-      nextNumber: 1,
-      questions: [],
-      suggestions: [],
-      rejected: [],
-    };
-    const derived1 = derivePackageFiles(rec1);
-    const insp1 = inspectRuleLock(derived1.files, [needsPlug]);
-    const list1 = formatCreateListing({
-      idea: idea1,
-      record: rec1,
-      withPackages: [needsPlug],
-      ruleInspection: insp1,
-      commands: { dir: "./isle", withDirs: ["./quests"] },
-    });
-    expect(list1).not.toContain("现在可以玩了");
-    expect(list1).toContain("helper");
-    expect(list1).toContain("灯火");
-    expect(list1).toContain("未启用");
-    expect(list1).not.toContain("继续整理");
-
-    // (b) Two same-name quests ("灯火") on paragraphs 1 and 2; only paragraph 2 misses required `goal` ->
-    //     readiness notice disambiguates `灯火（第 2 段）`.
+  it("uses disk row names (id-disambiguated on duplicates), gives one combined advice sentence for unusable rows with or without rewards, and tags unsettled lines with paragraph numbers or keys (fix-9 #9, #10, #11)", () => {
     const strictPlug = loadPackage(
       new Map([
         [
@@ -1941,36 +1878,149 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
         ],
       ]),
     );
-    const p1 = "开局在码头，第一个灯火任务有目标。";
-    const p2 = "第二个灯火任务缺少目标。";
-    const idea2 = `${p1}\n\n${p2}\n`;
-    const rec2: CreateRecord = {
-      ideaHash: sha256Hex(idea2),
-      paragraphHashes: [sha256Hex(p1), sha256Hex(p2)],
+
+    // #9: disk package still has "灯火" while newer blocked record renamed `q` to "守夜" ->
+    //     listing names disk's "灯火", never "守夜"! Same when new record deleted `q`.
+    const diskFiles = new Map([
+      [
+        "package.yaml",
+        "kind: world\nid: isle\nname: 岛\nlanguage: zh-CN\nstart: dock\nsuggests: [quests]\n",
+      ],
+      [
+        "items.yaml",
+        [
+          "items:",
+          "  - { type: place, id: dock, name: 码头 }",
+          "  - { type: quests#quest, id: q, name: 灯火, steps: [点灯] }",
+        ].join("\n"),
+      ],
+    ]);
+    const inspDisk = inspectRuleLock(diskFiles, [strictPlug]);
+    const pNew = "守夜到天亮。";
+    const pStart = "还没想好从哪开局。";
+    const recRenamed: CreateRecord = {
+      ideaHash: sha256Hex(`${pNew}\n\n${pStart}`),
+      paragraphHashes: [sha256Hex(pNew), sha256Hex(pStart)],
       plugins: computePluginHashes([strictPlug]),
       world: { id: "isle", name: "岛", language: "zh-CN" },
-      start: { item: "dock", from: [p1] },
       suggests: ["quests"],
       items: [
-        { from: [p1], item: { type: "place", id: "dock", name: "码头" } },
         {
-          from: [p1],
+          from: [pNew],
           item: {
             type: "quests#quest",
-            id: "q1",
-            name: "灯火",
-            steps: ["点灯"],
-            goal: "守塔",
+            id: "q",
+            name: "守夜",
+            steps: ["等到天亮"],
+            goal: "守夜",
           },
         },
+      ],
+      nextNumber: 2,
+      questions: [
         {
-          from: [p2],
-          item: {
-            type: "quests#quest",
-            id: "q2",
-            name: "灯火",
-            steps: ["再点灯"],
-          },
+          number: 1,
+          question: "从哪开局？",
+          why: "还没定。",
+          suggest: "在码头开局。",
+          blocking: true,
+        },
+      ],
+      suggestions: [],
+      rejected: [],
+    };
+    const listRenamed = formatCreateListing({
+      idea: `${pNew}\n\n${pStart}`,
+      record: recRenamed,
+      withPackages: [strictPlug],
+      ruleInspection: inspDisk,
+      commands: { dir: "./isle", withDirs: ["./quests"] },
+    });
+    const sec1Renamed = listRenamed.split("\n\n")[0]!;
+    expect(sec1Renamed).toContain("「灯火」");
+    expect(sec1Renamed).not.toContain("「守夜」");
+    // #10: even with NO reward, unusable row gets full fix advice in one sentence!
+    expect(sec1Renamed).toContain("和插件的表对不上");
+    expect(sec1Renamed).toContain("改写那句话");
+    expect(sec1Renamed).toContain("换回原来的插件");
+
+    // Deleted from new record -> still names disk's "灯火", not raw "q"!
+    const recDeleted: CreateRecord = { ...recRenamed, items: [] };
+    const listDeleted = formatCreateListing({
+      idea: `${pNew}\n\n${pStart}`,
+      record: recDeleted,
+      withPackages: [strictPlug],
+      ruleInspection: inspDisk,
+    });
+    expect(listDeleted.split("\n\n")[0]).toContain("「灯火」");
+    expect(listDeleted.split("\n\n")[0]).not.toContain("「q」");
+
+    // Duplicate disk names ("灯火" on q1 valid + q2 mismatched) -> disambiguates using disk `id` (`灯火（q2）`)!
+    const dupDiskFiles = new Map([
+      [
+        "package.yaml",
+        "kind: world\nid: isle\nname: 岛\nlanguage: zh-CN\nstart: dock\nsuggests: [quests]\n",
+      ],
+      [
+        "items.yaml",
+        [
+          "items:",
+          "  - { type: place, id: dock, name: 码头 }",
+          "  - { type: quests#quest, id: q1, name: 灯火, steps: [点灯], goal: 守塔 }",
+          "  - { type: quests#quest, id: q2, name: 灯火, steps: [再点灯] }",
+        ].join("\n"),
+      ],
+    ]);
+    const inspDup = inspectRuleLock(dupDiskFiles, [strictPlug]);
+    const readyDup = assessWorldReadiness(
+      { inspection: inspDup, withPackages: [strictPlug] },
+      "zh",
+    );
+    const dupText = readyDup.statusLines.join("\n");
+    expect(dupText).toContain("「灯火（q2）」");
+    expect(dupText).not.toContain("「灯火（q1）」");
+
+    // #11: same-name unsettled entries include paragraph numbers (or key when quoteless / same-paragraph duplicate).
+    const uIdea = "码头开局。\n\n堤边有灯。\n\n山上也有灯。";
+    const recUnsettled: CreateRecord = {
+      ideaHash: sha256Hex(uIdea),
+      paragraphHashes: [
+        sha256Hex("码头开局。"),
+        sha256Hex("堤边有灯。"),
+        sha256Hex("山上也有灯。"),
+      ],
+      unsettled: [
+        {
+          key: "!1",
+          type: "thing",
+          name: "灯",
+          reason: 'items[0]: requires a valid "id"',
+          from: ["堤边有灯。"],
+        },
+        {
+          key: "!2",
+          type: "thing",
+          name: "灯",
+          reason: 'items[0]: requires a valid "id"',
+          from: ["山上也有灯。"],
+        },
+        {
+          key: "!3",
+          type: "thing",
+          name: "灯",
+          reason: "bad shape",
+          from: [],
+        },
+      ],
+      nextUnsettled: 4,
+      plugins: {},
+      world: { id: "isle", name: "岛", language: "zh-CN" },
+      start: { item: "dock", from: ["码头开局。"] },
+      suggests: [],
+      items: [
+        {
+          from: ["码头开局。"],
+          item: { type: "place", id: "dock", name: "码头" },
         },
       ],
       nextNumber: 1,
@@ -1978,16 +2028,14 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
       suggestions: [],
       rejected: [],
     };
-    const derived2 = derivePackageFiles(rec2);
-    const insp2 = inspectRuleLock(derived2.files, [strictPlug]);
-    const list2 = formatCreateListing({
-      idea: idea2,
-      record: rec2,
-      withPackages: [strictPlug],
-      ruleInspection: insp2,
-      commands: { dir: "./isle", withDirs: ["./quests"] },
+    const uList = formatCreateListing({
+      idea: uIdea,
+      record: recUnsettled,
+      ruleInspection: inspectRuleLock(derivePackageFiles(recUnsettled).files),
     });
-    expect(list2).toContain("「灯火（第 2 段）」");
-    expect(list2).not.toContain("「灯火（第 1 段）」");
+    const uSec1 = uList.split("\n\n")[0]!;
+    expect(uSec1).toContain("没有收下「灯」（第 2 段）：");
+    expect(uSec1).toContain("没有收下「灯」（第 3 段）：");
+    expect(uSec1).toContain("没有收下「灯」（!3）：");
   });
 });

@@ -848,10 +848,9 @@ function buildLookup(
     }
     const name = displayNameByRef.get(item.ref) ?? flatText(item.name);
     // Ignore hidden items so a secret item can never leak through disambiguation.
-    const group = [
-      ...(byName.get(name) ?? []),
-      ...extraLocalItems.filter((o) => safe(o.name) === name),
-    ].filter((o) => o.ref === item.ref || sameItemType(o, item));
+    const group = (byName.get(name) ?? []).filter(
+      (o) => o.ref === item.ref || sameItemType(o, item),
+    );
     if (group.every((o) => o.ref === item.ref)) return name;
     const crossPkg = group.some((o) => o.package !== item.package);
     const tag = crossPkg ? item.ref : item.id;
@@ -1022,6 +1021,16 @@ function formatTriggerBody(
   const safeText = (text: string): string => lookup.safeText(text, redactText);
 
   if (trigger.each !== undefined) {
+    const actions = trigger.outcomes[0]?.do ?? [];
+    if (redactText) {
+      const head = zh
+        ? `当：${secretLabel(ctx.language)}（每个条目各执行一次）：`
+        : `When: ${secretLabel(ctx.language)} (once per item):`;
+      return [
+        head,
+        ...formatOutcomeActions(actions, lookup, ctx, "  ", redactText),
+      ];
+    }
     const typeItem = resolveTypeItem(trigger.each.type, lookup, ctx);
     const typeLabel = typeItem
       ? lookup.labelItem(typeItem)
@@ -1036,7 +1045,6 @@ function formatTriggerBody(
       : zh
         ? `当每个「${typeLabel}」条目完成全部步骤时（每个条目各执行一次${secretPart}）：`
         : `When each "${typeLabel}" item finishes all steps (once per item${secretPart}):`;
-    const actions = trigger.outcomes[0]?.do ?? [];
     return [
       head,
       ...formatOutcomeActions(actions, lookup, ctx, "  ", redactText),
@@ -1562,7 +1570,7 @@ function formatPlainValue(
   return `{${Object.entries(value)
     .map(
       ([k, v]) =>
-        `${lookup.safeText(k)}: ${formatPlainValue(v, lookup, lang, quoteStrings, redactStrings)}`,
+        `${lookup.safeText(k, redactStrings)}: ${formatPlainValue(v, lookup, lang, quoteStrings, redactStrings)}`,
     )
     .join(zh ? "，" : ", ")}}`;
 }

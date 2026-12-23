@@ -365,13 +365,10 @@ function recordRawSecretMarker(
   defaults: Readonly<Record<string, Json>>,
   onBrokenSecret: (marker: SecretMarker) => void,
 ) {
-  if (
-    raw.secret !== true &&
-    (raw.secret !== undefined || defaults.secret !== true)
-  )
-    return;
-  const id = typeof raw.id === "string" ? raw.id.trim() : "";
-  const name = typeof raw.name === "string" ? raw.name.trim() : "";
+  const merged = { ...defaults, ...raw };
+  if (merged.secret !== true) return;
+  const id = typeof merged.id === "string" ? merged.id.trim() : "";
+  const name = typeof merged.name === "string" ? merged.name.trim() : "";
   if (id || name) {
     onBrokenSecret({
       ...(id ? { id } : {}),
@@ -418,9 +415,10 @@ function readMarkdown(
         item: writtenId(doc.value),
         source: { file, fields },
       });
+      const fallbackId = file.slice(file.lastIndexOf("/") + 1, -3);
       data = plainFields(doc.value, own.report);
       if (own.failed()) {
-        recordRawSecretMarker(doc.value, {}, onBrokenSecret);
+        recordRawSecretMarker(doc.value, { id: fallbackId }, onBrokenSecret);
         return;
       }
     }

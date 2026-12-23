@@ -2258,7 +2258,7 @@ describe("covel rules & covel check integration", () => {
       );
     });
 
-    it("matches covel play playability on covel rules --with <second-world> --confirm all by skipping the second world", async () => {
+    it("rejects covel rules --with <second-world> immediately with exit 1 without writing (fix-9 Rule 2)", async () => {
       const tmp = makeTempDir();
       const w1 = writeWorld(path.join(tmp, "w1"), {
         "package.yaml":
@@ -2279,16 +2279,20 @@ describe("covel rules & covel check integration", () => {
         "package.yaml":
           "kind: world\nid: w2\nname: 世界二\nlanguage: zh-CN\nstart: pier\n",
       });
+      const lockBefore = readFileSync(path.join(w1, LOCK_FILE), "utf-8");
 
       const conf = await runRules({
         dir: w1,
         withDirs: [w2],
         confirm: "all",
       });
-      expect(conf.exitCode, conf.stderr).toBe(0);
-      expect(conf.stdout).toContain("现在可以玩了。");
-      expect(conf.stdout).not.toContain("还不能开局");
-      expect(conf.stdout).not.toContain("没有合格的开局起点");
+      expect(conf.exitCode).toBe(1);
+      expect(conf.stderr).toContain("世界二");
+      expect(readFileSync(path.join(w1, LOCK_FILE), "utf-8")).toBe(lockBefore);
+
+      const list = await runRules({ dir: w1, withDirs: [w2] });
+      expect(list.exitCode).toBe(1);
+      expect(list.stderr).toContain("世界二");
     });
 
     it("prefixes dash-leading paths with ./ so copy-pasted confirm commands execute without parseArgs ambiguity", async () => {
@@ -2433,8 +2437,7 @@ describe("covel rules & covel check integration", () => {
       expect(conf2.stdout).toContain("插件的表对不上");
       expect(conf2.stdout).not.toContain("用 --with 加上对应插件");
 
-      // Plugin now needs missing `helper`: list & confirm explain missing `helper` and inactive quest,
-      // never claiming ready or telling author to re-organize!
+      // Plugin now needs missing `helper`: list, --model, and --confirm ALL exit 1 immediately without writing!
       writeFileSync(
         path.join(plugDir, "package.yaml"),
         [
@@ -2450,10 +2453,117 @@ describe("covel rules & covel check integration", () => {
         ].join("\n"),
       );
       const listNeeds = await runRules({ dir: worldDir, withDirs: [plugDir] });
-      expect(listNeeds.exitCode, listNeeds.stderr).toBe(0);
-      expect(listNeeds.stdout).toContain("helper");
-      expect(listNeeds.stdout).toContain("灯火");
-      expect(listNeeds.stdout).not.toContain("现在可以玩了");
+      expect(listNeeds.exitCode).toBe(1);
+      expect(listNeeds.stderr).toContain("任务插件");
+      expect(listNeeds.stderr).toContain("helper");
+      expect(listNeeds.stderr).toContain("--with");
+
+      const modelNeeds = await runRules({
+        dir: worldDir,
+        withDirs: [plugDir],
+        model: scriptedModel([]),
+      });
+      expect(modelNeeds.exitCode).toBe(1);
+      expect(modelNeeds.requests).toBe(0);
+      expect(modelNeeds.stderr).toContain("helper");
+
+      const confNeeds = await runRules({
+        dir: worldDir,
+        withDirs: [plugDir],
+        confirm: "all",
+      });
+      expect(confNeeds.exitCode).toBe(1);
+      expect(confNeeds.stderr).toContain("helper");
+    });
+
+    it("uses assembled library cleanly when covel rules targets a plugin needing a world + parent plugin, and restores consent reminder after confirm (fix-9 #8)", async () => {
+      const tmp = makeTempDir();
+      const worldDir = writeWorld(path.join(tmp, "isle"), {
+        "package.yaml": [
+          "kind: world",
+          "id: isle",
+          "name: 岛",
+          "language: zh-CN",
+          "start: pier",
+          "items:",
+          "  - { type: state, id: fame, name: 声望, value: 0 }",
+        ].join("\n"),
+      });
+      const parentDir = writePlugin(
+        path.join(tmp, "parent"),
+        "kind: plugin\nid: parent\nname: 总行会\nneeds: [isle]\n",
+      );
+      const chDir = writePlugin(
+        path.join(tmp, "ch"),
+        [
+          "kind: plugin",
+          "id: ch",
+          "name: 行会",
+          "language: zh-CN",
+          "needs: [isle, parent]",
+          "items:",
+          "  - { type: rule, text: 敲钟声望加三。 }",
+        ].join("\n"),
+      );
+
+      // Omitting `isle` causes `parent` to be inactive -> exits 1 immediately naming `parent` and `isle`!
+      const missingWorld = await runRules({
+        dir: chDir,
+        withDirs: [parentDir],
+      });
+      expect(missingWorld.exitCode).toBe(1);
+      expect(missingWorld.stderr).toContain("总行会");
+      expect(missingWorld.stderr).toContain("isle");
+
+      // Passing both `isle` and `parent` works cleanly across translate, confirm, and list-only!
+      const tr = await runRules({
+        dir: chDir,
+        withDirs: [worldDir, parentDir],
+        model: scriptedModel([
+          {
+            toolCalls: [
+              {
+                name: "translate",
+                input: {
+                  results: [
+                    {
+                      rule: 1,
+                      items: [
+                        {
+                          type: "trigger",
+                          id: "ring",
+                          event: "敲钟",
+                          do: [{ add: { "isle#fame": 3 } }],
+                        },
+                      ],
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        ]),
+      });
+      expect(tr.exitCode, tr.stderr).toBe(0);
+      expect(tr.stdout).not.toContain("stays inactive");
+
+      const conf = await runRules({
+        dir: chDir,
+        withDirs: [worldDir, parentDir],
+        confirm: "all",
+      });
+      expect(conf.exitCode, conf.stderr).toBe(0);
+      expect(conf.stdout).not.toContain("stays inactive");
+      expect(conf.stdout).toContain(
+        "会改世界的那几条，开局时还要问玩家同不同意",
+      );
+
+      const list = await runRules({
+        dir: chDir,
+        withDirs: [worldDir, parentDir],
+      });
+      expect(list.exitCode, list.stderr).toBe(0);
+      expect(list.stdout).not.toContain("stays inactive");
     });
   });
 });

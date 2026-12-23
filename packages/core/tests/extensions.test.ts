@@ -6394,5 +6394,203 @@ describe("Step 5 audit-2 fixes: multi-package consent (M1), effect executors (M2
       expect(items[0]!.text).not.toContain("d1-slug");
       expect(items[1]!.text).not.toContain("d2-slug");
     });
+
+    it("captures defaults-inherited broken secret markers, strips file/line from player secret problems, redacts object keys in secret rules/effects, and redacts secret `each` conditions (fix-9 #3b, #4, #5, #6)", async () => {
+      const world = loadPackage(
+        files({
+          "package.yaml": [
+            "kind: world",
+            "id: isle",
+            "name: 岛",
+            "language: zh-CN",
+            "start: dock",
+            "items:",
+            "  - { type: place, id: dock, name: 码头 }",
+            "  - { type: state, id: fame, name: 声望, value: 0 }",
+            "  - { type: state, id: journal, name: 调查簿, value: {} }",
+            "  - { type: state, id: list, name: 名单, value: [] }",
+          ].join("\n"),
+        }),
+      );
+
+      // #3b: file-level defaults provide secret: true and name while entry provides id + invalid `.inf`.
+      const ext3b = loadPackage(
+        files({
+          "package.yaml": [
+            "kind: plugin",
+            "id: club",
+            "name: 行会",
+            "language: zh-CN",
+            "needs: [isle]",
+            "items:",
+            '  - { type: trigger, id: t, event: 幕后凶手现身, do: [{ add: { "isle#fame": 3 } }] }',
+          ].join("\n"),
+          "states.yaml": [
+            "type: state",
+            "secret: true",
+            "name: 幕后凶手",
+            "items:",
+            "  - id: noir",
+            "    value: .inf",
+          ].join("\n"),
+        }),
+      );
+      expect(ext3b.brokenSecrets).toEqual([{ id: "noir", name: "幕后凶手" }]);
+      const g3b = await openGame({
+        id: "fix9-3b",
+        packages: [world, ext3b],
+        store: memoryStore(),
+        models: { host: scriptedModel([]), keeper: scriptedModel([]) },
+      });
+      const text3b = g3b.pending().packages[0]!.items[0]!.text;
+      expect(text3b).toContain("一项秘密内容");
+      expect(text3b).not.toContain("幕后凶手");
+      expect(text3b).not.toContain("noir");
+
+      // #4: broken secret markdown file `幕后凶手.md` drops `file` and `line` in player problems.
+      const ext4 = loadPackage(
+        files({
+          "package.yaml": [
+            "kind: plugin",
+            "id: club",
+            "name: 行会",
+            "language: zh-CN",
+            "needs: [isle]",
+            "items:",
+            '  - { type: trigger, id: t, event: 幕后凶手现身, do: [{ add: { "isle#fame": 3 } }] }',
+          ].join("\n"),
+          "幕后凶手.md":
+            "---\ntype: state\nsecret: true\nkind: number\nvalue: 未知\n---\n",
+        }),
+      );
+      const g4 = await openGame({
+        id: "fix9-4",
+        packages: [world, ext4],
+        store: memoryStore(),
+        models: { host: scriptedModel([]), keeper: scriptedModel([]) },
+      });
+      const secProb = g4.library.problems.find(
+        (p) => p.message === "a secret item has a problem",
+      );
+      expect(secProb).toBeDefined();
+      expect(secProb!.package).toBe("club");
+      expect(secProb!.file).toBeUndefined();
+      expect(secProb!.line).toBeUndefined();
+      expect(JSON.stringify(g4.library.problems)).not.toContain("幕后凶手");
+
+      // #5a (secret trigger) & #5b (secret confirmed effect): object keys redacted; numbers & public target kept!
+      const actions: Json[] = [
+        { set: { "isle#journal": { 王后就是真凶: "密语" } } },
+        { set: { "isle#list": [{ 藏宝处在钟楼: 5 }] } },
+        { add: { "isle#fame": 3 } },
+      ];
+      const ext5a = loadPackage(
+        files({
+          "package.yaml": [
+            "kind: plugin",
+            "id: club",
+            "name: 行会",
+            "language: zh-CN",
+            "needs: [isle]",
+            "items:",
+            `  - ${JSON.stringify({ type: "trigger", id: "t", secret: true, event: "幕后凶手现身", do: actions })}`,
+            `  - ${JSON.stringify({ type: "trigger", id: "pub", event: "敲钟", do: [{ set: { "isle#journal": { 公开键: "公开值" } } }] })}`,
+          ].join("\n"),
+        }),
+      );
+      const g5a = await openGame({
+        id: "fix9-5a",
+        packages: [world, ext5a],
+        store: memoryStore(),
+        models: { host: scriptedModel([]), keeper: scriptedModel([]) },
+      });
+      const items5a = g5a.pending().packages[0]!.items;
+      const t5aSecret = items5a.find((i) =>
+        i.text.includes("一项秘密内容"),
+      )!.text;
+      expect(t5aSecret).not.toContain("王后就是真凶");
+      expect(t5aSecret).not.toContain("密语");
+      expect(t5aSecret).not.toContain("藏宝处在钟楼");
+      expect(t5aSecret).toContain("调查簿");
+      expect(t5aSecret).toContain("名单");
+      expect(t5aSecret).toContain("5");
+      expect(t5aSecret).toContain("+3");
+      // Public trigger keeps its own object keys and values!
+      const t5aPublic = items5a.find((i) => i.text.includes("敲钟"))!.text;
+      expect(t5aPublic).toContain("公开键");
+      expect(t5aPublic).toContain("公开值");
+
+      const ext5b = loadPackage(
+        files({
+          "package.yaml": [
+            "kind: plugin",
+            "id: club",
+            "name: 行会",
+            "language: zh-CN",
+            "needs: [isle]",
+            "items:",
+            "  - { type: type, id: rite, name: 登基仪式, fields: { step: event, reward: effect } }",
+            "  - { type: trigger, id: act, each: rite, event: step, do: [{ apply: reward }] }",
+            "  - { type: rite, id: night, name: 夜访, secret: true, step: 看到真相, reward: 写入秘密并加声望 }",
+          ].join("\n"),
+          [LOCK_FILE]: formatRuleLock({
+            rules: [],
+            effects: [
+              {
+                item: "night",
+                field: "reward",
+                sentence: "写入秘密并加声望",
+                after: "step",
+                confirmed: true,
+                effect: { repeat: "once", do: actions },
+              },
+            ],
+          }),
+        }),
+      );
+      const g5b = await openGame({
+        id: "fix9-5b",
+        packages: [world, ext5b],
+        store: memoryStore(),
+        models: { host: scriptedModel([]), keeper: scriptedModel([]) },
+      });
+      const t5b = g5b.pending().packages[0]!.items[0]!.text;
+      expect(t5b).not.toContain("王后就是真凶");
+      expect(t5b).not.toContain("藏宝处在钟楼");
+      expect(t5b).toContain("调查簿");
+      expect(t5b).toContain("5");
+      expect(t5b).toContain("+3");
+
+      // #6: secret `each` trigger hides table name & condition; public `each` still shows table name!
+      const ext6 = loadPackage(
+        files({
+          "package.yaml": [
+            "kind: plugin",
+            "id: club",
+            "name: 行会",
+            "language: zh-CN",
+            "needs: [isle]",
+            "items:",
+            "  - { type: type, id: rite, name: 登基仪式, fields: { step: event } }",
+            '  - { type: trigger, id: act-sec, secret: true, each: rite, event: step, do: [{ add: { "isle#fame": 3 } }] }',
+            '  - { type: trigger, id: act-pub, each: rite, event: step, do: [{ add: { "isle#fame": 1 } }] }',
+          ].join("\n"),
+        }),
+      );
+      const g6 = await openGame({
+        id: "fix9-6",
+        packages: [world, ext6],
+        store: memoryStore(),
+        models: { host: scriptedModel([]), keeper: scriptedModel([]) },
+      });
+      const items6 = g6.pending().packages[0]!.items;
+      const t6Sec = items6.find((i) => i.text.includes("+3"))!.text;
+      const t6Pub = items6.find((i) => i.text.includes("+1"))!.text;
+      expect(t6Sec).toContain("当：一项秘密内容（每个条目各执行一次）：");
+      expect(t6Sec).not.toContain("登基仪式");
+      expect(t6Sec).toContain("+3");
+      expect(t6Pub).toContain("登基仪式");
+      expect(t6Pub).toContain("+1");
+    });
   });
 });

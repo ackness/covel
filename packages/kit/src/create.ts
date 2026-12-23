@@ -9,6 +9,8 @@ import { createInterface } from "node:readline/promises";
 import {
   applyChoices,
   assessWorldReadiness,
+  buildLibrary,
+  cleanSingleLine,
   commitPendingAppend,
   confirmRules,
   countUnorganizedParagraphs,
@@ -33,12 +35,14 @@ import {
   RECORD_FILE,
   say,
   sha256Hex,
+  splitIdea,
   stripLockConfirmations,
   translateRules,
   type CreateChoices,
   type CreateRecord,
   type DerivedPackage,
   type LoadedPackage,
+  type Problem,
   type Model,
   type PackageFiles,
   type PlainLanguage,
@@ -220,8 +224,11 @@ export async function runCreate(options: CreateOptions): Promise<CreateResult> {
       : ({ ok: true, choices: undefined } as const);
     if (!parsedChoices.ok) return fail(parsedChoices.error);
 
-    // 5. Load --with plugins and ensure every plugin recorded in idea.record.yaml is present.
-    const pluginsRes = loadWithPlugins(withDirs);
+    // 5. Load --with plugins, verify every passed package can activate, and ensure recorded plugins are present.
+    const diskTarget = existsSync(path.join(root, GENERATED_PACKAGE_FILE))
+      ? loadPackage(readPackageDir(root))
+      : undefined;
+    const pluginsRes = loadWithPlugins(withDirs, diskTarget, uiLang);
     if (!pluginsRes.ok) return fail(pluginsRes.error);
     const { withPkgs, pluginTypes } = pluginsRes;
 
@@ -484,9 +491,9 @@ export async function runCreate(options: CreateOptions): Promise<CreateResult> {
       : undefined;
     const shownPluginFiles = withDirs.map((d) => readPackageDir(d));
     const shownPlugins = shownPluginFiles.map((f) => loadPackage(f));
-    const shownPluginTypes = shownPlugins
-      .flatMap((p) => p.items.filter((i): i is TypeItem => i.type === "type"))
-      .sort((a, b) => (a.ref < b.ref ? -1 : 1));
+    const shownPluginTypes = extractPluginTypes(shownPlugins).sort((a, b) =>
+      a.ref < b.ref ? -1 : 1,
+    );
     const finalInspection = shownFiles
       ? inspectRuleLock(shownFiles, shownPlugins)
       : undefined;
@@ -696,7 +703,70 @@ function checkHandEditedFiles(
 const extractPluginTypes = (pkgs: readonly LoadedPackage[]): TypeItem[] =>
   pkgs.flatMap((p) => p.items.filter((i): i is TypeItem => i.type === "type"));
 
-function loadWithPlugins(withDirs: readonly string[]):
+/** Every `--with` package must load cleanly and be active next to the target; otherwise says why not. */
+export function checkWithPackagesActive(opts: {
+  readonly target?: LoadedPackage;
+  readonly withPkgs: readonly LoadedPackage[];
+  readonly withDirs: readonly string[];
+  readonly lang: PlainLanguage;
+}): string | undefined {
+  const { target, withPkgs, withDirs, lang } = opts;
+  if (withPkgs.length === 0) return undefined;
+  const t = (zh: string, en: string) => say(lang, zh, en);
+  const all = target ? [target, ...withPkgs] : withPkgs;
+  const library = buildLibrary(all, { code: "unchecked" });
+  const activeIds = new Set(library.packages.map((p) => p.id));
+  const passedIds = new Set(all.map((p) => p.info?.id));
+  // Without a target yet, `covel create` is about to make the world.
+  const targetIsWorld = (target?.info?.kind ?? "world") === "world";
+  const extraWorlds = withPkgs
+    .filter((p) => p.info?.kind === "world")
+    .slice(targetIsWorld ? 0 : 1);
+
+  const lines = withPkgs.flatMap((pkg, i) => {
+    const { info } = pkg;
+    const explain = (problems: readonly Problem[]) =>
+      problems
+        .filter((p) => p.level === "error")
+        .map((p) => formatProblem(p, withDirs[i]))
+        .join(t("；", "; "));
+    const inactive = info?.needs.filter((id) => !activeIds.has(id)) ?? [];
+    const missing = inactive.filter((id) => !passedIds.has(id));
+    let why = explain(pkg.problems);
+    if (!why && extraWorlds.includes(pkg)) {
+      why = t(
+        "只能有一个世界，--with 请传插件目录",
+        "only one world is allowed; pass plugin directories with --with",
+      );
+    } else if (!why && missing.length > 0) {
+      why = t(
+        `缺少依赖 ${missing.join("、")}，请用 --with <目录> 补上`,
+        `missing ${missing.join(", ")}; add it with --with <dir>`,
+      );
+    } else if (!why && inactive.length > 0) {
+      why = t(
+        `它依赖的 ${inactive.join("、")} 没能启用`,
+        `${inactive.join(", ")}, which it needs, is not active`,
+      );
+    } else if (!why && info && !activeIds.has(info.id)) {
+      why = explain(library.problems.filter((p) => p.package === info.id));
+    }
+    if (!why) return [];
+    const label = info
+      ? `${cleanSingleLine(info.name)} (${info.id})`
+      : withDirs[i]!;
+    return [
+      t(`${label} 启用不了：${why}。`, `${label} cannot be activated: ${why}.`),
+    ];
+  });
+  return lines.length > 0 ? [...new Set(lines)].join("\n") : undefined;
+}
+
+function loadWithPlugins(
+  withDirs: readonly string[],
+  target: LoadedPackage | undefined,
+  lang: PlainLanguage,
+):
   | {
       readonly ok: true;
       readonly withPkgs: readonly LoadedPackage[];
@@ -705,29 +775,19 @@ function loadWithPlugins(withDirs: readonly string[]):
   | { readonly ok: false; readonly error: string } {
   const withPkgs: LoadedPackage[] = [];
   for (const dir of withDirs) {
-    let pkg: LoadedPackage;
     try {
-      pkg = loadPackage(readPackageDir(dir));
+      withPkgs.push(loadPackage(readPackageDir(dir)));
     } catch (err) {
       return errResult(errorText(err));
     }
-    const err = pkg.problems.find((p) => p.level === "error");
-    if (!pkg.info) {
-      return errResult(
-        pkg.problems
-          .filter((p) => p.level === "error")
-          .map((p) => formatProblem(p, dir))
-          .join("\n") || `Invalid plugin package in ${dir}`,
-      );
-    }
-    if (pkg.info.kind !== "plugin") {
-      return errResult(
-        `--with ${dir} is a world package ("${pkg.info.id}"), not a plugin`,
-      );
-    }
-    if (err) return errResult(formatProblem(err, dir));
-    withPkgs.push(pkg);
   }
+  const activeErr = checkWithPackagesActive({
+    target,
+    withPkgs,
+    withDirs,
+    lang,
+  });
+  if (activeErr) return errResult(activeErr);
   return { ok: true, withPkgs, pluginTypes: extractPluginTypes(withPkgs) };
 }
 
@@ -1367,7 +1427,7 @@ export function formatPostConfirmMessage(opts: {
   );
 
   const root = path.resolve(dir);
-  const { record, idea, ideaModified, unorganizedParagraphs } =
+  const { record, paraNumByText, ideaModified, unorganizedParagraphs } =
     readOptionalRecordContext(root);
 
   const pkgInfo = inspection.package.info;
@@ -1381,7 +1441,7 @@ export function formatPostConfirmMessage(opts: {
       inspection,
       withPackages: withPkgs,
       record,
-      idea,
+      paraNumByText,
       ideaModified,
       unorganizedParagraphs,
       pluginNeedsConsent,
@@ -1400,12 +1460,12 @@ export function formatPostConfirmMessage(opts: {
 /** Reads optional `idea.record.yaml` and `idea.md` for shared `covel rules` / confirm diagnostics. */
 export function readOptionalRecordContext(root: string): {
   readonly record?: CreateRecord;
-  readonly idea?: string;
+  readonly paraNumByText?: ReadonlyMap<string, number>;
   readonly ideaModified: boolean;
   readonly unorganizedParagraphs: number;
 } {
   let record: CreateRecord | undefined;
-  let idea: string | undefined;
+  let paraNumByText: Map<string, number> | undefined;
   let ideaModified = false;
   let unorganizedParagraphs = 0;
   try {
@@ -1419,19 +1479,26 @@ export function readOptionalRecordContext(root: string): {
         const ideaPath = path.join(root, IDEA_FILE);
         if (existsSync(ideaPath)) {
           const ideaFile = readFileChecked(ideaPath, IDEA_FILE);
-          idea = ideaFile.text;
           ideaModified = sha256Hex(ideaFile.buf) !== record.ideaHash;
           unorganizedParagraphs = countUnorganizedParagraphs(
             ideaFile.text,
             record,
           );
+          if (record.unsettled?.length) {
+            // Reversed so a repeated paragraph keeps its first number.
+            paraNumByText = new Map(
+              splitIdea(ideaFile.text)
+                .map((p): [string, number] => [p.text, p.index])
+                .reverse(),
+            );
+          }
         }
       }
     }
   } catch {
     // Ignore unreadable optional record when rendering diagnostics.
   }
-  return { record, idea, ideaModified, unorganizedParagraphs };
+  return { record, paraNumByText, ideaModified, unorganizedParagraphs };
 }
 
 async function promptConfirmRulesInteractive(opts: {

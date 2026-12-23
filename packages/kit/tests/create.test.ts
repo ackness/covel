@@ -4439,4 +4439,124 @@ describe("covel create end-to-end acceptance (items 1-9)", () => {
     expect(snapRes.stdout).toContain("插件的表对不上");
     expect(snapRes.stdout).toContain("继续整理");
   });
+
+  it("stops immediately with exit 1 when any --with plugin cannot activate (missing needs), in both view-only and --model modes and with or without package.yaml (fix-9 #7)", async () => {
+    const tmp = makeTempDir();
+    const helperDir = path.join(tmp, "helper");
+    const plugDir = path.join(tmp, "quests");
+    mkdirSync(helperDir, { recursive: true });
+    mkdirSync(plugDir, { recursive: true });
+    writeFileSync(
+      path.join(helperDir, "package.yaml"),
+      "kind: plugin\nid: helper\nname: 助手\n",
+    );
+    const questsBase = [
+      "kind: plugin",
+      "id: quests",
+      "name: 任务插件",
+      "items:",
+      "  - type: type",
+      "    id: quest",
+      "    name: 任务",
+      "    fields: { steps: [event] }",
+    ].join("\n");
+    writeFileSync(path.join(plugDir, "package.yaml"), questsBase);
+
+    for (const blocking of [false, true]) {
+      const worldDir = path.join(tmp, `w-${blocking}`);
+      mkdirSync(worldDir, { recursive: true });
+      writeFileSync(
+        path.join(worldDir, IDEA_FILE),
+        blocking ? "点灯，开局还没定。" : "码头开局，点灯，住处还没定。",
+      );
+      writeFileSync(path.join(plugDir, "package.yaml"), questsBase);
+
+      const first = await runCreate({
+        dir: worldDir,
+        withDirs: [plugDir],
+        model: scriptedModel([
+          {
+            toolCalls: [
+              {
+                name: "draft",
+                input: {
+                  world: { id: "isle", name: "岛", language: "zh-CN" },
+                  ...(blocking ? {} : { start: { item: "dock", from: [1] } }),
+                  items: [
+                    {
+                      from: [1],
+                      item: { type: "place", id: "dock", name: "码头" },
+                    },
+                    {
+                      from: [1],
+                      item: {
+                        type: "quest",
+                        id: "q",
+                        name: "灯火",
+                        steps: ["点灯"],
+                      },
+                    },
+                  ],
+                  questions: [
+                    blocking
+                      ? {
+                          question: "从哪开局？",
+                          why: "还没定。",
+                          suggest: "在码头开局。",
+                          blocking: true,
+                        }
+                      : {
+                          question: "住在哪里？",
+                          why: "还没定。",
+                          suggest: "住在海边。",
+                        },
+                  ],
+                  done: true,
+                },
+              },
+            ],
+          },
+        ]),
+      });
+      expect(first.exitCode, first.stderr).toBe(0);
+
+      // Upgrade plugin to require `helper` (missing from --with):
+      writeFileSync(
+        path.join(plugDir, "package.yaml"),
+        `${questsBase}\nneeds: [helper]\n`,
+      );
+      const recBefore = readFileSync(path.join(worldDir, RECORD_FILE), "utf-8");
+
+      // View-only exits 1 immediately, explains missing helper & --with, writes nothing!
+      const viewFail = await runCreate({ dir: worldDir, withDirs: [plugDir] });
+      expect(viewFail.exitCode).toBe(1);
+      expect(viewFail.stderr).toContain("任务插件");
+      expect(viewFail.stderr).toContain("helper");
+      expect(viewFail.stderr).toContain("--with");
+      expect(readFileSync(path.join(worldDir, RECORD_FILE), "utf-8")).toBe(
+        recBefore,
+      );
+
+      // Model mode ALSO exits 1 immediately with 0 requests and writes nothing!
+      const modelFail = await runCreate({
+        dir: worldDir,
+        withDirs: [plugDir],
+        model: scriptedModel([]),
+      });
+      expect(modelFail.exitCode).toBe(1);
+      expect(modelFail.requests).toBe(0);
+      expect(modelFail.stderr).toContain("helper");
+      expect(modelFail.stderr).toContain("--with");
+      expect(readFileSync(path.join(worldDir, RECORD_FILE), "utf-8")).toBe(
+        recBefore,
+      );
+
+      // Adding `--with helper` succeeds cleanly!
+      const fixedView = await runCreate({
+        dir: worldDir,
+        withDirs: [plugDir, helperDir],
+      });
+      expect(fixedView.exitCode, fixedView.stderr).toBe(0);
+    }
+  });
 });

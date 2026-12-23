@@ -4,12 +4,7 @@
  * and effect translations share the exact same wording and numbering as
  * `covel rules`.
  */
-import {
-  buildLibrary,
-  checkWorldPlayability,
-  extraPackageRejection,
-  findType,
-} from "../items/index.js";
+import { checkWorldPlayability, findType } from "../items/index.js";
 import { parseRef } from "../refs.js";
 import {
   flatText,
@@ -21,7 +16,6 @@ import {
 import {
   PLAYER,
   type Json,
-  type Library,
   type LoadedPackage,
   type OtherItem,
   type Problem,
@@ -57,13 +51,11 @@ export interface CreateListingOptions {
 
 export interface WorldReadinessInput {
   readonly inspection?: RuleLockInspection;
-  /** Extra `--with` packages loaded alongside the target, filtered the same way as `covel play`. */
+  /** Active `--with` packages loaded alongside the target. */
   readonly withPackages?: readonly LoadedPackage[];
   readonly record?: CreateRecord;
-  /** Optional `idea.md` text for disambiguating same-name items by paragraph number. */
-  readonly idea?: string;
-  /** Prebuilt item labeler (avoids re-splitting `idea` when called from `formatCreateListing`). */
-  readonly itemLabel?: (id: string) => string;
+  /** Optional paragraph text -> 1-based number map for tagging unsettled lines. */
+  readonly paraNumByText?: ReadonlyMap<string, number>;
   readonly ideaModified?: boolean;
   readonly unorganizedParagraphs?: number;
   /** True when a plugin package has cross-package modifications requiring player consent. */
@@ -100,30 +92,6 @@ export function modelSlotNote(lang: PlainLanguage): string {
   );
 }
 
-interface InactiveTableDiagnosis {
-  readonly hasInactivePassedPlugin: boolean;
-  readonly reasons: readonly string[];
-}
-
-function buildPlayLibrary(
-  inspection: RuleLockInspection,
-  withPackages?: readonly LoadedPackage[],
-): Library {
-  const worldId = inspection.package.info?.id;
-  return withPackages &&
-    withPackages.some((p) => extraPackageRejection(p, worldId) !== undefined)
-    ? buildLibrary(
-        [
-          inspection.package,
-          ...withPackages.filter(
-            (p) => extraPackageRejection(p, worldId) === undefined,
-          ),
-        ],
-        { code: "unchecked" },
-      )
-    : inspection.library;
-}
-
 function havePluginsChanged(
   record: CreateRecord | undefined,
   withPackages: readonly LoadedPackage[] | undefined,
@@ -133,221 +101,90 @@ function havePluginsChanged(
   return !samePluginHashes(record.plugins, computePluginHashes(activePlugins));
 }
 
-function makeOtherItemLabeler(
-  playLibrary: Library,
-  worldId: string | undefined,
-  record: CreateRecord | undefined,
-  idea: string | undefined,
-  itemLabel: ((id: string) => string) | undefined,
-  lang: PlainLanguage,
-): (item: OtherItem) => string {
-  if (itemLabel) return (item) => itemLabel(item.id);
-  if (record && idea !== undefined) {
-    const paraNumByText = new Map<string, number>();
-    for (const p of splitIdea(idea)) {
-      if (!paraNumByText.has(p.text)) paraNumByText.set(p.text, p.index);
-    }
-    const labeler = createItemLabeler(record.items, paraNumByText, lang);
-    return (item) => labeler.labelById(item.id);
-  }
-  const byName = new Map<string, number>();
-  for (const i of playLibrary.items.values()) {
-    if (i.package !== worldId || i.type !== "other") continue;
-    const n = flatText(i.name);
-    byName.set(n, (byName.get(n) ?? 0) + 1);
-  }
-  return (item) => {
-    const n = flatText(item.name);
-    return (byName.get(n) ?? 0) > 1
-      ? say(lang, `${n}（${item.id}）`, `${n} (${item.id})`)
-      : n;
-  };
-}
-
 function diagnoseInactiveTablesAndEffects(opts: {
   readonly inspection: RuleLockInspection;
-  readonly playLibrary: Library;
-  readonly withPackages?: readonly LoadedPackage[];
   readonly record?: CreateRecord;
-  readonly idea?: string;
-  readonly itemLabel?: (id: string) => string;
   readonly lang: PlainLanguage;
-}): InactiveTableDiagnosis {
-  const {
-    inspection,
-    playLibrary,
-    withPackages,
-    record,
-    idea,
-    itemLabel,
-    lang,
-  } = opts;
+}): string[] {
+  const { inspection, record, lang } = opts;
   const t = (zh: string, en: string) => say(lang, zh, en);
   const worldId = inspection.package.info?.id;
-  const isWorld = inspection.package.info?.kind === "world";
-  const activePkgIds = new Set(playLibrary.packages.map((p) => p.id));
-  const passedPlugins = (withPackages ?? []).filter(
-    (p) => p.info?.kind === "plugin",
-  );
-  const passedPkgIds = new Set(passedPlugins.map((p) => p.info!.id));
-  const recordedPkgIds = new Set(Object.keys(record?.plugins ?? {}));
-  const inactivePassed = passedPlugins.filter(
-    (p) => !activePkgIds.has(p.info!.id),
-  );
   const reasons: string[] = [];
 
-  for (const p of inactivePassed) {
-    const id = p.info!.id;
-    const errs = [
-      ...playLibrary.problems.filter(
-        (prob) => prob.package === id && prob.level === "error",
-      ),
-      ...p.problems.filter((prob) => prob.level === "error"),
-    ];
-    const detail = [
-      ...new Set(errs.map((prob) => flatText(prob.message))),
-    ].join(t("；", "; "));
-    reasons.push(
-      t(
-        `插件「${flatText(p.info!.name)}」（${id}）未启用${detail ? `：${detail}` : ""}。`,
-        `Plugin "${flatText(p.info!.name)}" (${id}) is inactive${detail ? `: ${detail}` : ""}.`,
-      ),
-    );
-  }
-
-  const tableMismatchItems: OtherItem[] = [];
-  const inactivePluginItems: OtherItem[] = [];
-  if (isWorld) {
-    const activeTypes = [...playLibrary.items.values()].filter(
+  if (inspection.package.info?.kind === "world") {
+    const activeTypes = [...inspection.library.items.values()].filter(
       (i): i is TypeItem => i.type === "type",
     );
-    const inactivePassedTypes = inactivePassed.flatMap((p) =>
-      p.items.filter((i): i is TypeItem => i.type === "type"),
-    );
-    for (const i of playLibrary.items.values()) {
-      if (
-        i.package !== worldId ||
-        i.type !== "other" ||
-        i.definedBy !== undefined
-      ) {
-        continue;
-      }
-      const pkg = parseRef(i.typeName)?.package;
-      if (pkg) {
-        if (activePkgIds.has(pkg)) tableMismatchItems.push(i);
-        else if (passedPkgIds.has(pkg) || recordedPkgIds.has(pkg)) {
-          inactivePluginItems.push(i);
-        }
-        continue;
-      }
+    const unusable: OtherItem[] = [];
+    const byName = new Map<string, number>();
+    for (const i of inspection.library.items.values()) {
+      if (i.package !== worldId || i.type !== "other") continue;
+      const n = flatText(i.name);
+      byName.set(n, (byName.get(n) ?? 0) + 1);
+      if (i.definedBy !== undefined) continue;
       const inActive = findType(activeTypes, i.typeName, worldId ?? "");
-      if (inActive.ok || inActive.kind === "ambiguous") {
-        tableMismatchItems.push(i);
-        continue;
-      }
-      const inInactive = findType(
-        inactivePassedTypes,
-        i.typeName,
-        worldId ?? "",
-      );
-      if (inInactive.ok || inInactive.kind === "ambiguous") {
-        inactivePluginItems.push(i);
-        continue;
-      }
-      if (record !== undefined) {
-        if (inactivePassed.length > 0) inactivePluginItems.push(i);
-        else tableMismatchItems.push(i);
+      if (
+        parseRef(i.typeName)?.package ||
+        record !== undefined ||
+        inActive.ok ||
+        inActive.kind === "ambiguous"
+      ) {
+        unusable.push(i);
       }
     }
-  }
-
-  const labelOther =
-    inactivePluginItems.length > 0 || tableMismatchItems.length > 0
-      ? makeOtherItemLabeler(
-          playLibrary,
-          worldId,
-          record,
-          idea,
-          itemLabel,
-          lang,
-        )
-      : undefined;
-  const formatNames = (items: readonly OtherItem[]) =>
-    items
-      .map((i) => t(`「${labelOther!(i)}」`, `"${labelOther!(i)}"`))
-      .join(t("、", ", "));
-
-  if (inactivePluginItems.length > 0) {
-    const pl = inactivePluginItems.length > 1;
-    reasons.push(
-      t(
-        `${formatNames(inactivePluginItems)} 所属的插件未启用，玩的时候只当资料，不会推进也不给奖励。`,
-        `${formatNames(inactivePluginItems)} ${pl ? "belong" : "belongs"} to an inactive plugin; during play ${pl ? "they are" : "it is"} only read as material (no progress or rewards).`,
-      ),
-    );
-  }
-  if (tableMismatchItems.length > 0) {
-    const pl = tableMismatchItems.length > 1;
-    reasons.push(
-      t(
-        `${formatNames(tableMismatchItems)} 和插件的表对不上，玩的时候只当资料，不会推进也不给奖励。`,
-        `${formatNames(tableMismatchItems)} ${pl ? "do" : "does"} not match the plugin table; during play ${pl ? "they are" : "it is"} only read as material (no progress or rewards).`,
-      ),
-    );
+    if (unusable.length > 0) {
+      const names = unusable
+        .map((i) => {
+          const n = flatText(i.name);
+          const label =
+            (byName.get(n) ?? 0) > 1
+              ? t(`${n}（${i.id}）`, `${n} (${i.id})`)
+              : n;
+          return t(`「${label}」`, `"${label}"`);
+        })
+        .join(t("、", ", "));
+      const pl = unusable.length > 1;
+      reasons.push(
+        t(
+          `${names}的插件没加载或和插件的表对不上，玩的时候只当资料，不会推进也不给奖励；可以加上对应插件、改写那句话，或者换回原来的插件。`,
+          `${names} ${pl ? "have" : "has"} an unloaded plugin or ${pl ? "do" : "does"} not match the plugin table; during play ${pl ? "they are" : "it is"} only read as material (no progress or rewards) — load the matching plugin, rewrite that sentence, or switch back to the previous plugin.`,
+        ),
+      );
+    }
   }
 
   const nInactive = inspection.inactiveEffects;
   if (nInactive > 0) {
-    const notLoaded = inspection.missingSuggests.filter(
-      (id) => !passedPkgIds.has(id),
-    );
+    const missing = inspection.missingSuggests;
     const pl = nInactive > 1;
-    let advice = "";
-    if (notLoaded.length > 0) {
-      advice = t(
-        `；可能要用 --with 加上：${notLoaded.join("、")}`,
-        `; you may need to add with --with: ${notLoaded.join(", ")}`,
-      );
-    } else if (inactivePassed.length === 0) {
-      advice = t(
-        "；可以把那句话改写一下，或者换回原来的插件",
-        "; rewrite that sentence or switch back to the previous plugin",
-      );
-    }
+    const hint =
+      missing.length > 0
+        ? t(
+            `（可能要用 --with 加上：${missing.join("、")}）`,
+            ` (you may need --with: ${missing.join(", ")})`,
+          )
+        : "";
     reasons.push(
       t(
-        `还有 ${nInactive} 条已译效果现在用不上（它的插件没加载、没启用，或者表变了），玩的时候不会生效${advice}。`,
-        `${nInactive} translated ${pl ? "effects are" : "effect is"} currently inactive (${pl ? "their" : "its"} plugin is not loaded, not active, or its table changed) and will not take effect during play${advice}.`,
+        `还有 ${nInactive} 条已译效果现在用不上，玩的时候不会生效${hint}。`,
+        `${nInactive} translated ${pl ? "effects are" : "effect is"} currently inactive and will not take effect during play${hint}.`,
       ),
     );
   }
 
-  return {
-    hasInactivePassedPlugin: inactivePassed.length > 0,
-    reasons,
-  };
+  return reasons;
 }
 
-/** Shared note block for `covel rules` list/translate/no-op confirm using the same table/plugin checks as `covel create`. */
+/** Shared note block for `covel rules` list/translate/no-op confirm using the same table/effect checks as `covel create`. */
 export function formatRulesInactiveNotes(opts: {
   readonly inspection: RuleLockInspection;
-  readonly withPackages?: readonly LoadedPackage[];
   readonly record?: CreateRecord;
-  readonly idea?: string;
   readonly lang: PlainLanguage;
 }): string | undefined {
-  const { inspection, withPackages, record, idea, lang } = opts;
-  const diag = diagnoseInactiveTablesAndEffects({
-    inspection,
-    playLibrary: buildPlayLibrary(inspection, withPackages),
-    withPackages,
-    record,
-    idea,
-    lang,
-  });
-  if (diag.reasons.length === 0) return undefined;
-  const prefix = say(lang, "提示：", "Note: ");
-  return diag.reasons.map((r) => `${prefix}${r}`).join("\n");
+  const reasons = diagnoseInactiveTablesAndEffects(opts);
+  if (reasons.length === 0) return undefined;
+  const prefix = say(opts.lang, "提示：", "Note: ");
+  return reasons.map((r) => `${prefix}${r}`).join("\n");
 }
 
 /**
@@ -382,21 +219,9 @@ export function assessWorldReadiness(
     return target ? `${target}: ${flatText(p.message)}` : flatText(p.message);
   };
 
-  const playLibrary = inspection
-    ? buildPlayLibrary(inspection, input.withPackages)
-    : undefined;
-  const tableDiag =
-    inspection && playLibrary
-      ? diagnoseInactiveTablesAndEffects({
-          inspection,
-          playLibrary,
-          withPackages: input.withPackages,
-          record,
-          idea: input.idea,
-          itemLabel: input.itemLabel,
-          lang,
-        })
-      : { hasInactivePassedPlugin: false, reasons: [] };
+  const tableReasons = inspection
+    ? diagnoseInactiveTablesAndEffects({ inspection, record, lang })
+    : [];
 
   const inactiveRuleReasons = (): string[] => {
     const reasons: string[] = [];
@@ -424,7 +249,7 @@ export function assessWorldReadiness(
         ),
       );
     }
-    reasons.push(...tableDiag.reasons);
+    reasons.push(...tableReasons);
     return reasons;
   };
 
@@ -483,8 +308,11 @@ export function assessWorldReadiness(
   let canOpen = false;
   let hasErrors = false;
   const cantOpenReasons: string[] = [];
-  if (inspection && playLibrary) {
-    const playability = checkWorldPlayability(inspection.package, playLibrary);
+  if (inspection) {
+    const playability = checkWorldPlayability(
+      inspection.package,
+      inspection.library,
+    );
     canOpen = playability.playable;
     hasErrors = playability.worldErrors.length > 0 || playability.missingStart;
     if (!canOpen) {
@@ -551,12 +379,39 @@ export function assessWorldReadiness(
       ),
     );
   }
-  for (const u of unsettled) {
+  const unsettledEntries = unsettled.map((u) => {
     const label = u.name ? flatText(u.name) : u.key;
+    const nums = input.paraNumByText
+      ? [
+          ...new Set(
+            u.from
+              .map((q) => input.paraNumByText!.get(q))
+              .filter((n): n is number => n !== undefined),
+          ),
+        ].sort((a, b) => a - b)
+      : [];
+    return { u, label, nums, sig: `${label}\0${nums.join(",")}` };
+  });
+  for (const { u, label, nums, sig } of unsettledEntries) {
+    const dup = unsettledEntries.filter((x) => x.sig === sig).length > 1;
+    const base =
+      nums.length > 0
+        ? t(
+            `第 ${nums.join("、")} 段`,
+            `${nums.length === 1 ? "paragraph" : "paragraphs"} ${nums.join(", ")}`,
+          )
+        : "";
+    const loc = base
+      ? dup
+        ? t(`（${base}，${u.key}）`, ` (${base}, ${u.key})`)
+        : t(`（${base}）`, ` (${base})`)
+      : u.name
+        ? t(`（${u.key}）`, ` (${u.key})`)
+        : "";
     inactiveReasons.push(
       t(
-        `没有收下「${label}」：${flatText(u.reason)}`,
-        `Not accepted "${label}": ${flatText(u.reason)}`,
+        `没有收下「${label}」${loc}：${flatText(u.reason)}`,
+        `Not accepted "${label}"${loc}: ${flatText(u.reason)}`,
       ),
     );
   }
@@ -588,7 +443,6 @@ export function assessWorldReadiness(
 
   const needsOrganize =
     hasRecord &&
-    !tableDiag.hasInactivePassedPlugin &&
     (ideaModified ||
       unorganized > 0 ||
       unsettled.length > 0 ||
@@ -828,7 +682,7 @@ export function formatCreateListing(options: CreateListingOptions): string {
       inspection: ruleInspection,
       withPackages: options.withPackages,
       record,
-      itemLabel: labeler.labelById,
+      paraNumByText,
       ideaModified: options.ideaModified === true,
       unorganizedParagraphs: unorganized,
     },

@@ -493,10 +493,11 @@ while the key still covers them all; before and after for replacements,
 showing a replaced public rule's source sentence when neither the sentence nor
 its compiled items mention or reference any secret across the manifest's
 packages; any secret name or value written only as a generic placeholder,
-including in state paths, type, panel and target package names, broken
-`secret: true` entries, and an extension's own secret rules/effects (whose
-when/event/precondition and written string values are hidden while targets and
-numeric changes stay visible); duplicate names tagged with their package name
+including in state paths, type, panel and target package names, broken `secret: true` entries (including file-level defaults, with player-facing
+diagnostics reduced to a package-level notice omitting file and line), and an
+extension's own secret rules/effects (whose when/event/`each` condition, written
+string values, and written object keys are hidden while targets and numeric
+changes stay visible); duplicate names tagged with their package name
 (or an ordinal by ref when package names do not separate them, never internal
 IDs);
 and whether `code/` is present) along with a SHA-256 behavior key, and asks the
@@ -664,19 +665,25 @@ suggested answer for every unanswered question.
 
 Edit `idea.md` as your source of truth and re-run `covel create <dir> --model <slot>`
 whenever it changes (keep passing the same `--with` plugins; to drop a plugin, copy
-`idea.md` alone into an empty folder). When every paragraph hash matches in the same
-order, the `--with` plugins and their table definitions and descriptions have not
-changed, no items were dropped or paragraphs left unused, and validation passes,
-`covel create` skips calling the organize model and goes straight to translating
-rules and effects. Plugin table types are stored as full names (`pkg#type`) in
-the record and `items.yaml`. Unsettled rejected items persist in `unsettled`
-inside `idea.record.yaml` (with monotonic `!n` keys for entries without a valid
-`id`) until fixed, explicitly removed, or all of their cited paragraphs vanish,
-while `paragraphHashes` stays complete so deletions, reorders, and retries are
-all detected cleanly. Existing items that no longer fit an updated plugin table
-stay in `items` as material (not in `unsettled`) so content is never lost and
-switching back restores them without re-running the model when nothing else
-changed. Do not edit the generated
+`idea.md` alone into an empty folder). Both `covel create` and `covel rules` check
+every `--with` package right away and stop without writing if any passed package
+cannot activate (e.g. missing `needs` or load error). When every paragraph hash
+matches in the same order, the `--with` plugins and their table definitions and
+descriptions have not changed, no items were dropped or paragraphs left unused, and
+validation passes, `covel create` skips calling the organize model and goes straight
+to translating rules and effects. Plugin table types are stored as full names
+(`pkg#type`) in the record and `items.yaml`. Unsettled rejected items (and any
+malformed `question` / `suggestion` entries still failing on the final `done`)
+persist in `unsettled` inside `idea.record.yaml` (with monotonic `!n` keys for
+entries without a valid `id`, keeping all original cited paragraphs intact) until
+fixed, explicitly removed, or every cited paragraph vanishes, while `paragraphHashes`
+stays complete so deletions, reorders, and retries are all detected cleanly.
+Untouched surviving items whose source quotes remain and were neither resubmitted nor
+removed are never dropped on the final `done` (including existing items that no
+longer fit an updated plugin table, which stay in `items` as material and recover
+automatically when switching back without re-running the model when nothing else
+changed). Unusable plugin table rows are listed by their disk names (tagged with `id`
+on duplicates) in one combined notice. Do not edit the generated
 `package.yaml`, `items.yaml`, `idea.record.yaml` or `covel.lock.yaml` by hand; if
 `package.yaml` or `items.yaml` was changed outside the tool, `covel create` stops
 unless you pass `--overwrite`.

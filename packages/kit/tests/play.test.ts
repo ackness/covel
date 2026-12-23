@@ -2814,5 +2814,50 @@ items:
     });
     expect(brokenPlay.exitCode).toBe(1);
     expect(brokenBuf.err.join("\n")).toContain("hidden-val");
+
+    // Fix-9 #4: broken secret markdown file `幕后凶手.md` never exposes its filename in player stderr,
+    // printing only package-level `club a secret item has a problem`; author `covel check` keeps file:line.
+    const extFileDir = path.join(tmp, "ext-file");
+    mkdirSync(extFileDir, { recursive: true });
+    writeFileSync(
+      path.join(extFileDir, "package.yaml"),
+      [
+        "kind: plugin",
+        "id: club",
+        "name: 行会",
+        "language: zh-CN",
+        "needs: [isle]",
+        "items:",
+        '  - { type: trigger, id: t, event: 幕后凶手现身, do: [{ set: { "isle#msg": "警报" } }] }',
+      ].join("\n"),
+    );
+    writeFileSync(
+      path.join(extFileDir, "幕后凶手.md"),
+      "---\ntype: state\nsecret: true\nkind: number\nvalue: 未知\n---\n",
+    );
+    const fileBuf = makeBufferIO();
+    const fileRes = await runPlay({
+      dir: worldDir,
+      withDirs: [extFileDir],
+      say: ["/quit"],
+      models: {
+        host: scriptedModel(["入夜。"]),
+        keeper: scriptedModel([
+          { toolCalls: [{ name: "record", input: { summary: "入夜" } }] },
+        ]),
+        judge: silentJudge,
+      },
+      io: fileBuf.io,
+    });
+    expect(fileRes.exitCode).toBe(0);
+    expect(fileBuf.err.join("\n")).toContain(
+      "club a secret item has a problem",
+    );
+    expect(
+      `${fileBuf.out.join("\n")}\n${fileBuf.err.join("\n")}`,
+    ).not.toContain("幕后凶手");
+    const fileChk = await runCli(["check", worldDir, extFileDir]);
+    expect(fileChk.exitCode).toBe(1);
+    expect(`${fileChk.stdout}\n${fileChk.stderr}`).toContain("幕后凶手.md:5");
   });
 });

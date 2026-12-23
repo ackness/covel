@@ -328,7 +328,7 @@ export function buildOrganizeUserPrompt(opts: {
   readonly reorderedParagraphs?: boolean;
   readonly droppedStaleItems: readonly RecordedItem[];
   readonly mismatchedTableItems?: readonly {
-    readonly entry: RecordedItem;
+    readonly id: string;
     readonly reason: string;
   }[];
   readonly unsettledItems?: readonly UnsettledItem[];
@@ -393,12 +393,8 @@ export function buildOrganizeUserPrompt(opts: {
     }
     if (opts.mismatchedTableItems && opts.mismatchedTableItems.length > 0) {
       sections.push(
-        `# Existing items that no longer match active plugin tables (still kept in draft as material; fix and re-submit with the SAME \`id\`, or pass \`id\` in \`remove\` to drop)\n${opts.mismatchedTableItems
-          .map(({ entry: { from, item }, reason }) => {
-            const nums = quoteNums(from);
-            const fromTag = nums ? ` | from: [${nums}]` : "";
-            return `- \`${typeof item.id === "string" ? item.id : "?"}\`${fromTag} | reason: ${fullLine(reason)} | ${JSON.stringify(item).replace(/</g, "\\u003c")}`;
-          })
+        `# Existing items that no longer match active plugin tables (still kept in draft as material; see full JSON above; fix and re-submit with the SAME \`id\`, or pass \`id\` in \`remove\` to drop)\n${opts.mismatchedTableItems
+          .map(({ id, reason }) => `- \`${id}\`: ${fullLine(reason)}`)
           .join("\n")}`,
       );
     }

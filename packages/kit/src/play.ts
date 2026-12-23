@@ -223,7 +223,12 @@ export async function runPlay(
     for (const p of game.library.problems) {
       if (p.level !== "error" || worldErrorSet.has(p)) continue;
       io.error(
-        formatProblem(p, p.package ? dirByPkg.get(p.package) : undefined),
+        formatProblem(
+          p,
+          p.file !== undefined && p.package
+            ? dirByPkg.get(p.package)
+            : undefined,
+        ),
       );
     }
 

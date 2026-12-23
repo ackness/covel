@@ -262,18 +262,17 @@ export function sanitizePluginProblem(
   ownSecrets?: readonly SecretItemInfo[],
 ): Problem {
   const secrets = ownSecrets ?? [];
+  const secretProblem = (): Problem => ({
+    level: p.level,
+    message: "a secret item has a problem",
+    ...(p.package !== undefined ? { package: p.package } : {}),
+  });
   if (secrets.length > 0 && p.item !== undefined) {
     const bareItem = p.item.startsWith(`${pkgId}#`)
       ? p.item.slice(pkgId.length + 1)
       : p.item;
     if (secrets.some((s) => s.id !== "" && s.id === bareItem)) {
-      return {
-        level: p.level,
-        message: "a secret item has a problem",
-        ...(p.package !== undefined ? { package: p.package } : {}),
-        ...(p.file !== undefined ? { file: p.file } : {}),
-        ...(p.line !== undefined ? { line: p.line } : {}),
-      };
+      return secretProblem();
     }
   }
 
@@ -289,14 +288,7 @@ export function sanitizePluginProblem(
     textMentionsOwnSecret(p.message, pkgId, secrets) ||
     textMentionsOwnSecret(p.field, pkgId, secrets)
   ) {
-    return {
-      level: p.level,
-      message: "a secret item has a problem",
-      ...(p.package !== undefined ? { package: p.package } : {}),
-      ...(p.file !== undefined ? { file: p.file } : {}),
-      ...(p.line !== undefined ? { line: p.line } : {}),
-      ...(p.item !== undefined ? { item: p.item } : {}),
-    };
+    return secretProblem();
   }
 
   if (hasForeign(p.message) || hasForeign(p.field) || hasForeign(p.hint)) {
