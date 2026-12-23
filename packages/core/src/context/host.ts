@@ -321,16 +321,7 @@ export function buildHostMessages(opts: {
   }[];
   readonly events: readonly TriggerItem[];
 } {
-  const {
-    baseLibrary,
-    state,
-    draft,
-    language,
-    actions,
-    opening,
-    spokenLines,
-    mindReplies,
-  } = opts;
+  const { baseLibrary, state, draft, language, actions, opening } = opts;
   const all = [...draft.library.items.values()];
   const chars = all.filter((i): i is CharacterItem => i.type === "character");
 
@@ -495,8 +486,8 @@ export function buildHostMessages(opts: {
     opening
       ? `# Opening\n${truncateText(["Begin the story using the opening material above.", opening.playerLine ? neutralizeTags(opening.playerLine) : ""].filter(Boolean).join("\n"), 4_000)}`
       : `# Players' actions\n${truncateText(formatActions(actions, draft.library) || "(no player action)", 4_000)}`,
-    spokenLines,
-    mindReplies,
+    opts.spokenLines,
+    opts.mindReplies,
   ].filter((s): s is string => Boolean(s));
 
   return {

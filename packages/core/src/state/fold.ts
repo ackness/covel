@@ -103,15 +103,12 @@ export interface FiredStep {
   readonly storyTurn: number;
 }
 /** One private entry in an `acts` character's memory, in chronological log order. */
-export type CharacterMemoryEntry =
-  | { readonly kind: "told"; readonly turn: number; readonly text: string }
-  | {
-      readonly kind: "heard";
-      readonly turn: number;
-      readonly from: string;
-      readonly text: string;
-    }
-  | { readonly kind: "said"; readonly turn: number; readonly text: string };
+export interface CharacterMemoryEntry {
+  readonly kind: "told" | "heard" | "said";
+  readonly turn: number;
+  readonly text: string;
+  readonly from?: string;
+}
 
 /** Active package configuration at a point in the log, with cumulative brought entities. */
 export interface PackagesSnapshot {
@@ -695,28 +692,22 @@ export function apply(
         ...base,
         pendingForHost: [...state.pendingForHost, event],
       };
-    case "heard": {
+    case "heard":
+    case "said": {
       const entry: CharacterMemoryEntry =
-        event.from !== undefined
-          ? { kind: "heard", turn, from: event.from, text: event.text }
-          : { kind: "told", turn, text: event.text };
+        event.type === "said"
+          ? { kind: "said", turn, text: event.text }
+          : event.from !== undefined
+            ? { kind: "heard", turn, from: event.from, text: event.text }
+            : { kind: "told", turn, text: event.text };
       return {
         ...base,
         characterMemory: pushMap(state.characterMemory, event.character, entry),
-        ...(event.from === undefined
+        ...(entry.kind === "told"
           ? { pendingForHost: [...state.pendingForHost, event] }
           : {}),
       };
     }
-    case "said":
-      return {
-        ...base,
-        characterMemory: pushMap(state.characterMemory, event.character, {
-          kind: "said",
-          turn,
-          text: event.text,
-        }),
-      };
     case "reveal": {
       const revealed = state.revealed.includes(event.item)
         ? state.revealed

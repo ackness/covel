@@ -248,15 +248,11 @@ export function buildReplaceableWorldRules(
         ? hiddenLabel
         : oneLine(tr.name);
       const rule = ruleByTriggerRef.get(tr.ref);
-      const ruleHasPrivateTell =
-        hasPrivateTell(tr) ||
-        Boolean(
-          rule?.items.some((i) => i.type === "trigger" && hasPrivateTell(i)),
-        );
       const canUseSentence =
         rule !== undefined &&
         !rule.secret &&
-        !ruleHasPrivateTell &&
+        !hasPrivateTell(tr) &&
+        !rule.items.some((i) => i.type === "trigger" && hasPrivateTell(i)) &&
         !mentionsAnySecret(rule.sentence, worldAllItems);
       if (canUseSentence) {
         lines.push(

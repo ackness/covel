@@ -863,7 +863,7 @@ describe("Step 5: reserved mine, packages lifecycle, and brought retention", () 
       { events: [{ event: "harbor#deal", because: "new deal" }] },
       d2,
       () => 0,
-    );
+    ).text;
     expect(settleOut2).toContain("Settled harbor#deal");
     expect(d2.state.values.get("harbor#score")).toBe(10);
     expect(
@@ -885,7 +885,7 @@ describe("Step 5: reserved mine, packages lifecycle, and brought retention", () 
       { held: [{ event: "harbor#deal", happened: true }] },
       d3,
       () => 0,
-    );
+    ).text;
     expect(settleOut3).toContain("already took effect once");
     expect(d3.state.values.get("harbor#score")).toBe(10);
     expect(heldEventTriggers(d3)).toEqual([]);

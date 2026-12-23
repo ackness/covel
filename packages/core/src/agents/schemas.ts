@@ -189,30 +189,6 @@ export const MOVE_TOOL: ModelTool = {
   ),
 };
 
-const SETTLE_SPEECH_PROP: Readonly<Record<string, Json>> = {
-  speech: {
-    type: "array",
-    description:
-      'For each numbered line under "# Spoken lines" that was actually spoken aloud (not silent thought or someone else\'s quote) and has no fixed recipient yet: give its line number and the public [acts] character it was addressed to, or "none" if spoken aloud to nobody in particular. Omit lines not spoken aloud.',
-    items: objSchema(
-      {
-        words: {
-          type: "integer",
-          minimum: 1,
-          description: "1-based line number from # Spoken lines.",
-        },
-        to: {
-          type: "string",
-          description:
-            'Public [acts] character ref/name, or "none" if spoken aloud without a specific addressee.',
-        },
-      },
-      ["words", "to"],
-      true,
-    ),
-  },
-};
-
 export const SETTLE_TOOL: ModelTool = {
   name: "settle",
   description: TOOL_TEXT.settle,
@@ -264,11 +240,26 @@ export const SETTLE_TOOL: ModelTool = {
 
 export function buildSettleTool(withSpeech = false): ModelTool {
   if (!withSpeech) return SETTLE_TOOL;
-  const props = SETTLE_TOOL.input.properties as Readonly<Record<string, Json>>;
   return {
     name: "settle",
     description: TOOL_TEXT.settle,
-    input: objSchema({ ...props, ...SETTLE_SPEECH_PROP }, undefined, true),
+    input: objSchema(
+      {
+        ...(SETTLE_TOOL.input.properties as Readonly<Record<string, Json>>),
+        speech: {
+          type: "array",
+          description:
+            'Spoken lines from "# Spoken lines" without a fixed recipient: { words: line number, to: public [acts] character or "none" }. Omit unspoken lines.',
+          items: objSchema(
+            { words: { type: "integer", minimum: 1 }, to: STR },
+            ["words", "to"],
+            true,
+          ),
+        },
+      },
+      undefined,
+      true,
+    ),
   };
 }
 
@@ -288,8 +279,6 @@ export const HEAR_TOOL: ModelTool = {
         type: "array",
         items: { type: "integer", minimum: 1 },
         minItems: 1,
-        description:
-          '1-based line numbers of spoken lines from "# Spoken lines".',
       },
     },
     ["character", "words"],

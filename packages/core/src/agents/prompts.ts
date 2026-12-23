@@ -15,12 +15,14 @@ export function hostRules(
   language: string,
   opts: PromptFeatureFlags = {},
 ): string {
+  const settleSpeech =
+    'list in "speech" which numbered lines were actually spoken aloud and who they were addressed to (or "none")';
+  const settleTail =
+    "before writing the story. An event counts only when every part of its sentence is true now: what merely comes close, or what somebody only suspects, is not it. What it sets off cannot be taken back, while one you leave out is still found once the story is told, so leave it out when in doubt. Pick its case when it has cases.";
   const settleLine = opts.hasEvents
-    ? opts.hasMinds
-      ? '   - settle: first confirm any held events from earlier turns, report any events under "# Events" that the players\' actions just caused, and (when "# Spoken lines" appears) list in "speech" which numbered lines were actually spoken aloud and who they were addressed to (or "none"), before writing the story. An event counts only when every part of its sentence is true now: what merely comes close, or what somebody only suspects, is not it. What it sets off cannot be taken back, while one you leave out is still found once the story is told, so leave it out when in doubt. Pick its case when it has cases.'
-      : '   - settle: first confirm any held events from earlier turns, then report any events under "# Events" that the players\' actions just caused, before writing the story. An event counts only when every part of its sentence is true now: what merely comes close, or what somebody only suspects, is not it. What it sets off cannot be taken back, while one you leave out is still found once the story is told, so leave it out when in doubt. Pick its case when it has cases.'
+    ? `   - settle: first confirm any held events from earlier turns, ${opts.hasMinds ? `report any events under "# Events" that the players' actions just caused, and (when "# Spoken lines" appears) ${settleSpeech},` : 'then report any events under "# Events" that the players\' actions just caused,'} ${settleTail}`
     : opts.hasMinds
-      ? '   - settle: when "# Spoken lines" appears, call settle first to list in "speech" which numbered lines were actually spoken aloud and who they were addressed to (or "none"), before writing the story.'
+      ? `   - settle: when "# Spoken lines" appears, call settle first to ${settleSpeech}, before writing the story.`
       : undefined;
   const toolLines = [
     ...(settleLine ? [settleLine] : []),

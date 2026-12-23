@@ -41,13 +41,7 @@ import {
   type PlayerAction,
 } from "../types.js";
 import { isRecord, MAX_THING_COUNT, toJson } from "../values.js";
-import {
-  activePlayerSet,
-  formatMindReplies,
-  formatSpokenLinesSection,
-  hasAnyMind,
-  TurnMinds,
-} from "./acts.js";
+import { activePlayerSet, createTurnMinds, hasMind } from "./acts.js";
 import {
   runtimeToModelTool,
   selectInitialRuntimes,
@@ -74,7 +68,7 @@ import {
   SPEAK_TOOL,
   withoutId,
 } from "./schemas.js";
-import { handleSettleWithResult } from "./settle.js";
+import { handleSettle } from "./settle.js";
 
 const HOST_MAX_STEPS = 12;
 
@@ -318,34 +312,31 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
   runConditionTriggers(draft, random);
 
   const players = activePlayerSet(draft.state, opts.actions);
-  const hasMinds = !opts.opening && hasAnyMind(draft.library, players);
-  const hasExplicitSpeech =
-    !opts.opening && opts.actions.some((a) => a.speech !== undefined);
+  const hasMinds = !opts.opening && hasMind(draft.library, players);
   const minds =
-    hasMinds || hasExplicitSpeech
-      ? new TurnMinds({
+    hasMinds ||
+    (!opts.opening && opts.actions.some((a) => a.speech !== undefined))
+      ? createTurnMinds({
           draft,
           actions: opts.actions,
+          players,
           model: opts.model,
           language: opts.language,
           signal,
           actsMs: opts.actsMs ?? DEFAULT_LIMITS.actsMs,
+          hasMinds,
         })
       : undefined;
 
-  const preHeld = heldEventTriggers(draft);
-  const preEvents = eligibleEventTriggers(draft);
   const mustSettleFirst =
     !opts.opening &&
-    (preHeld.length > 0 ||
-      preEvents.length > 0 ||
+    (heldEventTriggers(draft).length > 0 ||
+      eligibleEventTriggers(draft).length > 0 ||
       Boolean(minds?.needsSpeechSettle));
 
   // When nothing needs settling and all speech recipients are fixed, deliver before step 0.
-  const preDelivered =
-    !mustSettleFirst && hasMinds && minds?.hasFixedDeliveries
-      ? await minds.deliverOnce()
-      : [];
+  const preReplies =
+    !mustSettleFirst && hasMinds && minds ? await minds.deliverOnce() : "";
 
   const {
     messages: initialMessages,
@@ -358,17 +349,12 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
     language: opts.language,
     actions: opts.actions,
     opening: opts.opening,
-    spokenLines:
-      hasMinds && minds
-        ? formatSpokenLinesSection(minds.items, draft.library, players)
-        : undefined,
-    mindReplies:
-      preDelivered.length > 0
-        ? formatMindReplies(preDelivered, true)
-        : undefined,
+    spokenLines: minds?.spokenLines,
+    mindReplies: preReplies || undefined,
   });
 
   let settleDone = !mustSettleFirst;
+  let settleTried = false;
   let settleSucceeded = !mustSettleFirst;
   let settleReminded = false;
   const deniedFollowUps = new Set<string>();
@@ -419,6 +405,13 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
   const runTool = async (call: ModelToolCall): Promise<string> => {
     const clean = toJson(call.input);
     if (!clean.ok) return `Error: ${clean.reason}`;
+    if (hasMinds && minds && (call.name === "speak" || call.name === "hear")) {
+      if (!settleSucceeded)
+        return `Error: call settle first before using ${call.name}.`;
+      return call.name === "speak"
+        ? minds.handleSpeak(clean.value)
+        : minds.handleHear(clean.value);
+    }
     switch (call.name) {
       case "look":
         return handleLook(clean.value, {
@@ -453,67 +446,61 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
           draft,
           random,
           async () => {
-            const res = handleSettleWithResult(
+            const res = handleSettle(
               clean.value,
               draft,
               random,
               deniedFollowUps,
-              minds && hasMinds
+              hasMinds && minds
                 ? {
-                    strictFirstSettle: !settleSucceeded,
+                    strictFirstSettle: !settleTried && !settleSucceeded,
                     items: minds.items,
                     players,
-                    speechAlreadyDelivered: minds.hasDelivered,
+                    speechAlreadyDelivered: minds.hasDelivered(),
                   }
                 : undefined,
             );
-            if (!res.valid) return res.text;
+            if (!hasMinds || !minds) {
+              settleDone = true;
+              return res.text;
+            }
+            if (!res.ok) {
+              if (settleTried) settleDone = true;
+              settleTried = true;
+              return res.text;
+            }
+            settleTried = true;
             settleDone = true;
             settleSucceeded = true;
-            const parts = [res.text];
-            if (minds && hasMinds && !minds.hasDelivered) {
-              const reports = await minds.deliverOnce(res.speechAssigned);
-              const replyBlock = formatMindReplies(reports, false);
-              if (replyBlock) parts.push(replyBlock);
-            }
-            return parts.filter(Boolean).join("\n\n");
+            const replyBlock = !minds.hasDelivered()
+              ? await minds.deliverOnce(res.speechAssigned)
+              : "";
+            return replyBlock ? `${res.text}\n\n${replyBlock}` : res.text;
           },
           false,
         );
-      case "speak":
-        if (hasMinds && minds) {
-          if (!settleSucceeded)
-            return "Error: call settle first before using speak.";
-          return minds.handleSpeak(clean.value);
-        }
-        break;
-      case "hear":
-        if (hasMinds && minds) {
-          if (!settleSucceeded)
-            return "Error: call settle first before using hear.";
-          return minds.handleHear(clean.value);
-        }
-        break;
-    }
-    const rt = runtimeRegistry.byToolName.get(call.name);
-    if (!rt) return `Error: unknown tool "${call.name}".`;
-    return withFollowUp(
-      draft,
-      random,
-      async () => {
-        const res = await invokeCallRuntime(
+      default: {
+        const rt = runtimeRegistry.byToolName.get(call.name);
+        if (!rt) return `Error: unknown tool "${call.name}".`;
+        return withFollowUp(
           draft,
-          rt,
-          { kind: "host" },
-          clean.value,
-          env,
+          random,
+          async () => {
+            const res = await invokeCallRuntime(
+              draft,
+              rt,
+              { kind: "host" },
+              clean.value,
+              env,
+            );
+            return "error" in res
+              ? `Error: ${res.error}.`
+              : JSON.stringify(res.output);
+          },
+          false,
         );
-        return "error" in res
-          ? `Error: ${res.error}.`
-          : JSON.stringify(res.output);
-      },
-      false,
-    );
+      }
+    }
   };
 
   const loopRes = await runAgentLoop({

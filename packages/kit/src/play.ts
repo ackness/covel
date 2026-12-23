@@ -56,7 +56,6 @@ import {
   type StoryGive,
   type StoryMove,
   type StoryReveal,
-  type StorySaid,
   type StoryTrigger,
 } from "./log-records.js";
 import {
@@ -788,41 +787,32 @@ async function showTurn(
   ui: PlayUI,
   io: PlayIO,
 ): Promise<void> {
-  const preEntries = (await store.read(gameId)).entries;
-  const preState = foldLog(preEntries);
-  const preFull = libraryInPlay(game.library, preState);
-  const preRec = recordsByStory(preEntries).get(res.turn);
-  if (preRec?.said.length) {
-    showCharacterReplies(preRec.said, preFull, ui.consent.lang, io);
+  const read = async () => {
+    const { entries } = await store.read(gameId);
+    const state = foldLog(entries);
+    const full = libraryInPlay(game.library, state);
+    return { entries, state, full, rec: recordsByStory(entries).get(res.turn) };
+  };
+  const pre = await read();
+  let hadReply = false;
+  for (const s of pre.rec?.said ?? []) {
+    const ch = pre.full.items.get(s.character);
+    if (!ch || ch.secret) continue;
+    io.write(
+      ui.consent.lang === "zh"
+        ? `${ch.name}：${s.text}`
+        : `${ch.name}: ${s.text}`,
+    );
+    hadReply = true;
   }
+  if (hadReply) io.write("");
   showStoryAndChoices(res.story, res.choices, io);
   const settled = await res.settled;
-  const { entries } = await store.read(gameId);
-  const state = foldLog(entries);
-  const full = libraryInPlay(game.library, state);
-  const rec = recordsByStory(entries).get(res.turn);
-  if (rec) {
-    showPublicRecords(rec, full, state, io);
-  }
+  const { entries, state, full, rec } = await read();
+  if (rec) showPublicRecords(rec, full, state, io);
   showNewNotices(game, ui, io);
   showNewWithout(entries, ui, io);
   if (!settled.ok) io.error(`Warning: turn ${res.turn} settled with errors.`);
-}
-
-function showCharacterReplies(
-  said: readonly StorySaid[],
-  full: Library,
-  lang: PlainLanguage,
-  io: PlayIO,
-): void {
-  let shown = false;
-  for (const s of said) {
-    const ch = full.items.get(s.character);
-    if (!ch || ch.secret) continue;
-    io.write(lang === "zh" ? `${ch.name}：${s.text}` : `${ch.name}: ${s.text}`);
-    shown = true;
-  }
-  if (shown) io.write("");
 }
 
 function showNewWithout(
@@ -1435,11 +1425,11 @@ async function showLog(
   const full = libraryInPlay(library, state);
   for (const rec of recordsByStory(entries).values()) {
     const action = rec.actions
-      .map((a) => {
-        const spoken = a.speech?.map((s) => `"${s.words}"`).join(" ") ?? "";
-        const text = a.text.trim();
-        return text && spoken ? `${text} ${spoken}` : text || spoken;
-      })
+      .map((a) =>
+        [a.text.trim(), ...(a.speech ?? []).map((s) => `"${s.words}"`)]
+          .filter(Boolean)
+          .join(" "),
+      )
       .filter(Boolean)
       .join(" / ");
     io.write(

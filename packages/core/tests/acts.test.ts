@@ -664,7 +664,6 @@ items:
     expect(toolTexts[1]).toContain("call settle first");
     expect(toolTexts.join("\n")).toContain("no such spoken line");
     expect(toolTexts.join("\n")).toContain("must be line numbers");
-    expect(toolTexts.join("\n")).toContain('no field "text"');
     expect(toolTexts.join("\n")).toContain("Already heard");
     // Only B spoke this turn (A never ran on speak before settle, and hear never calls A).
     expect(h.mindReqs).toHaveLength(1);
@@ -675,6 +674,7 @@ items:
     const got = dumpReq(h.mindReqs[0]!);
     expect(got.split("船底漏水了").length - 1).toBe(1);
     expect(got).not.toContain("编造内容");
+    expect(got).not.toContain("偷加字段");
     expect(got.indexOf("船底漏水了")).toBeLessThan(got.indexOf("听见了？"));
   });
 
@@ -1242,6 +1242,97 @@ items:
         .map((m) => m.text)
         .join("\n"),
     ).toContain('"announced":true');
+
+    // No acts + malformed first settle (`{ events: 5 }`): counts as settled right away, next step is "auto" (2 requests total).
+    const hBadSettle = await openActsHarness({ world: bareWithEvent });
+    await hBadSettle.start();
+    await hBadSettle.play("敲钟", {
+      toolCalls: [{ name: "settle", input: { events: 5 } }],
+    });
+    expect(hBadSettle.hostReqs).toHaveLength(2);
+    expect(hBadSettle.hostReqs.map((r) => r.toolChoice)).toEqual([
+      { tool: "settle" },
+      "auto",
+    ]);
+  });
+
+  it("retries strict settle at most once with acts: 2nd call keeps valid events even with repeated typo, and 2nd unreadable call stops forcing settle", async () => {
+    const world = pkg(`
+kind: world
+id: w
+language: zh-CN
+start: pier
+items:
+  - { type: place, id: pier, name: 渡口 }
+  - { type: character, id: ning, name: 阿宁, at: pier, acts: 守口如瓶。 }
+  - { type: state, id: bell, name: 钟声, value: 0 }
+  - type: trigger
+    id: ring
+    name: 敲钟
+    event: 玩家敲响港钟
+    repeat: once
+    do:
+      - { set: { bell: 1 } }
+      - { tell: 你听见港钟响了。, to: ning }
+`);
+    // 1st settle has typo -> rolled back & forced retry; 2nd settle still carries typo + valid event -> valid event commits, mind called once, story written.
+    const h1 = await openActsHarness({ world });
+    await h1.start();
+    await h1.play(
+      "我敲响港钟，问阿宁「听见了吗？」",
+      settleCall(
+        [{ words: 1, to: "w#ning" }],
+        [{ event: "w#typo" }, { event: "w#ring" }],
+      ),
+      settleCall(
+        [{ words: 1, to: "w#ning" }],
+        [{ event: "w#typo" }, { event: "w#ring" }],
+      ),
+    );
+    expect(h1.hostReqs.map((r) => r.toolChoice)).toEqual([
+      { tool: "settle" },
+      { tool: "settle" },
+      "auto",
+    ]);
+    expect(h1.game.view().values["w#bell"]).toBe(1);
+    expect(h1.mindReqs).toHaveLength(1);
+    expect(dumpReq(h1.mindReqs[0]!)).toContain("你听见港钟响了。");
+    expect(h1.game.view().stories.at(-1)!.text).toBe("故事。");
+
+    // 2nd settle still unreadable (`{ events: 5 }`) -> stops forcing settle, does not deliver speech, host writes story.
+    const h2 = await openActsHarness({ world });
+    await h2.start();
+    await h2.play(
+      "我问阿宁「走不走？」",
+      { toolCalls: [{ name: "settle", input: { events: 5 } }] },
+      { toolCalls: [{ name: "settle", input: { events: 5 } }] },
+    );
+    expect(h2.hostReqs.map((r) => r.toolChoice)).toEqual([
+      { tool: "settle" },
+      { tool: "settle" },
+      "auto",
+    ]);
+    expect(h2.mindReqs).toHaveLength(0);
+    expect(h2.game.view().stories.at(-1)!.text).toBe("故事。");
+
+    // After 2nd unreadable settle moves to "auto", host voluntarily calls valid settle later -> commits and delivers speech.
+    const h3 = await openActsHarness({ world });
+    await h3.start();
+    await h3.play(
+      "我敲钟问阿宁「听见了吗？」",
+      { toolCalls: [{ name: "settle", input: { events: 5 } }] },
+      { toolCalls: [{ name: "settle", input: { events: 5 } }] },
+      settleCall([{ words: 1, to: "w#ning" }], [{ event: "w#ring" }]),
+    );
+    expect(h3.hostReqs.map((r) => r.toolChoice)).toEqual([
+      { tool: "settle" },
+      { tool: "settle" },
+      "auto",
+      "auto",
+    ]);
+    expect(h3.game.view().values["w#bell"]).toBe(1);
+    expect(h3.mindReqs).toHaveLength(1);
+    expect(dumpReq(h3.mindReqs[0]!)).toContain("你听见港钟响了。");
   });
 
   it("Acceptance 9: player-controlled characters (including 2nd player on first multiplayer turn) and secret characters cannot be reached and never leak", async () => {
