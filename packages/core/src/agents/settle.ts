@@ -130,8 +130,6 @@ export function handleSettle(
     return fail('Error: "held" must be a list.');
   if (rawEvents !== undefined && !Array.isArray(rawEvents))
     return fail('Error: "events" must be a list.');
-  if (rawSpeech !== undefined && !Array.isArray(rawSpeech))
-    return fail('Error: "speech" must be a list.');
 
   const strict = speechOpts?.strictFirstSettle === true;
   const draft = strict ? outerDraft.fork() : outerDraft;
@@ -358,8 +356,10 @@ export function handleSettle(
   }
 
   let speechAssigned: ReadonlyMap<number, string> = new Map();
-  if (speechOpts && rawSpeech !== undefined) {
-    if (speechOpts.speechAlreadyDelivered) {
+  if (speechOpts && rawSpeech !== undefined && rawSpeech !== null) {
+    if (!Array.isArray(rawSpeech))
+      refuse('Refused speech: "speech" must be a list.');
+    else if (speechOpts.speechAlreadyDelivered) {
       if (rawSpeech.length > 0) {
         lines.push(
           "Speech was already settled this turn; use hear to let someone overhear spoken lines.",
@@ -403,7 +403,10 @@ export function handleSettle(
   }
 
   return {
-    text: lines.join("\n") || "Settled: none.",
+    text:
+      lines.length === 0 && !rawHeld?.length && !rawEvents?.length
+        ? "Settled: none."
+        : lines.join("\n"),
     ok: true,
     speechAssigned,
   };

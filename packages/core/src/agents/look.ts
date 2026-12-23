@@ -215,7 +215,7 @@ function readRef(ref: string, ctx: LookContext): string {
               .join("\n"),
         });
       }
-      const memory = formatLookMemory(item.ref, draft);
+      const memory = item.acts && formatLookMemory(item.ref, draft);
       if (memory) parts.push({ kind: "text", text: memory });
     } else if (item.type === "place") {
       const primary = draft.state.players[0];

@@ -1138,6 +1138,33 @@ items:
       "speech",
     );
 
+    // What the host is told of a settle is what it was before: nothing of a draw that missed, no word about `speech`.
+    const hDraw = await openActsHarness({
+      world: pkg(`
+kind: world
+id: w
+language: zh-CN
+start: pier
+items:
+  - { type: place, id: pier, name: 渡口 }
+  - { type: state, id: bell, value: 0 }
+  - { type: trigger, id: luck, event: 捡到东西, chance: 0.1, do: [{ add: { bell: 5 } }] }
+  - { type: trigger, id: ring, event: 敲钟, do: [{ add: { bell: 1 } }] }
+`),
+    });
+    await hDraw.start();
+    const settleReply = async (input: Record<string, unknown>) => {
+      await hDraw.play("我说「走吧」", toolCall("settle", input));
+      return hDraw.hostReqs.at(-1)!.messages.at(-1)!.text;
+    };
+    expect(await settleReply({ events: [{ event: "w#luck" }] })).not.toContain(
+      "Settled: none",
+    );
+    expect(hDraw.game.view().values["w#bell"]).toBe(0);
+    await settleReply({ events: [{ event: "w#ring" }], speech: null });
+    await settleReply({ events: [{ event: "w#ring" }], speech: "no" });
+    expect(hDraw.game.view().values["w#bell"]).toBe(2);
+
     // Compare uninstalling an acts plugin (old heard/said in log) vs a fresh game with same brought char & no acts.
     const rival = pkg(`
 kind: plugin
@@ -1161,6 +1188,13 @@ items:
       world: bareNoEvents,
       store: storeA,
     });
+    await hAfterUninstall.play(
+      "我看看岑舟",
+      toolCall("look", { ref: "rival#cen" }),
+    );
+    const looked = hAfterUninstall.hostReqs.at(-1)!.messages.at(-1)!.text;
+    expect(looked).toContain("岑舟");
+    expect(looked).not.toContain("你好");
     await hAfterUninstall.play("我对岑舟说「再见」");
     expect(hAfterUninstall.mindReqs).toHaveLength(0);
     expect(hAfterUninstall.hostReqs).toHaveLength(1);
