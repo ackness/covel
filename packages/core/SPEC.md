@@ -948,9 +948,11 @@ quest step was finished:
   `create` tools. A refusal says why, and it may try again. States it may not
   know of are refused like ones that do not exist.
 - **Secrets**: own secrets named in `read` or `writes` are marked for it. What it
-  copies from them (a name, a ref, a whole sentence of the text, a text field or
-  value) is refused wherever players would read it, also through one of its
-  `tools`, and the author gets a notice. Case, punctuation and markup make no
+  copies from them is refused wherever players would read it, also through one of
+  its `tools`, and the author gets a notice. What counts is a name, a ref, the
+  whole text, field or value, a sentence, a quote, and what stands between two
+  punctuation marks if it is three words or longer (five characters where words
+  are not spaced; commas do not part). Case, punctuation and markup make no
   difference. For a secret state only the value and description count, not its
   name. This stops careless copies, not every leak: numbers, very short values,
   one word or half a sentence out of a text and paraphrases get through. Do not
