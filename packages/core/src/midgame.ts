@@ -24,7 +24,6 @@ import {
   type ResolvedReplacement,
 } from "./items/index.js";
 import {
-  additionReplaceTargets,
   buildMineFiles,
   findDependentAdditions,
   loadMineFromAdditions,
@@ -754,21 +753,55 @@ function describeAddedItems(opts: {
   return lines;
 }
 
+interface StagedAddition {
+  readonly proposal: PendingAddition;
+  readonly assembled: AssembledLibrary;
+}
+
+const doesNotFit = (lang: PlainLanguage, issues: readonly string[]) => ({
+  ok: false as const,
+  message: say(
+    lang,
+    `这些内容放进这一局会出错，没有添加：${issues.join("；")}`,
+    `This would not work in the current game; nothing was added: ${issues.join("; ")}`,
+  ),
+});
+
+const staleMessage = (lang: PlainLanguage) =>
+  say(
+    lang,
+    "等待确认期间游戏发生了变化，请查看更新后的清单再决定。",
+    "The game changed while waiting; review the updated manifest before agreeing.",
+  );
+
 /**
- * Validates a candidate addition against the current state (without `brought`)
- * and builds the `PendingAddition` manifest using `resolveGameLibraries`.
+ * Builds the `PendingAddition` manifest for a drafted addition. Tries it in the
+ * live game first, so the player is never shown something that cannot be added.
  */
 export function stageAddition(
+  ctx: GamePlanContext,
+  items: readonly Readonly<Record<string, Json>>[],
+  lock: RuleLock,
+  note: string,
+):
+  | { readonly ok: true; readonly proposal: PendingAddition }
+  | { readonly ok: false; readonly message: string } {
+  const staged = stage(ctx, items, lock, note);
+  if (!staged.ok) return staged;
+  const trial = commitStaged(ctx, staged);
+  if (!trial.ok && trial.reason === "invalid")
+    return { ok: false, message: trial.message };
+  return { ok: true, proposal: staged.proposal };
+}
+
+/** Checks a candidate against the current state (without `brought`) and describes it. */
+function stage(
   ctx: GamePlanContext,
   candidateItems: readonly Readonly<Record<string, Json>>[],
   candidateLock: RuleLock,
   note: string,
 ):
-  | {
-      readonly ok: true;
-      readonly proposal: PendingAddition;
-      readonly assembled: AssembledLibrary;
-    }
+  | ({ readonly ok: true } & StagedAddition)
   | { readonly ok: false; readonly message: string } {
   const {
     state,
@@ -795,9 +828,7 @@ export function stageAddition(
     lang: plainLang,
     pluginTypes,
   });
-  if (!check.ok) {
-    return { ok: false, message: check.issues.join("; ") };
-  }
+  if (!check.ok) return doesNotFit(plainLang, check.issues);
 
   const addition: Addition = {
     n: state.maxMineN + 1,
@@ -832,18 +863,6 @@ export function stageAddition(
     const before = baseKeysByPkg.get(pkg.id);
     return pkg.items.some((item) => !before?.has(item.key));
   });
-  // Only show conflicts with already-active non-`mine` extensions (never declined ones).
-  const relevantConflicts = sim.pending.conflicts
-    .map((c) => ({
-      ...c,
-      options: c.options.filter(
-        (o) => o.package === MINE || activeNonMineIds.has(o.package),
-      ),
-    }))
-    .filter(
-      (c) => c.options.length >= 2 && c.options.some((o) => o.package === MINE),
-    );
-
   const foreignSecretMatcher = createSecretMatcher(
     gamePackages.flatMap((p) =>
       p.info?.id === MINE
@@ -884,7 +903,8 @@ export function stageAddition(
       pending: clonePending({
         revision,
         packages: relevantPackages,
-        conflicts: relevantConflicts,
+        // Which replacements really clash depends on what the player picks.
+        conflicts: [],
       }),
     },
   };
@@ -942,68 +962,65 @@ function liveMismatches(
     .map((id) => `"${id}" would not work in this game as shown`);
 }
 
-/** Validates and plans `game.agreeAddition(proposal, choices)` against current state. */
-export function planAgreeAddition(
-  ctx: GamePlanContext,
-  proposal: PendingAddition,
-  choices?: AgreeChoices,
-):
+type PlannedAddition =
   | {
       readonly ok: true;
       readonly event: PackagesLogEvent;
       readonly finalRes: ResolvedGameLibraries;
     }
-  | Extract<AgreeAdditionResult, { ok: false }> {
-  const { state, plainLang, lastProposal } = ctx;
-  if (
-    !isRecord(proposal) ||
-    !isRecord(proposal.addition) ||
-    typeof proposal.addition.note !== "string"
-  ) {
+  | Extract<AgreeAdditionResult, { ok: false }>;
+
+/** Validates and plans `game.agreeAddition(proposal, choices)` against current state. */
+export function planAgreeAddition(
+  ctx: GamePlanContext,
+  proposal: PendingAddition,
+  choices?: AgreeChoices,
+): PlannedAddition {
+  const { plainLang, lastProposal } = ctx;
+  const same = (a: unknown, b: unknown) => sameJson(a as Json, b as Json);
+  // Only what this game drafted and showed last can be agreed to, so nothing
+  // else ever has to be checked for being a sound draft.
+  if (!lastProposal || !same(proposal.addition, lastProposal.addition)) {
     return {
       ok: false,
       reason: "invalid",
-      message: "Invalid addition proposal.",
+      message: say(
+        plainLang,
+        "这不是最近一次给你看的那份，请重新说一遍要加什么。",
+        "This is not the addition shown last; please ask for it again.",
+      ),
     };
   }
-  const fresh = stageAddition(
-    ctx,
-    proposal.addition.items,
-    proposal.addition.lock,
-    proposal.addition.note,
-  );
-  if (!fresh.ok) {
-    return { ok: false, reason: "invalid", message: fresh.message };
-  }
-  if (
-    !lastProposal ||
-    !sameJson(proposal as unknown as Json, lastProposal as unknown as Json) ||
-    !sameJson(
-      fresh.proposal as unknown as Json,
-      lastProposal as unknown as Json,
-    )
-  ) {
+  const { items, lock, note } = lastProposal.addition;
+  const fresh = stage(ctx, items, lock, note);
+  if (!fresh.ok) return { ...fresh, reason: "invalid" };
+  if (!same(proposal, lastProposal) || !same(fresh.proposal, lastProposal)) {
     return {
       ok: false,
       reason: "stale",
       proposal: fresh.proposal,
-      message: say(
-        plainLang,
-        "等待确认期间游戏发生了变化，请查看更新后的清单再决定。",
-        "The game changed while waiting; review the updated manifest before agreeing.",
-      ),
+      message: staleMessage(plainLang),
     };
   }
+  return commitStaged(ctx, fresh, choices);
+}
 
-  const curMine = state.packages?.mine ?? [];
-  const nextMine = [...curMine, structuredClone(lastProposal.addition)];
-  const chosenPkgIds = pickChosenPackages(lastProposal.pending, choices, [
-    MINE,
-  ]);
+/** Plans the log entry for a staged addition with the player's choices. */
+function commitStaged(
+  ctx: GamePlanContext,
+  { proposal, assembled }: StagedAddition,
+  choices?: AgreeChoices,
+): PlannedAddition {
+  const { state, plainLang } = ctx;
+  const nextMine = [
+    ...(state.packages?.mine ?? []),
+    structuredClone(proposal.addition),
+  ];
+  const chosenPkgIds = pickChosenPackages(proposal.pending, choices, [MINE]);
 
   const res = planConsentCommit(ctx, {
     packagesForSim: ctx.packagesWithMine(nextMine),
-    manifest: lastProposal.pending,
+    manifest: proposal.pending,
     chosenPkgIds,
     choices,
     nextMine,
@@ -1011,18 +1028,13 @@ export function planAgreeAddition(
   });
   if (res.ok && !res.noop) {
     const liveIssues = liveMismatches(
-      lastProposal.addition,
-      fresh.assembled,
+      proposal.addition,
+      assembled,
       res.finalRes.active,
       ctx.activeLibrary,
     );
-    if (liveIssues.length > 0) {
-      return {
-        ok: false,
-        reason: "invalid",
-        message: liveIssues.join("; "),
-      };
-    }
+    if (liveIssues.length > 0)
+      return { ...doesNotFit(plainLang, liveIssues), reason: "invalid" };
     return { ok: true, event: res.event, finalRes: res.finalRes };
   }
   if (!res.ok && res.reason === "conflict") {
@@ -1038,8 +1050,8 @@ export function planAgreeAddition(
   return {
     ok: false,
     reason: "stale",
-    proposal: fresh.proposal,
-    message: !res.ok ? res.message : "Pending consent changed.",
+    proposal,
+    message: staleMessage(plainLang),
   };
 }
 
@@ -1091,24 +1103,16 @@ export function planRemoveAddition(
 
   const remaining = curMine.filter((a) => a.n !== n);
   const prevAgreed = state.packages?.agreed ?? {};
-  const nextReplacing: Record<string, string> = {
-    ...state.packages?.replacing,
-  };
-
-  // Drop `mine` replacement selections whose replacement belonged to the removed addition.
-  const remainingMineReplTargets = additionReplaceTargets(remaining);
-  for (const [tRef, winner] of Object.entries(nextReplacing)) {
-    if (winner === MINE && !remainingMineReplTargets.has(tRef)) {
-      delete nextReplacing[tRef];
-    }
-  }
+  // Keep an old pick of `mine`, as for an uninstalled extension: the original
+  // rule is back, and no other extension takes over without being asked about.
+  const replacing = state.packages?.replacing ?? {};
 
   const finalRes = resolveGameLibraries({
     packages: ctx.packagesWithMine(remaining),
     preparedCode,
     brought: state.packages?.brought,
     agreed: prevAgreed,
-    replacing: nextReplacing,
+    replacing,
     revision,
     language,
   });
@@ -1118,7 +1122,7 @@ export function planRemoveAddition(
       type: "packages",
       use: recordStoryPackages(finalRes.active.library),
       agreed: prevAgreed,
-      replacing: nextReplacing,
+      replacing,
       brought: [],
       mine: remaining,
     },
@@ -1230,7 +1234,14 @@ export function planExportMine(
     preparedCode,
   });
   if (!verified.ok) {
-    return { ok: false, error: verified.error };
+    return {
+      ok: false,
+      error: say(
+        plainLang,
+        `导出的包和这一局对不上，没有导出：${verified.error}`,
+        `Not exported; the package would not match this game: ${verified.error}`,
+      ),
+    };
   }
   return { ok: true, id: trimmed, files: exportedFiles };
 }

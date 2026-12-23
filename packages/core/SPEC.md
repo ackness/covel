@@ -556,51 +556,42 @@ on.
 
 ### Adding during play
 
-During `covel play`, a player can extend the current game from a single sentence
-without editing the world files:
+In `covel play`, a player can add to the current game with one sentence. World
+and plugin files are never touched.
 
-- `/add <sentence>` runs the same authoring agent as `covel create` in extension
-  mode (using the host model and host timeout), translates any new rules and
-  plugin-table effects, checks the combined additions without `brought`
-  entities, and shows a plain-language summary of what will be added (including
-  the resolved conditions, repeat mode, and actions of every new rule and
-  plugin-table effect—without repeating entries already listed in cross-package
-  consent—plus host-visible custom fields and `always` flags) and what
-  world/plugin items will change. Nothing is written to the log until the player
-  agrees (`y`, or `--agree mine` with `--say`); one agreement confirms both
-  consent and rules. `agreeAddition` only accepts the last manifest shown by
-  that game instance (returning a refreshed manifest if anything changed or the
-  game was reopened) and re-checks the candidate in the live library (with
-  `brought` and the chosen replacements) before writing to the log. Additions
-  take effect from the next story, when the host is told what actually took
-  effect (once, without falling back to the raw player note), and roll back
-  completely with `/undo`.
-- Active additions combine into a game-local extension with reserved ID `mine`
-  and `needs: [<world>]`. The agent only sees public items (quests up to the
-  current step), public states, and earlier `mine` additions—never secrets or
-  host-improvised `session` items. It can add new items, rules, and rows for
-  active plugin tables, but cannot modify existing items, reuse an ID already
-  used in the game (including removed ones), or write `code/`, `type`, `view`,
-  or `each`. Names that happen to match a hidden world secret are accepted and
-  shown verbatim as coincidence, while inherited world text and foreign item
-  names stay redacted and references to secret items fail the same way as
-  unknown items.
-- `/added` lists active additions by their monotonic number; `/remove <n>`
-  removes one if no remaining addition references any of its IDs in its items or
-  lock (whether currently active or not). Removing an addition clears `mine`'s
-  per-package trigger/held record for its removed replacements while keeping
-  `firedEver`, shared records, and other replacements intact; entities already
-  brought into play stay per the uninstall rules above, and remaining additions
-  stay visible on current panels while old-turn catch-up still records
-  summary-only if a rule-bearing addition from that turn was removed.
-- `/export <dir>` writes the active additions as a normal extension package
-  (`package.yaml`, `items.yaml`, `covel.lock.yaml`) using the directory name as
-  the package ID and name (refusing any package ID already seen in the game,
-  whether installed, active, or in `brought`) and the world's language (without
-  player notes, numbers, or `mine`), after verifying in a blank game that the
-  active item sets, rules, effects, starting places, stock holders, and `about`
-  targets match and that each file fits within the 1 MB per-file package limit.
-  Existing directories are never overwritten.
+- `/add <sentence>` has the host model write the new items and translate any
+  rules, tries them in the current game, then lists in plain language what will
+  be added and changed: conditions, how often, actions, custom fields the host
+  sees, and `always`. Nothing is saved until the player says yes (`y`, or
+  `--agree mine` with `--say`); that one yes covers everything on the list. If
+  something cannot work in this game, it says so instead of asking.
+- It can add items, rules, and rows for the tables of active plugins. It cannot
+  change existing items, reuse an ID this game has used (removed ones too), or
+  write `code/`, `type`, `view`, or `each`. Changing something means removing
+  that addition and asking again.
+- The writing model only sees what the player can see: public items (quests up
+  to the current step), public states and earlier additions; never secrets or
+  what the host improvised. Referring to a secret item fails exactly like an
+  unknown one. A new name that happens to match a secret is accepted as is.
+- Additions apply from the next story, whose host is told once what was added. A
+  rule is mentioned only if all of it works. `/undo` takes additions back too.
+- `/added` lists additions with their numbers. `/remove <n>` takes one out,
+  unless another addition refers to something in it, which is then named.
+  People, places and things already in play stay, as after an uninstall. A rule
+  it replaced goes back to the world's own.
+- `/export <dir>` writes the additions as an ordinary extension: `package.yaml`,
+  `items.yaml` and `covel.lock.yaml`, named after the directory. The player's
+  sentences and the numbers are left out. It refuses an existing directory, a
+  package ID this game has seen, a file over 1 MB, and anything that would work
+  differently in a fresh game.
+
+The additions form one package with the reserved ID `mine`. In code,
+`proposeAddition` returns the list and `agreeAddition` accepts only the last one
+that game instance showed. An altered or older proposal, or one from before a
+reopen, is `invalid`: ask again. If the game moved on meanwhile (a turn, an
+undo), the answer is `stale` with a new list. If another extension replaces the
+same rule, the answer is `conflict` with the choices; pass the same proposal
+again with `replacing`.
 
 ## Code
 

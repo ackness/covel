@@ -176,10 +176,10 @@ const FRAMEWORK_CHINESE_LINES = {
   // Author-facing and player-facing Chinese/English plain-language rendering and CLI output.
   "packages/core/src/context/host.ts": 2,
   "packages/core/src/create/choices.ts": 14,
-  "packages/core/src/create/extend.ts": 3,
+  "packages/core/src/create/extend.ts": 4,
   "packages/core/src/create/listing.ts": 104,
   "packages/core/src/game.ts": 4,
-  "packages/core/src/midgame.ts": 32,
+  "packages/core/src/midgame.ts": 35,
   "packages/core/src/mine.ts": 1,
   "packages/core/src/rules/describe.ts": 115,
   "packages/kit/src/create.ts": 40,

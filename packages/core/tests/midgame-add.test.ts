@@ -794,7 +794,8 @@ items:
     if (!proposed.ok) return;
     // `declined-ext` must not appear in the addition's manifest
     expect(proposed.proposal.pending.packages.map((p) => p.id)).toEqual([MINE]);
-    expect(proposed.proposal.pending.conflicts.length).toBe(1);
+    // Only agreeAddition asks which replacement wins, and only while it is open
+    expect(proposed.proposal.pending.conflicts).toEqual([]);
 
     // Without picking a replacement winner, agreeAddition returns conflict
     const clash = await game.agreeAddition(proposed.proposal);
@@ -2054,7 +2055,7 @@ describe("mid-game additions audit-8 regressions", () => {
     expect(a.game.library.triggers.has("mine#evil")).toBe(false);
     expect(JSON.stringify((await a.store.read(a.id)).entries)).toBe(beforeLog);
 
-    // 7b: Mutating items to another valid note (different from last shown manifest) returns stale with refreshed manifest
+    // 7b: Swapping in another valid item is refused: the player never saw it
     const withOtherNote = {
       ...structuredClone(staged.proposal),
       addition: {
@@ -2065,13 +2066,10 @@ describe("mid-game additions audit-8 regressions", () => {
       },
     };
     const sneakRes = await a.game.agreeAddition(withOtherNote);
-    expect(sneakRes).toMatchObject({ ok: false, reason: "stale" });
-    if (!sneakRes.ok && sneakRes.reason === "stale") {
-      expect(sneakRes.proposal?.added[0]).toContain("暗记");
-    }
+    expect(sneakRes).toMatchObject({ ok: false, reason: "invalid" });
     expect(JSON.stringify((await a.store.read(a.id)).entries)).toBe(beforeLog);
 
-    // 7c: Reopen on the SAME revision with renamed world character -> old proposal is stale and refreshed
+    // 7c: A reopened game has shown nothing yet, so an older proposal must be asked for again
     const paperStaged = await a.propose([
       { type: "thing", id: "paper", name: "纸", stock: { "bay#bob": 1 } },
     ]);
@@ -2090,17 +2088,12 @@ describe("mid-game additions audit-8 regressions", () => {
       noStart: true,
     });
     const reopenRes = await b.game.agreeAddition(paperStaged.proposal);
-    expect(reopenRes).toMatchObject({ ok: false, reason: "stale" });
-    if (!reopenRes.ok && reopenRes.reason === "stale") {
-      expect(reopenRes.proposal?.added[0]).toContain("老张");
-      expect(JSON.stringify((await b.store.read(b.id)).entries)).toBe(
-        beforeLog,
-      );
-      // Agreeing to the refreshed proposal succeeds
-      expect(await b.game.agreeAddition(reopenRes.proposal!)).toEqual({
-        ok: true,
-      });
-    }
+    expect(reopenRes).toMatchObject({ ok: false, reason: "invalid" });
+    expect(JSON.stringify((await b.store.read(b.id)).entries)).toBe(beforeLog);
+    const again = await b.add([
+      { type: "thing", id: "paper", name: "纸", stock: { "bay#bob": 1 } },
+    ]);
+    expect(again.added[0]).toContain("老张");
   });
 
   it("8: blocks removal when inactive quest effects or inactive replacements still reference the target's IDs while allowing unrelated removals", async () => {
@@ -2176,7 +2169,7 @@ describe("mid-game additions audit-8 regressions", () => {
     }
   });
 
-  it("9: refuses committing items that break against brought entities in the live library, and refuses exporting when live vs blank item sets differ", async () => {
+  it("9: refuses to propose items that break against brought entities in the live library, and refuses exporting when live vs blank item sets differ", async () => {
     const a = await openHarness([
       bayWorld(),
       plugJson("annex", [
@@ -2196,28 +2189,16 @@ describe("mid-game additions audit-8 regressions", () => {
     const pAxe = await b.propose([
       { type: "thing", id: "axe", name: "斧头", stock: { "annex#loft": 1 } },
     ]);
-    expect(pAxe.ok).toBe(true);
-    if (!pAxe.ok) return;
-    const agreeAxe = await b.game.agreeAddition(pAxe.proposal);
-    expect(agreeAxe.ok).toBe(false);
-    if (!agreeAxe.ok) {
-      expect(agreeAxe.reason).toBe("invalid");
-      expect(agreeAxe.message).toContain("axe");
-    }
+    expect(pAxe.ok).toBe(false);
+    if (!pAxe.ok) expect(pAxe.message).toContain("axe");
     expect(b.game.library.items.has("mine#axe")).toBe(false);
     expect(JSON.stringify((await b.store.read(b.id)).entries)).toBe(beforeLog);
 
     const pGuard = await b.propose([
       { type: "character", id: "guard", name: "看守", at: "annex#loft" },
     ]);
-    expect(pGuard.ok).toBe(true);
-    if (!pGuard.ok) return;
-    const agreeGuard = await b.game.agreeAddition(pGuard.proposal);
-    expect(agreeGuard.ok).toBe(false);
-    if (!agreeGuard.ok) {
-      expect(agreeGuard.reason).toBe("invalid");
-      expect(agreeGuard.message).toContain("guard");
-    }
+    expect(pGuard.ok).toBe(false);
+    if (!pGuard.ok) expect(pGuard.message).toContain("guard");
     expect(JSON.stringify((await b.store.read(b.id)).entries)).toBe(beforeLog);
 
     // Export check also compares both item sets (inactive mine cannot pass export with 0 live items)
@@ -2784,5 +2765,146 @@ describe("mid-game additions audit-8 regressions", () => {
       { type: "note", id: "n3", name: "新记", text: "字" },
     ]);
     expect(resLock.ok).toBe(false);
+  });
+
+  it("20: removing the chosen replacement keeps the world's own rule through later additions, and the next clash is asked again", async () => {
+    const pays = (id: string, count: number) => ({
+      type: "trigger",
+      id,
+      name: `${count} 枚`,
+      replaces: "bay#pay",
+      do: [giveAction("bay#coin", "none", "player", count)],
+    });
+    const world = bayWorld([
+      {
+        type: "trigger",
+        id: "pay",
+        name: "还灯",
+        event: "还灯",
+        do: [giveAction("coin")],
+      },
+    ]);
+    const a = await openHarness([
+      world,
+      plugJson("extra", [pays("ex", 2)], ["bay"]),
+    ]);
+    expect(await a.game.agree(a.game.pending())).toEqual({ ok: true });
+    await a.add(
+      [{ type: "rule", id: "r1", text: "还灯给 3 枚。" }],
+      [{ items: [pays("t1", 3)] }],
+      { replacing: { "bay#pay": MINE } },
+    );
+    expect(await a.game.removeAddition(1)).toEqual({ ok: true });
+
+    // An unrelated note must not hand the rule to the plugin that lost
+    await a.add([{ type: "note", id: "n1", name: "镇志", text: "旧事" }]);
+    expect(a.game.library.triggers.get("bay#pay")?.package).toBe("bay");
+    await a.play(["bay#pay"]);
+    expect(a.game.view().things.find((t) => t.thing.id === "coin")?.count).toBe(
+      11,
+    );
+
+    const p = await a.propose(
+      [{ type: "rule", id: "r3", text: "还灯给 4 枚。" }],
+      [{ items: [pays("t3", 4)] }],
+    );
+    expect(p.ok).toBe(true);
+    if (!p.ok) return;
+    expect(await a.game.agreeAddition(p.proposal)).toMatchObject({
+      ok: false,
+      reason: "conflict",
+      conflicts: [{ target: "bay#pay" }],
+    });
+  });
+
+  it("21: finds dependents of a state whose id is also an item field name", async () => {
+    const a = await openHarness([bayWorld()]);
+    await a.add([{ type: "state", id: "name", name: "名声", value: 0 }]);
+    await a.add(
+      [{ type: "rule", id: "r1", text: "每回合名声加 3。" }],
+      [
+        {
+          items: [
+            {
+              type: "trigger",
+              id: "tick",
+              name: "涨名声",
+              when: { turn: 2 },
+              repeat: "every-turn",
+              do: [{ add: { name: 3 } }],
+            },
+          ],
+        },
+      ],
+    );
+    expect(await a.game.removeAddition(1)).toMatchObject({
+      ok: false,
+      reason: "depended_on",
+      dependents: [{ n: 2 }],
+    });
+    expect(a.game.library.triggers.has("mine#tick")).toBe(true);
+  });
+
+  it("22: shows the host a new rule sentence only when all of it works, and marks a secret one", async () => {
+    const world = bayWorld([
+      {
+        type: "trigger",
+        id: "pay",
+        name: "还灯",
+        event: "还灯",
+        do: [giveAction("coin")],
+      },
+    ]);
+    const pays = (count: number) => ({
+      type: "trigger",
+      id: `p${count}`,
+      name: `${count} 枚`,
+      replaces: "bay#pay",
+      do: [giveAction("bay#coin", "none", "player", count)],
+    });
+    const a = await openHarness([world, plugJson("extra", [pays(2)], ["bay"])]);
+    expect(await a.game.agree(a.game.pending())).toEqual({ ok: true });
+    await a.add(
+      [
+        { type: "rule", id: "half", text: "招手回好，还灯给 3 枚。" },
+        { type: "rule", id: "moon", text: "月亮升起就开集市。", secret: true },
+      ],
+      [
+        {
+          items: [
+            pays(3),
+            {
+              type: "trigger",
+              id: "wave",
+              name: "招手",
+              event: "招手",
+              do: [{ tell: "好" }],
+            },
+          ],
+        },
+        {
+          items: [
+            {
+              type: "trigger",
+              id: "market",
+              name: "集市",
+              event: "月亮升起",
+              do: [{ tell: "集市开张" }],
+            },
+          ],
+        },
+      ],
+      { replacing: { "bay#pay": "extra" } },
+    );
+    await a.play();
+    const prompt = a.hostPrompts
+      .at(-1)!
+      .messages.map((m) => m.text ?? "")
+      .join("\n");
+    expect(prompt).not.toContain("还灯给 3 枚");
+    const moonLine = prompt
+      .split("\n")
+      .find((line) => line.includes("月亮升起就开集市"));
+    expect(moonLine).toContain("[secret]");
   });
 });
