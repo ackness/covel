@@ -30,6 +30,7 @@ import {
 } from "../triggers/index.js";
 import {
   NONE,
+  type DecisionModel,
   type Item,
   type Json,
   type Library,
@@ -68,6 +69,8 @@ export interface HostTurnOptions {
   readonly language: string;
   readonly actions: readonly PlayerAction[];
   readonly model: Model;
+  readonly judge?: Model | DecisionModel;
+  readonly askCounts?: Map<string, number>;
   readonly random: () => number;
   readonly runtimeRegistry: RuntimeRegistry;
   readonly budget: CallBudget;
@@ -203,6 +206,7 @@ function handleCreate(input: Json, draft: Draft): string {
     ...(type !== undefined ? { type } : {}),
   };
 
+  let thingStock: [string, number][] | undefined;
   if (type === "thing") {
     if (typeof raw.at !== "string" || !raw.at.trim())
       return 'Error: creating a thing requires "at" (who holds it or which place it is in).';
@@ -220,7 +224,7 @@ function handleCreate(input: Json, draft: Draft): string {
       return `Error: "count" must be a whole number between 1 and ${MAX_THING_COUNT}.`;
     delete payload.at;
     delete payload.count;
-    payload = { ...payload, stock: Object.fromEntries([[holder.ref, count]]) };
+    thingStock = [[holder.ref, count]];
   } else if (type === "character" && raw.at !== undefined) {
     if (typeof raw.at !== "string" || !raw.at.trim())
       return 'Error: "at" must be a place name or ref.';
@@ -230,18 +234,25 @@ function handleCreate(input: Json, draft: Draft): string {
     else payload.at = place.ref;
   }
 
-  const parsed = parseCreated(payload, (ref) => draft.library.items.has(ref));
+  const parsed = parseCreated(
+    payload,
+    (ref) => draft.state.created.has(ref) || draft.library.items.has(ref),
+  );
   if (!parsed.ok) return `Error: ${parsed.reason}`;
   let item = parsed.item;
   if (item.about) {
     const target = draft.library.resolve(item.about);
     if (target.ok) item = { ...item, about: target.ref };
   }
-  draft.push({ type: "create", by: { kind: "host" }, item });
   if (item.type === "thing") {
-    const [[holder, count] = []] = Object.entries(item.stock);
+    const stock = thingStock ?? [];
+    const created = draft.createThingWithStock({ kind: "host" }, item, stock);
+    if (!created.ok) return `Refused: ${created.reason}`;
+    const [holder, count] = stock[0] ?? [];
     if (holder && count !== undefined)
       return `Created thing ${item.ref} (${item.name}), ${count} at ${holder}.`;
+  } else {
+    draft.push({ type: "create", by: { kind: "host" }, item });
   }
   return `Created ${item.type} ${item.ref} (${item.name}).`;
 }
@@ -324,17 +335,11 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
     opening: opts.opening,
   });
 
-  const hasEventTriggers = [...baseLibrary.triggers.values()].some(
-    isEventTrigger,
-  );
   const mustSettleFirst =
     !opts.opening && (held.length > 0 || events.length > 0);
   let settleDone = !mustSettleFirst;
   let settleReminded = false;
   const deniedFollowUps = new Set<string>();
-  const giveTool = buildGiveTool(
-    hasEventTriggers || hasEffectFields(baseLibrary),
-  );
   const activeRuntimes = new Set(
     selectInitialRuntimes(baseLibrary, state.recentRuntimes),
   );
@@ -342,12 +347,18 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
     random,
     signal,
     codeMs: opts.codeMs,
+    judge: opts.judge,
+    askCounts: opts.askCounts,
+    language: opts.language,
   };
 
   const getTools = (): readonly ModelTool[] => {
     const items = [...draft.library.items.values()];
     const hasThings = items.some((i) => i.type === "thing");
     const hasPlaces = items.some((i) => i.type === "place");
+    // Recompute from `draft.library` so newly created typed items expose `settle` in the same turn.
+    const hasEvents = [...draft.library.triggers.values()].some(isEventTrigger);
+    const giveTool = buildGiveTool(hasEvents || hasEffectFields(draft.library));
     const runtimeTools = [...activeRuntimes]
       .map((ref) => {
         const rt = baseLibrary.runtimes.get(ref);
@@ -360,7 +371,7 @@ export async function runHostTurn(opts: HostTurnOptions): Promise<{
       ...HOST_TOOLS,
       ...(hasThings ? [giveTool] : []),
       ...(hasPlaces ? [MOVE_TOOL] : []),
-      ...(hasEventTriggers ? [SETTLE_TOOL] : []),
+      ...(hasEvents ? [SETTLE_TOOL] : []),
       ...runtimeTools,
     ];
   };

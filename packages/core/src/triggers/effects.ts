@@ -11,6 +11,7 @@ import {
 } from "../state/index.js";
 import {
   PLAYER,
+  SESSION,
   type Give,
   type Library,
   type OtherItem,
@@ -243,9 +244,16 @@ export function checkEffect(
   }
 
   const sub = draft.fork();
+  // Runtime-created dynamic effects execute under their creator runtime's
+  // permissions (never `session` or extension trigger privileges) while keeping
+  // `effectRef(item.ref, field)` as the effect's bookkeeping ref.
+  const creator =
+    item.package === SESSION ? draft.state.createdBy.get(item.ref) : undefined;
+  const actor =
+    creator?.kind === "runtime" ? creator : ({ kind: "trigger", ref } as const);
   const res = executeActionBatch(sub, effect.do, {
-    actor: { kind: "trigger", ref },
-    why: item.secret ? "" : item.name,
+    actor,
+    why: item.secret ? "" : item.name || item.id,
   });
   if (!res.ok) {
     return res.kind === "lacking"

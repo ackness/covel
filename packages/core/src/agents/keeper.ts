@@ -190,8 +190,10 @@ function addCharacter(raw: Json, rec: RecordState): string | undefined {
     else payload.at = place.ref;
   }
 
-  const created = parseCreated(payload, (ref) =>
-    rec.draft.library.items.has(ref),
+  const created = parseCreated(
+    payload,
+    (ref) =>
+      rec.draft.state.created.has(ref) || rec.draft.library.items.has(ref),
   );
   if (!created.ok) return `character "${label}": ${created.reason}`;
   rec.draft.push({ type: "create", by: KEEPER, item: created.item });

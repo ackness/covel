@@ -317,6 +317,16 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
   let recovered: { readonly turn: number; readonly problem: Problem }[] = [];
   /** Incremented whenever play or undo moves the timeline, so queued presses go stale even across undo+play. */
   let turnEpoch = 0;
+  /** Per-turn `ctx.ask` counters per runtime ref; survives sub-draft rollbacks and seeds from `asked` logs. */
+  const turnAskCounts = new Map<number, Map<string, number>>();
+  const askCountsFor = (turn: number): Map<string, number> => {
+    let counts = turnAskCounts.get(turn);
+    if (!counts) {
+      counts = new Map(state.asksByTurn.get(turn) ?? []);
+      turnAskCounts.set(turn, counts);
+    }
+    return counts;
+  };
 
   const subsetLibraries = new Map<number, Library>();
   let pendingRevision = revision;
@@ -529,7 +539,13 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
           // Condition triggers, `after` runtimes (each with its own timeout), and every-turn build on the records.
           if ((judgeOk && keeperOk) || lastTry) {
             runConditionTriggers(settleDraft, random);
-            await runAfterRuntimes(settleDraft, random, limits.codeMs);
+            await runAfterRuntimes(settleDraft, {
+              random,
+              codeMs: limits.codeMs,
+              judge: judgeModel,
+              askCounts: askCountsFor(turn),
+              language,
+            });
             runEveryTurnTriggers(settleDraft, random);
             runConditionTriggers(settleDraft, random);
             settleDraft.push({ type: "settled" });
@@ -651,6 +667,8 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
       language,
       actions,
       model: models.host,
+      judge: judgeModel,
+      askCounts: askCountsFor(turn),
       random,
       runtimeRegistry,
       budget,
@@ -947,6 +965,9 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
         state = foldLog(entries);
         syncLibrary();
         recovered = recovered.filter((r) => r.turn <= toTurn);
+        for (const t of turnAskCounts.keys()) {
+          if (t > toTurn) turnAskCounts.delete(t);
+        }
       }),
     press: ({ view, item }) => {
       const pressedEpoch = turnEpoch;
@@ -966,6 +987,7 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
           target: { view, item },
           random,
           codeMs: limits.codeMs,
+          language,
         });
         if (draft?.problems.length) {
           recovered.push(

@@ -378,8 +378,9 @@ export async function runPanelPress(params: {
   readonly target: { readonly view: string; readonly item: string };
   readonly random: () => number;
   readonly codeMs: number;
+  readonly language?: string;
 }): Promise<{ readonly result: PressResult; readonly draft?: Draft }> {
-  const { library, state, target, random, codeMs } = params;
+  const { library, state, target, random, codeMs, language } = params;
   const draft = new Draft(library, state, state.turn);
   const full = draft.library;
   const pub = restrictLibrary(full, (i) => !i.secret);
@@ -435,6 +436,7 @@ export async function runPanelPress(params: {
   const ran = await runPlayerRuntime(draft, rt, presented, {
     random,
     codeMs,
+    language,
   });
   return ran.ok
     ? { result: { ok: true }, draft }

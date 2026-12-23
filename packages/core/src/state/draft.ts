@@ -26,6 +26,7 @@ import {
   type Runtime,
   type StateCheckFn,
   type StateItem,
+  type ThingItem,
   type TriggerItem,
 } from "../types.js";
 import {
@@ -168,8 +169,11 @@ export function runtimeStateView(
   );
 }
 
-/** Restricted view for `ctx.give`: own things + public things, plus visible holders. */
-function runtimeGiveView(library: Library, rt: Runtime | undefined): Library {
+/** Restricted view for `ctx.give` and dynamic effect `give`: own + public things, visible holders. */
+export function runtimeGiveView(
+  library: Library,
+  rt: Runtime | undefined,
+): Library {
   if (!rt) return restrictLibrary(library, () => false);
   return restrictLibrary(
     library,
@@ -719,6 +723,51 @@ export class Draft {
     if (typeof prepared === "string") return prepared;
     const res = this.commitGive(by, prepared);
     return "lacking" in res || "checkRefused" in res ? res.reason : res;
+  }
+
+  /**
+   * Atomically creates a `thing` with empty initial `stock` and distributes all
+   * initial shares as one `give` batch through `on: give` checks. If any check
+   * refuses, nothing is written to this draft and the item's ID stays free.
+   */
+  createThingWithStock(
+    by: Actor,
+    item: ThingItem,
+    stock: readonly (readonly [Holder, number])[],
+  ):
+    | { readonly ok: true }
+    | {
+        readonly ok: false;
+        readonly reason: string;
+        readonly byCheck?: boolean;
+      } {
+    const emptyThing: ThingItem = { ...item, stock: {} };
+    if (stock.length === 0) {
+      this.push({ type: "create", by, item: emptyThing });
+      return { ok: true };
+    }
+    const sub = this.fork();
+    sub.push({ type: "create", by, item: emptyThing });
+    const gives: Give[] = stock.map(([to, count]) => ({
+      thing: emptyThing.ref,
+      from: NONE,
+      to,
+      count,
+    }));
+    const res = sub.commitGive(by, {
+      gives,
+      why: emptyThing.name || emptyThing.id,
+    });
+    if ("lacking" in res || "checkRefused" in res) {
+      this.problems.push(...sub.problems);
+      return {
+        ok: false,
+        reason: res.reason,
+        ...("checkRefused" in res ? { byCheck: true } : {}),
+      };
+    }
+    this.absorb(sub);
+    return { ok: true };
   }
 
   prepareMove(

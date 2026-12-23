@@ -8,7 +8,12 @@ import { openGame } from "../src/game.js";
 import { executeActionBatch } from "../src/triggers/actions.js";
 import { buildLibrary, loadPackage } from "../src/items/index.js";
 import { Draft, foldLog, thingCount } from "../src/state/index.js";
-import { memoryStore, scriptedModel, silentJudge } from "../src/testing.js";
+import {
+  memoryStore,
+  scriptedDecisionModel,
+  scriptedModel,
+  silentJudge,
+} from "../src/testing.js";
 import {
   PLAYER,
   type AfterEvent,
@@ -105,8 +110,10 @@ describe("runtime contract section 1: parsing, named exports, unsupported fields
         "  - { type: runtime, id: player-asks, at: player, function: f, asks: 1 }",
         "  - { type: runtime, id: player-input, at: player, function: f, input: { x: number } }",
         "  - { type: runtime, id: agent-rt, description: d, agent: Do something. }",
-        "  - { type: runtime, id: creates-rt, description: d, function: f, creates: [note] }",
+        "  - { type: runtime, id: creates-rt, description: d, function: f, creates: [note, quest] }",
+        "  - { type: runtime, id: creates-bad, description: d, function: f, creates: [state] }",
         "  - { type: runtime, id: asks-rt, description: d, function: f, asks: 2 }",
+        "  - { type: runtime, id: asks-zero, description: d, function: f, asks: 0 }",
         "  - { type: runtime, id: tools-fn, description: d, function: f, tools: [ok] }",
         "  - { type: runtime, id: output-fn, description: d, function: f, output: { x: text } }",
         "  - { type: runtime, id: writes-thing, description: d, function: f, writes: [thing] }",
@@ -146,8 +153,15 @@ describe("runtime contract section 1: parsing, named exports, unsupported fields
     expect(errFor("player-asks")[0]?.message).toContain("at: call");
     expect(errFor("player-input")[0]?.message).toContain("at: call");
     expect(errFor("agent-rt")[0]?.message).toContain("not supported yet");
-    expect(errFor("creates-rt")[0]?.message).toContain("not supported yet");
-    expect(errFor("asks-rt")[0]?.message).toContain("not supported yet");
+    expect(errFor("creates-rt")).toEqual([]);
+    expect(lib.runtimes.get("p#creates-rt")?.creates).toEqual({
+      kinds: ["note"],
+      types: ["p#quest"],
+    });
+    expect(errFor("creates-bad")[0]?.field).toBe("creates");
+    expect(errFor("asks-rt")).toEqual([]);
+    expect(lib.runtimes.get("p#asks-rt")?.asks).toBe(2);
+    expect(errFor("asks-zero")[0]?.field).toBe("asks");
     expect(errFor("tools-fn")[0]?.message).toContain("agent");
     expect(errFor("output-fn")[0]?.message).toContain("agent");
     expect(errFor("writes-thing")).toEqual([]);
@@ -855,7 +869,7 @@ describe("runtime contract sections 4 & 5: multiple state checks, after ordering
     ]);
 
     const draft = new Draft(lib, foldLog([]), 1);
-    await runAfterRuntimes(draft, () => 0.5, 25);
+    await runAfterRuntimes(draft, { random: () => 0.5, codeMs: 25 });
     // `b-hang` timed out on its own 25ms clock, and all subsequent `after` runtimes still ran cleanly!
     expect(order).toEqual([
       "b-hang#hang",
@@ -1998,6 +2012,9 @@ describe("runtime contract section 4 & 10: on: give, writes: thing, ctx.held/giv
       store: memoryStore(),
       models: { host, keeper, judge: silentJudge },
     });
+    expect(game.library.problems.filter((p) => p.level === "error")).toEqual(
+      [],
+    );
     expect(await game.agree(game.pending())).toEqual({ ok: true });
 
     // Opening stock (lamp 200g + 16 arrows 800g = 1000g) does not trigger `on: give`.
@@ -2275,6 +2292,9 @@ describe("runtime contract section 4 & 10: on: give, writes: thing, ctx.held/giv
         judge: silentJudge,
       },
     });
+    expect(game.library.problems.filter((p) => p.level === "error")).toEqual(
+      [],
+    );
     expect(await game.agree(game.pending())).toEqual({ ok: true });
     await (
       await game.start()
@@ -2988,6 +3008,9 @@ describe("runtime contract section 4 & 10: on: give, writes: thing, ctx.held/giv
         judge: silentJudge,
       },
     });
+    expect(game.library.problems.filter((p) => p.level === "error")).toEqual(
+      [],
+    );
     expect(game.library.problems.filter((p) => p.level === "error")).toEqual(
       [],
     );
@@ -4083,5 +4106,1023 @@ describe("runtime contract section 2, 5 & 9: ctx.apply, at: player buttons, list
     expect(gRace.view().things.find((t) => t.thing.id === "coin")?.count).toBe(
       10,
     );
+  });
+});
+
+describe("runtime Phase 2c (ctx.ask, creates, ctx.create, dynamic typed items, and freezing)", () => {
+  it("acceptance #3: stranger combat plugin creates enemy + sword atomically through on: give checks, host create checks too, world stays untouched, and undo removes them", async () => {
+    const world = pack({
+      "package.yaml": [
+        "kind: world",
+        "id: harbor",
+        "name: Mist Harbor",
+        "language: en",
+        "start: pier",
+        "items:",
+        "  - { type: place, id: pier, name: Pier }",
+        "  - { type: character, id: mara, name: Mara, at: pier, text: Lighthouse keeper. }",
+        "  - { type: thing, id: lamp, name: Lamp, weight: 300, stock: { player: 1 } }",
+        "  - { type: thing, id: brick, name: Brick, weight: 500, stock: { player: 1, mara: 1 } }",
+      ].join("\n"),
+    });
+    const worldSnapshot = JSON.stringify(world.items);
+    const bag = makeBagPlugin("bag", 1000, { allPeople: true });
+
+    const errors: Record<string, string> = {};
+    const observed: { maraHp?: Json } = {};
+    const combat = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: combat",
+        "name: Combat",
+        "items:",
+        "  - { type: state, id: hp, value: 10, each: character }",
+        "  - { type: runtime, id: encounter, description: Spawn enemy and loot., function: encounter, input: { mode: text }, read: [character], creates: [character, thing], writes: [thing] }",
+        "  - { type: runtime, id: no_create, description: No creates., function: noCreate }",
+        "  - { type: runtime, id: no_stock, description: No thing write., function: noStock, creates: [thing] }",
+      ].join("\n"),
+      "code/index.js": "",
+    });
+    const combatCode: PackageCode = {
+      encounter(input: Readonly<Record<string, Json>>, ctx: RuntimeContext) {
+        const mara = ctx.items("character").find((c) => c.name === "Mara");
+        if (!mara) throw new Error("Mara not found");
+        observed.maraHp = ctx.get(`hp[${mara.ref}]`);
+
+        if (input.mode === "catch-and-retry") {
+          const enemyRef = ctx.create({
+            type: "character",
+            id: "wolf",
+            name: "Salt Wolf",
+            at: String(mara.at),
+            text: "Hungry for salt.",
+          });
+          let caught = "";
+          try {
+            ctx.create({
+              type: "thing",
+              id: "sword",
+              name: "Heavy Sword",
+              weight: 300,
+              stock: { player: 1 },
+            });
+          } catch (err) {
+            caught = err instanceof Error ? err.message : String(err);
+          }
+          // Sword was rolled back cleanly -> same ID "sword" can immediately be reused!
+          const swordRef = ctx.create({
+            type: "thing",
+            id: "sword",
+            name: "Light Sword",
+            weight: 100,
+            stock: { player: 1 },
+          });
+          return { enemyRef, swordRef, caught };
+        }
+        if (input.mode === "propagate-throw") {
+          ctx.create({
+            type: "character",
+            id: "bear",
+            name: "Fog Bear",
+            at: String(mara.at),
+          });
+          // Uncaught throw rolls back BOTH bear and axe!
+          ctx.create({
+            type: "thing",
+            id: "axe",
+            name: "Heavy Axe",
+            weight: 400,
+            stock: { player: 1 },
+          });
+          return { ok: true };
+        }
+        if (input.mode === "multi-holder-refused") {
+          // Player fits (800+100=900), Mara fails (500+600=1100 > 1000) -> NEITHER gets it & ID stays free!
+          let caught = "";
+          try {
+            ctx.create({
+              type: "thing",
+              id: "crate",
+              name: "Salt Crate",
+              weight: 600,
+              stock: { player: 1, [mara.ref]: 1 },
+            });
+          } catch (err) {
+            caught = err instanceof Error ? err.message : String(err);
+          }
+          const retryRef = ctx.create({
+            type: "thing",
+            id: "crate",
+            name: "Empty Crate",
+            weight: 10,
+          });
+          return { caught, retryRef };
+        }
+        if (input.mode === "validation-errors") {
+          for (const [k, entry] of [
+            ["dup", { type: "character", id: "wolf", name: "Dup Wolf" }],
+            ["acts", { type: "character", id: "x1", name: "X1", acts: "nope" }],
+            ["secret", { type: "thing", id: "x2", name: "X2", secret: true }],
+            ["by", { type: "thing", id: "x3", name: "X3", by: "owner" }],
+            ["note", { type: "note", id: "x4", name: "X4", text: "Hi" }],
+          ] as const) {
+            try {
+              ctx.create(entry as Readonly<Record<string, Json>>);
+            } catch (err) {
+              errors[k] = err instanceof Error ? err.message : String(err);
+            }
+          }
+          return { checked: true };
+        }
+        return { ok: true };
+      },
+      noCreate(_input: Readonly<Record<string, Json>>, ctx: RuntimeContext) {
+        ctx.create({ type: "note", id: "n1", name: "Note", text: "Hi" });
+        return null;
+      },
+      noStock(_input: Readonly<Record<string, Json>>, ctx: RuntimeContext) {
+        ctx.create({
+          type: "thing",
+          id: "t1",
+          name: "Coin",
+          stock: { player: 1 },
+        });
+        return null;
+      },
+    };
+
+    // Undeclared creates & missing writes:[thing] for stock throw naming the missing field.
+    const libCheck = buildLibrary([world, combat], {
+      code: new Map([["combat", combatCode]]),
+    });
+    const dCheck = new Draft(libCheck, foldLog([]), 1);
+    const rNoCreate = await invokeCallRuntime(
+      dCheck,
+      libCheck.runtimes.get("combat#no_create")!,
+      { kind: "host" },
+      {},
+      { random: () => 0.5, codeMs: 5_000 },
+    );
+    expect("error" in rNoCreate).toBe(true);
+    expect(dCheck.problems.at(-1)?.message).toContain('"creates"');
+
+    const rNoStock = await invokeCallRuntime(
+      dCheck,
+      libCheck.runtimes.get("combat#no_stock")!,
+      { kind: "host" },
+      {},
+      { random: () => 0.5, codeMs: 5_000 },
+    );
+    expect("error" in rNoStock).toBe(true);
+    expect(dCheck.problems.at(-1)?.message).toContain('"writes"');
+
+    // Full game flow: catch-and-retry, propagate-throw, multi-holder check, host create check, reopen, unload, undo!
+    const store = memoryStore();
+    const host = scriptedModel([
+      "Opening.",
+      {
+        toolCalls: [
+          { name: "encounter", input: { mode: "catch-and-retry" } },
+          { name: "encounter", input: { mode: "propagate-throw" } },
+          { name: "encounter", input: { mode: "multi-holder-refused" } },
+          { name: "encounter", input: { mode: "validation-errors" } },
+        ],
+      },
+      "Turn 2.",
+      {
+        toolCalls: [
+          {
+            name: "create",
+            input: {
+              type: "thing",
+              name: "Heavy Boulder",
+              at: "player",
+              count: 1,
+              weight: 500,
+            },
+          },
+          {
+            name: "create",
+            input: {
+              type: "thing",
+              name: "Light Pebble",
+              at: "player",
+              count: 1,
+              weight: 50,
+            },
+          },
+        ],
+      },
+      "Turn 3.",
+    ]);
+    const game = await openGame({
+      id: "acc-3-combat",
+      packages: [world, bag.pkg, combat],
+      code: new Map([
+        ["bag", bag.code],
+        ["combat", combatCode],
+      ]),
+      store,
+      models: {
+        host,
+        keeper: scriptedModel([keep("t1"), keep("t2"), keep("t3")]),
+        judge: silentJudge,
+      },
+    });
+    expect(game.library.problems.filter((p) => p.level === "error")).toEqual(
+      [],
+    );
+    expect(await game.agree(game.pending())).toEqual({ ok: true });
+    await (
+      await game.start()
+    ).settled;
+
+    await (
+      await game.play([{ text: "Fight" }])
+    ).settled;
+    expect(observed.maraHp).toBe(10);
+    // Catch-and-retry kept wolf and reused "sword" with light weight; propagate-throw left neither bear nor axe!
+    expect(game.view().characters.map((c) => c.ref)).toEqual([
+      "harbor#mara",
+      "session#wolf",
+    ]);
+    expect(
+      game.view().things.map((t) => [t.thing.ref, t.thing.name, t.count]),
+    ).toEqual([
+      ["harbor#brick", "Brick", 1],
+      ["harbor#lamp", "Lamp", 1],
+      ["session#sword", "Light Sword", 1],
+    ]);
+    expect(errors.dup).toContain("already exists");
+    expect(errors.acts).toContain("acts");
+    expect(errors.secret).toContain("secret");
+    expect(errors.by).toContain("by");
+    expect(errors.note).toContain("creates");
+
+    // Turn 3: host `create` goes through `on: give` check too! Heavy boulder refused (not left behind), light pebble succeeds.
+    await (
+      await game.play([{ text: "Pick up stones" }])
+    ).settled;
+    const t3ToolReplies = host.requests[4]!.messages.filter(
+      (m) => m.role === "tool",
+    ).map((m) => m.text);
+    expect(t3ToolReplies[0]).toContain("Refused:");
+    expect(t3ToolReplies[0]).toContain("1400");
+    expect(t3ToolReplies[1]).toContain("Created thing session#light-pebble");
+    expect(
+      game.view().things.some((t) => t.thing.name === "Heavy Boulder"),
+    ).toBe(false);
+    expect(
+      game.view().things.find((t) => t.thing.ref === "session#light-pebble")
+        ?.count,
+    ).toBe(1);
+
+    // World files unchanged!
+    expect(JSON.stringify(world.items)).toBe(worldSnapshot);
+
+    // Reopen WITHOUT combat plugin: built-in character/thing NEVER freeze, and sword count stays 1 (no double-count)!
+    const reopened = await openGame({
+      id: "acc-3-combat",
+      packages: [world, bag.pkg],
+      code: new Map([["bag", bag.code]]),
+      store,
+      models: {
+        host: scriptedModel(["After reopen."]),
+        keeper: scriptedModel([keep("t4")]),
+        judge: silentJudge,
+      },
+    });
+    expect(reopened.view().characters.map((c) => c.ref)).toEqual([
+      "harbor#mara",
+      "session#wolf",
+    ]);
+    expect(
+      reopened.view().things.find((t) => t.thing.ref === "session#sword")
+        ?.count,
+    ).toBe(1);
+
+    // Undo back to turn 1 removes wolf, sword, and pebble cleanly!
+    await reopened.undo(1);
+    expect(reopened.view().characters.map((c) => c.ref)).toEqual([
+      "harbor#mara",
+    ]);
+    expect(reopened.view().things.map((t) => t.thing.ref)).toEqual([
+      "harbor#brick",
+      "harbor#lamp",
+    ]);
+  });
+
+  it("acceptance #5: ctx.ask supports boolean, options, and scale on both DecisionModel and LLM, counts rolled-back asks, keeps probability log-only, and hides story/secrets", async () => {
+    const world = pack({
+      "package.yaml": [
+        "kind: world",
+        "id: w",
+        "start: pier",
+        "items:",
+        "  - { type: place, id: pier }",
+        "  - { type: note, id: secret-ledger, name: Secret Ledger, text: Hidden truth., secret: true }",
+      ].join("\n"),
+    });
+
+    const persuade = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: persuade",
+        "items:",
+        "  - { type: runtime, id: assess, description: Assess tone., function: assess, input: { mode: text, words: text }, asks: 2 }",
+        "  - { type: runtime, id: no_asks, description: Undeclared ask., function: noAsks }",
+      ].join("\n"),
+      "code/index.js": "",
+    });
+    const persuadeCode: PackageCode = {
+      async assess(input: Readonly<Record<string, Json>>, ctx: RuntimeContext) {
+        const words = String(input.words ?? "");
+        if (input.mode === "three-types") {
+          const threat = await ctx.ask({
+            question: "Is this a threat?",
+            about: words,
+          });
+          const tone = await ctx.ask({
+            question: "What tone is used?",
+            about: words,
+            options: ["恳求", "交换", "威胁"],
+          });
+          // 3rd ask exceeds asks: 2 -> returns null + emits author notice!
+          const score = await ctx.ask({
+            question: "How strong is the reason?",
+            about: words,
+            scale: [1, 5],
+          });
+          return { threat, tone, score };
+        }
+        if (input.mode === "scale-and-unsure") {
+          const score = await ctx.ask({
+            question: "How strong is the reason?",
+            about: words,
+            scale: [1, 5],
+          });
+          const maybe = await ctx.ask({
+            question: "Is this sincere?",
+            about: words,
+          });
+          return { score, maybe };
+        }
+        if (input.mode === "ask-then-throw") {
+          await ctx.ask({ question: "First ask before throw?", about: words });
+          throw new Error("rollback after ask");
+        }
+        if (input.mode === "invalid-args") {
+          const errs: string[] = [];
+          for (const bad of [
+            { question: "", about: words },
+            { question: "Q?", about: words, options: ["only-one"] },
+            {
+              question: "Q?",
+              about: words,
+              options: Array.from({ length: 21 }, (_, i) => `o${i}`),
+            },
+            { question: "Q?", about: words, scale: [5, 1] },
+            { question: "Q?", about: words, scale: [1, 25] },
+            {
+              question: "Q?",
+              about: words,
+              options: ["a", "b"],
+              scale: [1, 3],
+            },
+          ]) {
+            try {
+              await ctx.ask(bad as Parameters<RuntimeContext["ask"]>[0]);
+            } catch (err) {
+              errs.push(err instanceof Error ? err.message : String(err));
+            }
+          }
+          // Invalid calls must NOT spend any quota; this valid ask still succeeds!
+          const ok = await ctx.ask({ question: "Still works?", about: words });
+          return { errsCount: errs.length, ok };
+        }
+        return null;
+      },
+      async noAsks(
+        _input: Readonly<Record<string, Json>>,
+        ctx: RuntimeContext,
+      ) {
+        return await ctx.ask({ question: "Allowed?", about: "hi" });
+      },
+    };
+
+    // 1. DecisionModel: boolean (0.93 -> true, 0.65 -> null), options, scale, over-limit -> null + notice,
+    //    rolled-back ask STILL counts against per-turn asks: 2, probability stays ONLY in `asked` log,
+    //    and DecisionRequest never contains story or secret-ledger!
+    const storeDm = memoryStore();
+    const dmJudge = scriptedDecisionModel([
+      // Turn 1 (three-types): 2 calls only (3rd hits limit and never calls judge!)
+      { answers: { q: { kind: "boolean", probability: 0.93 } } },
+      { answers: { q: { kind: "choice", choice: "opt_3" } } },
+      // Turn 2 (scale-and-unsure): scale 4 + boolean 0.65 (unsure -> null)
+      { answers: { q: { kind: "choice", choice: "4" } } },
+      { answers: { q: { kind: "boolean", probability: 0.65 } } },
+      // Turn 3: ask-then-throw spends 1 of 2; next call (three-types) spends 2nd (false) and 3rd hits limit -> null!
+      { answers: { q: { kind: "boolean", probability: 0.91 } } },
+      { answers: { q: { kind: "boolean", probability: 0.12 } } },
+      // Turn 4: invalid-args spends 0 for 6 bad calls, then 1 valid call -> true!
+      { answers: { q: { kind: "boolean", probability: 0.95 } } },
+    ]);
+    const hostDm = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "assess",
+            input: { mode: "three-types", words: "Sail now or else." },
+          },
+          { name: "no_asks", input: {} },
+        ],
+      },
+      "Turn 1 story with UNIQUE_STORY_MARKER.",
+      {
+        toolCalls: [
+          {
+            name: "assess",
+            input: { mode: "scale-and-unsure", words: "Please help us." },
+          },
+        ],
+      },
+      "Turn 2 story.",
+      {
+        toolCalls: [
+          {
+            name: "assess",
+            input: { mode: "ask-then-throw", words: "Attempt 1." },
+          },
+          {
+            name: "assess",
+            input: { mode: "three-types", words: "Attempt 2." },
+          },
+        ],
+      },
+      "Turn 3 story.",
+      {
+        toolCalls: [
+          {
+            name: "assess",
+            input: { mode: "invalid-args", words: "Check args." },
+          },
+        ],
+      },
+      "Turn 4 story.",
+    ]);
+    const gDm = await openGame({
+      id: "acc-5-dm",
+      packages: [world, persuade],
+      code: new Map([["persuade", persuadeCode]]),
+      store: storeDm,
+      models: {
+        host: hostDm,
+        keeper: scriptedModel([keep("t1"), keep("t2"), keep("t3"), keep("t4")]),
+        judge: dmJudge,
+      },
+    });
+    const s1 = await (await gDm.start()).settled;
+    const t1Tools = hostDm.requests[1]!.messages.filter(
+      (m) => m.role === "tool",
+    ).map((m) => m.text);
+    expect(JSON.parse(t1Tools[0]!)).toEqual({
+      threat: true,
+      tone: "威胁",
+      score: null,
+    });
+    expect(t1Tools[1]).toContain("Error: the runtime failed");
+    // Undeclared asks error names "asks"; over-limit emits author notice!
+    expect(s1.problems).toContainEqual(
+      expect.objectContaining({
+        level: "error",
+        item: "no_asks",
+        message: expect.stringContaining('"asks"'),
+      }),
+    );
+    expect(s1.problems).toContainEqual(
+      expect.objectContaining({
+        level: "notice",
+        item: "assess",
+        message: expect.stringContaining("asks limit (2)"),
+      }),
+    );
+
+    // Turn 2: scale 4 + unsure (0.65 -> null)
+    await (
+      await gDm.play([{ text: "Persuade" }])
+    ).settled;
+    const t2Reply = hostDm.requests[3]!.messages.find(
+      (m) => m.role === "tool",
+    )!.text;
+    expect(JSON.parse(t2Reply)).toEqual({ score: 4, maybe: null });
+
+    // Turn 3: rolled-back ask STILL counted (only 1 ask left for second call in Turn 3!)
+    await (
+      await gDm.play([{ text: "Retry" }])
+    ).settled;
+    const t3Tools = hostDm.requests[5]!.messages.filter(
+      (m) => m.role === "tool",
+    ).map((m) => m.text);
+    expect(t3Tools[0]).toContain("Error: the runtime failed");
+    expect(JSON.parse(t3Tools[1]!)).toEqual({
+      threat: false,
+      tone: null,
+      score: null,
+    });
+
+    // Turn 4: invalid args throw without consuming quota
+    await (
+      await gDm.play([{ text: "Validate" }])
+    ).settled;
+    const t4Reply = hostDm.requests[7]!.messages.find(
+      (m) => m.role === "tool",
+    )!.text;
+    expect(JSON.parse(t4Reply)).toEqual({ errsCount: 6, ok: true });
+
+    dmJudge.assertDone();
+    // DecisionModel requests contain ONLY material (`about`) and explicit `unsure` option on choices — NEVER story or secret!
+    for (const req of dmJudge.requests) {
+      expect(Object.keys(req.state)).toEqual(["material"]);
+      expect(JSON.stringify(req)).not.toMatch(
+        /UNIQUE_STORY_MARKER|Secret Ledger|Hidden truth/,
+      );
+    }
+    expect(dmJudge.requests[1]!.questions.q).toMatchObject({
+      kind: "choice",
+      options: expect.objectContaining({ unsure: expect.any(String) }),
+    });
+    expect(dmJudge.requests[2]!.questions.q).toMatchObject({
+      kind: "choice",
+      options: expect.objectContaining({
+        "1": "1",
+        "5": "5",
+        unsure: expect.any(String),
+      }),
+    });
+
+    // Probability appears ONLY in `asked` log entries, NEVER in GameView!
+    const dmLog = (await storeDm.read("acc-5-dm")).entries.map((e) => e.event);
+    const askedEvents = dmLog.filter((e) => e.type === "asked");
+    expect(askedEvents).toHaveLength(7);
+    expect(askedEvents[0]).toEqual({
+      type: "asked",
+      runtime: "persuade#assess",
+      question: "Is this a threat?",
+      answer: true,
+      probability: 0.93,
+    });
+    expect(askedEvents[1]).toEqual({
+      type: "asked",
+      runtime: "persuade#assess",
+      question: "What tone is used?",
+      answer: "威胁",
+    });
+    expect(askedEvents[3]).toEqual({
+      type: "asked",
+      runtime: "persuade#assess",
+      question: "Is this sincere?",
+      answer: null,
+      probability: 0.65,
+    });
+    expect(JSON.stringify(gDm.view())).not.toContain("0.93");
+    expect(JSON.stringify(gDm.view())).not.toContain("0.65");
+
+    // 2. Plain LLM judge: all 3 question types + unsure + invalid answer + refusal + thrown model error -> null!
+    const llmJudge = scriptedModel([
+      // Turn 1 (three-types): yes -> true, "2" -> "交换" (3rd hits limit)
+      { toolCalls: [{ name: "answer", input: { answer: "yes" } }] },
+      { toolCalls: [{ name: "answer", input: { answer: "2" } }] },
+      // Turn 2 (scale-and-unsure): "4" -> 4, "unsure" -> null
+      { toolCalls: [{ name: "answer", input: { answer: "4" } }] },
+      { toolCalls: [{ name: "answer", input: { answer: "unsure" } }] },
+      // Turn 3 (scale-and-unsure): out-of-range "9" -> null, refused (no tool call) -> null
+      { toolCalls: [{ name: "answer", input: { answer: "9" } }] },
+      "I refuse to answer.",
+      // Turn 4 (scale-and-unsure): model error -> null, invalid boolean "maybe" -> null
+      () => {
+        throw new Error("judge offline");
+      },
+      { toolCalls: [{ name: "answer", input: { answer: "maybe" } }] },
+    ]);
+    const hostLlm = scriptedModel([
+      {
+        toolCalls: [
+          {
+            name: "assess",
+            input: { mode: "three-types", words: "Let us trade." },
+          },
+        ],
+      },
+      "LLM Turn 1 story SECRET_STORY_TEXT.",
+      {
+        toolCalls: [
+          {
+            name: "assess",
+            input: { mode: "scale-and-unsure", words: "Fair offer." },
+          },
+        ],
+      },
+      "LLM Turn 2.",
+      {
+        toolCalls: [
+          {
+            name: "assess",
+            input: { mode: "scale-and-unsure", words: "Bad reply." },
+          },
+        ],
+      },
+      "LLM Turn 3.",
+      {
+        toolCalls: [
+          {
+            name: "assess",
+            input: { mode: "scale-and-unsure", words: "Down judge." },
+          },
+        ],
+      },
+      "LLM Turn 4.",
+    ]);
+    const gLlm = await openGame({
+      id: "acc-5-llm",
+      packages: [world, persuade],
+      code: new Map([["persuade", persuadeCode]]),
+      store: memoryStore(),
+      models: {
+        host: hostLlm,
+        keeper: scriptedModel([keep("t1"), keep("t2"), keep("t3"), keep("t4")]),
+        judge: llmJudge,
+      },
+    });
+    await (
+      await gLlm.start()
+    ).settled;
+    await (
+      await gLlm.play([{ text: "2" }])
+    ).settled;
+    await (
+      await gLlm.play([{ text: "3" }])
+    ).settled;
+    await (
+      await gLlm.play([{ text: "4" }])
+    ).settled;
+
+    const llmToolResults = [1, 3, 5, 7].map((idx) =>
+      JSON.parse(
+        hostLlm.requests[idx]!.messages.find((m) => m.role === "tool")!.text,
+      ),
+    );
+    expect(llmToolResults).toEqual([
+      { threat: true, tone: "交换", score: null },
+      { score: 4, maybe: null },
+      { score: null, maybe: null },
+      { score: null, maybe: null },
+    ]);
+    llmJudge.assertDone();
+    for (const req of llmJudge.requests) {
+      expect(JSON.stringify(req.messages)).not.toMatch(
+        /SECRET_STORY_TEXT|Secret Ledger|Hidden truth/,
+      );
+    }
+  });
+
+  it("acceptance #6 (function-based): dynamic typed items work with zero pre-filled quests, enforce creator writes & plain-language redaction, freeze on unload, resume on reinstall, and stay out of mine", async () => {
+    const world = pack({
+      "package.yaml": [
+        "kind: world",
+        "id: w",
+        "name: Harbor",
+        "language: en",
+        "start: pier",
+        "items:",
+        "  - { type: place, id: pier, name: Pier }",
+        "  - { type: character, id: mara, name: Mara, at: pier }",
+        "  - { type: thing, id: apple, name: Apple, stock: { mara: 3 } }",
+        "  - { type: thing, id: coin, name: Gold Coin, stock: { mara: 5 }, by: owner }",
+        "  - { type: state, id: trust, value: 0 }",
+      ].join("\n"),
+    });
+    const quests = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: quests",
+        "name: Quests",
+        "items:",
+        "  - { type: type, id: quest, fields: { steps: [event], reward: { kind: effect, optional: true } } }",
+        "  - { type: trigger, id: finish, each: quest, event: steps, do: [{ apply: reward }] }",
+        "  - { type: view, id: board, name: Quests, list: quest, show: [name, steps, reward], button: { text: Claim, apply: reward } }",
+      ].join("\n"),
+    });
+
+    const badErrors: Record<string, string> = {};
+    const weaver = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: weaver",
+        "name: Personal Story",
+        "needs: [w, quests]",
+        "items:",
+        "  - { type: state, id: wpoints, name: Story Points, value: 0, by: owner }",
+        "  - { type: state, id: sflag, name: Secret Mark, value: false, secret: true }",
+        "  - { type: runtime, id: weave, description: Create a personal quest., function: weave, input: { mode: text }, creates: ['quests#quest'], writes: [thing, wpoints, sflag] }",
+      ].join("\n"),
+      "code/index.js": "",
+    });
+    const weaverCode: PackageCode = {
+      weave(input: Readonly<Record<string, Json>>, ctx: RuntimeContext) {
+        if (input.mode === "bad-rewards") {
+          for (const [k, reward] of [
+            [
+              "locked-foreign",
+              {
+                do: [
+                  { give: { thing: "w#coin", from: "w#mara", to: "player" } },
+                ],
+              },
+            ],
+            [
+              "foreign-from-none",
+              {
+                do: [
+                  { give: { thing: "w#apple", from: "none", to: "player" } },
+                ],
+              },
+            ],
+            ["foreign-state", { do: [{ add: { "w#trust": 1 } }] }],
+            ["bad-action", { do: [{ tell: "nope" }] }],
+            ["plain-string", "Give player 1 apple"],
+          ] as const) {
+            try {
+              ctx.create({
+                type: "quests#quest",
+                id: `bad-${k}`,
+                name: `Bad ${k}`,
+                steps: ["Do something"],
+                reward: reward as Json,
+              });
+            } catch (err) {
+              badErrors[k] = err instanceof Error ? err.message : String(err);
+            }
+          }
+          return { badCount: Object.keys(badErrors).length };
+        }
+        if (input.mode === "create-q1") {
+          const ref = ctx.create({
+            type: "quests#quest",
+            id: "q1",
+            name: "Find the Ring",
+            text: "Mara lost her ring near the pier.",
+            steps: [
+              "Player finds the lost ring",
+              "Player returns the ring to Mara",
+            ],
+            reward: {
+              do: [
+                {
+                  give: {
+                    thing: "w#apple",
+                    from: "w#mara",
+                    to: "player",
+                    count: 1,
+                  },
+                },
+                { add: { wpoints: 5 } },
+                { set: { sflag: true } },
+              ],
+            },
+          });
+          return { ref };
+        }
+        return null;
+      },
+    };
+
+    const store = memoryStore();
+    const host1 = scriptedModel([
+      // Turn 1: world has ZERO pre-filled quests -> weave creates session#q1 -> settle tool appears IMMEDIATELY on the same turn!
+      {
+        toolCalls: [
+          { name: "weave", input: { mode: "bad-rewards" } },
+          { name: "weave", input: { mode: "create-q1" } },
+        ],
+      },
+      {
+        toolCalls: [
+          {
+            name: "settle",
+            input: {
+              held: [],
+              events: [
+                {
+                  event: "session#q1.steps.1",
+                  because: "Found the ring on the pier.",
+                },
+              ],
+            },
+          },
+        ],
+      },
+      "You spot the ring glinting by the pier.",
+    ]);
+    const g1 = await openGame({
+      id: "acc-6-dynamic",
+      packages: [world, quests, weaver],
+      code: new Map([["weaver", weaverCode]]),
+      store,
+      models: {
+        host: host1,
+        keeper: scriptedModel([keep("Found the ring.")]),
+        judge: silentJudge,
+      },
+    });
+    expect(g1.library.problems.filter((p) => p.level === "error")).toEqual([]);
+    expect(await g1.agree(g1.pending())).toEqual({ ok: true });
+    await (
+      await g1.start()
+    ).settled;
+
+    // 1. All illegal dynamic reward shapes were rejected at creation time!
+    expect(badErrors["locked-foreign"]).toContain("by: owner");
+    expect(badErrors["foreign-from-none"]).toContain("from: none");
+    expect(badErrors["foreign-state"]).toContain("another package");
+    expect(badErrors["bad-action"]).toContain("only allows");
+    expect(badErrors["plain-string"]).toContain('"do"');
+
+    // 2. Same-turn activation: before weave, no `settle` tool; right after weave, tool reply lists session#q1.steps.1 AND `settle` is in tools!
+    expect(host1.requests[0]!.tools.some((t) => t.name === "settle")).toBe(
+      false,
+    );
+    expect(host1.requests[1]!.tools.some((t) => t.name === "settle")).toBe(
+      true,
+    );
+    const createReply = host1.requests[1]!.messages.filter(
+      (m) => m.role === "tool",
+    )[1]!.text;
+    expect(createReply).toContain("session#q1.steps.1");
+
+    // 3. Panel shows session#q1 with step 1 done, step 2 current, and kernel-rendered plain language (redacting secret sflag!).
+    const row1 = g1.view().panels[0]!.rows[0]!;
+    expect(row1.item).toBe("session#q1");
+    expect(row1.cells).toContainEqual({
+      field: "steps",
+      kind: "steps",
+      done: ["Player finds the lost ring"],
+      current: "Player returns the ring to Mara",
+      left: 0,
+    });
+    const effCell = row1.cells.find((c) => c.field === "reward");
+    expect(effCell?.kind).toBe("effect");
+    if (effCell?.kind === "effect") {
+      expect(effCell.sentence).toContain("Mara -> player: Apple x1");
+      expect(effCell.sentence).toContain("Story Points +5");
+      expect(effCell.sentence).toContain("a secret item");
+      expect(effCell.sentence).not.toMatch(/Secret Mark|sflag/);
+    }
+
+    // 4. Unload creator (`weaver`) only -> session#q1 freezes (absent from panels, judge, ctx.item, ctx.apply; frozen ID "q1" STILL cannot be reused)!
+    const observer = pack({
+      "package.yaml": [
+        "kind: plugin",
+        "id: obs",
+        "needs: [quests]",
+        "items:",
+        "  - { type: runtime, id: probe, description: Probe frozen quest., function: probe, read: ['quests#quest'], writes: ['quests#quest'], creates: ['quests#quest'] }",
+      ].join("\n"),
+      "code/index.js": "",
+    });
+    const observerCode: PackageCode = {
+      probe(_input: Readonly<Record<string, Json>>, ctx: RuntimeContext) {
+        let dupErr = "";
+        try {
+          ctx.create({
+            type: "quests#quest",
+            id: "q1",
+            name: "Collision",
+            steps: ["Step"],
+          });
+        } catch (err) {
+          dupErr = err instanceof Error ? err.message : String(err);
+        }
+        return {
+          found: ctx.item("session#q1") !== undefined,
+          listLen: ctx.items("quests#quest").length,
+          applyRes: ctx.apply("session#q1", "reward") ?? "ok",
+          dupErr,
+        };
+      },
+    };
+    const judgeCallsWhileFrozen: unknown[] = [];
+    const hostFrozen = scriptedModel([
+      { toolCalls: [{ name: "probe", input: {} }] },
+      "You hand the ring back to Mara.",
+    ]);
+    const gFrozenWeaver = await openGame({
+      id: "acc-6-dynamic",
+      packages: [world, quests, observer],
+      code: new Map([["obs", observerCode]]),
+      store,
+      models: {
+        host: hostFrozen,
+        keeper: scriptedModel([keep("Turn 2 while weaver unloaded.")]),
+        judge: {
+          async decide(req) {
+            judgeCallsWhileFrozen.push(req);
+            return { answers: {} };
+          },
+        },
+      },
+    });
+    expect(gFrozenWeaver.view().panels[0]!.rows).toEqual([]);
+    await (
+      await gFrozenWeaver.play([{ text: "Give ring" }])
+    ).settled;
+    expect(judgeCallsWhileFrozen).toEqual([]);
+    expect(gFrozenWeaver.view().things).toEqual([]);
+    const probeReply = JSON.parse(
+      hostFrozen.requests[1]!.messages.find((m) => m.role === "tool")!.text,
+    );
+    expect(probeReply).toEqual({
+      found: false,
+      listLen: 0,
+      applyRes: 'unknown item "session#q1"',
+      dupErr: 'item "session#q1" already exists',
+    });
+
+    // 5. Reinstall `weaver`: Turn 3 unfreezes session#q1! Step 1 stays done, judge confirms step 2 -> auto-reward grants Apple + locked wpoints +5!
+    const gResumed = await openGame({
+      id: "acc-6-dynamic",
+      packages: [world, quests, weaver],
+      code: new Map([["weaver", weaverCode]]),
+      store,
+      models: {
+        host: scriptedModel([
+          { toolCalls: [{ name: "settle", input: { held: [], events: [] } }] },
+          "You finally return Mara's ring.",
+        ]),
+        keeper: scriptedModel([keep("Returned the ring.")]),
+        judge: scriptedDecisionModel([
+          { answers: { e0: { kind: "boolean", probability: 0.96 } } },
+        ]),
+      },
+    });
+    await (
+      await gResumed.play([{ text: "Return the ring" }])
+    ).settled;
+    expect(gResumed.view().things.map((t) => [t.thing.ref, t.count])).toEqual([
+      ["w#apple", 1],
+    ]);
+    expect(gResumed.view().values["weaver#wpoints"]).toBe(5);
+    expect(gResumed.view().panels[0]!.rows[0]!.button).toEqual({
+      text: "Claim",
+      refusal: "used",
+    });
+
+    // 6. Unload `quests` only (plus `weaver` via needs) -> session#q1 freezes again!
+    const gFrozenQuests = await openGame({
+      id: "acc-6-dynamic",
+      packages: [world, weaver],
+      code: new Map([["weaver", weaverCode]]),
+      store,
+      models: {
+        host: scriptedModel(["Turn 4 without quests."]),
+        keeper: scriptedModel([keep("t4")]),
+        judge: silentJudge,
+      },
+    });
+    expect(gFrozenQuests.view().panels).toEqual([]);
+
+    // 7. Reinstall `quests` -> session#q1 unfreezes, already-claimed reward stays `used` (never claimed twice)!
+    const gBack = await openGame({
+      id: "acc-6-dynamic",
+      packages: [world, quests, weaver],
+      code: new Map([["weaver", weaverCode]]),
+      store,
+      models: {
+        host: scriptedModel(["Back again."]),
+        keeper: scriptedModel([keep("t4")]),
+        judge: silentJudge,
+      },
+    });
+    await (
+      await gBack.play([{ text: "Check board" }])
+    ).settled;
+    expect(
+      await gBack.press({ view: "quests#board", item: "session#q1" }),
+    ).toEqual({ ok: false, refusal: "used" });
+    expect(gBack.view().things.map((t) => [t.thing.ref, t.count])).toEqual([
+      ["w#apple", 1],
+    ]);
+    expect(gBack.view().values["weaver#wpoints"]).toBe(5);
+
+    // 8. Dynamic quest is NEVER in `mine`; undo(0) removes it and its reward completely!
+    const allPkgsEvents = (await store.read("acc-6-dynamic")).entries
+      .map((e) => e.event)
+      .filter((e) => e.type === "packages");
+    for (const ev of allPkgsEvents) {
+      expect(ev.mine).toEqual([]);
+    }
+    await gBack.undo(0);
+    expect(gBack.view().panels[0]!.rows).toEqual([]);
+    expect(gBack.view().things).toEqual([]);
+    expect(gBack.view().values["weaver#wpoints"]).toBe(0);
   });
 });

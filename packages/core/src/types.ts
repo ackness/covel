@@ -308,6 +308,15 @@ export interface RuntimeWrites {
   readonly types: readonly string[];
 }
 
+export const CREATE_KINDS = ["character", "place", "thing", "note"] as const;
+export type CreateKind = (typeof CREATE_KINDS)[number];
+
+export interface RuntimeCreates {
+  readonly kinds: readonly CreateKind[];
+  /** Resolved full refs of `type` items (own or `needs`) this runtime may create. */
+  readonly types: readonly string[];
+}
+
 export interface RuntimeItem extends ItemBase {
   readonly type: "runtime";
   readonly at: RuntimeAt;
@@ -322,6 +331,10 @@ export interface RuntimeItem extends ItemBase {
   readonly read: readonly string[];
   /** Raw `writes` entries as authored. */
   readonly writes: readonly string[];
+  /** Raw `creates` entries as authored. */
+  readonly creates: readonly string[];
+  /** Max `ctx.ask` judge queries per turn for this runtime (function `call`/`after` only). */
+  readonly asks?: number;
 }
 /** Any other type, defined by a package or by nobody. */
 export interface OtherItem extends ItemBase {
@@ -471,6 +484,15 @@ export interface RuntimeStory {
   }[];
 }
 
+export interface AskRequest {
+  readonly question: string;
+  readonly about: string;
+  /** 2 to 20 choices (mutually exclusive with `scale`). */
+  readonly options?: readonly string[];
+  /** Inclusive integer range `[min, max]` with 2 to 20 integers (mutually exclusive with `options`). */
+  readonly scale?: readonly [number, number];
+}
+
 export interface RuntimeContext {
   readonly turn: number;
   readonly signal: AbortSignal;
@@ -499,6 +521,16 @@ export interface RuntimeContext {
    * secret-safe refusal reason string.
    */
   apply(item: string, field: string): string | undefined;
+  /**
+   * Creates one session item of a kind or type declared in `creates` and returns its ref.
+   * Throws on undeclared kind/type, invalid fields, duplicate ID, or refused stock check.
+   */
+  create(item: Readonly<Record<string, Json>>): string;
+  /**
+   * Asks the judge model one closed question strictly about `about`. Requires `asks` on the runtime.
+   * Returns the selected answer, or `null` when unsure, refused, invalid, errored, or over limit.
+   */
+  ask(request: AskRequest): Promise<boolean | string | number | null>;
   /** Most recently written story and earlier summaries; requires "story" in read. */
   readonly story: RuntimeStory | undefined;
 }
@@ -551,6 +583,8 @@ export interface Runtime {
   readonly input: FieldSpecs;
   readonly reads: RuntimeRead;
   readonly writes: RuntimeWrites;
+  readonly creates: RuntimeCreates;
+  readonly asks?: number;
   /** Bound JS function when code was loaded (absent in "unchecked" mode). */
   readonly fn?: RuntimeFn | StateCheckFn | GiveCheckFn;
 }
@@ -692,6 +726,14 @@ export type LogEvent =
       readonly type: "delivered";
       readonly runtime: string;
       readonly steps: readonly string[];
+    }
+  /** One `ctx.ask` judge query made by a runtime; probability is kept only in the log. */
+  | {
+      readonly type: "asked";
+      readonly runtime: string;
+      readonly question: string;
+      readonly answer: boolean | string | number | null;
+      readonly probability?: number;
     }
   /** What became of a trigger, or of an effect. Written before the effects it had. */
   | {

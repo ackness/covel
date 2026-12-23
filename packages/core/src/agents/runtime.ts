@@ -29,9 +29,11 @@ import {
   type Actor,
   type AfterEvent,
   type CodeItem,
+  type DecisionModel,
   type Item,
   type Json,
   type Library,
+  type Model,
   type Runtime,
   type RuntimeContext,
   type RuntimeFn,
@@ -39,6 +41,8 @@ import {
 } from "../types.js";
 import { isRecord, misfitFields, sameJson, toJson } from "../values.js";
 import { abortError, withSignal } from "./budget.js";
+import { askJudge, normalizeAskRequest } from "./judge.js";
+import { createFromRuntime } from "./runtime-create.js";
 
 const MAX_NOTICE = 300;
 const MAX_TELL = 1_000;
@@ -50,6 +54,10 @@ export interface RuntimeEnv {
   readonly random: () => number;
   readonly signal?: AbortSignal;
   readonly codeMs: number;
+  readonly judge?: Model | DecisionModel;
+  /** Mutable per-turn counter keyed by runtime ref (survives sub-draft rollbacks). */
+  readonly askCounts?: Map<string, number>;
+  readonly language?: string;
 }
 
 export type RuntimeCallOutcome =
@@ -67,6 +75,7 @@ function matchReadableType(rawType: string, rt: Runtime): string | undefined {
 }
 
 function makeContext(
+  outerDraft: Draft,
   sub: Draft,
   rt: Runtime,
   signal: AbortSignal,
@@ -75,6 +84,9 @@ function makeContext(
 ): RuntimeContext {
   const pkg = rt.package;
   const actor: Actor = { kind: "runtime", ref: rt.ref };
+  const askCounts =
+    env.askCounts ??
+    new Map(outerDraft.state.asksByTurn.get(outerDraft.turn) ?? []);
   const hasAnyItemRead =
     rt.reads.kinds.some((k) => k !== "story") ||
     rt.reads.types.length > 0 ||
@@ -324,6 +336,52 @@ function makeContext(
       });
       return ran.ok ? undefined : refusalText(ran);
     },
+    create(item) {
+      alive();
+      return createFromRuntime({
+        sub,
+        rt,
+        rawInput: item,
+        random: env.random,
+        language: env.language,
+      });
+    },
+    async ask(request) {
+      alive();
+      if (!rt.asks) {
+        throw new Error(
+          `Runtime "${rt.ref}" is not allowed to call ctx.ask; add "asks" to the runtime`,
+        );
+      }
+      const req = normalizeAskRequest(request);
+      const spent = askCounts.get(rt.ref) ?? 0;
+      if (spent >= rt.asks) {
+        sub.problems.push({
+          level: "notice",
+          package: rt.package,
+          item: rt.id,
+          message: `Runtime "${rt.ref}" reached its per-turn asks limit (${rt.asks})`,
+        });
+        return null;
+      }
+      // Spend before sending the request so concurrent calls and rolled-back runs count.
+      askCounts.set(rt.ref, spent + 1);
+      const res = env.judge
+        ? await askJudge({ model: env.judge, request: req, signal })
+        : { answer: null };
+      if (!closed()) {
+        outerDraft.push({
+          type: "asked",
+          runtime: rt.ref,
+          question: req.question,
+          answer: res.answer,
+          ...(res.probability !== undefined
+            ? { probability: res.probability }
+            : {}),
+        });
+      }
+      return res.answer;
+    },
     get story(): RuntimeStory | undefined {
       alive();
       if (!rt.reads.kinds.includes("story")) {
@@ -394,7 +452,7 @@ async function runRuntimeFn(
   const timeout = AbortSignal.timeout(env.codeMs);
   const signal = env.signal ? AbortSignal.any([env.signal, timeout]) : timeout;
   let closed = false;
-  const ctx = makeContext(sub, rt, signal, () => closed, env);
+  const ctx = makeContext(draft, sub, rt, signal, () => closed, env);
   const startedAt = performance.now();
 
   const checkTimeout = () => {
@@ -582,8 +640,7 @@ function collectAfterEvents(
  */
 export async function runAfterRuntimes(
   draft: Draft,
-  random: () => number,
-  codeMs: number,
+  env: RuntimeEnv,
 ): Promise<void> {
   for (const rt of orderAfterRuntimes(draft.library)) {
     const { events, stepRefs } = collectAfterEvents(draft, rt);
@@ -591,7 +648,7 @@ export async function runAfterRuntimes(
       draft,
       rt,
       { events: events as unknown as Json },
-      { random, codeMs },
+      env,
       stepRefs.length > 0
         ? (sub) => {
             sub.push({

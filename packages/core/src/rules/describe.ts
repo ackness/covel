@@ -376,6 +376,17 @@ export function describeEffect(
   return lines.join("\n");
 }
 
+/** Renders resolved dynamic effect actions (`give`, `set`, `add`) into one plain-language line for players. */
+export function describeDynamicActions(
+  actions: readonly TriggerAction[],
+  ctx: DescribeContext,
+): string {
+  if (actions.length === 0) return "";
+  const lookup = buildLookup([], ctx);
+  const sep = ctx.language === "zh" ? "；" : "; ";
+  return actions.map((a) => formatAction(a, lookup, ctx)).join(sep);
+}
+
 function formatEffectExecutor(
   entrypoints: EffectEntrypoints,
   library: Library | undefined,

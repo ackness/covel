@@ -870,7 +870,7 @@ describe("runConditionTriggers", () => {
     ]);
 
     const draft = new Draft(library, foldLog([]));
-    await runAfterRuntimes(draft, () => 0.5, 20_000);
+    await runAfterRuntimes(draft, { random: () => 0.5, codeMs: 20_000 });
 
     expect(draft.problems).toHaveLength(1);
     expect(draft.problems[0]!.message).toContain("after exploded");

@@ -123,6 +123,8 @@ export interface GameState {
   /** Latest moved place per holder (PLAYER or character ref): placeRef | NONE. */
   readonly places: ReadonlyMap<string, string>;
   readonly created: ReadonlyMap<string, Item>;
+  /** Actor that created each session item (reused from `create.by`). */
+  readonly createdBy: ReadonlyMap<string, Actor>;
   /** Turn in which each of them was made. */
   readonly createdIn: ReadonlyMap<string, number>;
   readonly players: readonly string[];
@@ -152,6 +154,8 @@ export interface GameState {
   readonly givesByTurn: ReadonlyMap<number, readonly RecordedGive[]>;
   readonly movesByTurn: ReadonlyMap<number, readonly RecordedMove[]>;
   readonly callsByTurn: ReadonlyMap<number, readonly RecordedCall[]>;
+  /** Number of `asked` judge calls per turn and runtime ref. */
+  readonly asksByTurn: ReadonlyMap<number, ReadonlyMap<string, number>>;
   readonly recentRuntimes: readonly string[];
   /** Item-step triggers that have fired in chronological log order. */
   readonly firedSteps: readonly FiredStep[];
@@ -168,6 +172,7 @@ export const EMPTY_STATE: GameState = {
   playerTouchedThings: new Set(),
   places: new Map(),
   created: new Map(),
+  createdBy: new Map(),
   createdIn: new Map(),
   players: [],
   triggers: new Map(),
@@ -185,6 +190,7 @@ export const EMPTY_STATE: GameState = {
   givesByTurn: new Map(),
   movesByTurn: new Map(),
   callsByTurn: new Map(),
+  asksByTurn: new Map(),
   recentRuntimes: [],
   firedSteps: [],
   deliveredSteps: new Map(),
@@ -461,6 +467,7 @@ export function apply(
       return {
         ...base,
         created: new Map(state.created).set(event.item.ref, event.item),
+        createdBy: new Map(state.createdBy).set(event.item.ref, event.by),
         createdIn: new Map(state.createdIn).set(event.item.ref, turn),
       };
     case "call":
@@ -482,6 +489,14 @@ export function apply(
       return {
         ...base,
         deliveredSteps: new Map(state.deliveredSteps).set(event.runtime, next),
+      };
+    }
+    case "asked": {
+      const perTurn = new Map(state.asksByTurn.get(turn));
+      perTurn.set(event.runtime, (perTurn.get(event.runtime) ?? 0) + 1);
+      return {
+        ...base,
+        asksByTurn: new Map(state.asksByTurn).set(turn, perTurn),
       };
     }
     case "trigger": {

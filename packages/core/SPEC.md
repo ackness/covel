@@ -633,6 +633,12 @@ absent) reads as `undefined` without revealing whether it exists.
   of that type via `ctx.apply`). States of other packages can never be changed by
   functions, locked or not. Bare `thing` means item transfers; use
   `package#thing` for a state with that ID.
+- `creates` (`call`, `player`, `after`): kinds (`character`, `place`, `thing`,
+  `note`) and types of this package or `needs` that the runtime may create via
+  `ctx.create`.
+- `asks` (`call`, `after` functions only; positive whole number): maximum number
+  of `ctx.ask` judge queries per turn for this runtime. Button (`at: player`)
+  and `at: check` runtimes can never call a model.
 
 ### Running a function (`call`, `player`, and `after`)
 
@@ -667,14 +673,41 @@ without resending `notice` or `tell`. Give `call` runtimes an input, such as
 | `held("player")`         | YAML-shaped copies of all visible things currently held by `"player"`, a character, or a place, each with `count`. Requires `read: [thing]`                                                                                               |
 | `give(gives, why)`       | Transfers one atomic batch `[{ thing, from, to, count? }]`; returns `undefined` on success or a refusal reason string, and chains condition triggers at once. Requires `writes: [thing]`                                                  |
 | `apply(item, field)`     | Runs a confirmed effect field of an item whose type is declared in `writes`, using the item's authoring package permissions. Returns `undefined` on success or a secret-safe refusal reason string, and chains condition triggers at once |
+| `create(item)`           | Creates one `session` item of a kind or type declared in `creates` and returns its ref; throws on error, duplicate ID (including frozen items), or refused `stock` check. Chains condition triggers at once                               |
+| `ask({...})`             | Asks the judge one closed question strictly about `about` (`{ question, about }`, plus optional `options` of 2–20 choices or integer `scale: [min, max]` of 2–20 values). Returns the answer or `null`; throws when `asks` is undeclared  |
 | `story`                  | `{ turn, actions, text, earlier }` — the latest written story and earlier summaries (`after` sees this turn's story); `undefined` before the first story. Requires `read: [story]`                                                        |
 | `turn`, `signal`         | Number of the turn; an `AbortSignal` for long work                                                                                                                                                                                        |
 
 `add` stops at `min` and `max`; `set` outside of them is refused. `remove` takes one
 entry out of a list, found by its value or by its `id` or `name`. Every
-successful `change`, `give`, or `apply` immediately runs condition triggers whose
-`when` became true inside the function's draft; if the function later fails,
-those chained triggers roll back with it.
+successful `change`, `give`, `apply`, or `create` immediately runs condition
+triggers whose `when` became true inside the function's draft; if the function
+later fails, those chained triggers roll back with it.
+
+**`ctx.ask`** uses the game's judge model (either a `DecisionModel` or a plain
+LLM), sending only `question` and `about` with no story or secrets. Uncertainty,
+refusals, invalid answers, model errors, and reaching the per-turn `asks` limit
+all return `null` (reaching the limit also reports an author notice). Quota is
+spent per runtime per turn before sending the request, so concurrent and
+rolled-back runs still count. Each query is recorded in the log as an `asked`
+event; any decision-model probability stays in the log and is never returned.
+
+**`ctx.create`** creates `session` items without `acts`, `secret`, or `by`, and
+rejects duplicate IDs (including frozen ones). Creating a `thing` with `stock`
+requires `writes: [thing]`, creates an empty-stock thing and distributes all
+initial shares atomically through `on: give` checks (just like the host's
+`create` tool); any refusal leaves no item behind so the ID can be reused.
+Custom typed items created in play take effect immediately in the same turn
+(steps are judged/settled, panels show them); their effect fields take
+`{ do: [...] }` with only `give`, `set`, and `add` actions, checked at creation
+and execution against the creating runtime's `writes` (never inheriting
+extension privileges), running at most once, with player-facing text rendered in
+plain language by the kernel (redacting secrets). Dynamic typed items freeze
+whenever their creating runtime, required permissions, or defining type's
+package is inactive (hidden from panels, judging, lookups, and `apply`, while
+keeping their IDs reserved), and resume their progress when loaded again.
+Built-in kinds (`character`, `place`, `thing`, `note`) never freeze. Dynamic
+items live in `session`, never in `mine` or exports.
 
 ```js
 export function strike({ target }, ctx) {
@@ -732,7 +765,8 @@ author.
   or the affected character is secret, everyone receives only a generic refusal
   reason.
 - **`on: give`**: runs before any item transfer (triggers, effects, buttons,
-  host, keeper, functions; opening `stock` is exempt) once per affected person
+  host, keeper, functions, and creating a `thing` with initial stock; opening
+  `stock` is exempt) once per affected person
   with `{ who, before, after }` covering the net inventory before and after the
   entire batch (`who` is `"player"` or a public character ref, with the played
   character folded into `"player"`, and omitted for a secret character; places

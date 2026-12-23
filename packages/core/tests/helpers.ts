@@ -194,6 +194,8 @@ export const makeRuntime = (
     readonly input?: Readonly<Record<string, Json>>;
     readonly read?: readonly string[];
     readonly writes?: readonly string[];
+    readonly creates?: readonly string[];
+    readonly asks?: number;
   } = {},
 ): RuntimeItem => {
   const at = opts.at ?? "call";
@@ -220,6 +222,8 @@ export const makeRuntime = (
     input: parsed?.fields ?? {},
     read: opts.read ?? [],
     writes: opts.writes ?? [],
+    creates: opts.creates ?? [],
+    ...(opts.asks !== undefined ? { asks: opts.asks } : {}),
   };
 };
 

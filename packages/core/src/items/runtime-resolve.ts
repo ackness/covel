@@ -5,7 +5,9 @@
  */
 import { parseRef } from "../refs.js";
 import {
+  CREATE_KINDS,
   READ_KINDS,
+  type CreateKind,
   type GiveCheckFn,
   type Item,
   type LoadedPackage,
@@ -274,6 +276,8 @@ export function resolveRuntimes(params: {
       const writeStates: string[] = [];
       const writeTypes: string[] = [];
       let writesThing = false;
+      const createKinds: CreateKind[] = [];
+      const createTypes: string[] = [];
       let onRef: string | undefined;
       let boundFn: RuntimeFn | StateCheckFn | GiveCheckFn | undefined;
 
@@ -411,6 +415,48 @@ export function resolveRuntimes(params: {
           }
         }
 
+        // Built-in open kinds ("character" | "place" | "thing" | "note") or types in scope.
+        for (const raw of rt.creates) {
+          if (
+            !raw.includes("#") &&
+            (CREATE_KINDS as readonly string[]).includes(raw)
+          ) {
+            const kind = raw as CreateKind;
+            if (!createKinds.includes(kind)) createKinds.push(kind);
+            continue;
+          }
+          const p = parseRef(raw);
+          if (!p || p.key !== undefined || p.path.length > 0) {
+            rep.report(`invalid reference "${raw}" in "creates"`, {
+              field: "creates",
+            });
+            continue;
+          }
+          const foundType = findType(types, raw, id, {
+            allowedPackages: allowedPkgs,
+          });
+          if (foundType.ok) {
+            if (!createTypes.includes(foundType.type.ref))
+              createTypes.push(foundType.type.ref);
+          } else if (
+            foundType.kind === "ambiguous" ||
+            foundType.kind === "outside-needs"
+          ) {
+            const { message, hint } = formatScopedTypeError(raw, foundType);
+            rep.report(message, { field: "creates", hint });
+          } else {
+            rep.report(
+              `unknown or disallowed target "${raw}" in "creates"; use ${CREATE_KINDS.join(", ")} or a type in scope`,
+              {
+                field: "creates",
+                hint: hintOf(
+                  nearest(raw, [...CREATE_KINDS, ...allowedTypeIds], 1),
+                ),
+              },
+            );
+          }
+        }
+
         boundFn = bindRuntimeExport(pkg, rt, ownExports, unchecked, rep.report);
         if (boundFn) usedExports.add(rt.fn);
       }
@@ -434,6 +480,11 @@ export function resolveRuntimes(params: {
             thing: writesThing,
             types: writeTypes,
           },
+          creates: {
+            kinds: createKinds,
+            types: createTypes,
+          },
+          ...(rt.asks !== undefined ? { asks: rt.asks } : {}),
           ...(boundFn ? { fn: boundFn } : {}),
         });
       }

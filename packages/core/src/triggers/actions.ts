@@ -148,7 +148,10 @@ export function executeActionBatch(
   sub: Draft,
   actions: readonly TriggerAction[],
   ctx: {
-    readonly actor: { readonly kind: "trigger"; readonly ref: string };
+    readonly actor: {
+      readonly kind: "trigger" | "runtime";
+      readonly ref: string;
+    };
     readonly why: string;
     /** Present for `each` triggers so `{name}` in `notice` is substituted. */
     readonly itemName?: string;

@@ -29,6 +29,7 @@ export { isValidLanguage, loadPackage } from "./load.js";
 export {
   KERNEL_TYPES,
   parseCreated,
+  readItem,
   type ParseCreatedResult,
 } from "./read-item.js";
 export { extractEventField, type ItemEventField } from "./resolve.js";
@@ -41,5 +42,5 @@ export {
   ruleCounterRefs,
 } from "./rule-read.js";
 export { stuckTriggers, type StuckTrigger } from "./stuck.js";
-export { readEffectBody } from "./trigger-read.js";
+export { readDo, readEffectBody } from "./trigger-read.js";
 export { findType } from "./type-lookup.js";

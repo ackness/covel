@@ -380,8 +380,8 @@ const RUNTIME_FIELD_RULES: Readonly<Record<string, RuntimeFieldRule>> = {
   input: { ats: ["call"] },
   read: { ats: ["call", "player", "after"] },
   writes: { ats: ["call", "player", "after"] },
-  creates: { ats: ["call", "player", "after"], notSupported: true },
-  asks: { ats: ["call", "after"], impls: ["function"], notSupported: true },
+  creates: { ats: ["call", "player", "after"] },
+  asks: { ats: ["call", "after"], impls: ["function"] },
   tools: { ats: ["call", "after"], impls: ["agent"], notSupported: true },
   output: { ats: ["call", "after"], impls: ["agent"], notSupported: true },
 };
@@ -480,7 +480,7 @@ function readRuntime(
       ? (parseFields(r.raw("input")!, subReport(report, "input")) ?? {})
       : {};
 
-  const readList = (field: "read" | "writes"): string[] => {
+  const readList = (field: "read" | "writes" | "creates"): string[] => {
     if (badFields.has(field) || r.raw(field) === undefined) return [];
     const out: string[] = [];
     for (const entry of r.texts(field) ?? []) {
@@ -492,6 +492,11 @@ function readRuntime(
   };
   const read = readList("read");
   const writes = readList("writes");
+  const creates = readList("creates");
+  const asks =
+    !badFields.has("asks") && r.raw("asks") !== undefined
+      ? r.number("asks", true, 1)
+      : undefined;
 
   if (!at || !fn || fn === "default" || hasAgent || (at === "check" && !on)) {
     return undefined;
@@ -506,6 +511,8 @@ function readRuntime(
     input,
     read,
     writes,
+    creates,
+    ...(asks !== undefined ? { asks } : {}),
   };
 }
 

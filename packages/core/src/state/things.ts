@@ -4,12 +4,15 @@
  * player-held secret things public.
  */
 import { extendLibrary } from "../items/index.js";
+import { parseRef } from "../refs.js";
 import {
   NONE,
   PLAYER,
+  type Actor,
   type Holder,
   type Item,
   type Library,
+  type OtherItem,
   type ThingItem,
 } from "../types.js";
 import { cmpRef, type GameState } from "./fold.js";
@@ -54,9 +57,44 @@ function isItemSecret(item: Item, state: GameState): boolean {
 }
 
 /**
- * The library as it stands in play: includes created items, and clears `secret`
- * on any revealed item or thing the player has ever held. Everything else only
- * checks `item.secret`. Returns `library` unchanged when no item is added or flipped.
+ * Dynamic typed items (`OtherItem` with `definedBy`) freeze whenever their
+ * defining type, creator runtime, or required `creates`/`writes` permissions
+ * are currently inactive; built-in kinds (`character`, `place`, `thing`, `note`)
+ * never freeze.
+ */
+function isDynamicItemActive(
+  item: OtherItem,
+  creator: Actor | undefined,
+  library: Library,
+): boolean {
+  if (!item.definedBy) return true;
+  if (library.items.get(item.definedBy)?.type !== "type") return false;
+  if (creator?.kind !== "runtime") return true;
+  const rt = library.runtimes.get(creator.ref);
+  if (!rt || !rt.creates.types.includes(item.definedBy)) return false;
+  if (item.effects) {
+    for (const effect of Object.values(item.effects)) {
+      for (const action of effect.do) {
+        if (action.kind === "give") {
+          if (!rt.writes.thing) return false;
+        } else if (action.kind === "set" || action.kind === "add") {
+          const parsed = parseRef(action.state);
+          const base = parsed?.package
+            ? `${parsed.package}#${parsed.id}`
+            : action.state;
+          if (!rt.writes.states.includes(base)) return false;
+        }
+      }
+    }
+  }
+  return true;
+}
+
+/**
+ * The library as it stands in play: includes active created items (skipping
+ * frozen dynamic typed items), and clears `secret` on any revealed item or
+ * thing the player has ever held. Everything else only checks `item.secret`.
+ * Returns `library` unchanged when no item is added or flipped.
  */
 export function libraryInPlay(library: Library, state: GameState): Library {
   const updates: Item[] = [];
@@ -66,6 +104,13 @@ export function libraryInPlay(library: Library, state: GameState): Library {
       updates.push({ ...item, secret: false });
   }
   for (const item of state.created.values()) {
+    if (
+      item.type === "other" &&
+      item.definedBy !== undefined &&
+      !isDynamicItemActive(item, state.createdBy.get(item.ref), library)
+    ) {
+      continue;
+    }
     const next =
       item.secret && !isItemSecret(item, state)
         ? { ...item, secret: false }
