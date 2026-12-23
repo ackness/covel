@@ -40,8 +40,9 @@ import {
   type RuleLock,
   type TypeItem,
 } from "../types.js";
-import { isRecord, toJson } from "../values.js";
+import { isRecord } from "../values.js";
 import { cleanSingleLine, say } from "./choices.js";
+import { createDraftStepTracker, parseDraftCall } from "./draft-call.js";
 import {
   buildExtendDraftTool,
   buildExtendSystemPrompt,
@@ -396,9 +397,20 @@ export async function extendGame(
   let cannotReason: string | undefined;
   let failedReason: string | undefined;
   let doneRejections = 0;
-  let stepCount = 0;
-  let lastStepSeen = -1;
-  let textOnlySkips = 0;
+  const steps = createDraftStepTracker({
+    maxSteps: MAX_EXTEND_STEPS,
+    reminder:
+      'Call the draft tool to submit new items (with done: true when finished), or pass "cannot" if the request cannot be added.',
+    onGiveUp: (text) => {
+      const trimmed = text.trim();
+      if (trimmed && draftItems.size === 0) {
+        cannotReason = trimmed;
+      } else {
+        failedReason =
+          "Model replied with text instead of calling the draft tool.";
+      }
+    },
+  });
 
   try {
     await runAgentLoop({
@@ -411,37 +423,27 @@ export async function extendGame(
       signal,
       dedupeCalls: false,
       stopAfterCall: () => finished,
-      shouldStop: () => finished || stepCount >= MAX_EXTEND_STEPS,
-      onSkippedTool: (text) => {
-        stepCount++;
-        textOnlySkips++;
-        const trimmed = text.trim();
-        if (textOnlySkips >= 2 || stepCount >= MAX_EXTEND_STEPS) {
-          if (trimmed && draftItems.size === 0) {
-            cannotReason = trimmed;
-          } else {
-            failedReason =
-              "Model replied with text instead of calling the draft tool.";
-          }
-          return undefined;
-        }
-        return 'Call the draft tool to submit new items (with done: true when finished), or pass "cannot" if the request cannot be added.';
-      },
+      shouldStop: () => finished || steps.exhausted(),
+      onSkippedTool: (text) => steps.onSkippedTool(text),
       report: () => {},
       runTool: (call, _sig, step) => {
         if (finished) return "Draft is already finished; ignoring extra call.";
-        if (step !== lastStepSeen) {
-          lastStepSeen = step;
-          stepCount++;
-        }
+        steps.recordStep(step);
 
-        const clean = toJson(call.input);
-        if (!clean.ok || !isRecord(clean.value)) {
-          return `Error: draft input must be a JSON object (${clean.ok ? "got non-object" : clean.reason}).`;
-        }
-        const raw = clean.value;
-        const callErrors: string[] = [];
-        checkKeys(raw, EXTEND_DRAFT_KEYS, "draft", callErrors);
+        const parsed = parseDraftCall(call.input, {
+          allowedKeys: EXTEND_DRAFT_KEYS,
+          itemsShape: "{ item }",
+        });
+        if (!parsed.ok) return parsed.error;
+        const {
+          raw,
+          errors: callErrors,
+          removeSet,
+          removeDupes,
+          rawItems,
+          conflictedReasons,
+          done,
+        } = parsed.call;
 
         if (raw.cannot !== undefined) {
           if (typeof raw.cannot !== "string" || !raw.cannot.trim()) {
@@ -461,63 +463,11 @@ export async function extendGame(
           }
         }
 
-        const removeSet = new Set<string>();
-        const removeDupes = new Set<string>();
-        if (raw.remove !== undefined) {
-          if (!Array.isArray(raw.remove)) {
-            callErrors.push('"remove" must be a list of item id strings');
-          } else {
-            raw.remove.forEach((id, i) => {
-              if (typeof id !== "string" || !id.trim()) {
-                callErrors.push(`remove[${i}] must be a non-empty item id`);
-                return;
-              }
-              const trimmed = id.trim();
-              if (!removeSet.has(trimmed)) removeSet.add(trimmed);
-              else if (!removeDupes.has(trimmed)) {
-                removeDupes.add(trimmed);
-                callErrors.push(
-                  `remove: duplicate item id "${trimmed}" in the same call`,
-                );
-              }
-            });
-          }
-        }
-
-        const rawItems = raw.items;
-        const itemIdCounts = new Map<string, number>();
-        if (rawItems !== undefined && !Array.isArray(rawItems)) {
-          callErrors.push('"items" must be a list of { item } objects');
-        } else if (Array.isArray(rawItems)) {
-          for (const entry of rawItems) {
-            const id =
-              isRecord(entry) &&
-              isRecord(entry.item) &&
-              typeof entry.item.id === "string"
-                ? entry.item.id.trim()
-                : "";
-            if (id) itemIdCounts.set(id, (itemIdCounts.get(id) ?? 0) + 1);
-          }
-        }
-
-        const conflictedIds = new Set<string>();
-        for (const [id, count] of itemIdCounts) {
-          if (count > 1) {
-            conflictedIds.add(id);
-            callErrors.push(
-              `items: duplicate item id "${id}" in the same call; submit each id once per call`,
-            );
-          } else if (removeSet.has(id)) {
-            conflictedIds.add(id);
-            callErrors.push(
-              `item id "${id}" appears in both "items" and "remove" in the same call`,
-            );
-          }
-        }
+        for (const msg of conflictedReasons.values()) callErrors.push(msg);
 
         let removedCount = 0;
         for (const id of removeSet) {
-          if (conflictedIds.has(id) || removeDupes.has(id)) continue;
+          if (conflictedReasons.has(id) || removeDupes.has(id)) continue;
           if (!draftItems.delete(id)) {
             const hint = hintOf(nearest(id, [...draftItems.keys()], 1));
             callErrors.push(
@@ -529,7 +479,7 @@ export async function extendGame(
         }
 
         let acceptedCount = 0;
-        if (Array.isArray(rawItems)) {
+        if (rawItems) {
           rawItems.forEach((entry, i) => {
             const label = `items[${i}]`;
             if (!isRecord(entry)) {
@@ -553,7 +503,7 @@ export async function extendGame(
             }
             const rawId =
               typeof entry.item.id === "string" ? entry.item.id.trim() : "";
-            if (rawId && conflictedIds.has(rawId)) return;
+            if (rawId && conflictedReasons.has(rawId)) return;
 
             const normRefs = normalizeOwnItemRefs(entry.item, MINE);
             if (!normRefs.ok) {
@@ -599,11 +549,7 @@ export async function extendGame(
           });
         }
 
-        if (raw.done !== undefined && typeof raw.done !== "boolean") {
-          callErrors.push('"done" must be true or false');
-        }
-
-        if (raw.done === true) {
+        if (done) {
           const serialized = [...draftItems.values()].map(serializePackageItem);
           const validation =
             serialized.length === 0

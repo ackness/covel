@@ -37,15 +37,15 @@ import {
   MINE,
   type Condition,
   type Effect,
-  Item,
-  Json,
-  LoadedPackage,
-  OtherItem,
-  PackageInfo,
-  Problem,
-  StateItem,
-  TriggerAction,
-  TriggerItem,
+  type Item,
+  type Json,
+  type LoadedPackage,
+  type OtherItem,
+  type PackageInfo,
+  type Problem,
+  type StateItem,
+  type TriggerAction,
+  type TriggerItem,
 } from "./types.js";
 import { canonicalValueSpec, isRecord } from "./values.js";
 
@@ -114,13 +114,17 @@ export type AgreeResult =
 interface PackageConsent {
   readonly targets: readonly string[];
   readonly items: readonly ConsentItem[];
+  /** Normalized sentences of `type: rule` items included in `items`. */
+  readonly ruleSentences: readonly string[];
 }
 
-interface ResolvedGameLibraries {
+export interface ResolvedGameLibraries {
   /** Final active library (with unagreed extensions and their dependents excluded). */
   readonly active: AssembledLibrary;
   /** Pending consent packages and replacement conflicts as of `revision`. */
   readonly pending: PendingConsent;
+  /** Normalized `type: rule` sentences already listed in each pending package's consent manifest. */
+  readonly consentedRuleSentences: ReadonlyMap<string, ReadonlySet<string>>;
   /** What to ask the player when `candidates` all replace `target`. */
   readonly describeConflict: (
     target: string,
@@ -534,7 +538,7 @@ function collectConsentForPackage(
   const { assembled, allItems } = scope;
   const pkg = assembled.active.get(pkgId);
   if (!pkg?.info || pkg.info.kind === "world") {
-    return { targets: [], items: [] };
+    return { targets: [], items: [], ruleSentences: [] };
   }
 
   let cachedDescCtx: DescribeContext | undefined;
@@ -542,6 +546,7 @@ function collectConsentForPackage(
 
   const targets = new Set<string>();
   const items: ConsentItem[] = [];
+  const ruleSentences: string[] = [];
 
   const ownRepls = [...assembled.replacements.values()]
     .flat()
@@ -610,6 +615,8 @@ function collectConsentForPackage(
       else claimedTriggerRefs.add(trigger.ref);
     }
     const orderedTriggers = ruleTriggers.map((e) => e.trigger);
+    const normSentence = normalizeSentence(rule.sentence);
+    ruleSentences.push(normSentence);
     items.push({
       text: describeRuleItems(
         [...ruleStates, ...orderedTriggers],
@@ -617,7 +624,7 @@ function collectConsentForPackage(
       ),
       key: sha256Key({
         kind: "rule",
-        sentence: normalizeSentence(rule.sentence),
+        sentence: normSentence,
         states: ruleStates.map(canonicalCounterState),
         triggers: ruleTriggers.map((e) =>
           canonicalTriggerEntry(e.trigger, e.repl, assembled),
@@ -711,7 +718,7 @@ function collectConsentForPackage(
     }
   }
 
-  return { targets: [...targets].sort(cmpRef), items };
+  return { targets: [...targets].sort(cmpRef), items, ruleSentences };
 }
 
 interface ForeignEachEntry {
@@ -983,7 +990,7 @@ export function resolveGameLibraries(opts: {
         const items = [...ownConsent.items, ...eachConsent.map((e) => e.item)];
         unagreed.set(pkgId, {
           pkg,
-          consent: { targets, items },
+          consent: { targets, items, ruleSentences: ownConsent.ruleSentences },
           assembled: cur,
         });
       }
@@ -1038,6 +1045,7 @@ export function resolveGameLibraries(opts: {
       consent: {
         targets,
         items: pendingEntries.map((e) => e.item),
+        ruleSentences: [],
       },
       assembled: cur,
     });
@@ -1152,6 +1160,13 @@ export function resolveGameLibraries(opts: {
     if (conflict) conflicts.push(conflict);
   }
 
+  const consentedRuleSentences = new Map<string, ReadonlySet<string>>();
+  for (const [pkgId, entry] of unagreed) {
+    if (entry.consent.ruleSentences.length > 0) {
+      consentedRuleSentences.set(pkgId, new Set(entry.consent.ruleSentences));
+    }
+  }
+
   return {
     active,
     pending: {
@@ -1159,6 +1174,7 @@ export function resolveGameLibraries(opts: {
       packages: pendingPackages,
       conflicts,
     },
+    consentedRuleSentences,
     describeConflict,
   };
 }

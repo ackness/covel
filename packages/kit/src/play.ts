@@ -8,6 +8,7 @@ import path from "node:path";
 import { createInterface } from "node:readline/promises";
 import {
   checkWorldPlayability,
+  cleanSingleLine,
   extraPackageRejection,
   foldLog,
   libraryInPlay,
@@ -162,12 +163,7 @@ export async function runPlay(
     const code = await loadPackageCode(loaded, {
       allowCode: options.allowCode,
       confirm:
-        interactive && io.readLine
-          ? async (prompt) => {
-              const ans = await io.readLine!(prompt);
-              return ans !== null && /^(?:y|yes)$/i.test(ans.trim());
-            }
-          : undefined,
+        interactive && io.readLine ? (prompt) => askYes(prompt, io) : undefined,
       onPackageError: (entry, reason) => {
         io.error(`Warning: skipping "${entry.dir}": ${reason}`);
         skippedCode.add(entry);
@@ -293,25 +289,79 @@ export async function runPlay(
   }
 }
 
+const askYes = async (prompt: string, io: PlayIO): Promise<boolean> => {
+  const ans = await io.readLine!(prompt);
+  return ans !== null && /^(?:y|yes)$/i.test(ans.trim());
+};
+
+const formatTargets = (names: readonly string[], zh: boolean): string =>
+  names.map((n) => (zh ? `「${n}」` : `"${n}"`)).join(zh ? "、" : ", ");
+
+const formatPkgLabel = (
+  id: string,
+  name: string | undefined,
+  zh: boolean,
+): string =>
+  name && name !== id
+    ? zh
+      ? `「${name}」（${id}）`
+      : `"${name}" (${id})`
+    : zh
+      ? `「${id}」`
+      : `"${id}"`;
+
+function pushIndentedItems(
+  lines: string[],
+  items: readonly string[],
+  numbered: boolean,
+): void {
+  items.forEach((text, i) => {
+    const parts = text.split("\n");
+    lines.push(
+      numbered ? `  ${i + 1}. ${parts[0] ?? ""}` : `  - ${parts[0] ?? ""}`,
+    );
+    const pad = numbered ? "     " : "    ";
+    for (let j = 1; j < parts.length; j++) lines.push(`${pad}${parts[j]}`);
+  });
+}
+
+async function askAutoRunConsent(
+  pkg: PendingPackage,
+  zh: boolean,
+  io: PlayIO,
+): Promise<boolean> {
+  const ok = await askYes(
+    zh
+      ? `是否同意「${pkg.name}」自动执行上面这些？[y/N] `
+      : `Allow "${pkg.name}" to automatically run the above? [y/N] `,
+    io,
+  );
+  if (!ok) {
+    io.write(
+      zh
+        ? `「${pkg.name}」照旧启用，上面这些先不执行。`
+        : `"${pkg.name}" stays active; the automatic runs above are skipped for now.`,
+    );
+  }
+  return ok;
+}
+
 function formatPendingPackage(
   pkg: PendingPackage,
   lang: PlainLanguage,
 ): string {
   const zh = lang === "zh";
-  const targetsText = pkg.targetNames
-    .map((n) => (zh ? `「${n}」` : `"${n}"`))
-    .join(zh ? "、" : ", ");
-  const head = zh
-    ? `扩展「${pkg.name}」（${pkg.id}）会改动${targetsText}：`
-    : `Extension "${pkg.name}" (${pkg.id}) modifies ${targetsText}:`;
-  const lines = [head];
-  pkg.items.forEach((item, i) => {
-    const itemLines = item.text.split("\n");
-    lines.push(`  ${i + 1}. ${itemLines[0] ?? ""}`);
-    for (let j = 1; j < itemLines.length; j++) {
-      lines.push(`     ${itemLines[j]}`);
-    }
-  });
+  const targetsText = formatTargets(pkg.targetNames, zh);
+  const lines = [
+    zh
+      ? `扩展「${pkg.name}」（${pkg.id}）会改动${targetsText}：`
+      : `Extension "${pkg.name}" (${pkg.id}) modifies ${targetsText}:`,
+  ];
+  pushIndentedItems(
+    lines,
+    pkg.items.map((item) => item.text),
+    true,
+  );
   lines.push(
     pkg.hasCode
       ? zh
@@ -406,16 +456,6 @@ async function submitChosen(
   for (const p of pending.packages) {
     if (!pkgNameOf.has(p.id)) pkgNameOf.set(p.id, p.name);
   }
-  const formatPkgLabel = (id: string) => {
-    const name = pkgNameOf.get(id);
-    return name && name !== id
-      ? zh
-        ? `「${name}」（${id}）`
-        : `"${name}" (${id})`
-      : zh
-        ? `「${id}」`
-        : `"${id}"`;
-  };
   const packages = new Set(chosen);
   // An extension agreed to earlier is held back through what it still needs.
   const holdBack = (
@@ -454,17 +494,11 @@ async function submitChosen(
       }
       if (heldIds.length > 0) {
         const clashNames = conflict.options
-          .map((o) =>
-            o.packageName !== o.package
-              ? zh
-                ? `「${o.packageName}」（${o.package}）`
-                : `"${o.packageName}" (${o.package})`
-              : zh
-                ? `「${o.package}」`
-                : `"${o.package}"`,
-          )
+          .map((o) => formatPkgLabel(o.package, o.packageName, zh))
           .join(zh ? "和" : " and ");
-        const heldNames = heldIds.map(formatPkgLabel).join(zh ? "、" : ", ");
+        const heldNames = heldIds
+          .map((id) => formatPkgLabel(id, pkgNameOf.get(id), zh))
+          .join(zh ? "、" : ", ");
         io.error(
           zh
             ? `为了避免${clashNames}在替换「${conflict.targetName}」时冲突，暂不启用${heldNames}。`
@@ -515,25 +549,22 @@ async function handlePendingConsent(params: ConsentParams): Promise<void> {
       if (agreedFlagSet.has(pkg.id)) {
         chosen.push(pkg.id);
       } else if (interactive && io.readLine && agreeFlags === undefined) {
-        const prompt = alreadyActive
-          ? zh
-            ? `是否同意「${pkg.name}」自动执行上面这些？[y/N] `
-            : `Allow "${pkg.name}" to automatically run the above? [y/N] `
-          : zh
-            ? `是否启用「${pkg.name}」？[y/N] `
-            : `Enable "${pkg.name}"? [y/N] `;
-        const ans = await io.readLine(prompt);
-        if (ans !== null && /^(?:y|yes)$/i.test(ans.trim())) {
+        if (alreadyActive) {
+          if (await askAutoRunConsent(pkg, zh, io)) chosen.push(pkg.id);
+        } else if (
+          await askYes(
+            zh
+              ? `是否启用「${pkg.name}」？[y/N] `
+              : `Enable "${pkg.name}"? [y/N] `,
+            io,
+          )
+        ) {
           chosen.push(pkg.id);
         } else {
           io.write(
-            alreadyActive
-              ? zh
-                ? `「${pkg.name}」照旧启用，上面这些先不执行。`
-                : `"${pkg.name}" stays active; the automatic runs above are skipped for now.`
-              : zh
-                ? `已停用扩展「${pkg.name}」（${pkg.id}），世界照常运行。`
-                : `Skipped extension "${pkg.name}" (${pkg.id}); playing without it.`,
+            zh
+              ? `已停用扩展「${pkg.name}」（${pkg.id}），世界照常运行。`
+              : `Skipped extension "${pkg.name}" (${pkg.id}); playing without it.`,
           );
         }
       } else {
@@ -955,31 +986,21 @@ function formatAdditionManifest(
   const lines: string[] = [];
   if (proposal.added.length > 0) {
     lines.push(zh ? "将会新增：" : "Will add:");
-    for (const entry of proposal.added) {
-      const entryLines = entry.split("\n");
-      lines.push(`  - ${entryLines[0] ?? ""}`);
-      for (let j = 1; j < entryLines.length; j++) {
-        lines.push(`    ${entryLines[j]}`);
-      }
-    }
+    pushIndentedItems(lines, proposal.added, false);
   }
   const minePkg = proposal.pending.packages.find((p) => p.id === MINE);
   if (minePkg) {
-    const targetsText = minePkg.targetNames
-      .map((n) => (zh ? `「${n}」` : `"${n}"`))
-      .join(zh ? "、" : ", ");
+    const targetsText = formatTargets(minePkg.targetNames, zh);
     lines.push(
       zh
         ? `${proposal.added.length > 0 ? "同时会" : "会"}改动${targetsText}：`
         : `${proposal.added.length > 0 ? "Also modifies" : "Modifies"} ${targetsText}:`,
     );
-    minePkg.items.forEach((item, i) => {
-      const itemLines = item.text.split("\n");
-      lines.push(`  ${i + 1}. ${itemLines[0] ?? ""}`);
-      for (let j = 1; j < itemLines.length; j++) {
-        lines.push(`     ${itemLines[j]}`);
-      }
-    });
+    pushIndentedItems(
+      lines,
+      minePkg.items.map((item) => item.text),
+      true,
+    );
   }
   lines.push(zh ? "  不含代码。" : "  No code.");
   for (const otherPkg of proposal.pending.packages) {
@@ -1044,10 +1065,12 @@ async function handleAdd(
   }
 
   for (let attempt = 0; attempt < 4; attempt++) {
-    const ans = await io.readLine(
-      zh ? "是否添加？[y/N] " : "Add this to the game? [y/N] ",
-    );
-    if (ans === null || !/^(?:y|yes)$/i.test(ans.trim())) {
+    if (
+      !(await askYes(
+        zh ? "是否添加？[y/N] " : "Add this to the game? [y/N] ",
+        io,
+      ))
+    ) {
       io.write(zh ? "未添加。" : "Not added.");
       return;
     }
@@ -1059,20 +1082,7 @@ async function handleAdd(
       : [];
     for (const otherPkg of proposal.pending.packages) {
       if (otherPkg.id === MINE) continue;
-      const a = await io.readLine(
-        zh
-          ? `是否同意「${otherPkg.name}」自动执行上面这些？[y/N] `
-          : `Allow "${otherPkg.name}" to automatically run the above? [y/N] `,
-      );
-      if (a !== null && /^(?:y|yes)$/i.test(a.trim())) {
-        chosen.push(otherPkg.id);
-      } else {
-        io.write(
-          zh
-            ? `「${otherPkg.name}」照旧启用，上面这些先不执行。`
-            : `"${otherPkg.name}" stays active; the automatic runs above are skipped for now.`,
-        );
-      }
+      if (await askAutoRunConsent(otherPkg, zh, io)) chosen.push(otherPkg.id);
     }
 
     const replacing: Record<string, string> = {};
@@ -1141,13 +1151,13 @@ function showAdded(
       .filter((it) => it.type !== "rule")
       .map((it) =>
         typeof it.name === "string" && it.name.trim()
-          ? it.name.replace(/\s+/g, " ").trim()
+          ? cleanSingleLine(it.name)
           : typeof it.id === "string"
             ? it.id
             : "",
       )
       .filter(Boolean);
-    const note = a.note.replace(/\s+/g, " ").trim();
+    const note = cleanSingleLine(a.note);
     const label = names.length > 0 ? names.join(zh ? "、" : ", ") : note;
     io.write(
       note && label !== note

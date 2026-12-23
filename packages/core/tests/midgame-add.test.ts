@@ -1057,4 +1057,157 @@ items:
     expect(game.exportMine("不行 吗").ok).toBe(false);
     expect(game.exportMine("kiln").ok).toBe(false);
   });
+
+  it("blocks removing an addition when a remaining short ref would silently fall back to a same-id world item", async () => {
+    let calls = 0;
+    const ruleSentence = "玩家把旧钱给黑猫时，黑猫收下 1 枚旧钱。";
+    const model: Model = async (req) => {
+      const names = (req.tools ?? []).map((t) => t.name);
+      if (names.includes("draft")) {
+        const userText = req.messages.map((m) => m.text ?? "").join("\n");
+        if (userText.includes("加一个后院")) {
+          // Intentionally reuses world's bare IDs `yard` and `coin` inside `mine`.
+          return {
+            text: "",
+            toolCalls: [
+              {
+                id: `d${++calls}`,
+                name: "draft",
+                input: {
+                  items: [
+                    {
+                      item: {
+                        type: "place",
+                        id: "yard",
+                        name: "后院",
+                        text: "窑场后面的小后院。",
+                      },
+                    },
+                    {
+                      item: {
+                        type: "thing",
+                        id: "coin",
+                        name: "旧钱",
+                        by: "owner",
+                        stock: { player: 2 },
+                      },
+                    },
+                  ],
+                  done: true,
+                },
+              },
+            ],
+          };
+        }
+        return {
+          text: "",
+          toolCalls: [
+            {
+              id: `d${++calls}`,
+              name: "draft",
+              input: {
+                items: [
+                  {
+                    item: {
+                      type: "character",
+                      id: "cat",
+                      name: "黑猫",
+                      at: "yard",
+                      text: "守在后院的黑猫。",
+                    },
+                  },
+                  {
+                    item: {
+                      type: "rule",
+                      id: "cat-coin",
+                      text: ruleSentence,
+                    },
+                  },
+                ],
+                done: true,
+              },
+            },
+          ],
+        };
+      }
+      if (names.includes("translate")) {
+        return {
+          text: "",
+          toolCalls: [
+            {
+              id: `t${++calls}`,
+              name: "translate",
+              input: {
+                results: [
+                  {
+                    rule: 1,
+                    items: [
+                      {
+                        type: "trigger",
+                        id: "cat-takes-coin",
+                        name: "黑猫收旧钱",
+                        event: "玩家把旧钱给黑猫",
+                        repeat: "once",
+                        do: [
+                          {
+                            give: {
+                              thing: "coin",
+                              from: "player",
+                              to: "cat",
+                              count: 1,
+                            },
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          ],
+        };
+      }
+      return { text: "故事。", toolCalls: [] };
+    };
+
+    const game = await openGame({
+      id: "shadow-dep",
+      packages: [makeKilnWorld()],
+      store: memoryStore(),
+      models: { host: model, keeper: makeRecordKeeper(), judge: silentJudge },
+    });
+    await (
+      await game.start()
+    ).settled;
+
+    // #1 defines `mine#yard` and `mine#coin`, which shadow `kiln#yard` and `kiln#coin`.
+    const p1 = await game.proposeAddition("加一个后院和旧钱");
+    expect(p1.ok).toBe(true);
+    if (!p1.ok) return;
+    expect(await game.agreeAddition(p1.proposal)).toEqual({ ok: true });
+
+    // #2 defines `mine#cat` with bare `at: yard` and a rule referencing bare `coin` -> both bind to `mine#*`.
+    const p2 = await game.proposeAddition("加一只黑猫");
+    expect(p2.ok).toBe(true);
+    if (!p2.ok) return;
+    expect(await game.agreeAddition(p2.proposal)).toEqual({ ok: true });
+
+    expect(
+      game.library.items.get(`${MINE}#cat`)?.type === "character" &&
+        (game.library.items.get(`${MINE}#cat`) as { at?: string }).at,
+    ).toBe(`${MINE}#yard`);
+
+    // Removing #1 without removing #2 would silently rebind #2's `yard` and `coin` to `kiln#yard` and `kiln#coin`.
+    const blocked = await game.removeAddition(1);
+    expect(blocked.ok).toBe(false);
+    if (!blocked.ok) {
+      expect(blocked.reason).toBe("depended_on");
+      expect(blocked.dependents?.map((d) => d.n)).toEqual([2]);
+      expect(blocked.dependents?.[0]?.names).toContain("黑猫");
+    }
+
+    // Removing #2 first allows #1 to be removed cleanly.
+    expect(await game.removeAddition(2)).toEqual({ ok: true });
+    expect(await game.removeAddition(1)).toEqual({ ok: true });
+  });
 });

@@ -22,23 +22,36 @@ import {
   type PendingPackage,
   type ReplaceChoiceOption,
   type ReplaceConflict,
+  type ResolvedGameLibraries,
 } from "./consent.js";
-import { say } from "./create/choices.js";
-import { extendGame, validateCombinedMine } from "./create/extend.js";
+import { extendGame } from "./create/extend.js";
 import {
   assembleLibrary,
   isValidLanguage,
-  normalizeSentence,
   prepareCode,
   restrictLibrary,
 } from "./items/index.js";
 import {
+  clonePending,
+  planAgree,
+  planAgreeAddition,
+  planExportMine,
+  planRemoveAddition,
+  recordStoryPackages,
+  sameStoryPackages,
+  stageAddition,
+  unsettledMessage,
+  type AgreeAdditionResult,
+  type ExportMineResult,
+  type GamePlanContext,
+  type PackagesLogEvent,
+  type PendingAddition,
+  type ProposeAdditionResult,
+  type RemoveAdditionResult,
+} from "./midgame.js";
+import {
   additionHasRules,
-  buildMineFiles,
-  describeAddedItems,
-  findDependentAdditions,
   loadMineFromAdditions,
-  verifyExportedMine,
   type DependentAddition,
 } from "./mine.js";
 import {
@@ -55,7 +68,6 @@ import {
   type PressRefusal,
   type PressResult,
 } from "./panels.js";
-import { isPackageId, parseRef } from "./refs.js";
 import { pickPlainLanguage } from "./rules/index.js";
 import {
   cmpRef,
@@ -83,29 +95,27 @@ import {
   type DecisionModel,
   type GameStore,
   type Item,
-  type Json,
   type Library,
   type LoadedPackage,
   type LogEntry,
   type LogEvent,
   type Model,
   type PackageCode,
-  type PackageFiles,
   type PlayerAction,
   type Problem,
-  type RuleLock,
-  type StoryPackage,
   type TypeItem,
 } from "./types.js";
 
 const MAX_KEEPER_CATCHUP = 3;
 export {
   DEFAULT_LIMITS,
+  type AgreeAdditionResult,
   type AgreeChoices,
   type AgreeResult,
   type ConsentItem,
   type DependentAddition,
   type Ending,
+  type ExportMineResult,
   type GameView,
   type HeldThing,
   type Limits,
@@ -115,52 +125,16 @@ export {
   type PanelButton,
   type PanelCell,
   type PanelRow,
+  type PendingAddition,
   type PendingConsent,
   type PendingPackage,
   type PressRefusal,
   type PressResult,
+  type ProposeAdditionResult,
+  type RemoveAdditionResult,
   type ReplaceChoiceOption,
   type ReplaceConflict,
 };
-
-export interface PendingAddition {
-  readonly revision: string;
-  readonly addition: Addition;
-  /** Plain-language summary of newly added items and self-contained rules. */
-  readonly added: readonly string[];
-  /** Combined consent manifest for `mine` and any active plugin affected by this addition. */
-  readonly pending: PendingConsent;
-}
-
-export type ProposeAdditionResult =
-  | { readonly ok: true; readonly proposal: PendingAddition }
-  | {
-      readonly ok: false;
-      readonly reason: "unsettled" | "cannot" | "error";
-      readonly message: string;
-    };
-
-export type AgreeAdditionResult =
-  | { readonly ok: true }
-  | {
-      readonly ok: false;
-      readonly reason: "stale" | "unsettled" | "conflict" | "invalid";
-      readonly proposal?: PendingAddition;
-      readonly message: string;
-    };
-
-export type RemoveAdditionResult =
-  | { readonly ok: true }
-  | {
-      readonly ok: false;
-      readonly reason: "unsettled" | "not_found" | "depended_on";
-      readonly dependents?: readonly DependentAddition[];
-      readonly message: string;
-    };
-
-export type ExportMineResult =
-  | { readonly ok: true; readonly id: string; readonly files: PackageFiles }
-  | { readonly ok: false; readonly error: string };
 
 export interface OpenGameOptions {
   readonly id: string;
@@ -235,42 +209,6 @@ export interface Game {
   }): Promise<PressResult>;
 }
 
-const sameStoryPackages = (
-  a: readonly StoryPackage[],
-  b: readonly StoryPackage[],
-): boolean =>
-  a.length === b.length &&
-  a.every((p, i) => p.id === b[i]!.id && p.rules === b[i]!.rules);
-
-const sameStringRecord = (
-  a: Readonly<Record<string, string>>,
-  b: Readonly<Record<string, string>>,
-): boolean => {
-  const ka = Object.keys(a);
-  const kb = Object.keys(b);
-  return (
-    ka.length === kb.length &&
-    ka.every((k) => Object.hasOwn(b, k) && a[k] === b[k])
-  );
-};
-
-const sameAgreedRecord = (
-  a: Readonly<Record<string, readonly string[]>>,
-  b: Readonly<Record<string, readonly string[]>>,
-): boolean => {
-  const ka = Object.keys(a);
-  const kb = Object.keys(b);
-  return (
-    ka.length === kb.length &&
-    ka.every(
-      (k) =>
-        Object.hasOwn(b, k) &&
-        a[k]!.length === b[k]!.length &&
-        a[k]!.every((v, i) => v === b[k]![i]),
-    )
-  );
-};
-
 /** Keeps only consent keys present in both `a` and `b` (for old-turn rebuilds). */
 function intersectAgreed(
   a: Readonly<Record<string, readonly string[]>>,
@@ -286,41 +224,12 @@ function intersectAgreed(
   return out;
 }
 
-const clonePending = (pending: PendingConsent): PendingConsent =>
-  structuredClone(pending);
 const toEntries = (
   afterSeq: number,
   turn: number,
   events: readonly LogEvent[],
 ): LogEntry[] =>
   events.map((event, i) => ({ seq: afterSeq + i + 1, turn, event }));
-
-/** Snapshot of active packages for a story event, marking those that carry triggers, types, active effects, or code. */
-function recordStoryPackages(lib: Library): StoryPackage[] {
-  const withRules = new Set<string>([
-    ...lib.guards.keys(),
-    ...lib.turnEnds.keys(),
-  ]);
-  for (const ability of lib.abilities.values()) withRules.add(ability.package);
-  // lib.triggers includes both authored triggers and derived item-step triggers.
-  for (const trigger of lib.triggers.values()) withRules.add(trigger.package);
-  for (const item of lib.items.values()) {
-    if (
-      item.type === "type" ||
-      (item.type === "other" &&
-        item.effects !== undefined &&
-        Object.keys(item.effects).length > 0)
-    ) {
-      withRules.add(item.package);
-    }
-  }
-  return lib.packages
-    .map((p) => p.id)
-    .sort(cmpRef)
-    .map((id): StoryPackage =>
-      withRules.has(id) ? { id, rules: true } : { id },
-    );
-}
 
 /** Collects newly appearing non-world characters, places and things for `packages.brought`. */
 function collectNewBrought(
@@ -862,307 +771,35 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
     };
   }
 
-  /** Shared consent + replacement-conflict verification and atomic `packages` commit for `agree` and `agreeAddition`. */
-  async function commitConsent(params: {
-    readonly packagesForSim: readonly LoadedPackage[];
-    readonly manifest: PendingConsent;
-    readonly chosenPkgIds: readonly string[];
-    readonly choices?: AgreeChoices;
-    readonly nextMine: readonly Addition[];
-    readonly isAddingMine?: boolean;
-  }): Promise<AgreeResult> {
-    const {
-      packagesForSim,
-      manifest,
-      chosenPkgIds,
-      choices,
-      nextMine,
-      isAddingMine = false,
-    } = params;
-    const manifestById = new Map(manifest.packages.map((p) => [p.id, p]));
-    const prevAgreed = state.packages?.agreed ?? {};
-    const prevReplacing = state.packages?.replacing ?? {};
-    const nextAgreed: Record<string, readonly string[]> = { ...prevAgreed };
-    for (const pid of chosenPkgIds) {
-      // Union new keys onto previously agreed keys so earlier turns' panels
-      // and buttons remain valid and reverting a change does not re-ask.
-      const existing = Object.hasOwn(prevAgreed, pid) ? prevAgreed[pid]! : [];
-      nextAgreed[pid] = [
-        ...new Set([
-          ...existing,
-          ...manifestById.get(pid)!.items.map((i) => i.key),
-        ]),
-      ];
-    }
-    const candidateReplacing: Record<string, string> = {
-      ...prevReplacing,
-      ...choices?.replacing,
-    };
+  const planContext = (): GamePlanContext => ({
+    state,
+    revision,
+    worldId: worldPkg,
+    exportLang: worldInfo?.language ?? worldPkgObj?.info?.language,
+    language,
+    plainLang,
+    gamePackages,
+    knownPkgIds,
+    activeLibrary: library,
+    activeReplacements: resolved.active.replacements,
+    otherActivePackages: activeNonMinePackages(),
+    pluginTypes: activePluginTypes(),
+    currentPending: currentPending(),
+    preparedCode,
+    packagesWithMine: (mineList) =>
+      packagesWithMine(mineList, worldPkg, language),
+  });
 
-    const sim = resolveGameLibraries({
-      packages: packagesForSim,
-      preparedCode,
-      brought: state.packages?.brought,
-      agreed: nextAgreed,
-      replacing: candidateReplacing,
-      revision,
-      language,
-    });
-
-    // Keep already-satisfied chosen packages in a returned manifest so
-    // re-submitting the same choices does not silently drop them.
-    const stillPending = new Set(sim.pending.packages.map((p) => p.id));
-    const toReview = (conflicts: PendingConsent["conflicts"]) =>
-      clonePending({
-        ...sim.pending,
-        packages: [
-          ...sim.pending.packages,
-          ...chosenPkgIds
-            .filter((pid) => !stillPending.has(pid))
-            .map((pid) => manifestById.get(pid)!),
-        ].sort((a, b) => cmpRef(a.id, b.id)),
-        conflicts,
-      });
-
-    // Every chosen package (and `mine` when adding) must have its effective keys covered by what the player saw.
-    const required = isAddingMine
-      ? [...new Set([...chosenPkgIds, MINE])]
-      : chosenPkgIds;
-    const missingConsent = required.find((pid) => stillPending.has(pid));
-    if (missingConsent !== undefined) {
-      return {
-        ok: false,
-        reason: "stale",
-        pending: toReview(sim.pending.conflicts),
-        message: `Pending consent for "${missingConsent}" changed; review the updated manifest before agreeing.`,
-      };
-    }
-
-    // Only packages this choice really enables (or newly added `mine` replacements) can clash.
-    const activeBefore = new Set(library.packages.map((p) => p.id));
-    const mineReplacedBefore = new Set(
-      [...resolved.active.replacements.entries()]
-        .filter(([, list]) => list.some((r) => r.package === MINE))
-        .map(([target]) => target),
-    );
-    const nextReplacing: Record<string, string> = { ...prevReplacing };
-    const undecided: ReplaceConflict[] = [];
-    for (const [target, candidates] of sim.active.replacements) {
-      const candIds = candidates.map((c) => c.package);
-      const picked =
-        choices?.replacing && Object.hasOwn(choices.replacing, target)
-          ? choices.replacing[target]
-          : undefined;
-      const newMineReplacement =
-        isAddingMine &&
-        candIds.includes(MINE) &&
-        !mineReplacedBefore.has(target);
-      if (picked !== undefined && candIds.includes(picked)) {
-        nextReplacing[target] = picked;
-      } else if (candIds.length === 1) {
-        // Preserve a prior choice for an uninstalled extension rather than letting another silently take over.
-        if (
-          !Object.hasOwn(nextReplacing, target) ||
-          chosenPkgIds.includes(candIds[0]!) ||
-          newMineReplacement
-        ) {
-          nextReplacing[target] = candIds[0]!;
-        }
-      } else if (
-        candIds.some((pid) => !activeBefore.has(pid)) ||
-        newMineReplacement
-      ) {
-        const conflict = sim.describeConflict(target, candidates);
-        if (conflict) undecided.push(conflict);
-      }
-    }
-    if (undecided.length > 0) {
-      return {
-        ok: false,
-        reason: "conflict",
-        pending: toReview(undecided),
-        message: `Choose one extension for each replaced rule: ${undecided.map((c) => `"${c.target}" (${c.options.map((o) => o.package).join(", ")})`).join("; ")}.`,
-      };
-    }
-
-    const finalRes = sameStringRecord(nextReplacing, candidateReplacing)
-      ? sim
-      : resolveGameLibraries({
-          packages: packagesForSim,
-          preparedCode,
-          brought: state.packages?.brought,
-          agreed: nextAgreed,
-          replacing: nextReplacing,
-          revision,
-          language,
-        });
-    const nextUse = recordStoryPackages(finalRes.active.library);
-    if (
-      !isAddingMine &&
-      state.packages &&
-      sameStoryPackages(nextUse, state.packages.use) &&
-      sameAgreedRecord(nextAgreed, state.packages.agreed) &&
-      sameStringRecord(nextReplacing, state.packages.replacing)
-    ) {
-      return { ok: true };
-    }
-
-    const nextEntries = toEntries(state.seq, state.turn, [
-      {
-        type: "packages",
-        use: nextUse,
-        agreed: nextAgreed,
-        replacing: nextReplacing,
-        brought: [],
-        mine: nextMine,
-      },
-    ]);
+  async function appendPackages(
+    event: PackagesLogEvent,
+    finalRes: ResolvedGameLibraries,
+  ): Promise<void> {
+    const nextEntries = toEntries(state.seq, state.turn, [event]);
     revision = await store.append(id, revision, nextEntries);
     entries = [...entries, ...nextEntries];
     state = foldLog(entries);
     adoptResolved(finalRes);
-    return { ok: true };
   }
-
-  /**
-   * Validates a candidate addition against the current state (without `brought`)
-   * and builds the `PendingAddition` manifest using `resolveGameLibraries`.
-   */
-  function stageAddition(
-    candidateItems: readonly Readonly<Record<string, Json>>[],
-    candidateLock: RuleLock,
-    note: string,
-  ):
-    | { readonly ok: true; readonly proposal: PendingAddition }
-    | { readonly ok: false; readonly message: string } {
-    const existingMine = state.packages?.mine ?? [];
-    const otherActive = activeNonMinePackages();
-    const pluginTypes = activePluginTypes();
-    const check = validateCombinedMine({
-      existingMine,
-      candidateItems,
-      candidateLock,
-      usedMineIds: state.usedMineIds,
-      otherActivePackages: otherActive,
-      worldId: worldPkg,
-      language,
-      lang: plainLang,
-      pluginTypes,
-    });
-    if (!check.ok) {
-      return { ok: false, message: check.issues.join("; ") };
-    }
-
-    const addition: Addition = {
-      n: state.maxMineN + 1,
-      note,
-      items: structuredClone(candidateItems),
-      lock: structuredClone(candidateLock),
-    };
-    const nextMine = [...existingMine, addition];
-    const nextMinePkg = loadMineFromAdditions(nextMine, {
-      worldId: worldPkg,
-      language,
-      lang: plainLang,
-      pluginTypes,
-    });
-    if (!nextMinePkg) {
-      return { ok: false, message: "Could not load candidate addition." };
-    }
-
-    const basePending = currentPending();
-    const baseKeysByPkg = new Map(
-      basePending.packages.map((p) => [
-        p.id,
-        new Set(p.items.map((i) => i.key)),
-      ]),
-    );
-    const activeNonMineIds = new Set(
-      library.packages.map((p) => p.id).filter((pid) => pid !== MINE),
-    );
-    const sim = resolveGameLibraries({
-      packages: [...gamePackages, nextMinePkg],
-      preparedCode,
-      brought: state.packages?.brought,
-      agreed: state.packages?.agreed ?? {},
-      replacing: state.packages?.replacing ?? {},
-      revision,
-      language,
-    });
-
-    const relevantPackages = sim.pending.packages.filter((pkg) => {
-      if (pkg.id === MINE) return true;
-      if (!activeNonMineIds.has(pkg.id)) return false;
-      const before = baseKeysByPkg.get(pkg.id);
-      return pkg.items.some((item) => !before?.has(item.key));
-    });
-    const relevantConflicts = sim.pending.conflicts.filter((c) =>
-      c.options.some((o) => o.package === MINE),
-    );
-
-    const previewAssembled = assembleLibrary([nextMinePkg, ...otherActive], {
-      code: "unchecked",
-    });
-    const consentedRuleSentences = new Set<string>();
-    const newRuleSentences = new Set(
-      addition.items
-        .filter((it) => it.type === "rule" && typeof it.text === "string")
-        .map((it) => normalizeSentence(String(it.text))),
-    );
-    for (const rule of nextMinePkg.rules) {
-      const norm = normalizeSentence(rule.sentence);
-      if (!newRuleSentences.has(norm)) continue;
-      const touchesForeign = rule.items.some((rawItem) => {
-        if (rawItem.type !== "trigger") return false;
-        if (rawItem.replaces !== undefined) return true;
-        const resolvedTr = previewAssembled.library.items.get(rawItem.ref);
-        if (resolvedTr?.type !== "trigger") return false;
-        return resolvedTr.outcomes.some((o) =>
-          o.do.some((a) => {
-            if (a.kind === "set" || a.kind === "add") {
-              const p = parseRef(a.state)?.package;
-              return p !== undefined && p !== MINE;
-            }
-            if (a.kind === "give") {
-              const p = parseRef(a.thing)?.package;
-              return p !== undefined && p !== MINE;
-            }
-            return false;
-          }),
-        );
-      });
-      if (touchesForeign) consentedRuleSentences.add(norm);
-    }
-
-    const added = describeAddedItems({
-      addition,
-      library: previewAssembled.library,
-      minePkg: nextMinePkg,
-      lang: plainLang,
-      consentedRuleSentences,
-    });
-
-    return {
-      ok: true,
-      proposal: {
-        revision,
-        addition,
-        added,
-        pending: clonePending({
-          revision,
-          packages: relevantPackages,
-          conflicts: relevantConflicts,
-        }),
-      },
-    };
-  }
-
-  const unsettledMessage = (zhAction: string, enAction: string): string =>
-    say(
-      plainLang,
-      `上一回合还没结算完，请先继续游戏或使用 /undo 后再${zhAction}。`,
-      `The previous turn is not settled yet; continue playing or undo before ${enAction}.`,
-    );
 
   return {
     get library() {
@@ -1181,76 +818,10 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
               "The previous turn is not settled yet; continue playing or undo before changing extensions.",
           };
         }
-        if (manifest.revision !== revision) {
-          return {
-            ok: false,
-            reason: "stale",
-            pending: clonePending(currentPending()),
-            message:
-              "Pending consent changed; review the updated manifest before agreeing.",
-          };
-        }
-        const current = currentPending();
-        if (manifest.packages.length === 0 && manifest.conflicts.length === 0) {
-          if (current.packages.length > 0 || current.conflicts.length > 0) {
-            return {
-              ok: false,
-              reason: "stale",
-              pending: clonePending(current),
-              message:
-                "Pending consent changed; review the updated manifest before agreeing.",
-            };
-          }
-          return { ok: true };
-        }
-
-        const currentPendingIds = new Set(current.packages.map((p) => p.id));
-        const manifestById = new Map(manifest.packages.map((p) => [p.id, p]));
-        if (choices?.packages !== undefined) {
-          const missingFromManifest = choices.packages.find(
-            (pid) => currentPendingIds.has(pid) && !manifestById.has(pid),
-          );
-          if (missingFromManifest !== undefined) {
-            return {
-              ok: false,
-              reason: "stale",
-              pending: clonePending(current),
-              message: `Pending consent for "${missingFromManifest}" is missing from the submitted manifest; review the updated manifest before agreeing.`,
-            };
-          }
-        }
-        const chosenPkgIds =
-          choices?.packages !== undefined
-            ? [
-                ...new Set(
-                  choices.packages.filter((pid) => manifestById.has(pid)),
-                ),
-              ]
-            : manifest.packages.map((p) => p.id);
-
-        const hasMine = (state.packages?.mine.length ?? 0) > 0;
-        if (
-          chosenPkgIds.some(
-            (pid) => !knownPkgIds.has(pid) && !(pid === MINE && hasMine),
-          )
-        ) {
-          return {
-            ok: false,
-            reason: "stale",
-            pending: clonePending(current),
-            message:
-              "Pending consent does not match the loaded packages; review the updated manifest.",
-          };
-        }
-
-        const curMine = state.packages?.mine ?? [];
-        return commitConsent({
-          packagesForSim: packagesWithMine(curMine, worldPkg, language),
-          manifest,
-          chosenPkgIds,
-          choices,
-          nextMine: curMine,
-        });
+        const res = planAgree(planContext(), manifest, choices);
+        if (!res.ok) return res;
+        if (!res.noop) await appendPackages(res.event, res.finalRes);
+        return { ok: true };
       }),
     additions: () => structuredClone(state.packages?.mine ?? []),
     proposeAddition: async (
@@ -1265,7 +836,7 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
         return {
           ok: false,
           reason: "unsettled",
-          message: unsettledMessage("添加", "adding"),
+          message: unsettledMessage(plainLang, "添加", "adding"),
         };
       }
 
@@ -1315,10 +886,15 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
         return {
           ok: false,
           reason: "unsettled",
-          message: unsettledMessage("添加", "adding"),
+          message: unsettledMessage(plainLang, "添加", "adding"),
         };
       }
-      const staged = stageAddition(drafted.items, drafted.lock, note.trim());
+      const staged = stageAddition(
+        planContext(),
+        drafted.items,
+        drafted.lock,
+        note.trim(),
+      );
       if (!staged.ok) {
         return { ok: false, reason: "error", message: staged.message };
       }
@@ -1331,104 +907,13 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
           return {
             ok: false,
             reason: "unsettled",
-            message: unsettledMessage("添加", "adding"),
+            message: unsettledMessage(plainLang, "添加", "adding"),
           };
         }
-
-        const restage = () =>
-          stageAddition(
-            proposal.addition.items,
-            proposal.addition.lock,
-            proposal.addition.note,
-          );
-
-        if (
-          proposal.revision !== revision ||
-          proposal.addition.n !== state.maxMineN + 1
-        ) {
-          const fresh = restage();
-          if (!fresh.ok) {
-            return {
-              ok: false,
-              reason: "invalid",
-              message: fresh.message,
-            };
-          }
-          return {
-            ok: false,
-            reason: "stale",
-            proposal: fresh.proposal,
-            message: say(
-              plainLang,
-              "等待确认期间游戏发生了变化，请查看更新后的清单再决定。",
-              "The game changed while waiting; review the updated manifest before agreeing.",
-            ),
-          };
-        }
-
-        const recheck = restage();
-        if (!recheck.ok) {
-          return {
-            ok: false,
-            reason: "invalid",
-            message: recheck.message,
-          };
-        }
-
-        const curMine = state.packages?.mine ?? [];
-        const nextMine = [...curMine, structuredClone(proposal.addition)];
-        const manifestById = new Map(
-          proposal.pending.packages.map((p) => [p.id, p]),
-        );
-        const chosenPkgIds =
-          choices?.packages !== undefined
-            ? [
-                ...new Set(
-                  choices.packages.filter((pid) => manifestById.has(pid)),
-                ),
-              ]
-            : manifestById.has(MINE)
-              ? [MINE]
-              : [];
-
-        const res = await commitConsent({
-          packagesForSim: packagesWithMine(nextMine, worldPkg, language),
-          manifest: proposal.pending,
-          chosenPkgIds,
-          choices,
-          nextMine,
-          isAddingMine: true,
-        });
-        if (res.ok) return { ok: true };
-        if (res.reason === "conflict") {
-          const relevantIds = new Set([
-            MINE,
-            ...proposal.pending.packages.map((p) => p.id),
-          ]);
-          return {
-            ok: false,
-            reason: "conflict",
-            proposal: {
-              ...proposal,
-              pending: {
-                ...res.pending,
-                packages: res.pending.packages.filter((p) =>
-                  relevantIds.has(p.id),
-                ),
-                conflicts: res.pending.conflicts.filter((c) =>
-                  c.options.some((o) => o.package === MINE),
-                ),
-              },
-            },
-            message: res.message,
-          };
-        }
-        return {
-          ok: false,
-          reason: res.reason,
-          proposal: recheck.proposal,
-          message: res.message,
-        };
+        const res = planAgreeAddition(planContext(), proposal, choices);
+        if (!res.ok) return res;
+        await appendPackages(res.event, res.finalRes);
+        return { ok: true };
       }),
     removeAddition: (n) =>
       enqueue(async (): Promise<RemoveAdditionResult> => {
@@ -1437,191 +922,16 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
           return {
             ok: false,
             reason: "unsettled",
-            message: unsettledMessage("去掉", "removing"),
+            message: unsettledMessage(plainLang, "去掉", "removing"),
           };
         }
-        const curMine = state.packages?.mine ?? [];
-        const target = curMine.find((a) => a.n === n);
-        if (!target) {
-          return {
-            ok: false,
-            reason: "not_found",
-            message: say(
-              plainLang,
-              `没有编号为 #${n} 的添加记录。`,
-              `No addition with number #${n}.`,
-            ),
-          };
-        }
-
-        const otherActive = activeNonMinePackages();
-        const pluginTypes = activePluginTypes();
-        const dependents = findDependentAdditions(curMine, n, otherActive, {
-          worldId: worldPkg,
-          language,
-          lang: plainLang,
-          pluginTypes,
-        });
-        if (dependents.length > 0) {
-          const desc = dependents
-            .map((d) =>
-              d.names.length > 0
-                ? `#${d.n}（${d.names.join(plainLang === "zh" ? "、" : ", ")}）`
-                : `#${d.n}`,
-            )
-            .join(plainLang === "zh" ? "、" : ", ");
-          return {
-            ok: false,
-            reason: "depended_on",
-            dependents,
-            message: say(
-              plainLang,
-              `不能去掉 #${n}：${desc} 还用到了它，请先去掉它们。`,
-              `Cannot remove #${n}: ${desc} still depend on it; remove those first.`,
-            ),
-          };
-        }
-
-        const remaining = curMine.filter((a) => a.n !== n);
-        const prevAgreed = state.packages?.agreed ?? {};
-        const prevReplacing = state.packages?.replacing ?? {};
-        const nextReplacing: Record<string, string> = { ...prevReplacing };
-
-        // Drop `mine` replacement selections whose replacement belonged to the removed addition.
-        const remainingMinePkg = loadMineFromAdditions(remaining, {
-          worldId: worldPkg,
-          language,
-          lang: plainLang,
-          pluginTypes,
-        });
-        const remainingMineReplTargets = new Set<string>();
-        if (remainingMinePkg) {
-          const checkAsm = assembleLibrary([remainingMinePkg, ...otherActive], {
-            code: "unchecked",
-          });
-          for (const [tRef, list] of checkAsm.replacements) {
-            if (list.some((r) => r.package === MINE)) {
-              remainingMineReplTargets.add(tRef);
-            }
-          }
-        }
-        for (const [tRef, winner] of Object.entries(nextReplacing)) {
-          if (winner === MINE && !remainingMineReplTargets.has(tRef)) {
-            delete nextReplacing[tRef];
-          }
-        }
-
-        const finalRes = resolveGameLibraries({
-          packages: packagesWithMine(remaining, worldPkg, language),
-          preparedCode,
-          brought: state.packages?.brought,
-          agreed: prevAgreed,
-          replacing: nextReplacing,
-          revision,
-          language,
-        });
-        const nextEntries = toEntries(state.seq, state.turn, [
-          {
-            type: "packages",
-            use: recordStoryPackages(finalRes.active.library),
-            agreed: prevAgreed,
-            replacing: nextReplacing,
-            brought: [],
-            mine: remaining,
-          },
-        ]);
-        revision = await store.append(id, revision, nextEntries);
-        entries = [...entries, ...nextEntries];
-        state = foldLog(entries);
-        adoptResolved(finalRes);
+        const res = planRemoveAddition(planContext(), n);
+        if (!res.ok) return res;
+        await appendPackages(res.event, res.finalRes);
         return { ok: true };
       }),
-    exportMine: (exportId): ExportMineResult => {
-      const trimmed = exportId.trim();
-      if (
-        !trimmed ||
-        trimmed !== exportId ||
-        trimmed.includes("/") ||
-        !isPackageId(trimmed)
-      ) {
-        return {
-          ok: false,
-          error: say(
-            plainLang,
-            `「${exportId}」不能当包名（只能用小写英文字母、数字和短横线），请换一个目录名。`,
-            `"${exportId}" is not a valid package id (use lowercase letters, digits, and "-"); choose another directory name.`,
-          ),
-        };
-      }
-      if (trimmed === MINE || trimmed === SESSION) {
-        return {
-          ok: false,
-          error: say(
-            plainLang,
-            `「${trimmed}」是保留名，不能作为导出包名，请换一个目录名。`,
-            `"${trimmed}" is a reserved package id; choose another directory name.`,
-          ),
-        };
-      }
-      if (
-        trimmed === worldPkg ||
-        library.packages.some((p) => p.id === trimmed)
-      ) {
-        return {
-          ok: false,
-          error: say(
-            plainLang,
-            `「${trimmed}」和当前局里已有的包重名，请换一个目录名。`,
-            `"${trimmed}" collides with a package in this game; choose another directory name.`,
-          ),
-        };
-      }
-      const curMine = state.packages?.mine ?? [];
-      if (curMine.length === 0) {
-        return {
-          ok: false,
-          error: say(
-            plainLang,
-            "这一局还没有自己加过内容，没有可导出的扩展。",
-            "Nothing has been added in this game to export.",
-          ),
-        };
-      }
-
-      const pluginTypes = activePluginTypes();
-      const exportLang = worldInfo?.language ?? worldPkgObj?.info?.language;
-      const exportedFiles = buildMineFiles({
-        id: trimmed,
-        name: trimmed,
-        worldId: worldPkg,
-        ...(exportLang ? { language: exportLang } : {}),
-        additions: curMine,
-        pluginTypes,
-      });
-      const liveMinePkg = loadMineFromAdditions(curMine, {
-        worldId: worldPkg,
-        language,
-        lang: plainLang,
-        pluginTypes,
-      });
-      if (!liveMinePkg) {
-        return { ok: false, error: "Could not load current additions." };
-      }
-
-      const verified = verifyExportedMine({
-        exportId: trimmed,
-        exportedFiles,
-        liveLibrary: library,
-        liveMinePkg,
-        liveReplacing: state.packages?.replacing ?? {},
-        otherActivePackages: activeNonMinePackages(),
-        preparedCode,
-      });
-      if (!verified.ok) {
-        return { ok: false, error: verified.error };
-      }
-      return { ok: true, id: trimmed, files: exportedFiles };
-    },
+    exportMine: (exportId): ExportMineResult =>
+      planExportMine(planContext(), exportId),
     view: () => {
       if (state.stories.length === 0) return buildView(library, state, library);
       const storyLib = libraryFor(state.turn);

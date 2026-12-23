@@ -23,13 +23,14 @@ import {
   type Problem,
   type TypeItem,
 } from "../types.js";
-import { isRecord, parsePositiveInt, sameJson, toJson } from "../values.js";
+import { isRecord, parsePositiveInt, sameJson } from "../values.js";
 import {
   cleanSingleLine,
   isAnswered,
   normalizeChoiceKey,
   unsettledParagraphHashes,
 } from "./choices.js";
+import { createDraftStepTracker, parseDraftCall } from "./draft-call.js";
 import { sha256Hex } from "./hash.js";
 import {
   buildDraftTool,
@@ -287,9 +288,14 @@ export async function organize(
   let doneRejections = 0;
   let warnedUnusedNew = false;
   let warnedCarriedQuestions = false;
-  let stepCount = 0;
-  let lastStepSeen = -1;
-  let textOnlySkips = 0;
+  const steps = createDraftStepTracker({
+    maxSteps: MAX_ORGANIZE_STEPS,
+    reminder:
+      "Call the draft tool to submit items, questions, or suggestions, and set done: true when finished.",
+    onGiveUp: () => {
+      failedReason = "Model replied with text instead of calling draft.";
+    },
+  });
 
   const effectiveWorldId = (): string =>
     prev ? prev.world.id : (draftWorld.id ?? fallbackId);
@@ -596,34 +602,29 @@ export async function organize(
       signal,
       dedupeCalls: false,
       stopAfterCall: () => finished,
-      shouldStop: () => finished || stepCount >= MAX_ORGANIZE_STEPS,
-      onSkippedTool: () => {
-        stepCount++;
-        textOnlySkips++;
-        if (textOnlySkips >= 2 || stepCount >= MAX_ORGANIZE_STEPS) {
-          failedReason = "Model replied with text instead of calling draft.";
-          return undefined;
-        }
-        return "Call the draft tool to submit items, questions, or suggestions, and set done: true when finished.";
-      },
+      shouldStop: () => finished || steps.exhausted(),
+      onSkippedTool: (text) => steps.onSkippedTool(text),
       report: () => {},
       runTool: (call, _sig, step) => {
         if (finished) return "Draft is already finished; ignoring extra call.";
-        if (step !== lastStepSeen) {
-          lastStepSeen = step;
-          stepCount++;
-        }
+        steps.recordStep(step);
 
-        const clean = toJson(call.input);
-        if (!clean.ok || !isRecord(clean.value)) {
-          return `Error: draft input must be a JSON object (${clean.ok ? "got non-object" : clean.reason}).`;
-        }
-        const raw = clean.value;
-        const callUnattributed: string[] = [];
+        const parsed = parseDraftCall(call.input, {
+          allowedKeys: DRAFT_KEYS,
+          itemsShape: "{ from, item }",
+        });
+        if (!parsed.ok) return parsed.error;
+        const {
+          raw,
+          errors: callUnattributed,
+          removeSet,
+          removeDupes,
+          rawItems,
+          conflictedReasons,
+          done,
+        } = parsed.call;
         const callEntryErrors: string[] = [];
         const notes: string[] = [];
-
-        checkKeys(raw, DRAFT_KEYS, "draft", callUnattributed);
 
         if (raw.world !== undefined) {
           applyWorld(
@@ -633,65 +634,6 @@ export async function organize(
             callUnattributed,
             notes,
           );
-        }
-
-        // Collect remove/items conflicts.
-        const removeSet = new Set<string>();
-        const removeDupes = new Set<string>();
-        if (raw.remove !== undefined) {
-          if (!Array.isArray(raw.remove)) {
-            callUnattributed.push('"remove" must be a list of item id strings');
-          } else {
-            raw.remove.forEach((id, i) => {
-              if (typeof id !== "string" || !id.trim()) {
-                callUnattributed.push(
-                  `remove[${i}] must be a non-empty item id`,
-                );
-                return;
-              }
-              const trimmed = id.trim();
-              if (!removeSet.has(trimmed)) removeSet.add(trimmed);
-              else if (!removeDupes.has(trimmed)) {
-                removeDupes.add(trimmed);
-                callUnattributed.push(
-                  `remove: duplicate item id "${trimmed}" in the same call`,
-                );
-              }
-            });
-          }
-        }
-
-        const rawItems = raw.items;
-        const itemIdCounts = new Map<string, number>();
-        if (rawItems !== undefined && !Array.isArray(rawItems)) {
-          callUnattributed.push(
-            '"items" must be a list of { from, item } objects',
-          );
-        } else if (Array.isArray(rawItems)) {
-          for (const entry of rawItems) {
-            const id =
-              isRecord(entry) &&
-              isRecord(entry.item) &&
-              typeof entry.item.id === "string"
-                ? entry.item.id.trim()
-                : "";
-            if (id) itemIdCounts.set(id, (itemIdCounts.get(id) ?? 0) + 1);
-          }
-        }
-
-        const conflictedReasons = new Map<string, string>();
-        for (const [id, count] of itemIdCounts) {
-          if (count > 1) {
-            conflictedReasons.set(
-              id,
-              `items: duplicate item id "${id}" in the same call; submit each id once per call`,
-            );
-          } else if (removeSet.has(id)) {
-            conflictedReasons.set(
-              id,
-              `item id "${id}" appears in both "items" and "remove" in the same call`,
-            );
-          }
         }
 
         let removedCount = 0;
@@ -734,7 +676,7 @@ export async function organize(
           acceptedItems++;
         };
         const withoutBasis = new Map<string, RecordedItem>();
-        if (Array.isArray(rawItems)) {
+        if (rawItems) {
           rawItems.forEach((entry, i) => {
             const label = `items[${i}]`;
             if (!isRecord(entry)) {
@@ -970,13 +912,9 @@ export async function organize(
           }
         }
 
-        if (raw.done !== undefined && typeof raw.done !== "boolean") {
-          callUnattributed.push('"done" must be true or false');
-        }
-
         const allCallErrors = [...callUnattributed, ...callEntryErrors];
 
-        if (raw.done === true) {
+        if (done) {
           const check = validateCurrentDraft(
             draftItems,
             draftStart,
@@ -1105,7 +1043,7 @@ export async function organize(
     ok: false,
     error:
       failedReason ??
-      (stepCount >= MAX_ORGANIZE_STEPS
+      (steps.exhausted()
         ? `Organize stopped after reaching the ${MAX_ORGANIZE_STEPS}-step limit without completing done.`
         : "Model did not finish organizing (never called draft with done: true)."),
   };
