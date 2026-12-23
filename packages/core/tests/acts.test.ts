@@ -728,7 +728,13 @@ items:
 
     it.each([
       ["made-up words", "我告诉阿甲灯掉进水里了", "灯被你偷了"],
+      [
+        "phrases out of order",
+        "我告诉阿甲灯丢了，船也漏了",
+        "船也漏了，灯丢了",
+      ],
       ["a quoted line", "我心想「他在撒谎」，朝阿甲笑笑", "他在撒谎"],
+      ["a quoted line with its marks", "我心想「他在撒谎」", "「他在撒谎」"],
       [
         "text beside a line that was spoken",
         "我对阿甲说「灯掉了」，其实灯在我包里",
@@ -752,6 +758,18 @@ items:
       const words = "“和平百货”什么时候开门";
       await h.play(`我问阿甲${words}`, settleCall(), speak("a", words));
       expect(dumpReq(h.mindReqs[0]!)).toContain("什么时候开门");
+    });
+
+    it("may skip what is not said aloud", async () => {
+      const h = await openActsHarness({ world });
+      await h.start();
+      await h.play(
+        "我跟阿甲说我来晚了，问他是不是真要走",
+        speak("a", "我来晚了……你是不是真要走？"),
+      );
+      const got = dumpReq(h.mindReqs[0]!);
+      expect(got).toContain("我来晚了……你是不是真要走？");
+      expect(got).not.toContain("问他");
     });
 
     it("are not looked for when the app said what is spoken", async () => {

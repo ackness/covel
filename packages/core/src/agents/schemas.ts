@@ -223,13 +223,18 @@ export const SETTLE_TOOL: ModelTool = {
               description:
                 "What was said or done this turn that makes every part of its sentence true.",
             },
+            happened: {
+              type: "boolean",
+              description:
+                "Whether that makes it true. False for one you only considered: nothing comes of it.",
+            },
             case: {
               type: "integer",
               minimum: 1,
               description: "1-based case number, when the event has cases.",
             },
           },
-          ["event", "because"],
+          ["event", "because", "happened"],
         ),
       },
     },
@@ -272,7 +277,7 @@ export const SPEAK_TOOL: ModelTool = {
       words: {
         type: "string",
         description:
-          "What a player said aloud to this character without quotation marks, copied exactly from the action. Only the words said: no thoughts, intentions or narration. Omit when nothing was said to them, or when it is a numbered spoken line.",
+          "What a player said aloud to this character without quotation marks: phrases copied exactly from the action, in the same order. Leave out thoughts, intentions and narration, and do not reword; only Chinese pronouns may change. Omit when nothing was said to them, or when it is a numbered spoken line.",
       },
     },
     ["character"],

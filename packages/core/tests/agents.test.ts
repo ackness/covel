@@ -11,6 +11,7 @@ import {
   runKeeperForStory,
   selectInitialRuntimes,
 } from "../src/agents/index.js";
+import { handleSettle } from "../src/agents/settle.js";
 import {
   buildHostMessages,
   buildHostSystemMessage,
@@ -2480,6 +2481,35 @@ describe("runtime registry, isolation, timeout, dedupe, and look", () => {
         ],
       },
     ]);
+
+    // An event listed as not happened does nothing and stays open; a copied list line still names its event.
+    const d0 = new Draft(library, foldLog([]), 2);
+    const denied = handleSettle(
+      { events: [{ event: "gong", because: "nobody did", happened: false }] },
+      d0,
+      () => 0.5,
+    );
+    expect(denied).toMatchObject({ ok: true });
+    handleSettle(
+      { events: [{ event: "ring", because: "only looked", happened: false }] },
+      d0,
+      () => 0.5,
+    );
+    expect(d0.value({ kind: "host" }, "w#bell")).toBe(0);
+    handleSettle(
+      {
+        events: [
+          {
+            event: "w#ring [secret]: Player rings the pier bell",
+            because: "rang it",
+            happened: true,
+          },
+        ],
+      },
+      d0,
+      () => 0.5,
+    );
+    expect(d0.value({ kind: "host" }, "w#bell")).toBe(1);
 
     // Case 1: skips settle with plain text -> reminded once -> obeys on step 1 -> settles and writes story!
     const d1 = new Draft(library, foldLog([]), 2);

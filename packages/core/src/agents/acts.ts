@@ -63,6 +63,9 @@ const QUOTE_PAIRS: Readonly<Record<string, string>> = {
 };
 const CLOSING_QUOTES = Object.values(QUOTE_PAIRS);
 
+const withoutPronouns = (text: string) =>
+  text.replace(/[你您我他她它咱]们?/gu, "");
+
 /**
  * Extracts outermost matched quoted spans (`「」`, `『』`, `“”`, `"…"`), discarding
  * mismatched spans. An unclosed quote is dropped alone, not what comes after it.
@@ -457,22 +460,34 @@ export function createTurnMinds(opts: {
   };
 
   /**
-   * Speech the host picked out of an action without quotation marks. Only the
-   * player's own words count, and none beside a quote that was spoken: there the
-   * player already showed which words are said aloud.
+   * Speech the host picked out of an action without quotation marks. It may skip
+   * what is not said aloud ("I ask her whether"), so each piece between
+   * punctuation is looked up by itself, in the player's order, whatever its
+   * Chinese pronouns: 问她还走不走 is said as 你还走不走. Nothing counts
+   * beside a quote that was spoken: there the player already showed which words
+   * are said aloud.
    */
   const pickWords = (raw: Json | undefined): Words | string | null => {
     if (raw === undefined || raw === null) return null;
     if (typeof raw !== "string") return 'Error: "words" must be text.';
     const words = raw.trim();
-    if (!words) return null;
-    const source = written.find(
-      ({ text, quotes }) =>
-        text.includes(words) &&
-        !quotes.some((q) => q.spoken || q.words.includes(words)),
-    );
+    const pieces = words.split(/\p{P}+/u).flatMap((p) => p.trim() || []);
+    if (pieces.length === 0) return null;
+    const source = written.find(({ text, quotes }) => {
+      if (quotes.some((q) => q.spoken)) return false;
+      if (pieces.every((p) => quotes.some((q) => q.words.includes(p))))
+        return false;
+      const said = withoutPronouns(text);
+      let from = 0;
+      return pieces.every((p) => {
+        const piece = withoutPronouns(p) || p;
+        const at = said.indexOf(piece, from);
+        from = at + piece.length;
+        return at >= 0;
+      });
+    });
     if (!source)
-      return 'Refused: "words" must be copied exactly from what a player wrote without quotation marks. When they quoted what they said aloud, only those numbered lines are heard.';
+      return 'Refused: "words" may only hold phrases copied exactly from what a player wrote without quotation marks, in the same order. When they quoted what they said aloud, only those numbered lines are heard.';
     const known = picked.find(
       (p) => p.words === words && p.speaker === source.speaker,
     );

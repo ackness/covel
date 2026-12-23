@@ -23,7 +23,12 @@ export function resolveEventTrigger(
 ):
   | { readonly ok: true; readonly trigger: TriggerItem }
   | { readonly ok: false; readonly reason: string } {
-  const name = raw.trim();
+  const bySentence = [...allEvents.values()].filter(
+    (t) => t.event?.trim() === raw.trim(),
+  );
+  if (bySentence.length === 1) return { ok: true, trigger: bySentence[0]! };
+  // The list shows "ref [secret]: sentence", and models copy the whole line.
+  const name = raw.trim().split(/[\s:]/, 1)[0]!;
   const direct = allEvents.get(name);
   if (direct) return { ok: true, trigger: direct };
   const byId = [...allEvents.values()]
@@ -293,6 +298,13 @@ export function handleSettle(
   for (const entry of rawEvents ?? []) {
     if (!isRecord(entry) || typeof entry.event !== "string") {
       refuse('Refused event entry: needs "event" (string).');
+      continue;
+    }
+    // Models list events only to say that they did not happen.
+    if (entry.happened === false) {
+      lines.push(
+        `Noted: ${oneLine(entry.event, 80)} did not happen this turn.`,
+      );
       continue;
     }
     const resolved = resolveEventTrigger(entry.event, allEvents);

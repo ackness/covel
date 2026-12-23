@@ -480,8 +480,8 @@ acts: 听完新消息，自己决定追问、核查还是放行。只说你当�
   when omitted (including in `covel play`), the kernel extracts outermost quoted spans
   (`「」`, `『』`, `“”`, `"…"`) and lets the host decide during `settle` which lines were
   actually spoken aloud and to whom (so thoughts in quotes stay private). When the player
-  quoted nothing they said aloud, the host passes on what was said by copying it from the
-  action with `speak`; the kernel refuses words that are not in the action. The host may
+  quoted nothing they said aloud, the host passes on what was said by copying phrases from the
+  action with `speak`; the kernel refuses any that are not in the action in that order. The host may
   copy a few words too many; quotes leave no doubt. Characters run after the
   first valid `settle` (or immediately before the host when nothing needs settling and all
   recipients are fixed), concurrently, at most once per character and 4 character calls per
@@ -878,7 +878,7 @@ conversion). `ctx` closes when the function returns or settles:
 | `apply(item, field)`     | Runs a confirmed effect field of an item whose type is in `writes`, using the item's authoring package permissions. Returns `undefined` or a secret-safe refusal string                                         |
 | `create(item)`           | Creates one `session` item declared in `creates` and returns its ref; throws on error, duplicate ID, or refused `stock` check                                                                                   |
 | `ask({...})`             | Closed judge question strictly about `about` (`{ question, about }`, optional `options` of 2–20 choices or integer `scale: [min, max]` of 2–20 values). Returns answer or `null`; throws when `asks` undeclared |
-| `story`                  | `{ turn, actions, text, earlier }` — latest written story and earlier summaries (`after` sees this turn's story); `undefined` before the first story. Requires `read: [story]`                                  |
+| `story`                  | `{ turn, actions, text, earlier, now }`: latest story, earlier summaries (`after` sees this turn's story) and what players do right now (`call`); `undefined` before the first story. Requires `read: [story]`  |
 | `turn`, `signal`         | Current turn number; `AbortSignal` for long work                                                                                                                                                                |
 
 **`ctx.ask`** (`asks`: positive whole number, `call` and `after` functions

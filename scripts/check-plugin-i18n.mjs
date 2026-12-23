@@ -176,7 +176,7 @@ const FRAMEWORK_CHINESE_LINES = {
   // The numerals that number a line ("一、") in a secret that an agent may have copied.
   "packages/core/src/agents/secret-copy.ts": 1,
   // Author-facing and player-facing Chinese/English plain-language rendering and CLI output.
-  "packages/core/src/agents/acts.ts": 1,
+  "packages/core/src/agents/acts.ts": 2,
   "packages/core/src/context/host.ts": 2,
   "packages/core/src/create/choices.ts": 14,
   "packages/core/src/create/extend.ts": 4,
