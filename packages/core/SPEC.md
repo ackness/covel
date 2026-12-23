@@ -119,6 +119,9 @@ Every item can have:
 read. When a package that defines the type is active, matching items are checked
 against it. An item that does not fit stays readable material, with a notice.
 
+**The story calls the player's character "you".** To have it told another way, or
+longer, or in another style, say so in a `note` with `always: true`.
+
 ### state
 
 ```yaml
