@@ -116,6 +116,7 @@ export interface GamePlanContext {
   readonly exportLang?: string;
   readonly language: string;
   readonly plainLang: PlainLanguage;
+  readonly hostCalls?: number;
   readonly gamePackages: readonly LoadedPackage[];
   readonly knownPkgIds: ReadonlySet<string>;
   readonly activeLibrary: Library;
@@ -221,7 +222,7 @@ function planConsentCommit(
     nextMine,
     isAddingMine = false,
   } = params;
-  const { state, revision, language, preparedCode } = ctx;
+  const { state, revision, language, preparedCode, hostCalls } = ctx;
   const manifestById = new Map(manifest.packages.map((p) => [p.id, p]));
   const prevAgreed = state.packages?.agreed ?? {};
   const prevReplacing = state.packages?.replacing ?? {};
@@ -250,6 +251,7 @@ function planConsentCommit(
     replacing: candidateReplacing,
     revision,
     language,
+    hostCalls,
   });
 
   // Keep already-satisfied chosen packages in a returned manifest so
@@ -340,6 +342,7 @@ function planConsentCommit(
         replacing: nextReplacing,
         revision,
         language,
+        hostCalls,
       });
   const nextUse = recordStoryPackages(finalRes.active.library);
   if (
@@ -856,6 +859,7 @@ function stage(
     replacing: state.packages?.replacing ?? {},
     revision,
     language,
+    hostCalls: ctx.hostCalls,
   });
 
   const relevantPackages = sim.pending.packages.filter((pkg) => {
@@ -1116,6 +1120,7 @@ export function planRemoveAddition(
     replacing,
     revision,
     language,
+    hostCalls: ctx.hostCalls,
   });
   return {
     ok: true,

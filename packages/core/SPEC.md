@@ -550,6 +550,22 @@ that `needs` it stay inactive while the world plays on.
   package's agreement. Unagreed pairs simply skip execution while
   both packages remain active, and agreeing mid-game applies from the next
   story without retroactively firing already-finished items.
+- A plugin runtime also asks before the package activates when its `writes`
+  includes `thing` or a type, when it is `at: check` with `on: give`, or when it
+  calls a model (`agent` or `asks`). Read-only runtimes and runtimes that only
+  check or write their own package's states need no consent. Each entry is
+  generated in plain language from the runtime's declarations (never its
+  `description`), stating when it runs, what it writes, creates, or blocks, what
+  it reads (calling out `story` separately), and how many extra model calls it
+  may make per turn (including any `asks` of an agent's `tools`, and the game's
+  host-call limit for `call` agents), with secrets redacted. Its key hashes
+  `at`, `on`, `read`, `writes`, `creates`, `asks`, whether it is an agent, the
+  effect fields of any type in `writes`, and the full names and keys of its
+  `tools` (consent-requiring `tools` also have their own entries), so editing
+  prompts, `description`, or code does not ask again. When several installed
+  plugins check transfers or write the same public state or thing, the manifest
+  adds a reminder note that stays out of the key, so adding or removing another
+  plugin does not invalidate prior consent.
 - Adding or agreeing to an extension mid-game takes effect from the next story:
   new characters, places, things, rules and panels appear in `view()` once that
   story records them in the log.

@@ -321,6 +321,7 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
       replacing: state.packages?.replacing ?? {},
       revision,
       language: lang ?? options.language,
+      hostCalls: limits.hostCalls,
     });
   let resolved = buildCurrent();
   let library = resolved.active.library;
@@ -435,6 +436,7 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
         replacing: snap.replacing,
         revision,
         language,
+        hostCalls: limits.hostCalls,
       }).active.library;
       subsetLibraries.set(turn, sub);
     }
@@ -817,6 +819,7 @@ export async function openGame(options: OpenGameOptions): Promise<Game> {
     exportLang: worldInfo?.language ?? worldPkgObj?.info?.language,
     language,
     plainLang,
+    hostCalls: limits.hostCalls,
     gamePackages,
     knownPkgIds,
     activeLibrary: library,

@@ -381,6 +381,7 @@ describe("agent runtimes acceptance 11: rollback, answer-first stop, 6th-step co
         judge: silentJudge,
       },
     });
+    await game.agree(game.pending());
 
     await (
       await game.start()
@@ -1021,6 +1022,7 @@ describe("agent runtimes acceptance 6: personal-story without prefilled quests, 
         judge: silentJudge,
       },
     });
+    await g1.agree(g1.pending());
     await (
       await g1.start()
     ).settled;
@@ -1156,6 +1158,7 @@ describe("agent runtimes acceptance: ask quota survives failed agent in-turn and
         judge: alwaysYesJudge,
       },
     });
+    await g1.agree(g1.pending());
     await (
       await g1.start()
     ).settled;
@@ -1198,6 +1201,7 @@ describe("agent runtimes acceptance: ask quota survives failed agent in-turn and
         judge: alwaysYesJudge,
       },
     });
+    await g2a.agree(g2a.pending());
     await (
       await g2a.start()
     ).settled;
@@ -1329,6 +1333,7 @@ describe("agent runtimes acceptance: ask quota survives failed agent in-turn and
         judge: slowJudge,
       },
     });
+    await game.agree(game.pending());
 
     await (
       await game.start()
@@ -1401,6 +1406,7 @@ describe("agent runtimes acceptance: host budget exhaustion still yields a story
         judge: silentJudge,
       },
     });
+    await game.agree(game.pending());
 
     await (
       await game.start()
@@ -1513,6 +1519,7 @@ describe("agent runtimes acceptance: after agent redelivery on failure and isola
         judge: silentJudge,
       },
     });
+    await g1.agree(g1.pending());
     await (
       await g1.start()
     ).settled;
@@ -1567,6 +1574,7 @@ describe("agent runtimes acceptance: after agent redelivery on failure and isola
         judge: silentJudge,
       },
     });
+    await g2.agree(g2.pending());
     // Turn 1 settle times out in keeper -> stays unsettled.
     const s1 = await (await g2.start()).settled;
     expect(s1.ok).toBe(false);
@@ -2010,6 +2018,7 @@ describe("agent runtimes audit-7 regressions", () => {
         judge: silentJudge,
       },
     });
+    await gameA.agree(gameA.pending());
     await (
       await gameA.start()
     ).settled;
@@ -2088,6 +2097,7 @@ describe("agent runtimes audit-7 regressions", () => {
         judge: silentJudge,
       },
     });
+    await gameB.agree(gameB.pending());
     await (
       await gameB.start()
     ).settled;
@@ -2184,6 +2194,7 @@ describe("agent runtimes audit-7 regressions", () => {
         judge: silentJudge,
       },
     });
+    await g1.agree(g1.pending());
     await (
       await g1.start()
     ).settled;
@@ -2233,6 +2244,7 @@ describe("agent runtimes audit-7 regressions", () => {
         judge: silentJudge,
       },
     });
+    await g2.agree(g2.pending());
     await (
       await g2.start()
     ).settled;
@@ -2293,6 +2305,7 @@ describe("agent runtimes audit-7 regressions", () => {
           judge: silentJudge,
         },
       });
+      await game.agree(game.pending());
       const settled = await (await game.start()).settled;
       expect(settled.ok).toBe(false);
       expect(settled.problems).toContainEqual(
@@ -2434,6 +2447,7 @@ describe("agent runtimes audit-7 regressions", () => {
         judge: silentJudge,
       },
     });
+    await gB.agree(gB.pending());
     await (
       await gB.start()
     ).settled;

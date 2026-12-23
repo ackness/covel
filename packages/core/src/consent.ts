@@ -14,6 +14,12 @@ import {
 } from "./items/index.js";
 import { parseRef } from "./refs.js";
 import {
+  buildOverlapNotes,
+  canonicalRuntimePayload,
+  describeRuntime,
+  runtimeNeedsConsent,
+} from "./runtime-consent.js";
+import {
   collectOriginalSentences,
   createPlayerNameIndex,
   createSecretMatcher,
@@ -67,6 +73,8 @@ export interface PendingPackage {
   /** Player-safe display names corresponding to `targets`. */
   readonly targetNames: readonly string[];
   readonly items: readonly ConsentItem[];
+  /** Display-only overlap reminders (never part of any consent key). */
+  readonly notes: readonly string[];
 }
 
 /** One candidate extension in a replacement conflict for the same world trigger. */
@@ -415,6 +423,7 @@ interface ConsentScope {
   readonly assembled: AssembledLibrary;
   readonly allItems: readonly Item[];
   readonly lang: PlainLanguage;
+  readonly hostCalls?: number;
   readonly getSecretMatcher: () => SecretMatcher;
   readonly getPlayerIndex: () => PlayerNameIndex;
   readonly getOriginalSentences: () => ReadonlyMap<string, string>;
@@ -762,6 +771,21 @@ function collectConsentForPackage(
     }
   }
 
+  // 5. Consent-requiring runtimes (thing/type writes, `check on: give`, agents, `asks`).
+  for (const rt of assembled.library.runtimes.values()) {
+    if (rt.package !== pkgId || !runtimeNeedsConsent(rt)) continue;
+    items.push({
+      text: describeRuntime(rt, {
+        library: assembled.library,
+        lang: scope.lang,
+        playerIndex: scope.getPlayerIndex(),
+        secretMatcher: scope.getSecretMatcher(),
+        hostCalls: scope.hostCalls,
+      }),
+      key: sha256Key(canonicalRuntimePayload(rt, assembled.library, sha256Key)),
+    });
+  }
+
   return {
     targets: [...targets].sort(cmpRef),
     items,
@@ -929,9 +953,18 @@ export function resolveGameLibraries(opts: {
   readonly replacing: Readonly<Record<string, string>>;
   readonly revision: string;
   readonly language?: string;
+  readonly hostCalls?: number;
 }): ResolvedGameLibraries {
-  const { packages, preparedCode, code, brought, agreed, replacing, revision } =
-    opts;
+  const {
+    packages,
+    preparedCode,
+    code,
+    brought,
+    agreed,
+    replacing,
+    revision,
+    hostCalls,
+  } = opts;
   const assembleOpts = {
     ...(code === "unchecked" ? { code } : { preparedCode }),
     keepWorldOnIdCollision: true,
@@ -970,6 +1003,7 @@ export function resolveGameLibraries(opts: {
         assembled,
         allItems: [...library.items.values()],
         lang,
+        hostCalls,
         getSecretMatcher,
         getPlayerIndex: () =>
           (cachedIndex ??= createPlayerNameIndex(
@@ -1138,12 +1172,18 @@ export function resolveGameLibraries(opts: {
   const safeAny = (text: string, forceRedact = false) =>
     getSecretMatcher().safe(text, lang, forceRedact);
   const pkgNameById = new Map<string, string>();
+  let overlapNotesFor: ((pkgId: string) => string[]) | undefined;
   if (unagreed.size > 0) {
     for (const p of packages) {
       if (p.info && !pkgNameById.has(p.info.id)) {
         pkgNameById.set(p.info.id, safeAny(p.info.name));
       }
     }
+    overlapNotesFor = buildOverlapNotes(
+      allRes,
+      lang,
+      scopeFor(allRes).getPlayerIndex(),
+    );
   }
   const pendingPackages: PendingPackage[] = [...unagreed.values()]
     .sort((a, b) => cmpRef(a.pkg.info!.id, b.pkg.info!.id))
@@ -1156,6 +1196,9 @@ export function resolveGameLibraries(opts: {
         (id) => pkgNameById.get(id) ?? safeAny(id),
       ),
       items: consent.items,
+      notes: cur.active.has(pkg.info!.id)
+        ? []
+        : (overlapNotesFor?.(pkg.info!.id) ?? []),
     }));
 
   const describeConflict = (

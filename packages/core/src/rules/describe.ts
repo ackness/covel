@@ -787,10 +787,11 @@ export function labelPlayerItem(
       ? mineSecretMatcher.safe(it.name, language)
       : safe(it.name);
   const name = displayNameByRef.get(item.ref) ?? safeOf(item);
+  if (name === secretLabel(language)) return name;
   const group = [
     ...(byName.get(name) ?? []),
     ...extraLocalItems.filter((o) => !o.secret && safeOf(o) === name),
-  ];
+  ].filter((o) => o.ref === item.ref || sameItemType(o, item));
   if (group.every((o) => o.ref === item.ref)) return name;
   const labelPkg = (pkgId: string) => pkgLabelById.get(pkgId) ?? safe(pkgId);
   const crossPkg = group.some((o) => o.package !== item.package);

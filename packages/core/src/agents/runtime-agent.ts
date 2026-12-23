@@ -34,7 +34,12 @@ import {
   type RuntimeStory,
 } from "../types.js";
 import { allMisfits, isRecord, toJson } from "../values.js";
-import { abortError, createCallBudget, DEFAULT_LIMITS } from "./budget.js";
+import {
+  abortError,
+  AGENT_MAX_STEPS,
+  createCallBudget,
+  DEFAULT_LIMITS,
+} from "./budget.js";
 import { runAgentLoop } from "./loop.js";
 import { agentRuntimeRules } from "./prompts.js";
 import { createFromRuntime } from "./runtime-create.js";
@@ -56,7 +61,6 @@ import {
 } from "./schemas.js";
 import { findCopiedSecret } from "./secret-copy.js";
 
-const AGENT_MAX_STEPS = 6;
 export const AGENT_CATEGORY_BUDGET = 8_000;
 const AGENT_KERNEL_TOOLS = new Set(["change", "create", "answer"]);
 const omitMore = (n: number) => `... (${n} more omitted)`;

@@ -15,6 +15,9 @@ export interface Limits {
   readonly codeMs: number;
 }
 
+/** Maximum model calls per single run of a plugin agent runtime. */
+export const AGENT_MAX_STEPS = 6;
+
 export const DEFAULT_LIMITS: Limits = {
   hostCalls: 30,
   hostMs: 5 * 60_000,

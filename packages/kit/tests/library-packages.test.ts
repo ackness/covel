@@ -1300,7 +1300,74 @@ describe("library/ packages", () => {
       models: { host: harborHost, keeper: harborKeeper, judge: silentJudge },
       random: () => 0.5,
     });
+    // Without consent, covel/light-bag stays completely inactive (neither limit nor weigh runs).
+    expect(harborGame.library.packages.map((p) => p.id)).not.toContain(
+      "covel/light-bag",
+    );
+    expect(harborGame.library.runtimes.has("covel/light-bag#limit")).toBe(
+      false,
+    );
+    expect(harborGame.library.runtimes.has("covel/light-bag#weigh")).toBe(
+      false,
+    );
+    const bagPending = harborGame
+      .pending()
+      .packages.find((p) => p.id === "covel/light-bag");
+    expect(bagPending).toMatchObject({
+      id: "covel/light-bag",
+      name: "轻便背包",
+      hasCode: true,
+      targets: [],
+      notes: [],
+    });
+    expect(bagPending!.items.map((i) => i.text)).toEqual([
+      "每次有人拿到或交出东西之前检查，可能会拦下这次转移。",
+    ]);
+    // Playing without agreeing leaves the weight check off and hides weigh from the host:
+    // completing cracked-lens while carrying the lantern (1225 g) grants refined-oil right away.
+    const unagreedBagHost = scriptedModel([
+      "开场。",
+      settleStep([{ event: "mist-harbor#cracked-lens.steps.1" }]),
+      call("give", {
+        gives: [{ thing: "brass-lantern", from: "pier", to: "player" }],
+        why: "提上风灯",
+      }),
+      "你提着风灯看见了裂痕。",
+      settleStep([{ event: "mist-harbor#cracked-lens.steps.2" }]),
+      "玛拉把精炼灯油交给了你。",
+    ]);
+    const unagreedBagGame = await openGame({
+      id: "bag-unagreed",
+      packages: [
+        loadDir(libDir("mist-harbor")),
+        loadDir(libDir("quests")),
+        loadDir(libDir("harbor-fog")),
+        bagPkg,
+      ],
+      code: new Map([["covel/light-bag", bagCode]]),
+      store: memoryStore(),
+      models: {
+        host: unagreedBagHost,
+        keeper: scriptedModel([rec(), rec(), rec()]),
+        judge: silentJudge,
+      },
+      random: () => 0.5,
+    });
+    await settled(unagreedBagGame.start());
+    expect(unagreedBagHost.requests[0]!.tools.map((t) => t.name)).not.toContain(
+      "weigh",
+    );
+    await settled(unagreedBagGame.play([{ text: "提灯上塔" }]));
+    await settled(unagreedBagGame.play([{ text: "告诉玛拉裂痕的事" }]));
+    expect(thingCounts(unagreedBagGame)).toMatchObject({
+      "brass-lantern": 1,
+      "refined-oil": 1,
+    });
+
     expect(await harborGame.agree(harborGame.pending())).toEqual({ ok: true });
+    expect(harborGame.library.packages.map((p) => p.id)).toContain(
+      "covel/light-bag",
+    );
 
     await settled(harborGame.start());
     expect(
@@ -1878,6 +1945,40 @@ items:
       expect(await game.agree(game.pending())).toEqual({ ok: true });
       return { game, scripted, keeper };
     };
+
+    // Without consent, covel/personal-story stays inactive (quests activates without asking) and weave is unavailable.
+    const unagreedStoryHost = scriptedModel(["码头上弥漫着薄雾。"]);
+    const unagreedStoryGame = await openGame({
+      id: "personal-unagreed",
+      packages: [emptyQuestWorld, questsPkg, storyPkg],
+      code: new Map(),
+      store: memoryStore(),
+      models: {
+        host: unagreedStoryHost,
+        keeper: scriptedModel([rec()]),
+        judge: silentJudge,
+      },
+      random: () => 0.5,
+    });
+    expect(unagreedStoryGame.library.packages.map((p) => p.id)).toEqual([
+      "harbor-blank",
+      "covel/quests",
+    ]);
+    expect(
+      unagreedStoryGame.library.runtimes.has("covel/personal-story#weave"),
+    ).toBe(false);
+    expect(unagreedStoryGame.pending().packages.map((p) => p.id)).toEqual([
+      "covel/personal-story",
+    ]);
+    expect(
+      unagreedStoryGame.pending().packages[0]!.items.map((i) => i.text),
+    ).toEqual([
+      "主持人需要时运行：可新建「任务」，并在新建内容中安排未上锁物品的转移。会读取故事，以及人物、地点、物品、公开状态、「任务」；每次最多调用 6 次模型，与主持人共用本回合最多 30 次的上限。",
+    ]);
+    await settled(unagreedStoryGame.start());
+    expect(
+      unagreedStoryHost.requests[0]!.tools.map((t) => t.name),
+    ).not.toContain("weave");
 
     // Start with zero prefilled quests, weave creates a 2-step quest after locked coin is refused, step 1 completes.
     const s1 = await openPersonal(

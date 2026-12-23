@@ -182,8 +182,9 @@ const FRAMEWORK_CHINESE_LINES = {
   "packages/core/src/midgame.ts": 35,
   "packages/core/src/mine.ts": 1,
   "packages/core/src/rules/describe.ts": 117,
+  "packages/core/src/runtime-consent.ts": 32,
   "packages/kit/src/create.ts": 40,
-  "packages/kit/src/play.ts": 37,
+  "packages/kit/src/play.ts": 38,
   "packages/kit/src/rules.ts": 11,
   // Player-name locale pair written into imported world content.
   "apps/server/src/world-import/st/macros.ts": 1,

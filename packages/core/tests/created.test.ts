@@ -302,6 +302,7 @@ describe("ctx.ask", () => {
       models: { host, keeper: scriptedModel([keep("One.")]), judge },
       ...(codeMs === undefined ? {} : { limits: { codeMs } }),
     });
+    await game.agree(game.pending());
     await settledTurn(game.start());
     return {
       reply: lastPrompt(host),

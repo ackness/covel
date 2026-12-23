@@ -353,15 +353,20 @@ function formatPendingPackage(
   const zh = lang === "zh";
   const targetsText = formatTargets(pkg.targetNames, zh);
   const lines = [
-    zh
-      ? `扩展「${pkg.name}」（${pkg.id}）会改动${targetsText}：`
-      : `Extension "${pkg.name}" (${pkg.id}) modifies ${targetsText}:`,
+    pkg.targetNames.length > 0
+      ? zh
+        ? `扩展「${pkg.name}」（${pkg.id}）会改动${targetsText}：`
+        : `Extension "${pkg.name}" (${pkg.id}) modifies ${targetsText}:`
+      : zh
+        ? `插件「${pkg.name}」（${pkg.id}）启用前需要同意：`
+        : `Plugin "${pkg.name}" (${pkg.id}) needs consent before enabling:`,
   ];
   pushIndentedItems(
     lines,
     pkg.items.map((item) => item.text),
     true,
   );
+  for (const note of pkg.notes) lines.push(`  ${note}`);
   lines.push(
     pkg.hasCode
       ? zh
@@ -1008,6 +1013,7 @@ function formatAdditionManifest(
       minePkg.items.map((item) => item.text),
       true,
     );
+    for (const note of minePkg.notes) lines.push(`  ${note}`);
   }
   lines.push(zh ? "  不含代码。" : "  No code.");
   for (const otherPkg of proposal.pending.packages) {

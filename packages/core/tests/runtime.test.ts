@@ -2717,6 +2717,7 @@ describe("runtime contract section 4 & 10: on: give, writes: thing, ctx.held/giv
       store: memoryStore(),
       models: { host, keeper, judge: silentJudge },
     });
+    await game.agree(game.pending());
 
     await (
       await game.start()
@@ -2869,6 +2870,7 @@ describe("runtime contract section 4 & 10: on: give, writes: thing, ctx.held/giv
       store: memoryStore(),
       models: { host, keeper, judge: silentJudge },
     });
+    await game.agree(game.pending());
     await (
       await game.start()
     ).settled;
@@ -2937,6 +2939,7 @@ describe("runtime contract section 4 & 10: on: give, writes: thing, ctx.held/giv
         judge: silentJudge,
       },
     });
+    await gameRetry.agree(gameRetry.pending());
     await (
       await gameRetry.start()
     ).settled;
@@ -3233,6 +3236,7 @@ describe("runtime contract section 4 & 10: on: give, writes: thing, ctx.held/giv
           judge: silentJudge,
         },
       });
+      await game.agree(game.pending());
       await (
         await game.start()
       ).settled;
@@ -3752,6 +3756,7 @@ describe("runtime contract section 2, 5 & 9: ctx.apply, at: player buttons, list
       limits: { codeMs: 30 },
       models: { host, keeper, judge: silentJudge },
     });
+    await game.agree(game.pending());
 
     await (
       await game.start()
@@ -3902,6 +3907,7 @@ describe("runtime contract section 2, 5 & 9: ctx.apply, at: player buttons, list
         judge: silentJudge,
       },
     });
+    await uGame.agree(uGame.pending());
     await (
       await uGame.start()
     ).settled;
@@ -4200,6 +4206,7 @@ describe("runtime contract section 2, 5 & 9: ctx.apply, at: player buttons, list
         judge: silentJudge,
       },
     });
+    await gRace.agree(gRace.pending());
     await (
       await gRace.start()
     ).settled;
@@ -4703,6 +4710,7 @@ describe("runtime Phase 2c (ctx.ask, creates, ctx.create, dynamic typed items, a
         judge: dmJudge,
       },
     });
+    await gDm.agree(gDm.pending());
     const s1 = await (await gDm.start()).settled;
     const t1Tools = hostDm.requests[1]!.messages.filter(
       (m) => m.role === "tool",
@@ -4875,6 +4883,7 @@ describe("runtime Phase 2c (ctx.ask, creates, ctx.create, dynamic typed items, a
         judge: llmJudge,
       },
     });
+    await gLlm.agree(gLlm.pending());
     await (
       await gLlm.start()
     ).settled;
@@ -5153,6 +5162,7 @@ describe("runtime Phase 2c (ctx.ask, creates, ctx.create, dynamic typed items, a
         },
       },
     });
+    await gFrozenWeaver.agree(gFrozenWeaver.pending());
     expect(gFrozenWeaver.view().panels[0]!.rows).toEqual([]);
     await (
       await gFrozenWeaver.play([{ text: "Give ring" }])

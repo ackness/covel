@@ -2673,6 +2673,7 @@ items:
     const res = await runPlay({
       dir: worldDir,
       withDirs: [shopDir, bagDir],
+      agree: ["bag"],
       allowCode: true,
       say: ["/panels", "/press 1"],
       models: {
@@ -3424,5 +3425,60 @@ items:
     expect(existsSync(largeDir)).toBe(false);
     expect(largeBuf.err.join("\n")).toContain("items.yaml");
     expect(largeBuf.err.join("\n")).toContain("1048576");
+  });
+
+  it("shows runtime consent manifest and honors --agree for library/light-bag in covel play", async () => {
+    const tmp = makeTempDir();
+    const savePath = path.join(tmp, "bag-play.jsonl");
+    const rec = (summary: string) => ({
+      toolCalls: [{ name: "record", input: { summary } }],
+    });
+
+    const bufNoAgree = makeBufferIO();
+    const resNoAgree = await runPlay({
+      dir: libDir("mist-harbor"),
+      withDirs: [libDir("light-bag")],
+      allowCode: true,
+      savePath,
+      say: ["/quit"],
+      models: {
+        host: scriptedModel(["开场。"]),
+        keeper: scriptedModel([rec("开场")]),
+        judge: silentJudge,
+      },
+      io: bufNoAgree.io,
+    });
+    expect(resNoAgree.exitCode).toBe(0);
+    const outNoAgree = bufNoAgree.out.join("\n");
+    expect(outNoAgree).toContain(
+      "插件「轻便背包」（covel/light-bag）启用前需要同意：",
+    );
+    expect(outNoAgree).toContain(
+      "每次有人拿到或交出东西之前检查，可能会拦下这次转移。",
+    );
+    expect(outNoAgree).toContain("包含代码（已允许运行）。");
+    expect(outNoAgree).toContain("--agree covel/light-bag");
+
+    const bufAgree = makeBufferIO();
+    const resAgree = await runPlay({
+      dir: libDir("mist-harbor"),
+      withDirs: [libDir("light-bag")],
+      allowCode: true,
+      agree: ["covel/light-bag"],
+      savePath,
+      say: ["问重量", "/quit"],
+      models: {
+        host: scriptedModel([
+          { toolCalls: [{ name: "weigh", input: {} }] },
+          "风灯不重。",
+        ]),
+        keeper: scriptedModel([rec("称重")]),
+        judge: silentJudge,
+      },
+      io: bufAgree.io,
+    });
+    expect(resAgree.exitCode).toBe(0);
+    expect(bufAgree.err).toEqual([]);
+    expect(bufAgree.out.join("\n")).toContain("风灯不重。");
   });
 });
