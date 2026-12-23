@@ -4190,6 +4190,27 @@ describe("organize when this run conflicts with what was kept", () => {
     expect(full.record.unsettled).toBeUndefined();
   });
 
+  it("does not take a number without its value at the start", async () => {
+    const lines = ["城门开局。", "天亮前要出关。"];
+    const hours = { type: "state", id: "hours", name: "离天亮的时间" };
+    const res = await again(
+      await first(lines.slice(0, 1)),
+      lines,
+      { items: [cite({ ...hours, kind: "number", min: 0 }, 2)], done: true },
+      { items: [cite({ ...hours, value: 6, min: 0 }, 2)] },
+    );
+    if (!res.ok) throw new Error(res.error);
+    expect(res.record.items.at(-1)?.item).toMatchObject({ value: 6 });
+    expect(res.record.unsettled).toBeUndefined();
+
+    const never = await again(await first(lines.slice(0, 1)), lines, {
+      items: [cite({ ...hours, kind: "number" }, 2)],
+    });
+    expect(never.ok && never.record.unsettled).toMatchObject([
+      { key: "hours", reason: expect.stringContaining("at the start") },
+    ]);
+  });
+
   it("organizes with an extension that needs this world", async () => {
     const lines = ["城门开局。"];
     const record = await first(lines);

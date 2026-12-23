@@ -532,6 +532,18 @@ export function validateDraftItem(
     }
   }
 
+  // It would silently start at 0. A record only repeats what was accepted, so it is not checked again.
+  if (
+    pluginTypes !== undefined &&
+    rawType === "state" &&
+    rawItem.kind === "number" &&
+    rawItem.value === undefined
+  ) {
+    errors.push(
+      `${who}.value: a number needs its value at the start of the game; if nothing says what it is, ask instead of guessing`,
+    );
+  }
+
   if (errors.length > 0 || !rawId) return { ok: false, errors };
 
   const itemProblems: Problem[] = [];

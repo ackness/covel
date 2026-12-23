@@ -961,8 +961,7 @@ describe("secret leak detection, lock stripping, duplicate reward hints, and aut
 
     const overlaps = findDuplicateGiveOverlaps(inspection);
     expect(overlaps).toHaveLength(1);
-    expect(overlaps[0]!.ruleNumber).toBe(1);
-    expect(overlaps[0]!.effectNumber).toBe(2);
+    expect(overlaps[0]!.numbers).toEqual([1, 2]);
 
     const hints = formatDuplicateGiveHints(inspection, "zh");
     expect(hints[0]).toContain("可能会给两次");

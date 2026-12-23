@@ -8,6 +8,7 @@ import {
   confirmRules,
   describeRule,
   describeRuleItems,
+  formatDuplicateGiveHints,
   inspectRuleLock,
   loadPackage,
   LOCK_FILE,
@@ -655,6 +656,67 @@ describe("translateRules, mergeRuleLock, confirmRules and live play", () => {
     ]);
   });
 
+  it("sends back a counter that repeats a state of the package", async () => {
+    const oilRule = (...items: object[]) => ({
+      toolCalls: [
+        { name: "translate", input: { results: [{ rule: 1, items }] } },
+      ],
+    });
+    const trigger = {
+      type: "trigger",
+      id: "refill",
+      event: "玩家添了灯油",
+      do: [{ add: { "lamp-oil": 5 } }],
+    };
+    const model = scriptedModel([
+      oilRule({ type: "state", id: "oil", name: "灯油", value: 0 }, trigger),
+      oilRule(trigger),
+    ]);
+    const res = await translateAndMerge(
+      harborFiles({
+        "rules.yaml": "type: rule\nitems:\n  - text: 玩家添灯油时，灯油加 5。",
+      }),
+      model,
+    );
+    model.assertDone();
+    expect(model.requests[1]!.messages.at(-1)!.text).toContain(
+      'there already is a state "lamp-oil"',
+    );
+    expect(res.package.rules.map((r) => r.items.length)).toEqual([1]);
+  });
+
+  it("notes when two rules hand over the same thing", () => {
+    const giveKey = (id: string, event: string) => ({
+      sentence: `${event}时，玛拉把铜钥匙交给玩家。`,
+      confirmed: false,
+      items: [
+        {
+          type: "trigger",
+          id,
+          event,
+          repeat: "once",
+          do: [{ give: { thing: "key", from: "mara", to: "player" } }],
+        },
+      ],
+    });
+    const rules = [
+      giveKey("by-lamp", "玩家还了航标灯"),
+      giveKey("by-tale", "玩家讲完故事"),
+    ];
+    const inspection = inspectRuleLock(
+      harborFiles({
+        "rules.yaml": JSON.stringify({
+          type: "rule",
+          items: rules.map((r) => ({ text: r.sentence })),
+        }),
+        [LOCK_FILE]: formatRuleLock({ rules, effects: [] }),
+      }),
+    );
+    expect(formatDuplicateGiveHints(inspection, "zh")).toEqual([
+      expect.stringMatching(/第 1 条和第 2 条.*铜钥匙 ×1/),
+    ]);
+  });
+
   it("checks each rule in isolation (rejects cross-rule counters, missing state value, self-reveal, << YAML merge, and per-item non-JSON) and retries once", async () => {
     // Two rules on the same line of a JSON file, plus a third rule on another line.
     const pkgFiles = harborFiles({
@@ -801,7 +863,7 @@ describe("translateRules, mergeRuleLock, confirmRules and live play", () => {
       "pending",
     ]);
     expect(res.package.rules[1]?.missing).toContain(
-      "没译成，换个说法试试。检查出的问题：",
+      "没译成。把这句话写得更具体，或者拆成两句，再试一次。",
     );
     expect(res.package.rules[1]?.missing).toContain("ticket");
 

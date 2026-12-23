@@ -423,8 +423,8 @@ export function formatTranslationFailure(
 ): string {
   const clean = flatText(reason);
   return language === "zh"
-    ? `没译成，换个说法试试。检查出的问题：${clean}`
-    : `Could not translate this ${kind}; try rephrasing it. Issues found: ${clean}`;
+    ? `没译成。把这句话写得更具体，或者拆成两句，再试一次。（查错用：${clean}）`
+    : `Could not translate this ${kind}. Say it more precisely or split it in two, then try again. (For debugging: ${clean})`;
 }
 
 interface DescribeItemOptions {
@@ -1639,8 +1639,8 @@ const wrapParen = (text: string, zh: boolean): string =>
   zh ? `（${text}）` : `(${text})`;
 
 export interface DuplicateGiveOverlap {
-  readonly ruleNumber: number;
-  readonly effectNumber: number;
+  /** Where the two stand in the list the author sees. */
+  readonly numbers: readonly [number, number];
   readonly thing: string;
   readonly from: string;
   readonly to: string;
@@ -1660,8 +1660,8 @@ function canonicalGiveRef(
 }
 
 /**
- * Finds transfers with identical thing, sender, receiver, and count appearing
- * in both a translated rule and a translated effect of the same package.
+ * Finds transfers with identical thing, sender, receiver, and count in two
+ * translated rules, or in a rule and an effect, of the same package.
  */
 export function findDuplicateGiveOverlaps(
   inspection: RuleLockInspection,
@@ -1672,6 +1672,7 @@ export function findDuplicateGiveOverlaps(
 
   interface GiveEntry {
     readonly num: number;
+    readonly isRule: boolean;
     readonly key: string;
     readonly thing: string;
     readonly from: string;
@@ -1679,68 +1680,55 @@ export function findDuplicateGiveOverlaps(
     readonly count: number;
   }
 
-  const ruleGives: GiveEntry[] = [];
-  const effectGives: GiveEntry[] = [];
-  const pushGives = (
-    target: GiveEntry[],
-    num: number,
-    actions: readonly TriggerAction[],
-  ) => {
+  const gives: GiveEntry[] = [];
+  inspection.sentences.forEach((sentence, idx) => {
+    if (sentence.status !== "pending" && sentence.status !== "confirmed")
+      return;
+    const isRule = sentence.kind === "rule";
+    const actions = isRule
+      ? sentence.rule.items.flatMap((item) =>
+          item.type === "trigger" ? item.outcomes.flatMap((o) => o.do) : [],
+        )
+      : (sentence.effect.effect?.do ?? []);
+    const seen = new Set<string>();
     for (const action of actions) {
       if (action.kind !== "give") continue;
       const thing = canonicalGiveRef(action.thing, pkgId, lib);
       const from = canonicalGiveRef(action.from, pkgId, lib);
       const to = canonicalGiveRef(action.to, pkgId, lib);
-      target.push({
-        num,
-        key: `${thing}\0${from}\0${to}\0${action.count}`,
+      const key = `${thing}\0${from}\0${to}\0${action.count}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      gives.push({
+        num: idx + 1,
+        isRule,
+        key,
         thing,
         from,
         to,
         count: action.count,
       });
     }
-  };
-
-  inspection.sentences.forEach((sentence, idx) => {
-    if (sentence.status !== "pending" && sentence.status !== "confirmed")
-      return;
-    const num = idx + 1;
-    if (sentence.kind === "rule") {
-      for (const item of sentence.rule.items) {
-        if (item.type !== "trigger") continue;
-        for (const outcome of item.outcomes)
-          pushGives(ruleGives, num, outcome.do);
-      }
-    } else if (sentence.effect.effect) {
-      pushGives(effectGives, num, sentence.effect.effect.do);
-    }
   });
 
-  if (ruleGives.length === 0 || effectGives.length === 0) return [];
-
-  const overlaps: DuplicateGiveOverlap[] = [];
-  const seen = new Set<string>();
-  for (const rg of ruleGives) {
-    for (const eg of effectGives) {
-      if (rg.key !== eg.key) continue;
-      const dedupe = `${rg.num}\0${eg.num}\0${rg.key}`;
-      if (seen.has(dedupe)) continue;
-      seen.add(dedupe);
-      overlaps.push({
-        ruleNumber: rg.num,
-        effectNumber: eg.num,
-        thing: rg.thing,
-        from: rg.from,
-        to: rg.to,
-        count: rg.count,
-      });
-    }
-  }
-  return overlaps;
+  // Rules come first in the list. Two effects are two offers, which is normal.
+  return gives.flatMap((a, i) =>
+    a.isRule
+      ? gives
+          .slice(i + 1)
+          .filter((b) => b.key === a.key)
+          .map((b) => ({
+            numbers: [a.num, b.num] as const,
+            thing: a.thing,
+            from: a.from,
+            to: a.to,
+            count: a.count,
+          }))
+      : [],
+  );
 }
 
-/** Formats duplicate rule/effect reward warnings in plain author language. */
+/** Formats those transfers as notes in plain author language. */
 export function formatDuplicateGiveHints(
   inspection: RuleLockInspection,
   language: PlainLanguage,
@@ -1774,8 +1762,8 @@ export function formatDuplicateGiveHints(
             ? `${lookup.labelHolder(o.from)} → ${lookup.labelHolder(o.to)} ${thing} ×${o.count}`
             : `${lookup.labelHolder(o.from)} -> ${lookup.labelHolder(o.to)}: ${thing} x${o.count}`;
     return zh
-      ? `提示：第 ${o.ruleNumber} 条规则和第 ${o.effectNumber} 条效果都会执行「${transfer}」，可能会给两次。`
-      : `Note: #${o.ruleNumber} (rule) and #${o.effectNumber} (effect) both transfer "${transfer}"; this may be granted twice.`;
+      ? `提示：第 ${o.numbers[0]} 条和第 ${o.numbers[1]} 条都会执行「${transfer}」。可能会给两次；东西只有一份时，先发生的会让另一条做不成。`
+      : `Note: #${o.numbers[0]} and #${o.numbers[1]} both transfer "${transfer}". It may be granted twice; when there is only one, whichever happens first keeps the other from working.`;
   });
 }
 
