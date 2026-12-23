@@ -1528,7 +1528,7 @@ describe("runtime registry, isolation, timeout, dedupe, and look", () => {
       },
     ]);
     const why = "bought";
-    const pay = (count = 3, thing = "coin") => ({
+    const pay = (count: Json = 3, thing = "coin") => ({
       thing,
       from: "player",
       to: "mara",
@@ -1567,7 +1567,7 @@ describe("runtime registry, isolation, timeout, dedupe, and look", () => {
     };
     const run = async (
       state: ReturnType<typeof foldLog>,
-      replies: readonly ReturnType<typeof reply>[],
+      replies: readonly (ReturnType<typeof reply> | string)[],
     ) => {
       const settleDraft = new Draft(library, state, 1);
       const model = scriptedModel([...replies]);
@@ -1590,6 +1590,7 @@ describe("runtime registry, isolation, timeout, dedupe, and look", () => {
         told: settleDraft.events.flatMap((e) =>
           e.type === "tell" ? [e.text] : [],
         ),
+        lost: settleDraft.problems.map((p) => p.message),
       };
     };
     const both = [10 - 3 - 3, 1, 1, 0];
@@ -1648,8 +1649,60 @@ describe("runtime registry, isolation, timeout, dedupe, and look", () => {
         [withTypo([pay()]), reply([pay(1)])],
         [7, 0, 0, 0],
       ],
+      [
+        [withTypo([]), reply(deal("tea"))],
+        [10, 0, 0, 0],
+      ],
+      // A wrong count is not the 1 that a missing one stands for.
+      ...[
+        [[pay("3")], [pay(1)]],
+        [[pay(1)], [pay("3")]],
+        [[pay(null)], [pay(1)], [pay(1)]],
+      ].map(
+        (deals) =>
+          [
+            [reply(...deals), fix([1, [pay(3)]])],
+            [6, 0, 0, 0],
+          ] as const,
+      ),
+      // That a rule stopped one deal says nothing about the wrong name in the next.
+      [
+        [
+          reply([...deal("cake"), get("teapot")], [get("teapot")]),
+          fix([1, [get("tea")]]),
+        ],
+        [10, 0, 1, 0],
+      ],
     ] as const)
       expect((await run(foldLog([]), replies)).bag).toEqual(expected);
+
+    // The payee is only made known by the second report of the same payment.
+    const iris = { ...pay(), to: "Iris" };
+    const madeKnown = reply([iris], [iris]);
+    madeKnown.toolCalls[1]!.input.characters = [{ name: "Iris" }];
+    expect((await run(foldLog([]), [madeKnown, fix([1, [iris]])])).bag[0]).toBe(
+      7,
+    );
+
+    // Every number that comes to nothing is reported once, whatever became of the correction.
+    const lost = (n: number) =>
+      `Keeper's entry for turn 1 was refused: exchange ${n}: teapot: unknown thing "teapot"`;
+    const wrong = reply(deal("teapot"), deal("teapot", 4));
+    for (const [answer, expected] of [
+      [fix([1, deal("tea")]), [lost(2)]],
+      [fix([1, deal("tea")], [2, []]), [lost(2)]],
+      [fix([1, deal("tea")], [2, deal("teapot")]), [lost(2)]],
+      [
+        fix([2, [get("zither")]]),
+        [
+          `Keeper's entry for turn 1 was refused: exchange 2: zither: unknown thing "zither"`,
+          lost(1),
+        ],
+      ],
+      ["Nothing to correct.", [lost(1), lost(2)]],
+      [fix([2, deal("tea", 4)], [1, deal("bread")]), []],
+    ] as const)
+      expect((await run(foldLog([]), [wrong, answer])).lost).toEqual(expected);
 
     // The host is asked about an event that is still open, and hears of the rest.
     const paid = "player gave Coin (w#coin) x3 to Mara (w#mara)";

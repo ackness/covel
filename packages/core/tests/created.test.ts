@@ -55,18 +55,20 @@ const questTable = (field = "steps", kind = "[event]") =>
     "{ type: view, id: board, name: Quests, list: quest, show: [name, reward], button: { text: Claim, apply: reward } }",
   ]);
 
-const giver = plugin(
-  "giver",
-  [
-    "{ type: thing, id: gem, name: Hidden Gem, secret: true, stock: { 'w#mara': 1 } }",
-    "{ type: state, id: fame, name: Fame, value: 8, min: 0, max: 10, by: owner }",
-    "{ type: state, id: debt, name: Debt, value: 0, min: 0, by: owner }",
-    "{ type: state, id: record, name: Record, value: { wins: 1 }, fields: { wins: { kind: number, max: 3 } }, by: owner }",
-    "{ type: state, id: mood, name: Dark Mood, value: 0, max: 4, secret: true }",
-    "{ type: runtime, id: offer, description: Offer a job., function: offer, input: { do: list }, creates: ['quests#quest'], read: [gem], writes: [thing, fame, debt, record, mood] }",
-  ],
-  "needs: [w, quests]",
-);
+const giverWith = (fame: string) =>
+  plugin(
+    "giver",
+    [
+      "{ type: thing, id: gem, name: Hidden Gem, secret: true, stock: { 'w#mara': 1 } }",
+      `{ type: state, id: fame, name: Fame, value: 8, min: 0, ${fame}, by: owner }`,
+      "{ type: state, id: debt, name: Debt, value: 0, min: 0, by: owner }",
+      "{ type: state, id: record, name: Record, value: { wins: 1 }, fields: { wins: { kind: number, max: 3 } }, by: owner }",
+      "{ type: state, id: mood, name: Dark Mood, value: 0, max: 4, secret: true }",
+      "{ type: runtime, id: offer, description: Offer a job., function: offer, input: { do: list }, creates: ['quests#quest'], read: [gem], writes: [thing, fame, debt, record, mood] }",
+    ],
+    "needs: [w, quests]",
+  );
+const giver = giverWith("max: 10");
 
 const offerCode = {
   offer: (
@@ -174,6 +176,30 @@ describe("entries created by a runtime", () => {
     });
   });
 
+  it("tells what a reward does by how things stand now, not when it was made", async () => {
+    const store = memoryStore();
+    const { game } = await play(
+      [call("offer", { do: [{ add: { fame: 5 } }] }), "One."],
+      { store },
+    );
+    await settledTurn(game.start());
+    for (const [fame, sentence] of [
+      ["max: 20", "Fame +5 (at most 20)"],
+      ["max: 20, secret: true", "change a secret item"],
+      ["max: 10", "Fame +5 (at most 10)"],
+    ] as const) {
+      const { game: changed } = await play([], {
+        store,
+        packages: [world, questTable(), giverWith(fame)],
+      });
+      expect(changed.view().panels[0]!.rows[0]!.cells.at(-1)).toEqual({
+        field: "reward",
+        kind: "effect",
+        sentence,
+      });
+    }
+  });
+
   it("refuses a reward that hands a thing to whoever has it", async () => {
     const { game, host } = await play([
       call("offer", {
@@ -205,6 +231,28 @@ describe("entries created by a runtime", () => {
       expect(changed.view().panels[0]!.rows).toEqual([]);
       await expect(changed.press(claim)).rejects.toThrow();
     }
+    // A field that means something else now: a list is no steps, a text no reward.
+    for (const [fields, more] of [
+      [
+        "steps: list, reward: effect",
+        ", button: { text: Claim, apply: reward }",
+      ],
+      ["steps: [event], reward: text", ""],
+      ["steps: list, reward: event", ""],
+    ] as const) {
+      const { game: changed } = await play([], {
+        store,
+        packages: [
+          world,
+          plugin("quests", [
+            `{ type: type, id: quest, fields: { ${fields} } }`,
+            `{ type: view, id: board, name: Quests, list: quest, show: [name, steps, reward]${more} }`,
+          ]),
+          giver,
+        ],
+      });
+      expect(changed.view().panels[0]!.rows).toEqual([]);
+    }
     const yes = { kind: "boolean", probability: 0.99 } as const;
     const { game: back } = await play(
       [call("settle", { held: [], events: [] }), "Two."],
@@ -220,7 +268,7 @@ describe("entries created by a runtime", () => {
     await settledTurn(back.play([{ text: "Go on." }]));
     expect(back.view().values["giver#fame"]).toBe(9);
 
-    // The reward has still to be told of when its giver is gone.
+    // What became of the reward has still to be told of when its giver is gone.
     const { game: without, host } = await play(["Three."], {
       store,
       packages: [world, questTable()],

@@ -354,6 +354,14 @@ export interface OtherItem extends ItemBase {
    * filled-in field without an entry here is not in force.
    */
   readonly effects?: Readonly<Record<string, Effect>>;
+  /**
+   * Only on an entry that code made in play: what its table asked of each field
+   * then, and the language its effects are told in.
+   */
+  readonly made?: {
+    readonly means: Readonly<Record<string, string>>;
+    readonly language: "zh" | "en";
+  };
 }
 
 /**
