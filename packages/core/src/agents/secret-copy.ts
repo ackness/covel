@@ -16,8 +16,9 @@ import type {
 } from "../types.js";
 import { isRecord } from "../values.js";
 
-/** These say more with fewer characters: a code, or anything in Chinese. */
-const DENSE = /\p{Script=Han}|\d/u;
+/** These say more with fewer characters, and need no spaces: a code, or scripts such as Chinese. */
+const DENSE =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\d]/u;
 const WORD = /[a-z0-9_]/;
 
 /**
